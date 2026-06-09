@@ -4,12 +4,23 @@
  * Extracted from app/api/dashboard/route.ts so the logic can be
  * unit-tested independently of Prisma and Next.js.
  */
+import { toNum } from "@/lib/money";
+import { computeCpmPay, type CpmTier } from "@/lib/pay-cpm";
 
 export interface CampaignConfig {
   paymentPerVideo: number;
   basePayMinViews: number;
   viewBonuses: { views: number; bonus: number }[];
   viewBonusMode: string;
+  /**
+   * CPM component (composable with base + bonuses — lib/pay-cpm.ts).
+   * Optional so legacy callers/fixtures without CPM keep working: absent or
+   * null = no CPM component.
+   */
+  cpmRate?: number | null;
+  cpmViewUnit?: number;
+  cpmCapViews?: number | null;
+  cpmTiers?: CpmTier[];
 }
 
 export interface PlatformPostSlim {
@@ -155,9 +166,22 @@ function _applyConfig(bestViews: number, config: CampaignConfig): number {
       if (bestViews >= tier.views) bonus = tier.bonus;
     }
   }
-  return bonus > 0
-    ? config.viewBonusMode === "ADD"
-      ? basePay + bonus
-      : Math.max(basePay, bonus)
-    : basePay;
+  // Per-video CPM component (Decimal math in lib/pay-cpm, collapsed at this
+  // display boundary). NOT gated by min-views; rides ON TOP of the bonus
+  // combination in both modes — REPLACE only compares bonus against BASE.
+  const cpm = toNum(
+    computeCpmPay(bestViews, {
+      ratePerUnit: config.cpmRate ?? null,
+      viewUnit: config.cpmViewUnit ?? 1000,
+      capViews: config.cpmCapViews ?? null,
+      tiers: config.cpmTiers ?? [],
+    }),
+  );
+  const baseAndBonus =
+    bonus > 0
+      ? config.viewBonusMode === "ADD"
+        ? basePay + bonus
+        : Math.max(basePay, bonus)
+      : basePay;
+  return baseAndBonus + cpm;
 }

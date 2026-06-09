@@ -177,7 +177,8 @@ describe("aggregateMemberEarnings · brand scope", () => {
     const where = wheres(mockPrisma.campaign.findMany)[0];
     expect(where).toMatchObject({
       userId: { in: MEMBERS },
-      paymentPerVideo: { not: null },
+      // "Paying campaign" = base pay-per-video OR a CPM rate is configured.
+      OR: [{ paymentPerVideo: { not: null } }, { cpmRate: { not: null } }],
       brandId: BRAND,
     });
   });
@@ -186,7 +187,9 @@ describe("aggregateMemberEarnings · brand scope", () => {
     await aggregateMemberEarnings(MEMBERS);
     const where = wheres(mockPrisma.campaign.findMany)[0];
     expect(where.brandId).toBeUndefined();
-    expect(where).toMatchObject({ paymentPerVideo: { not: null } });
+    expect(where).toMatchObject({
+      OR: [{ paymentPerVideo: { not: null } }, { cpmRate: { not: null } }],
+    });
   });
 });
 

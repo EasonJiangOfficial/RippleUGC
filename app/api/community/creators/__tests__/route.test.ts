@@ -221,9 +221,13 @@ describe("GET /api/community/creators · aggregation", () => {
 
     // Campaign config query: paying campaigns owned by the members.
     const campWhere = mockPrisma.campaign.findMany.mock.calls.find(
-      (c) => c[0]?.where?.paymentPerVideo,
+      (c) => c[0]?.where?.OR,
     )?.[0].where;
-    expect(campWhere?.paymentPerVideo).toEqual({ not: null });
+    // "Paying campaign" = base pay-per-video OR a CPM rate is configured.
+    expect(campWhere?.OR).toEqual([
+      { paymentPerVideo: { not: null } },
+      { cpmRate: { not: null } },
+    ]);
 
     // Earnings posts query: scoped by connected account, currently-connected,
     // not earnings-excluded — and NO snapshot filter (that was the undercount bug).

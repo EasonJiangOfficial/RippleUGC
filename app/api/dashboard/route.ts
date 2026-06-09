@@ -10,8 +10,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { resolveActingUserId } from "@/lib/community";
-import { toNum } from "@/lib/money";
-import { calcDashboardEarnings } from "@/lib/dashboard-earnings";
+import { toNum, toNumOrNull } from "@/lib/money";
+import {
+  calcDashboardEarnings,
+  type CampaignConfig,
+} from "@/lib/dashboard-earnings";
 import { syncPostsForAccount } from "@/lib/providers";
 import { getSiteSettings } from "@/lib/site-settings";
 import { matchQueue } from "@/lib/queue";
@@ -204,11 +207,13 @@ export async function GET(_req: NextRequest) {
     }),
 
     // Revenue: campaigns with payment config + their connected account IDs.
+    // A campaign "has payment config" when EITHER a base pay-per-video OR a
+    // CPM rate is set (a CPM-only deal must still count toward earnings).
     // Archived campaigns are excluded from the active dashboard's revenue view.
     prisma.campaign.findMany({
       where: {
         userId: userId!,
-        paymentPerVideo: { not: null },
+        OR: [{ paymentPerVideo: { not: null } }, { cpmRate: { not: null } }],
         archivedAt: null,
       },
       select: {
@@ -218,6 +223,10 @@ export async function GET(_req: NextRequest) {
         basePayMinViews: true,
         viewBonuses: true,
         viewBonusMode: true,
+        cpmRate: true,
+        cpmViewUnit: true,
+        cpmCapViews: true,
+        cpmTiers: true,
         connectedAccounts: { select: { id: true } },
       },
     }),
@@ -245,21 +254,23 @@ export async function GET(_req: NextRequest) {
 
   // Calculate total earnings using PlatformPost (same as finances page)
   // Build accountId → campaign payment config map
-  const accountToCampaign = new Map<string, {
-    paymentPerVideo: number;
-    basePayMinViews: number;
-    viewBonuses: { views: number; bonus: number }[];
-    viewBonusMode: string;
-  }>();
+  const accountToCampaign = new Map<string, CampaignConfig>();
   for (const campaign of revenueData) {
     const bonuses = (campaign.viewBonuses as { views: number; bonus: number }[] | null) ?? [];
     for (const acc of campaign.connectedAccounts) {
       accountToCampaign.set(acc.id, {
-        // paymentPerVideo is a Decimal money column — collapse at the boundary.
+        // paymentPerVideo / cpmRate are Decimal money columns — collapse at
+        // the boundary.
         paymentPerVideo: toNum(campaign.paymentPerVideo),
         basePayMinViews: campaign.basePayMinViews,
         viewBonuses: bonuses,
         viewBonusMode: (campaign.viewBonusMode as string) ?? "REPLACE",
+        cpmRate: toNumOrNull(campaign.cpmRate),
+        cpmViewUnit: campaign.cpmViewUnit ?? 1000,
+        cpmCapViews: campaign.cpmCapViews ?? null,
+        cpmTiers:
+          (campaign.cpmTiers as { views: number; ratePerUnit: number }[] | null) ??
+          [],
       });
     }
   }

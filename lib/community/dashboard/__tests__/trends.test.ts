@@ -302,7 +302,11 @@ describe("aggregateTrends · earnings use the CURRENT campaign rate (not snapsho
     // The campaign query is scoped to the members (paying campaigns).
     const where = mockPrisma.campaign.findMany.mock.calls[0][0].where;
     expect(where.userId.in).toEqual(["creator-a"]);
-    expect(where.paymentPerVideo).toEqual({ not: null });
+    // "Paying campaign" = base pay-per-video OR a CPM rate is configured.
+    expect(where.OR).toEqual([
+      { paymentPerVideo: { not: null } },
+      { cpmRate: { not: null } },
+    ]);
   });
 
   it("applies a manual override OVERRIDE-FIRST (bypassing base/bonus)", async () => {

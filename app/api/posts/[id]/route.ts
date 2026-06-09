@@ -18,7 +18,8 @@ import {
 } from "@/lib/queue";
 import { publishPostEvent } from "@/lib/redis-pubsub";
 import { createSignedDownloadUrl, deleteStorageObject, getPublicUrl } from "@/lib/storage";
-import { toNumOrNull } from "@/lib/money";
+import { toNum, toNumOrNull, roundCents } from "@/lib/money";
+import { computeCpmPay, type CpmTier } from "@/lib/pay-cpm";
 import {
   isValidStatusTransition,
   explainBlockedTransition,
@@ -147,6 +148,10 @@ interface PostPaySnapshot {
   readonly basePayMinViewsSnapshot: number;
   readonly viewBonusesSnapshot: unknown;
   readonly viewBonusModeSnapshot: string;
+  readonly cpmRateSnapshot: Prisma.Decimal | null;
+  readonly cpmViewUnitSnapshot: number;
+  readonly cpmCapViewsSnapshot: number | null;
+  readonly cpmTiersSnapshot: unknown;
   readonly manualEarningsOverride: Prisma.Decimal | null;
 }
 
@@ -155,32 +160,56 @@ interface CampaignPayFallback {
   readonly basePayMinViews: number;
   readonly viewBonuses: unknown;
   readonly viewBonusMode: string;
+  readonly cpmRate: Prisma.Decimal | null;
+  readonly cpmViewUnit: number;
+  readonly cpmCapViews: number | null;
+  readonly cpmTiers: unknown;
+}
+
+interface ResolvedPostRate {
+  paymentPerVideo: number | null;
+  basePayMinViews: number;
+  viewBonuses: ViewBonus[] | null;
+  viewBonusMode: string;
+  cpmRate: number | null;
+  cpmViewUnit: number;
+  cpmCapViews: number | null;
+  cpmTiers: CpmTier[];
 }
 
 /**
  * Pick the rate to use for revenue calc — prefer the per-post snapshot
  * (locked in at sync time) and fall back to the campaign's current values
- * for legacy posts that have no snapshot recorded.
+ * for legacy posts that have no snapshot recorded. "Has a snapshot" = ANY
+ * pay component captured (base pay, bonuses, OR CPM).
  */
 function resolveRate(
   snapshots: readonly PostPaySnapshot[],
   campaign: CampaignPayFallback | null
-): {
-  paymentPerVideo: number | null;
-  basePayMinViews: number;
-  viewBonuses: ViewBonus[] | null;
-  viewBonusMode: string;
-} {
+): ResolvedPostRate {
   // Prefer the first post that has a real snapshot. Decimal money columns
   // are converted to plain numbers here at the boundary (audit P1-8).
   for (const s of snapshots) {
     const bonuses = (s.viewBonusesSnapshot as ViewBonus[] | null) ?? null;
-    if (s.paymentPerVideoSnapshot !== null || bonuses !== null) {
+    const cpmTiers = (s.cpmTiersSnapshot as CpmTier[] | null) ?? null;
+    // `?? null`: row shapes minted before the CPM columns read undefined —
+    // that must mean "no CPM snapshot", never "has a snapshot".
+    const cpmRateSnap = s.cpmRateSnapshot ?? null;
+    if (
+      s.paymentPerVideoSnapshot !== null ||
+      bonuses !== null ||
+      cpmRateSnap !== null ||
+      cpmTiers !== null
+    ) {
       return {
         paymentPerVideo: toNumOrNull(s.paymentPerVideoSnapshot),
         basePayMinViews: s.basePayMinViewsSnapshot,
         viewBonuses: bonuses,
         viewBonusMode: s.viewBonusModeSnapshot,
+        cpmRate: toNumOrNull(cpmRateSnap),
+        cpmViewUnit: s.cpmViewUnitSnapshot ?? 1000,
+        cpmCapViews: s.cpmCapViewsSnapshot ?? null,
+        cpmTiers: cpmTiers ?? [],
       };
     }
   }
@@ -191,6 +220,10 @@ function resolveRate(
       basePayMinViews: 0,
       viewBonuses: null,
       viewBonusMode: "REPLACE",
+      cpmRate: null,
+      cpmViewUnit: 1000,
+      cpmCapViews: null,
+      cpmTiers: [],
     };
   }
   return {
@@ -198,6 +231,10 @@ function resolveRate(
     basePayMinViews: campaign.basePayMinViews,
     viewBonuses: (campaign.viewBonuses as ViewBonus[] | null) ?? null,
     viewBonusMode: campaign.viewBonusMode,
+    cpmRate: toNumOrNull(campaign.cpmRate ?? null),
+    cpmViewUnit: campaign.cpmViewUnit ?? 1000,
+    cpmCapViews: campaign.cpmCapViews ?? null,
+    cpmTiers: (campaign.cpmTiers as CpmTier[] | null) ?? [],
   };
 }
 
@@ -212,47 +249,53 @@ function pickOverride(snapshots: readonly PostPaySnapshot[]): number | null {
 
 function calcRevenue(
   totalViews: number,
-  paymentPerVideo: number | null,
-  basePayMinViews: number,
-  viewBonuses: ViewBonus[] | null,
-  bonusMode: string = "REPLACE"
-): { readonly base: number; readonly bonus: number; readonly total: number } {
+  rate: ResolvedPostRate
+): { readonly base: number; readonly bonus: number; readonly cpm: number; readonly total: number } {
   // Base pay only applies once the post clears the campaign's view minimum.
   // A just-published post with ~0 views earns $0 base until it reaches
   // basePayMinViews (0 = no minimum). Without this gate a brand-new post
   // showed full base pay (e.g. $35) the instant it went live.
-  const rawBase = paymentPerVideo ?? 0;
+  const rawBase = rate.paymentPerVideo ?? 0;
   const base =
-    basePayMinViews > 0 && totalViews < basePayMinViews ? 0 : rawBase;
+    rate.basePayMinViews > 0 && totalViews < rate.basePayMinViews ? 0 : rawBase;
   let bonus = 0;
-  if (viewBonuses && viewBonuses.length > 0) {
+  if (rate.viewBonuses && rate.viewBonuses.length > 0) {
     // viewBonuses sorted by views asc — pick the highest tier the post qualifies for
-    for (const vb of viewBonuses) {
+    for (const vb of rate.viewBonuses) {
       if (totalViews >= vb.views) bonus = vb.bonus;
     }
   }
-  const total = bonusMode === "ADD" ? base + bonus : (bonus > 0 ? Math.max(base, bonus) : base);
-  return { base, bonus, total };
+  // CPM component (lib/pay-cpm.ts) — per-video on the qualifying views, NOT
+  // gated by min-views, and never part of the REPLACE max() comparison.
+  const cpm = toNum(
+    computeCpmPay(totalViews, {
+      ratePerUnit: rate.cpmRate,
+      viewUnit: rate.cpmViewUnit,
+      capViews: rate.cpmCapViews,
+      tiers: rate.cpmTiers,
+    })
+  );
+  const baseAndBonus =
+    rate.viewBonusMode === "ADD"
+      ? base + bonus
+      : bonus > 0
+        ? Math.max(base, bonus)
+        : base;
+  return { base, bonus, cpm, total: roundCents(baseAndBonus + cpm) };
 }
 
 function computePayout(
   totalViews: number,
   snapshots: readonly PostPaySnapshot[],
   campaign: CampaignPayFallback | null
-): { readonly base: number; readonly bonus: number; readonly total: number; readonly isManualOverride: boolean } {
+): { readonly base: number; readonly bonus: number; readonly cpm: number; readonly total: number; readonly isManualOverride: boolean } {
   const override = pickOverride(snapshots);
   if (override !== null) {
-    return { base: override, bonus: 0, total: override, isManualOverride: true };
+    return { base: override, bonus: 0, cpm: 0, total: override, isManualOverride: true };
   }
   const rate = resolveRate(snapshots, campaign);
-  const { base, bonus, total } = calcRevenue(
-    totalViews,
-    rate.paymentPerVideo,
-    rate.basePayMinViews,
-    rate.viewBonuses,
-    rate.viewBonusMode
-  );
-  return { base, bonus, total, isManualOverride: false };
+  const { base, bonus, cpm, total } = calcRevenue(totalViews, rate);
+  return { base, bonus, cpm, total, isManualOverride: false };
 }
 
 // ─── GET ──────────────────────────────────────────────────────────────────────
@@ -276,6 +319,10 @@ export async function GET(_req: NextRequest, { params }: Params) {
           basePayMinViews: true,
           viewBonuses: true,
           viewBonusMode: true,
+          cpmRate: true,
+          cpmViewUnit: true,
+          cpmCapViews: true,
+          cpmTiers: true,
         },
       },
       targets: {
@@ -333,6 +380,10 @@ export async function GET(_req: NextRequest, { params }: Params) {
           basePayMinViewsSnapshot: true,
           viewBonusesSnapshot: true,
           viewBonusModeSnapshot: true,
+          cpmRateSnapshot: true,
+          cpmViewUnitSnapshot: true,
+          cpmCapViewsSnapshot: true,
+          cpmTiersSnapshot: true,
           manualEarningsOverride: true,
         },
       })
@@ -445,6 +496,10 @@ async function handlePlatformPostFallback(id: string, userId: string) {
               basePayMinViewsSnapshot: true,
               viewBonusesSnapshot: true,
               viewBonusModeSnapshot: true,
+              cpmRateSnapshot: true,
+              cpmViewUnitSnapshot: true,
+              cpmCapViewsSnapshot: true,
+              cpmTiersSnapshot: true,
               manualEarningsOverride: true,
               connectedAccount: {
                 select: {
@@ -460,6 +515,10 @@ async function handlePlatformPostFallback(id: string, userId: string) {
                       basePayMinViews: true,
                       viewBonuses: true,
                       viewBonusMode: true,
+                      cpmRate: true,
+                      cpmViewUnit: true,
+                      cpmCapViews: true,
+                      cpmTiers: true,
                     },
                   },
                 },
@@ -544,6 +603,10 @@ async function handlePlatformPostFallback(id: string, userId: string) {
       basePayMinViewsSnapshot: true,
       viewBonusesSnapshot: true,
       viewBonusModeSnapshot: true,
+      cpmRateSnapshot: true,
+      cpmViewUnitSnapshot: true,
+      cpmCapViewsSnapshot: true,
+      cpmTiersSnapshot: true,
       manualEarningsOverride: true,
       connectedAccount: {
         select: {
@@ -560,6 +623,10 @@ async function handlePlatformPostFallback(id: string, userId: string) {
               basePayMinViews: true,
               viewBonuses: true,
               viewBonusMode: true,
+              cpmRate: true,
+              cpmViewUnit: true,
+              cpmCapViews: true,
+              cpmTiers: true,
             },
           },
         },

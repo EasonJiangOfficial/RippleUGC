@@ -87,19 +87,27 @@ export async function trackPublishedPost(
         platformPostId,
       },
     },
-    select: { paymentPerVideoSnapshot: true, viewBonusesSnapshot: true },
+    select: {
+      paymentPerVideoSnapshot: true,
+      viewBonusesSnapshot: true,
+      cpmRateSnapshot: true,
+      cpmTiersSnapshot: true,
+    },
   });
+  // "Has a snapshot" = ANY pay component was captured (base pay, bonuses,
+  // OR CPM) — a CPM-only snapshot must not be clobbered by a backfill.
+  // `?? null` coalesces row shapes minted before the CPM columns existed
+  // (undefined must mean "no snapshot", never "has one").
   const existingHasSnapshot =
     existing !== null &&
     (existing.paymentPerVideoSnapshot !== null ||
-      existing.viewBonusesSnapshot !== null);
+      existing.viewBonusesSnapshot !== null ||
+      (existing.cpmRateSnapshot ?? null) !== null ||
+      (existing.cpmTiersSnapshot ?? null) !== null);
 
-  const snapshotFields = {
-    paymentPerVideoSnapshot: paySnapshot.paymentPerVideoSnapshot,
-    basePayMinViewsSnapshot: paySnapshot.basePayMinViewsSnapshot,
-    viewBonusesSnapshot: paySnapshot.viewBonusesSnapshot,
-    viewBonusModeSnapshot: paySnapshot.viewBonusModeSnapshot,
-  };
+  // Spread covers ALL snapshot columns (base pay, bonuses, CPM) so a
+  // newly-added component can't silently miss this writer.
+  const snapshotFields = { ...paySnapshot };
 
   // The update payload is shared between the upsert below and the P2002
   // recovery path: backfill the originating target link, and — only when the
@@ -163,12 +171,16 @@ export async function trackPublishedPost(
           id: true,
           paymentPerVideoSnapshot: true,
           viewBonusesSnapshot: true,
+          cpmRateSnapshot: true,
+          cpmTiersSnapshot: true,
         },
       });
       if (racer) {
         const racerHasSnapshot =
           racer.paymentPerVideoSnapshot !== null ||
-          racer.viewBonusesSnapshot !== null;
+          racer.viewBonusesSnapshot !== null ||
+          (racer.cpmRateSnapshot ?? null) !== null ||
+          (racer.cpmTiersSnapshot ?? null) !== null;
         const row = await prisma.platformPost.update({
           where: { id: racer.id },
           data: {

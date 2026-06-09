@@ -19,6 +19,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { resolveActingUserId } from "@/lib/community";
 import { prisma } from "@/lib/prisma";
 import { toNum, toNumOrNull, roundCents } from "@/lib/money";
+import { computeCpmPay, hasCpmComponent, type CpmTier } from "@/lib/pay-cpm";
 import { startOfMonth } from "date-fns";
 
 interface ViewBonus {
@@ -26,25 +27,49 @@ interface ViewBonus {
   bonus: number;
 }
 
+/** The CPM component of a (snapshot or campaign-fallback) rate. */
+interface CpmRateFields {
+  cpmRate: number | null;
+  cpmViewUnit: number;
+  cpmCapViews: number | null;
+  cpmTiers: CpmTier[];
+}
+
 /**
  * Calculate earnings for a video (or unified group of videos).
  * Uses the HIGHEST single-platform view count for tier matching.
- * View bonus tiers REPLACE base pay (highest matching tier wins).
+ * View bonus tiers REPLACE base pay (highest matching tier wins);
+ * the CPM component (lib/pay-cpm.ts) rides ON TOP in both modes —
+ * REPLACE only ever compares the bonus against BASE pay.
  */
 function calculateEarnings(
   basePay: number,
   perPlatformViews: number[],
   viewBonuses: ViewBonus[],
   bonusMode: string = "REPLACE",
-  basePayMinViews: number = 0
-): { base: number; bonus: number; total: number; tier: string | null } {
+  basePayMinViews: number = 0,
+  cpm?: CpmRateFields
+): { base: number; bonus: number; cpm: number; total: number; tier: string | null } {
   const bestViews = Math.max(0, ...perPlatformViews);
 
   // Base pay requires minimum views (0 = no minimum)
   const base = basePayMinViews > 0 && bestViews < basePayMinViews ? 0 : basePay;
 
+  // Per-video CPM on the best platform's views — NOT gated by min-views
+  // (it already scales with views). Decimal math, collapsed at the boundary.
+  const cpmPay = cpm
+    ? toNum(
+        computeCpmPay(bestViews, {
+          ratePerUnit: cpm.cpmRate,
+          viewUnit: cpm.cpmViewUnit,
+          capViews: cpm.cpmCapViews,
+          tiers: cpm.cpmTiers,
+        })
+      )
+    : 0;
+
   if (!bestViews || viewBonuses.length === 0) {
-    return { base, bonus: 0, total: base, tier: null };
+    return { base, bonus: 0, cpm: cpmPay, total: roundCents(base + cpmPay), tier: null };
   }
 
   const sorted = [...viewBonuses].sort((a, b) => a.views - b.views);
@@ -56,17 +81,21 @@ function calculateEarnings(
   }
 
   if (!matchedTier) {
-    return { base, bonus: 0, total: base, tier: null };
+    return { base, bonus: 0, cpm: cpmPay, total: roundCents(base + cpmPay), tier: null };
   }
 
   const bonus = matchedTier.bonus;
-  // `base + bonus` is plain-number money math — round to cents so a single
-  // earning never carries float drift into the per-row / summary totals.
+  // Plain-number money math — round to cents so a single earning never
+  // carries float drift into the per-row / summary totals. REPLACE replaces
+  // BASE only: max(base, bonus) + cpm — a bonus never erases CPM earnings.
   const total =
-    bonusMode === "ADD" ? roundCents(base + bonus) : Math.max(base, bonus);
+    bonusMode === "ADD"
+      ? roundCents(base + bonus + cpmPay)
+      : roundCents(Math.max(base, bonus) + cpmPay);
   return {
     base,
     bonus,
+    cpm: cpmPay,
     total,
     tier: `${(matchedTier.views / 1000).toFixed(0)}K+`,
   };
@@ -104,6 +133,10 @@ export async function GET(req: NextRequest) {
       basePayMinViews: true,
       viewBonuses: true,
       viewBonusMode: true,
+      cpmRate: true,
+      cpmViewUnit: true,
+      cpmCapViews: true,
+      cpmTiers: true,
       connectedAccounts: { select: { id: true } },
     },
     orderBy: { name: "asc" },
@@ -121,7 +154,7 @@ export async function GET(req: NextRequest) {
       basePayMinViews: number;
       viewBonuses: ViewBonus[];
       viewBonusMode: string;
-    }
+    } & CpmRateFields
   >();
   for (const c of campaigns) {
     const bonuses = (c.viewBonuses as ViewBonus[] | null) ?? [];
@@ -129,11 +162,16 @@ export async function GET(req: NextRequest) {
       accountToCampaign.set(acc.id, {
         id: c.id,
         name: c.name,
-        // paymentPerVideo is a Decimal money column — collapse at the boundary.
+        // paymentPerVideo / cpmRate are Decimal money columns — collapse at
+        // the boundary.
         paymentPerVideo: toNumOrNull(c.paymentPerVideo),
         basePayMinViews: c.basePayMinViews,
         viewBonuses: bonuses,
         viewBonusMode: c.viewBonusMode,
+        cpmRate: toNumOrNull(c.cpmRate),
+        cpmViewUnit: c.cpmViewUnit ?? 1000,
+        cpmCapViews: c.cpmCapViews ?? null,
+        cpmTiers: (c.cpmTiers as CpmTier[] | null) ?? [],
       });
     }
   }
@@ -179,6 +217,10 @@ export async function GET(req: NextRequest) {
       basePayMinViewsSnapshot: true,
       viewBonusesSnapshot: true,
       viewBonusModeSnapshot: true,
+      cpmRateSnapshot: true,
+      cpmViewUnitSnapshot: true,
+      cpmCapViewsSnapshot: true,
+      cpmTiersSnapshot: true,
       manualEarningsOverride: true,
       connectedAccount: {
         select: { platform: true, username: true },
@@ -215,6 +257,8 @@ export async function GET(req: NextRequest) {
     totalViews: number;
     basePay: number;
     bonus: number;
+    /** Per-video CPM earnings (lib/pay-cpm.ts) — 0 when no CPM component. */
+    cpm: number;
     totalEarned: number;
     /** Campaign-computed pay, ignoring any override or ignore flag. */
     computedAmount: number;
@@ -244,21 +288,36 @@ export async function GET(req: NextRequest) {
     basePayMinViews: number;
     viewBonuses: ViewBonus[];
     viewBonusMode: string;
-  } {
+  } & CpmRateFields {
     const fallback = accountToCampaign.get(post.connectedAccountId);
     const snapshotBonuses =
       (post.viewBonusesSnapshot as ViewBonus[] | null) ?? null;
+    const snapshotCpmTiers =
+      (post.cpmTiersSnapshot as CpmTier[] | null) ?? null;
+    // `?? null`: row shapes minted before the CPM columns read undefined —
+    // that must mean "no CPM snapshot", never "has a snapshot".
+    const snapshotCpmRate = post.cpmRateSnapshot ?? null;
 
+    // "Has a snapshot" = ANY pay component captured at sync time (base pay,
+    // bonuses, OR CPM) — a CPM-only deal must not fall back to current rate.
     const hasSnapshot =
-      post.paymentPerVideoSnapshot !== null || snapshotBonuses !== null;
+      post.paymentPerVideoSnapshot !== null ||
+      snapshotBonuses !== null ||
+      snapshotCpmRate !== null ||
+      snapshotCpmTiers !== null;
 
     if (hasSnapshot) {
       return {
-        // paymentPerVideoSnapshot is a Decimal money column (audit P1-8).
+        // paymentPerVideoSnapshot / cpmRateSnapshot are Decimal money
+        // columns (audit P1-8).
         paymentPerVideo: toNum(post.paymentPerVideoSnapshot),
         basePayMinViews: post.basePayMinViewsSnapshot,
         viewBonuses: snapshotBonuses ?? [],
         viewBonusMode: post.viewBonusModeSnapshot,
+        cpmRate: toNumOrNull(snapshotCpmRate),
+        cpmViewUnit: post.cpmViewUnitSnapshot ?? 1000,
+        cpmCapViews: post.cpmCapViewsSnapshot ?? null,
+        cpmTiers: snapshotCpmTiers ?? [],
       };
     }
 
@@ -267,6 +326,10 @@ export async function GET(req: NextRequest) {
       basePayMinViews: fallback?.basePayMinViews ?? 0,
       viewBonuses: fallback?.viewBonuses ?? [],
       viewBonusMode: fallback?.viewBonusMode ?? "REPLACE",
+      cpmRate: fallback?.cpmRate ?? null,
+      cpmViewUnit: fallback?.cpmViewUnit ?? 1000,
+      cpmCapViews: fallback?.cpmCapViews ?? null,
+      cpmTiers: fallback?.cpmTiers ?? [],
     };
   }
 
@@ -297,11 +360,13 @@ export async function GET(req: NextRequest) {
     const snapshot = resolveSnapshot(firstPost);
     const override = pickGroupOverride(posts);
 
-    // Skip rows that have no payment AND no override AND no bonuses configured.
+    // Skip rows that have no payment AND no override AND no bonuses AND no
+    // CPM component configured.
     if (
       override === null &&
       snapshot.paymentPerVideo === 0 &&
-      snapshot.viewBonuses.length === 0
+      snapshot.viewBonuses.length === 0 &&
+      !hasCpmComponent({ ratePerUnit: snapshot.cpmRate, tiers: snapshot.cpmTiers })
     ) {
       continue;
     }
@@ -315,17 +380,19 @@ export async function GET(req: NextRequest) {
       posts.map((p) => p.viewCount),
       snapshot.viewBonuses,
       snapshot.viewBonusMode,
-      snapshot.basePayMinViews
+      snapshot.basePayMinViews,
+      snapshot
     );
 
     let basePay = 0;
     let bonus = 0;
+    let cpm = 0;
     let totalEarned = 0;
     let tier: string | null = null;
     let isManualOverride = false;
 
     if (override !== null) {
-      // Manual override — bypass all base/bonus calc.
+      // Manual override — bypass all base/bonus/CPM calc.
       basePay = override;
       bonus = 0;
       totalEarned = excluded ? 0 : override;
@@ -334,6 +401,7 @@ export async function GET(req: NextRequest) {
     } else {
       basePay = computed.base;
       bonus = computed.bonus;
+      cpm = computed.cpm;
       totalEarned = excluded ? 0 : computed.total;
       tier = computed.tier;
     }
@@ -348,6 +416,7 @@ export async function GET(req: NextRequest) {
       totalViews,
       basePay,
       bonus,
+      cpm,
       totalEarned,
       computedAmount: computed.total,
       excluded,
@@ -375,7 +444,8 @@ export async function GET(req: NextRequest) {
     if (
       override === null &&
       snapshot.paymentPerVideo === 0 &&
-      snapshot.viewBonuses.length === 0
+      snapshot.viewBonuses.length === 0 &&
+      !hasCpmComponent({ ratePerUnit: snapshot.cpmRate, tiers: snapshot.cpmTiers })
     ) {
       continue;
     }
@@ -386,11 +456,13 @@ export async function GET(req: NextRequest) {
       [post.viewCount],
       snapshot.viewBonuses,
       snapshot.viewBonusMode,
-      snapshot.basePayMinViews
+      snapshot.basePayMinViews,
+      snapshot
     );
 
     let basePay = 0;
     let bonus = 0;
+    let cpm = 0;
     let totalEarned = 0;
     let tier: string | null = null;
     let isManualOverride = false;
@@ -404,6 +476,7 @@ export async function GET(req: NextRequest) {
     } else {
       basePay = computed.base;
       bonus = computed.bonus;
+      cpm = computed.cpm;
       totalEarned = post.excludeFromEarnings ? 0 : computed.total;
       tier = computed.tier;
     }
@@ -418,6 +491,7 @@ export async function GET(req: NextRequest) {
       totalViews: post.viewCount,
       basePay,
       bonus,
+      cpm,
       totalEarned,
       computedAmount: computed.total,
       excluded: post.excludeFromEarnings,

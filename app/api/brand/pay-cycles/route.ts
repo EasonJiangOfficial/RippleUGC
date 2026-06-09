@@ -45,6 +45,7 @@ function serializePayCycle<
       creatorId: string;
       basePay: unknown;
       bonusPay: unknown;
+      cpmPay?: unknown;
       totalPay: unknown;
     }[];
   },
@@ -57,6 +58,9 @@ function serializePayCycle<
           ...e,
           basePay: toNum(e.basePay as Parameters<typeof toNum>[0]),
           bonusPay: toNum(e.bonusPay as Parameters<typeof toNum>[0]),
+          // CPM earnings line (0 for pre-CPM entries; `?? 0` keeps old
+          // fixtures/rows without the column serializing cleanly).
+          cpmPay: toNum((e.cpmPay ?? 0) as Parameters<typeof toNum>[0]),
           totalPay,
           payoutStatus: toPayoutStatus(rawStatus),
         };

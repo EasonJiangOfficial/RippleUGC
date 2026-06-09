@@ -27,7 +27,8 @@
  * See docs/plans/community-dashboard.md.
  */
 import { prisma } from "@/lib/prisma";
-import { toNum, type MaybeDecimal } from "@/lib/money";
+import { toNum, toNumOrNull, type MaybeDecimal } from "@/lib/money";
+import { computeCpmPay, type CpmTier } from "@/lib/pay-cpm";
 import type { CampaignConfig } from "@/lib/dashboard-earnings";
 import type {
   DashboardWindow,
@@ -111,7 +112,8 @@ function parseViewBonuses(raw: unknown): ViewBonusTier[] {
 /**
  * Pay one video at the CURRENT campaign rate: base pay (gated by a min-views
  * floor) plus the highest matching view-bonus tier (ADD = stack on base,
- * otherwise MAX). Mirrors lib/dashboard-earnings::_applyConfig.
+ * otherwise MAX) plus the CPM component (lib/pay-cpm.ts — rides on top in
+ * both modes). Mirrors lib/dashboard-earnings::_applyConfig.
  */
 function payForVideo(views: number, config: CampaignConfig): number {
   const basePay =
@@ -123,11 +125,21 @@ function payForVideo(views: number, config: CampaignConfig): number {
     const sorted = [...config.viewBonuses].sort((a, b) => a.views - b.views);
     for (const tier of sorted) if (views >= tier.views) bonus = tier.bonus;
   }
-  return bonus > 0
-    ? config.viewBonusMode === "ADD"
-      ? basePay + bonus
-      : Math.max(basePay, bonus)
-    : basePay;
+  const cpm = toNum(
+    computeCpmPay(views, {
+      ratePerUnit: config.cpmRate ?? null,
+      viewUnit: config.cpmViewUnit ?? 1000,
+      capViews: config.cpmCapViews ?? null,
+      tiers: config.cpmTiers ?? [],
+    }),
+  );
+  const baseAndBonus =
+    bonus > 0
+      ? config.viewBonusMode === "ADD"
+        ? basePay + bonus
+        : Math.max(basePay, bonus)
+      : basePay;
+  return baseAndBonus + cpm;
 }
 
 /**
@@ -145,7 +157,8 @@ async function buildAccountToCampaign(
   const campaigns = await prisma.campaign.findMany({
     where: {
       userId: { in: [...memberIds] },
-      paymentPerVideo: { not: null },
+      // "Paying campaign" = base pay-per-video OR a CPM rate is configured.
+      OR: [{ paymentPerVideo: { not: null } }, { cpmRate: { not: null } }],
       // BRAND scope: only this brand's own paying campaigns.
       ...(scopeBrandId ? { brandId: scopeBrandId } : {}),
     },
@@ -154,6 +167,10 @@ async function buildAccountToCampaign(
       basePayMinViews: true,
       viewBonuses: true,
       viewBonusMode: true,
+      cpmRate: true,
+      cpmViewUnit: true,
+      cpmCapViews: true,
+      cpmTiers: true,
       connectedAccounts: { select: { id: true } },
     },
   });
@@ -163,6 +180,10 @@ async function buildAccountToCampaign(
       basePayMinViews: c.basePayMinViews,
       viewBonuses: parseViewBonuses(c.viewBonuses),
       viewBonusMode: c.viewBonusMode,
+      cpmRate: toNumOrNull(c.cpmRate),
+      cpmViewUnit: c.cpmViewUnit ?? 1000,
+      cpmCapViews: c.cpmCapViews ?? null,
+      cpmTiers: (c.cpmTiers as CpmTier[] | null) ?? [],
     };
     for (const acc of c.connectedAccounts ?? []) map.set(acc.id, config);
   }

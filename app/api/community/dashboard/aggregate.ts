@@ -17,7 +17,8 @@
  * money-free {@link CommunityMemberRow}. See docs/plans/community-feature.md.
  */
 import { prisma } from "@/lib/prisma";
-import { toNum } from "@/lib/money";
+import { toNum, toNumOrNull } from "@/lib/money";
+import type { CpmTier } from "@/lib/pay-cpm";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 import { aggregateMemberViewStats } from "@/lib/brand-view-stats";
 import {
@@ -248,7 +249,8 @@ export async function aggregateMemberEarnings(
   const campaigns = await prisma.campaign.findMany({
     where: {
       userId: { in: memberIds },
-      paymentPerVideo: { not: null },
+      // "Paying campaign" = base pay-per-video OR a CPM rate is configured.
+      OR: [{ paymentPerVideo: { not: null } }, { cpmRate: { not: null } }],
       // BRAND scope: only this brand's own paying campaigns.
       ...(scopeBrandId ? { brandId: scopeBrandId } : {}),
     },
@@ -258,6 +260,10 @@ export async function aggregateMemberEarnings(
       basePayMinViews: true,
       viewBonuses: true,
       viewBonusMode: true,
+      cpmRate: true,
+      cpmViewUnit: true,
+      cpmCapViews: true,
+      cpmTiers: true,
       connectedAccounts: { select: { id: true } },
     },
   });
@@ -270,6 +276,10 @@ export async function aggregateMemberEarnings(
       basePayMinViews: c.basePayMinViews,
       viewBonuses: parseViewBonuses(c.viewBonuses),
       viewBonusMode: c.viewBonusMode,
+      cpmRate: toNumOrNull(c.cpmRate),
+      cpmViewUnit: c.cpmViewUnit ?? 1000,
+      cpmCapViews: c.cpmCapViews ?? null,
+      cpmTiers: (c.cpmTiers as CpmTier[] | null) ?? [],
     };
     for (const acc of c.connectedAccounts ?? []) {
       accountToCampaign.set(acc.id, config);

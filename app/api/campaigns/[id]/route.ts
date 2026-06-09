@@ -19,6 +19,11 @@ const viewBonusTierSchema = z.object({
   bonus: z.number().nonnegative(),
 });
 
+const cpmTierSchema = z.object({
+  views: z.number().int().positive(),
+  ratePerUnit: z.number().nonnegative(),
+});
+
 const patchSchema = z.object({
   name: z.string().min(1).max(80).optional(),
   description: z.string().max(500).optional(),
@@ -30,6 +35,11 @@ const patchSchema = z.object({
   basePayMinViews: z.number().int().nonnegative().optional(),
   viewBonuses: z.array(viewBonusTierSchema).optional(),
   viewBonusMode: z.enum(["REPLACE", "ADD"]).optional(),
+  // CPM component — composable with base pay + bonuses (lib/pay-cpm.ts).
+  cpmRate: z.number().nonnegative().nullable().optional(),
+  cpmViewUnit: z.number().int().positive().optional(),
+  cpmCapViews: z.number().int().nonnegative().nullable().optional(),
+  cpmTiers: z.array(cpmTierSchema).optional(),
   dailyVideos: z.number().int().min(1).optional(),
   defaultHashtags: z.string().max(2200).nullable().optional().refine(
     (val) => val === null || val === undefined || (val.match(/#\S+/g) ?? []).length <= 5,
@@ -104,6 +114,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
   const enrichedCampaign = {
     ...campaign,
     paymentPerVideo: toNumOrNull(campaign.paymentPerVideo),
+    cpmRate: toNumOrNull(campaign.cpmRate),
     scheduledPosts: postsWithThumbnails,
     connectedAccounts: campaign.connectedAccounts.map((a) => ({
       ...a,
@@ -177,6 +188,10 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     delete updateData.basePayMinViews;
     delete updateData.viewBonuses;
     delete (updateData as { viewBonusMode?: unknown }).viewBonusMode;
+    delete updateData.cpmRate;
+    delete updateData.cpmViewUnit;
+    delete updateData.cpmCapViews;
+    delete updateData.cpmTiers;
     delete updateData.description;
     delete updateData.defaultHashtags;
     delete updateData.dailyVideos;
@@ -191,10 +206,11 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       data: updateData,
       include: { connectedAccounts: true },
     });
-    // Serialize the Decimal paymentPerVideo to a plain number (audit P1-8).
+    // Serialize the Decimal money columns to plain numbers (audit P1-8).
     return NextResponse.json({
       ...updated,
       paymentPerVideo: toNumOrNull(updated.paymentPerVideo),
+      cpmRate: toNumOrNull(updated.cpmRate),
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "Update failed";

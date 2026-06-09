@@ -27,6 +27,7 @@ vi.mock("axios", async () => {
 // ── Mock Prisma ────────────────────────────────────────────────────────────
 const mockConnectedAccountFindUnique = vi.fn();
 const mockPlatformPostUpsert = vi.fn();
+const mockOverrideFindFirst = vi.fn();
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -39,11 +40,15 @@ vi.mock("@/lib/prisma", () => ({
       update: vi.fn(),
       updateMany: vi.fn(),
     },
+    creatorPaymentOverride: {
+      findFirst: (...args: unknown[]) => mockOverrideFindFirst(...args),
+    },
   },
 }));
 
 import { syncInstagramPosts } from "@/lib/sync/instagram-sync";
 import { syncTikTokPosts } from "@/lib/sync/tiktok-sync";
+import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
 
 // ── Campaign fixture helpers ───────────────────────────────────────────────
 
@@ -52,17 +57,28 @@ interface CampaignPayRateOptions {
   basePayMinViews?: number;
   viewBonuses?: { views: number; bonus: number }[] | null;
   viewBonusMode?: string;
+  cpmRate?: number | null;
+  cpmViewUnit?: number;
+  cpmCapViews?: number | null;
+  cpmTiers?: { views: number; ratePerUnit: number }[] | null;
+  brandId?: string | null;
 }
 
 function makeCampaignAccount(opts: CampaignPayRateOptions = {}) {
   return {
+    userId: "creator-1",
     campaign: {
+      brandId: opts.brandId ?? null,
       paymentPerVideo: opts.paymentPerVideo ?? 5,
       basePayMinViews: opts.basePayMinViews ?? 1000,
       viewBonuses: opts.viewBonuses !== undefined
         ? opts.viewBonuses
         : [{ views: 5000, bonus: 10 }],
       viewBonusMode: opts.viewBonusMode ?? "REPLACE",
+      cpmRate: opts.cpmRate ?? null,
+      cpmViewUnit: opts.cpmViewUnit ?? 1000,
+      cpmCapViews: opts.cpmCapViews ?? null,
+      cpmTiers: opts.cpmTiers ?? null,
     },
   };
 }
@@ -377,5 +393,175 @@ describe("syncTikTokPosts — snapshot field population", () => {
       expect(call[0].create.paymentPerVideoSnapshot).toBe(7);
       expect(call[0].update).not.toHaveProperty("paymentPerVideoSnapshot");
     }
+  });
+});
+
+// ── CPM snapshot fields ────────────────────────────────────────────────────
+
+describe("CPM snapshot population (CREATE only, like the base-pay snapshot)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockPlatformPostUpsert.mockResolvedValue({});
+    mockOverrideFindFirst.mockResolvedValue(null);
+  });
+
+  it("IG sync writes the cpm* snapshot on CREATE and never on UPDATE", async () => {
+    mockConnectedAccountFindUnique.mockResolvedValueOnce(
+      makeCampaignAccount({
+        cpmRate: 2,
+        cpmViewUnit: 1000,
+        cpmCapViews: 500_000,
+        cpmTiers: [{ views: 500_000, ratePerUnit: 1.5 }],
+      })
+    );
+    mockAxiosGet.mockResolvedValueOnce(
+      makeIGMediaResponse([{ id: "ig-cpm-1", media_type: "IMAGE" }])
+    );
+
+    await syncInstagramPosts("acct-1", "ig-user-1", "token-abc");
+
+    const upsertArg = mockPlatformPostUpsert.mock.calls[0][0];
+    expect(upsertArg.create).toMatchObject({
+      cpmRateSnapshot: 2,
+      cpmViewUnitSnapshot: 1000,
+      cpmCapViewsSnapshot: 500_000,
+    });
+    expect(upsertArg.create.cpmTiersSnapshot).toEqual([
+      { views: 500_000, ratePerUnit: 1.5 },
+    ]);
+    for (const key of [
+      "cpmRateSnapshot",
+      "cpmViewUnitSnapshot",
+      "cpmCapViewsSnapshot",
+      "cpmTiersSnapshot",
+    ]) {
+      expect(upsertArg.update).not.toHaveProperty(key);
+    }
+  });
+
+  it("TikTok sync writes the cpm* snapshot on CREATE and never on UPDATE", async () => {
+    mockConnectedAccountFindUnique.mockResolvedValueOnce(
+      makeCampaignAccount({ cpmRate: 1.25, cpmViewUnit: 100 })
+    );
+    mockAxiosPost.mockResolvedValueOnce(
+      makeTikTokVideoResponse([{ id: "tt-cpm-1" }])
+    );
+
+    await syncTikTokPosts("acct-tt-1", "token-tt-abc");
+
+    const upsertArg = mockPlatformPostUpsert.mock.calls[0][0];
+    expect(upsertArg.create.cpmRateSnapshot).toBe(1.25);
+    expect(upsertArg.create.cpmViewUnitSnapshot).toBe(100);
+    expect(upsertArg.update).not.toHaveProperty("cpmRateSnapshot");
+  });
+
+  it("no campaign → null/default cpm snapshot", async () => {
+    mockConnectedAccountFindUnique.mockResolvedValueOnce({
+      userId: "creator-1",
+      campaign: null,
+    });
+    mockAxiosGet.mockResolvedValueOnce(
+      makeIGMediaResponse([{ id: "ig-nocamp-cpm", media_type: "IMAGE" }])
+    );
+
+    await syncInstagramPosts("acct-1", "ig-user-1", "token-abc");
+
+    const upsertArg = mockPlatformPostUpsert.mock.calls[0][0];
+    expect(upsertArg.create.cpmRateSnapshot).toBeNull();
+    expect(upsertArg.create.cpmViewUnitSnapshot).toBe(1000);
+    expect(upsertArg.create.cpmCapViewsSnapshot).toBeNull();
+  });
+});
+
+// ── Per-creator override resolution at snapshot time ──────────────────────
+
+describe("loadCampaignPaySnapshot — CreatorPaymentOverride resolution", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockOverrideFindFirst.mockResolvedValue(null);
+  });
+
+  it("creator-own campaign (no brandId) NEVER queries overrides", async () => {
+    mockConnectedAccountFindUnique.mockResolvedValueOnce(
+      makeCampaignAccount({ brandId: null })
+    );
+    const snap = await loadCampaignPaySnapshot("acct-1");
+    expect(mockOverrideFindFirst).not.toHaveBeenCalled();
+    expect(snap.paymentPerVideoSnapshot).toBe(5);
+  });
+
+  it("brand campaign with NO override snapshots the campaign values", async () => {
+    mockConnectedAccountFindUnique.mockResolvedValueOnce(
+      makeCampaignAccount({ brandId: "brand-1", cpmRate: 2 })
+    );
+    const snap = await loadCampaignPaySnapshot("acct-1");
+    expect(mockOverrideFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          creatorId: "creator-1",
+          campaign: { brandId: "brand-1" },
+        },
+      }),
+    );
+    expect(snap.paymentPerVideoSnapshot).toBe(5);
+    expect(snap.cpmRateSnapshot).toBe(2);
+  });
+
+  it("override fields are resolved PER FIELD into the snapshot", async () => {
+    mockConnectedAccountFindUnique.mockResolvedValueOnce(
+      makeCampaignAccount({
+        brandId: "brand-1",
+        paymentPerVideo: 25,
+        cpmRate: 2,
+        cpmCapViews: 500_000,
+      })
+    );
+    // Brand bumped Alice's base pay + gave her a custom CPM rate; everything
+    // else (min views, bonuses, cap, unit) inherits.
+    mockOverrideFindFirst.mockResolvedValueOnce({
+      paymentPerVideo: 40,
+      basePayMinViews: null,
+      viewBonuses: null,
+      viewBonusMode: null,
+      cpmRate: 3,
+      cpmViewUnit: null,
+      cpmCapViews: null,
+      cpmTiers: null,
+    });
+
+    const snap = await loadCampaignPaySnapshot("acct-1");
+    expect(snap.paymentPerVideoSnapshot).toBe(40); // overridden
+    expect(snap.cpmRateSnapshot).toBe(3); // overridden
+    expect(snap.basePayMinViewsSnapshot).toBe(1000); // inherited
+    expect(snap.cpmCapViewsSnapshot).toBe(500_000); // inherited
+    expect(snap.viewBonusesSnapshot).toEqual([{ views: 5000, bonus: 10 }]); // inherited
+  });
+
+  it("a new post after an override change captures the override-resolved rate (IG create path)", async () => {
+    mockPlatformPostUpsert.mockResolvedValue({});
+    mockConnectedAccountFindUnique.mockResolvedValueOnce(
+      makeCampaignAccount({ brandId: "brand-1", paymentPerVideo: 25 })
+    );
+    mockOverrideFindFirst.mockResolvedValueOnce({
+      paymentPerVideo: 40,
+      basePayMinViews: null,
+      viewBonuses: null,
+      viewBonusMode: null,
+      cpmRate: null,
+      cpmViewUnit: null,
+      cpmCapViews: null,
+      cpmTiers: null,
+    });
+    mockAxiosGet.mockResolvedValueOnce(
+      makeIGMediaResponse([{ id: "ig-after-override", media_type: "IMAGE" }])
+    );
+
+    await syncInstagramPosts("acct-1", "ig-user-1", "token-abc");
+
+    const upsertArg = mockPlatformPostUpsert.mock.calls[0][0];
+    expect(upsertArg.create.paymentPerVideoSnapshot).toBe(40);
+    // And, as always, the UPDATE branch carries no snapshot fields — posts
+    // synced BEFORE the override keep their original rate (never reprice).
+    expect(upsertArg.update).not.toHaveProperty("paymentPerVideoSnapshot");
   });
 });

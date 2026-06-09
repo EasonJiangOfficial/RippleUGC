@@ -14,6 +14,11 @@ const viewBonusSchema = z.object({
   bonus: z.number().min(0),
 });
 
+const cpmTierSchema = z.object({
+  views: z.number().int().positive(),
+  ratePerUnit: z.number().min(0),
+});
+
 const patchSchema = z.object({
   name: z.string().min(1).max(120).optional(),
   description: z.string().max(2000).nullable().optional(),
@@ -25,6 +30,12 @@ const patchSchema = z.object({
   basePayMinViews: z.number().int().min(0).optional(),
   viewBonuses: z.array(viewBonusSchema).optional(),
   viewBonusMode: z.enum(["REPLACE", "ADD"]).optional(),
+  // CPM component — rate per cpmViewUnit views, optional cap + marginal
+  // tiers; composable with base pay + bonuses (lib/pay-cpm.ts).
+  cpmRate: z.number().min(0).nullable().optional(),
+  cpmViewUnit: z.number().int().positive().optional(),
+  cpmCapViews: z.number().int().min(0).nullable().optional(),
+  cpmTiers: z.array(cpmTierSchema).optional(),
   payCycleFrequency: z
     .enum(["NONE", "WEEKLY", "BIWEEKLY", "MONTHLY"])
     .nullable()
@@ -88,6 +99,7 @@ async function buildCampaignResponse(campaignId: string, brandId: string) {
   return {
     ...campaign,
     paymentPerVideo: toNumOrNull(campaign.paymentPerVideo),
+    cpmRate: toNumOrNull(campaign.cpmRate),
     creatorCount,
     publishedPostCount,
     totalViews: viewAgg._sum.viewCount ?? 0,
@@ -149,6 +161,11 @@ export async function PATCH(req: NextRequest) {
     );
   if (data.viewBonusMode !== undefined)
     updateData.viewBonusMode = data.viewBonusMode;
+  if (data.cpmRate !== undefined) updateData.cpmRate = data.cpmRate;
+  if (data.cpmViewUnit !== undefined) updateData.cpmViewUnit = data.cpmViewUnit;
+  if (data.cpmCapViews !== undefined) updateData.cpmCapViews = data.cpmCapViews;
+  if (data.cpmTiers !== undefined)
+    updateData.cpmTiers = [...data.cpmTiers].sort((a, b) => a.views - b.views);
   if (data.payCycleFrequency !== undefined) {
     updateData.payCycleFrequency =
       data.payCycleFrequency === "NONE" ? null : data.payCycleFrequency;
@@ -220,6 +237,10 @@ export async function PATCH(req: NextRequest) {
     "basePayMinViews",
     "viewBonuses",
     "viewBonusMode",
+    "cpmRate",
+    "cpmViewUnit",
+    "cpmCapViews",
+    "cpmTiers",
     "payCycleFrequency",
     "defaultHashtags",
     "dailyVideos",

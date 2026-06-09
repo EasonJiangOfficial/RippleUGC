@@ -8,23 +8,34 @@
  *
  * The canonical model (do NOT diverge from it):
  *   - A video is paid ONCE, on its best (most-viewed) platform.
- *   - Base pay is per-video, gated by that video's min-views threshold.
- *   - excludeFromEarnings → the whole video earns $0 and its views do NOT
- *     count toward the bonus aggregate.
- *   - manualEarningsOverride wins for that video (no base/bonus on it) but its
- *     views STILL count toward the aggregate.
- *   - The bonus is ONE tier applied against the creator's AGGREGATE
- *     non-excluded best-platform views for the whole period — never per-video.
+ *   - A deal COMPOSES any subset of three components (mix-and-match):
+ *       1. BASE pay — per-video, gated by that video's min-views threshold.
+ *       2. CPM — per-video: the video's best-platform views run through the
+ *          piecewise schedule in lib/pay-cpm.ts (rate per view-unit,
+ *          optional cap, optional marginal tiers). NOT gated by min-views —
+ *          CPM already scales with views by construction.
+ *       3. VIEW BONUSES — ONE aggregate tier matched on the creator's summed
+ *          non-excluded best-platform views for the whole period — never
+ *          per-video.
+ *   - excludeFromEarnings → the whole video earns $0 (no base, no CPM) and
+ *     its views do NOT count toward the bonus aggregate.
+ *   - manualEarningsOverride wins for that video (no base/CPM/bonus on it)
+ *     but its views STILL count toward the aggregate.
  *   - The bonus-tier TABLE is snapshotted deterministically from the
  *     chronologically-latest non-excluded video (the "latest deal").
- *   - REPLACE mode: totalPay = max(baseSum, aggregateBonus) + overrideSum.
- *     STACK  mode: totalPay = baseSum + aggregateBonus + overrideSum.
+ *   - REPLACE/ADD semantics — REPLACE replaces BASE PAY ONLY:
+ *       REPLACE: totalPay = max(baseSum, aggregateBonus) + cpmSum + overrideSum
+ *       STACK:   totalPay = baseSum + aggregateBonus + cpmSum + overrideSum
+ *     A bonus NEVER erases CPM earnings: the max() comparison is strictly
+ *     between the base-pay sum and the bonus; the CPM sum rides on top in
+ *     BOTH modes. (Pinned by lib/__tests__/pay-aggregate.test.ts.)
  *
  * Money stays in Prisma.Decimal end-to-end (no float drift); callers collapse
  * to plain numbers at the API boundary with lib/money toNum.
  */
 import { Prisma } from "@prisma/client";
-import { toNum } from "@/lib/money";
+import { toNum, toNumOrNull } from "@/lib/money";
+import { computeCpmPay, sanitizeCpmTiers, type CpmTier } from "@/lib/pay-cpm";
 
 export interface ViewBonus {
   views: number;
@@ -36,6 +47,11 @@ export interface ResolvedRate {
   basePayMinViews: number;
   viewBonuses: ViewBonus[];
   viewBonusMode: string;
+  /** CPM component — null rate + empty tiers = no CPM on this deal. */
+  cpmRatePerUnit: number | null;
+  cpmViewUnit: number;
+  cpmCapViews: number | null;
+  cpmTiers: CpmTier[];
 }
 
 /** The campaign's CURRENT rate, used when a row carries no snapshot. */
@@ -44,6 +60,10 @@ export interface FallbackRate {
   basePayMinViews: number;
   viewBonuses: ViewBonus[];
   viewBonusMode: string;
+  cpmRatePerUnit: number | null;
+  cpmViewUnit: number;
+  cpmCapViews: number | null;
+  cpmTiers: CpmTier[];
 }
 
 /** The snapshot columns a PlatformPost row carries from sync time. */
@@ -52,6 +72,10 @@ export interface RateSnapshotRow {
   basePayMinViewsSnapshot: number;
   viewBonusesSnapshot: Prisma.JsonValue | null;
   viewBonusModeSnapshot: string;
+  cpmRateSnapshot: Prisma.Decimal | null;
+  cpmViewUnitSnapshot: number;
+  cpmCapViewsSnapshot: number | null;
+  cpmTiersSnapshot: Prisma.JsonValue | null;
 }
 
 /**
@@ -59,6 +83,10 @@ export interface RateSnapshotRow {
  * falling back to the campaign's current rate when the row has no snapshot
  * (legacy posts) or is missing. Each row keeps the rate active when it synced,
  * so a mid-cycle rate change applies only to posts after it.
+ *
+ * "Has a snapshot" = ANY pay component was captured at sync time (base pay,
+ * bonuses, OR a CPM rate/tier schedule) — a CPM-only deal must not fall back
+ * to the campaign's current rate.
  */
 export function resolveRowRate(
   row: RateSnapshotRow | undefined,
@@ -66,16 +94,29 @@ export function resolveRowRate(
 ): ResolvedRate {
   if (row) {
     const bonuses = (row.viewBonusesSnapshot as ViewBonus[] | null) ?? null;
+    // `?? null` everywhere: a row shape minted before the CPM columns (or a
+    // narrower select) reads them as undefined — that must mean "no CPM
+    // snapshot", never "has a snapshot".
+    const cpmRateSnapshot = row.cpmRateSnapshot ?? null;
+    const cpmTiers = sanitizeCpmTiers(
+      (row.cpmTiersSnapshot as CpmTier[] | null) ?? null,
+    );
     const hasSnapshot =
       row.paymentPerVideoSnapshot !== null ||
-      (bonuses !== null && bonuses.length > 0);
+      (bonuses !== null && bonuses.length > 0) ||
+      cpmRateSnapshot !== null ||
+      cpmTiers.length > 0;
     if (hasSnapshot) {
       return {
-        // Decimal snapshot column → plain number for this single rate.
+        // Decimal snapshot columns → plain numbers for this single rate.
         paymentPerVideo: toNum(row.paymentPerVideoSnapshot),
         basePayMinViews: row.basePayMinViewsSnapshot,
         viewBonuses: bonuses ?? [],
         viewBonusMode: row.viewBonusModeSnapshot,
+        cpmRatePerUnit: toNumOrNull(cpmRateSnapshot),
+        cpmViewUnit: row.cpmViewUnitSnapshot ?? 1000,
+        cpmCapViews: row.cpmCapViewsSnapshot ?? null,
+        cpmTiers,
       };
     }
   }
@@ -84,7 +125,31 @@ export function resolveRowRate(
     basePayMinViews: fallback.basePayMinViews,
     viewBonuses: fallback.viewBonuses,
     viewBonusMode: fallback.viewBonusMode,
+    cpmRatePerUnit: fallback.cpmRatePerUnit,
+    cpmViewUnit: fallback.cpmViewUnit,
+    cpmCapViews: fallback.cpmCapViews,
+    cpmTiers: fallback.cpmTiers,
   };
+}
+
+/**
+ * The CPM earnings for one video under a resolved rate. Thin adapter over
+ * lib/pay-cpm computeCpmPay so every caller maps ResolvedRate → CpmSchedule
+ * identically. Returns whole-cent Decimal (0 when the deal has no CPM).
+ */
+export function cpmPayForRate(
+  views: number,
+  rate: Pick<
+    ResolvedRate,
+    "cpmRatePerUnit" | "cpmViewUnit" | "cpmCapViews" | "cpmTiers"
+  >,
+): Prisma.Decimal {
+  return computeCpmPay(views, {
+    ratePerUnit: rate.cpmRatePerUnit,
+    viewUnit: rate.cpmViewUnit,
+    capViews: rate.cpmCapViews,
+    tiers: rate.cpmTiers,
+  });
 }
 
 /**
@@ -119,14 +184,19 @@ export interface AggregatePayResult {
   basePaySum: Prisma.Decimal;
   /** Sum of manual overrides. */
   overrideSum: Prisma.Decimal;
+  /** Sum of per-video CPM earnings (non-excluded, non-override videos). */
+  cpmPay: Prisma.Decimal;
   /** The ONE aggregate bonus matched on totalViews. */
   bonusPay: Prisma.Decimal;
   /**
    * basePay reported to clients = basePaySum + overrideSum (override pay rides
-   * on the base line, matching PayCycleEntry.basePay).
+   * on the base line, matching PayCycleEntry.basePay). CPM is its OWN line.
    */
   basePay: Prisma.Decimal;
-  /** REPLACE→max(baseSum,bonus)+overrideSum; STACK→baseSum+bonus+overrideSum. */
+  /**
+   * REPLACE→max(baseSum,bonus)+cpm+overrideSum;
+   * STACK →baseSum+bonus+cpm+overrideSum.
+   */
   totalPay: Prisma.Decimal;
   /** The deterministically-chosen bonus-tier table for the period. */
   bonusTiers: ViewBonus[];
@@ -147,6 +217,7 @@ export function computeAggregatePay(
   let totalViews = 0;
   let overrideSum = new Prisma.Decimal(0);
   let basePaySum = new Prisma.Decimal(0);
+  let cpmSum = new Prisma.Decimal(0);
 
   // The cycle's bonus-tier table is snapshotted DETERMINISTICALLY from the
   // chronologically-latest non-excluded video (the "latest deal"). Rows with a
@@ -178,6 +249,7 @@ export function computeAggregatePay(
     }
 
     // A manual override sets this video's pay; its views still aggregate.
+    // No base pay AND no CPM on an overridden video — the override IS its pay.
     if (video.override !== null) {
       overrideSum = overrideSum.plus(video.override);
       continue;
@@ -187,6 +259,10 @@ export function computeAggregatePay(
       qualifiedVideoCount += 1;
       basePaySum = basePaySum.plus(video.rate.paymentPerVideo);
     }
+
+    // CPM is per-video on best-platform views — NOT gated by min-views (it
+    // already scales with views) and NEVER part of the REPLACE comparison.
+    cpmSum = cpmSum.plus(cpmPayForRate(video.bestViews, video.rate));
   }
 
   // ONE aggregate bonus matched on the summed best-platform views.
@@ -199,7 +275,9 @@ export function computeAggregatePay(
     }
   }
 
-  const calcTotalPay =
+  // REPLACE replaces BASE PAY ONLY — the max() is strictly base-vs-bonus;
+  // CPM earnings ride on top in both modes (see module docstring).
+  const baseAndBonus =
     bonusMode === "REPLACE"
       ? Prisma.Decimal.max(basePaySum, bonusPay)
       : basePaySum.plus(bonusPay);
@@ -210,9 +288,10 @@ export function computeAggregatePay(
     totalViews,
     basePaySum,
     overrideSum,
+    cpmPay: cpmSum,
     bonusPay,
     basePay: basePaySum.plus(overrideSum),
-    totalPay: calcTotalPay.plus(overrideSum),
+    totalPay: baseAndBonus.plus(cpmSum).plus(overrideSum),
     bonusTiers,
     bonusMode,
   };

@@ -576,11 +576,9 @@ export const postForMeProvider: PostingProvider = {
             shareCount: metrics.shareCount,
             savedCount: metrics.savedCount,
             postedAt,
-            // Pay-rate snapshot — CREATE only (cross-feature P0-1).
-            paymentPerVideoSnapshot: paySnapshot.paymentPerVideoSnapshot,
-            basePayMinViewsSnapshot: paySnapshot.basePayMinViewsSnapshot,
-            viewBonusesSnapshot: paySnapshot.viewBonusesSnapshot,
-            viewBonusModeSnapshot: paySnapshot.viewBonusModeSnapshot,
+            // Pay-rate snapshot — CREATE only (cross-feature P0-1). Spread
+            // covers ALL snapshot columns (base pay, bonuses, CPM).
+            ...paySnapshot,
           },
           update: {
             caption: item.caption ?? null,

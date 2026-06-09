@@ -20,15 +20,17 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
-import { toNum, roundCents } from "@/lib/money";
+import { toNum, toNumOrNull, roundCents } from "@/lib/money";
 import { getOrCreateBrandCampaign } from "@/lib/brand-campaign";
 import {
   resolveRowRate,
   computeAggregatePay,
+  cpmPayForRate,
   type ViewBonus,
   type FallbackRate,
   type AggregateVideoInput,
 } from "@/lib/pay-aggregate";
+import { sanitizeCpmTiers, type CpmTier } from "@/lib/pay-cpm";
 
 interface VideoBreakdownRow {
   // For a cross-platform group this is the UnifiedVideo id; for a standalone
@@ -57,8 +59,12 @@ interface VideoBreakdownRow {
   // 0 and is kept only for response-shape back-compat.
   basePay: number;
   bonusPay: number;
-  // This video's own contribution: the override amount, or the gated base pay.
-  // Does NOT include the shared aggregate bonus.
+  // Per-video CPM earnings (this video's best-platform views through its
+  // snapshotted CPM schedule). 0 when the deal has no CPM component or the
+  // video is excluded / manually overridden.
+  cpmPay: number;
+  // This video's own contribution: the override amount, or gated base pay +
+  // CPM. Does NOT include the shared aggregate bonus.
   totalPay: number;
 }
 
@@ -85,12 +91,18 @@ export async function GET(_req: NextRequest, { params }: Params) {
   const campaign = await getOrCreateBrandCampaign(brandId!);
 
   // Fallback rate config (current campaign rate) — used when a row carries no
-  // pay-rate snapshot (legacy posts) or for bonus tiers.
+  // pay-rate snapshot (legacy posts) or for bonus tiers. Per-creator
+  // overrides apply at SNAPSHOT time (lib/sync/campaign-pay-snapshot.ts), so
+  // rows synced after an override change already carry the resolved values.
   const fallbackRate: FallbackRate = {
     paymentPerVideo: toNum(campaign.paymentPerVideo),
     basePayMinViews: campaign.basePayMinViews,
     viewBonuses: (campaign.viewBonuses as ViewBonus[] | null) ?? [],
     viewBonusMode: campaign.viewBonusMode,
+    cpmRatePerUnit: toNumOrNull(campaign.cpmRate ?? null),
+    cpmViewUnit: campaign.cpmViewUnit ?? 1000,
+    cpmCapViews: campaign.cpmCapViews ?? null,
+    cpmTiers: sanitizeCpmTiers((campaign.cpmTiers as CpmTier[] | null) ?? null),
   };
 
   // Only posts on accounts that belong to THIS creator AND THIS brand's
@@ -113,6 +125,10 @@ export async function GET(_req: NextRequest, { params }: Params) {
       basePayMinViewsSnapshot: true,
       viewBonusesSnapshot: true,
       viewBonusModeSnapshot: true,
+      cpmRateSnapshot: true,
+      cpmViewUnitSnapshot: true,
+      cpmCapViewsSnapshot: true,
+      cpmTiersSnapshot: true,
       manualEarningsOverride: true,
       unifiedVideoLink: { select: { unifiedVideoId: true } },
     },
@@ -160,15 +176,21 @@ export async function GET(_req: NextRequest, { params }: Params) {
     });
 
     // This video's OWN contribution (no aggregate bonus): the override amount,
-    // or the gated per-video base pay. Excluded → $0.
+    // or gated per-video base pay + per-video CPM. Excluded → $0. Matches
+    // computeAggregatePay exactly (override wins → no base/CPM; CPM is not
+    // gated by min-views).
     let basePay = new Prisma.Decimal(0);
+    let cpmPay = new Prisma.Decimal(0);
     let videoTotal = new Prisma.Decimal(0);
     if (!excluded) {
       if (override !== null) {
         videoTotal = override;
-      } else if (best.viewCount >= rate.basePayMinViews) {
-        basePay = new Prisma.Decimal(rate.paymentPerVideo);
-        videoTotal = basePay;
+      } else {
+        if (best.viewCount >= rate.basePayMinViews) {
+          basePay = new Prisma.Decimal(rate.paymentPerVideo);
+        }
+        cpmPay = cpmPayForRate(best.viewCount, rate);
+        videoTotal = basePay.plus(cpmPay);
       }
     }
 
@@ -193,6 +215,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
       basePay: roundCents(toNum(basePay)),
       // The view bonus is aggregate, never per-video — see `bonus` below.
       bonusPay: 0,
+      cpmPay: roundCents(toNum(cpmPay)),
       totalPay: roundCents(toNum(videoTotal)),
     });
   }
@@ -218,10 +241,17 @@ export async function GET(_req: NextRequest, { params }: Params) {
       basePay: roundCents(toNum(agg.basePay)),
       totalViews: agg.totalViews,
     },
+    // The creator-level CPM total (sum of per-video CPM lines) so the UI can
+    // reconcile: Σ video.totalPay + bonus = totalEarnings in both modes.
+    cpm: { amount: roundCents(toNum(agg.cpmPay)) },
     rate: {
       paymentPerVideo: toNum(campaign.paymentPerVideo),
       basePayMinViews: campaign.basePayMinViews,
       viewBonusMode: campaign.viewBonusMode,
+      cpmRate: toNumOrNull(campaign.cpmRate ?? null),
+      cpmViewUnit: campaign.cpmViewUnit ?? 1000,
+      cpmCapViews: campaign.cpmCapViews ?? null,
+      cpmTiers: sanitizeCpmTiers((campaign.cpmTiers as CpmTier[] | null) ?? null),
       currency: "USD",
     },
   });

@@ -268,3 +268,62 @@ describe("calcDashboardEarningsWithOverrides", () => {
     expect(calcDashboardEarningsWithOverrides(posts, map)).toBe(0);
   });
 });
+
+describe("calcDashboardEarnings — CPM component", () => {
+  it("CPM-only campaign pays per view block", () => {
+    const posts = [makePost("acct1", 50_000)];
+    const config = makeConfig({
+      paymentPerVideo: 0,
+      cpmRate: 2,
+      cpmViewUnit: 1000,
+    });
+    expect(calcDashboardEarnings(posts, new Map([["acct1", config]]))).toBe(100);
+  });
+
+  it("base + CPM + bonus: REPLACE replaces BASE only, CPM rides on top", () => {
+    const posts = [makePost("acct1", 120_000)];
+    const config = makeConfig({
+      paymentPerVideo: 25,
+      viewBonuses: [{ views: 100_000, bonus: 100 }],
+      viewBonusMode: "REPLACE",
+      cpmRate: 2,
+      cpmViewUnit: 1000,
+    });
+    // max(25, 100) + 240 = 340
+    expect(calcDashboardEarnings(posts, new Map([["acct1", config]]))).toBe(340);
+  });
+
+  it("CPM uses the MAX views of a cross-platform group (dedup), not the sum", () => {
+    const posts = [
+      makePost("acct1", 30_000, "uv1"),
+      makePost("acct1", 50_000, "uv1"),
+    ];
+    const config = makeConfig({ paymentPerVideo: 0, cpmRate: 2, cpmViewUnit: 1000 });
+    // 50k (max) × $2/1k = 100 — not 160 on the 80k sum.
+    expect(calcDashboardEarnings(posts, new Map([["acct1", config]]))).toBe(100);
+  });
+
+  it("CPM respects the cap and view unit ≠ 1000", () => {
+    const posts = [makePost("acct1", 700_000)];
+    const config = makeConfig({
+      paymentPerVideo: 0,
+      cpmRate: 0.2,
+      cpmViewUnit: 100,
+      cpmCapViews: 500_000,
+    });
+    // 500k capped × $0.20/100 = $1000.
+    expect(calcDashboardEarnings(posts, new Map([["acct1", config]]))).toBe(1000);
+  });
+
+  it("no float drift on $2 × 333,333 views", () => {
+    const posts = [makePost("acct1", 333_333)];
+    const config = makeConfig({ paymentPerVideo: 0, cpmRate: 2, cpmViewUnit: 1000 });
+    expect(calcDashboardEarnings(posts, new Map([["acct1", config]]))).toBe(666.67);
+  });
+
+  it("configs without cpm fields keep their exact pre-CPM numbers", () => {
+    const posts = [makePost("acct1", 100_000)];
+    const config = makeConfig({ paymentPerVideo: 30 });
+    expect(calcDashboardEarnings(posts, new Map([["acct1", config]]))).toBe(30);
+  });
+});

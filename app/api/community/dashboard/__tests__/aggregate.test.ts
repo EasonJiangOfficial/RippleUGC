@@ -353,7 +353,11 @@ describe("aggregateMemberEarnings · all-posts, current campaign rate", () => {
     await aggregateMemberEarnings(["A", "B"]);
     const where = mocks.prisma.campaign.findMany.mock.calls[0][0].where;
     expect(where.userId.in).toEqual(["A", "B"]);
-    expect(where.paymentPerVideo).toEqual({ not: null });
+    // "Paying campaign" = base pay-per-video OR a CPM rate is configured.
+    expect(where.OR).toEqual([
+      { paymentPerVideo: { not: null } },
+      { cpmRate: { not: null } },
+    ]);
   });
 
   it("short-circuits (no PlatformPost query) when the members have no paying campaigns", async () => {

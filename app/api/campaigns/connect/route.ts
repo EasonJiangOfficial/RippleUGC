@@ -91,6 +91,10 @@ export async function POST(req: NextRequest) {
         brandId: campaign.brandId,
         paymentPerVideo: campaign.paymentPerVideo,
         viewBonuses: campaign.viewBonuses ?? Prisma.JsonNull,
+        cpmRate: campaign.cpmRate,
+        cpmViewUnit: campaign.cpmViewUnit,
+        cpmCapViews: campaign.cpmCapViews,
+        cpmTiers: campaign.cpmTiers ?? Prisma.JsonNull,
       },
     });
 
@@ -140,6 +144,10 @@ export async function POST(req: NextRequest) {
       brandId: campaign.brandId,
       paymentPerVideo: campaign.paymentPerVideo,
       viewBonuses: campaign.viewBonuses ?? Prisma.JsonNull,
+      cpmRate: campaign.cpmRate,
+      cpmViewUnit: campaign.cpmViewUnit,
+      cpmCapViews: campaign.cpmCapViews,
+      cpmTiers: campaign.cpmTiers ?? Prisma.JsonNull,
     },
   });
 
