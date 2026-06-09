@@ -19,6 +19,7 @@
  */
 
 import { WARMUP_FEATURE_ENABLED } from "@/lib/feature-flags";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
 /** The minimal account shape the warmup-eligibility predicate needs. */
 export interface WarmupEligibleAccountInput {
@@ -102,4 +103,28 @@ export function showCancelWarmupButton({
     new Date(scheduledAt) > now &&
     !warmupCancelled
   );
+}
+
+/**
+ * Brand-sponsored campaign predicate — a GENERAL helper (NOT warmup-specific;
+ * the warmup feature above is shelved). Used by the campaign leaderboard, the
+ * brand dashboard, and the Auto Feedback gate to decide whether a campaign is a
+ * real brand-sponsored one. Kept in this module so those importers stay stable.
+ *
+ * Brand-sponsored ⇔ `brandId != null` AND the brand's `orgType !== "COMMUNITY"`.
+ * FAIL-CLOSED: if the brand relation/orgType isn't loaded we can't prove it's a
+ * non-community brand, so deny (callers MUST select campaign.brand.orgType).
+ */
+export interface BrandSponsoredCampaignInput {
+  readonly brandId?: string | null;
+  readonly brand?: { readonly orgType?: string | null } | null;
+}
+
+export function isBrandSponsoredCampaign(
+  campaign: BrandSponsoredCampaignInput | null | undefined,
+): boolean {
+  if (!campaign || campaign.brandId == null || campaign.brand?.orgType == null) {
+    return false;
+  }
+  return campaign.brand.orgType !== COMMUNITY_ORG_TYPE;
 }
