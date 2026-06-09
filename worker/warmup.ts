@@ -41,7 +41,6 @@ import {
 } from "@/lib/alerts/wrappers";
 import { ALERT_SOURCES } from "@/lib/alerts/registry";
 import { canCreateWarmupSession } from "@/lib/plan";
-import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
 
 // ─── Browser driver selection ────────────────────────────────────────────────
 //
@@ -179,29 +178,11 @@ const warmupWorker = new Worker<WarmupJobData>(
         autoWarmup: true,
         proxyUrl: true,
         fingerprintSeed: true,
-        // Brand-only gate: the account's campaign + brand orgType determine
-        // whether warmup is allowed at all (see isBrandSponsoredCampaign).
-        campaign: {
-          select: {
-            brandId: true,
-            brand: { select: { orgType: true } },
-          },
-        },
       },
     });
 
     if (!account?.autoWarmup) {
       console.log(`[warmup-worker] @${username} autoWarmup disabled — skipping`);
-      return;
-    }
-
-    // Brand-only (defense-in-depth): even if a job was enqueued, never warm up
-    // an account that isn't on a brand-sponsored campaign. An own-campaign or
-    // community account with a stale autoWarmup=true is skipped here.
-    if (!isBrandSponsoredCampaign(account.campaign)) {
-      console.log(
-        `[warmup-worker] @${username} not on a brand-sponsored campaign — skipping`,
-      );
       return;
     }
 

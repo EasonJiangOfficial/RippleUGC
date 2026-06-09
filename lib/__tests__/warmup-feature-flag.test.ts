@@ -19,9 +19,6 @@ const fullyEligible: WarmupEligibleAccountInput = {
   autoWarmup: true,
   browserCookies: "enc-cookies",
   platform: "INSTAGRAM",
-  // On a brand-sponsored campaign — so the ONLY thing keeping it ineligible in
-  // these tests is the kill-switch, not the brand-only gate.
-  campaign: { brandId: "brand_1", brand: { orgType: "BRAND" } },
 };
 
 describe("warmup kill switch (WARMUP_FEATURE_ENABLED=false)", () => {

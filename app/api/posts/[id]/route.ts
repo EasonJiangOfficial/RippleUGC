@@ -1172,9 +1172,6 @@ export async function PATCH(req: NextRequest, { params }: Params) {
             autoWarmup: true,
             browserCookies: { not: null },
             platform: { in: ["INSTAGRAM", "TIKTOK"] },
-            // Brand-sponsored only: a reschedule must not keep warmup alive for
-            // an own/community-campaign account (Codex).
-            campaign: { brandId: { not: null }, brand: { orgType: { not: "COMMUNITY" } } },
           },
         },
       });

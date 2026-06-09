@@ -31,7 +31,7 @@ export const PRICING: Record<"pro" | "max", TierDisplayPrice> = {
  * Earning-potential estimate shown on the pricing cards + landing page.
  *
  * Model (confirmed by product — "reinvest saved time"):
- *   RippleUGC automates upload + account warm-up + cross-platform posting,
+ *   RippleUGC automates upload + cross-platform posting,
  *   saving ~15 min per video. Filming + editing a video takes ~under an hour.
  *   The time you save is reinvested into producing MORE videos, each paying
  *   ~$40 (a realistic entry UGC rate).
@@ -44,7 +44,7 @@ export const PRICING: Record<"pro" | "max", TierDisplayPrice> = {
 export const EARNINGS_ASSUMPTIONS = {
   videosPerBrandPerDay: 3,
   filmMinutesPerVideo: 54,
-  /** Upload + warm-up + cross-posting time RippleUGC removes per video. */
+  /** Upload + cross-posting time RippleUGC removes per video. */
   minutesSavedPerVideo: 15,
   payPerVideo: 20,
   daysPerMonth: 30,
