@@ -405,6 +405,11 @@ function BrandTopVideos({ initialVideos, fetchTopVideos }: BrandTopVideosProps) 
   // `all` first page comes from the payload, so skip the redundant mount fetch.
   const isInitialAll = useRef(true);
   const requestIdRef = useRef(0);
+  // Identity of the last-applied seed. Lets the reconcile effect below tell a
+  // genuine parent refetch (new `initialVideos` reference) apart from an
+  // ordinary re-render that re-passes the SAME seed — so a "Show more"-appended
+  // page is never wiped just because the parent re-rendered.
+  const seedRef = useRef<readonly TopVideo[]>(initialVideos);
 
   const customReady = Boolean(customStart && customEnd);
 
@@ -474,6 +479,37 @@ function BrandTopVideos({ initialVideos, fetchTopVideos }: BrandTopVideosProps) 
     // not on every cursor mutation (which `load` closes over).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [range, customStart, customEnd]);
+
+  // Reconcile when the PARENT hands down a NEW seed. The dashboard bakes page 0
+  // of the default (all-time) range into `content.topVideos`; on a refresh or a
+  // 30d/90d trend-window reload the parent refetches and passes a fresh
+  // `initialVideos` reference. Without this, the grid + cursor would stay frozen
+  // on the old seed while every other chart updated. Keyed on the seed's
+  // IDENTITY, not its contents — so a same-seed re-render after "Show more" does
+  // NOT clobber the appended page (that only happens on a real new reference).
+  useEffect(() => {
+    // Mount run, or a re-render that re-passed the same seed → nothing to do.
+    if (initialVideos === seedRef.current) return;
+    seedRef.current = initialVideos;
+    // Discard any in-flight range/append load from the OLD seed: bumping the
+    // request id makes its resolve fail the `reqId === requestIdRef.current`
+    // guard in `load`, so it can't overwrite the fresh seed.
+    requestIdRef.current++;
+    // The new seed IS page 0 of the default range, so re-arm the mount guard:
+    // resetting `range` to "all" (below) must reuse this seed, not refetch it.
+    isInitialAll.current = true;
+    setVideos([...initialVideos]);
+    setNextOffset(initialVideos.length > 0 ? initialVideos.length : null);
+    setTotal(null);
+    setError("");
+    setAppendError("");
+    setIsLoading(false);
+    setRange("all");
+    setCustomStart("");
+    setCustomEnd("");
+    // Identity-keyed on `initialVideos` only — the setters are stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialVideos]);
 
   const showCount = videos.length;
   const subtitle =

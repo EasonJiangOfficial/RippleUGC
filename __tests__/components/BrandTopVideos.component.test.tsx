@@ -367,6 +367,100 @@ describe("ContentSection · brand interactive Top Videos", () => {
     expect(screen.queryByText("append-failed")).toBeNull();
     expect(screen.queryByText("Show more")).toBeNull();
   });
+
+  it("reconciles when the PARENT passes a NEW seed: grid shows the new videos and the cursor resets", async () => {
+    // Bugbot guard: a dashboard refresh / trend-window reload refetches and hands
+    // down a fresh `content.topVideos`. The grid must swap to the new seed (not
+    // stay frozen on the stale one) and the pagination cursor must reset to the
+    // new page 0 — without the default "all" view firing a redundant fetch.
+    const fetcher = vi.fn<FetchTopVideos>(async ({ offset }) =>
+      // The reconciled "all" seed has 1 video, so the first "Show more" probes
+      // offset 1 against the NEW dataset.
+      offset === 0
+        ? page([video("fresh-a")], 1, 2)
+        : page([video("fresh-b")], null, 2),
+    );
+
+    const stale = content([video("stale-a"), video("stale-b")]);
+    const { rerender } = render(
+      <ContentSection
+        content={stale}
+        variant="brand"
+        onFetchTopVideos={fetcher}
+      />,
+    );
+    // Old seed on screen, no fetch yet (all-time reuses the payload).
+    expect(getCaption("stale-a")).toBeInTheDocument();
+    expect(getCaption("stale-b")).toBeInTheDocument();
+    expect(fetcher).not.toHaveBeenCalled();
+
+    // Parent refetch → a brand-new `content` object with a brand-new topVideos
+    // array reference (a single-item fresh page 0).
+    const fresh = content([video("fresh-a")]);
+    rerender(
+      <ContentSection
+        content={fresh}
+        variant="brand"
+        onFetchTopVideos={fetcher}
+      />,
+    );
+
+    // Grid swapped to the new seed; the stale videos are gone.
+    expect(await findCaption("fresh-a")).toBeInTheDocument();
+    expect(queryCaption("stale-a")).toBeNull();
+    expect(queryCaption("stale-b")).toBeNull();
+    // Still no fetch — the reconciled seed IS the default page 0 (mount-guard re-armed).
+    expect(fetcher).not.toHaveBeenCalled();
+
+    // The cursor reset to the new seed's length: "Show more" now probes offset 1
+    // and appends from the FRESH dataset (proving the cursor wasn't left stale).
+    fireEvent.click(await screen.findByText("Show more"));
+    await waitFor(() =>
+      expect(fetcher).toHaveBeenCalledWith(
+        expect.objectContaining({ offset: 1, range: "all" }),
+      ),
+    );
+    expect(await findCaption("fresh-b")).toBeInTheDocument();
+    expect(getCaption("fresh-a")).toBeInTheDocument();
+  });
+
+  it('a same-seed re-render after "Show more" does NOT wipe the appended page', async () => {
+    // The reconcile must key on the seed's IDENTITY, not run on every re-render —
+    // otherwise an ordinary parent re-render (same `topVideos` reference) would
+    // clobber a page the user just appended via "Show more".
+    const fetcher = vi.fn<FetchTopVideos>(async ({ offset }) =>
+      offset === 0 ? page([video("p0")], 1, 2) : page([video("p1")], null, 2),
+    );
+
+    // Hold a STABLE content reference so a re-render passes the SAME seed identity.
+    const stable = content([video("p0")]);
+    const { rerender } = render(
+      <ContentSection
+        content={stable}
+        variant="brand"
+        onFetchTopVideos={fetcher}
+      />,
+    );
+
+    // Append the next page.
+    fireEvent.click(await screen.findByText("Show more"));
+    expect(await findCaption("p1")).toBeInTheDocument();
+    expect(getCaption("p0")).toBeInTheDocument();
+
+    // Parent re-renders with the SAME content (e.g. an unrelated state change).
+    rerender(
+      <ContentSection
+        content={stable}
+        variant="brand"
+        onFetchTopVideos={fetcher}
+      />,
+    );
+
+    // The appended page survives — the reconcile did NOT reset to page 0.
+    expect(getCaption("p0")).toBeInTheDocument();
+    expect(getCaption("p1")).toBeInTheDocument();
+    expect(screen.queryByText("Show more")).toBeNull();
+  });
 });
 
 describe("ContentSection · community + un-wired brand UNCHANGED", () => {
