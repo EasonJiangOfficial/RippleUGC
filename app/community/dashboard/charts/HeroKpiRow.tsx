@@ -24,13 +24,21 @@ import {
 interface HeroKpiRowProps {
   hero: HeroKpis;
   /**
-   * BRAND-only: when true, append a fifth "CPM" tile (Total Paid ÷ Views ×
-   * 1000) after Earnings. Omitted/false on the community dashboard so its hero
-   * row stays the four money-free-framed KPIs, byte-for-byte unchanged. The CPM
-   * is derived from the hero's own `totalEarnings`/`totalViews` so it always
-   * reconciles with the Earnings + Views tiles beside it.
+   * BRAND-only: when true, append a "CPM" tile (Total Paid ÷ Views × 1000).
+   * Omitted/false on the community dashboard so its hero row stays the four
+   * money-free-framed KPIs, byte-for-byte unchanged. The CPM is derived from
+   * the hero's own `totalEarnings`/`totalViews` so it always reconciles with
+   * the Views tile beside it.
    */
   showCpm?: boolean;
+  /**
+   * BRAND-only: when true, drop the "Earnings" tile. On a brand dashboard
+   * that number is the brand's accrued SPEND — surfaced as "Total Paid" on
+   * the creators table and the payments page — and showing it as "Earnings"
+   * here read as nonsense to brands (owner feedback). The community
+   * dashboard never sets this (members' earnings ARE the story there).
+   */
+  hideEarnings?: boolean;
 }
 
 interface KpiSpec {
@@ -46,7 +54,11 @@ interface KpiSpec {
   caption?: string;
 }
 
-export function HeroKpiRow({ hero, showCpm = false }: HeroKpiRowProps) {
+export function HeroKpiRow({
+  hero,
+  showCpm = false,
+  hideEarnings = false,
+}: HeroKpiRowProps) {
   const cards: KpiSpec[] = [
     {
       label: "Members",
@@ -69,18 +81,23 @@ export function HeroKpiRow({ hero, showCpm = false }: HeroKpiRowProps) {
       icon: Eye,
       accent: ACCENT.views,
     },
-    {
+  ];
+
+  // Community keeps the Earnings tile; a brand hides it (its spend is framed
+  // as "Total Paid" on the creators table / payments page instead).
+  if (!hideEarnings) {
+    cards.push({
       label: "Earnings",
       value: fmtCurrency(hero.totalEarnings),
       delta: hero.deltas.earnings,
       icon: DollarSign,
       accent: ACCENT.earnings,
-    },
-  ];
+    });
+  }
 
-  // BRAND-only fifth tile: CPM = Total Paid ÷ Views × 1000 (cost to reach 1,000
-  // views). Derived from the hero's own totals so it reconciles with Earnings +
-  // Views; "—" when there are no views (cpm() returns null).
+  // BRAND-only tile: CPM = Total Paid ÷ Views × 1000 (cost to reach 1,000
+  // views). Derived from the hero's own totals so it reconciles with the
+  // Views tile; "—" when there are no views (cpm() returns null).
   if (showCpm) {
     cards.push({
       label: "CPM",
@@ -92,8 +109,8 @@ export function HeroKpiRow({ hero, showCpm = false }: HeroKpiRowProps) {
     });
   }
 
-  // 4 tiles → a clean xl:4-up; 5 tiles (brand CPM) → xl:5-up so CPM sits inline.
-  const gridCols = showCpm ? "xl:grid-cols-5" : "xl:grid-cols-4";
+  // 4 tiles → a clean xl:4-up; 5 tiles → xl:5-up so the last tile sits inline.
+  const gridCols = cards.length >= 5 ? "xl:grid-cols-5" : "xl:grid-cols-4";
 
   return (
     <div className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${gridCols}`}>

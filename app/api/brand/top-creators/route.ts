@@ -106,14 +106,16 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(empty);
   }
 
-  // Identity lookup for name + avatar (image resolved inside the aggregator).
+  // Identity lookup for name + email + avatar (image resolved inside the
+  // aggregator; email renders under the name on the ranked row).
   const users = await prisma.user.findMany({
     where: { id: { in: memberIds } },
-    select: { id: true, name: true, image: true },
+    select: { id: true, name: true, email: true, image: true },
   });
   const identities = users.map((u) => ({
     creatorId: u.id,
     name: u.name,
+    email: u.email,
     image: u.image,
   }));
 

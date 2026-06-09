@@ -37,6 +37,12 @@ import type {
   TopVideosRange,
   DashboardPlatform,
 } from "@/lib/community/dashboard-types";
+import {
+  TikTokIcon,
+  InstagramIcon,
+  YouTubeIcon,
+} from "@/components/ui/PlatformIcon";
+import { timeAgo } from "@/lib/relative-time";
 import type { DashboardVariant } from "./CampaignsSection";
 import { SectionHeading } from "./TrendsSection";
 import {
@@ -573,11 +579,18 @@ function BrandTopVideos({ initialVideos, fetchTopVideos }: BrandTopVideosProps) 
         />
       ) : (
         <>
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3">
-            {videos.map((v) => (
-              <TopVideoCard key={v.platformPostId} video={v} />
+          {/* Ranked rows (owner-requested layout): rank · thumbnail · handle/
+              email/platform/age/caption · views+likes. Rank is the position in
+              the cumulative ranked list, so "Show more" pages continue 6, 7… */}
+          <ol className="space-y-1">
+            {videos.map((v, i) => (
+              <TopVideoRankedRow
+                key={v.platformPostId}
+                video={v}
+                rank={i + 1}
+              />
             ))}
-          </div>
+          </ol>
           {/* Inline APPEND error — a failed "Show more" keeps the loaded grid
               above and surfaces here with a retry, instead of wiping the card. */}
           {appendError && (
@@ -621,6 +634,105 @@ interface TopVideoCardProps {
 
 function platformDot(platform: DashboardPlatform): string {
   return PLATFORM_COLORS[platform];
+}
+
+/** Platform icon + brand-colored label, inline (the ranked-row byline). */
+function PlatformInline({ platform }: { platform: DashboardPlatform }) {
+  const cls = "h-3.5 w-3.5";
+  if (platform === "TIKTOK") {
+    return (
+      <span className="inline-flex items-center gap-1 font-medium text-cyan-600 dark:text-cyan-400">
+        <TikTokIcon className={cls} /> TikTok
+      </span>
+    );
+  }
+  if (platform === "INSTAGRAM") {
+    return (
+      <span className="inline-flex items-center gap-1 font-medium text-pink-600 dark:text-pink-400">
+        <InstagramIcon className={cls} /> Instagram
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 font-medium text-red-600 dark:text-red-400">
+      <YouTubeIcon className={cls} /> YouTube
+    </span>
+  );
+}
+
+/**
+ * One BRAND Top-Videos row (owner-requested ranked-list layout): rank number ·
+ * vertical thumbnail · @handle / creator email / platform + age / caption ·
+ * right-aligned views + likes. The community dashboard keeps the thumbnail
+ * GRID ({@link TopVideoCard}); this row layout is the brand variant only.
+ */
+function TopVideoRankedRow({
+  video,
+  rank,
+}: {
+  video: TopVideo;
+  rank: number;
+}) {
+  return (
+    <li className="flex items-center gap-4 rounded-xl px-2 py-3 transition-colors hover:bg-[var(--surface-hover)]">
+      {/* Rank — plain muted number, like the reference. */}
+      <span
+        aria-label={`rank ${rank}`}
+        className="w-6 shrink-0 text-center text-base font-semibold tabular-nums text-themed-dim"
+      >
+        {rank}
+      </span>
+
+      {/* Vertical (9:16-ish) thumbnail. */}
+      <div className="relative h-24 w-[4.25rem] shrink-0 overflow-hidden rounded-lg surface-secondary">
+        {video.thumbnailUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={video.thumbnailUrl}
+            alt={video.caption ?? "Top video"}
+            loading="lazy"
+            className="h-full w-full object-cover"
+          />
+        ) : (
+          <div className="flex h-full w-full items-center justify-center">
+            <ImageOff className="h-5 w-5 text-themed-dim" />
+          </div>
+        )}
+      </div>
+
+      {/* Identity + byline + caption. */}
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-semibold text-themed">
+          {video.username
+            ? `@${video.username}`
+            : video.creatorName ?? "Unknown creator"}
+        </p>
+        {video.creatorEmail && (
+          <p className="truncate text-xs text-themed-dim">
+            {video.creatorEmail}
+          </p>
+        )}
+        <p className="mt-1 flex items-center gap-1.5 text-xs">
+          <PlatformInline platform={video.platform} />
+          <span className="text-themed-dim">· {timeAgo(video.postedAt)}</span>
+        </p>
+        <p className="mt-1 truncate text-xs text-themed-muted">
+          {video.caption?.trim() || "No caption"}
+        </p>
+      </div>
+
+      {/* Metrics — views dominant, likes quiet beneath. */}
+      <div className="shrink-0 text-right">
+        <p className="text-base font-bold leading-tight tabular-nums text-themed">
+          {fmtCompact(video.views)}
+        </p>
+        <p className="text-[11px] leading-tight text-themed-dim">views</p>
+        <p className="mt-1 text-xs tabular-nums text-themed-muted">
+          {fmtCompact(video.likes)} likes
+        </p>
+      </div>
+    </li>
+  );
 }
 
 /** One vertical (9:16) thumbnail tile with a views overlay + caption. */

@@ -278,11 +278,13 @@ export default function BrandDashboardPage() {
         </div>
       </div>
 
-      {/* Hero KPI row (visual 16) — eager, recharts-free. The shared HeroKpiRow
-          labels the money KPI "Earnings"; for a brand this is accrued spend on
-          creators (same number, brand framing). `showCpm` appends the brand-only
-          CPM tile (Total Paid ÷ Views × 1000) — the community dashboard omits it. */}
-      <HeroKpiRow hero={data.hero} showCpm />
+      {/* Hero KPI row (visual 16) — eager, recharts-free. `hideEarnings`
+          drops the shared "Earnings" tile: on a brand dashboard that number is
+          the brand's SPEND (owner: "it doesn't make sense for this to be
+          here") — it lives as Total Paid on the creators table + payments
+          page instead. `showCpm` appends the brand-only CPM tile (Total Paid
+          ÷ Views × 1000) — the community dashboard omits both flags. */}
+      <HeroKpiRow hero={data.hero} showCpm hideEarnings />
 
       {/* Cost-per-download tile — Total Paid ÷ downloads for the period being
           viewed. BOTH sides are summed over the SAME calendar months the active

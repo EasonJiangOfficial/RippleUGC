@@ -107,12 +107,17 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(empty);
   }
 
-  // Light identity lookup for `creatorName` (no need for the full member rollup).
+  // Light identity lookup for `creatorName` + `creatorEmail` (the brand
+  // ranked-row layout shows the owning creator's email under the handle).
   const users = await prisma.user.findMany({
     where: { id: { in: memberIds } },
-    select: { id: true, name: true },
+    select: { id: true, name: true, email: true },
   });
-  const members = users.map((u) => ({ creatorId: u.id, name: u.name }));
+  const members = users.map((u) => ({
+    creatorId: u.id,
+    name: u.name,
+    email: u.email,
+  }));
 
   const page = await aggregateTopVideos(
     memberIds,
