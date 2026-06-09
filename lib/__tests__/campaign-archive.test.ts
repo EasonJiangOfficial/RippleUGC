@@ -1,0 +1,558 @@
+/**
+ * Unit tests for the campaign soft-archive + downgrade reconcile service.
+ *
+ * These exercise the pure business logic with an injected mock DB (the service
+ * takes a Prisma-shaped `db` param), so no live database is needed. They pin:
+ *   - active count excludes archived campaigns;
+ *   - a downgrade below the cap forces reconcile (needsDowngradeReconcile);
+ *   - keeping N archives the rest (reconcileDowngrade), with DOWNGRADE reason;
+ *   - you can't keep more than the cap, or keep a foreign/archived id;
+ *   - boundary: exactly AT the cap does NOT force reconcile;
+ *   - re-upgrade restores DOWNGRADE-archived campaigns up to the new headroom,
+ *     newest-first, and leaves MANUAL archives alone.
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  ARCHIVE_REASON,
+  archiveCampaign,
+  getActiveCampaignCount,
+  getReconcileStatus,
+  needsDowngradeReconcile,
+  reconcileDowngrade,
+  restoreCampaign,
+  restoreCampaignsOnUpgrade,
+} from "@/lib/campaign-archive";
+
+// A mock Prisma surface — only the methods campaign-archive touches.
+// Includes `driveWatchFolder` + `$transaction` so the archive paths (which now
+// pause drive-watch folders atomically) exercise the real code. `$transaction`
+// runs the callback synchronously against the same mock client.
+function makeDb() {
+  const client = {
+    user: { findUnique: vi.fn() },
+    campaign: {
+      count: vi.fn(),
+      findMany: vi.fn(),
+      updateMany: vi.fn(),
+    },
+    driveWatchFolder: {
+      updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+    },
+    $transaction: vi.fn((fn: (tx: unknown) => Promise<unknown>) => fn(client)),
+  };
+  return client;
+}
+
+type MockDb = ReturnType<typeof makeDb>;
+// The service's ArchiveDb is a structural subset of PrismaClient; the mock
+// satisfies it at runtime. Cast through unknown for the test only.
+const asDb = (db: MockDb) => db as unknown as Parameters<typeof getActiveCampaignCount>[1];
+
+const FREE_USER = { plan: "FREE", trialEndsAt: null };
+const PRO_USER = { plan: "PRO", trialEndsAt: null };
+const MAX_USER = { plan: "MAX", trialEndsAt: null };
+const ADMIN_USER = { plan: "ADMIN", trialEndsAt: null };
+
+describe("getActiveCampaignCount", () => {
+  it("counts only non-archived campaigns (archivedAt: null)", async () => {
+    const db = makeDb();
+    db.campaign.count.mockResolvedValue(2);
+    const n = await getActiveCampaignCount("u1", asDb(db));
+    expect(n).toBe(2);
+    expect(db.campaign.count).toHaveBeenCalledWith({
+      where: { userId: "u1", archivedAt: null },
+    });
+  });
+});
+
+describe("needsDowngradeReconcile / getReconcileStatus", () => {
+  let db: MockDb;
+  beforeEach(() => {
+    db = makeDb();
+  });
+
+  it("forces reconcile when active campaigns exceed the new cap (FREE 1, has 3)", async () => {
+    db.user.findUnique.mockResolvedValue(FREE_USER);
+    db.campaign.count.mockResolvedValue(3);
+
+    const status = await getReconcileStatus("u1", asDb(db));
+    expect(status).toMatchObject({
+      needsReconcile: true,
+      plan: "FREE",
+      campaignLimit: 1,
+      activeCount: 3,
+      mustArchive: 2,
+    });
+    await expect(needsDowngradeReconcile("u1", asDb(db))).resolves.toBe(true);
+  });
+
+  it("does NOT force reconcile exactly AT the cap (PRO 3, has 3) — boundary", async () => {
+    db.user.findUnique.mockResolvedValue(PRO_USER);
+    db.campaign.count.mockResolvedValue(3);
+
+    const status = await getReconcileStatus("u1", asDb(db));
+    expect(status?.needsReconcile).toBe(false);
+    expect(status?.mustArchive).toBe(0);
+  });
+
+  it("does NOT force reconcile under the cap (MAX 7, has 5)", async () => {
+    db.user.findUnique.mockResolvedValue(MAX_USER);
+    db.campaign.count.mockResolvedValue(5);
+    await expect(needsDowngradeReconcile("u1", asDb(db))).resolves.toBe(false);
+  });
+
+  it("never reconcile-gates ADMIN (unlimited)", async () => {
+    db.user.findUnique.mockResolvedValue(ADMIN_USER);
+    db.campaign.count.mockResolvedValue(999);
+    const status = await getReconcileStatus("u1", asDb(db));
+    expect(status?.needsReconcile).toBe(false);
+    expect(status?.campaignLimit).toBe(Infinity);
+  });
+
+  it("treats an active trial as MAX (no reconcile up to 7)", async () => {
+    db.user.findUnique.mockResolvedValue({
+      plan: "FREE",
+      trialEndsAt: new Date(Date.now() + 60_000),
+    });
+    db.campaign.count.mockResolvedValue(7);
+    await expect(needsDowngradeReconcile("u1", asDb(db))).resolves.toBe(false);
+  });
+
+  it("returns null for a missing user", async () => {
+    db.user.findUnique.mockResolvedValue(null);
+    expect(await getReconcileStatus("nope", asDb(db))).toBeNull();
+  });
+});
+
+describe("reconcileDowngrade — keep N, archive the rest", () => {
+  let db: MockDb;
+  beforeEach(() => {
+    db = makeDb();
+  });
+
+  it("archives every active campaign NOT kept, with reason DOWNGRADE", async () => {
+    db.user.findUnique.mockResolvedValue(FREE_USER); // cap 1
+    db.campaign.findMany.mockResolvedValue([
+      { id: "c1" },
+      { id: "c2" },
+      { id: "c3" },
+    ]);
+    db.campaign.updateMany.mockResolvedValue({ count: 2 });
+
+    const result = await reconcileDowngrade("u1", ["c1"], asDb(db));
+    expect(result).toEqual({ ok: true, archivedCount: 2, keptCount: 1 });
+
+    expect(db.campaign.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["c2", "c3"] }, userId: "u1", archivedAt: null },
+      data: {
+        archivedAt: expect.any(Date),
+        archiveReason: ARCHIVE_REASON.DOWNGRADE,
+      },
+    });
+  });
+
+  it("rejects keeping MORE than the plan cap", async () => {
+    db.user.findUnique.mockResolvedValue(FREE_USER); // cap 1
+    // Over cap (2 active > 1) so the over-cap gate passes; the keep-too-many
+    // check is what rejects here.
+    db.campaign.findMany.mockResolvedValue([{ id: "c1" }, { id: "c2" }]);
+    const result = await reconcileDowngrade("u1", ["c1", "c2"], asDb(db));
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toMatch(/at most 1 campaign/i);
+    expect(db.campaign.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("rejects a keep id that is not one of the user's active campaigns", async () => {
+    db.user.findUnique.mockResolvedValue(PRO_USER); // cap 3
+    // 4 active > cap 3 so the over-cap gate passes; "ghost" is then rejected as
+    // not one of the user's active campaigns.
+    db.campaign.findMany.mockResolvedValue([
+      { id: "c1" },
+      { id: "c2" },
+      { id: "c3" },
+      { id: "c4" },
+    ]);
+    const result = await reconcileDowngrade(
+      "u1",
+      ["c1", "c2", "ghost"],
+      asDb(db),
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toMatch(/invalid or already archived/i);
+    expect(db.campaign.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("dedups a duplicated keep id before the cap check", async () => {
+    db.user.findUnique.mockResolvedValue(FREE_USER); // cap 1
+    db.campaign.findMany.mockResolvedValue([{ id: "c1" }, { id: "c2" }]);
+    db.campaign.updateMany.mockResolvedValue({ count: 1 });
+    // ["c1","c1"] dedups to ["c1"] (== cap 1) and archives c2. (2 active > cap 1
+    // so reconcile is legitimately needed.)
+    const result = await reconcileDowngrade("u1", ["c1", "c1"], asDb(db));
+    expect(result).toEqual({ ok: true, archivedCount: 1, keptCount: 1 });
+  });
+
+  it("rejects (no-op) when the user is NOT over the cap — nothing to reconcile", async () => {
+    // 2 active on PRO (cap 3): under cap, so reconcile must NOT archive and must
+    // NOT stamp DOWNGRADE. Any signed-in user could otherwise self-archive.
+    db.user.findUnique.mockResolvedValue(PRO_USER); // cap 3
+    db.campaign.findMany.mockResolvedValue([{ id: "c1" }, { id: "c2" }]);
+    const result = await reconcileDowngrade("u1", ["c1", "c2"], asDb(db));
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toMatch(/nothing to reconcile/i);
+    expect(db.campaign.updateMany).not.toHaveBeenCalled();
+    expect(db.driveWatchFolder.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("rejects (no-op) exactly AT the cap (boundary, not over)", async () => {
+    db.user.findUnique.mockResolvedValue(PRO_USER); // cap 3
+    db.campaign.findMany.mockResolvedValue([
+      { id: "c1" },
+      { id: "c2" },
+      { id: "c3" },
+    ]);
+    const result = await reconcileDowngrade(
+      "u1",
+      ["c1", "c2", "c3"],
+      asDb(db),
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toMatch(/nothing to reconcile/i);
+    expect(db.campaign.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("never archives for ADMIN/unlimited (no cap to be over)", async () => {
+    db.user.findUnique.mockResolvedValue(ADMIN_USER); // unlimited
+    db.campaign.findMany.mockResolvedValue([{ id: "c1" }, { id: "c2" }]);
+    const result = await reconcileDowngrade("u1", ["c1"], asDb(db));
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toMatch(/nothing to reconcile/i);
+    expect(db.campaign.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("rejects over-archiving: empty keepIds while over cap (must keep the cap)", async () => {
+    // 3 active on FREE (cap 1): reconcile is needed, but keepIds=[] would
+    // archive ALL 3 — more than the downgrade requires (must keep 1). Reject.
+    db.user.findUnique.mockResolvedValue(FREE_USER); // cap 1
+    db.campaign.findMany.mockResolvedValue([
+      { id: "c1" },
+      { id: "c2" },
+      { id: "c3" },
+    ]);
+    const result = await reconcileDowngrade("u1", [], asDb(db));
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toMatch(/must keep 1 campaign/i);
+    expect(db.campaign.updateMany).not.toHaveBeenCalled();
+    expect(db.driveWatchFolder.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("rejects over-archiving: keeping fewer than the cap while over cap", async () => {
+    // 5 active on MAX (cap 7)? No — pick PRO cap 3 with 5 active. Keeping only 1
+    // would archive 4, but the downgrade only requires archiving 2 (5 → 3).
+    db.user.findUnique.mockResolvedValue(PRO_USER); // cap 3
+    db.campaign.findMany.mockResolvedValue([
+      { id: "c1" },
+      { id: "c2" },
+      { id: "c3" },
+      { id: "c4" },
+      { id: "c5" },
+    ]);
+    const result = await reconcileDowngrade("u1", ["c1"], asDb(db));
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toMatch(/must keep 3 campaigns/i);
+    expect(db.campaign.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("pauses the drive-watch folders of every archived campaign (in the tx)", async () => {
+    db.user.findUnique.mockResolvedValue(FREE_USER); // cap 1
+    db.campaign.findMany.mockResolvedValue([
+      { id: "c1" },
+      { id: "c2" },
+      { id: "c3" },
+    ]);
+    db.campaign.updateMany.mockResolvedValue({ count: 2 });
+
+    await reconcileDowngrade("u1", ["c1"], asDb(db));
+
+    // Archive + folder-pause run inside one $transaction.
+    expect(db.$transaction).toHaveBeenCalledTimes(1);
+    // Only the archived campaigns' active folders are paused.
+    expect(db.driveWatchFolder.updateMany).toHaveBeenCalledWith({
+      where: { userId: "u1", campaignId: { in: ["c2", "c3"] }, isActive: true },
+      data: { isActive: false },
+    });
+  });
+});
+
+describe("archiveCampaign / restoreCampaign", () => {
+  let db: MockDb;
+  beforeEach(() => {
+    db = makeDb();
+  });
+
+  it("manual archive stamps reason MANUAL and only the user's active row", async () => {
+    db.campaign.updateMany.mockResolvedValue({ count: 1 });
+    const r = await archiveCampaign("u1", "c1", undefined, asDb(db));
+    expect(r.ok).toBe(true);
+    expect(db.campaign.updateMany).toHaveBeenCalledWith({
+      where: { id: "c1", userId: "u1", archivedAt: null },
+      data: { archivedAt: expect.any(Date), archiveReason: ARCHIVE_REASON.MANUAL },
+    });
+  });
+
+  it("archiving a campaign pauses its drive-watch folder (in the tx)", async () => {
+    db.campaign.updateMany.mockResolvedValue({ count: 1 });
+    await archiveCampaign("u1", "c1", undefined, asDb(db));
+    expect(db.$transaction).toHaveBeenCalledTimes(1);
+    expect(db.driveWatchFolder.updateMany).toHaveBeenCalledWith({
+      where: { userId: "u1", campaignId: { in: ["c1"] }, isActive: true },
+      data: { isActive: false },
+    });
+  });
+
+  it("does NOT pause folders when the archive was a no-op (already archived / not the user's)", async () => {
+    db.campaign.updateMany.mockResolvedValue({ count: 0 });
+    const r = await archiveCampaign("u1", "c1", undefined, asDb(db));
+    expect(r.ok).toBe(false);
+    expect(db.driveWatchFolder.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("restore refuses when already at the plan cap", async () => {
+    db.user.findUnique.mockResolvedValue(FREE_USER); // cap 1
+    db.campaign.count.mockResolvedValue(1); // already at cap
+    const r = await restoreCampaign("u1", "c2", asDb(db));
+    expect(r.ok).toBe(false);
+    expect(r.error).toMatch(/plan limit/i);
+    expect(db.campaign.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("restore un-archives when there's headroom", async () => {
+    db.user.findUnique.mockResolvedValue(MAX_USER); // cap 7
+    db.campaign.count.mockResolvedValue(3);
+    db.campaign.updateMany.mockResolvedValue({ count: 1 });
+    const r = await restoreCampaign("u1", "c2", asDb(db));
+    expect(r.ok).toBe(true);
+    expect(db.campaign.updateMany).toHaveBeenCalledWith({
+      where: { id: "c2", userId: "u1", archivedAt: { not: null } },
+      data: { archivedAt: null, archiveReason: null },
+    });
+  });
+});
+
+describe("restoreCampaignsOnUpgrade — re-upgrade auto-restore", () => {
+  let db: MockDb;
+  beforeEach(() => {
+    db = makeDb();
+  });
+
+  it("restores DOWNGRADE-archived campaigns newest-first, up to headroom", async () => {
+    db.user.findUnique.mockResolvedValue(MAX_USER); // cap 7
+    db.campaign.count.mockResolvedValue(3); // headroom 4
+    db.campaign.findMany.mockResolvedValue([{ id: "a" }, { id: "b" }]);
+    db.campaign.updateMany.mockResolvedValue({ count: 2 });
+
+    const r = await restoreCampaignsOnUpgrade("u1", asDb(db));
+    expect(r.restoredCount).toBe(2);
+    expect(r.restoredIds).toEqual(["a", "b"]);
+
+    // Only DOWNGRADE archives, newest archived first, capped at headroom.
+    expect(db.campaign.findMany).toHaveBeenCalledWith({
+      where: {
+        userId: "u1",
+        archivedAt: { not: null },
+        archiveReason: ARCHIVE_REASON.DOWNGRADE,
+      },
+      orderBy: { archivedAt: "desc" },
+      select: { id: true },
+      take: 4,
+    });
+  });
+
+  it("is a no-op when there is no headroom (active == cap)", async () => {
+    db.user.findUnique.mockResolvedValue(PRO_USER); // cap 3
+    db.campaign.count.mockResolvedValue(3); // headroom 0
+    const r = await restoreCampaignsOnUpgrade("u1", asDb(db));
+    expect(r).toEqual({ restoredCount: 0, restoredIds: [] });
+    expect(db.campaign.findMany).not.toHaveBeenCalled();
+  });
+
+  it("is a no-op when nothing was DOWNGRADE-archived", async () => {
+    db.user.findUnique.mockResolvedValue(MAX_USER);
+    db.campaign.count.mockResolvedValue(1);
+    db.campaign.findMany.mockResolvedValue([]); // no downgrade archives
+    const r = await restoreCampaignsOnUpgrade("u1", asDb(db));
+    expect(r).toEqual({ restoredCount: 0, restoredIds: [] });
+    expect(db.campaign.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("returns the actual write count (not candidate count) so a lost race reports 0", async () => {
+    db.user.findUnique.mockResolvedValue(MAX_USER); // cap 7
+    db.campaign.count.mockResolvedValue(5); // headroom 2
+    db.campaign.findMany.mockResolvedValue([{ id: "a" }, { id: "b" }]);
+    // A concurrent call already restored these rows; updateMany matches 0.
+    db.campaign.updateMany.mockResolvedValue({ count: 0 });
+    const r = await restoreCampaignsOnUpgrade("u1", asDb(db));
+    expect(r).toEqual({ restoredCount: 0, restoredIds: [] });
+  });
+});
+
+/**
+ * Concurrency: two (or more) Stripe activations can call
+ * restoreCampaignsOnUpgrade for the SAME user at the same time. Without the
+ * advisory-lock + recheck-inside-lock, each reads the same stale headroom and
+ * restores against it, over-restoring past the new plan cap.
+ *
+ * This builds a realistic transactional in-memory DB:
+ *   - `$transaction(fn)` serializes callbacks via a mutex (the advisory-lock
+ *     semantics: per-user restores queue behind one another);
+ *   - `campaign.count` reads the LIVE active count from the shared store;
+ *   - `campaign.findMany` returns DOWNGRADE-archived rows, newest first,
+ *     respecting `take`;
+ *   - `campaign.updateMany` mutates the shared store (un-archives).
+ *
+ * The invariant under test: across any number of concurrent restores, the
+ * active campaign count never exceeds the plan cap.
+ */
+describe("restoreCampaignsOnUpgrade — concurrency never over-restores", () => {
+  interface Row {
+    id: string;
+    archivedAt: Date | null;
+    archiveReason: string | null;
+    userId: string;
+  }
+
+  function makeTxDb(initial: Row[], plan: { plan: string; trialEndsAt: null }) {
+    // Shared mutable store — every tx operates on the SAME array.
+    const store: Row[] = initial.map((r) => ({ ...r }));
+
+    // A simple promise-chain mutex so $transaction callbacks run one-at-a-time,
+    // exactly like a per-user advisory lock held for the transaction's span.
+    let tail: Promise<unknown> = Promise.resolve();
+
+    const activeCount = () => store.filter((r) => r.archivedAt === null).length;
+
+    const client = {
+      user: {
+        findUnique: vi.fn(async () => plan),
+      },
+      campaign: {
+        count: vi.fn(async ({ where }: { where: { archivedAt: null } }) => {
+          // Only the active (archivedAt: null) count is ever requested here.
+          expect(where.archivedAt).toBeNull();
+          return activeCount();
+        }),
+        findMany: vi.fn(
+          async ({ take }: { take?: number }) => {
+            const archived = store
+              .filter(
+                (r) =>
+                  r.archivedAt !== null && r.archiveReason === "DOWNGRADE",
+              )
+              // newest archived first
+              .sort(
+                (a, b) =>
+                  (b.archivedAt as Date).getTime() -
+                  (a.archivedAt as Date).getTime(),
+              )
+              .map((r) => ({ id: r.id }));
+            return take === undefined ? archived : archived.slice(0, take);
+          },
+        ),
+        updateMany: vi.fn(
+          async ({
+            where,
+          }: {
+            where: { id: { in: string[] }; archiveReason?: string };
+          }) => {
+            const ids = new Set(where.id.in);
+            let count = 0;
+            for (const r of store) {
+              if (
+                ids.has(r.id) &&
+                r.archivedAt !== null &&
+                r.archiveReason === "DOWNGRADE"
+              ) {
+                r.archivedAt = null;
+                r.archiveReason = null;
+                count++;
+              }
+            }
+            return { count };
+          },
+        ),
+      },
+      // $executeRaw is the advisory-lock acquire — no-op here; the mutex on
+      // $transaction provides the actual serialization.
+      $executeRaw: vi.fn(async () => 1),
+      // Serialize callbacks: each waits for the previous to finish.
+      $transaction: vi.fn((fn: (tx: unknown) => Promise<unknown>) => {
+        const run = tail.then(() => fn(client));
+        // Swallow rejections on the tail so one failure doesn't poison the chain.
+        tail = run.catch(() => undefined);
+        return run;
+      }),
+    };
+
+    return { client, store, activeCount };
+  }
+
+  it("two concurrent restores on PRO (cap 3) never exceed the cap", async () => {
+    // 1 active + 4 DOWNGRADE-archived. Headroom on PRO = 3 - 1 = 2.
+    const initial: Row[] = [
+      { id: "active", archivedAt: null, archiveReason: null, userId: "u1" },
+      { id: "a1", archivedAt: new Date("2026-01-04"), archiveReason: "DOWNGRADE", userId: "u1" },
+      { id: "a2", archivedAt: new Date("2026-01-03"), archiveReason: "DOWNGRADE", userId: "u1" },
+      { id: "a3", archivedAt: new Date("2026-01-02"), archiveReason: "DOWNGRADE", userId: "u1" },
+      { id: "a4", archivedAt: new Date("2026-01-01"), archiveReason: "DOWNGRADE", userId: "u1" },
+    ];
+    const { client, activeCount } = makeTxDb(initial, {
+      plan: "PRO",
+      trialEndsAt: null,
+    });
+    const db = asDb(client as unknown as MockDb);
+
+    // Fire both at once.
+    const [r1, r2] = await Promise.all([
+      restoreCampaignsOnUpgrade("u1", db),
+      restoreCampaignsOnUpgrade("u1", db),
+    ]);
+
+    // Combined restores fill exactly the headroom (2) — never more.
+    const totalRestored = r1.restoredCount + r2.restoredCount;
+    expect(totalRestored).toBe(2);
+    // Active count = 1 original + 2 restored = 3 = the PRO cap. Not 5.
+    expect(activeCount()).toBe(3);
+    expect(activeCount()).toBeLessThanOrEqual(3);
+    // No campaign id is restored twice across the two calls.
+    const allIds = [...r1.restoredIds, ...r2.restoredIds];
+    expect(new Set(allIds).size).toBe(allIds.length);
+  });
+
+  it("many concurrent restores still cap at MAX (7) headroom", async () => {
+    // 2 active + 10 DOWNGRADE-archived. Headroom on MAX = 7 - 2 = 5.
+    const initial: Row[] = [
+      { id: "act1", archivedAt: null, archiveReason: null, userId: "u1" },
+      { id: "act2", archivedAt: null, archiveReason: null, userId: "u1" },
+      ...Array.from({ length: 10 }, (_, i) => ({
+        id: `arch${i}`,
+        archivedAt: new Date(2026, 0, i + 1),
+        archiveReason: "DOWNGRADE",
+        userId: "u1",
+      })),
+    ];
+    const { client, activeCount } = makeTxDb(initial, {
+      plan: "MAX",
+      trialEndsAt: null,
+    });
+    const db = asDb(client as unknown as MockDb);
+
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () => restoreCampaignsOnUpgrade("u1", db)),
+    );
+
+    const totalRestored = results.reduce((s, r) => s + r.restoredCount, 0);
+    expect(totalRestored).toBe(5); // exactly the headroom
+    expect(activeCount()).toBe(7); // the MAX cap, never above
+  });
+});

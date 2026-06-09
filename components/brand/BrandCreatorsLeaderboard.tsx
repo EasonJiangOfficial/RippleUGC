@@ -35,6 +35,7 @@ import {
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
+  Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { fmtCompact, fmtCurrency } from "@/app/community/dashboard/charts/chart-kit";
@@ -78,6 +79,16 @@ interface Props {
   /** Delegate the actual impersonation start to the page (keeps the
    *  POST /api/brand/impersonate/[creatorId] flow + security untouched). */
   onViewAs: (creatorId: string) => void;
+  /** Whether the per-row "Remove" action is shown. Pass false while
+   *  impersonating / read-only so the destructive action is hidden, not just
+   *  disabled. Defaults to false so a caller must opt in. */
+  canRemove?: boolean;
+  /** Open the remove-confirm dialog for a creator (the page owns the dialog +
+   *  DELETE /api/.../creators/[creatorId] + optimistic update). No-op when
+   *  `canRemove` is false. */
+  onRemove?: (creatorId: string) => void;
+  /** Creator whose removal is in flight (its Remove button shows a spinner). */
+  removingId?: string | null;
 }
 
 /** avg views per posted video (0 when the creator has no videos). */
@@ -186,6 +197,9 @@ export function BrandCreatorsLeaderboard({
   showEarnings = true,
   viewingAs,
   onViewAs,
+  canRemove = false,
+  onRemove,
+  removingId = null,
 }: Props) {
   // Default sort = canonical rank (views ranking, ascending rank = best first).
   // Both fields live in ONE state object so a single atomic updater can derive
@@ -439,19 +453,36 @@ export function BrandCreatorsLeaderboard({
                   </td>
                 )}
 
-                {/* View-as action — identical impersonation start as before. */}
+                {/* Actions — View-as (read-only impersonation, unchanged) plus,
+                    for owners/managers when NOT impersonating, a destructive
+                    Remove that opens the page's confirm dialog. */}
                 <td className="px-4 py-3 text-right">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="border border-themed"
-                    isLoading={viewingAs === c.id}
-                    disabled={viewingAs !== null}
-                    onClick={() => onViewAs(c.id)}
-                  >
-                    <Eye className="mr-1.5 h-3.5 w-3.5" />
-                    View as
-                  </Button>
+                  <div className="inline-flex items-center justify-end gap-2">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="border border-themed"
+                      isLoading={viewingAs === c.id}
+                      disabled={viewingAs !== null || removingId !== null}
+                      onClick={() => onViewAs(c.id)}
+                    >
+                      <Eye className="mr-1.5 h-3.5 w-3.5" />
+                      View as
+                    </Button>
+                    {canRemove && onRemove && (
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        aria-label={`Remove ${c.name ?? "creator"}`}
+                        isLoading={removingId === c.id}
+                        disabled={viewingAs !== null || removingId !== null}
+                        onClick={() => onRemove(c.id)}
+                      >
+                        <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                        Remove
+                      </Button>
+                    )}
+                  </div>
                 </td>
               </tr>
             ))}

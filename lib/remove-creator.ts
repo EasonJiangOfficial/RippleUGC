@@ -1,0 +1,289 @@
+/**
+ * Shared "remove a creator from an org's roster" logic for BOTH the brand and
+ * the community sides. A community is itself a BRAND-role user (orgType=
+ * "COMMUNITY") that owns the same `BrandMembership(brandId, creatorId)` rows, so
+ * one keyed-on-org helper serves both — the route layer differs only in its
+ * authorization gate (`requireBrandSession` vs `requireCommunityLeader`).
+ *
+ * REMOVE semantics (reversible, non-destructive) — the exact inverse of the
+ * invite-accept flow (app/api/invites/[token]/accept), scoped to THIS org:
+ *   1. Delete the `BrandMembership(brandId=orgId, creatorId)` row so the creator
+ *      drops off the roster and out of every cross-brand member rollup
+ *      (`getCommunityMemberIds`, the brand creators list, leaderboards).
+ *   2. Detach the creator's `ConnectedAccount`s that are attached to one of THIS
+ *      org's own campaigns (`campaign.brandId === orgId`): set `disconnectedAt`
+ *      (soft-delete, mirrors a user-initiated disconnect) AND null the
+ *      `campaignId`. Either alone stops the account counting toward this org's
+ *      brand-scoped view/earnings aggregates (which filter on
+ *      `disconnectedAt: null` AND `campaign.brandId === orgId`); doing both
+ *      mirrors the existing campaign-dissolution detach in lib/campaign-delete.ts
+ *      and leaves the account cleanly reattachable on re-invite.
+ *   3. Unlink the creator's brand-linked `Campaign` rows from this org — clear
+ *      `brandId` (back to a creator-only campaign), the inverse of invite-accept
+ *      setting `brandId` on the replicated campaign. Without this the campaign
+ *      stays counted in the brand's rollups (`syncBrandInspirationForCreator`,
+ *      `reconcileAllBrandInspirations`, the finances account set) even though the
+ *      creator is gone.
+ *   4. Remove the creator's `CreatorPayoutInfo` FOR THIS ORG — the per-(creator,
+ *      brand) payout method/details only exist for the brand relationship; once
+ *      the creator leaves it is orphaned (and would leak across a re-invite to a
+ *      different payout setup). Cascade-scoped to `(creatorId, orgId)` so a
+ *      payout config the creator holds with ANOTHER brand is never touched.
+ *   5. Bidirectional INSPIRATION cleanup, scoped to this org's campaigns:
+ *      (a) remove this creator's accounts (as PublicCreators) from every OTHER
+ *          brand creator's campaign in this org, and
+ *      (b) remove every other brand creator's accounts from THIS creator's
+ *          (now-unlinked) brand campaigns.
+ *      This is the inverse of invite-accept's `autoAddBrandCreatorsAsInspiration`
+ *      and prevents orphaned cross-creator inspiration links pointing at a
+ *      creator who is no longer in the brand.
+ *
+ * NEVER deletes: the creator `User`, their `Video`s, their `PlatformPost`
+ * metrics, or the `ConnectedAccount` rows themselves. Removal is fully
+ * reversible by re-inviting (the accept flow re-creates the membership,
+ * re-links the campaign via `brandId`, re-attaches the account, and re-runs the
+ * inspiration sync).
+ *
+ * SECURITY (IDOR): the caller MUST pass an `orgId` it has already proven the
+ * live session controls (brand route: `requireBrandSession().brandId`; community
+ * route: `requireCommunityLeader().communityId`) — NEVER a value from the
+ * request body/params. EVERY write below is keyed on that session-derived
+ * `orgId` (membership delete on `brandId=orgId`; account/campaign/inspiration on
+ * `campaign.brandId === orgId`; payout on `brandId=orgId`), so an actor can only
+ * ever affect rows belonging to THEIR OWN org. A creatorId that isn't a member
+ * of `orgId` returns `{ removed: false }` (treated as 404 by the routes) — it
+ * never touches another org's data.
+ *
+ * IDEMPOTENT + CONCURRENCY-SAFE: the membership delete uses `deleteMany` and
+ * branches on `count`, so a second (or concurrent) call for an already-removed
+ * creator finds `count === 0` and returns `{ removed: false, ... }` with zeroed
+ * counts instead of throwing a Prisma "record not found" (which a `delete()`
+ * after a separate lookup would do under a double-remove race → 500). The routes
+ * surface `removed: false` as a 404 "not found" without erroring.
+ */
+import { prisma } from "@/lib/prisma";
+import type { Prisma } from "@prisma/client";
+
+type Tx = Prisma.TransactionClient;
+
+export interface RemoveCreatorResult {
+  /** True when a membership row existed and was deleted on this call. */
+  removed: boolean;
+  /** Number of the creator's ConnectedAccounts detached from this org. */
+  detachedAccounts: number;
+  /** Number of the creator's Campaign rows unlinked from this org (brandId cleared). */
+  unlinkedCampaigns: number;
+  /** Number of CreatorPayoutInfo rows removed for this org. */
+  removedPayoutInfo: number;
+  /** Number of InspirationSource rows removed across both cleanup directions. */
+  removedInspirationSources: number;
+}
+
+const EMPTY_RESULT: RemoveCreatorResult = {
+  removed: false,
+  detachedAccounts: 0,
+  unlinkedCampaigns: 0,
+  removedPayoutInfo: 0,
+  removedInspirationSources: 0,
+};
+
+/**
+ * Remove `creatorId` from the roster of the org identified by `orgId`.
+ *
+ * Runs membership delete + account detach + campaign unlink + payout removal +
+ * bidirectional inspiration cleanup inside a SINGLE transaction so the whole
+ * teardown is observable as one atomic operation (no window where the creator is
+ * half-removed). Returns counts; never throws for the "not a member" /
+ * concurrent-double-remove case — that path returns `removed: false` so callers
+ * can map it to a 404.
+ */
+export async function removeCreatorFromOrg(
+  orgId: string,
+  creatorId: string,
+): Promise<RemoveCreatorResult> {
+  return prisma.$transaction(async (tx) => {
+    // Membership is the trust boundary AND the atomic claim: only a CURRENT
+    // member of THIS org can be removed. `deleteMany` keyed on (orgId,
+    // creatorId) is concurrency-safe — a second/concurrent remove sees
+    // count===0 (the other call already deleted it, or it was never a member)
+    // and returns an idempotent / IDOR-safe no-op without a Prisma not-found
+    // throw. This replaces the prior findUnique-then-delete which 500'd under a
+    // double-remove race.
+    const claim = await tx.brandMembership.deleteMany({
+      where: { brandId: orgId, creatorId },
+    });
+
+    if (claim.count === 0) {
+      return EMPTY_RESULT;
+    }
+
+    // Capture this creator's brand-linked campaigns for THIS org BEFORE we clear
+    // their brandId — we need the ids to scope the inspiration cleanup (the rows
+    // hang off these campaigns) and the brandId is about to be nulled.
+    const creatorCampaigns = await tx.campaign.findMany({
+      where: { brandId: orgId, userId: creatorId },
+      select: { id: true },
+    });
+    const creatorCampaignIds = creatorCampaigns.map((c) => c.id);
+
+    // 2. Detach the creator's accounts attached to one of THIS org's own
+    //    campaigns. Scoped via the campaign relation (`campaign.brandId ===
+    //    orgId`) so we never touch the creator's accounts on ANOTHER brand's
+    //    campaign or their campaign-less personal accounts. Already-detached
+    //    accounts are excluded so the count reflects real work and a re-run
+    //    stays a no-op.
+    const detach = await tx.connectedAccount.updateMany({
+      where: {
+        userId: creatorId,
+        disconnectedAt: null,
+        campaign: { brandId: orgId },
+      },
+      data: {
+        disconnectedAt: new Date(),
+        campaignId: null,
+      },
+    });
+
+    // 3. Unlink the creator's brand campaigns from this org (clear brandId) —
+    //    the inverse of invite-accept setting brandId on the replicated
+    //    campaign. The campaign + its posts SURVIVE as a creator-only campaign;
+    //    only the brand link is cleared, so it stops counting in this brand's
+    //    rollups and is cleanly re-linkable on re-invite.
+    const unlink = creatorCampaignIds.length
+      ? await tx.campaign.updateMany({
+          where: { id: { in: creatorCampaignIds } },
+          data: { brandId: null },
+        })
+      : { count: 0 };
+
+    // 4. Remove the creator's payout config FOR THIS ORG only. The unique
+    //    (creatorId, brandId) means this is at most one row; scoping on brandId
+    //    leaves any payout setup the creator holds with another brand intact.
+    const payout = await tx.creatorPayoutInfo.deleteMany({
+      where: { creatorId, brandId: orgId },
+    });
+
+    // 5. Bidirectional inspiration cleanup, scoped to this org.
+    const removedInspirationSources = await cleanupBrandInspiration(
+      tx,
+      orgId,
+      creatorId,
+      creatorCampaignIds,
+    );
+
+    return {
+      removed: true,
+      detachedAccounts: detach.count,
+      unlinkedCampaigns: unlink.count,
+      removedPayoutInfo: payout.count,
+      removedInspirationSources,
+    };
+  });
+}
+
+/**
+ * Remove the cross-creator INSPIRATION links that tie this creator and the rest
+ * of the org together, in BOTH directions, inside the caller's transaction.
+ * Mirrors the union of `removeCreatorFromBrandInspiration` (all-accounts mode) +
+ * `clearBrandInspirationForCreator`, but tx-scoped + atomic with the rest of the
+ * removal.
+ *
+ *   (a) this creator's accounts (PublicCreators) → removed from every OTHER
+ *       brand creator's campaign in this org;
+ *   (b) every other brand creator's accounts (PublicCreators) → removed from
+ *       THIS creator's brand campaigns.
+ *
+ * Resolves accounts via PublicCreator(platform, username) since InspirationSource
+ * references the shared PublicCreator, not the ConnectedAccount directly.
+ */
+async function cleanupBrandInspiration(
+  tx: Tx,
+  orgId: string,
+  creatorId: string,
+  thisCreatorCampaignIds: string[],
+): Promise<number> {
+  // OTHER brand creators' campaigns in this org (everything brand-linked here
+  // that this creator does not own). These are the campaigns whose inspiration
+  // panels may reference THIS creator.
+  const otherCampaigns = await tx.campaign.findMany({
+    where: { brandId: orgId, userId: { not: creatorId } },
+    select: { id: true, userId: true },
+  });
+  const otherCampaignIds = otherCampaigns.map((c) => c.id);
+  const otherCreatorIds = Array.from(
+    new Set(
+      otherCampaigns
+        .map((c) => c.userId)
+        // The brand-owner entity is never cross-posted as inspiration.
+        .filter((uid) => uid !== orgId),
+    ),
+  );
+
+  let removed = 0;
+
+  // (a) Remove THIS creator from other brand creators' inspiration panels.
+  if (otherCampaignIds.length) {
+    const thisPcIds = await publicCreatorIdsForUser(tx, creatorId);
+    if (thisPcIds.length) {
+      const res = await tx.inspirationSource.deleteMany({
+        where: {
+          campaignId: { in: otherCampaignIds },
+          publicCreatorId: { in: thisPcIds },
+        },
+      });
+      removed += res.count;
+    }
+  }
+
+  // (b) Remove OTHER brand creators from THIS creator's (now-unlinked) brand
+  //     campaigns' inspiration panels.
+  if (thisCreatorCampaignIds.length && otherCreatorIds.length) {
+    const otherPcIds = await publicCreatorIdsForUsers(tx, otherCreatorIds);
+    if (otherPcIds.length) {
+      const res = await tx.inspirationSource.deleteMany({
+        where: {
+          campaignId: { in: thisCreatorCampaignIds },
+          publicCreatorId: { in: otherPcIds },
+        },
+      });
+      removed += res.count;
+    }
+  }
+
+  return removed;
+}
+
+/** PublicCreator ids backing every (platform, username) the user has an account for. */
+async function publicCreatorIdsForUser(
+  tx: Tx,
+  userId: string,
+): Promise<string[]> {
+  return publicCreatorIdsForUsers(tx, [userId]);
+}
+
+async function publicCreatorIdsForUsers(
+  tx: Tx,
+  userIds: string[],
+): Promise<string[]> {
+  if (userIds.length === 0) return [];
+
+  // Include disconnected accounts too: a left-behind inspiration link can point
+  // at an account the creator disconnected while still in the brand, and we want
+  // it gone as well.
+  const accounts = await tx.connectedAccount.findMany({
+    where: { userId: { in: userIds } },
+    select: { platform: true, username: true },
+  });
+  if (accounts.length === 0) return [];
+
+  const pcs = await tx.publicCreator.findMany({
+    where: {
+      OR: accounts.map((a) => ({
+        platform: a.platform,
+        username: a.username,
+      })),
+    },
+    select: { id: true },
+  });
+  return pcs.map((p) => p.id);
+}

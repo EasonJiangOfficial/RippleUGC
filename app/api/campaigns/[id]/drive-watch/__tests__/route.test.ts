@@ -1,0 +1,201 @@
+/**
+ * Security regression tests for the Drive watch-folder route.
+ *
+ * Findings (Codex):
+ *   1. POST accepted an ARCHIVED campaign as a watch-folder target — archived
+ *      campaigns are excluded from the plan count, so auto-importing posts into
+ *      one bypasses the plan limit. POST must reject archived campaigns.
+ *   2. PATCH used requireSession (not Pro-gated) even though Drive auto-import
+ *      is Pro-marketed. PATCH must reject a Free user with 403.
+ *
+ * DELETE stays session-only (intentional downgrade cleanup) — covered here too.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest, NextResponse } from "next/server";
+
+const {
+  requireSessionMock,
+  requireProUserMock,
+  resolveActingUserIdMock,
+  prismaMock,
+} = vi.hoisted(() => ({
+  requireSessionMock: vi.fn(),
+  requireProUserMock: vi.fn(),
+  resolveActingUserIdMock: vi.fn(),
+  prismaMock: {
+    campaign: { findFirst: vi.fn() },
+    driveWatchFolder: {
+      findUnique: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      delete: vi.fn(),
+    },
+  },
+}));
+
+vi.mock("@/lib/session", () => ({ requireSession: requireSessionMock }));
+vi.mock("@/lib/plan", () => ({ requireProUser: requireProUserMock }));
+vi.mock("@/lib/community", () => ({ resolveActingUserId: resolveActingUserIdMock }));
+vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
+
+import { POST, PATCH, DELETE } from "@/app/api/campaigns/[id]/drive-watch/route";
+
+const USER_ID = "user-1";
+const CAMPAIGN_ID = "camp-1";
+
+const params = Promise.resolve({ id: CAMPAIGN_ID });
+
+function makeReq(body: unknown): NextRequest {
+  return new NextRequest(
+    `http://localhost/api/campaigns/${CAMPAIGN_ID}/drive-watch`,
+    {
+      method: "POST",
+      body: JSON.stringify(body),
+      headers: { "Content-Type": "application/json" },
+    },
+  );
+}
+
+const validCreateBody = {
+  folderId: "abc123_-",
+  folderName: "My Folder",
+  postToAccountIds: ["acct-1"],
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  requireProUserMock.mockResolvedValue({ userId: USER_ID, error: null });
+  requireSessionMock.mockResolvedValue({ userId: USER_ID, error: null });
+  resolveActingUserIdMock.mockResolvedValue({ actingUserId: USER_ID, error: null });
+});
+
+describe("POST /api/campaigns/[id]/drive-watch — Pro gate + archived target", () => {
+  it("returns 403 for a Free user (Pro-gated before any work)", async () => {
+    requireProUserMock.mockResolvedValue({
+      userId: null,
+      error: NextResponse.json({ error: "Pro only" }, { status: 403 }),
+    });
+    const res = await POST(makeReq(validCreateBody), { params });
+    expect(res.status).toBe(403);
+    // Gate runs before the campaign lookup / any DB work.
+    expect(prismaMock.campaign.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("rejects linking a watch folder to an ARCHIVED campaign (404)", async () => {
+    // verifyActiveCampaignOwnership filters archivedAt: null → archived row
+    // is not found.
+    prismaMock.campaign.findFirst.mockResolvedValue(null);
+
+    const res = await POST(makeReq(validCreateBody), { params });
+    expect(res.status).toBe(404);
+    const body = await res.json();
+    expect(body.error).toMatch(/campaign not found/i);
+    // The ownership lookup must be scoped with archivedAt: null.
+    expect(prismaMock.campaign.findFirst).toHaveBeenCalledWith({
+      where: { id: CAMPAIGN_ID, userId: USER_ID, archivedAt: null },
+    });
+    // No watch folder is created/updated for an archived campaign.
+    expect(prismaMock.driveWatchFolder.create).not.toHaveBeenCalled();
+    expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
+  });
+
+  it("links a watch folder to an ACTIVE campaign (201)", async () => {
+    prismaMock.campaign.findFirst.mockResolvedValue({
+      id: CAMPAIGN_ID,
+      userId: USER_ID,
+      archivedAt: null,
+    });
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(null);
+    prismaMock.driveWatchFolder.create.mockResolvedValue({
+      id: "wf-1",
+      campaignId: CAMPAIGN_ID,
+      folderId: "abc123_-",
+      folderName: "My Folder",
+      lastCheckedAt: new Date(),
+      isActive: true,
+      scheduleInterval: null,
+      scheduleStartTime: null,
+      customTimes: null,
+      timezone: null,
+      autoApprove: true,
+      postToAccountIds: ["acct-1"],
+      driveTokenExpiry: null,
+      youtubePrivacy: null,
+      youtubeCategoryId: null,
+      youtubeMadeForKids: null,
+      tiktokPrivacyLevel: null,
+      tiktokAllowComment: true,
+      tiktokAllowDuet: true,
+      tiktokAllowStitch: true,
+      tiktokIsBrandOrganic: false,
+      tiktokIsBrandedContent: false,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    const res = await POST(makeReq(validCreateBody), { params });
+    expect(res.status).toBe(201);
+    expect(prismaMock.driveWatchFolder.create).toHaveBeenCalled();
+  });
+});
+
+describe("PATCH /api/campaigns/[id]/drive-watch — Pro gate", () => {
+  it("returns 403 for a Free user", async () => {
+    requireProUserMock.mockResolvedValue({
+      userId: null,
+      error: NextResponse.json({ error: "Pro only" }, { status: 403 }),
+    });
+    const req = new NextRequest(
+      `http://localhost/api/campaigns/${CAMPAIGN_ID}/drive-watch`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ isActive: true }),
+        headers: { "Content-Type": "application/json" },
+      },
+    );
+    const res = await PATCH(req, { params });
+    expect(res.status).toBe(403);
+    // Gate runs before any DB work / mutation.
+    expect(prismaMock.campaign.findFirst).not.toHaveBeenCalled();
+    expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
+  });
+
+  it("uses requireProUser, not requireSession, for PATCH", async () => {
+    requireProUserMock.mockResolvedValue({
+      userId: null,
+      error: NextResponse.json({ error: "Pro only" }, { status: 403 }),
+    });
+    const req = new NextRequest(
+      `http://localhost/api/campaigns/${CAMPAIGN_ID}/drive-watch`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ isActive: true }),
+        headers: { "Content-Type": "application/json" },
+      },
+    );
+    await PATCH(req, { params });
+    expect(requireProUserMock).toHaveBeenCalled();
+    expect(requireSessionMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("DELETE /api/campaigns/[id]/drive-watch — stays session-only", () => {
+  it("uses requireSession (downgraded users can still tear down)", async () => {
+    prismaMock.campaign.findFirst.mockResolvedValue({
+      id: CAMPAIGN_ID,
+      userId: USER_ID,
+      archivedAt: null,
+    });
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue({ id: "wf-1" });
+    prismaMock.driveWatchFolder.delete.mockResolvedValue({ id: "wf-1" });
+
+    const req = new NextRequest(
+      `http://localhost/api/campaigns/${CAMPAIGN_ID}/drive-watch`,
+      { method: "DELETE" },
+    );
+    const res = await DELETE(req, { params });
+    expect(res.status).toBe(200);
+    expect(requireSessionMock).toHaveBeenCalled();
+    expect(requireProUserMock).not.toHaveBeenCalled();
+  });
+});

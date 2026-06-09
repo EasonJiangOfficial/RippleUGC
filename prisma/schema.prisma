@@ -262,6 +262,20 @@ model Campaign {
   // Post planner: target number of videos per day
   dailyVideos       Int       @default(1)
 
+  // ── Downgrade reconcile (soft archive) ──────────────────────────────────
+  // When a creator's EFFECTIVE plan drops below their active campaign count
+  // (trial-end downgrade or a Stripe downgrade), they pick which campaigns to
+  // KEEP up to the new cap; the rest are ARCHIVED here. Archived is a soft,
+  // REVERSIBLE state — the row + all its data (posts, accounts, payments) is
+  // preserved, but the campaign is hidden from active lists, excluded from the
+  // plan campaign-count + gating, and cannot accept new posts. On re-upgrade
+  // the most-recently-active archived campaigns are auto-restored up to the new
+  // cap. `archivedAt` null = active (the normal state). See lib/campaign-archive.ts.
+  archivedAt        DateTime?
+  // Why it was archived: "DOWNGRADE" (forced by a plan downgrade) | "MANUAL"
+  // (user-initiated). Free-form string (not an enum) to stay migration-light.
+  archiveReason     String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -276,8 +290,18 @@ model Campaign {
   documents                CampaignDocument[]
   brandInvites             BrandInvite[]
 
-  @@unique([userId, name])
+  // Name uniqueness is scoped to ACTIVE campaigns only. A PARTIAL unique index
+  // on (userId, name) WHERE "archivedAt" IS NULL is created via raw SQL
+  // migration (20260608110000_campaign_active_name_unique) — Prisma cannot
+  // express partial uniques. A plain @@unique([userId, name]) would treat a
+  // soft-archived (hidden) campaign as a name collision and block a creator
+  // with headroom from reusing that name for a new active campaign. The plain
+  // @@index below keeps (userId, name) lookups fast for the active-name check.
+  @@index([userId, name])
   @@index([brandId])
+  // Hot path: "active campaigns for this user" (count + list) filters
+  // archivedAt IS NULL scoped by userId — index it so gating stays cheap.
+  @@index([userId, archivedAt])
 }
 
 // ─── Connected Social Accounts ───────────────────────────────────────────────

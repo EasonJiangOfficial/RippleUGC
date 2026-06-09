@@ -152,12 +152,25 @@ describe("POST /api/posts/draft — campaign ownership", () => {
 
     const res = await POST(makeRequest({ campaignId: "stolen-cmp" }));
     expect(res.status).toBe(404);
-    // Verify the ownership query was actually scoped to the session user.
+    // Verify the ownership query was scoped to the session user AND excludes
+    // archived campaigns (archivedAt: null) — a draft can't target an archived
+    // (downgrade-dropped) campaign.
     expect(campaignFindFirstMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: "stolen-cmp", userId: "user-1" },
+        where: { id: "stolen-cmp", userId: "user-1", archivedAt: null },
       }),
     );
+    expect(scheduledPostCreateMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects an ARCHIVED campaign (the archivedAt: null filter excludes it → 404)", async () => {
+    // An archived campaign won't match `archivedAt: null`, so the lookup
+    // returns null exactly like a non-owned campaign.
+    campaignFindFirstMock.mockResolvedValueOnce(null);
+    const res = await POST(makeRequest({ campaignId: "archived-cmp" }));
+    const json = await res.json().catch(() => ({}));
+    expect(res.status).toBe(404);
+    expect(json.error).toMatch(/archived/i);
     expect(scheduledPostCreateMock).not.toHaveBeenCalled();
   });
 
