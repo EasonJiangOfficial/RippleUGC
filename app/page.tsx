@@ -907,7 +907,7 @@ function ScrollTimeline() {
         }}
       />
 
-      <div className="grid grid-cols-7 gap-0 relative z-10">
+      <div className="grid grid-cols-5 gap-0 relative z-10">
         {TIMELINE_STEPS.map((item, i) => {
           const Icon = item.icon;
           return (
