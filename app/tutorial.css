@@ -27,6 +27,10 @@
   border-radius: 8px !important;
   padding: 6px 16px !important;
   font-weight: 500 !important;
+  /* driver.js ships `text-shadow: 1px 1px 0 #fff` on popover buttons (built
+     for light themes). With our white text it double-edges every glyph
+     (owner: "weird stuff going on with the onboarding button text"). */
+  text-shadow: none !important;
 }
 
 .tutorial-popover button.driver-popover-prev-btn {
