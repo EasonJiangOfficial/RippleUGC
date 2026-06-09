@@ -43,6 +43,8 @@ export const ALERT_SOURCES = {
   CRON_BRAND_INSPIRATION_RECONCILER: "cron/brand-inspiration-reconciler",
   CRON_ALERT_CLEANUP: "cron/alert-cleanup",
   CRON_STRIPE_RECONCILIATION: "cron/stripe-reconciliation",
+  CRON_HEALTH_ALERT_DIGEST: "cron/health-alert-digest",
+  CRON_CAPACITY_CHECK: "cron/capacity-check",
   // API routes — only the ones we actively wrap with withRouteAlerts
   API_STRIPE_WEBHOOK: "api/stripe/webhook",
   API_STRIPE_CHECKOUT: "api/stripe/checkout",
@@ -124,6 +126,8 @@ export const ALERT_CODES = {
   // Email outbox (post-mortem #12)
   EMAIL_PROVIDER_DOWN: "EMAIL_PROVIDER_DOWN",
   EMAIL_OUTBOX_DRAIN_FAILED: "EMAIL_OUTBOX_DRAIN_FAILED",
+  // Capacity early-warning (system-health/capacity feature)
+  CAPACITY_NEAR_LIMIT: "CAPACITY_NEAR_LIMIT",
   // API routes
   ROUTE_UNHANDLED_ERROR: "ROUTE_UNHANDLED_ERROR",
   ROUTE_VALIDATION_FAILED: "ROUTE_VALIDATION_FAILED",

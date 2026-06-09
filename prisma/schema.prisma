@@ -1912,6 +1912,14 @@ model SystemAlert {
   resolvedBy         String?
   /** Count of how many times this fingerprint was auto-reopened. */
   reopenCount        Int       @default(0)
+  /**
+   * Last time this ERROR alert was INCLUDED in a sent digest. Suppresses the
+   * "re-notify every 10-min tick while an incident stays open" storm: an alert
+   * is digested on first occurrence, then again only after a long re-notify
+   * interval (DIGEST_RENOTIFY_MS) or after it resolves+reopens (the reopen path
+   * clears this back to NULL). NULL = never digested yet.
+   */
+  lastDigestedAt     DateTime?
   /** Optional pointer for entity-scoped filtering (ScheduledPost / Campaign / etc.). */
   entityType         String?
   entityId           String?
@@ -1920,6 +1928,42 @@ model SystemAlert {
   @@index([resolvedAt, severity])
   @@index([entityType, entityId])
   @@index([source, code])
+}
+
+/**
+ * Daily provider-usage snapshot — powers the capacity early-warning runway
+ * projection (a real multi-day slope instead of a coarse month-to-date guess).
+ *
+ * The daily `capacity-check` cron writes one row per (provider, metric) per UTC
+ * day. `day` (UTC YYYY-MM-DD) makes the write idempotent within a day via the
+ * unique (day, provider, metric) constraint, so a cron retry never duplicates a
+ * snapshot. The evaluator reads the trailing N days of `value` per metric to fit
+ * the runway slope.
+ *
+ * `value` and `limit` are stored as Float because byte-sized metrics
+ * (pg_database_size, S3 SUM) exceed Int range; precision loss at that scale is
+ * irrelevant to a capacity percentage. `pct` is the captured value/limit at
+ * snapshot time (null when the limit was unconfigured or the metric unreadable).
+ */
+model UsageSnapshot {
+  id         String   @id @default(cuid())
+  /** UTC YYYY-MM-DD bucket — part of the idempotency key. */
+  day        String
+  /** Provider/limit id, e.g. "resend", "supabase:db", "rapidapi:tiktok-api23". */
+  provider   String
+  /** Metric unit label from the limit (count|bytes|minutes|tokens|emails). */
+  metric     String
+  /** Measured usage at capture time. null when the metric was unreadable. */
+  value      Float?
+  /** Configured limit at capture time. null when no limit was configured. */
+  limit      Float?
+  /** value/limit at capture time. null when unknown/unconfigured. */
+  pct        Float?
+  capturedAt DateTime @default(now())
+
+  @@unique([day, provider, metric])
+  @@index([provider, day])
+  @@index([capturedAt])
 }
 
 /**

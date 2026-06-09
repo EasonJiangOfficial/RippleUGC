@@ -22,7 +22,9 @@ export type ServiceName =
   | "token-refresh"
   | "alert-cleanup"
   | "stripe-reconciliation"
-  | "popular-creator-metric-refresh";
+  | "popular-creator-metric-refresh"
+  | "health-alert-digest"
+  | "capacity-check";
 
 export interface ServiceHeartbeat {
   service: ServiceName;
@@ -53,6 +55,10 @@ const STALE_THRESHOLDS: Record<ServiceName, number> = {
   // lastMetricSyncAt is older than their tier interval, capped per run.
   // Stale threshold mirrors the other daily crons.
   "popular-creator-metric-refresh": 25 * 60 * 60 * 1000,
+  // System-health alert digest — runs every 10 min; allow 20 min before stale.
+  "health-alert-digest":   20 * 60 * 1000,
+  // Provider capacity check — runs daily at 07:00 UTC.
+  "capacity-check":        25 * 60 * 60 * 1000,
 };
 
 let redisClient: IORedis | null = null;
