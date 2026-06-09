@@ -75,7 +75,8 @@ const TRIAL_TYPE_OPTIONS: Array<{
   {
     value: "performance",
     label: "Auto-share if it performs well",
-    description: "Instagram graduates it automatically based on performance.",
+    description:
+      "Instagram publishes the trial to everyone after ~24 hours if its performance is good.",
   },
 ];
 
