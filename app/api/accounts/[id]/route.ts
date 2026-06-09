@@ -97,17 +97,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       id: true,
       username: true,
       campaignId: true,
-      // Include brand info so the client can re-evaluate the brand-only
-      // auto-warmup gate immediately after a campaign reassignment.
-      campaign: {
-        select: {
-          id: true,
-          name: true,
-          color: true,
-          brandId: true,
-          brand: { select: { orgType: true } },
-        },
-      },
+      campaign: { select: { id: true, name: true, color: true } },
     },
   });
 
