@@ -13,7 +13,8 @@
  * `GET /api/community/[communityId]/members-view` (no @/lib/community barrel
  * import — client uses API calls only). See docs/plans/community-feature.md.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { motion, AnimatePresence } from "framer-motion";
@@ -34,6 +35,30 @@ import type {
   MemberVideo,
   MemberViewResponse,
 } from "@/lib/community/member-view/types";
+import type { DashboardWindow } from "@/lib/community/dashboard-types";
+import { MemberHeroKpiRow } from "./charts/MemberHeroKpiRow";
+
+/**
+ * The recharts-heavy money-free chart bundle (Trends · Creators · Content) is
+ * lazy-loaded with `ssr: false` so recharts stays out of the initial paint — the
+ * header, hero KPIs, and leaderboard render immediately while it hydrates.
+ */
+const MemberDashboardCharts = dynamic(
+  () => import("./charts/MemberDashboardCharts"),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="space-y-5">
+        <div className="chart-card skeleton-shimmer h-[372px]" />
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {Array.from({ length: 2 }).map((_, i) => (
+            <div key={i} className="chart-card skeleton-shimmer h-[292px]" />
+          ))}
+        </div>
+      </div>
+    ),
+  },
+);
 
 function fmtNum(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -318,45 +343,58 @@ export function MemberLeaderboardClient({
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [window, setWindow] = useState<DashboardWindow>("30d");
+  // Monotonic request id so a slow earlier window fetch can't overwrite a newer
+  // one (rapid 30d↔90d toggling): only the latest request applies its result.
+  const requestIdRef = useRef(0);
+  // True only once the viewer's row has been auto-expanded — so a window-toggle
+  // refetch doesn't yank the user back to their own row mid-browse.
+  const didAutoExpandRef = useRef(false);
 
-  useEffect(() => {
-    if (!communityId) return;
-    let cancelled = false;
-    setIsLoading(true);
-    setError(null);
+  const fetchData = useCallback(
+    (w: DashboardWindow) => {
+      if (!communityId) return;
+      const reqId = ++requestIdRef.current;
+      setIsLoading(true);
+      setError(null);
 
-    fetch(`/api/community/${communityId}/members-view`)
-      .then(async (res) => {
-        if (!res.ok) {
-          const body = (await res.json().catch(() => ({}))) as {
-            error?: string;
-          };
-          throw new Error(body.error ?? "Failed to load community");
-        }
-        return res.json() as Promise<MemberViewResponse>;
-      })
-      .then((payload) => {
-        if (cancelled) return;
-        setData(payload);
-        // Auto-expand the viewer's own row so they see their breakdown first.
-        const me = payload.leaderboard.find((r) => r.isViewer);
-        setExpandedId(me?.creatorId ?? null);
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) {
+      fetch(`/api/community/${communityId}/members-view?window=${w}`)
+        .then(async (res) => {
+          if (!res.ok) {
+            const body = (await res.json().catch(() => ({}))) as {
+              error?: string;
+            };
+            throw new Error(body.error ?? "Failed to load community");
+          }
+          return res.json() as Promise<MemberViewResponse>;
+        })
+        .then((payload) => {
+          if (reqId !== requestIdRef.current) return; // superseded by a newer toggle
+          setData(payload);
+          // Auto-expand the viewer's own row ONCE (first load) so they see their
+          // breakdown first; a window refetch leaves their current selection.
+          if (!didAutoExpandRef.current) {
+            const me = payload.leaderboard.find((r) => r.isViewer);
+            setExpandedId(me?.creatorId ?? null);
+            didAutoExpandRef.current = true;
+          }
+        })
+        .catch((err: unknown) => {
+          if (reqId !== requestIdRef.current) return; // stale failure — ignore
           setError(
             err instanceof Error ? err.message : "Failed to load community",
           );
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setIsLoading(false);
-      });
+        })
+        .finally(() => {
+          if (reqId === requestIdRef.current) setIsLoading(false);
+        });
+    },
+    [communityId],
+  );
 
-    return () => {
-      cancelled = true;
-    };
-  }, [communityId]);
+  useEffect(() => {
+    fetchData(window);
+  }, [fetchData, window]);
 
   const leaderboard = useMemo(() => data?.leaderboard ?? [], [data]);
 
@@ -384,12 +422,19 @@ export function MemberLeaderboardClient({
 
   if (!data) return null;
 
+  const dashboard = data.dashboard;
+
   return (
-    <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500 max-w-4xl mx-auto">
+    <div className="space-y-10 animate-in fade-in slide-in-from-bottom-4 duration-500 max-w-6xl mx-auto">
       {/* Header */}
       <div>
-        <h1 className="text-2xl font-bold text-themed">{data.communityName}</h1>
-        <p className="mt-2 text-themed-muted">
+        <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-blue-600 dark:text-blue-400">
+          Community analytics
+        </p>
+        <h1 className="text-3xl sm:text-4xl font-bold leading-[1.05] tracking-tight text-themed">
+          {data.communityName}
+        </h1>
+        <p className="mt-1.5 text-sm text-themed-muted">
           See how you rank against other creators in this community.
           {data.viewerRank != null && (
             <>
@@ -404,27 +449,48 @@ export function MemberLeaderboardClient({
         </p>
       </div>
 
-      {/* Headline stats */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <StatCard
-          label="Members"
-          value={data.totalMembers}
-          icon={Users}
-          color="text-violet-500"
+      {/* Hero KPI row (Members · Videos · Views — NO earnings). Rich variant when
+          the money-free dashboard bundle is present; falls back to the simple
+          stat cards on the defensive empty-community path. */}
+      {dashboard ? (
+        <MemberHeroKpiRow hero={dashboard.hero} />
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <StatCard
+            label="Members"
+            value={data.totalMembers}
+            icon={Users}
+            color="text-violet-500"
+          />
+          <StatCard
+            label="Videos"
+            value={data.totalVideos}
+            icon={Video}
+            color="text-blue-500"
+          />
+          <StatCard
+            label="Total Views"
+            value={data.totalViews}
+            icon={Eye}
+            color="text-emerald-500"
+          />
+        </div>
+      )}
+
+      {/* The money-free dashboard bands (Trends · Creators · Content) — lazy
+          recharts bundle. The 30d/90d toggle lives on the Trends heading inside
+          this module (it scopes the trend series only). NO Campaigns band, NO
+          earnings anywhere. */}
+      {dashboard && (
+        <MemberDashboardCharts
+          trends={dashboard.trends}
+          creators={dashboard.creators}
+          content={dashboard.content}
+          window={window}
+          onWindowChange={setWindow}
+          isRefreshing={isLoading}
         />
-        <StatCard
-          label="Videos"
-          value={data.totalVideos}
-          icon={Video}
-          color="text-blue-500"
-        />
-        <StatCard
-          label="Total Views"
-          value={data.totalViews}
-          icon={Eye}
-          color="text-emerald-500"
-        />
-      </div>
+      )}
 
       {/* Leaderboard */}
       <GlassCard className="p-0 overflow-hidden">

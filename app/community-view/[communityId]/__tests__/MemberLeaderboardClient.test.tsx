@@ -14,6 +14,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { MemberLeaderboardClient } from "@/app/community-view/[communityId]/MemberLeaderboardClient";
 import type { MemberViewResponse } from "@/lib/community/member-view/types";
+import type { MemberDashboardData } from "@/lib/community/member-view/dashboard-types";
 
 // framer-motion → plain elements (AnimatePresence renders children, motion.* are divs).
 vi.mock("framer-motion", () => {
@@ -36,9 +37,102 @@ vi.mock("framer-motion", () => {
   };
 });
 
+// The lazy `next/dynamic` chart bundle pulls recharts (heavy, jsdom-unfriendly).
+// Stub it to a marker so the page logic (hero KPIs, leaderboard, wiring) is what
+// we test — the chart components have their own coverage. The stub still proves
+// the money-free dashboard data is threaded to the charts.
+vi.mock("next/dynamic", () => ({
+  default: () => {
+    const React = require("react");
+    const Stub = (props: { trends?: unknown }) =>
+      React.createElement(
+        "div",
+        { "data-testid": "member-dashboard-charts" },
+        props.trends ? "charts" : "",
+      );
+    return Stub;
+  },
+}));
+
 const VIEWER = "viewer";
 const A = "creator-a";
 const B = "creator-b";
+
+/** A fully-shaped MONEY-FREE dashboard bundle (no earnings field anywhere). */
+function sampleDashboard(): MemberDashboardData {
+  return {
+    window: "30d",
+    hero: {
+      totalMembers: 3,
+      totalVideos: 4,
+      totalViews: 16000,
+      deltas: {
+        members: { current: 1, previous: 0, deltaPct: null, direction: "up" },
+        videos: { current: 4, previous: 2, deltaPct: 100, direction: "up" },
+        views: { current: 16000, previous: 8000, deltaPct: 100, direction: "up" },
+      },
+    },
+    trends: {
+      window: "30d",
+      viewsByPlatform: [
+        {
+          date: "2026-01-01",
+          INSTAGRAM: 6000,
+          TIKTOK: 4000,
+          YOUTUBE: 0,
+          total: 10000,
+        },
+      ],
+      cadence: [{ date: "2026-01-01", posts: 2 }],
+      newMembers: [{ date: "2026-01-01", joined: 1, cumulative: 3 }],
+    },
+    creators: {
+      activity: { activeWindowDays: 30, active: 2, dormant: 1, total: 3 },
+      engagement: [
+        { creatorId: "creator-a", name: "Alice", image: null, views: 10000, interactions: 800, rate: 0.08 },
+      ],
+      momentum: [
+        {
+          creatorId: "creator-a",
+          name: "Alice",
+          image: null,
+          recentViews: 10000,
+          priorViews: 0,
+          delta: 10000,
+          deltaPct: null,
+          direction: "up",
+        },
+      ],
+      avgViews: [
+        { creatorId: "creator-a", name: "Alice", image: null, totalViews: 10000, videoCount: 2, avgViews: 5000 },
+      ],
+    },
+    content: {
+      topVideos: [
+        {
+          platformPostId: "a1",
+          platform: "INSTAGRAM",
+          thumbnailUrl: "https://t/a1.jpg",
+          caption: "A1",
+          views: 6000,
+          likes: 400,
+          comments: 80,
+          creatorId: "creator-a",
+          creatorName: "Alice",
+          postedAt: "2026-01-08T00:00:00.000Z",
+        },
+      ],
+      platformViews: [
+        { platform: "INSTAGRAM", views: 11000, videos: 2, pct: 69 },
+        { platform: "TIKTOK", views: 5000, videos: 2, pct: 31 },
+        { platform: "YOUTUBE", views: 0, videos: 0, pct: 0 },
+      ],
+      viewDistribution: [
+        { label: "1K–10K", min: 1000, max: 10000, count: 3 },
+      ],
+    },
+  };
+}
 
 function sampleResponse(): MemberViewResponse {
   return {
@@ -47,6 +141,7 @@ function sampleResponse(): MemberViewResponse {
     totalVideos: 4,
     totalViews: 16000,
     viewerRank: 2,
+    dashboard: sampleDashboard(),
     leaderboard: [
       {
         rank: 1,
@@ -165,8 +260,35 @@ describe("MemberLeaderboardClient", () => {
 
     render(<MemberLeaderboardClient communityId="community-1" />);
     await waitFor(() => expect(f).toHaveBeenCalled());
+    // The window is threaded into the query so the dashboard trend band scopes
+    // to the selected range (defaults to 30d on first load).
     expect(f).toHaveBeenCalledWith(
-      "/api/community/community-1/members-view",
+      "/api/community/community-1/members-view?window=30d",
+    );
+  });
+
+  it("renders the money-free hero KPI row (Members · Videos · Views, NO Earnings)", async () => {
+    mockFetchOk(sampleResponse());
+    render(<MemberLeaderboardClient communityId="community-1" />);
+
+    await waitFor(() => expect(screen.getByText("The Pod")).toBeTruthy());
+    // The three money-free hero KPI labels render; there is NO "Earnings" card.
+    expect(screen.getAllByText(/^Members$/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/^Videos$/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/^Views$/i).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/^Earnings$/i)).toBeNull();
+  });
+
+  it("threads the money-free dashboard bundle into the chart bands", async () => {
+    mockFetchOk(sampleResponse());
+    render(<MemberLeaderboardClient communityId="community-1" />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("member-dashboard-charts")).toBeTruthy(),
+    );
+    // The stub renders "charts" only when it actually received the trends prop.
+    expect(screen.getByTestId("member-dashboard-charts").textContent).toBe(
+      "charts",
     );
   });
 

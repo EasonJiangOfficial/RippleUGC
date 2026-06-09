@@ -14,6 +14,7 @@
  *
  * See docs/plans/community-feature.md.
  */
+import type { MemberDashboardData } from "@/lib/community/member-view/dashboard-types";
 
 /** A single video in a member's drill-down. Money-free. */
 export interface MemberVideo {
@@ -72,4 +73,13 @@ export interface MemberViewResponse {
   viewerRank: number | null;
   /** All members ranked by total views (desc), viewer's row flagged. */
   leaderboard: MemberLeaderboardRow[];
+  /**
+   * The MONEY-FREE community dashboard bundle (hero KPIs · trends · roster
+   * health · top content) scoped to this community's members. Mirrors the rich
+   * leader-dashboard visuals MINUS every earnings/spend lane (no Earnings KPI,
+   * no earnings trend band, no Campaigns band) — see
+   * `lib/community/member-view/dashboard-types.ts`. Null only on the defensive
+   * empty-community path (caller is a member, so normally always present).
+   */
+  dashboard: MemberDashboardData | null;
 }

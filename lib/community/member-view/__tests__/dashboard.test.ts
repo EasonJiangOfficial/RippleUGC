@@ -1,0 +1,310 @@
+/**
+ * Unit + SECURITY tests for the MONEY-FREE community dashboard built for the
+ * CREATOR-FACING member view (`lib/community/member-view/dashboard.ts` + the
+ * money-free aggregators `aggregateMemberTrends` / `aggregateMemberHeroKpis` in
+ * `lib/community/dashboard/trends.ts`).
+ *
+ * What's pinned here:
+ *  - METRIC CORRECTNESS: hero totals (members/videos/views, de-duped video count,
+ *    total-reach views), the trend series shapes (views-by-platform · cadence ·
+ *    new-members), and that the creators/content bands are wired through.
+ *  - SECURITY (the whole point): the bundle carries ZERO money-shaped keys
+ *    anywhere; the money-free aggregators select NO pay column from PlatformPost;
+ *    and the path NEVER queries the `campaign` table (the leader pay-rate source).
+ *
+ * Only prisma + the image/thumbnail helpers are mocked; the real aggregation
+ * logic runs through them. A `campaign` mock is present ONLY so we can assert it
+ * is never touched (any pay-rate lookup would have to hit it).
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const mockPrisma = vi.hoisted(() => ({
+  platformPost: { findMany: vi.fn() },
+  brandMembership: { findMany: vi.fn() },
+  // Present ONLY to assert it is never called on the money-free path.
+  campaign: { findMany: vi.fn(), findUnique: vi.fn() },
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
+
+// Thumbnail proxy is a pure helper; identity passthrough keeps assertions simple.
+vi.mock("@/lib/inspiration/thumbnail-proxy", () => ({
+  proxiedThumbUrl: (url: string | null) => url,
+}));
+
+import { buildMemberDashboard } from "@/lib/community/member-view/dashboard";
+import {
+  aggregateMemberTrends,
+  aggregateMemberHeroKpis,
+} from "@/lib/community/dashboard/trends";
+
+const COMMUNITY = "community-1";
+const A = "creator-a";
+const B = "creator-b";
+
+/** Money key fragments that must NEVER appear anywhere in the bundle. */
+const MONEY_KEYS = [
+  "earning",
+  "earnings",
+  "pay",
+  "payment",
+  "paymentpervideo",
+  "payout",
+  "payouts",
+  "amount",
+  "revenue",
+  "balance",
+  "bonus",
+  "viewbonus",
+  "snapshot",
+  "money",
+  "price",
+  "override",
+];
+
+/** Recursively assert no money-shaped key exists anywhere in a JSON value. */
+function assertNoMoneyKeys(value: unknown, path = "$"): void {
+  if (Array.isArray(value)) {
+    value.forEach((v, i) => assertNoMoneyKeys(v, `${path}[${i}]`));
+    return;
+  }
+  if (value && typeof value === "object") {
+    for (const [key, v] of Object.entries(value as Record<string, unknown>)) {
+      const lower = key.toLowerCase();
+      for (const money of MONEY_KEYS) {
+        expect(
+          lower.includes(money),
+          `money-shaped key "${key}" leaked at ${path}`,
+        ).toBe(false);
+      }
+      assertNoMoneyKeys(v, `${path}.${key}`);
+    }
+  }
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+function daysAgo(days: number): Date {
+  const d = new Date();
+  d.setUTCHours(12, 0, 0, 0);
+  return new Date(d.getTime() - days * DAY_MS);
+}
+
+interface PostStub {
+  viewCount?: number | null;
+  platform?: string;
+  likeCount?: number | null;
+  commentCount?: number | null;
+  postedAt?: Date | null;
+  userId?: string;
+  unifiedVideoId?: string | null;
+  mediaUrl?: string | null;
+  caption?: string | null;
+  id?: string;
+}
+
+/**
+ * A maximal PlatformPost row carrying EVERY field any money-free scan selects
+ * (hero/trends, view-stats dedup, creators-health, content). The mock returns the
+ * same rows for every `findMany`, so each aggregator just reads its own subset.
+ */
+function post(stub: PostStub) {
+  const userId = stub.userId ?? A;
+  return {
+    id: stub.id ?? `p-${Math.random()}`,
+    platformPostId: stub.id ?? `pp-${Math.random()}`,
+    viewCount: stub.viewCount ?? null,
+    likeCount: stub.likeCount ?? null,
+    commentCount: stub.commentCount ?? null,
+    platform: stub.platform ?? "INSTAGRAM",
+    mediaUrl: stub.mediaUrl ?? null,
+    caption: stub.caption ?? null,
+    postedAt: stub.postedAt ?? null,
+    connectedAccount: { userId },
+    unifiedVideoLink: stub.unifiedVideoId
+      ? { unifiedVideoId: stub.unifiedVideoId }
+      : null,
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
+// ───────────────────────── aggregateMemberHeroKpis ────────────────────────
+
+describe("aggregateMemberHeroKpis — money-free hero", () => {
+  it("totals members/videos/views with NO earnings field", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({ userId: A, viewCount: 6000, postedAt: daysAgo(2) }),
+      post({ userId: A, viewCount: 4000, postedAt: daysAgo(3) }),
+      post({ userId: B, viewCount: 1000, postedAt: daysAgo(4) }),
+    ]);
+    mockPrisma.brandMembership.findMany.mockResolvedValue([
+      { joinedAt: daysAgo(5) },
+      { joinedAt: daysAgo(40) },
+    ]);
+
+    const hero = await aggregateMemberHeroKpis([A, B], COMMUNITY);
+
+    expect(hero.totalMembers).toBe(2);
+    expect(hero.totalVideos).toBe(3); // three standalone posts
+    expect(hero.totalViews).toBe(11000); // total reach
+    // No earnings KPI, no earnings delta — the shape itself excludes them.
+    expect("totalEarnings" in hero).toBe(false);
+    expect(Object.keys(hero.deltas).sort()).toEqual([
+      "members",
+      "videos",
+      "views",
+    ]);
+    assertNoMoneyKeys(hero);
+  });
+
+  it("de-dupes cross-platform copies (one UnifiedVideo counts once)", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({ userId: A, viewCount: 6000, postedAt: daysAgo(2), unifiedVideoId: "uv1" }),
+      post({ userId: A, viewCount: 4000, postedAt: daysAgo(2), unifiedVideoId: "uv1" }),
+    ]);
+    mockPrisma.brandMembership.findMany.mockResolvedValue([{ joinedAt: daysAgo(5) }]);
+
+    const hero = await aggregateMemberHeroKpis([A], COMMUNITY);
+    expect(hero.totalVideos).toBe(1); // collapsed to one video
+    expect(hero.totalViews).toBe(10000); // but BOTH platforms' reach counts
+  });
+
+  it("NEVER selects a pay column and NEVER queries campaign", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
+    mockPrisma.brandMembership.findMany.mockResolvedValue([]);
+
+    await aggregateMemberHeroKpis([A], COMMUNITY);
+
+    for (const [arg] of mockPrisma.platformPost.findMany.mock.calls) {
+      const keys = Object.keys(arg?.select ?? {}).map((k) => k.toLowerCase());
+      for (const k of keys) {
+        for (const banned of ["payment", "earnings", "override", "snapshot", "bonus", "exclude"]) {
+          expect(k.includes(banned)).toBe(false);
+        }
+      }
+    }
+    expect(mockPrisma.campaign.findMany).not.toHaveBeenCalled();
+  });
+});
+
+// ───────────────────────── aggregateMemberTrends ──────────────────────────
+
+describe("aggregateMemberTrends — money-free trends", () => {
+  it("returns views/cadence/newMembers with NO earnings series", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({ userId: A, viewCount: 5000, platform: "INSTAGRAM", postedAt: daysAgo(1) }),
+      post({ userId: B, viewCount: 3000, platform: "TIKTOK", postedAt: daysAgo(1) }),
+    ]);
+    mockPrisma.brandMembership.findMany.mockResolvedValue([
+      { joinedAt: daysAgo(2) },
+      { joinedAt: daysAgo(2) },
+    ]);
+
+    const trends = await aggregateMemberTrends([A, B], "30d", COMMUNITY);
+
+    expect(trends.window).toBe("30d");
+    expect("earnings" in trends).toBe(false);
+    expect(Object.keys(trends).sort()).toEqual([
+      "cadence",
+      "newMembers",
+      "viewsByPlatform",
+      "window",
+    ]);
+    // Continuous zero-seeded series across the 30d window.
+    expect(trends.viewsByPlatform.length).toBeGreaterThanOrEqual(30);
+    // The single in-window day carries both platforms' reach.
+    const total = trends.viewsByPlatform.reduce((s, p) => s + p.total, 0);
+    expect(total).toBe(8000);
+    assertNoMoneyKeys(trends);
+  });
+
+  it("widens to the 90d window when requested", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
+    mockPrisma.brandMembership.findMany.mockResolvedValue([]);
+
+    const trends = await aggregateMemberTrends([A], "90d", COMMUNITY);
+    expect(trends.window).toBe("90d");
+    expect(trends.viewsByPlatform.length).toBeGreaterThanOrEqual(90);
+  });
+
+  it("NEVER selects a pay column and NEVER queries campaign", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
+    mockPrisma.brandMembership.findMany.mockResolvedValue([]);
+
+    await aggregateMemberTrends([A], "30d", COMMUNITY);
+
+    for (const [arg] of mockPrisma.platformPost.findMany.mock.calls) {
+      const keys = Object.keys(arg?.select ?? {}).map((k) => k.toLowerCase());
+      for (const k of keys) {
+        for (const banned of ["payment", "earnings", "override", "snapshot", "bonus", "exclude"]) {
+          expect(k.includes(banned)).toBe(false);
+        }
+      }
+    }
+    expect(mockPrisma.campaign.findMany).not.toHaveBeenCalled();
+  });
+});
+
+// ───────────────────────── buildMemberDashboard ───────────────────────────
+
+describe("buildMemberDashboard — assembled money-free bundle", () => {
+  const identities = [
+    { creatorId: A, name: "Alice", image: null },
+    { creatorId: B, name: "Bob", image: null },
+  ];
+
+  function seed() {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({ id: "a1", userId: A, viewCount: 6000, likeCount: 400, commentCount: 80, platform: "INSTAGRAM", postedAt: daysAgo(1), mediaUrl: "https://t/a1.jpg", caption: "A1" }),
+      post({ id: "a2", userId: A, viewCount: 4000, likeCount: 200, commentCount: 50, platform: "TIKTOK", postedAt: daysAgo(2) }),
+      post({ id: "b1", userId: B, viewCount: 1000, likeCount: 10, commentCount: 5, platform: "TIKTOK", postedAt: daysAgo(3) }),
+    ]);
+    mockPrisma.brandMembership.findMany.mockResolvedValue([
+      { joinedAt: daysAgo(5) },
+      { joinedAt: daysAgo(6) },
+    ]);
+  }
+
+  it("assembles hero · trends · creators · content, fully shaped", async () => {
+    seed();
+    const dash = await buildMemberDashboard(COMMUNITY, [A, B], identities, "30d");
+
+    expect(dash.window).toBe("30d");
+    expect(dash.hero.totalMembers).toBe(2);
+    expect(dash.hero.totalViews).toBe(11000);
+    expect(dash.trends.viewsByPlatform.length).toBeGreaterThan(0);
+    // Creators-health: every identity classified (active/dormant total === 2).
+    expect(dash.creators.activity.total).toBe(2);
+    expect(dash.creators.engagement.length).toBe(2);
+    // Content: every platform slice present; top videos surfaced.
+    expect(dash.content.platformViews.length).toBe(3);
+    expect(dash.content.topVideos.length).toBeGreaterThan(0);
+  });
+
+  it("the ENTIRE assembled bundle carries ZERO money-shaped keys", async () => {
+    seed();
+    const dash = await buildMemberDashboard(COMMUNITY, [A, B], identities, "30d");
+    assertNoMoneyKeys(dash);
+  });
+
+  it("never queries the campaign table for the whole bundle", async () => {
+    seed();
+    await buildMemberDashboard(COMMUNITY, [A, B], identities, "30d");
+    expect(mockPrisma.campaign.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.campaign.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("no PlatformPost scan in the bundle selects a pay column", async () => {
+    seed();
+    await buildMemberDashboard(COMMUNITY, [A, B], identities, "30d");
+    for (const [arg] of mockPrisma.platformPost.findMany.mock.calls) {
+      const keys = Object.keys(arg?.select ?? {}).map((k) => k.toLowerCase());
+      for (const k of keys) {
+        for (const banned of ["payment", "earnings", "override", "snapshot", "bonus", "exclude"]) {
+          expect(k.includes(banned)).toBe(false);
+        }
+      }
+    }
+  });
+});
