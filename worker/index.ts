@@ -2301,6 +2301,11 @@ const postReminderWorker = new Worker<PostReminderJobData, void>(
       if (!post || post.status !== "SCHEDULED") return;
 
       // Dedupe target accounts (platform+username) and drop any nulls.
+      // FACEBOOK is EXCLUDED from the reminder: warm-up is a manual browser
+      // ritual (scroll/like before go-live) and Facebook connects are
+      // PFM/API-only — `isWarmupEligibleAccount` rejects them too — so asking
+      // a user to "warm up" an FB Page is noise (Bugbot). A post targeting
+      // ONLY Facebook sends no reminder at all.
       const seen = new Set<string>();
       const accounts = post.targets
         .map((t) => t.connectedAccount)
@@ -2308,9 +2313,9 @@ const postReminderWorker = new Worker<PostReminderJobData, void>(
           (
             a,
           ): a is {
-            platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK";
+            platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
             username: string;
-          } => a != null,
+          } => a != null && a.platform !== "FACEBOOK",
         )
         .filter((a) => {
           const key = `${a.platform}:${a.username}`;
