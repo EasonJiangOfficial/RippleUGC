@@ -63,6 +63,9 @@ export default function DashboardCharts({
         // A brand tracks its CREATORS, not its own spend curve — drop the
         // "Earnings over time" card on the brand variant (owner request).
         hideEarnings={variant === "brand"}
+        // …and the brand-only "Engagement rate" over-time card takes the
+        // freed slot (owner request). Community never renders it.
+        showEngagementRate={variant === "brand"}
         windowControl={
           <WindowToggle
             value={window}

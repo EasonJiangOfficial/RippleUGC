@@ -1,0 +1,610 @@
+"use client";
+
+/**
+ * BrandOverviewSection — the brand dashboard's range-filterable OVERVIEW band
+ * (owner: "make them ALL changeable by time: days, weeks, months, custom,
+ * CYCLES"). Replaces the fixed all-time HeroKpiRow on the BRAND page only
+ * (community hero untouched).
+ *
+ *   Heading ("Overview") · [All time · Day · Week · Month · Cycle ▾ · Custom]
+ *   → Videos · Views · Audience · Payouts · CPM tiles, each with per-platform
+ *     IG/TT/YT chips under the number (reference design).
+ *
+ * Data comes from `GET /api/brand/overview` (brand-scoped server-side). The
+ * CPM tile recomputes client-side from the RANGED paid ÷ views (lib/brand/cpm)
+ * so it always reconciles with the Payouts + Views tiles beside it. Deltas
+ * (▲/▼ vs the prior equal window) render ONLY for the trailing day/week/month
+ * ranges — all-time/custom/cycle have no meaningful prior period, so those
+ * show a static caption instead.
+ *
+ * "Cycle ▾" lists the brand's pay cycles (current OPEN first, then recent past
+ * ones, labeled by date range) and scopes every ranged number to the selected
+ * cycle's bounds. Selector mechanics mirror BrandTopVideosSection's RangeTabs +
+ * CustomRangePicker (monotonic request-id guard, custom needs both dates).
+ */
+import { useCallback, useEffect, useRef, useState } from "react";
+import { motion } from "framer-motion";
+import {
+  Video,
+  Eye,
+  Users,
+  Wallet,
+  Target,
+  ChevronDown,
+  AlertOctagon,
+  RefreshCw,
+} from "lucide-react";
+import type { ComponentType } from "react";
+import {
+  TikTokIcon,
+  InstagramIcon,
+  YouTubeIcon,
+} from "@/components/ui/PlatformIcon";
+import {
+  ACCENT,
+  DeltaPill,
+  fmtCompact,
+  fmtCurrency,
+} from "@/app/community/dashboard/charts/chart-kit";
+import { cpm as computeCpm, fmtCpm } from "@/lib/brand/cpm";
+import type {
+  BrandOverviewData,
+  BrandOverviewRange,
+  OverviewCycleOption,
+  OverviewPlatformSplit,
+} from "@/lib/brand/overview-types";
+
+// ───────────────────────────── range selector ─────────────────────────────
+
+/** Plain (non-dropdown) range tabs, in display order. */
+const RANGE_TABS: ReadonlyArray<{ value: BrandOverviewRange; label: string }> = [
+  { value: "all", label: "All time" },
+  { value: "day", label: "Day" },
+  { value: "week", label: "Week" },
+  { value: "month", label: "Month" },
+];
+
+/** Comparison caption under a delta pill, per trailing range. */
+const DELTA_CAPTION: Partial<Record<BrandOverviewRange, string>> = {
+  day: "vs. prior 24 hours",
+  week: "vs. prior 7 days",
+  month: "vs. prior 30 days",
+};
+
+/** "Jun 1 – Jun 14, 2026" label for a pay cycle's period. */
+function fmtCycleLabel(startIso: string, endIso: string): string {
+  const fmt = (iso: string, withYear: boolean) =>
+    new Date(iso).toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+      ...(withYear ? { year: "numeric" } : {}),
+      timeZone: "UTC",
+    });
+  return `${fmt(startIso, false)} – ${fmt(endIso, true)}`;
+}
+
+interface RangeSelectorProps {
+  range: BrandOverviewRange;
+  onRange: (r: BrandOverviewRange) => void;
+  cycles: readonly OverviewCycleOption[];
+  cycleId: string | null;
+  onCycle: (id: string) => void;
+  disabled?: boolean;
+}
+
+/**
+ * Segmented "All time · Day · Week · Month · Cycle ▾ · Custom" control. The
+ * Cycle tab opens a dropdown of the brand's pay cycles (current first, labeled
+ * by date range); picking one activates the cycle range. Styled after the
+ * BrandTopVideosSection RangeTabs.
+ */
+function RangeSelector({
+  range,
+  onRange,
+  cycles,
+  cycleId,
+  onCycle,
+  disabled,
+}: RangeSelectorProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  // Close the cycle menu on any outside press.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [menuOpen]);
+
+  const tabCls = (active: boolean) =>
+    `rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+      active
+        ? "bg-[var(--surface)] text-themed shadow-sm"
+        : "text-themed-muted hover:text-themed"
+    }`;
+
+  return (
+    <div
+      role="group"
+      aria-label="Overview range"
+      className={`flex flex-wrap items-center gap-1 rounded-lg surface-secondary p-0.5 transition-opacity ${
+        disabled ? "pointer-events-none opacity-60" : ""
+      }`}
+    >
+      {RANGE_TABS.map((t) => (
+        <button
+          key={t.value}
+          type="button"
+          aria-pressed={range === t.value}
+          onClick={() => onRange(t.value)}
+          className={tabCls(range === t.value)}
+        >
+          {t.label}
+        </button>
+      ))}
+
+      {/* Cycle ▾ — dropdown of the brand's pay cycles (current first). */}
+      <div className="relative" ref={menuRef}>
+        <button
+          type="button"
+          aria-pressed={range === "cycle"}
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          onClick={() => setMenuOpen((open) => !open)}
+          className={`inline-flex items-center gap-1 ${tabCls(range === "cycle")}`}
+        >
+          Cycle
+          <ChevronDown className="h-3 w-3" aria-hidden />
+        </button>
+        {menuOpen && (
+          <div
+            role="menu"
+            aria-label="Pay cycles"
+            className="absolute right-0 top-full z-20 mt-1 max-h-72 w-60 overflow-y-auto rounded-lg border border-themed bg-[var(--surface)] p-1 shadow-lg"
+          >
+            {cycles.length === 0 ? (
+              <p className="px-2.5 py-2 text-xs text-themed-dim">
+                No pay cycles yet
+              </p>
+            ) : (
+              cycles.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onCycle(c.id);
+                    setMenuOpen(false);
+                  }}
+                  className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--surface-hover)] ${
+                    range === "cycle" && cycleId === c.id
+                      ? "font-semibold text-themed"
+                      : "text-themed-muted"
+                  }`}
+                >
+                  <span className="min-w-0">
+                    <span className="block truncate nums">
+                      {fmtCycleLabel(c.periodStart, c.periodEnd)}
+                    </span>
+                    {c.campaignName && (
+                      <span className="block truncate text-[10px] text-themed-dim">
+                        {c.campaignName}
+                      </span>
+                    )}
+                  </span>
+                  {c.status === "OPEN" && (
+                    <span className="shrink-0 rounded-full bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                      Current
+                    </span>
+                  )}
+                </button>
+              ))
+            )}
+          </div>
+        )}
+      </div>
+
+      <button
+        type="button"
+        aria-pressed={range === "custom"}
+        onClick={() => onRange("custom")}
+        className={tabCls(range === "custom")}
+      >
+        Custom
+      </button>
+    </div>
+  );
+}
+
+interface CustomRangePickerProps {
+  start: string;
+  end: string;
+  onStart: (v: string) => void;
+  onEnd: (v: string) => void;
+  disabled?: boolean;
+}
+
+/** Native start–end date inputs shown only when the `custom` tab is active. */
+function CustomRangePicker({
+  start,
+  end,
+  onStart,
+  onEnd,
+  disabled,
+}: CustomRangePickerProps) {
+  const inputCls =
+    "rounded-md border border-themed bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed focus:outline-none focus:ring-1 focus:ring-[var(--chart-8)] disabled:opacity-60";
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <label className="flex items-center gap-1.5 text-xs text-themed-dim">
+        <span>From</span>
+        <input
+          type="date"
+          aria-label="Overview custom range start"
+          value={start}
+          max={end || undefined}
+          disabled={disabled}
+          onChange={(e) => onStart(e.target.value)}
+          className={inputCls}
+        />
+      </label>
+      <label className="flex items-center gap-1.5 text-xs text-themed-dim">
+        <span>To</span>
+        <input
+          type="date"
+          aria-label="Overview custom range end"
+          value={end}
+          min={start || undefined}
+          disabled={disabled}
+          onChange={(e) => onEnd(e.target.value)}
+          className={inputCls}
+        />
+      </label>
+    </div>
+  );
+}
+
+// ─────────────────────────────── tiles ────────────────────────────────────
+
+/** One IG/TT/YT chip row under a tile's headline number. */
+function PlatformChips({
+  split,
+  format = fmtCompact,
+}: {
+  split: OverviewPlatformSplit;
+  format?: (n: number) => string;
+}) {
+  const chipCls =
+    "inline-flex items-center gap-1 rounded-full surface-secondary px-2 py-0.5 text-[11px] font-medium text-themed-muted nums";
+  const iconCls = "h-3 w-3";
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-1.5">
+      <span className={chipCls} aria-label={`Instagram ${format(split.INSTAGRAM)}`}>
+        <InstagramIcon
+          className={`${iconCls} text-pink-600 dark:text-pink-400`}
+        />
+        {format(split.INSTAGRAM)}
+      </span>
+      <span className={chipCls} aria-label={`TikTok ${format(split.TIKTOK)}`}>
+        <TikTokIcon className={`${iconCls} text-cyan-600 dark:text-cyan-400`} />
+        {format(split.TIKTOK)}
+      </span>
+      <span className={chipCls} aria-label={`YouTube ${format(split.YOUTUBE)}`}>
+        <YouTubeIcon className={`${iconCls} text-red-600 dark:text-red-400`} />
+        {format(split.YOUTUBE)}
+      </span>
+    </div>
+  );
+}
+
+interface OverviewTileProps {
+  label: string;
+  value: string;
+  icon: ComponentType<{ className?: string }>;
+  accent: string;
+  /** Mount-stagger index. */
+  index: number;
+  /** ▲/▼ delta (trailing ranges) — null renders the static caption instead. */
+  delta: { deltaPct: number | null; direction: "up" | "down" | "flat" } | null;
+  /** Static caption under a delta-less tile. */
+  caption: string;
+  /** Chips row (per-platform split or paid/pending). */
+  children?: React.ReactNode;
+}
+
+/** One Overview tile — styled after the HeroKpiRow cards (accent hairline,
+ *  icon chip, big tabular number) so the dashboard hierarchy is unchanged. */
+function OverviewTile({
+  label,
+  value,
+  icon: Icon,
+  accent,
+  index,
+  delta,
+  caption,
+  children,
+}: OverviewTileProps) {
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 16 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{
+        duration: 0.45,
+        ease: [0.16, 1, 0.3, 1],
+        delay: index * 0.07,
+      }}
+      className="chart-card relative flex flex-col overflow-hidden p-5 sm:p-6"
+    >
+      <span
+        aria-hidden
+        className="absolute inset-x-0 top-0 h-[3px]"
+        style={{ background: accent }}
+      />
+      <span
+        aria-hidden
+        className="pointer-events-none absolute -right-10 -top-10 h-28 w-28 rounded-full opacity-[0.10] blur-2xl"
+        style={{ background: accent }}
+      />
+
+      <div className="flex items-start justify-between">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
+          {label}
+        </p>
+        <span
+          aria-hidden
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
+          style={{
+            background: `color-mix(in srgb, ${accent} 14%, transparent)`,
+            color: accent,
+          }}
+        >
+          <Icon className="h-[18px] w-[18px]" />
+        </span>
+      </div>
+
+      <p className="nums mt-3 text-[34px] font-bold leading-none tracking-tight text-themed">
+        {value}
+      </p>
+
+      {children}
+
+      <div className="mt-3 flex items-center gap-2">
+        {delta ? (
+          <>
+            <DeltaPill direction={delta.direction} deltaPct={delta.deltaPct} />
+            <span className="text-[11px] font-medium text-themed-dim">
+              {delta.deltaPct === null ? "new this period" : caption}
+            </span>
+          </>
+        ) : (
+          <span className="text-[11px] font-medium text-themed-dim">
+            {caption}
+          </span>
+        )}
+      </div>
+    </motion.div>
+  );
+}
+
+// ─────────────────────────────── section ──────────────────────────────────
+
+export function BrandOverviewSection() {
+  const [range, setRange] = useState<BrandOverviewRange>("all");
+  const [cycleId, setCycleId] = useState<string | null>(null);
+  const [customStart, setCustomStart] = useState("");
+  const [customEnd, setCustomEnd] = useState("");
+  const [data, setData] = useState<BrandOverviewData | null>(null);
+  const [error, setError] = useState("");
+  const [isLoading, setIsLoading] = useState(true);
+  // Monotonic request id — a slow earlier range fetch can't overwrite a newer
+  // one (rapid tab toggling): only the latest request applies its result.
+  const requestIdRef = useRef(0);
+
+  const customReady = Boolean(customStart && customEnd);
+
+  /** Fetch the overview for the active range (no-op until the range's inputs
+   *  are complete: custom needs both dates, cycle needs a picked cycle). */
+  const load = useCallback(async () => {
+    if (range === "custom" && !customReady) return;
+    if (range === "cycle" && !cycleId) return;
+    const reqId = ++requestIdRef.current;
+    setIsLoading(true);
+    try {
+      const params = new URLSearchParams({ range });
+      if (range === "custom") {
+        params.set("start", customStart);
+        params.set("end", customEnd);
+      }
+      if (range === "cycle" && cycleId) params.set("cycleId", cycleId);
+      const res = await fetch(`/api/brand/overview?${params.toString()}`);
+      if (!res.ok) {
+        const body = await res
+          .json()
+          .catch(() => ({ error: "Request failed" }));
+        throw new Error(body.error ?? `HTTP ${res.status}`);
+      }
+      const json: BrandOverviewData = await res.json();
+      if (reqId !== requestIdRef.current) return; // superseded by a newer load
+      setData(json);
+      setError("");
+    } catch (err: unknown) {
+      if (reqId !== requestIdRef.current) return; // stale failure — ignore
+      setError(err instanceof Error ? err.message : "Failed to load overview");
+    } finally {
+      if (reqId === requestIdRef.current) setIsLoading(false);
+    }
+  }, [range, cycleId, customReady, customStart, customEnd]);
+
+  // Mount + every (complete) range change.
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  // The cycles list rides along on every response, so the dropdown stays
+  // populated across range switches (and through a custom-incomplete state).
+  const cycles = data?.cycles ?? [];
+
+  const selector = (
+    <RangeSelector
+      range={range}
+      onRange={setRange}
+      cycles={cycles}
+      cycleId={cycleId}
+      onCycle={(id) => {
+        setCycleId(id);
+        setRange("cycle");
+      }}
+      disabled={isLoading && data !== null}
+    />
+  );
+
+  const deltaCaption = DELTA_CAPTION[range] ?? "";
+  // CPM recomputes from the RANGED paid + views so it reconciles with the
+  // Payouts and Views tiles beside it ("—" when the range has no views).
+  const rangedCpm = data
+    ? computeCpm(data.payouts.paid, data.views.total)
+    : null;
+
+  return (
+    <section className="space-y-4">
+      {/* Heading + range selector (reference: "Overview" row with the
+          All Time · Current Cycle ▾ · Custom control on the right). */}
+      <div className="flex flex-wrap items-center gap-3">
+        <span
+          aria-hidden
+          className="h-8 w-1 rounded-full"
+          style={{ background: "var(--color-primary)" }}
+        />
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-blue-600 dark:text-blue-400">
+            Overview
+          </p>
+          <h2 className="text-xl font-bold leading-tight tracking-tight text-themed">
+            Campaign at a glance
+          </h2>
+        </div>
+        <div className="ml-auto shrink-0">{selector}</div>
+      </div>
+
+      {range === "custom" && (
+        <div>
+          <CustomRangePicker
+            start={customStart}
+            end={customEnd}
+            onStart={setCustomStart}
+            onEnd={setCustomEnd}
+            disabled={isLoading && data !== null}
+          />
+          {!customReady && (
+            <p className="mt-2 text-xs text-themed-dim">
+              Pick a start and end date to see metrics for that range.
+            </p>
+          )}
+        </div>
+      )}
+
+      {error ? (
+        <div className="chart-card flex flex-col items-center justify-center p-8 text-center">
+          <AlertOctagon className="mb-2 h-6 w-6 text-red-400" />
+          <p className="text-sm text-themed-muted">{error}</p>
+          <button
+            type="button"
+            onClick={() => void load()}
+            className="mt-3 inline-flex items-center gap-2 rounded-md surface-secondary px-3 py-1.5 text-xs font-medium text-themed hover:bg-[var(--surface-hover)]"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            Retry
+          </button>
+        </div>
+      ) : !data ? (
+        <div
+          aria-busy="true"
+          aria-label="Loading overview"
+          className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5"
+        >
+          {Array.from({ length: 5 }).map((_, i) => (
+            <div key={i} className="chart-card skeleton-shimmer h-[172px]" />
+          ))}
+        </div>
+      ) : (
+        <div
+          className={`grid grid-cols-1 gap-4 transition-opacity sm:grid-cols-2 xl:grid-cols-5 ${
+            isLoading ? "opacity-60" : ""
+          }`}
+        >
+          <OverviewTile
+            label="Videos"
+            value={fmtCompact(data.videos.total)}
+            icon={Video}
+            accent={ACCENT.videos}
+            index={0}
+            delta={data.deltas?.videos ?? null}
+            caption={data.deltas ? deltaCaption : "posted in range"}
+          >
+            <PlatformChips split={data.videos.byPlatform} />
+          </OverviewTile>
+
+          <OverviewTile
+            label="Views"
+            value={fmtCompact(data.views.total)}
+            icon={Eye}
+            accent={ACCENT.views}
+            index={1}
+            delta={data.deltas?.views ?? null}
+            caption={data.deltas ? deltaCaption : "total reach in range"}
+          >
+            <PlatformChips split={data.views.byPlatform} />
+          </OverviewTile>
+
+          {/* Audience is a point-in-time snapshot (follower history isn't
+              stored) — same number on every range, so no delta. */}
+          <OverviewTile
+            label="Audience"
+            value={fmtCompact(data.audience.total)}
+            icon={Users}
+            accent={ACCENT.members}
+            index={2}
+            delta={null}
+            caption="current followers"
+          >
+            <PlatformChips split={data.audience.byPlatform} />
+          </OverviewTile>
+
+          <OverviewTile
+            label="Payouts"
+            value={fmtCurrency(data.payouts.total)}
+            icon={Wallet}
+            accent={ACCENT.earnings}
+            index={3}
+            delta={null}
+            caption="paid + pending in range"
+          >
+            {/* Payments are per-creator, not per-platform — the split here is
+                settlement state instead of platform chips. */}
+            <div className="mt-3 flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-600 nums dark:text-emerald-400">
+                Paid {fmtCurrency(data.payouts.paid)}
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-600 nums dark:text-amber-400">
+                Pending {fmtCurrency(data.payouts.pending)}
+              </span>
+            </div>
+          </OverviewTile>
+
+          <OverviewTile
+            label="CPM"
+            value={fmtCpm(rangedCpm)}
+            icon={Target}
+            accent={ACCENT.positive}
+            index={4}
+            delta={null}
+            caption="paid ÷ views × 1K, in range"
+          />
+        </div>
+      )}
+    </section>
+  );
+}
