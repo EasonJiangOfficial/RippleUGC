@@ -59,6 +59,15 @@ interface TrendsSectionProps {
   trends: TrendsData;
   /** Section-scoped control rendered on the heading (the 30d/90d window toggle). */
   windowControl?: ReactNode;
+  /**
+   * BRAND-only: drop the "Earnings over time" card. On a brand dashboard that
+   * series is the brand's own accrued SPEND — owner: "It doesn't make sense
+   * for the brand to see earnings over time. They're tracking the creators,
+   * not themselves." Per-creator money lives on the creators table/payments
+   * surfaces. The community dashboard never sets this (member earnings over
+   * time ARE the coaching story there).
+   */
+  hideEarnings?: boolean;
 }
 
 function windowLabel(window: TrendsData["window"]): string {
@@ -70,7 +79,11 @@ function allZero(values: number[]): boolean {
   return values.every((v) => !v);
 }
 
-export function TrendsSection({ trends, windowControl }: TrendsSectionProps) {
+export function TrendsSection({
+  trends,
+  windowControl,
+  hideEarnings = false,
+}: TrendsSectionProps) {
   const { window, viewsByPlatform, cadence, earnings, newMembers } = trends;
   const span = windowLabel(window);
   // Cadence card view — GitHub-style calendar heatmap (default; reads cadence
@@ -219,8 +232,14 @@ export function TrendsSection({ trends, windowControl }: TrendsSectionProps) {
         )}
       </ChartCard>
 
-      {/* 3-up: cadence · earnings · new members. */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+      {/* 3-up: cadence · earnings · new members. Brand hides the earnings
+          card (its own spend isn't a trend it tracks here) → 2-up so the row
+          stays balanced. */}
+      <div
+        className={`grid grid-cols-1 gap-4 ${
+          hideEarnings ? "lg:grid-cols-2" : "lg:grid-cols-3"
+        }`}
+      >
         {/* (2) Posting cadence — calendar heatmap (default) ↔ bars toggle.
             The calendar is the same GitHub-style component the brand
             creator-detail page uses; the original bar chart stays one click
@@ -318,7 +337,9 @@ export function TrendsSection({ trends, windowControl }: TrendsSectionProps) {
           )}
         </ChartCard>
 
-        {/* (3) Earnings over time (leader-only). */}
+        {/* (3) Earnings over time (community-leader only — a brand hides it,
+            see hideEarnings). */}
+        {!hideEarnings && (
         <ChartCard
           title="Earnings over time"
           subtitle={`Accrued per day · ${span}`}
@@ -389,6 +410,7 @@ export function TrendsSection({ trends, windowControl }: TrendsSectionProps) {
             </ResponsiveContainer>
           )}
         </ChartCard>
+        )}
 
         {/* (4) New members over time. */}
         <ChartCard
