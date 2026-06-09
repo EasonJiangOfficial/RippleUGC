@@ -42,7 +42,7 @@ export type ArchiveReason = (typeof ARCHIVE_REASON)[keyof typeof ARCHIVE_REASON]
  * with a mock that provides both.
  */
 type ArchiveDb = Pick<PrismaClient, "user" | "campaign"> &
-  Partial<Pick<PrismaClient, "$transaction" | "$executeRaw">>;
+  Partial<Pick<PrismaClient, "$transaction" | "$executeRaw" | "driveWatchFolder">>;
 
 /**
  * The WHERE clause that defines an ACTIVE campaign for a user. Active =
@@ -51,6 +51,31 @@ type ArchiveDb = Pick<PrismaClient, "user" | "campaign"> &
  */
 export function activeCampaignWhere(userId: string): Prisma.CampaignWhereInput {
   return { userId, archivedAt: null };
+}
+
+/**
+ * Pause every Drive-watch folder belonging to the given campaigns. Archiving a
+ * campaign blocks the posts API, but the drive-watch poller picks folders by
+ * `isActive` alone — so an active folder on an archived campaign would keep
+ * auto-importing videos and creating scheduledPosts that bypass the plan cap.
+ * Setting `isActive = false` here (in the SAME transaction/db handle as the
+ * archive write) is the primary guard; the poller's `campaign.archivedAt` filter
+ * is the backstop. On RESTORE we deliberately do NOT reactivate — the user
+ * re-enables the folder themselves.
+ *
+ * No-op when the db handle has no `driveWatchFolder` surface (legacy/unit mocks
+ * that only stub user+campaign) or when `campaignIds` is empty.
+ */
+async function pauseDriveWatchFolders(
+  userId: string,
+  campaignIds: string[],
+  db: ArchiveDb,
+): Promise<void> {
+  if (campaignIds.length === 0 || !db.driveWatchFolder) return;
+  await db.driveWatchFolder.updateMany({
+    where: { userId, campaignId: { in: campaignIds }, isActive: true },
+    data: { isActive: false },
+  });
 }
 
 /** Count a user's ACTIVE (non-archived) campaigns — the number that gates. */
@@ -189,10 +214,23 @@ export async function reconcileDowngrade(
   const toArchive = active.filter((c) => !keepSet.has(c.id)).map((c) => c.id);
 
   if (toArchive.length > 0) {
-    await db.campaign.updateMany({
-      where: { id: { in: toArchive }, userId, archivedAt: null },
-      data: { archivedAt: new Date(), archiveReason: ARCHIVE_REASON.DOWNGRADE },
-    });
+    // Archive the campaigns AND pause their drive-watch folders as one atomic
+    // unit — otherwise a crash between the two writes could leave an archived
+    // campaign with a live folder that keeps importing past the cap.
+    const writeArchive = async (tx: ArchiveDb) => {
+      await tx.campaign.updateMany({
+        where: { id: { in: toArchive }, userId, archivedAt: null },
+        data: { archivedAt: new Date(), archiveReason: ARCHIVE_REASON.DOWNGRADE },
+      });
+      await pauseDriveWatchFolders(userId, toArchive, tx);
+    };
+    if (db.$transaction) {
+      await (db.$transaction as PrismaClient["$transaction"])((tx) =>
+        writeArchive(tx as unknown as ArchiveDb),
+      );
+    } else {
+      await writeArchive(db);
+    }
   }
 
   return { ok: true, archivedCount: toArchive.length, keptCount: uniqueKeep.length };
@@ -209,10 +247,29 @@ export async function archiveCampaign(
   reason: ArchiveReason = ARCHIVE_REASON.MANUAL,
   db: ArchiveDb = defaultPrisma,
 ): Promise<{ ok: boolean }> {
-  const { count } = await db.campaign.updateMany({
-    where: { id: campaignId, userId, archivedAt: null },
-    data: { archivedAt: new Date(), archiveReason: reason },
-  });
+  // Archive the campaign and pause its drive-watch folder atomically. The
+  // folder pause only matters when the archive actually flipped a row (count>0)
+  // — pausing on a no-op archive is harmless but we skip it to avoid touching
+  // folders of a campaign that was already archived / not the user's.
+  const runArchive = async (tx: ArchiveDb): Promise<number> => {
+    const { count } = await tx.campaign.updateMany({
+      where: { id: campaignId, userId, archivedAt: null },
+      data: { archivedAt: new Date(), archiveReason: reason },
+    });
+    if (count > 0) {
+      await pauseDriveWatchFolders(userId, [campaignId], tx);
+    }
+    return count;
+  };
+
+  let count: number;
+  if (db.$transaction) {
+    count = await (db.$transaction as PrismaClient["$transaction"])((tx) =>
+      runArchive(tx as unknown as ArchiveDb),
+    );
+  } else {
+    count = await runArchive(db);
+  }
   return { ok: count > 0 };
 }
 

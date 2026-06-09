@@ -25,15 +25,23 @@ import {
 } from "@/lib/campaign-archive";
 
 // A mock Prisma surface — only the methods campaign-archive touches.
+// Includes `driveWatchFolder` + `$transaction` so the archive paths (which now
+// pause drive-watch folders atomically) exercise the real code. `$transaction`
+// runs the callback synchronously against the same mock client.
 function makeDb() {
-  return {
+  const client = {
     user: { findUnique: vi.fn() },
     campaign: {
       count: vi.fn(),
       findMany: vi.fn(),
       updateMany: vi.fn(),
     },
+    driveWatchFolder: {
+      updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+    },
+    $transaction: vi.fn((fn: (tx: unknown) => Promise<unknown>) => fn(client)),
   };
+  return client;
 }
 
 type MockDb = ReturnType<typeof makeDb>;
@@ -176,6 +184,28 @@ describe("reconcileDowngrade — keep N, archive the rest", () => {
     const result = await reconcileDowngrade("u1", ["c1", "c2"], asDb(db));
     expect(result).toEqual({ ok: true, archivedCount: 0, keptCount: 2 });
     expect(db.campaign.updateMany).not.toHaveBeenCalled();
+    // Nothing archived → no folders paused.
+    expect(db.driveWatchFolder.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("pauses the drive-watch folders of every archived campaign (in the tx)", async () => {
+    db.user.findUnique.mockResolvedValue(FREE_USER); // cap 1
+    db.campaign.findMany.mockResolvedValue([
+      { id: "c1" },
+      { id: "c2" },
+      { id: "c3" },
+    ]);
+    db.campaign.updateMany.mockResolvedValue({ count: 2 });
+
+    await reconcileDowngrade("u1", ["c1"], asDb(db));
+
+    // Archive + folder-pause run inside one $transaction.
+    expect(db.$transaction).toHaveBeenCalledTimes(1);
+    // Only the archived campaigns' active folders are paused.
+    expect(db.driveWatchFolder.updateMany).toHaveBeenCalledWith({
+      where: { userId: "u1", campaignId: { in: ["c2", "c3"] }, isActive: true },
+      data: { isActive: false },
+    });
   });
 });
 
@@ -193,6 +223,23 @@ describe("archiveCampaign / restoreCampaign", () => {
       where: { id: "c1", userId: "u1", archivedAt: null },
       data: { archivedAt: expect.any(Date), archiveReason: ARCHIVE_REASON.MANUAL },
     });
+  });
+
+  it("archiving a campaign pauses its drive-watch folder (in the tx)", async () => {
+    db.campaign.updateMany.mockResolvedValue({ count: 1 });
+    await archiveCampaign("u1", "c1", undefined, asDb(db));
+    expect(db.$transaction).toHaveBeenCalledTimes(1);
+    expect(db.driveWatchFolder.updateMany).toHaveBeenCalledWith({
+      where: { userId: "u1", campaignId: { in: ["c1"] }, isActive: true },
+      data: { isActive: false },
+    });
+  });
+
+  it("does NOT pause folders when the archive was a no-op (already archived / not the user's)", async () => {
+    db.campaign.updateMany.mockResolvedValue({ count: 0 });
+    const r = await archiveCampaign("u1", "c1", undefined, asDb(db));
+    expect(r.ok).toBe(false);
+    expect(db.driveWatchFolder.updateMany).not.toHaveBeenCalled();
   });
 
   it("restore refuses when already at the plan cap", async () => {

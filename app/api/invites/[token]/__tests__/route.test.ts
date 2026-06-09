@@ -22,6 +22,7 @@ const mockPrisma = vi.hoisted(() => ({
   },
   campaign: {
     findUnique: vi.fn(),
+    findFirst: vi.fn(),
     create: vi.fn(),
     update: vi.fn(),
   },
@@ -186,6 +187,8 @@ describe("POST /api/invites/[token]/accept", () => {
     });
 
     mockPrisma.campaign.findUnique.mockResolvedValue(null); // no existing creator-side copy
+    // The same-name lookup is now findFirst scoped to ACTIVE rows (archivedAt: null).
+    mockPrisma.campaign.findFirst.mockResolvedValue(null);
     mockPrisma.campaign.create.mockResolvedValue({
       id: "creator-camp-1",
       name: baseCampaign.name,

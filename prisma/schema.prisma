@@ -289,7 +289,14 @@ model Campaign {
   documents                CampaignDocument[]
   brandInvites             BrandInvite[]
 
-  @@unique([userId, name])
+  // Name uniqueness is scoped to ACTIVE campaigns only. A PARTIAL unique index
+  // on (userId, name) WHERE "archivedAt" IS NULL is created via raw SQL
+  // migration (20260608110000_campaign_active_name_unique) — Prisma cannot
+  // express partial uniques. A plain @@unique([userId, name]) would treat a
+  // soft-archived (hidden) campaign as a name collision and block a creator
+  // with headroom from reusing that name for a new active campaign. The plain
+  // @@index below keeps (userId, name) lookups fast for the active-name check.
+  @@index([userId, name])
   @@index([brandId])
   // Hot path: "active campaigns for this user" (count + list) filters
   // archivedAt IS NULL scoped by userId — index it so gating stays cheap.

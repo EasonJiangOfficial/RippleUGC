@@ -85,6 +85,19 @@ vi.mock("@/lib/prisma", () => {
         }
         return null;
       }),
+      // The same-name lookup on accept is now findFirst scoped to ACTIVE rows
+      // (userId + name + archivedAt: null) — mirror that filter here.
+      findFirst: vi.fn(async ({ where }: { where?: { userId?: string; name?: string; archivedAt?: unknown } }) => {
+        return (
+          [...store.campaigns.values()].find((c) => {
+            const rec = c as Record<string, unknown>;
+            if (where?.userId !== undefined && rec.userId !== where.userId) return false;
+            if (where?.name !== undefined && rec.name !== where.name) return false;
+            if (where?.archivedAt === null && rec.archivedAt != null) return false;
+            return true;
+          }) ?? null
+        );
+      }),
       findMany: vi.fn(async ({ where }: { where?: Record<string, unknown> }) => {
         let list = [...store.campaigns.values()];
         if (where?.brandId)

@@ -82,9 +82,12 @@ export async function POST(
     );
   }
 
-  // Replicate the brand's campaign into the creator's list (matches /api/campaigns/connect)
-  const existingCreatorCampaign = await prisma.campaign.findUnique({
-    where: { userId_name: { userId: creatorId, name: campaign.name } },
+  // Replicate the brand's campaign into the creator's list (matches /api/campaigns/connect).
+  // Match only an ACTIVE same-name campaign — an archived one is hidden/excluded
+  // from the cap, so we create a fresh active campaign rather than resurrect it.
+  const existingCreatorCampaign = await prisma.campaign.findFirst({
+    where: { userId: creatorId, name: campaign.name, archivedAt: null },
+    select: { id: true },
   });
 
   let creatorCampaignId: string;

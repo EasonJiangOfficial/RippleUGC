@@ -62,9 +62,13 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Check if creator already has a campaign with this name
-  const existing = await prisma.campaign.findUnique({
-    where: { userId_name: { userId: userId!, name: campaign.name } },
+  // Check if creator already has an ACTIVE campaign with this name. A
+  // soft-archived campaign with the same name must NOT be auto-relinked — it's
+  // hidden and excluded from the cap, so we fall through and create a fresh
+  // active campaign instead (matches the partial unique on active rows).
+  const existing = await prisma.campaign.findFirst({
+    where: { userId: userId!, name: campaign.name, archivedAt: null },
+    select: { id: true, brandId: true },
   });
 
   if (existing) {
