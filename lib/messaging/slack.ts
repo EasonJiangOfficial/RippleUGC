@@ -1,26 +1,30 @@
 /**
- * Slack messaging provider — FOUNDATION STUB.
+ * Slack messaging provider — Auto Feedback (WS-3).
  *
- * Mirror of lib/messaging/discord.ts for Slack. The Auto Feedback foundation
- * ships these as STUBS so the held-before-publish flow is fully wired and
- * testable without the Slack bot; the Slack SENDING workstream (WS-3 in
- * docs/plans/auto-feedback-*) fills in the real raw Web-API implementations:
+ * Fills the foundation stubs (see #254) with real Slack Web-API
+ * implementations. Mirror of lib/messaging/discord.ts:
  *   - sendApprovalMessage / sendInfoMessage → chat.postMessage (Block Kit)
  *   - updateApprovalMessage                 → chat.update (strip actions block)
  *   - fetchChannels                         → conversations.list (paginated)
  *   - verifySlackSignature                  → HMAC-SHA256 over `v0:ts:body`
  *
- * Contract notes WS-3 must honour (kept here so the interface stays stable):
+ * Contract honoured:
  *   - Button action_ids: `approve_post:{postId}` / `reject_post:{postId}`.
- *   - Video links use a SIGNED URL (lib/storage.createSignedDownloadUrl).
- *   - The webhook route runs on the Node runtime, returns HTTP 403 on a stale
- *     timestamp (>300s replay window) and HTTP 401 on a bad HMAC
- *     (constant-time compare).
+ *   - Video links use the SIGNED URL the dispatcher pre-resolves (D7).
+ *   - verifySlackSignature constant-time compares and rejects a timestamp older
+ *     than 300s (replay) so the webhook route can 401/403 — never throws on
+ *     attacker input.
  */
-
+import { createHmac, timingSafeEqual } from "crypto";
 import type { ApprovalPostInfo } from "./discord";
+import { slackApiRequest } from "./http";
 
 export type { ApprovalPostInfo };
+
+/** Slack Web API base. */
+const SLACK_API = "https://slack.com/api";
+/** Replay window for request-signature timestamps (seconds). */
+const SLACK_REPLAY_WINDOW_SEC = 300;
 
 /** Resolved (decrypted) Slack config the dispatcher passes to a send. */
 export interface SlackSendConfig {
@@ -31,49 +35,169 @@ export interface SlackSendConfig {
   readonly mentionUserIds: readonly string[];
 }
 
-/** Sentinel error — see lib/messaging/discord.ts MessagingNotImplementedError. */
-export class MessagingNotImplementedError extends Error {
-  constructor(fn: string) {
-    super(
-      `[messaging/slack] ${fn} is a foundation stub — the Slack sending ` +
-        `workstream (WS-3) has not been implemented yet.`,
-    );
-    this.name = "MessagingNotImplementedError";
+/** Thrown when a required Slack credential is missing. */
+export class SlackConfigError extends Error {
+  constructor(message: string) {
+    super(`[messaging/slack] ${message}`);
+    this.name = "SlackConfigError";
   }
+}
+
+/** Validate the bot token shape and return the bearer header. */
+function botAuth(token: string): Record<string, string> {
+  if (typeof token !== "string" || token.trim().length === 0) {
+    throw new SlackConfigError(
+      "bot token is empty — connect the brand's Slack workspace first.",
+    );
+  }
+  return { Authorization: `Bearer ${token}` };
+}
+
+/** Truncate to a Slack text limit. */
+function clamp(value: string, max: number): string {
+  if (typeof value !== "string") return "";
+  return value.length > max ? `${value.slice(0, max - 1)}…` : value;
+}
+
+/** @-mention prefix for the configured Slack user ids. */
+function mentionLine(config: SlackSendConfig): string {
+  return config.mentionUserIds.map((id) => `<@${id}>`).join(" ");
+}
+
+/** Block Kit blocks for a pending approval (context + actions). */
+function approvalBlocks(post: ApprovalPostInfo, mention: string) {
+  const header = mention ? `${mention}\n` : "";
+  const tsUnix = Math.floor(post.scheduledAt.getTime() / 1000);
+  return [
+    {
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: clamp(
+          `${header}*Approval needed — ${post.campaignName}*\n${post.description || "(no caption)"}`,
+          3000,
+        ),
+      },
+    },
+    {
+      type: "section",
+      fields: [
+        { type: "mrkdwn", text: `*Submitted by:*\n${clamp(post.submittedBy, 1000)}` },
+        { type: "mrkdwn", text: `*Scheduled:*\n<!date^${tsUnix}^{date_short_pretty} {time}|scheduled>` },
+      ],
+    },
+    {
+      type: "section",
+      text: { type: "mrkdwn", text: `<${post.videoUrl}|Download / preview video>` },
+    },
+    {
+      type: "actions",
+      block_id: `approval:${post.id}`,
+      elements: [
+        {
+          type: "button",
+          style: "primary",
+          text: { type: "plain_text", text: "Approve" },
+          action_id: `approve_post:${post.id}`,
+          value: post.id,
+        },
+        {
+          type: "button",
+          style: "danger",
+          text: { type: "plain_text", text: "Reject" },
+          action_id: `reject_post:${post.id}`,
+          value: post.id,
+        },
+      ],
+    },
+  ];
 }
 
 /**
  * Send an approval message (Block Kit + Approve/Reject buttons). Returns the
  * message `ts` so an ApprovalRecord can be stamped for later edit.
- * STUB — implemented by WS-3.
  */
 export async function sendApprovalMessage(
-  _config: SlackSendConfig,
-  _post: ApprovalPostInfo,
+  config: SlackSendConfig,
+  post: ApprovalPostInfo,
 ): Promise<string> {
-  throw new MessagingNotImplementedError("sendApprovalMessage");
+  const res = await slackApiRequest<{ ok: boolean; ts?: string; error?: string }>(
+    `${SLACK_API}/chat.postMessage`,
+    {
+      method: "POST",
+      headers: { ...botAuth(config.slackBotToken), "Content-Type": "application/json; charset=utf-8" },
+      body: JSON.stringify({
+        channel: config.slackChannelId,
+        text: `Approval needed — ${post.campaignName}`, // notification fallback
+        blocks: approvalBlocks(post, mentionLine(config)),
+      }),
+    },
+  );
+  if (!res.ts) {
+    throw new SlackConfigError("chat.postMessage returned no message ts");
+  }
+  return res.ts;
 }
 
-/** Send an informational message (no buttons). STUB — implemented by WS-3. */
+/** Send an informational message (no buttons). Returns the message ts. */
 export async function sendInfoMessage(
-  _config: SlackSendConfig,
-  _post: ApprovalPostInfo,
+  config: SlackSendConfig,
+  post: ApprovalPostInfo,
 ): Promise<string> {
-  throw new MessagingNotImplementedError("sendInfoMessage");
+  const blocks = approvalBlocks(post, mentionLine(config)).filter(
+    (b) => b.type !== "actions",
+  );
+  const res = await slackApiRequest<{ ok: boolean; ts?: string; error?: string }>(
+    `${SLACK_API}/chat.postMessage`,
+    {
+      method: "POST",
+      headers: { ...botAuth(config.slackBotToken), "Content-Type": "application/json; charset=utf-8" },
+      body: JSON.stringify({
+        channel: config.slackChannelId,
+        text: `Update — ${post.campaignName}`,
+        blocks,
+      }),
+    },
+  );
+  if (!res.ts) throw new SlackConfigError("chat.postMessage returned no message ts");
+  return res.ts;
 }
 
 /**
- * Edit an existing approval message after a decision (chat.update, strip the
- * actions block, append the decision). Best-effort. STUB — WS-3.
+ * Edit an existing approval message after a decision (chat.update): replace the
+ * blocks with a decided-state section and STRIP the actions block so it can't
+ * be acted on twice. chat.update needs the original channel id (not just the
+ * ts) — the dispatcher stores the resolved channel on the ApprovalRecord.
  */
 export async function updateApprovalMessage(
-  _botToken: string,
-  _channelId: string,
-  _messageTs: string,
-  _status: "APPROVED" | "REJECTED",
-  _decidedByName: string,
+  botToken: string,
+  channelId: string,
+  messageTs: string,
+  status: "APPROVED" | "REJECTED",
+  decidedByName: string,
 ): Promise<void> {
-  throw new MessagingNotImplementedError("updateApprovalMessage");
+  const label = status === "APPROVED" ? "✅ *Approved*" : "🛑 *Rejected*";
+  await slackApiRequest<{ ok: boolean; error?: string }>(
+    `${SLACK_API}/chat.update`,
+    {
+      method: "POST",
+      headers: { ...botAuth(botToken), "Content-Type": "application/json; charset=utf-8" },
+      body: JSON.stringify({
+        channel: channelId,
+        ts: messageTs,
+        text: status === "APPROVED" ? "Approved" : "Rejected",
+        blocks: [
+          {
+            type: "section",
+            text: {
+              type: "mrkdwn",
+              text: clamp(`${label} by ${decidedByName}`, 3000),
+            },
+          },
+        ],
+      }),
+    },
+  );
 }
 
 /** Channel descriptor returned by fetchChannels. */
@@ -82,24 +206,131 @@ export interface SlackChannel {
   readonly name: string;
 }
 
-/** List the bot-visible channels (public + private). STUB — WS-3. */
-export async function fetchChannels(
-  _botToken: string,
-): Promise<SlackChannel[]> {
-  throw new MessagingNotImplementedError("fetchChannels");
+interface RawConversationsList {
+  ok: boolean;
+  error?: string;
+  channels?: Array<{ id: string; name: string; is_archived?: boolean }>;
+  response_metadata?: { next_cursor?: string };
 }
 
 /**
- * Verify a Slack request signature: base string `v0:{ts}:{rawBody}`,
- * HMAC-SHA256 with the signing secret, constant-time compare; reject a
- * timestamp older than 300s (replay). MUST return false on any failure so the
- * webhook route can 401/403. STUB — WS-3.
+ * List the bot-visible channels (public + private), following the cursor
+ * pagination. Skips archived channels. Caps at 10 pages (10k channels) as a
+ * safety bound for very large workspaces.
+ */
+export async function fetchChannels(botToken: string): Promise<SlackChannel[]> {
+  const auth = botAuth(botToken);
+  const out: SlackChannel[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < 10; page++) {
+    const params = new URLSearchParams({
+      types: "public_channel,private_channel",
+      exclude_archived: "true",
+      limit: "1000",
+    });
+    if (cursor) params.set("cursor", cursor);
+    const res = await slackApiRequest<RawConversationsList>(
+      `${SLACK_API}/conversations.list?${params.toString()}`,
+      { method: "GET", headers: auth },
+    );
+    for (const c of res.channels ?? []) {
+      if (!c.is_archived) out.push({ id: c.id, name: c.name });
+    }
+    cursor = res.response_metadata?.next_cursor || undefined;
+    if (!cursor) break;
+  }
+  return out;
+}
+
+/**
+ * Verify a Slack request signature.
+ *   base string = `v0:{ts}:{rawBody}`
+ *   HMAC-SHA256 with the signing secret → hex, prefixed `v0=`
+ *   constant-time compare against the X-Slack-Signature header.
+ * Rejects a timestamp older than 300s (replay). Returns false on ANY failure
+ * (bad secret, length mismatch, stale ts) so the route can 401/403 — never
+ * throws on attacker-controlled input.
  */
 export async function verifySlackSignature(
-  _rawBody: string,
-  _signature: string,
-  _timestamp: string,
-  _signingSecret: string,
+  rawBody: string,
+  signature: string,
+  timestamp: string,
+  signingSecret: string,
 ): Promise<boolean> {
-  throw new MessagingNotImplementedError("verifySlackSignature");
+  try {
+    if (!rawBody || !signature || !timestamp || !signingSecret) return false;
+
+    // Replay window: reject a timestamp more than 5 min from now.
+    const ts = Number(timestamp);
+    if (!Number.isFinite(ts)) return false;
+    const ageSec = Math.abs(Date.now() / 1000 - ts);
+    if (ageSec > SLACK_REPLAY_WINDOW_SEC) return false;
+
+    const base = `v0:${timestamp}:${rawBody}`;
+    const expected =
+      "v0=" + createHmac("sha256", signingSecret).update(base).digest("hex");
+
+    const a = Buffer.from(expected, "utf8");
+    const b = Buffer.from(signature, "utf8");
+    // timingSafeEqual throws on length mismatch — guard first.
+    if (a.length !== b.length) return false;
+    return timingSafeEqual(a, b);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Exchange an OAuth v2 code for a bot token (oauth.v2.access). Returns the bot
+ * token + team identity. Throws SlackConfigError when client creds are missing
+ * or the exchange fails.
+ */
+export interface SlackOAuthResult {
+  botToken: string;
+  teamId: string;
+  teamName: string | null;
+  botUserId: string | null;
+  scope: string | null;
+}
+
+export async function exchangeSlackOAuthCode(params: {
+  code: string;
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
+}): Promise<SlackOAuthResult> {
+  const { code, clientId, clientSecret, redirectUri } = params;
+  if (!clientId || !clientSecret) {
+    throw new SlackConfigError(
+      "SLACK_CLIENT_ID / SLACK_CLIENT_SECRET are not configured.",
+    );
+  }
+  const form = new URLSearchParams({
+    code,
+    client_id: clientId,
+    client_secret: clientSecret,
+    redirect_uri: redirectUri,
+  });
+  const res = await slackApiRequest<{
+    ok: boolean;
+    error?: string;
+    access_token?: string; // bot token (xoxb-)
+    scope?: string;
+    bot_user_id?: string;
+    team?: { id: string; name: string };
+  }>(`${SLACK_API}/oauth.v2.access`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: form.toString(),
+  });
+  if (!res.access_token) {
+    throw new SlackConfigError("oauth.v2.access returned no bot access_token");
+  }
+  return {
+    botToken: res.access_token,
+    teamId: res.team?.id ?? "",
+    teamName: res.team?.name ?? null,
+    botUserId: res.bot_user_id ?? null,
+    scope: res.scope ?? null,
+  };
 }
