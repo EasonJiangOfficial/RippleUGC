@@ -7,7 +7,11 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-type Platform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+// FACEBOOK: the hash matcher is platform-agnostic by design — an external
+// Facebook post can hash-join a group under the existing caps (≤3 links,
+// one per platform). The dedicated FACEBOOK tests below pin PR #278's
+// documented decision (no crash, no silent drop, caps still hold).
+type Platform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK";
 
 interface LinkRow {
   id: string;
@@ -177,6 +181,46 @@ describe("matchByHash", () => {
 
     const result = await matchByHash(store.userId);
     expect(result.groupsCreated).toBe(0);
+  });
+
+  // ── FACEBOOK (PR #278) — pins the documented decision ──
+  // The manual-match APIs reject FACEBOOK outright; the AUTO hash matcher
+  // stays platform-agnostic: an external FB post is handled without
+  // crashing and may hash-join a group, bounded by the same ≤3-links /
+  // one-per-platform caps as every other platform.
+
+  it("groups an IG + Facebook pair with matching hashes (no crash, no silent drop)", async () => {
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig" },
+      { platformPostId: "fb", hashValue: SAME, platform: "FACEBOOK", accountId: "a-fb" },
+    ];
+
+    const result = await matchByHash(store.userId);
+
+    expect(result.groupsCreated).toBe(1);
+    expect(result.linksCreated).toBe(2);
+    expect(store.links.map((l) => l.platformPostId).sort()).toEqual(["fb", "ig"]);
+  });
+
+  it("does NOT add a Facebook post to a group that is already full (3 links)", async () => {
+    // ig/tt/yt are a full group; fb hash-matches ig but the ≤3-links cap
+    // holds for FACEBOOK exactly as it does for any platform.
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig" },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt" },
+      { platformPostId: "yt", hashValue: SAME, platform: "YOUTUBE", accountId: "a-yt" },
+      { platformPostId: "fb", hashValue: SAME, platform: "FACEBOOK", accountId: "a-fb" },
+    ];
+    store.links = [
+      { id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: false },
+      { id: "L1", unifiedVideoId: "g1", platformPostId: "tt", manualOverride: false },
+      { id: "L2", unifiedVideoId: "g1", platformPostId: "yt", manualOverride: false },
+    ];
+
+    const result = await matchByHash(store.userId);
+
+    expect(result.linksCreated).toBe(0);
+    expect(store.links.some((l) => l.platformPostId === "fb")).toBe(false);
   });
 
   it("respects MatchExclusion", async () => {

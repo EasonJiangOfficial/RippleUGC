@@ -11,7 +11,11 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-type Platform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+// FACEBOOK: the caption matcher is platform-agnostic by design — an external
+// Facebook post can caption-join a group under the existing caps (≤3 links,
+// one per platform). The dedicated FACEBOOK test below pins PR #278's
+// documented decision (no crash, no silent drop).
+type Platform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK";
 
 interface PostSeed {
   id: string;
@@ -188,6 +192,23 @@ describe("matchByCaption — 3-way cross-platform grouping", () => {
     expect(result.groupsCreated).toBe(1);
     expect(result.linksCreated).toBe(2);
     expect(store.groups[0].postIds.sort()).toEqual(["ig", "tt"]);
+  });
+
+  it("groups an IG + Facebook pair on caption signal (FACEBOOK pin, PR #278)", async () => {
+    // The manual-match APIs reject FACEBOOK; the AUTO caption matcher stays
+    // platform-agnostic — an external FB post is handled without crashing
+    // and may join a group under the same caps as any platform.
+    const t = new Date("2026-01-01T12:00:00Z");
+    store.posts = [
+      { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption: "weekly recipe drop episode four", postedAt: t },
+      { id: "fb", platform: "FACEBOOK", accountId: "a-fb", caption: "weekly recipe drop episode four", postedAt: t },
+    ];
+
+    const result = await matchByCaption(store.userId);
+
+    expect(result.groupsCreated).toBe(1);
+    expect(result.linksCreated).toBe(2);
+    expect(store.groups[0].postIds.sort()).toEqual(["fb", "ig"]);
   });
 
   it("creates NO group for a YouTube-only post (single platform)", async () => {

@@ -35,10 +35,13 @@ vi.mock("@/lib/prisma", () => ({
   prisma: {
     platformPost: {
       upsert: (...args: unknown[]) => mockPlatformPostUpsert(...args),
-      // syncPosts builds the incremental-sync known-ids set from this
-      // query. Default to empty (= first-ever sync, no cutoff fires) so
-      // the legacy full-feed drain behavior these tests assert holds.
+      // syncPosts builds the incremental-sync known-ids set + the Ripple
+      // phantom list from this query. Default to empty (= first-ever sync,
+      // no cutoff fires) so the legacy full-feed drain behavior holds.
       findMany: async () => [],
+      // Phantom-promotion existing-native lookup (stale mock fix: syncPosts
+      // calls findUnique per feed item). null = no native row → plain upsert.
+      findUnique: async () => null,
     },
     // loadCampaignPaySnapshot (audit P0-1) — no campaign in these fixtures.
     connectedAccount: {

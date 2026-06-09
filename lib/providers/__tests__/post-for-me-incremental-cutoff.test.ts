@@ -37,6 +37,9 @@ vi.mock("@/lib/prisma", () => ({
     platformPost: {
       upsert: (...args: unknown[]) => mockPlatformPostUpsert(...args),
       findMany: (...args: unknown[]) => mockPlatformPostFindMany(...args),
+      // Phantom-promotion existing-native lookup (stale mock fix: syncPosts
+      // calls findUnique per feed item). null = no native row → plain upsert.
+      findUnique: async () => null,
     },
     connectedAccount: {
       findUnique: async () => ({ campaign: null }),
@@ -107,6 +110,12 @@ describe("POST_FOR_ME syncPosts — incremental cutoff", () => {
     process.env = { ...ORIGINAL_ENV };
     process.env.POST_FOR_ME_API_KEY = "pfm_test_key";
     process.env.NEXTAUTH_URL = "https://app.example.com";
+    // Default for every findMany the tests don't explicitly stage: the
+    // Ripple-phantom lookup (syncPosts' 2nd findMany) must yield an empty
+    // list, not undefined (stale mock fix — "ripplePhantoms is not
+    // iterable"). Per-test mockResolvedValueOnce known-ids still win the
+    // first call.
+    mockPlatformPostFindMany.mockResolvedValue([]);
   });
 
   afterEach(() => {
@@ -233,9 +242,23 @@ describe("POST_FOR_ME syncPosts — incremental cutoff", () => {
       force: true,
     });
 
-    // Both items upserted; the platformPost.findMany lookup is skipped.
+    // Both items upserted; the known-ids lookup is skipped. (The Ripple
+    // phantom-promotion query still runs — it is orthogonal to `force` —
+    // so assert no call carried the known-ids shape rather than zero calls.)
     expect(result.synced).toBe(2);
-    expect(mockPlatformPostFindMany).not.toHaveBeenCalled();
+    const knownIdsCalls = mockPlatformPostFindMany.mock.calls.filter((c) => {
+      const arg = c[0] as
+        | { where?: { platformPostId?: unknown } }
+        | undefined;
+      // The phantom query filters platformPostId by startsWith v_pub_url;
+      // the known-ids query has no platformPostId filter at all.
+      return !(
+        arg?.where &&
+        typeof arg.where.platformPostId === "object" &&
+        arg.where.platformPostId !== null
+      );
+    });
+    expect(knownIdsCalls).toHaveLength(0);
   });
 
   it("first-ever sync (empty knownIds) — walks the whole feed until has_more=false", async () => {

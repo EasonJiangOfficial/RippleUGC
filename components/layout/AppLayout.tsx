@@ -16,6 +16,10 @@ import { HelpWidget } from "@/components/help/HelpWidget";
 import { ImpersonationBanner } from "@/components/ImpersonationBanner";
 import { classifyRoute, isShellLessRoute } from "@/lib/route-classification";
 import { useImpersonationStatus } from "@/lib/community/use-impersonation";
+import {
+  resolveHomeWorkspace,
+  workspaceDashboard,
+} from "@/lib/team/workspace";
 
 export const AppLayout = ({ children }: { children: React.ReactNode }) => {
   const { data: session, status } = useSession();
@@ -81,6 +85,31 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
     // read-only — never push them into brand onboarding. Wait for the status to
     // resolve before deciding (avoids a redirect flicker on first paint).
     if (impersonationLoading || impersonating) return;
+
+    // Coaching accounts (auto-provisioned by a brand/community TEAM invite)
+    // home in their org workspace. Any path that drops them on the CREATOR
+    // dashboard (e.g. a Google sign-in's default callbackUrl) is rerouted —
+    // only the /dashboard landing is intercepted, so a coach who deliberately
+    // browses other creator pages is never trapped. Hybrid creator+coach
+    // accounts have isCoachingAccount=false and are unaffected. The
+    // workspace pick is the SAME deterministic home rule as the /login
+    // landing (lib/team/workspace.ts): brand over community, claims with a
+    // missing orgType pick nothing until they refresh.
+    if (status === "authenticated" && pathname === "/dashboard") {
+      const u = session?.user as
+        | {
+            isCoachingAccount?: boolean;
+            teamMemberships?: { orgType?: string }[];
+          }
+        | undefined;
+      const homeKind = u?.isCoachingAccount
+        ? resolveHomeWorkspace(u.teamMemberships ?? [])
+        : null;
+      if (homeKind) {
+        router.replace(workspaceDashboard(homeKind));
+        return;
+      }
+    }
 
     if (status === "authenticated" && !isPublicPage && !isOnboarding) {
       // Check onboarding from DB — redirect to /onboarding if not completed

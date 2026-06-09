@@ -20,6 +20,7 @@ UserAvatar → settings page → /api/user/avatar → S3
 /api/dashboard/instagram-insights → dashboard (Instagram (last 30 days) widget)
 /api/oauth/instagram → accounts (Connect Instagram button)
 /api/oauth/instagram/callback → accounts (popup return)
+/api/oauth/facebook → accounts (Connect Facebook button; PFM-only Phase 1, no direct provider) → PFM hosted OAuth → /api/oauth/post-for-me/callback → pfm-reconcile → ConnectedAccount(FACEBOOK) upsert
 /api/accounts/[id]/cookies → BatchLinkCookiesModal
 /api/accounts/[id]/auto-warmup → accounts, campaigns/[id]
 /api/accounts/[id]/proxy → accounts (ProxyConfigModal, PATCH encrypted save / DELETE clear)
@@ -42,6 +43,8 @@ UserAvatar → settings page → /api/user/avatar → S3
 /api/finances → finances
 /api/campaigns/[id]/messaging → MessagingIntegrations (GET resolves to brand master for brand campaigns; creator PATCH/DELETE on brand campaign → 403)
 /api/brand/messaging → MessagingIntegrations on /brand/approval (OWNER GET/PATCH, MANAGER GET only, DELETE /[platform] OWNER)
+/api/brand/team (+ /[id]) → brand/team page (staff list/invite/role/remove; invite auto-provisions coaching accounts via lib/team/provision.ts → lib/email/team-credentials.ts)
+/api/community/team (+ /[id]) → community/team page (CommunityLeadersCard — community-flavored staff surface, same provisioning core)
 
 ## Auto Feedback routing
 

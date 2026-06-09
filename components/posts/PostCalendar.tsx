@@ -11,6 +11,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   ChevronLeft,
   ChevronRight,
+  Facebook,
   Instagram,
   Youtube,
   CalendarDays,
@@ -73,6 +74,13 @@ function PlatformGlyph({
   }
   if (p === "youtube") {
     return <Youtube className={`${className ?? ""}${colored ? " text-red-500" : ""}`} />;
+  }
+  if (p === "facebook") {
+    return (
+      <Facebook
+        className={`${className ?? ""}${colored ? " text-[#1877F2]" : ""}`}
+      />
+    );
   }
   return <TikTokIcon className={className} />;
 }

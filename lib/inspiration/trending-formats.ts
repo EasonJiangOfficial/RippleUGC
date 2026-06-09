@@ -103,7 +103,11 @@ interface FormatRecord {
   niches: Array<{ nicheId: string; kind: "CURRENT" | "EXPERIMENTAL" }>;
   exampleVideos: Array<{
     id: string;
-    platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+    // Prisma's full Platform enum — narrowed to the scrapeable subset
+    // (IG/TikTok/YouTube) in toFormatView. Trend example videos come from
+    // the public scrape pipeline, which never produces FACEBOOK rows
+    // (Facebook is a connected-accounts posting platform only).
+    platform: string;
     postUrl: string;
     caption: string | null;
     thumbnailUrl: string | null;
@@ -133,7 +137,9 @@ function toFormatView(format: FormatRecord): TrendingFormatView {
       .map((n) => n.nicheId),
     exampleVideos: format.exampleVideos.map((v) => ({
       id: v.id,
-      platform: v.platform,
+      // Safe narrow: example videos are created only by parseVideoUrl /
+      // the trend scraper, which accept IG/TikTok/YouTube URLs exclusively.
+      platform: v.platform as TrendingFormatExampleVideoView["platform"],
       postUrl: v.postUrl,
       caption: v.caption,
       thumbnailUrl: v.thumbnailUrl,

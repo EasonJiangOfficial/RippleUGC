@@ -528,9 +528,9 @@ export default function CampaignDetailPage() {
   const oauthPendingRef = useRef(false);
   // Platform the user is currently connecting (set on Connect click) — the
   // focus fallback uses it since it doesn't get a platform from an event.
-  const pendingPlatformRef = useRef<"instagram" | "tiktok" | "youtube" | null>(
-    null,
-  );
+  const pendingPlatformRef = useRef<
+    "instagram" | "tiktok" | "youtube" | "facebook" | null
+  >(null);
   // Guards the post-connect polling loop against concurrent runs (the
   // message + storage + focus signals can all fire for one connect).
   const pollingActiveRef = useRef(false);
@@ -556,10 +556,10 @@ export default function CampaignDetailPage() {
   // mid-post-sync (loading bar on the post counter), or whether the
   // cross-platform matching pass is running after the feed scrape.
   const [connectingPlatform, setConnectingPlatform] = useState<
-    "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | null
+    "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK" | null
   >(null);
   const [syncingPlatform, setSyncingPlatform] = useState<
-    "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | null
+    "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK" | null
   >(null);
   const [matchingActive, setMatchingActive] = useState(false);
 
@@ -572,11 +572,13 @@ export default function CampaignDetailPage() {
   // RAW connect action — not wired to buttons directly. Every Connect /
   // Reconnect button calls `startConnect` below, which gates this behind the
   // warmed-up-account warning modal (shown on every connect-initiation).
-  const runConnect = (platform: "instagram" | "tiktok" | "youtube") => {
+  const runConnect = (
+    platform: "instagram" | "tiktok" | "youtube" | "facebook",
+  ) => {
     oauthPendingRef.current = true;
     pendingPlatformRef.current = platform;
     setConnectingPlatform(
-      platform.toUpperCase() as "INSTAGRAM" | "TIKTOK" | "YOUTUBE",
+      platform.toUpperCase() as "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK",
     );
 
     const launch = startOAuthFlow(`/api/oauth/${platform}?campaignId=${id}`);
@@ -643,8 +645,19 @@ export default function CampaignDetailPage() {
   // matching phases — running them would leave the spinner hanging for
   // up to ~110s on a path that can never produce a result.
   const runConnectPolling = async (platformRaw: string) => {
-    const P = platformRaw.toUpperCase() as "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
-    if (P !== "INSTAGRAM" && P !== "TIKTOK" && P !== "YOUTUBE") return;
+    const P = platformRaw.toUpperCase() as
+      | "INSTAGRAM"
+      | "TIKTOK"
+      | "YOUTUBE"
+      | "FACEBOOK";
+    if (
+      P !== "INSTAGRAM" &&
+      P !== "TIKTOK" &&
+      P !== "YOUTUBE" &&
+      P !== "FACEBOOK"
+    ) {
+      return;
+    }
     if (pollingActiveRef.current) return;
     pollingActiveRef.current = true;
     setConnectingPlatform(P);

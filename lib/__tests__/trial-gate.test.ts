@@ -74,6 +74,19 @@ describe("needsTrialDecision — gate does NOT fire", () => {
   it("does not gate a user with no trial date at all", () => {
     expect(needsTrialDecision(user({ trialEndsAt: null }), NOW)).toBe(false);
   });
+
+  it("never gates a coaching account (team-invite provisioned: FREE plan, no trial, no subscription)", () => {
+    // lib/team/provision.ts creates coaching accounts with the FREE default
+    // and NO trialEndsAt — this pins that such an account can never be
+    // trial-gated, so a coach-only login always reaches the org workspace.
+    const coachingAccount: TrialGateUser = {
+      plan: "FREE",
+      stripeSubscriptionId: null,
+      trialEndsAt: null,
+      trialDecisionMade: false,
+    };
+    expect(needsTrialDecision(coachingAccount, NOW)).toBe(false);
+  });
 });
 
 describe("needsTrialDecision — decision precedence", () => {

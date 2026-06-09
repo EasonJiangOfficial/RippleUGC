@@ -27,10 +27,19 @@ describe("getPlatformPostUrl", () => {
     );
   });
 
+  it("builds a Facebook Reel URL — not null", () => {
+    expect(getPlatformPostUrl("FACEBOOK", "1234567890", "eason.lifts")).toBe(
+      "https://www.facebook.com/reel/1234567890",
+    );
+  });
+
   it("is case-insensitive on the platform name", () => {
     expect(getPlatformPostUrl("youtube", "id1", "u")).toBe("https://youtu.be/id1");
     expect(getPlatformPostUrl("instagram", "id1", "u")).toBe(
       "https://www.instagram.com/reel/id1/",
+    );
+    expect(getPlatformPostUrl("facebook", "id1", "u")).toBe(
+      "https://www.facebook.com/reel/id1",
     );
   });
 
@@ -52,6 +61,16 @@ describe("platformStyles", () => {
     expect(s.badgeClass).toContain("red");
     // A YouTube post must not get TikTok's neutral muted styling.
     expect(s.iconClass).not.toBe(platformStyles("TIKTOK").iconClass);
+  });
+
+  it("uses Facebook-blue styling for FACEBOOK — not the neutral TikTok fallback", () => {
+    const s = platformStyles("FACEBOOK");
+    expect(s.iconClass).toContain("blue");
+    expect(s.badgeClass).toContain("blue");
+    // Must not fall through to TikTok's neutral muted styling…
+    expect(s.iconClass).not.toBe(platformStyles("TIKTOK").iconClass);
+    // …and must stay visually distinct from Instagram's blue badge.
+    expect(s.iconClass).not.toBe(platformStyles("INSTAGRAM").iconClass);
   });
 
   it("uses neutral styling for TikTok", () => {

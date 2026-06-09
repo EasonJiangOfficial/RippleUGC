@@ -243,22 +243,40 @@ describe("POST .../matching/[groupId]/link — invariants", () => {
   });
 
   it("returns 409 when the group is already full (3 posts)", async () => {
+    // A healthy full group spans all 3 matchable platforms, so any matchable
+    // incoming post trips the one-per-platform 409 first and a FACEBOOK
+    // incoming now trips the unsupported-platform 400. Isolate the max-3
+    // gate with a (corrupt) duplicate-platform group whose 3 members leave
+    // YOUTUBE free.
     mocks.prisma.unifiedVideo.findUnique.mockResolvedValue(
       groupRow({
         members: [
           { linkId: "l1", postId: "p1", platform: "INSTAGRAM", campaignId: BRAND_CAMPAIGN_ID },
-          { linkId: "l2", postId: "p2", platform: "TIKTOK", campaignId: BRAND_CAMPAIGN_ID },
-          { linkId: "l3", postId: "p3", platform: "YOUTUBE", campaignId: BRAND_CAMPAIGN_ID },
+          { linkId: "l2", postId: "p2", platform: "INSTAGRAM", campaignId: BRAND_CAMPAIGN_ID },
+          { linkId: "l3", postId: "p3", platform: "TIKTOK", campaignId: BRAND_CAMPAIGN_ID },
         ],
       }),
     );
-    // Incoming on a 4th request still collides with YOUTUBE — use a platform
-    // not in the set to isolate the max-3 gate.
     mocks.prisma.platformPost.findUnique.mockResolvedValue(
-      incomingPost({ platform: "FACEBOOK" }),
+      incomingPost({ platform: "YOUTUBE" }),
     );
     const res = await POST(makeReq({ platformPostId: "pp-yt" }), params());
     expect(res.status).toBe(409);
+  });
+
+  it("returns 400 when the incoming post is FACEBOOK (not matchable)", async () => {
+    // FACEBOOK exists in the Platform enum (posting) but matching stays an
+    // IG/TikTok/YouTube feature — the API must fail closed, not silently
+    // grow a group beyond the three matchable platforms.
+    mocks.prisma.platformPost.findUnique.mockResolvedValue(
+      incomingPost({ platform: "FACEBOOK" }),
+    );
+    const res = await POST(makeReq({ platformPostId: "pp-fb" }), params());
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toContain("FACEBOOK");
+    expect(body.error).toContain("not supported for matching");
+    expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
   });
 
   it("returns 409 when the post is claimed concurrently (in-tx re-check)", async () => {

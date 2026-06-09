@@ -238,7 +238,7 @@ export async function sendTrialExpiryEmail(
 // remote-image blocking can't strip them.
 
 export interface TargetSummary {
-  platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+  platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK";
   username: string;
   status: "PUBLISHED" | "FAILED" | "CANCELLED" | "PUBLISHING";
   platformPostId: string | null;
@@ -258,6 +258,9 @@ export function buildPostDeepLink(t: TargetSummary): string | null {
       return `https://www.tiktok.com/@${t.username}/video/${t.platformPostId}`;
     case "YOUTUBE":
       return `https://www.youtube.com/shorts/${t.platformPostId}`;
+    case "FACEBOOK":
+      // Published via PFM placement "reels" — the public Reel URL.
+      return `https://www.facebook.com/reel/${t.platformPostId}`;
   }
 }
 
@@ -272,6 +275,8 @@ function platformGlyph(platform: TargetSummary["platform"]): string {
       return `<svg width="14" height="14" viewBox="0 0 448 512" fill="currentColor" style="vertical-align:middle;"><path d="M448 209.91a210.06 210.06 0 0 1-122.77-39.25v178.72A162.55 162.55 0 1 1 185 188.31v89.89a74.62 74.62 0 1 0 52.23 71.18V0h88a121.18 121.18 0 0 0 1.86 22.17A122.18 122.18 0 0 0 381 102.39a121.43 121.43 0 0 0 67 20.14z"/></svg>`;
     case "YOUTUBE":
       return `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:middle;"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.6 3.6 12 3.6 12 3.6s-7.6 0-9.4.5A3 3 0 0 0 .5 6.2 31 31 0 0 0 0 12a31 31 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.8.5 9.4.5 9.4.5s7.6 0 9.4-.5a3 3 0 0 0 2.1-2.1A31 31 0 0 0 24 12a31 31 0 0 0-.5-5.8zM9.6 15.6V8.4l6.3 3.6-6.3 3.6z"/></svg>`;
+    case "FACEBOOK":
+      return `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:middle;"><path d="M24 12.07C24 5.4 18.63 0 12 0S0 5.4 0 12.07C0 18.1 4.39 23.09 10.13 24v-8.44H7.08v-3.49h3.05V9.41c0-3.02 1.79-4.7 4.53-4.7 1.31 0 2.68.24 2.68.24v2.97h-1.51c-1.49 0-1.96.93-1.96 1.89v2.26h3.33l-.53 3.49h-2.8V24C19.61 23.09 24 18.1 24 12.07z"/></svg>`;
   }
 }
 
@@ -283,6 +288,8 @@ function platformLabel(platform: TargetSummary["platform"]): string {
       return "TikTok";
     case "YOUTUBE":
       return "YouTube";
+    case "FACEBOOK":
+      return "Facebook";
   }
 }
 
@@ -416,7 +423,7 @@ export async function sendPostSuccessEmail(
 // ─── Warm-up reminder (sent ~5 min before a scheduled post goes live) ────────
 
 export interface ReminderAccount {
-  platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+  platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK";
   username: string;
 }
 

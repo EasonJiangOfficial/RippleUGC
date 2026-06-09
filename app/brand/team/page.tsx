@@ -24,13 +24,24 @@ export default function BrandTeamPage() {
   const [inviting, setInviting] = useState(false);
   const [inviteError, setInviteError] = useState("");
   const [inviteSuccess, setInviteSuccess] = useState("");
+  // Partial-success state: the member was added but their (credentials /
+  // notification) email could not be delivered — the API surfaces this as
+  // `warning` and the inviter needs to see it (amber, not red: nothing failed
+  // destructively, but action may be needed).
+  const [inviteWarning, setInviteWarning] = useState("");
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [changingRoleId, setChangingRoleId] = useState<string | null>(null);
+  // SERVER-resolved viewer role from GET /api/brand/team — the owner-only
+  // controls gate on THIS, not on `session.role === "BRAND"` (Bugbot: a
+  // delegated OWNER team member has a CREATOR session role, and the mutation
+  // routes' requireBrandOwner legitimately allow them — the UI must match the
+  // API's authority, like CommunityLeadersCard's viewerRole pattern).
+  const [viewerRole, setViewerRole] = useState<string | null>(null);
 
   const currentUserRole = session?.user
     ? (session.user as { role?: string }).role
     : null;
-  const isBrandOwner = currentUserRole === "BRAND";
+  const isBrandOwner = currentUserRole === "BRAND" || viewerRole === "OWNER";
 
   const loadTeam = useCallback(async () => {
     try {
@@ -38,6 +49,7 @@ export default function BrandTeamPage() {
       if (res.ok) {
         const data = await res.json();
         setTeam(data.team);
+        setViewerRole(data.viewerRole ?? null);
       }
     } catch {
       // ignore
@@ -57,6 +69,7 @@ export default function BrandTeamPage() {
     setInviting(true);
     setInviteError("");
     setInviteSuccess("");
+    setInviteWarning("");
 
     try {
       const res = await fetch("/api/brand/team", {
@@ -71,10 +84,23 @@ export default function BrandTeamPage() {
         return;
       }
 
-      setInviteSuccess(`Invited ${data.email ?? inviteEmail}`);
+      // One uniform message for new AND existing accounts — the API
+      // deliberately doesn't say which (Codex: that would let an inviter
+      // probe whether arbitrary emails are registered). Only the DELIVERY
+      // claim varies: when the API reports the email could not be sent
+      // (`warning`), don't say "we've emailed them" — the amber warning
+      // below explains what happened (Bugbot).
+      setInviteSuccess(
+        data.warning
+          ? `Added ${data.email ?? inviteEmail} to the team.`
+          : `Added ${data.email ?? inviteEmail} to the team — we've emailed them.`,
+      );
+      if (data.warning) {
+        setInviteWarning(data.warning);
+      }
       setInviteEmail("");
       loadTeam();
-      setTimeout(() => setInviteSuccess(""), 4000);
+      setTimeout(() => setInviteSuccess(""), 6000);
     } catch {
       setInviteError("Network error");
     } finally {
@@ -164,6 +190,9 @@ export default function BrandTeamPage() {
           )}
           {inviteSuccess && (
             <p className="text-sm text-emerald-600 dark:text-emerald-400 mt-2">{inviteSuccess}</p>
+          )}
+          {inviteWarning && (
+            <p className="text-sm text-amber-600 dark:text-amber-400 mt-2">{inviteWarning}</p>
           )}
         </GlassCard>
       )}

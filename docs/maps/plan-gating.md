@@ -26,8 +26,10 @@ comes from the Stripe price IDs in `lib/stripe.ts`.
 | Engagement dashboard / warmup recording | ❌ | ✅ | ✅ | ✅ |
 
 ¹ A "post" = **1 across all platforms**. Cross-posting one video to
-IG + TikTok + YouTube is ONE post toward the daily limit (counts
-`ScheduledPost` rows created today, not `PostTarget` rows).
+IG + TikTok + YouTube + Facebook is ONE post toward the daily limit
+(counts `ScheduledPost` rows created today, not `PostTarget` rows).
+Facebook (added via Post-for-Me) has no separate tier row — it inherits
+the same posts/day cap as every other platform.
 
 ## Gating method by feature
 | Feature | Route(s) | Gate |
@@ -85,6 +87,15 @@ campaigns than the new cap allows. Resolution (see `lib/campaign-archive.ts`):
 - **Limit-based:** read `PLAN_LIMITS[plan]` and use `lib/plan.ts` helpers.
 - Frontend: fetch `/api/user/plan` (returns plan + limits); show features
   greyed with an upgrade CTA rather than hiding them.
+
+## Coaching (team) accounts — NOT a plan tier
+Brand/community TEAM invites (`/api/brand/team`, `/api/community/team`) can
+auto-provision a **coaching account** (`User.isCoachingAccount`, see
+`lib/team/provision.ts`): FREE plan, **no trial** (`trialEndsAt: null`), so
+`needsTrialDecision()` can never gate them and no tier is consumed. Coaching is
+an org-side role authorized by the `BrandTeamMember` row — never gate team
+features on the coach's own plan. An existing creator who also coaches keeps
+their own plan/trial untouched.
 
 ## Inspiration Creators v2 — External Service Keys
 The Inspiration feature (Pro-gated above) depends on these env vars. None are

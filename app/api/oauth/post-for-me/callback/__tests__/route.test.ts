@@ -62,6 +62,7 @@ describe("post-for-me/callback platform signal", () => {
     ["INSTAGRAM", "instagram"],
     ["TIKTOK", "tiktok"],
     ["YOUTUBE", "youtube"],
+    ["FACEBOOK", "facebook"],
   ])("signals the canonical slug for %s (not 'post-for-me')", async (cookiePlatform, slug) => {
     mockReadPfmReturnCookie.mockReturnValue({ platform: cookiePlatform, campaignId: "c1" });
     const body = await invoke();

@@ -48,6 +48,44 @@ interface AuthorizeRequest {
   headers?: Record<string, unknown>;
 }
 
+/** Team-membership claim carried on the JWT/session for workspace routing. */
+export interface TeamMembershipClaim {
+  brandId: string;
+  role: string;
+  brandName: string | null;
+  orgType: string;
+}
+
+/**
+ * Fresh team-membership claims for a non-BRAND user's JWT, read from the DB.
+ *
+ * Returns `undefined` (not `[]`) when the user has no BrandTeamMember rows so
+ * that EVERY assignment site clears stale claims — a returning coach who was
+ * removed from all teams must not keep workspace nav/access in a re-issued
+ * token (Bugbot: the sign-in path previously assigned only when rows existed,
+ * leaving `token.teamMemberships` stale). Deterministically ordered (oldest
+ * membership first) so no consumer ever depends on arbitrary row order.
+ *
+ * Exported for unit tests; used by every JWT-callback path that (re)builds
+ * membership claims (sign-in, periodic role re-check, `update` trigger).
+ */
+export async function loadTeamMembershipClaims(
+  userId: string,
+): Promise<TeamMembershipClaim[] | undefined> {
+  const memberships = await prisma.brandTeamMember.findMany({
+    where: { userId },
+    include: { brand: { select: { brandName: true, orgType: true } } },
+    orderBy: [{ invitedAt: "asc" }, { id: "asc" }],
+  });
+  if (memberships.length === 0) return undefined;
+  return memberships.map((m) => ({
+    brandId: m.brandId,
+    role: m.role,
+    brandName: m.brand.brandName ?? null,
+    orgType: m.brand.orgType,
+  }));
+}
+
 /**
  * The Credentials-provider `authorize` logic, extracted + exported so it can be
  * unit-tested directly (NextAuth's CredentialsProvider does not expose the
@@ -266,19 +304,51 @@ export const authOptions: NextAuthOptions = {
           try {
             const fresh = await prisma.user.findUnique({
               where: { id: token.id as string },
-              select: { role: true, adminRole: true, orgType: true },
+              select: {
+                role: true,
+                adminRole: true,
+                orgType: true,
+                brandName: true,
+                isCoachingAccount: true,
+              },
             });
             if (fresh) {
               token.role = fresh.role;
               token.adminRole = fresh.adminRole ?? "USER";
               token.orgType = fresh.orgType;
+              token.isCoachingAccount = fresh.isCoachingAccount;
+              // Refresh team memberships alongside the role snapshot so an
+              // EXISTING creator who was just added to a brand/community team
+              // (coaching status alongside their creator account) can reach
+              // the org workspace within ~5 min instead of only after a full
+              // re-login. BRAND-role orgs are always their own OWNER seat.
+              if (fresh.role === "BRAND") {
+                token.teamMemberships = [
+                  {
+                    brandId: token.id as string,
+                    role: "OWNER",
+                    brandName: fresh.brandName ?? null,
+                    orgType: fresh.orgType,
+                  },
+                ];
+              } else {
+                token.teamMemberships = await loadTeamMembershipClaims(
+                  token.id as string,
+                );
+              }
             } else {
               // The user no longer exists (deleted as part of access
               // revocation). The JWT can't be force-invalidated here, but we
               // can strip every privilege so a deleted admin's lingering
-              // token can't reach admin tooling (audit codex review).
+              // token can't reach admin tooling (audit codex review) — and
+              // every COACHING claim, or a deleted coach's token keeps
+              // org-workspace routing/layout access until the cookie expires
+              // (Bugbot). API guards re-check the DB regardless; this closes
+              // the client-side window.
               token.role = "CREATOR";
               token.adminRole = "USER";
+              token.isCoachingAccount = false;
+              token.teamMemberships = undefined;
             }
           } catch (err) {
             // A transient DB error must not invalidate the session — keep the
@@ -297,7 +367,7 @@ export const authOptions: NextAuthOptions = {
         const refreshId = token.id as string;
         const dbUser = await prisma.user.findUnique({
           where: { id: refreshId },
-          select: { image: true, role: true, adminRole: true, onboardingCompleted: true, brandName: true, orgType: true },
+          select: { image: true, role: true, adminRole: true, onboardingCompleted: true, brandName: true, orgType: true, isCoachingAccount: true },
         });
         if (dbUser) {
           token.picture = dbUser.image;
@@ -305,25 +375,15 @@ export const authOptions: NextAuthOptions = {
           token.adminRole = dbUser.adminRole ?? "USER";
           token.onboardingCompleted = dbUser.onboardingCompleted;
           token.orgType = dbUser.orgType;
+          token.isCoachingAccount = dbUser.isCoachingAccount;
           token.roleCheckedAt = Date.now();
 
           if (dbUser.role === "BRAND") {
             token.teamMemberships = [
-              { brandId: refreshId, role: "OWNER", brandName: dbUser.brandName ?? null },
+              { brandId: refreshId, role: "OWNER", brandName: dbUser.brandName ?? null, orgType: dbUser.orgType },
             ];
           } else {
-            const memberships = await prisma.brandTeamMember.findMany({
-              where: { userId: refreshId },
-              include: { brand: { select: { id: true, brandName: true } } },
-            });
-            token.teamMemberships =
-              memberships.length > 0
-                ? memberships.map((m) => ({
-                    brandId: m.brandId,
-                    role: m.role,
-                    brandName: m.brand.brandName ?? null,
-                  }))
-                : undefined;
+            token.teamMemberships = await loadTeamMembershipClaims(refreshId);
           }
         }
       }
@@ -336,21 +396,27 @@ export const authOptions: NextAuthOptions = {
             select: { brandName: true, orgType: true },
           });
           token.orgType = brandUser?.orgType ?? "BRAND";
+          token.isCoachingAccount = false;
           token.teamMemberships = [
-            { brandId: user.id, role: "OWNER", brandName: brandUser?.brandName ?? null },
+            { brandId: user.id, role: "OWNER", brandName: brandUser?.brandName ?? null, orgType: brandUser?.orgType ?? "BRAND" },
           ];
         } else {
-          const memberships = await prisma.brandTeamMember.findMany({
-            where: { userId: user.id },
-            include: { brand: { select: { id: true, brandName: true } } },
-          });
-          if (memberships.length > 0) {
-            token.teamMemberships = memberships.map((m) => ({
-              brandId: m.brandId,
-              role: m.role,
-              brandName: m.brand.brandName ?? null,
-            }));
-          }
+          // One parallel read for both the membership claims (with each
+          // org's sub-type, so the client can route brand vs community
+          // workspaces) and the coaching-account provenance flag (post-login
+          // landing).
+          const [membershipClaims, dbUser] = await Promise.all([
+            loadTeamMembershipClaims(user.id),
+            prisma.user.findUnique({
+              where: { id: user.id },
+              select: { isCoachingAccount: true },
+            }),
+          ]);
+          token.isCoachingAccount = dbUser?.isCoachingAccount ?? false;
+          // ALWAYS assign — `undefined` when no rows, so a returning user
+          // who was removed from every team has stale claims CLEARED on
+          // sign-in, matching the role re-check + `update` paths (Bugbot).
+          token.teamMemberships = membershipClaims;
         }
       }
       return token;
@@ -363,20 +429,28 @@ export const authOptions: NextAuthOptions = {
           adminRole?: string;
           orgType?: string;
           onboardingCompleted?: boolean;
-          teamMemberships?: { brandId: string; role: string; brandName: string | null }[];
+          isCoachingAccount?: boolean;
+          teamMemberships?: { brandId: string; role: string; brandName: string | null; orgType?: string }[];
         };
         u.id = token.id as string;
         u.role = (token.role as string) ?? "CREATOR";
         u.adminRole = (token.adminRole as string) ?? "USER";
         u.orgType = (token.orgType as string) ?? "BRAND";
         u.onboardingCompleted = (token.onboardingCompleted as boolean) ?? false;
+        // Coaching-account provenance (team-invite auto-provisioned). Tokens
+        // minted before this field existed simply read as false.
+        u.isCoachingAccount = (token.isCoachingAccount as boolean) ?? false;
         if (token.name) session.user.name = token.name as string;
         session.user.image = (token.picture as string | null) ?? null;
         if (token.teamMemberships) {
+          // `orgType` is optional: entries written by pre-coaching tokens lack
+          // it; readers treat missing as "BRAND" (matches the documented
+          // community staleness lag elsewhere).
           u.teamMemberships = token.teamMemberships as {
             brandId: string;
             role: string;
             brandName: string | null;
+            orgType?: string;
           }[];
         }
       }

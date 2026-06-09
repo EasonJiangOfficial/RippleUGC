@@ -1,12 +1,17 @@
 /**
  * Platform display helpers — public post URLs and per-platform styling.
  *
- * Generic across all 3 supported platforms (Instagram / TikTok / YouTube).
- * A YouTube post must NOT fall through to TikTok styling or a null URL —
- * that was the "video cards don't show YouTube" bug class.
+ * Generic across all 4 supported platforms (Instagram / TikTok / YouTube /
+ * Facebook). A YouTube/Facebook post must NOT fall through to TikTok
+ * styling or a null URL — that was the "video cards don't show YouTube"
+ * bug class.
  */
 
-export type SupportedPlatform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+export type SupportedPlatform =
+  | "INSTAGRAM"
+  | "TIKTOK"
+  | "YOUTUBE"
+  | "FACEBOOK";
 
 /**
  * Builds the public URL for a posted video on its platform.
@@ -29,6 +34,11 @@ export function getPlatformPostUrl(
   if (p === "YOUTUBE") {
     return `https://youtu.be/${platformPostId}`;
   }
+  if (p === "FACEBOOK") {
+    // We publish FB video as Reels (PFM placement: "reels"); the canonical
+    // public URL is facebook.com/reel/{video-id}.
+    return `https://www.facebook.com/reel/${platformPostId}`;
+  }
   return null;
 }
 
@@ -50,6 +60,14 @@ export function platformStyles(platform: string): PlatformStyle {
     return {
       iconClass: "text-red-500",
       badgeClass: "bg-red-500/10 border border-red-500/20",
+    };
+  }
+  if (p === "FACEBOOK") {
+    // Facebook brand blue — deeper than Instagram's blue-400 tint so the
+    // two badges stay visually distinct side by side.
+    return {
+      iconClass: "text-blue-600",
+      badgeClass: "bg-blue-600/10 border border-blue-600/20",
     };
   }
   // TikTok (and any unknown platform) — neutral styling.

@@ -22,7 +22,12 @@ import { readPfmReturnCookie } from "@/lib/oauth-pfm-return";
 import { reconcilePfmAccounts } from "@/lib/providers/pfm-reconcile";
 import type { Platform } from "@prisma/client";
 
-const VALID_PLATFORMS: Platform[] = ["INSTAGRAM", "TIKTOK", "YOUTUBE"];
+const VALID_PLATFORMS: Platform[] = [
+  "INSTAGRAM",
+  "TIKTOK",
+  "YOUTUBE",
+  "FACEBOOK",
+];
 
 export async function GET(req: NextRequest) {
   const { userId, error } = await requireSession();

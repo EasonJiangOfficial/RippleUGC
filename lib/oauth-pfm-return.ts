@@ -21,7 +21,7 @@ const COOKIE = "pfm_return";
 const MAX_AGE_SECONDS = 900; // 15 min — ample for an OAuth round-trip
 
 export interface PfmReturn {
-  platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+  platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK";
   /** Campaign the connect was started from, or null for the /accounts page. */
   campaignId: string | null;
 }
@@ -30,6 +30,7 @@ const VALID_PFM_RETURN_PLATFORMS: ReadonlyArray<PfmReturn["platform"]> = [
   "INSTAGRAM",
   "TIKTOK",
   "YOUTUBE",
+  "FACEBOOK",
 ];
 
 export function setPfmReturnCookie(res: NextResponse, data: PfmReturn): void {

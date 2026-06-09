@@ -8,7 +8,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { Badge } from "@/components/ui/Badge";
 import { motion } from "framer-motion";
 import { Instagram, Trash2, ShieldAlert, RefreshCw, FolderOpen, Link2, Pencil } from "lucide-react";
-import { YouTubeIcon } from "@/components/ui/PlatformIcon";
+import { FacebookIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
 import { BatchLinkCookiesModal } from "@/components/engagement/BatchLinkCookiesModal";
 // import { ProxyConfigModal } from "@/components/engagement/ProxyConfigModal"; // re-enable when proxies ship
 import { format } from "date-fns";
@@ -92,14 +92,14 @@ export default function AccountsPage() {
   // spinner while the account binds; syncingAccountIds → a loading bar on
   // each account's post count while its feed scrapes.
   const [connectingPlatform, setConnectingPlatform] = useState<
-    "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | null
+    "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK" | null
   >(null);
   const [syncingAccountIds, setSyncingAccountIds] = useState<Set<string>>(
     new Set(),
   );
-  const pendingPlatformRef = useRef<"instagram" | "tiktok" | "youtube" | null>(
-    null,
-  );
+  const pendingPlatformRef = useRef<
+    "instagram" | "tiktok" | "youtube" | "facebook" | null
+  >(null);
   const pollingActiveRef = useRef(false);
   // True while an OAuth popup is in-flight. Lets the popup-closed watchdog
   // + the hard-cap timeout know a connect is still pending so they only
@@ -171,6 +171,8 @@ export default function AccountsPage() {
       toast.success("TikTok connected successfully!");
     } else if (success === "youtube") {
       toast.success("YouTube connected successfully!");
+    } else if (success === "facebook") {
+      toast.success("Facebook connected successfully!");
     }
 
     // Mobile redirect return: the connect completed via a full-page redirect
@@ -179,7 +181,12 @@ export default function AccountsPage() {
     // row + its scraped posts appear without a manual refresh. Guarded by
     // pollingActiveRef inside runConnectPolling, so it's safe if some other
     // signal also fires.
-    if (success === "instagram" || success === "tiktok" || success === "youtube") {
+    if (
+      success === "instagram" ||
+      success === "tiktok" ||
+      success === "youtube" ||
+      success === "facebook"
+    ) {
       void runConnectPolling(success);
     }
 
@@ -204,6 +211,7 @@ export default function AccountsPage() {
       instagram: "Instagram",
       tiktok: "TikTok",
       youtube: "YouTube",
+      facebook: "Facebook",
     };
     const reasonText: Record<string, string> = {
       instagram_denied: "you cancelled the authorization",
@@ -358,11 +366,13 @@ export default function AccountsPage() {
   // This is the RAW connect action. It is NOT wired to buttons directly —
   // every Connect/Reconnect button goes through `startConnect` below, which
   // gates this behind the warmed-up-account warning modal (fires every time).
-  const runConnect = (platform: "instagram" | "tiktok" | "youtube") => {
+  const runConnect = (
+    platform: "instagram" | "tiktok" | "youtube" | "facebook",
+  ) => {
     oauthPendingRef.current = true;
     pendingPlatformRef.current = platform;
     setConnectingPlatform(
-      platform.toUpperCase() as "INSTAGRAM" | "TIKTOK" | "YOUTUBE",
+      platform.toUpperCase() as "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK",
     );
 
     const launch = startOAuthFlow(`/api/oauth/${platform}`);
@@ -427,8 +437,19 @@ export default function AccountsPage() {
   // refetching while its feed scrapes — account + posts appear with no
   // manual refresh.
   const runConnectPolling = async (platformRaw: string) => {
-    const P = platformRaw.toUpperCase() as "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
-    if (P !== "INSTAGRAM" && P !== "TIKTOK" && P !== "YOUTUBE") return;
+    const P = platformRaw.toUpperCase() as
+      | "INSTAGRAM"
+      | "TIKTOK"
+      | "YOUTUBE"
+      | "FACEBOOK";
+    if (
+      P !== "INSTAGRAM" &&
+      P !== "TIKTOK" &&
+      P !== "YOUTUBE" &&
+      P !== "FACEBOOK"
+    ) {
+      return;
+    }
     if (pollingActiveRef.current) return;
     pollingActiveRef.current = true;
     setConnectingPlatform(P);
@@ -685,6 +706,14 @@ export default function AccountsPage() {
             <YouTubeIcon className="mr-2 h-4 w-4" />
             Connect YouTube
           </button>
+          <button
+            data-tutorial="connect-facebook"
+            className="inline-flex items-center px-4 py-2 rounded-xl text-sm font-medium bg-[#1877F2] hover:bg-[#0f5fc4] text-white shadow-md shadow-blue-500/25 hover:shadow-lg hover:shadow-blue-500/30 transition-all duration-200"
+            onClick={() => startConnect("facebook")}
+          >
+            <FacebookIcon className="mr-2 h-4 w-4" />
+            Connect Facebook
+          </button>
         </div>
       </div>
 
@@ -700,7 +729,9 @@ export default function AccountsPage() {
                 ? "Instagram"
                 : connectingPlatform === "TIKTOK"
                   ? "TikTok"
-                  : "YouTube"}{" "}
+                  : connectingPlatform === "FACEBOOK"
+                    ? "Facebook"
+                    : "YouTube"}{" "}
               account…
             </p>
           </GlassCard>
@@ -726,13 +757,17 @@ export default function AccountsPage() {
                         ? "text-blue-400"
                         : platform === "YOUTUBE"
                           ? "text-red-500"
-                          : "text-themed";
+                          : platform === "FACEBOOK"
+                            ? "text-[#1877F2]"
+                            : "text-themed";
                     return (
                       <div className={`p-3 rounded-xl surface-secondary border border-themed ${tone}`}>
                         {platform === "INSTAGRAM" ? (
                           <Instagram className="h-6 w-6" />
                         ) : platform === "YOUTUBE" ? (
                           <YouTubeIcon className="h-6 w-6" />
+                        ) : platform === "FACEBOOK" ? (
+                          <FacebookIcon className="h-6 w-6" />
                         ) : (
                           <svg className="h-6 w-6 fill-current" viewBox="0 0 448 512" xmlns="http://www.w3.org/2000/svg">
                             <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" />
@@ -998,7 +1033,8 @@ export default function AccountsPage() {
                           account.platform.toLowerCase() as
                             | "instagram"
                             | "tiktok"
-                            | "youtube",
+                            | "youtube"
+                            | "facebook",
                         )
                       }
                     >
