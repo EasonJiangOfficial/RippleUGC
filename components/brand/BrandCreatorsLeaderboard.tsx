@@ -24,6 +24,7 @@
  * "Rank" column resets to the canonical views ranking.
  */
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { motion } from "framer-motion";
 import {
   Eye,
@@ -329,9 +330,12 @@ export function BrandCreatorsLeaderboard({
                       </div>
                     )}
                     <div className="min-w-0">
-                      <span className="block truncate font-medium text-themed">
+                      <Link
+                        href={`/brand/creators/${c.id}`}
+                        className="block truncate font-medium text-themed hover:text-emerald-600 hover:underline"
+                      >
                         {c.name ?? "Unknown Creator"}
-                      </span>
+                      </Link>
                       <span className="block truncate text-xs text-themed-dim">
                         {c.username ? `@${c.username}` : c.email}
                       </span>
