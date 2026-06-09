@@ -1,10 +1,14 @@
 /**
- * Integration tests for DELETE /api/brand/creators/[creatorId] — remove a
- * creator from the brand roster. Mocks brand-auth, Prisma (org-type lookup), and
- * the shared remove-creator engine.
+ * Integration tests for DELETE /api/brand/creators/[id] — remove a creator from
+ * the brand roster. Mocks brand-auth, Prisma (org-type lookup), and the shared
+ * remove-creator engine.
  *
  * Covers: auth propagation (401/403), COMMUNITY-org rejection, IDOR (non-member
  * → 404 via the engine's removed:false), self-removal guard, and success.
+ *
+ * NOTE: GET is covered by ./route.test.ts; the DELETE tests live here (a separate
+ * file) so the DELETE-specific module mocks (brand-auth + remove-creator engine)
+ * don't collide with GET's getServerSession/prisma mocks.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -24,14 +28,14 @@ vi.mock("@/lib/remove-creator", () => ({
   removeCreatorFromOrg: (...args: unknown[]) => mockRemove(...args),
 }));
 
-import { DELETE } from "@/app/api/brand/creators/[creatorId]/route";
+import { DELETE } from "@/app/api/brand/creators/[id]/route";
 
 const req = () =>
   new NextRequest("http://localhost/api/brand/creators/creator-1", {
     method: "DELETE",
   });
-const params = (creatorId: string) => ({
-  params: Promise.resolve({ creatorId }),
+const params = (id: string) => ({
+  params: Promise.resolve({ id }),
 });
 
 const brandSession = {
@@ -41,7 +45,7 @@ const brandSession = {
   error: null,
 };
 
-describe("DELETE /api/brand/creators/[creatorId]", () => {
+describe("DELETE /api/brand/creators/[id]", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockRequireBrandSession.mockResolvedValue(brandSession);

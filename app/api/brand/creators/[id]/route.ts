@@ -1,18 +1,17 @@
 /**
  * GET    /api/brand/creators/[id] — per-creator metrics for the brand UI
- * DELETE /api/brand/creators/[id] — remove a creator from the brand program
+ * DELETE /api/brand/creators/[id] — remove a creator from THIS brand's roster
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
+import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
 import { toNum } from "@/lib/money";
 import { getOrCreateBrandCampaign } from "@/lib/brand-campaign";
 import { resolveDisplayImage } from "@/lib/resolve-image";
-import {
-  clearBrandInspirationForCreator,
-  removeCreatorFromBrandInspiration,
-} from "@/lib/brand-inspiration";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+import { removeCreatorFromOrg } from "@/lib/remove-creator";
 
 interface ViewsOverTimeEntry {
   date: string; // YYYY-MM-DD
@@ -303,73 +302,73 @@ export async function GET(
 }
 
 /**
- * DELETE /api/brand/creators/[id]
- * Brand removes a creator from its UGC program:
- *  - Deletes the BrandMembership row
- *  - Strips this creator's accounts from siblings' inspiration
- *  - Strips siblings' accounts from this creator's inspiration
- *  - Cleans up CreatorPayoutInfo for this brand-creator pair
+ * DELETE /api/brand/creators/[id] — remove a creator from THIS brand's roster.
  *
- * Inspiration + payout cleanup are best-effort — membership deletion is the
- * authoritative change and never blocks on secondary cleanup failures.
+ * Authorization: `requireBrandSession` resolves the OWNER (role=BRAND,
+ * brandId===userId) OR a BrandTeamMember manager and returns the `brandId` they
+ * control. Both owners and managers may remove a creator. A non-brand user → 403
+ * (propagated). A COMMUNITY org (role=BRAND but orgType="COMMUNITY") must use its
+ * own /api/community/creators/[id] route — asserted below.
+ *
+ * IDOR-safe: the removal is keyed on the session-derived `brandId` (NEVER a
+ * request value) via {@link removeCreatorFromOrg}, so an actor can only remove a
+ * creator who is a CURRENT member of THEIR OWN brand. A creatorId that is not a
+ * member of this brand → 404 "Creator not found" (no existence leak), matching
+ * the DELETE /api/brand/invites/[id] convention.
+ *
+ * Effect (see lib/remove-creator.ts): deletes the BrandMembership row and
+ * detaches the creator's ConnectedAccounts attached to this brand's campaign
+ * (disconnectedAt set + campaignId nulled) so their views/earnings stop counting
+ * — WITHOUT deleting the creator's User/Video/PlatformPost data. Reversible by
+ * re-inviting. Idempotent.
  */
 export async function DELETE(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { userId, error } = await requireSession();
-  if (error) return error;
+  const brand = await requireBrandSession();
+  if (brand.error) return brand.error;
 
-  const user = await prisma.user.findUnique({
-    where: { id: userId! },
-    select: { role: true },
+  // Brand-ONLY: a COMMUNITY org is also role=BRAND. Force it to its own route so
+  // the community-leader authorization gate applies (mirrors the impersonate
+  // routes' split).
+  const org = await prisma.user.findUnique({
+    where: { id: brand.brandId },
+    select: { orgType: true },
   });
-  if (!user || user.role !== "BRAND") {
+  if (org?.orgType === COMMUNITY_ORG_TYPE) {
     return NextResponse.json(
-      { error: "Access denied. Brand account required." },
+      { error: "Use the community endpoint for community organizations" },
       { status: 403 },
     );
   }
 
   const { id: creatorId } = await params;
-  const brandId = userId!;
-
-  const membership = await prisma.brandMembership.findUnique({
-    where: { brandId_creatorId: { brandId, creatorId } },
-  });
-  if (!membership) {
-    return NextResponse.json({ error: "Not a member" }, { status: 404 });
+  if (!creatorId) {
+    return NextResponse.json({ error: "Missing creatorId" }, { status: 400 });
   }
 
-  // Remove membership — this is the authoritative change.
-  await prisma.brandMembership.delete({
-    where: { brandId_creatorId: { brandId, creatorId } },
+  // The brand entity is never a member of itself; reject removing self/org id.
+  if (creatorId === brand.brandId || creatorId === brand.userId) {
+    return NextResponse.json(
+      { error: "Cannot remove yourself" },
+      { status: 400 },
+    );
+  }
+
+  const result = await removeCreatorFromOrg(brand.brandId, creatorId);
+
+  // Not a member of THIS brand (another org's creator, or already removed) →
+  // 404 without leaking whether the user exists elsewhere.
+  if (!result.removed) {
+    return NextResponse.json(
+      { error: "Creator not found in your roster" },
+      { status: 404 },
+    );
+  }
+
+  return NextResponse.json({
+    removed: true,
+    detachedAccounts: result.detachedAccounts,
   });
-
-  // Also unlink the creator's brand-linked campaigns from this brand so they
-  // no longer appear in brand dashboards / leaderboards.
-  await prisma.campaign.updateMany({
-    where: { brandId, userId: creatorId },
-    data: { brandId: null },
-  });
-
-  // Secondary cleanup — fire-and-forget, never block the response.
-  (async () => {
-    try {
-      await Promise.all([
-        removeCreatorFromBrandInspiration(brandId, creatorId),
-        clearBrandInspirationForCreator(brandId, creatorId),
-        prisma.creatorPayoutInfo.deleteMany({
-          where: { brandId, creatorId },
-        }),
-      ]);
-    } catch (err) {
-      console.error(
-        "[brand/creators/delete] Secondary cleanup failed:",
-        err,
-      );
-    }
-  })();
-
-  return NextResponse.json({ success: true });
 }

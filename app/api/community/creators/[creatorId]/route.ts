@@ -2,7 +2,7 @@
  * DELETE /api/community/creators/[creatorId] — remove a creator (member) from
  * THIS community's roster.
  *
- * The community-side mirror of DELETE /api/brand/creators/[creatorId]. It reuses
+ * The community-side mirror of DELETE /api/brand/creators/[id]. It reuses
  * the SAME {@link removeCreatorFromOrg} engine; the only difference is the
  * authorization gate.
  *
