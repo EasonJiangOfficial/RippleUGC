@@ -44,6 +44,13 @@ export interface DedupedVideo {
   postedAt: Date;
   /** All platforms this video was posted to (best-first). */
   platforms: string[];
+  /**
+   * The postedAt of EVERY member row in the group (every platform this video
+   * was cross-posted to). Used by the date-range logic so a cross-post counts
+   * on the day a member actually posted — not only the best-viewed platform's
+   * day. A cross-post landing on two different UTC days has both here.
+   */
+  members: Date[];
 }
 
 /**
@@ -77,10 +84,52 @@ export function dedupVideos(rows: readonly RawPlatformPost[]): DedupedVideo[] {
       thumbnail: best.mediaUrl ?? null,
       postedAt: best.postedAt,
       platforms: sorted.map((r) => r.platform),
+      members: list.map((r) => r.postedAt),
     });
   }
 
   // Newest first.
   videos.sort((a, b) => b.postedAt.getTime() - a.postedAt.getTime());
   return videos;
+}
+
+/**
+ * Pick the date a deduped video should be counted on FOR A GIVEN inclusive
+ * [rangeStart, rangeEnd] window, or `null` when no member of the group falls in
+ * the window.
+ *
+ * Why: dedup collapses a cross-post to its best-VIEWED platform, whose
+ * `postedAt` may land on a different UTC day than another platform in the same
+ * group. If we date-filtered by the best platform's day alone, a cross-post
+ * whose best platform is outside the window but whose OTHER platform is inside
+ * would be silently dropped (or counted on the wrong day). This returns the
+ * day a member actually posted within the window:
+ *   - prefer the canonical (best-viewed) `postedAt` when it is in range, so the
+ *     normal case is unchanged, then
+ *   - fall back to the EARLIEST in-range member's `postedAt`.
+ * Returns `null` when no member is in range (the video is genuinely out of the
+ * window and must be dropped). Counts the video exactly ONCE — never twice.
+ */
+export function representativeDateInRange(
+  video: Pick<DedupedVideo, "postedAt" | "members">,
+  rangeStart: Date,
+  rangeEnd: Date,
+): Date | null {
+  const lo = rangeStart.getTime();
+  const hi = rangeEnd.getTime();
+  const inRange = (d: Date) => {
+    const t = d.getTime();
+    return t >= lo && t <= hi;
+  };
+
+  // Keep the canonical day stable when the best platform is itself in range.
+  if (inRange(video.postedAt)) return video.postedAt;
+
+  // Otherwise, the earliest member that actually landed in the window.
+  let earliest: Date | null = null;
+  for (const m of video.members) {
+    if (!inRange(m)) continue;
+    if (earliest === null || m.getTime() < earliest.getTime()) earliest = m;
+  }
+  return earliest;
 }

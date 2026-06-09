@@ -26,11 +26,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { getOrCreateBrandCampaign } from "@/lib/brand-campaign";
-import { dedupVideos, type RawPlatformPost } from "@/lib/brand/creator-videos";
+import {
+  dedupVideos,
+  representativeDateInRange,
+  type RawPlatformPost,
+} from "@/lib/brand/creator-videos";
 import {
   buildCadence,
   resolveDateRange,
-  isWithinRange,
   parsePreset,
   isValidDayKey,
   type CadencePost,
@@ -40,6 +43,14 @@ type Params = { params: Promise<{ id: string }> };
 
 /** Calendar window: ~6 months back, enough to read seasonal cadence. */
 const CALENDAR_DAYS = 182;
+
+/**
+ * Oldest `?day` we will resolve. A very old picked day would push the fetch
+ * window (range.start) arbitrarily far back, turning the PlatformPost query
+ * into an unbounded history scan. Two years is well past any cadence anyone
+ * reads; older than this is rejected with a 400.
+ */
+const MAX_DAY_AGE_MS = 2 * 365 * 24 * 60 * 60 * 1000;
 
 export async function GET(req: NextRequest, { params }: Params) {
   const { brandId, error } = await requireBrandSession();
@@ -68,25 +79,49 @@ export async function GET(req: NextRequest, { params }: Params) {
   const dayKey = isValidDayKey(dayParam) ? dayParam : null;
 
   const now = new Date();
+
+  // Reject a picked day older than the sane window — it would push the fetch
+  // range arbitrarily far back into an unbounded history scan.
+  if (dayKey) {
+    const picked = new Date(`${dayKey}T00:00:00.000Z`);
+    if (now.getTime() - picked.getTime() > MAX_DAY_AGE_MS) {
+      return NextResponse.json(
+        { error: "Selected day is too far in the past" },
+        { status: 400 },
+      );
+    }
+  }
+
   const calendarStart = new Date(now);
   calendarStart.setUTCDate(calendarStart.getUTCDate() - (CALENDAR_DAYS - 1));
   calendarStart.setUTCHours(0, 0, 0, 0);
+  // Calendar inclusivity is day-granular (matching buildCadence, which buckets
+  // by UTC day key through `now`'s day): a post later TODAY than the wall clock
+  // still belongs to the current day's cell.
+  const calendarEnd = new Date(now);
+  calendarEnd.setUTCHours(23, 59, 59, 999);
 
   // The selected date-filter range (may be older than the calendar window —
   // we fetch from min(calendarStart, rangeStart) so both are covered by one
-  // query).
+  // query). The upper bound is the END of the current UTC day: that covers the
+  // whole calendar (through today) and the filter range, while still bounding
+  // the scan — a future "today"/"week"/"month" range end never widens it past
+  // today (no post can be in the future), and an old picked-day only moves the
+  // LOWER bound. This is the second index bound the DB needs to avoid a scan.
   const range = resolveDateRange(preset, now, dayKey);
   const fetchFrom =
     range.start.getTime() < calendarStart.getTime()
       ? range.start
       : calendarStart;
+  const fetchTo = calendarEnd;
 
   // Only posts on accounts that belong to THIS creator AND THIS brand's
   // campaign — the no-IDOR scope (identical to the videos breakdown route).
+  // Bound BOTH ends so the DB uses both index bounds (no unbounded scan).
   const rows = await prisma.platformPost.findMany({
     where: {
       connectedAccount: { userId: creatorId, campaignId: campaign.id },
-      postedAt: { gte: fetchFrom },
+      postedAt: { gte: fetchFrom, lte: fetchTo },
     },
     select: {
       id: true,
@@ -120,26 +155,37 @@ export async function GET(req: NextRequest, { params }: Params) {
   // cross-platform group (best platform represents it).
   const deduped = dedupVideos(raw);
 
-  // Calendar heatmap — only the calendar window (a video older than
-  // calendarStart but pulled in for an old "day" filter is excluded by
-  // buildCadence's range guard).
-  const cadencePosts: CadencePost[] = deduped.map((v) => ({
-    postedAt: v.postedAt,
-  }));
+  // Calendar heatmap — bucket each deduped video on the day a member actually
+  // posted within the calendar window (not just the best-viewed platform's
+  // day). A cross-post whose best platform is outside the window but whose
+  // other platform is inside still counts — once, on the in-window day. A video
+  // with no member in the window is dropped (an old "day" filter pulled it in).
+  const cadencePosts: CadencePost[] = [];
+  for (const v of deduped) {
+    const at = representativeDateInRange(v, calendarStart, calendarEnd);
+    if (at) cadencePosts.push({ postedAt: at });
+  }
   const cadence = buildCadence(cadencePosts, calendarStart, now);
 
-  // Date-filtered video list for the selected range.
-  const videos = deduped
-    .filter((v) => isWithinRange(v.postedAt, range))
-    .map((v) => ({
-      videoId: v.videoId,
-      platform: v.platform,
-      platforms: v.platforms,
-      views: v.views,
-      engagement: v.engagement,
-      thumbnail: v.thumbnail,
-      postedAt: v.postedAt.toISOString(),
-    }));
+  // Date-filtered video list for the selected range. A cross-post counts when
+  // ANY member is in range; the displayed date is that in-range member's
+  // postedAt (so the best-viewed platform landing on a different UTC day never
+  // silently drops the whole video).
+  const videos = deduped.flatMap((v) => {
+    const at = representativeDateInRange(v, range.start, range.end);
+    if (!at) return [];
+    return [
+      {
+        videoId: v.videoId,
+        platform: v.platform,
+        platforms: v.platforms,
+        views: v.views,
+        engagement: v.engagement,
+        thumbnail: v.thumbnail,
+        postedAt: at.toISOString(),
+      },
+    ];
+  });
 
   return NextResponse.json({
     cadence,

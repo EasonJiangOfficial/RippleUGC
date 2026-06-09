@@ -10,7 +10,11 @@
  *   - empty input
  */
 import { describe, it, expect } from "vitest";
-import { dedupVideos, type RawPlatformPost } from "@/lib/brand/creator-videos";
+import {
+  dedupVideos,
+  representativeDateInRange,
+  type RawPlatformPost,
+} from "@/lib/brand/creator-videos";
 
 function row(over: Partial<RawPlatformPost> = {}): RawPlatformPost {
   return {
@@ -63,6 +67,8 @@ describe("dedupVideos", () => {
     expect(v.engagement).toBe(275);
     // Both platforms listed, best-first.
     expect(v.platforms).toEqual(["TIKTOK", "INSTAGRAM"]);
+    // Every member's postedAt is retained for the date-range logic.
+    expect(v.members).toHaveLength(2);
   });
 
   it("keeps standalone posts (no unifiedVideoId) separate", () => {
@@ -92,5 +98,81 @@ describe("dedupVideos", () => {
 
   it("returns [] for empty input", () => {
     expect(dedupVideos([])).toEqual([]);
+  });
+
+  it("records EVERY member's postedAt (incl. cross-UTC-day cross-posts)", () => {
+    const igDate = new Date("2026-05-01T23:30:00Z"); // 05-01 UTC
+    const ttDate = new Date("2026-05-02T00:30:00Z"); // 05-02 UTC, best-viewed
+    const out = dedupVideos([
+      row({ id: "ig", platform: "INSTAGRAM", viewCount: 10, postedAt: igDate, unifiedVideoId: "uv-1" }),
+      row({ id: "tt", platform: "TIKTOK", viewCount: 99, postedAt: ttDate, unifiedVideoId: "uv-1" }),
+    ]);
+    expect(out).toHaveLength(1);
+    // Canonical postedAt is the best-viewed platform's (TikTok, 05-02).
+    expect(out[0].postedAt).toEqual(ttDate);
+    // Members carry BOTH days so the range logic can find the in-range one.
+    expect(out[0].members.map((d) => d.toISOString()).sort()).toEqual(
+      [igDate.toISOString(), ttDate.toISOString()].sort(),
+    );
+  });
+});
+
+describe("representativeDateInRange", () => {
+  const start = new Date("2026-05-01T00:00:00.000Z");
+  const end = new Date("2026-05-01T23:59:59.999Z");
+
+  function video(canonical: string, members: string[]) {
+    return {
+      postedAt: new Date(canonical),
+      members: members.map((m) => new Date(m)),
+    };
+  }
+
+  it("returns the canonical date when the best-viewed platform is in range", () => {
+    const v = video("2026-05-01T08:00:00Z", [
+      "2026-05-01T08:00:00Z",
+      "2026-05-01T20:00:00Z",
+    ]);
+    expect(representativeDateInRange(v, start, end)?.toISOString()).toBe(
+      "2026-05-01T08:00:00.000Z",
+    );
+  });
+
+  it("falls back to an IN-RANGE member when the best-viewed platform is OUTSIDE the range", () => {
+    // Best-viewed (canonical) landed on 05-02; another platform on 05-01.
+    const v = video("2026-05-02T00:30:00Z", [
+      "2026-05-02T00:30:00Z", // best-viewed, out of the 05-01 range
+      "2026-05-01T23:30:00Z", // other platform, IN the 05-01 range
+    ]);
+    // The video must NOT be dropped — it counts on the in-range member's day.
+    expect(representativeDateInRange(v, start, end)?.toISOString()).toBe(
+      "2026-05-01T23:30:00.000Z",
+    );
+  });
+
+  it("picks the EARLIEST in-range member when several are in range", () => {
+    const v = video("2026-06-01T00:00:00Z", [
+      "2026-06-01T00:00:00Z", // out
+      "2026-05-01T18:00:00Z", // in
+      "2026-05-01T06:00:00Z", // in, earliest
+    ]);
+    expect(representativeDateInRange(v, start, end)?.toISOString()).toBe(
+      "2026-05-01T06:00:00.000Z",
+    );
+  });
+
+  it("returns null when NO member is in range (video is genuinely out of window)", () => {
+    const v = video("2026-06-01T00:00:00Z", [
+      "2026-06-01T00:00:00Z",
+      "2026-06-02T00:00:00Z",
+    ]);
+    expect(representativeDateInRange(v, start, end)).toBeNull();
+  });
+
+  it("respects inclusive boundaries (00:00:00.000 start, 23:59:59.999 end)", () => {
+    const v = video("2026-05-01T00:00:00.000Z", ["2026-05-01T00:00:00.000Z"]);
+    expect(representativeDateInRange(v, start, end)).not.toBeNull();
+    const edge = video("2026-05-01T23:59:59.999Z", ["2026-05-01T23:59:59.999Z"]);
+    expect(representativeDateInRange(edge, start, end)).not.toBeNull();
   });
 });

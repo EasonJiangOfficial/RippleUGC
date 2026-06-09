@@ -126,6 +126,34 @@ describe("GET cadence — auth & scoping", () => {
     const arg = mocks.prisma.platformPost.findMany.mock.calls[0][0];
     expect(arg.where.connectedAccount.campaignId).toBe("camp-2");
   });
+
+  it("bounds the postedAt query at BOTH ends (no unbounded history scan)", async () => {
+    await GET(req(), params());
+    const arg = mocks.prisma.platformPost.findMany.mock.calls[0][0];
+    // Lower bound (calendar start, ~182 days back) AND an upper bound.
+    expect(arg.where.postedAt.gte).toBeInstanceOf(Date);
+    expect(arg.where.postedAt.lte).toBeInstanceOf(Date);
+    // Upper bound is the end of the current UTC day (bounds the scan; never the
+    // open-ended future). NOW = 2026-06-10T12:00Z → 2026-06-10T23:59:59.999Z.
+    expect(arg.where.postedAt.lte.toISOString()).toBe(
+      "2026-06-10T23:59:59.999Z",
+    );
+  });
+
+  it("rejects a ?day older than ~2 years with 400 (no unbounded scan)", async () => {
+    // NOW = 2026-06-10 → anything before ~2024-06-10 is rejected.
+    const res = await GET(req("?preset=day&day=2023-01-01"), params());
+    expect(res.status).toBe(400);
+    // The post query must never run for a rejected day.
+    expect(mocks.prisma.platformPost.findMany).not.toHaveBeenCalled();
+  });
+
+  it("accepts a ?day just inside the ~2-year window", async () => {
+    // ~2024-06-11 is within 2 years of NOW = 2026-06-10.
+    const res = await GET(req("?preset=day&day=2024-06-11"), params());
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.platformPost.findMany).toHaveBeenCalled();
+  });
 });
 
 describe("GET cadence — calendar bucketing & dedup", () => {
@@ -178,6 +206,46 @@ describe("GET cadence — calendar bucketing & dedup", () => {
     expect(body.videos[0].platform).toBe("TIKTOK");
     expect(body.videos[0].views).toBe(5000);
     expect(body.videos[0].platforms).toEqual(["TIKTOK", "INSTAGRAM"]);
+  });
+
+  it("a cross-post whose best-viewed platform is OUTSIDE the day still shows on that day (no silent drop)", async () => {
+    // Same UnifiedVideo cross-posted to IG + TikTok. The best-VIEWED platform
+    // (TikTok) landed at 06-09 23:30Z → the 06-09 UTC day; the IG post landed
+    // at 06-10 00:30Z → the 06-10 UTC day. Picking 06-10 must NOT drop the
+    // video just because the best-viewed platform's day is 06-09.
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      pp({
+        id: "ig",
+        platform: "INSTAGRAM",
+        viewCount: 1000,
+        postedAt: new Date("2026-06-10T00:30:00Z"), // 06-10, in-range
+        unifiedVideoLink: { unifiedVideoId: "uv-1" },
+      }),
+      pp({
+        id: "tt",
+        platform: "TIKTOK",
+        viewCount: 5000, // best-viewed
+        postedAt: new Date("2026-06-09T23:30:00Z"), // 06-09, OUT of the 06-10 range
+        unifiedVideoLink: { unifiedVideoId: "uv-1" },
+      }),
+    ]);
+    const res = await GET(req("?preset=day&day=2026-06-10"), params());
+    const body = await res.json();
+    // The video SHOWS for 06-10 — counted ONCE, represented by the best (TikTok).
+    expect(body.videos).toHaveLength(1);
+    expect(body.videos[0].platform).toBe("TIKTOK");
+    expect(body.videos[0].views).toBe(5000);
+    // The displayed date is the in-range member's (IG, 06-10), not 06-09.
+    expect(body.videos[0].postedAt).toBe("2026-06-10T00:30:00.000Z");
+
+    // Calendar buckets it on the day a member actually posted in-window: it
+    // appears ONCE total across the heatmap (not double-counted on 06-09+06-10).
+    const total = body.cadence.days.reduce(
+      (s: number, d: { count: number }) => s + d.count,
+      0,
+    );
+    expect(total).toBe(1);
+    expect(body.cadence.summary.totalPosts).toBe(1);
   });
 
   it("yields a clean zero-filled calendar for a no-posts creator", async () => {
