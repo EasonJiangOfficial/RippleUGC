@@ -399,6 +399,11 @@ export function MemberLeaderboardClient({
   useEffect(() => {
     didAutoExpandRef.current = false;
     setExpandedId(null);
+    // Drop the prior community's payload + error so a NEW community that fails
+    // to load shows the full-screen error (via `error && !data`) instead of
+    // keeping the previous community's name/dashboard/leaderboard on screen.
+    setData(null);
+    setError(null);
   }, [communityId]);
 
   useEffect(() => {
@@ -519,7 +524,11 @@ export function MemberLeaderboardClient({
           trends={dashboard.trends}
           creators={dashboard.creators}
           content={dashboard.content}
-          window={window}
+          // Drive the toggle from the LOADED window (not the requested `window`
+          // state) so a failed 30d/90d refetch can't highlight the new range
+          // while the charts/subtitles still show the old series — they stay in
+          // sync because both come from `dashboard.trends`.
+          window={dashboard.trends.window}
           onWindowChange={setWindow}
           isRefreshing={isLoading}
         />
