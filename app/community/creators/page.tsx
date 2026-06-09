@@ -17,11 +17,14 @@ import {
   Building2,
   ArrowUpDown,
   Eye as EyeIcon,
+  Trash2,
 } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
+import { useImpersonation } from "@/components/ImpersonationBanner";
+import { RemoveCreatorDialog } from "@/components/brand/RemoveCreatorDialog";
 import type { CommunityMemberRowWithEarnings } from "@/lib/community/types";
 
 interface CreatorRow extends CommunityMemberRowWithEarnings {
@@ -45,11 +48,16 @@ function formatMoney(n: number): string {
 export default function CommunityCreatorsPage() {
   const router = useRouter();
   const toast = useToast();
+  const { readOnly } = useImpersonation();
   const [creators, setCreators] = useState<CreatorRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [sortKey, setSortKey] = useState<SortKey>("totalViews");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [viewingAs, setViewingAs] = useState<string | null>(null);
+  // Remove-member flow: pending-confirmation row (or null) + the row whose
+  // DELETE is in flight (drives the spinner).
+  const [pendingRemove, setPendingRemove] = useState<CreatorRow | null>(null);
+  const [removingId, setRemovingId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -93,6 +101,41 @@ export default function CommunityCreatorsPage() {
     },
     [router, toast],
   );
+
+  // Confirm + execute removal of a member. Optimistically drops the row, DELETEs
+  // the membership, then refetches. Rolls back the prior roster on failure.
+  const confirmRemove = useCallback(async () => {
+    if (!pendingRemove) return;
+    if (removingId) return; // a removal is already in flight — ignore re-entry
+    const member = pendingRemove;
+    const prev = creators;
+    setRemovingId(member.creatorId);
+    setCreators((cur) => cur.filter((c) => c.creatorId !== member.creatorId));
+    try {
+      const res = await fetch(`/api/community/creators/${member.creatorId}`, {
+        method: "DELETE",
+      });
+      // 404 = already removed (idempotent — duplicate/concurrent confirm). Treat
+      // as success: keep the optimistic removal, never roll back. Only a real
+      // error rolls back.
+      if (!res.ok && res.status !== 404) {
+        const body = await res
+          .json()
+          .catch(() => ({ error: "Could not remove member" }));
+        throw new Error(body.error ?? `HTTP ${res.status}`);
+      }
+      toast.success(`${member.name ?? "Member"} removed from your community`);
+      setPendingRemove(null);
+      await load();
+    } catch (err: unknown) {
+      setCreators(prev);
+      toast.error(
+        err instanceof Error ? err.message : "Could not remove member",
+      );
+    } finally {
+      setRemovingId(null);
+    }
+  }, [pendingRemove, removingId, creators, toast, load]);
 
   const sorted = useMemo(() => {
     return [...creators].sort((a, b) => {
@@ -286,17 +329,34 @@ export default function CommunityCreatorsPage() {
                       {formatMoney(m.totalEarnings)}
                     </td>
                     <td className="px-4 py-3 text-right">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="border border-themed"
-                        isLoading={viewingAs === m.creatorId}
-                        disabled={viewingAs !== null}
-                        onClick={() => viewAs(m.creatorId)}
-                      >
-                        <EyeIcon className="h-3.5 w-3.5 mr-1.5" />
-                        View as
-                      </Button>
+                      <div className="inline-flex items-center justify-end gap-2">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="border border-themed"
+                          isLoading={viewingAs === m.creatorId}
+                          disabled={viewingAs !== null || removingId !== null}
+                          onClick={() => viewAs(m.creatorId)}
+                        >
+                          <EyeIcon className="h-3.5 w-3.5 mr-1.5" />
+                          View as
+                        </Button>
+                        {/* Hide the destructive Remove entirely while
+                            impersonating (read-only) — not just disabled. */}
+                        {!readOnly && (
+                          <Button
+                            variant="danger"
+                            size="sm"
+                            aria-label={`Remove ${m.name ?? "member"}`}
+                            isLoading={removingId === m.creatorId}
+                            disabled={viewingAs !== null || removingId !== null}
+                            onClick={() => setPendingRemove(m)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5 mr-1.5" />
+                            Remove
+                          </Button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -305,6 +365,16 @@ export default function CommunityCreatorsPage() {
           </div>
         )}
       </GlassCard>
+
+      {/* Remove-member confirm dialog (shared with the brand creators page). */}
+      <RemoveCreatorDialog
+        open={pendingRemove !== null}
+        creatorName={pendingRemove?.name ?? "this member"}
+        noun="member"
+        isRemoving={removingId !== null}
+        onConfirm={confirmRemove}
+        onClose={() => setPendingRemove(null)}
+      />
     </div>
   );
 }

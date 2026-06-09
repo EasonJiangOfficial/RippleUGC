@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
 import { InviteCreatorsCard } from "@/components/brand/InviteCreatorsCard";
 import { BrandCreatorsLeaderboard } from "@/components/brand/BrandCreatorsLeaderboard";
+import { RemoveCreatorDialog } from "@/components/brand/RemoveCreatorDialog";
+import { useImpersonation } from "@/components/ImpersonationBanner";
 import {
   BrandSectionHeading,
   BrandKpiRow,
@@ -36,10 +38,17 @@ interface CreatorSummary {
 export default function BrandCreatorsPage() {
   const router = useRouter();
   const toast = useToast();
+  const { readOnly } = useImpersonation();
   const [creators, setCreators] = useState<CreatorSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [viewingAs, setViewingAs] = useState<string | null>(null);
+  // Remove-creator flow: the creator pending confirmation (or null), and the
+  // creator whose DELETE is currently in flight (drives the row spinner).
+  const [pendingRemove, setPendingRemove] = useState<CreatorSummary | null>(
+    null,
+  );
+  const [removingId, setRemovingId] = useState<string | null>(null);
 
   // Fetch the brand's campaign (holds the invite code for the invite card)
   useEffect(() => {
@@ -99,6 +108,45 @@ export default function BrandCreatorsPage() {
     },
     [router, toast],
   );
+
+  // Confirm + execute removal. Optimistically drops the creator from the table,
+  // DELETEs the membership, then refetches to reconcile (counts now exclude the
+  // detached accounts). On failure we restore the prior roster.
+  const confirmRemove = useCallback(async () => {
+    if (!pendingRemove) return;
+    if (removingId) return; // a removal is already in flight — ignore re-entry
+    const creator = pendingRemove;
+    const prev = creators;
+    setRemovingId(creator.id);
+    // Optimistic: drop the row immediately.
+    setCreators((cur) => cur.filter((c) => c.id !== creator.id));
+    try {
+      const res = await fetch(`/api/brand/creators/${creator.id}`, {
+        method: "DELETE",
+      });
+      // 404 = the creator was already removed (idempotent — e.g. a duplicate or
+      // concurrent confirm). Treat it as success: keep the optimistic removal,
+      // never roll the row back. Only a real error (500, etc.) rolls back.
+      if (!res.ok && res.status !== 404) {
+        const body = await res
+          .json()
+          .catch(() => ({ error: "Could not remove creator" }));
+        throw new Error(body.error ?? `HTTP ${res.status}`);
+      }
+      toast.success(`${creator.name ?? "Creator"} removed from your roster`);
+      setPendingRemove(null);
+      // Reconcile with the server (detached-account counts, etc.).
+      await loadCreators();
+    } catch (err: unknown) {
+      // Roll back the optimistic removal.
+      setCreators(prev);
+      toast.error(
+        err instanceof Error ? err.message : "Could not remove creator",
+      );
+    } finally {
+      setRemovingId(null);
+    }
+  }, [pendingRemove, removingId, creators, toast, loadCreators]);
 
   const kpis: BrandKpi[] = [
     {
@@ -166,9 +214,26 @@ export default function BrandCreatorsPage() {
             creators={creators}
             viewingAs={viewingAs}
             onViewAs={viewAs}
+            // Hide the destructive Remove action entirely while impersonating
+            // (read-only) — not just disabled.
+            canRemove={!readOnly}
+            onRemove={(id) =>
+              setPendingRemove(creators.find((c) => c.id === id) ?? null)
+            }
+            removingId={removingId}
           />
         </section>
       )}
+
+      {/* Remove-creator confirm dialog (shared with the community page). */}
+      <RemoveCreatorDialog
+        open={pendingRemove !== null}
+        creatorName={pendingRemove?.name ?? pendingRemove?.email ?? "this creator"}
+        noun="creator"
+        isRemoving={removingId !== null}
+        onConfirm={confirmRemove}
+        onClose={() => setPendingRemove(null)}
+      />
 
       {/* Invite Creators */}
       <section className="space-y-5">

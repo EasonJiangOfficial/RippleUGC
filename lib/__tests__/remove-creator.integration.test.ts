@@ -1,0 +1,461 @@
+/**
+ * End-to-end behavior test for remove-creator, driven through a small in-memory
+ * Prisma stand-in shared by:
+ *   - removeCreatorFromOrg           (lib/remove-creator.ts)
+ *   - getCommunityMemberIds          (the roster source — community + brand)
+ *   - aggregateMemberViewStats       (brand-scoped view counting)
+ *
+ * Proves the REQUIREMENT end-to-end against the SAME query shapes production
+ * uses:
+ *   1. before remove: creator is on the roster and their views count for the org;
+ *   2. after remove: membership gone (drops off roster), brand-scoped views go to
+ *      0 (accounts detached), the creator's brand campaign is unlinked (brandId
+ *      cleared), their CreatorPayoutInfo for the org is gone, and the
+ *      bidirectional inspiration links are cleaned — while the User +
+ *      PlatformPost rows survive;
+ *   3. IDOR: removing from ORG never touches the creator's OTHER-org data;
+ *   4. concurrent/double remove is safe (no throw, no re-detach);
+ *   5. re-invite (recreate membership + relink campaign + reattach account)
+ *      restores both.
+ */
+import { describe, it, expect, beforeEach, vi } from "vitest";
+
+const ORG = "org-1";
+const OTHER_ORG = "org-2";
+const CREATOR = "creator-1";
+const OTHER_CREATOR = "creator-2";
+
+// ── In-memory store shaped to the exact fields the queries touch ────────────
+interface Membership {
+  id: string;
+  brandId: string;
+  creatorId: string;
+}
+interface Account {
+  id: string;
+  userId: string;
+  campaignId: string | null;
+  disconnectedAt: Date | null;
+  platform: string;
+  username: string;
+}
+interface Campaign {
+  id: string;
+  userId: string;
+  brandId: string | null;
+}
+interface PPost {
+  id: string;
+  connectedAccountId: string;
+  viewCount: number;
+  postedAt: Date | null;
+  unifiedVideoId: string | null;
+}
+interface PayoutInfo {
+  id: string;
+  creatorId: string;
+  brandId: string;
+}
+interface PublicCreatorRow {
+  id: string;
+  platform: string;
+  username: string;
+}
+interface InspSource {
+  id: string;
+  campaignId: string;
+  publicCreatorId: string;
+}
+
+const db = vi.hoisted(() => ({
+  memberships: [] as Membership[],
+  accounts: [] as Account[],
+  campaigns: [] as Campaign[],
+  posts: [] as PPost[],
+  users: [] as { id: string }[],
+  payouts: [] as PayoutInfo[],
+  publicCreators: [] as PublicCreatorRow[],
+  inspirations: [] as InspSource[],
+}));
+
+function accountById(id: string): Account | undefined {
+  return db.accounts.find((a) => a.id === id);
+}
+function campaignById(id: string | null): Campaign | undefined {
+  return id ? db.campaigns.find((c) => c.id === id) : undefined;
+}
+
+// Minimal prisma mock implementing ONLY the operations the helpers call, with
+// the exact `where` semantics they pass.
+const mockPrisma = vi.hoisted(() => ({
+  $transaction: vi.fn(async (cb: (tx: unknown) => unknown) => cb(mockPrisma)),
+  brandMembership: {
+    findMany: vi.fn(
+      async ({ where }: { where: { brandId: string } }) =>
+        db.memberships
+          .filter((m) => m.brandId === where.brandId)
+          .map((m) => ({ creatorId: m.creatorId })),
+    ),
+    deleteMany: vi.fn(
+      async ({
+        where,
+      }: {
+        where: { brandId: string; creatorId: string };
+      }) => {
+        const before = db.memberships.length;
+        db.memberships = db.memberships.filter(
+          (m) =>
+            !(m.brandId === where.brandId && m.creatorId === where.creatorId),
+        );
+        return { count: before - db.memberships.length };
+      },
+    ),
+  },
+  campaign: {
+    findMany: vi.fn(
+      async ({
+        where,
+      }: {
+        where: { brandId: string; userId?: string | { not: string } };
+      }) => {
+        return db.campaigns
+          .filter((c) => {
+            if (c.brandId !== where.brandId) return false;
+            if (where.userId === undefined) return true;
+            if (typeof where.userId === "string")
+              return c.userId === where.userId;
+            return c.userId !== where.userId.not;
+          })
+          .map((c) => ({ id: c.id, userId: c.userId }));
+      },
+    ),
+    updateMany: vi.fn(
+      async ({
+        where,
+        data,
+      }: {
+        where: { id: { in: string[] } };
+        data: { brandId: null };
+      }) => {
+        let count = 0;
+        for (const c of db.campaigns) {
+          if (where.id.in.includes(c.id)) {
+            c.brandId = data.brandId;
+            count++;
+          }
+        }
+        return { count };
+      },
+    ),
+  },
+  connectedAccount: {
+    findMany: vi.fn(
+      async ({ where }: { where: { userId: { in: string[] } } }) =>
+        db.accounts
+          .filter((a) => where.userId.in.includes(a.userId))
+          .map((a) => ({ platform: a.platform, username: a.username })),
+    ),
+    updateMany: vi.fn(
+      async ({
+        where,
+        data,
+      }: {
+        where: {
+          userId: string;
+          disconnectedAt: null;
+          campaign: { brandId: string };
+        };
+        data: { disconnectedAt: Date; campaignId: null };
+      }) => {
+        let count = 0;
+        for (const a of db.accounts) {
+          const camp = campaignById(a.campaignId);
+          if (
+            a.userId === where.userId &&
+            a.disconnectedAt === null &&
+            camp?.brandId === where.campaign.brandId
+          ) {
+            a.disconnectedAt = data.disconnectedAt;
+            a.campaignId = data.campaignId;
+            count++;
+          }
+        }
+        return { count };
+      },
+    ),
+  },
+  creatorPayoutInfo: {
+    deleteMany: vi.fn(
+      async ({
+        where,
+      }: {
+        where: { creatorId: string; brandId: string };
+      }) => {
+        const before = db.payouts.length;
+        db.payouts = db.payouts.filter(
+          (p) =>
+            !(p.creatorId === where.creatorId && p.brandId === where.brandId),
+        );
+        return { count: before - db.payouts.length };
+      },
+    ),
+  },
+  publicCreator: {
+    findMany: vi.fn(
+      async ({
+        where,
+      }: {
+        where: { OR: { platform: string; username: string }[] };
+      }) =>
+        db.publicCreators
+          .filter((pc) =>
+            where.OR.some(
+              (o) => o.platform === pc.platform && o.username === pc.username,
+            ),
+          )
+          .map((pc) => ({ id: pc.id })),
+    ),
+  },
+  inspirationSource: {
+    deleteMany: vi.fn(
+      async ({
+        where,
+      }: {
+        where: {
+          campaignId: { in: string[] };
+          publicCreatorId: { in: string[] };
+        };
+      }) => {
+        const before = db.inspirations.length;
+        db.inspirations = db.inspirations.filter(
+          (s) =>
+            !(
+              where.campaignId.in.includes(s.campaignId) &&
+              where.publicCreatorId.in.includes(s.publicCreatorId)
+            ),
+        );
+        return { count: before - db.inspirations.length };
+      },
+    ),
+  },
+  // aggregateMemberViewStats: platformPost.findMany with a nested
+  // connectedAccount filter (userId in / disconnectedAt null / campaign.brandId).
+  platformPost: {
+    findMany: vi.fn(
+      async ({
+        where,
+      }: {
+        where: {
+          connectedAccount: {
+            userId: { in: string[] };
+            disconnectedAt: null;
+            campaign?: { brandId: string };
+          };
+          postedAt?: { gte: Date };
+        };
+      }) => {
+        const ca = where.connectedAccount;
+        return db.posts
+          .filter((p) => {
+            const acc = accountById(p.connectedAccountId);
+            if (!acc) return false;
+            if (!ca.userId.in.includes(acc.userId)) return false;
+            if (acc.disconnectedAt !== null) return false;
+            if (ca.campaign) {
+              const camp = campaignById(acc.campaignId);
+              if (camp?.brandId !== ca.campaign.brandId) return false;
+            }
+            if (where.postedAt?.gte && (!p.postedAt || p.postedAt < where.postedAt.gte))
+              return false;
+            return true;
+          })
+          .map((p) => ({
+            viewCount: p.viewCount,
+            connectedAccount: { userId: accountById(p.connectedAccountId)!.userId },
+            unifiedVideoLink: p.unifiedVideoId
+              ? { unifiedVideoId: p.unifiedVideoId }
+              : null,
+          }));
+      },
+    ),
+  },
+}));
+
+vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
+
+import { removeCreatorFromOrg } from "@/lib/remove-creator";
+import { getCommunityMemberIds } from "@/app/api/community/dashboard/aggregate";
+import { aggregateMemberViewStats } from "@/lib/brand-view-stats";
+
+/**
+ * Seed: creator is a member of ORG with one account on ORG's campaign + a post.
+ * A SECOND brand creator (OTHER_CREATOR) shares the org so the bidirectional
+ * inspiration links exist in both directions.
+ */
+function seed() {
+  db.users = [{ id: CREATOR }, { id: OTHER_CREATOR }];
+  db.memberships = [
+    { id: "mem-1", brandId: ORG, creatorId: CREATOR },
+    { id: "mem-other", brandId: ORG, creatorId: OTHER_CREATOR },
+    // Decoy membership in ANOTHER org — must never be touched by removing from ORG.
+    { id: "mem-2", brandId: OTHER_ORG, creatorId: CREATOR },
+  ];
+  db.campaigns = [
+    { id: "camp-org", userId: CREATOR, brandId: ORG },
+    { id: "camp-org-other", userId: OTHER_CREATOR, brandId: ORG },
+    { id: "camp-other", userId: CREATOR, brandId: OTHER_ORG },
+  ];
+  db.accounts = [
+    {
+      id: "acc-1",
+      userId: CREATOR,
+      campaignId: "camp-org",
+      disconnectedAt: null,
+      platform: "TIKTOK",
+      username: "creator1",
+    },
+    // A second account on the OTHER org's campaign — stays attached.
+    {
+      id: "acc-2",
+      userId: CREATOR,
+      campaignId: "camp-other",
+      disconnectedAt: null,
+      platform: "INSTAGRAM",
+      username: "creator1ig",
+    },
+    {
+      id: "acc-other",
+      userId: OTHER_CREATOR,
+      campaignId: "camp-org-other",
+      disconnectedAt: null,
+      platform: "TIKTOK",
+      username: "creator2",
+    },
+  ];
+  db.posts = [
+    { id: "pp-1", connectedAccountId: "acc-1", viewCount: 1000, postedAt: new Date("2026-01-01"), unifiedVideoId: null },
+    { id: "pp-2", connectedAccountId: "acc-2", viewCount: 500, postedAt: new Date("2026-01-02"), unifiedVideoId: null },
+  ];
+  db.payouts = [
+    { id: "pay-1", creatorId: CREATOR, brandId: ORG },
+    // Decoy: payout the same creator holds with ANOTHER brand — must survive.
+    { id: "pay-2", creatorId: CREATOR, brandId: OTHER_ORG },
+  ];
+  db.publicCreators = [
+    { id: "pc-creator", platform: "TIKTOK", username: "creator1" },
+    { id: "pc-creator-ig", platform: "INSTAGRAM", username: "creator1ig" },
+    { id: "pc-other", platform: "TIKTOK", username: "creator2" },
+  ];
+  db.inspirations = [
+    // (a) THIS creator shown in the OTHER creator's brand campaign.
+    { id: "is-1", campaignId: "camp-org-other", publicCreatorId: "pc-creator" },
+    // (b) OTHER creator shown in THIS creator's brand campaign.
+    { id: "is-2", campaignId: "camp-org", publicCreatorId: "pc-other" },
+    // Decoy: an inspiration link in the OTHER org's campaign — must survive.
+    { id: "is-3", campaignId: "camp-other", publicCreatorId: "pc-other" },
+  ];
+}
+
+async function brandScopedViews(orgId: string): Promise<number> {
+  const agg = await aggregateMemberViewStats([CREATOR], undefined, orgId);
+  return agg.byCreator.get(CREATOR)?.totalViews ?? 0;
+}
+
+describe("remove-creator end-to-end", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    seed();
+  });
+
+  it("before remove: creator is on the org roster and their views count for the org", async () => {
+    const roster = await getCommunityMemberIds(ORG);
+    expect(roster).toContain(CREATOR);
+    expect(await brandScopedViews(ORG)).toBe(1000);
+  });
+
+  it("after remove: drops off the roster AND org-scoped views go to 0", async () => {
+    const result = await removeCreatorFromOrg(ORG, CREATOR);
+    expect(result.removed).toBe(true);
+    expect(result.detachedAccounts).toBe(1);
+
+    // Off THIS org's roster…
+    expect(await getCommunityMemberIds(ORG)).not.toContain(CREATOR);
+    // …and their views no longer count for THIS org (account detached).
+    expect(await brandScopedViews(ORG)).toBe(0);
+  });
+
+  it("unlinks the creator's brand campaign for this org (brandId cleared), other-org campaign untouched", async () => {
+    const result = await removeCreatorFromOrg(ORG, CREATOR);
+    expect(result.unlinkedCampaigns).toBe(1);
+
+    expect(campaignById("camp-org")!.brandId).toBeNull();
+    // The OTHER org's campaign keeps its brand link.
+    expect(campaignById("camp-other")!.brandId).toBe(OTHER_ORG);
+  });
+
+  it("removes the creator's CreatorPayoutInfo for THIS org but keeps their other-brand payout", async () => {
+    const result = await removeCreatorFromOrg(ORG, CREATOR);
+    expect(result.removedPayoutInfo).toBe(1);
+
+    expect(db.payouts.find((p) => p.brandId === ORG)).toBeUndefined();
+    // Payout with the OTHER brand survives.
+    expect(db.payouts.find((p) => p.brandId === OTHER_ORG)).toBeTruthy();
+  });
+
+  it("cleans the bidirectional inspiration links and leaves none orphaned", async () => {
+    const result = await removeCreatorFromOrg(ORG, CREATOR);
+    expect(result.removedInspirationSources).toBe(2);
+
+    // (a) THIS creator no longer in the other creator's brand campaign.
+    expect(db.inspirations.find((s) => s.id === "is-1")).toBeUndefined();
+    // (b) OTHER creator no longer in THIS creator's brand campaign.
+    expect(db.inspirations.find((s) => s.id === "is-2")).toBeUndefined();
+    // Decoy in the OTHER org survives.
+    expect(db.inspirations.find((s) => s.id === "is-3")).toBeTruthy();
+  });
+
+  it("keeps the creator's User + PlatformPost data (non-destructive)", async () => {
+    await removeCreatorFromOrg(ORG, CREATOR);
+    // The user row and BOTH posts survive — only the membership + account link
+    // were touched.
+    expect(db.users.find((u) => u.id === CREATOR)).toBeTruthy();
+    expect(db.posts).toHaveLength(2);
+    // The account itself still exists (soft-detached), not deleted.
+    expect(db.accounts.find((a) => a.id === "acc-1")).toBeTruthy();
+  });
+
+  it("IDOR: removing from ORG never touches the creator's OTHER-org membership or account", async () => {
+    await removeCreatorFromOrg(ORG, CREATOR);
+    // Still a member of the OTHER org…
+    expect(await getCommunityMemberIds(OTHER_ORG)).toContain(CREATOR);
+    // …and their OTHER-org views still count.
+    expect(await brandScopedViews(OTHER_ORG)).toBe(500);
+  });
+
+  it("concurrent/double remove is safe: second call is removed:false with no re-work, no throw", async () => {
+    await removeCreatorFromOrg(ORG, CREATOR);
+    const second = await removeCreatorFromOrg(ORG, CREATOR);
+    expect(second.removed).toBe(false);
+    expect(second.detachedAccounts).toBe(0);
+    expect(second.unlinkedCampaigns).toBe(0);
+    expect(second.removedPayoutInfo).toBe(0);
+    expect(second.removedInspirationSources).toBe(0);
+  });
+
+  it("re-invite restores: recreating membership + relinking campaign + reattaching account brings views back", async () => {
+    await removeCreatorFromOrg(ORG, CREATOR);
+    expect(await getCommunityMemberIds(ORG)).not.toContain(CREATOR);
+    expect(await brandScopedViews(ORG)).toBe(0);
+
+    // Re-invite (mirrors the accept flow: recreate membership + relink campaign
+    // to the brand + reattach the account, clearing disconnectedAt).
+    db.memberships.push({ id: "mem-3", brandId: ORG, creatorId: CREATOR });
+    campaignById("camp-org")!.brandId = ORG;
+    const acc = db.accounts.find((a) => a.id === "acc-1")!;
+    acc.campaignId = "camp-org";
+    acc.disconnectedAt = null;
+
+    expect(await getCommunityMemberIds(ORG)).toContain(CREATOR);
+    expect(await brandScopedViews(ORG)).toBe(1000);
+  });
+});
