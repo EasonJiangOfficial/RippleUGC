@@ -296,4 +296,59 @@ describe("BrandCreatorsLeaderboard", () => {
     // The other columns still render.
     expect(screen.getByText("Views", { selector: "th, th *" })).toBeTruthy();
   });
+
+  // ── Remove action ─────────────────────────────────────────────────────────
+
+  it("does NOT render any Remove button by default (canRemove defaults false)", () => {
+    render(
+      <BrandCreatorsLeaderboard
+        creators={sample()}
+        viewingAs={null}
+        onViewAs={onViewAs}
+      />,
+    );
+    expect(screen.queryAllByRole("button", { name: /^remove/i })).toHaveLength(0);
+  });
+
+  it("renders a Remove button per row and fires onRemove with the creatorId when canRemove", () => {
+    const onRemove = vi.fn();
+    render(
+      <BrandCreatorsLeaderboard
+        creators={sample()}
+        viewingAs={null}
+        onViewAs={onViewAs}
+        canRemove
+        onRemove={onRemove}
+        removingId={null}
+      />,
+    );
+    const removeButtons = screen.getAllByRole("button", { name: /^remove/i });
+    expect(removeButtons).toHaveLength(3);
+
+    const bobRow = bodyRows().find((r) => within(r).queryByText("Bob"));
+    fireEvent.click(within(bobRow!).getByRole("button", { name: /^remove/i }));
+    expect(onRemove).toHaveBeenCalledTimes(1);
+    expect(onRemove).toHaveBeenCalledWith("bob");
+    // Remove opens a dialog — it never starts a view-as session.
+    expect(onViewAs).not.toHaveBeenCalled();
+  });
+
+  it("disables both actions on every row while a removal is in flight", () => {
+    render(
+      <BrandCreatorsLeaderboard
+        creators={sample()}
+        viewingAs={null}
+        onViewAs={onViewAs}
+        canRemove
+        onRemove={vi.fn()}
+        removingId="alice"
+      />,
+    );
+    for (const b of screen.getAllByRole("button", { name: /view as/i })) {
+      expect(b).toBeDisabled();
+    }
+    for (const b of screen.getAllByRole("button", { name: /^remove/i })) {
+      expect(b).toBeDisabled();
+    }
+  });
 });
