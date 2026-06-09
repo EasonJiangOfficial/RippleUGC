@@ -73,6 +73,41 @@ describe("aggregateMemberViewStats", () => {
     expect(where.connectedAccount.disconnectedAt).toBeNull();
     expect(JSON.stringify(where)).not.toContain("campaign");
   });
+
+  it("applies a BRAND scope via connectedAccount.campaign.brandId", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+    await aggregateMemberViewStats(["A"], undefined, "brand-9");
+    const where = mocks.prisma.platformPost.findMany.mock.calls[0][0].where;
+    expect(where.connectedAccount.campaign).toEqual({ brandId: "brand-9" });
+    // The single-campaign filter is NOT applied when only a brand scope is given.
+    expect(where.connectedAccount.campaignId).toBeUndefined();
+  });
+
+  it("applies a single-CAMPAIGN scope via connectedAccount.campaignId", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+    await aggregateMemberViewStats(["A"], undefined, undefined, "camp-7");
+    const where = mocks.prisma.platformPost.findMany.mock.calls[0][0].where;
+    // Narrow scope: exactly this campaign, never widened to the brand.
+    expect(where.connectedAccount.campaignId).toBe("camp-7");
+    expect(where.connectedAccount.campaign).toBeUndefined();
+  });
+
+  it("still de-dups + sums correctly when campaign-scoped", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      pp("A", 1000, "uv1"),
+      pp("A", 400, "uv1"), // cross-post of uv1 → 1 video, both views summed
+      pp("A", 50), // standalone
+    ]);
+    const out = await aggregateMemberViewStats(
+      ["A"],
+      undefined,
+      undefined,
+      "camp-7",
+    );
+    expect(out.byCreator.get("A")).toEqual({ videosPosted: 2, totalViews: 1450 });
+    expect(out.totalVideos).toBe(2);
+    expect(out.totalViews).toBe(1450);
+  });
 });
 
 describe("memberViewsByDay", () => {

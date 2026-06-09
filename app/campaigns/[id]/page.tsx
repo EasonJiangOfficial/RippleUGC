@@ -16,6 +16,7 @@ import { ManualMatchPanel } from "@/components/campaigns/ManualMatchPanel";
 import { DocumentList } from "@/components/brand/DocumentList";
 import { PayoutInfoCard } from "@/components/creator/PayoutInfoCard";
 import { CampaignLeaderboard } from "@/components/campaigns/CampaignLeaderboard";
+import { CampaignCreatorLeaderboard } from "@/components/campaigns/CampaignCreatorLeaderboard";
 
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
@@ -2400,6 +2401,14 @@ export default function CampaignDetailPage() {
 
       {/* Program leaderboard (brand campaigns only) */}
       {campaign.brandId && <CampaignLeaderboard campaignId={campaign.id} />}
+
+      {/* Per-campaign creator leaderboard — how THIS creator ranks vs the OTHER
+          creators in THIS brand-sponsored campaign. Self-gates: renders nothing
+          unless the campaign is brand-sponsored with ≥2 creators. NO other
+          creator's money is ever shown. Additive — the existing view stays. */}
+      {campaign.brandId && (
+        <CampaignCreatorLeaderboard campaignId={campaign.id} />
+      )}
 
       {/* Per-brand payout info (only for brand campaigns) — shown right above Posted Videos */}
       {campaign.brandId && (

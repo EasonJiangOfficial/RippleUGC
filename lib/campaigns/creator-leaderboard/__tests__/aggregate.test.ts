@@ -1,0 +1,366 @@
+/**
+ * Unit tests for the CREATOR-FACING per-campaign leaderboard aggregation
+ * (`aggregateCampaignCreatorLeaderboard` + `getCampaignCreatorIds`).
+ *
+ * Exercises METRIC CORRECTNESS against a mocked Prisma + the REAL shared
+ * `aggregateMemberViewStats` (so cross-platform UnifiedVideo de-dup is tested
+ * end-to-end), plus the security-critical invariants:
+ *   - total views, de-duped video count (cross-platform UnifiedVideo → 1 video),
+ *     avg views, engagement rate, distinct platforms, per-video drill-down.
+ *   - the campaign SCOPE is applied to BOTH reads (engagement scan + dedup scan)
+ *     — every PlatformPost query is filtered by `connectedAccount.campaignId`.
+ *   - getCampaignCreatorIds returns DISTINCT live-account userIds for a campaign.
+ *   - ranking by views with the viewer flagged; ties broken deterministically.
+ *   - zero-content creators still appear; a tie / no-posts / detached account
+ *     are all handled.
+ *   - NO money field on any row (viewer OR peers).
+ *
+ * Like the community member-view test, the two `platformPost.findMany` reads
+ * (engagement scan selects `likeCount`; the shared view-stats de-dup scan does
+ * not) are dispatched by `select` shape so the tests don't depend on Promise
+ * ordering.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const mockPrisma = vi.hoisted(() => ({
+  user: { findMany: vi.fn() },
+  connectedAccount: { findMany: vi.fn() },
+  platformPost: { findMany: vi.fn() },
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
+vi.mock("@/lib/resolve-image", () => ({
+  resolveDisplayImage: (v: string | null) => Promise.resolve(v),
+}));
+
+import {
+  aggregateCampaignCreatorLeaderboard,
+  getCampaignCreatorIds,
+} from "@/lib/campaigns/creator-leaderboard/aggregate";
+
+const CAMPAIGN = "camp-1";
+const VIEWER = "viewer";
+const A = "creator-a";
+const B = "creator-b";
+
+interface EngagementPost {
+  id: string;
+  platform: string;
+  mediaUrl: string | null;
+  caption: string | null;
+  viewCount: number;
+  likeCount: number;
+  commentCount: number;
+  postedAt: Date | null;
+  connectedAccount: { userId: string };
+  unifiedVideoLink: { unifiedVideoId: string } | null;
+}
+
+interface DedupPost {
+  viewCount: number;
+  connectedAccount: { userId: string };
+  unifiedVideoLink: { unifiedVideoId: string } | null;
+}
+
+/** Capture the `where` of each platformPost scan for scope assertions. */
+let lastEngagementWhere: Record<string, unknown> | undefined;
+let lastDedupWhere: Record<string, unknown> | undefined;
+
+function setPosts(engagement: EngagementPost[], dedup: DedupPost[]): void {
+  mockPrisma.platformPost.findMany.mockImplementation(
+    (args: { select?: Record<string, unknown>; where?: Record<string, unknown> }) => {
+      // engagement scan selects likeCount; the view-stats de-dup scan does not.
+      if (args?.select?.likeCount) {
+        lastEngagementWhere = args.where;
+        return Promise.resolve(engagement);
+      }
+      lastDedupWhere = args.where;
+      return Promise.resolve(dedup);
+    },
+  );
+}
+
+function toDedup(p: EngagementPost, unifiedVideoId?: string): DedupPost {
+  return {
+    viewCount: p.viewCount,
+    connectedAccount: { userId: p.connectedAccount.userId },
+    unifiedVideoLink: unifiedVideoId ? { unifiedVideoId } : null,
+  };
+}
+
+function post(
+  id: string,
+  userId: string,
+  views: number,
+  opts: Partial<EngagementPost> = {},
+): EngagementPost {
+  return {
+    id,
+    platform: "INSTAGRAM",
+    mediaUrl: null,
+    caption: null,
+    viewCount: views,
+    likeCount: 0,
+    commentCount: 0,
+    postedAt: new Date("2026-01-01T00:00:00Z"),
+    connectedAccount: { userId },
+    unifiedVideoLink: null,
+    ...opts,
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  lastEngagementWhere = undefined;
+  lastDedupWhere = undefined;
+});
+
+describe("getCampaignCreatorIds", () => {
+  it("returns DISTINCT userIds of LIVE accounts on the campaign", async () => {
+    mockPrisma.connectedAccount.findMany.mockResolvedValue([
+      { userId: A },
+      { userId: B },
+    ]);
+    const ids = await getCampaignCreatorIds(CAMPAIGN);
+    expect(ids).toEqual([A, B]);
+    expect(mockPrisma.connectedAccount.findMany).toHaveBeenCalledWith({
+      where: { campaignId: CAMPAIGN, disconnectedAt: null },
+      select: { userId: true },
+      distinct: ["userId"],
+    });
+  });
+
+  it("returns [] for a campaign with no live accounts", async () => {
+    mockPrisma.connectedAccount.findMany.mockResolvedValue([]);
+    expect(await getCampaignCreatorIds(CAMPAIGN)).toEqual([]);
+  });
+});
+
+describe("aggregateCampaignCreatorLeaderboard — metric correctness", () => {
+  it("returns [] for no creators without querying posts", async () => {
+    const rows = await aggregateCampaignCreatorLeaderboard(CAMPAIGN, [], VIEWER);
+    expect(rows).toEqual([]);
+    expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
+  });
+
+  it("computes total views, de-duped video count (UnifiedVideo), and avg views", async () => {
+    mockPrisma.user.findMany.mockResolvedValue([{ id: A, name: "Alice", image: null }]);
+
+    // Alice cross-posts ONE video to 2 platforms (same UnifiedVideo "uv-1") plus
+    // a standalone video → de-duped video count = 2, total views = 600.
+    const p1 = post("p1", A, 300, {
+      platform: "INSTAGRAM",
+      unifiedVideoLink: { unifiedVideoId: "uv-1" },
+    });
+    const p2 = post("p2", A, 200, {
+      platform: "TIKTOK",
+      unifiedVideoLink: { unifiedVideoId: "uv-1" },
+    });
+    const p3 = post("p3", A, 100, { platform: "INSTAGRAM" });
+    setPosts([p1, p2, p3], [toDedup(p1, "uv-1"), toDedup(p2, "uv-1"), toDedup(p3)]);
+
+    const rows = await aggregateCampaignCreatorLeaderboard(CAMPAIGN, [A], VIEWER);
+    expect(rows).toHaveLength(1);
+    const r = rows[0];
+    expect(r.totalViews).toBe(600); // 300 + 200 + 100
+    expect(r.videoCount).toBe(2); // cross-post counts once + standalone
+    expect(r.avgViews).toBe(300); // 600 / 2
+    expect(r.platforms).toEqual(["INSTAGRAM", "TIKTOK"]);
+  });
+
+  it("computes engagement rate = (likes + comments) / views, 0 when no views", async () => {
+    mockPrisma.user.findMany.mockResolvedValue([
+      { id: A, name: "Alice", image: null },
+      { id: B, name: "Bob", image: null },
+    ]);
+    const a1 = post("a1", A, 1000, { likeCount: 80, commentCount: 20 });
+    const b1 = post("b1", B, 0, { platform: "TIKTOK", likeCount: 5, commentCount: 5 });
+    setPosts([a1, b1], [toDedup(a1), toDedup(b1)]);
+
+    const rows = await aggregateCampaignCreatorLeaderboard(CAMPAIGN, [A, B], VIEWER);
+    const alice = rows.find((r) => r.creatorId === A)!;
+    const bob = rows.find((r) => r.creatorId === B)!;
+    expect(alice.engagementRate).toBeCloseTo(0.1, 6); // 100 / 1000
+    expect(bob.engagementRate).toBe(0); // 0 views → 0, not NaN
+    expect(Number.isNaN(bob.engagementRate)).toBe(false);
+  });
+
+  it("includes zero-content creators (a participant with no posts still renders)", async () => {
+    mockPrisma.user.findMany.mockResolvedValue([
+      { id: A, name: "Alice", image: null },
+      { id: B, name: "Newbie", image: null },
+    ]);
+    const a1 = post("a1", A, 500);
+    setPosts([a1], [toDedup(a1)]);
+
+    const rows = await aggregateCampaignCreatorLeaderboard(CAMPAIGN, [A, B], VIEWER);
+    expect(rows).toHaveLength(2);
+    const newbie = rows.find((r) => r.creatorId === B)!;
+    expect(newbie.totalViews).toBe(0);
+    expect(newbie.videoCount).toBe(0);
+    expect(newbie.avgViews).toBe(0);
+    expect(newbie.engagementRate).toBe(0);
+    expect(newbie.videos).toEqual([]);
+    expect(newbie.platforms).toEqual([]);
+    expect(newbie.rank).toBe(2); // lower views → lower rank
+  });
+
+  it("flags the viewer's row and ranks by views desc", async () => {
+    mockPrisma.user.findMany.mockResolvedValue([
+      { id: VIEWER, name: "Me", image: null },
+      { id: A, name: "Alice", image: null },
+      { id: B, name: "Bob", image: null },
+    ]);
+    const pa = post("a1", A, 900);
+    const pv = post("v1", VIEWER, 500);
+    const pb = post("b1", B, 100);
+    setPosts([pa, pv, pb], [toDedup(pa), toDedup(pv), toDedup(pb)]);
+
+    const rows = await aggregateCampaignCreatorLeaderboard(
+      CAMPAIGN,
+      [VIEWER, A, B],
+      VIEWER,
+    );
+    expect(rows.map((r) => r.creatorId)).toEqual([A, VIEWER, B]);
+    expect(rows.map((r) => r.rank)).toEqual([1, 2, 3]);
+    const flagged = rows.filter((r) => r.isViewer);
+    expect(flagged).toHaveLength(1);
+    expect(flagged[0].creatorId).toBe(VIEWER);
+    expect(flagged[0].rank).toBe(2);
+  });
+
+  it("breaks view ties on videoCount then name (stable order)", async () => {
+    mockPrisma.user.findMany.mockResolvedValue([
+      { id: A, name: "Zara", image: null }, // same views as B, fewer videos
+      { id: B, name: "Aaron", image: null },
+    ]);
+    // Both 1000 total views; B has 2 videos, A has 1 → B ranks first.
+    const a1 = post("a1", A, 1000);
+    const b1 = post("b1", B, 600, { postedAt: new Date("2026-01-01") });
+    const b2 = post("b2", B, 400, { postedAt: new Date("2026-01-02") });
+    setPosts(
+      [a1, b1, b2],
+      [toDedup(a1, "uv-a"), toDedup(b1, "uv-b1"), toDedup(b2, "uv-b2")],
+    );
+
+    const rows = await aggregateCampaignCreatorLeaderboard(CAMPAIGN, [A, B], VIEWER);
+    expect(rows.map((r) => r.creatorId)).toEqual([B, A]);
+    expect(rows[0].videoCount).toBe(2);
+    expect(rows[1].videoCount).toBe(1);
+  });
+
+  it("breaks a full tie (same views AND videoCount) on name asc", async () => {
+    mockPrisma.user.findMany.mockResolvedValue([
+      { id: A, name: "Zoe", image: null },
+      { id: B, name: "Abe", image: null },
+    ]);
+    const a1 = post("a1", A, 500);
+    const b1 = post("b1", B, 500);
+    setPosts([a1, b1], [toDedup(a1), toDedup(b1)]);
+
+    const rows = await aggregateCampaignCreatorLeaderboard(CAMPAIGN, [A, B], VIEWER);
+    // Abe < Zoe alphabetically → Abe (B) first.
+    expect(rows.map((r) => r.creatorId)).toEqual([B, A]);
+    expect(rows.map((r) => r.rank)).toEqual([1, 2]);
+  });
+
+  it("orders each creator's drill-down videos newest-first with per-video engagement", async () => {
+    mockPrisma.user.findMany.mockResolvedValue([{ id: A, name: "Alice", image: null }]);
+    const old = post("old", A, 1000, {
+      mediaUrl: "https://t/old.jpg",
+      caption: "old",
+      likeCount: 50,
+      commentCount: 50,
+      postedAt: new Date("2026-01-01T00:00:00Z"),
+    });
+    const fresh = post("new", A, 2000, {
+      platform: "TIKTOK",
+      mediaUrl: "https://t/new.jpg",
+      caption: "new",
+      postedAt: new Date("2026-02-01T00:00:00Z"),
+    });
+    setPosts([old, fresh], [toDedup(old), toDedup(fresh)]);
+
+    const rows = await aggregateCampaignCreatorLeaderboard(CAMPAIGN, [A], VIEWER);
+    const vids = rows[0].videos;
+    expect(vids.map((v) => v.id)).toEqual(["new", "old"]); // newest first
+    const oldVid = vids.find((v) => v.id === "old")!;
+    expect(oldVid.engagementRate).toBeCloseTo(0.1, 6); // (50+50)/1000
+    expect(oldVid.thumbnailUrl).toBe("https://t/old.jpg");
+    const newVid = vids.find((v) => v.id === "new")!;
+    expect(newVid.engagementRate).toBe(0);
+  });
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// SECURITY / SCOPE
+// ───────────────────────────────────────────────────────────────────────────
+describe("aggregateCampaignCreatorLeaderboard — scope + money", () => {
+  it("scopes BOTH platformPost reads to this campaign's accounts", async () => {
+    mockPrisma.user.findMany.mockResolvedValue([{ id: A, name: "Alice", image: null }]);
+    const a1 = post("a1", A, 100);
+    setPosts([a1], [toDedup(a1)]);
+
+    await aggregateCampaignCreatorLeaderboard(CAMPAIGN, [A], VIEWER);
+
+    // Engagement scan: connectedAccount filtered by campaignId + live + this creator set.
+    const eng = lastEngagementWhere as {
+      connectedAccount: { campaignId: string; disconnectedAt: null; userId: { in: string[] } };
+    };
+    expect(eng.connectedAccount.campaignId).toBe(CAMPAIGN);
+    expect(eng.connectedAccount.disconnectedAt).toBe(null);
+    expect(eng.connectedAccount.userId.in).toEqual([A]);
+
+    // Dedup (view-stats) scan: also scoped to this exact campaign — never brand-wide.
+    const dedup = lastDedupWhere as {
+      connectedAccount: { campaignId: string; disconnectedAt: null };
+    };
+    expect(dedup.connectedAccount.campaignId).toBe(CAMPAIGN);
+    expect(dedup.connectedAccount.disconnectedAt).toBe(null);
+    // Brand scope must NOT be applied (that would leak the brand's other campaigns).
+    expect(
+      (dedup.connectedAccount as { campaign?: unknown }).campaign,
+    ).toBeUndefined();
+  });
+
+  it("emits NO money field on any row (viewer or peers)", async () => {
+    mockPrisma.user.findMany.mockResolvedValue([
+      { id: VIEWER, name: "Me", image: null },
+      { id: A, name: "Alice", image: null },
+    ]);
+    const v1 = post("v1", VIEWER, 200, { likeCount: 1, commentCount: 1 });
+    const a1 = post("a1", A, 100, { likeCount: 1, commentCount: 1 });
+    setPosts([v1, a1], [toDedup(v1), toDedup(a1)]);
+
+    const rows = await aggregateCampaignCreatorLeaderboard(
+      CAMPAIGN,
+      [VIEWER, A],
+      VIEWER,
+    );
+    const keys = new Set<string>();
+    const walk = (v: unknown) => {
+      if (Array.isArray(v)) return v.forEach(walk);
+      if (v && typeof v === "object") {
+        for (const [k, val] of Object.entries(v)) {
+          keys.add(k.toLowerCase());
+          walk(val);
+        }
+      }
+    };
+    walk(rows);
+    for (const frag of [
+      "earning",
+      "pay",
+      "payout",
+      "amount",
+      "revenue",
+      "bonus",
+      "money",
+      "paid",
+      "price",
+    ]) {
+      for (const k of keys) {
+        expect(k.includes(frag), `money key "${k}" leaked`).toBe(false);
+      }
+    }
+  });
+});
