@@ -1,27 +1,47 @@
 /**
- * Discord messaging provider — FOUNDATION STUB.
+ * Discord messaging provider — Auto Feedback (WS-2).
  *
- * This file defines the Discord side of the provider-agnostic messaging
- * contract that `lib/messaging/index.ts` dispatches to. The Auto Feedback
- * *foundation* (schema + routing + worker + approve/reject + notify
- * abstraction) ships these as STUBS so the held-before-publish flow and the
- * on-site approval path are fully wired and testable WITHOUT the Discord bot.
- *
- * The Discord SENDING workstream (WS-2 in docs/plans/auto-feedback-*) fills in
- * the real raw-REST implementations:
+ * Fills the foundation stubs (see #254) with real raw-REST implementations
+ * against the Discord HTTP API (v10). The dispatcher in
+ * `lib/messaging/index.ts` owns channel resolution + the atomic approve/reject
+ * claim; THIS file only knows how to talk to Discord:
  *   - sendApprovalMessage / sendInfoMessage → POST /channels/{id}/messages
  *   - updateApprovalMessage                 → PATCH the message after a decision
- *   - fetchGuilds / fetchChannels           → bot install + channel pick
+ *   - fetchChannels                         → GET /guilds/{id}/channels (text)
  *   - verifyInteraction                     → Ed25519 webhook signature verify
  *
- * Contract notes the SENDING workstream must honour (kept here so the
- * interface is stable for consumers/tests):
+ * Contract honoured:
  *   - Button custom_ids: `approve:{postId}` / `reject:{postId}`.
- *   - Video links use a SIGNED URL (lib/storage.createSignedDownloadUrl), never
- *     a public URL — Supabase Storage is private (project CLAUDE.md, plan D7).
- *   - The webhook route runs on the Node runtime and returns HTTP 401 on a bad
- *     signature (Discord drops the endpoint otherwise).
+ *   - Video links use the SIGNED URL the dispatcher pre-resolves (D7) — this
+ *     module never touches storage; it just renders the URL it is handed.
+ *   - verifyInteraction returns false on any tamper so the webhook route 401s.
+ *
+ * Credentials: the bot token is passed in (already decrypted by the
+ * dispatcher). verifyInteraction takes the public key as an argument; the
+ * webhook route reads DISCORD_PUBLIC_KEY at call time and fails gracefully when
+ * it is missing (clear thrown error, never a crash).
  */
+import { webcrypto } from "crypto";
+import { httpRequest, MessagingApiError } from "./http";
+
+/** Discord HTTP API base (v10). */
+const DISCORD_API = "https://discord.com/api/v10";
+
+/** Discord interaction type: PING (endpoint verification). */
+export const DISCORD_INTERACTION_PING = 1;
+/** Discord interaction type: MESSAGE_COMPONENT (button / select click). */
+export const DISCORD_INTERACTION_MESSAGE_COMPONENT = 3;
+/** Discord interaction response type: PONG (answer a PING). */
+export const DISCORD_RESPONSE_PONG = 1;
+/** Discord interaction response type: UPDATE_MESSAGE (edit the source message). */
+export const DISCORD_RESPONSE_UPDATE_MESSAGE = 7;
+/** Discord message component type: ACTION_ROW. */
+const COMPONENT_ACTION_ROW = 1;
+/** Discord message component type: BUTTON. */
+const COMPONENT_BUTTON = 2;
+/** Button styles. */
+const BUTTON_STYLE_SUCCESS = 3; // green
+const BUTTON_STYLE_DANGER = 4; // red
 
 /** Resolved (decrypted) Discord config the dispatcher passes to a send. */
 export interface DiscordSendConfig {
@@ -46,54 +66,186 @@ export interface ApprovalPostInfo {
 }
 
 /**
- * Sentinel error thrown by every stub. The dispatcher catches it and records
- * the platform under `failed[]` (it does NOT crash the create/approve flow) —
- * so a held post still sits at PENDING_APPROVAL and is decidable on-site even
- * before the Discord workstream lands.
+ * Thrown when a required Discord credential is missing. The dispatcher catches
+ * it (so a held post still sits at PENDING_APPROVAL and is decidable on-site);
+ * the webhook/OAuth routes turn it into a clear 4xx/5xx instead of crashing.
  */
-export class MessagingNotImplementedError extends Error {
-  constructor(fn: string) {
-    super(
-      `[messaging/discord] ${fn} is a foundation stub — the Discord sending ` +
-        `workstream (WS-2) has not been implemented yet.`,
-    );
-    this.name = "MessagingNotImplementedError";
+export class DiscordConfigError extends Error {
+  constructor(message: string) {
+    super(`[messaging/discord] ${message}`);
+    this.name = "DiscordConfigError";
   }
+}
+
+/** Truncate to Discord's field limits without throwing on odd input. */
+function clamp(value: string, max: number): string {
+  if (typeof value !== "string") return "";
+  return value.length > max ? `${value.slice(0, max - 1)}…` : value;
+}
+
+/** Build the @-mention prefix (users + roles) for a message, if any. */
+function mentionPrefix(config: DiscordSendConfig): {
+  content: string;
+  allowedUsers: string[];
+  allowedRoles: string[];
+} {
+  const users = [...config.mentionUserIds];
+  const roles = [...config.mentionRoleIds];
+  const parts = [
+    ...users.map((id) => `<@${id}>`),
+    ...roles.map((id) => `<@&${id}>`),
+  ];
+  return {
+    content: parts.join(" "),
+    allowedUsers: users,
+    allowedRoles: roles,
+  };
+}
+
+/** The approve/reject action row for a pending post. */
+function approvalComponents(postId: string) {
+  return [
+    {
+      type: COMPONENT_ACTION_ROW,
+      components: [
+        {
+          type: COMPONENT_BUTTON,
+          style: BUTTON_STYLE_SUCCESS,
+          label: "Approve",
+          custom_id: `approve:${postId}`,
+        },
+        {
+          type: COMPONENT_BUTTON,
+          style: BUTTON_STYLE_DANGER,
+          label: "Reject",
+          custom_id: `reject:${postId}`,
+        },
+      ],
+    },
+  ];
+}
+
+/** The embed body shared by approval + info messages. */
+function approvalEmbed(post: ApprovalPostInfo) {
+  return {
+    title: clamp(`Approval needed — ${post.campaignName}`, 256),
+    description: clamp(post.description || "(no caption)", 4096),
+    color: 0x5865f2, // Discord blurple
+    fields: [
+      { name: "Submitted by", value: clamp(post.submittedBy, 1024), inline: true },
+      {
+        name: "Scheduled",
+        value: `<t:${Math.floor(post.scheduledAt.getTime() / 1000)}:F>`,
+        inline: true,
+      },
+      { name: "Video", value: `[Download / preview](${post.videoUrl})`, inline: false },
+    ],
+  };
+}
+
+/** Auth header for a bot request. Throws DiscordConfigError on an empty token. */
+function botAuth(botToken: string): Record<string, string> {
+  if (typeof botToken !== "string" || botToken.trim().length === 0) {
+    throw new DiscordConfigError(
+      "bot token is empty — connect the brand's Discord workspace first.",
+    );
+  }
+  return { Authorization: `Bot ${botToken}` };
 }
 
 /**
  * Send an approval message (embed + Approve/Reject buttons). Returns the
  * Discord message id so an ApprovalRecord can be stamped for later edit.
- * STUB — implemented by WS-2.
  */
 export async function sendApprovalMessage(
-  _config: DiscordSendConfig,
-  _post: ApprovalPostInfo,
+  config: DiscordSendConfig,
+  post: ApprovalPostInfo,
 ): Promise<string> {
-  throw new MessagingNotImplementedError("sendApprovalMessage");
+  const mention = mentionPrefix(config);
+  const res = await httpRequest<{ id: string }>(
+    `${DISCORD_API}/channels/${config.channelId}/messages`,
+    {
+      method: "POST",
+      headers: { ...botAuth(config.botAccessToken), "Content-Type": "application/json" },
+      body: JSON.stringify({
+        content: mention.content || undefined,
+        embeds: [approvalEmbed(post)],
+        components: approvalComponents(post.id),
+        allowed_mentions: {
+          parse: [],
+          users: mention.allowedUsers,
+          roles: mention.allowedRoles,
+        },
+      }),
+    },
+  );
+  if (!res?.id) {
+    throw new MessagingApiError("Discord create-message returned no message id");
+  }
+  return res.id;
 }
 
-/** Send an informational message (no buttons). STUB — implemented by WS-2. */
+/** Send an informational message (no buttons). Returns the message id. */
 export async function sendInfoMessage(
-  _config: DiscordSendConfig,
-  _post: ApprovalPostInfo,
+  config: DiscordSendConfig,
+  post: ApprovalPostInfo,
 ): Promise<string> {
-  throw new MessagingNotImplementedError("sendInfoMessage");
+  const res = await httpRequest<{ id: string }>(
+    `${DISCORD_API}/channels/${config.channelId}/messages`,
+    {
+      method: "POST",
+      headers: { ...botAuth(config.botAccessToken), "Content-Type": "application/json" },
+      body: JSON.stringify({ embeds: [approvalEmbed(post)] }),
+    },
+  );
+  if (!res?.id) {
+    throw new MessagingApiError("Discord create-message returned no message id");
+  }
+  return res.id;
+}
+
+/** The decided-state footer/badge appended after a decision. */
+function decidedEmbedExtra(
+  status: "APPROVED" | "REJECTED",
+  decidedByName: string,
+) {
+  const label = status === "APPROVED" ? "✅ Approved" : "🛑 Rejected";
+  return {
+    color: status === "APPROVED" ? 0x57f287 : 0xed4245,
+    footer: { text: clamp(`${label} by ${decidedByName}`, 2048) },
+  };
 }
 
 /**
- * Edit an existing approval message after a decision (append the decision,
- * clear the buttons). Best-effort — the dispatcher swallows failures so a
- * disconnected/rotated token never blocks the decision. STUB — WS-2.
+ * Edit an existing approval message after a decision: append the decision and
+ * CLEAR the buttons (components: []) so it can't be acted on twice. Best-effort
+ * from the dispatcher's perspective — it try/catches around this.
  */
 export async function updateApprovalMessage(
-  _botToken: string,
-  _channelId: string,
-  _messageId: string,
-  _status: "APPROVED" | "REJECTED",
-  _decidedByName: string,
+  botToken: string,
+  channelId: string,
+  messageId: string,
+  status: "APPROVED" | "REJECTED",
+  decidedByName: string,
 ): Promise<void> {
-  throw new MessagingNotImplementedError("updateApprovalMessage");
+  const extra = decidedEmbedExtra(status, decidedByName);
+  await httpRequest(
+    `${DISCORD_API}/channels/${channelId}/messages/${messageId}`,
+    {
+      method: "PATCH",
+      headers: { ...botAuth(botToken), "Content-Type": "application/json" },
+      body: JSON.stringify({
+        components: [], // strip the buttons — decision is final
+        embeds: [
+          {
+            title: status === "APPROVED" ? "Approved" : "Rejected",
+            color: extra.color,
+            footer: extra.footer,
+          },
+        ],
+      }),
+    },
+  );
 }
 
 /** Channel descriptor returned by fetchChannels (text channels only). */
@@ -102,23 +254,85 @@ export interface DiscordChannel {
   readonly name: string;
 }
 
-/** List the bot-visible text channels in a guild. STUB — WS-2. */
-export async function fetchChannels(
-  _botToken: string,
-  _guildId: string,
-): Promise<DiscordChannel[]> {
-  throw new MessagingNotImplementedError("fetchChannels");
+/** Discord channel type 0 = GUILD_TEXT, 5 = GUILD_ANNOUNCEMENT (postable). */
+const POSTABLE_CHANNEL_TYPES = new Set([0, 5]);
+
+interface RawDiscordChannel {
+  id: string;
+  name: string | null;
+  type: number;
 }
 
 /**
- * Verify a Discord interaction signature (Ed25519 over `timestamp + rawBody`).
- * MUST return false on any tamper so the webhook route can 401. STUB — WS-2.
+ * List the bot-visible text channels in a guild (for the per-creator mapping
+ * UI). Filters to postable text/announcement channels.
+ */
+export async function fetchChannels(
+  botToken: string,
+  guildId: string,
+): Promise<DiscordChannel[]> {
+  if (typeof guildId !== "string" || guildId.trim().length === 0) {
+    throw new DiscordConfigError("guildId is required to list channels.");
+  }
+  const raw = await httpRequest<RawDiscordChannel[]>(
+    `${DISCORD_API}/guilds/${guildId}/channels`,
+    { method: "GET", headers: botAuth(botToken) },
+  );
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((c) => POSTABLE_CHANNEL_TYPES.has(c.type))
+    .map((c) => ({ id: c.id, name: c.name ?? c.id }));
+}
+
+/**
+ * Verify a Discord interaction signature (Ed25519 over `timestamp + rawBody`)
+ * using Node's native WebCrypto — no third-party dep (the same scheme Discord's
+ * own discord-interactions library uses).
+ *
+ * The public key is a 64-char hex string (32 raw bytes) imported as a raw
+ * Ed25519 key. Returns false on ANY problem (bad hex, wrong length, tampered
+ * body, bad signature) so the webhook route can respond 401 — never throws on
+ * attacker-controlled input.
  */
 export async function verifyInteraction(
-  _rawBody: string,
-  _signature: string,
-  _timestamp: string,
-  _publicKey: string,
+  rawBody: string,
+  signature: string,
+  timestamp: string,
+  publicKey: string,
 ): Promise<boolean> {
-  throw new MessagingNotImplementedError("verifyInteraction");
+  try {
+    if (!rawBody || !signature || !timestamp || !publicKey) return false;
+
+    const keyBytes = hexToBytes(publicKey);
+    const sigBytes = hexToBytes(signature);
+    // Ed25519: 32-byte public key, 64-byte signature. Reject anything else.
+    if (keyBytes.length !== 32 || sigBytes.length !== 64) return false;
+
+    const message = new TextEncoder().encode(timestamp + rawBody);
+
+    const key = await webcrypto.subtle.importKey(
+      "raw",
+      keyBytes,
+      { name: "Ed25519" },
+      false,
+      ["verify"],
+    );
+    return await webcrypto.subtle.verify({ name: "Ed25519" }, key, sigBytes, message);
+  } catch {
+    // Malformed hex / unsupported key / any crypto error ⇒ reject, never crash.
+    return false;
+  }
+}
+
+/** Strict hex → Uint8Array. Throws on odd length / non-hex (caught by callers). */
+function hexToBytes(hex: string): Uint8Array {
+  if (typeof hex !== "string" || hex.length === 0 || hex.length % 2 !== 0) {
+    throw new Error("invalid hex");
+  }
+  if (!/^[0-9a-fA-F]+$/.test(hex)) throw new Error("invalid hex");
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
 }

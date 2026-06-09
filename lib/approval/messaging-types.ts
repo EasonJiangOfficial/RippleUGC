@@ -34,12 +34,21 @@ export interface AvailableChannel {
   readonly name: string;
 }
 
-/** GET /api/brand/messaging/[platform]/available-channels response. */
+/**
+ * GET /api/brand/messaging/[platform]/available-channels response.
+ *
+ * Mirrors the real backend route (lib/messaging/{discord,slack}.fetchChannels):
+ *   - `connected: true`  + a populated `channels` list → render the live <select>.
+ *   - `connected: false` (no workspace, or creds unset) → no live list yet; the
+ *     UI shows a graceful "connect / pending" hint and keeps existing mappings.
+ *   - On an upstream list failure the route answers 502 with
+ *     `{ error, connected: true, channels: [] }` — also treated as "no live list".
+ */
 export interface AvailableChannelsResponse {
   readonly connected: boolean;
   readonly channels: readonly AvailableChannel[];
-  /** True when the provider's channel listing isn't wired yet (foundation stub). */
-  readonly pending: boolean;
+  /** Present only on the 502 upstream-failure path. */
+  readonly error?: string;
 }
 
 /** Display name for a creator row. */

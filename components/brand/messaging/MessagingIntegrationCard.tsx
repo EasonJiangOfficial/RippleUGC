@@ -8,7 +8,8 @@
  * (GET /api/oauth/discord | /api/oauth/slack — built in parallel; we link to the
  * start URLs). Connected → a "Connected" badge plus the per-creator
  * ChannelMappingTable. Loads { connected, creators, mappings } from the channel
- * route and { channels, pending } from the available-channels route.
+ * route and { connected, channels } from the available-channels route; an empty
+ * live list is treated as "pending" so the table degrades gracefully.
  *
  * Design system: GlassCard section, themed tokens, lucide brand glyphs.
  */
@@ -78,11 +79,18 @@ export function MessagingIntegrationCard({
         setCreators(data.creators ?? []);
         setMappings(data.mappings ?? []);
       }
-      if (availRes.ok) {
-        const avail = (await availRes.json()) as AvailableChannelsResponse;
-        setChannels(avail.channels ?? []);
-        setChannelsPending(!!avail.pending);
-      }
+      // available-channels (real backend): { connected, channels }. A populated
+      // list → render the live <select>. Otherwise (workspace not connected for
+      // listing, creds unset, or a 502 upstream failure) there's no live list
+      // yet, so flag "pending": the table shows a graceful hint and still keeps
+      // any existing per-creator mappings. We read the body even on a 502 so an
+      // upstream failure degrades to the pending state rather than vanishing.
+      const avail = (await availRes
+        .json()
+        .catch(() => null)) as AvailableChannelsResponse | null;
+      const liveChannels = avail?.channels ?? [];
+      setChannels(liveChannels);
+      setChannelsPending(liveChannels.length === 0);
     } catch {
       // Surface nothing destructive — a failed load just renders the connect CTA.
     } finally {
