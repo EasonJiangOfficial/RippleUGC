@@ -35,6 +35,54 @@ import {
   sortMatchGroupsByLeastViews,
 } from "@/lib/matching/sort";
 
+// ─── Endpoints ──────────────────────────────────────────────────────────────
+
+/**
+ * URL builders for the matching API family this panel drives.
+ *
+ * The panel itself is surface-agnostic: the CREATOR side points it at the
+ * /api/unified-videos family (scoped by campaignId), and the BRAND side points
+ * it at /api/brand/creators/[id]/matching (scoped server-side to the brand's
+ * campaign + one creator). Both families return identical response shapes, so
+ * everything else in the panel — the match-draft state machine, sorting,
+ * partial-submit retry — is shared verbatim.
+ */
+export interface MatchPanelEndpoints {
+  /** GET — matched groups list ({ items: MatchedGroup[] }). */
+  matchedUrl: string;
+  /** GET — unmatched posts ({ items: UnmatchedPost[] }), optionally filtered
+   *  to one platform (the missing-platform picker passes its platform). */
+  unmatchedUrl: (platform?: MatchPlatform) => string;
+  /** POST { platformPostIds } — create ONE group per committed match. */
+  createUrl: string;
+  /** POST { platformPostId } — add a post to an existing group. */
+  addLinkUrl: (groupId: string) => string;
+  /** DELETE — remove one post (link) from a group. */
+  removeLinkUrl: (groupId: string, linkId: string) => string;
+}
+
+/**
+ * The creator-side endpoint family (the original behavior of this panel).
+ * Scopes both lists to the campaign so an unattached account's posts
+ * (campaignId=null) never leak into a campaign's panel.
+ */
+export function creatorMatchPanelEndpoints(
+  campaignId: string,
+): MatchPanelEndpoints {
+  const cq = `campaignId=${encodeURIComponent(campaignId)}`;
+  return {
+    matchedUrl: `/api/unified-videos?${cq}&limit=50`,
+    unmatchedUrl: (platform) =>
+      `/api/unified-videos/unmatched?${cq}${
+        platform ? `&platform=${platform}` : ""
+      }&limit=100`,
+    createUrl: "/api/unified-videos/create",
+    addLinkUrl: (groupId) => `/api/unified-videos/${groupId}/link`,
+    removeLinkUrl: (groupId, linkId) =>
+      `/api/unified-videos/${groupId}/link/${linkId}`,
+  };
+}
+
 // ─── Types ──────────────────────────────────────────────────────────────────
 
 interface UnmatchedPost {
@@ -68,8 +116,18 @@ interface MatchedGroup {
 
 interface ManualMatchPanelProps {
   open: boolean;
-  /** Scopes the matched / unmatched lists to this campaign's accounts. */
-  campaignId: string;
+  /**
+   * The matching API family this panel drives. Use
+   * `creatorMatchPanelEndpoints(campaignId)` on the creator side or
+   * `brandMatchPanelEndpoints(creatorId)` (components/brand) on the brand side.
+   */
+  endpoints: MatchPanelEndpoints;
+  /**
+   * Hide every mutating control (unmatch, add-to-group, the match builder's
+   * submit). Used while a read-only "View as" impersonation session is live —
+   * the middleware already rejects non-GET requests, this keeps the UI honest.
+   */
+  readOnly?: boolean;
   onClose: () => void;
   /** Fired after a batch match — closes the panel and refreshes the campaign. */
   onMatched: () => void;
@@ -156,7 +214,8 @@ type Tab = "matched" | "unmatched";
 
 export function ManualMatchPanel({
   open,
-  campaignId,
+  endpoints,
+  readOnly = false,
   onClose,
   onMatched,
   onChanged,
@@ -186,15 +245,18 @@ export function ManualMatchPanel({
   // Returns the freshly-fetched unmatched posts (or null on failure) so a
   // caller can reconcile selection state against server truth without
   // racing the async `setUnmatchedPosts`.
+  //
+  // Depend on the URL STRINGS, not the `endpoints` object — call sites build
+  // the endpoints object inline, so its identity changes every render; the
+  // strings stay stable and keep the open-effect from refetch-looping.
+  const matchedUrl = endpoints.matchedUrl;
+  const unmatchedAllUrl = endpoints.unmatchedUrl();
   const fetchAll = useCallback(async (): Promise<UnmatchedPost[] | null> => {
     setLoading(true);
     try {
-      // Scope both lists to this campaign so an unattached account's
-      // posts (campaignId=null) never leak into a campaign's panel.
-      const cq = `campaignId=${encodeURIComponent(campaignId)}`;
       const [matchedRes, unmatchedRes] = await Promise.all([
-        fetch(`/api/unified-videos?${cq}&limit=50`),
-        fetch(`/api/unified-videos/unmatched?${cq}&limit=100`),
+        fetch(matchedUrl),
+        fetch(unmatchedAllUrl),
       ]);
       if (matchedRes.ok) {
         const data = await matchedRes.json();
@@ -213,7 +275,7 @@ export function ManualMatchPanel({
     } finally {
       setLoading(false);
     }
-  }, [toast, campaignId]);
+  }, [toast, matchedUrl, unmatchedAllUrl]);
 
   useEffect(() => {
     if (open) {
@@ -237,10 +299,9 @@ export function ManualMatchPanel({
 
     setUnlinkingLinkId(post.linkId);
     try {
-      const res = await fetch(
-        `/api/unified-videos/${group.id}/link/${post.linkId}`,
-        { method: "DELETE" },
-      );
+      const res = await fetch(endpoints.removeLinkUrl(group.id, post.linkId), {
+        method: "DELETE",
+      });
       if (!res.ok) {
         const body = await res.json().catch(() => null);
         throw new Error(body?.error ?? "Failed to remove post");
@@ -263,7 +324,7 @@ export function ManualMatchPanel({
   // ── Add a post to an existing group (fills a missing-platform slot) ──
   async function handleAddToGroup(groupId: string, platformPostId: string) {
     try {
-      const res = await fetch(`/api/unified-videos/${groupId}/link`, {
+      const res = await fetch(endpoints.addLinkUrl(groupId), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ platformPostId }),
@@ -339,7 +400,7 @@ export function ManualMatchPanel({
 
     for (const match of matches) {
       try {
-        const res = await fetch("/api/unified-videos/create", {
+        const res = await fetch(endpoints.createUrl, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           // Send ALL post ids for this match (2 or 3) so the backend
@@ -436,7 +497,8 @@ export function ManualMatchPanel({
       ) : tab === "matched" ? (
         <MatchedTab
           groups={matchedGroups}
-          campaignId={campaignId}
+          endpoints={endpoints}
+          readOnly={readOnly}
           unlinkingLinkId={unlinkingLinkId}
           pickerSlot={pickerSlot}
           sortOption={matchedSort}
@@ -452,6 +514,7 @@ export function ManualMatchPanel({
           selection={selection}
           lockedIds={lockedIds}
           matching={matching}
+          readOnly={readOnly}
           unmatchedPosts={unmatchedPosts}
           getPostStyle={getPostStyle}
           onSelect={handleSelect}
@@ -468,7 +531,8 @@ export function ManualMatchPanel({
 
 function MatchedTab({
   groups,
-  campaignId,
+  endpoints,
+  readOnly,
   unlinkingLinkId,
   pickerSlot,
   sortOption,
@@ -478,7 +542,8 @@ function MatchedTab({
   onAddToGroup,
 }: {
   groups: MatchedGroup[];
-  campaignId: string;
+  endpoints: MatchPanelEndpoints;
+  readOnly: boolean;
   unlinkingLinkId: string | null;
   pickerSlot: string | null;
   sortOption: MatchedSortOption;
@@ -513,8 +578,9 @@ function MatchedTab({
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2 mb-2">
         <p className="text-xs text-themed-dim">
-          Remove a post to unmatch just that platform — the rest stay matched.
-          Click an empty slot to add a missing platform.
+          {readOnly
+            ? "Read-only — exit the View-as session to manage matches."
+            : "Remove a post to unmatch just that platform — the rest stay matched. Click an empty slot to add a missing platform."}
         </p>
         <select
           value={sortOption}
@@ -568,24 +634,25 @@ function MatchedTab({
                       post={post}
                       removing={unlinkingLinkId === post.linkId}
                       disabled={groupBusy}
+                      hideRemove={readOnly}
                       onRemove={() => onRemovePost(group, post)}
                     />
                   ))}
-                  {missingPlatforms.map((platform) => {
-                    const slotKey = `${group.id}:${platform}`;
-                    return (
-                      <PlaceholderSlot
-                        key={slotKey}
-                        platform={platform}
-                        open={pickerSlot === slotKey}
-                        campaignId={campaignId}
-                        groupId={group.id}
-                        onOpen={() => onOpenPicker(slotKey)}
-                        onClose={() => onOpenPicker(null)}
-                        onPick={(postId) => onAddToGroup(group.id, postId)}
-                      />
-                    );
-                  })}
+                  {!readOnly &&
+                    missingPlatforms.map((platform) => {
+                      const slotKey = `${group.id}:${platform}`;
+                      return (
+                        <PlaceholderSlot
+                          key={slotKey}
+                          platform={platform}
+                          open={pickerSlot === slotKey}
+                          optionsUrl={endpoints.unmatchedUrl(platform)}
+                          onOpen={() => onOpenPicker(slotKey)}
+                          onClose={() => onOpenPicker(null)}
+                          onPick={(postId) => onAddToGroup(group.id, postId)}
+                        />
+                      );
+                    })}
                 </div>
               );
             })()}
@@ -602,16 +669,23 @@ function MatchedPostCard({
   post,
   removing,
   disabled,
+  hideRemove,
   onRemove,
 }: {
   post: MatchedPairPost;
   removing: boolean;
   /** True while a sibling post in the same group is being removed. */
   disabled: boolean;
+  /** Read-only mode — render the card without its remove control. */
+  hideRemove: boolean;
   onRemove: () => void;
 }) {
   return (
-    <div className="relative flex items-center gap-2 min-w-[160px] flex-1 rounded-lg border border-themed bg-white/60 dark:bg-white/5 p-2 pr-7">
+    <div
+      className={`relative flex items-center gap-2 min-w-[160px] flex-1 rounded-lg border border-themed bg-white/60 dark:bg-white/5 p-2 ${
+        hideRemove ? "" : "pr-7"
+      }`}
+    >
       <Thumbnail url={post.mediaUrl} size={40} />
       <div className="min-w-0">
         <div className="flex items-center gap-1">
@@ -629,20 +703,22 @@ function MatchedPostCard({
           {fmtCount(post.viewCount)} views
         </span>
       </div>
-      <button
-        type="button"
-        disabled={removing || disabled}
-        onClick={onRemove}
-        title="Remove this post from the match"
-        aria-label={`Remove ${post.platform} post from match`}
-        className="absolute top-1 right-1 inline-flex items-center justify-center w-5 h-5 rounded-md text-themed/40 hover:text-red-500 hover:bg-red-500/10 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-      >
-        {removing ? (
-          <Loader2 className="w-3 h-3 animate-spin" />
-        ) : (
-          <X className="w-3 h-3" />
-        )}
-      </button>
+      {!hideRemove && (
+        <button
+          type="button"
+          disabled={removing || disabled}
+          onClick={onRemove}
+          title="Remove this post from the match"
+          aria-label={`Remove ${post.platform} post from match`}
+          className="absolute top-1 right-1 inline-flex items-center justify-center w-5 h-5 rounded-md text-themed/40 hover:text-red-500 hover:bg-red-500/10 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+        >
+          {removing ? (
+            <Loader2 className="w-3 h-3 animate-spin" />
+          ) : (
+            <X className="w-3 h-3" />
+          )}
+        </button>
+      )}
     </div>
   );
 }
@@ -652,16 +728,15 @@ function MatchedPostCard({
 function PlaceholderSlot({
   platform,
   open,
-  campaignId,
-  groupId,
+  optionsUrl,
   onOpen,
   onClose,
   onPick,
 }: {
   platform: MatchPlatform;
   open: boolean;
-  campaignId: string;
-  groupId: string;
+  /** GET url for this platform's unmatched posts (endpoints.unmatchedUrl). */
+  optionsUrl: string;
   onOpen: () => void;
   onClose: () => void;
   onPick: (postId: string) => Promise<void>;
@@ -671,7 +746,7 @@ function PlaceholderSlot({
   const [options, setOptions] = useState<UnmatchedPost[]>([]);
   const [adding, setAdding] = useState<string | null>(null);
 
-  // Load this platform's unmatched posts (scoped to the campaign) when the
+  // Load this platform's unmatched posts (scoped server-side) when the
   // picker opens. Every unmatched video on the platform is offered — a
   // deliberate manual add intentionally OVERRIDES any prior manual-unmatch
   // exclusion (the server clears the exclusion rows on the add request).
@@ -679,11 +754,7 @@ function PlaceholderSlot({
     if (!open) return;
     let cancelled = false;
     setLoading(true);
-    fetch(
-      `/api/unified-videos/unmatched?campaignId=${encodeURIComponent(
-        campaignId,
-      )}&platform=${platform}&limit=100`,
-    )
+    fetch(optionsUrl)
       .then((res) => (res.ok ? res.json() : Promise.reject(res)))
       .then((data) => {
         if (!cancelled) setOptions(data.items ?? []);
@@ -697,7 +768,7 @@ function PlaceholderSlot({
     return () => {
       cancelled = true;
     };
-  }, [open, campaignId, platform, toast, groupId]);
+  }, [open, optionsUrl, toast]);
 
   return (
     <div className="relative flex-1 min-w-[160px]">
@@ -791,6 +862,7 @@ function UnmatchedTab({
   selection,
   lockedIds,
   matching,
+  readOnly,
   unmatchedPosts,
   getPostStyle,
   onSelect,
@@ -803,6 +875,7 @@ function UnmatchedTab({
   selection: MatchSelection;
   lockedIds: Set<string>;
   matching: boolean;
+  readOnly: boolean;
   unmatchedPosts: UnmatchedPost[];
   getPostStyle: (id: string) => PostStyle | null;
   onSelect: (id: string) => void;
@@ -831,9 +904,9 @@ function UnmatchedTab({
   return (
     <div className="flex flex-col h-full">
       <p className="text-xs text-themed-dim mb-4">
-        Click cards to build a match — one video per platform (2 or 3
-        platforms). Click another card on a platform you already picked to
-        finish that match and start the next one.
+        {readOnly
+          ? "Read-only — exit the View-as session to build matches."
+          : "Click cards to build a match — one video per platform (2 or 3 platforms). Click another card on a platform you already picked to finish that match and start the next one."}
       </p>
 
       {/* Committed matches summary */}
@@ -945,8 +1018,9 @@ function UnmatchedTab({
                       post={post}
                       style={getPostStyle(post.id)}
                       // Only committed posts are locked; draft posts stay
-                      // clickable so the user can toggle them off.
-                      disabled={lockedIds.has(post.id)}
+                      // clickable so the user can toggle them off. In
+                      // read-only mode every card is inert.
+                      disabled={readOnly || lockedIds.has(post.id)}
                       onSelect={() => onSelect(post.id)}
                     />
                   ))}
@@ -957,7 +1031,8 @@ function UnmatchedTab({
         })}
       </div>
 
-      {/* Match button */}
+      {/* Match button — hidden entirely in read-only mode (no mutations). */}
+      {readOnly ? null : (
       <div className="pt-4 mt-4 border-t border-themed shrink-0">
         <button
           type="button"
@@ -978,6 +1053,7 @@ function UnmatchedTab({
           )}
         </button>
       </div>
+      )}
     </div>
   );
 }
