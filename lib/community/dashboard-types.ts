@@ -299,6 +299,13 @@ export interface TopVideo {
   comments: number;
   creatorId: string;
   creatorName: string | null;
+  /** Handle of the CONNECTED ACCOUNT the post went out on (e.g. "wheeleralex"
+   *  — no @). Null for legacy rows with no stored username. */
+  username: string | null;
+  /** Owning member's email — shown on the brand ranked-row layout so a brand
+   *  can tell same-named creators apart. Null when the caller didn't resolve
+   *  emails (community surfaces omit it). */
+  creatorEmail: string | null;
   postedAt: string; // ISO
 }
 
@@ -389,12 +396,25 @@ export interface TopVideosPage {
  * design (the ranking is a performance metric; per-creator spend already lives in
  * the creators leaderboard).
  */
+/** One connected-account handle shown on a Top-Creators row (brand-scoped). */
+export interface TopCreatorAccount {
+  platform: DashboardPlatform;
+  /** Account handle without the "@". */
+  username: string;
+}
+
 export interface TopCreator {
   creatorId: string;
   name: string | null;
+  /** Creator's email — disambiguates same-named creators on the brand row. */
+  email: string | null;
   image: string | null;
   views: number;
   videos: number;
+  /** The creator's connected accounts on THIS brand's campaigns (deduped per
+   *  platform+handle, deterministic platform order) — rendered as the
+   *  platform-icon + @handle row. */
+  accounts: TopCreatorAccount[];
 }
 
 /**

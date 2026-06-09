@@ -26,6 +26,17 @@ export type ProviderName =
  *  and Post for Me's `privacy_status` enum exactly. */
 export type YouTubePrivacy = "public" | "unlisted" | "private";
 
+/**
+ * Instagram Trial Reel graduation strategy — matches Post for Me's
+ * `InstagramConfigurationDto.trial_reel_type` enum exactly (lowercase;
+ * verified against https://api.postforme.dev/docs/json, 2026-06-09).
+ *   - "manual":      the creator graduates the trial reel in the IG app.
+ *   - "performance": Instagram auto-graduates it if it performs well.
+ * (IG's underlying Graph API calls these `trial_params.graduation_strategy`
+ * MANUAL / SS_PERFORMANCE — PFM maps for us.)
+ */
+export type IgTrialReelType = "manual" | "performance";
+
 export interface PublishOptions {
   videoUrl: string;
   caption: string;
@@ -36,6 +47,17 @@ export interface PublishOptions {
   idempotencyKey?: string;
   /** Called after an aggregator creates its upstream post, before polling. */
   onProviderPostCreated?: (providerPostId: string) => Promise<void> | void;
+  /**
+   * Optional Instagram per-post settings, ignored for other platforms.
+   * Unlike tiktok/youtube there are no REQUIRED IG fields — absence means
+   * "publish a normal reel" (the pre-Trial-Reels behavior, unchanged).
+   * Only the POST_FOR_ME provider acts on this; META_DIRECT ignores it
+   * (v1 — reviewers don't publish trial reels, see meta-direct.ts).
+   */
+  instagram?: {
+    /** When set, publish as an IG Trial Reel with this graduation strategy. */
+    trialReelType?: IgTrialReelType;
+  };
   /** Required for TikTok, ignored for Instagram. */
   tiktok?: {
     privacyLevel:

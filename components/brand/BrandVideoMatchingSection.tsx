@@ -1,0 +1,170 @@
+"use client";
+
+/**
+ * Brand-side "Video Matching" section for the creator-detail page
+ * (app/brand/creators/[id]/page.tsx).
+ *
+ * Gives a brand the SAME cross-platform matching surface creators have on
+ * their campaign page: review the creator's UnifiedVideo groups (auto +
+ * manual), unmatch a single platform out of a group, fill a group's missing
+ * platform, and build new manual matches across the three platform columns.
+ * It reuses the shared ManualMatchPanel (components/campaigns) verbatim —
+ * only the API endpoints differ, pointed at the brand-scoped
+ * /api/brand/creators/[id]/matching family which enforces brand authz
+ * server-side (brand membership + brand-campaign scope).
+ *
+ * This is about CROSS-PLATFORM GROUPING (which posts are the same video).
+ * It is deliberately separate from the "Earnings by Video" Match/Unmatch
+ * toggle on the same page, which controls payout INCLUSION
+ * (PlatformPost.excludeFromEarnings) — two orthogonal concepts.
+ *
+ * Read-only impersonation: while a "View as" session is live the middleware
+ * rejects every non-GET request, so the panel is opened in readOnly mode —
+ * groups are reviewable but every mutating control is hidden.
+ */
+import { useCallback, useEffect, useState } from "react";
+import { Layers } from "lucide-react";
+import { GlassCard } from "@/components/ui/GlassCard";
+import { Button } from "@/components/ui/Button";
+import { useImpersonation } from "@/components/ImpersonationBanner";
+import {
+  ManualMatchPanel,
+  type MatchPanelEndpoints,
+} from "@/components/campaigns/ManualMatchPanel";
+
+/**
+ * The brand-scoped matching API family for one creator. Response shapes are
+ * identical to the creator-side /api/unified-videos family, so the shared
+ * ManualMatchPanel consumes either without change.
+ */
+export function brandMatchPanelEndpoints(
+  creatorId: string,
+): MatchPanelEndpoints {
+  const base = `/api/brand/creators/${encodeURIComponent(creatorId)}/matching`;
+  return {
+    matchedUrl: `${base}?limit=50`,
+    unmatchedUrl: (platform) =>
+      `${base}/unmatched?${platform ? `platform=${platform}&` : ""}limit=100`,
+    createUrl: `${base}/create`,
+    addLinkUrl: (groupId) => `${base}/${groupId}/link`,
+    removeLinkUrl: (groupId, linkId) => `${base}/${groupId}/link/${linkId}`,
+  };
+}
+
+interface BrandVideoMatchingSectionProps {
+  creatorId: string;
+  /**
+   * Fired after any match/unmatch so the page can refresh the surfaces that
+   * depend on grouping (earnings breakdown, cadence dedup).
+   */
+  onChanged?: () => void;
+}
+
+export function BrandVideoMatchingSection({
+  creatorId,
+  onChanged,
+}: BrandVideoMatchingSectionProps) {
+  const { readOnly } = useImpersonation();
+  const [open, setOpen] = useState(false);
+  const [counts, setCounts] = useState<{
+    matched: number;
+    unmatched: number;
+  } | null>(null);
+
+  const endpoints = brandMatchPanelEndpoints(creatorId);
+  const { matchedUrl } = endpoints;
+  const unmatchedAllUrl = endpoints.unmatchedUrl();
+
+  // Lightweight summary — group / orphan totals so the brand can see at a
+  // glance whether anything needs review before opening the panel.
+  const loadCounts = useCallback(async () => {
+    try {
+      const [matchedRes, unmatchedRes] = await Promise.all([
+        fetch(matchedUrl),
+        fetch(unmatchedAllUrl),
+      ]);
+      if (!matchedRes.ok || !unmatchedRes.ok) {
+        setCounts(null);
+        return;
+      }
+      const [matched, unmatched] = await Promise.all([
+        matchedRes.json(),
+        unmatchedRes.json(),
+      ]);
+      setCounts({
+        matched: typeof matched.total === "number" ? matched.total : 0,
+        unmatched: typeof unmatched.total === "number" ? unmatched.total : 0,
+      });
+    } catch {
+      // Summary is best-effort — the panel itself surfaces load errors.
+      setCounts(null);
+    }
+  }, [matchedUrl, unmatchedAllUrl]);
+
+  useEffect(() => {
+    void loadCounts();
+  }, [loadCounts]);
+
+  // Any change inside the panel invalidates the summary AND the page's
+  // grouping-dependent surfaces.
+  const handleChanged = useCallback(() => {
+    void loadCounts();
+    onChanged?.();
+  }, [loadCounts, onChanged]);
+
+  return (
+    <GlassCard>
+      <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+        <Layers className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+        <h2 className="text-base font-semibold text-themed">Video Matching</h2>
+      </div>
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <p className="text-sm text-themed-muted">
+            Review how this creator&apos;s videos are linked across Instagram,
+            TikTok and YouTube — a linked group counts once, on its
+            best-performing platform.
+          </p>
+          <p className="mt-1 text-xs text-themed-dim">
+            {counts
+              ? `${counts.matched} matched group${
+                  counts.matched !== 1 ? "s" : ""
+                } · ${counts.unmatched} unmatched video${
+                  counts.unmatched !== 1 ? "s" : ""
+                }`
+              : "Match status unavailable"}
+          </p>
+        </div>
+        <Button
+          variant="secondary"
+          size="sm"
+          className="gap-2 shrink-0"
+          onClick={() => setOpen(true)}
+          // Opening the panel is GET-only — safe during read-only "View as"
+          // (the panel itself hides every mutating control via readOnly).
+          allowDuringImpersonation
+          title={
+            readOnly
+              ? "Review this creator's video matches (read-only while viewing as)"
+              : "Review and edit this creator's cross-platform video matches"
+          }
+        >
+          <Layers className="h-4 w-4" />
+          {readOnly ? "View Matches" : "Manage Matching"}
+        </Button>
+      </div>
+
+      <ManualMatchPanel
+        open={open}
+        endpoints={endpoints}
+        readOnly={readOnly}
+        onClose={() => setOpen(false)}
+        onMatched={() => {
+          setOpen(false);
+          handleChanged();
+        }}
+        onChanged={handleChanged}
+      />
+    </GlassCard>
+  );
+}

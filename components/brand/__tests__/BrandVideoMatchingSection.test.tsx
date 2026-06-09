@@ -1,0 +1,315 @@
+// @vitest-environment jsdom
+/**
+ * Component tests for BrandVideoMatchingSection — the brand creator-detail
+ * page's "Video Matching" card that reuses the shared ManualMatchPanel
+ * against the brand-scoped /api/brand/creators/[id]/matching family.
+ *
+ * Covers:
+ *  - the summary line (matched-group / unmatched-video counts) fetched from
+ *    the BRAND endpoints (never the creator-side /api/unified-videos);
+ *  - opening the panel loads + renders the creator's groups and unmatched
+ *    posts from the brand endpoints;
+ *  - the per-post unmatch round-trip: confirm → DELETE to the brand
+ *    removeLink URL → onChanged fires (so the page refreshes earnings);
+ *  - building a manual match in the Unmatched tab: two cards → submit →
+ *    POST to the brand create URL with BOTH post ids (one group, never
+ *    pairwise links);
+ *  - read-only impersonation: the trigger relabels to "View Matches" and the
+ *    panel hides every mutating control (no remove buttons, no placeholder
+ *    add-slots, no Match submit) while keeping the lists reviewable.
+ *
+ * framer-motion is mocked to plain elements; useImpersonation and useToast
+ * are mocked module-level (the real ones need app-shell providers).
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+
+const state = vi.hoisted(() => ({
+  readOnly: false,
+  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
+}));
+
+// framer-motion → plain elements (motion.* are passthrough tags).
+vi.mock("framer-motion", () => {
+  const React = require("react");
+  const passthrough = (tag: string) =>
+    React.forwardRef((props: Record<string, unknown>, ref: unknown) => {
+      const { initial, animate, exit, transition, whileTap, whileHover, ...rest } =
+        props;
+      return React.createElement(tag, { ...rest, ref });
+    });
+  return {
+    AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
+    motion: new Proxy({}, { get: (_t, tag: string) => passthrough(tag) }),
+  };
+});
+
+vi.mock("@/components/ImpersonationBanner", () => ({
+  useImpersonation: () => ({ readOnly: state.readOnly, viewingName: null }),
+}));
+
+vi.mock("@/lib/toast-context", () => ({
+  useToast: () => state.toast,
+}));
+
+import { BrandVideoMatchingSection } from "@/components/brand/BrandVideoMatchingSection";
+
+const CREATOR_ID = "creator-1";
+const BASE = `/api/brand/creators/${CREATOR_ID}/matching`;
+
+/** One matched IG+TikTok group as the brand matched-groups route returns it. */
+function matchedPayload() {
+  return {
+    items: [
+      {
+        id: "uv-1",
+        label: null,
+        videoId: null,
+        createdAt: "2026-01-02T00:00:00.000Z",
+        platformPosts: [
+          {
+            linkId: "lk-ig",
+            platformPostId: "pp-ig",
+            platform: "INSTAGRAM",
+            username: "ig_user",
+            caption: "hello world",
+            mediaUrl: null,
+            viewCount: 100,
+            likeCount: 5,
+            commentCount: 1,
+            postedAt: "2026-01-01T00:00:00.000Z",
+            manualOverride: false,
+          },
+          {
+            linkId: "lk-tt",
+            platformPostId: "pp-tt",
+            platform: "TIKTOK",
+            username: "tt_user",
+            caption: "hello world",
+            mediaUrl: null,
+            viewCount: 250,
+            likeCount: 9,
+            commentCount: 2,
+            postedAt: "2026-01-01T00:05:00.000Z",
+            manualOverride: false,
+          },
+        ],
+        aggregated: {
+          totalViews: 350,
+          totalLikes: 14,
+          totalComments: 3,
+          platformCount: 2,
+          postCount: 2,
+        },
+      },
+    ],
+    total: 1,
+    page: 1,
+    limit: 50,
+  };
+}
+
+/** Two unmatched posts (one IG, one TikTok) for the builder columns. */
+function unmatchedPayload() {
+  return {
+    items: [
+      {
+        id: "up-ig",
+        platform: "INSTAGRAM",
+        username: "ig_user",
+        caption: "solo ig",
+        mediaUrl: null,
+        viewCount: 11,
+        likeCount: 0,
+        commentCount: 0,
+        postedAt: "2026-01-03T00:00:00.000Z",
+        hashStatus: "hashed",
+      },
+      {
+        id: "up-tt",
+        platform: "TIKTOK",
+        username: "tt_user",
+        caption: "solo tt",
+        mediaUrl: null,
+        viewCount: 22,
+        likeCount: 0,
+        commentCount: 0,
+        postedAt: "2026-01-03T00:01:00.000Z",
+        hashStatus: "pending",
+      },
+    ],
+    total: 2,
+    page: 1,
+    limit: 50,
+  };
+}
+
+/** URL-routed fetch mock covering the whole brand matching family. */
+function installFetch() {
+  const calls: { url: string; method: string; body: unknown }[] = [];
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    const body = init?.body ? JSON.parse(String(init.body)) : null;
+    calls.push({ url, method, body });
+
+    const ok = (payload: unknown, status = 200) =>
+      new Response(JSON.stringify(payload), { status });
+
+    if (method === "GET" && url.startsWith(`${BASE}?`)) {
+      return ok(matchedPayload());
+    }
+    if (method === "GET" && url.startsWith(`${BASE}/unmatched`)) {
+      return ok(unmatchedPayload());
+    }
+    if (method === "POST" && url === `${BASE}/create`) {
+      return ok({ id: "uv-new" }, 201);
+    }
+    if (method === "DELETE" && url.startsWith(`${BASE}/uv-1/link/`)) {
+      return ok({ deleted: true, groupRemoved: true });
+    }
+    return ok({ error: "unexpected" }, 500);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return { fetchMock, calls };
+}
+
+async function openPanel(label: RegExp) {
+  fireEvent.click(screen.getByRole("button", { name: label }));
+  // The panel's Matched tab renders once the brand groups load.
+  await waitFor(() => {
+    expect(screen.getByText("@ig_user")).toBeInTheDocument();
+  });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  state.readOnly = false;
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+});
+
+describe("BrandVideoMatchingSection — summary", () => {
+  it("fetches the BRAND endpoints and shows group/orphan counts", async () => {
+    const { calls } = installFetch();
+    render(<BrandVideoMatchingSection creatorId={CREATOR_ID} />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("1 matched group · 2 unmatched videos"),
+      ).toBeInTheDocument();
+    });
+    // Strictly the brand family — never the creator-side /api/unified-videos.
+    expect(calls.every((c) => c.url.startsWith(BASE))).toBe(true);
+  });
+
+  it("falls back to a neutral line when the summary fetch fails", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("{}", { status: 500 })),
+    );
+    render(<BrandVideoMatchingSection creatorId={CREATOR_ID} />);
+    await waitFor(() => {
+      expect(screen.getByText("Match status unavailable")).toBeInTheDocument();
+    });
+  });
+});
+
+describe("BrandVideoMatchingSection — panel (manage mode)", () => {
+  it("opens the panel and renders the creator's matched groups", async () => {
+    installFetch();
+    render(<BrandVideoMatchingSection creatorId={CREATOR_ID} />);
+    await openPanel(/manage matching/i);
+
+    expect(screen.getByText("@tt_user")).toBeInTheDocument();
+    // Mutating controls are present: per-post remove + missing-platform slot.
+    expect(
+      screen.getByRole("button", { name: /remove INSTAGRAM post from match/i }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/add youtube/i)).toBeInTheDocument();
+  });
+
+  it("unmatches one post via DELETE to the brand removeLink URL and fires onChanged", async () => {
+    const { calls } = installFetch();
+    const onChanged = vi.fn();
+    render(
+      <BrandVideoMatchingSection creatorId={CREATOR_ID} onChanged={onChanged} />,
+    );
+    await openPanel(/manage matching/i);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /remove INSTAGRAM post from match/i }),
+    );
+
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (c) =>
+            c.method === "DELETE" && c.url === `${BASE}/uv-1/link/lk-ig`,
+        ),
+      ).toBe(true);
+    });
+    await waitFor(() => {
+      expect(onChanged).toHaveBeenCalled();
+    });
+  });
+
+  it("builds a manual match and POSTs BOTH post ids to the brand create URL", async () => {
+    const { calls } = installFetch();
+    render(<BrandVideoMatchingSection creatorId={CREATOR_ID} />);
+    await openPanel(/manage matching/i);
+
+    // Switch to the Unmatched tab and click one card per platform.
+    fireEvent.click(screen.getByRole("button", { name: /unmatched \(2\)/i }));
+    await waitFor(() => {
+      expect(screen.getByText("solo ig")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByText("solo ig"));
+    fireEvent.click(screen.getByText("solo tt"));
+
+    const submit = screen.getByRole("button", { name: /match 1 group/i });
+    expect(submit).toBeEnabled();
+    fireEvent.click(submit);
+
+    await waitFor(() => {
+      const create = calls.find(
+        (c) => c.method === "POST" && c.url === `${BASE}/create`,
+      );
+      expect(create).toBeDefined();
+      expect(
+        (create!.body as { platformPostIds: string[] }).platformPostIds.sort(),
+      ).toEqual(["up-ig", "up-tt"]);
+    });
+  });
+});
+
+describe("BrandVideoMatchingSection — read-only impersonation", () => {
+  it("relabels the trigger and hides every mutating control in the panel", async () => {
+    state.readOnly = true;
+    installFetch();
+    render(<BrandVideoMatchingSection creatorId={CREATOR_ID} />);
+
+    // Trigger is the read-only label (and stays clickable — GET-only).
+    await openPanel(/view matches/i);
+
+    // Matched tab: no per-post remove, no add-platform placeholder slot.
+    expect(
+      screen.queryByRole("button", { name: /remove .* post from match/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/add youtube/i)).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/read-only — exit the view-as session/i),
+    ).toBeInTheDocument();
+
+    // Unmatched tab: cards inert, no submit button.
+    fireEvent.click(screen.getByRole("button", { name: /unmatched \(2\)/i }));
+    await waitFor(() => {
+      expect(screen.getByText("solo ig")).toBeInTheDocument();
+    });
+    expect(
+      screen.queryByRole("button", { name: /match \d+ group/i }),
+    ).not.toBeInTheDocument();
+    // Every post card is disabled in read-only mode.
+    const igCard = screen.getByText("solo ig").closest("button");
+    expect(igCard).toBeDisabled();
+  });
+});

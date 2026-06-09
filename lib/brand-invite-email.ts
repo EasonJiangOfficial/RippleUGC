@@ -1,18 +1,4 @@
-import { Resend } from "resend";
-
-let _resend: Resend | null = null;
-function getResend(): Resend {
-  if (!_resend) {
-    if (!process.env.RESEND_API_KEY) {
-      throw new Error("RESEND_API_KEY environment variable is not set");
-    }
-    _resend = new Resend(process.env.RESEND_API_KEY);
-  }
-  return _resend;
-}
-
-const fromAddress =
-  process.env.RESEND_FROM ?? "RippleUGC <noreply@rippleugc.com>";
+import { sendEmailNow } from "@/lib/email/direct-send";
 
 export interface BrandInviteEmailParams {
   to: string;
@@ -115,11 +101,14 @@ export async function sendBrandInviteEmail(
   `;
 
   try {
-    await getResend().emails.send({
-      from: fromAddress,
+    // Provider chain + bounded retry; throws when the chain is exhausted —
+    // which the catch below converts to a log (the raw-SDK predecessor
+    // swallowed API errors silently, so failed invites weren't even logged).
+    await sendEmailNow({
       to: params.to,
       subject: `${params.brandName} invited you to join their UGC program`,
       html,
+      messageKey: `brand-invite-${params.to}-${inviteCode}`,
     });
   } catch (err) {
     console.error("[brand-invite-email] Failed to send invite email:", err);

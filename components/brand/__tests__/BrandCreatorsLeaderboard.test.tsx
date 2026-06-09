@@ -22,6 +22,14 @@ import {
   type BrandLeaderboardCreator,
 } from "@/components/brand/BrandCreatorsLeaderboard";
 
+// next/navigation router stub — the component calls useRouter() for the
+// whole-row click navigation. `routerPush` is hoisted/shared so tests can
+// assert which path a row click navigated to.
+const { routerPush } = vi.hoisted(() => ({ routerPush: vi.fn() }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: routerPush, prefetch: vi.fn(), replace: vi.fn() }),
+}));
+
 // framer-motion → plain elements (motion.* are passthrough tags).
 vi.mock("framer-motion", () => {
   const React = require("react");
@@ -425,5 +433,111 @@ describe("BrandCreatorsLeaderboard", () => {
     for (const b of screen.getAllByRole("button", { name: /^remove/i })) {
       expect(b).toBeDisabled();
     }
+  });
+
+  // ── Whole-row click → creator detail ──────────────────────────────────────
+
+  it("navigates to the creator detail page when the row is clicked", () => {
+    render(
+      <BrandCreatorsLeaderboard
+        creators={sample()}
+        viewingAs={null}
+        onViewAs={onViewAs}
+      />,
+    );
+    const bobRow = bodyRows().find((r) => within(r).queryByText("Bob"))!;
+    // Click a non-interactive metric cell, as a user would. ("5.0K" appears
+    // twice in Bob's row — views and avg/video — either one works.)
+    fireEvent.click(within(bobRow).getAllByText("5.0K")[0]);
+    expect(routerPush).toHaveBeenCalledTimes(1);
+    expect(routerPush).toHaveBeenCalledWith("/brand/creators/bob");
+  });
+
+  it("ignores modifier clicks on the row (cmd/ctrl/shift/alt = new-tab intent)", () => {
+    render(
+      <BrandCreatorsLeaderboard
+        creators={sample()}
+        viewingAs={null}
+        onViewAs={onViewAs}
+      />,
+    );
+    const bobRow = bodyRows().find((r) => within(r).queryByText("Bob"))!;
+    const cell = within(bobRow).getAllByText("5.0K")[0];
+    fireEvent.click(cell, { metaKey: true });
+    fireEvent.click(cell, { ctrlKey: true });
+    fireEvent.click(cell, { shiftKey: true });
+    fireEvent.click(cell, { altKey: true });
+    // A modifier click must never hijack into a same-tab router.push — the
+    // name <Link> is the open-in-new-tab path.
+    expect(routerPush).not.toHaveBeenCalled();
+  });
+
+  it("ignores a press-drag-release on the row (text selection, not navigation)", () => {
+    render(
+      <BrandCreatorsLeaderboard
+        creators={sample()}
+        viewingAs={null}
+        onViewAs={onViewAs}
+      />,
+    );
+    const bobRow = bodyRows().find((r) => within(r).queryByText("Bob"))!;
+    const cell = within(bobRow).getAllByText("5.0K")[0];
+    // Press at x=10, release/click at x=60 — a 50px drag (selecting metrics).
+    fireEvent.mouseDown(cell, { clientX: 10, clientY: 10 });
+    fireEvent.click(cell, { clientX: 60, clientY: 10 });
+    expect(routerPush).not.toHaveBeenCalled();
+    // A stationary press-release on the same spot still navigates.
+    fireEvent.mouseDown(cell, { clientX: 10, clientY: 10 });
+    fireEvent.click(cell, { clientX: 12, clientY: 11 });
+    expect(routerPush).toHaveBeenCalledTimes(1);
+    expect(routerPush).toHaveBeenCalledWith("/brand/creators/bob");
+  });
+
+  it("keeps the name as a real link to the same detail page (no double-nav)", () => {
+    render(
+      <BrandCreatorsLeaderboard
+        creators={sample()}
+        viewingAs={null}
+        onViewAs={onViewAs}
+      />,
+    );
+    const aliceLink = screen.getByRole("link", { name: "Alice" });
+    expect(aliceLink.getAttribute("href")).toBe("/brand/creators/alice");
+    // The link handles its own navigation (href) and stops propagation, so the
+    // row's router.push must NOT also fire — no double navigation.
+    fireEvent.click(aliceLink);
+    expect(routerPush).not.toHaveBeenCalled();
+  });
+
+  it("does NOT navigate when 'View as' is clicked (action wins over row nav)", () => {
+    render(
+      <BrandCreatorsLeaderboard
+        creators={sample()}
+        viewingAs={null}
+        onViewAs={onViewAs}
+      />,
+    );
+    const bobRow = bodyRows().find((r) => within(r).queryByText("Bob"))!;
+    fireEvent.click(within(bobRow).getByRole("button", { name: /view as/i }));
+    expect(onViewAs).toHaveBeenCalledWith("bob");
+    expect(routerPush).not.toHaveBeenCalled();
+  });
+
+  it("does NOT navigate when 'Remove' is clicked (action wins over row nav)", () => {
+    const onRemove = vi.fn();
+    render(
+      <BrandCreatorsLeaderboard
+        creators={sample()}
+        viewingAs={null}
+        onViewAs={onViewAs}
+        canRemove
+        onRemove={onRemove}
+        removingId={null}
+      />,
+    );
+    const carolRow = bodyRows().find((r) => within(r).queryByText("Carol"))!;
+    fireEvent.click(within(carolRow).getByRole("button", { name: /^remove/i }));
+    expect(onRemove).toHaveBeenCalledWith("carol");
+    expect(routerPush).not.toHaveBeenCalled();
   });
 });

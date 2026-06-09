@@ -89,6 +89,24 @@ const createSchema = z.object({
       }),
     )
     .optional(),
+  // Per-account Instagram settings keyed by connectedAccountId. OPTIONAL for
+  // every INSTAGRAM accountId (unlike TikTok/YouTube there are no required
+  // IG fields) — a missing entry simply publishes a normal reel. Entries for
+  // non-INSTAGRAM accountIds are ignored at persist time (the target-create
+  // loop only reads the map for INSTAGRAM accounts).
+  //   trialReel:     UI toggle — publish as an IG Trial Reel (shown only to
+  //                  non-followers until it graduates).
+  //   trialReelType: graduation strategy, persisted only when trialReel is
+  //                  true. Matches PFM's trial_reel_type enum exactly.
+  instagramSettings: z
+    .record(
+      z.string(),
+      z.object({
+        trialReel: z.boolean(),
+        trialReelType: z.enum(["manual", "performance"]),
+      }),
+    )
+    .optional(),
 });
 
 // ─── POST ─────────────────────────────────────────────────────────────────────
@@ -274,6 +292,11 @@ export async function POST(req: NextRequest) {
   // settings (title + privacy + category + an explicit made-for-kids
   // choice). madeForKids has no default — COPPA requires the user to
   // pick. The UI sends the per-account settings keyed by accountId.
+  // Instagram settings need NO required-per-account validation loop (unlike
+  // TikTok/YouTube above): every field is optional and absence = a normal
+  // reel, so there is nothing that can be "missing" for an IG target.
+  const instagramSettingsMap = parsed.data.instagramSettings ?? {};
+
   const youtubeAccounts = accounts.filter((a) => a.platform === "YOUTUBE");
   const youtubeSettingsMap = parsed.data.youtubeSettings ?? {};
   for (const a of youtubeAccounts) {
@@ -316,6 +339,14 @@ export async function POST(req: NextRequest) {
             a.platform === "TIKTOK" ? tiktokSettingsMap[a.id] : null;
           const youtube =
             a.platform === "YOUTUBE" ? youtubeSettingsMap[a.id] : null;
+          // Instagram Trial Reels: persist the graduation strategy ONLY for
+          // INSTAGRAM accounts with the toggle ON. The flag is read off the
+          // map for INSTAGRAM accounts exclusively, so a crafted body keying
+          // instagramSettings by a TikTok/YouTube accountId is ignored —
+          // their igTrialReelType stays null. No validation loop needed
+          // (IG settings are always valid; absence = normal reel).
+          const instagram =
+            a.platform === "INSTAGRAM" ? instagramSettingsMap[a.id] : null;
           return {
             connectedAccountId: a.id,
             status: initialStatus,
@@ -336,6 +367,9 @@ export async function POST(req: NextRequest) {
                   youtubeCategoryId: youtube.categoryId,
                   youtubeMadeForKids: youtube.madeForKids,
                 }
+              : {}),
+            ...(instagram?.trialReel
+              ? { igTrialReelType: instagram.trialReelType }
               : {}),
           };
         }),

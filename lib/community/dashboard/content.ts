@@ -84,6 +84,8 @@ interface ContentPostRow {
   commentCount: number;
   postedAt: Date | null;
   creatorId: string;
+  /** Handle of the connected account the post went out on (no "@"). */
+  username: string | null;
   /** UnifiedVideo this post belongs to (cross-platform copies share one). */
   unifiedVideoId: string | null;
 }
@@ -102,7 +104,7 @@ const TOP_VIDEOS_SELECT = {
   likeCount: true,
   commentCount: true,
   postedAt: true,
-  connectedAccount: { select: { userId: true } },
+  connectedAccount: { select: { userId: true, username: true } },
   unifiedVideoLink: { select: { unifiedVideoId: true } },
 } satisfies Prisma.PlatformPostSelect;
 
@@ -148,6 +150,7 @@ function toContentPostRow(p: RawTopVideoRow): ContentPostRow {
     commentCount: p.commentCount ?? 0,
     postedAt: p.postedAt,
     creatorId: p.connectedAccount.userId,
+    username: p.connectedAccount.username ?? null,
     unifiedVideoId: p.unifiedVideoLink?.unifiedVideoId ?? null,
   };
 }
@@ -170,7 +173,13 @@ function toContentPostRow(p: RawTopVideoRow): ContentPostRow {
  */
 export async function aggregateContent(
   memberIds: readonly string[],
-  members: ReadonlyArray<{ creatorId: string; name: string | null }>,
+  // `email` is optional — the BRAND surfaces pass it (their ranked Top-Videos
+  // rows show it); community callers omit it and TopVideo.creatorEmail is null.
+  members: ReadonlyArray<{
+    creatorId: string;
+    name: string | null;
+    email?: string | null;
+  }>,
   topN = 12,
   /**
    * Optional BRAND scope. When set, content (top videos / platform donut / view
@@ -182,9 +191,7 @@ export async function aggregateContent(
    */
   scopeBrandId?: string,
 ): Promise<ContentData> {
-  const nameByCreator = new Map<string, string | null>(
-    members.map((m) => [m.creatorId, m.name]),
-  );
+  const identityByCreator = toIdentityMap(members);
 
   const rows: ContentPostRow[] =
     memberIds.length === 0
@@ -213,7 +220,7 @@ export async function aggregateContent(
   const { platformVideos, totalVideosDeduped } = buildPlatformVideos(rows);
 
   return {
-    topVideos: buildTopVideos(rows, nameByCreator, topN),
+    topVideos: buildTopVideos(rows, identityByCreator, topN),
     platformViews: buildPlatformViews(rows),
     viewDistribution: buildViewDistribution(rows),
     platformVideos,
@@ -254,11 +261,34 @@ function rankDedupedVideos(
   });
 }
 
+/** Per-creator identity the Top-Videos serializer resolves rows against. */
+interface CreatorIdentity {
+  name: string | null;
+  email: string | null;
+}
+
+/** Normalize the callers' members list into the per-creator identity map. */
+function toIdentityMap(
+  members: ReadonlyArray<{
+    creatorId: string;
+    name: string | null;
+    email?: string | null;
+  }>,
+): Map<string, CreatorIdentity> {
+  return new Map(
+    members.map((m) => [
+      m.creatorId,
+      { name: m.name, email: m.email ?? null },
+    ]),
+  );
+}
+
 /** Serialize one de-duped row into the client `TopVideo` shape. */
 function toTopVideo(
   r: ContentPostRow,
-  nameByCreator: ReadonlyMap<string, string | null>,
+  identityByCreator: ReadonlyMap<string, CreatorIdentity>,
 ): TopVideo {
+  const identity = identityByCreator.get(r.creatorId);
   return {
     platformPostId: r.platformPostId,
     platform: r.platform,
@@ -268,7 +298,9 @@ function toTopVideo(
     likes: r.likeCount,
     comments: r.commentCount,
     creatorId: r.creatorId,
-    creatorName: nameByCreator.get(r.creatorId) ?? null,
+    creatorName: identity?.name ?? null,
+    username: r.username,
+    creatorEmail: identity?.email ?? null,
     postedAt: (r.postedAt ?? new Date(0)).toISOString(),
   };
 }
@@ -278,12 +310,12 @@ function toTopVideo(
  */
 function buildTopVideos(
   rows: readonly ContentPostRow[],
-  nameByCreator: ReadonlyMap<string, string | null>,
+  identityByCreator: ReadonlyMap<string, CreatorIdentity>,
   topN: number,
 ): TopVideo[] {
   return rankDedupedVideos(rows)
     .slice(0, Math.max(0, topN))
-    .map((r) => toTopVideo(r, nameByCreator));
+    .map((r) => toTopVideo(r, identityByCreator));
 }
 
 /** (14) Sum views + count videos per platform; every platform slice present. */
@@ -476,7 +508,12 @@ export interface TopVideosQuery {
  */
 export async function aggregateTopVideos(
   memberIds: readonly string[],
-  members: ReadonlyArray<{ creatorId: string; name: string | null }>,
+  // `email` optional — brand callers pass it for the ranked-row layout.
+  members: ReadonlyArray<{
+    creatorId: string;
+    name: string | null;
+    email?: string | null;
+  }>,
   query: TopVideosQuery,
   scopeBrandId?: string,
 ): Promise<TopVideosPage> {
@@ -491,9 +528,7 @@ export async function aggregateTopVideos(
     return { videos: [], nextOffset: null, total: 0, range };
   }
 
-  const nameByCreator = new Map<string, string | null>(
-    members.map((m) => [m.creatorId, m.name]),
-  );
+  const identityByCreator = toIdentityMap(members);
 
   const window = resolveRangeWindow(range, {
     start: query.start,
@@ -535,7 +570,7 @@ export async function aggregateTopVideos(
   const nextOffset = offset + slice.length < total ? offset + slice.length : null;
 
   return {
-    videos: slice.map((r) => toTopVideo(r, nameByCreator)),
+    videos: slice.map((r) => toTopVideo(r, identityByCreator)),
     nextOffset,
     total,
     range,

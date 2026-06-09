@@ -13,6 +13,7 @@ import { Worker, Job } from "bullmq";
 import { prisma } from "@/lib/prisma";
 import { createSignedDownloadUrl, uploadBuffer, getPublicUrl, deleteStorageObject } from "@/lib/storage";
 import { publishForAccount, syncPostsForAccount } from "@/lib/providers";
+import { type IgTrialReelType } from "@/lib/providers/types";
 import { resolveNonAdminProvider } from "@/lib/providers/registry";
 import { getPostForMePublishStatus } from "@/lib/providers/post-for-me";
 import {
@@ -864,6 +865,18 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
               data: { providerPostId },
             });
           },
+          // Instagram Trial Reels: thread the per-target trial flag through
+          // to the provider. Unlike TikTok/YouTube there is NO legacy-row
+          // guard — the flag is optional and a null column is the valid
+          // "normal reel" default (all pre-feature rows publish unchanged).
+          // Only the POST_FOR_ME provider acts on it; META_DIRECT ignores
+          // it (v1, documented in lib/providers/meta-direct.ts).
+          instagram:
+            account.platform === "INSTAGRAM" && target.igTrialReelType
+              ? {
+                  trialReelType: target.igTrialReelType as IgTrialReelType,
+                }
+              : undefined,
           tiktok:
             account.platform === "TIKTOK"
               ? {

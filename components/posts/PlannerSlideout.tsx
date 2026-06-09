@@ -57,6 +57,12 @@ import {
   isYouTubeSettingsValid,
   type YouTubeSettings,
 } from "@/components/posts/YouTubePostSettings";
+import {
+  InstagramPostSettings,
+  DEFAULT_INSTAGRAM_SETTINGS,
+  shouldShowInstagramSettings,
+  type InstagramSettings,
+} from "@/components/posts/InstagramPostSettings";
 import { canPostForUser, YOUTUBE_ENABLED } from "@/lib/feature-flags";
 // Communities (brand orgType === "COMMUNITY") are metrics-only — a creator
 // can view them but cannot post into them, so they're excluded from the
@@ -503,6 +509,14 @@ export function PlannerSlideout({
     Record<string, YouTubeSettings>
   >({});
 
+  // Per-Instagram-account settings keyed by connectedAccountId. Holds the
+  // IG Trial Reel toggle + graduation strategy. Unlike TikTok/YouTube these
+  // are ALWAYS valid (no required fields — absence/off = a normal reel), so
+  // they never block submit. Filled via InstagramPostSettings below.
+  const [instagramSettingsByAccount, setInstagramSettingsByAccount] = useState<
+    Record<string, InstagramSettings>
+  >({});
+
   // ─── Record Warmup state ───────────────────────────────────────────────────
   // (hidden: auto-warmup feature disabled in UI — the "Record Warmup" toggle
   // and its confirm modal are commented out below.) Pinned to a constant
@@ -628,6 +642,12 @@ export function PlannerSlideout({
     // leaks into the next one opened in the same slideout instance.
     setIsEditingTiktok(false);
     setEditTiktokByAccount({});
+    // Reset Instagram per-account settings BEFORE the draft restore below.
+    // The restore only SETS this map when the draft carries IG settings —
+    // without this reset, a stale Trial Reel flag from a previous composer
+    // session in the same slideout instance leaks into a new post (and a
+    // draft without IG settings would keep the stale map too). Codex review.
+    setInstagramSettingsByAccount({});
     setPersistedVideoId(null);
     setPersistedVideoFilename(null);
     setShowRestoredBanner(false);
@@ -706,6 +726,19 @@ export function PlannerSlideout({
           /* corrupt entry — ignore */
         }
       }
+      // Restore Instagram per-account settings (Trial Reel toggle) if saved.
+      if (draft.instagramSettingsByAccountJson) {
+        try {
+          const parsed = JSON.parse(
+            draft.instagramSettingsByAccountJson,
+          ) as Record<string, InstagramSettings>;
+          if (parsed && typeof parsed === "object") {
+            setInstagramSettingsByAccount(parsed);
+          }
+        } catch {
+          /* corrupt entry — ignore, defaults (trial off) stay */
+        }
+      }
 
       // Only show the "restored from earlier" banner for drafts > 1h old.
       // Fresh drafts (the common case — user opened, edited, refreshed
@@ -778,7 +811,8 @@ export function PlannerSlideout({
       hashtags.trim().length > 0 ||
       !!persistedVideoId ||
       Object.keys(tiktokSettingsByAccount).length > 0 ||
-      Object.keys(youtubeSettingsByAccount).length > 0;
+      Object.keys(youtubeSettingsByAccount).length > 0 ||
+      Object.keys(instagramSettingsByAccount).length > 0;
     if (!hasMeaningfulContent) return;
 
     persistDraftFields({
@@ -798,6 +832,10 @@ export function PlannerSlideout({
         Object.keys(youtubeSettingsByAccount).length > 0
           ? JSON.stringify(youtubeSettingsByAccount)
           : undefined,
+      instagramSettingsByAccountJson:
+        Object.keys(instagramSettingsByAccount).length > 0
+          ? JSON.stringify(instagramSettingsByAccount)
+          : undefined,
     });
   }, [
     open,
@@ -812,6 +850,7 @@ export function PlannerSlideout({
     persistedVideoFilename,
     tiktokSettingsByAccount,
     youtubeSettingsByAccount,
+    instagramSettingsByAccount,
     persistDraftFields,
   ]);
 
@@ -1147,6 +1186,14 @@ export function PlannerSlideout({
         delete copy[id];
         return copy;
       });
+      // Drop Instagram settings too — deselect + reselect must re-seed the
+      // defaults (trial OFF), never retain a stale trial flag.
+      setInstagramSettingsByAccount((prev) => {
+        if (!(id in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[id];
+        return copy;
+      });
     } else {
       next.add(id);
       // Seed default settings if it's a TikTok account
@@ -1154,6 +1201,16 @@ export function PlannerSlideout({
       if (acc?.platform === "TIKTOK") {
         setTiktokSettingsByAccount((prev) =>
           id in prev ? prev : { ...prev, [id]: { ...DEFAULT_TIKTOK_SETTINGS } },
+        );
+      }
+      // Seed Instagram defaults (trial reel OFF — a normal reel) so the IG
+      // card renders with explicit state. Pre-selected accounts that never
+      // pass through here fall back to the same defaults at render/submit.
+      if (acc && shouldShowInstagramSettings(acc.platform)) {
+        setInstagramSettingsByAccount((prev) =>
+          id in prev
+            ? prev
+            : { ...prev, [id]: { ...DEFAULT_INSTAGRAM_SETTINGS } },
         );
       }
     }
@@ -1250,6 +1307,14 @@ export function PlannerSlideout({
     const youtubeAccountIds = Array.from(selectedAccounts).filter((id) => {
       const acc = validAccounts.find((a) => a.id === id);
       return acc?.platform === "YOUTUBE";
+    });
+
+    // Instagram — no validation loop needed (IG settings are always valid;
+    // a missing entry simply publishes a normal reel). The id list is only
+    // used to decide whether to send `instagramSettings` in the body.
+    const instagramAccountIds = Array.from(selectedAccounts).filter((id) => {
+      const acc = validAccounts.find((a) => a.id === id);
+      return !!acc && shouldShowInstagramSettings(acc.platform);
     });
     for (const id of youtubeAccountIds) {
       const acc = validAccounts.find((a) => a.id === id);
@@ -1388,6 +1453,26 @@ export function PlannerSlideout({
                       .filter(
                         ([, s]) => s && isYouTubeSettingsValid(s),
                       ) as Array<readonly [string, YouTubeSettings]>,
+                  ),
+                }
+              : {}),
+            // Instagram Trial Reel settings — only when an IG account is
+            // selected. Pre-selected accounts that never passed through
+            // toggleAccount have no state entry; they fall back to the
+            // defaults (trial OFF) so the server persists null (normal
+            // reel), exactly matching what the IG card displayed.
+            ...(instagramAccountIds.length > 0
+              ? {
+                  instagramSettings: Object.fromEntries(
+                    instagramAccountIds.map(
+                      (id) =>
+                        [
+                          id,
+                          instagramSettingsByAccount[id] ?? {
+                            ...DEFAULT_INSTAGRAM_SETTINGS,
+                          },
+                        ] as const,
+                    ),
                   ),
                 }
               : {}),
@@ -2237,6 +2322,7 @@ export function PlannerSlideout({
                 setPersistedVideoFilename(null);
                 setTiktokSettingsByAccount({});
                 setYoutubeSettingsByAccount({});
+                setInstagramSettingsByAccount({});
                 setNeedsReattachVideo(false);
               }}
               className="text-xs font-medium text-blue-400 hover:text-blue-300 transition-colors px-2 py-1"
@@ -2953,6 +3039,36 @@ export function PlannerSlideout({
               }
               onChange={(next) =>
                 setYoutubeSettingsByAccount((prev) => ({
+                  ...prev,
+                  [acc.id]: next,
+                }))
+              }
+            />
+          ))}
+
+        {/* Instagram per-account settings (Trial Reel toggle). Renders one
+            card per selected Instagram account, same pattern as TikTok/
+            YouTube above. INSTAGRAM-only (shouldShowInstagramSettings) and
+            always valid — the off-state is a normal reel, so this section
+            never blocks the schedule button. */}
+        {Array.from(selectedAccounts)
+          .map((id) => validAccounts.find((a) => a.id === id))
+          .filter(
+            (a): a is NonNullable<typeof a> =>
+              !!a && shouldShowInstagramSettings(a.platform),
+          )
+          .map((acc) => (
+            <InstagramPostSettings
+              key={acc.id}
+              accountId={acc.id}
+              username={acc.username}
+              settings={
+                instagramSettingsByAccount[acc.id] ?? {
+                  ...DEFAULT_INSTAGRAM_SETTINGS,
+                }
+              }
+              onChange={(next) =>
+                setInstagramSettingsByAccount((prev) => ({
                   ...prev,
                   [acc.id]: next,
                 }))

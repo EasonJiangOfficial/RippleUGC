@@ -23,8 +23,9 @@
  * additionally sortable (the old leaderboard offered a re-sortable view); the
  * "Rank" column resets to the canonical views ranking.
  */
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import {
   Eye,
@@ -210,6 +211,12 @@ export function BrandCreatorsLeaderboard({
   );
   const sortKey = sort.key;
   const direction = sort.direction;
+  const router = useRouter();
+  // Where the latest mousedown landed — lets the row-click handler tell a
+  // plain click from the click that ENDS a text-selection drag. (Checking
+  // document.getSelection() in onClick alone is not enough: the browser
+  // clears the previous selection on mousedown, so it reads empty — Bugbot.)
+  const pressOrigin = useRef<{ x: number; y: number } | null>(null);
 
   const ranked = useMemo(() => rankCreators(creators), [creators]);
 
@@ -364,7 +371,35 @@ export function BrandCreatorsLeaderboard({
             {sorted.map((c) => (
               <tr
                 key={c.id}
-                className="border-b border-themed transition-colors last:border-0 hover:bg-[var(--surface-hover)]"
+                // Whole row is a click target → the creator's detail page (a
+                // convenience for pointer users). The name stays a real <Link>
+                // for keyboard nav / cmd-click new-tab, so we deliberately do
+                // NOT add role/tabIndex here (a row containing buttons can't
+                // validly be a link; this avoids a redundant second tab stop).
+                // Interactive children (name link, action buttons)
+                // stopPropagation so they keep their own behavior. Only a
+                // PLAIN left-click navigates: modifier clicks carry
+                // open-in-new-tab intent (use the name link for that), and a
+                // press-drag-release (text selection) isn't navigation intent
+                // — detected by mousedown→click travel, since the browser
+                // clears the old selection on mousedown (Bugbot).
+                onMouseDown={(e) => {
+                  pressOrigin.current = { x: e.clientX, y: e.clientY };
+                }}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                  const origin = pressOrigin.current;
+                  if (
+                    origin &&
+                    (Math.abs(e.clientX - origin.x) > 5 ||
+                      Math.abs(e.clientY - origin.y) > 5)
+                  ) {
+                    return;
+                  }
+                  if (document.getSelection()?.toString()) return;
+                  router.push(`/brand/creators/${c.id}`);
+                }}
+                className="cursor-pointer border-b border-themed transition-colors last:border-0 hover:bg-[var(--surface-hover)]"
               >
                 {/* Rank */}
                 <td className="px-4 py-3">
@@ -389,6 +424,7 @@ export function BrandCreatorsLeaderboard({
                     <div className="min-w-0">
                       <Link
                         href={`/brand/creators/${c.id}`}
+                        onClick={(e) => e.stopPropagation()}
                         className="block truncate font-medium text-themed hover:text-emerald-600 hover:underline"
                       >
                         {c.name ?? "Unknown Creator"}
@@ -457,7 +493,12 @@ export function BrandCreatorsLeaderboard({
                     for owners/managers when NOT impersonating, a destructive
                     Remove that opens the page's confirm dialog. */}
                 <td className="px-4 py-3 text-right">
-                  <div className="inline-flex items-center justify-end gap-2">
+                  {/* Actions live "outside" the row-navigation: a click here
+                      must run the button, never open the detail page. */}
+                  <div
+                    className="inline-flex items-center justify-end gap-2"
+                    onClick={(e) => e.stopPropagation()}
+                  >
                     <Button
                       variant="ghost"
                       size="sm"

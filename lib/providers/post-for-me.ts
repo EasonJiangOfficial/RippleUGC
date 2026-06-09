@@ -328,10 +328,27 @@ export const postForMeProvider: PostingProvider = {
 
     const platform_configurations: Record<string, unknown> = {};
     if (platform === "instagram") {
+      // Trial Reels: `trial_reel_type` ("manual" | "performance") on
+      // InstagramConfigurationDto — verified against the PFM OpenAPI spec
+      // (https://api.postforme.dev/docs/json, 2026-06-09). Passing the field
+      // at all = "create as a trial reel"; omitted = normal reel. A trial
+      // reel is by definition withheld from the follower feed until it
+      // graduates, so `share_to_feed` is OMITTED when a trial type is set
+      // (PFM/IG drive the trial flow from trial_reel_type alone) and kept
+      // `true` otherwise — the pre-Trial-Reels behavior, unchanged.
+      // Placement guard: trial reels are a Reels-only IG feature. Every IG
+      // post here IS a reel (placement hard-coded), but the explicit check
+      // keeps a future stories/timeline placement from ever sending the
+      // invalid combo — it would silently drop the trial flag instead.
+      const placement = "reels" as const;
+      const trialReelType =
+        placement === "reels" ? options.instagram?.trialReelType : undefined;
       platform_configurations.instagram = {
         caption: options.caption,
-        placement: "reels",
-        share_to_feed: true,
+        placement,
+        ...(trialReelType
+          ? { trial_reel_type: trialReelType }
+          : { share_to_feed: true }),
       };
     } else if (platform === "tiktok") {
       if (!options.tiktok) {

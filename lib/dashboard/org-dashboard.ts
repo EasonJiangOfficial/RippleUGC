@@ -238,15 +238,33 @@ export async function buildOrgDashboard(
   // All-time member rollup (PlatformPost-keyed) drives the members table, the
   // legacy flat totals, and the leaderboard ranking. Run every aggregation lane
   // in parallel — each owns its own queries so the lanes never collide.
-  const [allTimeRows, earningsByMember, timeSeries, trends, hero, campaigns] =
-    await Promise.all([
-      aggregateMembers(memberIds, "all", orgId, scopeBrandId),
-      aggregateMemberEarnings(memberIds, scopeBrandId),
-      aggregateTimeSeries(memberIds, 90, scopeBrandId),
-      aggregateTrends(memberIds, window, orgId, scopeBrandId),
-      aggregateHeroKpis(memberIds, orgId, scopeBrandId),
-      aggregateCampaigns(memberIds, scopeBrandId),
-    ]);
+  const [
+    allTimeRows,
+    earningsByMember,
+    timeSeries,
+    trends,
+    hero,
+    campaigns,
+    emailRows,
+  ] = await Promise.all([
+    aggregateMembers(memberIds, "all", orgId, scopeBrandId),
+    aggregateMemberEarnings(memberIds, scopeBrandId),
+    aggregateTimeSeries(memberIds, 90, scopeBrandId),
+    aggregateTrends(memberIds, window, orgId, scopeBrandId),
+    aggregateHeroKpis(memberIds, orgId, scopeBrandId),
+    aggregateCampaigns(memberIds, scopeBrandId),
+    // Member emails for the baked Top-Videos rows (`creatorEmail`) — this is a
+    // LEADER/BRAND-facing payload (both already see member emails on their
+    // creators pages), and passing them here keeps the baked first page
+    // identical to the paginated /top-videos pages. The MEMBER-facing view
+    // (lib/community/member-view) never passes emails, so peers can't see them.
+    prisma.user.findMany({
+      where: { id: { in: [...memberIds] } },
+      select: { id: true, email: true },
+    }),
+  ]);
+
+  const emailById = new Map(emailRows.map((u) => [u.id, u.email]));
 
   // Member identities seed the creator-health + content label maps so every
   // member renders even with zero content — derived from the all-time rollup so
@@ -261,7 +279,11 @@ export async function buildOrgDashboard(
     aggregateCreatorsHealth(memberIds, identities, 30, scopeBrandId),
     aggregateContent(
       memberIds,
-      identities.map((m) => ({ creatorId: m.creatorId, name: m.name })),
+      identities.map((m) => ({
+        creatorId: m.creatorId,
+        name: m.name,
+        email: emailById.get(m.creatorId) ?? null,
+      })),
       12,
       scopeBrandId,
     ),

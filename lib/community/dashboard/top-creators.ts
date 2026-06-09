@@ -25,6 +25,7 @@ import { resolveDisplayImage } from "@/lib/resolve-image";
 import { resolveRangeWindow } from "@/lib/community/dashboard/content";
 import type {
   TopCreator,
+  TopCreatorAccount,
   TopCreatorsPage,
   TopVideosRange,
 } from "@/lib/community/dashboard-types";
@@ -161,6 +162,8 @@ export async function aggregateTopCreators(
   identities: ReadonlyArray<{
     creatorId: string;
     name: string | null;
+    /** Optional — brand callers pass it for the ranked-row layout. */
+    email?: string | null;
     image: string | null;
   }>,
   query: TopCreatorsQuery,
@@ -215,17 +218,53 @@ export async function aggregateTopCreators(
 
   // Resolve display image (Supabase path → signed/usable URL) only for the page.
   const nameById = new Map(identities.map((m) => [m.creatorId, m.name]));
+  const emailById = new Map(
+    identities.map((m) => [m.creatorId, m.email ?? null]),
+  );
   const imageById = new Map(identities.map((m) => [m.creatorId, m.image]));
   const resolvedImages = await Promise.all(
     slice.map((r) => resolveDisplayImage(imageById.get(r.creatorId) ?? null)),
   );
 
+  // Connected-account handles for the PAGE's creators only (the row renders
+  // platform-icon + @handle chips). Brand-scoped exactly like the post query
+  // above (#244) so a shared creator's accounts on OTHER brands never leak.
+  // Deduped per (platform, lowercased handle); deterministic platform → handle
+  // order so a row's chips don't reshuffle between loads.
+  const accountsByCreator = new Map<string, TopCreatorAccount[]>();
+  if (slice.length > 0) {
+    const accountRows = await prisma.connectedAccount.findMany({
+      where: {
+        userId: { in: slice.map((r) => r.creatorId) },
+        disconnectedAt: null,
+        ...(scopeBrandId ? { campaign: { brandId: scopeBrandId } } : {}),
+      },
+      select: { userId: true, platform: true, username: true },
+      orderBy: [{ platform: "asc" }, { username: "asc" }],
+    });
+    const seen = new Set<string>();
+    for (const a of accountRows) {
+      if (!a.username) continue;
+      const key = `${a.userId}:${a.platform}:${a.username.toLowerCase()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const list = accountsByCreator.get(a.userId) ?? [];
+      list.push({
+        platform: a.platform as TopCreatorAccount["platform"],
+        username: a.username,
+      });
+      accountsByCreator.set(a.userId, list);
+    }
+  }
+
   const creators: TopCreator[] = slice.map((r, i) => ({
     creatorId: r.creatorId,
     name: nameById.get(r.creatorId) ?? null,
+    email: emailById.get(r.creatorId) ?? null,
     image: resolvedImages[i],
     views: r.views,
     videos: r.videos,
+    accounts: accountsByCreator.get(r.creatorId) ?? [],
   }));
 
   return { creators, nextOffset, total, range };
