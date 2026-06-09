@@ -54,6 +54,7 @@ import {
   Layers,
   X,
   GripVertical,
+  Clock,
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import { GlassCard } from "@/components/ui/GlassCard";
@@ -94,6 +95,11 @@ import {
   type CreativePhase,
 } from "@/lib/planner/creative-phase";
 import { EmptyStatusRow } from "@/components/posts/EmptyStatusRow";
+import {
+  isPendingApproval,
+  pendingApprovalPillClasses,
+  PENDING_APPROVAL_LABEL,
+} from "@/lib/approval/held-status";
 import {
   isPhaseExpanded,
   isBrandExpanded,
@@ -2292,11 +2298,23 @@ function Row({
         </StatusPicker>
       </div>
 
-      {/* Empty cell — publishing status pill removed. PostStatus is
-          internal pipeline state now; creativePhase (rendered above) is
-          the only user-facing signal. Cell preserved to keep the grid
-          column alignment unchanged. */}
-      <div />
+      {/* Status cell — normally empty (PostStatus is internal pipeline state;
+          creativePhase above is the user-facing signal). The ONE exception is a
+          post HELD for brand approval (Auto Feedback): surface a distinct,
+          dark-mode-correct "Pending approval" pill so the creator sees the post
+          is awaiting the brand's decision. They can still change the creative
+          phase above — the foundation owns the PENDING_APPROVAL status itself. */}
+      {isPendingApproval(post.status) ? (
+        <div
+          className={pendingApprovalPillClasses("sm")}
+          title="Held for brand approval — the brand will approve or reject this post before it publishes."
+        >
+          <Clock className="w-3 h-3" aria-hidden="true" />
+          {PENDING_APPROVAL_LABEL}
+        </div>
+      ) : (
+        <div />
+      )}
 
       <div className="flex items-center gap-1.5">
         {platforms.length === 0 ? (

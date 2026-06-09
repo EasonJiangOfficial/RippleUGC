@@ -10,7 +10,13 @@ import {
   TrendingUp,
   CheckCircle2,
   Youtube,
+  Clock,
 } from "lucide-react";
+import {
+  isPendingApproval,
+  pendingApprovalPillClasses,
+  PENDING_APPROVAL_LABEL,
+} from "@/lib/approval/held-status";
 
 const TikTokIcon = ({ className }: { className?: string }) => (
   <svg className={className} viewBox="0 0 448 512" fill="currentColor">
@@ -79,21 +85,34 @@ export function PostCard({ id, description, status, video, targets }: PostCardPr
           <p className="text-themed text-sm leading-relaxed line-clamp-2">
             {description || <span className="text-themed-dim italic">No description</span>}
           </p>
-          <Badge
-            variant={
-              status === "PUBLISHED" ? "success"
-                : status === "FAILED" ? "error"
-                : status === "REJECTED" ? "error"
-                : status === "PUBLISHING" ? "warning"
-                : status === "SCHEDULED" ? "default"
-                : "glass"
-            }
-          >
-            {status === "PUBLISHING" && (
-              <span className="inline-block w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse mr-1.5" />
-            )}
-            {status}
-          </Badge>
+          {isPendingApproval(status) ? (
+            // Held for brand approval (Auto Feedback) — distinct, dark-mode-correct
+            // pill with a clock glyph. Reads from the shared held-status helper so
+            // the copy + themed classes match the planner row.
+            <span
+              className={`${pendingApprovalPillClasses("md")} shrink-0`}
+              title="Held for brand approval — the brand will approve or reject this post before it publishes."
+            >
+              <Clock className="w-3 h-3" aria-hidden="true" />
+              {PENDING_APPROVAL_LABEL}
+            </span>
+          ) : (
+            <Badge
+              variant={
+                status === "PUBLISHED" ? "success"
+                  : status === "FAILED" ? "error"
+                  : status === "REJECTED" ? "error"
+                  : status === "PUBLISHING" ? "warning"
+                  : status === "SCHEDULED" ? "default"
+                  : "glass"
+              }
+            >
+              {status === "PUBLISHING" && (
+                <span className="inline-block w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse mr-1.5" />
+              )}
+              {status}
+            </Badge>
+          )}
         </div>
 
         <div className="flex items-center gap-4 flex-wrap">
