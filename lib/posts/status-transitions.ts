@@ -21,9 +21,14 @@
  *                widen the user matrix instead.
  *
  * The enum mirrors `PostStatus` in prisma/schema.prisma exactly. No DRAFT
- * state exists — posts begin life as SCHEDULED. PENDING_APPROVAL is a legacy
- * enum value kept for backwards compatibility after the brand-approval system
- * was removed; no code path creates it anymore.
+ * state exists — posts begin life as SCHEDULED, OR at PENDING_APPROVAL when a
+ * creator posts into a brand-managed campaign whose brand has force-enabled
+ * approval (Auto Feedback). A held post sits at PENDING_APPROVAL until the
+ * brand approves (→ SCHEDULED, then publishes) or rejects (→ REJECTED). The
+ * creator is NOT locked while it is held — they may move it among the allowed
+ * USER_TRANSITIONS below — but the worker NEVER publishes a PENDING_APPROVAL
+ * post (worker/index.ts skips it). The brand approve/reject path runs through
+ * dedicated endpoints with an atomic compare-and-set + enqueue side effects.
  */
 
 export const POST_STATUSES = [
@@ -59,24 +64,35 @@ export type StatusActor = "user" | "worker" | "system";
  *     the user creates a new post.
  *   - FAILED → only SCHEDULED (retry) or CANCELLED (give up). Going
  *     straight to PUBLISHED would skip the worker entirely.
- *   - REJECTED → SCHEDULED only. Lets a creator fix the issue and re-queue.
- *     (REJECTED is now only reachable on legacy rows — the brand-approval
- *     system that produced it was removed.)
- *   - PENDING_APPROVAL is a legacy status. The only move kept for it is
- *     → CANCELLED so a stale legacy row isn't stuck; no path creates new
- *     PENDING_APPROVAL posts.
+ *   - REJECTED → SCHEDULED (fix + re-queue) or PENDING_APPROVAL (re-submit
+ *     for approval after fixing). A creator whose post the brand rejected can
+ *     either self-release or re-submit.
+ *   - PENDING_APPROVAL → SCHEDULED or CANCELLED (R2: the creator is NOT locked
+ *     while a post is held for brand approval). → SCHEDULED is a creator
+ *     self-release; → CANCELLED drops it. The brand's own approve/reject path
+ *     drives PENDING_APPROVAL → SCHEDULED/REJECTED via dedicated endpoints
+ *     (atomic claim + enqueue), NOT this user matrix.
+ *   - SCHEDULED → CANCELLED or PENDING_APPROVAL (R2: a creator may re-submit a
+ *     scheduled post for approval). Note: a creator-driven SCHEDULED →
+ *     PENDING_APPROVAL is just a status flip in the matrix; the create/PATCH
+ *     route owns any publish-job side effects.
  */
 const USER_TRANSITIONS: Readonly<Record<PostStatus, readonly PostStatus[]>> = {
-  // PENDING_APPROVAL is legacy-only (brand approval removed). Allow cancelling
-  // a stale row; nothing creates this status anymore.
-  PENDING_APPROVAL: ["CANCELLED"],
-  SCHEDULED: ["CANCELLED"],
+  // R2: the creator is NOT locked on a held post. They may self-release to
+  // SCHEDULED or cancel it. The brand approve/reject path (dedicated endpoints,
+  // atomic claim) is what normally moves it; this is the creator's parallel,
+  // non-locking option. Own/community campaigns never reach PENDING_APPROVAL in
+  // the first place, so widening this is brand-campaign-only in practice.
+  PENDING_APPROVAL: ["SCHEDULED", "CANCELLED"],
+  // R2: a creator may re-submit a scheduled post into the approval queue.
+  SCHEDULED: ["PENDING_APPROVAL", "CANCELLED"],
   PUBLISHING: [],
   PUBLISHED: [],
   PARTIALLY_PUBLISHED: [],
   FAILED: ["SCHEDULED", "CANCELLED"],
   CANCELLED: [],
-  REJECTED: ["SCHEDULED"],
+  // Fix + re-queue (SCHEDULED) OR fix + re-submit for approval (PENDING_APPROVAL).
+  REJECTED: ["SCHEDULED", "PENDING_APPROVAL"],
 };
 
 /**
@@ -99,9 +115,10 @@ const USER_TRANSITIONS: Readonly<Record<PostStatus, readonly PostStatus[]>> = {
 const WORKER_EXTRA_TRANSITIONS: Readonly<
   Record<PostStatus, readonly PostStatus[]>
 > = {
-  // Legacy PENDING_APPROVAL rows can still be re-homed to SCHEDULED by a
-  // migration/backfill running as the worker actor.
-  PENDING_APPROVAL: ["SCHEDULED"],
+  // The brand approve/reject path runs as the "worker" actor: APPROVED →
+  // SCHEDULED, REJECTED → REJECTED. (Also covers legacy backfill re-homing a
+  // stale row to SCHEDULED.)
+  PENDING_APPROVAL: ["SCHEDULED", "REJECTED"],
   SCHEDULED: ["PUBLISHING", "FAILED"],
   PUBLISHING: ["PUBLISHED", "PARTIALLY_PUBLISHED", "FAILED", "CANCELLED"],
   PUBLISHED: [],

@@ -31,12 +31,18 @@ const patchSchema = z.object({
     .optional(),
   defaultHashtags: z.string().max(1000).nullable().optional(),
   dailyVideos: z.number().int().min(0).max(50).optional(),
+  // Auto Feedback (brand-managed campaigns only — a COMMUNITY org is rejected
+  // below). requireApproval is the brand's force-enable; approvalMode is the
+  // destination. Both propagate to every creator-side copy (BRAND_CONTROLLED_KEYS)
+  // so a creator sees the campaign is in approval mode (read-only on their side).
+  requireApproval: z.boolean().optional(),
+  approvalMode: z.enum(["NONE", "ON_SITE", "DISCORD", "SLACK"]).optional(),
 });
 
 async function ensureBrand(userId: string) {
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { role: true },
+    select: { role: true, orgType: true },
   });
   if (!user || user.role !== "BRAND") {
     return NextResponse.json(
@@ -44,7 +50,7 @@ async function ensureBrand(userId: string) {
       { status: 403 },
     );
   }
-  return null;
+  return { orgType: user.orgType };
 }
 
 async function buildCampaignResponse(campaignId: string, brandId: string) {
@@ -93,8 +99,8 @@ export async function GET(_req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
 
-  const forbidden = await ensureBrand(userId!);
-  if (forbidden) return forbidden;
+  const brandCheck = await ensureBrand(userId!);
+  if (brandCheck instanceof NextResponse) return brandCheck;
 
   const campaign = await getOrCreateBrandCampaign(userId!);
   const payload = await buildCampaignResponse(campaign.id, userId!);
@@ -106,8 +112,8 @@ export async function PATCH(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
 
-  const forbidden = await ensureBrand(userId!);
-  if (forbidden) return forbidden;
+  const brandCheck = await ensureBrand(userId!);
+  if (brandCheck instanceof NextResponse) return brandCheck;
 
   let body: unknown;
   try {
@@ -163,6 +169,24 @@ export async function PATCH(req: NextRequest) {
   }
   if (data.dailyVideos !== undefined) updateData.dailyVideos = data.dailyVideos;
 
+  // Auto Feedback is brand-managed ONLY. A COMMUNITY org is metrics-only and
+  // can never hold a post for approval — reject the toggle outright (defense in
+  // depth: even if it slipped through, isBrandSponsoredCampaign would still
+  // route every post to SCHEDULED). This mirrors the brand-only gate at create.
+  if (
+    (data.requireApproval !== undefined || data.approvalMode !== undefined) &&
+    brandCheck.orgType === "COMMUNITY"
+  ) {
+    return NextResponse.json(
+      { error: "Approval is not available for community organizations." },
+      { status: 403 },
+    );
+  }
+  if (data.requireApproval !== undefined)
+    updateData.requireApproval = data.requireApproval;
+  if (data.approvalMode !== undefined)
+    updateData.approvalMode = data.approvalMode;
+
   // Uniqueness check for name
   if (updateData.name && updateData.name !== campaign.name) {
     const duplicate = await prisma.campaign.findFirst({
@@ -201,6 +225,12 @@ export async function PATCH(req: NextRequest) {
     "dailyVideos",
     "color",
     "description",
+    // Auto Feedback: propagate so every creator copy reflects the brand's
+    // force-enable + mode (read-only on the creator side — they can't disable
+    // it). isBrandSponsoredCampaign still re-gates at create, so a creator copy
+    // (also brand-sponsored) routes correctly.
+    "requireApproval",
+    "approvalMode",
   ]);
   const propagateData = Object.fromEntries(
     Object.entries(updateData).filter(([k]) => BRAND_CONTROLLED_KEYS.has(k)),

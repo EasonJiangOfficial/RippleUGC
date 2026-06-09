@@ -1,0 +1,199 @@
+/**
+ * Route tests: POST /api/posts/[id]/approve and /reject — the brand-only,
+ * IDOR-safe decision endpoints.
+ *
+ * Covers test-matrix INT-13 (IDOR: a brand can only decide posts on ITS OWN
+ * campaigns) plus the approve/reject happy paths, the 409 on a non-pending
+ * post, and the reject-reason persistence. Authorization is by
+ * post→campaign→brandId compared to the caller's server-resolved brandId —
+ * never a client-supplied id.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+const session = vi.hoisted(() => ({
+  userId: "brand-1",
+  brandId: "brand-1",
+  teamRole: "OWNER" as const,
+  error: null as null | { status: number },
+}));
+
+const decisionResult = vi.hoisted(() => ({ value: { success: true } as any }));
+const decisionSpy = vi.hoisted(() => vi.fn(async (..._a: any[]) => decisionResult.value));
+const notifySpy = vi.hoisted(() => vi.fn((..._a: any[]) => {}));
+const rejReasonUpdate = vi.hoisted(() => vi.fn((..._a: any[]) => {}));
+
+const store = vi.hoisted(() => ({ posts: new Map<string, any>() }));
+
+vi.mock("@/lib/brand-auth", () => ({
+  requireBrandSession: vi.fn(async () => {
+    if (session.error) {
+      return {
+        userId: null,
+        brandId: null,
+        teamRole: null,
+        error: { ...session.error, json: true },
+      };
+    }
+    return {
+      userId: session.userId,
+      brandId: session.brandId,
+      teamRole: session.teamRole,
+      error: null,
+    };
+  }),
+}));
+
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    scheduledPost: {
+      findUnique: vi.fn(async ({ where }: any) =>
+        store.posts.get(where.id) ?? null,
+      ),
+      update: vi.fn(async ({ data }: any) => {
+        rejReasonUpdate(data);
+        return {};
+      }),
+    },
+    user: {
+      findUnique: vi.fn(async () => ({ name: "Brand", email: "b@x.com" })),
+    },
+  },
+}));
+
+vi.mock("@/lib/messaging", () => ({
+  handleApprovalDecision: (...a: unknown[]) => decisionSpy(...a),
+}));
+vi.mock("@/lib/rate-limit", () => ({
+  checkRateLimit: async () => ({ allowed: true }),
+}));
+vi.mock("@/lib/notification-service", () => ({
+  createNotification: (...a: unknown[]) => {
+    notifySpy(...a);
+    return Promise.resolve({ ok: true });
+  },
+}));
+
+import { POST as approve } from "@/app/api/posts/[id]/approve/route";
+import { POST as reject } from "@/app/api/posts/[id]/reject/route";
+
+function heldPost(id: string, brandId: string | null) {
+  return {
+    id,
+    userId: "creator-1",
+    status: "PENDING_APPROVAL",
+    campaign: { name: "Camp", brandId },
+  };
+}
+const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
+const req = (body?: unknown) =>
+  new NextRequest("http://localhost/api/posts/x/reject", {
+    method: "POST",
+    body: body ? JSON.stringify(body) : undefined,
+  });
+
+beforeEach(() => {
+  store.posts.clear();
+  session.userId = "brand-1";
+  session.brandId = "brand-1";
+  session.error = null;
+  decisionResult.value = { success: true };
+  decisionSpy.mockClear();
+  notifySpy.mockClear();
+  rejReasonUpdate.mockClear();
+});
+
+describe("approve — happy path", () => {
+  it("approves a held post on the caller's brand and notifies the creator", async () => {
+    store.posts.set("p1", heldPost("p1", "brand-1"));
+    const res = await approve(req(), ctx("p1"));
+    expect(res.status).toBe(200);
+    expect(decisionSpy).toHaveBeenCalledWith(
+      "p1",
+      "DISCORD",
+      "APPROVED",
+      "brand-1",
+      expect.any(String),
+    );
+    expect(notifySpy).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "BRAND_APPROVED", userId: "creator-1" }),
+    );
+  });
+});
+
+describe("approve/reject — INT-13 IDOR guard", () => {
+  it("approve: another brand's post ⇒ 404, decision NOT applied", async () => {
+    store.posts.set("p2", heldPost("p2", "OTHER-brand"));
+    const res = await approve(req(), ctx("p2"));
+    expect(res.status).toBe(404);
+    expect(decisionSpy).not.toHaveBeenCalled();
+  });
+
+  it("reject: another brand's post ⇒ 404, decision NOT applied", async () => {
+    store.posts.set("p3", heldPost("p3", "OTHER-brand"));
+    const res = await reject(req({ reason: "no" }), ctx("p3"));
+    expect(res.status).toBe(404);
+    expect(decisionSpy).not.toHaveBeenCalled();
+  });
+
+  it("approve: post with a null campaign brandId ⇒ 404 (own campaign can't be approved)", async () => {
+    store.posts.set("p4", heldPost("p4", null));
+    const res = await approve(req(), ctx("p4"));
+    expect(res.status).toBe(404);
+    expect(decisionSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("approve/reject — auth + state", () => {
+  it("unauthenticated (requireBrandSession error) ⇒ propagates the error response", async () => {
+    session.error = { status: 403 };
+    store.posts.set("p5", heldPost("p5", "brand-1"));
+    const res = await approve(req(), ctx("p5"));
+    // The mocked error object is returned directly.
+    expect((res as any).status).toBe(403);
+    expect(decisionSpy).not.toHaveBeenCalled();
+  });
+
+  it("a missing post ⇒ 404", async () => {
+    const res = await approve(req(), ctx("nope"));
+    expect(res.status).toBe(404);
+  });
+
+  it("a non-pending post ⇒ 409, decision NOT applied", async () => {
+    store.posts.set("p6", {
+      ...heldPost("p6", "brand-1"),
+      status: "PUBLISHED",
+    });
+    const res = await approve(req(), ctx("p6"));
+    expect(res.status).toBe(409);
+    expect(decisionSpy).not.toHaveBeenCalled();
+  });
+
+  it("conflict from the atomic claim ⇒ 409", async () => {
+    store.posts.set("p7", heldPost("p7", "brand-1"));
+    decisionResult.value = { success: false, error: "Post is already SCHEDULED" };
+    const res = await approve(req(), ctx("p7"));
+    expect(res.status).toBe(409);
+  });
+});
+
+describe("reject — reason persistence", () => {
+  it("persists a trimmed reason AFTER a winning claim", async () => {
+    store.posts.set("p8", heldPost("p8", "brand-1"));
+    const res = await reject(req({ reason: "  off-brand  " }), ctx("p8"));
+    expect(res.status).toBe(200);
+    expect(rejReasonUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ rejectionReason: "off-brand" }),
+    );
+    expect(notifySpy).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "BRAND_REJECTED" }),
+    );
+  });
+
+  it("EDGE-13: empty reason ⇒ allowed, no rejectionReason write", async () => {
+    store.posts.set("p9", heldPost("p9", "brand-1"));
+    const res = await reject(req({ reason: "   " }), ctx("p9"));
+    expect(res.status).toBe(200);
+    expect(rejReasonUpdate).not.toHaveBeenCalled();
+  });
+});

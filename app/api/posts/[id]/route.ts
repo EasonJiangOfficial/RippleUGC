@@ -88,8 +88,12 @@ const patchSchema = z.object({
   // moving between user-controllable states — never PUBLISHED /
   // PUBLISHING / FAILED (the worker owns those). SCHEDULED is the
   // "Filming + Editing" / draft state, CANCELLED ends the post.
-  // (Brand approval was removed, so PENDING_APPROVAL is no longer settable.)
-  status: z.enum(["SCHEDULED", "CANCELLED"]).optional(),
+  // PENDING_APPROVAL is settable for Auto Feedback (R2): a creator may
+  // self-release a held post (PENDING_APPROVAL → SCHEDULED) or re-submit a
+  // SCHEDULED post for approval (SCHEDULED → PENDING_APPROVAL). The transition
+  // MATRIX (lib/posts/status-transitions.ts, "user") is the real guard; this
+  // enum just bounds the input.
+  status: z.enum(["SCHEDULED", "CANCELLED", "PENDING_APPROVAL"]).optional(),
   // Planner-only creative-production phase. Drives the planner's section
   // grouping. Independent of `status` — any phase can be set from any
   // status (no transition matrix). The worker auto-syncs `POSTED` when
@@ -1083,6 +1087,51 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   const isTutorialPost =
     typeof updated.description === "string" &&
     updated.description.startsWith("[Tutorial] ");
+
+  // Auto Feedback self-release (R2, decision a): a creator moving a HELD post
+  // PENDING_APPROVAL → SCHEDULED via the planner picker is opting out of the
+  // brand-approval wait. Mirror the brand-approve side effect so the post
+  // actually publishes — mint a versioned publishJobId, flip the held targets
+  // to SCHEDULED, and enqueue against the existing scheduledAt (5-min buffer if
+  // it already passed, never a negative delay). Without this the status would
+  // flip to "Scheduled" but no publish job would exist (the canEnqueue path
+  // below only fires when a NEW scheduledAt is supplied). Tutorial posts never
+  // touch the real queue.
+  const isSelfRelease =
+    post.status === "PENDING_APPROVAL" && updated.status === "SCHEDULED";
+  if (isSelfRelease && !isTutorialPost && updated.videoId) {
+    const targetCount = await prisma.postTarget.count({
+      where: { scheduledPostId: id },
+    });
+    if (targetCount > 0) {
+      // Flip any still-held targets to SCHEDULED so the worker can claim them.
+      await prisma.postTarget.updateMany({
+        where: { scheduledPostId: id, status: "PENDING_APPROVAL" },
+        data: { status: "SCHEDULED" },
+      });
+      const APPROVAL_BUFFER_MS = 5 * 60 * 1000;
+      const timeUntil = updated.scheduledAt.getTime() - Date.now();
+      const passed = timeUntil <= 0;
+      const releaseJobId = `post-${id}-${Date.now()}`;
+      const releaseScheduledAt = passed
+        ? new Date(Date.now() + APPROVAL_BUFFER_MS)
+        : updated.scheduledAt;
+      await prisma.scheduledPost.update({
+        where: { id },
+        data: {
+          publishJobId: releaseJobId,
+          ...(passed ? { scheduledAt: releaseScheduledAt } : {}),
+        },
+      });
+      await postQueue.add(
+        "publish-post",
+        { scheduledPostId: id },
+        { delay: passed ? APPROVAL_BUFFER_MS : timeUntil, jobId: releaseJobId },
+      );
+      await enqueuePostReminder(id, releaseScheduledAt);
+    }
+  }
+
   const canEnqueue =
     !isTutorialPost &&
     Boolean(newDate) &&

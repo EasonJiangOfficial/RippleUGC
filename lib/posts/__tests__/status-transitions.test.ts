@@ -22,19 +22,20 @@ import {
 // constant so the test acts as a regression net — a code change in the helper
 // that drops or adds an edge will surface as a test failure here.
 //
-// PENDING_APPROVAL is a legacy enum value — the brand-approval system was
-// removed, so no path creates it anymore. The only user move kept for it is
-// → CANCELLED so a stale legacy row isn't stuck. SCHEDULED and REJECTED no
-// longer offer a → PENDING_APPROVAL edge.
+// Auto Feedback (R2): the creator is NOT locked on a held post. They may
+// self-release PENDING_APPROVAL → SCHEDULED or cancel it; re-submit SCHEDULED →
+// PENDING_APPROVAL; and from REJECTED either re-queue (SCHEDULED) or re-submit
+// (PENDING_APPROVAL). Brand approve/reject drives PENDING_APPROVAL via the
+// worker actor (below), not this user matrix.
 const USER_ALLOWED: Record<PostStatus, PostStatus[]> = {
-  PENDING_APPROVAL: ["CANCELLED"],
-  SCHEDULED: ["CANCELLED"],
+  PENDING_APPROVAL: ["SCHEDULED", "CANCELLED"],
+  SCHEDULED: ["PENDING_APPROVAL", "CANCELLED"],
   PUBLISHING: [],
   PUBLISHED: [],
   PARTIALLY_PUBLISHED: [],
   FAILED: ["SCHEDULED", "CANCELLED"],
   CANCELLED: [],
-  REJECTED: ["SCHEDULED"],
+  REJECTED: ["SCHEDULED", "PENDING_APPROVAL"],
 };
 
 // ─── Worker matrix expectations ──────────────────────────────────────────────
@@ -43,17 +44,19 @@ const USER_ALLOWED: Record<PostStatus, PostStatus[]> = {
 // regression net for the worker actor. Any drift in
 // WORKER_EXTRA_TRANSITIONS surfaces here.
 //
-// PENDING_APPROVAL keeps SCHEDULED for workers so a migration/backfill can
-// re-home legacy rows. SCHEDULED no longer offers → PENDING_APPROVAL.
+// Worker sees USER_ALLOWED ∪ WORKER_EXTRA. The brand approve/reject path runs
+// as the worker actor: PENDING_APPROVAL → {SCHEDULED (approve), REJECTED
+// (reject)} — plus the user moves it inherits (CANCELLED). SCHEDULED inherits
+// the user's → PENDING_APPROVAL re-submit edge.
 const WORKER_ALLOWED: Record<PostStatus, PostStatus[]> = {
-  PENDING_APPROVAL: ["SCHEDULED", "CANCELLED"],
-  SCHEDULED: ["CANCELLED", "PUBLISHING", "FAILED"],
+  PENDING_APPROVAL: ["SCHEDULED", "CANCELLED", "REJECTED"],
+  SCHEDULED: ["PENDING_APPROVAL", "CANCELLED", "PUBLISHING", "FAILED"],
   PUBLISHING: ["PUBLISHED", "PARTIALLY_PUBLISHED", "FAILED", "CANCELLED"],
   PUBLISHED: [], // terminal even for worker
   PARTIALLY_PUBLISHED: ["PUBLISHED", "FAILED"],
   FAILED: ["SCHEDULED", "CANCELLED"], // user + worker re-enqueue (SCHEDULED) — already in user
   CANCELLED: [], // terminal
-  REJECTED: ["SCHEDULED"], // user only
+  REJECTED: ["SCHEDULED", "PENDING_APPROVAL"], // user moves; no worker extras
 };
 
 describe("status-transitions — POST_STATUSES enum", () => {
@@ -269,9 +272,9 @@ describe("isValidStatusTransition — defensive checks", () => {
 });
 
 describe("validTransitionsFor", () => {
-  it("user from SCHEDULED → [CANCELLED]", () => {
+  it("user from SCHEDULED → [CANCELLED, PENDING_APPROVAL]", () => {
     const moves = validTransitionsFor("SCHEDULED", "user");
-    expect([...moves].sort()).toEqual(["CANCELLED"]);
+    expect([...moves].sort()).toEqual(["CANCELLED", "PENDING_APPROVAL"]);
   });
 
   it("user from PUBLISHING → [] (terminal for user)", () => {
@@ -290,10 +293,11 @@ describe("validTransitionsFor", () => {
 
   it("worker from SCHEDULED merges user + worker moves with no duplicates", () => {
     const moves = validTransitionsFor("SCHEDULED", "worker");
-    // user: CANCELLED. worker extra: PUBLISHING, FAILED.
+    // user: CANCELLED, PENDING_APPROVAL. worker extra: PUBLISHING, FAILED.
     expect([...moves].sort()).toEqual([
       "CANCELLED",
       "FAILED",
+      "PENDING_APPROVAL",
       "PUBLISHING",
     ]);
   });
@@ -309,6 +313,7 @@ describe("validTransitionsFor", () => {
   it("defaults actor to 'user'", () => {
     expect([...validTransitionsFor("SCHEDULED")].sort()).toEqual([
       "CANCELLED",
+      "PENDING_APPROVAL",
     ]);
   });
 
@@ -356,13 +361,9 @@ describe("explainBlockedTransition", () => {
     ).toMatch(/final/i);
   });
 
-  it("uses the generic message for PENDING_APPROVAL → SCHEDULED (approval removed)", () => {
-    const msg = explainBlockedTransition("PENDING_APPROVAL", "SCHEDULED", "user");
-    expect(msg).toMatch(/PENDING_APPROVAL/);
-    expect(msg).toMatch(/SCHEDULED/);
-  });
-
-  it("uses the generic message for PENDING_APPROVAL → REJECTED (approval removed)", () => {
+  it("uses the generic message for PENDING_APPROVAL → REJECTED (user can't reject themselves)", () => {
+    // A user moving a held post → REJECTED is blocked (only the brand rejects);
+    // the helper returns the generic message naming both states.
     const msg = explainBlockedTransition("PENDING_APPROVAL", "REJECTED", "user");
     expect(msg).toMatch(/PENDING_APPROVAL/);
     expect(msg).toMatch(/REJECTED/);
@@ -380,19 +381,19 @@ describe("isValidStatusTransition — representative pairs (regression net)", ()
   // Each entry: [from, to, actor, expected]
   const cases: Array<[PostStatus, PostStatus, "user" | "worker", boolean]> = [
     // User-facing happy paths
-    ["PENDING_APPROVAL", "CANCELLED", "user", true], // cancel a stale legacy row
+    ["PENDING_APPROVAL", "CANCELLED", "user", true], // creator drops a held post
+    ["PENDING_APPROVAL", "SCHEDULED", "user", true], // R2: creator self-release
     ["SCHEDULED", "CANCELLED", "user", true], // cancel
+    ["SCHEDULED", "PENDING_APPROVAL", "user", true], // R2: creator re-submits for approval
     ["FAILED", "SCHEDULED", "user", true], // retry (via reschedule path — requires new date)
     ["FAILED", "CANCELLED", "user", true], // give up
     ["REJECTED", "SCHEDULED", "user", true], // fix-and-requeue
+    ["REJECTED", "PENDING_APPROVAL", "user", true], // R2: fix + re-submit for approval
 
     // User-facing critical BLOCKS
-    // PENDING_APPROVAL is legacy-only (brand approval removed) — no path
-    // re-submits to it, and the only move out is → CANCELLED above.
-    ["SCHEDULED", "PENDING_APPROVAL", "user", false], // approval removed
-    ["REJECTED", "PENDING_APPROVAL", "user", false], // approval removed
-    ["PENDING_APPROVAL", "SCHEDULED", "user", false], // worker/migration-only
-    ["PENDING_APPROVAL", "REJECTED", "user", false], // approval removed
+    // The creator can move a held post, but NOT reject it (only the brand
+    // rejects, via the dedicated endpoint / worker actor).
+    ["PENDING_APPROVAL", "REJECTED", "user", false], // brand-only reject
     ["PUBLISHING", "SCHEDULED", "user", false], // worker-only
     ["PUBLISHING", "PUBLISHED", "user", false], // worker-only
     ["PUBLISHED", "SCHEDULED", "user", false], // no reverting
@@ -413,7 +414,8 @@ describe("isValidStatusTransition — representative pairs (regression net)", ()
     ["PUBLISHING", "PUBLISHED", "worker", true],
     ["PUBLISHING", "FAILED", "worker", true],
     ["PARTIALLY_PUBLISHED", "PUBLISHED", "worker", true],
-    ["PENDING_APPROVAL", "SCHEDULED", "worker", true], // auto-approve
+    ["PENDING_APPROVAL", "SCHEDULED", "worker", true], // brand approve
+    ["PENDING_APPROVAL", "REJECTED", "worker", true], // brand reject
 
     // Worker still blocked on terminal states
     ["PUBLISHED", "SCHEDULED", "worker", false],

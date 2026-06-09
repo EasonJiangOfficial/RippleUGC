@@ -4,8 +4,8 @@ generator client {
 
 datasource db {
   provider  = "postgresql"
-  url       = env("DATABASE_URL")       // pooler URL (used at runtime)
-  directUrl = env("DIRECT_URL")         // direct URL (used for migrations)
+  url       = env("DATABASE_URL") // pooler URL (used at runtime)
+  directUrl = env("DIRECT_URL") // direct URL (used for migrations)
 }
 
 // ─── Users ────────────────────────────────────────────────────────────────────
@@ -38,11 +38,11 @@ enum OrgType {
 }
 
 model User {
-  id            String    @id @default(cuid())
-  email         String    @unique
-  name          String?
-  image         String?   // Supabase Storage path for profile picture
-  passwordHash  String?
+  id                   String    @id @default(cuid())
+  email                String    @unique
+  name                 String?
+  image                String? // Supabase Storage path for profile picture
+  passwordHash         String?
   plan                 Plan      @default(FREE)
   stripeCustomerId     String?   @unique
   stripeSubscriptionId String?
@@ -66,26 +66,26 @@ model User {
   dashboardRefreshDate  DateTime?
 
   // Daily video upload rate-limiting
-  dailyUploadCount      Int       @default(0)
-  dailyUploadDate       DateTime?
+  dailyUploadCount Int       @default(0)
+  dailyUploadDate  DateTime?
 
   // Gamification
   xp             Int       @default(0)
   level          Int       @default(1)
-  tier           Int       @default(1)     // 1=Rookie, 2=Creator, 3=Rising Star, 4=Influencer, 5=Viral, 6=Legend
-  streak         Int       @default(0)     // consecutive days with at least one post scheduled
-  lastActiveDate DateTime?                 // last day the user scheduled/published a post
-  soundEnabled   Boolean   @default(true)  // celebration sounds toggle
+  tier           Int       @default(1) // 1=Rookie, 2=Creator, 3=Rising Star, 4=Influencer, 5=Viral, 6=Legend
+  streak         Int       @default(0) // consecutive days with at least one post scheduled
+  lastActiveDate DateTime? // last day the user scheduled/published a post
+  soundEnabled   Boolean   @default(true) // celebration sounds toggle
 
   // Admin role — separate from the CREATOR/BRAND role field below
-  adminRole      UserRole  @default(USER)
+  adminRole UserRole @default(USER)
 
   // Per-user opt-outs for the post-publish email pipeline (worker fires
   // these after a ScheduledPost finalises). Defaults ON so existing users
   // keep getting the failure email they had before, and so newly added
   // success emails reach everyone unless they explicitly disable them.
-  emailOnPostSuccess Boolean @default(true)
-  emailOnPostFailure Boolean @default(true)
+  emailOnPostSuccess  Boolean @default(true)
+  emailOnPostFailure  Boolean @default(true)
   /// Warm-up reminder email, sent ~5 min before a scheduled post goes live,
   /// telling the user to warm up the accounts the post will publish to.
   /// Defaults ON; users can disable it in Settings.
@@ -96,25 +96,25 @@ model User {
   /// "bounced"    — hard bounce (mailbox full / does-not-exist / blocked)
   /// "complained" — recipient hit the spam button
   /// We stop sending non-transactional email to non-"ok" users (post-mortem #13).
-  emailDeliveryStatus    String   @default("ok")
+  emailDeliveryStatus    String    @default("ok")
   emailDeliveryUpdatedAt DateTime?
 
   // Brand fields (only used when role == BRAND)
-  role           AccountRole @default(CREATOR)
-  brandName      String?
-  brandLogo      String?   // Supabase Storage path
-  brandColors    Json?     // { primary: "#hex", secondary: "#hex" }
-  brandWebsite   String?
-  brandRole      String?   // e.g. "CMO", "Marketing Manager", "Founder"
+  role             AccountRole @default(CREATOR)
+  brandName        String?
+  brandLogo        String? // Supabase Storage path
+  brandColors      Json? // { primary: "#hex", secondary: "#hex" }
+  brandWebsite     String?
+  brandRole        String? // e.g. "CMO", "Marketing Manager", "Founder"
   brandCompanySize String? // e.g. "1-10", "11-50", "51-200", "201-500", "500+"
-  brandSlug      String?   @unique     // e.g. "acme" -> acme.rippleugc.com
-  brandSeats     Int       @default(1) // number of seats for brand pricing
+  brandSlug        String?     @unique // e.g. "acme" -> acme.rippleugc.com
+  brandSeats       Int         @default(1) // number of seats for brand pricing
   // Org sub-type. Only meaningful when role == BRAND. COMMUNITY orgs are
   // metrics-only (no posting/payouts/pay-cycles). See community-feature.md.
-  orgType        OrgType   @default(BRAND)
+  orgType          OrgType     @default(BRAND)
 
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   sessions          Session[]
   accounts          Account[]
@@ -122,9 +122,9 @@ model User {
   videos            Video[]
   scheduledPosts    ScheduledPost[]
   campaigns         Campaign[]
-  brandPayments     Payment[]       @relation("BrandPayments")
-  creatorPayments   Payment[]       @relation("CreatorPayments")
-  brandCampaigns    Campaign[]      @relation("BrandCampaigns")
+  brandPayments     Payment[]          @relation("BrandPayments")
+  creatorPayments   Payment[]          @relation("CreatorPayments")
+  brandCampaigns    Campaign[]         @relation("BrandCampaigns")
   unifiedVideos     UnifiedVideo[]
   matchExclusions   MatchExclusion[]
   debugRequests     DebugRequest[]
@@ -133,26 +133,30 @@ model User {
   trendAskQueries   TrendAskQuery[]
 
   // Brand platform relations
-  brandMembers          BrandMembership[]     @relation("BrandMembers")
-  creatorMemberships    BrandMembership[]     @relation("CreatorMemberships")
-  brandInvites          BrandInvite[]         @relation("BrandInvitesCreated")
-  brandPayCycles        PayCycle[]            @relation("BrandPayCycles")
+  brandMembers           BrandMembership[]    @relation("BrandMembers")
+  creatorMemberships     BrandMembership[]    @relation("CreatorMemberships")
+  brandInvites           BrandInvite[]        @relation("BrandInvitesCreated")
+  brandPayCycles         PayCycle[]           @relation("BrandPayCycles")
   creatorPayCycleEntries PayCycleEntry[]      @relation("CreatorPayCycleEntries")
-  postComments          PostComment[]         @relation("PostComments")
-  notifications         Notification[]        @relation("UserNotifications")
-  brandTeam             BrandTeamMember[]     @relation("BrandTeam")
-  teamMemberships       BrandTeamMember[]     @relation("TeamMemberships")
-  paymentIntegrations   PaymentIntegration[]  @relation("BrandIntegrations")
-  creatorPayoutInfos    CreatorPayoutInfo[]   @relation("CreatorPayoutInfos")
-  brandPayoutInfos      CreatorPayoutInfo[]   @relation("BrandPayoutInfos")
+  postComments           PostComment[]        @relation("PostComments")
+  notifications          Notification[]       @relation("UserNotifications")
+  brandTeam              BrandTeamMember[]    @relation("BrandTeam")
+  teamMemberships        BrandTeamMember[]    @relation("TeamMemberships")
+  paymentIntegrations    PaymentIntegration[] @relation("BrandIntegrations")
+  creatorPayoutInfos     CreatorPayoutInfo[]  @relation("CreatorPayoutInfos")
+  brandPayoutInfos       CreatorPayoutInfo[]  @relation("BrandPayoutInfos")
 
   // Impersonation ("View as") audit — community leaders only.
   impersonationsAsLeader  ImpersonationSession[] @relation("ImpersonationLeader")
   impersonationsAsCreator ImpersonationSession[] @relation("ImpersonationCreator")
 
   // Email-code 2FA: devices/browsers this user has verified via an emailed code.
-  trustedDevices    TrustedDevice[]
+  trustedDevices TrustedDevice[]
 
+  // Auto Feedback — per-creator approval channel mappings (R1). The brand maps
+  // each creator (by userId) to a distinct Discord/Slack channel; these are
+  // the rows where this user is the CREATOR being routed.
+  creatorApprovalChannels CreatorApprovalChannel[] @relation("CreatorApprovalChannels")
 }
 
 /// Email-code 2FA trusted device.
@@ -227,53 +231,65 @@ model VerificationToken {
 // ─── Campaigns ────────────────────────────────────────────────────────────────
 
 model Campaign {
-  id          String   @id @default(cuid())
+  id          String  @id @default(cuid())
   userId      String
   name        String
-  description String?  @db.Text
-  color       String   @default("#6366f1")
+  description String? @db.Text
+  color       String  @default("#6366f1")
 
   // Brand integration
-  brandId          String?              // null for creator-only campaigns, set for brand campaigns
-  inviteCode       String?   @unique    // shareable invite link code
-  payCycleFrequency String?  // WEEKLY | BIWEEKLY | MONTHLY (null = no auto pay cycles)
+  brandId           String? // null for creator-only campaigns, set for brand campaigns
+  inviteCode        String? @unique // shareable invite link code
+  payCycleFrequency String? // WEEKLY | BIWEEKLY | MONTHLY (null = no auto pay cycles)
+
+  // ─── Auto Feedback (pre-publish brand approval) ───────────────────────────
+  // Brand-managed campaigns ONLY. `approvalMode` is the single source of
+  // truth; NONE = no approval (today's default behaviour). `requireApproval`
+  // is the brand's force-enable: when true, EVERY creator posting to this
+  // campaign is routed through approval (the creator can't opt out). The
+  // brand-only rule is enforced at every layer via isBrandSponsoredCampaign()
+  // (lib/posts/warmup-gate.ts) — an own/community campaign can NEVER hold a
+  // post even if a stale value sits here. See docs/plans/auto-feedback-*.
+  requireApproval Boolean @default(false) // brand force-enable for the whole campaign
+  approvalMode    String  @default("NONE") // NONE | ON_SITE | DISCORD | SLACK
 
   // Hashtags
-  defaultHashtags  String? @db.Text // space-separated default hashtags for posts in this campaign
+  defaultHashtags String? @db.Text // space-separated default hashtags for posts in this campaign
 
   // Creator-personal notes (free-form). On brand campaigns the creator still owns
   // their own notes — never propagated from the brand and never stripped on PATCH.
-  notes            String? @db.Text
+  notes String? @db.Text
 
   // Revenue tracking
   // Money column — Decimal(12,2), never Float (audit P1-8). Prisma returns a
   // Prisma.Decimal; do arithmetic with .plus()/.minus()/etc. and serialize
   // with .toNumber() at API boundaries.
-  paymentPerVideo  Decimal? @db.Decimal(12, 2) // base payment per video posted
-  basePayMinViews  Int     @default(0) // minimum views required to earn base pay (0 = no minimum)
-  viewBonuses      Json?   // [{views: number, bonus: number}] sorted by views asc
-  viewBonusMode    String  @default("REPLACE") // REPLACE = bonus replaces base pay, ADD = bonus adds onto base pay
+  paymentPerVideo Decimal? @db.Decimal(12, 2) // base payment per video posted
+  basePayMinViews Int      @default(0) // minimum views required to earn base pay (0 = no minimum)
+  viewBonuses     Json? // [{views: number, bonus: number}] sorted by views asc
+  viewBonusMode   String   @default("REPLACE") // REPLACE = bonus replaces base pay, ADD = bonus adds onto base pay
 
   // View count refresh rate-limiting (3 per day per campaign)
   viewsRefreshCount Int       @default(0)
   viewsRefreshDate  DateTime?
 
   // Post planner: target number of videos per day
-  dailyVideos       Int       @default(1)
+  dailyVideos Int @default(1)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  user                User               @relation(fields: [userId], references: [id], onDelete: Cascade)
-  brand               User?              @relation("BrandCampaigns", fields: [brandId], references: [id], onDelete: SetNull)
-  connectedAccounts        ConnectedAccount[]
-  scheduledPosts           ScheduledPost[]
-  payments                 Payment[]
-  inspirationSources       InspirationSource[]
-  driveWatchFolder         DriveWatchFolder?
-  payCycles                PayCycle[]
-  documents                CampaignDocument[]
-  brandInvites             BrandInvite[]
+  user                  User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  brand                 User?               @relation("BrandCampaigns", fields: [brandId], references: [id], onDelete: SetNull)
+  connectedAccounts     ConnectedAccount[]
+  scheduledPosts        ScheduledPost[]
+  payments              Payment[]
+  inspirationSources    InspirationSource[]
+  driveWatchFolder      DriveWatchFolder?
+  payCycles             PayCycle[]
+  documents             CampaignDocument[]
+  brandInvites          BrandInvite[]
+  messagingIntegrations CampaignMessaging[]
 
   @@unique([userId, name])
   @@index([brandId])
@@ -312,44 +328,44 @@ model ConnectedAccount {
   providerAccountId String?
 
   // Instagram Business profile data (refreshed periodically)
-  displayName        String?
-  profilePictureUrl  String?  @db.Text
-  followersCount     Int?
-  followsCount       Int?
-  mediaCount         Int?
-  biography          String?  @db.Text
-  website            String?  @db.Text
-  profileSyncedAt    DateTime?
+  displayName       String?
+  profilePictureUrl String?   @db.Text
+  followersCount    Int?
+  followsCount      Int?
+  mediaCount        Int?
+  biography         String?   @db.Text
+  website           String?   @db.Text
+  profileSyncedAt   DateTime?
 
   // Facebook Page link (only for FB Login OAuth flow)
-  fbPageId           String?
-  fbPageName         String?
-  pageAccessToken    String?  @db.Text  // AES-256-GCM encrypted Page access token (separate from IG user token)
+  fbPageId        String?
+  fbPageName      String?
+  pageAccessToken String? @db.Text // AES-256-GCM encrypted Page access token (separate from IG user token)
 
   // Browser cookies for engagement bot (encrypted JSON)
-  browserCookies   String?   @db.Text  // AES-256-GCM encrypted JSON array of cookies
-  cookieLinkedAt   DateTime?           // when cookies were last saved
-  cookieExpiresAt  DateTime?           // estimated expiry (IG: 90d, TikTok: 30d)
-  autoWarmup       Boolean   @default(false) // auto warmup before/after scheduled posts
+  browserCookies  String?   @db.Text // AES-256-GCM encrypted JSON array of cookies
+  cookieLinkedAt  DateTime? // when cookies were last saved
+  cookieExpiresAt DateTime? // estimated expiry (IG: 90d, TikTok: 30d)
+  autoWarmup      Boolean   @default(false) // auto warmup before/after scheduled posts
 
   // Warmup bot anti-detection config
-  proxyUrl         String?   @db.Text  // per-account residential/mobile proxy — AES-256-GCM encrypted "http://user:pass@host:port"
-  fingerprintSeed  String?             // stable random seed (UUID) for deterministic per-account browser fingerprint
+  proxyUrl        String? @db.Text // per-account residential/mobile proxy — AES-256-GCM encrypted "http://user:pass@host:port"
+  fingerprintSeed String? // stable random seed (UUID) for deterministic per-account browser fingerprint
 
-  disconnectedAt DateTime?         // soft-delete: set when user disconnects, cleared on reconnect
+  disconnectedAt DateTime? // soft-delete: set when user disconnects, cleared on reconnect
 
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user               User                @relation(fields: [userId], references: [id], onDelete: Cascade)
   // onDelete: SetNull — deleting a campaign DETACHES its accounts, never
   // deletes them; they survive and stay reattachable (audit cross P1-6).
   // lib/campaign-delete.ts also detaches them explicitly inside the
   // dissolution transaction so the whole operation is observable in one place.
-  campaign       Campaign?       @relation(fields: [campaignId], references: [id], onDelete: SetNull)
-  scheduledPosts      PostTarget[]
-  platformPosts       PlatformPost[]
-  engagementSessions  EngagementSession[]
+  campaign           Campaign?           @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  scheduledPosts     PostTarget[]
+  platformPosts      PlatformPost[]
+  engagementSessions EngagementSession[]
 
   @@unique([userId, platform, platformUserId])
   @@index([userId, disconnectedAt])
@@ -362,12 +378,12 @@ model Video {
   id            String   @id @default(cuid())
   userId        String
   filename      String
-  storagePath   String   @unique   // path within Supabase Storage "videos" bucket
-  thumbnailPath String?  // path to thumbnail image in storage
+  storagePath   String   @unique // path within Supabase Storage "videos" bucket
+  thumbnailPath String? // path to thumbnail image in storage
   sizeBytes     BigInt
   mimeType      String
   durationSec   Float?
-  driveFileId   String?  // Google Drive file ID — prevents duplicate imports
+  driveFileId   String? // Google Drive file ID — prevents duplicate imports
   createdAt     DateTime @default(now())
 
   user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -416,25 +432,25 @@ enum CreativePhase {
 }
 
 model ScheduledPost {
-  id          String     @id @default(cuid())
-  userId      String
-  campaignId  String?
+  id              String     @id @default(cuid())
+  userId          String
+  campaignId      String?
   // Nullable to support DRAFT posts created from the planner's "+ Add" rows
   // BEFORE a video is picked. The publish worker is gated on the publishJobId
   // (only enqueued via POST /api/posts after a video is attached), so a null
   // videoId draft never reaches the publish path. POST /api/posts still
   // requires a non-null videoId; only POST /api/posts/draft creates rows
   // with videoId = null.
-  videoId     String?
-  description  String     @db.Text
-  script       String?    @db.Text   // personal script notes (not posted to platforms)
-  hashtags     String?    @db.Text
-  firstComment String?    @db.Text
-  scheduledAt  DateTime
-  recordWarmup      Boolean    @default(false) // record warmup sessions for this post
-  warmupScheduled   Boolean    @default(false) // true only when warmup jobs were actually enqueued for this post
-  publishJobId    String?   // current BullMQ job ID — used to detect stale jobs after reschedule
-  rejectionReason String?   @db.Text // brand's reason for rejection
+  videoId         String?
+  description     String     @db.Text
+  script          String?    @db.Text // personal script notes (not posted to platforms)
+  hashtags        String?    @db.Text
+  firstComment    String?    @db.Text
+  scheduledAt     DateTime
+  recordWarmup    Boolean    @default(false) // record warmup sessions for this post
+  warmupScheduled Boolean    @default(false) // true only when warmup jobs were actually enqueued for this post
+  publishJobId    String? // current BullMQ job ID — used to detect stale jobs after reschedule
+  rejectionReason String?    @db.Text // brand's reason for rejection
   status          PostStatus @default(SCHEDULED)
 
   // Creative-production phase — drives the planner's section grouping.
@@ -444,12 +460,12 @@ model ScheduledPost {
   // PARTIALLY_PUBLISHED so the planner reflects the live state without a
   // manual click. See `lib/planner/creative-phase.ts` for the canonical
   // enum / ordering / pill styles.
-  creativePhase   CreativePhase @default(NOT_STARTED)
+  creativePhase  CreativePhase @default(NOT_STARTED)
   // URLs of the live post when the user manually flips stage to POSTED
   // (e.g. they posted natively, outside our pipeline). Shape:
   //   { instagram?: string, tiktok?: string }
   // The sync worker uses these to attach via Post for Me for metrics.
-  manualPostUrls  Json?
+  manualPostUrls Json?
 
   // ─── Planner sort order (FIX 4) ─────────────────────────────────────────
   // Drives the planner's drag-and-drop row order within each phase section.
@@ -460,7 +476,7 @@ model ScheduledPost {
   // we don't rewrite siblings on every move. When midpoints get tight
   // (< 1 apart), the section batch-rebalances to a clean integer
   // sequence via POST /api/posts/rebalance-sort-order.
-  sortOrder       Int       @default(0)
+  sortOrder Int @default(0)
 
   // ─── Reference video (planner inspiration link) ───────────────────────────
   // Optional pointer to the inspiration video the user is recreating. Loose
@@ -473,19 +489,20 @@ model ScheduledPost {
   referenceVideoId       String?
   referenceVideoSnapshot Json?
 
-  createdAt       DateTime   @default(now())
-  updatedAt       DateTime   @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  campaign Campaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  user               User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  campaign           Campaign?           @relation(fields: [campaignId], references: [id], onDelete: SetNull)
   // `video` mirrors the new nullable `videoId` — draft posts created via
   // POST /api/posts/draft start with no linked video. Cascade still wins
   // when a video IS attached and that video is later deleted.
-  video    Video?    @relation(fields: [videoId], references: [id], onDelete: Cascade)
-  targets             PostTarget[]
-  logs                PostLog[]
-  engagementSessions  EngagementSession[]
-  comments            PostComment[]
+  video              Video?              @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  targets            PostTarget[]
+  logs               PostLog[]
+  engagementSessions EngagementSession[]
+  comments           PostComment[]
+  approvalRecords    ApprovalRecord[]
 
   @@index([userId])
   @@index([campaignId])
@@ -506,10 +523,10 @@ model PostTarget {
   scheduledPostId    String
   connectedAccountId String
   platformPostId     String?
-  providerPostId     String?    // Upstream provider post id (e.g. Post for Me social_post id) for retry correlation
+  providerPostId     String? // Upstream provider post id (e.g. Post for Me social_post id) for retry correlation
   status             PostStatus @default(SCHEDULED)
   publishedAt        DateTime?
-  viewCount          Int?       // platform-specific view count (manually updated or fetched)
+  viewCount          Int? // platform-specific view count (manually updated or fetched)
   createdAt          DateTime   @default(now())
   updatedAt          DateTime   @updatedAt
 
@@ -532,10 +549,10 @@ model PostTarget {
   // targets: title required, madeForKids must be explicit (COPPA).
   // Privacy: public | unlisted | private. categoryId is direct-path only
   // (PFM has no category field).
-  youtubeTitle        String?
-  youtubePrivacy      String?
-  youtubeCategoryId   String?
-  youtubeMadeForKids  Boolean?
+  youtubeTitle       String?
+  youtubePrivacy     String?
+  youtubeCategoryId  String?
+  youtubeMadeForKids Boolean?
 
   scheduledPost    ScheduledPost    @relation(fields: [scheduledPostId], references: [id], onDelete: Cascade)
   connectedAccount ConnectedAccount @relation(fields: [connectedAccountId], references: [id], onDelete: Cascade)
@@ -583,19 +600,19 @@ enum EngagementSessionStatus {
 model EngagementSession {
   id                 String                  @id @default(cuid())
   connectedAccountId String
-  scheduledPostId    String?                 // linked post that triggered this session
+  scheduledPostId    String? // linked post that triggered this session
   platform           Platform
-  sessionType        String                  // "pre-post" | "post-post"
+  sessionType        String // "pre-post" | "post-post"
   status             EngagementSessionStatus @default(PENDING)
   startedAt          DateTime?
   endedAt            DateTime?
   error              String?                 @db.Text
-  recordingUrl       String?                 // S3/Supabase URL of warmup recording (WebM)
+  recordingUrl       String? // S3/Supabase URL of warmup recording (WebM)
   createdAt          DateTime                @default(now())
   updatedAt          DateTime                @updatedAt
 
-  connectedAccount ConnectedAccount  @relation(fields: [connectedAccountId], references: [id], onDelete: Cascade)
-  scheduledPost    ScheduledPost?    @relation(fields: [scheduledPostId], references: [id], onDelete: SetNull)
+  connectedAccount ConnectedAccount   @relation(fields: [connectedAccountId], references: [id], onDelete: Cascade)
+  scheduledPost    ScheduledPost?     @relation(fields: [scheduledPostId], references: [id], onDelete: SetNull)
   actions          EngagementAction[]
 
   @@index([connectedAccountId])
@@ -627,83 +644,83 @@ model EngagementAction {
 // ─── Site Settings (admin-configurable, single row) ─────────────────────────
 
 model SiteSettings {
-  id                  String   @id @default("default")
-  prePostScrollMin    Int      @default(5)
-  postPostScrollMin   Int      @default(5)
-  maxFreeRefreshes    Int      @default(1)
-  maxProRefreshes     Int      @default(3)
-  maxMaxRefreshes     Int      @default(5)
-  viewFreezeDays      Int      @default(30)
-  maintenanceMode     Boolean  @default(false)
+  id                String  @id @default("default")
+  prePostScrollMin  Int     @default(5)
+  postPostScrollMin Int     @default(5)
+  maxFreeRefreshes  Int     @default(1)
+  maxProRefreshes   Int     @default(3)
+  maxMaxRefreshes   Int     @default(5)
+  viewFreezeDays    Int     @default(30)
+  maintenanceMode   Boolean @default(false)
 
   // Public creator inspiration settings
-  inspirationAutoRefresh Boolean @default(true)  // enable daily auto-refresh
-  inspirationRefreshHour Int     @default(3)      // hour of day (0-23) to run refresh
-  inspirationMaxScrapePerRun Int @default(100)    // max creators to refresh per cron run
+  inspirationAutoRefresh     Boolean @default(true) // enable daily auto-refresh
+  inspirationRefreshHour     Int     @default(3) // hour of day (0-23) to run refresh
+  inspirationMaxScrapePerRun Int     @default(100) // max creators to refresh per cron run
 
   // Auto view-refresh settings
-  autoRefreshEnabled  Boolean  @default(true)     // enable daily auto-refresh for all users
-  autoRefreshHour     Int      @default(6)        // hour of day (0-23 UTC) to run
+  autoRefreshEnabled Boolean @default(true) // enable daily auto-refresh for all users
+  autoRefreshHour    Int     @default(6) // hour of day (0-23 UTC) to run
 
   // Admin cost overrides — JSON map of service name → { monthlyCost, usage, plan }
-  costOverrides       Json     @default("{}")
+  costOverrides Json @default("{}")
 
   // Brand billing — money column, Decimal(12,2) (audit P1-8)
-  brandSeatPriceUsd   Decimal  @default(49) @db.Decimal(12, 2) // per-seat monthly price for brands
-  brandCalendlyUrl    String?                  // Calendly link for brand demo booking
+  brandSeatPriceUsd Decimal @default(49) @db.Decimal(12, 2) // per-seat monthly price for brands
+  brandCalendlyUrl  String? // Calendly link for brand demo booking
 
-  updatedAt           DateTime @updatedAt
+  updatedAt DateTime @updatedAt
 }
 
 // ─── Platform Posts (synced from IG/TikTok) ─────────────────────────────────
 
 model PlatformPost {
-  id                 String   @id @default(cuid())
-  connectedAccountId String
-  platformPostId     String   // IG media ID, TikTok video ID, or YouTube video ID
-  platform           Platform // INSTAGRAM | TIKTOK | YOUTUBE
-  caption            String?  @db.Text
-  mediaUrl           String?  // thumbnail or video URL
-  mediaType          String?  // IMAGE | VIDEO | REEL | CAROUSEL
-  viewCount          Int      @default(0)
-  likeCount          Int      @default(0)
-  commentCount       Int      @default(0)
+  id                  String   @id @default(cuid())
+  connectedAccountId  String
+  platformPostId      String // IG media ID, TikTok video ID, or YouTube video ID
+  platform            Platform // INSTAGRAM | TIKTOK | YOUTUBE
+  caption             String?  @db.Text
+  mediaUrl            String? // thumbnail or video URL
+  mediaType           String? // IMAGE | VIDEO | REEL | CAROUSEL
+  viewCount           Int      @default(0)
+  likeCount           Int      @default(0)
+  commentCount        Int      @default(0)
   // Shares + saves come from the platforms' insights APIs:
   //   IG  → fetchMediaInsights returns `shares` and `saved` per media
   //   TikTok → /v2/research returns share_count; saved isn't exposed,
   //            so TikTok PlatformPosts will always have savedCount=0
-  shareCount         Int      @default(0)
-  savedCount         Int      @default(0)
-  postedAt           DateTime // when it was posted on the platform
-  viewsFrozen           Boolean  @default(false)
-  excludeFromEarnings   Boolean  @default(false) // true = not counted in earnings
+  shareCount          Int      @default(0)
+  savedCount          Int      @default(0)
+  postedAt            DateTime // when it was posted on the platform
+  viewsFrozen         Boolean  @default(false)
+  excludeFromEarnings Boolean  @default(false) // true = not counted in earnings
 
   // Pay rate snapshot — copied from the linked campaign at sync time.
   // Locks each video to the rate active when it was first synced;
   // later edits to Campaign.paymentPerVideo only affect newly-synced posts.
   // Money column — Decimal(12,2) (audit P1-8).
-  paymentPerVideoSnapshot   Decimal? @db.Decimal(12, 2)
-  basePayMinViewsSnapshot   Int     @default(0)
-  viewBonusesSnapshot       Json?   // [{views: number, bonus: number}] — inner bonus numbers stay JSON
-  viewBonusModeSnapshot     String  @default("REPLACE")
+  paymentPerVideoSnapshot Decimal? @db.Decimal(12, 2)
+  basePayMinViewsSnapshot Int      @default(0)
+  viewBonusesSnapshot     Json? // [{views: number, bonus: number}] — inner bonus numbers stay JSON
+  viewBonusModeSnapshot   String   @default("REPLACE")
 
   // Manual creator override — when non-null, this is the truth for finances.
   // Bypasses all base pay / bonus calc. Money column — Decimal(12,2) (audit P1-8).
-  manualEarningsOverride    Decimal? @db.Decimal(12, 2)
+  manualEarningsOverride Decimal? @db.Decimal(12, 2)
 
-  createdAt             DateTime @default(now())
-  updatedAt             DateTime @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   // Source PostTarget when this row was minted by RippleUGC's own publish
   // path (worker / retry-target) rather than discovered by feed sync.
   // Nullable: scraped/feed-synced posts have no originating target. Unique
   // so each target maps to at most one PlatformPost.
-  scheduledPostTargetId String?      @unique
+  scheduledPostTargetId String? @unique
 
-  connectedAccount   ConnectedAccount  @relation(fields: [connectedAccountId], references: [id], onDelete: Cascade)
-  scheduledPostTarget PostTarget?      @relation(fields: [scheduledPostTargetId], references: [id], onDelete: SetNull)
-  hash               PlatformPostHash?
-  unifiedVideoLink   UnifiedVideoLink?
+  connectedAccount    ConnectedAccount  @relation(fields: [connectedAccountId], references: [id], onDelete: Cascade)
+  scheduledPostTarget PostTarget?       @relation(fields: [scheduledPostTargetId], references: [id], onDelete: SetNull)
+  hash                PlatformPostHash?
+  unifiedVideoLink    UnifiedVideoLink?
 
   @@unique([connectedAccountId, platformPostId])
   @@index([connectedAccountId, platform, postedAt(sort: Desc)])
@@ -712,23 +729,23 @@ model PlatformPost {
 // ─── Public Creators (shared across all users) ──────────────────────────────
 
 model PublicCreator {
-  id            String    @id @default(cuid())
-  platform      Platform  // INSTAGRAM | TIKTOK | YOUTUBE
-  username      String    // public account username
-  displayName   String?
-  profilePicUrl String?   @db.Text
-  followerCount Int?
-  lastScrapedAt DateTime?
-  scrapeError   String?   @db.Text // last scrape error message, null if OK
+  id                  String    @id @default(cuid())
+  platform            Platform // INSTAGRAM | TIKTOK | YOUTUBE
+  username            String // public account username
+  displayName         String?
+  profilePicUrl       String?   @db.Text
+  followerCount       Int?
+  lastScrapedAt       DateTime?
+  scrapeError         String?   @db.Text // last scrape error message, null if OK
   // Set to true after a Graph API business_discovery call fails with the
   // "nonexisting field" error — meaning the IG account is Personal, not
   // Business/Creator. Skipping Graph API on these saves a request per refresh.
-  graphApiUnavailable Boolean @default(false)
+  graphApiUnavailable Boolean   @default(false)
   // ─── Popular Creators (admin-curated, surfaced on the Inspiration page) ────
   // Additive fields — do not affect InspirationSource usage.
-  isPopular      Boolean @default(false)
-  popularNicheId String?
-  popularRank    Int     @default(0)
+  isPopular           Boolean   @default(false)
+  popularNicheId      String?
+  popularRank         Int       @default(0)
   // ─── Instagram Looter2 user-id cache ────────────────────────────────────────
   // Looter2's /user-feeds endpoint requires the numeric IG user_id, NOT the
   // username. Resolving handle→id is a separate `/id?username=` call that
@@ -736,46 +753,46 @@ model PublicCreator {
   // refresh consumes 1 RapidAPI call (feed) instead of 2 (id + feed). Set
   // by lib/scrape/looter2.ts:resolveInstagramUserId on first resolution.
   // INSTAGRAM-only — unused for TIKTOK / YOUTUBE.
-  igUserId           String?
-  igUserIdResolvedAt DateTime?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  igUserId            String?
+  igUserIdResolvedAt  DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
 
-  videos              PublicCreatorVideo[]
-  inspirationSources  InspirationSource[]
-  popularNiche        Niche?  @relation("PopularCreatorNiche", fields: [popularNicheId], references: [id], onDelete: SetNull)
+  videos             PublicCreatorVideo[]
+  inspirationSources InspirationSource[]
+  popularNiche       Niche?               @relation("PopularCreatorNiche", fields: [popularNicheId], references: [id], onDelete: SetNull)
 
   @@unique([platform, username])
   @@index([isPopular, popularNicheId])
 }
 
 model PublicCreatorVideo {
-  id              String   @id @default(cuid())
-  creatorId       String
-  platformVideoId String   // IG media ID or TikTok video ID
-  caption         String?  @db.Text
-  thumbnailUrl    String?  @db.Text
-  mediaUrl        String?  @db.Text // direct video CDN URL (for transcription)
-  postUrl         String   @db.Text // direct link to the post
-  viewCount       Int      @default(0)
-  likeCount       Int      @default(0)
-  commentCount    Int      @default(0)
-  postedAt        DateTime
-  transcript      String?  @db.Text
+  id                    String                       @id @default(cuid())
+  creatorId             String
+  platformVideoId       String // IG media ID or TikTok video ID
+  caption               String?                      @db.Text
+  thumbnailUrl          String?                      @db.Text
+  mediaUrl              String?                      @db.Text // direct video CDN URL (for transcription)
+  postUrl               String                       @db.Text // direct link to the post
+  viewCount             Int                          @default(0)
+  likeCount             Int                          @default(0)
+  commentCount          Int                          @default(0)
+  postedAt              DateTime
+  transcript            String?                      @db.Text
   // ─── Enrichment columns (populated by worker/popular-creator-enrich.ts) ──
   // Mirrors TrendVideo's enrichment schema so lib/inspiration/enrich.ts can
   // serve both tables through the same pipeline.
-  hook            String?  @db.Text // opening line — first sentence of transcript/caption
-  format          String?  // LLM-classified short format label
+  hook                  String?                      @db.Text // opening line — first sentence of transcript/caption
+  format                String? // LLM-classified short format label
   /// pgvector(1536) — text-embedding-3-small. Untyped: access via raw SQL only.
-  embedding       Unsupported("vector(1536)")?
-  enrichedAt      DateTime?
+  embedding             Unsupported("vector(1536)")?
+  enrichedAt            DateTime?
   /// True when the row cannot be enriched (no mediaUrl, post deleted, etc.).
   /// Set by scripts/backfill-missing-mediaurls.ts after a re-scrape attempt
   /// fails. Enrichment queues MUST filter this out alongside enrichedAt = null
   /// — a row marked unEnrichable still has null enrichedAt by definition, so
   /// filtering on enrichedAt alone would re-scan dead rows forever.
-  unEnrichable          Boolean   @default(false)
+  unEnrichable          Boolean                      @default(false)
   /// Why the row was marked unEnrichable — surfaced in admin UI for
   /// auditability and to decide whether a future re-scrape is worth retrying.
   unEnrichableReason    String?
@@ -786,9 +803,9 @@ model PublicCreatorVideo {
   /// separately from the full scrape. Drives the tiered refresh worker
   /// (worker/popular-creator-metric-refresh.ts) which keeps recent-video
   /// metrics fresh without burning the full creator scrape budget.
-  lastMetricSyncAt DateTime?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  lastMetricSyncAt      DateTime?
+  createdAt             DateTime                     @default(now())
+  updatedAt             DateTime                     @updatedAt
 
   creator PublicCreator @relation(fields: [creatorId], references: [id], onDelete: Cascade)
 
@@ -806,16 +823,16 @@ model PublicCreatorVideo {
 model InspirationSource {
   id              String    @id @default(cuid())
   campaignId      String
-  publicCreatorId String?   // shared creator reference (nullable during migration)
+  publicCreatorId String? // shared creator reference (nullable during migration)
   // Legacy fields kept temporarily for data migration
   platform        Platform?
   username        String?
   lastScrapedAt   DateTime?
   createdAt       DateTime  @default(now())
 
-  campaign       Campaign        @relation(fields: [campaignId], references: [id], onDelete: Cascade)
-  publicCreator  PublicCreator?  @relation(fields: [publicCreatorId], references: [id], onDelete: Cascade)
-  videos         InspirationVideo[]
+  campaign      Campaign           @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  publicCreator PublicCreator?     @relation(fields: [publicCreatorId], references: [id], onDelete: Cascade)
+  videos        InspirationVideo[]
 
   @@unique([campaignId, publicCreatorId])
   @@index([publicCreatorId])
@@ -828,7 +845,7 @@ model InspirationVideo {
   platformVideoId String
   caption         String?  @db.Text
   thumbnailUrl    String?  @db.Text
-  mediaUrl        String?  @db.Text   // direct video CDN URL (for transcription)
+  mediaUrl        String?  @db.Text // direct video CDN URL (for transcription)
   postUrl         String   @db.Text
   viewCount       Int      @default(0)
   likeCount       Int      @default(0)
@@ -874,17 +891,17 @@ model TrendingFormat {
   // ─── Auto-discovery provenance (worker/format-discover.ts) ────────────────
   // Set true when the daily format-discovery worker auto-publishes this row.
   // Admin UI surfaces an "AUTO" pill when true so an admin can audit.
-  autoGenerated      Boolean   @default(false)
+  autoGenerated        Boolean                      @default(false)
   /// When the discovery worker found this cluster (null for admin-authored).
-  discoveredAt       DateTime?
+  discoveredAt         DateTime?
   /// Cluster centroid for fast centroid-cosine dedup on future candidates.
   /// pgvector(1536) — Unsupported: access via raw SQL only.
-  clusterEmbedding   Unsupported("vector(1536)")?
+  clusterEmbedding     Unsupported("vector(1536)")?
   /// Name+description structural identity embedding for dedup against both
   /// manual and auto-discovered formats. pgvector(1536), raw SQL only.
   descriptionEmbedding Unsupported("vector(1536)")?
   /// Cluster size at discovery time — provenance/audit metadata.
-  clusterMemberCount Int?
+  clusterMemberCount   Int?
   /// Stable cluster identity from sorted member video IDs (sha256 first 16 bytes).
   /// Lets the daily format-discovery worker skip the LLM-naming step when the
   /// same cluster surfaces again — sorting the member ids before hashing makes
@@ -895,7 +912,7 @@ model TrendingFormat {
   /// "atomic claim primitive": the worker's create wraps a P2002 catch so two
   /// concurrent ticks that surface the same cluster race-safely converge on
   /// a single row instead of writing duplicates.
-  clusterHash String? @unique
+  clusterHash          String?                      @unique
 
   niches        TrendingFormatNiche[]
   exampleVideos TrendingFormatExampleVideo[]
@@ -959,41 +976,41 @@ model TrendingFormatExampleVideo {
 /// can store/select the row but cannot generate typed access; all vector reads
 /// and writes go through raw SQL in lib/inspiration/*.
 model TrendVideo {
-  id              String    @id @default(cuid())
+  id              String   @id @default(cuid())
   nicheId         String
-  platform        Platform  // INSTAGRAM | TIKTOK | YOUTUBE
-  platformVideoId String    // IG media ID / TikTok video ID
-  creatorHandle   String    // public account username (without @)
-  caption         String?   @db.Text
-  thumbnailUrl    String?   @db.Text
-  mediaUrl        String?   @db.Text // direct video CDN URL (for transcription)
-  postUrl         String    @db.Text
-  viewCount       Int       @default(0)
-  likeCount       Int       @default(0)
-  commentCount    Int       @default(0)
+  platform        Platform // INSTAGRAM | TIKTOK | YOUTUBE
+  platformVideoId String // IG media ID / TikTok video ID
+  creatorHandle   String // public account username (without @)
+  caption         String?  @db.Text
+  thumbnailUrl    String?  @db.Text
+  mediaUrl        String?  @db.Text // direct video CDN URL (for transcription)
+  postUrl         String   @db.Text
+  viewCount       Int      @default(0)
+  likeCount       Int      @default(0)
+  commentCount    Int      @default(0)
   postedAt        DateTime
-  discoveredAt    DateTime  @default(now())
+  discoveredAt    DateTime @default(now())
 
   // ─── Enrichment columns (populated by worker/trend-enrich.ts) ─────────────
-  transcript      String?   @db.Text
-  hook            String?   @db.Text // opening line — first sentence of transcript/caption
-  format          String?   // LLM-classified short format label
+  transcript            String?                      @db.Text
+  hook                  String?                      @db.Text // opening line — first sentence of transcript/caption
+  format                String? // LLM-classified short format label
   /// pgvector(1536) — text-embedding-3-small. Untyped: access via raw SQL only.
-  embedding       Unsupported("vector(1536)")?
-  enrichedAt      DateTime?
+  embedding             Unsupported("vector(1536)")?
+  enrichedAt            DateTime?
   /// True when the row cannot be enriched (no mediaUrl, post deleted, etc.).
   /// Mirrors PublicCreatorVideo.unEnrichable — see the docstring there.
   /// Enrichment queues MUST filter this out alongside enrichedAt = null.
-  unEnrichable          Boolean   @default(false)
+  unEnrichable          Boolean                      @default(false)
   /// Why the row was marked unEnrichable — for admin audit and re-scrape decisions.
   unEnrichableReason    String?
   /// When the last enrichability check ran.
   unEnrichableCheckedAt DateTime?
 
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  niche   Niche               @relation(fields: [nicheId], references: [id], onDelete: Cascade)
+  niche   Niche              @relation(fields: [nicheId], references: [id], onDelete: Cascade)
   metrics TrendVideoMetric[]
 
   @@unique([platform, platformVideoId])
@@ -1009,12 +1026,12 @@ model TrendVideo {
 /// TrendVideo. Lets lib/inspiration/trends.ts compute engagement velocity and
 /// detect rising vs played-out trends across samples.
 model TrendVideoMetric {
-  id            String   @id @default(cuid())
-  trendVideoId  String
-  viewCount     Int      @default(0)
-  likeCount     Int      @default(0)
-  commentCount  Int      @default(0)
-  capturedAt    DateTime @default(now())
+  id           String   @id @default(cuid())
+  trendVideoId String
+  viewCount    Int      @default(0)
+  likeCount    Int      @default(0)
+  commentCount Int      @default(0)
+  capturedAt   DateTime @default(now())
 
   trendVideo TrendVideo @relation(fields: [trendVideoId], references: [id], onDelete: Cascade)
 
@@ -1054,32 +1071,32 @@ enum PaymentStatus {
 }
 
 model Payment {
-  id               String    @id @default(cuid())
+  id               String        @id @default(cuid())
   brandId          String
   creatorId        String
   // Nullable so deleting a campaign preserves payout history (audit codex
   // review): a Payment is a financial record and must outlive its campaign.
   // Always set at creation time — only nulled when the campaign is deleted.
   campaignId       String?
-  payCycleId       String?   // FK to PayCycle when this payment was created by closePayCycle. Null for ad-hoc / legacy payments.
-  amount           Decimal   @db.Decimal(12, 2) // money column — Decimal, never Float (audit P1-8)
-  currency         String    @default("USD")
-  method           String    // PAYPAL | WISE | GUSTO | WIRE
-  provider         String?   // PAYPAL | WISE | MANUAL — chosen at payout-trigger time
-  providerPayoutId String?   // PayPal sender_batch_id or Wise transferId
+  payCycleId       String? // FK to PayCycle when this payment was created by closePayCycle. Null for ad-hoc / legacy payments.
+  amount           Decimal       @db.Decimal(12, 2) // money column — Decimal, never Float (audit P1-8)
+  currency         String        @default("USD")
+  method           String // PAYPAL | WISE | GUSTO | WIRE
+  provider         String? // PAYPAL | WISE | MANUAL — chosen at payout-trigger time
+  providerPayoutId String? // PayPal sender_batch_id or Wise transferId
   status           PaymentStatus @default(PENDING)
-  referenceId      String?   // external payment ID from PayPal/Wise/etc.
-  failureReason    String?   @db.Text
+  referenceId      String? // external payment ID from PayPal/Wise/etc.
+  failureReason    String?       @db.Text
   approvedAt       DateTime?
   sentAt           DateTime?
   confirmedAt      DateTime?
-  createdAt        DateTime  @default(now())
+  createdAt        DateTime      @default(now())
 
-  brand        User                 @relation("BrandPayments", fields: [brandId], references: [id])
-  creator      User                 @relation("CreatorPayments", fields: [creatorId], references: [id])
-  campaign     Campaign?            @relation(fields: [campaignId], references: [id], onDelete: SetNull)
-  payCycle     PayCycle?            @relation(fields: [payCycleId], references: [id], onDelete: SetNull)
-  transaction  PaymentTransaction?
+  brand       User                @relation("BrandPayments", fields: [brandId], references: [id])
+  creator     User                @relation("CreatorPayments", fields: [creatorId], references: [id])
+  campaign    Campaign?           @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  payCycle    PayCycle?           @relation(fields: [payCycleId], references: [id], onDelete: SetNull)
+  transaction PaymentTransaction?
 
   // A PARTIAL unique index on (payCycleId, creatorId) WHERE payCycleId IS NOT
   // NULL is created via raw SQL migration (20260521_pay_cycle_money_safety) —
@@ -1097,8 +1114,8 @@ model Payment {
 model UnifiedVideo {
   id        String   @id @default(cuid())
   userId    String
-  label     String?  // optional user-provided name
-  videoId   String?  // FK to Video (for platform-uploaded videos)
+  label     String? // optional user-provided name
+  videoId   String? // FK to Video (for platform-uploaded videos)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -1110,10 +1127,10 @@ model UnifiedVideo {
 }
 
 model UnifiedVideoLink {
-  id              String  @id @default(cuid())
-  unifiedVideoId  String
-  platformPostId  String  @unique // each PlatformPost belongs to at most one group
-  manualOverride  Boolean @default(false) // true if user manually linked/unlinked
+  id             String  @id @default(cuid())
+  unifiedVideoId String
+  platformPostId String  @unique // each PlatformPost belongs to at most one group
+  manualOverride Boolean @default(false) // true if user manually linked/unlinked
 
   unifiedVideo UnifiedVideo @relation(fields: [unifiedVideoId], references: [id], onDelete: Cascade)
   platformPost PlatformPost @relation(fields: [platformPostId], references: [id], onDelete: Cascade)
@@ -1126,7 +1143,7 @@ model PlatformPostHash {
   id             String   @id @default(cuid())
   platformPostId String   @unique
   hashAlgorithm  String   @default("dhash")
-  hashValue      String   // 16-char hex-encoded 64-bit hash
+  hashValue      String // 16-char hex-encoded 64-bit hash
   hashFailed     Boolean  @default(false)
   createdAt      DateTime @default(now())
 
@@ -1162,29 +1179,29 @@ enum DebugRequestStatus {
 }
 
 model DebugRequest {
-  id              String             @id @default(cuid())
-  userId          String
-  userEmail       String
-  userName        String?
-  userPlan        String             // FREE | PRO at time of report
-  userAgent       String?            @db.Text
-  pageUrl         String             @db.Text
-  errorMessage    String             @db.Text
-  userNote        String?            @db.Text
-  errorLogs       Json?              // Array of ErrorLogEntry captured from the client
-  status          DebugRequestStatus @default(OPEN)
-  adminNote       String?            @db.Text
+  id           String             @id @default(cuid())
+  userId       String
+  userEmail    String
+  userName     String?
+  userPlan     String // FREE | PRO at time of report
+  userAgent    String?            @db.Text
+  pageUrl      String             @db.Text
+  errorMessage String             @db.Text
+  userNote     String?            @db.Text
+  errorLogs    Json? // Array of ErrorLogEntry captured from the client
+  status       DebugRequestStatus @default(OPEN)
+  adminNote    String?            @db.Text
 
   // User context at time of report
-  totalPosts      Int                @default(0)
-  totalVideos     Int                @default(0)
-  connectedAccounts Int              @default(0)
-  totalCampaigns  Int                @default(0)
-  accountAge      Int                @default(0) // days since signup
+  totalPosts        Int @default(0)
+  totalVideos       Int @default(0)
+  connectedAccounts Int @default(0)
+  totalCampaigns    Int @default(0)
+  accountAge        Int @default(0) // days since signup
 
-  occurredAt      DateTime           // when the error happened (client-side)
-  createdAt       DateTime           @default(now())
-  updatedAt       DateTime           @updatedAt
+  occurredAt DateTime // when the error happened (client-side)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -1192,50 +1209,135 @@ model DebugRequest {
   @@index([userId])
 }
 
+// ─── Auto Feedback / Messaging Integrations (Discord & Slack) ────────────────
+//
+// Pre-publish brand-approval. A brand connects ONE Discord guild / Slack
+// workspace per (brand-master) campaign (CampaignMessaging — R4, brand-only),
+// then maps EACH creator → a distinct channel inside it (CreatorApprovalChannel
+// — R1). A held post (PostStatus.PENDING_APPROVAL) gets an ApprovalRecord per
+// platform tracking the bot message so it can be edited on approve/reject.
+// Bot tokens are AES-256-GCM ciphertext (lib/encrypt.ts) — never plaintext.
+
+enum MessagingPlatform {
+  DISCORD
+  SLACK
+}
+
+model CampaignMessaging {
+  id         String            @id @default(cuid())
+  campaignId String // the brand MASTER campaign (userId == brandId)
+  platform   MessagingPlatform
+
+  // Discord — workspace/guild level (brand connects ONCE; R4)
+  guildId        String?
+  guildName      String?
+  channelId      String? // FALLBACK channel only (unmapped creator; R-edge)
+  channelName    String?
+  botAccessToken String? @db.Text // AES-256-GCM encrypted
+
+  // Slack — workspace level (brand connects ONCE; R4)
+  slackTeamId      String?
+  slackTeamName    String?
+  slackChannelId   String? // FALLBACK channel only (unmapped creator; R-edge)
+  slackChannelName String?
+  slackBotToken    String? @db.Text // AES-256-GCM encrypted
+
+  // Shared config
+  approvalRequired      Boolean  @default(false)
+  approvalTimeoutAction String   @default("AUTO_APPROVE") // AUTO_APPROVE | AUTO_REJECT
+  mentionUserIds        String[] // Discord/Slack user IDs to @
+  mentionRoleIds        String[] // Discord role IDs to @
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  campaign        Campaign                 @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  creatorChannels CreatorApprovalChannel[]
+
+  @@unique([campaignId, platform])
+}
+
+// NEW (R1) — per-creator channel mapping. The brand maps each creator (by
+// userId) to a distinct channel inside the connected guild/workspace. One row
+// per (workspace connection, creator). The brand owns this mapping (R4);
+// creators never read or write another creator's row.
+model CreatorApprovalChannel {
+  id                  String   @id @default(cuid())
+  campaignMessagingId String
+  creatorUserId       String // ScheduledPost.userId / Campaign.userId of the creator
+  channelId           String // Discord channel id (type 0) OR Slack channel id
+  channelName         String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  messaging CampaignMessaging @relation(fields: [campaignMessagingId], references: [id], onDelete: Cascade)
+  creator   User              @relation("CreatorApprovalChannels", fields: [creatorUserId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignMessagingId, creatorUserId])
+  @@index([creatorUserId])
+}
+
+model ApprovalRecord {
+  id              String            @id @default(cuid())
+  scheduledPostId String
+  platform        MessagingPlatform
+  messageId       String // Discord/Slack message ID (to update after decision)
+  channelId       String // resolved per-creator channel where the message was sent
+  status          String            @default("PENDING") // PENDING | APPROVED | REJECTED
+  decidedBy       String? // platform user ID who clicked the button
+  decidedByName   String?
+  decidedAt       DateTime?
+  createdAt       DateTime          @default(now())
+
+  scheduledPost ScheduledPost @relation(fields: [scheduledPostId], references: [id], onDelete: Cascade)
+
+  @@index([scheduledPostId])
+}
+
 // ─── Drive Watch Folders (Google Drive auto-schedule) ───────────────────────
 
 model DriveWatchFolder {
-  id              String    @id @default(cuid())
-  userId          String
-  campaignId      String    @unique  // one watch folder per campaign
-  folderId        String    // Google Drive folder ID
-  folderName      String    // Display name
+  id         String @id @default(cuid())
+  userId     String
+  campaignId String @unique // one watch folder per campaign
+  folderId   String // Google Drive folder ID
+  folderName String // Display name
 
-  lastCheckedAt   DateTime?
-  isActive        Boolean   @default(true)
+  lastCheckedAt DateTime?
+  isActive      Boolean   @default(true)
 
   // Auto-schedule settings
-  scheduleInterval  Int?      // minutes between posts (null = use custom times)
-  scheduleStartTime String?   // HH:mm — first post of the day starts at this time (interval mode)
-  customTimes       String?   @db.Text  // JSON array of times e.g. ["09:00","12:00","18:00"]
-  timezone          String?   // IANA tz (e.g. "America/New_York") the custom/start times are expressed in. Null = legacy folder → interpreted in the worker's tz (UTC).
-  autoApprove      Boolean   @default(true)
-  postToAccountIds String[]  // connected account IDs to post to
+  scheduleInterval  Int? // minutes between posts (null = use custom times)
+  scheduleStartTime String? // HH:mm — first post of the day starts at this time (interval mode)
+  customTimes       String?  @db.Text // JSON array of times e.g. ["09:00","12:00","18:00"]
+  timezone          String? // IANA tz (e.g. "America/New_York") the custom/start times are expressed in. Null = legacy folder → interpreted in the worker's tz (UTC).
+  autoApprove       Boolean  @default(true)
+  postToAccountIds  String[] // connected account IDs to post to
 
   // ─── Per-platform posting defaults ──────────────────────────────────────
   // YouTube: required by the publish worker's COPPA guard. Stored once per
   // watch folder so every auto-imported video gets valid PostTarget settings
   // without manual intervention.
-  youtubePrivacy      String?   // "public" | "unlisted" | "private" (default: "public")
-  youtubeCategoryId   String?   // YouTube category ID (default: "24" = Entertainment)
-  youtubeMadeForKids  Boolean?  // COPPA — must be explicit; null blocks publishing
+  youtubePrivacy         String? // "public" | "unlisted" | "private" (default: "public")
+  youtubeCategoryId      String? // YouTube category ID (default: "24" = Entertainment)
+  youtubeMadeForKids     Boolean? // COPPA — must be explicit; null blocks publishing
   // TikTok: privacy + interaction/disclosure flags required by TikTok's
   // Content Posting API. Stored as folder-level defaults applied to every
   // auto-imported video in this folder.
-  tiktokPrivacyLevel     String?   // PUBLIC_TO_EVERYONE | MUTUAL_FOLLOW_FRIENDS | FOLLOWER_OF_CREATOR | SELF_ONLY
-  tiktokAllowComment     Boolean   @default(true)
-  tiktokAllowDuet        Boolean   @default(false)
-  tiktokAllowStitch      Boolean   @default(false)
-  tiktokIsBrandOrganic   Boolean   @default(false)
-  tiktokIsBrandedContent Boolean   @default(false)
+  tiktokPrivacyLevel     String? // PUBLIC_TO_EVERYONE | MUTUAL_FOLLOW_FRIENDS | FOLLOWER_OF_CREATOR | SELF_ONLY
+  tiktokAllowComment     Boolean  @default(true)
+  tiktokAllowDuet        Boolean  @default(false)
+  tiktokAllowStitch      Boolean  @default(false)
+  tiktokIsBrandOrganic   Boolean  @default(false)
+  tiktokIsBrandedContent Boolean  @default(false)
 
   // Google Drive OAuth
-  driveAccessToken  String?  @db.Text  // encrypted
-  driveRefreshToken String?  @db.Text  // encrypted
+  driveAccessToken  String?   @db.Text // encrypted
+  driveRefreshToken String?   @db.Text // encrypted
   driveTokenExpiry  DateTime?
 
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
@@ -1260,19 +1362,19 @@ enum FeedbackStatus {
 }
 
 model Feedback {
-  id              String           @id @default(cuid())
-  userId          String
-  userEmail       String
-  userName        String?
-  category        FeedbackCategory
-  message         String           @db.Text
-  pageUrl         String?          @db.Text
-  userAgent       String?          @db.Text
-  screenshotPath  String?          // Supabase Storage path
-  status          FeedbackStatus   @default(OPEN)
-  adminNote       String?          @db.Text
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
+  id             String           @id @default(cuid())
+  userId         String
+  userEmail      String
+  userName       String?
+  category       FeedbackCategory
+  message        String           @db.Text
+  pageUrl        String?          @db.Text
+  userAgent      String?          @db.Text
+  screenshotPath String? // Supabase Storage path
+  status         FeedbackStatus   @default(OPEN)
+  adminNote      String?          @db.Text
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -1341,27 +1443,27 @@ enum PayCycleStatus {
 }
 
 model PayCycle {
-  id          String    @id @default(cuid())
+  id          String         @id @default(cuid())
   campaignId  String
   brandId     String
-  frequency   String    // WEEKLY | BIWEEKLY | MONTHLY
+  frequency   String // WEEKLY | BIWEEKLY | MONTHLY
   periodStart DateTime
   periodEnd   DateTime
   status      PayCycleStatus @default(OPEN)
-  totalAmount Decimal   @default(0) @db.Decimal(12, 2) // money column (audit P1-8)
+  totalAmount Decimal        @default(0) @db.Decimal(12, 2) // money column (audit P1-8)
   closedAt    DateTime?
   paidAt      DateTime?
-  createdAt   DateTime  @default(now())
+  createdAt   DateTime       @default(now())
 
-  campaign Campaign     @relation(fields: [campaignId], references: [id], onDelete: Cascade)
-  brand    User         @relation("BrandPayCycles", fields: [brandId], references: [id])
+  campaign Campaign        @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  brand    User            @relation("BrandPayCycles", fields: [brandId], references: [id])
   entries  PayCycleEntry[]
   payments Payment[]
 
+  @@unique([campaignId, periodStart])
   @@index([campaignId])
   @@index([brandId])
   @@index([status])
-  @@unique([campaignId, periodStart])
 }
 
 model PayCycleEntry {
@@ -1390,7 +1492,7 @@ model CampaignDocument {
   campaignId  String
   uploadedBy  String
   filename    String
-  storagePath String   // Supabase Storage path in "campaign-documents" bucket
+  storagePath String // Supabase Storage path in "campaign-documents" bucket
   mimeType    String
   sizeBytes   BigInt
   category    String   @default("GENERAL") // GENERAL | BRAND_GUIDELINES | VIDEO_GUIDELINES | WARMUP | CONTACT
@@ -1421,16 +1523,16 @@ model PostComment {
 // ─── Brand Invites (email invitations to creators) ──────────────────────────
 
 model BrandInvite {
-  id          String    @id @default(cuid())
-  campaignId  String
-  brandId     String
-  email       String
-  token       String    @unique                // random URL-safe token for the magic-link
-  status      String    @default("PENDING")    // PENDING | ACCEPTED | EXPIRED | CANCELLED
-  expiresAt   DateTime
-  acceptedAt  DateTime?
-  acceptedBy  String?                          // User id who accepted (creatorId)
-  createdAt   DateTime  @default(now())
+  id         String    @id @default(cuid())
+  campaignId String
+  brandId    String
+  email      String
+  token      String    @unique // random URL-safe token for the magic-link
+  status     String    @default("PENDING") // PENDING | ACCEPTED | EXPIRED | CANCELLED
+  expiresAt  DateTime
+  acceptedAt DateTime?
+  acceptedBy String? // User id who accepted (creatorId)
+  createdAt  DateTime  @default(now())
 
   campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
   brand    User     @relation("BrandInvitesCreated", fields: [brandId], references: [id], onDelete: Cascade)
@@ -1447,7 +1549,7 @@ model BrandInvite {
 model Notification {
   id        String   @id @default(cuid())
   userId    String
-  type      String   // POST_PUBLISHED | POST_FAILED | BRAND_APPROVED | BRAND_REJECTED | BRAND_COMMENT | PAY_CYCLE_CLOSED | CAMPAIGN_INVITE
+  type      String // POST_PUBLISHED | POST_FAILED | BRAND_APPROVED | BRAND_REJECTED | BRAND_COMMENT | PAY_CYCLE_CLOSED | CAMPAIGN_INVITE
   title     String
   body      String   @db.Text
   linkUrl   String?
@@ -1482,22 +1584,22 @@ model Notification {
 // fires exactly once even under concurrent worker replicas (each tries to
 // flip false→true; only one wins).
 model EnrichmentBatchRun {
-  id                       String   @id @default(cuid())
+  id                       String    @id @default(cuid())
   /// Date string YYYY-MM-DD (UTC) for the batch — one row per day. Unique so
   /// the daily sync worker can upsert by date with a deterministic key.
-  date                     String   @unique
+  date                     String    @unique
   /// Expected video IDs queued at the start of the batch. JSON `string[]`.
   expectedVideoIds         Json
   /// Successfully enriched IDs as the batch progresses. JSON `string[]`.
-  completedVideoIds        Json     @default("[]")
+  completedVideoIds        Json      @default("[]")
   /// Failed/terminal IDs (unEnrichable, OpenAI quota exhausted, persistent
   /// Deepgram failure, etc.) — counted as "resolved" for trigger purposes
   /// since further retries are pointless. JSON `string[]`.
-  terminalVideoIds         Json     @default("[]")
+  terminalVideoIds         Json      @default("[]")
   /// Whether format-discover has been enqueued for this batch. Single atomic
   /// flip (false → true) gates the once-per-day trigger.
-  formatDiscoveryTriggered Boolean  @default(false)
-  startedAt                DateTime @default(now())
+  formatDiscoveryTriggered Boolean   @default(false)
+  startedAt                DateTime  @default(now())
   completedAt              DateTime?
 
   @@index([formatDiscoveryTriggered, startedAt])
@@ -1517,37 +1619,37 @@ model EnrichmentBatchRun {
 // A separate admin purge job should clear these after ~90 days of
 // continuous DISCONNECTED status to minimise credential exposure.
 model PaymentIntegration {
-  id                 String    @id @default(cuid())
-  brandId            String
-  provider           String    // PAYPAL | WISE
-  status             String    @default("PENDING") // PENDING | CONNECTED | DISCONNECTED | ERROR
+  id       String @id @default(cuid())
+  brandId  String
+  provider String // PAYPAL | WISE
+  status   String @default("PENDING") // PENDING | CONNECTED | DISCONNECTED | ERROR
 
   // PayPal — client credentials (encrypted with AES-256-GCM)
   // Retained in DISCONNECTED state for delayed webhook verification — see note above.
-  paypalClientId     String?   @db.Text
-  paypalClientSecret String?   @db.Text
-  paypalLive         Boolean   @default(false)
+  paypalClientId     String? @db.Text
+  paypalClientSecret String? @db.Text
+  paypalLive         Boolean @default(false)
 
   // PayPal Partner (Platform Onboarding) flow — brand authorises us via OAuth
   // and we act on their behalf via PayPal-Auth-Assertion. When paypalFlow is
   // "OAUTH" we ignore paypalClientId/Secret above and use the platform-level
   // creds from env vars + paypalMerchantId for each API call.
-  paypalFlow                 String  @default("MANUAL") // "MANUAL" | "OAUTH"
-  paypalMerchantId           String?  // merchantIdInPayPal from Partner flow
-  paypalPermissionsGranted   Boolean @default(false)
-  paypalOnboardingComplete   Boolean @default(false)
+  paypalFlow               String  @default("MANUAL") // "MANUAL" | "OAUTH"
+  paypalMerchantId         String? // merchantIdInPayPal from Partner flow
+  paypalPermissionsGranted Boolean @default(false)
+  paypalOnboardingComplete Boolean @default(false)
 
   // Wise — API token (encrypted)
   // Retained in DISCONNECTED state (see note above).
-  wiseApiToken       String?   @db.Text
-  wiseProfileId     Int?
-  wiseLive           Boolean   @default(false)
+  wiseApiToken  String? @db.Text
+  wiseProfileId Int?
+  wiseLive      Boolean @default(false)
 
-  connectedAt        DateTime?
-  lastTestedAt       DateTime?
-  lastError          String?   @db.Text
-  createdAt          DateTime  @default(now())
-  updatedAt          DateTime  @updatedAt
+  connectedAt  DateTime?
+  lastTestedAt DateTime?
+  lastError    String?   @db.Text
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
 
   brand User @relation("BrandIntegrations", fields: [brandId], references: [id], onDelete: Cascade)
 
@@ -1561,8 +1663,8 @@ model CreatorPayoutInfo {
   id        String   @id @default(cuid())
   creatorId String
   brandId   String
-  method    String   // PAYPAL | WISE
-  details   String   @db.Text  // encrypted JSON: { paypalEmail?, wiseEmail?, wisePaymentLink? }
+  method    String // PAYPAL | WISE
+  details   String   @db.Text // encrypted JSON: { paypalEmail?, wiseEmail?, wisePaymentLink? }
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -1579,7 +1681,7 @@ model CreatorPayoutInfo {
 model PaymentTransaction {
   id               String   @id @default(cuid())
   paymentId        String   @unique
-  provider         String   // PAYPAL | WISE
+  provider         String // PAYPAL | WISE
   providerPayoutId String?
   providerStatus   String?
   requestPayload   Json?
@@ -1601,13 +1703,13 @@ model PaymentTransaction {
 // free preview. Identity is sessionless — email magic links only.
 
 enum PortfolioStatus {
-  PENDING           // submitted, queued for generation
-  GENERATING        // worker is building the site
-  LIVE_TRIAL        // deployed, in the 3-day free preview window
-  PAID              // permanent — $50 paid
+  PENDING // submitted, queued for generation
+  GENERATING // worker is building the site
+  LIVE_TRIAL // deployed, in the 3-day free preview window
+  PAID // permanent — $50 paid
   GENERATION_FAILED // build/deploy failed
-  TAKEN_DOWN        // trial expired unpaid — alias removed, data kept 30 days
-  DELETED           // hard-deleted (row kept only briefly as a tombstone)
+  TAKEN_DOWN // trial expired unpaid — alias removed, data kept 30 days
+  DELETED // hard-deleted (row kept only briefly as a tombstone)
 }
 
 enum PortfolioJobType {
@@ -1624,45 +1726,45 @@ enum PortfolioJobStatus {
 }
 
 model Portfolio {
-  id                      String          @id @default(cuid())
-  slug                    String          @unique // url-safe identifier, also the subdomain label
-  email                   String
-  status                  PortfolioStatus @default(PENDING)
-  formData                Json            // full validated PortfolioFormSchema brief
-  briefVersion            Int             @default(1)
+  id           String          @id @default(cuid())
+  slug         String          @unique // url-safe identifier, also the subdomain label
+  email        String
+  status       PortfolioStatus @default(PENDING)
+  formData     Json // full validated PortfolioFormSchema brief
+  briefVersion Int             @default(1)
 
   // Deployment
-  vercelProjectId         String?
-  vercelDeploymentUrl     String?
-  subdomain               String?         @unique // e.g. "jane.rippleugc.com"
-  customDomain            String?         @unique
-  customDomainVerified    Boolean         @default(false)
+  vercelProjectId      String?
+  vercelDeploymentUrl  String?
+  subdomain            String? @unique // e.g. "jane.rippleugc.com"
+  customDomain         String? @unique
+  customDomainVerified Boolean @default(false)
 
   // Generation diagnostics
-  generationError         String?         @db.Text
-  generationLogs          Json?
+  generationError String? @db.Text
+  generationLogs  Json?
 
   // Billing
-  stripeCheckoutSessionId String?         @unique
-  stripePaymentIntentId   String?         @unique
+  stripeCheckoutSessionId String?   @unique
+  stripePaymentIntentId   String?   @unique
   paidAt                  DateTime?
 
   // Lifecycle
-  trialStartedAt          DateTime?
-  trialEndsAt             DateTime?
-  takenDownAt             DateTime?
-  purgeAfter              DateTime?       // hard-delete deadline once taken down
+  trialStartedAt DateTime?
+  trialEndsAt    DateTime?
+  takenDownAt    DateTime?
+  purgeAfter     DateTime? // hard-delete deadline once taken down
 
   // Regeneration
-  regenerationCount       Int             @default(0)
-  regenLimit              Int             @default(5)
+  regenerationCount Int @default(0)
+  regenLimit        Int @default(5)
 
-  createdAt               DateTime        @default(now())
-  updatedAt               DateTime        @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  assets                  PortfolioAsset[]
-  magicLinks              PortfolioMagicLink[]
-  jobs                    PortfolioJob[]
+  assets     PortfolioAsset[]
+  magicLinks PortfolioMagicLink[]
+  jobs       PortfolioJob[]
 
   @@index([status])
   @@index([email])
@@ -1693,7 +1795,6 @@ model PortfolioAsset {
   caption     String?
   /**
    * Brand/client this asset was created for, e.g. "TurboAI".
-   *
    * Meaningful for VIRAL_SCREENSHOT and EXAMPLE_VIDEO kinds — surfaced by
    * the creator form's "best work" step so each proof image OR video can be
    * tagged with the brand it was made for. The scaffold's BrandBreakdown
@@ -1705,7 +1806,6 @@ model PortfolioAsset {
   /**
    * Organic view count for this asset, kept verbatim as a display string
    * (e.g. "880k+" or "1.2M").
-   *
    * Meaningful for VIRAL_SCREENSHOT and EXAMPLE_VIDEO kinds — the scaffold's
    * ExampleUGC section renders it as a sub-caption below the thumbnail /
    * video so the showcase reads as credibility proof, not a gallery. Capped
@@ -1716,7 +1816,7 @@ model PortfolioAsset {
   sortOrder   Int                @default(0)
   createdAt   DateTime           @default(now())
 
-  portfolio   Portfolio          @relation(fields: [portfolioId], references: [id], onDelete: Cascade)
+  portfolio Portfolio @relation(fields: [portfolioId], references: [id], onDelete: Cascade)
 
   @@index([portfolioId])
 }
@@ -1741,26 +1841,26 @@ enum PortfolioBrandStatus {
 }
 
 model PortfolioBrand {
-  id         String               @id @default(cuid())
-  name       String               @unique
-  slug       String               @unique
-  logoPath   String               // S3 key
+  id         String  @id @default(cuid())
+  name       String  @unique
+  slug       String  @unique
+  logoPath   String // S3 key
   websiteUrl String?
-  active     Boolean              @default(true)
-  sortOrder  Int                  @default(0)
-  createdBy  String?              // admin user id
+  active     Boolean @default(true)
+  sortOrder  Int     @default(0)
+  createdBy  String? // admin user id
 
   // Provenance + moderation — additive (defaults keep existing rows valid).
-  source     PortfolioBrandSource @default(ADMIN)
-  status     PortfolioBrandStatus @default(APPROVED)
+  source                 PortfolioBrandSource @default(ADMIN)
+  status                 PortfolioBrandStatus @default(APPROVED)
   // When a USER_SUBMITTED duplicate is merged into a canonical brand, this
   // points at the kept row. The merged row is marked REJECTED + inactive.
-  mergedIntoId String?
+  mergedIntoId           String?
   // Optional back-reference to the portfolio that first submitted this brand.
   submittedByPortfolioId String?
 
-  createdAt  DateTime             @default(now())
-  updatedAt  DateTime             @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@index([active])
   @@index([source, status])
@@ -1770,26 +1870,26 @@ model PortfolioBrand {
 // Separate from SiteSettings so the Portfolio Builder admin dashboard owns its
 // own config surface. Single row, id = "default".
 model PortfolioSettings {
-  id                    String   @id @default("default")
+  id                   String   @id @default("default")
   // Pricing — money column, Decimal(12,2).
-  priceUsd              Decimal  @default(50) @db.Decimal(12, 2)
+  priceUsd             Decimal  @default(50) @db.Decimal(12, 2)
   // Free-trial preview window length, in days.
-  trialPreviewDays      Int      @default(3)
+  trialPreviewDays     Int      @default(3)
   // Master switch — when false, new generation submissions are refused.
-  generationEnabled     Boolean  @default(true)
+  generationEnabled    Boolean  @default(true)
   // Allow the metered ANTHROPIC_API_KEY fallback in the generation worker.
-  apiFallbackEnabled    Boolean  @default(false)
+  apiFallbackEnabled   Boolean  @default(false)
   // Per-run / per-day operational caps.
-  maxGenerationsPerDay  Int      @default(25)
+  maxGenerationsPerDay Int      @default(25)
   // Self-serve regeneration cap applied to NEW portfolios (admin regen is
   // always unlimited and bypasses this).
-  defaultRegenLimit     Int      @default(5)
-  updatedAt             DateTime @updatedAt
+  defaultRegenLimit    Int      @default(5)
+  updatedAt            DateTime @updatedAt
 }
 
 enum PortfolioMagicLinkPurpose {
-  STATUS  // view the portfolio status page
-  MANAGE  // mutate — checkout, regenerate, custom domain
+  STATUS // view the portfolio status page
+  MANAGE // mutate — checkout, regenerate, custom domain
 }
 
 model PortfolioMagicLink {
@@ -1803,22 +1903,22 @@ model PortfolioMagicLink {
   lastUsedAt  DateTime?
   createdAt   DateTime                  @default(now())
 
-  portfolio   Portfolio                 @relation(fields: [portfolioId], references: [id], onDelete: Cascade)
+  portfolio Portfolio @relation(fields: [portfolioId], references: [id], onDelete: Cascade)
 
   @@index([portfolioId])
   @@index([email])
 }
 
 model PortfolioJob {
-  id           String           @id @default(cuid())
+  id           String             @id @default(cuid())
   portfolioId  String
   type         PortfolioJobType
-  bullJobId    String?          // BullMQ job id — stale-job guard
+  bullJobId    String? // BullMQ job id — stale-job guard
   status       PortfolioJobStatus @default(QUEUED)
-  feedback     String?          @db.Text // regeneration feedback
+  feedback     String?            @db.Text // regeneration feedback
   startedAt    DateTime?
   finishedAt   DateTime?
-  errorMessage String?          @db.Text
+  errorMessage String?            @db.Text
   // Structured failure context (additive — see PortfolioJobErrorPhase below).
   // `errorPhase` categorizes WHERE generation broke; `errorContext` carries
   // the rich diagnostic payload (exit code, stdout/stderr tails, workdir
@@ -1826,10 +1926,10 @@ model PortfolioJob {
   errorPhase   String?
   errorContext Json?
   durationMs   Int?
-  createdAt    DateTime         @default(now())
+  createdAt    DateTime           @default(now())
 
-  portfolio    Portfolio        @relation(fields: [portfolioId], references: [id], onDelete: Cascade)
-  logs         PortfolioJobLog[]
+  portfolio Portfolio         @relation(fields: [portfolioId], references: [id], onDelete: Cascade)
+  logs      PortfolioJobLog[]
 
   @@index([portfolioId])
   @@index([status])
@@ -1841,19 +1941,20 @@ model PortfolioJob {
  * line of Claude-CLI stdout/stderr plus phase markers ("preparing workdir",
  * "spawning claude CLI", "claude exited with code N", etc.). Polled by the
  * creator status page and the admin Portfolio Detail view.
- *
  * Additive table — no relation modifications to existing models beyond the
  * back-reference on PortfolioJob.
  */
 model PortfolioJobLog {
-  id              String       @id @default(cuid())
-  portfolioJobId  String
-  timestamp       DateTime     @default(now())
-  /** INFO | WARN | ERROR | STDOUT | STDERR | PHASE */
-  level           String
-  message         String       @db.Text
+  id             String   @id @default(cuid())
+  portfolioJobId String
+  timestamp      DateTime @default(now())
+  /**
+   * INFO | WARN | ERROR | STDOUT | STDERR | PHASE
+   */
+  level          String
+  message        String   @db.Text
 
-  job             PortfolioJob @relation(fields: [portfolioJobId], references: [id], onDelete: Cascade)
+  job PortfolioJob @relation(fields: [portfolioJobId], references: [id], onDelete: Cascade)
 
   @@index([portfolioJobId])
   @@index([timestamp])
@@ -1862,59 +1963,81 @@ model PortfolioJobLog {
 
 /**
  * Unified failure / health feed for the admin "System Health" tab.
- *
  * Every worker catch + every critical API catch records into this table via
  * `recordAlert` (lib/alerts/record.ts). Dedup is by `fingerprint` (a
  * sha256 of source+code), so a recurring error increments `occurrenceCount`
  * on the existing row instead of creating new rows.
- *
  * Schema design notes:
- *   - `code` is a registry-controlled enum-as-string (lib/alerts/registry.ts).
- *     `source` is also registry-controlled. Both are STRING (not Prisma enum)
- *     because the registry is loadable code; adding a new code does NOT
- *     require a schema migration.
- *   - `context` is JSON capped at 16 KB after redaction; if the original
- *     was larger, `contextTruncated` is set true so the admin UI can tell
- *     the user the payload was clipped.
- *   - `recentOccurrences` is a JSON ring buffer of the last 5 occurrences
- *     (timestamp + a short summary). Lets the UI show a sparkline / recent
- *     stack-trace excerpts without storing all of them.
- *   - `reopenCount` increments when an already-resolved row fires again —
- *     `resolvedAt` is cleared on auto-reopen.
- *   - `entityType` / `entityId` are optional pointers to the related app
- *     entity (e.g. "ScheduledPost" + a row id) so admin can filter alerts
- *     for a single post / user / campaign.
+ * - `code` is a registry-controlled enum-as-string (lib/alerts/registry.ts).
+ * `source` is also registry-controlled. Both are STRING (not Prisma enum)
+ * because the registry is loadable code; adding a new code does NOT
+ * require a schema migration.
+ * - `context` is JSON capped at 16 KB after redaction; if the original
+ * was larger, `contextTruncated` is set true so the admin UI can tell
+ * the user the payload was clipped.
+ * - `recentOccurrences` is a JSON ring buffer of the last 5 occurrences
+ * (timestamp + a short summary). Lets the UI show a sparkline / recent
+ * stack-trace excerpts without storing all of them.
+ * - `reopenCount` increments when an already-resolved row fires again —
+ * `resolvedAt` is cleared on auto-reopen.
+ * - `entityType` / `entityId` are optional pointers to the related app
+ * entity (e.g. "ScheduledPost" + a row id) so admin can filter alerts
+ * for a single post / user / campaign.
  */
 model SystemAlert {
-  id                 String    @id @default(cuid())
-  /** INFO | WARN | ERROR | CRITICAL */
-  severity           String
-  /** Registry-controlled source label (lib/alerts/registry.ts ALERT_SOURCES). */
-  source             String
-  /** Registry-controlled code (lib/alerts/registry.ts ALERT_CODES). */
-  code               String
-  /** Human-readable message — the latest occurrence's text. */
-  message            String    @db.Text
-  /** Redacted, capped JSON context (16 KB max). */
-  context            Json?
-  /** True iff redaction truncated `context` to fit the 16 KB cap. */
-  contextTruncated   Boolean   @default(false)
-  /** sha256(source + code) — unique key for dedup-on-write. */
-  fingerprint        String    @unique
-  occurrenceCount    Int       @default(1)
-  firstSeenAt        DateTime  @default(now())
-  lastSeenAt         DateTime  @default(now())
-  /** Ring buffer of the last 5 occurrences (timestamp + 200-char excerpt). */
-  recentOccurrences  Json?
-  /** Set when an admin resolves the row; cleared on auto-reopen. */
-  resolvedAt         DateTime?
-  /** User id of the admin who resolved this. */
-  resolvedBy         String?
-  /** Count of how many times this fingerprint was auto-reopened. */
-  reopenCount        Int       @default(0)
-  /** Optional pointer for entity-scoped filtering (ScheduledPost / Campaign / etc.). */
-  entityType         String?
-  entityId           String?
+  id                String    @id @default(cuid())
+  /**
+   * INFO | WARN | ERROR | CRITICAL
+   */
+  severity          String
+  /**
+   * Registry-controlled source label (lib/alerts/registry.ts ALERT_SOURCES).
+   */
+  source            String
+  /**
+   * Registry-controlled code (lib/alerts/registry.ts ALERT_CODES).
+   */
+  code              String
+  /**
+   * Human-readable message — the latest occurrence's text.
+   */
+  message           String    @db.Text
+  /**
+   * Redacted, capped JSON context (16 KB max).
+   */
+  context           Json?
+  /**
+   * True iff redaction truncated `context` to fit the 16 KB cap.
+   */
+  contextTruncated  Boolean   @default(false)
+  /**
+   * sha256(source + code) — unique key for dedup-on-write.
+   */
+  fingerprint       String    @unique
+  occurrenceCount   Int       @default(1)
+  firstSeenAt       DateTime  @default(now())
+  lastSeenAt        DateTime  @default(now())
+  /**
+   * Ring buffer of the last 5 occurrences (timestamp + 200-char excerpt).
+   */
+  recentOccurrences Json?
+  /**
+   * Set when an admin resolves the row; cleared on auto-reopen.
+   */
+  resolvedAt        DateTime?
+  /**
+   * User id of the admin who resolved this.
+   */
+  resolvedBy        String?
+  /**
+   * Count of how many times this fingerprint was auto-reopened.
+   */
+  reopenCount       Int       @default(0)
+  /**
+   * Optional pointer for entity-scoped filtering (ScheduledPost / Campaign / etc.).
+   */
+  entityType        String?
+  entityId          String?
 
   @@index([severity, lastSeenAt(sort: Desc)])
   @@index([resolvedAt, severity])
@@ -1929,15 +2052,17 @@ model SystemAlert {
  * without re-running side effects.
  */
 model StripeEvent {
-  id            String   @id @default(cuid())
-  /** Stripe's event.id (e.g. `evt_xxxxx`) — the dedup key. */
-  stripeEventId String   @unique
-  type          String   // e.g. `invoice.paid`
-  receivedAt    DateTime @default(now())
+  id            String    @id @default(cuid())
+  /**
+   * Stripe's event.id (e.g. `evt_xxxxx`) — the dedup key.
+   */
+  stripeEventId String    @unique
+  type          String // e.g. `invoice.paid`
+  receivedAt    DateTime  @default(now())
   processedAt   DateTime?
-  succeeded     Boolean  @default(false)
-  attemptCount  Int      @default(0)
-  lastError     String?  @db.Text
+  succeeded     Boolean   @default(false)
+  attemptCount  Int       @default(0)
+  lastError     String?   @db.Text
 
   @@index([type, receivedAt(sort: Desc)])
   @@index([processedAt])
@@ -1945,42 +2070,40 @@ model StripeEvent {
 
 /**
  * Outbox for outbound user email — post-mortem #12 (codex revision).
- *
  * Every send is recorded BEFORE the provider call, with a deterministic
  * `messageKey` per business event so retries / fallbacks don't double-send.
- *
  * Lifecycle:
- *   PENDING — created, not yet sent
- *   SENT    — provider returned 2xx + provider message id
- *   FAILED  — provider returned definite failure (4xx / pre-acceptance 5xx)
- *             OR the recipient is suppressed (User.emailDeliveryStatus != "ok")
- *   UNKNOWN — provider timed out or returned an ambiguous error after
- *             possible acceptance. Requires manual reconciliation
- *             BEFORE re-send. Critical to NOT auto-fall-back from this
- *             state — the first provider may already have accepted the
- *             message, so an SES retry would double-send.
+ * PENDING — created, not yet sent
+ * SENT    — provider returned 2xx + provider message id
+ * FAILED  — provider returned definite failure (4xx / pre-acceptance 5xx)
+ * OR the recipient is suppressed (User.emailDeliveryStatus != "ok")
+ * UNKNOWN — provider timed out or returned an ambiguous error after
+ * possible acceptance. Requires manual reconciliation
+ * BEFORE re-send. Critical to NOT auto-fall-back from this
+ * state — the first provider may already have accepted the
+ * message, so an SES retry would double-send.
  */
 model EmailOutbox {
-  id          String   @id @default(cuid())
+  id                String    @id @default(cuid())
   /// Business-event idempotency key. E.g. `post-success:scheduledPostId`
   /// or `trial-expiry:userEmail:YYYY-MM-DD`. Prevents double-send across
   /// retries.
-  messageKey  String   @unique
-  to          String
-  subject     String
-  htmlBody    String   @db.Text
+  messageKey        String    @unique
+  to                String
+  subject           String
+  htmlBody          String    @db.Text
   /// PENDING | SENT | FAILED | UNKNOWN — see model docstring.
-  status      String   @default("PENDING")
+  status            String    @default("PENDING")
   /// Provider that succeeded (resend|ses) or null if PENDING/UNKNOWN/FAILED-before-send.
-  provider    String?
+  provider          String?
   /// Provider's message id on success, for bounce-webhook correlation.
   providerMessageId String?
   /// Array of { provider, attemptedAt, status, error? } — one entry per attempt.
-  attempts    Json
-  createdAt   DateTime @default(now())
-  sentAt      DateTime?
-  failedAt    DateTime?
-  lastError   String?  @db.Text
+  attempts          Json
+  createdAt         DateTime  @default(now())
+  sentAt            DateTime?
+  failedAt          DateTime?
+  lastError         String?   @db.Text
 
   @@index([status, createdAt])
   @@index([to])

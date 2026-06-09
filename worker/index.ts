@@ -73,6 +73,7 @@ import {
   isBrandSponsoredCampaign,
   shouldEnqueueWarmupAtPublish,
 } from "@/lib/posts/warmup-gate";
+import { postNeedsApproval } from "@/lib/approval/gate";
 import { generateHashes } from "@/lib/matching/hash";
 import { matchByHash } from "@/lib/matching/match";
 import { matchByCaption } from "@/lib/matching/caption-match";
@@ -394,11 +395,21 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
       return;
     }
 
-    precondition(post.status === 'SCHEDULED' || post.status === 'PUBLISHING' || post.status === 'CANCELLED' || post.status === 'REJECTED',
+    // PENDING_APPROVAL is included in the allowed set so a stray publish job
+    // for a held post (e.g. a creator re-submitted SCHEDULED → PENDING_APPROVAL
+    // while a stale job was still queued) does NOT trip the precondition and
+    // record a spurious ERROR alert — we just skip it below. The worker NEVER
+    // auto-publishes a held post; the brand approve path is the only thing that
+    // moves it to SCHEDULED + enqueues a real job.
+    precondition(post.status === 'SCHEDULED' || post.status === 'PUBLISHING' || post.status === 'CANCELLED' || post.status === 'REJECTED' || post.status === 'PENDING_APPROVAL',
       `Post ${scheduledPostId} has unexpected status: ${post.status}`);
     precondition(post.targets && post.targets.length > 0,
       `Post ${scheduledPostId} must have at least one target`);
 
+    if (post.status === "PENDING_APPROVAL") {
+      console.log(`[worker] Post ${scheduledPostId} is pending brand approval — holding (not publishing)`);
+      return;
+    }
     if (post.status === "CANCELLED") {
       console.log(`[worker] Post ${scheduledPostId} was cancelled — skipping`);
       return;
@@ -2161,7 +2172,12 @@ const driveWatchWorker = new Worker(
     const folders = await prisma.driveWatchFolder.findMany({
       where: { isActive: true },
       include: {
-        campaign: true,
+        // Include the brand.orgType relation alongside all campaign scalars so
+        // the Auto Feedback gate (postNeedsApproval → isBrandSponsoredCampaign)
+        // can run on auto-imported drive-watch posts. Without orgType the gate
+        // fails closed and a brand-managed-approval campaign would wrongly
+        // auto-publish instead of holding.
+        campaign: { include: { brand: { select: { orgType: true } } } },
         user: { select: { id: true, email: true } },
       },
     });
@@ -2276,7 +2292,10 @@ attachWorkerEventAlerts(postReminderWorker, ALERT_SOURCES.POST_REMINDER);
 type DriveWatchFolderWithRelations = Awaited<
   ReturnType<typeof prisma.driveWatchFolder.findMany>
 >[number] & {
-  campaign: Awaited<ReturnType<typeof prisma.campaign.findUniqueOrThrow>>;
+  campaign: Awaited<ReturnType<typeof prisma.campaign.findUniqueOrThrow>> & {
+    // Loaded for the Auto Feedback gate (postNeedsApproval).
+    brand: { orgType: string } | null;
+  };
   user: { id: string; email: string | null };
 };
 
@@ -2526,10 +2545,14 @@ async function processDriveWatchFolder(
       // Build caption from filename (without extension)
       const filenameWithoutExt = file.name.replace(/\.[^/.]+$/, "");
 
-      // Create ScheduledPost. Approval was removed entirely — auto-imported
-      // drive-watch posts always go straight to SCHEDULED and are enqueued
-      // for publishing right after the targets are created.
-      const status = "SCHEDULED";
+      // Auto Feedback: an auto-imported drive-watch post into a brand-managed
+      // campaign whose brand force-enabled approval is HELD at PENDING_APPROVAL
+      // instead of SCHEDULED — it doesn't publish until the brand approves.
+      // Brand-managed ONLY (postNeedsApproval → isBrandSponsoredCampaign,
+      // tightened vs. the old bare brandId check so community orgs are excluded
+      // and the gate fails closed if brand.orgType is missing).
+      const needsApproval = postNeedsApproval(folder.campaign);
+      const status = needsApproval ? "PENDING_APPROVAL" : "SCHEDULED";
       const post = await prisma.scheduledPost.create({
         data: {
           userId: folder.userId,
@@ -2653,22 +2676,48 @@ async function processDriveWatchFolder(
         `${label} Scheduled "${file.name}" → ${scheduleTime.toISOString()} (${status})`
       );
 
-      // Approval was removed — enqueue the publish job directly.
-      const jobId = `post-${post.id}-${Date.now()}`;
-      await prisma.scheduledPost.update({
-        where: { id: post.id },
-        data: { publishJobId: jobId },
-      });
-      const delayMs = Math.max(0, scheduleTime.getTime() - Date.now());
-      await postQueue.add(
-        "publish-post",
-        { scheduledPostId: post.id } satisfies PublishJobData,
-        { delay: delayMs, jobId }
-      );
-      // Parity with the manual / planner / drive-batch scheduling paths: queue
-      // the ~5-min-before warm-up reminder so Drive auto-scheduled posts get
-      // the same nudge instead of silently skipping it.
-      await enqueuePostReminder(post.id, scheduleTime);
+      if (needsApproval) {
+        // Held post: do NOT enqueue a publish job (the brand's approve action
+        // mints the publishJobId + enqueues later). Notify the brand for
+        // DISCORD/SLACK modes (per-creator channel — R1); ON_SITE surfaces in
+        // the on-site queue. notifyApprovalRequest never throws — a held post
+        // stays decidable on-site even if the bot send fails.
+        if (
+          folder.campaign.approvalMode === "DISCORD" ||
+          folder.campaign.approvalMode === "SLACK"
+        ) {
+          const { notifyApprovalRequest } = await import("@/lib/messaging");
+          await notifyApprovalRequest({
+            id: post.id,
+            userId: post.userId,
+            description: post.description,
+            scheduledAt: post.scheduledAt,
+            videoId: post.videoId,
+            status: post.status,
+            campaign: { id: folder.campaign.id, name: folder.campaign.name },
+            user: null,
+          }).catch((err) => {
+            console.error(`${label} notifyApprovalRequest failed (post still held):`, err);
+          });
+        }
+      } else {
+        // Enqueue the publish job directly.
+        const jobId = `post-${post.id}-${Date.now()}`;
+        await prisma.scheduledPost.update({
+          where: { id: post.id },
+          data: { publishJobId: jobId },
+        });
+        const delayMs = Math.max(0, scheduleTime.getTime() - Date.now());
+        await postQueue.add(
+          "publish-post",
+          { scheduledPostId: post.id } satisfies PublishJobData,
+          { delay: delayMs, jobId }
+        );
+        // Parity with the manual / planner / drive-batch scheduling paths: queue
+        // the ~5-min-before warm-up reminder so Drive auto-scheduled posts get
+        // the same nudge instead of silently skipping it.
+        await enqueuePostReminder(post.id, scheduleTime);
+      }
 
       // Track for the next file in this batch.
       lastScheduledAt = scheduleTime;
