@@ -261,6 +261,20 @@ model Campaign {
   // Post planner: target number of videos per day
   dailyVideos       Int       @default(1)
 
+  // ── Downgrade reconcile (soft archive) ──────────────────────────────────
+  // When a creator's EFFECTIVE plan drops below their active campaign count
+  // (trial-end downgrade or a Stripe downgrade), they pick which campaigns to
+  // KEEP up to the new cap; the rest are ARCHIVED here. Archived is a soft,
+  // REVERSIBLE state — the row + all its data (posts, accounts, payments) is
+  // preserved, but the campaign is hidden from active lists, excluded from the
+  // plan campaign-count + gating, and cannot accept new posts. On re-upgrade
+  // the most-recently-active archived campaigns are auto-restored up to the new
+  // cap. `archivedAt` null = active (the normal state). See lib/campaign-archive.ts.
+  archivedAt        DateTime?
+  // Why it was archived: "DOWNGRADE" (forced by a plan downgrade) | "MANUAL"
+  // (user-initiated). Free-form string (not an enum) to stay migration-light.
+  archiveReason     String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -277,6 +291,9 @@ model Campaign {
 
   @@unique([userId, name])
   @@index([brandId])
+  // Hot path: "active campaigns for this user" (count + list) filters
+  // archivedAt IS NULL scoped by userId — index it so gating stays cheap.
+  @@index([userId, archivedAt])
 }
 
 // ─── Connected Social Accounts ───────────────────────────────────────────────

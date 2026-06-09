@@ -20,6 +20,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
 const requireSessionMock = vi.fn();
+const requireProUserMock = vi.fn();
 const checkRateLimitMock = vi.fn();
 const canCreatePostMock = vi.fn();
 const incrementPostUsageMock = vi.fn();
@@ -44,6 +45,8 @@ vi.mock("@/lib/rate-limit", () => ({
 vi.mock("@/lib/plan", () => ({
   canCreatePost: (...args: unknown[]) => canCreatePostMock(...args),
   incrementPostUsage: (...args: unknown[]) => incrementPostUsageMock(...args),
+  // Drive batch import is now Pro-gated server-side (requireProUser).
+  requireProUser: (...args: unknown[]) => requireProUserMock(...args),
 }));
 
 vi.mock("@/lib/storage", () => ({
@@ -140,6 +143,8 @@ function expectNoSideEffects() {
 beforeEach(() => {
   vi.clearAllMocks();
   requireSessionMock.mockResolvedValue({ userId: USER_ID, error: null });
+  // Pro gate passes by default (a paying user) — the route's first guard.
+  requireProUserMock.mockResolvedValue({ userId: USER_ID, error: null });
   checkRateLimitMock.mockResolvedValue({ allowed: true });
   canCreatePostMock.mockResolvedValue({ allowed: true });
   incrementPostUsageMock.mockResolvedValue(undefined);
@@ -226,6 +231,29 @@ describe("POST /api/videos/from-drive-batch — download-integrity gate", () => 
     expect(body.results[0].status).toBe("error");
     // Storage cleanup must not fire either — we reject BEFORE uploadBuffer.
     expect(deleteStorageObjectMock).not.toHaveBeenCalled();
+    expectNoSideEffects();
+  });
+});
+
+describe("POST /api/videos/from-drive-batch — Pro gate (paywall enforcement)", () => {
+  it("rejects a Free user at the API even when the UI is bypassed", async () => {
+    // requireProUser returns a 403 for an over-tier (Free) caller. The route's
+    // FIRST guard must short-circuit before any download/upload/post happens —
+    // this is the server-side enforcement of the marketed Pro-only feature.
+    requireProUserMock.mockResolvedValue({
+      userId: null,
+      error: new Response(
+        JSON.stringify({ error: "This is a Pro feature. Upgrade to access it." }),
+        { status: 403, headers: { "content-type": "application/json" } },
+      ),
+    });
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await POST(makeRequest());
+    expect(res.status).toBe(403);
+    // No download, no upload, no post — the gate stops everything up front.
+    expect(fetchMock).not.toHaveBeenCalled();
     expectNoSideEffects();
   });
 });

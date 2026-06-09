@@ -1,8 +1,19 @@
 /**
- * Shared plan comparison contract.
+ * Shared plan comparison contract — THE SINGLE SOURCE OF TRUTH for plan limits.
  *
- * The backend enforces these numeric limits in lib/plan.ts. This lower-case
- * export is kept frontend-friendly for pricing and trial-decision surfaces.
+ * `PLAN_LIMITS` here (lower-case keys, frontend-friendly) is canonical. The
+ * backend enforcement module (lib/plan.ts) re-exports these same numbers under
+ * upper-case plan keys via `PLAN_LIMITS_BY_PLAN`, so the marketed limits and the
+ * enforced limits can NEVER drift again (a test in lib/__tests__ asserts the two
+ * modules agree).
+ *
+ * The numbers below are the values MARKETED to users on:
+ *   - the landing pricing cards (app/page.tsx)
+ *   - the post-trial decision page (app/pricing/decide)
+ *   - the competitor comparison table (components/CompetitorComparisonTable.tsx)
+ *   - docs/maps/plan-gating.md
+ * i.e. Free 3 posts/1 campaign, Pro 10/3, Max 25/7. We deliver exactly what we
+ * promise — never silently over- or under-deliver vs. the pricing page.
  */
 
 export type Plan = "FREE" | "PRO" | "MAX" | "ADMIN";
@@ -14,6 +25,13 @@ export interface PlanFeature {
   free: string | boolean;
   pro: string | boolean;
   max: string | boolean;
+}
+
+export interface PlanLimit {
+  campaigns: number;
+  postsPerDay: number;
+  refreshesPerDay: number;
+  warmupsPerDay: number;
 }
 
 export const PLAN_LIMITS = {
@@ -30,12 +48,12 @@ export const PLAN_LIMITS = {
     warmupsPerDay: 10,
   },
   max: {
-    campaigns: 10,
-    postsPerDay: 30,
+    campaigns: 7,
+    postsPerDay: 25,
     refreshesPerDay: 5,
     warmupsPerDay: 25,
   },
-} as const;
+} as const satisfies Record<"free" | "pro" | "max", PlanLimit>;
 
 export const PLAN_FEATURES: readonly PlanFeature[] = [
   {

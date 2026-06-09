@@ -6,6 +6,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
+import { requireProUser } from "@/lib/plan";
 import { resolveActingUserId } from "@/lib/community";
 import { prisma } from "@/lib/prisma";
 import { z } from "zod";
@@ -166,7 +167,11 @@ export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { userId, error } = await requireSession();
+  // Linking a Drive watch folder activates Pro-only Google Drive auto-import.
+  // The UI greys this section out for Free users; this is the real server gate.
+  // GET (read config) + DELETE (stop watching) stay session-only so a
+  // downgraded user can still inspect and remove an existing watch folder.
+  const { userId, error } = await requireProUser();
   if (error) return error;
 
   const { id } = await params;

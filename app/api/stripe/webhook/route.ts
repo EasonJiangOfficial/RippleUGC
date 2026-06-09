@@ -23,6 +23,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { planForPriceId, stripe } from "@/lib/stripe";
 import { prisma } from "@/lib/prisma";
+import { restoreCampaignsOnUpgrade } from "@/lib/campaign-archive";
 import type Stripe from "stripe";
 import { markPaid, markPortfolioPaidFree } from "@/lib/portfolio/lifecycle";
 import { isPortfolioFreeForEmail } from "@/lib/portfolio/entitlement";
@@ -210,6 +211,21 @@ async function activatePro(customerId: string, subscription: Stripe.Subscription
       trialDecisionMade: true,
     },
   });
+
+  // Re-upgrade auto-restore: if a previous downgrade soft-archived campaigns,
+  // un-archive the most-recently-dropped ones up to the headroom this (higher)
+  // plan grants. No-op when there's no headroom or nothing was downgrade-
+  // archived, so it's safe to run on every activation. Best-effort — a restore
+  // failure must NOT fail the webhook (the plan activation already committed);
+  // the next /api/user/plan load re-attempts it.
+  try {
+    await restoreCampaignsOnUpgrade(user.id);
+  } catch (restoreErr) {
+    console.error(
+      "[stripe/webhook] campaign auto-restore failed (non-fatal):",
+      restoreErr,
+    );
+  }
 }
 
 async function deactivatePro(customerId: string, subscriptionId: string) {

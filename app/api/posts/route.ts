@@ -154,13 +154,19 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // If campaignId provided, verify it belongs to the user
+  // If campaignId provided, verify it belongs to the user AND is not archived.
+  // Archived campaigns are read-only — they cannot accept new posts. Excluding
+  // archivedAt here means a post can never be scheduled into a soft-archived
+  // (downgrade-dropped) campaign, even if the client still references its id.
   if (campaignId) {
     const campaign = await prisma.campaign.findFirst({
-      where: { id: campaignId, userId: userId! },
+      where: { id: campaignId, userId: userId!, archivedAt: null },
     });
     if (!campaign) {
-      return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+      return NextResponse.json(
+        { error: "Campaign not found or is archived" },
+        { status: 404 },
+      );
     }
   }
 

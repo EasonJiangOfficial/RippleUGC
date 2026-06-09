@@ -29,7 +29,10 @@ export async function GET(_req: NextRequest) {
   if (error) return error;
 
   const campaigns = await prisma.campaign.findMany({
-    where: { userId: userId! },
+    // Hide archived campaigns from the normal sidebar/list. Archived campaigns
+    // are a soft, reversible downgrade state — they're surfaced only on the
+    // dedicated /reconcile + archive-management views, never in active use.
+    where: { userId: userId!, archivedAt: null },
     orderBy: { createdAt: "asc" },
     include: {
       connectedAccounts: {

@@ -3,14 +3,16 @@
  * Initiates Google OAuth to grant Drive read-only access for a campaign.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { requireSession } from "@/lib/session";
+import { requireProUser } from "@/lib/plan";
 import { storeOAuthNonce } from "@/lib/oauth-state";
 import crypto from "crypto";
 
 const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 
 export async function GET(req: NextRequest) {
-  const { userId, error } = await requireSession();
+  // Connecting a Drive account is only useful for the Pro-only batch/auto-import
+  // suite — gate the OAuth entry point Pro so Free users can't even start it.
+  const { userId, error } = await requireProUser();
   if (error) return error;
 
   const { searchParams } = new URL(req.url);

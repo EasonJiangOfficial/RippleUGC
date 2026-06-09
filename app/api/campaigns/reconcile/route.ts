@@ -1,0 +1,104 @@
+/**
+ * Downgrade reconcile endpoint.
+ *
+ * GET  /api/campaigns/reconcile
+ *   Returns the user's reconcile status (whether they're over the cap, the new
+ *   limit, how many they must archive) PLUS the list of their ACTIVE campaigns
+ *   enriched with activity (post count, last post, connected accounts) so the
+ *   chooser UI can help the user decide which to KEEP.
+ *
+ * POST /api/campaigns/reconcile
+ *   Body: { keepIds: string[] }
+ *   Keeps the selected campaigns (up to the new cap) and ARCHIVES the rest.
+ *   Server-authoritative: validates ownership + the cap, so a tampered client
+ *   can't keep more than the plan allows or archive someone else's campaign.
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+
+import { prisma } from "@/lib/prisma";
+import { requireSession } from "@/lib/session";
+import {
+  getReconcileStatus,
+  reconcileDowngrade,
+} from "@/lib/campaign-archive";
+
+export async function GET(_req: NextRequest) {
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
+  const status = await getReconcileStatus(userId!);
+  if (!status) {
+    return NextResponse.json({ error: "User not found" }, { status: 404 });
+  }
+
+  // Enrich the user's ACTIVE campaigns with the signal a creator needs to
+  // decide which to keep: how many posts, when they last posted, and which
+  // accounts are connected. Keeps the chooser concrete, not just names.
+  const campaigns = await prisma.campaign.findMany({
+    where: { userId: userId!, archivedAt: null },
+    orderBy: { createdAt: "asc" },
+    select: {
+      id: true,
+      name: true,
+      color: true,
+      description: true,
+      createdAt: true,
+      connectedAccounts: {
+        select: { id: true, platform: true, username: true },
+      },
+      _count: { select: { scheduledPosts: true } },
+      scheduledPosts: {
+        orderBy: { scheduledAt: "desc" },
+        take: 1,
+        select: { scheduledAt: true },
+      },
+    },
+  });
+
+  const enriched = campaigns.map((c) => ({
+    id: c.id,
+    name: c.name,
+    color: c.color,
+    description: c.description,
+    createdAt: c.createdAt,
+    accountCount: c.connectedAccounts.length,
+    accounts: c.connectedAccounts,
+    postCount: c._count.scheduledPosts,
+    lastPostAt: c.scheduledPosts[0]?.scheduledAt ?? null,
+  }));
+
+  return NextResponse.json({ ...status, campaigns: enriched });
+}
+
+const bodySchema = z.object({
+  keepIds: z.array(z.string().min(1)).max(50),
+});
+
+export async function POST(req: NextRequest) {
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+  }
+
+  const parsed = bodySchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Invalid keepIds" }, { status: 400 });
+  }
+
+  const result = await reconcileDowngrade(userId!, parsed.data.keepIds);
+  if (!result.ok) {
+    return NextResponse.json({ error: result.error }, { status: 400 });
+  }
+
+  return NextResponse.json({
+    ok: true,
+    archivedCount: result.archivedCount,
+    keptCount: result.keptCount,
+  });
+}
