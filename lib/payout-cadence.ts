@@ -1,32 +1,59 @@
 /**
  * Payout-cadence label <-> Campaign.payCycleFrequency enum mapping.
  *
- * The brand settings page offers only the two cadences a brand picks for
- * automatic payouts (Bi-weekly / Monthly). The DB column still accepts the
- * full PayCycleFrequency set (NONE | WEEKLY | BIWEEKLY | MONTHLY) — those
- * remain editable on the payments page — but the simplified settings selector
- * maps to just these two. Kept as pure functions so both the UI and tests can
- * use them without rendering a client component.
+ * The brand settings page lets a brand pick how often creators are paid out
+ * automatically. It offers the three real cadences the pay-cycle scheduler
+ * supports — Weekly, Bi-weekly, and Monthly — ordered shortest → longest.
+ * The DB column also accepts NONE (no automatic cycles), which the settings
+ * selector does not surface; an unset / NONE / unknown stored value falls back
+ * to the safe "Monthly" default. The payments page exposes the full set
+ * (including NONE) separately. Kept as pure functions so both the UI and tests
+ * can use them without rendering a client component.
  */
 
-export type PayoutCadenceLabel = "Bi-weekly" | "Monthly";
-export type PayCycleFrequencyEnum = "BIWEEKLY" | "MONTHLY";
+export type PayoutCadenceLabel = "Weekly" | "Bi-weekly" | "Monthly";
+export type PayCycleFrequencyEnum = "WEEKLY" | "BIWEEKLY" | "MONTHLY";
+
+/**
+ * The cadence options the settings selector renders, in display order
+ * (shortest cycle → longest). Drives the <option> list so the UI and the
+ * label↔enum mapping can never drift apart.
+ */
+export const PAYOUT_CADENCE_LABELS: readonly PayoutCadenceLabel[] = [
+  "Weekly",
+  "Bi-weekly",
+  "Monthly",
+] as const;
 
 /** Map the user-facing settings label to the Campaign.payCycleFrequency enum. */
 export function cadenceLabelToEnum(
   label: PayoutCadenceLabel,
 ): PayCycleFrequencyEnum {
-  return label === "Bi-weekly" ? "BIWEEKLY" : "MONTHLY";
+  switch (label) {
+    case "Weekly":
+      return "WEEKLY";
+    case "Bi-weekly":
+      return "BIWEEKLY";
+    case "Monthly":
+      return "MONTHLY";
+  }
 }
 
 /**
  * Map a stored Campaign.payCycleFrequency value back to a settings label.
- * Anything that isn't BIWEEKLY (including null, NONE, WEEKLY, or an unknown
- * value) falls back to "Monthly" — the safe default the settings selector
- * shows when no bi-weekly cadence is set.
+ * WEEKLY and BIWEEKLY map to their labels; everything else (including null,
+ * NONE, MONTHLY, or an unknown value) falls back to "Monthly" — the safe
+ * default the settings selector shows when no shorter cadence is set.
  */
 export function cadenceEnumToLabel(
   value: string | null | undefined,
 ): PayoutCadenceLabel {
-  return value === "BIWEEKLY" ? "Bi-weekly" : "Monthly";
+  switch (value) {
+    case "WEEKLY":
+      return "Weekly";
+    case "BIWEEKLY":
+      return "Bi-weekly";
+    default:
+      return "Monthly";
+  }
 }
