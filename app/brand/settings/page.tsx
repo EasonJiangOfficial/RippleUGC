@@ -11,6 +11,7 @@ import { useToast } from "@/lib/toast-context";
 import {
   cadenceEnumToLabel,
   cadenceLabelToEnum,
+  PAYOUT_CADENCE_LABELS,
   type PayoutCadenceLabel,
 } from "@/lib/payout-cadence";
 import {
@@ -789,8 +790,11 @@ export default function BrandSettingsPage() {
               }
               className="glass-input w-full px-4 py-2.5 text-sm rounded-xl sm:max-w-xs"
             >
-              <option value="Bi-weekly">Bi-weekly</option>
-              <option value="Monthly">Monthly</option>
+              {PAYOUT_CADENCE_LABELS.map((label) => (
+                <option key={label} value={label}>
+                  {label}
+                </option>
+              ))}
             </select>
             <p className="mt-1.5 text-xs text-themed-dim">
               Pay cycles automatically aggregate each creator&apos;s earnings
