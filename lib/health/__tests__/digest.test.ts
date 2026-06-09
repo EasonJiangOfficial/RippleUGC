@@ -19,7 +19,12 @@ vi.mock("@/lib/email/admin-alerts", () => ({
   sendCriticalAlert: sendCriticalMock,
 }));
 
-import { runHealthAlertDigest, bucket10min, DIGEST_LOOKBACK_MS } from "../digest";
+import {
+  runHealthAlertDigest,
+  bucket10min,
+  digestWindowKey,
+  DIGEST_LOOKBACK_MS,
+} from "../digest";
 
 function row(overrides: Record<string, unknown> = {}) {
   return {
@@ -53,6 +58,25 @@ describe("bucket10min", () => {
     const a = bucket10min(new Date("2026-06-08T14:31:00Z"));
     const b = bucket10min(new Date("2026-06-08T14:38:00Z"));
     expect(a).toBe(b);
+  });
+});
+
+describe("digestWindowKey — keyed on the alert event, not now", () => {
+  it("uses the NEWEST lastSeenAt bucket in the batch", () => {
+    const key = digestWindowKey([
+      { lastSeenAt: new Date("2026-06-08T14:31:00Z") },
+      { lastSeenAt: new Date("2026-06-08T14:39:30Z") }, // newest → 1430
+    ]);
+    expect(key).toBe("2026-06-08-1430");
+  });
+
+  it("is independent of `now` — the same alert yields the same key across ticks", () => {
+    // A single alert seen at 14:39:30, reselected by an overlapping lookback on
+    // two different ticks, must produce ONE key (the alert's own bucket).
+    const alert = [{ lastSeenAt: new Date("2026-06-08T14:39:30Z") }];
+    expect(digestWindowKey(alert)).toBe("2026-06-08-1430");
+    // 14:50 tick still reselects it (within 11-min lookback) — same key.
+    expect(digestWindowKey(alert)).toBe("2026-06-08-1430");
   });
 });
 
@@ -126,6 +150,27 @@ describe("ERROR digest path", () => {
     await runHealthAlertDigest();
     expect(sendDigestMock).toHaveBeenCalledTimes(1);
     expect(sendDigestMock.mock.calls[0][0]).toHaveLength(8);
+  });
+
+  it("boundary alert across two overlapping ticks → ONE messageKey (no double-send)", async () => {
+    // An ERROR seen at 14:39:30, near the 1430/1440 boundary. The 11-min
+    // lookback means BOTH the 14:40 tick and the 14:50 tick reselect it.
+    const boundary = row({ id: "e-boundary", lastSeenAt: new Date("2026-06-08T14:39:30Z") });
+    prismaMock.systemAlert.findMany
+      .mockResolvedValueOnce([boundary]) // 14:40 tick
+      .mockResolvedValueOnce([boundary]); // 14:50 tick (overlap reselects it)
+
+    await runHealthAlertDigest(new Date("2026-06-08T14:40:00Z"));
+    await runHealthAlertDigest(new Date("2026-06-08T14:50:00Z"));
+
+    expect(sendDigestMock).toHaveBeenCalledTimes(2);
+    const firstKey = sendDigestMock.mock.calls[0][1];
+    const secondKey = sendDigestMock.mock.calls[1][1];
+    // Same messageKey both ticks → EmailOutbox dedupe collapses to one email.
+    // (Were the key derived from `now`, these would be 1440 vs 1450 → 2 emails.)
+    expect(firstKey).toBe("2026-06-08-1430");
+    expect(secondKey).toBe("2026-06-08-1430");
+    expect(firstKey).toBe(secondKey);
   });
 
   it("mixed ERROR + CRITICAL: criticals immediate, errors digested", async () => {

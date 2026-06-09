@@ -32,12 +32,13 @@ describe("envAdminEmails", () => {
     expect(envAdminEmails()).toEqual(["a@x.com", "b@x.com"]);
   });
 
-  it("falls back to CONTACT_EMAIL when ADMIN_ALERT_EMAILS unset", () => {
+  it("NEVER falls back to CONTACT_EMAIL (recipient-bleed guard)", () => {
     process.env.CONTACT_EMAIL = "ops@x.com";
-    expect(envAdminEmails()).toEqual(["ops@x.com"]);
+    // ADMIN_ALERT_EMAILS is the ONLY env source — CONTACT_EMAIL is ignored.
+    expect(envAdminEmails()).toEqual([]);
   });
 
-  it("empty when neither is set", () => {
+  it("empty when ADMIN_ALERT_EMAILS is not set", () => {
     expect(envAdminEmails()).toEqual([]);
   });
 });
@@ -82,13 +83,35 @@ describe("adminRecipients — degradation", () => {
     expect(await adminRecipients()).toEqual(["oncall@x.com"]);
   });
 
-  it("DB failure + no env → repo default (never an empty list)", async () => {
+  it("DB failure + no env → EMPTY list (skip-send, never a default address)", async () => {
     prismaMock.user.findMany.mockRejectedValueOnce(new Error("db down"));
-    expect(await adminRecipients()).toEqual(["noreply@rippleugc.com"]);
+    expect(await adminRecipients()).toEqual([]);
   });
 
-  it("zero admins + no env → repo default", async () => {
+  it("zero admins + no env → EMPTY list (skip-send) + config warning", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     prismaMock.user.findMany.mockResolvedValueOnce([]);
-    expect(await adminRecipients()).toEqual(["noreply@rippleugc.com"]);
+    expect(await adminRecipients()).toEqual([]);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("no ADMIN users and no ADMIN_ALERT_EMAILS"),
+    );
+    warn.mockRestore();
+  });
+
+  it("CONTACT_EMAIL set but no admins/env → still EMPTY (no bleed)", async () => {
+    prismaMock.user.findMany.mockResolvedValueOnce([]);
+    process.env.CONTACT_EMAIL = "contact@public.com";
+    const list = await adminRecipients();
+    expect(list).toEqual([]);
+    expect(list).not.toContain("contact@public.com");
+  });
+
+  it("never includes CONTACT_EMAIL even alongside real admins", async () => {
+    prismaMock.user.findMany.mockResolvedValueOnce([{ email: "admin@x.com" }]);
+    process.env.CONTACT_EMAIL = "contact@public.com";
+    process.env.ADMIN_ALERT_EMAILS = "oncall@x.com";
+    const list = await adminRecipients();
+    expect(list).toEqual(["admin@x.com", "oncall@x.com"]);
+    expect(list).not.toContain("contact@public.com");
   });
 });

@@ -146,26 +146,80 @@ describe("collectDeepgram — asr ZSET today", () => {
 });
 
 describe("collectRapidApi — header snapshot vs counter", () => {
-  it("uses the header snapshot when present (authoritative, not estimated)", async () => {
-    redisMock.get.mockResolvedValueOnce(
-      JSON.stringify({ remaining: 200, limit: 1000, capturedAt: "x" }),
-    );
-    const m = await collectRapidApi("rapidapi:tiktok-api23", "host", new Date());
+  // collectRapidApi reads the COUNTER first (readUsageStrict → redis.get on the
+  // usage key), then the HEADER snapshot (redis.get on the header key). So the
+  // first mocked get() is the counter and the second is the header.
+  const NOW = new Date("2026-06-08T07:00:00Z");
+
+  it("uses a CURRENT-MONTH header snapshot (authoritative, not estimated)", async () => {
+    redisMock.get
+      .mockResolvedValueOnce("0") // counter = 0
+      .mockResolvedValueOnce(
+        JSON.stringify({
+          remaining: 200,
+          limit: 1000,
+          capturedAt: "2026-06-08T06:00:00Z", // same UTC month as NOW
+        }),
+      );
+    const m = await collectRapidApi("rapidapi:tiktok-api23", "host", NOW);
     expect(m.used).toBe(800); // limit - remaining
     expect(m.estimated).toBe(false);
   });
 
+  it("reports max(header, counter) — a partial header can't undercount the counter", async () => {
+    // Counter (full per-request tally) is HIGHER than the per-endpoint header.
+    redisMock.get
+      .mockResolvedValueOnce("950") // counter = 950
+      .mockResolvedValueOnce(
+        JSON.stringify({
+          remaining: 200,
+          limit: 1000, // header-derived used = 800 < 950
+          capturedAt: "2026-06-08T06:00:00Z",
+        }),
+      );
+    const m = await collectRapidApi("rapidapi:instagram-looter2", "host", NOW);
+    expect(m.used).toBe(950); // max(800, 950) — counter wins, no undercount
+    expect(m.estimated).toBe(false);
+  });
+
+  it("STALE (prior-month) header is ignored → falls back to the counter (no suppressed warning)", async () => {
+    redisMock.get
+      .mockResolvedValueOnce("700") // counter for THIS month
+      .mockResolvedValueOnce(
+        JSON.stringify({
+          remaining: 990,
+          limit: 1000, // header used = 10 (looks safe) but it's last month's
+          capturedAt: "2026-05-31T23:00:00Z", // PRIOR UTC month
+        }),
+      );
+    const m = await collectRapidApi("rapidapi:instagram-looter2", "host", NOW);
+    // Stale header must NOT suppress the real counter — report the counter.
+    expect(m.used).toBe(700);
+    expect(m.estimated).toBe(true);
+  });
+
+  it("header with missing/invalid capturedAt is treated as stale → counter", async () => {
+    redisMock.get
+      .mockResolvedValueOnce("500") // counter
+      .mockResolvedValueOnce(
+        JSON.stringify({ remaining: 999, limit: 1000, capturedAt: "x" }),
+      );
+    const m = await collectRapidApi("rapidapi:tiktok-api23", "host", NOW);
+    expect(m.used).toBe(500); // invalid capturedAt → fall back to counter
+    expect(m.estimated).toBe(true);
+  });
+
   it("falls back to the monthly counter when no header (estimated)", async () => {
-    // First get() = header lookup (null), second = readUsageStrict counter.
-    redisMock.get.mockResolvedValueOnce(null).mockResolvedValueOnce("345");
-    const m = await collectRapidApi("rapidapi:tiktok-api23", "host", new Date());
+    // First get() = counter, second = header lookup (null).
+    redisMock.get.mockResolvedValueOnce("345").mockResolvedValueOnce(null);
+    const m = await collectRapidApi("rapidapi:tiktok-api23", "host", NOW);
     expect(m.used).toBe(345);
     expect(m.estimated).toBe(true);
   });
 
   it("Redis throw → null (degrade, never false 0)", async () => {
     redisMock.get.mockRejectedValueOnce(new Error("redis down"));
-    const m = await collectRapidApi("rapidapi:tiktok-api23", "host", new Date());
+    const m = await collectRapidApi("rapidapi:tiktok-api23", "host", NOW);
     expect(m.used).toBeNull();
     expect(m.estimated).toBe(true);
   });

@@ -45,6 +45,29 @@ export function bucket10min(now: Date = new Date()): string {
   return `${date}-${hh}${floored}`;
 }
 
+/**
+ * Stable dedupe window key for an ERROR digest, derived from the ALERT EVENTS'
+ * own 10-min buckets — NOT the current tick. Uses the NEWEST `lastSeenAt` in the
+ * batch so that two consecutive ticks whose overlapping lookback windows reselect
+ * the same alert(s) produce the SAME key (the alert's event bucket doesn't move
+ * just because `now` advanced), letting EmailOutbox dedupe collapse the retry to
+ * a single email.
+ *
+ * `errors` is non-empty at every call site; an empty array degrades to the
+ * current tick's bucket as a defensive no-crash fallback.
+ */
+export function digestWindowKey(
+  errors: ReadonlyArray<{ lastSeenAt: Date }>,
+): string {
+  let newest = -Infinity;
+  for (const e of errors) {
+    const t = e.lastSeenAt.getTime();
+    if (Number.isFinite(t) && t > newest) newest = t;
+  }
+  if (!Number.isFinite(newest)) return bucket10min();
+  return bucket10min(new Date(newest));
+}
+
 export interface DigestRunResult {
   errorAlerts: number;
   criticalAlerts: number;
@@ -110,9 +133,17 @@ export async function runHealthAlertDigest(
 
   // ERROR → one digest for the window. (CRITICALs are intentionally NOT in the
   // digest — they already got their own immediate email.)
+  //
+  // The dedupe windowKey is derived from the ALERT EVENT's own 10-min bucket
+  // (the newest `lastSeenAt` among the batch), NOT `bucket10min(now)`. The
+  // 11-min lookback intentionally overlaps the 10-min cadence, so an alert that
+  // landed near a window boundary is reselected on the next tick — if the key
+  // tracked `now` it would land in a new window and email a second time. Keying
+  // on the alert's own event bucket makes an overlapping-lookback retry reuse
+  // the SAME messageKey, so EmailOutbox dedupe collapses it to one email.
   let digestSent = false;
   if (errors.length > 0) {
-    const windowKey = bucket10min(now);
+    const windowKey = digestWindowKey(errors);
     const sent = await sendHealthAlertDigest(errors, windowKey);
     digestSent = sent.some((s) => !s.deduped);
   }

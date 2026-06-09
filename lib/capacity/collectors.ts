@@ -17,7 +17,7 @@
  *   - Redis memory  — INFO memory used_memory               [live]
  *   - Resend emails — EmailOutbox SENT count this month     [our DB]
  *   - Deepgram      — asr-budget ZSET today                 [our Redis]
- *   - RapidAPI ×2   — captured rate-limit header if present, else our counter
+ *   - RapidAPI ×2   — max(current-month rate-limit header, our monthly counter)
  *   - Post-for-Me   — our counter
  *   - OpenAI embed  — our counter (approx tokens)
  */
@@ -170,12 +170,26 @@ interface RapidApiHeaderSnapshot {
 }
 
 /**
- * RapidAPI usage. Prefers the captured `x-ratelimit-requests-*` header snapshot
- * (authoritative when present) — `used = limit - remaining`. Falls back to our
- * monthly counter when no header has been captured yet. Throws-on-Redis so an
- * unreadable source degrades to unknown rather than a false 0.
+ * RapidAPI usage. The captured `x-ratelimit-requests-*` header snapshot is only
+ * trustworthy when it is FRESH and for the CURRENT UTC month — RapidAPI's
+ * request quota resets monthly, so a header captured in a prior month
+ * undercounts this month, and (e.g. instagram-looter2) the header is refreshed
+ * on only some endpoints (`/id`) while most traffic increments the counter on
+ * others (`/post`, `/user-feeds`). A stale or partial snapshot must NEVER be
+ * allowed to suppress a real near-limit warning.
  *
- * `estimated` is true unless a header snapshot supplied both limit + remaining.
+ * Resolution:
+ *   - Always read our own monthly counter (the complete per-request tally).
+ *   - Use the header snapshot's `used = limit - remaining` ONLY when `capturedAt`
+ *     falls within the current UTC month.
+ *   - Report `max(headerUsage, counterUsage)` so neither a partial header (only
+ *     some endpoints refresh it) nor a counter that missed a fire-and-forget
+ *     increment can undercount. The result is authoritative (not estimated) only
+ *     when a current-month header drove the number; otherwise it's the estimated
+ *     counter.
+ *
+ * Throws-on-Redis so an unreadable source degrades to unknown rather than a
+ * false 0.
  */
 export async function collectRapidApi(
   id: string,
@@ -184,22 +198,19 @@ export async function collectRapidApi(
 ): Promise<CollectedMetric> {
   try {
     const redis = getPublisher();
+    // The monthly counter is the complete per-request tally — read it first so
+    // a stale/partial header can never suppress it.
+    const counterUsage = await readUsageStrict(id, "month", now);
+
     const rawHeader = await redis.get(rapidApiHeaderKey(host));
-    if (rawHeader) {
-      const snap = parseHeaderSnapshot(rawHeader);
-      if (
-        snap &&
-        typeof snap.remaining === "number" &&
-        typeof snap.limit === "number" &&
-        snap.limit > 0
-      ) {
-        const used = Math.max(0, snap.limit - snap.remaining);
-        return { id, used, estimated: false };
-      }
+    const headerUsage = freshHeaderUsage(rawHeader, now);
+    if (headerUsage !== null) {
+      // Current-month header present — authoritative, but never below the
+      // counter (header may only cover some endpoints).
+      return { id, used: Math.max(headerUsage, counterUsage), estimated: false };
     }
-    // No usable header — fall back to our own monthly counter (estimated).
-    const counted = await readUsageStrict(id, "month", now);
-    return { id, used: counted, estimated: true };
+    // No usable / current-month header — fall back to our monthly counter.
+    return { id, used: counterUsage, estimated: true };
   } catch (err) {
     console.warn(
       `[capacity/collectors] ${id} unreadable — degrading to unknown:`,
@@ -207,6 +218,42 @@ export async function collectRapidApi(
     );
     return { id, used: null, estimated: true };
   }
+}
+
+/**
+ * Compute `used` from a header snapshot ONLY when it is usable AND was captured
+ * in the current UTC month. Returns null when the snapshot is absent,
+ * malformed, missing fields, or stale (captured in a prior/other month) so the
+ * caller falls back to the monthly counter.
+ */
+function freshHeaderUsage(rawHeader: string | null, now: Date): number | null {
+  if (!rawHeader) return null;
+  const snap = parseHeaderSnapshot(rawHeader);
+  if (
+    !snap ||
+    typeof snap.remaining !== "number" ||
+    typeof snap.limit !== "number" ||
+    snap.limit <= 0 ||
+    !isCurrentMonth(snap.capturedAt, now)
+  ) {
+    return null;
+  }
+  return Math.max(0, snap.limit - snap.remaining);
+}
+
+/**
+ * True when `capturedAt` is a valid ISO timestamp in the same UTC year+month as
+ * `now`. A missing/invalid `capturedAt` is treated as stale (false) so an
+ * undated snapshot can't be trusted to suppress a warning.
+ */
+function isCurrentMonth(capturedAt: string | undefined, now: Date): boolean {
+  if (!capturedAt) return false;
+  const captured = new Date(capturedAt);
+  if (Number.isNaN(captured.getTime())) return false;
+  return (
+    captured.getUTCFullYear() === now.getUTCFullYear() &&
+    captured.getUTCMonth() === now.getUTCMonth()
+  );
 }
 
 function parseHeaderSnapshot(raw: string): RapidApiHeaderSnapshot | null {
