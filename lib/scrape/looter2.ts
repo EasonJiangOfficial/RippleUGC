@@ -54,6 +54,10 @@
 import axios, { isAxiosError } from "axios";
 import { prisma } from "@/lib/prisma";
 import { getProxyConfig } from "./proxy";
+import {
+  meterRapidApiRequest,
+  captureRapidApiHeaders,
+} from "@/lib/capacity/instrument";
 
 /** The single canonical RapidAPI host string for this integration. */
 export const LOOTER2_HOST = "instagram-looter2.p.rapidapi.com";
@@ -89,6 +93,9 @@ function looter2Headers(): Record<string, string> {
   if (!key) {
     throw new Error("No RAPIDAPI_KEY configured for Instagram looter2.");
   }
+  // Capacity metering — count one request per header-build (the single
+  // chokepoint every looter2 call passes through). Fire-and-forget, fail-open.
+  meterRapidApiRequest("rapidapi:instagram-looter2");
   return {
     "x-rapidapi-key": key,
     "x-rapidapi-host": LOOTER2_HOST,
@@ -188,7 +195,11 @@ export async function resolveInstagramUserId(
   // passing it explicitly avoids any chance of a mixed-case echo
   // confusing the username-match check below).
   const headers = looter2Headers();
-  let res: { data: Record<string, unknown>; status: number };
+  let res: {
+    data: Record<string, unknown>;
+    status: number;
+    headers?: unknown;
+  };
   try {
     res = await axios.get<Record<string, unknown>>(`${LOOTER2_BASE}/id`, {
       params: { username: cleanHandle },
@@ -196,6 +207,8 @@ export async function resolveInstagramUserId(
       timeout: TIMEOUT_MS,
       ...getProxyConfig(),
     });
+    // Capture RapidAPI rate-limit headers — authoritative usage when present.
+    captureRapidApiHeaders(LOOTER2_HOST, res.headers);
   } catch (err) {
     const axErr = isAxiosError(err) ? err : null;
     const status = axErr?.response?.status;

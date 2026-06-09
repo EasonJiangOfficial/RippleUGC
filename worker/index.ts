@@ -123,6 +123,8 @@ import {
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { runAlertCleanup } from "@/lib/alerts/cleanup";
+import { runHealthAlertDigest } from "@/lib/health/digest";
+import { runCapacityCheck } from "@/lib/capacity/run";
 // Side-effect import — registers the fetch-example-video BullMQ worker.
 import "./example-video";
 // Side-effect imports — Inspiration Creators v2: continuous trend ingestion +
@@ -1939,6 +1941,82 @@ cron.schedule("0 5 * * *", () => {
       await recordAlert({
         severity: "ERROR",
         source: ALERT_SOURCES.CRON_STRIPE_RECONCILIATION,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+});
+
+// ─── System-health alert digest — runs every 10 min (Feature A) ────────────
+// Emails admins about NEW/reopened ERROR+CRITICAL SystemAlerts. CRITICALs go
+// out immediately on their own path; ERRORs are batched into a per-10-min
+// digest. All sends are deduped via the EmailOutbox messageKey so repeats and
+// replica races never double-send. The cron body itself is in lib/health/digest.ts.
+
+cron.schedule("*/10 * * * *", () => {
+  // 5 min TTL — well under the 10-min cadence.
+  void safeWithCronLock("health-alert-digest", 5 * 60 * 1000, async () => {
+    const start = Date.now();
+    try {
+      const r = await runHealthAlertDigest();
+      await heartbeat(
+        "health-alert-digest",
+        "ok",
+        `${r.criticalAlerts} crit (${r.criticalSent} paged), ${r.errorAlerts} err${r.digestSent ? " (digest sent)" : ""}`,
+        Date.now() - start,
+      );
+    } catch (err) {
+      console.error("[cron] Health alert digest error:", err);
+      await heartbeat(
+        "health-alert-digest",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_HEALTH_ALERT_DIGEST,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+});
+
+// ─── Provider capacity check — runs daily at 07:00 UTC (Feature B) ──────────
+// Collects usage per provider (DB size, Redis memory, Resend sends, RapidAPI /
+// PFM / OpenAI counters), compares to each configured limit, and emails the
+// admins a warning when anything is at/near capacity (with projected runway).
+// Graceful degradation: an unreadable metric → "unknown", never a false 0/ok.
+// Writes a daily UsageSnapshot row for the runway slope. Body in lib/capacity/run.ts.
+
+cron.schedule("0 7 * * *", () => {
+  // 10 min TTL — read-heavy but quick; daily run never overruns.
+  void safeWithCronLock("capacity-check", 10 * 60 * 1000, async () => {
+    console.log("[cron] Running provider capacity check...");
+    const start = Date.now();
+    try {
+      const r = await runCapacityCheck();
+      await heartbeat(
+        "capacity-check",
+        "ok",
+        `${r.crit} crit / ${r.warn} warn / ${r.unknown} unknown${r.emailed ? " (emailed)" : ""}`,
+        Date.now() - start,
+      );
+    } catch (err) {
+      console.error("[cron] Capacity check error:", err);
+      await heartbeat(
+        "capacity-check",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_CAPACITY_CHECK,
         code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
         message: err instanceof Error ? err.message : String(err),
         error: err,

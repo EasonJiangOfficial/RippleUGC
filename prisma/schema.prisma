@@ -1923,6 +1923,42 @@ model SystemAlert {
 }
 
 /**
+ * Daily provider-usage snapshot — powers the capacity early-warning runway
+ * projection (a real multi-day slope instead of a coarse month-to-date guess).
+ *
+ * The daily `capacity-check` cron writes one row per (provider, metric) per UTC
+ * day. `day` (UTC YYYY-MM-DD) makes the write idempotent within a day via the
+ * unique (day, provider, metric) constraint, so a cron retry never duplicates a
+ * snapshot. The evaluator reads the trailing N days of `value` per metric to fit
+ * the runway slope.
+ *
+ * `value` and `limit` are stored as Float because byte-sized metrics
+ * (pg_database_size, S3 SUM) exceed Int range; precision loss at that scale is
+ * irrelevant to a capacity percentage. `pct` is the captured value/limit at
+ * snapshot time (null when the limit was unconfigured or the metric unreadable).
+ */
+model UsageSnapshot {
+  id         String   @id @default(cuid())
+  /** UTC YYYY-MM-DD bucket — part of the idempotency key. */
+  day        String
+  /** Provider/limit id, e.g. "resend", "supabase:db", "rapidapi:tiktok-api23". */
+  provider   String
+  /** Metric unit label from the limit (count|bytes|minutes|tokens|emails). */
+  metric     String
+  /** Measured usage at capture time. null when the metric was unreadable. */
+  value      Float?
+  /** Configured limit at capture time. null when no limit was configured. */
+  limit      Float?
+  /** value/limit at capture time. null when unknown/unconfigured. */
+  pct        Float?
+  capturedAt DateTime @default(now())
+
+  @@unique([day, provider, metric])
+  @@index([provider, day])
+  @@index([capturedAt])
+}
+
+/**
  * Idempotency log for processed Stripe webhook events. Stripe retries
  * failed deliveries for up to 3 days; we use this table to ack a
  * second delivery of an already-processed event with a 200 fast-path
