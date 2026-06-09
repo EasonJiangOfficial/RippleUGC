@@ -4,9 +4,14 @@
  * Cost-per-download tile for the brand analytics dashboard.
  *
  * Shows **Cost per download = Total Paid ÷ downloads** for the period being
- * viewed (the hero 30d / 90d window). The brand enters downloads PER MONTH; this
- * tile sums the stored downloads for the months the active window covers
- * (`sumDownloadsForWindow`) and divides the brand's Total Paid by that sum.
+ * viewed (the hero 30d / 90d window). The brand enters downloads PER CALENDAR
+ * MONTH; this tile sums BOTH sides over the SAME calendar months the active
+ * window covers (`monthsForWindow`): the stored downloads (`sumDownloadsForWindow`)
+ * AND the brand's accrued spend (`sumPaidForMonths` over the server-computed
+ * `paidByMonth`). Summing the paid numerator and downloads denominator over the
+ * identical calendar-month set keeps the ratio period-coherent — earlier this
+ * tile divided trailing-30/90-DAY paid by calendar-MONTH downloads, an
+ * incoherent mismatch.
  *
  * Graceful when no downloads are entered: it renders "—" with an "Add downloads"
  * affordance that reveals a small inline editor (defaulting to the current
@@ -26,18 +31,14 @@ import type { DashboardWindow } from "@/lib/community/dashboard-types";
 import { costPerDownload, fmtCpm } from "@/lib/brand/cpm";
 import {
   sumDownloadsForWindow,
+  monthsForWindow,
   monthsInWindow,
   type DownloadsRow,
 } from "@/lib/brand/monthly-downloads";
+import { sumPaidForMonths, type PaidByMonth } from "@/lib/brand/monthly-paid";
 
 interface CostPerDownloadTileProps {
-  /**
-   * The brand's spend for the PERIOD being viewed (window-scoped paid total —
-   * the sum of the trend earnings over the active 30d/90d window). Paired with
-   * the window's downloads so cost-per-download reflects one consistent period.
-   */
-  periodPaid: number;
-  /** The active dashboard window — selects which months' downloads to sum. */
+  /** The active dashboard window — selects which calendar months to sum. */
   window: DashboardWindow;
 }
 
@@ -59,12 +60,11 @@ const MONTH_LABELS = [
 interface DownloadsState {
   rows: DownloadsRow[];
   current: { year: number; month: number };
+  /** This brand's accrued spend per calendar month — the paid numerator. */
+  paidByMonth: PaidByMonth[];
 }
 
-export function CostPerDownloadTile({
-  periodPaid,
-  window,
-}: CostPerDownloadTileProps) {
+export function CostPerDownloadTile({ window }: CostPerDownloadTileProps) {
   const [state, setState] = useState<DownloadsState | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [editing, setEditing] = useState(false);
@@ -93,13 +93,20 @@ export function CostPerDownloadTile({
     void fetchRows();
   }, [fetchRows]);
 
-  // Downloads summed across the months the active window covers.
+  // Numerator + denominator both summed across the SAME calendar months the
+  // active window covers — paid(those months) ÷ downloads(those same months) —
+  // so the cost-per-download ratio is period-coherent.
   const windowDownloads = useMemo(() => {
     if (!state) return 0;
     return sumDownloadsForWindow(state.rows, window);
   }, [state, window]);
 
-  const cpd = costPerDownload(periodPaid, windowDownloads);
+  const windowPaid = useMemo(() => {
+    if (!state) return 0;
+    return sumPaidForMonths(state.paidByMonth, monthsForWindow(window));
+  }, [state, window]);
+
+  const cpd = costPerDownload(windowPaid, windowDownloads);
   const periodLabel = window === "90d" ? "last 90 days" : "last 30 days";
   const monthsCount = monthsInWindow(window);
 

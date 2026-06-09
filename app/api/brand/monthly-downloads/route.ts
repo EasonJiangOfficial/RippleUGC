@@ -25,6 +25,9 @@ import { z } from "zod";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+import { monthsForWindow } from "@/lib/brand/monthly-downloads";
+import { aggregatePaidByMonth } from "@/lib/brand/monthly-paid.server";
+import type { PaidByMonth } from "@/lib/brand/monthly-paid";
 
 /** Serialized monthly-downloads row returned to the client. */
 export interface BrandMonthlyDownloadsRow {
@@ -37,6 +40,15 @@ export interface BrandMonthlyDownloadsResponse {
   rows: BrandMonthlyDownloadsRow[];
   /** Resolved current UTC `{year, month}` so the editor defaults to this month. */
   current: { year: number; month: number };
+  /**
+   * This brand's accrued spend (paid) per CALENDAR MONTH — the NUMERATOR for
+   * cost-per-download, summed by the client over the SAME calendar months it
+   * sums downloads (`monthsForWindow`), so the metric covers one coherent
+   * period (paid ÷ downloads, both over the active window's calendar months).
+   * Covers the union of the 30d + 90d windows so a window toggle needs no
+   * refetch. Brand-scoped; only months with paid appear.
+   */
+  paidByMonth: PaidByMonth[];
 }
 
 /**
@@ -64,17 +76,29 @@ export async function GET() {
   const community = await rejectCommunity(brand.brandId);
   if (community) return community;
 
-  // BRAND scope: only THIS brand's rows. No cross-brand read is possible.
-  const rows = await prisma.brandMonthlyDownloads.findMany({
-    where: { brandId: brand.brandId },
-    orderBy: [{ year: "desc" }, { month: "desc" }],
-    select: { year: true, month: true, downloads: true },
-  });
-
   const now = new Date();
+
+  // The calendar months the cost-per-download metric can cover: the union of the
+  // 30d (current month) and 90d (trailing 3 months) windows — i.e. just the 90d
+  // set, which already contains the 30d month. Both the downloads denominator
+  // and the paid numerator are summed over this same set client-side, so the
+  // ratio stays period-coherent regardless of the active window.
+  const windowMonths = monthsForWindow("90d", now);
+
+  // BRAND scope: only THIS brand's rows + spend. No cross-brand read possible.
+  const [rows, paidByMonth] = await Promise.all([
+    prisma.brandMonthlyDownloads.findMany({
+      where: { brandId: brand.brandId },
+      orderBy: [{ year: "desc" }, { month: "desc" }],
+      select: { year: true, month: true, downloads: true },
+    }),
+    aggregatePaidByMonth(brand.brandId, windowMonths),
+  ]);
+
   const body: BrandMonthlyDownloadsResponse = {
     rows,
     current: { year: now.getUTCFullYear(), month: now.getUTCMonth() + 1 },
+    paidByMonth,
   };
   return NextResponse.json(body);
 }

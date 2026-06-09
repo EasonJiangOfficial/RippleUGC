@@ -285,15 +285,13 @@ export default function BrandDashboardPage() {
       <HeroKpiRow hero={data.hero} showCpm />
 
       {/* Cost-per-download tile — Total Paid ÷ downloads for the period being
-          viewed. The "paid" is the WINDOW-scoped spend (sum of the trend's
-          per-day earnings over the active 30d/90d window), so it pairs with the
-          window-scoped downloads sum rather than all-time earnings. Brand-scoped;
-          reads/writes the brand's own monthly-downloads model. Graceful "—" /
-          "add downloads" when none entered. */}
-      <CostPerDownloadTile
-        periodPaid={data.trends.earnings.reduce((s, p) => s + p.earnings, 0)}
-        window={window}
-      />
+          viewed. BOTH sides are summed over the SAME calendar months the active
+          30d/90d window covers (paid + downloads per calendar month, server-
+          computed), so the ratio is period-coherent — not trailing-day paid over
+          calendar-month downloads. Brand-scoped; the tile reads its own paid +
+          downloads from /api/brand/monthly-downloads. Graceful "—" / "add
+          downloads" when none entered. */}
+      <CostPerDownloadTile window={window} />
 
       {/* The 16 visuals — lazy recharts bundle. The 30d/90d toggle lives on the
           Trends heading inside this module (it scopes the trend series only). */}

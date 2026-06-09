@@ -23,6 +23,10 @@ vi.mock("@/lib/brand-auth", () => ({
 const mockPrisma = vi.hoisted(() => ({
   user: { findUnique: vi.fn() },
   brandMonthlyDownloads: { findMany: vi.fn(), upsert: vi.fn() },
+  // The GET route now also aggregates this brand's paid PER CALENDAR MONTH (the
+  // cost-per-download numerator) — it reads campaigns + platform posts.
+  campaign: { findMany: vi.fn() },
+  platformPost: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
@@ -54,6 +58,9 @@ beforeEach(() => {
     month: 6,
     downloads: 1000,
   });
+  // Default: no paying campaigns / posts → paidByMonth is empty.
+  mockPrisma.campaign.findMany.mockResolvedValue([]);
+  mockPrisma.platformPost.findMany.mockResolvedValue([]);
 });
 
 describe("GET · auth", () => {
@@ -95,6 +102,130 @@ describe("GET · scoping", () => {
     expect(body.rows).toEqual([{ year: 2026, month: 6, downloads: 1000 }]);
     expect(body.current).toHaveProperty("year");
     expect(body.current).toHaveProperty("month");
+  });
+});
+
+describe("GET · cost-per-download numerator (paidByMonth)", () => {
+  it("scopes the paid aggregation to THIS brand's campaigns + posts (no cross-brand leak)", async () => {
+    await GET();
+    // Campaign config lookup is brand-scoped.
+    const campWhere = mockPrisma.campaign.findMany.mock.calls[0][0].where;
+    expect(campWhere.brandId).toBe(BRAND);
+    // Post lookup is restricted to accounts on THIS brand's campaigns.
+    const postWhere = mockPrisma.platformPost.findMany.mock.calls[0][0].where;
+    expect(postWhere.connectedAccount.campaign.brandId).toBe(BRAND);
+    // Only currently-connected accounts contribute (mirrors the earnings trend).
+    expect(postWhere.connectedAccount.disconnectedAt).toBeNull();
+  });
+
+  it("returns paid bucketed by the post's CALENDAR MONTH at the current campaign rate", async () => {
+    // $150/video on acc-1. Two posts: one in June 2026, one in May 2026.
+    mockPrisma.campaign.findMany.mockResolvedValue([
+      {
+        paymentPerVideo: 150,
+        basePayMinViews: 0,
+        viewBonuses: null,
+        viewBonusMode: "MAX",
+        connectedAccounts: [{ id: "acc-1" }],
+      },
+    ]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      {
+        viewCount: 1000,
+        postedAt: new Date("2026-06-05T12:00:00Z"),
+        connectedAccountId: "acc-1",
+        manualEarningsOverride: null,
+        excludeFromEarnings: false,
+        connectedAccount: { userId: "creator-a" },
+        unifiedVideoLink: null,
+      },
+      {
+        viewCount: 2000,
+        postedAt: new Date("2026-05-20T12:00:00Z"),
+        connectedAccountId: "acc-1",
+        manualEarningsOverride: null,
+        excludeFromEarnings: false,
+        connectedAccount: { userId: "creator-a" },
+        unifiedVideoLink: null,
+      },
+    ]);
+
+    const res = await GET();
+    const body = await res.json();
+    expect(res.status).toBe(200);
+
+    const byKey = Object.fromEntries(
+      body.paidByMonth.map((r: { year: number; month: number; paid: number }) => [
+        `${r.year}-${r.month}`,
+        r.paid,
+      ]),
+    );
+    // Each post pays $150, attributed to its own calendar month — NOT lumped
+    // into a single trailing-day bucket.
+    expect(byKey["2026-6"]).toBe(150);
+    expect(byKey["2026-5"]).toBe(150);
+  });
+
+  it("period-coherence: the 30d numerator + denominator both cover the SAME calendar month (matches a case the old trailing-window code got wrong)", async () => {
+    // The brand entered June downloads. A creator was PAID in June (a post on
+    // June 5). The OLD tile divided trailing-30-DAY paid (which also swept in a
+    // May 20 post — a DIFFERENT calendar month) by June-only downloads — an
+    // incoherent ratio. The fix sums BOTH sides over the same month set, so the
+    // 30d numerator = June paid ($150) ÷ June downloads (1000) = $0.15.
+    mockPrisma.brandMonthlyDownloads.findMany.mockResolvedValue([
+      { year: 2026, month: 6, downloads: 1000 },
+    ]);
+    mockPrisma.campaign.findMany.mockResolvedValue([
+      {
+        paymentPerVideo: 150,
+        basePayMinViews: 0,
+        viewBonuses: null,
+        viewBonusMode: "MAX",
+        connectedAccounts: [{ id: "acc-1" }],
+      },
+    ]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      {
+        viewCount: 1000,
+        postedAt: new Date("2026-06-05T12:00:00Z"),
+        connectedAccountId: "acc-1",
+        manualEarningsOverride: null,
+        excludeFromEarnings: false,
+        connectedAccount: { userId: "creator-a" },
+        unifiedVideoLink: null,
+      },
+      // A post in the PRIOR calendar month — inside a trailing-30-day window but
+      // OUTSIDE June. The old code wrongly added its pay to the June-only ratio.
+      {
+        viewCount: 5000,
+        postedAt: new Date("2026-05-20T12:00:00Z"),
+        connectedAccountId: "acc-1",
+        manualEarningsOverride: null,
+        excludeFromEarnings: false,
+        connectedAccount: { userId: "creator-a" },
+        unifiedVideoLink: null,
+      },
+    ]);
+
+    const res = await GET();
+    const body = await res.json();
+
+    // The endpoint returns per-month paid; the tile sums the active window's
+    // months. For 30d (June only) the numerator is the June bucket alone — the
+    // May post's pay is correctly EXCLUDED (it belongs to the 90d span, not 30d).
+    const june = body.paidByMonth.find(
+      (r: { year: number; month: number }) => r.year === 2026 && r.month === 6,
+    );
+    const may = body.paidByMonth.find(
+      (r: { year: number; month: number }) => r.year === 2026 && r.month === 5,
+    );
+    expect(june.paid).toBe(150); // 30d numerator — June only
+    expect(may.paid).toBe(150); // lives in the 90d span, not the 30d one
+    // June downloads (the denominator) is the entered 1000 → coherent $0.15.
+    const june30Downloads = body.rows.find(
+      (r: { year: number; month: number }) => r.year === 2026 && r.month === 6,
+    ).downloads;
+    expect(150 / june30Downloads).toBeCloseTo(0.15, 5);
   });
 });
 
