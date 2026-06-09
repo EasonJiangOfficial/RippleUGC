@@ -12,7 +12,10 @@ import { PostCard } from "@/components/posts/PostCard";
 import { InspirationSection } from "@/components/campaigns/InspirationSection";
 import { CampaignStatsCard } from "@/components/campaigns/CampaignStatsCard";
 import { BatchLinkCookiesModal } from "@/components/engagement/BatchLinkCookiesModal";
-import { ManualMatchPanel } from "@/components/campaigns/ManualMatchPanel";
+import {
+  ManualMatchPanel,
+  creatorMatchPanelEndpoints,
+} from "@/components/campaigns/ManualMatchPanel";
 import { DocumentList } from "@/components/brand/DocumentList";
 import { PayoutInfoCard } from "@/components/creator/PayoutInfoCard";
 import { CampaignLeaderboard } from "@/components/campaigns/CampaignLeaderboard";
@@ -2746,7 +2749,7 @@ export default function CampaignDetailPage() {
 
       <ManualMatchPanel
         open={matchPanelOpen}
-        campaignId={id}
+        endpoints={creatorMatchPanelEndpoints(id)}
         onClose={() => setMatchPanelOpen(false)}
         onMatched={() => {
           setMatchPanelOpen(false);

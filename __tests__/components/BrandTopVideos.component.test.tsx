@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 /**
- * Brand dashboard — interactive Top-Videos control (range tabs + custom date
- * picker + "Show more" pagination), gated behind `variant="brand"` +
- * `onFetchTopVideos`.
+ * Brand dashboard — interactive Top-Videos card (range tabs + custom date
+ * picker + "Show more" pagination). Lives standalone in
+ * app/brand/dashboard/BrandTopVideosSection (rendered side-by-side with Top
+ * Creators on the brand page); ContentSection keeps only the community grid.
  *
  * Pinned:
  *  - The control renders the Day/Week/Month/All time/Custom tabs and fetches the
@@ -80,7 +81,8 @@ vi.mock("framer-motion", () => ({
 }));
 
 import { ContentSection } from "@/app/community/dashboard/charts/ContentSection";
-import type { FetchTopVideos } from "@/app/community/dashboard/charts/ContentSection";
+import { BrandTopVideos } from "@/app/brand/dashboard/BrandTopVideosSection";
+import type { FetchTopVideos } from "@/app/brand/dashboard/BrandTopVideosSection";
 import type {
   ContentData,
   TopVideo,
@@ -98,6 +100,8 @@ function video(id: string, views = 1000): TopVideo {
     comments: 0,
     creatorId: "c-a",
     creatorName: "Alice",
+    username: "alice_ig",
+    creatorEmail: "alice@example.com",
     postedAt: "2026-06-01T00:00:00.000Z",
   };
 }
@@ -130,11 +134,12 @@ function page(
 }
 
 /**
- * A video tile renders its caption as `"<caption> · <date>"`, so an exact text
- * match fails. These helpers match the caption as a substring of that line.
+ * The brand ranked row renders the caption on its own line (exact text). The
+ * matcher also tolerates the legacy `"<caption> · <date>"` grid format so the
+ * helpers don't care which layout a future variant renders.
  */
 const captionMatcher = (caption: string) => (content: string) =>
-  content.startsWith(`${caption} · `);
+  content === caption || content.startsWith(`${caption} · `);
 
 function findCaption(caption: string) {
   return screen.findByText(captionMatcher(caption));
@@ -154,10 +159,9 @@ describe("ContentSection · brand interactive Top Videos", () => {
   it("renders the Day/Week/Month/All time/Custom range tabs", () => {
     const fetcher: FetchTopVideos = vi.fn(async () => page([], null, 0));
     render(
-      <ContentSection
-        content={content([video("a")])}
-        variant="brand"
-        onFetchTopVideos={fetcher}
+      <BrandTopVideos
+        initialVideos={[video("a")]}
+        fetchTopVideos={fetcher}
       />,
     );
     const group = screen.getByRole("group", { name: "Top videos range" });
@@ -171,10 +175,9 @@ describe("ContentSection · brand interactive Top Videos", () => {
   it("shows the baked-in payload videos before any fetch (no blank flash)", () => {
     const fetcher: FetchTopVideos = vi.fn(async () => page([], null, 0));
     render(
-      <ContentSection
-        content={content([video("baked-a"), video("baked-b")])}
-        variant="brand"
-        onFetchTopVideos={fetcher}
+      <BrandTopVideos
+        initialVideos={[video("baked-a"), video("baked-b")]}
+        fetchTopVideos={fetcher}
       />,
     );
     expect(getCaption("baked-a")).toBeInTheDocument();
@@ -183,15 +186,64 @@ describe("ContentSection · brand interactive Top Videos", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
+  it("renders the ranked-row identity block: rank, @handle, email, platform, likes", () => {
+    const fetcher: FetchTopVideos = vi.fn(async () => page([], null, 0));
+    render(
+      <BrandTopVideos
+        initialVideos={[video("only-one", 12_500)]}
+        fetchTopVideos={fetcher}
+      />,
+    );
+    // Rank number (plain, not a medal) + @handle headline + email line —
+    // scoped to the ROW (the platform donut legend also says "Instagram").
+    const rankEl = screen.getByLabelText("rank 1");
+    expect(rankEl).toHaveTextContent("1");
+    const row = within(rankEl.closest("li")!);
+    expect(row.getByText("@alice_ig")).toBeInTheDocument();
+    expect(row.getByText("alice@example.com")).toBeInTheDocument();
+    // Platform byline + metric block (views value + label + likes line).
+    expect(row.getByText("Instagram")).toBeInTheDocument();
+    expect(row.getByText("12.5K")).toBeInTheDocument();
+    expect(row.getByText("views")).toBeInTheDocument();
+    expect(row.getByText("0 likes")).toBeInTheDocument();
+  });
+
+  it("falls back to the creator name as the headline when the row has no handle", () => {
+    const fetcher: FetchTopVideos = vi.fn(async () => page([], null, 0));
+    const v = { ...video("legacy"), username: null };
+    render(
+      <BrandTopVideos
+        initialVideos={[v]}
+        fetchTopVideos={fetcher}
+      />,
+    );
+    expect(screen.getByText("Alice")).toBeInTheDocument();
+  });
+
+  it("suppresses the age for an epoch postedAt (missing date) instead of '56 years ago'", () => {
+    const fetcher: FetchTopVideos = vi.fn(async () => page([], null, 0));
+    const v = { ...video("no-date"), postedAt: "1970-01-01T00:00:00.000Z" };
+    render(
+      <BrandTopVideos
+        initialVideos={[v]}
+        fetchTopVideos={fetcher}
+      />,
+    );
+    const row = within(screen.getByLabelText("rank 1").closest("li")!);
+    expect(row.queryByText(/years ago/)).toBeNull();
+    // A real date still renders the age line (sibling check via the platform
+    // byline staying intact).
+    expect(row.getByText("Instagram")).toBeInTheDocument();
+  });
+
   it("selecting a range fetches that range and REPLACES the grid", async () => {
     const fetcher = vi.fn<FetchTopVideos>(async ({ range }) =>
       page([video(`${range}-1`)], null, 1, range),
     );
     render(
-      <ContentSection
-        content={content([video("baked-a")])}
-        variant="brand"
-        onFetchTopVideos={fetcher}
+      <BrandTopVideos
+        initialVideos={[video("baked-a")]}
+        fetchTopVideos={fetcher}
       />,
     );
     fireEvent.click(screen.getByText("Week"));
@@ -212,10 +264,9 @@ describe("ContentSection · brand interactive Top Videos", () => {
         : page([video("p1")], null, 2),
     );
     render(
-      <ContentSection
-        content={content([video("p0")])}
-        variant="brand"
-        onFetchTopVideos={fetcher}
+      <BrandTopVideos
+        initialVideos={[video("p0")]}
+        fetchTopVideos={fetcher}
       />,
     );
     // The baked-in payload has 1 video → "Show more" is offered (probes the server).
@@ -234,10 +285,9 @@ describe("ContentSection · brand interactive Top Videos", () => {
   it("the Custom tab reveals From/To inputs and only fetches once BOTH dates are set", async () => {
     const fetcher = vi.fn<FetchTopVideos>(async () => page([video("custom-1")], null, 1, "custom"));
     render(
-      <ContentSection
-        content={content([video("baked-a")])}
-        variant="brand"
-        onFetchTopVideos={fetcher}
+      <BrandTopVideos
+        initialVideos={[video("baked-a")]}
+        fetchTopVideos={fetcher}
       />,
     );
     fireEvent.click(screen.getByText("Custom"));
@@ -274,10 +324,9 @@ describe("ContentSection · brand interactive Top Videos", () => {
       .mockRejectedValueOnce(new Error("boom"))
       .mockResolvedValueOnce(page([video("recovered")], null, 1, "week"));
     render(
-      <ContentSection
-        content={content([video("baked-a")])}
-        variant="brand"
-        onFetchTopVideos={fetcher}
+      <BrandTopVideos
+        initialVideos={[video("baked-a")]}
+        fetchTopVideos={fetcher}
       />,
     );
     fireEvent.click(screen.getByText("Week"));
@@ -293,10 +342,9 @@ describe("ContentSection · brand interactive Top Videos", () => {
       .fn<FetchTopVideos>()
       .mockRejectedValue(new Error("initial-failed"));
     render(
-      <ContentSection
-        content={content([video("baked-a")])}
-        variant="brand"
-        onFetchTopVideos={fetcher}
+      <BrandTopVideos
+        initialVideos={[video("baked-a")]}
+        fetchTopVideos={fetcher}
       />,
     );
     fireEvent.click(screen.getByText("Week"));
@@ -315,10 +363,9 @@ describe("ContentSection · brand interactive Top Videos", () => {
       .mockImplementationOnce(async () => page([video("p0a"), video("p0b")], 2, 5))
       .mockRejectedValueOnce(new Error("append-failed"));
     render(
-      <ContentSection
-        content={content([video("baked-a")])}
-        variant="brand"
-        onFetchTopVideos={fetcher}
+      <BrandTopVideos
+        initialVideos={[video("baked-a")]}
+        fetchTopVideos={fetcher}
       />,
     );
     // Switch range to load a real first page with a cursor (offset 0).
@@ -345,10 +392,9 @@ describe("ContentSection · brand interactive Top Videos", () => {
       .mockRejectedValueOnce(new Error("append-failed"))
       .mockImplementationOnce(async () => page([video("p1a")], null, 3));
     render(
-      <ContentSection
-        content={content([video("baked-a")])}
-        variant="brand"
-        onFetchTopVideos={fetcher}
+      <BrandTopVideos
+        initialVideos={[video("baked-a")]}
+        fetchTopVideos={fetcher}
       />,
     );
     fireEvent.click(screen.getByText("Week"));
@@ -383,10 +429,9 @@ describe("ContentSection · brand interactive Top Videos", () => {
 
     const stale = content([video("stale-a"), video("stale-b")]);
     const { rerender } = render(
-      <ContentSection
-        content={stale}
-        variant="brand"
-        onFetchTopVideos={fetcher}
+      <BrandTopVideos
+        initialVideos={stale.topVideos}
+        fetchTopVideos={fetcher}
       />,
     );
     // Old seed on screen, no fetch yet (all-time reuses the payload).
@@ -398,10 +443,9 @@ describe("ContentSection · brand interactive Top Videos", () => {
     // array reference (a single-item fresh page 0).
     const fresh = content([video("fresh-a")]);
     rerender(
-      <ContentSection
-        content={fresh}
-        variant="brand"
-        onFetchTopVideos={fetcher}
+      <BrandTopVideos
+        initialVideos={fresh.topVideos}
+        fetchTopVideos={fetcher}
       />,
     );
 
@@ -435,10 +479,9 @@ describe("ContentSection · brand interactive Top Videos", () => {
     // Hold a STABLE content reference so a re-render passes the SAME seed identity.
     const stable = content([video("p0")]);
     const { rerender } = render(
-      <ContentSection
-        content={stable}
-        variant="brand"
-        onFetchTopVideos={fetcher}
+      <BrandTopVideos
+        initialVideos={stable.topVideos}
+        fetchTopVideos={fetcher}
       />,
     );
 
@@ -449,10 +492,9 @@ describe("ContentSection · brand interactive Top Videos", () => {
 
     // Parent re-renders with the SAME content (e.g. an unrelated state change).
     rerender(
-      <ContentSection
-        content={stable}
-        variant="brand"
-        onFetchTopVideos={fetcher}
+      <BrandTopVideos
+        initialVideos={stable.topVideos}
+        fetchTopVideos={fetcher}
       />,
     );
 
@@ -479,10 +521,10 @@ describe("ContentSection · community + un-wired brand UNCHANGED", () => {
     expect(screen.queryByLabelText("Custom range start")).toBeNull();
   });
 
-  it("brand WITHOUT a fetcher also keeps the static grid (additive props)", () => {
+  it("brand variant renders NO in-band top-videos card (it lives beside Top Creators on the page)", () => {
     render(<ContentSection content={content([video("a")])} variant="brand" />);
-    expect(getCaption("a")).toBeInTheDocument();
-    expect(screen.queryByRole("group", { name: "Top videos range" })).toBeNull();
+    expect(queryCaption("a")).toBeNull();
+    expect(screen.queryByText("Top videos")).toBeNull();
     // The brand videos-by-platform tile still renders (existing brand behavior).
     expect(screen.getByText("Videos by platform")).toBeInTheDocument();
   });

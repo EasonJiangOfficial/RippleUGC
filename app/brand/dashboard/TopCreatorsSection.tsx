@@ -19,15 +19,13 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
-import {
-  Trophy,
-  Eye,
-  Video,
-  Loader2,
-  Users,
-} from "lucide-react";
+import { Trophy, Loader2, Users } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
-import { Badge } from "@/components/ui/Badge";
+import {
+  TikTokIcon,
+  InstagramIcon,
+  YouTubeIcon,
+} from "@/components/ui/PlatformIcon";
 import type {
   TopCreator,
   TopCreatorsPage,
@@ -315,13 +313,41 @@ export function TopCreatorsSection({
   );
 }
 
-function rankBadge(rank: number): string {
-  if (rank === 1) return "🥇";
-  if (rank === 2) return "🥈";
-  if (rank === 3) return "🥉";
-  return String(rank);
+/** One connected-account chip: platform icon + @handle in the platform color. */
+function AccountHandle({
+  account,
+}: {
+  account: TopCreator["accounts"][number];
+}) {
+  const cls = "h-3 w-3 shrink-0";
+  if (account.platform === "TIKTOK") {
+    return (
+      <span className="inline-flex min-w-0 items-center gap-1 text-[11px] font-medium text-cyan-600 dark:text-cyan-400">
+        <TikTokIcon className={cls} />
+        <span className="truncate">@{account.username}</span>
+      </span>
+    );
+  }
+  if (account.platform === "INSTAGRAM") {
+    return (
+      <span className="inline-flex min-w-0 items-center gap-1 text-[11px] font-medium text-pink-600 dark:text-pink-400">
+        <InstagramIcon className={cls} />
+        <span className="truncate">@{account.username}</span>
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1 text-[11px] font-medium text-red-600 dark:text-red-400">
+      <YouTubeIcon className={cls} />
+      <span className="truncate">@{account.username}</span>
+    </span>
+  );
 }
 
+/**
+ * One ranked Top-Creators row (owner-requested layout): rank number · avatar ·
+ * name / email / platform-handle chips · right-aligned views + video count.
+ */
 function TopCreatorRow({
   creator,
   rank,
@@ -330,13 +356,16 @@ function TopCreatorRow({
   rank: number;
 }) {
   return (
-    <li className="flex items-center gap-3 rounded-xl surface-secondary px-3 py-2.5 transition-colors hover:bg-[var(--surface-hover)]">
+    <li className="flex items-center gap-3 rounded-xl px-2 py-2 transition-colors hover:bg-[var(--surface-hover)]">
+      {/* Rank — plain muted number, like the reference. */}
       <span
-        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-sm font-bold text-themed-muted"
+        className="w-5 shrink-0 text-center text-sm font-semibold tabular-nums text-themed-dim"
         aria-label={`rank ${rank}`}
       >
-        {rankBadge(rank)}
+        {rank}
       </span>
+
+      {/* Avatar. */}
       {creator.image ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
@@ -345,21 +374,42 @@ function TopCreatorRow({
           className="h-8 w-8 shrink-0 rounded-full object-cover"
         />
       ) : (
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full surface-card text-xs font-bold text-themed-muted">
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full surface-secondary text-xs font-bold text-themed-muted">
           {(creator.name ?? "?")[0]?.toUpperCase()}
         </div>
       )}
-      <span className="min-w-0 flex-1 truncate text-sm font-medium text-themed">
-        {creator.name ?? "Unknown Creator"}
-      </span>
-      <Badge variant="glass" className="gap-1 tabular-nums">
-        <Video className="h-3 w-3" />
-        {creator.videos.toLocaleString()}
-      </Badge>
-      <span className="inline-flex items-center gap-1.5 text-sm font-semibold tabular-nums text-themed">
-        <Eye className="h-3.5 w-3.5 text-themed-dim" />
-        {fmtCompact(creator.views)}
-      </span>
+
+      {/* Identity: name · email · platform handles. */}
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-semibold text-themed">
+          {creator.name ?? "Unknown Creator"}
+        </p>
+        {creator.email && (
+          <p className="truncate text-[11px] text-themed-dim">{creator.email}</p>
+        )}
+        {creator.accounts.length > 0 && (
+          <p className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+            {creator.accounts.map((a) => (
+              <AccountHandle
+                key={`${a.platform}:${a.username}`}
+                account={a}
+              />
+            ))}
+          </p>
+        )}
+      </div>
+
+      {/* Metrics — views dominant, video count quiet beneath. */}
+      <div className="shrink-0 text-right">
+        <p className="text-sm font-bold leading-tight tabular-nums text-themed">
+          {fmtCompact(creator.views)}
+        </p>
+        <p className="text-[10px] leading-tight text-themed-dim">views</p>
+        <p className="mt-0.5 text-[11px] tabular-nums text-themed-muted">
+          {creator.videos.toLocaleString()} video
+          {creator.videos === 1 ? "" : "s"}
+        </p>
+      </div>
     </li>
   );
 }

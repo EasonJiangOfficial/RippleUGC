@@ -45,7 +45,8 @@ import type {
   TopCreatorsPage,
 } from "@/lib/community/dashboard-types";
 import { HeroKpiRow } from "@/app/community/dashboard/charts/HeroKpiRow";
-import type { FetchTopVideos } from "@/app/community/dashboard/charts/ContentSection";
+import { BrandTopVideos } from "./BrandTopVideosSection";
+import type { FetchTopVideos } from "./BrandTopVideosSection";
 import { CostPerDownloadTile } from "./CostPerDownloadTile";
 import { TopCreatorsSection } from "./TopCreatorsSection";
 import type { FetchTopCreators } from "./TopCreatorsSection";
@@ -285,11 +286,13 @@ export default function BrandDashboardPage() {
         </div>
       </div>
 
-      {/* Hero KPI row (visual 16) — eager, recharts-free. The shared HeroKpiRow
-          labels the money KPI "Earnings"; for a brand this is accrued spend on
-          creators (same number, brand framing). `showCpm` appends the brand-only
-          CPM tile (Total Paid ÷ Views × 1000) — the community dashboard omits it. */}
-      <HeroKpiRow hero={data.hero} showCpm />
+      {/* Hero KPI row (visual 16) — eager, recharts-free. `hideEarnings`
+          drops the shared "Earnings" tile: on a brand dashboard that number is
+          the brand's SPEND (owner: "it doesn't make sense for this to be
+          here") — it lives as Total Paid on the creators table + payments
+          page instead. `showCpm` appends the brand-only CPM tile (Total Paid
+          ÷ Views × 1000) — the community dashboard omits both flags. */}
+      <HeroKpiRow hero={data.hero} showCpm hideEarnings />
 
       {/* Cost-per-download tile — Total Paid ÷ downloads for the period being
           viewed. BOTH sides are summed over the SAME calendar months the active
@@ -311,12 +314,19 @@ export default function BrandDashboardPage() {
         onWindowChange={setWindow}
         isRefreshing={isLoading}
         variant="brand"
-        onFetchTopVideos={fetchTopVideos}
       />
 
-      {/* Top Creators — ranked by views for a Day/Week/Month/Custom range
-          (mirrors the Top Videos controls). Brand-scoped via /api/brand/top-creators. */}
-      <TopCreatorsSection fetchTopCreators={fetchTopCreators} />
+      {/* Top Videos + Top Creators — SIDE-BY-SIDE at half width with compact
+          rows (owner request). Both own their Day/Week/Month/Custom range tabs
+          + "Show more" pagination; they stack on smaller screens. items-start
+          keeps each card its natural height (ranges change row counts). */}
+      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
+        <BrandTopVideos
+          initialVideos={data.content.topVideos}
+          fetchTopVideos={fetchTopVideos}
+        />
+        <TopCreatorsSection fetchTopCreators={fetchTopCreators} />
+      </div>
 
       {/* Creators table (videos · views · campaigns · earnings). The community
           dashboard adds a "Brands" column, but a brand dashboard is scoped to

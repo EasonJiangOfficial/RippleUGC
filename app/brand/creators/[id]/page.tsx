@@ -34,6 +34,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { CreatorCadenceSection } from "@/components/charts/CreatorCadenceSection";
 import { CreatorPaymentCustomizeCard } from "@/components/brand/CreatorPaymentCustomizeCard";
 import { CreatorPayoutInfoCard } from "@/components/brand/CreatorPayoutInfoCard";
+import { BrandVideoMatchingSection } from "@/components/brand/BrandVideoMatchingSection";
 import { useToast } from "@/lib/toast-context";
 
 interface CreatorDetail {
@@ -139,6 +140,10 @@ export default function BrandCreatorDetailPage({
   const toast = useToast();
   const [data, setData] = useState<CreatorResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  // Bumped after every match/unmatch in the Video Matching panel — remounts
+  // the grouping-dependent sections (earnings breakdown, cadence dedup) so
+  // they refetch against the new UnifiedVideo state.
+  const [matchVersion, setMatchVersion] = useState(0);
 
   const loadDetail = useCallback(async () => {
     setLoading(true);
@@ -239,8 +244,18 @@ export default function BrandCreatorDetailPage({
           (base pay / CPM / view bonuses, each independently inheritable). */}
       <CreatorPaymentCustomizeCard creatorId={creatorId} />
 
-      {/* Earnings by Video — breakdown + match/unmatch controls */}
-      <CreatorVideoBreakdown creatorId={creatorId} />
+      {/* Earnings by Video — breakdown + match/unmatch controls. Keyed on
+          matchVersion so a grouping change in the Video Matching panel below
+          refetches the breakdown (group membership drives best-platform pay). */}
+      <CreatorVideoBreakdown key={`breakdown-${matchVersion}`} creatorId={creatorId} />
+
+      {/* Video Matching — the creator-grade cross-platform match panel,
+          scoped to this brand's campaign + this creator. Orthogonal to the
+          payout Match/Unmatch toggle above (excludeFromEarnings). */}
+      <BrandVideoMatchingSection
+        creatorId={creatorId}
+        onChanged={() => setMatchVersion((v) => v + 1)}
+      />
 
       {/* Compact Stat Strip */}
       <div className="surface-card p-0 overflow-hidden">
@@ -368,8 +383,9 @@ export default function BrandCreatorDetailPage({
       {/* Posting cadence — calendar heatmap ↔ bars toggle, week/month rollups,
           and a date-filtered video list. Self-contained (fetches its own
           per-creator cadence data, scoped to this brand). Supersedes the old
-          standalone Post-Frequency bar card; the bars live behind the toggle. */}
-      <CreatorCadenceSection creatorId={creatorId} />
+          standalone Post-Frequency bar card; the bars live behind the toggle.
+          Keyed on matchVersion — the video list dedups by UnifiedVideo group. */}
+      <CreatorCadenceSection key={`cadence-${matchVersion}`} creatorId={creatorId} />
 
       {/* Top Videos */}
       <GlassCard>

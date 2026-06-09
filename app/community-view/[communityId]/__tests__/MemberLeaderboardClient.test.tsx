@@ -136,6 +136,8 @@ function sampleDashboard(): MemberDashboardData {
           comments: 80,
           creatorId: "creator-a",
           creatorName: "Alice",
+          username: "alice_ig",
+          creatorEmail: null,
           postedAt: "2026-01-08T00:00:00.000Z",
         },
       ],

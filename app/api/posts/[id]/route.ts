@@ -87,6 +87,20 @@ const patchSchema = z.object({
       }),
     )
     .optional(),
+  // Per-account Instagram settings keyed by connectedAccountId. Same shape
+  // POST /api/posts accepts. OPTIONAL for every INSTAGRAM accountId — unlike
+  // TikTok/YouTube there are no required IG fields; a missing entry simply
+  // publishes a normal reel. trialReel=true publishes as an IG Trial Reel
+  // (non-followers first) with the given graduation strategy.
+  instagramSettings: z
+    .record(
+      z.string(),
+      z.object({
+        trialReel: z.boolean(),
+        trialReelType: z.enum(["manual", "performance"]),
+      }),
+    )
+    .optional(),
   // Manual status override from the Stages planner view. Only allows
   // moving between user-controllable states — never PUBLISHED /
   // PUBLISHING / FAILED (the worker owns those). SCHEDULED is the
@@ -717,7 +731,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     );
   }
 
-  const { description, hashtags, script, scheduledAt, videoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls, sortOrder, postNow, tiktokSettings, youtubeSettings, campaignId: nextCampaignId } = parsed.data;
+  const { description, hashtags, script, scheduledAt, videoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls, sortOrder, postNow, tiktokSettings, youtubeSettings, instagramSettings, campaignId: nextCampaignId } = parsed.data;
 
   // Determine the OTHER fields the caller is also trying to change. The
   // editable-statuses guard is BYPASSED only when the request is
@@ -749,6 +763,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     nextCampaignId !== undefined ||
     tiktokSettings !== undefined ||
     youtubeSettings !== undefined ||
+    instagramSettings !== undefined ||
     (manualPostUrls !== undefined && creativePhase === undefined);
 
   // Tutorial-post guard: tutorial rows must never be converted into real
@@ -1135,11 +1150,46 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     // back. youtubeCategoryId is carried through here too (it was silently
     // dropped on this path before — the settings-only path already persisted
     // it), so direct-YouTube publishes keep the caller's category.
+    // Bugbot (Medium): an accounts-only PATCH (no `instagramSettings` in the
+    // body — e.g. the planner's "Save accounts") deletes + recreates targets
+    // and silently DROPPED `igTrialReelType`, demoting a scheduled Trial Reel
+    // to a normal reel. Load the existing per-account flags so they carry
+    // over when the caller expresses no opinion for that account.
+    const existingIgTrialByAccount = new Map(
+      (
+        await prisma.postTarget.findMany({
+          where: {
+            scheduledPostId: id,
+            connectedAccount: { platform: "INSTAGRAM" },
+          },
+          select: { connectedAccountId: true, igTrialReelType: true },
+        })
+      ).map((t) => [t.connectedAccountId, t.igTrialReelType]),
+    );
+
     const targetRows = ownedAccounts.map((account) => {
       const tiktok =
         account.platform === "TIKTOK" ? tiktokSettingsMap[account.id] : null;
       const youtube =
         account.platform === "YOUTUBE" ? youtubeSettingsMap[account.id] : null;
+      // Instagram Trial Reels — read for INSTAGRAM accounts only so a
+      // crafted body keying instagramSettings by a TikTok/YouTube id is
+      // ignored. An EXPLICIT entry is authoritative (trialReel=false clears);
+      // NO entry for the account = no opinion → carry the existing target's
+      // flag across the delete/recreate (Bugbot). Mirrors POST /api/posts for
+      // explicit entries and the settings-only path's only-entries-present
+      // semantics for absent ones.
+      const instagram =
+        account.platform === "INSTAGRAM"
+          ? instagramSettings?.[account.id]
+          : null;
+      const igTrialReelType = instagram
+        ? instagram.trialReel
+          ? instagram.trialReelType
+          : null
+        : account.platform === "INSTAGRAM"
+          ? (existingIgTrialByAccount.get(account.id) ?? null)
+          : null;
       return {
         scheduledPostId: id,
         connectedAccountId: account.id,
@@ -1164,6 +1214,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
                 : {}),
             }
           : {}),
+        ...(igTrialReelType ? { igTrialReelType } : {}),
       };
     });
 
@@ -1178,15 +1229,19 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   }
 
   // Settings-only update path. When the caller sends tiktokSettings /
-  // youtubeSettings WITHOUT changing accounts (postToAccountIds undefined),
-  // update the per-target compliance fields in place on the EXISTING
-  // PostTarget rows. This is what lets the planner edit a scheduled post's
-  // TikTok/YouTube settings (privacy, made-for-kids, title, etc.) after the
-  // initial schedule, as long as the post hasn't started publishing yet.
+  // youtubeSettings / instagramSettings WITHOUT changing accounts
+  // (postToAccountIds undefined), update the per-target settings in place on
+  // the EXISTING PostTarget rows. This is what lets the planner edit a
+  // scheduled post's TikTok/YouTube/Instagram settings (privacy,
+  // made-for-kids, title, trial reel, etc.) after the initial schedule, as
+  // long as the post hasn't started publishing yet.
   // The editable-statuses gate above already restricts this to
   // SCHEDULED / FAILED / PENDING_APPROVAL / REJECTED, so a PUBLISHING or
   // PUBLISHED post 409s before reaching here.
-  if (!postToAccountIds && (tiktokSettings || youtubeSettings)) {
+  if (
+    !postToAccountIds &&
+    (tiktokSettings || youtubeSettings || instagramSettings)
+  ) {
     const targets = await prisma.postTarget.findMany({
       where: { scheduledPostId: id },
       include: {
@@ -1231,6 +1286,21 @@ export async function PATCH(req: NextRequest, { params }: Params) {
             youtubePrivacy: yt.privacy,
             youtubeMadeForKids: yt.madeForKids,
             ...(yt.categoryId ? { youtubeCategoryId: yt.categoryId } : {}),
+          },
+        });
+      }
+
+      // Instagram Trial Reels — settings-only edit on a not-yet-published
+      // target. trialReel=false explicitly CLEARS the column (back to a
+      // normal reel); trialReel=true writes the graduation strategy. Only
+      // INSTAGRAM targets are touched, so an entry keyed by a TikTok/
+      // YouTube accountId is ignored.
+      const ig = instagramSettings?.[t.connectedAccountId];
+      if (t.connectedAccount.platform === "INSTAGRAM" && ig) {
+        await prisma.postTarget.update({
+          where: { id: t.id },
+          data: {
+            igTrialReelType: ig.trialReel ? ig.trialReelType : null,
           },
         });
       }

@@ -27,6 +27,8 @@ const mockPrisma = vi.hoisted(() => ({
   brandMembership: { findMany: vi.fn() },
   user: { findMany: vi.fn(), findUnique: vi.fn() },
   platformPost: { findMany: vi.fn() },
+  // Account-handle lookup for the page slice (TopCreator.accounts).
+  connectedAccount: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 vi.mock("@/lib/resolve-image", () => ({
@@ -71,10 +73,11 @@ beforeEach(() => {
     { creatorId: "creator-b" },
   ]);
   mockPrisma.user.findMany.mockResolvedValue([
-    { id: "creator-a", name: "Alice", image: "a.jpg" },
-    { id: "creator-b", name: "Bob", image: null },
+    { id: "creator-a", name: "Alice", email: "alice@ex.com", image: "a.jpg" },
+    { id: "creator-b", name: "Bob", email: "bob@ex.com", image: null },
   ]);
   mockPrisma.platformPost.findMany.mockResolvedValue([]);
+  mockPrisma.connectedAccount.findMany.mockResolvedValue([]);
 });
 
 describe("GET /api/brand/top-creators · auth", () => {

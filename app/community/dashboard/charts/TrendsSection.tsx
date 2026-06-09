@@ -10,6 +10,7 @@
  * `./chart-kit`. Every chart is `ResponsiveContainer`-wrapped with themed axes,
  * tooltips, and empty states. Earnings are read-only METRICS (leader path).
  */
+import { useState } from "react";
 import type { ReactNode } from "react";
 import {
   AreaChart,
@@ -30,7 +31,10 @@ import {
   CalendarDays,
   DollarSign,
   UserPlus,
+  Grid3x3,
+  BarChart3,
 } from "lucide-react";
+import { PostingCadenceCalendar } from "@/components/charts/PostingCadenceCalendar";
 import type { TrendsData } from "@/lib/community/dashboard-types";
 import {
   ChartCard,
@@ -55,6 +59,15 @@ interface TrendsSectionProps {
   trends: TrendsData;
   /** Section-scoped control rendered on the heading (the 30d/90d window toggle). */
   windowControl?: ReactNode;
+  /**
+   * BRAND-only: drop the "Earnings over time" card. On a brand dashboard that
+   * series is the brand's own accrued SPEND — owner: "It doesn't make sense
+   * for the brand to see earnings over time. They're tracking the creators,
+   * not themselves." Per-creator money lives on the creators table/payments
+   * surfaces. The community dashboard never sets this (member earnings over
+   * time ARE the coaching story there).
+   */
+  hideEarnings?: boolean;
 }
 
 function windowLabel(window: TrendsData["window"]): string {
@@ -66,9 +79,20 @@ function allZero(values: number[]): boolean {
   return values.every((v) => !v);
 }
 
-export function TrendsSection({ trends, windowControl }: TrendsSectionProps) {
+export function TrendsSection({
+  trends,
+  windowControl,
+  hideEarnings = false,
+}: TrendsSectionProps) {
   const { window, viewsByPlatform, cadence, earnings, newMembers } = trends;
   const span = windowLabel(window);
+  // Cadence card view — GitHub-style calendar heatmap (default; reads cadence
+  // at a glance) ↔ the original posts-per-day bars. Same toggle as the brand
+  // creator-detail cadence section (owner: "there should be a calendar option
+  // on here instead of just bars").
+  const [cadenceView, setCadenceView] = useState<"calendar" | "bars">(
+    "calendar",
+  );
 
   const viewsData = viewsByPlatform.map((p) => ({
     ...p,
@@ -208,19 +232,67 @@ export function TrendsSection({ trends, windowControl }: TrendsSectionProps) {
         )}
       </ChartCard>
 
-      {/* 3-up: cadence · earnings · new members. */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        {/* (2) Posting cadence. */}
+      {/* 3-up: cadence · earnings · new members. Brand hides the earnings
+          card (its own spend isn't a trend it tracks here) → 2-up so the row
+          stays balanced. */}
+      <div
+        className={`grid grid-cols-1 gap-4 ${
+          hideEarnings ? "lg:grid-cols-2" : "lg:grid-cols-3"
+        }`}
+      >
+        {/* (2) Posting cadence — calendar heatmap (default) ↔ bars toggle.
+            The calendar is the same GitHub-style component the brand
+            creator-detail page uses; the original bar chart stays one click
+            away behind the toggle. */}
         <ChartCard
           title="Posting cadence"
           subtitle={`Posts per day · ${span}`}
           icon={CalendarDays}
           accent="var(--chart-videos)"
-          height={220}
+          height={cadenceView === "calendar" ? "auto" : 220}
           delay={0.1}
+          action={
+            <div
+              role="group"
+              aria-label="Cadence view"
+              className="flex items-center gap-1 rounded-lg surface-secondary p-0.5"
+            >
+              <button
+                type="button"
+                aria-pressed={cadenceView === "calendar"}
+                onClick={() => setCadenceView("calendar")}
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                  cadenceView === "calendar"
+                    ? "bg-[var(--surface)] text-themed shadow-sm"
+                    : "text-themed-muted hover:text-themed"
+                }`}
+              >
+                <Grid3x3 className="h-3.5 w-3.5" /> Calendar
+              </button>
+              <button
+                type="button"
+                aria-pressed={cadenceView === "bars"}
+                onClick={() => setCadenceView("bars")}
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                  cadenceView === "bars"
+                    ? "bg-[var(--surface)] text-themed shadow-sm"
+                    : "text-themed-muted hover:text-themed"
+                }`}
+              >
+                <BarChart3 className="h-3.5 w-3.5" /> Bars
+              </button>
+            </div>
+          }
         >
           {cadenceEmpty ? (
             <ChartEmpty icon={CalendarDays} message="No posts in this window" />
+          ) : cadenceView === "calendar" ? (
+            <PostingCadenceCalendar
+              // CadencePoint { date, posts } → CadenceDay { date, count }.
+              // The series is already continuous + zero-seeded per UTC day.
+              days={cadence.map((p) => ({ date: p.date, count: p.posts }))}
+              totalPosts={cadence.reduce((sum, p) => sum + p.posts, 0)}
+            />
           ) : (
             <ResponsiveContainer width="100%" height="100%">
               <BarChart
@@ -265,7 +337,9 @@ export function TrendsSection({ trends, windowControl }: TrendsSectionProps) {
           )}
         </ChartCard>
 
-        {/* (3) Earnings over time (leader-only). */}
+        {/* (3) Earnings over time (community-leader only — a brand hides it,
+            see hideEarnings). */}
+        {!hideEarnings && (
         <ChartCard
           title="Earnings over time"
           subtitle={`Accrued per day · ${span}`}
@@ -336,6 +410,7 @@ export function TrendsSection({ trends, windowControl }: TrendsSectionProps) {
             </ResponsiveContainer>
           )}
         </ChartCard>
+        )}
 
         {/* (4) New members over time. */}
         <ChartCard
