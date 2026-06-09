@@ -162,16 +162,25 @@ export type ReconcileResult =
 /**
  * Resolve a downgrade: KEEP the given campaign ids, ARCHIVE the rest.
  *
+ * GATED on the user ACTUALLY being over their effective plan cap. Reconcile is
+ * a *downgrade* operation — archiving active campaigns + stamping `DOWNGRADE`
+ * is only legitimate when `activeCount > campaignLimit`. A user who is at/under
+ * the cap has nothing to reconcile; running it anyway would let them archive
+ * (and falsely DOWNGRADE-stamp) their own active campaigns with no real
+ * downgrade event, so we reject that as a no-op (audit: reconcile-not-gated).
+ *
  * Validates that:
+ *   - the user is over their effective cap (else `notNeeded`, no archiving);
  *   - every id in `keepIds` is one of the user's OWN ACTIVE campaigns
  *     (no archiving someone else's, no double-counting an already-archived id);
  *   - the kept count does NOT exceed the new plan cap (can't keep 5 on Pro);
+ *   - the kept count is NOT *below* the cap either — a downgrade archives only
+ *     the overflow, so the user must keep exactly the plan-allowed count. An
+ *     empty (or short) `keepIds` would over-archive past what the downgrade
+ *     requires, so we reject it.
  *
  * then archives every active campaign NOT in `keepIds`, stamping
  * `archiveReason = DOWNGRADE` so re-upgrade can auto-restore them.
- *
- * Idempotent-ish: if the user is already at/under the cap this still succeeds
- * (archives nothing) so a double-submit can't error.
  */
 export async function reconcileDowngrade(
   userId: string,
@@ -185,7 +194,26 @@ export async function reconcileDowngrade(
   // Dedup defensively — a client could send the same id twice.
   const uniqueKeep = Array.from(new Set(keepIds));
 
-  if (campaignLimit !== Infinity && uniqueKeep.length > campaignLimit) {
+  // Load the user's ACTIVE campaigns — the only ones eligible to keep/archive.
+  const active = await db.campaign.findMany({
+    where: activeCampaignWhere(userId),
+    select: { id: true },
+  });
+  const activeIds = new Set(active.map((c) => c.id));
+  const activeCount = active.length;
+
+  // GATE: only over-cap users may reconcile. ADMIN/unlimited and any user
+  // at/under the cap have no downgrade to resolve — reject without archiving so
+  // a signed-in user can't archive (+ DOWNGRADE-stamp) their campaigns at will.
+  if (campaignLimit === Infinity || activeCount <= campaignLimit) {
+    return {
+      ok: false,
+      error:
+        "You're within your plan's campaign limit — there's nothing to reconcile.",
+    };
+  }
+
+  if (uniqueKeep.length > campaignLimit) {
     return {
       ok: false,
       error: `You can keep at most ${campaignLimit} campaign${
@@ -194,12 +222,17 @@ export async function reconcileDowngrade(
     };
   }
 
-  // Load the user's ACTIVE campaigns — the only ones eligible to keep/archive.
-  const active = await db.campaign.findMany({
-    where: activeCampaignWhere(userId),
-    select: { id: true },
-  });
-  const activeIds = new Set(active.map((c) => c.id));
+  // A downgrade archives ONLY the overflow above the cap — never more. The user
+  // must keep the full plan-allowed count; keeping fewer (e.g. an empty keepIds)
+  // would archive campaigns the downgrade doesn't require dropped. Reject it.
+  if (uniqueKeep.length < campaignLimit) {
+    return {
+      ok: false,
+      error: `You must keep ${campaignLimit} campaign${
+        campaignLimit === 1 ? "" : "s"
+      } on this plan. You selected ${uniqueKeep.length}.`,
+    };
+  }
 
   // Every keep id must be a real active campaign of THIS user.
   const invalid = uniqueKeep.filter((id) => !activeIds.has(id));

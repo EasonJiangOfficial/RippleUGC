@@ -265,6 +265,14 @@ vi.mock("@/lib/prisma", () => {
 });
 
 // ─── Mock dependent libs ─────────────────────────────────────────────────────
+// The accept route now gates new-campaign creation on the plan cap. This flow
+// test isn't about the cap (it's about invite → membership → creators list), so
+// always-allow. Dedicated cap-gating coverage lives in
+// app/api/invites/[token]/accept/__tests__/cap-gating.test.ts.
+vi.mock("@/lib/plan", () => ({
+  canCreateCampaign: vi.fn(async () => ({ allowed: true })),
+}));
+
 const mockSendBrandInviteEmail = vi.hoisted(() =>
   vi.fn(async (..._args: unknown[]) => ({ id: "email-sent" }))
 );

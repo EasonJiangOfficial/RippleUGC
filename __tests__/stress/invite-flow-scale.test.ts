@@ -236,6 +236,12 @@ vi.mock("@/lib/prisma", () => {
 vi.mock("@/lib/brand-invite-email", () => ({
   sendBrandInviteEmail: vi.fn(async () => ({ id: "email-sent" })),
 }));
+// The accept route now plan-cap-gates new-campaign creation; this stress test
+// exercises concurrency, not the cap, so always-allow. Cap coverage lives in
+// app/api/invites/[token]/accept/__tests__/cap-gating.test.ts.
+vi.mock("@/lib/plan", () => ({
+  canCreateCampaign: vi.fn(async () => ({ allowed: true })),
+}));
 vi.mock("@/lib/storage", () => ({
   createSignedDownloadUrl: vi.fn(async () => "https://signed.example/x"),
   getPublicUrl: vi.fn(() => "https://public.example/x"),

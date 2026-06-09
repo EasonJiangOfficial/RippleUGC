@@ -46,6 +46,16 @@ vi.mock("@prisma/client", () => ({
 // ── Mock side-effect services ──────────────────────────────────────────────
 const mockAutoAdd = vi.hoisted(() => vi.fn());
 const mockCreateNotification = vi.hoisted(() => vi.fn());
+// The accept route plan-cap-gates new-campaign creation. Default to allow;
+// individual tests override to exercise the over-cap rejection.
+type LimitCheck = { allowed: boolean; reason?: string };
+const mockCanCreateCampaign = vi.hoisted(() =>
+  vi.fn(async (_userId: string): Promise<LimitCheck> => ({ allowed: true })),
+);
+
+vi.mock("@/lib/plan", () => ({
+  canCreateCampaign: (userId: string) => mockCanCreateCampaign(userId),
+}));
 
 vi.mock("@/lib/brand-inspiration", () => ({
   autoAddBrandCreatorsAsInspirationSources: (...args: unknown[]) =>
@@ -202,6 +212,8 @@ describe("POST /api/invites/[token]/accept", () => {
     });
     mockCreateNotification.mockResolvedValue(undefined);
     mockAutoAdd.mockResolvedValue(undefined);
+    // clearAllMocks wipes the hoisted default impl — restore allow-by-default.
+    mockCanCreateCampaign.mockResolvedValue({ allowed: true });
   });
 
   function postReq() {
@@ -256,6 +268,39 @@ describe("POST /api/invites/[token]/accept", () => {
         type: "BRAND_INVITE_ACCEPTED",
       }),
     );
+  });
+
+  it("rejects with 403 (no campaign created, invite NOT claimed) when over the plan cap", async () => {
+    // Regression: a soft-archived same-name campaign makes the active-only
+    // findFirst return null, so the route would create a NEW active campaign.
+    // That create must honor the same plan cap POST /api/campaigns enforces.
+    mockPrisma.campaign.findFirst.mockResolvedValue(null);
+    mockCanCreateCampaign.mockResolvedValue({
+      allowed: false,
+      reason: "Campaign limit reached (1 max). Delete a campaign to create a new one.",
+    });
+
+    const res = await POST(postReq(), ctx("tok_valid_abcd"));
+    const json = await res.json();
+
+    expect(res.status).toBe(403);
+    expect(json.upgradeRequired).toBe(true);
+    expect(json.error).toMatch(/limit reached/i);
+    // No active campaign created and the invite is left PENDING (not claimed).
+    expect(mockPrisma.campaign.create).not.toHaveBeenCalled();
+    expect(mockPrisma.brandInvite.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.brandMembership.upsert).not.toHaveBeenCalled();
+    expect(mockCanCreateCampaign).toHaveBeenCalledWith("creator-1");
+  });
+
+  it("does NOT cap-check when re-linking an existing ACTIVE same-name campaign", async () => {
+    mockPrisma.campaign.findFirst.mockResolvedValue({ id: "existing-camp" });
+    mockPrisma.campaign.update.mockResolvedValue({ id: "existing-camp" });
+
+    const res = await POST(postReq(), ctx("tok_valid_abcd"));
+    expect(res.status).toBe(200);
+    expect(mockCanCreateCampaign).not.toHaveBeenCalled();
+    expect(mockPrisma.campaign.create).not.toHaveBeenCalled();
   });
 
   it("returns 401 when unauthenticated", async () => {

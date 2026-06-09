@@ -9,9 +9,14 @@
  *
  * POST /api/campaigns/reconcile
  *   Body: { keepIds: string[] }
- *   Keeps the selected campaigns (up to the new cap) and ARCHIVES the rest.
- *   Server-authoritative: validates ownership + the cap, so a tampered client
- *   can't keep more than the plan allows or archive someone else's campaign.
+ *   Keeps the selected campaigns (exactly the new cap) and ARCHIVES the rest.
+ *   Server-authoritative: `reconcileDowngrade` requires the user to actually be
+ *   OVER their effective plan cap (a real downgrade) before archiving anything,
+ *   and validates ownership + that the kept count equals the plan cap — so a
+ *   tampered or curious client can't archive (+ falsely DOWNGRADE-stamp) their
+ *   own active campaigns while under the limit, keep more than the plan allows,
+ *   over-archive past the overflow, or touch someone else's campaign. Any of
+ *   those is rejected with a 400 and no write.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";

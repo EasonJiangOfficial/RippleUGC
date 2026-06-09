@@ -7,6 +7,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { canCreateCampaign } from "@/lib/plan";
 import { autoAddBrandCreatorsAsInspirationSources } from "@/lib/brand-inspiration";
 import { createNotification } from "@/lib/notification-service";
 
@@ -108,6 +109,21 @@ export async function POST(
       creatorId,
     );
   } else {
+    // Creating a brand-linked campaign adds a NEW active campaign to the
+    // creator's list, which counts toward their plan cap exactly like
+    // POST /api/campaigns (canCreateCampaign counts every non-archived
+    // campaign, brand-linked or not). Without this gate, a creator who already
+    // has a SOFT-ARCHIVED same-name campaign falls through the active-only name
+    // lookup above and creates an UNGATED active campaign, pushing their active
+    // count past the cap. Enforce the same cap POST /api/campaigns uses.
+    const planCheck = await canCreateCampaign(creatorId);
+    if (!planCheck.allowed) {
+      return NextResponse.json(
+        { error: planCheck.reason, upgradeRequired: true },
+        { status: 403 },
+      );
+    }
+
     const newCampaign = await prisma.campaign.create({
       data: {
         userId: creatorId,

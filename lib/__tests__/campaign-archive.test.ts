@@ -154,6 +154,9 @@ describe("reconcileDowngrade — keep N, archive the rest", () => {
 
   it("rejects keeping MORE than the plan cap", async () => {
     db.user.findUnique.mockResolvedValue(FREE_USER); // cap 1
+    // Over cap (2 active > 1) so the over-cap gate passes; the keep-too-many
+    // check is what rejects here.
+    db.campaign.findMany.mockResolvedValue([{ id: "c1" }, { id: "c2" }]);
     const result = await reconcileDowngrade("u1", ["c1", "c2"], asDb(db));
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toMatch(/at most 1 campaign/i);
@@ -162,8 +165,19 @@ describe("reconcileDowngrade — keep N, archive the rest", () => {
 
   it("rejects a keep id that is not one of the user's active campaigns", async () => {
     db.user.findUnique.mockResolvedValue(PRO_USER); // cap 3
-    db.campaign.findMany.mockResolvedValue([{ id: "c1" }, { id: "c2" }]);
-    const result = await reconcileDowngrade("u1", ["c1", "ghost"], asDb(db));
+    // 4 active > cap 3 so the over-cap gate passes; "ghost" is then rejected as
+    // not one of the user's active campaigns.
+    db.campaign.findMany.mockResolvedValue([
+      { id: "c1" },
+      { id: "c2" },
+      { id: "c3" },
+      { id: "c4" },
+    ]);
+    const result = await reconcileDowngrade(
+      "u1",
+      ["c1", "c2", "ghost"],
+      asDb(db),
+    );
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toMatch(/invalid or already archived/i);
     expect(db.campaign.updateMany).not.toHaveBeenCalled();
@@ -173,19 +187,81 @@ describe("reconcileDowngrade — keep N, archive the rest", () => {
     db.user.findUnique.mockResolvedValue(FREE_USER); // cap 1
     db.campaign.findMany.mockResolvedValue([{ id: "c1" }, { id: "c2" }]);
     db.campaign.updateMany.mockResolvedValue({ count: 1 });
-    // ["c1","c1"] dedups to ["c1"] (1 ≤ cap 1) and archives c2.
+    // ["c1","c1"] dedups to ["c1"] (== cap 1) and archives c2. (2 active > cap 1
+    // so reconcile is legitimately needed.)
     const result = await reconcileDowngrade("u1", ["c1", "c1"], asDb(db));
     expect(result).toEqual({ ok: true, archivedCount: 1, keptCount: 1 });
   });
 
-  it("archives nothing when already at/under the cap (idempotent)", async () => {
+  it("rejects (no-op) when the user is NOT over the cap — nothing to reconcile", async () => {
+    // 2 active on PRO (cap 3): under cap, so reconcile must NOT archive and must
+    // NOT stamp DOWNGRADE. Any signed-in user could otherwise self-archive.
     db.user.findUnique.mockResolvedValue(PRO_USER); // cap 3
     db.campaign.findMany.mockResolvedValue([{ id: "c1" }, { id: "c2" }]);
     const result = await reconcileDowngrade("u1", ["c1", "c2"], asDb(db));
-    expect(result).toEqual({ ok: true, archivedCount: 0, keptCount: 2 });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toMatch(/nothing to reconcile/i);
     expect(db.campaign.updateMany).not.toHaveBeenCalled();
-    // Nothing archived → no folders paused.
     expect(db.driveWatchFolder.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("rejects (no-op) exactly AT the cap (boundary, not over)", async () => {
+    db.user.findUnique.mockResolvedValue(PRO_USER); // cap 3
+    db.campaign.findMany.mockResolvedValue([
+      { id: "c1" },
+      { id: "c2" },
+      { id: "c3" },
+    ]);
+    const result = await reconcileDowngrade(
+      "u1",
+      ["c1", "c2", "c3"],
+      asDb(db),
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toMatch(/nothing to reconcile/i);
+    expect(db.campaign.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("never archives for ADMIN/unlimited (no cap to be over)", async () => {
+    db.user.findUnique.mockResolvedValue(ADMIN_USER); // unlimited
+    db.campaign.findMany.mockResolvedValue([{ id: "c1" }, { id: "c2" }]);
+    const result = await reconcileDowngrade("u1", ["c1"], asDb(db));
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toMatch(/nothing to reconcile/i);
+    expect(db.campaign.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("rejects over-archiving: empty keepIds while over cap (must keep the cap)", async () => {
+    // 3 active on FREE (cap 1): reconcile is needed, but keepIds=[] would
+    // archive ALL 3 — more than the downgrade requires (must keep 1). Reject.
+    db.user.findUnique.mockResolvedValue(FREE_USER); // cap 1
+    db.campaign.findMany.mockResolvedValue([
+      { id: "c1" },
+      { id: "c2" },
+      { id: "c3" },
+    ]);
+    const result = await reconcileDowngrade("u1", [], asDb(db));
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toMatch(/must keep 1 campaign/i);
+    expect(db.campaign.updateMany).not.toHaveBeenCalled();
+    expect(db.driveWatchFolder.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("rejects over-archiving: keeping fewer than the cap while over cap", async () => {
+    // 5 active on MAX (cap 7)? No — pick PRO cap 3 with 5 active. Keeping only 1
+    // would archive 4, but the downgrade only requires archiving 2 (5 → 3).
+    db.user.findUnique.mockResolvedValue(PRO_USER); // cap 3
+    db.campaign.findMany.mockResolvedValue([
+      { id: "c1" },
+      { id: "c2" },
+      { id: "c3" },
+      { id: "c4" },
+      { id: "c5" },
+    ]);
+    const result = await reconcileDowngrade("u1", ["c1"], asDb(db));
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toMatch(/must keep 3 campaigns/i);
+    expect(db.campaign.updateMany).not.toHaveBeenCalled();
   });
 
   it("pauses the drive-watch folders of every archived campaign (in the tx)", async () => {

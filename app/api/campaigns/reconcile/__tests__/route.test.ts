@@ -127,6 +127,32 @@ describe("POST /api/campaigns/reconcile", () => {
     expect(json.error).toMatch(/at most 1 campaign/i);
   });
 
+  it("returns 400 (no-op) when the user is NOT over the cap — nothing to reconcile", async () => {
+    // The service gates on the user actually being over their effective cap.
+    // A signed-in, under-cap user must not be able to archive (+ DOWNGRADE-stamp)
+    // their own campaigns by calling this endpoint.
+    reconcileDowngradeMock.mockResolvedValue({
+      ok: false,
+      error:
+        "You're within your plan's campaign limit — there's nothing to reconcile.",
+    });
+    const res = await POST(postReq({ keepIds: ["c1", "c2"] }));
+    const json = await res.json();
+    expect(res.status).toBe(400);
+    expect(json.error).toMatch(/nothing to reconcile/i);
+  });
+
+  it("returns 400 (no-op) when keepIds is empty while over cap — can't over-archive", async () => {
+    reconcileDowngradeMock.mockResolvedValue({
+      ok: false,
+      error: "You must keep 1 campaign on this plan. You selected 0.",
+    });
+    const res = await POST(postReq({ keepIds: [] }));
+    const json = await res.json();
+    expect(res.status).toBe(400);
+    expect(json.error).toMatch(/must keep 1 campaign/i);
+  });
+
   it("rejects a malformed body (keepIds not an array)", async () => {
     const res = await POST(postReq({ keepIds: "c1" }));
     expect(res.status).toBe(400);

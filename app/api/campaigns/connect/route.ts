@@ -6,6 +6,7 @@ import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { canCreateCampaign } from "@/lib/plan";
 import { autoAddBrandCreatorsAsInspirationSources } from "@/lib/brand-inspiration";
 import { toNumOrNull } from "@/lib/money";
 
@@ -114,6 +115,19 @@ export async function POST(req: NextRequest) {
       // Serialize the Decimal paymentPerVideo to a plain number (audit P1-8).
       campaign: { ...updated, paymentPerVideo: toNumOrNull(updated.paymentPerVideo) },
     });
+  }
+
+  // Creating a brand-linked campaign adds a NEW active campaign that counts
+  // toward the creator's plan cap exactly like POST /api/campaigns. Without this
+  // gate, a creator with a SOFT-ARCHIVED same-name campaign falls through the
+  // active-only name lookup above and creates an UNGATED active campaign,
+  // exceeding the cap. Enforce the same cap POST /api/campaigns uses.
+  const planCheck = await canCreateCampaign(userId!);
+  if (!planCheck.allowed) {
+    return NextResponse.json(
+      { error: planCheck.reason, upgradeRequired: true },
+      { status: 403 }
+    );
   }
 
   // Create a new campaign for the creator linked to the brand
