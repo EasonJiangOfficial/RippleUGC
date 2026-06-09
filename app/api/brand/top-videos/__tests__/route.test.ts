@@ -177,6 +177,73 @@ describe("GET /api/brand/top-videos · range param", () => {
     // end-of-day inclusive
     expect(where.postedAt.lte.toISOString()).toBe("2026-01-31T23:59:59.999Z");
   });
+
+  it("a same-day custom range (start === end) is valid (one-day window)", async () => {
+    const res = await GET(req("?range=custom&start=2026-01-05&end=2026-01-05"));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.range).toBe("custom");
+    const where = mockPrisma.platformPost.findMany.mock.calls[0][0].where;
+    expect(where.postedAt.gte.toISOString()).toBe("2026-01-05T00:00:00.000Z");
+    expect(where.postedAt.lte.toISOString()).toBe("2026-01-05T23:59:59.999Z");
+  });
+});
+
+describe("GET /api/brand/top-videos · custom range validation", () => {
+  // A custom range with a missing/non-ISO/NaN or inverted bound must 400 BEFORE
+  // any PlatformPost read — otherwise it would silently degrade to a one-sided
+  // or all-time broad in-memory scan.
+  it("rejects a custom range with BOTH bounds missing (400, no broad read)", async () => {
+    const res = await GET(req("?range=custom"));
+    const body = await res.json();
+    expect(res.status).toBe(400);
+    expect(body.error).toMatch(/start and end/i);
+    expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
+  });
+
+  it("rejects a custom range missing only `end` (400, no broad read)", async () => {
+    const res = await GET(req("?range=custom&start=2026-01-01"));
+    expect(res.status).toBe(400);
+    expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
+  });
+
+  it("rejects a custom range missing only `start` (400, no broad read)", async () => {
+    const res = await GET(req("?range=custom&end=2026-01-31"));
+    expect(res.status).toBe(400);
+    expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
+  });
+
+  it("rejects a non-ISO / NaN bound (400, no broad read)", async () => {
+    const res = await GET(req("?range=custom&start=not-a-date&end=2026-01-31"));
+    expect(res.status).toBe(400);
+    expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
+  });
+
+  it("rejects an inverted range where start > end (400, no broad read)", async () => {
+    const res = await GET(req("?range=custom&start=2026-02-01&end=2026-01-01"));
+    const body = await res.json();
+    expect(res.status).toBe(400);
+    expect(body.error).toMatch(/start on or before end/i);
+    expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
+  });
+
+  it("a valid custom range (start < end) aggregates normally (200)", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePost({ id: "p1", userId: "creator-a", views: 1000 }),
+    ]);
+    const res = await GET(req("?range=custom&start=2026-01-01&end=2026-01-31"));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.range).toBe("custom");
+    expect(body.videos[0].platformPostId).toBe("p1");
+    expect(mockPrisma.platformPost.findMany).toHaveBeenCalledOnce();
+  });
+
+  it("non-custom ranges never trigger the custom validation (all-time 200)", async () => {
+    const res = await GET(req("?range=all"));
+    expect(res.status).toBe(200);
+    expect(mockPrisma.platformPost.findMany).toHaveBeenCalledOnce();
+  });
 });
 
 describe("GET /api/brand/top-videos · pagination param", () => {

@@ -483,6 +483,19 @@ export async function aggregateTopVideos(
         connectedAccount: { select: { userId: true } },
         unifiedVideoLink: { select: { unifiedVideoId: true } },
       },
+      // Deterministic physical order so the de-dup loop's representative
+      // selection (which replaces only on STRICTLY greater views) is STABLE
+      // across requests. Without it Postgres may return equal-view rows in a
+      // different physical order each call, shifting the ranked list and making
+      // offset pagination skip/repeat videos near "Show more" page boundaries.
+      // Mirrors the final ranked tie-break in `rankDedupedVideos`; the trailing
+      // `id` (PlatformPost PK, globally unique) guarantees a TOTAL order so the
+      // row sequence is fully reproducible across page requests.
+      orderBy: [
+        { viewCount: "desc" },
+        { postedAt: "desc" },
+        { id: "asc" },
+      ],
     })
   ).map((p) => ({
     platformPostId: p.platformPostId,

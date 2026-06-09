@@ -156,6 +156,21 @@ describe("aggregateTopVideos · query shape + scoping", () => {
     const where = mockPrisma.platformPost.findMany.mock.calls[0][0].where;
     expect(where.postedAt).toBeUndefined();
   });
+
+  it("orders the row read deterministically (views desc, postedAt desc, id asc) so paging is stable", async () => {
+    // Without a fixed orderBy the de-dup loop's representative pick (it replaces
+    // only on STRICTLY greater views) depends on Postgres physical row order,
+    // shifting the ranked list between page requests → offset pagination could
+    // skip/repeat videos near a "Show more" boundary. Pin the orderBy so the
+    // row sequence — and thus the paged order — is reproducible.
+    await aggregateTopVideos(["solo"], IDENTS, { range: "all" }, "brand-z");
+    const orderBy = mockPrisma.platformPost.findMany.mock.calls[0][0].orderBy;
+    expect(orderBy).toEqual([
+      { viewCount: "desc" },
+      { postedAt: "desc" },
+      { id: "asc" },
+    ]);
+  });
 });
 
 // ───────────────────────── aggregateTopVideos · ranking ─────────────────────
@@ -296,6 +311,46 @@ describe("aggregateTopVideos · pagination", () => {
     );
     expect(page.videos).toHaveLength(TOP_VIDEOS_MAX_LIMIT);
     expect(page.nextOffset).toBe(TOP_VIDEOS_MAX_LIMIT);
+  });
+
+  it("equal-view ties across a page boundary: page1+page2 cover every video, no skip/repeat", async () => {
+    // 6 videos all tied on views. The DB returns them in the deterministic
+    // orderBy contract (views desc, postedAt desc, id asc); paging the SAME
+    // ranked list must partition it cleanly. Newest postedAt sorts first, so the
+    // expected ranked order is v5,v4,v3,v2,v1,v0 (descending postedAt).
+    const tied = Array.from({ length: 6 }, (_, i) =>
+      post({
+        id: `v${i}`,
+        viewCount: 500,
+        postedAt: new Date(2026, 0, 1 + i), // v0 oldest … v5 newest
+        userId: "solo",
+      }),
+    );
+    // The orderBy guarantees this physical order on every call; mirror it here.
+    const ordered = [...tied].sort(
+      (a, b) => b.postedAt.getTime() - a.postedAt.getTime(),
+    );
+    mockPrisma.platformPost.findMany.mockResolvedValue(ordered);
+
+    const page1 = await aggregateTopVideos(
+      ["solo"],
+      IDENTS,
+      { range: "all", offset: 0, limit: 3 },
+      "brand-z",
+    );
+    const page2 = await aggregateTopVideos(
+      ["solo"],
+      IDENTS,
+      { range: "all", offset: page1.nextOffset ?? 0, limit: 3 },
+      "brand-z",
+    );
+
+    expect(page1.videos.map((v) => v.platformPostId)).toEqual(["v5", "v4", "v3"]);
+    expect(page2.videos.map((v) => v.platformPostId)).toEqual(["v2", "v1", "v0"]);
+    // Union is the full set with no overlap or gap.
+    const seen = [...page1.videos, ...page2.videos].map((v) => v.platformPostId);
+    expect(new Set(seen).size).toBe(6);
+    expect(page2.nextOffset).toBeNull();
   });
 
   it("pagination is over DE-DUPED videos, not raw rows", async () => {

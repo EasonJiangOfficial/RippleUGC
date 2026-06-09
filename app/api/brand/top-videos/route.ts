@@ -66,6 +66,27 @@ export async function GET(req: NextRequest) {
   const start = params.get("start");
   const end = params.get("end");
 
+  // Custom range MUST carry a well-formed, non-inverted window. Without this
+  // guard a missing/non-ISO/NaN bound silently degrades to a one-sided or no-op
+  // filter, and an inverted range (start > end) reads as a broad/all-time
+  // in-memory scan — so reject it with 400 BEFORE aggregating. A same-day pick
+  // (start === end) is VALID: the resolver extends `end` to end-of-day, so it
+  // is a real one-day window, not an empty one. (Non-custom ranges resolve
+  // their window from `now` and are unaffected.)
+  if (range === "custom") {
+    const startMs = start ? Date.parse(start) : NaN;
+    const endMs = end ? Date.parse(end) : NaN;
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || startMs > endMs) {
+      return NextResponse.json(
+        {
+          error:
+            "Custom range requires valid start and end dates with start on or before end",
+        },
+        { status: 400 },
+      );
+    }
+  }
+
   // Parse + clamp pagination (NaN → defaults; out-of-range → bounds).
   const rawOffset = Number(params.get("offset"));
   const offset = Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0;
