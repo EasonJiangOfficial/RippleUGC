@@ -26,14 +26,18 @@ import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
 /**
  * GET /api/brand/team — list team members for the brand. Any team member
- * (owner or manager) may view the roster.
+ * (owner or manager) may view the roster. `viewerRole` is the CALLER's
+ * server-resolved role — the page gates its invite/role-change/remove
+ * controls on it (Bugbot: gating on `session.role === "BRAND"` hid the
+ * controls from a delegated OWNER team member, who the mutation routes'
+ * `requireBrandOwner` legitimately allows). Mirrors /api/community/team.
  */
 export async function GET() {
-  const { brandId, error } = await requireBrandSession();
+  const { brandId, teamRole, error } = await requireBrandSession();
   if (error) return error;
 
   const team = await listTeam(brandId!);
-  return NextResponse.json({ team, brandId });
+  return NextResponse.json({ team, brandId, viewerRole: teamRole });
 }
 
 const inviteSchema = z.object({

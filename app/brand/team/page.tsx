@@ -31,11 +31,17 @@ export default function BrandTeamPage() {
   const [inviteWarning, setInviteWarning] = useState("");
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [changingRoleId, setChangingRoleId] = useState<string | null>(null);
+  // SERVER-resolved viewer role from GET /api/brand/team — the owner-only
+  // controls gate on THIS, not on `session.role === "BRAND"` (Bugbot: a
+  // delegated OWNER team member has a CREATOR session role, and the mutation
+  // routes' requireBrandOwner legitimately allow them — the UI must match the
+  // API's authority, like CommunityLeadersCard's viewerRole pattern).
+  const [viewerRole, setViewerRole] = useState<string | null>(null);
 
   const currentUserRole = session?.user
     ? (session.user as { role?: string }).role
     : null;
-  const isBrandOwner = currentUserRole === "BRAND";
+  const isBrandOwner = currentUserRole === "BRAND" || viewerRole === "OWNER";
 
   const loadTeam = useCallback(async () => {
     try {
@@ -43,6 +49,7 @@ export default function BrandTeamPage() {
       if (res.ok) {
         const data = await res.json();
         setTeam(data.team);
+        setViewerRole(data.viewerRole ?? null);
       }
     } catch {
       // ignore

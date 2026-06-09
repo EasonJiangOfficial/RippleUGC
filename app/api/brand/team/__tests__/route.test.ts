@@ -277,6 +277,18 @@ describe("GET /api/brand/team", () => {
     const body = await res.json();
     expect(body.brandId).toBe(BRAND_ID);
     expect(mocks.listTeam).toHaveBeenCalledWith(BRAND_ID);
+    // The page gates its owner-only controls on the SERVER-resolved viewer
+    // role (Bugbot: gating on session.role === "BRAND" hid the controls from
+    // a delegated OWNER member). A MANAGER must read back MANAGER.
+    expect(body.viewerRole).toBe("MANAGER");
+  });
+
+  it("returns viewerRole OWNER for the org account itself", async () => {
+    authedOwner();
+    mocks.listTeam.mockResolvedValue([]);
+    const res = await GET();
+    const body = await res.json();
+    expect(body.viewerRole).toBe("OWNER");
   });
 
   it("401s unauthenticated", async () => {
