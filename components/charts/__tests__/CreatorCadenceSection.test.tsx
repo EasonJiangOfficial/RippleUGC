@@ -184,7 +184,7 @@ describe("CreatorCadenceSection — date filter", () => {
     // Selecting "Pick a day" triggers a refetch (preset → day); wait for the
     // section to re-render before the native date input appears.
     const picker = (await screen.findByLabelText(
-      "Pick a day",
+      "Pick a day (UTC)",
     )) as HTMLInputElement;
     expect(picker).toBeTruthy();
     fireEvent.change(picker, { target: { value: "2026-06-08" } });

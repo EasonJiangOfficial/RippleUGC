@@ -410,6 +410,25 @@ export function MemberLeaderboardClient({
     fetchData(window);
   }, [fetchData, window]);
 
+  // The trend toggle drives off the LOADED window (`dashboard.trends.window`),
+  // which can diverge from the requested `window` state after a FAILED toggle
+  // (the failed request leaves `window` on its target while the data — and so
+  // the toggle — still shows the last-loaded window). When the user re-clicks,
+  // the chart hands us the SAME value already in `window`; a bare `setWindow`
+  // would be a no-op (React bails on identical state) so the effect would never
+  // refetch and the error could never clear. Detect that case and refetch
+  // directly so a re-click always retries.
+  const handleWindowChange = useCallback(
+    (next: DashboardWindow) => {
+      if (next === window) {
+        fetchData(next);
+      } else {
+        setWindow(next);
+      }
+    },
+    [window, fetchData],
+  );
+
   const leaderboard = useMemo(() => data?.leaderboard ?? [], [data]);
 
   if (isLoading && !data) {
@@ -529,7 +548,7 @@ export function MemberLeaderboardClient({
           // while the charts/subtitles still show the old series — they stay in
           // sync because both come from `dashboard.trends`.
           window={dashboard.trends.window}
-          onWindowChange={setWindow}
+          onWindowChange={handleWindowChange}
           isRefreshing={isLoading}
         />
       )}
