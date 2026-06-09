@@ -37,15 +37,16 @@ export const PRICING: Record<"pro" | "max", TierDisplayPrice> = {
  *   ~$40 (a realistic entry UGC rate).
  *
  * Base volume = (campaigns/brands on the plan) × 3 videos/brand/day, capped
- * at the plan's daily post limit. Yields ~$1,000 (Free) / $3,000 (Pro) /
- * $7,000 (Max) per month. All figures are rough, "up to" estimates.
+ * at the plan's daily post limit. Yields roughly $500 (Free) / $1,500 (Pro) /
+ * $5,000 (Max) per month. All figures are rough, conservative "up to" estimates
+ * — payPerVideo kept deliberately low so the headline isn't over-promising.
  */
 export const EARNINGS_ASSUMPTIONS = {
   videosPerBrandPerDay: 3,
   filmMinutesPerVideo: 54,
   /** Upload + warm-up + cross-posting time RippleUGC removes per video. */
   minutesSavedPerVideo: 15,
-  payPerVideo: 40,
+  payPerVideo: 20,
   daysPerMonth: 30,
 } as const;
 
