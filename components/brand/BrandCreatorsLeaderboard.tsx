@@ -1,0 +1,409 @@
+"use client";
+
+/**
+ * BrandCreatorsLeaderboard — the single combined creators table on
+ * /brand/creators. It merges what used to be TWO separate cards:
+ *
+ *   1. "Program performance" / Leaderboard — creators ranked by total views.
+ *   2. "View as a creator" — the per-creator read-only impersonation action.
+ *
+ * into ONE leaderboard-style table where each row is a creator showing their
+ * rank + full per-creator metric COLUMNS (accounts, videos, views, avg
+ * views/video, total paid) AND a "View as" action button.
+ *
+ * Client-safe: imports only React / lucide / framer-motion + the client-safe
+ * chart-kit formatters (which themselves import ONLY client-safe types, never
+ * the `@/lib/community` server barrel). The impersonation start stays in the
+ * page (`onViewAs`) so the security/endpoint is untouched — this component only
+ * renders the button and delegates the click.
+ *
+ * Ranking: by total views (desc); ties broken by videoCount then earlier
+ * join-date — identical ordering to the old program-leaderboard. The rank
+ * badge always reflects that canonical views ranking. The column headers are
+ * additionally sortable (the old leaderboard offered a re-sortable view); the
+ * "Rank" column resets to the canonical views ranking.
+ */
+import { useMemo, useState } from "react";
+import Link from "next/link";
+import { motion } from "framer-motion";
+import {
+  Eye,
+  Video,
+  Users,
+  DollarSign,
+  TrendingUp,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
+} from "lucide-react";
+import { Button } from "@/components/ui/Button";
+import { fmtCompact, fmtCurrency } from "@/app/community/dashboard/charts/chart-kit";
+
+/**
+ * Minimal per-creator shape this table renders. Mirrors the `CreatorSummary`
+ * returned by GET /api/brand/creators (kept structurally compatible so the page
+ * can pass its `creators` straight through).
+ */
+export interface BrandLeaderboardCreator {
+  id: string;
+  name: string | null;
+  email: string;
+  image: string | null;
+  username: string | null;
+  totalViews: number;
+  videoCount: number;
+  connectedAccountCount: number;
+  platforms: string[];
+  totalPaid: number;
+  joinedAt: string;
+}
+
+type SortKey =
+  | "rank"
+  | "accounts"
+  | "videos"
+  | "views"
+  | "avgViews"
+  | "paid";
+
+interface Props {
+  creators: BrandLeaderboardCreator[];
+  /** Whether the brand-side earnings column should be shown. Brand-facing
+   *  page already surfaced Total Paid on the leaderboard, so default true. */
+  showEarnings?: boolean;
+  /** Creator currently mid-impersonation (button shows a spinner). */
+  viewingAs: string | null;
+  /** Delegate the actual impersonation start to the page (keeps the
+   *  POST /api/brand/impersonate/[creatorId] flow + security untouched). */
+  onViewAs: (creatorId: string) => void;
+}
+
+/** avg views per posted video (0 when the creator has no videos). */
+function avgViewsPerVideo(c: BrandLeaderboardCreator): number {
+  return c.videoCount > 0 ? Math.round(c.totalViews / c.videoCount) : 0;
+}
+
+/**
+ * Canonical program ranking — by total views desc, ties broken by videoCount
+ * then earlier join-date. Matches the old program-leaderboard ordering so the
+ * rank badge a creator sees is stable regardless of column sort.
+ */
+function rankCreators(
+  creators: BrandLeaderboardCreator[],
+): Array<BrandLeaderboardCreator & { rank: number }> {
+  return [...creators]
+    .sort((a, b) => {
+      if (b.totalViews !== a.totalViews) return b.totalViews - a.totalViews;
+      if (b.videoCount !== a.videoCount) return b.videoCount - a.videoCount;
+      const aJoin = new Date(a.joinedAt).getTime();
+      const bJoin = new Date(b.joinedAt).getTime();
+      return aJoin - bJoin;
+    })
+    .map((c, i) => ({ ...c, rank: i + 1 }));
+}
+
+function RankBadge({ rank }: { rank: number }) {
+  if (rank === 1)
+    return (
+      <span className="text-lg" title="1st" role="img" aria-label="rank 1">
+        🥇
+      </span>
+    );
+  if (rank === 2)
+    return (
+      <span className="text-lg" title="2nd" role="img" aria-label="rank 2">
+        🥈
+      </span>
+    );
+  if (rank === 3)
+    return (
+      <span className="text-lg" title="3rd" role="img" aria-label="rank 3">
+        🥉
+      </span>
+    );
+  return (
+    <span className="inline-flex h-7 w-7 items-center justify-center rounded-full surface-secondary text-xs font-bold text-themed-muted">
+      {rank}
+    </span>
+  );
+}
+
+function SortHeader({
+  label,
+  sortKey,
+  active,
+  direction,
+  align = "left",
+  onSort,
+}: {
+  label: string;
+  sortKey: SortKey;
+  active: boolean;
+  direction: "asc" | "desc";
+  align?: "left" | "right";
+  onSort: (k: SortKey) => void;
+}) {
+  const Icon = !active ? ArrowUpDown : direction === "asc" ? ArrowUp : ArrowDown;
+  return (
+    <th
+      className={`px-4 py-3 text-xs font-medium uppercase tracking-wide text-themed-dim ${
+        align === "right" ? "text-right" : "text-left"
+      }`}
+      aria-sort={active ? (direction === "asc" ? "ascending" : "descending") : "none"}
+    >
+      <button
+        type="button"
+        onClick={() => onSort(sortKey)}
+        className={`group inline-flex items-center gap-1 transition-colors hover:text-themed ${
+          align === "right" ? "flex-row-reverse" : ""
+        } ${active ? "text-themed" : ""}`}
+      >
+        {label}
+        <Icon
+          className={`h-3 w-3 ${
+            active ? "text-themed-muted" : "text-themed-dim opacity-0 group-hover:opacity-100"
+          }`}
+        />
+      </button>
+    </th>
+  );
+}
+
+export function BrandCreatorsLeaderboard({
+  creators,
+  showEarnings = true,
+  viewingAs,
+  onViewAs,
+}: Props) {
+  // Default sort = canonical rank (views ranking, ascending rank = best first).
+  // Both fields live in ONE state object so a single atomic updater can derive
+  // the next direction from the current sort — robust to React's batching and
+  // StrictMode double-invocation of updater functions.
+  const [sort, setSort] = useState<{ key: SortKey; direction: "asc" | "desc" }>(
+    { key: "rank", direction: "asc" },
+  );
+  const sortKey = sort.key;
+  const direction = sort.direction;
+
+  const ranked = useMemo(() => rankCreators(creators), [creators]);
+
+  const sorted = useMemo(() => {
+    const rows = [...ranked];
+    const dir = direction === "asc" ? 1 : -1;
+    const value = (
+      c: BrandLeaderboardCreator & { rank: number },
+    ): number => {
+      switch (sortKey) {
+        case "rank":
+          return c.rank;
+        case "accounts":
+          return c.connectedAccountCount;
+        case "videos":
+          return c.videoCount;
+        case "views":
+          return c.totalViews;
+        case "avgViews":
+          return avgViewsPerVideo(c);
+        case "paid":
+          return c.totalPaid;
+        default:
+          return c.rank;
+      }
+    };
+    rows.sort((a, b) => {
+      const diff = value(a) - value(b);
+      if (diff !== 0) return diff * dir;
+      // Stable tie-break on canonical rank so ordering never flickers.
+      return a.rank - b.rank;
+    });
+    return rows;
+  }, [ranked, sortKey, direction]);
+
+  const onSort = (key: SortKey) => {
+    // Single atomic updater so back-to-back clicks (and React's batching) always
+    // derive the next direction from the latest committed sort, never a stale
+    // render closure.
+    setSort((prev) => {
+      if (prev.key === key) {
+        return { key, direction: prev.direction === "asc" ? "desc" : "asc" };
+      }
+      // New column: rank reads best-first ascending; metrics read highest-first.
+      return { key, direction: key === "rank" ? "asc" : "desc" };
+    });
+  };
+
+  // Column count drives the min-width so the table scrolls horizontally on
+  // small screens rather than crushing the metric columns.
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.35, ease: "easeOut" }}
+      className="surface-card relative p-6"
+    >
+      <p className="mb-4 text-sm text-themed-muted">
+        Every creator in your program, ranked by total views. Open a member&apos;s
+        dashboard in a read-only session with{" "}
+        <span className="font-medium text-themed">View as</span> — you can browse
+        but not change anything; exit anytime from the banner.
+      </p>
+      <div className="-mx-6 overflow-x-auto">
+        <table className="w-full min-w-[860px]">
+          <thead>
+            <tr className="border-b border-themed">
+              <SortHeader
+                label="Rank"
+                sortKey="rank"
+                active={sortKey === "rank"}
+                direction={direction}
+                onSort={onSort}
+              />
+              <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-themed-dim">
+                Creator
+              </th>
+              <SortHeader
+                label="Accounts"
+                sortKey="accounts"
+                active={sortKey === "accounts"}
+                direction={direction}
+                onSort={onSort}
+              />
+              <SortHeader
+                label="Videos"
+                sortKey="videos"
+                active={sortKey === "videos"}
+                direction={direction}
+                onSort={onSort}
+              />
+              <SortHeader
+                label="Views"
+                sortKey="views"
+                active={sortKey === "views"}
+                direction={direction}
+                onSort={onSort}
+              />
+              <SortHeader
+                label="Avg / Video"
+                sortKey="avgViews"
+                active={sortKey === "avgViews"}
+                direction={direction}
+                onSort={onSort}
+              />
+              {showEarnings && (
+                <SortHeader
+                  label="Total Paid"
+                  sortKey="paid"
+                  active={sortKey === "paid"}
+                  direction={direction}
+                  onSort={onSort}
+                />
+              )}
+              <th className="px-4 py-3 text-right text-xs font-medium uppercase tracking-wide text-themed-dim">
+                Actions
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {sorted.map((c) => (
+              <tr
+                key={c.id}
+                className="border-b border-themed transition-colors last:border-0 hover:bg-[var(--surface-hover)]"
+              >
+                {/* Rank */}
+                <td className="px-4 py-3">
+                  <RankBadge rank={c.rank} />
+                </td>
+
+                {/* Creator (avatar + name/email + platform handles) */}
+                <td className="px-4 py-3 text-sm">
+                  <div className="flex items-center gap-3">
+                    {c.image ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={c.image}
+                        alt={c.name ?? "Creator"}
+                        className="h-8 w-8 rounded-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-8 w-8 items-center justify-center rounded-full surface-secondary text-xs font-bold text-themed-muted">
+                        {(c.name ?? c.email ?? "?")[0]?.toUpperCase()}
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <Link
+                        href={`/brand/creators/${c.id}`}
+                        className="block truncate font-medium text-themed hover:text-emerald-600 hover:underline"
+                      >
+                        {c.name ?? "Unknown Creator"}
+                      </Link>
+                      <span className="block truncate text-xs text-themed-dim">
+                        {c.username ? `@${c.username}` : c.email}
+                      </span>
+                    </div>
+                  </div>
+                </td>
+
+                {/* Accounts */}
+                <td className="px-4 py-3 text-sm text-themed-muted tabular-nums">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Users className="h-3.5 w-3.5 text-themed-dim" />
+                    {c.connectedAccountCount}
+                  </span>
+                </td>
+
+                {/* Videos */}
+                <td className="px-4 py-3 text-sm text-themed-muted tabular-nums">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Video className="h-3.5 w-3.5 text-themed-dim" />
+                    {c.videoCount.toLocaleString()}
+                  </span>
+                </td>
+
+                {/* Views */}
+                <td className="px-4 py-3 text-sm font-semibold text-themed tabular-nums">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Eye className="h-3.5 w-3.5 text-themed-dim" />
+                    {fmtCompact(c.totalViews)}
+                  </span>
+                </td>
+
+                {/* Avg views / video */}
+                <td className="px-4 py-3 text-sm text-themed-muted tabular-nums">
+                  <span className="inline-flex items-center gap-1.5">
+                    <TrendingUp className="h-3.5 w-3.5 text-themed-dim" />
+                    {fmtCompact(avgViewsPerVideo(c))}
+                  </span>
+                </td>
+
+                {/* Total Paid (brand-facing — earnings allowed here) */}
+                {showEarnings && (
+                  <td className="px-4 py-3 text-sm text-themed tabular-nums">
+                    <span className="inline-flex items-center gap-1.5">
+                      <DollarSign className="h-3.5 w-3.5 text-emerald-500" />
+                      {fmtCurrency(c.totalPaid)}
+                    </span>
+                  </td>
+                )}
+
+                {/* View-as action — identical impersonation start as before. */}
+                <td className="px-4 py-3 text-right">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="border border-themed"
+                    isLoading={viewingAs === c.id}
+                    disabled={viewingAs !== null}
+                    onClick={() => onViewAs(c.id)}
+                  >
+                    <Eye className="mr-1.5 h-3.5 w-3.5" />
+                    View as
+                  </Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </motion.div>
+  );
+}
