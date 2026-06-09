@@ -20,6 +20,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import {
   Users,
@@ -96,6 +97,7 @@ function formatCurrency(n: number): string {
 }
 
 export default function BrandDashboardPage() {
+  const router = useRouter();
   const [data, setData] = useState<DashboardData | null>(null);
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(true);
@@ -105,6 +107,11 @@ export default function BrandDashboardPage() {
   // Monotonic request id so a slow earlier window fetch can't overwrite a newer
   // one (rapid 30d↔90d toggling): only the latest request applies its result.
   const requestIdRef = useRef(0);
+  // Where the latest mousedown landed on a creators-table row — lets the
+  // row-click handler tell a plain click from the click that ENDS a
+  // text-selection drag (the browser clears the old selection on mousedown,
+  // so onClick's getSelection() alone reads empty — Bugbot).
+  const pressOriginRef = useRef<{ x: number; y: number } | null>(null);
 
   const fetchData = useCallback(async (w: DashboardWindow) => {
     const reqId = ++requestIdRef.current;
@@ -383,7 +390,36 @@ export default function BrandDashboardPage() {
                   {sortedCreators.map((m) => (
                     <tr
                       key={m.creatorId}
-                      className="border-b border-themed last:border-0 hover:bg-[var(--surface-hover)] transition-colors"
+                      // Whole row → the creator's detail page (pointer
+                      // convenience). The name stays a real <Link> for keyboard
+                      // nav / cmd-click new-tab, so we don't add role/tabIndex
+                      // here (avoids a redundant second tab stop). Only a PLAIN
+                      // left-click navigates — modifier clicks (new-tab intent)
+                      // and press-drag-release (text selection, detected via
+                      // mousedown→click travel) are ignored. NOTE:
+                      // `document.getSelection()`, not `window.…` — `window` is
+                      // shadowed by the dashboard-window state in this scope.
+                      onMouseDown={(e) => {
+                        pressOriginRef.current = {
+                          x: e.clientX,
+                          y: e.clientY,
+                        };
+                      }}
+                      onClick={(e) => {
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
+                          return;
+                        const origin = pressOriginRef.current;
+                        if (
+                          origin &&
+                          (Math.abs(e.clientX - origin.x) > 5 ||
+                            Math.abs(e.clientY - origin.y) > 5)
+                        ) {
+                          return;
+                        }
+                        if (document.getSelection()?.toString()) return;
+                        router.push(`/brand/creators/${m.creatorId}`);
+                      }}
+                      className="cursor-pointer border-b border-themed last:border-0 hover:bg-[var(--surface-hover)] transition-colors"
                     >
                       <td className="px-4 py-3 text-sm">
                         <div className="flex items-center gap-3">
@@ -399,9 +435,13 @@ export default function BrandDashboardPage() {
                               {(m.name ?? "?")[0]?.toUpperCase()}
                             </div>
                           )}
-                          <span className="font-medium text-themed">
+                          <Link
+                            href={`/brand/creators/${m.creatorId}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="font-medium text-themed hover:text-blue-600 hover:underline dark:hover:text-blue-400"
+                          >
                             {m.name ?? "Unknown Creator"}
-                          </span>
+                          </Link>
                         </div>
                       </td>
                       <td className="px-4 py-3 text-sm text-themed-muted nums">
