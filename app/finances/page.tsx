@@ -720,7 +720,6 @@ export default function FinancesPage() {
               max={customEnd || undefined}
               placeholder="Start date"
               size="sm"
-              theme="light"
               dateOnly
               allowPast
             />
@@ -731,7 +730,6 @@ export default function FinancesPage() {
               min={customStart || undefined}
               placeholder="End date"
               size="sm"
-              theme="light"
               dateOnly
               allowPast
             />
