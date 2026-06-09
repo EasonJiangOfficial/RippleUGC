@@ -22,6 +22,7 @@ import {
   Video as VideoIcon,
   Instagram,
   Youtube,
+  Facebook,
   CheckCircle2,
   XCircle,
   AlertTriangle,
@@ -216,6 +217,9 @@ function PlatformGlyph({ platform, className }: { platform: string; className?: 
   }
   if (p === "youtube") {
     return <Youtube className={`${className ?? ""} text-red-500`} />;
+  }
+  if (p === "facebook") {
+    return <Facebook className={`${className ?? ""} text-[#1877F2]`} />;
   }
   return <TikTokIcon className={`${className ?? ""} fill-white`} />;
 }

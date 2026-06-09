@@ -59,7 +59,7 @@ import {
 import { format, parseISO } from "date-fns";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
-import { InstagramIcon, TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
+import { FacebookIcon, InstagramIcon, TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
 import { useToast } from "@/lib/toast-context";
 import { StatusPicker } from "@/components/posts/StatusPicker";
 import {
@@ -202,6 +202,8 @@ function PlatformGlyph({ platform }: { platform: string }) {
       return <TikTokIcon className={`${common} text-themed`} />;
     case "youtube":
       return <YouTubeIcon className={common} />;
+    case "facebook":
+      return <FacebookIcon className={`${common} text-[#1877F2]`} />;
     default:
       return (
         <span className="text-[10px] text-themed-dim uppercase">

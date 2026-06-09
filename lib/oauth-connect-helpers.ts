@@ -23,7 +23,10 @@
  */
 
 /** Canonical lowercase keys for every platform the Connect button supports. */
-export const PFM_MANAGED_PLATFORMS = ["instagram", "tiktok"] as const;
+// Facebook is PFM-managed: connect goes through PFM's hosted OAuth and the
+// post-connect reconcile + feed-scrape + matching phases all apply (Phase 1
+// has no FACEBOOK_DIRECT provider — see app/api/oauth/facebook/route.ts).
+export const PFM_MANAGED_PLATFORMS = ["instagram", "tiktok", "facebook"] as const;
 export const NON_PFM_PLATFORMS = ["youtube"] as const;
 export const SUPPORTED_PLATFORMS = [
   ...PFM_MANAGED_PLATFORMS,
@@ -40,6 +43,7 @@ export type SupportedPlatform = (typeof SUPPORTED_PLATFORMS)[number];
 export const PLATFORM_LABELS: Readonly<Record<SupportedPlatform, string>> = {
   instagram: "Instagram",
   tiktok: "TikTok",
+  facebook: "Facebook",
   youtube: "YouTube",
 };
 

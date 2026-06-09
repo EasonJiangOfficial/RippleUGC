@@ -20,6 +20,7 @@ UserAvatar → settings page → /api/user/avatar → S3
 /api/dashboard/instagram-insights → dashboard (Instagram (last 30 days) widget)
 /api/oauth/instagram → accounts (Connect Instagram button)
 /api/oauth/instagram/callback → accounts (popup return)
+/api/oauth/facebook → accounts (Connect Facebook button; PFM-only Phase 1, no direct provider) → PFM hosted OAuth → /api/oauth/post-for-me/callback → pfm-reconcile → ConnectedAccount(FACEBOOK) upsert
 /api/accounts/[id]/cookies → BatchLinkCookiesModal
 /api/accounts/[id]/auto-warmup → accounts, campaigns/[id]
 /api/accounts/[id]/proxy → accounts (ProxyConfigModal, PATCH encrypted save / DELETE clear)

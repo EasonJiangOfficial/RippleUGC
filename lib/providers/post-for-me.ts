@@ -24,7 +24,9 @@
  *     `platform_data.id` rather than a `status` enum + `platform_post_id`.
  *   - Feed items have platform-specific `metrics` shapes — IG uses
  *     `likes/comments/views/shares/saved`, TikTok consumer API uses
- *     `like_count/comment_count/share_count/view_count` (no saved exposed).
+ *     `like_count/comment_count/share_count/view_count` (no saved exposed),
+ *     Facebook uses FacebookPostMetricsDto (`video_views/media_views/
+ *     reactions_total/comments/shares` — no saved exposed).
  *   - Pagination: `meta.cursor` + `meta.has_more`, not `next_cursor`.
  *   - `SocialAccountDto` exposes `profile_photo_url` (not _picture_) and
  *     `user_id` (the platform's user ID — distinct from the PFM `sa_*`).
@@ -77,10 +79,15 @@ function pfmHeaders(): Record<string, string> {
   };
 }
 
-function platformSlug(platform: Platform): "instagram" | "tiktok" | "youtube" {
+function platformSlug(
+  platform: Platform,
+): "instagram" | "tiktok" | "youtube" | "facebook" {
   if (platform === "INSTAGRAM") return "instagram";
   if (platform === "TIKTOK") return "tiktok";
   if (platform === "YOUTUBE") return "youtube";
+  // Verified against PFM OpenAPI CreateSocialAccountDto.platform enum
+  // (api.postforme.dev/docs, fetched 2026-06-09): the slug is "facebook".
+  if (platform === "FACEBOOK") return "facebook";
   throw new Error(`POST_FOR_ME does not support platform ${platform}`);
 }
 
@@ -151,6 +158,24 @@ interface PfmYouTubeMetrics {
   shares?: number;
 }
 
+/**
+ * Facebook feed metrics — verified against PFM OpenAPI FacebookPostMetricsDto
+ * (fetched from https://api.postforme.dev/docs, 2026-06-09). The DTO is much
+ * larger (reach/retention/demographics); we only consume the four counters
+ * that map onto PlatformPost. `video_views` = 3s+ video views; `media_views`
+ * is the photo-or-video view counter used as a fallback. Likes are FB
+ * "reactions" — `reactions_total` preferred, `reactions_like` as fallback.
+ * There is no "saved" metric (same as TikTok/YouTube).
+ */
+interface PfmFacebookMetrics {
+  video_views?: number;
+  media_views?: number;
+  reactions_total?: number;
+  reactions_like?: number;
+  comments?: number;
+  shares?: number;
+}
+
 interface PfmMediaItem {
   url?: string;
   thumbnail_url?: string;
@@ -170,6 +195,7 @@ interface PfmFeedItem {
     | PfmTikTokMetrics
     | PfmTikTokBusinessMetrics
     | PfmYouTubeMetrics
+    | PfmFacebookMetrics
     | null;
 }
 
@@ -214,7 +240,8 @@ export const postForMeProvider: PostingProvider = {
     return (
       platform === "INSTAGRAM" ||
       platform === "TIKTOK" ||
-      platform === "YOUTUBE"
+      platform === "YOUTUBE" ||
+      platform === "FACEBOOK"
     );
   },
 
@@ -352,6 +379,17 @@ export const postForMeProvider: PostingProvider = {
         privacy_status: options.youtube.privacyStatus,
         made_for_kids: options.youtube.madeForKids,
       };
+    } else if (platform === "facebook") {
+      // Field names verified against PFM OpenAPI FacebookConfigurationDto
+      // (https://api.postforme.dev/docs, 2026-06-09): caption + placement
+      // ("reels" | "stories" | "timeline"). Ripple publishes vertical video
+      // → always Reels, mirroring the Instagram branch. Page selection is
+      // implied by the connected `sa_*` account — no per-post settings
+      // (like Instagram, unlike TikTok/YouTube).
+      platform_configurations.facebook = {
+        caption: options.caption,
+        placement: "reels",
+      };
     }
 
     const body = {
@@ -479,9 +517,12 @@ export const postForMeProvider: PostingProvider = {
         // generateHashes filters by mediaType IN ("VIDEO","REEL","REELS"),
         // so leaving this null would skip every PFM-synced row from
         // hashing → no UnifiedVideo grouping → double-counted videos.
-        // IG → REEL; TikTok + YouTube → VIDEO (both already in the filter).
+        // IG + Facebook → REEL (we publish FB Reels); TikTok + YouTube →
+        // VIDEO (all values already in the filter).
         const mediaType: string =
-          account.platform === "INSTAGRAM" ? "REEL" : "VIDEO";
+          account.platform === "INSTAGRAM" || account.platform === "FACEBOOK"
+            ? "REEL"
+            : "VIDEO";
 
         // ── Promote a Ripple phantom instead of creating a duplicate ──
         // If no native-id row exists yet AND this feed item matches a
@@ -865,6 +906,10 @@ async function fetchSocialAccountFeed(
  *
  * YouTube (verified against PFM OpenAPI YouTubePostMetricsDto, 2026-05-20)
  * uses views/likes/comments/shares — no "saved".
+ *
+ * Facebook (verified against PFM OpenAPI FacebookPostMetricsDto, 2026-06-09)
+ * uses video_views/media_views for views, reactions_total/reactions_like for
+ * likes, comments + shares verbatim — no "saved".
  */
 function normalizeMetrics(
   item: PfmFeedItem,
@@ -891,6 +936,19 @@ function normalizeMetrics(
     return {
       viewCount: m.views ?? 0,
       likeCount: m.likes ?? 0,
+      commentCount: m.comments ?? 0,
+      shareCount: m.shares ?? 0,
+      savedCount: 0,
+    };
+  }
+  if (platform === "FACEBOOK") {
+    // FacebookPostMetricsDto: `video_views` (3s+ views) is the canonical
+    // video counter; `media_views` covers the photo-or-video counter as a
+    // fallback. Likes = FB reactions (`reactions_total`, falling back to
+    // `reactions_like`). No "saved" metric exists on FB.
+    return {
+      viewCount: m.video_views ?? m.media_views ?? 0,
+      likeCount: m.reactions_total ?? m.reactions_like ?? 0,
       commentCount: m.comments ?? 0,
       shareCount: m.shares ?? 0,
       savedCount: 0,

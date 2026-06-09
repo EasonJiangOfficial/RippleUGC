@@ -36,6 +36,10 @@ import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { guardBrandMatchingCreator } from "../../_guard";
 import { isUniqueConstraintViolation } from "../../_prisma-errors";
+import {
+  isMatchablePlatform,
+  unsupportedMatchPlatformMessage,
+} from "@/lib/matching/platforms";
 
 const schema = z.object({
   platformPostId: z.string().min(1),
@@ -117,6 +121,17 @@ export async function POST(req: NextRequest, { params }: Params) {
     return NextResponse.json(
       { error: "Platform post not found" },
       { status: 404 },
+    );
+  }
+
+  // Matching is an Instagram/TikTok/YouTube feature — a post on any other
+  // Platform enum value (e.g. FACEBOOK, which exists for publishing) is
+  // rejected with an explicit 400 instead of silently joining a group. Runs
+  // AFTER the ownership 404 so it never leaks a foreign post's existence.
+  if (!isMatchablePlatform(platformPost.platform)) {
+    return NextResponse.json(
+      { error: unsupportedMatchPlatformMessage(platformPost.platform) },
+      { status: 400 },
     );
   }
 

@@ -32,12 +32,17 @@ import {
 } from "@/lib/oauth-connect-helpers";
 
 describe("oauth-connect-helpers — platform constants", () => {
-  it("PFM-managed list covers Instagram and TikTok only", () => {
-    expect([...PFM_MANAGED_PLATFORMS].sort()).toEqual(["instagram", "tiktok"]);
+  it("PFM-managed list covers Instagram, TikTok and Facebook", () => {
+    expect([...PFM_MANAGED_PLATFORMS].sort()).toEqual([
+      "facebook",
+      "instagram",
+      "tiktok",
+    ]);
   });
 
   it("supported list includes YouTube alongside the PFM platforms", () => {
     expect([...SUPPORTED_PLATFORMS].sort()).toEqual([
+      "facebook",
       "instagram",
       "tiktok",
       "youtube",
@@ -56,6 +61,7 @@ describe("normalisePlatform", () => {
     expect(normalisePlatform("instagram")).toBe("instagram");
     expect(normalisePlatform("tiktok")).toBe("tiktok");
     expect(normalisePlatform("youtube")).toBe("youtube");
+    expect(normalisePlatform("facebook")).toBe("facebook");
   });
 
   it("is case-insensitive", () => {
@@ -71,7 +77,9 @@ describe("normalisePlatform", () => {
   });
 
   it("returns null for unrecognised, empty, or non-string input", () => {
-    expect(normalisePlatform("facebook")).toBeNull();
+    // (facebook became a supported platform in the FB integration — use a
+    // genuinely unsupported slug as the unknown example.)
+    expect(normalisePlatform("myspace")).toBeNull();
     expect(normalisePlatform("")).toBeNull();
     expect(normalisePlatform("   ")).toBeNull();
     expect(normalisePlatform(null)).toBeNull();
@@ -87,6 +95,7 @@ describe("resolvePlatformLabel", () => {
     expect(resolvePlatformLabel("instagram")).toBe("Instagram");
     expect(resolvePlatformLabel("tiktok")).toBe("TikTok");
     expect(resolvePlatformLabel("youtube")).toBe("YouTube");
+    expect(resolvePlatformLabel("facebook")).toBe("Facebook");
   });
 
   it("is case-insensitive (YouTube success toast must not say TikTok)", () => {
@@ -104,7 +113,7 @@ describe("resolvePlatformLabel", () => {
   it("falls back to a generic label for unknown / empty / null input", () => {
     // CRITICAL: regression guard — used to fall through to "TikTok" for any
     // unrecognised string, which mis-labelled YouTube success toasts.
-    expect(resolvePlatformLabel("facebook")).toBe(GENERIC_PLATFORM_LABEL);
+    expect(resolvePlatformLabel("myspace")).toBe(GENERIC_PLATFORM_LABEL);
     expect(resolvePlatformLabel("")).toBe(GENERIC_PLATFORM_LABEL);
     expect(resolvePlatformLabel(null)).toBe(GENERIC_PLATFORM_LABEL);
     expect(resolvePlatformLabel(undefined)).toBe(GENERIC_PLATFORM_LABEL);
@@ -113,9 +122,10 @@ describe("resolvePlatformLabel", () => {
 });
 
 describe("isPfmManaged", () => {
-  it("returns true for Instagram and TikTok", () => {
+  it("returns true for Instagram, TikTok and Facebook (all PFM-hosted connects)", () => {
     expect(isPfmManaged("instagram")).toBe(true);
     expect(isPfmManaged("tiktok")).toBe(true);
+    expect(isPfmManaged("facebook")).toBe(true);
   });
 
   it("returns false for YouTube (direct Prisma save, not PFM)", () => {
@@ -131,7 +141,7 @@ describe("isPfmManaged", () => {
   });
 
   it("returns false for unknown / empty / null input (no PFM polling on garbage)", () => {
-    expect(isPfmManaged("facebook")).toBe(false);
+    expect(isPfmManaged("myspace")).toBe(false);
     expect(isPfmManaged("")).toBe(false);
     expect(isPfmManaged(null)).toBe(false);
     expect(isPfmManaged(undefined)).toBe(false);

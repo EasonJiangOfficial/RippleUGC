@@ -1,0 +1,232 @@
+/**
+ * PFM webhook — Facebook account lifecycle events.
+ *
+ * The webhook's PLATFORM_SLUG_TO_ENUM map gained a `facebook` entry for the
+ * Phase-1 Facebook-via-PFM integration. These tests lock the contract:
+ *
+ *   - `social.account.created` with platform "facebook" binds a
+ *     ConnectedAccount row with platform FACEBOOK + provider POST_FOR_ME
+ *     (instant binding, no /accounts poll needed).
+ *   - A `disconnected` status event marks the existing FACEBOOK row
+ *     disconnected and never (re)creates one.
+ *   - An unknown slug is acked-and-skipped (not crashed, not bound).
+ *   - The shared-secret guard still rejects unauthenticated calls (401).
+ *
+ * Heavy collaborators (prisma / queue / provider sync / rate-limit) are
+ * mocked; `after` from next/server is stubbed to run callbacks inline so the
+ * background feed-sync path is exercised without a request scope.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { NextRequest } from "next/server";
+
+const mockUserFindUnique = vi.fn();
+const mockAccountUpsert = vi.fn();
+const mockAccountUpdateMany = vi.fn();
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    user: { findUnique: (...a: unknown[]) => mockUserFindUnique(...a) },
+    connectedAccount: {
+      upsert: (...a: unknown[]) => mockAccountUpsert(...a),
+      updateMany: (...a: unknown[]) => mockAccountUpdateMany(...a),
+    },
+  },
+}));
+
+vi.mock("@/lib/encrypt", () => ({
+  encrypt: (v: string) => `enc:${v}`,
+}));
+
+const mockMatchQueueAdd = vi.fn();
+vi.mock("@/lib/queue", () => ({
+  matchQueue: { add: (...a: unknown[]) => mockMatchQueueAdd(...a) },
+  matchJobId: (userId: string) => `match-${userId}`,
+}));
+
+const mockSyncPosts = vi.fn();
+vi.mock("@/lib/providers/post-for-me", () => ({
+  postForMeProvider: { syncPosts: (...a: unknown[]) => mockSyncPosts(...a) },
+}));
+
+vi.mock("@/lib/rate-limit", () => ({
+  checkRateLimit: vi.fn(async () => ({ allowed: true })),
+}));
+
+// `after()` requires a Next.js request scope — run callbacks inline so the
+// background sync + match-enqueue paths execute within the test.
+vi.mock("next/server", async () => {
+  const actual = await vi.importActual<typeof import("next/server")>(
+    "next/server",
+  );
+  return {
+    ...actual,
+    after: (cb: () => unknown) => {
+      void cb();
+    },
+  };
+});
+
+import { POST } from "@/app/api/webhooks/post-for-me/route";
+
+const SECRET = "whsec_test_secret";
+
+function makeRequest(
+  body: unknown,
+  secret: string | null = SECRET,
+): NextRequest {
+  return new NextRequest("https://app.example.com/api/webhooks/post-for-me", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      ...(secret ? { "post-for-me-webhook-secret": secret } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  process.env.POST_FOR_ME_WEBHOOK_SECRET = SECRET;
+  mockUserFindUnique.mockResolvedValue({ id: "user-1" });
+  mockAccountUpsert.mockResolvedValue({
+    id: "acc-fb-1",
+    platform: "FACEBOOK",
+  });
+  mockAccountUpdateMany.mockResolvedValue({ count: 1 });
+  mockSyncPosts.mockResolvedValue({ synced: 0, errors: 0 });
+  mockMatchQueueAdd.mockResolvedValue(undefined);
+});
+
+afterEach(() => {
+  delete process.env.POST_FOR_ME_WEBHOOK_SECRET;
+});
+
+describe("PFM webhook — Facebook account created", () => {
+  it("binds a FACEBOOK ConnectedAccount (provider POST_FOR_ME) from a facebook-slug event", async () => {
+    const res = await POST(
+      makeRequest({
+        event_type: "social.account.created",
+        data: {
+          id: "sa_fb_123",
+          platform: "facebook",
+          username: "My Page",
+          user_id: "fbpage_999",
+          external_id: "user-1",
+          status: "connected",
+        },
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(mockAccountUpsert).toHaveBeenCalledTimes(1);
+    const args = mockAccountUpsert.mock.calls[0][0] as {
+      where: {
+        userId_platform_platformUserId: {
+          userId: string;
+          platform: string;
+          platformUserId: string;
+        };
+      };
+      create: { platform: string; provider: string; providerAccountId: string };
+    };
+    expect(args.where.userId_platform_platformUserId).toEqual({
+      userId: "user-1",
+      platform: "FACEBOOK",
+      platformUserId: "fbpage_999",
+    });
+    expect(args.create.platform).toBe("FACEBOOK");
+    expect(args.create.provider).toBe("POST_FOR_ME");
+    expect(args.create.providerAccountId).toBe("sa_fb_123");
+  });
+
+  it("kicks the background feed sync + match enqueue for the bound account", async () => {
+    await POST(
+      makeRequest({
+        event_type: "social.account.created",
+        data: {
+          id: "sa_fb_123",
+          platform: "facebook",
+          username: "My Page",
+          user_id: "fbpage_999",
+          external_id: "user-1",
+          status: "connected",
+        },
+      }),
+    );
+
+    // after() is stubbed to run inline — flush its microtasks.
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mockSyncPosts).toHaveBeenCalledTimes(1);
+    expect(mockMatchQueueAdd).toHaveBeenCalledWith(
+      "match-after-webhook",
+      { userId: "user-1" },
+      { jobId: "match-user-1" },
+    );
+  });
+});
+
+describe("PFM webhook — Facebook account disconnected", () => {
+  it("marks the FACEBOOK row disconnected and never upserts", async () => {
+    const res = await POST(
+      makeRequest({
+        event_type: "social.account.updated",
+        data: {
+          id: "sa_fb_123",
+          platform: "facebook",
+          external_id: "user-1",
+          status: "disconnected",
+        },
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(mockAccountUpsert).not.toHaveBeenCalled();
+    expect(mockAccountUpdateMany).toHaveBeenCalledTimes(1);
+    const args = mockAccountUpdateMany.mock.calls[0][0] as {
+      where: { providerAccountId: string; provider: string };
+      data: { disconnectedAt: Date };
+    };
+    expect(args.where.providerAccountId).toBe("sa_fb_123");
+    expect(args.where.provider).toBe("POST_FOR_ME");
+    expect(args.data.disconnectedAt).toBeInstanceOf(Date);
+  });
+});
+
+describe("PFM webhook — guards", () => {
+  it("acks-and-skips an unknown platform slug (no bind, no crash)", async () => {
+    const res = await POST(
+      makeRequest({
+        event_type: "social.account.created",
+        data: {
+          id: "sa_x_1",
+          platform: "myspace",
+          external_id: "user-1",
+          status: "connected",
+        },
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { skipped?: string };
+    expect(json.skipped).toBe("missing fields");
+    expect(mockAccountUpsert).not.toHaveBeenCalled();
+  });
+
+  it("rejects a facebook event with a wrong shared secret (401)", async () => {
+    const res = await POST(
+      makeRequest(
+        {
+          event_type: "social.account.created",
+          data: {
+            id: "sa_fb_123",
+            platform: "facebook",
+            external_id: "user-1",
+          },
+        },
+        "whsec_wrong",
+      ),
+    );
+
+    expect(res.status).toBe(401);
+    expect(mockAccountUpsert).not.toHaveBeenCalled();
+  });
+});

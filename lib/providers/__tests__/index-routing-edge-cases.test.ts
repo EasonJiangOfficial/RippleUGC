@@ -181,6 +181,28 @@ describe("publishForAccount — delegates to the resolved provider", () => {
     expect(mockPfmPublish).toHaveBeenCalledWith(account, options);
   });
 
+  it("routes a FACEBOOK account (provider POST_FOR_ME) to the PFM provider — the worker's FB publish path", async () => {
+    // The publish worker is platform-generic: a FACEBOOK PostTarget reaches
+    // publishForAccount with no facebook-specific options (FB needs none,
+    // like Instagram) and must dispatch to POST_FOR_ME off account.provider.
+    mockPfmPublish.mockResolvedValue({ platformPostId: "fb_vid_9", providerPostId: "sp_9" });
+    const account = makeAccount({
+      provider: "POST_FOR_ME",
+      platform: "FACEBOOK",
+      providerAccountId: "sa_fb_9",
+    });
+    const options = { videoUrl: "https://x/v.mp4", caption: "fb", idempotencyKey: "pt_fb_1" };
+
+    const r = await publishForAccount(account, options);
+
+    expect(r).toEqual({ platformPostId: "fb_vid_9", providerPostId: "sp_9" });
+    expect(mockPfmPublish).toHaveBeenCalledWith(account, options);
+    // Never leaks to a direct provider — FACEBOOK_DIRECT doesn't exist (Phase 2).
+    expect(mockMetaPublish).not.toHaveBeenCalled();
+    expect(mockTikTokPublish).not.toHaveBeenCalled();
+    expect(mockYouTubePublish).not.toHaveBeenCalled();
+  });
+
   it("routes a TIKTOK_DIRECT account to the TikTok provider only", async () => {
     mockTikTokPublish.mockResolvedValue({ platformPostId: "tt_1" });
     await publishForAccount(makeAccount({ provider: "TIKTOK_DIRECT", platform: "TIKTOK" }), {

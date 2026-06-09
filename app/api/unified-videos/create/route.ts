@@ -8,6 +8,10 @@ import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { prisma } from "@/lib/prisma";
+import {
+  isMatchablePlatform,
+  unsupportedMatchPlatformMessage,
+} from "@/lib/matching/platforms";
 
 const schema = z.object({
   // 2 or 3 posts — one per platform (IG / TikTok / YouTube). Duplicate
@@ -81,6 +85,22 @@ export async function POST(req: NextRequest) {
         { status: 404 }
       );
     }
+  }
+
+  // Matching is an Instagram/TikTok/YouTube feature ("max 3 posts, one per
+  // platform"). The Platform enum is wider (FACEBOOK posts exist for
+  // publishing) but groups never include the other platforms — reject them
+  // with an explicit 400 instead of silently widening the group invariant.
+  // The UI only offers the three platforms; the API is the contract.
+  // Runs AFTER the ownership 404s so it never leaks a foreign post's
+  // existence, and BEFORE the shape checks so the error names the real
+  // problem (the platform), not a side effect of it.
+  const unsupported = posts.find((p) => !isMatchablePlatform(p.platform));
+  if (unsupported) {
+    return NextResponse.json(
+      { error: unsupportedMatchPlatformMessage(unsupported.platform) },
+      { status: 400 }
+    );
   }
 
   // A unified group holds at most one post per platform — every post in

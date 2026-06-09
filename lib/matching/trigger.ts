@@ -13,10 +13,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import { matchQueue, matchJobId } from "@/lib/queue";
-import type { Platform } from "@prisma/client";
-
-/** Platforms the cross-platform matcher groups across. */
-const MATCHABLE_PLATFORMS: Platform[] = ["INSTAGRAM", "TIKTOK", "YOUTUBE"];
+import { MATCHABLE_PLATFORMS } from "./platforms";
 
 /**
  * If `campaignId` now has active accounts on 2 or more distinct platforms
@@ -37,7 +34,7 @@ export async function triggerMatchIfCampaignCrossPlatform(
         campaignId,
         userId,
         disconnectedAt: null,
-        platform: { in: MATCHABLE_PLATFORMS },
+        platform: { in: [...MATCHABLE_PLATFORMS] },
       },
       select: { platform: true },
     });

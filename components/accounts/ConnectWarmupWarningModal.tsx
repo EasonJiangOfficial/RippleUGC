@@ -27,6 +27,7 @@ export type ConnectWarningPlatformLabel =
   | "Instagram"
   | "TikTok"
   | "YouTube"
+  | "Facebook"
   | "account";
 
 export interface ConnectWarmupWarningModalProps {
