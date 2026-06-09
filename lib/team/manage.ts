@@ -1,0 +1,159 @@
+/**
+ * Shared team-roster management (list / change role / remove) for the brand
+ * (`/api/brand/team*`) and community (`/api/community/team*`) staff surfaces.
+ *
+ * Communities reuse the BrandTeamMember model (a community is a BRAND-role
+ * User with `orgType === "COMMUNITY"`), so the same helpers serve both — the
+ * routes differ only in HOW they authorize (requireBrandSession vs
+ * requireCommunityLeader) and in their copy.
+ *
+ * Every mutation re-verifies that the target membership row belongs to the
+ * caller's org (no cross-org IDOR via a guessed member id). Helpers return
+ * discriminated results instead of throwing for expected business outcomes.
+ */
+import { prisma } from "@/lib/prisma";
+import type { TeamMemberSummary } from "@/lib/team/provision";
+
+/** One row of the team list — the org owner plus each membership. */
+export interface TeamListEntry {
+  /** Membership row id (or the owner's user id for the synthetic owner row). */
+  id: string;
+  /** Present on membership rows; absent on the synthetic owner row. */
+  userId?: string;
+  name: string | null;
+  email: string;
+  image: string | null;
+  role: string;
+  isOwner: boolean;
+}
+
+/**
+ * List the org's team: a synthetic OWNER row for the org account itself,
+ * followed by every BrandTeamMember (oldest invite first).
+ */
+export async function listTeam(orgId: string): Promise<TeamListEntry[]> {
+  const [owner, members] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: orgId },
+      select: { id: true, name: true, email: true, image: true },
+    }),
+    prisma.brandTeamMember.findMany({
+      where: { brandId: orgId },
+      include: {
+        user: { select: { id: true, name: true, email: true, image: true } },
+      },
+      orderBy: { invitedAt: "asc" },
+    }),
+  ]);
+
+  return [
+    ...(owner
+      ? [
+          {
+            id: owner.id,
+            name: owner.name,
+            email: owner.email,
+            image: owner.image,
+            role: "OWNER" as const,
+            isOwner: true,
+          },
+        ]
+      : []),
+    ...members.map((m) => ({
+      id: m.id,
+      userId: m.userId,
+      name: m.user.name,
+      email: m.user.email,
+      image: m.user.image,
+      role: m.role,
+      isOwner: false,
+    })),
+  ];
+}
+
+export type ChangeRoleResult =
+  | { status: "not-found" }
+  | { status: "updated"; member: TeamMemberSummary };
+
+/**
+ * Change a member's role. Promoting to OWNER demotes any current
+ * BrandTeamMember OWNER to MANAGER (single transferable ownership seat among
+ * memberships — the org account itself always remains an owner).
+ */
+export async function changeTeamRole(
+  orgId: string,
+  memberId: string,
+  role: "OWNER" | "MANAGER",
+): Promise<ChangeRoleResult> {
+  const member = await prisma.brandTeamMember.findUnique({
+    where: { id: memberId },
+    select: { brandId: true },
+  });
+  if (!member || member.brandId !== orgId) {
+    return { status: "not-found" };
+  }
+
+  if (role === "OWNER") {
+    const currentOwnerMember = await prisma.brandTeamMember.findFirst({
+      where: { brandId: orgId, role: "OWNER" },
+      select: { id: true },
+    });
+    if (currentOwnerMember && currentOwnerMember.id !== memberId) {
+      await prisma.brandTeamMember.update({
+        where: { id: currentOwnerMember.id },
+        data: { role: "MANAGER" },
+      });
+    }
+  }
+
+  const updated = await prisma.brandTeamMember.update({
+    where: { id: memberId },
+    data: { role },
+    include: {
+      user: { select: { name: true, email: true, image: true } },
+    },
+  });
+
+  return {
+    status: "updated",
+    member: {
+      id: updated.id,
+      userId: updated.userId,
+      name: updated.user.name,
+      email: updated.user.email,
+      image: updated.user.image,
+      role: updated.role,
+    },
+  };
+}
+
+export type RemoveMemberResult =
+  | { status: "not-found" }
+  | { status: "self" }
+  | { status: "removed" };
+
+/**
+ * Remove a membership row. The acting user may not remove themself (an owner
+ * locking themself out by accident); the row must belong to the caller's org.
+ * Removing a coaching-only account's last membership leaves the User row
+ * intact — the account simply has no workspace until re-invited.
+ */
+export async function removeTeamMember(
+  orgId: string,
+  memberId: string,
+  actingUserId: string,
+): Promise<RemoveMemberResult> {
+  const member = await prisma.brandTeamMember.findUnique({
+    where: { id: memberId },
+    select: { brandId: true, userId: true },
+  });
+  if (!member || member.brandId !== orgId) {
+    return { status: "not-found" };
+  }
+  if (member.userId === actingUserId) {
+    return { status: "self" };
+  }
+
+  await prisma.brandTeamMember.delete({ where: { id: memberId } });
+  return { status: "removed" };
+}

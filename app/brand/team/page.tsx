@@ -24,6 +24,11 @@ export default function BrandTeamPage() {
   const [inviting, setInviting] = useState(false);
   const [inviteError, setInviteError] = useState("");
   const [inviteSuccess, setInviteSuccess] = useState("");
+  // Partial-success state: the member was added but their (credentials /
+  // notification) email could not be delivered — the API surfaces this as
+  // `warning` and the inviter needs to see it (amber, not red: nothing failed
+  // destructively, but action may be needed).
+  const [inviteWarning, setInviteWarning] = useState("");
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [changingRoleId, setChangingRoleId] = useState<string | null>(null);
 
@@ -57,6 +62,7 @@ export default function BrandTeamPage() {
     setInviting(true);
     setInviteError("");
     setInviteSuccess("");
+    setInviteWarning("");
 
     try {
       const res = await fetch("/api/brand/team", {
@@ -71,10 +77,19 @@ export default function BrandTeamPage() {
         return;
       }
 
-      setInviteSuccess(`Invited ${data.email ?? inviteEmail}`);
+      // New emails get an auto-provisioned account with emailed credentials;
+      // existing accounts are just added (their password is untouched).
+      setInviteSuccess(
+        data.accountCreated
+          ? `Added ${data.email ?? inviteEmail} — we emailed them their login credentials.`
+          : `Added ${data.email ?? inviteEmail} to the team.`,
+      );
+      if (data.warning) {
+        setInviteWarning(data.warning);
+      }
       setInviteEmail("");
       loadTeam();
-      setTimeout(() => setInviteSuccess(""), 4000);
+      setTimeout(() => setInviteSuccess(""), 6000);
     } catch {
       setInviteError("Network error");
     } finally {
@@ -164,6 +179,9 @@ export default function BrandTeamPage() {
           )}
           {inviteSuccess && (
             <p className="text-sm text-emerald-600 dark:text-emerald-400 mt-2">{inviteSuccess}</p>
+          )}
+          {inviteWarning && (
+            <p className="text-sm text-amber-600 dark:text-amber-400 mt-2">{inviteWarning}</p>
           )}
         </GlassCard>
       )}

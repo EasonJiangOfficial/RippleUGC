@@ -71,10 +71,29 @@ export default function LoginPage() {
       return;
     }
 
+    // Coaching accounts (auto-provisioned by a brand/community TEAM invite,
+    // no creator life of their own) home in their org workspace — never the
+    // creator dashboard/onboarding. Only the DEFAULT landing is overridden;
+    // an explicit callbackUrl deep link is honored. Existing creators who
+    // ALSO coach keep the normal creator landing (isCoachingAccount=false).
+    const sessionUser = session?.user as
+      | {
+          isCoachingAccount?: boolean;
+          teamMemberships?: { orgType?: string }[];
+        }
+      | undefined;
+    const memberships = sessionUser?.teamMemberships ?? [];
+    const coachHome =
+      sessionUser?.isCoachingAccount && memberships.length > 0
+        ? memberships[0]?.orgType === "COMMUNITY"
+          ? "/community/dashboard"
+          : "/brand/dashboard"
+        : null;
+
     // Keep the button disabled (isLoading stays true) through the redirect so a
     // fast double-tap can't fire a SECOND login before navigation completes
     // (Codex). The component unmounts on navigation, so the spinner never sticks.
-    router.push(callbackUrl);
+    router.push(coachHome && !rawCallback ? coachHome : callbackUrl);
     router.refresh();
   };
 

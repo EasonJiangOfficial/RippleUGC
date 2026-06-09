@@ -17,13 +17,30 @@ import { usePathname, useRouter } from "next/navigation";
 import { Spinner } from "@/components/ui/Spinner";
 import { BrandThemeInjector } from "@/components/brand/BrandThemeInjector";
 
-interface SessionUserShape {
-  role?: string;
+interface TeamMembershipShape {
+  brandId: string;
+  role: string;
   orgType?: string;
 }
 
+interface SessionUserShape {
+  role?: string;
+  orgType?: string;
+  teamMemberships?: TeamMembershipShape[];
+}
+
+/**
+ * A community leader is either the community org account itself (BRAND role +
+ * COMMUNITY orgType) or a TEAM MEMBER (coaching account / creator-who-also-
+ * coaches) whose session carries a membership for a COMMUNITY org. Membership
+ * entries minted before `orgType` existed on the token lack it and are
+ * treated as BRAND until the ~5-min role re-check refreshes them.
+ */
 function isCommunityLeader(user: SessionUserShape | undefined): boolean {
-  return user?.role === "BRAND" && user?.orgType === "COMMUNITY";
+  if (user?.role === "BRAND") {
+    return user?.orgType === "COMMUNITY";
+  }
+  return (user?.teamMemberships ?? []).some((m) => m.orgType === "COMMUNITY");
 }
 
 export default function CommunityLayout({

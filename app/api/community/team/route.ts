@@ -1,0 +1,125 @@
+/**
+ * Community LEADERSHIP team (staff) routes — the community-flavored mirror of
+ * `/api/brand/team`. Distinct from `/api/community/invites`, which invites
+ * CREATORS into the community roster.
+ *
+ * GET  /api/community/team — list the community owner + every leader
+ *                            (BrandTeamMember rows on the community org).
+ * POST /api/community/team — invite a leader by email (owner only).
+ *
+ * Invite behavior matches the brand staff flow (lib/team/provision.ts): an
+ * email with no account gets an auto-provisioned coaching account with an
+ * emailed random password; an existing account just gains the membership
+ * alongside whatever it already is. Email failures surface as `warning`
+ * without rolling anything back. The response NEVER contains a password.
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { requireCommunityLeader } from "@/lib/community/auth";
+import { listTeam } from "@/lib/team/manage";
+import {
+  inviteTeamMember,
+  type InviteTeamMemberResult,
+} from "@/lib/team/provision";
+
+/**
+ * GET /api/community/team — list the leadership team. Any leader (owner or
+ * manager) may view; `viewerRole` lets the UI gate its management controls.
+ */
+export async function GET() {
+  const { communityId, teamRole, error } = await requireCommunityLeader();
+  if (error) return error;
+
+  const team = await listTeam(communityId!);
+  return NextResponse.json({ team, communityId, viewerRole: teamRole });
+}
+
+const inviteSchema = z.object({
+  // Canonicalise at the boundary — mirrors /api/brand/team and register.
+  email: z.string().trim().toLowerCase().email(),
+  name: z.string().trim().min(1).max(100).optional(),
+  role: z.enum(["MANAGER"]).optional().default("MANAGER"),
+});
+
+/** Map a provisioning result to the route's HTTP response. */
+function inviteResponse(result: InviteTeamMemberResult): NextResponse {
+  switch (result.status) {
+    case "invalid":
+      return NextResponse.json(
+        {
+          error:
+            result.reason === "self"
+              ? "You cannot invite yourself"
+              : "The community owner is already on the team",
+        },
+        { status: 400 },
+      );
+    case "already-member":
+      return NextResponse.json(
+        { error: "This user is already on the team" },
+        { status: 409 },
+      );
+    case "conflict":
+      return NextResponse.json(
+        { error: "This invite raced another change — please try again" },
+        { status: 409 },
+      );
+    case "added": {
+      const warning = result.emailDelivered
+        ? undefined
+        : result.emailKind === "credentials"
+          ? "They were added, but the credentials email could not be delivered. Ask them to use the Forgot password page with this email address to set a password."
+          : "They were added, but the notification email could not be delivered.";
+      return NextResponse.json({
+        ...result.member,
+        accountCreated: result.accountCreated,
+        emailDelivered: result.emailDelivered,
+        ...(warning ? { warning } : {}),
+      });
+    }
+  }
+}
+
+/**
+ * POST /api/community/team — invite a leadership-team member (owner only).
+ * Auto-provisions a coaching account for emails with no existing user.
+ */
+export async function POST(req: NextRequest) {
+  const { userId, communityId, communityName, teamRole, error } =
+    await requireCommunityLeader();
+  if (error) return error;
+
+  if (teamRole !== "OWNER") {
+    return NextResponse.json(
+      { error: "Only the owner can invite team members" },
+      { status: 403 },
+    );
+  }
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+  }
+
+  const parsed = inviteSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues[0]?.message ?? "Invalid input" },
+      { status: 400 },
+    );
+  }
+
+  const result = await inviteTeamMember({
+    orgId: communityId!,
+    orgName: communityName ?? "Your community",
+    orgKind: "COMMUNITY",
+    inviterUserId: userId!,
+    email: parsed.data.email,
+    name: parsed.data.name,
+    role: parsed.data.role,
+  });
+
+  return inviteResponse(result);
+}

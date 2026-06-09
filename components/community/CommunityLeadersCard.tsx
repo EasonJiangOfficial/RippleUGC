@@ -1,0 +1,282 @@
+"use client";
+
+/**
+ * Community LEADERSHIP team card — manage the community's staff (the people
+ * who run the community), as opposed to the creator roster invites that live
+ * alongside it on /community/team.
+ *
+ * Mirrors the brand staff page (app/brand/team/page.tsx) against the
+ * community-flavored API (`/api/community/team*`). Inviting an email with no
+ * RippleUGC account auto-provisions a COACHING account and emails them their
+ * credentials; an existing account is simply added alongside whatever it
+ * already is. Email-delivery failures surface as an amber warning (the API's
+ * `warning` field) — the member is still added either way.
+ *
+ * Management controls (invite / role change / remove) render only for the
+ * OWNER seat, using the server-resolved `viewerRole` from GET (never a
+ * client-side guess).
+ */
+import { useState, useEffect, useCallback } from "react";
+import { GlassCard } from "@/components/ui/GlassCard";
+import { Button } from "@/components/ui/Button";
+import { Spinner } from "@/components/ui/Spinner";
+import { UserCog, UserPlus, Trash2, ChevronDown } from "lucide-react";
+
+interface LeaderEntry {
+  id: string;
+  userId?: string;
+  name: string | null;
+  email: string;
+  image: string | null;
+  role: string;
+  isOwner: boolean;
+}
+
+export function CommunityLeadersCard() {
+  const [team, setTeam] = useState<LeaderEntry[]>([]);
+  const [viewerRole, setViewerRole] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviting, setInviting] = useState(false);
+  const [inviteError, setInviteError] = useState("");
+  const [inviteSuccess, setInviteSuccess] = useState("");
+  // Partial success: member added but their email could not be delivered.
+  const [inviteWarning, setInviteWarning] = useState("");
+  const [removingId, setRemovingId] = useState<string | null>(null);
+  const [changingRoleId, setChangingRoleId] = useState<string | null>(null);
+
+  const isOwner = viewerRole === "OWNER";
+
+  const loadTeam = useCallback(async () => {
+    try {
+      const res = await fetch("/api/community/team");
+      if (res.ok) {
+        const data: { team: LeaderEntry[]; viewerRole: string } =
+          await res.json();
+        setTeam(data.team);
+        setViewerRole(data.viewerRole);
+      }
+    } catch {
+      // ignore — the zero-state renders
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadTeam();
+  }, [loadTeam]);
+
+  const handleInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const email = inviteEmail.trim();
+    if (!email) return;
+
+    setInviting(true);
+    setInviteError("");
+    setInviteSuccess("");
+    setInviteWarning("");
+
+    try {
+      const res = await fetch("/api/community/team", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        setInviteError(data.error ?? "Failed to invite");
+        return;
+      }
+
+      setInviteSuccess(
+        data.accountCreated
+          ? `Added ${data.email ?? email} — we emailed them their login credentials.`
+          : `Added ${data.email ?? email} to the team.`,
+      );
+      if (data.warning) {
+        setInviteWarning(data.warning);
+      }
+      setInviteEmail("");
+      loadTeam();
+      setTimeout(() => setInviteSuccess(""), 6000);
+    } catch {
+      setInviteError("Network error");
+    } finally {
+      setInviting(false);
+    }
+  };
+
+  const handleRemove = async (memberId: string) => {
+    if (!confirm("Remove this team member?")) return;
+
+    setRemovingId(memberId);
+    try {
+      const res = await fetch(`/api/community/team/${memberId}`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        loadTeam();
+      } else {
+        const data = await res.json();
+        alert(data.error ?? "Failed to remove");
+      }
+    } catch {
+      alert("Network error");
+    } finally {
+      setRemovingId(null);
+    }
+  };
+
+  const handleChangeRole = async (memberId: string, newRole: string) => {
+    setChangingRoleId(memberId);
+    try {
+      const res = await fetch(`/api/community/team/${memberId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ role: newRole }),
+      });
+      if (res.ok) {
+        loadTeam();
+      } else {
+        const data = await res.json();
+        alert(data.error ?? "Failed to change role");
+      }
+    } catch {
+      alert("Network error");
+    } finally {
+      setChangingRoleId(null);
+    }
+  };
+
+  return (
+    <GlassCard>
+      <div className="mb-6 flex items-center gap-3 border-b border-themed pb-4">
+        <UserCog className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+        <div>
+          <h2 className="text-base font-semibold text-themed">
+            Leadership team
+          </h2>
+          <p className="text-xs text-themed-muted">
+            People who help run this community. New emails get an account with
+            login credentials sent to them.
+          </p>
+        </div>
+      </div>
+
+      {isOwner && (
+        <form onSubmit={handleInvite} className="mb-4 flex gap-3">
+          <input
+            type="email"
+            value={inviteEmail}
+            onChange={(e) => setInviteEmail(e.target.value)}
+            placeholder="teammate@example.com"
+            className="glass-input h-10 flex-1 px-3 text-sm"
+            required
+          />
+          <Button
+            type="submit"
+            size="sm"
+            disabled={inviting || !inviteEmail.trim()}
+            isLoading={inviting}
+          >
+            <UserPlus className="mr-1.5 h-4 w-4" />
+            Add to team
+          </Button>
+        </form>
+      )}
+      {inviteError && (
+        <p className="mb-3 text-sm text-red-500 dark:text-red-400">
+          {inviteError}
+        </p>
+      )}
+      {inviteSuccess && (
+        <p className="mb-3 text-sm text-emerald-600 dark:text-emerald-400">
+          {inviteSuccess}
+        </p>
+      )}
+      {inviteWarning && (
+        <p className="mb-3 text-sm text-amber-600 dark:text-amber-400">
+          {inviteWarning}
+        </p>
+      )}
+
+      {loading ? (
+        <div className="flex justify-center py-8">
+          <Spinner size="lg" />
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {team.map((member) => (
+            <div
+              key={member.id}
+              className="flex items-center gap-4 rounded-lg surface-secondary p-3"
+            >
+              {member.image ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={member.image}
+                  alt=""
+                  className="h-10 w-10 rounded-full object-cover"
+                />
+              ) : (
+                <div className="flex h-10 w-10 items-center justify-center rounded-full border border-themed bg-gradient-to-br from-blue-600/30 to-cyan-500/30 text-sm font-medium text-themed">
+                  {(member.name ?? member.email)[0]?.toUpperCase()}
+                </div>
+              )}
+
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-medium text-themed">
+                  {member.name ?? "Unnamed"}
+                </p>
+                <p className="truncate text-xs text-themed-muted">
+                  {member.email}
+                </p>
+              </div>
+
+              <span
+                className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
+                  member.role === "OWNER"
+                    ? "bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                    : "bg-blue-500/10 text-blue-600 dark:text-blue-400"
+                }`}
+              >
+                {member.role}
+              </span>
+
+              {isOwner && !member.isOwner && (
+                <div className="flex items-center gap-2">
+                  <div className="relative">
+                    <select
+                      value={member.role}
+                      onChange={(e) =>
+                        handleChangeRole(member.id, e.target.value)
+                      }
+                      disabled={changingRoleId === member.id}
+                      className="glass-input cursor-pointer appearance-none rounded-lg px-3 py-1.5 pr-7 text-xs disabled:opacity-50"
+                    >
+                      <option value="MANAGER">Manager</option>
+                      <option value="OWNER">Owner</option>
+                    </select>
+                    <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3 w-3 -translate-y-1/2 text-themed-muted" />
+                  </div>
+
+                  <button
+                    onClick={() => handleRemove(member.id)}
+                    disabled={removingId === member.id}
+                    className="rounded-lg p-1.5 text-red-500 transition-colors hover:bg-red-500/10 disabled:opacity-50 dark:text-red-400"
+                    title="Remove member"
+                    aria-label="Remove member"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </GlassCard>
+  );
+}

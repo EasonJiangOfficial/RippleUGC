@@ -82,6 +82,30 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
     // resolve before deciding (avoids a redirect flicker on first paint).
     if (impersonationLoading || impersonating) return;
 
+    // Coaching accounts (auto-provisioned by a brand/community TEAM invite)
+    // home in their org workspace. Any path that drops them on the CREATOR
+    // dashboard (e.g. a Google sign-in's default callbackUrl) is rerouted —
+    // only the /dashboard landing is intercepted, so a coach who deliberately
+    // browses other creator pages is never trapped. Hybrid creator+coach
+    // accounts have isCoachingAccount=false and are unaffected.
+    if (status === "authenticated" && pathname === "/dashboard") {
+      const u = session?.user as
+        | {
+            isCoachingAccount?: boolean;
+            teamMemberships?: { orgType?: string }[];
+          }
+        | undefined;
+      const memberships = u?.teamMemberships ?? [];
+      if (u?.isCoachingAccount && memberships.length > 0) {
+        router.replace(
+          memberships[0]?.orgType === "COMMUNITY"
+            ? "/community/dashboard"
+            : "/brand/dashboard",
+        );
+        return;
+      }
+    }
+
     if (status === "authenticated" && !isPublicPage && !isOnboarding) {
       // Check onboarding from DB — redirect to /onboarding if not completed
       fetch("/api/user/profile")

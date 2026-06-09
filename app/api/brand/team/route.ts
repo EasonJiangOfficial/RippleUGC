@@ -1,122 +1,98 @@
+/**
+ * Brand TEAM (staff) routes — multi-user brand accounts. Distinct from the
+ * creator-roster invites (`/api/brand/invites`).
+ *
+ * GET  /api/brand/team — list the owner + every BrandTeamMember.
+ * POST /api/brand/team — invite a team member by email (owner only).
+ *
+ * Invite behavior (coaching accounts): when the email has no RippleUGC
+ * account, one is AUTO-PROVISIONED with a random password that is emailed to
+ * them (see lib/team/provision.ts). When the email already has an account
+ * (e.g. a creator), only the membership is added — password/plan untouched —
+ * and a light notification email is sent. Email delivery failures never roll
+ * back the membership but surface as a `warning` in the response. The
+ * response NEVER contains a password.
+ */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-
-async function getBrandId(userId: string): Promise<string | null> {
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { role: true },
-  });
-
-  if (user?.role === "BRAND") return userId;
-
-  const membership = await prisma.brandTeamMember.findFirst({
-    where: { userId },
-    select: { brandId: true },
-  });
-
-  return membership?.brandId ?? null;
-}
-
-async function isOwner(brandId: string, userId: string): Promise<boolean> {
-  const brand = await prisma.user.findUnique({
-    where: { id: brandId },
-    select: { id: true },
-  });
-
-  if (brand?.id === userId) return true;
-
-  const member = await prisma.brandTeamMember.findUnique({
-    where: { brandId_userId: { brandId, userId } },
-    select: { role: true },
-  });
-
-  return member?.role === "OWNER";
-}
+import { requireBrandSession, requireBrandOwner } from "@/lib/brand-auth";
+import { listTeam } from "@/lib/team/manage";
+import {
+  inviteTeamMember,
+  type InviteTeamMemberResult,
+} from "@/lib/team/provision";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
 /**
- * GET /api/brand/team — list team members for the brand
+ * GET /api/brand/team — list team members for the brand. Any team member
+ * (owner or manager) may view the roster.
  */
 export async function GET() {
-  const { userId, error } = await requireSession();
+  const { brandId, error } = await requireBrandSession();
   if (error) return error;
 
-  const brandId = await getBrandId(userId!);
-  if (!brandId) {
-    return NextResponse.json(
-      { error: "Not a brand account or team member" },
-      { status: 403 },
-    );
-  }
-
-  const brandOwner = await prisma.user.findUnique({
-    where: { id: brandId },
-    select: { id: true, name: true, email: true, image: true },
-  });
-
-  const members = await prisma.brandTeamMember.findMany({
-    where: { brandId },
-    include: {
-      user: { select: { id: true, name: true, email: true, image: true } },
-    },
-    orderBy: { invitedAt: "asc" },
-  });
-
-  const team = [
-    ...(brandOwner
-      ? [
-          {
-            id: brandOwner.id,
-            name: brandOwner.name,
-            email: brandOwner.email,
-            image: brandOwner.image,
-            role: "OWNER" as const,
-            isOwner: true,
-          },
-        ]
-      : []),
-    ...members.map((m) => ({
-      id: m.id,
-      userId: m.userId,
-      name: m.user.name,
-      email: m.user.email,
-      image: m.user.image,
-      role: m.role,
-      isOwner: false,
-    })),
-  ];
-
+  const team = await listTeam(brandId!);
   return NextResponse.json({ team, brandId });
 }
 
 const inviteSchema = z.object({
-  email: z.string().email(),
+  // Canonicalise at the boundary (trim + lowercase BEFORE `.email()`) so the
+  // unique-email lookup/create always uses the canonical form — mirrors
+  // app/api/auth/register/route.ts and the suppression/login lookups.
+  email: z.string().trim().toLowerCase().email(),
+  name: z.string().trim().min(1).max(100).optional(),
   role: z.enum(["MANAGER"]).optional().default("MANAGER"),
 });
 
+/** Map a provisioning result to the route's HTTP response. */
+function inviteResponse(result: InviteTeamMemberResult): NextResponse {
+  switch (result.status) {
+    case "invalid":
+      return NextResponse.json(
+        {
+          error:
+            result.reason === "self"
+              ? "You cannot invite yourself"
+              : "The brand owner is already on the team",
+        },
+        { status: 400 },
+      );
+    case "already-member":
+      return NextResponse.json(
+        { error: "This user is already on the team" },
+        { status: 409 },
+      );
+    case "conflict":
+      return NextResponse.json(
+        { error: "This invite raced another change — please try again" },
+        { status: 409 },
+      );
+    case "added": {
+      // Surface email failures WITHOUT rolling back: a provisioned account is
+      // recoverable via forgot-password, so tell the inviter what to relay.
+      const warning = result.emailDelivered
+        ? undefined
+        : result.emailKind === "credentials"
+          ? "They were added, but the credentials email could not be delivered. Ask them to use the Forgot password page with this email address to set a password."
+          : "They were added, but the notification email could not be delivered.";
+      return NextResponse.json({
+        ...result.member,
+        accountCreated: result.accountCreated,
+        emailDelivered: result.emailDelivered,
+        ...(warning ? { warning } : {}),
+      });
+    }
+  }
+}
+
 /**
- * POST /api/brand/team — invite a team member
+ * POST /api/brand/team — invite a team member (owner only). Auto-provisions
+ * a coaching account for emails with no existing user.
  */
 export async function POST(req: NextRequest) {
-  const { userId, error } = await requireSession();
+  const { userId, brandId, error } = await requireBrandOwner();
   if (error) return error;
-
-  const brandId = await getBrandId(userId!);
-  if (!brandId) {
-    return NextResponse.json(
-      { error: "Not a brand account" },
-      { status: 403 },
-    );
-  }
-
-  const ownerCheck = await isOwner(brandId, userId!);
-  if (!ownerCheck) {
-    return NextResponse.json(
-      { error: "Only the owner can invite team members" },
-      { status: 403 },
-    );
-  }
 
   let body: unknown;
   try {
@@ -133,58 +109,25 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const { email, role } = parsed.data;
-
-  const invitee = await prisma.user.findUnique({
-    where: { email },
-    select: { id: true },
+  // Resolve org naming for the email copy. COMMUNITY orgs reaching this route
+  // get community wording — orgType is authoritative in the DB, not the token.
+  const org = await prisma.user.findUnique({
+    where: { id: brandId! },
+    select: { brandName: true, name: true, orgType: true },
   });
-
-  if (!invitee) {
-    return NextResponse.json(
-      { error: "User not found — they must create an account first" },
-      { status: 404 },
-    );
+  if (!org) {
+    return NextResponse.json({ error: "Brand not found" }, { status: 404 });
   }
 
-  if (invitee.id === userId) {
-    return NextResponse.json(
-      { error: "You cannot invite yourself" },
-      { status: 400 },
-    );
-  }
-
-  if (invitee.id === brandId) {
-    return NextResponse.json(
-      { error: "The brand owner is already on the team" },
-      { status: 400 },
-    );
-  }
-
-  const existing = await prisma.brandTeamMember.findUnique({
-    where: { brandId_userId: { brandId, userId: invitee.id } },
+  const result = await inviteTeamMember({
+    orgId: brandId!,
+    orgName: org.brandName ?? org.name ?? "Your team",
+    orgKind: org.orgType === COMMUNITY_ORG_TYPE ? "COMMUNITY" : "BRAND",
+    inviterUserId: userId!,
+    email: parsed.data.email,
+    name: parsed.data.name,
+    role: parsed.data.role,
   });
 
-  if (existing) {
-    return NextResponse.json(
-      { error: "This user is already on the team" },
-      { status: 409 },
-    );
-  }
-
-  const member = await prisma.brandTeamMember.create({
-    data: { brandId, userId: invitee.id, role },
-    include: {
-      user: { select: { id: true, name: true, email: true, image: true } },
-    },
-  });
-
-  return NextResponse.json({
-    id: member.id,
-    userId: member.userId,
-    name: member.user.name,
-    email: member.user.email,
-    image: member.user.image,
-    role: member.role,
-  });
+  return inviteResponse(result);
 }

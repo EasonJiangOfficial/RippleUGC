@@ -42,6 +42,8 @@ UserAvatar → settings page → /api/user/avatar → S3
 /api/finances → finances
 /api/campaigns/[id]/messaging → MessagingIntegrations (GET resolves to brand master for brand campaigns; creator PATCH/DELETE on brand campaign → 403)
 /api/brand/messaging → MessagingIntegrations on /brand/approval (OWNER GET/PATCH, MANAGER GET only, DELETE /[platform] OWNER)
+/api/brand/team (+ /[id]) → brand/team page (staff list/invite/role/remove; invite auto-provisions coaching accounts via lib/team/provision.ts → lib/email/team-credentials.ts)
+/api/community/team (+ /[id]) → community/team page (CommunityLeadersCard — community-flavored staff surface, same provisioning core)
 
 ## Auto Feedback routing
 

@@ -25,6 +25,7 @@ import {
   Wrench,
   Trophy,
   PanelLeftClose,
+  Building2,
 } from "lucide-react";
 import { useSession } from "next-auth/react";
 import { fullLogout } from "@/lib/auth/logout";
@@ -134,6 +135,18 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
   const orgType = (session?.user as { orgType?: string })?.orgType;
   const isCommunity = isBrand && orgType === COMMUNITY_ORG_TYPE;
 
+  // Team memberships (coaching): non-BRAND sessions that belong to a brand /
+  // community staff team. `isCoachingAccount` marks accounts auto-provisioned
+  // BY a team invite (no creator life of their own) — they live in the org
+  // workspace. A creator who ALSO coaches keeps the creator nav by default
+  // and gets the org nav only while browsing /brand/* or /community/*.
+  const teamMemberships =
+    (session?.user as { teamMemberships?: { brandId: string; role: string; orgType?: string }[] })
+      ?.teamMemberships ?? [];
+  const isCoachingAccount =
+    (session?.user as { isCoachingAccount?: boolean })?.isCoachingAccount ??
+    false;
+
   // Read-only "View as": while a community leader impersonates a creator, swap
   // the sidebar to the creator nav so they can browse the creator's pages. The
   // rc_impersonate cookie is httpOnly, so we detect it via the status endpoint
@@ -177,19 +190,58 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
     planData.plan === "ADMIN" ||
     Boolean(planData.trial?.isTrialing);
   const PRO_ONLY_HREFS = new Set(["/inspiration", "/tools"]);
+  // Coach nav: a team member gets the org workspace nav while ON an org
+  // surface (path-scoped, so hybrid creator+coach accounts keep their creator
+  // nav elsewhere). Coach-ONLY accounts (isCoachingAccount) always get the
+  // org nav — the org workspace is their home; orgType of the first
+  // membership picks brand vs community flavor.
+  const coachNav = (() => {
+    if (isBrand || impersonating || teamMemberships.length === 0) return null;
+    if (pathname?.startsWith("/community")) return communityNavigation;
+    if (pathname?.startsWith("/brand")) return brandNavigation;
+    if (isCoachingAccount) {
+      return teamMemberships[0]?.orgType === COMMUNITY_ORG_TYPE
+        ? communityNavigation
+        : brandNavigation;
+    }
+    return null;
+  })();
+
+  // Hybrid creator+coach browsing CREATOR pages: append a link into the org
+  // workspace so the membership is actually reachable from the creator nav.
+  const workspaceLink =
+    !isBrand && !impersonating && !coachNav && teamMemberships.length > 0
+      ? {
+          name:
+            teamMemberships[0]?.orgType === COMMUNITY_ORG_TYPE
+              ? "Community workspace"
+              : "Brand workspace",
+          href:
+            teamMemberships[0]?.orgType === COMMUNITY_ORG_TYPE
+              ? "/community/dashboard"
+              : "/brand/dashboard",
+          icon: Building2,
+        }
+      : null;
+
   // Impersonation wins over the leader's BRAND/community nav: show the full
   // creator nav. The Pro-only filter keys off the leader's own plan, which is
   // irrelevant here — the impersonated creator's plan gates the pages
   // server-side, so we render the complete creator nav while impersonating.
   const navigation = impersonating
     ? creatorNavigation
-    : isCommunity
-      ? communityNavigation
-      : isBrand
-        ? brandNavigation
-        : hasProAccess
-          ? creatorNavigation
-          : creatorNavigation.filter((n) => !PRO_ONLY_HREFS.has(n.href));
+    : coachNav
+      ? coachNav
+      : isCommunity
+        ? communityNavigation
+        : isBrand
+          ? brandNavigation
+          : [
+              ...(hasProAccess
+                ? creatorNavigation
+                : creatorNavigation.filter((n) => !PRO_ONLY_HREFS.has(n.href))),
+              ...(workspaceLink ? [workspaceLink] : []),
+            ];
 
   // While impersonating, the brand logo/name must NOT render (it would show the
   // leader's "Creator Catalyst" branding over the creator's app). Suppress it so
@@ -250,7 +302,7 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
   return (
     <>
       <div className="flex h-16 shrink-0 items-center gap-2 px-5">
-        <Link href={impersonating ? "/dashboard" : isCommunity ? "/community/dashboard" : isBrand ? "/brand/dashboard" : "/dashboard"} className="flex items-center min-w-0 flex-1">
+        <Link href={impersonating ? "/dashboard" : coachNav ? coachNav[0].href : isCommunity ? "/community/dashboard" : isBrand ? "/brand/dashboard" : "/dashboard"} className="flex items-center min-w-0 flex-1">
           {isBrand && brandLogoUrl && !impersonating ? (
             <>
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -339,8 +391,10 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
       {/* Upgrade to Pro — only for genuine FREE creators. Trial users are on
           MAX (effectivePlan) and get the "Stay Max" trial block below; expired
           users get the "Choose your plan" block. Showing "Upgrade to Pro" to a
-          MAX trial user would contradict the trial CTA. */}
-      {!isBrand && userPlan === "FREE" && !isTrialUser && !trialExpired && (
+          MAX trial user would contradict the trial CTA. Suppressed while the
+          org-workspace (coach) nav is active — coaching is an org-side role
+          with no plan, so creator plan CTAs would only confuse. */}
+      {!isBrand && !coachNav && userPlan === "FREE" && !isTrialUser && !trialExpired && (
         <div className="mx-4 mb-3">
           <Link
             href="/pricing"
@@ -353,7 +407,7 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
       )}
 
       {/* Trial countdown — active trial (PRO plan but no Stripe subscription) */}
-      {!isBrand && planLoaded && isTrialUser && (
+      {!isBrand && !coachNav && planLoaded && isTrialUser && (
         <div className="mx-4 mb-3 rounded-xl bg-blue-500/10 border border-blue-500/20 p-3">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-medium text-blue-600 dark:text-blue-400">
@@ -377,7 +431,7 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
       )}
 
       {/* Trial expired — not subscribed */}
-      {!isBrand && planLoaded && userPlan === "FREE" && trialExpired && (
+      {!isBrand && !coachNav && planLoaded && userPlan === "FREE" && trialExpired && (
         <div className="mx-4 mb-3 rounded-xl bg-red-500/10 border border-red-500/20 p-3">
           <div className="flex items-center gap-1.5 mb-2">
             <AlertTriangle className="h-3.5 w-3.5 text-red-500" />
@@ -399,7 +453,7 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
       )}
 
       {/* Pro expiry countdown */}
-      {!isBrand && planLoaded && isExpiring && (
+      {!isBrand && !coachNav && planLoaded && isExpiring && (
         <div className="mx-4 mb-3 rounded-xl bg-blue-600/10 border border-blue-600/20 p-3">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-medium text-blue-600 dark:text-blue-400">
