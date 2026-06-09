@@ -100,6 +100,7 @@ interface TargetRow {
   youtubeMadeForKids: boolean | null;
   youtubeTitle: string | null;
   youtubeCategoryId: string | null;
+  igTrialReelType: string | null;
 }
 
 const store = vi.hoisted(() => ({
@@ -126,6 +127,7 @@ function makeTarget(overrides: Partial<TargetRow> = {}): TargetRow {
     youtubeMadeForKids: null,
     youtubeTitle: null,
     youtubeCategoryId: null,
+    igTrialReelType: null,
     ...overrides,
   };
 }
@@ -350,5 +352,87 @@ describe("retry-target — (b) concurrent retries of one target publish only onc
     expect(res.status).toBe(409);
     expect(json.error).toMatch(/only FAILED targets can be retried/i);
     expect(mockPublishForAccount).not.toHaveBeenCalled();
+  });
+});
+
+describe("retry-target — (c) Instagram Trial Reels survive a retry (Codex review)", () => {
+  // The worker threads PostTarget.igTrialReelType into
+  // PublishOptions.instagram (worker/index.ts ~L875). The retry route must
+  // mirror it in BOTH publishForAccount calls, or a failed IG Trial Reel
+  // that the user retries silently goes live as a NORMAL reel.
+  beforeEach(() => {
+    store.account = {
+      id: "acc_ig",
+      platform: "INSTAGRAM",
+      username: "iggy",
+      provider: "POST_FOR_ME",
+      disconnectedAt: null,
+    };
+  });
+
+  it("fresh publish path (no providerPostId): passes instagram.trialReelType through", async () => {
+    store.target = makeTarget({
+      status: "FAILED",
+      providerPostId: null,
+      igTrialReelType: "manual",
+    });
+    mockPublishForAccount.mockResolvedValue({
+      platformPostId: "ig_live_1",
+      providerPostId: "sp_pfm_ig_1",
+    });
+
+    const res = await POST(req(), { params });
+
+    expect(res.status).toBe(200);
+    expect(mockPublishForAccount).toHaveBeenCalledTimes(1);
+    const options = mockPublishForAccount.mock.calls[0][1] as {
+      instagram?: { trialReelType?: string };
+    };
+    expect(options.instagram).toEqual({ trialReelType: "manual" });
+  });
+
+  it("PFM-says-failed re-publish path: also passes instagram.trialReelType through", async () => {
+    store.target = makeTarget({
+      status: "FAILED",
+      providerPostId: "sp_pfm_dead_ig",
+      igTrialReelType: "performance",
+    });
+    mockGetPostForMePublishStatus.mockResolvedValue({
+      status: "failed",
+      error: "video rejected",
+    });
+    mockPublishForAccount.mockResolvedValue({
+      platformPostId: "ig_live_2",
+      providerPostId: "sp_pfm_ig_2",
+    });
+
+    const res = await POST(req(), { params });
+
+    expect(res.status).toBe(200);
+    expect(mockPublishForAccount).toHaveBeenCalledTimes(1);
+    const options = mockPublishForAccount.mock.calls[0][1] as {
+      instagram?: { trialReelType?: string };
+    };
+    expect(options.instagram).toEqual({ trialReelType: "performance" });
+  });
+
+  it("an IG target WITHOUT a trial flag retries as a normal reel (instagram undefined)", async () => {
+    store.target = makeTarget({
+      status: "FAILED",
+      providerPostId: null,
+      igTrialReelType: null,
+    });
+    mockPublishForAccount.mockResolvedValue({
+      platformPostId: "ig_live_3",
+      providerPostId: "sp_pfm_ig_3",
+    });
+
+    const res = await POST(req(), { params });
+
+    expect(res.status).toBe(200);
+    const options = mockPublishForAccount.mock.calls[0][1] as {
+      instagram?: unknown;
+    };
+    expect(options.instagram).toBeUndefined();
   });
 });

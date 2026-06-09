@@ -579,6 +579,17 @@ model PostTarget {
   youtubeCategoryId  String?
   youtubeMadeForKids Boolean?
 
+  // ─── Instagram per-post settings ───────────────────────────────────────
+  // Instagram Trial Reel type (IG-native feature: the reel is shown only to
+  // NON-followers first; if it performs, it "graduates" to followers too).
+  //   null          = normal reel (current behavior — also all legacy rows)
+  //   "manual"      = creator graduates the trial manually in the IG app
+  //   "performance" = IG auto-graduates the trial if it performs well
+  // String (not enum) to match tiktokPrivacyLevel / youtubePrivacy; the
+  // enum is validated in the posts API zod schema + the PFM provider. Only
+  // meaningful for INSTAGRAM targets (IG posts always publish as Reels).
+  igTrialReelType String?
+
   scheduledPost    ScheduledPost    @relation(fields: [scheduledPostId], references: [id], onDelete: Cascade)
   connectedAccount ConnectedAccount @relation(fields: [connectedAccountId], references: [id], onDelete: Cascade)
   // The PlatformPost minted at publish time so a post published through

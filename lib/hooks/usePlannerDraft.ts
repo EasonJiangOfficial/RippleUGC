@@ -92,6 +92,13 @@ export interface PlannerDraft {
   /** null = unanswered (COPPA requires an explicit choice). */
   youtubeMadeForKids?: boolean | null;
   youtubeSettingsByAccountJson?: string;
+
+  /**
+   * Serialised per-account Instagram settings map (Trial Reel toggle +
+   * graduation strategy). Opaque JSON string, same contract as the TikTok/
+   * YouTube maps above — the slideout owns the shape.
+   */
+  instagramSettingsByAccountJson?: string;
 }
 
 export type DraftStaleness = "fresh" | "old" | "expired";
@@ -255,6 +262,10 @@ function coerceDraft(raw: unknown): PlannerDraft | null {
   }
   if (typeof candidate.youtubeSettingsByAccountJson === "string") {
     draft.youtubeSettingsByAccountJson = candidate.youtubeSettingsByAccountJson;
+  }
+  if (typeof candidate.instagramSettingsByAccountJson === "string") {
+    draft.instagramSettingsByAccountJson =
+      candidate.instagramSettingsByAccountJson;
   }
 
   return draft;
