@@ -228,21 +228,27 @@ export async function GET(req: NextRequest, { params }: Params) {
   // ANY member is in range; the displayed date is that in-range member's
   // postedAt (so the best-viewed platform landing on a different UTC day never
   // silently drops the whole video).
-  const videos = deduped.flatMap((v) => {
-    const at = representativeDateInRange(v, range.start, range.end);
-    if (!at) return [];
-    return [
-      {
-        videoId: v.videoId,
-        platform: v.platform,
-        platforms: v.platforms,
-        views: v.views,
-        engagement: v.engagement,
-        thumbnail: v.thumbnail,
-        postedAt: at.toISOString(),
-      },
-    ];
-  });
+  const videos = deduped
+    .flatMap((v) => {
+      const at = representativeDateInRange(v, range.start, range.end);
+      if (!at) return [];
+      return [
+        {
+          videoId: v.videoId,
+          platform: v.platform,
+          platforms: v.platforms,
+          views: v.views,
+          engagement: v.engagement,
+          thumbnail: v.thumbnail,
+          postedAt: at.toISOString(),
+        },
+      ];
+    })
+    // Sort by the DISPLAYED (in-range representative) date — ISO strings sort
+    // chronologically — so list position matches the date shown on each row
+    // (a cross-post whose best platform is outside the range no longer sits in
+    // the wrong slot relative to its shown date).
+    .sort((a, b) => b.postedAt.localeCompare(a.postedAt));
 
   return NextResponse.json({
     cadence,

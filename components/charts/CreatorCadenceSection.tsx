@@ -76,10 +76,14 @@ function fmtNum(n: number): string {
 }
 
 function fmtDate(iso: string): string {
+  // UTC to match the rest of the cadence stack (API ?day, buildCadence buckets,
+  // and the calendar labels are all UTC) — so a video's row label can't show a
+  // different day than the UTC day used for filtering for non-UTC viewers.
   return new Date(iso).toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",
+    timeZone: "UTC",
   });
 }
 
