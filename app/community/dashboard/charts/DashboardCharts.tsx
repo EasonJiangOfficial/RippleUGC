@@ -69,6 +69,9 @@ export default function DashboardCharts({
     <div className="space-y-10">
       <TrendsSection
         trends={trends}
+        // A brand tracks its CREATORS, not its own spend curve — drop the
+        // "Earnings over time" card on the brand variant (owner request).
+        hideEarnings={variant === "brand"}
         windowControl={
           <WindowToggle
             value={window}
