@@ -87,6 +87,12 @@ export const metaDirectProvider: PostingProvider = {
     if (account.platform !== "INSTAGRAM") {
       throw new Error("META_DIRECT can only publish to INSTAGRAM");
     }
+    // v1 NO-OP: `options.instagram` (Trial Reels — trialReelType) is
+    // intentionally ignored on the direct path. Only reviewers route through
+    // META_DIRECT (lib/providers/registry.ts) and they don't publish trial
+    // reels for App Review. Supporting it here would mean sending
+    // `trial_params: { graduation_strategy: MANUAL | SS_PERFORMANCE }` on the
+    // IG Graph API media-container call — deferred until reviewers need it.
     const token = decrypt(account.accessToken);
     return publishToInstagram(
       account.platformUserId,
