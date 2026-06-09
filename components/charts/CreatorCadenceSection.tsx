@@ -83,7 +83,18 @@ function fmtDate(iso: string): string {
   });
 }
 
-/** Today as "YYYY-MM-DD" in UTC for the native date input default. */
+/**
+ * Today as "YYYY-MM-DD" in UTC.
+ *
+ * The whole cadence stack is UTC-day-keyed end-to-end: the API interprets
+ * `?day=YYYY-MM-DD` as a UTC calendar day (`utcDayStart`), `buildCadence`
+ * buckets posts by `toUtcDayKey`, and the calendar heatmap renders its labels
+ * with `timeZone: "UTC"`. So the date picker MUST speak the same UTC day-key —
+ * its default, its `max`, and the value we send all derive from this one
+ * helper. That keeps the picker, the calendar, and the API on a single UTC
+ * calendar, so the day a user picks is exactly the day whose videos they get
+ * back (no local-vs-UTC off-by-one for users outside UTC).
+ */
 function todayUtcKey(): string {
   return new Date().toISOString().slice(0, 10);
 }
@@ -260,10 +271,20 @@ export function CreatorCadenceSection({ creatorId }: { creatorId: string }) {
                 {preset === "day" && (
                   <input
                     type="date"
-                    aria-label="Pick a day"
+                    aria-label="Pick a day (UTC)"
                     value={day}
                     max={todayUtcKey()}
-                    onChange={(e) => setDay(e.target.value)}
+                    onChange={(e) => {
+                      // The native picker yields a bare "YYYY-MM-DD" calendar
+                      // string; we treat it AS the UTC day-key end-to-end (same
+                      // key the API + calendar use), so the day picked is the
+                      // day whose videos come back. Clamp to today's UTC key so
+                      // a future UTC day can never be requested.
+                      const picked = e.target.value;
+                      if (!picked) return;
+                      const max = todayUtcKey();
+                      setDay(picked > max ? max : picked);
+                    }}
                     className="rounded-lg border border-themed bg-[var(--surface)] px-2 py-1 text-xs text-themed"
                   />
                 )}

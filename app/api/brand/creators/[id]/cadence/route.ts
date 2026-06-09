@@ -81,8 +81,11 @@ export async function GET(req: NextRequest, { params }: Params) {
   const now = new Date();
 
   // Reject a picked day older than the sane window — it would push the fetch
-  // range arbitrarily far back into an unbounded history scan.
-  if (dayKey) {
+  // range arbitrarily far back into an unbounded history scan. Only enforce
+  // this when the `day` preset is ACTUALLY in effect: for today/week/month,
+  // `resolveDateRange` ignores `dayKey` entirely and it never widens the fetch
+  // window, so a stale/leftover `?day` must NOT block those requests.
+  if (preset === "day" && dayKey) {
     const picked = new Date(`${dayKey}T00:00:00.000Z`);
     if (now.getTime() - picked.getTime() > MAX_DAY_AGE_MS) {
       return NextResponse.json(
@@ -138,7 +141,59 @@ export async function GET(req: NextRequest, { params }: Params) {
     orderBy: { postedAt: "desc" },
   });
 
-  const raw: RawPlatformPost[] = rows.map((r) => ({
+  // Backfill cross-platform siblings that fall OUTSIDE the fetch window.
+  //
+  // The window above is bounded (~182 days, widened by an old picked day) to
+  // avoid an unbounded scan. But a cross-posted UnifiedVideo can have one
+  // platform inside the window and a sibling posted BEFORE fetchFrom. With only
+  // the in-window row loaded, dedup would mis-group that row — treating it as a
+  // standalone post or picking the wrong representative (e.g. a low-viewed
+  // in-window platform instead of the higher-viewed out-of-window one), and
+  // mis-summing engagement. So for every in-window row that belongs to a
+  // UnifiedVideo group, fetch the group's OTHER rows by `unifiedVideoId`, then
+  // merge them in (de-duplicating by post id) before dedup. This stays bounded:
+  // we only fetch siblings for the in-window groups, not all of history.
+  const inWindowUnifiedIds = Array.from(
+    new Set(
+      rows.flatMap((r) =>
+        r.unifiedVideoLink?.unifiedVideoId
+          ? [r.unifiedVideoLink.unifiedVideoId]
+          : [],
+      ),
+    ),
+  );
+
+  const allRows = [...rows];
+  if (inWindowUnifiedIds.length > 0) {
+    const seenIds = new Set(rows.map((r) => r.id));
+    const siblings = await prisma.platformPost.findMany({
+      where: {
+        // Same no-IDOR scope — only this creator + this brand's campaign.
+        connectedAccount: { userId: creatorId, campaignId: campaign.id },
+        unifiedVideoLink: { unifiedVideoId: { in: inWindowUnifiedIds } },
+      },
+      select: {
+        id: true,
+        platform: true,
+        viewCount: true,
+        likeCount: true,
+        commentCount: true,
+        shareCount: true,
+        savedCount: true,
+        mediaUrl: true,
+        postedAt: true,
+        unifiedVideoLink: { select: { unifiedVideoId: true } },
+      },
+    });
+    for (const s of siblings) {
+      if (!seenIds.has(s.id)) {
+        seenIds.add(s.id);
+        allRows.push(s);
+      }
+    }
+  }
+
+  const raw: RawPlatformPost[] = allRows.map((r) => ({
     id: r.id,
     platform: r.platform,
     viewCount: r.viewCount,
@@ -152,7 +207,9 @@ export async function GET(req: NextRequest, { params }: Params) {
   }));
 
   // Dedup ONCE — both the calendar and the filtered list count one video per
-  // cross-platform group (best platform represents it).
+  // cross-platform group (best platform represents it). Each in-window video's
+  // group is now COMPLETE (siblings backfilled above), so the representative /
+  // engagement / dedup are correct even when a sibling was outside the window.
   const deduped = dedupVideos(raw);
 
   // Calendar heatmap — bucket each deduped video on the day a member actually
