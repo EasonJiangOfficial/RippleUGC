@@ -37,6 +37,11 @@ interface DiscordInteraction {
   data?: { custom_id?: string };
   member?: { user?: { id?: string; username?: string; global_name?: string } };
   user?: { id?: string; username?: string; global_name?: string };
+  // WHERE the button was clicked — threaded to handleApprovalDecision for the
+  // channel-binding check (Codex defense-in-depth). `channel_id` is the binding
+  // key; `guild_id` is carried for logging/future workspace-level binding.
+  channel_id?: string;
+  guild_id?: string;
 }
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
@@ -90,6 +95,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       parsed.decision,
       decidedBy,
       decidedByName,
+      // Channel binding (Codex): the decision is only applied if this
+      // interaction's channel matches the channel the approval was routed to.
+      { channelId: interaction.channel_id, guildId: interaction.guild_id },
     );
 
     if (!result.success) {

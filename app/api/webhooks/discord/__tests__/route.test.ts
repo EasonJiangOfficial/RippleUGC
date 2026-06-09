@@ -77,27 +77,53 @@ describe("POST /api/webhooks/discord", () => {
     expect(res.status).toBe(401);
   });
 
-  it("approve button → handleApprovalDecision(postId, DISCORD, APPROVED, …) + UPDATE_MESSAGE", async () => {
+  it("approve button → handleApprovalDecision(postId, DISCORD, APPROVED, …, origin) + UPDATE_MESSAGE", async () => {
     handleApprovalDecision.mockResolvedValueOnce({ success: true });
     const body = JSON.stringify({
       type: 3,
       data: { custom_id: "approve:post-42" },
       member: { user: { id: "u-1", global_name: "Brand Boss" } },
+      channel_id: "chan-A",
+      guild_id: "guild-1",
     });
     const res = await POST(signedRequest(body));
     expect(res.status).toBe(200);
 
     expect(handleApprovalDecision).toHaveBeenCalledTimes(1);
+    // The interaction's channel_id + guild_id are threaded as the 6th arg so the
+    // dispatcher can enforce channel binding (Codex defense-in-depth).
     expect(handleApprovalDecision).toHaveBeenCalledWith(
       "post-42",
       "DISCORD",
       "APPROVED",
       "u-1",
       "Brand Boss",
+      { channelId: "chan-A", guildId: "guild-1" },
     );
     const json = await res.json();
     expect(json.type).toBe(7); // UPDATE_MESSAGE
     expect(json.data.components).toEqual([]); // buttons cleared
+  });
+
+  it("channel-mismatch (dispatcher refuses) → ephemeral notice, message not updated", async () => {
+    // A legitimately-signed interaction from the WRONG channel: the dispatcher
+    // returns failure, and the route shows the ephemeral notice (never UPDATE).
+    handleApprovalDecision.mockResolvedValueOnce({
+      success: false,
+      error: "Approval channel mismatch — this decision is not authorized for this post.",
+    });
+    const body = JSON.stringify({
+      type: 3,
+      data: { custom_id: "approve:post-42" },
+      member: { user: { id: "u-1", global_name: "Boss" } },
+      channel_id: "wrong-channel",
+      guild_id: "guild-1",
+    });
+    const res = await POST(signedRequest(body));
+    const json = await res.json();
+    expect(json.type).toBe(4); // CHANNEL_MESSAGE_WITH_SOURCE (ephemeral)
+    expect(json.data.flags).toBe(64);
+    expect(json.data.content).toMatch(/mismatch/i);
   });
 
   it("reject button → REJECTED decision is forwarded", async () => {
@@ -106,6 +132,8 @@ describe("POST /api/webhooks/discord", () => {
       type: 3,
       data: { custom_id: "reject:post-99" },
       member: { user: { id: "u-2", username: "bob" } },
+      channel_id: "chan-A",
+      guild_id: "guild-1",
     });
     const res = await POST(signedRequest(body));
     expect(handleApprovalDecision).toHaveBeenCalledWith(
@@ -114,6 +142,7 @@ describe("POST /api/webhooks/discord", () => {
       "REJECTED",
       "u-2",
       "bob",
+      { channelId: "chan-A", guildId: "guild-1" },
     );
     const json = await res.json();
     expect(json.type).toBe(7);

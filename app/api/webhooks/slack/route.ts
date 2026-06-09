@@ -26,6 +26,11 @@ interface SlackBlockActions {
   type?: string;
   user?: { id?: string; name?: string; username?: string };
   actions?: Array<{ action_id?: string; value?: string }>;
+  // WHERE the button was clicked — threaded to handleApprovalDecision for the
+  // channel-binding check (Codex defense-in-depth). `channel.id` is the binding
+  // key; `team.id` is the workspace, carried for logging/future binding.
+  channel?: { id?: string; name?: string };
+  team?: { id?: string; domain?: string };
 }
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
@@ -95,6 +100,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     parsed.decision,
     decidedBy,
     decidedByName,
+    // Channel binding (Codex): the decision is only applied if this action's
+    // channel matches the channel the approval was routed to.
+    { channelId: payload.channel?.id, teamId: payload.team?.id },
   );
 
   if (!result.success) {
