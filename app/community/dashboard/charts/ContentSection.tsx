@@ -714,7 +714,15 @@ function TopVideoRankedRow({
         )}
         <p className="mt-1 flex items-center gap-1.5 text-xs">
           <PlatformInline platform={video.platform} />
-          <span className="text-themed-dim">· {timeAgo(video.postedAt)}</span>
+          {/* The data layer coalesces a missing postedAt to the Unix epoch
+              (TopVideo.postedAt is a non-null ISO string) — suppress the age
+              for those legacy rows instead of rendering "56 years ago"
+              (Codex). */}
+          {!video.postedAt.startsWith("1970-01-01") && (
+            <span className="text-themed-dim">
+              · {timeAgo(video.postedAt)}
+            </span>
+          )}
         </p>
         <p className="mt-1 truncate text-xs text-themed-muted">
           {video.caption?.trim() || "No caption"}

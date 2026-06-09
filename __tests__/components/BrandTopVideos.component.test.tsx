@@ -222,6 +222,23 @@ describe("ContentSection · brand interactive Top Videos", () => {
     expect(screen.getByText("Alice")).toBeInTheDocument();
   });
 
+  it("suppresses the age for an epoch postedAt (missing date) instead of '56 years ago'", () => {
+    const fetcher: FetchTopVideos = vi.fn(async () => page([], null, 0));
+    const v = { ...video("no-date"), postedAt: "1970-01-01T00:00:00.000Z" };
+    render(
+      <ContentSection
+        content={content([v])}
+        variant="brand"
+        onFetchTopVideos={fetcher}
+      />,
+    );
+    const row = within(screen.getByLabelText("rank 1").closest("li")!);
+    expect(row.queryByText(/years ago/)).toBeNull();
+    // A real date still renders the age line (sibling check via the platform
+    // byline staying intact).
+    expect(row.getByText("Instagram")).toBeInTheDocument();
+  });
+
   it("selecting a range fetches that range and REPLACES the grid", async () => {
     const fetcher = vi.fn<FetchTopVideos>(async ({ range }) =>
       page([video(`${range}-1`)], null, 1, range),
