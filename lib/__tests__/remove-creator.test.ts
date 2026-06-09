@@ -2,25 +2,43 @@
  * Unit tests for the shared `removeCreatorFromOrg` logic (lib/remove-creator.ts)
  * used by BOTH the brand and the community remove-creator routes.
  *
- * Verifies the core REMOVE contract:
- *   - deletes the BrandMembership row keyed on (orgId, creatorId),
+ * Verifies the full REMOVE contract:
+ *   - deletes the BrandMembership row keyed on (orgId, creatorId) via deleteMany
+ *     (concurrent-double-remove safe — count===0 → removed:false, no 500),
  *   - detaches the creator's ConnectedAccounts on THIS org's campaign
  *     (disconnectedAt set + campaignId nulled), scoped to campaign.brandId,
+ *   - unlinks the creator's brand campaigns for THIS org (clears brandId),
+ *   - removes the creator's CreatorPayoutInfo for THIS org,
+ *   - cleans the bidirectional inspiration links (none orphaned),
  *   - NEVER deletes the User / Video / PlatformPost (no destructive tx calls),
- *   - IDOR-safe + idempotent: a non-member / already-removed creator is a no-op.
+ *   - IDOR-safe + idempotent: a non-member / already-removed creator is a no-op,
+ *   - every write runs inside ONE transaction (atomic).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // ── Mock Prisma. `$transaction(cb)` invokes cb with the same prisma-shaped
-//    object so the inner membership/account logic runs against these mocks. ──
+//    object so the inner removal logic runs against these mocks. ──
 const mockPrisma = vi.hoisted(() => {
   const prismaObj = {
     brandMembership: {
-      findUnique: vi.fn(),
-      delete: vi.fn(),
+      deleteMany: vi.fn(),
+    },
+    campaign: {
+      findMany: vi.fn(),
+      updateMany: vi.fn(),
     },
     connectedAccount: {
       updateMany: vi.fn(),
+      findMany: vi.fn(),
+    },
+    creatorPayoutInfo: {
+      deleteMany: vi.fn(),
+    },
+    publicCreator: {
+      findMany: vi.fn(),
+    },
+    inspirationSource: {
+      deleteMany: vi.fn(),
     },
     // Present so a test can assert they are NEVER called (data preserved).
     user: { delete: vi.fn() },
@@ -41,21 +59,35 @@ const CREATOR = "creator-1";
 describe("removeCreatorFromOrg", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockPrisma.brandMembership.findUnique.mockResolvedValue({ id: "mem-1" });
-    mockPrisma.brandMembership.delete.mockResolvedValue({ id: "mem-1" });
+    // Member of this org by default.
+    mockPrisma.brandMembership.deleteMany.mockResolvedValue({ count: 1 });
+    // This creator owns one brand campaign in this org; one OTHER creator's too.
+    mockPrisma.campaign.findMany.mockImplementation(
+      async ({ where }: { where: { userId?: string | { not: string } } }) => {
+        // (1) this creator's campaigns: { brandId, userId: creatorId } (string)
+        if (typeof where.userId === "string") {
+          return [{ id: "camp-this" }];
+        }
+        // (2) other creators' campaigns: { brandId, userId: { not: creatorId } }
+        return [{ id: "camp-other", userId: "creator-2" }];
+      },
+    );
+    mockPrisma.campaign.updateMany.mockResolvedValue({ count: 1 });
     mockPrisma.connectedAccount.updateMany.mockResolvedValue({ count: 2 });
+    mockPrisma.connectedAccount.findMany.mockResolvedValue([
+      { platform: "TIKTOK", username: "creator" },
+    ]);
+    mockPrisma.creatorPayoutInfo.deleteMany.mockResolvedValue({ count: 1 });
+    mockPrisma.publicCreator.findMany.mockResolvedValue([{ id: "pc-1" }]);
+    mockPrisma.inspirationSource.deleteMany.mockResolvedValue({ count: 3 });
   });
 
-  it("deletes the membership row keyed on (orgId, creatorId)", async () => {
+  it("deletes the membership row via deleteMany keyed on (orgId, creatorId)", async () => {
     const result = await removeCreatorFromOrg(ORG, CREATOR);
 
     expect(result.removed).toBe(true);
-    expect(mockPrisma.brandMembership.findUnique).toHaveBeenCalledWith({
-      where: { brandId_creatorId: { brandId: ORG, creatorId: CREATOR } },
-      select: { id: true },
-    });
-    expect(mockPrisma.brandMembership.delete).toHaveBeenCalledWith({
-      where: { id: "mem-1" },
+    expect(mockPrisma.brandMembership.deleteMany).toHaveBeenCalledWith({
+      where: { brandId: ORG, creatorId: CREATOR },
     });
   });
 
@@ -63,7 +95,6 @@ describe("removeCreatorFromOrg", () => {
     const result = await removeCreatorFromOrg(ORG, CREATOR);
 
     expect(result.detachedAccounts).toBe(2);
-    expect(mockPrisma.connectedAccount.updateMany).toHaveBeenCalledTimes(1);
     const call = mockPrisma.connectedAccount.updateMany.mock.calls[0]![0];
 
     // Scoped: only the creator's still-connected accounts whose campaign
@@ -78,6 +109,51 @@ describe("removeCreatorFromOrg", () => {
     expect(call.data.disconnectedAt).toBeInstanceOf(Date);
   });
 
+  it("unlinks the creator's brand campaigns for THIS org (clears brandId)", async () => {
+    const result = await removeCreatorFromOrg(ORG, CREATOR);
+
+    expect(result.unlinkedCampaigns).toBe(1);
+    expect(mockPrisma.campaign.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["camp-this"] } },
+      data: { brandId: null },
+    });
+  });
+
+  it("removes the creator's CreatorPayoutInfo for THIS org only", async () => {
+    const result = await removeCreatorFromOrg(ORG, CREATOR);
+
+    expect(result.removedPayoutInfo).toBe(1);
+    expect(mockPrisma.creatorPayoutInfo.deleteMany).toHaveBeenCalledWith({
+      where: { creatorId: CREATOR, brandId: ORG },
+    });
+  });
+
+  it("cleans the bidirectional inspiration links (none orphaned)", async () => {
+    const result = await removeCreatorFromOrg(ORG, CREATOR);
+
+    // Two delete directions: this-creator-from-others + others-from-this-creator.
+    expect(mockPrisma.inspirationSource.deleteMany).toHaveBeenCalledTimes(2);
+    expect(result.removedInspirationSources).toBe(6); // 3 + 3 from the mock
+
+    // (a) this creator removed from OTHER brand creators' campaigns
+    const calls = mockPrisma.inspirationSource.deleteMany.mock.calls.map(
+      (c) => c[0],
+    );
+    expect(calls).toContainEqual({
+      where: {
+        campaignId: { in: ["camp-other"] },
+        publicCreatorId: { in: ["pc-1"] },
+      },
+    });
+    // (b) other creators removed from THIS creator's brand campaigns
+    expect(calls).toContainEqual({
+      where: {
+        campaignId: { in: ["camp-this"] },
+        publicCreatorId: { in: ["pc-1"] },
+      },
+    });
+  });
+
   it("NEVER deletes the creator User / Video / PlatformPost data", async () => {
     await removeCreatorFromOrg(ORG, CREATOR);
 
@@ -86,39 +162,67 @@ describe("removeCreatorFromOrg", () => {
     expect(mockPrisma.platformPost.deleteMany).not.toHaveBeenCalled();
   });
 
-  it("runs the delete + detach inside ONE transaction (atomic)", async () => {
+  it("runs the whole removal inside ONE transaction (atomic)", async () => {
     await removeCreatorFromOrg(ORG, CREATOR);
     expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
   });
 
-  it("IDOR/idempotent: a non-member creator is a no-op (no membership, no detach)", async () => {
-    // Not a member of this org (another org's creator, or already removed).
-    mockPrisma.brandMembership.findUnique.mockResolvedValue(null);
+  it("IDOR/idempotent: a non-member creator is a no-op (no further writes)", async () => {
+    // Not a member of this org → deleteMany matched nothing.
+    mockPrisma.brandMembership.deleteMany.mockResolvedValue({ count: 0 });
 
     const result = await removeCreatorFromOrg(ORG, "someone-elses-creator");
 
-    expect(result).toEqual({ removed: false, detachedAccounts: 0 });
-    expect(mockPrisma.brandMembership.delete).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      removed: false,
+      detachedAccounts: 0,
+      unlinkedCampaigns: 0,
+      removedPayoutInfo: 0,
+      removedInspirationSources: 0,
+    });
     expect(mockPrisma.connectedAccount.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.campaign.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.creatorPayoutInfo.deleteMany).not.toHaveBeenCalled();
+    expect(mockPrisma.inspirationSource.deleteMany).not.toHaveBeenCalled();
   });
 
-  it("idempotent re-run after removal reports removed:false and touches nothing", async () => {
-    // First call removes.
-    mockPrisma.brandMembership.findUnique.mockResolvedValueOnce({ id: "mem-1" });
+  it("concurrent/double remove is safe: count===0 → removed:false, no throw (no 500)", async () => {
+    // First call removes (count 1).
+    mockPrisma.brandMembership.deleteMany.mockResolvedValueOnce({ count: 1 });
     const first = await removeCreatorFromOrg(ORG, CREATOR);
     expect(first.removed).toBe(true);
 
-    // Second call: membership already gone.
-    mockPrisma.brandMembership.findUnique.mockResolvedValue(null);
+    // Second/concurrent call: the membership is already gone → deleteMany
+    // matches nothing. The OLD findUnique-then-delete would have thrown a
+    // Prisma "record not found" here (→ 500); deleteMany returns count 0.
+    mockPrisma.brandMembership.deleteMany.mockResolvedValue({ count: 0 });
     const second = await removeCreatorFromOrg(ORG, CREATOR);
-    expect(second).toEqual({ removed: false, detachedAccounts: 0 });
+    expect(second.removed).toBe(false);
+    expect(second.detachedAccounts).toBe(0);
   });
 
-  it("reports detachedAccounts:0 when the creator had no accounts on this org's campaign", async () => {
+  it("reports zeroed sub-counts when there is nothing to clean beyond membership", async () => {
     mockPrisma.connectedAccount.updateMany.mockResolvedValue({ count: 0 });
+    mockPrisma.campaign.findMany.mockImplementation(
+      async ({ where }: { where: { userId?: string | { not: string } } }) => {
+        if (typeof where.userId === "string") return []; // no own campaigns
+        return []; // no other campaigns
+      },
+    );
+    mockPrisma.creatorPayoutInfo.deleteMany.mockResolvedValue({ count: 0 });
+
     const result = await removeCreatorFromOrg(ORG, CREATOR);
-    expect(result).toEqual({ removed: true, detachedAccounts: 0 });
-    // Membership is still deleted even with no accounts to detach.
-    expect(mockPrisma.brandMembership.delete).toHaveBeenCalledTimes(1);
+
+    expect(result).toEqual({
+      removed: true,
+      detachedAccounts: 0,
+      unlinkedCampaigns: 0,
+      removedPayoutInfo: 0,
+      removedInspirationSources: 0,
+    });
+    // Membership is still deleted even with nothing else to clean.
+    expect(mockPrisma.brandMembership.deleteMany).toHaveBeenCalledTimes(1);
+    // No campaign ids → no unlink updateMany, no inspiration deletes.
+    expect(mockPrisma.campaign.updateMany).not.toHaveBeenCalled();
   });
 });

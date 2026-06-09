@@ -316,11 +316,14 @@ export async function GET(
  * member of this brand → 404 "Creator not found" (no existence leak), matching
  * the DELETE /api/brand/invites/[id] convention.
  *
- * Effect (see lib/remove-creator.ts): deletes the BrandMembership row and
- * detaches the creator's ConnectedAccounts attached to this brand's campaign
- * (disconnectedAt set + campaignId nulled) so their views/earnings stop counting
- * — WITHOUT deleting the creator's User/Video/PlatformPost data. Reversible by
- * re-inviting. Idempotent.
+ * Effect (see lib/remove-creator.ts): deletes the BrandMembership row, detaches
+ * the creator's ConnectedAccounts attached to this brand's campaign
+ * (disconnectedAt set + campaignId nulled), unlinks their brand campaigns (clears
+ * brandId), removes their CreatorPayoutInfo for this brand, and cleans the
+ * bidirectional cross-creator inspiration links — all inside one transaction and
+ * scoped to THIS brand — so their views/earnings stop counting WITHOUT deleting
+ * the creator's User/Video/PlatformPost data. Reversible by re-inviting.
+ * Idempotent + concurrent-double-remove safe (deleteMany-based).
  */
 export async function DELETE(
   _req: NextRequest,

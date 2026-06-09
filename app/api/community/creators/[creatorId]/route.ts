@@ -16,10 +16,13 @@
  * community. A creatorId that is not a member → 404 (no existence leak).
  *
  * Effect (see lib/remove-creator.ts): deletes the BrandMembership row — dropping
- * the member from `getCommunityMemberIds` and every cross-brand rollup — and
- * detaches their ConnectedAccounts attached to this community's own campaign.
- * The creator's User/Video/PlatformPost data is never deleted. Reversible by
- * re-inviting. Idempotent.
+ * the member from `getCommunityMemberIds` and every cross-brand rollup —
+ * detaches their ConnectedAccounts attached to this community's own campaign,
+ * unlinks their community campaigns (clears brandId), removes their
+ * CreatorPayoutInfo for this community, and cleans the bidirectional inspiration
+ * links — all inside one transaction, scoped to THIS community. The creator's
+ * User/Video/PlatformPost data is never deleted. Reversible by re-inviting.
+ * Idempotent + concurrent-double-remove safe.
  */
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
