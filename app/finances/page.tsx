@@ -21,6 +21,11 @@ import {
   type FinancesBulkAction,
 } from "@/lib/finances/selection";
 import { applyBulkAction } from "@/lib/finances/bulk-apply";
+import {
+  buildEarningsChartData,
+  buildEarningsCsv,
+  monthSummaryLabel,
+} from "@/lib/finances/earnings-report";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   AreaChart,
@@ -107,6 +112,12 @@ interface CampaignEarningsLine {
   cpm: number;
   bonus: number;
   bonusMode: string;
+  /**
+   * The amount the aggregate bonus pays ABOVE the per-video rows (STACK: the
+   * full bonus; REPLACE: max(0, bonus − base sum)). The chart and CSV add
+   * this so their totals reconcile with summary.totalEarned.
+   */
+  bonusDelta: number;
   totalEarned: number;
 }
 
@@ -477,34 +488,27 @@ export default function FinancesPage() {
     totalVideos: 0,
   };
 
-  // Chart data — group earnings by week (ignored posts excluded)
-  const chartData = useMemo(() => {
-    if (!filteredEarnings.length) return [];
-    const weeks = new Map<string, number>();
-    for (const e of filteredEarnings) {
-      if (e.excluded) continue;
-      const week = format(startOfWeek(new Date(e.postedAt)), "MMM d");
-      weeks.set(week, (weeks.get(week) ?? 0) + e.totalEarned);
-    }
-    return Array.from(weeks.entries())
-      .map(([week, earnings]) => ({ week, earnings }))
-      .reverse();
-  }, [filteredEarnings]);
+  // Chart data — per-video earnings bucketed by week PLUS each campaign's
+  // aggregate view bonus as its own stacked series, so the chart total
+  // reconciles with summary.totalEarned (rows alone under-report whenever
+  // bonuses apply — see lib/finances/earnings-report.ts for the attribution
+  // choice). Built from data.earnings directly: bucket order is chronological
+  // regardless of the user's table sort.
+  const chartData = useMemo(
+    () =>
+      buildEarningsChartData(data?.earnings ?? [], data?.campaignEarnings ?? []),
+    [data],
+  );
+  const chartHasBonus = useMemo(
+    () => chartData.some((d) => d.bonus > 0),
+    [chartData],
+  );
 
   const exportCSV = () => {
     if (!filteredEarnings.length) return;
-    const headers = ["Date", "Campaign", "Description", "Views", "Base Pay", "Bonus", "Total Earned", "Tier"];
-    const rows = filteredEarnings.map((e) => [
-      format(new Date(e.postedAt), "yyyy-MM-dd"),
-      e.campaignName,
-      `"${e.description.replace(/"/g, '""')}"`,
-      e.totalViews,
-      e.basePay.toFixed(2),
-      e.bonus.toFixed(2),
-      e.totalEarned.toFixed(2),
-      e.tier ?? "",
-    ]);
-    const csv = [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
+    // Per-video rows in the user's sort order + one aggregate-bonus row per
+    // campaign, so the Total Earned column sums to summary.totalEarned.
+    const csv = buildEarningsCsv(filteredEarnings, data?.campaignEarnings ?? []);
     const blob = new Blob([csv], { type: "text/csv" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -536,7 +540,10 @@ export default function FinancesPage() {
 
   const stats = [
     { label: "Total Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, color: "text-emerald-400" },
-    { label: "This Month", value: fmtMoney(filteredSummary.thisMonth), icon: Calendar, color: "text-blue-500" },
+    // The API anchors summary.thisMonth to the window's effective end —
+    // for a historical custom range the card shows the window's most
+    // recent month, so relabel it (see lib/finances/earnings-report.ts).
+    { label: monthSummaryLabel(timePeriod, customEnd), value: fmtMoney(filteredSummary.thisMonth), icon: Calendar, color: "text-blue-500" },
     { label: "Avg per Video", value: fmtMoney(filteredSummary.avgPerVideo), icon: TrendingUp, color: "text-blue-400" },
     { label: "Total Videos", value: filteredSummary.totalVideos.toString(), icon: VideoIcon, color: "text-blue-400" },
   ];
@@ -602,6 +609,10 @@ export default function FinancesPage() {
                     <stop offset="5%" stopColor="#34d399" stopOpacity={0.4} />
                     <stop offset="95%" stopColor="#34d399" stopOpacity={0} />
                   </linearGradient>
+                  <linearGradient id="bonusGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#fbbf24" stopOpacity={0.4} />
+                    <stop offset="95%" stopColor="#fbbf24" stopOpacity={0} />
+                  </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
                 <XAxis
@@ -617,7 +628,14 @@ export default function FinancesPage() {
                   tickFormatter={(v) => `$${v}`}
                 />
                 <Tooltip content={<CustomTooltip />} />
-                <Area type="monotone" dataKey="earnings" stroke="#34d399" strokeWidth={2} fill="url(#earningsGrad)" dot={false} />
+                {/* Stacked: per-video earnings + the aggregate campaign
+                    bonuses (own series, dated at the end of each campaign's
+                    contributing window) — together they sum to
+                    summary.totalEarned for the window. */}
+                <Area type="monotone" stackId="earned" dataKey="earnings" stroke="#34d399" strokeWidth={2} fill="url(#earningsGrad)" dot={false} />
+                {chartHasBonus && (
+                  <Area type="monotone" stackId="earned" dataKey="bonus" stroke="#fbbf24" strokeWidth={2} fill="url(#bonusGrad)" dot={false} />
+                )}
               </AreaChart>
             </ResponsiveContainer>
           </div>

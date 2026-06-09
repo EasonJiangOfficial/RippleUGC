@@ -12,7 +12,7 @@
  *  - Empty state when user has no campaigns
  *  - Date filter validation
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
 
 // ── Mocks ─────────────────────────────────────────────────────────────────
@@ -91,7 +91,7 @@ function makeCampaign(opts: {
 }
 
 /**
- * Minimal PlatformPost fixture (standalone — no unifiedVideoLink).
+ * Minimal PlatformPost fixture (standalone unless `unifiedVideoId` is given).
  */
 function makePlatformPost(opts: {
   id?: string;
@@ -99,6 +99,8 @@ function makePlatformPost(opts: {
   viewCount?: number;
   mediaType?: string;
   platformPostId?: string;
+  postedAt?: Date;
+  unifiedVideoId?: string;
   paymentPerVideoSnapshot?: number | null;
   basePayMinViewsSnapshot?: number;
   viewBonusesSnapshot?: unknown;
@@ -119,7 +121,7 @@ function makePlatformPost(opts: {
     viewCount: opts.viewCount ?? 1000,
     likeCount: 50,
     commentCount: 5,
-    postedAt: new Date("2026-01-15T10:00:00Z"),
+    postedAt: opts.postedAt ?? new Date("2026-01-15T10:00:00Z"),
     excludeFromEarnings: opts.excludeFromEarnings ?? false,
     connectedAccountId: opts.connectedAccountId ?? "acct-1",
     paymentPerVideoSnapshot: opts.paymentPerVideoSnapshot ?? null,
@@ -136,7 +138,9 @@ function makePlatformPost(opts: {
       platform: "INSTAGRAM",
       username: "test_user",
     },
-    unifiedVideoLink: null,
+    unifiedVideoLink: opts.unifiedVideoId
+      ? { unifiedVideoId: opts.unifiedVideoId }
+      : null,
   };
 }
 
@@ -675,5 +679,294 @@ describe("GET /api/finances", () => {
     const body = await res.json();
 
     expect(body.campaigns).toContainEqual({ id: "c1", name: "Alpha" });
+  });
+
+  // ── bonusDelta — chart/CSV reconciliation field (Bugbot MEDIUM, PR #280) ──
+
+  describe("campaignEarnings.bonusDelta", () => {
+    it("REPLACE: bonusDelta = bonus − base sum, and rows + delta reconcile with summary.totalEarned", async () => {
+      authedSession();
+      mocks.prisma.campaign.findMany.mockResolvedValue([
+        makeCampaign({ accountIds: ["acct-1", "acct-2"] }),
+      ]);
+      mocks.prisma.platformPost.findMany.mockResolvedValue([
+        makePlatformPost({
+          id: "pp-a",
+          connectedAccountId: "acct-1",
+          platformPostId: "ig-a",
+          paymentPerVideoSnapshot: 10,
+          viewBonusesSnapshot: [{ views: 1000, bonus: 50 }],
+          viewCount: 2000,
+        }),
+        makePlatformPost({
+          id: "pp-b",
+          connectedAccountId: "acct-2",
+          platformPostId: "ig-b",
+          paymentPerVideoSnapshot: 10,
+          viewBonusesSnapshot: [{ views: 1000, bonus: 50 }],
+          viewCount: 3000,
+        }),
+      ]);
+
+      const res = await GET(getRequest());
+      const body = await res.json();
+
+      // REPLACE: max(base 20, bonus 50) = 50 total; rows carry 10 + 10 = 20,
+      // so the delta the rows are missing is 30 (NOT the full 50 bonus).
+      expect(body.campaignEarnings[0].bonus).toBe(50);
+      expect(body.campaignEarnings[0].bonusDelta).toBe(30);
+      const rowSum = body.earnings.reduce(
+        (sum: number, e: { totalEarned: number }) => sum + e.totalEarned,
+        0,
+      );
+      expect(rowSum + body.campaignEarnings[0].bonusDelta).toBe(
+        body.summary.totalEarned,
+      );
+    });
+
+    it("ADD: bonusDelta is the full bonus", async () => {
+      authedSession();
+      mocks.prisma.campaign.findMany.mockResolvedValue([
+        makeCampaign({ accountIds: ["acct-1", "acct-2"] }),
+      ]);
+      mocks.prisma.platformPost.findMany.mockResolvedValue([
+        makePlatformPost({
+          id: "pp-a",
+          connectedAccountId: "acct-1",
+          platformPostId: "ig-a",
+          paymentPerVideoSnapshot: 10,
+          viewBonusesSnapshot: [{ views: 1000, bonus: 50 }],
+          viewBonusModeSnapshot: "ADD",
+          viewCount: 2000,
+        }),
+        makePlatformPost({
+          id: "pp-b",
+          connectedAccountId: "acct-2",
+          platformPostId: "ig-b",
+          paymentPerVideoSnapshot: 10,
+          viewBonusesSnapshot: [{ views: 1000, bonus: 50 }],
+          viewBonusModeSnapshot: "ADD",
+          viewCount: 3000,
+        }),
+      ]);
+
+      const res = await GET(getRequest());
+      const body = await res.json();
+
+      expect(body.campaignEarnings[0].bonusDelta).toBe(50);
+      const rowSum = body.earnings.reduce(
+        (sum: number, e: { totalEarned: number }) => sum + e.totalEarned,
+        0,
+      );
+      expect(rowSum + 50).toBe(body.summary.totalEarned); // 20 + 50 = 70
+    });
+
+    it("REPLACE: bonusDelta is 0 when the bonus does not clear the base sum", async () => {
+      authedSession();
+      mocks.prisma.campaign.findMany.mockResolvedValue([
+        makeCampaign({ accountIds: ["acct-1", "acct-2"] }),
+      ]);
+      mocks.prisma.platformPost.findMany.mockResolvedValue([
+        makePlatformPost({
+          id: "pp-a",
+          connectedAccountId: "acct-1",
+          platformPostId: "ig-a",
+          paymentPerVideoSnapshot: 100,
+          viewBonusesSnapshot: [{ views: 1000, bonus: 50 }],
+          viewCount: 2000,
+        }),
+        makePlatformPost({
+          id: "pp-b",
+          connectedAccountId: "acct-2",
+          platformPostId: "ig-b",
+          paymentPerVideoSnapshot: 100,
+          viewBonusesSnapshot: [{ views: 1000, bonus: 50 }],
+          viewCount: 3000,
+        }),
+      ]);
+
+      const res = await GET(getRequest());
+      const body = await res.json();
+
+      // max(base 200, bonus 50) = 200 → the rows already carry everything.
+      expect(body.summary.totalEarned).toBe(200);
+      expect(body.campaignEarnings[0].bonusDelta).toBe(0);
+    });
+  });
+
+  // ── Canonical group date — best.postedAt (Bugbot MEDIUM, PR #280) ─────────
+
+  describe("month membership uses the canonical (best-row) date", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("excludes a straddling cross-platform group whose BEST row posted last month", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-03-10T12:00:00Z"));
+      authedSession();
+      mocks.prisma.campaign.findMany.mockResolvedValue([
+        makeCampaign({ accountIds: ["acct-1", "acct-2"] }),
+      ]);
+      // ONE unified video, two platforms straddling the Feb→Mar boundary.
+      // The query orders postedAt desc, so the March (newest, LOW-view) row
+      // is FIRST in the group — the row the old code keyed membership on.
+      // The best (most-viewed) row posted in FEBRUARY and is the canonical
+      // date for the group everywhere (aggregation, row date, membership).
+      mocks.prisma.platformPost.findMany.mockResolvedValue([
+        makePlatformPost({
+          id: "pp-march-low",
+          connectedAccountId: "acct-2",
+          platformPostId: "tt-1",
+          unifiedVideoId: "uv-1",
+          paymentPerVideoSnapshot: 10,
+          viewCount: 100,
+          postedAt: new Date("2026-03-05T10:00:00Z"),
+        }),
+        makePlatformPost({
+          id: "pp-feb-best",
+          connectedAccountId: "acct-1",
+          platformPostId: "ig-1",
+          unifiedVideoId: "uv-1",
+          paymentPerVideoSnapshot: 10,
+          viewCount: 5000,
+          postedAt: new Date("2026-02-20T10:00:00Z"),
+        }),
+      ]);
+
+      const res = await GET(getRequest());
+      const body = await res.json();
+
+      // Paid once, on the best platform → $10 total…
+      expect(body.earnings).toHaveLength(1);
+      expect(body.summary.totalEarned).toBe(10);
+      // …dated by the BEST row (canonical), not the newest row…
+      expect(body.earnings[0].postedAt).toBe("2026-02-20T10:00:00.000Z");
+      // …so it belongs to February, NOT the current month.
+      expect(body.summary.thisMonth).toBe(0);
+    });
+
+    it("includes a straddling group when the BEST row posted this month", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-03-10T12:00:00Z"));
+      authedSession();
+      mocks.prisma.campaign.findMany.mockResolvedValue([
+        makeCampaign({ accountIds: ["acct-1", "acct-2"] }),
+      ]);
+      // Mirror image: the best row is the March one; the low-view February
+      // row must not pull the group out of the month.
+      mocks.prisma.platformPost.findMany.mockResolvedValue([
+        makePlatformPost({
+          id: "pp-march-best",
+          connectedAccountId: "acct-2",
+          platformPostId: "tt-1",
+          unifiedVideoId: "uv-1",
+          paymentPerVideoSnapshot: 10,
+          viewCount: 5000,
+          postedAt: new Date("2026-03-05T10:00:00Z"),
+        }),
+        makePlatformPost({
+          id: "pp-feb-low",
+          connectedAccountId: "acct-1",
+          platformPostId: "ig-1",
+          unifiedVideoId: "uv-1",
+          paymentPerVideoSnapshot: 10,
+          viewCount: 100,
+          postedAt: new Date("2026-02-20T10:00:00Z"),
+        }),
+      ]);
+
+      const res = await GET(getRequest());
+      const body = await res.json();
+
+      expect(body.summary.totalEarned).toBe(10);
+      expect(body.earnings[0].postedAt).toBe("2026-03-05T10:00:00.000Z");
+      expect(body.summary.thisMonth).toBe(10);
+    });
+  });
+
+  // ── thisMonth anchors to the window's effective end (Bugbot LOW, PR #280) ─
+
+  describe("summary.thisMonth under a filtered window", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    function mockJanFebPosts() {
+      mocks.prisma.campaign.findMany.mockResolvedValue([
+        makeCampaign({ accountIds: ["acct-1", "acct-2"] }),
+      ]);
+      mocks.prisma.platformPost.findMany.mockResolvedValue([
+        makePlatformPost({
+          id: "pp-feb",
+          connectedAccountId: "acct-2",
+          platformPostId: "ig-feb",
+          paymentPerVideoSnapshot: 20,
+          postedAt: new Date("2026-02-15T10:00:00Z"),
+        }),
+        makePlatformPost({
+          id: "pp-jan",
+          connectedAccountId: "acct-1",
+          platformPostId: "ig-jan",
+          paymentPerVideoSnapshot: 10,
+          postedAt: new Date("2026-01-10T10:00:00Z"),
+        }),
+      ]);
+    }
+
+    it("historical window: thisMonth is the window's most recent calendar month, not $0", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-06-09T12:00:00Z"));
+      authedSession();
+      mockJanFebPosts();
+
+      const res = await GET(
+        getRequest({
+          start: "2026-01-01T00:00:00.000Z",
+          end: "2026-02-28T23:59:59.999Z",
+        }),
+      );
+      const body = await res.json();
+
+      expect(body.summary.totalEarned).toBe(30);
+      // The window ends in February → the month card shows February ($20),
+      // never "$0 this month" beside a non-zero Total Earned.
+      expect(body.summary.thisMonth).toBe(20);
+    });
+
+    it("window reaching the present (end in the current month) keeps the current-calendar-month meaning", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-02-20T12:00:00Z"));
+      authedSession();
+      mockJanFebPosts();
+
+      const res = await GET(
+        getRequest({
+          start: "2026-01-01T00:00:00.000Z",
+          end: "2026-02-28T23:59:59.999Z",
+        }),
+      );
+      const body = await res.json();
+
+      // `end` is in the future relative to "now" → anchor stays at now;
+      // thisMonth = the CURRENT calendar month (February).
+      expect(body.summary.totalEarned).toBe(30);
+      expect(body.summary.thisMonth).toBe(20);
+    });
+
+    it("no end bound: thisMonth is still the current calendar month", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-02-20T12:00:00Z"));
+      authedSession();
+      mockJanFebPosts();
+
+      const res = await GET(
+        getRequest({ start: "2026-01-01T00:00:00.000Z" }),
+      );
+      const body = await res.json();
+
+      expect(body.summary.totalEarned).toBe(30);
+      expect(body.summary.thisMonth).toBe(20);
+    });
   });
 });

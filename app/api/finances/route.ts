@@ -17,12 +17,29 @@
  * (Codex MEDIUM, PR #280); it is exposed as its own per-campaign line in
  * `campaignEarnings`.
  *
+ * Dates: a cross-platform group has ONE canonical date — `best.postedAt`,
+ * the posting time of its best (most-viewed) platform row. That row already
+ * drives the rate snapshot, the campaign attribution and the bonus tier-table
+ * choice (and is exactly what lib/pay-cycle-service.ts feeds
+ * computeAggregatePay), so month membership and the row's reported `postedAt`
+ * use the SAME field. Keying membership off a different row's date could
+ * aggregate a month-straddling group under one date but bucket it under
+ * another (Bugbot MEDIUM, PR #280).
+ *
+ * summary.thisMonth anchors to the EFFECTIVE END of the requested window:
+ * with no `end` bound (All Time / rolling windows) it is the current calendar
+ * month, as before; with a historical `end` it is the most recent calendar
+ * month OF THE WINDOW — otherwise a historical range always reads "$0 This
+ * Month" beside a non-zero Total Earned (Bugbot LOW, PR #280). The client
+ * relabels the card "Latest Month" for historical windows.
+ *
  * Returns:
  *   - summary: totalEarned, thisMonth, avgPerVideo, totalVideos
  *   - earnings: per-video breakdown with campaign, views, base pay, CPM,
  *               isManualOverride (per-row `bonus` is always 0 — aggregate)
  *   - campaignEarnings: per-campaign aggregate lines (base, CPM, the ONE
- *               aggregate bonus + mode, total) for the requested window
+ *               aggregate bonus + mode + reconciling bonusDelta, total) for
+ *               the requested window
  *   - campaigns: list of campaigns with payment info (for filters)
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -89,6 +106,15 @@ interface CampaignEarningsLine {
   /** The ONE aggregate view bonus matched on totalViews. */
   bonus: number;
   bonusMode: string;
+  /**
+   * The amount the aggregate bonus adds ON TOP of this campaign's per-video
+   * rows (sum of row `totalEarned`): STACK → the full bonus; REPLACE →
+   * max(0, bonus − base-pay sum), since REPLACE only pays the bonus where it
+   * exceeds the base sum. The client's trend chart and CSV export add this
+   * per-campaign delta to the per-row sums so their totals reconcile exactly
+   * with summary.totalEarned for any window (Bugbot MEDIUM, PR #280).
+   */
+  bonusDelta: number;
   /** The canonical campaign total — the same number a pay cycle would pay. */
   totalEarned: number;
 }
@@ -256,7 +282,17 @@ export async function GET(req: NextRequest) {
   const earnings: EarningRow[] = [];
   const aggregateInputs = new Map<string, AggregateVideoInput[]>();
   const monthInputs = new Map<string, AggregateVideoInput[]>();
-  const thisMonthStart = startOfMonth(new Date());
+  // summary.thisMonth anchors to the EFFECTIVE END of the requested window
+  // (Bugbot LOW, PR #280): no `end` bound or an end in the future → the
+  // current calendar month, exactly as before; a HISTORICAL `end` → the most
+  // recent calendar month OF THE WINDOW, so a custom past range never shows
+  // "$0 This Month" beside a non-zero Total Earned. The upper bound needs no
+  // re-check here — the DB query already filtered rows past `end`.
+  const now = new Date();
+  const windowEnd = endDate ? new Date(endDate) : null;
+  const monthStart = startOfMonth(
+    windowEnd && windowEnd < now ? windowEnd : now,
+  );
 
   /** Process one video group (cross-platform or standalone) into a row + aggregate input. */
   function processGroup(posts: Post[], earningId: string): void {
@@ -282,7 +318,12 @@ export async function GET(req: NextRequest) {
     const inputs = aggregateInputs.get(campaign.id) ?? [];
     inputs.push(input);
     aggregateInputs.set(campaign.id, inputs);
-    if (firstPost.postedAt >= thisMonthStart) {
+    // CANONICAL group date = best.postedAt — the same field the aggregate
+    // input above (and lib/pay-cycle-service.ts) uses, and the date the row
+    // reports below. Month membership MUST key off the same date or a
+    // cross-platform group straddling a month boundary gets aggregated under
+    // one date but counted under another (Bugbot MEDIUM, PR #280).
+    if (best.postedAt >= monthStart) {
       const month = monthInputs.get(campaign.id) ?? [];
       month.push(input);
       monthInputs.set(campaign.id, month);
@@ -323,7 +364,10 @@ export async function GET(req: NextRequest) {
     earnings.push({
       id: earningId,
       description: firstPost.caption ?? "Untitled video",
-      postedAt: firstPost.postedAt.toISOString(),
+      // Canonical group date (see month-membership comment above): the best
+      // row's postedAt, NOT the first row's — keeps the date the client
+      // charts/exports consistent with the date the aggregates used.
+      postedAt: best.postedAt.toISOString(),
       campaignId: campaign.id,
       campaignName: campaign.name,
       videoFilename: "",
@@ -401,6 +445,11 @@ export async function GET(req: NextRequest) {
   for (const [campaignId, inputs] of aggregateInputs) {
     const agg = computeAggregatePay(inputs);
     totalEarnedDec = totalEarnedDec.plus(agg.totalPay);
+    // What the per-video rows for this campaign sum to (gated base + CPM +
+    // overrides, all Decimal) — the bonusDelta is whatever the canonical
+    // aggregate total pays ABOVE that, i.e. the bonus component the rows
+    // cannot carry (STACK: the full bonus; REPLACE: max(0, bonus − baseSum)).
+    const rowSum = agg.basePaySum.plus(agg.overrideSum).plus(agg.cpmPay);
     campaignEarnings.push({
       campaignId,
       campaignName: campaignNameById.get(campaignId) ?? "",
@@ -410,6 +459,7 @@ export async function GET(req: NextRequest) {
       cpm: roundCents(toNum(agg.cpmPay)),
       bonus: roundCents(toNum(agg.bonusPay)),
       bonusMode: agg.bonusMode,
+      bonusDelta: roundCents(toNum(agg.totalPay.minus(rowSum))),
       totalEarned: roundCents(toNum(agg.totalPay)),
     });
   }
