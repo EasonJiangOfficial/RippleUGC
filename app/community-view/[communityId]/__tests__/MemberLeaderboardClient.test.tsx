@@ -458,6 +458,53 @@ describe("MemberLeaderboardClient", () => {
     expect(screen.getByText("The Pod")).toBeTruthy();
   });
 
+  it("re-arms the one-time viewer auto-expand AND clears a stale selection when communityId changes", async () => {
+    // Same payload for both communities — the point is the auto-expand/selection
+    // RESET on navigation, not differing data.
+    mockFetchOk(sampleResponse());
+
+    const { rerender } = render(
+      <MemberLeaderboardClient communityId="community-1" />,
+    );
+
+    // Helper: the row button is the element with aria-expanded that contains
+    // the creator's name.
+    const rowButton = (name: string): HTMLElement => {
+      const btn = screen.getByText(name).closest("button");
+      expect(btn).toBeTruthy();
+      return btn!;
+    };
+
+    // First community: the viewer's OWN row ("Me") auto-expands once on load.
+    await waitFor(() =>
+      expect(rowButton("Me").getAttribute("aria-expanded")).toBe("true"),
+    );
+    expect(rowButton("Alice").getAttribute("aria-expanded")).toBe("false");
+
+    // Viewer manually browses to a DIFFERENT row (Alice) — this selection is now
+    // "stale" and must NOT survive navigating to another community.
+    fireEvent.click(rowButton("Alice"));
+    await waitFor(() =>
+      expect(rowButton("Alice").getAttribute("aria-expanded")).toBe("true"),
+    );
+    expect(rowButton("Me").getAttribute("aria-expanded")).toBe("false");
+
+    // Navigate to a DIFFERENT community (same mounted component, new prop).
+    rerender(<MemberLeaderboardClient communityId="community-2" />);
+
+    // The new community re-auto-expands the viewer's row...
+    await waitFor(() =>
+      expect(rowButton("Me").getAttribute("aria-expanded")).toBe("true"),
+    );
+    // ...and the prior manual selection (Alice) did NOT carry over.
+    expect(rowButton("Alice").getAttribute("aria-expanded")).toBe("false");
+
+    // And the new community's data WAS refetched with its own id.
+    expect(fetch).toHaveBeenCalledWith(
+      "/api/community/community-2/members-view?window=30d",
+    );
+  });
+
   it("never renders money/earnings/payout text in the DOM", async () => {
     mockFetchOk(sampleResponse());
     const { container } = render(

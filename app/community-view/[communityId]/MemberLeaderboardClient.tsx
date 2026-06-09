@@ -392,6 +392,15 @@ export function MemberLeaderboardClient({
     [communityId],
   );
 
+  // When the viewer navigates to a DIFFERENT community, re-arm the one-time
+  // auto-expand and drop any manually-chosen row from the prior community —
+  // otherwise the new community skips auto-expanding the viewer's row and a
+  // stale `expandedId` carries over.
+  useEffect(() => {
+    didAutoExpandRef.current = false;
+    setExpandedId(null);
+  }, [communityId]);
+
   useEffect(() => {
     fetchData(window);
   }, [fetchData, window]);
