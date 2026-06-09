@@ -26,6 +26,7 @@
  *
  * See docs/plans/community-dashboard.md.
  */
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { toNum, toNumOrNull, type MaybeDecimal } from "@/lib/money";
 import { computeCpmPay, type CpmTier } from "@/lib/pay-cpm";
@@ -157,8 +158,15 @@ async function buildAccountToCampaign(
   const campaigns = await prisma.campaign.findMany({
     where: {
       userId: { in: [...memberIds] },
-      // "Paying campaign" = base pay-per-video OR a CPM rate is configured.
-      OR: [{ paymentPerVideo: { not: null } }, { cpmRate: { not: null } }],
+      // "Paying campaign" = ANY pay component configured: base pay-per-video,
+      // a flat CPM rate, marginal CPM TIERS (a tiers-only deal with a null
+      // flat rate still pays — Bugbot, PR #280) or view bonuses.
+      OR: [
+        { paymentPerVideo: { not: null } },
+        { cpmRate: { not: null } },
+        { cpmTiers: { not: Prisma.AnyNull } },
+        { viewBonuses: { not: Prisma.AnyNull } },
+      ],
       // BRAND scope: only this brand's own paying campaigns.
       ...(scopeBrandId ? { brandId: scopeBrandId } : {}),
     },

@@ -21,6 +21,7 @@
  * lane logic builds the queries we inspect.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { Prisma } from "@prisma/client";
 
 const mockPrisma = vi.hoisted(() => ({
   user: { findMany: vi.fn() },
@@ -177,8 +178,14 @@ describe("aggregateMemberEarnings · brand scope", () => {
     const where = wheres(mockPrisma.campaign.findMany)[0];
     expect(where).toMatchObject({
       userId: { in: MEMBERS },
-      // "Paying campaign" = base pay-per-video OR a CPM rate is configured.
-      OR: [{ paymentPerVideo: { not: null } }, { cpmRate: { not: null } }],
+      // "Paying campaign" = ANY pay component: base pay, flat CPM rate,
+      // marginal CPM tiers, or view bonuses (Bugbot, PR #280).
+      OR: [
+        { paymentPerVideo: { not: null } },
+        { cpmRate: { not: null } },
+        { cpmTiers: { not: Prisma.AnyNull } },
+        { viewBonuses: { not: Prisma.AnyNull } },
+      ],
       brandId: BRAND,
     });
   });
@@ -188,7 +195,12 @@ describe("aggregateMemberEarnings · brand scope", () => {
     const where = wheres(mockPrisma.campaign.findMany)[0];
     expect(where.brandId).toBeUndefined();
     expect(where).toMatchObject({
-      OR: [{ paymentPerVideo: { not: null } }, { cpmRate: { not: null } }],
+      OR: [
+        { paymentPerVideo: { not: null } },
+        { cpmRate: { not: null } },
+        { cpmTiers: { not: Prisma.AnyNull } },
+        { viewBonuses: { not: Prisma.AnyNull } },
+      ],
     });
   });
 });

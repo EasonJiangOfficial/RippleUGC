@@ -93,12 +93,19 @@ export async function POST(
 
   let creatorCampaignId: string;
   if (existingCreatorCampaign) {
+    // Copy the FULL payment field set — base pay + min-views gate + bonus
+    // tiers/mode + every CPM field. The creator copy is what
+    // lib/sync/campaign-pay-snapshot.ts snapshots from, so a missing field
+    // here makes new joiners snapshot creator-copy defaults instead of the
+    // brand's actual deal (Codex HIGH, PR #280).
     await prisma.campaign.update({
       where: { id: existingCreatorCampaign.id },
       data: {
         brandId,
         paymentPerVideo: campaign.paymentPerVideo,
+        basePayMinViews: campaign.basePayMinViews,
         viewBonuses: campaign.viewBonuses ?? Prisma.JsonNull,
+        viewBonusMode: campaign.viewBonusMode,
         cpmRate: campaign.cpmRate,
         cpmViewUnit: campaign.cpmViewUnit,
         cpmCapViews: campaign.cpmCapViews,
@@ -128,6 +135,7 @@ export async function POST(
       );
     }
 
+    // Same full payment field set as the update branch above — see comment.
     const newCampaign = await prisma.campaign.create({
       data: {
         userId: creatorId,
@@ -136,7 +144,9 @@ export async function POST(
         color: campaign.color,
         brandId,
         paymentPerVideo: campaign.paymentPerVideo,
+        basePayMinViews: campaign.basePayMinViews,
         viewBonuses: campaign.viewBonuses ?? Prisma.JsonNull,
+        viewBonusMode: campaign.viewBonusMode,
         cpmRate: campaign.cpmRate,
         cpmViewUnit: campaign.cpmViewUnit,
         cpmCapViews: campaign.cpmCapViews,

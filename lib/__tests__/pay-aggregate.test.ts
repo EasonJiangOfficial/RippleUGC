@@ -138,6 +138,63 @@ describe("resolveRowRate", () => {
     expect(r.cpmTiers).toEqual([{ views: 100000, ratePerUnit: 1.5 }]);
   });
 
+  it("an EXPLICIT EMPTY viewBonusesSnapshot ([]) IS a snapshot — disabled bonuses never resurrect from live rates", () => {
+    // A post synced while bonuses were DISABLED (e.g. a per-creator override
+    // set viewBonuses = []) snapshots an explicit empty array. That row must
+    // keep its empty bonus table — not fall back to the campaign's CURRENT
+    // bonuses (Codex HIGH, PR #280: presence derives from raw nullness).
+    const r = resolveRowRate(
+      {
+        paymentPerVideoSnapshot: null,
+        basePayMinViewsSnapshot: 0,
+        viewBonusesSnapshot: [] as unknown as Prisma.JsonValue,
+        viewBonusModeSnapshot: "REPLACE",
+        ...noCpmSnapshot,
+      },
+      fallback,
+    );
+    expect(r.paymentPerVideo).toBe(0); // snapshot's null base, NOT fallback's 25
+    expect(r.viewBonuses).toEqual([]); // NOT fallback's tier table
+    const agg = computeAggregatePay([video({ bestViews: 200_000, rate: r })]);
+    expect(agg.bonusPay.toNumber()).toBe(0);
+    expect(agg.totalPay.toNumber()).toBe(0);
+  });
+
+  it("an EXPLICIT EMPTY cpmTiersSnapshot ([]) IS a snapshot — disabled tiers never resurrect from live rates", () => {
+    const r = resolveRowRate(
+      {
+        paymentPerVideoSnapshot: null,
+        basePayMinViewsSnapshot: 0,
+        viewBonusesSnapshot: null,
+        viewBonusModeSnapshot: "REPLACE",
+        cpmRateSnapshot: null,
+        cpmViewUnitSnapshot: 1000,
+        cpmCapViewsSnapshot: null,
+        cpmTiersSnapshot: [] as unknown as Prisma.JsonValue,
+      },
+      fallback,
+    );
+    expect(r.paymentPerVideo).toBe(0);
+    expect(r.cpmRatePerUnit).toBeNull();
+    expect(r.cpmTiers).toEqual([]);
+  });
+
+  it("undefined snapshot columns (narrow select / pre-CPM row shape) still mean NO snapshot", () => {
+    // A row shape minted before the CPM columns existed reads them as
+    // undefined — that must mean "no snapshot", so the fallback applies.
+    const r = resolveRowRate(
+      {
+        paymentPerVideoSnapshot: null,
+        basePayMinViewsSnapshot: 0,
+        viewBonusesSnapshot: null,
+        viewBonusModeSnapshot: "REPLACE",
+      } as unknown as Parameters<typeof resolveRowRate>[0],
+      fallback,
+    );
+    expect(r.paymentPerVideo).toBe(25); // falls back to the campaign rate
+    expect(r.viewBonuses).toEqual([{ views: 100000, bonus: 100 }]);
+  });
+
   it("SNAPSHOT IMMUTABILITY: a later campaign rate/CPM change never moves a snapshotted row", () => {
     const snapshotRow = {
       paymentPerVideoSnapshot: new Prisma.Decimal(25),

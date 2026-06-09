@@ -20,6 +20,7 @@
  *  - empty member list short-circuits (no query).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { Prisma } from "@prisma/client";
 
 const mocks = vi.hoisted(() => ({
   prisma: {
@@ -84,10 +85,12 @@ function campaign(opts: {
 function earnCampaign(opts: {
   userId: string;
   accountIds: string[];
-  pay: number;
+  pay: number | null;
   minViews?: number;
   bonuses?: { views: number; bonus: number }[] | null;
   mode?: string;
+  cpmRate?: number | null;
+  cpmTiers?: { views: number; ratePerUnit: number }[] | null;
 }) {
   return {
     userId: opts.userId,
@@ -95,6 +98,10 @@ function earnCampaign(opts: {
     basePayMinViews: opts.minViews ?? 0,
     viewBonuses: opts.bonuses ?? null,
     viewBonusMode: opts.mode ?? "MAX",
+    cpmRate: opts.cpmRate ?? null,
+    cpmViewUnit: 1000,
+    cpmCapViews: null,
+    cpmTiers: opts.cpmTiers ?? null,
     connectedAccounts: opts.accountIds.map((id) => ({ id })),
   };
 }
@@ -353,11 +360,33 @@ describe("aggregateMemberEarnings · all-posts, current campaign rate", () => {
     await aggregateMemberEarnings(["A", "B"]);
     const where = mocks.prisma.campaign.findMany.mock.calls[0][0].where;
     expect(where.userId.in).toEqual(["A", "B"]);
-    // "Paying campaign" = base pay-per-video OR a CPM rate is configured.
+    // "Paying campaign" = ANY pay component: base pay, flat CPM rate,
+    // marginal CPM tiers, or view bonuses (Bugbot, PR #280).
     expect(where.OR).toEqual([
       { paymentPerVideo: { not: null } },
       { cpmRate: { not: null } },
+      { cpmTiers: { not: Prisma.AnyNull } },
+      { viewBonuses: { not: Prisma.AnyNull } },
     ]);
+  });
+
+  it("a TIERS-ONLY CPM campaign (null flat rate) still produces earnings (Bugbot, PR #280)", async () => {
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      earnCampaign({
+        userId: "A",
+        accountIds: ["a1"],
+        pay: null,
+        cpmRate: null,
+        cpmTiers: [{ views: 1000, ratePerUnit: 2 }],
+      }),
+    ]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      earnPost({ accountId: "a1", views: 3000 }),
+    ]);
+    const out = await aggregateMemberEarnings(["A"]);
+    // Marginal tier: (3000 − 1000) views × $2 / 1000 = $4 — was $0 before the
+    // paying-campaign filter learned about cpmTiers/viewBonuses.
+    expect(out.get("A")).toBe(4);
   });
 
   it("short-circuits (no PlatformPost query) when the members have no paying campaigns", async () => {

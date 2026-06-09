@@ -10,6 +10,7 @@
  * `../dashboard/aggregate` helpers run so the aggregation contract is exercised.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { Prisma } from "@prisma/client";
 
 // ── Mock the community leader guard ─────────────────────────────────────────
 const mockRequireCommunityLeader = vi.hoisted(() => vi.fn());
@@ -223,10 +224,13 @@ describe("GET /api/community/creators · aggregation", () => {
     const campWhere = mockPrisma.campaign.findMany.mock.calls.find(
       (c) => c[0]?.where?.OR,
     )?.[0].where;
-    // "Paying campaign" = base pay-per-video OR a CPM rate is configured.
+    // "Paying campaign" = ANY pay component: base pay, flat CPM rate,
+    // marginal CPM tiers, or view bonuses (Bugbot, PR #280).
     expect(campWhere?.OR).toEqual([
       { paymentPerVideo: { not: null } },
       { cpmRate: { not: null } },
+      { cpmTiers: { not: Prisma.AnyNull } },
+      { viewBonuses: { not: Prisma.AnyNull } },
     ]);
 
     // Earnings posts query: scoped by connected account, currently-connected,

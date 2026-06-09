@@ -140,6 +140,28 @@ export function CreatorPaymentCustomizeCard({
   const [bonusMode, setBonusMode] = useState("REPLACE");
   const [bonusTiers, setBonusTiers] = useState<ViewBonus[]>([]);
 
+  // Per-field override tracking (null = inherit on the server). Drafts are
+  // seeded from EFFECTIVE values for display, so the drafts alone can't tell
+  // an inherited value from an explicit override. `seeded` remembers, per
+  // field, (a) whether the loaded override row had it EXPLICITLY set and
+  // (b) the seeded draft value — save() only sends a field as explicit when
+  // it was already explicit or the brand actually CHANGED it. Otherwise an
+  // open-then-save would freeze every inherited field as an override copy
+  // and later campaign deal edits would stop flowing (Codex/Bugbot, PR #280).
+  const [seeded, setSeeded] = useState<{
+    explicit: Record<keyof OverrideFields, boolean>;
+    drafts: {
+      basePay: string;
+      minViews: string;
+      cpmRate: string;
+      cpmUnit: string;
+      cpmCap: string;
+      cpmTiers: CpmTier[];
+      bonusMode: string;
+      bonusTiers: ViewBonus[];
+    };
+  } | null>(null);
+
   /** Seed the section toggles + drafts from a fresh API response. */
   const seed = useCallback((body: OverrideResponse) => {
     const o = body.override;
@@ -157,14 +179,37 @@ export function CreatorPaymentCustomizeCard({
     setBonusCustom(
       o !== null && (o.viewBonuses !== null || o.viewBonusMode !== null),
     );
-    setBasePay(eff.paymentPerVideo === null ? "" : String(eff.paymentPerVideo));
-    setMinViews(eff.basePayMinViews ? String(eff.basePayMinViews) : "");
-    setCpmRate(eff.cpmRate === null ? "" : String(eff.cpmRate));
-    setCpmUnit(String(eff.cpmViewUnit || 1000));
-    setCpmCap(eff.cpmCapViews ? String(eff.cpmCapViews) : "");
-    setCpmTiers(eff.cpmTiers ?? []);
-    setBonusMode(eff.viewBonusMode ?? "REPLACE");
-    setBonusTiers(eff.viewBonuses ?? []);
+    const drafts = {
+      basePay: eff.paymentPerVideo === null ? "" : String(eff.paymentPerVideo),
+      minViews: eff.basePayMinViews ? String(eff.basePayMinViews) : "",
+      cpmRate: eff.cpmRate === null ? "" : String(eff.cpmRate),
+      cpmUnit: String(eff.cpmViewUnit || 1000),
+      cpmCap: eff.cpmCapViews ? String(eff.cpmCapViews) : "",
+      cpmTiers: eff.cpmTiers ?? [],
+      bonusMode: eff.viewBonusMode ?? "REPLACE",
+      bonusTiers: eff.viewBonuses ?? [],
+    };
+    setBasePay(drafts.basePay);
+    setMinViews(drafts.minViews);
+    setCpmRate(drafts.cpmRate);
+    setCpmUnit(drafts.cpmUnit);
+    setCpmCap(drafts.cpmCap);
+    setCpmTiers(drafts.cpmTiers);
+    setBonusMode(drafts.bonusMode);
+    setBonusTiers(drafts.bonusTiers);
+    setSeeded({
+      explicit: {
+        paymentPerVideo: o !== null && o.paymentPerVideo !== null,
+        basePayMinViews: o !== null && o.basePayMinViews !== null,
+        viewBonuses: o !== null && o.viewBonuses !== null,
+        viewBonusMode: o !== null && o.viewBonusMode !== null,
+        cpmRate: o !== null && o.cpmRate !== null,
+        cpmViewUnit: o !== null && o.cpmViewUnit !== null,
+        cpmCapViews: o !== null && o.cpmCapViews !== null,
+        cpmTiers: o !== null && o.cpmTiers !== null,
+      },
+      drafts,
+    });
   }, []);
 
   const load = useCallback(async () => {
@@ -189,23 +234,88 @@ export function CreatorPaymentCustomizeCard({
   const save = async () => {
     setSaving(true);
     try {
-      // Per-SECTION semantics over the per-FIELD API: a section on "Campaign
-      // default" sends explicit nulls (reset to inherit); a custom section
-      // sends explicit values. Unfinished tier rows (views 0) are dropped.
+      // Per-FIELD nullness over the per-FIELD API: null = inherit the
+      // campaign value, an explicit value (incl. 0 / []) = override. A field
+      // in a "Campaign default" section always resets to inherit. A field in
+      // a Custom section is sent as an explicit value ONLY when it was
+      // already explicitly overridden or the brand changed it in this
+      // session — an untouched inherited field stays null so future campaign
+      // deal edits keep flowing to this creator. Unfinished tier rows
+      // (views 0) are dropped.
+      const ex = seeded?.explicit;
+      const sd = seeded?.drafts;
+      const keep = <T,>(
+        sectionCustom: boolean,
+        wasExplicit: boolean | undefined,
+        changed: boolean,
+        value: T,
+      ): T | null =>
+        sectionCustom && (wasExplicit || changed) ? value : null;
+
+      const parsedBasePay = parseFloat(basePay) || 0;
+      const parsedMinViews = parseInt(minViews, 10) || 0;
+      const parsedCpmRate = parseFloat(cpmRate) || 0;
+      const parsedCpmUnit = Math.max(1, parseInt(cpmUnit, 10) || 1000);
+      // Custom + empty cap = explicitly UNCAPPED (0), not "inherit".
+      const parsedCpmCap = parseInt(cpmCap, 10) || 0;
+      const cleanCpmTiers = cpmTiers.filter((t) => t.views > 0);
+      const cleanBonusTiers = bonusTiers.filter(
+        (t) => t.views > 0 || t.bonus > 0,
+      );
+
       const body = {
-        paymentPerVideo: baseCustom ? (parseFloat(basePay) || 0) : null,
-        basePayMinViews: baseCustom ? (parseInt(minViews, 10) || 0) : null,
-        cpmRate: cpmCustom ? (parseFloat(cpmRate) || 0) : null,
-        cpmViewUnit: cpmCustom
-          ? Math.max(1, parseInt(cpmUnit, 10) || 1000)
-          : null,
-        // Custom + empty cap = explicitly UNCAPPED (0), not "inherit".
-        cpmCapViews: cpmCustom ? (parseInt(cpmCap, 10) || 0) : null,
-        cpmTiers: cpmCustom ? cpmTiers.filter((t) => t.views > 0) : null,
-        viewBonusMode: bonusCustom ? bonusMode : null,
-        viewBonuses: bonusCustom
-          ? bonusTiers.filter((t) => t.views > 0 || t.bonus > 0)
-          : null,
+        paymentPerVideo: keep(
+          baseCustom,
+          ex?.paymentPerVideo,
+          parsedBasePay !== (parseFloat(sd?.basePay ?? "") || 0),
+          parsedBasePay,
+        ),
+        basePayMinViews: keep(
+          baseCustom,
+          ex?.basePayMinViews,
+          parsedMinViews !== (parseInt(sd?.minViews ?? "", 10) || 0),
+          parsedMinViews,
+        ),
+        cpmRate: keep(
+          cpmCustom,
+          ex?.cpmRate,
+          parsedCpmRate !== (parseFloat(sd?.cpmRate ?? "") || 0),
+          parsedCpmRate,
+        ),
+        cpmViewUnit: keep(
+          cpmCustom,
+          ex?.cpmViewUnit,
+          parsedCpmUnit !== Math.max(1, parseInt(sd?.cpmUnit ?? "", 10) || 1000),
+          parsedCpmUnit,
+        ),
+        cpmCapViews: keep(
+          cpmCustom,
+          ex?.cpmCapViews,
+          parsedCpmCap !== (parseInt(sd?.cpmCap ?? "", 10) || 0),
+          parsedCpmCap,
+        ),
+        cpmTiers: keep(
+          cpmCustom,
+          ex?.cpmTiers,
+          JSON.stringify(cleanCpmTiers) !==
+            JSON.stringify((sd?.cpmTiers ?? []).filter((t) => t.views > 0)),
+          cleanCpmTiers,
+        ),
+        viewBonusMode: keep(
+          bonusCustom,
+          ex?.viewBonusMode,
+          bonusMode !== (sd?.bonusMode ?? "REPLACE"),
+          bonusMode,
+        ),
+        viewBonuses: keep(
+          bonusCustom,
+          ex?.viewBonuses,
+          JSON.stringify(cleanBonusTiers) !==
+            JSON.stringify(
+              (sd?.bonusTiers ?? []).filter((t) => t.views > 0 || t.bonus > 0),
+            ),
+          cleanBonusTiers,
+        ),
       };
       const res = await fetch(
         `/api/brand/creators/${creatorId}/payment-override`,

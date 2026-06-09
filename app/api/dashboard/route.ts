@@ -10,11 +10,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { resolveActingUserId } from "@/lib/community";
+import { Prisma } from "@prisma/client";
 import { toNum, toNumOrNull } from "@/lib/money";
 import {
-  calcDashboardEarnings,
-  type CampaignConfig,
+  calcSnapshotDashboardEarnings,
+  type CampaignRateScope,
 } from "@/lib/dashboard-earnings";
+import { sanitizeCpmTiers, type CpmTier } from "@/lib/pay-cpm";
+import { type ViewBonus } from "@/lib/pay-aggregate";
 import { syncPostsForAccount } from "@/lib/providers";
 import { getSiteSettings } from "@/lib/site-settings";
 import { matchQueue } from "@/lib/queue";
@@ -207,13 +210,19 @@ export async function GET(_req: NextRequest) {
     }),
 
     // Revenue: campaigns with payment config + their connected account IDs.
-    // A campaign "has payment config" when EITHER a base pay-per-video OR a
-    // CPM rate is set (a CPM-only deal must still count toward earnings).
+    // A campaign "has payment config" when ANY pay component is set: base
+    // pay-per-video, a flat CPM rate, marginal CPM TIERS (a tiers-only deal
+    // with a null flat rate still pays — Bugbot, PR #280) or view bonuses.
     // Archived campaigns are excluded from the active dashboard's revenue view.
     prisma.campaign.findMany({
       where: {
         userId: userId!,
-        OR: [{ paymentPerVideo: { not: null } }, { cpmRate: { not: null } }],
+        OR: [
+          { paymentPerVideo: { not: null } },
+          { cpmRate: { not: null } },
+          { cpmTiers: { not: Prisma.AnyNull } },
+          { viewBonuses: { not: Prisma.AnyNull } },
+        ],
         archivedAt: null,
       },
       select: {
@@ -252,31 +261,34 @@ export async function GET(_req: NextRequest) {
     isSameUtcDay(user.dashboardRefreshDate, new Date());
   const refreshCount = isToday ? (user?.dashboardRefreshCount ?? 0) : 0;
 
-  // Calculate total earnings using PlatformPost (same as finances page)
-  // Build accountId → campaign payment config map
-  const accountToCampaign = new Map<string, CampaignConfig>();
+  // Calculate total earnings using PlatformPost through the SHARED
+  // snapshot-aware pay path (lib/pay-aggregate.ts via
+  // calcSnapshotDashboardEarnings) — per-post rate snapshots, manual
+  // overrides and the per-campaign aggregate bonus, the same math the pay
+  // cycle and finances use. The campaign's CURRENT rate is only a fallback
+  // for legacy rows with no snapshot, so a rate edit can never reprice
+  // historical dashboard totals (Codex MEDIUM, PR #280).
+  const accountScopes = new Map<string, CampaignRateScope>();
   for (const campaign of revenueData) {
-    const bonuses = (campaign.viewBonuses as { views: number; bonus: number }[] | null) ?? [];
+    const fallback = {
+      // paymentPerVideo / cpmRate are Decimal money columns — collapse at
+      // the boundary.
+      paymentPerVideo: toNum(campaign.paymentPerVideo),
+      basePayMinViews: campaign.basePayMinViews,
+      viewBonuses: (campaign.viewBonuses as ViewBonus[] | null) ?? [],
+      viewBonusMode: (campaign.viewBonusMode as string) ?? "REPLACE",
+      cpmRatePerUnit: toNumOrNull(campaign.cpmRate),
+      cpmViewUnit: campaign.cpmViewUnit ?? 1000,
+      cpmCapViews: campaign.cpmCapViews ?? null,
+      cpmTiers: sanitizeCpmTiers((campaign.cpmTiers as CpmTier[] | null) ?? null),
+    };
     for (const acc of campaign.connectedAccounts) {
-      accountToCampaign.set(acc.id, {
-        // paymentPerVideo / cpmRate are Decimal money columns — collapse at
-        // the boundary.
-        paymentPerVideo: toNum(campaign.paymentPerVideo),
-        basePayMinViews: campaign.basePayMinViews,
-        viewBonuses: bonuses,
-        viewBonusMode: (campaign.viewBonusMode as string) ?? "REPLACE",
-        cpmRate: toNumOrNull(campaign.cpmRate),
-        cpmViewUnit: campaign.cpmViewUnit ?? 1000,
-        cpmCapViews: campaign.cpmCapViews ?? null,
-        cpmTiers:
-          (campaign.cpmTiers as { views: number; ratePerUnit: number }[] | null) ??
-          [],
-      });
+      accountScopes.set(acc.id, { campaignId: campaign.id, fallback });
     }
   }
 
   let totalEarnings = 0;
-  const earningsAccountIds = [...accountToCampaign.keys()];
+  const earningsAccountIds = [...accountScopes.keys()];
   if (earningsAccountIds.length > 0) {
     // Query actual synced PlatformPosts (real posted videos with real view counts).
     // Also filter out posts from disconnected accounts so they don't inflate
@@ -291,13 +303,22 @@ export async function GET(_req: NextRequest) {
       select: {
         viewCount: true,
         connectedAccountId: true,
+        postedAt: true,
+        excludeFromEarnings: true,
+        paymentPerVideoSnapshot: true,
+        basePayMinViewsSnapshot: true,
+        viewBonusesSnapshot: true,
+        viewBonusModeSnapshot: true,
+        cpmRateSnapshot: true,
+        cpmViewUnitSnapshot: true,
+        cpmCapViewsSnapshot: true,
+        cpmTiersSnapshot: true,
+        manualEarningsOverride: true,
         unifiedVideoLink: { select: { unifiedVideoId: true } },
       },
     });
 
-    // Grouping + earnings: O(n) — see lib/dashboard-earnings.ts for the
-    // fixed algorithm (replaces the old O(groups × posts) quadratic loop).
-    totalEarnings = calcDashboardEarnings(platformPosts, accountToCampaign);
+    totalEarnings = calcSnapshotDashboardEarnings(platformPosts, accountScopes);
   }
 
   // Views by platform

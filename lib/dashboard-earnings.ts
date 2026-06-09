@@ -3,9 +3,27 @@
  *
  * Extracted from app/api/dashboard/route.ts so the logic can be
  * unit-tested independently of Prisma and Next.js.
+ *
+ * Two families live here:
+ *   - calcSnapshotDashboardEarnings — the CREATOR dashboard total. Routes
+ *     every row through the shared snapshot-aware pay path
+ *     (lib/pay-aggregate.ts): per-post rate snapshots, manual overrides and
+ *     the per-campaign aggregate view bonus, exactly like the pay cycle.
+ *   - calcDashboardEarnings / calcDashboardEarningsWithOverrides — the
+ *     COMMUNITY/coaching rollups, which by design price at the CURRENT
+ *     campaign rate (see app/api/community/dashboard/aggregate.ts for why
+ *     snapshots are deliberately not used there).
  */
+import { Prisma } from "@prisma/client";
 import { toNum } from "@/lib/money";
 import { computeCpmPay, type CpmTier } from "@/lib/pay-cpm";
+import {
+  resolveRowRate,
+  computeAggregatePay,
+  type AggregateVideoInput,
+  type FallbackRate,
+  type RateSnapshotRow,
+} from "@/lib/pay-aggregate";
 
 export interface CampaignConfig {
   paymentPerVideo: number;
@@ -152,6 +170,86 @@ export function calcDashboardEarningsWithOverrides(
   }
 
   return overrideTotal + calcDashboardEarnings(remainder, accountToCampaign);
+}
+
+/**
+ * A PlatformPost row carrying its pay-rate snapshot, override and exclusion
+ * flags — everything the snapshot-aware creator-dashboard total needs.
+ */
+export interface SnapshotPostRow extends RateSnapshotRow {
+  viewCount: number;
+  connectedAccountId: string;
+  postedAt: Date | null;
+  excludeFromEarnings: boolean;
+  /** Manual per-video override (Decimal money column), or null. */
+  manualEarningsOverride: Prisma.Decimal | null;
+  unifiedVideoLink: { unifiedVideoId: string } | null;
+}
+
+/** Campaign identity + current-rate fallback for one connected account. */
+export interface CampaignRateScope {
+  campaignId: string;
+  fallback: FallbackRate;
+}
+
+/**
+ * The creator-dashboard earnings total through the CANONICAL pay path
+ * (lib/pay-aggregate.ts) — the same number the pay cycle / finances pay:
+ *
+ *   - Each row's rate resolves from its SNAPSHOT (resolveRowRate), falling
+ *     back to the campaign's current rate only for legacy no-snapshot rows —
+ *     a campaign rate edit never reprices already-synced posts.
+ *   - manualEarningsOverride wins for that video; excluded videos pay $0
+ *     and don't feed the bonus aggregate.
+ *   - Cross-platform (UnifiedVideo) groups pay ONCE on the best platform.
+ *   - The view bonus is ONE aggregate tier PER CAMPAIGN matched on the
+ *     summed best-platform views (computeAggregatePay) — never per-video.
+ *
+ * Returns the summed total in plain dollars (Decimal math internally,
+ * collapsed once at this display boundary).
+ */
+export function calcSnapshotDashboardEarnings(
+  posts: SnapshotPostRow[],
+  accountScopes: Map<string, CampaignRateScope>,
+): number {
+  // Group rows into videos: unified groups collapse cross-platform copies,
+  // unmatched rows stand alone (keyed by index — identity is irrelevant).
+  const groups = new Map<string, SnapshotPostRow[]>();
+  for (let i = 0; i < posts.length; i++) {
+    const post = posts[i];
+    const uvId = post.unifiedVideoLink?.unifiedVideoId;
+    const key = uvId ? `u:${uvId}` : `s:${i}`;
+    const list = groups.get(key) ?? [];
+    list.push(post);
+    groups.set(key, list);
+  }
+
+  // Best-platform row drives rate + campaign attribution; inputs collect
+  // per campaign so each campaign's bonus aggregates over ITS videos only.
+  const inputsByCampaign = new Map<string, AggregateVideoInput[]>();
+  for (const rows of groups.values()) {
+    const best = rows.reduce((a, b) => (b.viewCount > a.viewCount ? b : a));
+    const scope = accountScopes.get(best.connectedAccountId);
+    if (!scope) continue;
+    const override =
+      rows.find((r) => r.manualEarningsOverride !== null)
+        ?.manualEarningsOverride ?? null;
+    const inputs = inputsByCampaign.get(scope.campaignId) ?? [];
+    inputs.push({
+      bestViews: best.viewCount,
+      rate: resolveRowRate(best, scope.fallback),
+      override,
+      excluded: rows.some((r) => r.excludeFromEarnings),
+      postedAt: best.postedAt,
+    });
+    inputsByCampaign.set(scope.campaignId, inputs);
+  }
+
+  let total = new Prisma.Decimal(0);
+  for (const inputs of inputsByCampaign.values()) {
+    total = total.plus(computeAggregatePay(inputs).totalPay);
+  }
+  return toNum(total);
 }
 
 function _applyConfig(bestViews: number, config: CampaignConfig): number {

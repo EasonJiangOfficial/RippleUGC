@@ -78,7 +78,10 @@ interface EarningRow {
   videoFilename: string;
   totalViews: number;
   basePay: number;
+  /** Always 0 — view bonuses are a per-campaign AGGREGATE line, not per-video. */
   bonus: number;
+  /** Per-video CPM earnings — 0 when the deal has no CPM component. */
+  cpm: number;
   totalEarned: number;
   computedAmount: number;
   excluded: boolean;
@@ -94,6 +97,19 @@ interface EarningRow {
   }[];
 }
 
+/** Per-campaign aggregate earnings line (the ONE view bonus lives here). */
+interface CampaignEarningsLine {
+  campaignId: string;
+  campaignName: string;
+  videoCount: number;
+  totalViews: number;
+  basePay: number;
+  cpm: number;
+  bonus: number;
+  bonusMode: string;
+  totalEarned: number;
+}
+
 interface FinancesData {
   summary: {
     totalEarned: number;
@@ -102,6 +118,7 @@ interface FinancesData {
     totalVideos: number;
   };
   earnings: EarningRow[];
+  campaignEarnings: CampaignEarningsLine[];
   campaigns: { id: string; name: string }[];
 }
 
@@ -166,45 +183,16 @@ function buildPlatformUrl(platform: string, username: string, platformPostId: st
   return null;
 }
 
-interface BrandCampaignSummary {
-  campaignId: string;
-  campaignName: string;
-  videoCount: number;
-  totalViews: number;
-  basePay: number;
-  bonus: number;
-  totalEarned: number;
-}
-
-function BrandEarningsSummary({ earnings }: { earnings: EarningRow[] }) {
-  const brandSummaries = useMemo(() => {
-    const map = new Map<string, BrandCampaignSummary>();
-    for (const e of earnings) {
-      if (!e.campaignId || e.excluded) continue;
-      const existing = map.get(e.campaignId);
-      if (existing) {
-        map.set(e.campaignId, {
-          ...existing,
-          videoCount: existing.videoCount + 1,
-          totalViews: existing.totalViews + e.totalViews,
-          basePay: existing.basePay + e.basePay,
-          bonus: existing.bonus + e.bonus,
-          totalEarned: existing.totalEarned + e.totalEarned,
-        });
-      } else {
-        map.set(e.campaignId, {
-          campaignId: e.campaignId,
-          campaignName: e.campaignName,
-          videoCount: 1,
-          totalViews: e.totalViews,
-          basePay: e.basePay,
-          bonus: e.bonus,
-          totalEarned: e.totalEarned,
-        });
-      }
-    }
-    return Array.from(map.values()).sort((a, b) => b.totalEarned - a.totalEarned);
-  }, [earnings]);
+/**
+ * Per-campaign earnings summary. Consumes the route's `campaignEarnings`
+ * aggregates directly — the bonus is the ONE aggregate tier per campaign
+ * (lib/pay-aggregate.ts), which the client cannot derive from per-row sums.
+ */
+function BrandEarningsSummary({ lines }: { lines: CampaignEarningsLine[] }) {
+  const brandSummaries = useMemo(
+    () => lines.filter((l) => l.totalEarned > 0 || l.videoCount > 0),
+    [lines],
+  );
 
   if (brandSummaries.length === 0) return null;
 
@@ -230,8 +218,12 @@ function BrandEarningsSummary({ earnings }: { earnings: EarningRow[] }) {
             </div>
             <div className="text-right">
               <p className="text-sm font-bold text-themed">{fmtMoney(s.totalEarned)}</p>
-              {s.bonus > 0 && (
-                <p className="text-xs text-emerald-400">+{fmtMoney(s.bonus)} bonus</p>
+              {s.bonus > 0 && (s.bonusMode === "ADD" || s.bonus > s.basePay) && (
+                <p className="text-xs text-emerald-400">
+                  {s.bonusMode === "REPLACE"
+                    ? `${fmtMoney(s.bonus)} bonus (replaces base)`
+                    : `+${fmtMoney(s.bonus)} bonus`}
+                </p>
               )}
             </div>
           </div>
@@ -275,6 +267,21 @@ export default function FinancesPage() {
   const fetchFinances = () => {
     const params = new URLSearchParams();
     if (campaignFilter) params.set("campaignId", campaignFilter);
+    // Time window is applied SERVER-SIDE: the aggregate view bonus must be
+    // re-matched on the window's summed views (lib/pay-aggregate.ts), which
+    // the client can't derive from per-row data.
+    if (timePeriod === "custom") {
+      if (customStart) params.set("start", startOfDay(new Date(customStart)).toISOString());
+      if (customEnd) params.set("end", endOfDay(new Date(customEnd)).toISOString());
+    } else if (timePeriod !== "all") {
+      const now = new Date();
+      const cutoff =
+        timePeriod === "day" ? startOfDay(now) :
+        timePeriod === "week" ? startOfWeek(now) :
+        timePeriod === "month" ? startOfMonth(now) :
+        startOfYear(now);
+      params.set("start", cutoff.toISOString());
+    }
     setIsLoading(true);
     fetch(`/api/finances?${params}`)
       .then((res) => {
@@ -407,40 +414,13 @@ export default function FinancesPage() {
 
   useEffect(() => {
     fetchFinances();
-  }, [campaignFilter]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [campaignFilter, timePeriod, customStart, customEnd]);
 
-  // Filter by time period then sort
+  // Time filtering happens server-side (see fetchFinances) — only sort here.
   const filteredEarnings = useMemo(() => {
     if (!data?.earnings) return [];
-    let filtered = data.earnings;
-
-    if (timePeriod === "custom") {
-      if (customStart) {
-        const start = startOfDay(new Date(customStart)).getTime();
-        filtered = filtered.filter(
-          (e) => new Date(e.postedAt).getTime() >= start,
-        );
-      }
-      if (customEnd) {
-        const end = endOfDay(new Date(customEnd)).getTime();
-        filtered = filtered.filter(
-          (e) => new Date(e.postedAt).getTime() <= end,
-        );
-      }
-    } else if (timePeriod !== "all") {
-      const now = new Date();
-      const cutoff = (
-        timePeriod === "day" ? startOfDay(now) :
-        timePeriod === "week" ? startOfWeek(now) :
-        timePeriod === "month" ? startOfMonth(now) :
-        startOfYear(now)
-      ).getTime();
-      filtered = filtered.filter(
-        (e) => new Date(e.postedAt).getTime() >= cutoff,
-      );
-    }
-
-    const sorted = [...filtered];
+    const sorted = [...data.earnings];
     if (sortBy === "earnings") {
       sorted.sort((a, b) => b.totalEarned - a.totalEarned);
     } else if (sortBy === "views") {
@@ -449,7 +429,7 @@ export default function FinancesPage() {
       sorted.sort((a, b) => new Date(b.postedAt).getTime() - new Date(a.postedAt).getTime());
     }
     return sorted;
-  }, [data, timePeriod, sortBy, customStart, customEnd]);
+  }, [data, sortBy]);
 
   // Visible ids and master-checkbox tri-state — drives the header
   // checkbox and the bulk-select bar.
@@ -487,19 +467,15 @@ export default function FinancesPage() {
     });
   }, [visibleIdSet]);
 
-  // Summary for filtered period — ignored posts contribute $0 and are not
-  // counted toward the video tally / average.
-  const filteredSummary = useMemo(() => {
-    const counted = filteredEarnings.filter((e) => !e.excluded);
-    const totalEarned = counted.reduce((s, e) => s + e.totalEarned, 0);
-    const totalVideos = counted.length;
-    const avgPerVideo = totalVideos > 0 ? totalEarned / totalVideos : 0;
-    const thisMonthStart = startOfMonth(new Date());
-    const thisMonth = counted
-      .filter((e) => new Date(e.postedAt) >= thisMonthStart)
-      .reduce((s, e) => s + e.totalEarned, 0);
-    return { totalEarned, thisMonth, avgPerVideo, totalVideos };
-  }, [filteredEarnings]);
+  // Summary for the selected window — computed SERVER-SIDE through the
+  // canonical aggregate pay path (per-campaign view bonus included), which a
+  // client-side row sum cannot reproduce.
+  const filteredSummary = data?.summary ?? {
+    totalEarned: 0,
+    thisMonth: 0,
+    avgPerVideo: 0,
+    totalVideos: 0,
+  };
 
   // Chart data — group earnings by week (ignored posts excluded)
   const chartData = useMemo(() => {
@@ -766,7 +742,7 @@ export default function FinancesPage() {
       </div>
 
       {/* Brand Campaign Summary */}
-      <BrandEarningsSummary earnings={filteredEarnings} />
+      <BrandEarningsSummary lines={data.campaignEarnings ?? []} />
 
       {/* Bulk-select summary bar — shows whenever ≥1 row is selected */}
       {selectedIds.size > 0 && (

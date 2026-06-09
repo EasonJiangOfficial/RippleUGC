@@ -84,13 +84,19 @@ export async function POST(req: NextRequest) {
         { status: 409 }
       );
     }
-    // Link existing campaign to the brand
+    // Link existing campaign to the brand. Copy the FULL payment field set —
+    // base pay + min-views gate + bonus tiers/mode + every CPM field. The
+    // creator copy is what lib/sync/campaign-pay-snapshot.ts snapshots from,
+    // so a missing field here makes new joiners snapshot creator-copy
+    // defaults instead of the brand's actual deal (Codex HIGH, PR #280).
     const updated = await prisma.campaign.update({
       where: { id: existing.id },
       data: {
         brandId: campaign.brandId,
         paymentPerVideo: campaign.paymentPerVideo,
+        basePayMinViews: campaign.basePayMinViews,
         viewBonuses: campaign.viewBonuses ?? Prisma.JsonNull,
+        viewBonusMode: campaign.viewBonusMode,
         cpmRate: campaign.cpmRate,
         cpmViewUnit: campaign.cpmViewUnit,
         cpmCapViews: campaign.cpmCapViews,
@@ -116,8 +122,12 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       message: `Campaign "${campaign.name}" linked to ${campaign.brand?.brandName ?? "brand"}`,
-      // Serialize the Decimal paymentPerVideo to a plain number (audit P1-8).
-      campaign: { ...updated, paymentPerVideo: toNumOrNull(updated.paymentPerVideo) },
+      // Serialize the Decimal money columns to plain numbers (audit P1-8).
+      campaign: {
+        ...updated,
+        paymentPerVideo: toNumOrNull(updated.paymentPerVideo),
+        cpmRate: toNumOrNull(updated.cpmRate),
+      },
     });
   }
 
@@ -134,7 +144,8 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Create a new campaign for the creator linked to the brand
+  // Create a new campaign for the creator linked to the brand. Same full
+  // payment field set as the update branch above — see comment there.
   const newCampaign = await prisma.campaign.create({
     data: {
       userId: userId!,
@@ -143,7 +154,9 @@ export async function POST(req: NextRequest) {
       color: campaign.color,
       brandId: campaign.brandId,
       paymentPerVideo: campaign.paymentPerVideo,
+      basePayMinViews: campaign.basePayMinViews,
       viewBonuses: campaign.viewBonuses ?? Prisma.JsonNull,
+      viewBonusMode: campaign.viewBonusMode,
       cpmRate: campaign.cpmRate,
       cpmViewUnit: campaign.cpmViewUnit,
       cpmCapViews: campaign.cpmCapViews,
@@ -166,7 +179,11 @@ export async function POST(req: NextRequest) {
 
   return NextResponse.json({
     message: `Joined "${campaign.name}" by ${campaign.brand?.brandName ?? "brand"}`,
-    // Serialize the Decimal paymentPerVideo to a plain number (audit P1-8).
-    campaign: { ...newCampaign, paymentPerVideo: toNumOrNull(newCampaign.paymentPerVideo) },
+    // Serialize the Decimal money columns to plain numbers (audit P1-8).
+    campaign: {
+      ...newCampaign,
+      paymentPerVideo: toNumOrNull(newCampaign.paymentPerVideo),
+      cpmRate: toNumOrNull(newCampaign.cpmRate),
+    },
   }, { status: 201 });
 }

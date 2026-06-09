@@ -87,6 +87,12 @@ export interface RateSnapshotRow {
  * "Has a snapshot" = ANY pay component was captured at sync time (base pay,
  * bonuses, OR a CPM rate/tier schedule) — a CPM-only deal must not fall back
  * to the campaign's current rate.
+ *
+ * Presence derives from RAW column nullness, never from sanitized/parsed
+ * emptiness: an explicit empty array ([] = "bonuses/tiers disabled at sync
+ * time", e.g. via a per-creator override) IS a snapshot. Treating it as "no
+ * snapshot" would silently fall back to the campaign's CURRENT rates and
+ * resurrect disabled bonuses (Codex HIGH, PR #280).
  */
 export function resolveRowRate(
   row: RateSnapshotRow | undefined,
@@ -98,14 +104,13 @@ export function resolveRowRate(
     // narrower select) reads them as undefined — that must mean "no CPM
     // snapshot", never "has a snapshot".
     const cpmRateSnapshot = row.cpmRateSnapshot ?? null;
-    const cpmTiers = sanitizeCpmTiers(
-      (row.cpmTiersSnapshot as CpmTier[] | null) ?? null,
-    );
+    const rawCpmTiers = (row.cpmTiersSnapshot as CpmTier[] | null) ?? null;
+    const cpmTiers = sanitizeCpmTiers(rawCpmTiers);
     const hasSnapshot =
       row.paymentPerVideoSnapshot !== null ||
-      (bonuses !== null && bonuses.length > 0) ||
+      bonuses !== null ||
       cpmRateSnapshot !== null ||
-      cpmTiers.length > 0;
+      rawCpmTiers !== null;
     if (hasSnapshot) {
       return {
         // Decimal snapshot columns → plain numbers for this single rate.

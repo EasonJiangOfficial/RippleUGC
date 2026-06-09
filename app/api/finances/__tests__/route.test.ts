@@ -1,10 +1,13 @@
 /**
  * Tests for GET /api/finances
  *
- * Focused on the new snapshot and manual-override paths:
+ * Focused on the snapshot, manual-override and AGGREGATE-pay paths:
  *  - Earning with manualEarningsOverride set → isManualOverride: true,
  *    tier: "Manual", totalEarned === override
  *  - Earning without override → uses snapshot fields (not campaign current values)
+ *  - View bonuses are ONE per-campaign aggregate (computeAggregatePay), never
+ *    per-video — exposed via `campaignEarnings` (Codex MEDIUM, PR #280)
+ *  - Explicit-empty bonus snapshots stay disabled (no live-rate fallback)
  *  - 401 for unauthenticated requests
  *  - Empty state when user has no campaigns
  *  - Date filter validation
@@ -65,6 +68,10 @@ function makeCampaign(opts: {
   basePayMinViews?: number;
   viewBonuses?: { views: number; bonus: number }[] | null;
   viewBonusMode?: string;
+  cpmRate?: number | null;
+  cpmViewUnit?: number;
+  cpmCapViews?: number | null;
+  cpmTiers?: { views: number; ratePerUnit: number }[] | null;
   accountIds?: string[];
 } = {}) {
   const accountIds = opts.accountIds ?? ["acct-1"];
@@ -75,6 +82,10 @@ function makeCampaign(opts: {
     basePayMinViews: opts.basePayMinViews ?? 0,
     viewBonuses: opts.viewBonuses ?? null,
     viewBonusMode: opts.viewBonusMode ?? "REPLACE",
+    cpmRate: opts.cpmRate ?? null,
+    cpmViewUnit: opts.cpmViewUnit ?? 1000,
+    cpmCapViews: opts.cpmCapViews ?? null,
+    cpmTiers: opts.cpmTiers ?? null,
     connectedAccounts: accountIds.map((id) => ({ id })),
   };
 }
@@ -92,6 +103,10 @@ function makePlatformPost(opts: {
   basePayMinViewsSnapshot?: number;
   viewBonusesSnapshot?: unknown;
   viewBonusModeSnapshot?: string;
+  cpmRateSnapshot?: number | null;
+  cpmViewUnitSnapshot?: number;
+  cpmCapViewsSnapshot?: number | null;
+  cpmTiersSnapshot?: unknown;
   manualEarningsOverride?: number | null;
   excludeFromEarnings?: boolean;
 }) {
@@ -111,6 +126,10 @@ function makePlatformPost(opts: {
     basePayMinViewsSnapshot: opts.basePayMinViewsSnapshot ?? 0,
     viewBonusesSnapshot: opts.viewBonusesSnapshot ?? null,
     viewBonusModeSnapshot: opts.viewBonusModeSnapshot ?? "REPLACE",
+    cpmRateSnapshot: opts.cpmRateSnapshot ?? null,
+    cpmViewUnitSnapshot: opts.cpmViewUnitSnapshot ?? 1000,
+    cpmCapViewsSnapshot: opts.cpmCapViewsSnapshot ?? null,
+    cpmTiersSnapshot: opts.cpmTiersSnapshot ?? null,
     manualEarningsOverride: opts.manualEarningsOverride ?? null,
     mediaType: opts.mediaType ?? "VIDEO",
     connectedAccount: {
@@ -395,7 +414,7 @@ describe("GET /api/finances", () => {
     expect(body.earnings[0].basePay).toBe(20);
   });
 
-  it("snapshot view bonuses override campaign view bonuses", async () => {
+  it("snapshot view bonuses override campaign view bonuses (aggregate line)", async () => {
     authedSession();
     // Campaign has no bonuses currently
     mocks.prisma.campaign.findMany.mockResolvedValue([
@@ -414,10 +433,142 @@ describe("GET /api/finances", () => {
     const res = await GET(getRequest());
     const body = await res.json();
 
+    // The bonus is an AGGREGATE per-campaign line, never per-video: the row
+    // shows its own contribution (base 10) and the campaign line carries the
+    // ONE matched bonus tier from the SNAPSHOT (campaign currently has none).
     const earning = body.earnings[0];
-    // basePay=10, bonus=50, REPLACE → max(10,50)=50
-    expect(earning.bonus).toBe(50);
-    expect(earning.totalEarned).toBe(50);
+    expect(earning.bonus).toBe(0);
+    expect(earning.basePay).toBe(10);
+    expect(earning.totalEarned).toBe(10);
+    expect(body.campaignEarnings).toHaveLength(1);
+    expect(body.campaignEarnings[0].bonus).toBe(50);
+    expect(body.campaignEarnings[0].bonusMode).toBe("REPLACE");
+    // REPLACE: max(baseSum 10, bonus 50) = 50.
+    expect(body.campaignEarnings[0].totalEarned).toBe(50);
+    expect(body.summary.totalEarned).toBe(50);
+  });
+
+  // ── Aggregate bonus formula (computeAggregatePay) ─────────────────────────
+
+  it("applies the view bonus ONCE per campaign on summed views — never per video", async () => {
+    authedSession();
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      makeCampaign({ accountIds: ["acct-1", "acct-2"] }),
+    ]);
+    // Two videos that BOTH clear the 1,000-view tier. The old per-video math
+    // paid the $50 bonus twice (max(10,50) × 2 = $100); the canonical
+    // aggregate model matches ONE tier on the summed views: max(20, 50) = $50.
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost({
+        id: "pp-a",
+        connectedAccountId: "acct-1",
+        platformPostId: "ig-a",
+        paymentPerVideoSnapshot: 10,
+        viewBonusesSnapshot: [{ views: 1000, bonus: 50 }],
+        viewCount: 2000,
+      }),
+      makePlatformPost({
+        id: "pp-b",
+        connectedAccountId: "acct-2",
+        platformPostId: "ig-b",
+        paymentPerVideoSnapshot: 10,
+        viewBonusesSnapshot: [{ views: 1000, bonus: 50 }],
+        viewCount: 3000,
+      }),
+    ]);
+
+    const res = await GET(getRequest());
+    const body = await res.json();
+
+    for (const e of body.earnings) {
+      expect(e.bonus).toBe(0);
+      expect(e.totalEarned).toBe(10);
+    }
+    expect(body.summary.totalEarned).toBe(50); // NOT 100
+    expect(body.campaignEarnings[0].totalViews).toBe(5000);
+    expect(body.campaignEarnings[0].bonus).toBe(50);
+  });
+
+  it("ADD mode stacks the single aggregate bonus on the base-pay sum", async () => {
+    authedSession();
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      makeCampaign({ accountIds: ["acct-1", "acct-2"] }),
+    ]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost({
+        id: "pp-a",
+        connectedAccountId: "acct-1",
+        platformPostId: "ig-a",
+        paymentPerVideoSnapshot: 10,
+        viewBonusesSnapshot: [{ views: 1000, bonus: 50 }],
+        viewBonusModeSnapshot: "ADD",
+        viewCount: 2000,
+      }),
+      makePlatformPost({
+        id: "pp-b",
+        connectedAccountId: "acct-2",
+        platformPostId: "ig-b",
+        paymentPerVideoSnapshot: 10,
+        viewBonusesSnapshot: [{ views: 1000, bonus: 50 }],
+        viewBonusModeSnapshot: "ADD",
+        viewCount: 3000,
+      }),
+    ]);
+
+    const res = await GET(getRequest());
+    const body = await res.json();
+
+    // baseSum 20 + ONE aggregate bonus 50 = 70.
+    expect(body.summary.totalEarned).toBe(70);
+    expect(body.campaignEarnings[0].bonus).toBe(50);
+    expect(body.campaignEarnings[0].bonusMode).toBe("ADD");
+  });
+
+  it("an explicit-empty bonus snapshot ([]) stays disabled — no fallback to live campaign bonuses", async () => {
+    authedSession();
+    // Campaign CURRENTLY has a juicy bonus table…
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      makeCampaign({
+        paymentPerVideo: null,
+        viewBonuses: [{ views: 1000, bonus: 100 }],
+      }),
+    ]);
+    // …but the post was synced while bonuses were DISABLED (explicit []).
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost({
+        paymentPerVideoSnapshot: null,
+        viewBonusesSnapshot: [],
+        viewCount: 50_000,
+      }),
+    ]);
+
+    const res = await GET(getRequest());
+    const body = await res.json();
+
+    expect(body.summary.totalEarned).toBe(0);
+    expect(body.earnings).toHaveLength(0); // nothing payable to show
+  });
+
+  it("tiers-only CPM snapshot (null flat rate) still pays through the tier schedule", async () => {
+    authedSession();
+    mocks.prisma.campaign.findMany.mockResolvedValue([makeCampaign({ paymentPerVideo: null })]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost({
+        paymentPerVideoSnapshot: null,
+        cpmRateSnapshot: null,
+        cpmTiersSnapshot: [{ views: 1000, ratePerUnit: 2 }],
+        viewCount: 3000,
+      }),
+    ]);
+
+    const res = await GET(getRequest());
+    const body = await res.json();
+
+    // Marginal tier: (3000 − 1000) views × $2 / 1000 = $4.
+    expect(body.earnings).toHaveLength(1);
+    expect(body.earnings[0].cpm).toBe(4);
+    expect(body.earnings[0].totalEarned).toBe(4);
+    expect(body.summary.totalEarned).toBe(4);
   });
 
   // ── basePayMinViews gate ──────────────────────────────────────────────────
