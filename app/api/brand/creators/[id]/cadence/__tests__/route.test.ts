@@ -1,0 +1,293 @@
+/**
+ * Tests for GET /api/brand/creators/[id]/cadence
+ *
+ * Covers:
+ *  - 401 unauthenticated
+ *  - 403 when the creator is not a member of the caller's brand (no leak — no
+ *    platformPost query runs)
+ *  - the platformPost query is scoped to THIS creator AND THIS brand's campaign
+ *    (no IDOR / cross-brand leak)
+ *  - the cadence calendar buckets deduped posts to the right UTC days
+ *  - cross-platform posts (same unifiedVideoId) count ONCE in the calendar AND
+ *    the filtered list
+ *  - the date filter returns the right videos for today/day/week/month
+ *  - empty / no-posts creator yields a clean zero-filled calendar
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  getServerSession: vi.fn(),
+  prisma: {
+    brandMembership: { findUnique: vi.fn() },
+    platformPost: { findMany: vi.fn() },
+  },
+  getOrCreateBrandCampaign: vi.fn(),
+}));
+
+vi.mock("next-auth", () => ({ getServerSession: mocks.getServerSession }));
+vi.mock("@/lib/auth", () => ({ authOptions: { providers: [] } }));
+vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
+vi.mock("@/lib/brand-campaign", () => ({
+  getOrCreateBrandCampaign: mocks.getOrCreateBrandCampaign,
+}));
+
+import { GET } from "@/app/api/brand/creators/[id]/cadence/route";
+import { NextRequest } from "next/server";
+
+const BRAND_ID = "brand-1";
+const OTHER_BRAND = "brand-2";
+const CREATOR_ID = "creator-1";
+
+// Pin "now" so today/week/month presets are deterministic. 2026-06-10 = Wed.
+const NOW = new Date("2026-06-10T12:00:00Z");
+
+function params(id = CREATOR_ID) {
+  return { params: Promise.resolve({ id }) };
+}
+function req(query = "") {
+  return new NextRequest(
+    `http://localhost/api/brand/creators/${CREATOR_ID}/cadence${query}`,
+  );
+}
+function authedBrand(id = BRAND_ID) {
+  mocks.getServerSession.mockResolvedValue({ user: { id, role: "BRAND" } });
+}
+
+/** PlatformPost row shaped as the cadence route selects it. */
+function pp(over: Partial<Record<string, unknown>> = {}) {
+  return {
+    id: "pp-1",
+    platform: "TIKTOK",
+    viewCount: 100,
+    likeCount: 10,
+    commentCount: 2,
+    shareCount: 1,
+    savedCount: 0,
+    mediaUrl: null,
+    postedAt: new Date("2026-06-10T08:00:00Z"),
+    unifiedVideoLink: null,
+    ...over,
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
+  authedBrand();
+  mocks.prisma.brandMembership.findUnique.mockResolvedValue({ id: "m-1" });
+  mocks.getOrCreateBrandCampaign.mockResolvedValue({ id: "camp-1" });
+  mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("GET cadence — auth & scoping", () => {
+  it("returns 401 when not authenticated", async () => {
+    mocks.getServerSession.mockResolvedValue(null);
+    const res = await GET(req(), params());
+    expect(res.status).toBe(401);
+    expect(mocks.prisma.platformPost.findMany).not.toHaveBeenCalled();
+  });
+
+  it("returns 403 when the creator is not a member of the caller's brand", async () => {
+    mocks.prisma.brandMembership.findUnique.mockResolvedValue(null);
+    const res = await GET(req(), params());
+    expect(res.status).toBe(403);
+    // No leak — the post query must not run.
+    expect(mocks.prisma.platformPost.findMany).not.toHaveBeenCalled();
+  });
+
+  it("checks membership for the CALLER's brand + this creator (no IDOR)", async () => {
+    await GET(req(), params());
+    expect(mocks.prisma.brandMembership.findUnique).toHaveBeenCalledWith({
+      where: { brandId_creatorId: { brandId: BRAND_ID, creatorId: CREATOR_ID } },
+      select: { id: true },
+    });
+  });
+
+  it("scopes the platformPost query to this creator + this brand's campaign", async () => {
+    await GET(req(), params());
+    const arg = mocks.prisma.platformPost.findMany.mock.calls[0][0];
+    expect(arg.where.connectedAccount).toEqual({
+      userId: CREATOR_ID,
+      campaignId: "camp-1",
+    });
+  });
+
+  it("a different brand's campaign id flows into the scope (no cross-brand leak)", async () => {
+    // Another brand session → its own campaign id is what scopes the query.
+    authedBrand(OTHER_BRAND);
+    mocks.getOrCreateBrandCampaign.mockResolvedValue({ id: "camp-2" });
+    await GET(req(), params());
+    expect(mocks.getOrCreateBrandCampaign).toHaveBeenCalledWith(OTHER_BRAND);
+    const arg = mocks.prisma.platformPost.findMany.mock.calls[0][0];
+    expect(arg.where.connectedAccount.campaignId).toBe("camp-2");
+  });
+});
+
+describe("GET cadence — calendar bucketing & dedup", () => {
+  it("buckets deduped posts to the right UTC days", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      pp({ id: "a", postedAt: new Date("2026-06-09T23:30:00Z") }), // 06-09
+      pp({ id: "b", postedAt: new Date("2026-06-10T00:30:00Z") }), // 06-10
+      pp({ id: "c", postedAt: new Date("2026-06-10T20:00:00Z") }), // 06-10
+    ]);
+    const res = await GET(req(), params());
+    const body = await res.json();
+    const map = Object.fromEntries(
+      body.cadence.days.map((d: { date: string; count: number }) => [
+        d.date,
+        d.count,
+      ]),
+    );
+    expect(map["2026-06-09"]).toBe(1);
+    expect(map["2026-06-10"]).toBe(2);
+    expect(body.cadence.summary.totalPosts).toBe(3);
+  });
+
+  it("counts a cross-platform group ONCE in the calendar (dedup by UnifiedVideo)", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      pp({
+        id: "ig",
+        platform: "INSTAGRAM",
+        viewCount: 1000,
+        postedAt: new Date("2026-06-10T08:00:00Z"),
+        unifiedVideoLink: { unifiedVideoId: "uv-1" },
+      }),
+      pp({
+        id: "tt",
+        platform: "TIKTOK",
+        viewCount: 5000,
+        postedAt: new Date("2026-06-10T08:00:00Z"),
+        unifiedVideoLink: { unifiedVideoId: "uv-1" },
+      }),
+    ]);
+    const res = await GET(req("?preset=today"), params());
+    const body = await res.json();
+    // ONE post on 06-10, not two.
+    const day = body.cadence.days.find(
+      (d: { date: string }) => d.date === "2026-06-10",
+    );
+    expect(day.count).toBe(1);
+    expect(body.cadence.summary.totalPosts).toBe(1);
+    // And ONE video in the filtered list, represented by the best (TikTok).
+    expect(body.videos).toHaveLength(1);
+    expect(body.videos[0].platform).toBe("TIKTOK");
+    expect(body.videos[0].views).toBe(5000);
+    expect(body.videos[0].platforms).toEqual(["TIKTOK", "INSTAGRAM"]);
+  });
+
+  it("yields a clean zero-filled calendar for a no-posts creator", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+    const res = await GET(req(), params());
+    const body = await res.json();
+    expect(body.cadence.summary.totalPosts).toBe(0);
+    expect(body.cadence.summary.busiestDay).toBeNull();
+    expect(body.cadence.days.length).toBeGreaterThan(0);
+    expect(
+      body.cadence.days.every((d: { count: number }) => d.count === 0),
+    ).toBe(true);
+    expect(body.videos).toEqual([]);
+  });
+});
+
+describe("GET cadence — date filter (today/day/week/month)", () => {
+  // A spread of posts across June 2026 relative to NOW = Wed 2026-06-10.
+  function spread() {
+    return [
+      pp({ id: "today", postedAt: new Date("2026-06-10T08:00:00Z") }), // today
+      pp({ id: "mon", postedAt: new Date("2026-06-08T08:00:00Z") }), // this week (Mon)
+      pp({ id: "early-june", postedAt: new Date("2026-06-02T08:00:00Z") }), // this month, prev week
+      pp({ id: "may", postedAt: new Date("2026-05-20T08:00:00Z") }), // last month
+    ];
+  }
+
+  it("today → only posts on the current UTC day", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue(spread());
+    const res = await GET(req("?preset=today"), params());
+    const body = await res.json();
+    expect(body.videos.map((v: { videoId: string }) => v.videoId)).toEqual([
+      "today",
+    ]);
+    expect(body.filter.preset).toBe("today");
+  });
+
+  it("week → Mon..Sun ISO week containing now", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue(spread());
+    const res = await GET(req("?preset=week"), params());
+    const body = await res.json();
+    // Week of Mon 06-08 .. Sun 06-14 → 'today' (06-10) + 'mon' (06-08).
+    expect(
+      body.videos.map((v: { videoId: string }) => v.videoId).sort(),
+    ).toEqual(["mon", "today"]);
+  });
+
+  it("month → all posts in the current calendar month", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue(spread());
+    const res = await GET(req("?preset=month"), params());
+    const body = await res.json();
+    expect(
+      body.videos.map((v: { videoId: string }) => v.videoId).sort(),
+    ).toEqual(["early-june", "mon", "today"]);
+    // The May post is excluded.
+    expect(
+      body.videos.some((v: { videoId: string }) => v.videoId === "may"),
+    ).toBe(false);
+  });
+
+  it("day → only posts on a specific picked UTC day", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue(spread());
+    const res = await GET(req("?preset=day&day=2026-06-08"), params());
+    const body = await res.json();
+    expect(body.videos.map((v: { videoId: string }) => v.videoId)).toEqual([
+      "mon",
+    ]);
+    expect(body.filter.day).toBe("2026-06-08");
+  });
+
+  it("day → an out-of-window past day widens the fetch + filters to that day", async () => {
+    // The picked day (2025-01-15) is older than the ~182-day calendar window
+    // (which starts 2025-12-11 for NOW=2026-06-10). The route must widen the
+    // DB fetch back to that day's start, then filter the list to exactly it.
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      pp({ id: "old", postedAt: new Date("2025-01-15T08:00:00Z") }),
+      pp({ id: "today", postedAt: new Date("2026-06-10T08:00:00Z") }),
+    ]);
+    const res = await GET(req("?preset=day&day=2025-01-15"), params());
+    const body = await res.json();
+    // The DB query was widened back to the old day's UTC start.
+    const arg = mocks.prisma.platformPost.findMany.mock.calls[0][0];
+    expect(arg.where.postedAt.gte.toISOString()).toBe(
+      "2025-01-15T00:00:00.000Z",
+    );
+    expect(body.videos.map((v: { videoId: string }) => v.videoId)).toEqual([
+      "old",
+    ]);
+    // The old day is OUTSIDE the calendar window, so it must NOT appear in the
+    // heatmap buckets (the calendar only spans the last ~182 days).
+    expect(body.cadence.summary.totalPosts).toBe(1); // only 'today'
+  });
+
+  it("an invalid ?day is ignored and the 'day' preset falls back to today", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      pp({ id: "today", postedAt: new Date("2026-06-10T08:00:00Z") }),
+      pp({ id: "may", postedAt: new Date("2026-05-20T08:00:00Z") }),
+    ]);
+    const res = await GET(req("?preset=day&day=not-a-date"), params());
+    const body = await res.json();
+    expect(body.filter.day).toBeNull();
+    expect(body.videos.map((v: { videoId: string }) => v.videoId)).toEqual([
+      "today",
+    ]);
+  });
+
+  it("an unknown preset defaults to month", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+    const res = await GET(req("?preset=bogus"), params());
+    const body = await res.json();
+    expect(body.filter.preset).toBe("month");
+  });
+});

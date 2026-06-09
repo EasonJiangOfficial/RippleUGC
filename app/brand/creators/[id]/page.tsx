@@ -12,7 +12,6 @@ import {
   Share2,
   BarChart3,
   TrendingUp,
-  Calendar,
   Instagram,
   Layers,
   Unlink,
@@ -32,6 +31,7 @@ import {
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
+import { CreatorCadenceSection } from "@/components/charts/CreatorCadenceSection";
 import { useToast } from "@/lib/toast-context";
 
 interface CreatorDetail {
@@ -262,11 +262,11 @@ export default function BrandCreatorDetailPage({
         </div>
       </div>
 
-      {/* Chart 1: Views Over Time */}
+      {/* Chart 1: Views Over Time — this creator's individual views trend */}
       <GlassCard>
         <SectionHeader
           icon={BarChart3}
-          title="Views Over Time (last 90 days)"
+          title="Views Over Time — this creator (last 90 days)"
           iconColor="text-blue-500 dark:text-blue-400"
         />
         <ResponsiveContainer width="100%" height={280}>
@@ -359,33 +359,11 @@ export default function BrandCreatorDetailPage({
         </ResponsiveContainer>
       </GlassCard>
 
-      {/* Chart 4: Post frequency */}
-      <GlassCard>
-        <SectionHeader
-          icon={Calendar}
-          title="Post Frequency (last 90 days)"
-          iconColor="text-emerald-500 dark:text-emerald-400"
-        />
-        <ResponsiveContainer width="100%" height={240}>
-          <BarChart data={data.postFrequency}>
-            <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
-            <XAxis
-              dataKey="date"
-              tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
-              tickFormatter={(v: string) => v.slice(5)}
-            />
-            <YAxis
-              allowDecimals={false}
-              tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
-            />
-            <Tooltip
-              contentStyle={tooltipStyle}
-              formatter={(value) => [String(value ?? 0), "Posts"]}
-            />
-            <Bar dataKey="posts" fill="#10b981" radius={[4, 4, 0, 0]} />
-          </BarChart>
-        </ResponsiveContainer>
-      </GlassCard>
+      {/* Posting cadence — calendar heatmap ↔ bars toggle, week/month rollups,
+          and a date-filtered video list. Self-contained (fetches its own
+          per-creator cadence data, scoped to this brand). Supersedes the old
+          standalone Post-Frequency bar card; the bars live behind the toggle. */}
+      <CreatorCadenceSection creatorId={creatorId} />
 
       {/* Top Videos */}
       <GlassCard>
