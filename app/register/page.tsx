@@ -40,6 +40,20 @@ export default function RegisterPage() {
   const [step, setStep] = useState<"register" | "verify">("register");
   const [code, setCode] = useState("");
 
+  // Resend-code state. The cooldown is purely client-side UX (the API has its
+  // own hard rate limit); the notice is deliberately neutral — the resend API
+  // returns the same generic 200 for every outcome (anti-enumeration), so the
+  // UI must not pretend to know more than the server tells it.
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [resendNotice, setResendNotice] = useState("");
+  const [isResending, setIsResending] = useState(false);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setTimeout(() => setResendCooldown((s) => s - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [resendCooldown]);
+
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsLoading(true);
@@ -70,6 +84,24 @@ export default function RegisterPage() {
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const handleResend = async () => {
+    if (resendCooldown > 0 || isResending) return;
+    setIsResending(true);
+    try {
+      await fetch("/api/auth/resend-verification", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
+      });
+    } catch {
+      // Network blip — fall through to the same neutral notice; the user can
+      // retry after the cooldown.
+    }
+    setResendNotice("If that email needs verification, a new code was sent.");
+    setResendCooldown(60);
+    setIsResending(false);
   };
 
   const handleVerify = async (e: React.FormEvent) => {
@@ -335,15 +367,31 @@ export default function RegisterPage() {
                   </Button>
                 </form>
 
-                <div className="mt-6 text-center text-sm text-themed-dim">
-                  Didn&apos;t get it?{" "}
-                  <button
-                    type="button"
-                    onClick={() => setStep("register")}
-                    className="text-blue-400 hover:text-blue-300 font-medium transition-colors"
-                  >
-                    Go back
-                  </button>
+                <div className="mt-6 text-center text-sm text-themed-dim space-y-2">
+                  {resendNotice && (
+                    <p className="text-themed-muted">{resendNotice}</p>
+                  )}
+                  <p>
+                    Didn&apos;t get it?{" "}
+                    <button
+                      type="button"
+                      onClick={handleResend}
+                      disabled={resendCooldown > 0 || isResending}
+                      className="text-blue-400 hover:text-blue-300 font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:text-blue-400"
+                    >
+                      {resendCooldown > 0
+                        ? `Resend code (${resendCooldown}s)`
+                        : "Resend code"}
+                    </button>
+                    {" · "}
+                    <button
+                      type="button"
+                      onClick={() => setStep("register")}
+                      className="text-blue-400 hover:text-blue-300 font-medium transition-colors"
+                    >
+                      Go back
+                    </button>
+                  </p>
                 </div>
               </GlassCard>
             </motion.div>
