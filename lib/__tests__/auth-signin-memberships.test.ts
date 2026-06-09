@@ -164,3 +164,29 @@ describe("jwt callback — `update` trigger also clears removed memberships", ()
     expect(token.teamMemberships).toBeUndefined();
   });
 });
+
+describe("jwt callback — periodic re-check strips a DELETED user's coaching claims", () => {
+  it("clears isCoachingAccount + teamMemberships when the User row is gone (Bugbot)", async () => {
+    // No `user`/trigger → the periodic role re-check path. roleCheckedAt: 0 is
+    // stale, so the re-check fires; the user row is gone (deleted account).
+    mocks.prisma.user.findUnique.mockResolvedValue(null);
+
+    const token = await callJwt({
+      token: {
+        id: "u1",
+        role: "BRAND",
+        adminRole: "SUPER_ADMIN",
+        isCoachingAccount: true,
+        teamMemberships: STALE_CLAIMS,
+        roleCheckedAt: 0,
+      },
+    });
+
+    // Every privilege AND every coaching claim stripped — a deleted coach's
+    // lingering cookie must not keep org-workspace routing/layout access.
+    expect(token.role).toBe("CREATOR");
+    expect(token.adminRole).toBe("USER");
+    expect(token.isCoachingAccount).toBe(false);
+    expect(token.teamMemberships).toBeUndefined();
+  });
+});

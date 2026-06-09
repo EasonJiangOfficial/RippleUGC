@@ -340,9 +340,15 @@ export const authOptions: NextAuthOptions = {
               // The user no longer exists (deleted as part of access
               // revocation). The JWT can't be force-invalidated here, but we
               // can strip every privilege so a deleted admin's lingering
-              // token can't reach admin tooling (audit codex review).
+              // token can't reach admin tooling (audit codex review) — and
+              // every COACHING claim, or a deleted coach's token keeps
+              // org-workspace routing/layout access until the cookie expires
+              // (Bugbot). API guards re-check the DB regardless; this closes
+              // the client-side window.
               token.role = "CREATOR";
               token.adminRole = "USER";
+              token.isCoachingAccount = false;
+              token.teamMemberships = undefined;
             }
           } catch (err) {
             // A transient DB error must not invalidate the session — keep the
