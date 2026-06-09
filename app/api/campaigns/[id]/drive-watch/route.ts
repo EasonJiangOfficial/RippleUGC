@@ -58,6 +58,7 @@ function sanitizeWatchFolder(wf: {
   tiktokAllowStitch: boolean;
   tiktokIsBrandOrganic: boolean;
   tiktokIsBrandedContent: boolean;
+  igTrialReelType: string | null;
   createdAt: Date;
   updatedAt: Date;
 }) {
@@ -85,6 +86,7 @@ function sanitizeWatchFolder(wf: {
     tiktokAllowStitch: wf.tiktokAllowStitch,
     tiktokIsBrandOrganic: wf.tiktokIsBrandOrganic,
     tiktokIsBrandedContent: wf.tiktokIsBrandedContent,
+    igTrialReelType: wf.igTrialReelType,
     createdAt: wf.createdAt,
     updatedAt: wf.updatedAt,
   };
@@ -157,6 +159,14 @@ const tiktokDefaultsSchema = z.object({
   tiktokIsBrandedContent: z.boolean().optional(),
 });
 
+// Instagram folder default — the Trial Reel type stamped onto every
+// auto-imported video's INSTAGRAM PostTargets. Nullable even on create:
+// unlike TikTok privacy, null is a meaningful value (normal reels — the
+// trial toggle off), so the UI can send it explicitly from either flow.
+const instagramDefaultsSchema = z.object({
+  igTrialReelType: z.enum(["manual", "performance"]).nullable().optional(),
+});
+
 // Google Drive file/folder ids are URL-safe base64-ish tokens: letters,
 // digits, `-` and `_` only. Pinning the charset stops anything else (spaces,
 // quotes, `'`/`)`) from being interpolated into the Drive `q=` list query.
@@ -174,7 +184,10 @@ const createSchema = z.object({
   timezone: timezoneField.optional(),
   postToAccountIds: z.array(z.string()).min(1),
   autoApprove: z.boolean().optional(),
-}).merge(youtubeDefaultsSchema).merge(tiktokDefaultsSchema);
+})
+  .merge(youtubeDefaultsSchema)
+  .merge(tiktokDefaultsSchema)
+  .merge(instagramDefaultsSchema);
 
 export async function POST(
   req: NextRequest,
@@ -210,6 +223,7 @@ export async function POST(
     youtubePrivacy, youtubeCategoryId, youtubeMadeForKids,
     tiktokPrivacyLevel, tiktokAllowComment, tiktokAllowDuet, tiktokAllowStitch,
     tiktokIsBrandOrganic, tiktokIsBrandedContent,
+    igTrialReelType,
   } = parsed.data;
 
   // Build the per-platform defaults object (only include if provided)
@@ -224,6 +238,7 @@ export async function POST(
     ...(tiktokAllowStitch !== undefined ? { tiktokAllowStitch } : {}),
     ...(tiktokIsBrandOrganic !== undefined ? { tiktokIsBrandOrganic } : {}),
     ...(tiktokIsBrandedContent !== undefined ? { tiktokIsBrandedContent } : {}),
+    ...(igTrialReelType !== undefined ? { igTrialReelType } : {}),
   };
 
   // Check if a watch folder already exists for this campaign (may have been
@@ -297,6 +312,8 @@ const patchSchema = z.object({
   tiktokAllowStitch: z.boolean().optional(),
   tiktokIsBrandOrganic: z.boolean().optional(),
   tiktokIsBrandedContent: z.boolean().optional(),
+  // Instagram Trial Reel default (null clears it → normal reels)
+  igTrialReelType: z.enum(["manual", "performance"]).nullable().optional(),
 });
 
 export async function PATCH(

@@ -43,6 +43,12 @@ import {
   type YouTubeSettings,
   type YouTubePrivacy,
 } from "@/components/posts/YouTubePostSettings";
+import {
+  InstagramPostSettings,
+  DEFAULT_INSTAGRAM_SETTINGS,
+  type InstagramSettings,
+  type IgTrialReelType,
+} from "@/components/posts/InstagramPostSettings";
 import { openOAuthPopup } from "@/lib/oauth-popup";
 import { deriveCounterView, type UploadLimit } from "@/lib/planner/upload-counter";
 
@@ -107,6 +113,10 @@ interface DriveWatchConfig {
   youtubePrivacy: string | null;
   youtubeCategoryId: string | null;
   youtubeMadeForKids: boolean | null;
+  // Folder-level Instagram Trial Reel default — stamped onto every INSTAGRAM
+  // target this folder auto-schedules. null = normal reels (never blocks
+  // publishing, unlike the TikTok/YouTube required fields above).
+  igTrialReelType: IgTrialReelType | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -145,6 +155,20 @@ function youtubeSettingsFromWatch(data: DriveWatchConfig): YouTubeSettings {
     privacy: (data.youtubePrivacy as YouTubePrivacy) ?? "public",
     categoryId: data.youtubeCategoryId ?? DEFAULT_YOUTUBE_SETTINGS.categoryId,
     madeForKids: data.youtubeMadeForKids,
+  };
+}
+
+/**
+ * Map a saved Drive watch folder's Instagram column onto the UI's
+ * InstagramSettings shape. The DB stores a single nullable type — the UI's
+ * `trialReel` toggle is derived (on iff a type is set), and a null column
+ * keeps "manual" as the inert strategy default so flipping the toggle on
+ * starts from the safe choice.
+ */
+function instagramSettingsFromWatch(data: DriveWatchConfig): InstagramSettings {
+  return {
+    trialReel: !!data.igTrialReelType,
+    trialReelType: data.igTrialReelType ?? "manual",
   };
 }
 
@@ -286,6 +310,12 @@ export default function CreatePostPage() {
   // Folder-level YouTube defaults — one config applied to every auto-scheduled
   // YouTube post from this folder (title is per-video, derived from filename).
   const [driveYoutube, setDriveYoutube] = useState<YouTubeSettings>(DEFAULT_YOUTUBE_SETTINGS);
+  // Folder-level Instagram Trial Reel default — one config applied to every
+  // auto-scheduled Instagram post from this folder. Always valid (toggle off
+  // = normal reels), so it never blocks the save button.
+  const [driveInstagram, setDriveInstagram] = useState<InstagramSettings>(
+    DEFAULT_INSTAGRAM_SETTINGS,
+  );
   const [driveSaving, setDriveSaving] = useState(false);
   const [showInstructions, setShowInstructions] = useState(false);
   // Resolved client-side (in an effect) to avoid an SSR/client hydration
@@ -344,6 +374,7 @@ export default function CreatePostPage() {
           setDriveSelectedAccounts(new Set(data.postToAccountIds));
           setDriveTiktok(tiktokSettingsFromWatch(data));
           setDriveYoutube(youtubeSettingsFromWatch(data));
+          setDriveInstagram(instagramSettingsFromWatch(data));
           if (data.customTimes) {
             try {
               const parsed = JSON.parse(data.customTimes) as string[];
@@ -388,6 +419,7 @@ export default function CreatePostPage() {
           setScheduleInterval(3);
           setDriveTiktok(DEFAULT_TIKTOK_SETTINGS);
           setDriveYoutube(DEFAULT_YOUTUBE_SETTINGS);
+          setDriveInstagram(DEFAULT_INSTAGRAM_SETTINGS);
           const validIds = driveCampaignAccounts.map((a) => a.id);
           setDriveSelectedAccounts(new Set(validIds));
         }
@@ -450,6 +482,7 @@ export default function CreatePostPage() {
               if (data) {
                 setDriveTiktok(tiktokSettingsFromWatch(data));
                 setDriveYoutube(youtubeSettingsFromWatch(data));
+                setDriveInstagram(instagramSettingsFromWatch(data));
               }
               toast.success("Google Drive connected!");
               setShowFolderPicker(true);
@@ -499,6 +532,7 @@ export default function CreatePostPage() {
                 setDriveWatch(data);
                 setDriveTiktok(tiktokSettingsFromWatch(data));
                 setDriveYoutube(youtubeSettingsFromWatch(data));
+                setDriveInstagram(instagramSettingsFromWatch(data));
               }
             })
             .catch(() => {});
@@ -656,6 +690,20 @@ export default function CreatePostPage() {
         body.youtubePrivacy = driveYoutube.privacy;
         body.youtubeCategoryId = driveYoutube.categoryId;
         body.youtubeMadeForKids = driveYoutube.madeForKids;
+      }
+
+      // Persist the folder-level Instagram Trial Reel default whenever an
+      // Instagram account is selected. Toggle off sends an explicit null
+      // (normal reels) so turning the trial back off actually clears the
+      // stored default. No validity guard needed — IG settings are always
+      // valid (unlike the TikTok/YouTube required fields above).
+      const hasInstagram = driveCampaignAccounts.some(
+        (a) => a.platform === "INSTAGRAM" && driveSelectedAccounts.has(a.id),
+      );
+      if (hasInstagram) {
+        body.igTrialReelType = driveInstagram.trialReel
+          ? driveInstagram.trialReelType
+          : null;
       }
 
       const res = await fetch(`/api/campaigns/${driveCampaignId}/drive-watch`, {
@@ -1316,6 +1364,49 @@ export default function CreatePostPage() {
                             onChange={setDriveYoutube}
                             showTitle={false}
                             showCategory={rep.provider === "YOUTUBE_DIRECT"}
+                          />
+                        </div>
+                      );
+                    })()}
+
+                    {/* Instagram settings — folder-level Trial Reel default
+                        applied to every Instagram video this folder auto-posts.
+                        Off = normal reels (today's behavior); on = each
+                        auto-imported reel publishes as an IG Trial Reel with
+                        the chosen graduation strategy (manual: you graduate
+                        the trial yourself in the Instagram app; performance:
+                        Instagram publishes the trial to everyone after ~24
+                        hours if its performance is good). Shown only when an
+                        Instagram account is selected. */}
+                    {(() => {
+                      const igAccounts = driveCampaignAccounts.filter(
+                        (a) =>
+                          a.platform === "INSTAGRAM" &&
+                          driveSelectedAccounts.has(a.id),
+                      );
+                      if (igAccounts.length === 0) return null;
+                      const rep = igAccounts[0];
+                      return (
+                        <div className="space-y-2">
+                          <div className="flex items-center gap-2">
+                            <Instagram className="w-4 h-4 text-pink-500" />
+                            <h3 className="text-sm font-medium text-themed-muted">
+                              Instagram settings
+                            </h3>
+                          </div>
+                          <p className="text-xs text-themed-dim">
+                            These apply to every Instagram video this folder
+                            auto-posts
+                            {igAccounts.length > 1
+                              ? ` (shared across all ${igAccounts.length} selected Instagram accounts).`
+                              : "."}
+                          </p>
+                          <InstagramPostSettings
+                            key={rep.id}
+                            accountId={rep.id}
+                            username={rep.username}
+                            settings={driveInstagram}
+                            onChange={setDriveInstagram}
                           />
                         </div>
                       );

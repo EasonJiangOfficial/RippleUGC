@@ -2670,6 +2670,7 @@ async function processDriveWatchFolder(
         youtubePrivacy?: string;
         youtubeCategoryId?: string;
         youtubeMadeForKids?: boolean;
+        igTrialReelType?: string;
       }> = [];
 
       // YouTube titles are capped at 100 chars by the Data API (and by the
@@ -2713,8 +2714,23 @@ async function processDriveWatchFolder(
             tiktokIsBrandOrganic: folder.tiktokIsBrandOrganic,
             tiktokIsBrandedContent: folder.tiktokIsBrandedContent,
           });
+        } else if (account.platform === "INSTAGRAM") {
+          // Instagram never blocks publishing (no required settings), but
+          // the folder can carry a Trial Reel default — stamp it onto the
+          // target so the publish dispatch (the `target.igTrialReelType`
+          // read in the publish worker above) sends PFM the
+          // trial_reel_type. Null folder default = normal reel,
+          // byte-identical to the pre-feature target.
+          postTargetData.push({
+            scheduledPostId: post.id,
+            connectedAccountId: account.id,
+            status,
+            ...(folder.igTrialReelType
+              ? { igTrialReelType: folder.igTrialReelType }
+              : {}),
+          });
         } else {
-          // Instagram and other platforms need no extra fields
+          // Facebook and other platforms need no extra fields
           postTargetData.push({
             scheduledPostId: post.id,
             connectedAccountId: account.id,

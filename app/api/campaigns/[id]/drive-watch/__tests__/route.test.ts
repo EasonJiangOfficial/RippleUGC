@@ -9,6 +9,11 @@
  *      is Pro-marketed. PATCH must reject a Free user with 403.
  *
  * DELETE stays session-only (intentional downgrade cleanup) — covered here too.
+ *
+ * Also covers the folder-level Instagram Trial Reel default (igTrialReelType):
+ * POST/PATCH round trip incl. the null "clear back to normal reels" path and
+ * enum rejection — the drive-watch worker stamps this value onto every
+ * auto-imported video's INSTAGRAM PostTargets.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
@@ -176,6 +181,140 @@ describe("PATCH /api/campaigns/[id]/drive-watch — Pro gate", () => {
     await PATCH(req, { params });
     expect(requireProUserMock).toHaveBeenCalled();
     expect(requireSessionMock).not.toHaveBeenCalled();
+  });
+});
+
+// ─── Instagram Trial Reel folder default — round trip ─────────────────────────
+//
+// The folder-level igTrialReelType is the per-platform default the drive-watch
+// worker stamps onto every auto-imported video's INSTAGRAM PostTargets. It
+// must survive POST (create) and PATCH (update/clear) and come back through
+// sanitizeWatchFolder so the settings UI can pre-fill the Trial Reel card.
+
+/** Full DriveWatchFolder row shape consumed by sanitizeWatchFolder. */
+function fullRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "wf-1",
+    campaignId: CAMPAIGN_ID,
+    folderId: "abc123_-",
+    folderName: "My Folder",
+    lastCheckedAt: new Date(),
+    isActive: true,
+    scheduleInterval: null,
+    scheduleStartTime: null,
+    customTimes: null,
+    timezone: null,
+    autoApprove: true,
+    postToAccountIds: ["acct-1"],
+    driveTokenExpiry: null,
+    youtubePrivacy: null,
+    youtubeCategoryId: null,
+    youtubeMadeForKids: null,
+    tiktokPrivacyLevel: null,
+    tiktokAllowComment: true,
+    tiktokAllowDuet: false,
+    tiktokAllowStitch: false,
+    tiktokIsBrandOrganic: false,
+    tiktokIsBrandedContent: false,
+    igTrialReelType: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    ...overrides,
+  };
+}
+
+function makePatchReq(body: unknown): NextRequest {
+  return new NextRequest(
+    `http://localhost/api/campaigns/${CAMPAIGN_ID}/drive-watch`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(body),
+      headers: { "Content-Type": "application/json" },
+    },
+  );
+}
+
+describe("igTrialReelType folder default — POST/PATCH round trip", () => {
+  beforeEach(() => {
+    prismaMock.campaign.findFirst.mockResolvedValue({
+      id: CAMPAIGN_ID,
+      userId: USER_ID,
+      archivedAt: null,
+    });
+  });
+
+  it("POST persists igTrialReelType and returns it in the sanitized response", async () => {
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(null);
+    prismaMock.driveWatchFolder.create.mockResolvedValue(
+      fullRow({ igTrialReelType: "manual" }),
+    );
+
+    const res = await POST(
+      makeReq({ ...validCreateBody, igTrialReelType: "manual" }),
+      { params },
+    );
+    expect(res.status).toBe(201);
+    expect(prismaMock.driveWatchFolder.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ igTrialReelType: "manual" }),
+    });
+    const body = await res.json();
+    expect(body.igTrialReelType).toBe("manual");
+  });
+
+  it("POST without igTrialReelType does not write the column (stays default)", async () => {
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(null);
+    prismaMock.driveWatchFolder.create.mockResolvedValue(fullRow());
+
+    const res = await POST(makeReq(validCreateBody), { params });
+    expect(res.status).toBe(201);
+    const data = prismaMock.driveWatchFolder.create.mock.calls[0][0].data;
+    expect("igTrialReelType" in data).toBe(false);
+    const body = await res.json();
+    expect(body.igTrialReelType).toBeNull();
+  });
+
+  it("PATCH updates igTrialReelType to performance and echoes it back", async () => {
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(fullRow());
+    prismaMock.driveWatchFolder.update.mockResolvedValue(
+      fullRow({ igTrialReelType: "performance" }),
+    );
+
+    const res = await PATCH(makePatchReq({ igTrialReelType: "performance" }), {
+      params,
+    });
+    expect(res.status).toBe(200);
+    expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
+      where: { campaignId: CAMPAIGN_ID },
+      data: { igTrialReelType: "performance" },
+    });
+    const body = await res.json();
+    expect(body.igTrialReelType).toBe("performance");
+  });
+
+  it("PATCH with null clears the default (back to normal reels)", async () => {
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(
+      fullRow({ igTrialReelType: "manual" }),
+    );
+    prismaMock.driveWatchFolder.update.mockResolvedValue(fullRow());
+
+    const res = await PATCH(makePatchReq({ igTrialReelType: null }), { params });
+    expect(res.status).toBe(200);
+    expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
+      where: { campaignId: CAMPAIGN_ID },
+      data: { igTrialReelType: null },
+    });
+    const body = await res.json();
+    expect(body.igTrialReelType).toBeNull();
+  });
+
+  it("rejects an invalid igTrialReelType value with 400 (no DB write)", async () => {
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(fullRow());
+
+    const res = await PATCH(makePatchReq({ igTrialReelType: "auto" }), {
+      params,
+    });
+    expect(res.status).toBe(400);
+    expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
   });
 });
 
