@@ -61,6 +61,10 @@ describe("isWarmupEligibleAccount", () => {
   it("is false for YouTube (API-only, no browser bot)", () => {
     expect(isWarmupEligibleAccount({ ...eligibleIG, platform: "YOUTUBE" })).toBe(false);
   });
+
+  it("is false for Facebook (PFM/API-only — WARMUP_PLATFORMS must never include it)", () => {
+    expect(isWarmupEligibleAccount({ ...eligibleIG, platform: "FACEBOOK" })).toBe(false);
+  });
 });
 
 // ─── Creation-path gate: shouldScheduleWarmupAtCreation ──────────────────────

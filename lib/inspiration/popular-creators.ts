@@ -137,7 +137,10 @@ export async function listPopularCreators(
 
   return creators.map((c) => ({
     id: c.id,
-    platform: c.platform,
+    // Safe narrow: PublicCreator rows are created only by the inspiration
+    // scrape pipeline (RapidAPI / yt-dlp), which supports IG/TikTok/YouTube
+    // exclusively — FACEBOOK exists only on ConnectedAccount.
+    platform: c.platform as PopularCreator["platform"],
     username: c.username,
     displayName: c.displayName,
     profilePicUrl: c.profilePicUrl,
@@ -285,7 +288,9 @@ export async function removeCreatorFromInspiration(
   return {
     id: creator.id,
     username: creator.username,
-    platform: creator.platform,
+    // Safe narrow — see listPopularCreators (the scrape pipeline never
+    // creates FACEBOOK PublicCreator rows).
+    platform: creator.platform as RemoveFromInspirationResult["platform"],
     isPopular: creator.isPopular,
   };
 }
@@ -377,7 +382,8 @@ export async function addPublicCreator(
   return {
     creator: {
       id: creator.id,
-      platform: creator.platform,
+      // Safe narrow — addCreatorSchema only accepts IG/TikTok/YouTube input.
+      platform: creator.platform as AddCreatorResult["creator"]["platform"],
       username: creator.username,
       displayName: creator.displayName,
       followerCount: creator.followerCount,

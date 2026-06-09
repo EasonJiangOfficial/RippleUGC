@@ -47,6 +47,7 @@ const PLATFORM_SLUG_TO_ENUM: Record<string, Platform> = {
   instagram: "INSTAGRAM",
   tiktok: "TIKTOK",
   youtube: "YOUTUBE",
+  facebook: "FACEBOOK",
 };
 
 export interface ReconciledRow {

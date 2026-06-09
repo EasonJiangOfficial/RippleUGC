@@ -1087,11 +1087,13 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
           include: { connectedAccount: { select: { platform: true, username: true } } },
         });
         const targetSummaries: TargetSummary[] = finalTargets
-          // Defensive: only the three supported platforms get a deep-link —
+          // Defensive: only the four supported platforms get a deep-link —
           // anything else (PFM provider-only rows, future platforms) is
           // skipped so we don't ship an unknown @username/platform to Resend.
           .filter((t) =>
-            ["INSTAGRAM", "TIKTOK", "YOUTUBE"].includes(t.connectedAccount.platform),
+            ["INSTAGRAM", "TIKTOK", "YOUTUBE", "FACEBOOK"].includes(
+              t.connectedAccount.platform,
+            ),
           )
           .map((t) => ({
             platform: t.connectedAccount.platform as TargetSummary["platform"],
@@ -2290,8 +2292,12 @@ const postReminderWorker = new Worker<PostReminderJobData, void>(
       const accounts = post.targets
         .map((t) => t.connectedAccount)
         .filter(
-          (a): a is { platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE"; username: string } =>
-            a != null,
+          (
+            a,
+          ): a is {
+            platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK";
+            username: string;
+          } => a != null,
         )
         .filter((a) => {
           const key = `${a.platform}:${a.username}`;
@@ -2508,6 +2514,8 @@ async function processDriveWatchFolder(
   const anyPublishable = folderAccounts.some(
     (a) =>
       a.platform === "INSTAGRAM" ||
+      // Facebook (like Instagram) needs no per-post settings — always publishable.
+      a.platform === "FACEBOOK" ||
       (a.platform === "TIKTOK" && !!folder.tiktokPrivacyLevel) ||
       (a.platform === "YOUTUBE" &&
         !!folder.youtubePrivacy &&

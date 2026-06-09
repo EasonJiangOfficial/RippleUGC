@@ -41,9 +41,14 @@ vi.mock("@/lib/prisma", () => ({
   prisma: {
     platformPost: {
       upsert: (...args: unknown[]) => mockPlatformPostUpsert(...args),
-      // syncPosts builds the incremental-sync known-ids set from this
-      // query. Default to empty (= first-ever sync, no cutoff fires).
+      // syncPosts builds the incremental-sync known-ids set + the Ripple
+      // phantom list from this query. Default to empty (= first-ever sync,
+      // no cutoff fires, no phantoms to promote).
       findMany: async () => [],
+      // Phantom-promotion existing-native lookup (stale mock fix: syncPosts
+      // calls findUnique per feed item; without it every item errored and
+      // the three sync tests failed). null = no native row → plain upsert.
+      findUnique: async () => null,
     },
     // loadCampaignPaySnapshot (audit P0-1) — no campaign in these fixtures.
     connectedAccount: {

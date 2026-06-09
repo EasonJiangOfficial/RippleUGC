@@ -33,7 +33,11 @@ import type {
 } from "@/components/accounts/ConnectWarmupWarningModal";
 
 /** Platforms whose connect flow is gated by the warning. */
-export type GatedConnectPlatform = "instagram" | "tiktok" | "youtube";
+export type GatedConnectPlatform =
+  | "instagram"
+  | "tiktok"
+  | "youtube"
+  | "facebook";
 
 /** Map a gated platform key to the modal's display label. */
 const PLATFORM_LABELS: Readonly<
@@ -42,6 +46,7 @@ const PLATFORM_LABELS: Readonly<
   instagram: "Instagram",
   tiktok: "TikTok",
   youtube: "YouTube",
+  facebook: "Facebook",
 };
 
 /** Resolve the display label, falling back to a generic one. */

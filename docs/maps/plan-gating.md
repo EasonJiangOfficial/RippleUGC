@@ -26,8 +26,10 @@ comes from the Stripe price IDs in `lib/stripe.ts`.
 | Engagement dashboard / warmup recording | ❌ | ✅ | ✅ | ✅ |
 
 ¹ A "post" = **1 across all platforms**. Cross-posting one video to
-IG + TikTok + YouTube is ONE post toward the daily limit (counts
-`ScheduledPost` rows created today, not `PostTarget` rows).
+IG + TikTok + YouTube + Facebook is ONE post toward the daily limit
+(counts `ScheduledPost` rows created today, not `PostTarget` rows).
+Facebook (added via Post-for-Me) has no separate tier row — it inherits
+the same posts/day cap as every other platform.
 
 ## Gating method by feature
 | Feature | Route(s) | Gate |

@@ -326,6 +326,7 @@ enum Platform {
   INSTAGRAM
   TIKTOK
   YOUTUBE
+  FACEBOOK
 }
 
 model ConnectedAccount {
@@ -702,8 +703,8 @@ model SiteSettings {
 model PlatformPost {
   id                  String   @id @default(cuid())
   connectedAccountId  String
-  platformPostId      String // IG media ID, TikTok video ID, or YouTube video ID
-  platform            Platform // INSTAGRAM | TIKTOK | YOUTUBE
+  platformPostId      String // IG media ID, TikTok video ID, YouTube video ID, or FB video/Reel ID
+  platform            Platform // INSTAGRAM | TIKTOK | YOUTUBE | FACEBOOK
   caption             String?  @db.Text
   mediaUrl            String? // thumbnail or video URL
   mediaType           String? // IMAGE | VIDEO | REEL | CAROUSEL
