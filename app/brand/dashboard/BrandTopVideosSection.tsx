@@ -11,7 +11,10 @@
  *
  * Behavior is unchanged from the in-band original: Day/Week/Month/All/Custom
  * range tabs, custom date picker, "Show more" cursor pagination, monotonic
- * request-id guards, seed reconciliation on parent refetch.
+ * request-id guards, seed reconciliation on parent refetch. ADDED (owner:
+ * "allow sort by views and also by time period"): a "Views ↓ / Newest ↓" sort
+ * toggle — `recent` re-orders the SAME de-duped list by postedAt desc
+ * server-side; `views` keeps the original ranking byte-identical.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Film, ImageOff, Loader2 } from "lucide-react";
@@ -19,6 +22,7 @@ import type {
   TopVideo,
   TopVideosPage,
   TopVideosRange,
+  TopVideosSort,
   DashboardPlatform,
 } from "@/lib/community/dashboard-types";
 import {
@@ -44,6 +48,8 @@ export type FetchTopVideos = (args: {
   start?: string;
   end?: string;
   offset: number;
+  /** Order of the de-duped list — "views" (default ranking) or "recent". */
+  sort: TopVideosSort;
 }) => Promise<TopVideosPage>;
 
 /** Range-tab presets, in display order. `custom` reveals the date-range picker. */
@@ -72,6 +78,47 @@ function RangeTabs({ value, onChange, disabled }: RangeTabsProps) {
       }`}
     >
       {RANGE_TABS.map((t) => (
+        <button
+          key={t.value}
+          type="button"
+          aria-pressed={value === t.value}
+          onClick={() => onChange(t.value)}
+          className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+            value === t.value
+              ? "bg-[var(--surface)] text-themed shadow-sm"
+              : "text-themed-muted hover:text-themed"
+          }`}
+        >
+          {t.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Sort presets, in display order. `views` is the default ranked order. */
+const SORT_TABS: ReadonlyArray<{ value: TopVideosSort; label: string }> = [
+  { value: "views", label: "Views ↓" },
+  { value: "recent", label: "Newest ↓" },
+];
+
+interface SortTabsProps {
+  value: TopVideosSort;
+  onChange: (s: TopVideosSort) => void;
+  disabled?: boolean;
+}
+
+/** Segmented "Views ↓ / Newest ↓" control, styled like {@link RangeTabs}. */
+function SortTabs({ value, onChange, disabled }: SortTabsProps) {
+  return (
+    <div
+      role="group"
+      aria-label="Top videos sort"
+      className={`flex flex-wrap items-center gap-1 rounded-lg surface-secondary p-0.5 transition-opacity ${
+        disabled ? "pointer-events-none opacity-60" : ""
+      }`}
+    >
+      {SORT_TABS.map((t) => (
         <button
           key={t.value}
           type="button"
@@ -154,6 +201,7 @@ export interface BrandTopVideosProps {
  */
 export function BrandTopVideos({ initialVideos, fetchTopVideos }: BrandTopVideosProps) {
   const [range, setRange] = useState<TopVideosRange>("all");
+  const [sort, setSort] = useState<TopVideosSort>("views");
   const [customStart, setCustomStart] = useState("");
   const [customEnd, setCustomEnd] = useState("");
   const [videos, setVideos] = useState<TopVideo[]>([...initialVideos]);
@@ -211,6 +259,7 @@ export function BrandTopVideos({ initialVideos, fetchTopVideos }: BrandTopVideos
           start: range === "custom" ? customStart : undefined,
           end: range === "custom" ? customEnd : undefined,
           offset,
+          sort,
         });
         if (reqId !== requestIdRef.current) return; // superseded by a newer load
         setVideos((prev) =>
@@ -230,23 +279,24 @@ export function BrandTopVideos({ initialVideos, fetchTopVideos }: BrandTopVideos
         if (reqId === requestIdRef.current) setIsLoading(false);
       }
     },
-    [range, customReady, customStart, customEnd, nextOffset, fetchTopVideos],
+    [range, sort, customReady, customStart, customEnd, nextOffset, fetchTopVideos],
   );
 
-  // Refetch page 0 whenever the range (or a complete custom range) changes. The
-  // initial `all` render reuses the baked-in payload, so it's skipped once.
+  // Refetch page 0 whenever the range, the sort, or a complete custom range
+  // changes. The initial `all`+`views` render reuses the baked-in payload, so
+  // it's skipped once (the seed IS page 0 of that default combination).
   useEffect(() => {
-    if (range === "all" && isInitialAll.current) {
+    if (range === "all" && sort === "views" && isInitialAll.current) {
       isInitialAll.current = false;
       return;
     }
     isInitialAll.current = false;
     if (range === "custom" && !customReady) return;
     void load({ append: false });
-    // `load` is intentionally omitted — we refetch on range/custom-bounds change,
-    // not on every cursor mutation (which `load` closes over).
+    // `load` is intentionally omitted — we refetch on range/sort/custom-bounds
+    // change, not on every cursor mutation (which `load` closes over).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [range, customStart, customEnd]);
+  }, [range, sort, customStart, customEnd]);
 
   // Reconcile when the PARENT hands down a NEW seed. The dashboard bakes page 0
   // of the default (all-time) range into `content.topVideos`; on a refresh or a
@@ -263,8 +313,9 @@ export function BrandTopVideos({ initialVideos, fetchTopVideos }: BrandTopVideos
     // request id makes its resolve fail the `reqId === requestIdRef.current`
     // guard in `load`, so it can't overwrite the fresh seed.
     requestIdRef.current++;
-    // The new seed IS page 0 of the default range, so re-arm the mount guard:
-    // resetting `range` to "all" (below) must reuse this seed, not refetch it.
+    // The new seed IS page 0 of the default range+sort, so re-arm the mount
+    // guard: resetting `range`/`sort` to "all"/"views" (below) must reuse this
+    // seed, not refetch it.
     isInitialAll.current = true;
     setVideos([...initialVideos]);
     setNextOffset(initialVideos.length > 0 ? initialVideos.length : null);
@@ -273,6 +324,7 @@ export function BrandTopVideos({ initialVideos, fetchTopVideos }: BrandTopVideos
     setAppendError("");
     setIsLoading(false);
     setRange("all");
+    setSort("views");
     setCustomStart("");
     setCustomEnd("");
     // Identity-keyed on `initialVideos` only — the setters are stable.
@@ -280,10 +332,11 @@ export function BrandTopVideos({ initialVideos, fetchTopVideos }: BrandTopVideos
   }, [initialVideos]);
 
   const showCount = videos.length;
+  const sortLabel = sort === "recent" ? "Newest posts" : "Most-viewed posts";
   const subtitle =
     total != null
-      ? `Most-viewed posts · showing ${showCount} of ${total}`
-      : "Most-viewed posts on your campaign";
+      ? `${sortLabel} · showing ${showCount} of ${total}`
+      : `${sortLabel} on your campaign`;
 
   return (
     <ChartCard
@@ -294,7 +347,12 @@ export function BrandTopVideos({ initialVideos, fetchTopVideos }: BrandTopVideos
       height="auto"
       delay={0.05}
       action={
-        <RangeTabs value={range} onChange={setRange} disabled={isLoading} />
+        // Range tabs over the sort toggle — the half-width card can't fit
+        // both controls side by side without wrapping awkwardly.
+        <div className="flex flex-col items-end gap-1.5">
+          <RangeTabs value={range} onChange={setRange} disabled={isLoading} />
+          <SortTabs value={sort} onChange={setSort} disabled={isLoading} />
+        </div>
       }
     >
       {range === "custom" && (

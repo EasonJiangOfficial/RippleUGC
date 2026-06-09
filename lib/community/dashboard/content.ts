@@ -28,6 +28,7 @@ import type {
   TopVideo,
   TopVideosPage,
   TopVideosRange,
+  TopVideosSort,
   PlatformViewsSlice,
   PlatformVideosSlice,
   ViewDistributionBucket,
@@ -261,6 +262,32 @@ function rankDedupedVideos(
   });
 }
 
+/**
+ * Re-order an ALREADY-de-duped ranked list by RECENCY: representative
+ * `postedAt` desc (missing dates coalesce to the epoch and sink to the
+ * bottom), `platformPostId` asc on a timestamp tie so the order is TOTAL —
+ * the same deterministic-order discipline as {@link TOP_VIDEOS_ORDER_BY},
+ * which offset pagination ("Show more") requires to never skip/repeat a row
+ * across batches.
+ *
+ * IMPORTANT: this runs AFTER {@link rankDedupedVideos}, so the best-views
+ * representative still wins each UnifiedVideo group under EITHER sort — a
+ * newer-but-lower-view cross-platform copy never displaces it, and never
+ * bumps its group up the recency order (the group sorts by its
+ * REPRESENTATIVE's `postedAt`). Only the ORDER of the de-duped list changes
+ * between `views` and `recent`.
+ */
+function orderRankedByRecency(
+  ranked: readonly ContentPostRow[],
+): ContentPostRow[] {
+  return [...ranked].sort((a, b) => {
+    const at = a.postedAt?.getTime() ?? 0;
+    const bt = b.postedAt?.getTime() ?? 0;
+    if (bt !== at) return bt - at; // newest first
+    return a.platformPostId < b.platformPostId ? -1 : 1; // final stable key
+  });
+}
+
 /** Per-creator identity the Top-Videos serializer resolves rows against. */
 interface CreatorIdentity {
   name: string | null;
@@ -488,6 +515,13 @@ export interface TopVideosQuery {
   offset?: number;
   /** Page size; clamped to `[1, TOP_VIDEOS_MAX_LIMIT]`. */
   limit?: number;
+  /**
+   * Order of the de-duped list: `views` (default — views desc, the original
+   * behavior byte-identical) or `recent` (representative postedAt desc).
+   * De-dup is identical under both; see {@link orderRankedByRecency}.
+   * Community callers omit it and keep the views ranking.
+   */
+  sort?: TopVideosSort;
   /** Injectable clock for deterministic trailing-window tests. */
   now?: Date;
 }
@@ -500,6 +534,10 @@ export interface TopVideosQuery {
  * scopeBrandId`, so #244 cross-brand scoping is preserved), de-dupes cross-platform
  * copies per UnifiedVideo, ranks by views desc (stable tie-break), then returns the
  * `[offset, offset+limit)` slice plus a `nextOffset` cursor and the de-duped `total`.
+ *
+ * `query.sort === "recent"` re-orders the SAME de-duped list by representative
+ * `postedAt` desc before slicing ({@link orderRankedByRecency}); the default
+ * (`views` / omitted) keeps the original views ranking byte-identical.
  *
  * De-dup happens BEFORE the slice (in-memory) because pagination must page over
  * de-duped *videos*, not raw posts — a raw-row offset would mis-skip cross-posted
@@ -565,8 +603,14 @@ export async function aggregateTopVideos(
   ).map(toContentPostRow);
 
   const ranked = rankDedupedVideos(rows);
-  const total = ranked.length;
-  const slice = ranked.slice(offset, offset + limit);
+  // `recent` re-orders the SAME de-duped list (representative pick untouched);
+  // both orders are total/deterministic, so the offset cursor stays stable.
+  const ordered =
+    (query.sort ?? "views") === "recent"
+      ? orderRankedByRecency(ranked)
+      : ranked;
+  const total = ordered.length;
+  const slice = ordered.slice(offset, offset + limit);
   const nextOffset = offset + slice.length < total ? offset + slice.length : null;
 
   return {

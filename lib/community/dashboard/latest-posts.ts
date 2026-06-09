@@ -1,0 +1,150 @@
+/**
+ * Brand dashboard — LATEST POSTS aggregation.
+ *
+ * Server-only: imports `prisma`, so this module must NEVER be pulled into a
+ * client bundle — client components import the types from
+ * `@/lib/community/dashboard-types`, never this module.
+ *
+ * Returns the brand's PlatformPosts newest-first (`postedAt` desc), NOT
+ * de-duped per UnifiedVideo — by design: this feed shows posting ACTIVITY, so
+ * a video cross-posted to IG + TikTok is TWO rows (one per platform copy).
+ * The de-duped per-video ranking lives in the Top-Videos path
+ * (`./content.ts`); don't "fix" the duplication here.
+ *
+ * Brand scope (#244 leak guard): identical to the Top-Videos queries — every
+ * post is sourced ONLY from accounts on THIS brand's campaigns
+ * (`connectedAccount.campaign.brandId === scopeBrandId`), so a creator shared
+ * with another brand never exposes that brand's posts here.
+ *
+ * NOTE on marked-irrelevant: the planned `markedIrrelevantAt` exclusion is
+ * NOT applied because the column does not exist in `prisma/schema.prisma`
+ * (checked at build time). When that feature merges, add
+ * `markedIrrelevantAt: null` to {@link latestPostsWhere} so hidden posts drop
+ * out of this feed too.
+ */
+import { Prisma } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import { proxiedThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
+import type {
+  DashboardPlatform,
+  LatestPost,
+  LatestPostsPage,
+} from "@/lib/community/dashboard-types";
+
+/** Max posts returnable in one batch (DoS / payload cap). */
+export const LATEST_POSTS_MAX_LIMIT = 48;
+/** Default batch size — matches the reference card's "(10 total)" first page. */
+export const LATEST_POSTS_DEFAULT_LIMIT = 10;
+
+/**
+ * Deterministic read order: newest `postedAt` first, `id` (PlatformPost PK,
+ * globally unique) as the tiebreak so the order is TOTAL. Same discipline as
+ * `TOP_VIDEOS_ORDER_BY` — equal-timestamp rows must sort identically on every
+ * call or offset pagination ("View All" / "Show more") could skip/repeat a
+ * row across batches.
+ */
+const LATEST_POSTS_ORDER_BY: Prisma.PlatformPostOrderByWithRelationInput[] = [
+  { postedAt: "desc" },
+  { id: "asc" },
+];
+
+/** Columns the Latest-Posts serializer needs — nothing more (lean payload). */
+const LATEST_POSTS_SELECT = {
+  platformPostId: true,
+  platform: true,
+  mediaUrl: true,
+  caption: true,
+  viewCount: true,
+  likeCount: true,
+  postedAt: true,
+  connectedAccount: { select: { username: true } },
+} satisfies Prisma.PlatformPostSelect;
+
+/** Shape of one raw row returned by {@link LATEST_POSTS_SELECT}. */
+type RawLatestPostRow = Prisma.PlatformPostGetPayload<{
+  select: typeof LATEST_POSTS_SELECT;
+}>;
+
+/**
+ * Serialize one raw PlatformPost row into the client {@link LatestPost} shape:
+ * thumbnail wrapped with {@link proxiedThumbUrl} (the same self-heal byte
+ * proxy the Top-Videos path uses), null counts coalesced to 0, `postedAt` as
+ * an ISO string.
+ */
+function toLatestPost(p: RawLatestPostRow): LatestPost {
+  return {
+    platformPostId: p.platformPostId,
+    platform: p.platform as DashboardPlatform,
+    username: p.connectedAccount.username ?? null,
+    caption: p.caption,
+    thumbnailUrl: proxiedThumbUrl(p.mediaUrl),
+    views: p.viewCount ?? 0,
+    likes: p.likeCount ?? 0,
+    postedAt: (p.postedAt ?? new Date(0)).toISOString(),
+  };
+}
+
+/** Inputs for {@link aggregateLatestPosts}. */
+export interface LatestPostsQuery {
+  /** 0-based offset into the newest-first list (the "View All" cursor). */
+  offset?: number;
+  /** Page size; clamped to `[1, LATEST_POSTS_MAX_LIMIT]`. */
+  limit?: number;
+}
+
+/** The brand-scoped PlatformPost filter (#244) shared by count + page reads. */
+function latestPostsWhere(
+  memberIds: readonly string[],
+  scopeBrandId: string,
+): Prisma.PlatformPostWhereInput {
+  return {
+    connectedAccount: {
+      userId: { in: [...memberIds] },
+      disconnectedAt: null,
+      campaign: { brandId: scopeBrandId },
+    },
+  };
+}
+
+/**
+ * Paginated latest posts for a brand — `postedAt` desc, raw rows (no de-dup).
+ *
+ * Because nothing is de-duped, pagination happens IN THE DATABASE
+ * (`skip`/`take` under the deterministic {@link LATEST_POSTS_ORDER_BY}) —
+ * unlike the Top-Videos path, which must load + de-dupe in memory before
+ * slicing. `total` is the raw matching-row count (the "(N total)" header);
+ * `nextOffset` is the cursor for the next batch (null when exhausted).
+ */
+export async function aggregateLatestPosts(
+  memberIds: readonly string[],
+  query: LatestPostsQuery,
+  scopeBrandId: string,
+): Promise<LatestPostsPage> {
+  const offset = Math.max(0, Math.floor(query.offset ?? 0));
+  const limit = Math.min(
+    LATEST_POSTS_MAX_LIMIT,
+    Math.max(1, Math.floor(query.limit ?? LATEST_POSTS_DEFAULT_LIMIT)),
+  );
+
+  if (memberIds.length === 0) {
+    return { posts: [], nextOffset: null, total: 0 };
+  }
+
+  const where = latestPostsWhere(memberIds, scopeBrandId);
+  const [total, rows] = await Promise.all([
+    prisma.platformPost.count({ where }),
+    prisma.platformPost.findMany({
+      where,
+      select: LATEST_POSTS_SELECT,
+      orderBy: LATEST_POSTS_ORDER_BY,
+      skip: offset,
+      take: limit,
+    }),
+  ]);
+
+  const posts = rows.map(toLatestPost);
+  const nextOffset =
+    offset + posts.length < total ? offset + posts.length : null;
+
+  return { posts, nextOffset, total };
+}
