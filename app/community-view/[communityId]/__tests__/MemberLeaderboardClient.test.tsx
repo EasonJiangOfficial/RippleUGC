@@ -144,6 +144,12 @@ function sampleDashboard(): MemberDashboardData {
         { platform: "TIKTOK", views: 5000, videos: 2, pct: 31 },
         { platform: "YOUTUBE", views: 0, videos: 0, pct: 0 },
       ],
+      platformVideos: [
+        { platform: "INSTAGRAM", videos: 2, pct: 50 },
+        { platform: "TIKTOK", videos: 2, pct: 50 },
+        { platform: "YOUTUBE", videos: 0, pct: 0 },
+      ],
+      totalVideosDeduped: 4,
       viewDistribution: [
         { label: "1K–10K", min: 1000, max: 10000, count: 3 },
       ],
