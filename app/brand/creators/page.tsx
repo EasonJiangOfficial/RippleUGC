@@ -153,8 +153,10 @@ export default function BrandCreatorsPage() {
           card. Each row is a creator ranked by total views, with the full
           per-creator metric columns AND a per-row read-only "View as" action
           (brand owners and team managers can open a member's dashboard
-          read-only to help them). */}
-      {!loading && creators.length > 0 && (
+          read-only to help them). Rendered whenever creators exist (NOT gated on
+          !loading) so a refetch — e.g. after an invite — keeps the prior roster
+          visible instead of flashing the table away (Bugbot). */}
+      {creators.length > 0 && (
         <section className="space-y-5">
           <BrandSectionHeading
             eyebrow="Leaderboard"
