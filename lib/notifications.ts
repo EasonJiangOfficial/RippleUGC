@@ -10,16 +10,19 @@
  * (queue retry, manual re-trigger, etc.) is collapsed by the outbox's
  * unique-key dedup — no double-send.
  *
- * The verification + password-reset + payment-failed senders still call
- * Resend directly. Reason: they're called on the request hot path of
- * sign-up / password reset, where a 60-second delay is unacceptable —
- * the user is staring at the screen waiting for the code. Those flows
- * accept double-send risk (the code itself idempotent — re-sending the
- * same code does no harm) in exchange for the latency.
+ * The verification + password-reset senders still send synchronously.
+ * Reason: they're called on the request hot path of sign-up / password
+ * reset, where a 60-second delay is unacceptable — the user is staring at
+ * the screen waiting for the code. Those flows accept double-send risk
+ * (the code itself idempotent — re-sending the same code does no harm) in
+ * exchange for the latency. They go through sendEmailNow (the outbox's
+ * Resend→SES provider chain + bounded retry), which throws on failure —
+ * never the raw Resend SDK, whose `{ data, error }` result silently
+ * swallows API errors when unchecked.
  */
-import { Resend } from "resend";
 import { prisma } from "@/lib/prisma";
 import { enqueueEmail, normaliseEmail } from "@/lib/email/outbox";
+import { sendEmailNow } from "@/lib/email/direct-send";
 import {
   EMAIL_BRAND,
   emailShell,
@@ -28,20 +31,6 @@ import {
   emailButton,
   emailFootnote,
 } from "@/lib/email/brand";
-
-let _resend: Resend | null = null;
-function getResend(): Resend {
-  if (!_resend) {
-    if (!process.env.RESEND_API_KEY) {
-      throw new Error("RESEND_API_KEY environment variable is not set");
-    }
-    _resend = new Resend(process.env.RESEND_API_KEY);
-  }
-  return _resend;
-}
-
-const fromAddress =
-  process.env.RESEND_FROM ?? "RippleUGC <noreply@rippleugc.com>";
 
 // ─── Suppression helper ─────────────────────────────────────────────────────
 
@@ -81,10 +70,14 @@ function dayBucket(d: Date = new Date()): string {
 }
 
 // ─── Verification + password reset (synchronous — request hot path) ─────────
+// Direct ≠ raw SDK: sendEmailNow walks the SAME Resend→SES provider chain as
+// the outbox with a bounded retry, and THROWS when the chain is exhausted.
+// (The old code awaited the Resend SDK and ignored its `{ data, error }`
+// result — the SDK doesn't throw on API errors, so a rate-limited send looked
+// successful and the user waited for a code that was never sent.)
 
 export async function sendVerificationEmail(to: string, code: string): Promise<void> {
-  await getResend().emails.send({
-    from: fromAddress,
+  await sendEmailNow({
     to,
     subject: "Your RippleUGC verification code",
     html: emailShell(
@@ -97,12 +90,12 @@ export async function sendVerificationEmail(to: string, code: string): Promise<v
        ${emailFootnote("If you didn't create an account, you can ignore this email.")}`,
       480,
     ),
+    messageKey: `verify-code-${to}-${code}`,
   });
 }
 
 export async function sendPasswordResetEmail(to: string, code: string): Promise<void> {
-  await getResend().emails.send({
-    from: fromAddress,
+  await sendEmailNow({
     to,
     subject: "Reset your RippleUGC password",
     html: emailShell(
@@ -115,6 +108,7 @@ export async function sendPasswordResetEmail(to: string, code: string): Promise<
        ${emailFootnote("If you didn't request a password reset, you can ignore this email.")}`,
       480,
     ),
+    messageKey: `reset-code-${to}-${code}`,
   });
 }
 

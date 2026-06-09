@@ -1,19 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { Resend } from "resend";
-
-let _resend: Resend | null = null;
-function getResend(): Resend {
-  if (!_resend) {
-    if (!process.env.RESEND_API_KEY) {
-      throw new Error("RESEND_API_KEY environment variable is not set");
-    }
-    _resend = new Resend(process.env.RESEND_API_KEY);
-  }
-  return _resend;
-}
-
-const fromAddress =
-  process.env.RESEND_FROM ?? "RippleUGC <noreply@rippleugc.com>";
+import { sendEmailNow } from "@/lib/email/direct-send";
 
 interface CreateNotificationParams {
   userId: string;
@@ -218,8 +204,10 @@ async function sendNotificationEmail(
     ? `<a href="${process.env.NEXTAUTH_URL}${linkUrl}" style="display:inline-block;margin-top:16px;padding:12px 24px;background:#7c3aed;color:#fff;text-decoration:none;border-radius:8px;font-weight:600;">View Details</a>`
     : "";
 
-  await getResend().emails.send({
-    from: fromAddress,
+  // Provider chain + bounded retry; THROWS on a fully-failed send so the
+  // caller's catch records emailError (the raw Resend SDK never threw on API
+  // errors, so failures were invisible — not even logged).
+  await sendEmailNow({
     to,
     subject,
     html: `
@@ -230,5 +218,9 @@ async function sendNotificationEmail(
         <p style="color:#52525b;font-size:13px;margin-top:24px;">You're receiving this because of activity on your RippleUGC account.</p>
       </div>
     `,
+    // Bucketed to recipient+subject per day — a caller-level retry of the
+    // same notification on the same day is dedupable by providers that
+    // honor idempotency keys.
+    messageKey: `notify-${to}-${subject}-${new Date().toISOString().slice(0, 10)}`,
   });
 }

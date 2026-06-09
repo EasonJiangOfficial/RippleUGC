@@ -39,7 +39,23 @@ export async function POST(req: NextRequest) {
       data: { verificationCode: resetCode, verificationExpiry: resetExpiry },
     });
 
-    await sendPasswordResetEmail(email, resetCode);
+    try {
+      await sendPasswordResetEmail(email, resetCode);
+    } catch (sendErr) {
+      // The whole provider chain failed (sendEmailNow throws only after
+      // retry + fallback). Tell the user to retry rather than pretending a
+      // code is coming. Generic wording; only reachable during a provider
+      // outage/rate-limit, so it isn't a practical enumeration oracle (an
+      // attacker can't trigger provider failures on demand).
+      console.error(
+        "[forgot-password] failed to send reset code:",
+        sendErr instanceof Error ? sendErr.message : sendErr,
+      );
+      return NextResponse.json(
+        { error: "Could not send the code right now. Please try again." },
+        { status: 502 },
+      );
+    }
 
     return NextResponse.json({ message: "If that email exists, a code was sent" }, { status: 200 });
   } catch (err) {
