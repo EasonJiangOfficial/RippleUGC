@@ -44,11 +44,19 @@ function slackRequest(
 }
 
 /** A block_actions payload, form-encoded the way Slack sends it. */
-function blockActionsBody(actionId: string, user = { id: "U1", name: "alice" }): string {
+function blockActionsBody(
+  actionId: string,
+  user = { id: "U1", name: "alice" },
+  origin: { channel?: { id: string }; team?: { id: string } } = {
+    channel: { id: "C-CREATOR-A" },
+    team: { id: "T-WS-1" },
+  },
+): string {
   const payload = {
     type: "block_actions",
     user,
     actions: [{ action_id: actionId, value: actionId.split(":")[1] }],
+    ...origin,
   };
   return new URLSearchParams({ payload: JSON.stringify(payload) }).toString();
 }
@@ -62,16 +70,43 @@ describe("POST /api/webhooks/slack", () => {
     delete process.env.SLACK_SIGNING_SECRET;
   });
 
-  it("approve button → handleApprovalDecision(postId, SLACK, APPROVED, …)", async () => {
+  it("approve button → handleApprovalDecision(postId, SLACK, APPROVED, …, origin)", async () => {
     handleApprovalDecision.mockResolvedValueOnce({ success: true });
     const res = await POST(slackRequest(blockActionsBody("approve_post:post-7")));
     expect(res.status).toBe(200);
+    // The action's channel.id + team.id are threaded as the 6th arg so the
+    // dispatcher can enforce channel binding (Codex defense-in-depth).
     expect(handleApprovalDecision).toHaveBeenCalledWith(
       "post-7",
       "SLACK",
       "APPROVED",
       "U1",
       "alice",
+      { channelId: "C-CREATOR-A", teamId: "T-WS-1" },
+    );
+  });
+
+  it("forwards the action's channel/workspace even when it is the WRONG channel (dispatcher enforces)", async () => {
+    // The route always threads the origin; the dispatcher decides MATCH/MISMATCH.
+    // Here the dispatcher refuses (mismatch) and the route still 200s (no retry).
+    handleApprovalDecision.mockResolvedValueOnce({
+      success: false,
+      error: "Approval channel mismatch — this decision is not authorized for this post.",
+    });
+    const body = blockActionsBody(
+      "approve_post:post-7",
+      { id: "U9", name: "mallory" },
+      { channel: { id: "C-WRONG" }, team: { id: "T-OTHER" } },
+    );
+    const res = await POST(slackRequest(body));
+    expect(res.status).toBe(200);
+    expect(handleApprovalDecision).toHaveBeenCalledWith(
+      "post-7",
+      "SLACK",
+      "APPROVED",
+      "U9",
+      "mallory",
+      { channelId: "C-WRONG", teamId: "T-OTHER" },
     );
   });
 
@@ -84,6 +119,7 @@ describe("POST /api/webhooks/slack", () => {
       "REJECTED",
       "U2",
       "bob",
+      { channelId: "C-CREATOR-A", teamId: "T-WS-1" },
     );
   });
 

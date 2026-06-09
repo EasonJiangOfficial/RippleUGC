@@ -273,6 +273,72 @@ export interface DecisionResult {
 }
 
 /**
+ * The origin of a platform interaction (Codex defense-in-depth: channel
+ * binding). A webhook decision carries WHERE the button was clicked so the
+ * dispatcher can confirm it matches the channel the approval was actually sent
+ * to. The signature is already verified upstream — this guards the orthogonal
+ * risk that a legitimately-signed interaction from channel/workspace B acts on a
+ * post whose approval was routed to channel A (a different creator's channel, or
+ * a stale/forwarded message).
+ *
+ * `channelId` is the binding key (the one field ApprovalRecord persists per
+ * record). `guildId` (Discord) / `teamId` (Slack) are carried for logging and
+ * future workspace-level binding; ApprovalRecord does not yet store them, so
+ * they are NOT used to reject today — only logged on a channel mismatch.
+ */
+export interface InteractionOrigin {
+  /** Discord `channel_id` / Slack `channel.id` — the binding key. */
+  readonly channelId?: string;
+  /** Discord `guild_id` (workspace). Logged on mismatch; not yet stored. */
+  readonly guildId?: string;
+  /** Slack `team.id` (workspace). Logged on mismatch; not yet stored. */
+  readonly teamId?: string;
+}
+
+/**
+ * Verify that a platform interaction's origin channel matches the channel the
+ * post's PENDING approval was actually routed to (Codex defense-in-depth).
+ *
+ * Looks up the post's PENDING ApprovalRecord for the deciding platform and
+ * compares its stored `channelId` (the resolved per-creator channel the message
+ * was sent to) against the interaction's `origin.channelId`. Match ⇒ ok. Any
+ * mismatch — or no pending record at all for that platform/channel — ⇒ NOT ok,
+ * so the caller refuses the decision.
+ *
+ * Why scope on channelId in the WHERE (not just compare after fetch): a post can
+ * legitimately have more than one pending record per platform is not expected
+ * (one channel per creator per platform), but constraining the query to the
+ * record FOR THIS CHANNEL means a genuine click in channel A always finds its
+ * own record, while a click forwarded into channel B finds none → refused.
+ */
+async function verifyChannelBinding(
+  postId: string,
+  platform: "DISCORD" | "SLACK",
+  origin: InteractionOrigin,
+): Promise<{ ok: boolean; expectedChannelId?: string | null }> {
+  // The record this interaction CLAIMS to be acting on: same post, same
+  // platform, still PENDING, AND sent to the interaction's origin channel.
+  const matching = await prisma.approvalRecord.findFirst({
+    where: {
+      scheduledPostId: postId,
+      platform,
+      status: "PENDING",
+      channelId: origin.channelId,
+    },
+    select: { id: true, channelId: true },
+  });
+  if (matching) return { ok: true, expectedChannelId: matching.channelId };
+
+  // No record for THIS channel. Surface what the post's pending record WAS sent
+  // to (if any) purely for the mismatch log — never to relax the check.
+  const expected = await prisma.approvalRecord.findFirst({
+    where: { scheduledPostId: postId, platform, status: "PENDING" },
+    select: { channelId: true },
+  });
+  return { ok: false, expectedChannelId: expected?.channelId ?? null };
+}
+
+/**
  * Apply an approve/reject decision to a held post. The SINGLE core shared by
  * every decision surface (on-site approve/reject, and later the Discord/Slack
  * webhooks).
@@ -305,6 +371,13 @@ export async function handleApprovalDecision(
   decision: "APPROVED" | "REJECTED",
   decidedBy: string,
   decidedByName: string,
+  // Defense-in-depth (Codex): the ORIGIN of a platform interaction (where the
+  // button was clicked). OPTIONAL + back-compatible — on-site callers and
+  // existing tests omit it and behave exactly as before. When a platform
+  // webhook passes it, we VERIFY the interaction's channel matches the channel
+  // the approval was actually routed to (see verifyChannelBinding). A mismatch
+  // (signed-but-wrong-channel) is refused BEFORE any state change.
+  origin?: InteractionOrigin,
 ): Promise<DecisionResult> {
   const post = await prisma.scheduledPost.findUnique({
     where: { id: postId },
@@ -314,6 +387,28 @@ export async function handleApprovalDecision(
   if (!post) return { success: false, error: "Post not found" };
   if (post.status !== "PENDING_APPROVAL") {
     return { success: false, error: `Post is already ${post.status}` };
+  }
+
+  // Channel binding (Codex defense-in-depth). Only enforced for a platform-
+  // scoped webhook decision that carried an origin channel. On-site decisions
+  // (platform === null) and callers that pass no origin skip this — they are
+  // not channel-bound. The signature is already verified upstream; this is the
+  // separate guarantee that THIS channel is the one the approval was sent to.
+  if (platform && origin?.channelId) {
+    const binding = await verifyChannelBinding(postId, platform, origin);
+    if (!binding.ok) {
+      console.warn(
+        `[messaging] channel-binding mismatch for post ${postId} on ${platform}: ` +
+          `interaction channel=${origin.channelId} ` +
+          `(guild=${origin.guildId ?? "-"} team=${origin.teamId ?? "-"}) ` +
+          `did not match the approval record's channel=${binding.expectedChannelId ?? "<none>"}; ` +
+          `decision NOT applied.`,
+      );
+      return {
+        success: false,
+        error: "Approval channel mismatch — this decision is not authorized for this post.",
+      };
+    }
   }
 
   if (decision === "APPROVED") {
