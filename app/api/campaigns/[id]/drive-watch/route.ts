@@ -6,6 +6,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
+import { requireProUser } from "@/lib/plan";
 import { resolveActingUserId } from "@/lib/community";
 import { prisma } from "@/lib/prisma";
 import { z } from "zod";
@@ -15,6 +16,19 @@ import { z } from "zod";
 async function verifyCampaignOwnership(campaignId: string, userId: string) {
   const campaign = await prisma.campaign.findFirst({
     where: { id: campaignId, userId },
+  });
+  return campaign;
+}
+
+// Ownership AND not-archived. POST (link a watch folder) must reject a
+// soft-archived campaign: linking a Drive folder configures automatic
+// scheduling, and an archived campaign is excluded from the plan count, so
+// auto-importing posts into it would bypass the plan limit. GET/PATCH/DELETE
+// keep using the plain ownership check so a downgraded user can still inspect
+// and tear down a watch folder on an archived campaign.
+async function verifyActiveCampaignOwnership(campaignId: string, userId: string) {
+  const campaign = await prisma.campaign.findFirst({
+    where: { id: campaignId, userId, archivedAt: null },
   });
   return campaign;
 }
@@ -166,12 +180,16 @@ export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { userId, error } = await requireSession();
+  // Linking a Drive watch folder activates Pro-only Google Drive auto-import.
+  // The UI greys this section out for Free users; this is the real server gate.
+  // GET (read config) + DELETE (stop watching) stay session-only so a
+  // downgraded user can still inspect and remove an existing watch folder.
+  const { userId, error } = await requireProUser();
   if (error) return error;
 
   const { id } = await params;
 
-  const campaign = await verifyCampaignOwnership(id, userId!);
+  const campaign = await verifyActiveCampaignOwnership(id, userId!);
   if (!campaign) {
     return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
   }
@@ -285,7 +303,11 @@ export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { userId, error } = await requireSession();
+  // Updating watch-folder settings (schedule, isActive, post targets) is
+  // Pro-only Drive auto-import config — same gate as POST. Pro-check runs
+  // before body parse / mutation. DELETE stays session-only so a downgraded
+  // user can still tear the folder down.
+  const { userId, error } = await requireProUser();
   if (error) return error;
 
   const { id } = await params;

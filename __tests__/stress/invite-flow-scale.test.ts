@@ -85,6 +85,19 @@ vi.mock("@/lib/prisma", () => {
         }
         return null;
       }),
+      // The same-name lookup on accept is now findFirst scoped to ACTIVE rows
+      // (userId + name + archivedAt: null) — mirror that filter here.
+      findFirst: vi.fn(async ({ where }: { where?: { userId?: string; name?: string; archivedAt?: unknown } }) => {
+        return (
+          [...store.campaigns.values()].find((c) => {
+            const rec = c as Record<string, unknown>;
+            if (where?.userId !== undefined && rec.userId !== where.userId) return false;
+            if (where?.name !== undefined && rec.name !== where.name) return false;
+            if (where?.archivedAt === null && rec.archivedAt != null) return false;
+            return true;
+          }) ?? null
+        );
+      }),
       findMany: vi.fn(async ({ where }: { where?: Record<string, unknown> }) => {
         let list = [...store.campaigns.values()];
         if (where?.brandId)
@@ -222,6 +235,12 @@ vi.mock("@/lib/prisma", () => {
 // ─── Side-effect mocks ─────────────────────────────────────────────────────
 vi.mock("@/lib/brand-invite-email", () => ({
   sendBrandInviteEmail: vi.fn(async () => ({ id: "email-sent" })),
+}));
+// The accept route now plan-cap-gates new-campaign creation; this stress test
+// exercises concurrency, not the cap, so always-allow. Cap coverage lives in
+// app/api/invites/[token]/accept/__tests__/cap-gating.test.ts.
+vi.mock("@/lib/plan", () => ({
+  canCreateCampaign: vi.fn(async () => ({ allowed: true })),
 }));
 vi.mock("@/lib/storage", () => ({
   createSignedDownloadUrl: vi.fn(async () => "https://signed.example/x"),

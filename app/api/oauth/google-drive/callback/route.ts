@@ -6,7 +6,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import axios from "axios";
 import { addSeconds } from "date-fns";
-import { requireSession } from "@/lib/session";
+import { requireProUser } from "@/lib/plan";
 import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encrypt";
 import { verifyOAuthNonce } from "@/lib/oauth-state";
@@ -15,7 +15,11 @@ import { popupCloseOrRedirect } from "@/lib/oauth-callback";
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 
 export async function GET(req: NextRequest) {
-  const { userId, error } = await requireSession();
+  // Google Drive auto-import is a Pro-marketed feature. Gate the OAuth
+  // callback BEFORE the token exchange (and before any DB write) so a Free
+  // user can't connect Drive credentials — matches the requireProUser gate on
+  // the drive-watch POST/PATCH routes.
+  const { userId, error } = await requireProUser();
   if (error) return error;
 
   const { searchParams } = new URL(req.url);
@@ -56,9 +60,14 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    // Verify the campaign belongs to this user
+    // Verify the campaign belongs to this user AND is not archived. An archived
+    // campaign is excluded from the plan count and rejects new posts, so we must
+    // not persist a Drive token binding for it — otherwise a downgraded user
+    // could complete OAuth and store Drive credentials on a campaign that the
+    // drive-watch POST/batch routes already block. The `archivedAt: null` here
+    // mirrors `verifyActiveCampaignOwnership` on the drive-watch POST route.
     const campaign = await prisma.campaign.findFirst({
-      where: { id: campaignId, userId: userId! },
+      where: { id: campaignId, userId: userId!, archivedAt: null },
     });
     if (!campaign) {
       return popupCloseOrRedirect(

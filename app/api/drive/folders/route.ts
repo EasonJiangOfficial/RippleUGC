@@ -5,7 +5,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import axios from "axios";
-import { requireSession } from "@/lib/session";
+import { requireProUser } from "@/lib/plan";
 import { prisma } from "@/lib/prisma";
 import {
   getValidDriveAccessToken,
@@ -26,7 +26,8 @@ interface DriveFilesResponse {
 }
 
 export async function GET(req: NextRequest) {
-  const { userId, error } = await requireSession();
+  // Drive folder listing is part of the Pro-only Drive batch/auto-import suite.
+  const { userId, error } = await requireProUser();
   if (error) return error;
 
   const campaignId = req.nextUrl.searchParams.get("campaignId");

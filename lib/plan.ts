@@ -10,6 +10,10 @@ import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { authOptions } from "@/lib/auth";
 import { utcStartOfDay } from "@/lib/date-utc";
+import {
+  PLAN_LIMITS as MARKETED_PLAN_LIMITS,
+  type PlanLimit,
+} from "@/lib/plan-features";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
 import { planForPriceId, stripe } from "@/lib/stripe";
@@ -31,25 +35,30 @@ export type LimitCheckResult =
   | { allowed: true }
   | { allowed: false; reason: string };
 
+/**
+ * Backend enforcement limits, keyed by the upper-case `Plan` discriminator.
+ *
+ * SINGLE SOURCE OF TRUTH: the Free/Pro/Max numbers are RE-EXPORTED from the
+ * canonical, marketed `PLAN_LIMITS` in lib/plan-features.ts — never redefined
+ * here. This is the fix for the historical drift where this module and
+ * plan-features.ts disagreed (Max 10/30 here vs 7/25 marketed). They are now
+ * mechanically the same object; ADMIN (unlimited) is the only key added on top
+ * of the three billable tiers. A test (lib/__tests__/plan-limits-agree.test.ts)
+ * pins that the two modules agree for every tier.
+ */
+const ADMIN_LIMIT: PlanLimit = {
+  campaigns: Infinity,
+  postsPerDay: Infinity,
+  refreshesPerDay: Infinity,
+  warmupsPerDay: Infinity,
+};
+
 export const PLAN_LIMITS = {
-  FREE: { campaigns: 1, postsPerDay: 3, refreshesPerDay: 1, warmupsPerDay: 0 },
-  PRO: { campaigns: 3, postsPerDay: 10, refreshesPerDay: 3, warmupsPerDay: 10 },
-  MAX: { campaigns: 10, postsPerDay: 30, refreshesPerDay: 5, warmupsPerDay: 25 },
-  ADMIN: {
-    campaigns: Infinity,
-    postsPerDay: Infinity,
-    refreshesPerDay: Infinity,
-    warmupsPerDay: Infinity,
-  },
-} as const satisfies Record<
-  Plan,
-  {
-    campaigns: number;
-    postsPerDay: number;
-    refreshesPerDay: number;
-    warmupsPerDay: number;
-  }
->;
+  FREE: MARKETED_PLAN_LIMITS.free,
+  PRO: MARKETED_PLAN_LIMITS.pro,
+  MAX: MARKETED_PLAN_LIMITS.max,
+  ADMIN: ADMIN_LIMIT,
+} as const satisfies Record<Plan, PlanLimit>;
 
 /** Check whether a user's trial is still active. */
 function isTrialActive(trialEndsAt: Date | null): boolean {
@@ -135,7 +144,12 @@ export async function canCreateCampaign(userId: string): Promise<LimitCheckResul
   const limit = PLAN_LIMITS[plan].campaigns;
   if (limit === Infinity) return { allowed: true };
 
-  const campaignCount = await prisma.campaign.count({ where: { userId } });
+  // Only ACTIVE (non-archived) campaigns count toward the plan cap. Archived
+  // campaigns are a soft, reversible state (see lib/campaign-archive.ts) and
+  // must never block a user from creating a new campaign within their limit.
+  const campaignCount = await prisma.campaign.count({
+    where: { userId, archivedAt: null },
+  });
   if (campaignCount >= limit) {
     return {
       allowed: false,
@@ -199,7 +213,10 @@ export async function getCampaignLimit(
 
   const plan = effectivePlan(user as { plan: Plan; trialEndsAt: Date | null });
   const rawLimit = PLAN_LIMITS[plan].campaigns;
-  const used = await prisma.campaign.count({ where: { userId } });
+  // Count only ACTIVE campaigns — archived ones don't consume a slot.
+  const used = await prisma.campaign.count({
+    where: { userId, archivedAt: null },
+  });
   return { used, limit: rawLimit === Infinity ? null : rawLimit };
 }
 
@@ -342,6 +359,39 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
           "[syncPlanFromStripe] Skipped active-sub write — concurrent update won",
           { userId },
         );
+      }
+
+      // Re-upgrade auto-restore is DECOUPLED from this sync's plan-write count.
+      // The webhook may have already committed the upgraded plan row, in which
+      // case this guarded updateMany matches 0 rows (count === 0) — but the
+      // user's effective plan IS still the upgrade tier and any downgrade-
+      // archived campaigns must still be restored. Gating restore on count > 0
+      // silently skipped restore in exactly that webhook-won-the-race case.
+      //
+      // So we run restore whenever the ACTIVE subscription resolves to an
+      // upgrade tier (PRO/MAX). restoreCampaignsOnUpgrade re-reads the user's
+      // effective plan + headroom INSIDE its own advisory-lock transaction and
+      // only restores DOWNGRADE-archived campaigns up to the headroom — so it's
+      // a no-op when there's nothing to restore / no headroom, and it never
+      // over-restores even if called redundantly across racing syncs.
+      //
+      // Lazily imported to avoid a static import cycle (campaign-archive imports
+      // effectivePlan + PLAN_LIMITS from this module). Best-effort: a restore
+      // failure must NEVER fail the plan sync (the upgrade already succeeded) —
+      // swallow + log so the caller still gets success and the next
+      // /api/user/plan load re-attempts restore.
+      if (plan === "PRO" || plan === "MAX") {
+        try {
+          const { restoreCampaignsOnUpgrade } = await import(
+            "@/lib/campaign-archive"
+          );
+          await restoreCampaignsOnUpgrade(userId);
+        } catch (restoreErr) {
+          console.error(
+            "[syncPlanFromStripe] campaign auto-restore failed (non-fatal):",
+            restoreErr,
+          );
+        }
       }
     } else if (user.plan === "PRO" || user.plan === "MAX") {
       const trialingSubs = await stripe.subscriptions.list({
@@ -573,7 +623,19 @@ export async function getPlanStatus(userId: string) {
   const trialUser = isTrialing && !user.stripeSubscriptionId;
   const limits = PLAN_LIMITS[plan];
   const postsToday = await countPostsCreatedToday(userId);
-  const campaignCount = await prisma.campaign.count({ where: { userId } });
+  // Active campaigns only — archived campaigns don't consume a slot and must
+  // not be shown as "used" against the cap.
+  const campaignCount = await prisma.campaign.count({
+    where: { userId, archivedAt: null },
+  });
+
+  // Forced downgrade reconcile: if the user has MORE active campaigns than
+  // their effective plan allows (a trial-end or Stripe downgrade left them
+  // over-limit), they must pick which to keep before using the app. This is
+  // the choke point the ReconcileGate reads, mirroring `needsDecision`.
+  const campaignLimit = limits.campaigns;
+  const needsReconcile =
+    campaignLimit !== Infinity && campaignCount > campaignLimit;
 
   const needsDecision = needsTrialDecision(
     {
@@ -595,6 +657,9 @@ export async function getPlanStatus(userId: string) {
     trialUser,
     trialDecisionMade: user.trialDecisionMade,
     needsDecision,
+    // Forced downgrade reconcile gate (campaigns over the new cap). The client
+    // ReconcileGate blocks the app and routes to /reconcile when this is true.
+    needsReconcile,
     limits,
     trial: {
       isTrialing,
@@ -657,6 +722,8 @@ export function impersonationViewPlanStatus() {
     trialUser: false,
     trialDecisionMade: true,
     needsDecision: false,
+    // A read-only impersonation view (MAX, unlimited-ish) is never reconcile-gated.
+    needsReconcile: false,
     // Signals to consumers that this status is a read-only impersonation grant,
     // not the leader's (or creator's) real billing plan. Optional for existing
     // consumers; lets new ones branch if needed.

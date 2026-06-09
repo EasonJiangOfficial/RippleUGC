@@ -1,8 +1,15 @@
 # Feature Plan Gating — Free vs Pro vs Max vs Admin
 
-Source of truth for limits: `lib/plan-features.ts` (`PLAN_LIMITS`) enforced in
-`lib/plan.ts`. Display prices: `lib/pricing-display.ts` (`PRICING`) — display
-only; the real charge comes from the Stripe price IDs in `lib/stripe.ts`.
+**Source of truth for limits: `lib/plan-features.ts` (`PLAN_LIMITS`, lower-case
+keys) — this is CANONICAL.** `lib/plan.ts` RE-EXPORTS those exact numbers under
+upper-case plan keys (adding only ADMIN=unlimited); it never redefines them, so
+the marketed and enforced limits can't drift. A test
+(`lib/__tests__/plan-limits-agree.test.ts`) pins that the two modules agree.
+The canonical numbers are exactly what's MARKETED on the landing pricing cards
+(`app/page.tsx`), the post-trial decision page (`app/pricing/decide`), and the
+competitor table — we deliver precisely what the pricing page promises. Display
+prices: `lib/pricing-display.ts` (`PRICING`) — display only; the real charge
+comes from the Stripe price IDs in `lib/stripe.ts`.
 
 ## Tier matrix
 | Capability | FREE | PRO ($29/mo) | MAX ($49/mo, $39/mo yearly) | ADMIN |
@@ -27,11 +34,36 @@ IG + TikTok + YouTube is ONE post toward the daily limit (counts
 |---|---|---|
 | Inspiration page + scraper/search/trending/niches | `/api/inspiration/*` (except ask) | `requireProUser()` → PRO\|MAX\|ADMIN\|trial |
 | **Research agent (AI Ask)** | `/api/inspiration/ask` (+ `[id]`) | **`requireMaxUser()` → MAX\|ADMIN\|trial only** |
-| Campaign create | `canCreateCampaign()` | per-plan campaign cap (1/3/7) |
+| Campaign create | `canCreateCampaign()` | per-plan campaign cap (1/3/7), counts only **non-archived** campaigns |
 | Post create | `canCreatePost()` | per-plan posts/day cap (3/10/25), counted per video |
 | View refreshes | `lib/refresh-cap.ts` | per-plan refresh cap (1/3/5) |
 | Auto-warmup | warmup routes/worker | per-plan warmup cap (0/10/25) |
-| Inspiration page (server) | `app/inspiration/page.tsx` | `redirectIfNotPro()` |
+| **Google Drive batch import** | `/api/videos/from-drive-batch`, `/api/videos/from-drive-folder`, `/api/drive/folders`, `/api/oauth/google-drive`, `POST /api/campaigns/[id]/drive-watch` | **`requireProUser()`** (hardened — these were session-only before; the UI greyed the Drive section but the API was a Free-user bypass) |
+| Single Drive URL (per-post source) | `/api/videos/from-drive` | session-only — equivalent to uploading one video; NOT the Pro batch feature |
+| Reference video (Inspiration picker) | `/api/posts/[id]/reference-video` (+ `/from-url`) | `requireProUser()` |
+| Inspiration page (server) | `app/inspiration/page.tsx` | client-greyed preview for Free; every `/api/inspiration/*` is `requireProUser()`/`requireMaxUser()` (API is the real gate) |
+
+## Downgrade reconcile (soft archive) — forced choose-what-to-keep
+When a creator's EFFECTIVE plan drops below their ACTIVE campaign count (a
+trial-end downgrade to Free/Pro, or a Stripe downgrade), they have more
+campaigns than the new cap allows. Resolution (see `lib/campaign-archive.ts`):
+- `getPlanStatus()` returns `needsReconcile: true` when `activeCampaigns >
+  planLimit`. The client **`ReconcileGate`** (mounted inside `TrialGate` in
+  `AppLayout`) reads this and force-redirects to **`/reconcile`**, blocking the
+  rest of the app until resolved (mirrors the trial-decision gate).
+- On `/reconcile` the creator picks which campaigns to KEEP (up to the cap);
+  `POST /api/campaigns/reconcile` archives the rest (`archivedAt` set,
+  `archiveReason = "DOWNGRADE"`). Server-authoritative — can't keep more than
+  the cap or archive a foreign id.
+- **Archived = soft + reversible**: data preserved (posts/accounts/payments),
+  excluded from the active campaign count + every plan gate (`archivedAt: null`
+  filter in `canCreateCampaign`/`getCampaignLimit`/`getPlanStatus` + the
+  campaigns/dashboard lists), hidden from normal lists, and **cannot accept new
+  posts** (the posts / posts-draft / drive-batch routes reject `archivedAt != null`).
+- **Re-upgrade auto-restore**: `restoreCampaignsOnUpgrade()` (called from the
+  webhook `activatePro` + the `syncPlanFromStripe` heal path, best-effort/non-fatal)
+  un-archives DOWNGRADE-archived campaigns newest-first, up to the new headroom.
+  MANUAL archives are left alone.
 
 ## Trial (7 days) — forced pricing decision, NO auto-downgrade
 - New users are created with **`plan: "MAX"`** + `trialEndsAt: now + 7 days`

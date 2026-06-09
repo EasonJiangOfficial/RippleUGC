@@ -37,9 +37,10 @@ export const PRICING: Record<"pro" | "max", TierDisplayPrice> = {
  *   ~$40 (a realistic entry UGC rate).
  *
  * Base volume = (campaigns/brands on the plan) × 3 videos/brand/day, capped
- * at the plan's daily post limit. Yields roughly $500 (Free) / $1,500 (Pro) /
- * $5,000 (Max) per month. All figures are rough, conservative "up to" estimates
- * — payPerVideo kept deliberately low so the headline isn't over-promising.
+ * at the plan's daily post limit (CANONICAL PLAN_LIMITS: Free 1/3, Pro 3/10,
+ * Max 7/25). Yields roughly $500 (Free) / $1,500 (Pro) / $3,500 (Max) per
+ * month. All figures are rough, conservative "up to" estimates — payPerVideo
+ * kept deliberately low so the headline isn't over-promising.
  */
 export const EARNINGS_ASSUMPTIONS = {
   videosPerBrandPerDay: 3,

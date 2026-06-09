@@ -148,7 +148,8 @@ export async function GET(_req: NextRequest) {
     }),
 
     prisma.campaign.findMany({
-      where: { userId: userId! },
+      // Active dashboard view — archived (downgrade-dropped) campaigns hidden.
+      where: { userId: userId!, archivedAt: null },
       orderBy: { createdAt: "asc" },
       select: {
         id: true,
@@ -202,11 +203,13 @@ export async function GET(_req: NextRequest) {
       _sum: { viewCount: true },
     }),
 
-    // Revenue: campaigns with payment config + their connected account IDs
+    // Revenue: campaigns with payment config + their connected account IDs.
+    // Archived campaigns are excluded from the active dashboard's revenue view.
     prisma.campaign.findMany({
       where: {
         userId: userId!,
         paymentPerVideo: { not: null },
+        archivedAt: null,
       },
       select: {
         id: true,

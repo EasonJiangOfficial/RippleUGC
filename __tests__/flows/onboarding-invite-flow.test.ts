@@ -46,6 +46,9 @@ vi.mock("@/lib/prisma", () => {
         let list = [...store.campaigns.values()];
         if (where?.brandId) list = list.filter((c) => c.brandId === where.brandId);
         if (where?.userId) list = list.filter((c) => c.userId === where.userId);
+        // The accept route's same-name lookup is scoped to active rows.
+        if (where?.name !== undefined) list = list.filter((c) => c.name === where.name);
+        if (where?.archivedAt === null) list = list.filter((c) => c.archivedAt == null);
         if (orderBy?.createdAt === "asc") list.sort((a, b) => +a.createdAt - +b.createdAt);
         return list[0] ?? null;
       }),
@@ -142,6 +145,12 @@ const mockSendBrandInviteEmail = vi.hoisted(() =>
 );
 vi.mock("@/lib/brand-invite-email", () => ({
   sendBrandInviteEmail: (...args: unknown[]) => mockSendBrandInviteEmail(...args),
+}));
+// The accept route now plan-cap-gates new-campaign creation; this onboarding
+// flow isn't about the cap, so always-allow. Cap coverage lives in
+// app/api/invites/[token]/accept/__tests__/cap-gating.test.ts.
+vi.mock("@/lib/plan", () => ({
+  canCreateCampaign: vi.fn(async () => ({ allowed: true })),
 }));
 const createNotificationSpy = vi.hoisted(() => vi.fn(async () => ({ id: "n" })));
 vi.mock("@/lib/notification-service", () => ({

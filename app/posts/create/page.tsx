@@ -866,11 +866,30 @@ export default function CreatePostPage() {
         );
       })()}
 
-      {/* ─── Batch Upload from Drive ─────────────────────────────────────── */}
+      {/* ─── Batch Upload from Drive (Pro) ───────────────────────────────── */}
+      {/* Drive batch import is Pro-only. The button is gated here AND the API
+          (requireProUser on /api/videos/from-drive-batch + folder routes) — a
+          Free user gets an upgrade prompt, never a silent bypass. */}
       <div className="flex justify-end">
-        <Button variant="secondary" size="sm" onClick={() => setBatchModalOpen(true)}>
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => {
+            if (isPro) {
+              setBatchModalOpen(true);
+            } else {
+              window.location.href = "/billing?feature=drive-batch";
+            }
+          }}
+          title={isPro ? undefined : "Google Drive batch import is a Pro feature"}
+        >
           <FolderOpen className="w-4 h-4 mr-2" />
           Batch Upload from Drive Folder
+          {!isPro && (
+            <span className="ml-2 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-500 border border-amber-500/25">
+              Pro
+            </span>
+          )}
         </Button>
       </div>
 

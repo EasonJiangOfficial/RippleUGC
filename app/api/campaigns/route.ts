@@ -29,7 +29,10 @@ export async function GET(_req: NextRequest) {
   if (error) return error;
 
   const campaigns = await prisma.campaign.findMany({
-    where: { userId: userId! },
+    // Hide archived campaigns from the normal sidebar/list. Archived campaigns
+    // are a soft, reversible downgrade state — they're surfaced only on the
+    // dedicated /reconcile + archive-management views, never in active use.
+    where: { userId: userId!, archivedAt: null },
     orderBy: { createdAt: "asc" },
     include: {
       connectedAccounts: {
@@ -98,8 +101,15 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: planCheck.reason, upgradeRequired: true }, { status: 403 });
   }
 
-  const existing = await prisma.campaign.findUnique({
-    where: { userId_name: { userId: userId!, name } },
+  // Only ACTIVE campaigns count for the name-conflict check. Soft-archived
+  // campaigns remain in the table but are hidden and excluded from the plan
+  // cap, so a creator with headroom may reuse an archived campaign's name for
+  // a new active one. (The DB enforces this too via a PARTIAL unique index on
+  // (userId, name) WHERE archivedAt IS NULL — see schema + migration
+  // 20260608110000_campaign_active_name_unique.)
+  const existing = await prisma.campaign.findFirst({
+    where: { userId: userId!, name, archivedAt: null },
+    select: { id: true },
   });
   if (existing) {
     return NextResponse.json(

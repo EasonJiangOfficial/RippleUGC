@@ -6,6 +6,7 @@ import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { canCreateCampaign } from "@/lib/plan";
 import { autoAddBrandCreatorsAsInspirationSources } from "@/lib/brand-inspiration";
 import { toNumOrNull } from "@/lib/money";
 
@@ -62,9 +63,13 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Check if creator already has a campaign with this name
-  const existing = await prisma.campaign.findUnique({
-    where: { userId_name: { userId: userId!, name: campaign.name } },
+  // Check if creator already has an ACTIVE campaign with this name. A
+  // soft-archived campaign with the same name must NOT be auto-relinked — it's
+  // hidden and excluded from the cap, so we fall through and create a fresh
+  // active campaign instead (matches the partial unique on active rows).
+  const existing = await prisma.campaign.findFirst({
+    where: { userId: userId!, name: campaign.name, archivedAt: null },
+    select: { id: true, brandId: true },
   });
 
   if (existing) {
@@ -110,6 +115,19 @@ export async function POST(req: NextRequest) {
       // Serialize the Decimal paymentPerVideo to a plain number (audit P1-8).
       campaign: { ...updated, paymentPerVideo: toNumOrNull(updated.paymentPerVideo) },
     });
+  }
+
+  // Creating a brand-linked campaign adds a NEW active campaign that counts
+  // toward the creator's plan cap exactly like POST /api/campaigns. Without this
+  // gate, a creator with a SOFT-ARCHIVED same-name campaign falls through the
+  // active-only name lookup above and creates an UNGATED active campaign,
+  // exceeding the cap. Enforce the same cap POST /api/campaigns uses.
+  const planCheck = await canCreateCampaign(userId!);
+  if (!planCheck.allowed) {
+    return NextResponse.json(
+      { error: planCheck.reason, upgradeRequired: true },
+      { status: 403 }
+    );
   }
 
   // Create a new campaign for the creator linked to the brand

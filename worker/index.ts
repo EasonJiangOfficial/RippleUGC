@@ -2195,7 +2195,13 @@ const driveWatchWorker = new Worker(
     console.log("[drive-watch] Polling all active watch folders...");
 
     const folders = await prisma.driveWatchFolder.findMany({
-      where: { isActive: true },
+      // Skip folders whose campaign is soft-archived: an archived campaign is
+      // excluded from the plan cap and cannot accept new posts, so the poller
+      // must never auto-import into it (those scheduledPosts would bypass the
+      // cap and undermine downgrade reconcile). Archiving also pauses folders
+      // (isActive=false) as the primary guard; this campaign filter is the
+      // defense-in-depth backstop for any folder left active.
+      where: { isActive: true, campaign: { archivedAt: null } },
       include: {
         campaign: true,
         user: { select: { id: true, email: true } },
@@ -2320,6 +2326,15 @@ async function processDriveWatchFolder(
   folder: DriveWatchFolderWithRelations
 ): Promise<void> {
   const label = `[drive-watch] [${folder.folderName}]`;
+
+  // 0. Never import into a soft-archived campaign. The poll query already
+  // filters these out, but guard here too (defense-in-depth) so a direct call
+  // or a campaign archived mid-poll can never create scheduledPosts that
+  // bypass the plan cap and undermine downgrade reconcile.
+  if (folder.campaign.archivedAt) {
+    console.log(`${label} Campaign is archived — skipping import`);
+    return;
+  }
 
   // 1. Get a valid access token. Fast-skip folders that were never connected;
   // getValidDriveAccessToken handles freshness + single-flight refresh (and
