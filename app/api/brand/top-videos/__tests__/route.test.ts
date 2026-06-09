@@ -1,0 +1,208 @@
+/**
+ * Integration tests for GET /api/brand/top-videos — the focused, paginated,
+ * range-filtered Top-Videos endpoint behind the brand dashboard's Top-Videos
+ * controls.
+ *
+ * Pinned:
+ *   - 401/403 propagates when the caller is not an authenticated brand; a
+ *     COMMUNITY org is rejected with 403 (wrong dashboard) before any aggregation.
+ *   - Empty brand → 200 zeroed page (no PlatformPost query).
+ *   - Every PlatformPost read is brand-scoped (`connectedAccount.campaign.brandId
+ *     === brand.brandId`) — the #244 cross-brand leak guard, end-to-end.
+ *   - `range` + `offset`/`limit` query params drive the resolved window + the
+ *     returned batch + cursor; invalid params clamp/fall back rather than 500.
+ *
+ * Only prisma + the brand guard + the thumbnail proxy are mocked; the real
+ * aggregateTopVideos query logic runs through the mocked prisma.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+const mockRequireBrandSession = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/brand-auth", () => ({
+  requireBrandSession: () => mockRequireBrandSession(),
+}));
+
+const mockPrisma = vi.hoisted(() => ({
+  brandMembership: { findMany: vi.fn() },
+  user: { findMany: vi.fn(), findUnique: vi.fn() },
+  platformPost: { findMany: vi.fn() },
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
+vi.mock("@/lib/inspiration/thumbnail-proxy", () => ({
+  proxiedThumbUrl: (url: string | null | undefined) =>
+    url ? `proxied:${url}` : null,
+}));
+
+import { GET } from "@/app/api/brand/top-videos/route";
+
+const BRAND = "brand-1";
+
+function req(qs = ""): NextRequest {
+  return new NextRequest(`http://localhost/api/brand/top-videos${qs}`);
+}
+
+const brandOk = {
+  userId: BRAND,
+  brandId: BRAND,
+  teamRole: "OWNER" as const,
+  error: null,
+};
+
+function makePost(p: {
+  id: string;
+  userId: string;
+  views: number;
+  platform?: string;
+  uv?: string | null;
+  postedAt?: Date;
+}) {
+  return {
+    platformPostId: p.id,
+    platform: p.platform ?? "INSTAGRAM",
+    mediaUrl: `https://cdn/${p.id}.jpg`,
+    caption: p.id,
+    viewCount: p.views,
+    likeCount: 0,
+    commentCount: 0,
+    postedAt: p.postedAt ?? new Date("2026-06-01T00:00:00Z"),
+    connectedAccount: { userId: p.userId },
+    unifiedVideoLink: p.uv ? { unifiedVideoId: p.uv } : null,
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mockRequireBrandSession.mockResolvedValue(brandOk);
+  mockPrisma.user.findUnique.mockResolvedValue({ orgType: "BRAND" });
+  mockPrisma.brandMembership.findMany.mockResolvedValue([
+    { creatorId: "creator-a" },
+  ]);
+  mockPrisma.user.findMany.mockResolvedValue([
+    { id: "creator-a", name: "Alice" },
+  ]);
+  mockPrisma.platformPost.findMany.mockResolvedValue([]);
+});
+
+describe("GET /api/brand/top-videos · auth", () => {
+  it("propagates the guard's 401 and never touches the DB", async () => {
+    const unauthorized = new Response(JSON.stringify({ error: "x" }), {
+      status: 401,
+    });
+    mockRequireBrandSession.mockResolvedValue({
+      userId: null,
+      brandId: null,
+      teamRole: null,
+      error: unauthorized,
+    });
+    const res = await GET(req());
+    expect(res).toBe(unauthorized);
+    expect(mockPrisma.user.findUnique).not.toHaveBeenCalled();
+    expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
+  });
+
+  it("rejects a COMMUNITY org with 403 before any aggregation", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({ orgType: "COMMUNITY" });
+    const res = await GET(req());
+    const body = await res.json();
+    expect(res.status).toBe(403);
+    expect(body.error).toMatch(/community/i);
+    expect(mockPrisma.brandMembership.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET /api/brand/top-videos · empty brand", () => {
+  it("returns a zeroed page (200) and never queries posts", async () => {
+    mockPrisma.brandMembership.findMany.mockResolvedValue([]);
+    const res = await GET(req());
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body).toEqual({ videos: [], nextOffset: null, total: 0, range: "all" });
+    expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET /api/brand/top-videos · brand scope (#244)", () => {
+  it("pins the PlatformPost read to this brand's campaign accounts", async () => {
+    await GET(req("?range=all"));
+    const where = mockPrisma.platformPost.findMany.mock.calls[0][0].where;
+    expect(where.connectedAccount.userId.in).toEqual(["creator-a"]);
+    expect(where.connectedAccount.disconnectedAt).toBeNull();
+    expect(where.connectedAccount.campaign).toEqual({ brandId: BRAND });
+    // Never a concrete campaignId (BUG A guard).
+    expect(where).not.toHaveProperty("campaignId");
+  });
+
+  it("resolves creatorName from the member identity lookup", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePost({ id: "p1", userId: "creator-a", views: 1000 }),
+    ]);
+    const res = await GET(req("?range=all"));
+    const body = await res.json();
+    expect(body.videos[0].creatorName).toBe("Alice");
+    expect(body.videos[0].thumbnailUrl).toBe("proxied:https://cdn/p1.jpg");
+  });
+});
+
+describe("GET /api/brand/top-videos · range param", () => {
+  it("a known range applies a postedAt window; all-time applies none", async () => {
+    await GET(req("?range=week"));
+    let where = mockPrisma.platformPost.findMany.mock.calls[0][0].where;
+    expect(where.postedAt?.gte).toBeInstanceOf(Date);
+
+    vi.clearAllMocks();
+    mockPrisma.brandMembership.findMany.mockResolvedValue([
+      { creatorId: "creator-a" },
+    ]);
+    mockPrisma.user.findMany.mockResolvedValue([{ id: "creator-a", name: "Alice" }]);
+    mockPrisma.user.findUnique.mockResolvedValue({ orgType: "BRAND" });
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
+    await GET(req("?range=all"));
+    where = mockPrisma.platformPost.findMany.mock.calls[0][0].where;
+    expect(where.postedAt).toBeUndefined();
+  });
+
+  it("an unknown range falls back to all-time (no 500)", async () => {
+    const res = await GET(req("?range=garbage"));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.range).toBe("all");
+  });
+
+  it("custom range forwards start/end into the window", async () => {
+    await GET(req("?range=custom&start=2026-01-01&end=2026-01-31"));
+    const where = mockPrisma.platformPost.findMany.mock.calls[0][0].where;
+    expect(where.postedAt.gte.toISOString()).toBe("2026-01-01T00:00:00.000Z");
+    // end-of-day inclusive
+    expect(where.postedAt.lte.toISOString()).toBe("2026-01-31T23:59:59.999Z");
+  });
+});
+
+describe("GET /api/brand/top-videos · pagination param", () => {
+  function manyPosts(n: number) {
+    return Array.from({ length: n }, (_, i) =>
+      makePost({ id: `v${i}`, userId: "creator-a", views: n - i }),
+    );
+  }
+
+  it("offset + limit return the right batch + cursor", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue(manyPosts(25));
+    const res = await GET(req("?range=all&offset=10&limit=5"));
+    const body = await res.json();
+    expect(body.videos.map((v: { platformPostId: string }) => v.platformPostId)).toEqual(
+      ["v10", "v11", "v12", "v13", "v14"],
+    );
+    expect(body.nextOffset).toBe(15);
+    expect(body.total).toBe(25);
+  });
+
+  it("negative/NaN offset clamps to 0; bad limit falls back to the default", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue(manyPosts(25));
+    const res = await GET(req("?range=all&offset=-5&limit=abc"));
+    const body = await res.json();
+    expect(body.videos[0].platformPostId).toBe("v0"); // offset clamped to 0
+    expect(body.videos).toHaveLength(12); // default page size
+    expect(body.nextOffset).toBe(12);
+  });
+});

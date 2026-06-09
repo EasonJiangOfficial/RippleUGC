@@ -353,6 +353,32 @@ export interface ContentData {
   totalVideosDeduped: number;
 }
 
+// ───────────────────── TOP-VIDEOS · range + pagination ─────────────────────
+
+/**
+ * Time-range preset for the brand Top-Videos control. `day`/`week`/`month` are
+ * trailing windows ending "now" (last 24h / 7d / 30d, by `postedAt`); `all` is
+ * the all-time default (matches the dashboard payload's top-videos behavior);
+ * `custom` pairs with an explicit `start`/`end` ISO date range.
+ */
+export type TopVideosRange = "day" | "week" | "month" | "all" | "custom";
+
+/**
+ * A paginated, range-filtered slice of the brand's top videos (by views, de-duped
+ * per UnifiedVideo). Returned by `GET /api/brand/top-videos`. `nextOffset` is the
+ * cursor for the next "Show more" batch (null when the range is exhausted); `total`
+ * is the de-duped count across the whole range so the UI can show "N of M".
+ */
+export interface TopVideosPage {
+  videos: TopVideo[];
+  /** Offset to pass back as `?offset=` for the next batch; null when exhausted. */
+  nextOffset: number | null;
+  /** Total de-duped videos in the selected range (across all pages). */
+  total: number;
+  /** The range the server actually resolved (echoes the request for the client). */
+  range: TopVideosRange;
+}
+
 // ─────────────────────────── FULL API RESPONSE ────────────────────────────
 
 /**

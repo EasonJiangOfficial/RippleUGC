@@ -1,0 +1,313 @@
+// @vitest-environment jsdom
+/**
+ * Brand dashboard — interactive Top-Videos control (range tabs + custom date
+ * picker + "Show more" pagination), gated behind `variant="brand"` +
+ * `onFetchTopVideos`.
+ *
+ * Pinned:
+ *  - The control renders the Day/Week/Month/All time/Custom tabs and fetches the
+ *    selected range (replacing the grid), passing the right `range` to the fetcher.
+ *  - "Show more" appends the next batch via the server `nextOffset` cursor and
+ *    hides itself when the cursor is exhausted.
+ *  - The Custom tab reveals From/To date inputs and only fetches once BOTH dates
+ *    are set.
+ *  - The COMMUNITY ContentSection (no fetcher) is byte-for-byte unchanged — it
+ *    renders the static top-N grid and NONE of the new controls.
+ *  - A brand WITHOUT a fetcher also keeps the static grid (props are additive).
+ *
+ * recharts + framer-motion are stubbed to inert passthroughs (jsdom has no SVG
+ * layout); we assert on the plain DOM chrome + the fetcher interactions.
+ */
+import React from "react";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  within,
+} from "@testing-library/react";
+
+vi.mock("recharts", () => {
+  const Passthrough = ({ children }: { children?: React.ReactNode }) =>
+    React.createElement("div", null, children);
+  const names = [
+    "ResponsiveContainer",
+    "BarChart",
+    "Bar",
+    "XAxis",
+    "YAxis",
+    "CartesianGrid",
+    "Tooltip",
+    "Cell",
+    "PieChart",
+    "Pie",
+    "AreaChart",
+    "Area",
+    "LineChart",
+    "Line",
+    "Legend",
+  ];
+  return Object.fromEntries(names.map((n) => [n, Passthrough]));
+});
+
+vi.mock("framer-motion", () => ({
+  motion: new Proxy(
+    {},
+    {
+      get:
+        (_t, tag: string) =>
+        ({
+          children,
+          ...rest
+        }: {
+          children?: React.ReactNode;
+          [k: string]: unknown;
+        }) => {
+          const {
+            initial: _i,
+            animate: _a,
+            transition: _tr,
+            whileHover: _wh,
+            whileTap: _wt,
+            exit: _e,
+            ...dom
+          } = rest as Record<string, unknown>;
+          return React.createElement(tag, dom, children);
+        },
+    },
+  ),
+}));
+
+import { ContentSection } from "@/app/community/dashboard/charts/ContentSection";
+import type { FetchTopVideos } from "@/app/community/dashboard/charts/ContentSection";
+import type {
+  ContentData,
+  TopVideo,
+  TopVideosPage,
+} from "@/lib/community/dashboard-types";
+
+function video(id: string, views = 1000): TopVideo {
+  return {
+    platformPostId: id,
+    platform: "INSTAGRAM",
+    thumbnailUrl: null,
+    caption: id,
+    views,
+    likes: 0,
+    comments: 0,
+    creatorId: "c-a",
+    creatorName: "Alice",
+    postedAt: "2026-06-01T00:00:00.000Z",
+  };
+}
+
+function content(initial: TopVideo[]): ContentData {
+  return {
+    topVideos: initial,
+    platformViews: [
+      { platform: "INSTAGRAM", views: 1000, videos: 2, pct: 100 },
+      { platform: "TIKTOK", views: 0, videos: 0, pct: 0 },
+      { platform: "YOUTUBE", views: 0, videos: 0, pct: 0 },
+    ],
+    viewDistribution: [{ label: "1K–10K", min: 1000, max: 10000, count: 2 }],
+    platformVideos: [
+      { platform: "INSTAGRAM", videos: 2, pct: 100 },
+      { platform: "TIKTOK", videos: 0, pct: 0 },
+      { platform: "YOUTUBE", videos: 0, pct: 0 },
+    ],
+    totalVideosDeduped: 2,
+  };
+}
+
+function page(
+  videos: TopVideo[],
+  nextOffset: number | null,
+  total: number,
+  range: TopVideosPage["range"] = "all",
+): TopVideosPage {
+  return { videos, nextOffset, total, range };
+}
+
+/**
+ * A video tile renders its caption as `"<caption> · <date>"`, so an exact text
+ * match fails. These helpers match the caption as a substring of that line.
+ */
+const captionMatcher = (caption: string) => (content: string) =>
+  content.startsWith(`${caption} · `);
+
+function findCaption(caption: string) {
+  return screen.findByText(captionMatcher(caption));
+}
+function getCaption(caption: string) {
+  return screen.getByText(captionMatcher(caption));
+}
+function queryCaption(caption: string) {
+  return screen.queryByText(captionMatcher(caption));
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
+describe("ContentSection · brand interactive Top Videos", () => {
+  it("renders the Day/Week/Month/All time/Custom range tabs", () => {
+    const fetcher: FetchTopVideos = vi.fn(async () => page([], null, 0));
+    render(
+      <ContentSection
+        content={content([video("a")])}
+        variant="brand"
+        onFetchTopVideos={fetcher}
+      />,
+    );
+    const group = screen.getByRole("group", { name: "Top videos range" });
+    expect(within(group).getByText("Day")).toBeInTheDocument();
+    expect(within(group).getByText("Week")).toBeInTheDocument();
+    expect(within(group).getByText("Month")).toBeInTheDocument();
+    expect(within(group).getByText("All time")).toBeInTheDocument();
+    expect(within(group).getByText("Custom")).toBeInTheDocument();
+  });
+
+  it("shows the baked-in payload videos before any fetch (no blank flash)", () => {
+    const fetcher: FetchTopVideos = vi.fn(async () => page([], null, 0));
+    render(
+      <ContentSection
+        content={content([video("baked-a"), video("baked-b")])}
+        variant="brand"
+        onFetchTopVideos={fetcher}
+      />,
+    );
+    expect(getCaption("baked-a")).toBeInTheDocument();
+    expect(getCaption("baked-b")).toBeInTheDocument();
+    // No fetch on the initial all-time render (reuses the payload).
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("selecting a range fetches that range and REPLACES the grid", async () => {
+    const fetcher = vi.fn<FetchTopVideos>(async ({ range }) =>
+      page([video(`${range}-1`)], null, 1, range),
+    );
+    render(
+      <ContentSection
+        content={content([video("baked-a")])}
+        variant="brand"
+        onFetchTopVideos={fetcher}
+      />,
+    );
+    fireEvent.click(screen.getByText("Week"));
+    await waitFor(() =>
+      expect(fetcher).toHaveBeenCalledWith(
+        expect.objectContaining({ range: "week", offset: 0 }),
+      ),
+    );
+    // The week result replaces the baked-in payload.
+    expect(await findCaption("week-1")).toBeInTheDocument();
+    expect(queryCaption("baked-a")).toBeNull();
+  });
+
+  it('"Show more" appends the next batch using the server cursor', async () => {
+    const fetcher = vi.fn<FetchTopVideos>(async ({ offset }) =>
+      offset === 0
+        ? page([video("p0")], 1, 2)
+        : page([video("p1")], null, 2),
+    );
+    render(
+      <ContentSection
+        content={content([video("p0")])}
+        variant="brand"
+        onFetchTopVideos={fetcher}
+      />,
+    );
+    // The baked-in payload has 1 video → "Show more" is offered (probes the server).
+    const showMore = await screen.findByText("Show more");
+    fireEvent.click(showMore);
+    await waitFor(() =>
+      expect(fetcher).toHaveBeenCalledWith(
+        expect.objectContaining({ offset: 1, range: "all" }),
+      ),
+    );
+    expect(await findCaption("p1")).toBeInTheDocument();
+    // Cursor exhausted → button gone.
+    await waitFor(() => expect(screen.queryByText("Show more")).toBeNull());
+  });
+
+  it("the Custom tab reveals From/To inputs and only fetches once BOTH dates are set", async () => {
+    const fetcher = vi.fn<FetchTopVideos>(async () => page([video("custom-1")], null, 1, "custom"));
+    render(
+      <ContentSection
+        content={content([video("baked-a")])}
+        variant="brand"
+        onFetchTopVideos={fetcher}
+      />,
+    );
+    fireEvent.click(screen.getByText("Custom"));
+    expect(screen.getByLabelText("Custom range start")).toBeInTheDocument();
+    expect(screen.getByLabelText("Custom range end")).toBeInTheDocument();
+
+    // Only the start date → no fetch yet. Re-query each time: a re-render can
+    // swap the underlying DOM node, so a captured reference goes stale.
+    fireEvent.change(screen.getByLabelText("Custom range start"), {
+      target: { value: "2026-01-01" },
+    });
+    expect(fetcher).not.toHaveBeenCalled();
+
+    // Both dates set → fetch fires with the custom range + bounds.
+    fireEvent.change(screen.getByLabelText("Custom range end"), {
+      target: { value: "2026-01-31" },
+    });
+    await waitFor(() =>
+      expect(fetcher).toHaveBeenCalledWith(
+        expect.objectContaining({
+          range: "custom",
+          start: "2026-01-01",
+          end: "2026-01-31",
+          offset: 0,
+        }),
+      ),
+    );
+    expect(await findCaption("custom-1")).toBeInTheDocument();
+  });
+
+  it("surfaces a retry affordance when the fetch fails", async () => {
+    const fetcher = vi
+      .fn<FetchTopVideos>()
+      .mockRejectedValueOnce(new Error("boom"))
+      .mockResolvedValueOnce(page([video("recovered")], null, 1, "week"));
+    render(
+      <ContentSection
+        content={content([video("baked-a")])}
+        variant="brand"
+        onFetchTopVideos={fetcher}
+      />,
+    );
+    fireEvent.click(screen.getByText("Week"));
+    expect(await screen.findByText("boom")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Retry"));
+    expect(await findCaption("recovered")).toBeInTheDocument();
+  });
+});
+
+describe("ContentSection · community + un-wired brand UNCHANGED", () => {
+  it("community variant renders the static grid and NONE of the new controls", () => {
+    render(<ContentSection content={content([video("a"), video("b")])} />);
+    // Static grid present.
+    expect(getCaption("a")).toBeInTheDocument();
+    expect(getCaption("b")).toBeInTheDocument();
+    // Original community subtitle intact.
+    expect(
+      screen.getByText("Most-viewed posts across the community"),
+    ).toBeInTheDocument();
+    // No range tabs / show-more / custom inputs.
+    expect(screen.queryByRole("group", { name: "Top videos range" })).toBeNull();
+    expect(screen.queryByText("Show more")).toBeNull();
+    expect(screen.queryByLabelText("Custom range start")).toBeNull();
+  });
+
+  it("brand WITHOUT a fetcher also keeps the static grid (additive props)", () => {
+    render(<ContentSection content={content([video("a")])} variant="brand" />);
+    expect(getCaption("a")).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Top videos range" })).toBeNull();
+    // The brand videos-by-platform tile still renders (existing brand behavior).
+    expect(screen.getByText("Videos by platform")).toBeInTheDocument();
+  });
+});
