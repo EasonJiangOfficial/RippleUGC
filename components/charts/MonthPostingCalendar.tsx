@@ -1,0 +1,257 @@
+"use client";
+
+/**
+ * MonthPostingCalendar — a TRUE month-grid posting calendar (one rounded
+ * square per day, Sun→Sat columns), modeled on the Bloss reference:
+ *
+ *   ‹ prev / "Jun 2026" / next ›  month navigation (clamping is the CALLER's
+ *   job via `canPrev`/`canNext` — this component just disables the buttons)
+ *   S M T W T F S column headers
+ *   one cell per day labeled "Jun 1" … colored by posting intensity
+ *   "Less ○○○○○○ More" legend (6-step scale)
+ *   footer stats: active days · total posts · peak day volume
+ *
+ * PURE + presentational: it takes the month's zero-seeded `days` and `stats`
+ * and renders — no fetching (the brand section wrapper owns that). Hovering or
+ * focusing a day shows a tooltip with the exact post count, reusing the
+ * tooltip pattern from `PostingCadenceCalendar`.
+ *
+ * Theming: the 6-step intensity scale walks the app's data-viz tokens —
+ * surface gray → blue (--chart-members) → violet (--chart-videos) → green
+ * (--chart-earnings) — all CSS variables, so it re-themes for light/dark from
+ * one place. Date labels render with `timeZone: "UTC"` to match the UTC day
+ * bucketing upstream (no off-by-one drift).
+ */
+import { useMemo, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import type { CadenceDay } from "@/lib/brand/creator-cadence";
+import {
+  daysInUtcMonth,
+  formatMonthDayFull,
+  formatMonthDayLabel,
+  formatMonthHeading,
+  monthIntensityBucket,
+  MONTH_INTENSITY_STEPS,
+  type MonthCalendarStats,
+} from "@/lib/brand/posting-calendar";
+
+export interface MonthPostingCalendarProps {
+  /** "YYYY-MM" — the displayed month. */
+  month: string;
+  /** Zero-seeded day grid covering every day of `month` (oldest → newest). */
+  days: CadenceDay[];
+  /** Footer stats for the displayed month. */
+  stats: MonthCalendarStats;
+  /** Navigate one month back / forward. */
+  onPrevMonth: () => void;
+  onNextMonth: () => void;
+  /** History clamps — false disables the matching nav button. */
+  canPrev: boolean;
+  canNext: boolean;
+}
+
+/** Sun→Sat column headers (the reference grid is Sunday-anchored). */
+const WEEKDAY_HEADERS = ["S", "M", "T", "W", "T", "F", "S"];
+
+/**
+ * Background per intensity bucket (0..5): surface gray for empty days, then a
+ * blue → violet → green walk across the theme's chart tokens. `color-mix`
+ * builds the in-between steps so both light and dark palettes blend natively.
+ */
+const BUCKET_COLORS: readonly string[] = [
+  "var(--surface-secondary)",
+  "color-mix(in srgb, var(--chart-members) 35%, var(--surface-secondary))",
+  "var(--chart-members)",
+  "var(--chart-videos)",
+  "color-mix(in srgb, var(--chart-videos) 45%, var(--chart-earnings))",
+  "var(--chart-earnings)",
+];
+
+/** Background color for an intensity bucket (defensive index clamp). */
+function bucketColor(bucket: number): string {
+  return BUCKET_COLORS[Math.min(Math.max(bucket, 0), BUCKET_COLORS.length - 1)];
+}
+
+interface TooltipState {
+  x: number;
+  y: number;
+  label: string;
+}
+
+export function MonthPostingCalendar({
+  month,
+  days,
+  stats,
+  onPrevMonth,
+  onNextMonth,
+  canPrev,
+  canNext,
+}: MonthPostingCalendarProps) {
+  const [tooltip, setTooltip] = useState<TooltipState | null>(null);
+  const hostRef = useRef<HTMLDivElement | null>(null);
+
+  // Leading pad so day 1 sits under its weekday column (Sun→0 … Sat→6).
+  const leadPad = useMemo(() => {
+    if (days.length === 0) return 0;
+    const [y, m, d] = days[0].date.split("-").map(Number);
+    return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  }, [days]);
+
+  const maxCount = useMemo(
+    () => days.reduce((max, d) => Math.max(max, d.count), 0),
+    [days],
+  );
+
+  const daysInMonth = daysInUtcMonth(month);
+
+  /** Position the tooltip above a hovered/focused cell (host-relative). */
+  function showTooltip(cell: HTMLElement, label: string) {
+    const rect = cell.getBoundingClientRect();
+    const host = hostRef.current?.getBoundingClientRect();
+    setTooltip({
+      x: rect.left - (host?.left ?? 0) + rect.width / 2,
+      y: rect.top - (host?.top ?? 0),
+      label,
+    });
+  }
+
+  return (
+    <div ref={hostRef} className="relative">
+      {/* ‹ Month › navigation header */}
+      <div className="mb-3 flex items-center justify-between">
+        <button
+          type="button"
+          aria-label="Previous month"
+          onClick={onPrevMonth}
+          disabled={!canPrev}
+          className="inline-flex h-7 w-7 items-center justify-center rounded-md surface-secondary text-themed-muted transition-colors hover:text-themed disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <ChevronLeft className="h-4 w-4" />
+        </button>
+        <span className="text-sm font-semibold tabular-nums text-themed">
+          {formatMonthHeading(month)}
+        </span>
+        <button
+          type="button"
+          aria-label="Next month"
+          onClick={onNextMonth}
+          disabled={!canNext}
+          className="inline-flex h-7 w-7 items-center justify-center rounded-md surface-secondary text-themed-muted transition-colors hover:text-themed disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <ChevronRight className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* S M T W T F S column headers */}
+      <div className="grid grid-cols-7 gap-1" aria-hidden>
+        {WEEKDAY_HEADERS.map((label, i) => (
+          <div
+            key={i}
+            className="pb-1 text-center text-[10px] font-semibold uppercase text-themed-dim"
+          >
+            {label}
+          </div>
+        ))}
+      </div>
+
+      {/* Month grid — one rounded square per day, padded to the weekday. */}
+      <div className="grid grid-cols-7 gap-1" role="grid" aria-label={`Posting calendar for ${formatMonthHeading(month)}`}>
+        {Array.from({ length: leadPad }).map((_, i) => (
+          <div key={`pad-${i}`} className="aspect-square" aria-hidden />
+        ))}
+        {days.map((day) => {
+          const bucket = monthIntensityBucket(day.count, maxCount);
+          const label = `${day.count} ${day.count === 1 ? "post" : "posts"} on ${formatMonthDayFull(day.date)}`;
+          return (
+            <div
+              key={day.date}
+              role="gridcell"
+              tabIndex={0}
+              aria-label={label}
+              data-count={day.count}
+              data-date={day.date}
+              title={label}
+              className="flex aspect-square items-center justify-center rounded-lg border outline-none transition-transform hover:scale-105 focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
+              style={{
+                background: bucketColor(bucket),
+                borderColor: "var(--glass-border)",
+              }}
+              onMouseEnter={(e) => showTooltip(e.currentTarget, label)}
+              onMouseLeave={() => setTooltip(null)}
+              onFocus={(e) => showTooltip(e.currentTarget, label)}
+              onBlur={() => setTooltip(null)}
+            >
+              <span
+                className="text-[10px] font-medium leading-none sm:text-[11px]"
+                style={{
+                  // Empty/faint cells keep themed text; saturated cells go white.
+                  color:
+                    bucket >= 2 ? "rgba(255,255,255,0.95)" : "var(--glass-text-muted)",
+                }}
+              >
+                {formatMonthDayLabel(day.date)}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Less → More intensity legend */}
+      <div className="mt-3 flex items-center justify-end gap-1.5 text-[10px] text-themed-dim">
+        <span className="mr-0.5">Less</span>
+        {Array.from({ length: MONTH_INTENSITY_STEPS }).map((_, b) => (
+          <span
+            key={b}
+            aria-hidden
+            className="h-3 w-3 rounded-[4px] border"
+            style={{
+              background: bucketColor(b),
+              borderColor: "var(--glass-border)",
+            }}
+          />
+        ))}
+        <span className="ml-0.5">More</span>
+      </div>
+
+      {/* Hover/focus tooltip — same pattern as PostingCadenceCalendar. */}
+      {tooltip && (
+        <div
+          role="tooltip"
+          className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-full rounded-lg px-2.5 py-1.5 text-xs font-medium shadow-lg"
+          style={{
+            left: tooltip.x,
+            top: tooltip.y - 6,
+            background: "var(--surface)",
+            border: "1px solid var(--glass-border)",
+            color: "var(--glass-text)",
+            whiteSpace: "nowrap",
+          }}
+        >
+          {tooltip.label}
+        </div>
+      )}
+
+      {/* Footer stats for the displayed month */}
+      <dl className="mt-4 space-y-2 border-t border-themed pt-3 text-xs">
+        <div className="flex items-center justify-between gap-2">
+          <dt className="text-themed-muted">Active days this month</dt>
+          <dd className="font-semibold tabular-nums text-themed">
+            {stats.activeDays} / {daysInMonth} days
+          </dd>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <dt className="text-themed-muted">Total posts (month)</dt>
+          <dd className="font-semibold tabular-nums text-themed">
+            {stats.totalPosts} {stats.totalPosts === 1 ? "post" : "posts"}
+          </dd>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <dt className="text-themed-muted">Peak day volume</dt>
+          <dd className="font-semibold tabular-nums text-themed">
+            {stats.peakDay} {stats.peakDay === 1 ? "post" : "posts"}
+          </dd>
+        </div>
+      </dl>
+    </div>
+  );
+}

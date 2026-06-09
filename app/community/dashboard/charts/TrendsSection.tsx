@@ -35,7 +35,9 @@ import {
   BarChart3,
 } from "lucide-react";
 import { PostingCadenceCalendar } from "@/components/charts/PostingCadenceCalendar";
+import { PostingCalendarSection } from "@/app/brand/dashboard/PostingCalendarSection";
 import type { TrendsData } from "@/lib/community/dashboard-types";
+import type { DashboardVariant } from "./CampaignsSection";
 import {
   ChartCard,
   ChartEmpty,
@@ -68,6 +70,15 @@ interface TrendsSectionProps {
    * time ARE the coaching story there).
    */
   hideEarnings?: boolean;
+  /**
+   * Dashboard variant. `"brand"` swaps the cadence card's Calendar view from
+   * the 53-week heatmap strip to the month-grid posting calendar (the
+   * "All Creators Videos Calendar" month-by-month browser, which fetches its
+   * own per-month data — the windowed 30/90d cadence series can't span all
+   * tracked history). The COMMUNITY dashboard never sets this and keeps the
+   * existing heatmap untouched. The Bars view is identical on both variants.
+   */
+  variant?: DashboardVariant;
 }
 
 function windowLabel(window: TrendsData["window"]): string {
@@ -83,6 +94,7 @@ export function TrendsSection({
   trends,
   windowControl,
   hideEarnings = false,
+  variant = "community",
 }: TrendsSectionProps) {
   const { window, viewsByPlatform, cadence, earnings, newMembers } = trends;
   const span = windowLabel(window);
@@ -93,6 +105,11 @@ export function TrendsSection({
   const [cadenceView, setCadenceView] = useState<"calendar" | "bars">(
     "calendar",
   );
+  // BRAND-only: the Calendar view is the month-grid browser instead of the
+  // 53-week heatmap. It spans ALL tracked history (own per-month fetch), so it
+  // must render even when the WINDOWED cadence series is empty — the windowed
+  // empty state only applies to the heatmap/bars views.
+  const brandMonthCalendar = variant === "brand" && cadenceView === "calendar";
 
   const viewsData = viewsByPlatform.map((p) => ({
     ...p,
@@ -240,13 +257,17 @@ export function TrendsSection({
           hideEarnings ? "lg:grid-cols-2" : "lg:grid-cols-3"
         }`}
       >
-        {/* (2) Posting cadence — calendar heatmap (default) ↔ bars toggle.
-            The calendar is the same GitHub-style component the brand
-            creator-detail page uses; the original bar chart stays one click
-            away behind the toggle. */}
+        {/* (2) Posting cadence — calendar (default) ↔ bars toggle. COMMUNITY
+            keeps the GitHub-style heatmap strip; BRAND's Calendar view is the
+            month-grid browser (PostingCalendarSection) spanning all tracked
+            history. The original bar chart stays one click away on both. */}
         <ChartCard
           title="Posting cadence"
-          subtitle={`Posts per day · ${span}`}
+          subtitle={
+            brandMonthCalendar
+              ? "Month-by-month · all tracked history"
+              : `Posts per day · ${span}`
+          }
           icon={CalendarDays}
           accent="var(--chart-videos)"
           height={cadenceView === "calendar" ? "auto" : 220}
@@ -284,7 +305,12 @@ export function TrendsSection({
             </div>
           }
         >
-          {cadenceEmpty ? (
+          {brandMonthCalendar ? (
+            /* BRAND month-grid calendar — fetches its own per-month data, so
+               it renders regardless of the windowed series' emptiness (an
+               empty month shows a full all-gray grid, never a blank card). */
+            <PostingCalendarSection />
+          ) : cadenceEmpty ? (
             <ChartEmpty icon={CalendarDays} message="No posts in this window" />
           ) : cadenceView === "calendar" ? (
             <PostingCadenceCalendar
