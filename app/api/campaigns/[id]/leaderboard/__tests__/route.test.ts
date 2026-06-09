@@ -190,7 +190,7 @@ describe("campaign leaderboard · authz", () => {
     ]);
     await GET(new Request("http://t/"), ctx());
     expect(mockPrisma.connectedAccount.findFirst).toHaveBeenCalledWith({
-      where: { campaignId: CAMPAIGN, userId: VIEWER },
+      where: { campaignId: CAMPAIGN, userId: VIEWER, disconnectedAt: null },
       select: { id: true },
     });
   });
@@ -483,7 +483,7 @@ describe("campaign leaderboard · impersonation (View as)", () => {
     expect(flagged[0].creatorId).toBe(VIEWER);
     // The participant lookup used the ACTING (impersonated) id, not the session id.
     expect(mockPrisma.connectedAccount.findFirst).toHaveBeenCalledWith({
-      where: { campaignId: CAMPAIGN, userId: VIEWER },
+      where: { campaignId: CAMPAIGN, userId: VIEWER, disconnectedAt: null },
       select: { id: true },
     });
   });
