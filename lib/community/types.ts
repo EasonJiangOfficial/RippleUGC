@@ -49,6 +49,16 @@ export interface CommunityMemberRowWithEarnings extends CommunityMemberRow {
   totalEarnings: number;
 }
 
+/**
+ * One connected-account handle on a leaderboard entry: platform + bare
+ * username (no "@"). Money-free and email-free by design — safe to serialize
+ * on any leaderboard payload.
+ */
+export interface LeaderboardAccount {
+  platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+  username: string;
+}
+
 /** A single ranked leaderboard entry (no money). */
 export interface CommunityLeaderboardEntry {
   rank: number;
@@ -57,6 +67,15 @@ export interface CommunityLeaderboardEntry {
   image: string | null;
   totalViews: number;
   videoCount: number;
+  /**
+   * Per-platform @handles for the TOP entries only (the card leaderboard
+   * renders them; deep rows skip the lookup). Populated by
+   * `attachLeaderboardAccounts` — brand-scoped (`campaign.brandId`) or
+   * community-scoped (all the member's accounts) exactly like the
+   * `aggregateTopCreators` accounts pattern. Optional: plain `rankLeaderboard`
+   * output omits it.
+   */
+  accounts?: LeaderboardAccount[];
 }
 
 /** Leader dashboard response. Members array MAY carry earnings (leader only). */
