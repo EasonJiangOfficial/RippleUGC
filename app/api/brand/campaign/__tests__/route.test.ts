@@ -250,6 +250,25 @@ describe("PATCH /api/brand/campaign", () => {
     expect(call.data.payCycleFrequency).toBe("MONTHLY");
   });
 
+  it("accepts BIWEEKLY and persists it verbatim", async () => {
+    seedBrandSession();
+    seedExistingCampaign();
+
+    const res = await PATCH(req("PATCH", { payCycleFrequency: "BIWEEKLY" }));
+    expect(res.status).toBe(200);
+    const call = mocks.prisma.campaign.update.mock.calls[0][0];
+    expect(call.data.payCycleFrequency).toBe("BIWEEKLY");
+  });
+
+  it("rejects a garbage payCycleFrequency value", async () => {
+    seedBrandSession();
+    seedExistingCampaign();
+
+    const res = await PATCH(req("PATCH", { payCycleFrequency: "FORTNIGHTLY" }));
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
+  });
+
   it("rejects invalid hex color", async () => {
     seedBrandSession();
     seedExistingCampaign();

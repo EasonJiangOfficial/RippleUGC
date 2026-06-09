@@ -1,0 +1,451 @@
+/**
+ * Campaign soft-archive + downgrade reconcile service.
+ *
+ * When a creator's EFFECTIVE plan drops below their ACTIVE campaign count
+ * (trial-end downgrade, or a Stripe downgrade webhook), they must pick which
+ * campaigns to KEEP — up to the new plan cap. The rest are ARCHIVED: a soft,
+ * REVERSIBLE state. An archived campaign:
+ *   - keeps ALL its data (posts, accounts, payments, documents) — nothing is
+ *     deleted;
+ *   - is EXCLUDED from the plan campaign-count and every plan gate;
+ *   - is HIDDEN from the normal campaign lists; and
+ *   - CANNOT accept new posts (the posts route rejects archived campaigns).
+ *
+ * On re-upgrade, the campaigns archived BY A DOWNGRADE are auto-restored,
+ * most-recently-active first, up to the headroom the higher plan grants.
+ *
+ * This module is the single source of truth for "is a campaign active?" and
+ * "does this user need to reconcile a downgrade?". It is pure-ish: it takes a
+ * Prisma client (the real one by default) so the logic is unit-testable with a
+ * mock.
+ */
+import { Prisma, type PrismaClient } from "@prisma/client";
+
+import { prisma as defaultPrisma } from "@/lib/prisma";
+import { effectivePlan, PLAN_LIMITS, type Plan } from "@/lib/plan";
+
+/** Reason an archive was created. */
+export const ARCHIVE_REASON = {
+  /** Forced by a plan downgrade (trial-end or Stripe). Auto-restorable. */
+  DOWNGRADE: "DOWNGRADE",
+  /** User-initiated archive. NOT auto-restored on upgrade. */
+  MANUAL: "MANUAL",
+} as const;
+
+export type ArchiveReason = (typeof ARCHIVE_REASON)[keyof typeof ARCHIVE_REASON];
+
+/**
+ * Minimal Prisma surface this module needs — lets tests inject a mock.
+ * `$transaction` / `$executeRaw` are optional so the simpler unit mocks (which
+ * only stub `user` + `campaign`) keep working for the non-transactional
+ * functions; the concurrency-safe restore path requires them and is exercised
+ * with a mock that provides both.
+ */
+type ArchiveDb = Pick<PrismaClient, "user" | "campaign"> &
+  Partial<Pick<PrismaClient, "$transaction" | "$executeRaw" | "driveWatchFolder">>;
+
+/**
+ * The WHERE clause that defines an ACTIVE campaign for a user. Active =
+ * not archived. EVERY plan gate, count, and normal list must use this so the
+ * definition of "active" lives in exactly one place.
+ */
+export function activeCampaignWhere(userId: string): Prisma.CampaignWhereInput {
+  return { userId, archivedAt: null };
+}
+
+/**
+ * Pause every Drive-watch folder belonging to the given campaigns. Archiving a
+ * campaign blocks the posts API, but the drive-watch poller picks folders by
+ * `isActive` alone — so an active folder on an archived campaign would keep
+ * auto-importing videos and creating scheduledPosts that bypass the plan cap.
+ * Setting `isActive = false` here (in the SAME transaction/db handle as the
+ * archive write) is the primary guard; the poller's `campaign.archivedAt` filter
+ * is the backstop. On RESTORE we deliberately do NOT reactivate — the user
+ * re-enables the folder themselves.
+ *
+ * No-op when the db handle has no `driveWatchFolder` surface (legacy/unit mocks
+ * that only stub user+campaign) or when `campaignIds` is empty.
+ */
+async function pauseDriveWatchFolders(
+  userId: string,
+  campaignIds: string[],
+  db: ArchiveDb,
+): Promise<void> {
+  if (campaignIds.length === 0 || !db.driveWatchFolder) return;
+  await db.driveWatchFolder.updateMany({
+    where: { userId, campaignId: { in: campaignIds }, isActive: true },
+    data: { isActive: false },
+  });
+}
+
+/** Count a user's ACTIVE (non-archived) campaigns — the number that gates. */
+export async function getActiveCampaignCount(
+  userId: string,
+  db: ArchiveDb = defaultPrisma,
+): Promise<number> {
+  return db.campaign.count({ where: activeCampaignWhere(userId) });
+}
+
+/** Resolve a user's effective plan + its campaign cap (Infinity for ADMIN). */
+async function resolvePlanLimit(
+  userId: string,
+  db: ArchiveDb,
+): Promise<{ plan: Plan; campaignLimit: number } | null> {
+  const user = await db.user.findUnique({
+    where: { id: userId },
+    select: { plan: true, trialEndsAt: true },
+  });
+  if (!user) return null;
+  const plan = effectivePlan(user as { plan: Plan; trialEndsAt: Date | null });
+  return { plan, campaignLimit: PLAN_LIMITS[plan].campaigns };
+}
+
+export interface ReconcileStatus {
+  /** True when activeCount > campaignLimit and the chooser must be shown. */
+  needsReconcile: boolean;
+  plan: Plan;
+  /** The new plan's campaign cap (Infinity for ADMIN). */
+  campaignLimit: number;
+  /** How many ACTIVE campaigns the user currently has. */
+  activeCount: number;
+  /** How many the user must archive to get back under the cap (>= 0). */
+  mustArchive: number;
+}
+
+/**
+ * Does this user need to resolve a downgrade right now? True only when their
+ * ACTIVE campaign count exceeds their effective plan's cap. ADMIN/unlimited
+ * never needs reconcile. This is the choke point the blocking gate keys off.
+ */
+export async function getReconcileStatus(
+  userId: string,
+  db: ArchiveDb = defaultPrisma,
+): Promise<ReconcileStatus | null> {
+  const resolved = await resolvePlanLimit(userId, db);
+  if (!resolved) return null;
+  const { plan, campaignLimit } = resolved;
+  const activeCount = await getActiveCampaignCount(userId, db);
+
+  if (campaignLimit === Infinity) {
+    return {
+      needsReconcile: false,
+      plan,
+      campaignLimit,
+      activeCount,
+      mustArchive: 0,
+    };
+  }
+
+  const mustArchive = Math.max(0, activeCount - campaignLimit);
+  return {
+    needsReconcile: mustArchive > 0,
+    plan,
+    campaignLimit,
+    activeCount,
+    mustArchive,
+  };
+}
+
+/** Convenience boolean wrapper around {@link getReconcileStatus}. */
+export async function needsDowngradeReconcile(
+  userId: string,
+  db: ArchiveDb = defaultPrisma,
+): Promise<boolean> {
+  const status = await getReconcileStatus(userId, db);
+  return status?.needsReconcile ?? false;
+}
+
+export type ReconcileResult =
+  | { ok: true; archivedCount: number; keptCount: number }
+  | { ok: false; error: string };
+
+/**
+ * Resolve a downgrade: KEEP the given campaign ids, ARCHIVE the rest.
+ *
+ * GATED on the user ACTUALLY being over their effective plan cap. Reconcile is
+ * a *downgrade* operation — archiving active campaigns + stamping `DOWNGRADE`
+ * is only legitimate when `activeCount > campaignLimit`. A user who is at/under
+ * the cap has nothing to reconcile; running it anyway would let them archive
+ * (and falsely DOWNGRADE-stamp) their own active campaigns with no real
+ * downgrade event, so we reject that as a no-op (audit: reconcile-not-gated).
+ *
+ * Validates that:
+ *   - the user is over their effective cap (else `notNeeded`, no archiving);
+ *   - every id in `keepIds` is one of the user's OWN ACTIVE campaigns
+ *     (no archiving someone else's, no double-counting an already-archived id);
+ *   - the kept count does NOT exceed the new plan cap (can't keep 5 on Pro);
+ *   - the kept count is NOT *below* the cap either — a downgrade archives only
+ *     the overflow, so the user must keep exactly the plan-allowed count. An
+ *     empty (or short) `keepIds` would over-archive past what the downgrade
+ *     requires, so we reject it.
+ *
+ * then archives every active campaign NOT in `keepIds`, stamping
+ * `archiveReason = DOWNGRADE` so re-upgrade can auto-restore them.
+ */
+export async function reconcileDowngrade(
+  userId: string,
+  keepIds: string[],
+  db: ArchiveDb = defaultPrisma,
+): Promise<ReconcileResult> {
+  const resolved = await resolvePlanLimit(userId, db);
+  if (!resolved) return { ok: false, error: "User not found" };
+  const { campaignLimit } = resolved;
+
+  // Dedup defensively — a client could send the same id twice.
+  const uniqueKeep = Array.from(new Set(keepIds));
+
+  // Load the user's ACTIVE campaigns — the only ones eligible to keep/archive.
+  const active = await db.campaign.findMany({
+    where: activeCampaignWhere(userId),
+    select: { id: true },
+  });
+  const activeIds = new Set(active.map((c) => c.id));
+  const activeCount = active.length;
+
+  // GATE: only over-cap users may reconcile. ADMIN/unlimited and any user
+  // at/under the cap have no downgrade to resolve — reject without archiving so
+  // a signed-in user can't archive (+ DOWNGRADE-stamp) their campaigns at will.
+  if (campaignLimit === Infinity || activeCount <= campaignLimit) {
+    return {
+      ok: false,
+      error:
+        "You're within your plan's campaign limit — there's nothing to reconcile.",
+    };
+  }
+
+  if (uniqueKeep.length > campaignLimit) {
+    return {
+      ok: false,
+      error: `You can keep at most ${campaignLimit} campaign${
+        campaignLimit === 1 ? "" : "s"
+      } on this plan. You selected ${uniqueKeep.length}.`,
+    };
+  }
+
+  // A downgrade archives ONLY the overflow above the cap — never more. The user
+  // must keep the full plan-allowed count; keeping fewer (e.g. an empty keepIds)
+  // would archive campaigns the downgrade doesn't require dropped. Reject it.
+  if (uniqueKeep.length < campaignLimit) {
+    return {
+      ok: false,
+      error: `You must keep ${campaignLimit} campaign${
+        campaignLimit === 1 ? "" : "s"
+      } on this plan. You selected ${uniqueKeep.length}.`,
+    };
+  }
+
+  // Every keep id must be a real active campaign of THIS user.
+  const invalid = uniqueKeep.filter((id) => !activeIds.has(id));
+  if (invalid.length > 0) {
+    return {
+      ok: false,
+      error: "One or more selected campaigns are invalid or already archived.",
+    };
+  }
+
+  const keepSet = new Set(uniqueKeep);
+  const toArchive = active.filter((c) => !keepSet.has(c.id)).map((c) => c.id);
+
+  if (toArchive.length > 0) {
+    // Archive the campaigns AND pause their drive-watch folders as one atomic
+    // unit — otherwise a crash between the two writes could leave an archived
+    // campaign with a live folder that keeps importing past the cap.
+    const writeArchive = async (tx: ArchiveDb) => {
+      await tx.campaign.updateMany({
+        where: { id: { in: toArchive }, userId, archivedAt: null },
+        data: { archivedAt: new Date(), archiveReason: ARCHIVE_REASON.DOWNGRADE },
+      });
+      await pauseDriveWatchFolders(userId, toArchive, tx);
+    };
+    if (db.$transaction) {
+      await (db.$transaction as PrismaClient["$transaction"])((tx) =>
+        writeArchive(tx as unknown as ArchiveDb),
+      );
+    } else {
+      await writeArchive(db);
+    }
+  }
+
+  return { ok: true, archivedCount: toArchive.length, keptCount: uniqueKeep.length };
+}
+
+/**
+ * Manually archive a single campaign (user-initiated). Marked MANUAL so it is
+ * NOT swept up by re-upgrade auto-restore. No-op + success if it's already
+ * archived or not the user's.
+ */
+export async function archiveCampaign(
+  userId: string,
+  campaignId: string,
+  reason: ArchiveReason = ARCHIVE_REASON.MANUAL,
+  db: ArchiveDb = defaultPrisma,
+): Promise<{ ok: boolean }> {
+  // Archive the campaign and pause its drive-watch folder atomically. The
+  // folder pause only matters when the archive actually flipped a row (count>0)
+  // — pausing on a no-op archive is harmless but we skip it to avoid touching
+  // folders of a campaign that was already archived / not the user's.
+  const runArchive = async (tx: ArchiveDb): Promise<number> => {
+    const { count } = await tx.campaign.updateMany({
+      where: { id: campaignId, userId, archivedAt: null },
+      data: { archivedAt: new Date(), archiveReason: reason },
+    });
+    if (count > 0) {
+      await pauseDriveWatchFolders(userId, [campaignId], tx);
+    }
+    return count;
+  };
+
+  let count: number;
+  if (db.$transaction) {
+    count = await (db.$transaction as PrismaClient["$transaction"])((tx) =>
+      runArchive(tx as unknown as ArchiveDb),
+    );
+  } else {
+    count = await runArchive(db);
+  }
+  return { ok: count > 0 };
+}
+
+/**
+ * Restore (un-archive) a single campaign — but only if doing so won't blow past
+ * the user's current plan cap. Returns an error string when at the cap so the
+ * caller can surface "upgrade or archive another first".
+ */
+export async function restoreCampaign(
+  userId: string,
+  campaignId: string,
+  db: ArchiveDb = defaultPrisma,
+): Promise<{ ok: boolean; error?: string }> {
+  const resolved = await resolvePlanLimit(userId, db);
+  if (!resolved) return { ok: false, error: "User not found" };
+  const { campaignLimit } = resolved;
+
+  if (campaignLimit !== Infinity) {
+    const activeCount = await getActiveCampaignCount(userId, db);
+    if (activeCount >= campaignLimit) {
+      return {
+        ok: false,
+        error: `You're at your plan limit of ${campaignLimit} active campaign${
+          campaignLimit === 1 ? "" : "s"
+        }. Upgrade or archive another to restore this one.`,
+      };
+    }
+  }
+
+  const { count } = await db.campaign.updateMany({
+    where: { id: campaignId, userId, archivedAt: { not: null } },
+    data: { archivedAt: null, archiveReason: null },
+  });
+  return { ok: count > 0 };
+}
+
+export interface RestoreOnUpgradeResult {
+  restoredCount: number;
+  restoredIds: string[];
+}
+
+/**
+ * Auto-restore on re-upgrade. When a user moves UP to a plan with more campaign
+ * headroom, un-archive the campaigns that a DOWNGRADE archived, most-recently
+ * archived first (so the campaigns they were forced to drop most recently come
+ * back first), up to the headroom the new plan grants.
+ *
+ * MANUAL archives are left alone — the user chose to archive those, so an
+ * upgrade should not silently resurrect them.
+ *
+ * Safe to call on every plan-activation path (webhook activatePro, decision
+ * routes): if there's no headroom or nothing was downgrade-archived, it's a
+ * no-op.
+ */
+export async function restoreCampaignsOnUpgrade(
+  userId: string,
+  db: ArchiveDb = defaultPrisma,
+): Promise<RestoreOnUpgradeResult> {
+  const resolved = await resolvePlanLimit(userId, db);
+  if (!resolved) return { restoredCount: 0, restoredIds: [] };
+  const { campaignLimit } = resolved;
+
+  // Resolve the plan limit OUTSIDE the lock (it reads user, not campaigns).
+  // The count → select → update below must run as one atomic unit, otherwise
+  // two concurrent Stripe activations both read the same stale headroom and
+  // each restore against it, over-restoring past the new cap. We serialize
+  // per-user with a Postgres transaction-scoped advisory lock so concurrent
+  // restores for the SAME user queue behind one another; the headroom is then
+  // re-read INSIDE the lock so the second caller sees the first's restores.
+  //
+  // Best-effort: a restore hiccup (lock contention, raw-SQL unsupported in a
+  // mock, tx failure) must never break plan activation. We catch and return a
+  // no-op rather than throw.
+  const restoreUnderLock = async (tx: ArchiveDb): Promise<RestoreOnUpgradeResult> => {
+    // Transaction-scoped advisory lock keyed on a stable hash of the userId.
+    // Auto-released at COMMIT/ROLLBACK. `hashtextextended` yields a bigint;
+    // any concurrent restore for the same user blocks here until we commit.
+    if (tx.$executeRaw) {
+      await tx.$executeRaw(
+        Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${userId}, 0))`,
+      );
+    }
+
+    // Re-read the active count INSIDE the lock — this is the headroom the
+    // restore is allowed to consume, accounting for any restore a concurrent
+    // call already committed before we acquired the lock.
+    const activeCount = await getActiveCampaignCount(userId, tx);
+    const headroom =
+      campaignLimit === Infinity
+        ? Number.POSITIVE_INFINITY
+        : Math.max(0, campaignLimit - activeCount);
+    if (headroom <= 0) return { restoredCount: 0, restoredIds: [] };
+
+    // Only DOWNGRADE-archived campaigns are auto-restorable. Newest archive
+    // first = the campaigns the user was most recently forced to drop come
+    // back first. `take` caps at the re-checked headroom so we never restore
+    // more than the new plan allows.
+    const candidates = await tx.campaign.findMany({
+      where: {
+        userId,
+        archivedAt: { not: null },
+        archiveReason: ARCHIVE_REASON.DOWNGRADE,
+      },
+      orderBy: { archivedAt: "desc" },
+      select: { id: true },
+      ...(Number.isFinite(headroom) ? { take: headroom as number } : {}),
+    });
+    if (candidates.length === 0) return { restoredCount: 0, restoredIds: [] };
+
+    const ids = candidates.map((c) => c.id);
+    const { count } = await tx.campaign.updateMany({
+      // archiveReason: DOWNGRADE in the WHERE makes the write idempotent: if a
+      // concurrent call somehow restored these same rows first they're no
+      // longer DOWNGRADE-archived, so this updates 0 and we report 0.
+      where: {
+        id: { in: ids },
+        userId,
+        archivedAt: { not: null },
+        archiveReason: ARCHIVE_REASON.DOWNGRADE,
+      },
+      data: { archivedAt: null, archiveReason: null },
+    });
+    // Trust the actual write count, not the candidate length, for the result.
+    return {
+      restoredCount: count,
+      restoredIds: count === ids.length ? ids : ids.slice(0, count),
+    };
+  };
+
+  try {
+    if (db.$transaction) {
+      // Cast: Prisma's interactive-transaction client is structurally the same
+      // ArchiveDb surface we use (user/campaign/$executeRaw).
+      return await (db.$transaction as PrismaClient["$transaction"])(
+        (tx) => restoreUnderLock(tx as unknown as ArchiveDb),
+      );
+    }
+    // No $transaction on the injected db (degraded/legacy mock): fall back to a
+    // single-shot best-effort restore without the lock. Still safe in the
+    // single-caller case; the concurrency guarantee only holds with $transaction.
+    return await restoreUnderLock(db);
+  } catch (err) {
+    console.error("[restoreCampaignsOnUpgrade] restore failed (non-fatal):", err);
+    return { restoredCount: 0, restoredIds: [] };
+  }
+}

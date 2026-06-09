@@ -16,14 +16,12 @@ import { ManualMatchPanel } from "@/components/campaigns/ManualMatchPanel";
 import { DocumentList } from "@/components/brand/DocumentList";
 import { PayoutInfoCard } from "@/components/creator/PayoutInfoCard";
 import { CampaignLeaderboard } from "@/components/campaigns/CampaignLeaderboard";
+import { CampaignCreatorLeaderboard } from "@/components/campaigns/CampaignCreatorLeaderboard";
 
-import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
 import { startOAuthFlow } from "@/lib/oauth-popup";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
 import { useConnectWithWarning } from "@/lib/hooks/useConnectWithWarning";
-import { WARMUP_FEATURE_ENABLED_PUBLIC } from "@/lib/feature-flags";
-import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
 import {
   isPfmManaged,
   normalisePlatform,
@@ -123,12 +121,7 @@ interface Campaign {
   color: string | null;
   description: string | null;
   brandId: string | null;
-  brand?: {
-    id: string;
-    brandName: string | null;
-    name: string | null;
-    orgType?: string | null;
-  } | null;
+  brand?: { id: string; brandName: string | null; name: string | null } | null;
   createdAt: string;
   paymentPerVideo: number | null;
   basePayMinViews: number;
@@ -245,7 +238,7 @@ function fmtViews(n: number) {
 const CustomTooltip = ({ active, payload, label }: any) => {
   if (!active || !payload?.length) return null;
   return (
-    <div className="bg-white/95 dark:bg-[var(--background)]/95 border border-themed rounded-xl p-3 text-sm shadow-xl">
+    <div className="bg-white/95 dark:bg-[var(--background)] border border-themed rounded-xl p-3 text-sm shadow-xl">
       <p className="text-themed-muted mb-2 text-xs">{label}</p>
       {payload.map((entry: any) => (
         <div key={entry.name} className="flex items-center gap-2">
@@ -1156,59 +1149,9 @@ export default function CampaignDetailPage() {
     }
   };
 
-  const handleToggleAutoWarmup = async (accountId: string, currentValue: boolean) => {
-    // Brand-only + feature-flag guard. The toggle only renders when both hold,
-    // but guard the handler too so no stale code path can flip warmup on for a
-    // non-brand-sponsored campaign. (The backend enforces this authoritatively;
-    // this is the client mirror.)
-    // Disabling is always allowed (clears a stuck flag); only ENABLING requires
-    // the flag + a brand-sponsored campaign (Bugbot), and checks cookies first.
-    if (!currentValue) {
-      if (!WARMUP_FEATURE_ENABLED_PUBLIC) return;
-      if (!isBrandSponsoredCampaign(campaign)) return;
-      const account = campaign?.connectedAccounts.find((a) => a.id === accountId);
-      if (account && !account.cookieLinked) {
-        // Check if extension is available
-        try {
-          const { isExtensionAvailable } = await import("@/lib/cookie-bridge");
-          if (!isExtensionAvailable()) {
-            toast.error("Browser extension required for warmup. Install the RippleUGC extension first, then link your cookies on the Accounts page.");
-            return;
-          }
-        } catch {
-          // cookie-bridge not available
-        }
-        toast.error("Link your browser cookies first. Go to the Accounts page and click 'Link Cookies' for this account.");
-        return;
-      }
-    }
-
-    try {
-      const res = await fetch(`/api/accounts/${accountId}/auto-warmup`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ autoWarmup: !currentValue }),
-      });
-      if (res.ok) {
-        setCampaign((prev) =>
-          prev
-            ? {
-                ...prev,
-                connectedAccounts: prev.connectedAccounts.map((a) =>
-                  a.id === accountId ? { ...a, autoWarmup: !currentValue } : a
-                ),
-              }
-            : prev
-        );
-        toast.success(`Auto warmup ${!currentValue ? "enabled" : "disabled"}`);
-      } else {
-        const d = await res.json().catch(() => ({}));
-        toast.error(d.error || "Failed to toggle auto warmup");
-      }
-    } catch {
-      toast.error("Failed to toggle auto warmup");
-    }
-  };
+  // (removed: handleToggleAutoWarmup — the auto-warmup feature is disabled and
+  // its per-account toggle UI was removed. The /api/accounts/[id]/auto-warmup
+  // route stays intact server-side; restore this handler alongside the toggle.)
 
   const handleSaveRevenue = async () => {
     if (!campaign) return;
@@ -1374,12 +1317,6 @@ export default function CampaignDetailPage() {
   const instagramAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "instagram");
   const tiktokAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "tiktok");
   const youtubeAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "youtube");
-
-  // Auto Warmup is brand-only: it's surfaced ONLY when the feature flag is on
-  // (public mirror) AND this is a brand-sponsored campaign (brandId set + the
-  // brand isn't a COMMUNITY org). Own/creator campaigns never show the toggle.
-  const warmupAvailable =
-    WARMUP_FEATURE_ENABLED_PUBLIC && isBrandSponsoredCampaign(campaign);
 
   // "Finished" posts leave the Scheduled Posts list once they're done —
   // published content shows in the per-platform sections below; cancelled /
@@ -2201,37 +2138,10 @@ export default function CampaignDetailPage() {
                         </button>
                       )}
                     </div>
-                    {/* Auto Warmup — brand-only to ENABLE (brand-sponsored
-                        campaign + flag on). ALSO shown whenever autoWarmup is
-                        already true so a persisted flag can always be turned
-                        OFF here, matching the accounts page (Bugbot). */}
-                    {(warmupAvailable || a.autoWarmup) && (
-                      <div className="flex items-center justify-between pt-1 border-t border-black/5 dark:border-white/5">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-[10px] text-themed-dim">Auto Warmup</span>
-                          {a.cookieLinked ? (
-                            a.cookieExpired ? (
-                              <Badge variant="error" className="text-[10px] px-1.5 py-0 h-4">Expired</Badge>
-                            ) : (
-                              <Badge variant="success" className="text-[10px] px-1.5 py-0 h-4">Linked</Badge>
-                            )
-                          ) : (
-                            <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4">Not linked</Badge>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {(a.cookieLinked && !a.cookieExpired) || a.autoWarmup ? (
-                            <Toggle
-                              checked={a.autoWarmup}
-                              onChange={() => handleToggleAutoWarmup(a.id, a.autoWarmup)}
-                              ariaLabel="Auto Warmup"
-                              tone="emerald"
-                              size="sm"
-                            />
-                          ) : null}
-                        </div>
-                      </div>
-                    )}
+                    {/* (removed: auto-warmup feature disabled — the per-account
+                        "Auto Warmup" row + Toggle were removed. autoWarmup /
+                        cookieLinked / cookieExpired fields stay on the type so the
+                        backend route + data layer are untouched.) */}
                   </div>
                 );
               })}
@@ -2294,37 +2204,9 @@ export default function CampaignDetailPage() {
                         </button>
                       )}
                     </div>
-                    {/* Auto Warmup — brand-only to ENABLE (brand-sponsored
-                        campaign + flag on). ALSO shown whenever autoWarmup is
-                        already true so a persisted flag can always be turned
-                        OFF here, matching the accounts page (Bugbot). */}
-                    {(warmupAvailable || a.autoWarmup) && (
-                      <div className="flex items-center justify-between pt-1 border-t border-black/5 dark:border-white/5">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-[10px] text-themed-dim">Auto Warmup</span>
-                          {a.cookieLinked ? (
-                            a.cookieExpired ? (
-                              <Badge variant="error" className="text-[10px] px-1.5 py-0 h-4">Expired</Badge>
-                            ) : (
-                              <Badge variant="success" className="text-[10px] px-1.5 py-0 h-4">Linked</Badge>
-                            )
-                          ) : (
-                            <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4">Not linked</Badge>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {(a.cookieLinked && !a.cookieExpired) || a.autoWarmup ? (
-                            <Toggle
-                              checked={a.autoWarmup}
-                              onChange={() => handleToggleAutoWarmup(a.id, a.autoWarmup)}
-                              ariaLabel="Auto Warmup"
-                              tone="emerald"
-                              size="sm"
-                            />
-                          ) : null}
-                        </div>
-                      </div>
-                    )}
+                    {/* (removed: auto-warmup feature disabled — the per-account
+                        "Auto Warmup" row + Toggle were removed. See the Instagram
+                        block above for the same change.) */}
                   </div>
                 );
               })}
@@ -2400,6 +2282,14 @@ export default function CampaignDetailPage() {
 
       {/* Program leaderboard (brand campaigns only) */}
       {campaign.brandId && <CampaignLeaderboard campaignId={campaign.id} />}
+
+      {/* Per-campaign creator leaderboard — how THIS creator ranks vs the OTHER
+          creators in THIS brand-sponsored campaign. Self-gates: renders nothing
+          unless the campaign is brand-sponsored with ≥2 creators. NO other
+          creator's money is ever shown. Additive — the existing view stays. */}
+      {campaign.brandId && (
+        <CampaignCreatorLeaderboard campaignId={campaign.id} />
+      )}
 
       {/* Per-brand payout info (only for brand campaigns) — shown right above Posted Videos */}
       {campaign.brandId && (

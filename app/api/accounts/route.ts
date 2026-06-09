@@ -37,18 +37,7 @@ export async function GET(req: NextRequest) {
       proxyUrl: true,
       createdAt: true,
       campaignId: true,
-      // brandId + brand.orgType let the client apply the brand-only auto-warmup
-      // gate (a campaign is brand-sponsored ⇔ brandId != null AND the brand
-      // isn't a COMMUNITY org).
-      campaign: {
-        select: {
-          id: true,
-          name: true,
-          color: true,
-          brandId: true,
-          brand: { select: { orgType: true } },
-        },
-      },
+      campaign: { select: { id: true, name: true, color: true } },
       // Instagram Business profile data (refreshed periodically)
       displayName: true,
       profilePictureUrl: true,

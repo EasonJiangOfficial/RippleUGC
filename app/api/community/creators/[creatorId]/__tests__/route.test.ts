@@ -1,0 +1,107 @@
+/**
+ * Integration tests for DELETE /api/community/creators/[creatorId] — remove a
+ * member from a community roster. Mocks the community-leader auth and the shared
+ * remove-creator engine.
+ *
+ * Covers: leader-auth propagation (403 non-community / 401 unauth), IDOR
+ * (non-member → 404), self-removal guard, success, and idempotency.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+const mockRequireCommunityLeader = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/community/auth", () => ({
+  requireCommunityLeader: (...args: unknown[]) =>
+    mockRequireCommunityLeader(...args),
+}));
+
+const mockRemove = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/remove-creator", () => ({
+  removeCreatorFromOrg: (...args: unknown[]) => mockRemove(...args),
+}));
+
+import { DELETE } from "@/app/api/community/creators/[creatorId]/route";
+
+const req = () =>
+  new NextRequest("http://localhost/api/community/creators/creator-1", {
+    method: "DELETE",
+  });
+const params = (creatorId: string) => ({
+  params: Promise.resolve({ creatorId }),
+});
+
+const leader = {
+  userId: "leader-1",
+  communityId: "community-1",
+  communityName: "My Community",
+  teamRole: "OWNER" as const,
+  error: null,
+};
+
+describe("DELETE /api/community/creators/[creatorId]", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockRequireCommunityLeader.mockResolvedValue(leader);
+    mockRemove.mockResolvedValue({ removed: true, detachedAccounts: 3 });
+  });
+
+  it("removes a member: deletes membership + detaches accounts, returns 200", async () => {
+    const res = await DELETE(req(), params("creator-1"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toEqual({ removed: true, detachedAccounts: 3 });
+
+    // Keyed on the SESSION communityId, never a request value (IDOR-safe).
+    expect(mockRemove).toHaveBeenCalledWith("community-1", "creator-1");
+  });
+
+  it("propagates 403 when the caller is not a community leader", async () => {
+    const { NextResponse } = await import("next/server");
+    mockRequireCommunityLeader.mockResolvedValue({
+      userId: null,
+      communityId: null,
+      communityName: null,
+      teamRole: null,
+      error: NextResponse.json(
+        { error: "Community access required" },
+        { status: 403 },
+      ),
+    });
+    const res = await DELETE(req(), params("creator-1"));
+    expect(res.status).toBe(403);
+    expect(mockRemove).not.toHaveBeenCalled();
+  });
+
+  it("IDOR: removing a creator who is NOT a member of this community → 404", async () => {
+    mockRemove.mockResolvedValue({ removed: false, detachedAccounts: 0 });
+    const res = await DELETE(req(), params("other-communitys-member"));
+    expect(res.status).toBe(404);
+    expect(mockRemove).toHaveBeenCalledWith(
+      "community-1",
+      "other-communitys-member",
+    );
+  });
+
+  it("rejects removing the community's own org/self id with 400", async () => {
+    const res = await DELETE(req(), params("community-1"));
+    expect(res.status).toBe(400);
+    expect(mockRemove).not.toHaveBeenCalled();
+  });
+
+  it("a team MANAGER leader may also remove a member", async () => {
+    mockRequireCommunityLeader.mockResolvedValue({
+      ...leader,
+      userId: "manager-1",
+      teamRole: "MANAGER" as const,
+    });
+    const res = await DELETE(req(), params("creator-1"));
+    expect(res.status).toBe(200);
+    expect(mockRemove).toHaveBeenCalledWith("community-1", "creator-1");
+  });
+
+  it("idempotent: a second remove of an already-removed member → 404", async () => {
+    mockRemove.mockResolvedValue({ removed: false, detachedAccounts: 0 });
+    const res = await DELETE(req(), params("creator-1"));
+    expect(res.status).toBe(404);
+  });
+});

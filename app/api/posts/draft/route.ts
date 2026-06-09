@@ -115,15 +115,17 @@ export async function POST(req: NextRequest) {
     // that don't consume any quota. The gate is enforced when the draft is
     // converted to a real post (videoId attached) via PATCH /api/posts/[id].
 
-    // Campaign ownership verification — mirrors POST /api/posts.
+    // Campaign ownership verification — mirrors POST /api/posts. Archived
+    // campaigns are read-only and excluded so a draft can't be parked in a
+    // soft-archived (downgrade-dropped) campaign.
     if (campaignId) {
       const campaign = await prisma.campaign.findFirst({
-        where: { id: campaignId, userId: userId! },
+        where: { id: campaignId, userId: userId!, archivedAt: null },
         select: { id: true },
       });
       if (!campaign) {
         return NextResponse.json(
-          { error: "Campaign not found" },
+          { error: "Campaign not found or is archived" },
           { status: 404 },
         );
       }

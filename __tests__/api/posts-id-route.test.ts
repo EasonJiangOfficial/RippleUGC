@@ -895,6 +895,66 @@ describe("PATCH /api/posts/[id] — re-queue resets stale targets", () => {
     expect(resetToScheduled).toBe(false);
   });
 
+  // Bugbot (HIGH — "Campaign move bypasses approval"): a creator could PATCH
+  // `campaignId` to MOVE an already-SCHEDULED post onto a brand campaign that
+  // force-enables approval WITHOUT touching status or scheduledAt. The re-hold
+  // gate used to fire only on a FAILED reschedule or an explicit → SCHEDULED
+  // re-queue, so the moved post stayed SCHEDULED and its existing publish job
+  // still ran — publishing past the brand's gate. The move must now re-hold.
+  it("bare campaign MOVE of a SCHEDULED post onto an approval-required campaign re-holds to PENDING_APPROVAL + cancels the publish job", async () => {
+    const SCHEDULED_WITH_VIDEO = {
+      ...SCHEDULED_POST,
+      id: "post-move",
+      status: "SCHEDULED",
+      videoId: "vid-move",
+      campaignId: "cmp-old", // currently in a non-approval campaign
+      publishJobId: "post-move-1690000000000",
+    };
+    scheduledPostFindFirstMock.mockResolvedValueOnce(SCHEDULED_WITH_VIDEO);
+    scheduledPostUpdateMock.mockImplementation(({ where, data }: any) =>
+      Promise.resolve({ ...SCHEDULED_WITH_VIDEO, ...data, id: where.id }),
+    );
+    // Ownership check on the destination campaign passes.
+    campaignFindFirstMock.mockResolvedValue({ id: "cmp-new" });
+    // Re-hold gate loads the destination campaign — it requires approval.
+    campaignFindUniqueMock.mockResolvedValue({
+      id: "cmp-new",
+      brandId: "brand-1",
+      requireApproval: true,
+      approvalMode: "ON_SITE",
+      brand: { orgType: "BRAND" },
+    });
+    postNeedsApprovalMock.mockReturnValue(true); // held by the gate
+    postTargetCountMock.mockResolvedValue(1);
+    // The stale publish job exists and must be removed.
+    const removeMock = vi.fn().mockResolvedValue(undefined);
+    postQueueGetJobMock.mockResolvedValue({ remove: removeMock });
+
+    // No status, no scheduledAt — ONLY a campaign move.
+    const res = await PATCH(
+      makePatch("post-move", { campaignId: "cmp-new" }),
+      { params: Promise.resolve({ id: "post-move" }) },
+    );
+    expect(res.status).toBe(200);
+
+    // Parent is pinned to PENDING_APPROVAL (never left SCHEDULED) and never
+    // enqueues a new publish job.
+    const statusWrites = scheduledPostUpdateMock.mock.calls
+      .map((c) => c[0].data?.status)
+      .filter(Boolean);
+    expect(statusWrites).toContain("PENDING_APPROVAL");
+    expect(statusWrites).not.toContain("SCHEDULED");
+    expect(postQueueAddMock).not.toHaveBeenCalled();
+
+    // The existing publish job is cancelled so the worker can't pick it up,
+    // and ALL targets are pinned to PENDING_APPROVAL.
+    expect(removeMock).toHaveBeenCalled();
+    expect(postTargetUpdateManyMock).toHaveBeenCalledWith({
+      where: { scheduledPostId: "post-move" },
+      data: { status: "PENDING_APPROVAL" },
+    });
+  });
+
   it("FAILED reschedule resets BOTH FAILED and REJECTED targets (consistency)", async () => {
     scheduledPostFindFirstMock.mockResolvedValueOnce(FAILED_POST);
     scheduledPostUpdateMock.mockImplementation(({ where, data }: any) =>

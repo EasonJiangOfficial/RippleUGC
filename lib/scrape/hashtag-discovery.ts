@@ -13,6 +13,13 @@
 import axios from "axios";
 import { execFile } from "child_process";
 import { getProxyConfig } from "./proxy";
+import {
+  meterRapidApiRequest,
+  captureRapidApiHeaders,
+} from "@/lib/capacity/instrument";
+
+/** Canonical RapidAPI host for the tiktok-api23 integration. */
+const TIKTOK_API23_HOST = "tiktok-api23.p.rapidapi.com";
 import type { InspirationVideoData } from "./tiktok-inspiration";
 
 export interface DiscoveredVideo extends InspirationVideoData {
@@ -158,14 +165,17 @@ async function tiktokHashtagViaRapidApi(
   };
 
   // Resolve the hashtag to a challenge ID, then fetch its posts.
+  meterRapidApiRequest("rapidapi:tiktok-api23");
   const infoRes = await axios.get(
     "https://tiktok-api23.p.rapidapi.com/api/challenge/info",
     { params: { challengeName: tag }, headers, timeout: 15_000 },
   );
+  captureRapidApiHeaders(TIKTOK_API23_HOST, infoRes.headers);
   const challengeId: string | undefined =
     infoRes.data?.challengeInfo?.challenge?.id;
   if (!challengeId) throw new Error(`No challenge id for #${tag}`);
 
+  meterRapidApiRequest("rapidapi:tiktok-api23");
   const postsRes = await axios.get(
     "https://tiktok-api23.p.rapidapi.com/api/challenge/posts",
     {
@@ -174,6 +184,7 @@ async function tiktokHashtagViaRapidApi(
       timeout: 20_000,
     },
   );
+  captureRapidApiHeaders(TIKTOK_API23_HOST, postsRes.headers);
 
   const items: Array<Record<string, unknown>> =
     postsRes.data?.data?.itemList ?? postsRes.data?.itemList ?? [];

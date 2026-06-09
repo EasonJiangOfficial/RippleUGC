@@ -231,12 +231,55 @@ export interface CampaignLeaderboardEntry {
   videos: number;
 }
 
+/**
+ * One creator's contribution to a SINGLE brand's campaign — the brand-dashboard
+ * lens (visuals 9–10, brand variant). Sourced from the PlatformPost-backed member
+ * rollup (`aggregateMembers`/`aggregateMemberEarnings`), the SAME populated source
+ * the hero KPIs + members table read — NOT the ScheduledPost attribution lane
+ * (empty for a brand whose creators sync content rather than Ripple-schedule it).
+ * `views`/`videos` are this brand's scoped reach; `earnings` the brand's accrued
+ * spend on this creator. Money is brand-allowed.
+ */
+export interface BrandCampaignCreatorRow {
+  creatorId: string;
+  name: string | null;
+  image: string | null;
+  views: number;
+  videos: number;
+  earnings: number;
+}
+
+/**
+ * A brand's SINGLE-campaign performance, for the brand analytics dashboard only.
+ * A brand owns ONE campaign (vs. a community's many), so the brand variant of the
+ * Campaigns band reframes "per-campaign across all members (top 8)" as THIS
+ * campaign's per-creator performance, sourced from PlatformPost (populated) rather
+ * than the empty ScheduledPost attribution lane. `undefined` on the community
+ * payload (community keeps its multi-campaign visuals 9–12 unchanged).
+ */
+export interface BrandCampaignData {
+  /** The brand's campaign display name, or null when none is named yet. */
+  campaignName: string | null;
+  /** Total brand-scoped reach across all the brand's creators. */
+  totalViews: number;
+  /** Total de-duped brand-scoped videos across all the brand's creators. */
+  totalVideos: number;
+  /** Per-creator rows, sorted by views desc. */
+  byCreator: BrandCampaignCreatorRow[];
+}
+
 /** Bundle of the four campaign visuals returned by `aggregateCampaigns`. */
 export interface CampaignsData {
   performance: CampaignPerformanceRow[];
   creatorsPerCampaign: CreatorsPerCampaignRow[];
   brands: BrandBreakdownRow[];
   leaderboard: CampaignLeaderboardEntry[];
+  /**
+   * Brand-dashboard only: the single-campaign per-creator rollup (PlatformPost-
+   * backed). Set ONLY when `buildOrgDashboard` runs with `scope: "brand"`; the
+   * community payload leaves it `undefined` (its multi-campaign visuals stand).
+   */
+  brandCampaign?: BrandCampaignData;
 }
 
 // ──────────────────────────── CONTENT / PLATFORM (13–15) ───────────────────
@@ -282,11 +325,58 @@ export interface ViewDistributionBucket {
   count: number;
 }
 
+/**
+ * Posted-VIDEO COUNT per platform (the count companion to {@link PlatformViewsSlice}).
+ * `videos` is the DE-DUPED count within each platform (a UnifiedVideo posted twice
+ * to the same platform counts once); the combined total de-dupes across platforms
+ * too (one cross-posted UnifiedVideo = ONE combined video). `pct` is this
+ * platform's share of the (non-deduped) per-platform sum for a 100%-summing legend.
+ */
+export interface PlatformVideosSlice {
+  platform: DashboardPlatform;
+  videos: number;
+  pct: number; // share of the per-platform video sum, 0–100, rounded
+}
+
 /** Bundle of the content/platform visuals returned by `aggregateContent`. */
 export interface ContentData {
   topVideos: TopVideo[];
   platformViews: PlatformViewsSlice[];
   viewDistribution: ViewDistributionBucket[];
+  /**
+   * Posted-video COUNT per platform + the de-duped combined total. Additive and
+   * always populated; the brand dashboard renders it as a dedicated tile, the
+   * community dashboard ignores it (copy unchanged).
+   */
+  platformVideos: PlatformVideosSlice[];
+  /** De-duped combined video count across all platforms (one UnifiedVideo = 1). */
+  totalVideosDeduped: number;
+}
+
+// ───────────────────── TOP-VIDEOS · range + pagination ─────────────────────
+
+/**
+ * Time-range preset for the brand Top-Videos control. `day`/`week`/`month` are
+ * trailing windows ending "now" (last 24h / 7d / 30d, by `postedAt`); `all` is
+ * the all-time default (matches the dashboard payload's top-videos behavior);
+ * `custom` pairs with an explicit `start`/`end` ISO date range.
+ */
+export type TopVideosRange = "day" | "week" | "month" | "all" | "custom";
+
+/**
+ * A paginated, range-filtered slice of the brand's top videos (by views, de-duped
+ * per UnifiedVideo). Returned by `GET /api/brand/top-videos`. `nextOffset` is the
+ * cursor for the next "Show more" batch (null when the range is exhausted); `total`
+ * is the de-duped count across the whole range so the UI can show "N of M".
+ */
+export interface TopVideosPage {
+  videos: TopVideo[];
+  /** Offset to pass back as `?offset=` for the next batch; null when exhausted. */
+  nextOffset: number | null;
+  /** Total de-duped videos in the selected range (across all pages). */
+  total: number;
+  /** The range the server actually resolved (echoes the request for the client). */
+  range: TopVideosRange;
 }
 
 // ─────────────────────────── FULL API RESPONSE ────────────────────────────

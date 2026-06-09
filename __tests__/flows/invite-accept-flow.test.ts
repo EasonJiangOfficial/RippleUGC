@@ -59,6 +59,11 @@ vi.mock("@/lib/prisma", () => {
           list = list.filter((c) => c.brandId === where.brandId);
         if (where?.userId)
           list = list.filter((c) => c.userId === where.userId);
+        // The accept route's same-name lookup is scoped to active rows.
+        if (where?.name !== undefined)
+          list = list.filter((c) => c.name === where.name);
+        if (where?.archivedAt === null)
+          list = list.filter((c) => c.archivedAt == null);
         if (orderBy?.createdAt === "asc")
           list.sort((a, b) => +a.createdAt - +b.createdAt);
         return list[0] ?? null;
@@ -260,6 +265,14 @@ vi.mock("@/lib/prisma", () => {
 });
 
 // ─── Mock dependent libs ─────────────────────────────────────────────────────
+// The accept route now gates new-campaign creation on the plan cap. This flow
+// test isn't about the cap (it's about invite → membership → creators list), so
+// always-allow. Dedicated cap-gating coverage lives in
+// app/api/invites/[token]/accept/__tests__/cap-gating.test.ts.
+vi.mock("@/lib/plan", () => ({
+  canCreateCampaign: vi.fn(async () => ({ allowed: true })),
+}));
+
 const mockSendBrandInviteEmail = vi.hoisted(() =>
   vi.fn(async (..._args: unknown[]) => ({ id: "email-sent" }))
 );

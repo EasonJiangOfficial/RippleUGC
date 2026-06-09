@@ -454,6 +454,8 @@ describe("recordAlert — atomic SQL shape", () => {
     expect(joined).toContain('"resolvedAt"');
     expect(joined).toContain('"reopenCount"');
     expect(joined).toContain('"SystemAlert"."resolvedAt" IS NOT NULL');
+    // On reopen, the digest marker is cleared so the fresh incident re-notifies.
+    expect(joined).toContain('"lastDigestedAt"');
   });
 
   it("ON CONFLICT clause uses COALESCE on entity refs (preserves existing pointer)", async () => {

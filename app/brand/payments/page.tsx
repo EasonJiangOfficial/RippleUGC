@@ -649,7 +649,7 @@ export default function BrandCreatorPaymentsPage() {
                   >
                     <option value="NONE">None</option>
                     <option value="WEEKLY">Weekly</option>
-                    <option value="BIWEEKLY">Biweekly</option>
+                    <option value="BIWEEKLY">Bi-weekly</option>
                     <option value="MONTHLY">Monthly</option>
                   </select>
                 </div>
@@ -1260,7 +1260,7 @@ export default function BrandCreatorPaymentsPage() {
               className="glass-input w-full px-4 py-2.5 text-sm rounded-xl"
             >
               <option value="WEEKLY">Weekly</option>
-              <option value="BIWEEKLY">Biweekly</option>
+              <option value="BIWEEKLY">Bi-weekly</option>
               <option value="MONTHLY">Monthly</option>
             </select>
           </div>

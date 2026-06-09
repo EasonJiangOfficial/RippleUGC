@@ -47,6 +47,16 @@ export async function aggregateMemberViewStats(
    * Omit for the community dashboard (counts ALL the member's synced content).
    */
   scopeBrandId?: string,
+  /**
+   * Optional single-CAMPAIGN scope. When set, only posts on accounts CURRENTLY
+   * attached to this exact campaign (`connectedAccount.campaignId ===
+   * scopeCampaignId`) are counted — the narrow scope the per-campaign creator
+   * leaderboard needs (THIS campaign's slice only, never the brand's other
+   * campaigns). Stricter than (and combinable with) `scopeBrandId`; an account
+   * detached from the campaign drops out, matching the "creators in a campaign =
+   * distinct account.userId on that campaign" definition.
+   */
+  scopeCampaignId?: string,
 ): Promise<MemberViewAggregate> {
   const byCreator = new Map<string, MemberViewStats>();
   if (creatorIds.length === 0) {
@@ -59,6 +69,7 @@ export async function aggregateMemberViewStats(
         userId: { in: [...creatorIds] },
         disconnectedAt: null,
         ...(scopeBrandId ? { campaign: { brandId: scopeBrandId } } : {}),
+        ...(scopeCampaignId ? { campaignId: scopeCampaignId } : {}),
       },
       ...(since ? { postedAt: { gte: since } } : {}),
     },

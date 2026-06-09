@@ -47,7 +47,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "File exceeds 500 MB limit" }, { status: 413 });
   }
 
-  // Enforce daily upload limit (30/day for PRO / active trial)
+  // Enforce daily upload limit (shares the posts/day cap: 3 Free / 10 Pro /
+  // 25 Max / active trial = Max).
   const uploadCheck = await canUploadVideo(userId!);
   if (!uploadCheck.allowed) {
     return NextResponse.json({ error: uploadCheck.reason }, { status: 429 });

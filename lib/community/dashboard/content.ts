@@ -19,13 +19,17 @@
  *  - (14) Platform donut — sum PlatformPost.viewCount (+ video count) by platform.
  *  - (15) View histogram — fixed log-ish buckets of PlatformPost.viewCount.
  */
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { proxiedThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import type {
   ContentData,
   DashboardPlatform,
   TopVideo,
+  TopVideosPage,
+  TopVideosRange,
   PlatformViewsSlice,
+  PlatformVideosSlice,
   ViewDistributionBucket,
 } from "@/lib/community/dashboard-types";
 
@@ -85,6 +89,70 @@ interface ContentPostRow {
 }
 
 /**
+ * Columns every Top-Videos read selects. Shared so the initial-bake query
+ * (`aggregateContent`) and the paginated query (`aggregateTopVideos`) can never
+ * project a different shape and drift apart.
+ */
+const TOP_VIDEOS_SELECT = {
+  platformPostId: true,
+  platform: true,
+  mediaUrl: true,
+  caption: true,
+  viewCount: true,
+  likeCount: true,
+  commentCount: true,
+  postedAt: true,
+  connectedAccount: { select: { userId: true } },
+  unifiedVideoLink: { select: { unifiedVideoId: true } },
+} satisfies Prisma.PlatformPostSelect;
+
+/**
+ * Deterministic physical read order for EVERY Top-Videos query.
+ *
+ * The de-dup loop in {@link rankDedupedVideos} keeps a UnifiedVideo's
+ * representative by replacing only on STRICTLY greater views, so for
+ * cross-platform copies that TIE on views the *first row seen* wins. Postgres
+ * may return equal-view rows in a different physical order each call, which would
+ * (a) pick a different representative and (b) order page 1 differently — so the
+ * INITIAL baked grid (`aggregateContent`) and the first paginated page
+ * (`aggregateTopVideos`, the "Show more" endpoint) could disagree for the same
+ * data. Pinning the SAME order on both paths makes the representative pick and the
+ * page-1 sequence identical and reproducible. The trailing `id` (PlatformPost PK,
+ * globally unique) guarantees a TOTAL order. Mirrors the ranked tie-break in
+ * `rankDedupedVideos` (views desc → postedAt desc → id asc).
+ */
+const TOP_VIDEOS_ORDER_BY: Prisma.PlatformPostOrderByWithRelationInput[] = [
+  { viewCount: "desc" },
+  { postedAt: "desc" },
+  { id: "asc" },
+];
+
+/** Shape of one raw PlatformPost row returned by {@link TOP_VIDEOS_SELECT}. */
+type RawTopVideoRow = Prisma.PlatformPostGetPayload<{
+  select: typeof TOP_VIDEOS_SELECT;
+}>;
+
+/**
+ * Normalize one raw PlatformPost row into a {@link ContentPostRow} (coalescing
+ * null counts to 0, flattening the relations). Shared by both Top-Videos paths so
+ * the projection can't drift.
+ */
+function toContentPostRow(p: RawTopVideoRow): ContentPostRow {
+  return {
+    platformPostId: p.platformPostId,
+    platform: p.platform as DashboardPlatform,
+    mediaUrl: p.mediaUrl,
+    caption: p.caption,
+    viewCount: p.viewCount ?? 0,
+    likeCount: p.likeCount ?? 0,
+    commentCount: p.commentCount ?? 0,
+    postedAt: p.postedAt,
+    creatorId: p.connectedAccount.userId,
+    unifiedVideoId: p.unifiedVideoLink?.unifiedVideoId ?? null,
+  };
+}
+
+/**
  * Build the content/platform bundle (visuals 13–15) for the community leader.
  *
  * - topVideos: PlatformPost across members' connected accounts ordered by
@@ -132,52 +200,42 @@ export async function aggregateContent(
                   : {}),
               },
             },
-            select: {
-              platformPostId: true,
-              platform: true,
-              mediaUrl: true,
-              caption: true,
-              viewCount: true,
-              likeCount: true,
-              commentCount: true,
-              postedAt: true,
-              connectedAccount: { select: { userId: true } },
-              unifiedVideoLink: { select: { unifiedVideoId: true } },
-            },
+            select: TOP_VIDEOS_SELECT,
+            // SAME deterministic order as `aggregateTopVideos` so the INITIAL
+            // baked Top-Videos grid and the first paginated "Show more" page pick
+            // the same representative + order for tied-view cross-posts. See
+            // {@link TOP_VIDEOS_ORDER_BY}. (Harmless for the donut/histogram —
+            // those aggregate order-independently.)
+            orderBy: TOP_VIDEOS_ORDER_BY,
           })
-        ).map((p) => ({
-          platformPostId: p.platformPostId,
-          platform: p.platform as DashboardPlatform,
-          mediaUrl: p.mediaUrl,
-          caption: p.caption,
-          viewCount: p.viewCount ?? 0,
-          likeCount: p.likeCount ?? 0,
-          commentCount: p.commentCount ?? 0,
-          postedAt: p.postedAt,
-          creatorId: p.connectedAccount.userId,
-          unifiedVideoId: p.unifiedVideoLink?.unifiedVideoId ?? null,
-        }));
+        ).map(toContentPostRow);
+
+  const { platformVideos, totalVideosDeduped } = buildPlatformVideos(rows);
 
   return {
     topVideos: buildTopVideos(rows, nameByCreator, topN),
     platformViews: buildPlatformViews(rows),
     viewDistribution: buildViewDistribution(rows),
+    platformVideos,
+    totalVideosDeduped,
   };
 }
 
 /**
- * (13) Top videos by views. Cross-platform copies of one video share a single
- * UnifiedVideo, so we first collapse each `creator::unifiedVideo` group down to
- * its highest-view instance — otherwise a video posted to TikTok + IG + YouTube
- * would occupy up to three "Top videos" slots and the grid would show the same
- * thumbnail repeatedly. Posts with no UnifiedVideo link stay standalone (keyed
- * by their own id). This mirrors the de-dup the hero/trend totals already do.
+ * Collapse cross-platform copies of one video (sharing a UnifiedVideo) down to
+ * their highest-view instance, then sort the survivors by views desc. Posts with
+ * no UnifiedVideo link stay standalone (keyed by their own id). This is the de-dup
+ * the "Top videos" grid needs — otherwise a video posted to TikTok + IG + YouTube
+ * would occupy up to three slots and the grid would repeat the same thumbnail. It
+ * mirrors the de-dup the hero/trend totals already do.
+ *
+ * The tie-break (equal views) is `postedAt` desc then `platformPostId` asc, so the
+ * ordering is STABLE/deterministic — a requirement for correct offset pagination
+ * (an unstable sort could skip or repeat a row across batches).
  */
-function buildTopVideos(
+function rankDedupedVideos(
   rows: readonly ContentPostRow[],
-  nameByCreator: ReadonlyMap<string, string | null>,
-  topN: number,
-): TopVideo[] {
+): ContentPostRow[] {
   const bestByVideo = new Map<string, ContentPostRow>();
   for (const r of rows) {
     const key = r.unifiedVideoId
@@ -187,21 +245,45 @@ function buildTopVideos(
     if (!prev || r.viewCount > prev.viewCount) bestByVideo.set(key, r);
   }
 
-  return [...bestByVideo.values()]
-    .sort((a, b) => b.viewCount - a.viewCount)
+  return [...bestByVideo.values()].sort((a, b) => {
+    if (b.viewCount !== a.viewCount) return b.viewCount - a.viewCount;
+    const at = a.postedAt?.getTime() ?? 0;
+    const bt = b.postedAt?.getTime() ?? 0;
+    if (bt !== at) return bt - at; // newer first on a view tie
+    return a.platformPostId < b.platformPostId ? -1 : 1; // final stable key
+  });
+}
+
+/** Serialize one de-duped row into the client `TopVideo` shape. */
+function toTopVideo(
+  r: ContentPostRow,
+  nameByCreator: ReadonlyMap<string, string | null>,
+): TopVideo {
+  return {
+    platformPostId: r.platformPostId,
+    platform: r.platform,
+    thumbnailUrl: proxiedThumbUrl(r.mediaUrl),
+    caption: r.caption,
+    views: r.viewCount,
+    likes: r.likeCount,
+    comments: r.commentCount,
+    creatorId: r.creatorId,
+    creatorName: nameByCreator.get(r.creatorId) ?? null,
+    postedAt: (r.postedAt ?? new Date(0)).toISOString(),
+  };
+}
+
+/**
+ * (13) Top videos by views — de-duped per UnifiedVideo, capped at `topN`.
+ */
+function buildTopVideos(
+  rows: readonly ContentPostRow[],
+  nameByCreator: ReadonlyMap<string, string | null>,
+  topN: number,
+): TopVideo[] {
+  return rankDedupedVideos(rows)
     .slice(0, Math.max(0, topN))
-    .map((r) => ({
-      platformPostId: r.platformPostId,
-      platform: r.platform,
-      thumbnailUrl: proxiedThumbUrl(r.mediaUrl),
-      caption: r.caption,
-      views: r.viewCount,
-      likes: r.likeCount,
-      comments: r.commentCount,
-      creatorId: r.creatorId,
-      creatorName: nameByCreator.get(r.creatorId) ?? null,
-      postedAt: (r.postedAt ?? new Date(0)).toISOString(),
-    }));
+    .map((r) => toTopVideo(r, nameByCreator));
 }
 
 /** (14) Sum views + count videos per platform; every platform slice present. */
@@ -229,6 +311,66 @@ function buildPlatformViews(rows: readonly ContentPostRow[]): PlatformViewsSlice
   });
 }
 
+/**
+ * Posted-VIDEO COUNT per platform + a de-duped combined total.
+ *
+ * Within a platform a UnifiedVideo is de-duped (the same video re-posted to the
+ * same platform counts once); standalone (un-linked) posts each count once. The
+ * COMBINED total de-dupes across platforms as well — one cross-posted UnifiedVideo
+ * (IG + TikTok + YouTube) is ONE combined video, not three. `pct` is each
+ * platform's share of the (non-deduped-across-platforms) per-platform sum, so the
+ * legend sums to 100% per the platform-split convention used by the views donut.
+ */
+function buildPlatformVideos(rows: readonly ContentPostRow[]): {
+  platformVideos: PlatformVideosSlice[];
+  totalVideosDeduped: number;
+} {
+  // Per-platform de-dup: a UnifiedVideo counts once per platform; standalone posts
+  // each count once. Keyed sets keep the counts idempotent across duplicate rows.
+  const unifiedByPlatform = new Map<DashboardPlatform, Set<string>>();
+  const standaloneByPlatform = new Map<DashboardPlatform, number>();
+  for (const p of PLATFORMS) {
+    unifiedByPlatform.set(p, new Set<string>());
+    standaloneByPlatform.set(p, 0);
+  }
+
+  // Combined de-dup: one cross-posted UnifiedVideo is a single combined video.
+  const globalUnified = new Set<string>();
+  let globalStandalone = 0;
+
+  for (const r of rows) {
+    if (r.unifiedVideoId) {
+      unifiedByPlatform.get(r.platform)?.add(r.unifiedVideoId);
+      globalUnified.add(r.unifiedVideoId);
+    } else {
+      standaloneByPlatform.set(
+        r.platform,
+        (standaloneByPlatform.get(r.platform) ?? 0) + 1,
+      );
+      globalStandalone += 1;
+    }
+  }
+
+  const counts = new Map<DashboardPlatform, number>();
+  let perPlatformSum = 0;
+  for (const p of PLATFORMS) {
+    const c =
+      (unifiedByPlatform.get(p)?.size ?? 0) + (standaloneByPlatform.get(p) ?? 0);
+    counts.set(p, c);
+    perPlatformSum += c;
+  }
+
+  const platformVideos: PlatformVideosSlice[] = PLATFORMS.map((platform) => {
+    const v = counts.get(platform) ?? 0;
+    return { platform, videos: v, pct: pctOf(v, perPlatformSum) };
+  });
+
+  return {
+    platformVideos,
+    totalVideosDeduped: globalUnified.size + globalStandalone,
+  };
+}
+
 /** (15) Count posts into the fixed view buckets; every bucket present at ≥0. */
 function buildViewDistribution(
   rows: readonly ContentPostRow[],
@@ -250,4 +392,152 @@ function buildViewDistribution(
     max: b.max,
     count: counts[i],
   }));
+}
+
+// ───────────────────── TOP VIDEOS · range + pagination ─────────────────────
+
+/** Max de-duped videos returnable in one "Show more" batch (DoS / payload cap). */
+export const TOP_VIDEOS_MAX_LIMIT = 48;
+/** Default batch size when the caller doesn't specify a `limit`. */
+export const TOP_VIDEOS_DEFAULT_LIMIT = 12;
+
+/**
+ * Resolve a {@link TopVideosRange} to an inclusive-start `postedAt` window.
+ *
+ * - `day`/`week`/`month` are TRAILING windows ending at `now` (last 24h / 7d / 30d).
+ * - `all` returns `null` (no `postedAt` filter — every post in scope).
+ * - `custom` uses the explicit `start`/`end` (end is treated as end-of-its-day so a
+ *   single-day custom pick `2026-01-05 → 2026-01-05` includes all of Jan 5). Invalid
+ *   or missing custom bounds fall back to `all` (no window) rather than throwing.
+ *
+ * Boundaries are half-closed `[gte, lte]` against `postedAt`; the caller passes the
+ * resolved `gte`/`lte` straight into the prisma `where`.
+ */
+export function resolveRangeWindow(
+  range: TopVideosRange,
+  opts: { start?: string | null; end?: string | null; now?: Date } = {},
+): { gte?: Date; lte?: Date } {
+  const now = opts.now ?? new Date();
+  const DAY_MS = 24 * 60 * 60 * 1000;
+
+  switch (range) {
+    case "day":
+      return { gte: new Date(now.getTime() - DAY_MS) };
+    case "week":
+      return { gte: new Date(now.getTime() - 7 * DAY_MS) };
+    case "month":
+      return { gte: new Date(now.getTime() - 30 * DAY_MS) };
+    case "all":
+      return {};
+    case "custom": {
+      const start = opts.start ? new Date(opts.start) : null;
+      const end = opts.end ? new Date(opts.end) : null;
+      const gte =
+        start && !Number.isNaN(start.getTime()) ? start : undefined;
+      // Extend an end-of-day so a custom pick is inclusive of its last day.
+      const lte =
+        end && !Number.isNaN(end.getTime())
+          ? new Date(end.getTime() + DAY_MS - 1)
+          : undefined;
+      return { gte, lte };
+    }
+    default:
+      return {};
+  }
+}
+
+/** Inputs for {@link aggregateTopVideos}. */
+export interface TopVideosQuery {
+  range: TopVideosRange;
+  /** ISO date (YYYY-MM-DD or full ISO) — only read when `range === "custom"`. */
+  start?: string | null;
+  end?: string | null;
+  /** 0-based offset into the ranked, de-duped list (the "Show more" cursor). */
+  offset?: number;
+  /** Page size; clamped to `[1, TOP_VIDEOS_MAX_LIMIT]`. */
+  limit?: number;
+  /** Injectable clock for deterministic trailing-window tests. */
+  now?: Date;
+}
+
+/**
+ * Paginated, range-filtered top videos for a brand (visual 13, brand variant).
+ *
+ * Loads the brand's PlatformPosts in the resolved `postedAt` window (brand-scoped
+ * exactly like {@link aggregateContent} — `connectedAccount.campaign.brandId ===
+ * scopeBrandId`, so #244 cross-brand scoping is preserved), de-dupes cross-platform
+ * copies per UnifiedVideo, ranks by views desc (stable tie-break), then returns the
+ * `[offset, offset+limit)` slice plus a `nextOffset` cursor and the de-duped `total`.
+ *
+ * De-dup happens BEFORE the slice (in-memory) because pagination must page over
+ * de-duped *videos*, not raw posts — a raw-row offset would mis-skip cross-posted
+ * copies. The brand scope bounds the row set (one brand's campaign accounts), so the
+ * in-memory pass is safe; mirrors the existing `buildTopVideos` approach.
+ */
+export async function aggregateTopVideos(
+  memberIds: readonly string[],
+  members: ReadonlyArray<{ creatorId: string; name: string | null }>,
+  query: TopVideosQuery,
+  scopeBrandId?: string,
+): Promise<TopVideosPage> {
+  const range = query.range;
+  const offset = Math.max(0, Math.floor(query.offset ?? 0));
+  const limit = Math.min(
+    TOP_VIDEOS_MAX_LIMIT,
+    Math.max(1, Math.floor(query.limit ?? TOP_VIDEOS_DEFAULT_LIMIT)),
+  );
+
+  if (memberIds.length === 0) {
+    return { videos: [], nextOffset: null, total: 0, range };
+  }
+
+  const nameByCreator = new Map<string, string | null>(
+    members.map((m) => [m.creatorId, m.name]),
+  );
+
+  const window = resolveRangeWindow(range, {
+    start: query.start,
+    end: query.end,
+    now: query.now,
+  });
+  const postedAtFilter =
+    window.gte || window.lte
+      ? {
+          postedAt: {
+            ...(window.gte ? { gte: window.gte } : {}),
+            ...(window.lte ? { lte: window.lte } : {}),
+          },
+        }
+      : {};
+
+  const rows: ContentPostRow[] = (
+    await prisma.platformPost.findMany({
+      where: {
+        connectedAccount: {
+          userId: { in: [...memberIds] },
+          disconnectedAt: null,
+          ...(scopeBrandId ? { campaign: { brandId: scopeBrandId } } : {}),
+        },
+        ...postedAtFilter,
+      },
+      select: TOP_VIDEOS_SELECT,
+      // SAME deterministic order as the initial-bake query in `aggregateContent`
+      // (shared {@link TOP_VIDEOS_ORDER_BY}) so the first paginated page matches
+      // the baked grid byte-for-byte, and so offset pagination can't skip/repeat
+      // tied-view videos across "Show more" boundaries.
+      orderBy: TOP_VIDEOS_ORDER_BY,
+    })
+  ).map(toContentPostRow);
+
+  const ranked = rankDedupedVideos(rows);
+  const total = ranked.length;
+  const slice = ranked.slice(offset, offset + limit);
+  const nextOffset = offset + slice.length < total ? offset + slice.length : null;
+
+  return {
+    videos: slice.map((r) => toTopVideo(r, nameByCreator)),
+    nextOffset,
+    total,
+    range,
+  };
 }

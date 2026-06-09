@@ -7,7 +7,9 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
 import { InviteCreatorsCard } from "@/components/brand/InviteCreatorsCard";
-import { CampaignLeaderboard } from "@/components/campaigns/CampaignLeaderboard";
+import { BrandCreatorsLeaderboard } from "@/components/brand/BrandCreatorsLeaderboard";
+import { RemoveCreatorDialog } from "@/components/brand/RemoveCreatorDialog";
+import { useImpersonation } from "@/components/ImpersonationBanner";
 import {
   BrandSectionHeading,
   BrandKpiRow,
@@ -36,19 +38,24 @@ interface CreatorSummary {
 export default function BrandCreatorsPage() {
   const router = useRouter();
   const toast = useToast();
+  const { readOnly } = useImpersonation();
   const [creators, setCreators] = useState<CreatorSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [inviteCode, setInviteCode] = useState<string | null>(null);
-  const [brandCampaignId, setBrandCampaignId] = useState<string | null>(null);
   const [viewingAs, setViewingAs] = useState<string | null>(null);
+  // Remove-creator flow: the creator pending confirmation (or null), and the
+  // creator whose DELETE is currently in flight (drives the row spinner).
+  const [pendingRemove, setPendingRemove] = useState<CreatorSummary | null>(
+    null,
+  );
+  const [removingId, setRemovingId] = useState<string | null>(null);
 
-  // Fetch the brand's campaign (holds the invite code + id for the leaderboard)
+  // Fetch the brand's campaign (holds the invite code for the invite card)
   useEffect(() => {
     fetch("/api/brand/campaign")
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data?.inviteCode) setInviteCode(data.inviteCode);
-        if (data?.id) setBrandCampaignId(data.id);
       })
       .catch(() => {});
   }, []);
@@ -102,6 +109,45 @@ export default function BrandCreatorsPage() {
     [router, toast],
   );
 
+  // Confirm + execute removal. Optimistically drops the creator from the table,
+  // DELETEs the membership, then refetches to reconcile (counts now exclude the
+  // detached accounts). On failure we restore the prior roster.
+  const confirmRemove = useCallback(async () => {
+    if (!pendingRemove) return;
+    if (removingId) return; // a removal is already in flight — ignore re-entry
+    const creator = pendingRemove;
+    const prev = creators;
+    setRemovingId(creator.id);
+    // Optimistic: drop the row immediately.
+    setCreators((cur) => cur.filter((c) => c.id !== creator.id));
+    try {
+      const res = await fetch(`/api/brand/creators/${creator.id}`, {
+        method: "DELETE",
+      });
+      // 404 = the creator was already removed (idempotent — e.g. a duplicate or
+      // concurrent confirm). Treat it as success: keep the optimistic removal,
+      // never roll the row back. Only a real error (500, etc.) rolls back.
+      if (!res.ok && res.status !== 404) {
+        const body = await res
+          .json()
+          .catch(() => ({ error: "Could not remove creator" }));
+        throw new Error(body.error ?? `HTTP ${res.status}`);
+      }
+      toast.success(`${creator.name ?? "Creator"} removed from your roster`);
+      setPendingRemove(null);
+      // Reconcile with the server (detached-account counts, etc.).
+      await loadCreators();
+    } catch (err: unknown) {
+      // Roll back the optimistic removal.
+      setCreators(prev);
+      toast.error(
+        err instanceof Error ? err.message : "Could not remove creator",
+      );
+    } finally {
+      setRemovingId(null);
+    }
+  }, [pendingRemove, removingId, creators, toast, loadCreators]);
+
   const kpis: BrandKpi[] = [
     {
       label: "Total Creators",
@@ -150,112 +196,44 @@ export default function BrandCreatorsPage() {
       {/* Hero KPI row — overall program health is the first thing a brand sees. */}
       <BrandKpiRow kpis={kpis} />
 
-      {/* Program Leaderboard — creators ranked by total views across the
-          program, with full per-creator metrics so it replaces the separate
-          creators table. */}
-      {brandCampaignId && (
+      {/* Creator leaderboard — ONE combined table that merges the old
+          "Program performance" leaderboard and the separate "View as a creator"
+          card. Each row is a creator ranked by total views, with the full
+          per-creator metric columns AND a per-row read-only "View as" action
+          (brand owners and team managers can open a member's dashboard
+          read-only to help them). Rendered whenever creators exist (NOT gated on
+          !loading) so a refetch — e.g. after an invite — keeps the prior roster
+          visible instead of flashing the table away (Bugbot). */}
+      {creators.length > 0 && (
         <section className="space-y-5">
           <BrandSectionHeading
             eyebrow="Leaderboard"
-            title="Program performance"
+            title="Creator performance"
           />
-          <CampaignLeaderboard
-            campaignId={brandCampaignId}
-            creatorDetailHref="/brand/creators/:creatorId"
-            creatorRowDetail="detailed"
+          <BrandCreatorsLeaderboard
+            creators={creators}
+            viewingAs={viewingAs}
+            onViewAs={viewAs}
+            // Hide the destructive Remove action entirely while impersonating
+            // (read-only) — not just disabled.
+            canRemove={!readOnly}
+            onRemove={(id) =>
+              setPendingRemove(creators.find((c) => c.id === id) ?? null)
+            }
+            removingId={removingId}
           />
         </section>
       )}
 
-      {/* View as — per-creator read-only impersonation. Brand owners and team
-          managers can open a member's dashboard read-only to help them. */}
-      {!loading && creators.length > 0 && (
-        <section className="space-y-5">
-          <BrandSectionHeading
-            eyebrow="Support"
-            title="View as a creator"
-          />
-          <GlassCard>
-            <p className="mb-4 text-sm text-themed-muted">
-              Open a member&apos;s dashboard in a read-only session to see exactly
-              what they see — useful for support. You can browse but not change
-              anything; exit anytime from the banner.
-            </p>
-            <div className="overflow-x-auto -mx-6">
-              <table className="w-full min-w-[560px]">
-                <thead>
-                  <tr className="border-b border-themed">
-                    <th className="px-4 py-3 text-left text-xs font-medium text-themed-dim uppercase tracking-wide">
-                      Creator
-                    </th>
-                    <th className="px-4 py-3 text-left text-xs font-medium text-themed-dim uppercase tracking-wide">
-                      Videos
-                    </th>
-                    <th className="px-4 py-3 text-left text-xs font-medium text-themed-dim uppercase tracking-wide">
-                      Views
-                    </th>
-                    <th className="px-4 py-3 text-right text-xs font-medium text-themed-dim uppercase tracking-wide">
-                      Actions
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {creators.map((c) => (
-                    <tr
-                      key={c.id}
-                      className="border-b border-themed last:border-0 hover:bg-[var(--surface-hover)] transition-colors"
-                    >
-                      <td className="px-4 py-3 text-sm">
-                        <div className="flex items-center gap-3">
-                          {c.image ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              src={c.image}
-                              alt={c.name ?? "Creator"}
-                              className="w-8 h-8 rounded-full object-cover"
-                            />
-                          ) : (
-                            <div className="w-8 h-8 rounded-full surface-secondary flex items-center justify-center text-xs font-bold text-themed-muted">
-                              {(c.name ?? c.email ?? "?")[0]?.toUpperCase()}
-                            </div>
-                          )}
-                          <div className="min-w-0">
-                            <span className="block font-medium text-themed truncate">
-                              {c.name ?? "Unknown Creator"}
-                            </span>
-                            <span className="block text-xs text-themed-dim truncate">
-                              {c.email}
-                            </span>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 text-sm text-themed-muted tabular-nums">
-                        {c.videoCount.toLocaleString()}
-                      </td>
-                      <td className="px-4 py-3 text-sm text-themed-muted tabular-nums">
-                        {c.totalViews.toLocaleString()}
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="border border-themed"
-                          isLoading={viewingAs === c.id}
-                          disabled={viewingAs !== null}
-                          onClick={() => viewAs(c.id)}
-                        >
-                          <Eye className="h-3.5 w-3.5 mr-1.5" />
-                          View as
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </GlassCard>
-        </section>
-      )}
+      {/* Remove-creator confirm dialog (shared with the community page). */}
+      <RemoveCreatorDialog
+        open={pendingRemove !== null}
+        creatorName={pendingRemove?.name ?? pendingRemove?.email ?? "this creator"}
+        noun="creator"
+        isRemoving={removingId !== null}
+        onConfirm={confirmRemove}
+        onClose={() => setPendingRemove(null)}
+      />
 
       {/* Invite Creators */}
       <section className="space-y-5">
@@ -267,8 +245,8 @@ export default function BrandCreatorsPage() {
         />
       </section>
 
-      {/* Empty state — the leaderboard handles its own empty copy, but we still
-          show a copy-invite CTA when there are genuinely no creators yet. */}
+      {/* Empty state — shown when there are genuinely no creators yet
+          (the combined leaderboard only renders once at least one exists). */}
       {!loading && creators.length === 0 && (
         <GlassCard>
           <div className="flex flex-col items-center justify-center py-12 text-center">

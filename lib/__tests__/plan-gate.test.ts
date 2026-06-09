@@ -70,18 +70,18 @@ describe("canCreatePost daily plan gate", () => {
     }
   });
 
-  it("blocks a max user's 31st post today", async () => {
+  it("blocks a max user's 26th post today", async () => {
     prismaMock.user.findUnique.mockResolvedValue({
       plan: "MAX",
       trialEndsAt: null,
     });
-    prismaMock.scheduledPost.count.mockResolvedValue(30);
+    prismaMock.scheduledPost.count.mockResolvedValue(25);
 
     const result = await canCreatePost("u1");
 
     expect(result.allowed).toBe(false);
     if (!result.allowed) {
-      expect(result.reason).toContain("Daily post limit reached (30/30)");
+      expect(result.reason).toContain("Daily post limit reached (25/25)");
     }
   });
 

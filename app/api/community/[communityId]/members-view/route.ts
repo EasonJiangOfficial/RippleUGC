@@ -15,12 +15,21 @@
  *    creatorId=sessionUserId)` member of THIS community, else 403. A creator
  *    cannot view a community they don't belong to even by guessing the id.
  *
+ * It ALSO returns a MONEY-FREE dashboard bundle (`dashboard`) — the rich
+ * community visuals a creator may see (hero KPIs · reach/cadence/growth trends ·
+ * roster health · top content), built by {@link buildMemberDashboard}. That
+ * builder mirrors the leader dashboard's NON-MONEY sections and OMITS every
+ * earnings/spend lane (no Earnings KPI, no earnings trend band, no Campaigns
+ * band); `?window=30d|90d` widens the trend series only.
+ *
  * Money is NEVER included — the member-view shapes carry no earnings field by
  * design and no Payment/Decimal/pay-snapshot is read on this path (the route
- * does not import the leader earnings aggregators). See
+ * imports NEITHER the leader earnings aggregators NOR `buildOrgDashboard`; it
+ * uses only money-free aggregators that select no pay column). See
  * docs/plans/community-feature.md.
  */
-import { NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
+import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community/acting-user";
 import { prisma } from "@/lib/prisma";
@@ -29,14 +38,22 @@ import {
   getCommunityMemberIds,
   aggregateMemberLeaderboard,
 } from "@/lib/community/member-view/aggregate";
+import { buildMemberDashboard } from "@/lib/community/member-view/dashboard";
+import type { DashboardWindow } from "@/lib/community/dashboard-types";
 import type { MemberViewResponse } from "@/lib/community/member-view/types";
 
 interface RouteContext {
   params: Promise<{ communityId: string }>;
 }
 
+/**
+ * Trend-series window for the money-free dashboard bundle. Widens the trend
+ * charts only (hero deltas stay fixed at 30d-vs-prior-30d). Unknown → 30d.
+ */
+const windowSchema = z.enum(["30d", "90d"]).catch("30d");
+
 export async function GET(
-  _req: Request,
+  req: NextRequest,
   { params }: RouteContext,
 ): Promise<NextResponse> {
   // 1. Authenticate — caller identity comes from the SESSION, never the client.
@@ -82,6 +99,9 @@ export async function GET(
   }
 
   const communityName = community.brandName ?? community.name ?? "Community";
+  const window: DashboardWindow = windowSchema.parse(
+    req.nextUrl.searchParams.get("window") ?? "30d",
+  );
   const memberIds = await getCommunityMemberIds(communityId);
 
   // Defensive: caller is a member, so there is always ≥1 id — but stay safe.
@@ -93,11 +113,29 @@ export async function GET(
       totalViews: 0,
       viewerRank: null,
       leaderboard: [],
+      dashboard: null,
     };
     return NextResponse.json(empty);
   }
 
   const leaderboard = await aggregateMemberLeaderboard(memberIds, userId);
+
+  // Money-free dashboard bundle scoped to THIS community's members. The
+  // leaderboard rows already carry every member's identity (name + image), so
+  // the dashboard's health/content label maps need no extra `User` query. This
+  // builder NEVER computes or serializes money (see
+  // `lib/community/member-view/dashboard.ts`).
+  const identities = leaderboard.map((r) => ({
+    creatorId: r.creatorId,
+    name: r.name,
+    image: r.image,
+  }));
+  const dashboard = await buildMemberDashboard(
+    communityId,
+    memberIds,
+    identities,
+    window,
+  );
 
   const totalVideos = leaderboard.reduce((sum, r) => sum + r.videoCount, 0);
   const totalViews = leaderboard.reduce((sum, r) => sum + r.totalViews, 0);
@@ -111,6 +149,7 @@ export async function GET(
     totalViews,
     viewerRank,
     leaderboard,
+    dashboard,
   };
 
   return NextResponse.json(response);

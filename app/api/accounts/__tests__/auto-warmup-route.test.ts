@@ -1,10 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
-// Default: warmup feature ON for the happy-path + brand-gate tests. The
-// flag-OFF case re-mocks this locally via vi.doMock + a fresh import.
-vi.mock("@/lib/feature-flags", () => ({ WARMUP_FEATURE_ENABLED: true }));
-
 const mockRequireSession = vi.fn();
 vi.mock("@/lib/session", () => ({
   requireSession: () => mockRequireSession(),
@@ -51,13 +47,6 @@ function req(autoWarmup: boolean): NextRequest {
 
 const params = { params: Promise.resolve({ id: "ca_1" }) };
 
-// A brand-sponsored campaign (brandId set, brand orgType BRAND) — the only
-// shape that should permit ENABLING auto warmup.
-const brandSponsoredCampaign = {
-  brandId: "brand_1",
-  brand: { orgType: "BRAND" },
-};
-
 describe("PATCH /api/accounts/[id]/auto-warmup", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -65,7 +54,6 @@ describe("PATCH /api/accounts/[id]/auto-warmup", () => {
     mockConnectedAccountFindFirst.mockResolvedValue({
       id: "ca_1",
       browserCookies: "{}",
-      campaign: brandSponsoredCampaign,
     });
     mockConnectedAccountUpdate.mockResolvedValue({});
     mockUserFindUnique.mockResolvedValue({ plan: "PRO", trialEndsAt: null });
@@ -73,78 +61,20 @@ describe("PATCH /api/accounts/[id]/auto-warmup", () => {
     mockCanCreateWarmupSession.mockResolvedValue({ allowed: true });
   });
 
-  it("blocks enabling auto warmup when the user is already at the daily session cap", async () => {
-    mockCountWarmupSessionsCreatedToday.mockResolvedValue(10);
-
+  it("refuses to ENABLE auto warmup while the feature is shelved (flag off)", async () => {
+    // WARMUP_FEATURE_ENABLED defaults to false (env unset), so the route
+    // short-circuits any enable request with a 403 before touching the DB or
+    // the daily-cap checks. The feature is disabled end-to-end.
     const res = await PATCH(req(true), params);
     const body = await res.json();
 
-    expect(res.status).toBe(429);
-    expect(body.error).toContain("Daily auto warmup limit reached (10/10)");
+    expect(res.status).toBe(403);
+    expect(body.error).toContain("temporarily unavailable");
+    expect(mockCountWarmupSessionsCreatedToday).not.toHaveBeenCalled();
     expect(mockConnectedAccountUpdate).not.toHaveBeenCalled();
   });
 
-  it("enables auto warmup on a brand-sponsored campaign when below the plan cap", async () => {
-    const res = await PATCH(req(true), params);
-
-    expect(res.status).toBe(200);
-    expect(mockCountWarmupSessionsCreatedToday).toHaveBeenCalledWith("u1");
-    expect(mockConnectedAccountUpdate).toHaveBeenCalledWith({
-      where: { id: "ca_1" },
-      data: { autoWarmup: true },
-    });
-  });
-
-  // ── Brand-only gate ─────────────────────────────────────────────────────────
-
-  it("rejects enabling auto warmup on an own/creator-only campaign (brandId null)", async () => {
-    mockConnectedAccountFindFirst.mockResolvedValue({
-      id: "ca_1",
-      browserCookies: "{}",
-      campaign: { brandId: null, brand: null },
-    });
-
-    const res = await PATCH(req(true), params);
-    const body = await res.json();
-
-    expect(res.status).toBe(409);
-    expect(body.error).toContain("brand-sponsored campaign");
-    expect(mockConnectedAccountUpdate).not.toHaveBeenCalled();
-  });
-
-  it("rejects enabling auto warmup when the account has no campaign", async () => {
-    mockConnectedAccountFindFirst.mockResolvedValue({
-      id: "ca_1",
-      browserCookies: "{}",
-      campaign: null,
-    });
-
-    const res = await PATCH(req(true), params);
-
-    expect(res.status).toBe(409);
-    expect(mockConnectedAccountUpdate).not.toHaveBeenCalled();
-  });
-
-  it("rejects enabling auto warmup on a COMMUNITY org campaign", async () => {
-    mockConnectedAccountFindFirst.mockResolvedValue({
-      id: "ca_1",
-      browserCookies: "{}",
-      campaign: { brandId: "community_1", brand: { orgType: "COMMUNITY" } },
-    });
-
-    const res = await PATCH(req(true), params);
-
-    expect(res.status).toBe(409);
-    expect(mockConnectedAccountUpdate).not.toHaveBeenCalled();
-  });
-
-  it("always allows DISABLING auto warmup, even on a non-brand-sponsored campaign", async () => {
-    mockConnectedAccountFindFirst.mockResolvedValue({
-      id: "ca_1",
-      browserCookies: "{}",
-      campaign: { brandId: null, brand: null },
-    });
-
+  it("still allows DISABLING auto warmup so a previously-enabled account can be cleared", async () => {
     const res = await PATCH(req(false), params);
 
     expect(res.status).toBe(200);
@@ -152,35 +82,5 @@ describe("PATCH /api/accounts/[id]/auto-warmup", () => {
       where: { id: "ca_1" },
       data: { autoWarmup: false },
     });
-  });
-});
-
-// ── Flag OFF: enabling is rejected with 403 regardless of brand-sponsorship ───
-//
-// Re-imports the route with WARMUP_FEATURE_ENABLED mocked false so the global
-// kill-switch is exercised in isolation.
-describe("PATCH /api/accounts/[id]/auto-warmup (WARMUP_FEATURE_ENABLED=false)", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    vi.resetModules();
-    mockRequireSession.mockResolvedValue({ userId: "u1", error: null });
-    mockConnectedAccountFindFirst.mockResolvedValue({
-      id: "ca_1",
-      browserCookies: "{}",
-      campaign: brandSponsoredCampaign,
-    });
-    mockConnectedAccountUpdate.mockResolvedValue({});
-  });
-
-  it("rejects enabling with 403 (kill-switch) even on a brand-sponsored campaign", async () => {
-    vi.doMock("@/lib/feature-flags", () => ({ WARMUP_FEATURE_ENABLED: false }));
-    const { PATCH: PATCH_OFF } = await import(
-      "@/app/api/accounts/[id]/auto-warmup/route"
-    );
-
-    const res = await PATCH_OFF(req(true), params);
-
-    expect(res.status).toBe(403);
-    expect(mockConnectedAccountUpdate).not.toHaveBeenCalled();
   });
 });

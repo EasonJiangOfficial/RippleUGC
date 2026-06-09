@@ -12,7 +12,7 @@ import { uploadBuffer, deleteStorageObject } from "@/lib/storage";
 import { prisma } from "@/lib/prisma";
 import { postQueue, enqueuePostReminder } from "@/lib/queue";
 import type { PublishJobData } from "@/lib/queue";
-import { canCreatePost, incrementPostUsage } from "@/lib/plan";
+import { canCreatePost, incrementPostUsage, requireProUser } from "@/lib/plan";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { isValidYouTubeCategoryId } from "@/lib/youtube/categories";
 import { assertCompleteVideoDownload } from "@/lib/posting/video-download-integrity";
@@ -135,7 +135,11 @@ async function downloadFromDrive(
 }
 
 export async function POST(req: NextRequest) {
-  const { userId, error } = await requireSession();
+  // Google Drive BATCH import is a Pro feature (Free ❌ per docs/maps/plan-gating.md).
+  // The UI greys out the Drive section for Free users, but that's cosmetic —
+  // this server gate is the real enforcement so a Free user can't POST here
+  // directly and bypass the paywall. requireProUser allows PRO|MAX|ADMIN|trial.
+  const { userId, error } = await requireProUser();
   if (error) return error;
 
   const rl = await checkRateLimit(`drive-batch:${userId}`, { maxRequests: 5, windowSec: 3600 });
@@ -275,11 +279,13 @@ export async function POST(req: NextRequest) {
         continue;
       }
 
-      // Verify campaign belongs to user. Select brand fields + approval config
-      // so the Auto Feedback gate can run (brand.orgType REQUIRED — the gate
-      // fails closed without it, see lib/approval/gate.ts).
+      // Verify campaign belongs to user AND is not archived. Archived
+      // campaigns are read-only — a Drive batch import can't post into one.
+      // Select brand fields + approval config so the Auto Feedback gate can
+      // run (brand.orgType REQUIRED — the gate fails closed without it, see
+      // lib/approval/gate.ts).
       const campaign = await prisma.campaign.findFirst({
-        where: { id: file.campaignId, userId: userId! },
+        where: { id: file.campaignId, userId: userId!, archivedAt: null },
         select: {
           id: true,
           brandId: true,
@@ -295,7 +301,7 @@ export async function POST(req: NextRequest) {
           videoId: "",
           postId: "",
           status: "error",
-          error: "Campaign not found.",
+          error: "Campaign not found or is archived.",
         });
         continue;
       }

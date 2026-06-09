@@ -37,6 +37,7 @@
 import axios, { isAxiosError } from "axios";
 import { Prisma, type ConnectedAccount, type Platform } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { meterPostForMePublish } from "@/lib/capacity/instrument";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
 import {
   cutoffDateFor,
@@ -356,6 +357,8 @@ export const postForMeProvider: PostingProvider = {
         `POST_FOR_ME publish returned no post ID: ${JSON.stringify(res.data)}`,
       );
     }
+    // Capacity metering — one publish accepted by PFM. Fire-and-forget.
+    meterPostForMePublish();
     await options.onProviderPostCreated?.(postId);
 
     const platformPostId = await pollPostForMePublish(postId);

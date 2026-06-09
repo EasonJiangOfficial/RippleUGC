@@ -14,6 +14,8 @@
  * the enrichment worker treat a null return as "skip this step".
  */
 
+import { meterOpenAiEmbedding } from "@/lib/capacity/instrument";
+
 export const EMBEDDING_MODEL = "text-embedding-3-small";
 export const EMBEDDING_DIMENSIONS = 1536;
 const OPENAI_BASE = "https://api.openai.com/v1";
@@ -68,5 +70,8 @@ export async function embedText(text: string): Promise<number[] | null> {
       `OpenAI embeddings returned an unexpected vector (len=${vector?.length ?? 0})`,
     );
   }
+  // Capacity metering — approx token usage from the (truncated) input length.
+  // Fire-and-forget, fail-open.
+  meterOpenAiEmbedding(truncated.length);
   return vector;
 }

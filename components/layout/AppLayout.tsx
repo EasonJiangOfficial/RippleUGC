@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Sidebar, SidebarContent } from "./Sidebar";
 import { TrialGate } from "./TrialGate";
+import { ReconcileGate } from "./ReconcileGate";
 import { useSession } from "next-auth/react";
 import { useRouter, usePathname } from "next/navigation";
 import { Spinner } from "@/components/ui/Spinner";
@@ -223,7 +224,9 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
           </div>
           <main className="flex-1 overflow-y-auto relative z-10">
             <div className="mx-auto max-w-[1600px] px-4 sm:px-6 lg:px-10 xl:px-14 2xl:px-20 py-6 lg:py-8 2xl:py-10">
-              <TrialGate>{children}</TrialGate>
+              <TrialGate>
+                <ReconcileGate>{children}</ReconcileGate>
+              </TrialGate>
             </div>
           </main>
         </div>

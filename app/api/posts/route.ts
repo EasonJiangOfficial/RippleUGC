@@ -145,18 +145,6 @@ export async function POST(req: NextRequest) {
   // worker with the user none the wiser (scenarios P0-4).
   const accounts = await prisma.connectedAccount.findMany({
     where: { id: { in: accountIds }, userId: userId!, disconnectedAt: null },
-    // Include the account's campaign + brand orgType so the brand-only warmup
-    // gate (isWarmupEligibleAccount, via shouldScheduleWarmupAtCreation) can
-    // tell a brand-sponsored campaign from an own/community one. Without it the
-    // gate fails closed and no post is ever marked warmup-scheduled.
-    include: {
-      campaign: {
-        select: {
-          brandId: true,
-          brand: { select: { orgType: true } },
-        },
-      },
-    },
   });
   if (accounts.length !== accountIds.length) {
     const foundIds = new Set(accounts.map((a) => a.id));
@@ -168,10 +156,14 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // If campaignId provided, verify it belongs to the user. Widen the select
-  // to load the brand fields + approval config the Auto Feedback gate needs
-  // (brand.orgType is REQUIRED — isBrandSponsoredCampaign fails closed without
-  // it, so omitting it would silently route every post to SCHEDULED).
+  // If campaignId provided, verify it belongs to the user AND is not archived.
+  // Archived campaigns are read-only — they cannot accept new posts. Excluding
+  // archivedAt here means a post can never be scheduled into a soft-archived
+  // (downgrade-dropped) campaign, even if the client still references its id.
+  // Widen the select to load the brand fields + approval config the Auto
+  // Feedback gate needs (brand.orgType is REQUIRED — isBrandSponsoredCampaign
+  // fails closed without it, so omitting it would silently route every post to
+  // SCHEDULED).
   let postCampaign: {
     id: string;
     brandId: string | null;
@@ -182,7 +174,7 @@ export async function POST(req: NextRequest) {
   } | null = null;
   if (campaignId) {
     postCampaign = await prisma.campaign.findFirst({
-      where: { id: campaignId, userId: userId! },
+      where: { id: campaignId, userId: userId!, archivedAt: null },
       select: {
         id: true,
         brandId: true,
@@ -193,7 +185,10 @@ export async function POST(req: NextRequest) {
       },
     });
     if (!postCampaign) {
-      return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+      return NextResponse.json(
+        { error: "Campaign not found or is archived" },
+        { status: 404 },
+      );
     }
   }
 

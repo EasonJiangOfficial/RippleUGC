@@ -9,6 +9,13 @@
 import axios from "axios";
 import { execFile } from "child_process";
 import { getProxyConfig } from "./proxy";
+import {
+  meterRapidApiRequest,
+  captureRapidApiHeaders,
+} from "@/lib/capacity/instrument";
+
+/** Canonical RapidAPI host for the tiktok-api23 integration. */
+const TIKTOK_API23_HOST = "tiktok-api23.p.rapidapi.com";
 
 /** First configured proxy URL (if any) — used by yt-dlp's --proxy flag. */
 function getYtDlpProxyArg(): string[] {
@@ -194,6 +201,7 @@ async function scrapeFromRapidApi(
   };
 
   // Step 1: Resolve username to secUid
+  meterRapidApiRequest("rapidapi:tiktok-api23");
   const infoRes = await axios.get(
     "https://tiktok-api23.p.rapidapi.com/api/user/info",
     {
@@ -202,6 +210,7 @@ async function scrapeFromRapidApi(
       timeout: 15_000,
     }
   );
+  captureRapidApiHeaders(TIKTOK_API23_HOST, infoRes.headers);
 
   const secUid: string | undefined =
     infoRes.data?.userInfo?.user?.secUid;
@@ -210,6 +219,7 @@ async function scrapeFromRapidApi(
   }
 
   // Step 2: Fetch posts using secUid
+  meterRapidApiRequest("rapidapi:tiktok-api23");
   const postsRes = await axios.get(
     "https://tiktok-api23.p.rapidapi.com/api/user/posts",
     {
@@ -222,6 +232,7 @@ async function scrapeFromRapidApi(
       timeout: 20_000,
     }
   );
+  captureRapidApiHeaders(TIKTOK_API23_HOST, postsRes.headers);
 
   const items: any[] = postsRes.data?.data?.itemList ?? [];
   if (items.length === 0) {

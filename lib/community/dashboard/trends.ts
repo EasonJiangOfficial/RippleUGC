@@ -40,6 +40,10 @@ import type {
   HeroKpis,
   KpiDelta,
 } from "@/lib/community/dashboard-types";
+import type {
+  MemberHeroKpis,
+  MemberTrendsData,
+} from "@/lib/community/member-view/dashboard-types";
 
 // ───────────────────────────── date helpers ──────────────────────────────
 
@@ -653,6 +657,209 @@ export async function aggregateHeroKpis(
       videos: makeDelta(current.videos, previous.videos),
       views: makeDelta(current.views, previous.views),
       earnings: makeDelta(current.earnings, previous.earnings),
+    },
+  };
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+//  MONEY-FREE variants for the CREATOR-FACING member view.
+//
+//  These build the SAME views/cadence/new-members series + Members/Videos/Views
+//  hero KPIs as the leader path, but NEVER compute or carry earnings. They are
+//  the hard privacy boundary for the member view: they do NOT call
+//  `buildAccountToCampaign`, `resolvePostPay`, `payForVideo`, or `buildEarnings`,
+//  they SELECT NO pay column from PlatformPost (no `manualEarningsOverride`, no
+//  `excludeFromEarnings` — both irrelevant without pay), and the returned shapes
+//  (`MemberTrendsData` / `MemberHeroKpis`) carry no earnings field BY DESIGN.
+//
+//  They deliberately reuse the existing pure builders (`buildViewsByPlatform`,
+//  `buildCadence`, `buildNewMembers`) + the date/delta helpers so the member
+//  view's reach/growth numbers reconcile exactly with the leader dashboard.
+// ════════════════════════════════════════════════════════════════════════════
+
+/**
+ * MONEY-FREE PlatformPost row for the member-view trends/hero. Carries ONLY the
+ * view/platform/day fields the views + cadence series need (plus the unified
+ * link for de-duped video counts). No pay column is ever selected.
+ */
+interface MoneyFreePostRow {
+  viewCount: number | null;
+  platform: DashboardPlatform;
+  postedAt: Date | null;
+  connectedAccount: { userId: string };
+  unifiedVideoLink: { unifiedVideoId: string } | null;
+}
+
+/**
+ * Fetch in-window PlatformPosts across the members' connected accounts WITHOUT
+ * any pay column. `since` bounds the window (omit for all-time). Mirrors the
+ * leader fetch's account filter (`disconnectedAt: null`) so reach reconciles.
+ */
+async function fetchMoneyFreePosts(
+  memberIds: readonly string[],
+  since?: Date,
+): Promise<MoneyFreePostRow[]> {
+  if (memberIds.length === 0) return [];
+  const posts = await prisma.platformPost.findMany({
+    where: {
+      connectedAccount: {
+        userId: { in: [...memberIds] },
+        disconnectedAt: null,
+      },
+      ...(since ? { postedAt: { gte: since } } : {}),
+    },
+    select: {
+      viewCount: true,
+      platform: true,
+      postedAt: true,
+      connectedAccount: { select: { userId: true } },
+      unifiedVideoLink: { select: { unifiedVideoId: true } },
+    },
+  });
+  return posts as unknown as MoneyFreePostRow[];
+}
+
+/**
+ * MONEY-FREE per-period rollup: total-reach views + de-duped video count for
+ * posts whose `postedAt` falls in [start, end). Mirrors the views/video half of
+ * the leader `periodTotals` (a cross-posted UnifiedVideo counts once; standalone
+ * posts count individually; views are total reach across every post) — but it
+ * computes NO pay.
+ */
+function moneyFreePeriodTotals(
+  posts: readonly MoneyFreePostRow[],
+  start: Date,
+  end: Date,
+): { videos: number; views: number } {
+  const videoGroups = new Set<string>(); // `${userId}::${uvId}`
+  let standaloneVideoCount = 0;
+  let totalViews = 0;
+  for (const p of posts) {
+    if (!p.postedAt) continue;
+    if (p.postedAt < start || p.postedAt >= end) continue;
+    totalViews += p.viewCount ?? 0;
+    const uvId = p.unifiedVideoLink?.unifiedVideoId ?? null;
+    if (uvId) videoGroups.add(`${p.connectedAccount.userId}::${uvId}`);
+    else standaloneVideoCount += 1;
+  }
+  return { videos: standaloneVideoCount + videoGroups.size, views: totalViews };
+}
+
+/**
+ * MONEY-FREE ALL-TIME rollup: total-reach views + de-duped video count across
+ * EVERY post — including posts with a null `postedAt`. This deliberately does
+ * NOT filter on `postedAt`, so it counts the SAME set the leaderboard counts
+ * (`aggregateMemberViewStats` + the per-member post scan both include
+ * null-dated posts for all-time totals). The windowed
+ * {@link moneyFreePeriodTotals} still requires `postedAt` because a null-dated
+ * post cannot be placed in a time window — but the hero headline must match the
+ * leaderboard sum, so the all-time totals include them here.
+ */
+function moneyFreeAllTimeTotals(
+  posts: readonly MoneyFreePostRow[],
+): { videos: number; views: number } {
+  const videoGroups = new Set<string>(); // `${userId}::${uvId}`
+  let standaloneVideoCount = 0;
+  let totalViews = 0;
+  for (const p of posts) {
+    totalViews += p.viewCount ?? 0;
+    const uvId = p.unifiedVideoLink?.unifiedVideoId ?? null;
+    if (uvId) videoGroups.add(`${p.connectedAccount.userId}::${uvId}`);
+    else standaloneVideoCount += 1;
+  }
+  return { videos: standaloneVideoCount + videoGroups.size, views: totalViews };
+}
+
+/**
+ * MONEY-FREE trends (visuals 1, 2, 4) for the member view: views-by-platform,
+ * posting cadence, and new-members over the window. The leader's earnings band
+ * (visual 3) is OMITTED — no pay is read or computed. Reuses the leader's pure
+ * series builders so the numbers reconcile.
+ */
+export async function aggregateMemberTrends(
+  memberIds: readonly string[],
+  window: DashboardWindow,
+  communityId: string,
+): Promise<MemberTrendsData> {
+  const days = windowDays(window);
+  const start = startOfWindow(days);
+  const dayKeys = dayKeysInWindow(start);
+
+  const [posts, newMembers] = await Promise.all([
+    fetchMoneyFreePosts(memberIds, start),
+    buildNewMembers(communityId, start, dayKeys),
+  ]);
+
+  return {
+    window,
+    viewsByPlatform: buildViewsByPlatform(
+      posts as unknown as PlatformPostRow[],
+      dayKeys,
+    ),
+    cadence: buildCadence(posts as unknown as PlatformPostRow[], dayKeys),
+    newMembers,
+  };
+}
+
+/**
+ * MONEY-FREE hero KPIs (visual 16) for the member view: all-time Members /
+ * Videos / Views totals + a trailing-30d-vs-prior-30d delta on each. The
+ * leader's Earnings KPI is OMITTED — no pay column is selected, no pay is ever
+ * computed. Reach + video counts reconcile with the leader hero (same de-dup,
+ * same total-reach basis).
+ *
+ * The all-time Views/Videos headline counts EVERY post — including ones with a
+ * null `postedAt` — so it equals the leaderboard sum for the same member
+ * (`aggregateMemberLeaderboard` / `aggregateMemberViewStats` also count
+ * null-dated posts for all-time totals). Only the trailing-30d deltas require a
+ * `postedAt` (a null-dated post cannot be bucketed into a time window).
+ */
+export async function aggregateMemberHeroKpis(
+  memberIds: readonly string[],
+  communityId: string,
+): Promise<MemberHeroKpis> {
+  const now = new Date();
+  const start30 = utcDaysAgo(30);
+  const start60 = utcDaysAgo(60);
+
+  const [allPosts, recentPosts, memberships] = await Promise.all([
+    fetchMoneyFreePosts(memberIds),
+    fetchMoneyFreePosts(memberIds, start60),
+    prisma.brandMembership.findMany({
+      where: { brandId: communityId },
+      select: { joinedAt: true },
+    }),
+  ]);
+
+  // All-time totals (de-duped across the entire set). Counts EVERY post,
+  // including null-`postedAt` ones, so the hero Views/Videos headline equals
+  // the leaderboard sum for the same member (the leaderboard's
+  // `aggregateMemberViewStats` + per-member scan both count null-dated posts
+  // for all-time totals).
+  const allTime = moneyFreeAllTimeTotals(allPosts);
+
+  // Members.
+  const totalMembers = memberships.length;
+  let membersCurrent = 0;
+  let membersPrevious = 0;
+  for (const m of memberships) {
+    if (!m.joinedAt) continue;
+    if (m.joinedAt >= start30 && m.joinedAt < now) membersCurrent += 1;
+    else if (m.joinedAt >= start60 && m.joinedAt < start30) membersPrevious += 1;
+  }
+
+  // Videos / views deltas over current vs prior 30d.
+  const current = moneyFreePeriodTotals(recentPosts, start30, now);
+  const previous = moneyFreePeriodTotals(recentPosts, start60, start30);
+
+  return {
+    totalMembers,
+    totalVideos: allTime.videos,
+    totalViews: allTime.views,
+    deltas: {
+      members: makeDelta(membersCurrent, membersPrevious),
+      videos: makeDelta(current.videos, previous.videos),
+      views: makeDelta(current.views, previous.views),
     },
   };
 }

@@ -121,9 +121,13 @@ export async function POST(req: NextRequest) {
   const { name, description, color, paymentPerVideo, viewBonuses } =
     parsed.data;
 
-  // Check for duplicate campaign name under this brand
-  const existing = await prisma.campaign.findUnique({
-    where: { userId_name: { userId: userId!, name } },
+  // Check for duplicate campaign name under this brand. Only ACTIVE campaigns
+  // collide — soft-archived ones are hidden and excluded from the cap, so their
+  // name is free to reuse (mirrors the partial unique on (userId, name) WHERE
+  // archivedAt IS NULL).
+  const existing = await prisma.campaign.findFirst({
+    where: { userId: userId!, name, archivedAt: null },
+    select: { id: true },
   });
   if (existing) {
     return NextResponse.json(

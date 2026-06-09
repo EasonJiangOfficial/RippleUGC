@@ -114,7 +114,7 @@ const TikTokIcon = ({ className }: { className?: string }) => (
 const CustomTooltip = ({ active, payload, label }: any) => {
   if (!active || !payload?.length) return null;
   return (
-    <div className="bg-white/95 dark:bg-[var(--background)]/95 border border-themed rounded-xl p-3 text-sm shadow-xl">
+    <div className="bg-white/95 dark:bg-[var(--background)] border border-themed rounded-xl p-3 text-sm shadow-xl">
       <p className="text-themed-muted mb-2 text-xs">{label}</p>
       {payload.map((entry: any) => (
         <div key={entry.name} className="flex items-center gap-2">
@@ -720,7 +720,6 @@ export default function FinancesPage() {
               max={customEnd || undefined}
               placeholder="Start date"
               size="sm"
-              theme="light"
               dateOnly
               allowPast
             />
@@ -731,7 +730,6 @@ export default function FinancesPage() {
               min={customStart || undefined}
               placeholder="End date"
               size="sm"
-              theme="light"
               dateOnly
               allowPast
             />

@@ -70,7 +70,6 @@ import { precondition } from "@/lib/guards";
 import { verifyTargetCampaignIntact } from "@/lib/publish-guard";
 import {
   isWarmupEligibleAccount,
-  isBrandSponsoredCampaign,
   shouldEnqueueWarmupAtPublish,
 } from "@/lib/posts/warmup-gate";
 import { postNeedsApproval } from "@/lib/approval/gate";
@@ -125,6 +124,8 @@ import {
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { runAlertCleanup } from "@/lib/alerts/cleanup";
+import { runHealthAlertDigest } from "@/lib/health/digest";
+import { runCapacityCheck } from "@/lib/capacity/run";
 // Side-effect import — registers the fetch-example-video BullMQ worker.
 import "./example-video";
 // Side-effect imports — Inspiration Creators v2: continuous trend ingestion +
@@ -306,24 +307,7 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
       where: { id: scheduledPostId },
       include: {
         video: true,
-        // connectedAccount.campaign.brand.orgType is needed so the
-        // brand-only warmup gate (isWarmupEligibleAccount) can tell a
-        // brand-sponsored campaign from an own/community one. Without the
-        // relation loaded the gate fails closed and no warmup is enqueued.
-        targets: {
-          include: {
-            connectedAccount: {
-              include: {
-                campaign: {
-                  select: {
-                    brandId: true,
-                    brand: { select: { orgType: true } },
-                  },
-                },
-              },
-            },
-          },
-        },
+        targets: { include: { connectedAccount: true } },
         // adminRole is needed to enforce provider eligibility at publish
         // time — a demoted reviewer must not keep publishing through a
         // direct (unapproved) Meta/TikTok/YouTube app (cross-feature P0-3).
@@ -448,12 +432,6 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
     //
     // jobIds are postId-scoped (`warmup-pre-<postId>-<accountId>`) so
     // cancelWarmupJobs(postId) removes exactly these jobs.
-    // Brand-only: isWarmupEligibleAccount requires each candidate to be on a
-    // brand-sponsored campaign (loaded via connectedAccount.campaign.brand
-    // above). An own-campaign / community account with a stale autoWarmup=true
-    // is filtered out here — defense-in-depth against a toggle that slipped
-    // through before the brand gate, or a campaign that changed brand after the
-    // toggle was set.
     const warmupCandidates = post.targets.map((t) => t.connectedAccount);
     const warmupAccounts = shouldEnqueueWarmupAtPublish(
       post.warmupScheduled,
@@ -1558,26 +1536,8 @@ const engagementWorker = new Worker<EngagementJobData>(
     // Fetch browser cookies for this account
     const account = await prisma.connectedAccount.findUnique({
       where: { id: connectedAccountId },
-      select: {
-        browserCookies: true,
-        cookieExpiresAt: true,
-        campaign: { select: { brandId: true, brand: { select: { orgType: true } } } },
-      },
+      select: { browserCookies: true, cookieExpiresAt: true },
     });
-
-    // Brand-sponsored gate (defense-in-depth): never run an engagement session
-    // for an account not on a brand-sponsored campaign — a stale or directly
-    // enqueued job for an own/community-campaign account must not warm up (Codex).
-    if (!isBrandSponsoredCampaign(account?.campaign)) {
-      console.log(
-        `[engagement-worker] @${username} not on a brand-sponsored campaign — skipping`
-      );
-      await prisma.engagementSession.update({
-        where: { id: sessionId },
-        data: { status: "SKIPPED" },
-      });
-      return;
-    }
 
     let cookies: Array<{ name: string; value: string; domain: string; path: string }> | undefined;
 
@@ -2000,6 +1960,82 @@ cron.schedule("0 5 * * *", () => {
   });
 });
 
+// ─── System-health alert digest — runs every 10 min (Feature A) ────────────
+// Emails admins about NEW/reopened ERROR+CRITICAL SystemAlerts. CRITICALs go
+// out immediately on their own path; ERRORs are batched into a per-10-min
+// digest. All sends are deduped via the EmailOutbox messageKey so repeats and
+// replica races never double-send. The cron body itself is in lib/health/digest.ts.
+
+cron.schedule("*/10 * * * *", () => {
+  // 5 min TTL — well under the 10-min cadence.
+  void safeWithCronLock("health-alert-digest", 5 * 60 * 1000, async () => {
+    const start = Date.now();
+    try {
+      const r = await runHealthAlertDigest();
+      await heartbeat(
+        "health-alert-digest",
+        "ok",
+        `${r.criticalAlerts} crit (${r.criticalSent} paged), ${r.errorAlerts} err${r.digestSent ? " (digest sent)" : ""}`,
+        Date.now() - start,
+      );
+    } catch (err) {
+      console.error("[cron] Health alert digest error:", err);
+      await heartbeat(
+        "health-alert-digest",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_HEALTH_ALERT_DIGEST,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+});
+
+// ─── Provider capacity check — runs daily at 07:00 UTC (Feature B) ──────────
+// Collects usage per provider (DB size, Redis memory, Resend sends, RapidAPI /
+// PFM / OpenAI counters), compares to each configured limit, and emails the
+// admins a warning when anything is at/near capacity (with projected runway).
+// Graceful degradation: an unreadable metric → "unknown", never a false 0/ok.
+// Writes a daily UsageSnapshot row for the runway slope. Body in lib/capacity/run.ts.
+
+cron.schedule("0 7 * * *", () => {
+  // 10 min TTL — read-heavy but quick; daily run never overruns.
+  void safeWithCronLock("capacity-check", 10 * 60 * 1000, async () => {
+    console.log("[cron] Running provider capacity check...");
+    const start = Date.now();
+    try {
+      const r = await runCapacityCheck();
+      await heartbeat(
+        "capacity-check",
+        "ok",
+        `${r.crit} crit / ${r.warn} warn / ${r.unknown} unknown${r.emailed ? " (emailed)" : ""}`,
+        Date.now() - start,
+      );
+    } catch (err) {
+      console.error("[cron] Capacity check error:", err);
+      await heartbeat(
+        "capacity-check",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_CAPACITY_CHECK,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+});
+
 // ─── Heartbeat-staleness check — runs every 15 min (post-mortem #19) ───────
 // Walks every service's heartbeat and files a CRITICAL alert if any
 // service's lastRunAt is older than its expected cadence. Catches the
@@ -2170,7 +2206,13 @@ const driveWatchWorker = new Worker(
     console.log("[drive-watch] Polling all active watch folders...");
 
     const folders = await prisma.driveWatchFolder.findMany({
-      where: { isActive: true },
+      // Skip folders whose campaign is soft-archived: an archived campaign is
+      // excluded from the plan cap and cannot accept new posts, so the poller
+      // must never auto-import into it (those scheduledPosts would bypass the
+      // cap and undermine downgrade reconcile). Archiving also pauses folders
+      // (isActive=false) as the primary guard; this campaign filter is the
+      // defense-in-depth backstop for any folder left active.
+      where: { isActive: true, campaign: { archivedAt: null } },
       include: {
         // Include the brand.orgType relation alongside all campaign scalars so
         // the Auto Feedback gate (postNeedsApproval → isBrandSponsoredCampaign)
@@ -2303,6 +2345,15 @@ async function processDriveWatchFolder(
   folder: DriveWatchFolderWithRelations
 ): Promise<void> {
   const label = `[drive-watch] [${folder.folderName}]`;
+
+  // 0. Never import into a soft-archived campaign. The poll query already
+  // filters these out, but guard here too (defense-in-depth) so a direct call
+  // or a campaign archived mid-poll can never create scheduledPosts that
+  // bypass the plan cap and undermine downgrade reconcile.
+  if (folder.campaign.archivedAt) {
+    console.log(`${label} Campaign is archived — skipping import`);
+    return;
+  }
 
   // 1. Get a valid access token. Fast-skip folders that were never connected;
   // getValidDriveAccessToken handles freshness + single-flight refresh (and

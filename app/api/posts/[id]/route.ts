@@ -805,10 +805,14 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   }
 
   // Validate campaign ownership if reassigning. nextCampaignId === null
-  // means "detach"; that needs no ownership check.
+  // means "detach"; that needs no ownership check. archivedAt: null is
+  // required so a post can never be reassigned INTO a soft-archived
+  // campaign — archived campaigns are excluded from the plan count, so
+  // accepting posts there would let a downgraded user schedule outside
+  // their limit. Matches the create-path gate in posts/route.ts.
   if (nextCampaignId) {
     const campaign = await prisma.campaign.findFirst({
-      where: { id: nextCampaignId, userId: userId! },
+      where: { id: nextCampaignId, userId: userId!, archivedAt: null },
       select: { id: true },
     });
     if (!campaign) {
@@ -835,8 +839,24 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     (nextStatus === "SCHEDULED" &&
       !isReschedule &&
       nextStatus !== post.status);
+  // Bugbot (HIGH — "Campaign move bypasses approval"): the re-hold gate above
+  // only fires on a FAILED reschedule or an explicit → SCHEDULED re-queue. But
+  // a creator can also PATCH `campaignId` to MOVE an already-SCHEDULED post
+  // onto a brand campaign that force-enables approval WITHOUT touching status
+  // or scheduledAt. Without this branch the post stays SCHEDULED, its existing
+  // publish job keeps running, and it publishes past the brand's gate. Treat a
+  // campaign change on a holdable post as a re-hold trigger too. PENDING_APPROVAL
+  // is included because a held post re-pointed at another approval campaign must
+  // stay held (and re-notify the new destination). Only an actual campaign
+  // change counts — `nextCampaignId === post.campaignId` is a no-op, and a
+  // detach (`null`) drops the post out of every campaign so it can't be held.
+  const isCampaignMoveWhileHoldable =
+    nextCampaignId !== undefined &&
+    nextCampaignId !== null &&
+    nextCampaignId !== post.campaignId &&
+    (post.status === "SCHEDULED" || post.status === "PENDING_APPROVAL");
   let reHoldForApproval = false;
-  if (isRequeueToScheduled) {
+  if (isRequeueToScheduled || isCampaignMoveWhileHoldable) {
     const finalCampaignId =
       nextCampaignId !== undefined ? nextCampaignId : post.campaignId;
     if (finalCampaignId) {
@@ -913,6 +933,15 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       // PENDING_APPROVAL (requeueStatus) instead of SCHEDULED — the worker never
       // publishes it; only the brand's /approve releases it.
       ...(isReschedule ? { status: requeueStatus } : {}),
+      // Bugbot re-hold: a bare campaign MOVE (no status change, no reschedule)
+      // onto an approval-required brand campaign must flip the post to
+      // PENDING_APPROVAL so its existing publish job is cancelled below and the
+      // worker never claims it. The two status writes above don't cover this
+      // path (nextStatus is unchanged / undefined and isReschedule is false), so
+      // pin it explicitly when isCampaignMoveWhileHoldable drove the re-hold.
+      ...(isCampaignMoveWhileHoldable && reHoldForApproval && !isReschedule
+        ? { status: "PENDING_APPROVAL" as PostStatus }
+        : {}),
     },
   });
 
@@ -1321,9 +1350,6 @@ export async function PATCH(req: NextRequest, { params }: Params) {
             autoWarmup: true,
             browserCookies: { not: null },
             platform: { in: ["INSTAGRAM", "TIKTOK"] },
-            // Brand-sponsored only: a reschedule must not keep warmup alive for
-            // an own/community-campaign account (Codex).
-            campaign: { brandId: { not: null }, brand: { orgType: { not: "COMMUNITY" } } },
           },
         },
       });

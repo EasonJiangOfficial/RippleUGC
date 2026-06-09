@@ -5,7 +5,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { requireSession } from "@/lib/session";
+import { requireProUser } from "@/lib/plan";
 import { isVideoFile } from "@/lib/drive/video-file";
 
 const schema = z.object({
@@ -33,7 +33,9 @@ function extractFolderId(url: string): string | null {
 }
 
 export async function POST(req: NextRequest) {
-  const { error } = await requireSession();
+  // Drive folder scanning feeds the Pro-only batch importer — gate it Pro so a
+  // Free user can't enumerate a Drive folder to drive the batch flow.
+  const { error } = await requireProUser();
   if (error) return error;
 
   const apiKey = process.env.GOOGLE_API_KEY;
