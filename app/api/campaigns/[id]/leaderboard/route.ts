@@ -98,7 +98,7 @@ export async function GET(
   let isParticipant = isOwner || isBrand;
   if (!isParticipant) {
     const account = await prisma.connectedAccount.findFirst({
-      where: { campaignId, userId },
+      where: { campaignId, userId, disconnectedAt: null },
       select: { id: true },
     });
     isParticipant = account != null;
@@ -108,6 +108,27 @@ export async function GET(
       { error: "You are not a participant in this campaign" },
       { status: 403 },
     );
+  }
+
+  // Impersonation scope (Codex): a brand/community admin "viewing as" a creator
+  // may only see boards for campaigns THEIR OWN org controls — never another
+  // brand's campaign the shared creator happens to also be on. Validate the
+  // SESSION user (the impersonator) owns/manages this campaign's brand.
+  if (acting.impersonating) {
+    const sessionControlsCampaign =
+      campaign.userId === sessionUserId ||
+      campaign.brandId === sessionUserId ||
+      (campaign.brandId != null &&
+        (await prisma.brandTeamMember.findFirst({
+          where: { brandId: campaign.brandId, userId: sessionUserId },
+          select: { id: true },
+        })) != null);
+    if (!sessionControlsCampaign) {
+      return NextResponse.json(
+        { error: "Not authorized for this campaign" },
+        { status: 403 },
+      );
+    }
   }
 
   // 4. ELIGIBILITY — only brand-sponsored campaigns get a peer board. Own /
