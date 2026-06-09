@@ -30,6 +30,10 @@ interface FolderPlatformDefaults {
   tiktokAllowStitch: boolean;
   tiktokIsBrandOrganic: boolean;
   tiktokIsBrandedContent: boolean;
+  // Instagram Trial Reel default — null = normal reels. Unlike the
+  // TikTok/YouTube fields above, null never causes the account to be
+  // skipped (IG has no required per-post settings).
+  igTrialReelType: string | null;
 }
 
 type PostTargetData = {
@@ -44,6 +48,7 @@ type PostTargetData = {
   youtubePrivacy?: string;
   youtubeCategoryId?: string;
   youtubeMadeForKids?: boolean;
+  igTrialReelType?: string;
 };
 
 type BuildResult =
@@ -102,8 +107,19 @@ function buildDrivePostTargets(
         tiktokIsBrandOrganic: folder.tiktokIsBrandOrganic,
         tiktokIsBrandedContent: folder.tiktokIsBrandedContent,
       });
+    } else if (account.platform === "INSTAGRAM") {
+      // Instagram is never skipped — but the folder's Trial Reel default
+      // (when set) is stamped onto the target so the publish dispatch sends
+      // PFM the trial_reel_type. Null default = a plain target, identical to
+      // pre-feature behavior.
+      targets.push({
+        connectedAccountId: account.id,
+        ...(folder.igTrialReelType
+          ? { igTrialReelType: folder.igTrialReelType }
+          : {}),
+      });
     } else {
-      // Instagram + other platforms need no extra fields
+      // Facebook + other platforms need no extra fields
       targets.push({ connectedAccountId: account.id });
     }
   }
@@ -135,6 +151,7 @@ function folderWithAll(): FolderPlatformDefaults {
     tiktokAllowStitch: false,
     tiktokIsBrandOrganic: false,
     tiktokIsBrandedContent: false,
+    igTrialReelType: "manual",
   };
 }
 
@@ -149,6 +166,7 @@ function folderEmpty(): FolderPlatformDefaults {
     tiktokAllowStitch: false,
     tiktokIsBrandOrganic: false,
     tiktokIsBrandedContent: false,
+    igTrialReelType: null,
   };
 }
 
@@ -175,6 +193,87 @@ describe("buildDrivePostTargets — Instagram", () => {
     expect(result.kind).toBe("ok");
     if (result.kind !== "ok") return;
     expect(result.targets).toHaveLength(2);
+  });
+});
+
+// ─── Instagram Trial Reel default ─────────────────────────────────────────────
+
+describe("buildDrivePostTargets — Instagram Trial Reel folder default", () => {
+  it("stamps the folder's 'manual' default onto the IG target", () => {
+    const accounts = [makeAccount({ platform: "INSTAGRAM", id: "ig-1" })];
+    const folder = { ...folderEmpty(), igTrialReelType: "manual" };
+    const result = buildDrivePostTargets(accounts, folder, "post-1", "SCHEDULED");
+    expect(result.kind).toBe("ok");
+    if (result.kind !== "ok") return;
+    expect(result.targets[0].igTrialReelType).toBe("manual");
+  });
+
+  it("stamps the folder's 'performance' default onto the IG target", () => {
+    const accounts = [makeAccount({ platform: "INSTAGRAM", id: "ig-1" })];
+    const folder = { ...folderEmpty(), igTrialReelType: "performance" };
+    const result = buildDrivePostTargets(accounts, folder, "post-1", "SCHEDULED");
+    expect(result.kind).toBe("ok");
+    if (result.kind !== "ok") return;
+    expect(result.targets[0].igTrialReelType).toBe("performance");
+  });
+
+  it("leaves igTrialReelType unset when the folder default is null (normal reel)", () => {
+    const accounts = [makeAccount({ platform: "INSTAGRAM", id: "ig-1" })];
+    const result = buildDrivePostTargets(accounts, folderEmpty(), "post-1", "SCHEDULED");
+    expect(result.kind).toBe("ok");
+    if (result.kind !== "ok") return;
+    expect(result.targets[0].igTrialReelType).toBeUndefined();
+    // The key must be absent entirely (not present-with-undefined) so the
+    // createMany row matches the pre-feature shape byte-for-byte.
+    expect("igTrialReelType" in result.targets[0]).toBe(false);
+  });
+
+  it("a null folder default never skips the IG account (unlike TikTok/YouTube)", () => {
+    const accounts = [makeAccount({ platform: "INSTAGRAM", id: "ig-1" })];
+    const result = buildDrivePostTargets(accounts, folderEmpty(), "post-1", "SCHEDULED");
+    expect(result.kind).toBe("ok");
+    if (result.kind !== "ok") return;
+    expect(result.targets).toHaveLength(1);
+  });
+
+  it("does NOT stamp igTrialReelType on TikTok or YouTube targets", () => {
+    const accounts = [
+      makeAccount({ id: "tt-1", platform: "TIKTOK" }),
+      makeAccount({ id: "yt-1", platform: "YOUTUBE" }),
+    ];
+    // Folder carries an IG default — non-IG targets must not pick it up.
+    const result = buildDrivePostTargets(accounts, folderWithAll(), "post-1", "SCHEDULED");
+    expect(result.kind).toBe("ok");
+    if (result.kind !== "ok") return;
+    expect(result.targets).toHaveLength(2);
+    for (const t of result.targets) {
+      expect(t.igTrialReelType).toBeUndefined();
+    }
+  });
+
+  it("does NOT stamp igTrialReelType on Facebook targets (plain target)", () => {
+    const accounts = [makeAccount({ id: "fb-1", platform: "FACEBOOK" })];
+    const result = buildDrivePostTargets(accounts, folderWithAll(), "post-1", "SCHEDULED");
+    expect(result.kind).toBe("ok");
+    if (result.kind !== "ok") return;
+    expect(result.targets[0].igTrialReelType).toBeUndefined();
+  });
+
+  it("stamps the default per IG account in a mixed-platform folder", () => {
+    const accounts = [
+      makeAccount({ id: "ig-1", platform: "INSTAGRAM" }),
+      makeAccount({ id: "ig-2", platform: "INSTAGRAM" }),
+      makeAccount({ id: "tt-1", platform: "TIKTOK" }),
+    ];
+    const folder = { ...folderWithAll(), igTrialReelType: "performance" };
+    const result = buildDrivePostTargets(accounts, folder, "post-1", "SCHEDULED");
+    expect(result.kind).toBe("ok");
+    if (result.kind !== "ok") return;
+    const ig = result.targets.filter((t) => t.connectedAccountId.startsWith("ig-"));
+    expect(ig).toHaveLength(2);
+    for (const t of ig) expect(t.igTrialReelType).toBe("performance");
+    const tt = result.targets.find((t) => t.connectedAccountId === "tt-1");
+    expect(tt?.igTrialReelType).toBeUndefined();
   });
 });
 

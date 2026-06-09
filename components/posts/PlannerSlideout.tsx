@@ -62,6 +62,7 @@ import {
   DEFAULT_INSTAGRAM_SETTINGS,
   shouldShowInstagramSettings,
   type InstagramSettings,
+  type IgTrialReelType,
 } from "@/components/posts/InstagramPostSettings";
 import { canPostForUser, YOUTUBE_ENABLED } from "@/lib/feature-flags";
 // Communities (brand orgType === "COMMUNITY") are metrics-only — a creator
@@ -180,6 +181,10 @@ interface ExistingPost {
     tiktokAllowStitch: boolean;
     tiktokIsBrandOrganic: boolean;
     tiktokIsBrandedContent: boolean;
+    // Per-target Instagram Trial Reel type (also a raw PostTarget column).
+    // null = normal reel; "manual" | "performance" = publish as a Trial Reel
+    // with that graduation strategy. Hydrates the edit form below.
+    igTrialReelType: IgTrialReelType | null;
   }>;
   totalViews: number;
   revenue: { base: number; bonus: number; total: number } | null;
@@ -284,6 +289,36 @@ function tiktokSummaryLine(t: {
   return parts.join(" · ");
 }
 
+/**
+ * Map a PostTarget's stored Instagram column onto the UI's InstagramSettings
+ * shape for the edit form. The DB stores a single nullable type — the UI's
+ * `trialReel` toggle is derived (on iff a type is set), and a null column
+ * keeps "manual" as the inert strategy default so flipping the toggle on
+ * starts from the safe choice. Mirrors tiktokSettingsFromTarget above.
+ */
+function instagramSettingsFromTarget(t: {
+  igTrialReelType: IgTrialReelType | null;
+}): InstagramSettings {
+  return {
+    trialReel: !!t.igTrialReelType,
+    trialReelType: t.igTrialReelType ?? "manual",
+  };
+}
+
+/** One-line read-only summary of a target's Instagram settings for the
+ *  collapsed (non-editing) view. Mirrors tiktokSummaryLine above. */
+function instagramSummaryLine(t: {
+  igTrialReelType: IgTrialReelType | null;
+}): string {
+  if (t.igTrialReelType === "manual") {
+    return "Trial reel · you graduate it in the Instagram app";
+  }
+  if (t.igTrialReelType === "performance") {
+    return "Trial reel · Instagram publishes to everyone after ~24h if it performs well";
+  }
+  return "Normal reel";
+}
+
 const MAX_DESC_LENGTH = 2200;
 const MAX_HASHTAGS = 5;
 
@@ -380,6 +415,16 @@ export function PlannerSlideout({
     Record<string, TikTokSettings>
   >({});
   const [isSavingTiktok, setIsSavingTiktok] = useState(false);
+  // Edit-mode Instagram Trial Reel settings for an already-scheduled
+  // (not-yet-posted) post. Keyed by connectedAccountId. Hydrated from the
+  // post's targets when the user opens the editor; saved via PATCH
+  // /api/posts/[id] { instagramSettings } (same settings-only path as
+  // TikTok above — the server skips any PUBLISHED/PUBLISHING target).
+  const [isEditingInstagram, setIsEditingInstagram] = useState(false);
+  const [editInstagramByAccount, setEditInstagramByAccount] = useState<
+    Record<string, InstagramSettings>
+  >({});
+  const [isSavingInstagram, setIsSavingInstagram] = useState(false);
 
   // ─── Video replace state ──────────────────────────────────────────────────
   const [showReplace, setShowReplace] = useState(false);
@@ -642,6 +687,9 @@ export function PlannerSlideout({
     // leaks into the next one opened in the same slideout instance.
     setIsEditingTiktok(false);
     setEditTiktokByAccount({});
+    // Same guard for the Instagram Trial Reel editor.
+    setIsEditingInstagram(false);
+    setEditInstagramByAccount({});
     // Reset Instagram per-account settings BEFORE the draft restore below.
     // The restore only SETS this map when the draft carries IG settings —
     // without this reset, a stale Trial Reel flag from a previous composer
@@ -996,6 +1044,37 @@ export function PlannerSlideout({
       toast.error(err instanceof Error ? err.message : "Failed to update TikTok settings");
     } finally {
       setIsSavingTiktok(false);
+    }
+  };
+
+  // ─── Save Instagram settings handler ──────────────────────────────────────
+  // Persists per-target Instagram Trial Reel settings on an already-scheduled
+  // post via the same PATCH settings-only path as TikTok above. No client
+  // validation needed — IG settings are ALWAYS valid (trialReel=false is an
+  // explicit "normal reel", which the server persists as a NULL column).
+
+  const handleSaveInstagram = async () => {
+    if (!existingPost) return;
+    setIsSavingInstagram(true);
+    try {
+      const res = await fetch(`/api/posts/${existingPost.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ instagramSettings: editInstagramByAccount }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error ?? "Failed to update Instagram settings");
+      }
+      toast.success("Instagram settings updated!");
+      setIsEditingInstagram(false);
+      const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
+      setExistingPost(updated);
+      (onPostUpdated ?? onPostCreated)();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update Instagram settings");
+    } finally {
+      setIsSavingInstagram(false);
     }
   };
 
@@ -2117,6 +2196,106 @@ export function PlannerSlideout({
                       <TikTokIcon className="w-3 h-3 shrink-0 text-themed-dim" />
                       <span className="truncate">
                         @{t.connectedAccount.username} — {tiktokSummaryLine(t)}
+                      </span>
+                    </div>
+                  ))}
+                  {!canEdit && (
+                    <p className="text-[10px] text-themed-dim">
+                      Settings lock once the post starts publishing.
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
+        {/* Instagram settings — the Trial Reel flag is editable until the
+            post publishes, mirroring the TikTok block above. The PATCH
+            route's settings-only path updates each target in place and 409s
+            PUBLISHING/PUBLISHED posts, so the Edit affordance is gated on
+            canEdit (SCHEDULED) and only targets that can still change are
+            surfaced. */}
+        {(() => {
+          const igTargets = existingPost.targets.filter(
+            (t) =>
+              shouldShowInstagramSettings(t.connectedAccount.platform) &&
+              t.status !== "PUBLISHED" &&
+              t.status !== "PUBLISHING",
+          );
+          if (igTargets.length === 0) return null;
+          return (
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <label className="text-xs font-medium text-themed-dim">
+                  Instagram settings
+                </label>
+                {canEdit && !isEditingInstagram && (
+                  <button
+                    onClick={() => {
+                      const seed: Record<string, InstagramSettings> = {};
+                      for (const t of igTargets) {
+                        seed[t.connectedAccount.id] =
+                          instagramSettingsFromTarget(t);
+                      }
+                      setEditInstagramByAccount(seed);
+                      setIsEditingInstagram(true);
+                    }}
+                    className="text-xs text-blue-500 hover:text-blue-400 transition-colors"
+                    data-testid="instagram-settings-edit"
+                  >
+                    Edit
+                  </button>
+                )}
+              </div>
+              {isEditingInstagram ? (
+                <div className="space-y-3">
+                  {igTargets.map((t) => (
+                    <InstagramPostSettings
+                      key={t.connectedAccount.id}
+                      accountId={t.connectedAccount.id}
+                      username={t.connectedAccount.username}
+                      settings={
+                        editInstagramByAccount[t.connectedAccount.id] ?? {
+                          ...DEFAULT_INSTAGRAM_SETTINGS,
+                        }
+                      }
+                      onChange={(next) =>
+                        setEditInstagramByAccount((prev) => ({
+                          ...prev,
+                          [t.connectedAccount.id]: next,
+                        }))
+                      }
+                    />
+                  ))}
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      onClick={handleSaveInstagram}
+                      disabled={isSavingInstagram}
+                      className="px-3 py-1.5 rounded-lg text-xs font-medium bg-blue-600 text-white hover:bg-blue-500 transition-colors disabled:opacity-50"
+                      data-testid="instagram-settings-save"
+                    >
+                      {isSavingInstagram ? "Saving..." : "Save"}
+                    </button>
+                    <button
+                      onClick={() => setIsEditingInstagram(false)}
+                      className="px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed surface-secondary border border-themed transition-colors"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {igTargets.map((t) => (
+                    <div
+                      key={t.connectedAccount.id}
+                      className="flex items-center gap-2 text-xs text-themed-muted"
+                    >
+                      <Instagram className="w-3 h-3 shrink-0 text-themed-dim" />
+                      <span className="truncate">
+                        @{t.connectedAccount.username} —{" "}
+                        {instagramSummaryLine(t)}
                       </span>
                     </div>
                   ))}

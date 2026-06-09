@@ -1379,6 +1379,14 @@ model DriveWatchFolder {
   tiktokAllowStitch      Boolean  @default(false)
   tiktokIsBrandOrganic   Boolean  @default(false)
   tiktokIsBrandedContent Boolean  @default(false)
+  // Instagram: Trial Reel default stamped onto every auto-imported video's
+  // INSTAGRAM PostTargets (mirrors PostTarget.igTrialReelType).
+  //   null          = normal reels (default — pre-feature behavior)
+  //   "manual"      = creator graduates each trial manually in the IG app
+  //   "performance" = IG auto-graduates a trial that performs well (~24h)
+  // Unlike TikTok/YouTube, null never blocks publishing — IG needs no
+  // required per-post settings.
+  igTrialReelType        String?
 
   // Google Drive OAuth
   driveAccessToken  String?   @db.Text // encrypted
