@@ -21,6 +21,10 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const mockPrisma = vi.hoisted(() => ({
   platformPost: { findMany: vi.fn() },
   brandMembership: { findMany: vi.fn() },
+  // Used by aggregateMemberLeaderboard (identities + followers) in the
+  // hero-vs-leaderboard reconciliation test.
+  user: { findMany: vi.fn() },
+  connectedAccount: { findMany: vi.fn() },
   // Present ONLY to assert it is never called on the money-free path.
   campaign: { findMany: vi.fn(), findUnique: vi.fn() },
 }));
@@ -31,11 +35,17 @@ vi.mock("@/lib/inspiration/thumbnail-proxy", () => ({
   proxiedThumbUrl: (url: string | null) => url,
 }));
 
+// Image resolver is a pure helper on the leaderboard path; identity passthrough.
+vi.mock("@/lib/resolve-image", () => ({
+  resolveDisplayImage: (v: string | null) => Promise.resolve(v),
+}));
+
 import { buildMemberDashboard } from "@/lib/community/member-view/dashboard";
 import {
   aggregateMemberTrends,
   aggregateMemberHeroKpis,
 } from "@/lib/community/dashboard/trends";
+import { aggregateMemberLeaderboard } from "@/lib/community/member-view/aggregate";
 
 const COMMUNITY = "community-1";
 const A = "creator-a";
@@ -185,6 +195,61 @@ describe("aggregateMemberHeroKpis — money-free hero", () => {
       }
     }
     expect(mockPrisma.campaign.findMany).not.toHaveBeenCalled();
+  });
+});
+
+// ───────── hero ⇄ leaderboard reconciliation (Bugbot finding #1) ───────────
+
+/**
+ * Regression for the Bugbot finding: the hero Views/Videos headline used a
+ * windowed total that SKIPPED null-`postedAt` posts, while the leaderboard
+ * (`aggregateMemberViewStats` + the per-member scan) COUNTS them for all-time
+ * totals. So a member could show a lower hero Views/Videos than their own
+ * leaderboard row. The all-time hero totals must equal the leaderboard sum for
+ * the SAME member set, INCLUDING posts with a null `postedAt`.
+ */
+describe("aggregateMemberHeroKpis ⇄ leaderboard — null-postedAt reconciliation", () => {
+  it("hero Views/Videos equals the leaderboard sum incl. null-postedAt posts", async () => {
+    // A mix of dated AND null-`postedAt` posts. The prisma mock returns the
+    // SAME rows for every findMany, so the hero (all-time, no `since`) and the
+    // leaderboard (aggregateMemberViewStats all-time + engagement scan) read
+    // the identical dataset.
+    const rows = [
+      post({ userId: A, viewCount: 6000, postedAt: daysAgo(2) }),
+      post({ userId: A, viewCount: 4000, postedAt: null }), // undated — must count
+      post({ userId: B, viewCount: 1000, postedAt: daysAgo(4) }),
+      post({ userId: B, viewCount: 2500, postedAt: null }), // undated — must count
+      // cross-platform copy of an undated video → de-dups to ONE video, BOTH reach.
+      post({ userId: A, viewCount: 800, postedAt: null, unifiedVideoId: "uv-x" }),
+      post({ userId: A, viewCount: 700, postedAt: daysAgo(9), unifiedVideoId: "uv-x" }),
+    ];
+    mockPrisma.platformPost.findMany.mockResolvedValue(rows);
+    mockPrisma.brandMembership.findMany.mockResolvedValue([
+      { joinedAt: daysAgo(5), creatorId: A },
+      { joinedAt: daysAgo(6), creatorId: B },
+    ]);
+    mockPrisma.user.findMany.mockResolvedValue([
+      { id: A, name: "Alice", image: null },
+      { id: B, name: "Bob", image: null },
+    ]);
+    mockPrisma.connectedAccount.findMany.mockResolvedValue([]);
+
+    const [hero, leaderboard] = await Promise.all([
+      aggregateMemberHeroKpis([A, B], COMMUNITY),
+      aggregateMemberLeaderboard([A, B], A),
+    ]);
+
+    const lbViews = leaderboard.reduce((s, r) => s + r.totalViews, 0);
+    const lbVideos = leaderboard.reduce((s, r) => s + r.videoCount, 0);
+
+    // The headline MUST match the leaderboard, not silently undercount.
+    expect(hero.totalViews).toBe(lbViews);
+    expect(hero.totalVideos).toBe(lbVideos);
+
+    // And concretely: every post's reach counts (6000+4000+1000+2500+800+700),
+    // de-duped videos = A: p1 + undated p2 + uv-x(once) = 3; B: 2 → total 5.
+    expect(hero.totalViews).toBe(15000);
+    expect(hero.totalVideos).toBe(5);
   });
 });
 

@@ -44,11 +44,28 @@ vi.mock("framer-motion", () => {
 vi.mock("next/dynamic", () => ({
   default: () => {
     const React = require("react");
-    const Stub = (props: { trends?: unknown }) =>
+    const Stub = (props: {
+      trends?: unknown;
+      window?: string;
+      onWindowChange?: (w: string) => void;
+    }) =>
       React.createElement(
         "div",
         { "data-testid": "member-dashboard-charts" },
         props.trends ? "charts" : "",
+        // Surface the window toggle so the parent's refetch (and its
+        // error-handling on a failed toggle) can be exercised from a test. Each
+        // click flips to the OTHER window so every click is a REAL window
+        // change (the parent only refetches when `window` actually changes).
+        React.createElement(
+          "button",
+          {
+            "data-testid": "toggle-window",
+            onClick: () =>
+              props.onWindowChange?.(props.window === "30d" ? "90d" : "30d"),
+          },
+          "toggle window",
+        ),
       );
     return Stub;
   },
@@ -241,6 +258,29 @@ function mockFetchError(status: number, error: string) {
   );
 }
 
+/**
+ * First call resolves OK with `body`; every subsequent call (e.g. a window
+ * toggle refetch) rejects with `status`/`error`. Models "good first load, then
+ * a failed window toggle".
+ */
+function mockFetchOkThenError(
+  body: MemberViewResponse,
+  status: number,
+  error: string,
+) {
+  const f = vi.fn();
+  f.mockResolvedValueOnce({
+    ok: true,
+    json: () => Promise.resolve(body),
+  } as Response).mockResolvedValue({
+    ok: false,
+    status,
+    json: () => Promise.resolve({ error }),
+  } as Response);
+  vi.stubGlobal("fetch", f);
+  return f;
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
 });
@@ -286,10 +326,11 @@ describe("MemberLeaderboardClient", () => {
     await waitFor(() =>
       expect(screen.getByTestId("member-dashboard-charts")).toBeTruthy(),
     );
-    // The stub renders "charts" only when it actually received the trends prop.
-    expect(screen.getByTestId("member-dashboard-charts").textContent).toBe(
-      "charts",
-    );
+    // The stub renders "charts" only when it actually received the trends prop
+    // (it also renders a window-toggle button, hence `toContain` not `toBe`).
+    expect(
+      screen.getByTestId("member-dashboard-charts").textContent,
+    ).toContain("charts");
   });
 
   it("renders the leaderboard ranked by views with the community name", async () => {
@@ -334,7 +375,7 @@ describe("MemberLeaderboardClient", () => {
     });
   });
 
-  it("renders the access-denied state on a 403", async () => {
+  it("renders the FULL-SCREEN access-denied state on an INITIAL-load 403", async () => {
     mockFetchError(403, "You are not a member of this community");
     render(<MemberLeaderboardClient communityId="community-1" />);
 
@@ -343,8 +384,78 @@ describe("MemberLeaderboardClient", () => {
         screen.getByText(/not a member of this community/i),
       ).toBeTruthy(),
     );
-    // No leaderboard rendered for a denied caller.
+    // Initial-load failure → full-screen: no leaderboard, no dashboard, and the
+    // access-denied helper copy is shown (only the full-screen block renders it).
     expect(screen.queryByText(/ranked by views/i)).toBeNull();
+    expect(
+      screen.getByText(/only view communities you belong to/i),
+    ).toBeTruthy();
+    expect(screen.queryByTestId("member-dashboard-charts")).toBeNull();
+  });
+
+  it("KEEPS the dashboard + shows an INLINE error when a window toggle FAILS", async () => {
+    // Good first load, then the 90d toggle refetch fails.
+    mockFetchOkThenError(sampleResponse(), 500, "Trend refetch failed");
+    render(<MemberLeaderboardClient communityId="community-1" />);
+
+    // First load succeeded: the dashboard + leaderboard are on screen.
+    await waitFor(() => expect(screen.getByText("The Pod")).toBeTruthy());
+    expect(screen.getByText("Alice")).toBeTruthy();
+    expect(screen.getByTestId("member-dashboard-charts")).toBeTruthy();
+
+    // Toggle the window → triggers the failing refetch.
+    fireEvent.click(screen.getByTestId("toggle-window"));
+
+    // The inline window-toggle error appears...
+    await waitFor(() =>
+      expect(screen.getByText(/couldn’t update the trend window/i)).toBeTruthy(),
+    );
+    // ...but the dashboard and leaderboard STAY (good data not wiped)...
+    expect(screen.getByText("The Pod")).toBeTruthy();
+    expect(screen.getByText("Alice")).toBeTruthy();
+    expect(screen.getByTestId("member-dashboard-charts")).toBeTruthy();
+    // ...and it is NOT the full-screen error (that copy never renders here).
+    expect(
+      screen.queryByText(/only view communities you belong to/i),
+    ).toBeNull();
+  });
+
+  it("clears the inline window-toggle error once a later toggle SUCCEEDS", async () => {
+    // OK first load, fail the next toggle, succeed the one after.
+    const f = vi.fn();
+    f.mockResolvedValueOnce({
+      ok: true,
+      json: () => Promise.resolve(sampleResponse()),
+    } as Response)
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 500,
+        json: () => Promise.resolve({ error: "Trend refetch failed" }),
+      } as Response)
+      .mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve(sampleResponse()),
+      } as Response);
+    vi.stubGlobal("fetch", f);
+
+    render(<MemberLeaderboardClient communityId="community-1" />);
+    await waitFor(() => expect(screen.getByText("The Pod")).toBeTruthy());
+
+    // First toggle (30d → 90d) FAILS → inline error.
+    fireEvent.click(screen.getByTestId("toggle-window"));
+    await waitFor(() =>
+      expect(screen.getByText(/couldn’t update the trend window/i)).toBeTruthy(),
+    );
+
+    // Second toggle (90d → 30d) is a REAL window change → fresh refetch that
+    // SUCCEEDS → the inline error must clear (setError(null) at fetch start).
+    fireEvent.click(screen.getByTestId("toggle-window"));
+    await waitFor(() =>
+      expect(
+        screen.queryByText(/couldn’t update the trend window/i),
+      ).toBeNull(),
+    );
+    expect(screen.getByText("The Pod")).toBeTruthy();
   });
 
   it("never renders money/earnings/payout text in the DOM", async () => {

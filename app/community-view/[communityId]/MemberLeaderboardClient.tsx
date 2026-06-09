@@ -406,7 +406,12 @@ export function MemberLeaderboardClient({
     );
   }
 
-  if (error) {
+  // FULL-SCREEN error ONLY on the initial-load failure (no data yet). A failed
+  // window toggle AFTER a successful first load must NOT wipe the dashboard —
+  // we keep `data` on screen and surface that error inline near the toggle
+  // (see the `error && data` banner below). This is why the guard checks
+  // `!data`, not just `error`.
+  if (error && !data) {
     return (
       <div className="max-w-md mx-auto py-16">
         <GlassCard className="p-8 text-center space-y-3">
@@ -474,6 +479,25 @@ export function MemberLeaderboardClient({
             icon={Eye}
             color="text-emerald-500"
           />
+        </div>
+      )}
+
+      {/* Inline window-toggle error. When a 30d/90d refetch FAILS but we already
+          have a loaded dashboard, we keep the data visible and show this small
+          banner near the toggle instead of replacing the whole screen with the
+          full-screen error. `error && data` is the "failed refetch over good
+          data" case (the initial-load failure is handled by the full-screen
+          guard above, which only fires when there is no data). */}
+      {error && (
+        <div
+          role="alert"
+          className="flex items-center gap-2 rounded-lg border border-red-400/40 bg-red-500/10 px-4 py-2.5 text-sm text-red-600 dark:text-red-300"
+        >
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span>
+            Couldn&rsquo;t update the trend window ({error}). Showing the last
+            loaded data.
+          </span>
         </div>
       )}
 

@@ -746,6 +746,31 @@ function moneyFreePeriodTotals(
 }
 
 /**
+ * MONEY-FREE ALL-TIME rollup: total-reach views + de-duped video count across
+ * EVERY post — including posts with a null `postedAt`. This deliberately does
+ * NOT filter on `postedAt`, so it counts the SAME set the leaderboard counts
+ * (`aggregateMemberViewStats` + the per-member post scan both include
+ * null-dated posts for all-time totals). The windowed
+ * {@link moneyFreePeriodTotals} still requires `postedAt` because a null-dated
+ * post cannot be placed in a time window — but the hero headline must match the
+ * leaderboard sum, so the all-time totals include them here.
+ */
+function moneyFreeAllTimeTotals(
+  posts: readonly MoneyFreePostRow[],
+): { videos: number; views: number } {
+  const videoGroups = new Set<string>(); // `${userId}::${uvId}`
+  let standaloneVideoCount = 0;
+  let totalViews = 0;
+  for (const p of posts) {
+    totalViews += p.viewCount ?? 0;
+    const uvId = p.unifiedVideoLink?.unifiedVideoId ?? null;
+    if (uvId) videoGroups.add(`${p.connectedAccount.userId}::${uvId}`);
+    else standaloneVideoCount += 1;
+  }
+  return { videos: standaloneVideoCount + videoGroups.size, views: totalViews };
+}
+
+/**
  * MONEY-FREE trends (visuals 1, 2, 4) for the member view: views-by-platform,
  * posting cadence, and new-members over the window. The leader's earnings band
  * (visual 3) is OMITTED — no pay is read or computed. Reuses the leader's pure
@@ -782,6 +807,12 @@ export async function aggregateMemberTrends(
  * leader's Earnings KPI is OMITTED — no pay column is selected, no pay is ever
  * computed. Reach + video counts reconcile with the leader hero (same de-dup,
  * same total-reach basis).
+ *
+ * The all-time Views/Videos headline counts EVERY post — including ones with a
+ * null `postedAt` — so it equals the leaderboard sum for the same member
+ * (`aggregateMemberLeaderboard` / `aggregateMemberViewStats` also count
+ * null-dated posts for all-time totals). Only the trailing-30d deltas require a
+ * `postedAt` (a null-dated post cannot be bucketed into a time window).
  */
 export async function aggregateMemberHeroKpis(
   memberIds: readonly string[],
@@ -800,12 +831,12 @@ export async function aggregateMemberHeroKpis(
     }),
   ]);
 
-  // All-time totals (de-duped across the entire set).
-  const allTime = moneyFreePeriodTotals(
-    allPosts,
-    new Date(0),
-    new Date(8.64e15),
-  );
+  // All-time totals (de-duped across the entire set). Counts EVERY post,
+  // including null-`postedAt` ones, so the hero Views/Videos headline equals
+  // the leaderboard sum for the same member (the leaderboard's
+  // `aggregateMemberViewStats` + per-member scan both count null-dated posts
+  // for all-time totals).
+  const allTime = moneyFreeAllTimeTotals(allPosts);
 
   // Members.
   const totalMembers = memberships.length;
