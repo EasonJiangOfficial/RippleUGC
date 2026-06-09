@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { sendEmailNow } from "@/lib/email/direct-send";
+import { enqueueEmail } from "@/lib/email/outbox";
 
 interface CreateNotificationParams {
   userId: string;
@@ -23,10 +23,14 @@ interface CreateNotificationParams {
  * can see when delivery silently failed instead of everything appearing
  * to succeed.
  *
- * `ok === true`  → DB row was created (email may or may not have sent;
- *                  check `emailError`).
+ * `ok === true`  → DB row was created (the email side-channel may still have
+ *                  failed to ENQUEUE; check `emailError`).
  * `ok === false` → DB write itself failed; the notification was NOT
  *                  persisted. `error` has the reason.
+ *
+ * Email delivery itself is the outbox worker's job (retries + provider
+ * fallback + its own alerting) — `emailError` only reports an enqueue
+ * failure, not a delivery failure.
  */
 export interface NotificationResult {
   ok: boolean;
@@ -61,21 +65,35 @@ export async function createNotification(
     return { ok: true, notificationId };
   }
 
-  // Send email notification (best-effort, never crash the caller).
+  // Enqueue the email side-channel (best-effort, never crash the caller).
+  // Rides the OUTBOX, not a direct send: notification bodies are arbitrary
+  // one-off messages — NOT idempotent like auth codes — so they need the
+  // outbox's exactly-once messageKey dedup + ambiguous-never-falls-back
+  // semantics (Codex review of the direct-send port). The key is the
+  // notification row id: exact per-notification, no cross-notification
+  // collisions, and a caller-level retry of the same row can't double-send.
   let emailError: string | undefined;
   try {
     const user = await prisma.user.findUnique({
       where: { id: userId },
       select: { email: true },
     });
-    if (user?.email) {
-      await sendNotificationEmail(user.email, title, body, linkUrl);
+    // notificationId is always set here (the create-failure path returned
+    // early), but TS can't see that through the try/catch — guard anyway.
+    if (user?.email && notificationId) {
+      await enqueueNotificationEmail(
+        notificationId,
+        user.email,
+        title,
+        body,
+        linkUrl,
+      );
     }
   } catch (emailErr) {
     emailError =
       emailErr instanceof Error ? emailErr.message : "unknown error";
     console.error(
-      `[notification-service] Email send failed type=${type} userId=${userId} err=${emailError}`,
+      `[notification-service] Email enqueue failed type=${type} userId=${userId} err=${emailError}`,
     );
   }
 
@@ -194,7 +212,16 @@ export async function notifyWarmupReminder(
   });
 }
 
-async function sendNotificationEmail(
+/**
+ * Enqueue a notification email onto the OUTBOX (worker/email-outbox.ts drains
+ * every 60s — fine for notification latency). Throws only on an enqueue (DB)
+ * failure; delivery retries/fallback/alerting are the outbox worker's job.
+ * messageKey = the Notification row id → exactly-once per notification, no
+ * cross-notification collisions, and the outbox never double-sends on an
+ * ambiguous provider outcome (these bodies are NOT idempotent auth codes).
+ */
+async function enqueueNotificationEmail(
+  notificationId: string,
   to: string,
   subject: string,
   body: string,
@@ -204,10 +231,8 @@ async function sendNotificationEmail(
     ? `<a href="${process.env.NEXTAUTH_URL}${linkUrl}" style="display:inline-block;margin-top:16px;padding:12px 24px;background:#7c3aed;color:#fff;text-decoration:none;border-radius:8px;font-weight:600;">View Details</a>`
     : "";
 
-  // Provider chain + bounded retry; THROWS on a fully-failed send so the
-  // caller's catch records emailError (the raw Resend SDK never threw on API
-  // errors, so failures were invisible — not even logged).
-  await sendEmailNow({
+  await enqueueEmail({
+    messageKey: `notify-${notificationId}`,
     to,
     subject,
     html: `
@@ -218,9 +243,5 @@ async function sendNotificationEmail(
         <p style="color:#52525b;font-size:13px;margin-top:24px;">You're receiving this because of activity on your RippleUGC account.</p>
       </div>
     `,
-    // Bucketed to recipient+subject per day — a caller-level retry of the
-    // same notification on the same day is dedupable by providers that
-    // honor idempotency keys.
-    messageKey: `notify-${to}-${subject}-${new Date().toISOString().slice(0, 10)}`,
   });
 }

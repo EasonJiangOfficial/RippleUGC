@@ -1,10 +1,13 @@
 /**
- * Edge case — Resend email API throws / is down when we notify a creator.
+ * Edge case — the email OUTBOX enqueue throws / DB is down when we notify a
+ * creator.
  *
  * Target: lib/notification-service.ts → createNotification
- *   - DB record is always written first.
- *   - Email send is wrapped in its own try/catch: a thrown Resend error must
- *     NEVER surface to the caller and must NEVER stop the rest of the
+ *   - Notification DB record is always written first.
+ *   - The email side-channel (an OUTBOX enqueue with messageKey
+ *     `notify-<notificationId>` — delivery itself is the outbox worker's job)
+ *     is wrapped in its own try/catch: a thrown enqueue error must NEVER
+ *     surface to the caller and must NEVER stop the rest of the
  *     payout/webhook flow.
  *
  * We also verify that downstream flows (paypal-webhook handler) complete
@@ -12,23 +15,30 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-// ── Resend mock (throws on demand) ─────────────────────────────────────────
-const resendState = vi.hoisted(() => ({ shouldThrow: false }));
+// ── Outbox mock (throws on demand) ──────────────────────────────────────────
+const outboxState = vi.hoisted(() => ({
+  shouldThrow: false,
+  enqueued: [] as Array<{ messageKey: string; to: string; subject: string }>,
+}));
 
-vi.mock("resend", () => {
-  // Must be a constructor — lib/notification-service.ts uses `new Resend(...)`.
-  class MockResend {
-    emails = {
-      send: async () => {
-        if (resendState.shouldThrow) {
-          throw new Error("Resend API is down");
-        }
-        return { id: "em-1" };
-      },
-    };
-  }
-  return { Resend: MockResend };
-});
+vi.mock("@/lib/email/outbox", () => ({
+  enqueueEmail: async (input: {
+    messageKey: string;
+    to: string;
+    subject: string;
+    html: string;
+  }) => {
+    if (outboxState.shouldThrow) {
+      throw new Error("outbox enqueue failed: DB is down");
+    }
+    outboxState.enqueued.push({
+      messageKey: input.messageKey,
+      to: input.to,
+      subject: input.subject,
+    });
+    return { outboxId: "ob-1", deduped: false };
+  },
+}));
 
 // ── Prisma mock ────────────────────────────────────────────────────────────
 const state = vi.hoisted(() => ({
@@ -53,7 +63,9 @@ const mockPrisma = vi.hoisted(() => {
     notification: {
       create: vi.fn(async ({ data }: { data: unknown }) => {
         state.notifications.push(data);
-        return data;
+        // Real Prisma returns { id } (select: { id: true }) — the service
+        // uses it as the outbox messageKey (`notify-<id>`).
+        return { id: `n-${state.notifications.length}` };
       }),
     },
     user: {
@@ -105,8 +117,6 @@ const mockPrisma = vi.hoisted(() => {
 
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
-// Ensure RESEND_API_KEY is set so getResend() doesn't throw.
-process.env.RESEND_API_KEY = process.env.RESEND_API_KEY ?? "re_test";
 process.env.NEXTAUTH_URL = process.env.NEXTAUTH_URL ?? "http://localhost:3000";
 
 import { createNotification, notifyPayoutSent } from "@/lib/notification-service";
@@ -134,13 +144,14 @@ beforeEach(() => {
   state.notifications.length = 0;
   state.payments.clear();
   state.transactions.clear();
-  resendState.shouldThrow = false;
+  outboxState.shouldThrow = false;
+  outboxState.enqueued.length = 0;
   vi.clearAllMocks();
 });
 
-describe("Notification service — Resend failure tolerance", () => {
-  it("createNotification: DB record is created even when Resend throws (result.ok=true, emailError set)", async () => {
-    resendState.shouldThrow = true;
+describe("Notification service — email-outbox failure tolerance", () => {
+  it("createNotification: DB record is created even when the enqueue throws (result.ok=true, emailError set)", async () => {
+    outboxState.shouldThrow = true;
     const result = await createNotification({
       userId: "creator-1",
       type: "PAYOUT_SENT",
@@ -149,12 +160,30 @@ describe("Notification service — Resend failure tolerance", () => {
       linkUrl: "/creator/earnings",
     });
     expect(result.ok).toBe(true);
-    expect(result.emailError).toMatch(/Resend API is down/);
+    expect(result.emailError).toMatch(/outbox enqueue failed/);
     expect(state.notifications).toHaveLength(1);
   });
 
-  it("createNotification: never propagates Resend error to caller", async () => {
-    resendState.shouldThrow = true;
+  it("createNotification: enqueues exactly one outbox row keyed notify-<notificationId>", async () => {
+    const result = await createNotification({
+      userId: "creator-1",
+      type: "PAYOUT_SENT",
+      title: "Payout on the way",
+      body: "$50",
+      linkUrl: "/creator/earnings",
+    });
+    expect(result.ok).toBe(true);
+    expect(outboxState.enqueued).toHaveLength(1);
+    // Exact per-notification key — no recipient/subject/day collisions, and
+    // the outbox's unique-key dedup makes caller retries exactly-once.
+    expect(outboxState.enqueued[0].messageKey).toBe(
+      `notify-${result.notificationId}`,
+    );
+    expect(outboxState.enqueued[0].to).toBe("jane@example.com");
+  });
+
+  it("createNotification: never propagates an enqueue error to the caller", async () => {
+    outboxState.shouldThrow = true;
     let threw = false;
     try {
       await createNotification({
@@ -184,8 +213,8 @@ describe("Notification service — Resend failure tolerance", () => {
     expect(state.notifications).toHaveLength(0);
   });
 
-  it("notifyPayoutSent completes even when email sender is down", async () => {
-    resendState.shouldThrow = true;
+  it("notifyPayoutSent completes even when the email enqueue is down", async () => {
+    outboxState.shouldThrow = true;
     const result = await notifyPayoutSent({
       userId: "creator-1",
       amount: 42,
@@ -198,8 +227,8 @@ describe("Notification service — Resend failure tolerance", () => {
 
   it("webhook handler SUCCEEDED → still transitions payment to CONFIRMED even when createNotification throws", async () => {
     seedPayment();
-    // Force the notification path to throw. We simulate this by wrapping
-    // prisma.notification.create to reject, and clearing Resend mock.
+    // Force the notification path to throw by making
+    // prisma.notification.create reject.
     mockPrisma.notification.create.mockImplementationOnce(async () => {
       throw new Error("DB write failed for notifications");
     });

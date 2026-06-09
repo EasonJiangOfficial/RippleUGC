@@ -43,17 +43,14 @@ export async function POST(req: NextRequest) {
       await sendPasswordResetEmail(email, resetCode);
     } catch (sendErr) {
       // The whole provider chain failed (sendEmailNow throws only after
-      // retry + fallback). Tell the user to retry rather than pretending a
-      // code is coming. Generic wording; only reachable during a provider
-      // outage/rate-limit, so it isn't a practical enumeration oracle (an
-      // attacker can't trigger provider failures on demand).
+      // retry + fallback). STILL return the same generic 200 below — a
+      // distinct error here would only ever fire for existing verified
+      // accounts, handing out an enumeration oracle during provider
+      // outages (Codex). The user can simply request again; the failure
+      // is logged for ops.
       console.error(
         "[forgot-password] failed to send reset code:",
         sendErr instanceof Error ? sendErr.message : sendErr,
-      );
-      return NextResponse.json(
-        { error: "Could not send the code right now. Please try again." },
-        { status: 502 },
       );
     }
 
