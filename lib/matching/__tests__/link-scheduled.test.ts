@@ -9,7 +9,11 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-type Platform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+// FACEBOOK: the scheduled-post linker is deliberately platform-agnostic —
+// Ripple-published Facebook legs of a publish ARE grouped (same video → one
+// UnifiedVideo, views sum). The dedicated FACEBOOK tests below pin PR #278's
+// documented decision.
+type Platform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK";
 
 interface TargetSeed {
   connectedAccountId: string;
@@ -233,6 +237,71 @@ describe("linkFromScheduledPosts", () => {
     expect(result.groupsCreated).toBe(1);
     expect(result.linksCreated).toBe(3);
     expect(store.createdGroups[0].postIds.sort()).toEqual([
+      "pp-ig",
+      "pp-tt",
+      "pp-yt",
+    ]);
+  });
+
+  // ── FACEBOOK (PR #278) — pins the documented decision ──
+  // The manual-match APIs reject FACEBOOK (matching is an IG/TT/YT feature),
+  // but the scheduled-post linker is the one deliberate exception: legs of
+  // the SAME Ripple publish are provably the same video, so Facebook legs
+  // group too (one UnifiedVideo, views sum). These tests pin that the linker
+  // neither crashes on nor silently drops FACEBOOK posts.
+
+  it("groups an IG + Facebook cross-post from one scheduled post", async () => {
+    store.scheduled = [
+      {
+        id: "sp1",
+        videoId: "v1",
+        targets: [
+          { connectedAccountId: "acc-ig", platformPostId: "ig-media" },
+          { connectedAccountId: "acc-fb", platformPostId: "fb-media" },
+        ],
+      },
+    ];
+    store.platformPosts = [
+      { id: "pp-ig", connectedAccountId: "acc-ig", platformPostId: "ig-media", platform: "INSTAGRAM", linkedGroupId: null },
+      { id: "pp-fb", connectedAccountId: "acc-fb", platformPostId: "fb-media", platform: "FACEBOOK", linkedGroupId: null },
+    ];
+
+    const result = await linkFromScheduledPosts(store.userId);
+    expect(result.groupsCreated).toBe(1);
+    expect(result.linksCreated).toBe(2);
+    expect(store.createdGroups[0].postIds.sort()).toEqual(["pp-fb", "pp-ig"]);
+  });
+
+  it("groups all 4 legs of a 4-platform publish into ONE group (FB included)", async () => {
+    // A single Ripple publish to IG+TT+YT+FB produces one 4-link group —
+    // the linker's one-per-platform dedupe bounds the group at one post per
+    // DISTINCT platform, and with FACEBOOK in the enum that is 4. This is
+    // the documented same-video grouping (views sum), distinct from the
+    // manual-match max-3 invariant which stays IG/TT/YT only.
+    store.scheduled = [
+      {
+        id: "sp1",
+        videoId: "v1",
+        targets: [
+          { connectedAccountId: "acc-ig", platformPostId: "ig-media" },
+          { connectedAccountId: "acc-tt", platformPostId: "tt-media" },
+          { connectedAccountId: "acc-yt", platformPostId: "yt-media" },
+          { connectedAccountId: "acc-fb", platformPostId: "fb-media" },
+        ],
+      },
+    ];
+    store.platformPosts = [
+      { id: "pp-ig", connectedAccountId: "acc-ig", platformPostId: "ig-media", platform: "INSTAGRAM", linkedGroupId: null },
+      { id: "pp-tt", connectedAccountId: "acc-tt", platformPostId: "tt-media", platform: "TIKTOK", linkedGroupId: null },
+      { id: "pp-yt", connectedAccountId: "acc-yt", platformPostId: "yt-media", platform: "YOUTUBE", linkedGroupId: null },
+      { id: "pp-fb", connectedAccountId: "acc-fb", platformPostId: "fb-media", platform: "FACEBOOK", linkedGroupId: null },
+    ];
+
+    const result = await linkFromScheduledPosts(store.userId);
+    expect(result.groupsCreated).toBe(1);
+    expect(result.linksCreated).toBe(4);
+    expect(store.createdGroups[0].postIds.sort()).toEqual([
+      "pp-fb",
       "pp-ig",
       "pp-tt",
       "pp-yt",

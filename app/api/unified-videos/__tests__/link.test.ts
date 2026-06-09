@@ -14,7 +14,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
-type Platform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+// FACEBOOK exists in the real Platform enum (posting) but is NOT matchable —
+// the route must reject it explicitly (see the dedicated test below).
+type Platform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK";
 
 interface UvRow {
   id: string;
@@ -222,6 +224,21 @@ describe("POST /api/unified-videos/[id]/link", () => {
     store.posts = [{ id: "x", platform: "INSTAGRAM", userId: "user-1", linked: false }];
     const res = await POST(makeReq({ platformPostId: "x" }), ctx("uv1"));
     expect(res.status).toBe(409);
+    expect(store.createdLinks).toHaveLength(0);
+  });
+
+  it("returns 400 when the incoming post is FACEBOOK (not matchable)", async () => {
+    // FACEBOOK exists in the Platform enum (posting) but matching stays an
+    // IG/TikTok/YouTube feature — without the allowlist this add would have
+    // SUCCEEDED (FB is a "new platform" to an IG+TikTok group) and silently
+    // produced a Facebook-bearing group.
+    store.uvs = [{ id: "uv1", userId: "user-1", linkPlatforms: ["INSTAGRAM", "TIKTOK"] }];
+    store.posts = [{ id: "fb", platform: "FACEBOOK", userId: "user-1", linked: false }];
+    const res = await POST(makeReq({ platformPostId: "fb" }), ctx("uv1"));
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toContain("FACEBOOK");
+    expect(body.error).toContain("not supported for matching");
     expect(store.createdLinks).toHaveLength(0);
   });
 

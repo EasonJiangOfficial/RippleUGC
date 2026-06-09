@@ -21,7 +21,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
-type Platform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+// FACEBOOK exists in the real Platform enum (posting) but is NOT matchable —
+// the route must reject it explicitly (see the dedicated tests below).
+type Platform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK";
 
 interface PostRow {
   id: string;
@@ -257,6 +259,37 @@ describe("POST /api/unified-videos/create", () => {
     ];
     const res = await POST(makeReq({ platformPostIds: ["ig", "tt1", "tt2"] }));
     expect(res.status).toBe(400);
+  });
+
+  // ── FACEBOOK (non-matchable platform) guard ──
+  // The UI only offers IG/TikTok/YouTube, but the API is the contract:
+  // FACEBOOK posts exist (publishing) and must be rejected explicitly —
+  // never silently grouped.
+
+  it("returns 400 when a requested post is FACEBOOK (not matchable)", async () => {
+    store.posts = [
+      { id: "ig", platform: "INSTAGRAM", userId: "user-1", campaignId: "c1", linked: false },
+      { id: "fb", platform: "FACEBOOK", userId: "user-1", campaignId: "c1", linked: false },
+    ];
+    const res = await POST(makeReq({ platformPostIds: ["ig", "fb"] }));
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toContain("FACEBOOK");
+    expect(body.error).toContain("not supported for matching");
+    expect(store.createdGroups).toHaveLength(0);
+  });
+
+  it("returns 400 for an all-distinct IG + TikTok + FACEBOOK request (no FB in groups)", async () => {
+    // All three posts ARE on distinct platforms — without the allowlist this
+    // request would have created a Facebook-bearing group silently.
+    store.posts = [
+      { id: "ig", platform: "INSTAGRAM", userId: "user-1", campaignId: "c1", linked: false },
+      { id: "tt", platform: "TIKTOK", userId: "user-1", campaignId: "c1", linked: false },
+      { id: "fb", platform: "FACEBOOK", userId: "user-1", campaignId: "c1", linked: false },
+    ];
+    const res = await POST(makeReq({ platformPostIds: ["ig", "tt", "fb"] }));
+    expect(res.status).toBe(400);
+    expect(store.createdGroups).toHaveLength(0);
   });
 
   it("returns 409 when a post is already linked to a group", async () => {

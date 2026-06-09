@@ -30,6 +30,10 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { prisma } from "@/lib/prisma";
 import { guardBrandMatchingCreator } from "../_guard";
 import { isUniqueConstraintViolation } from "../_prisma-errors";
+import {
+  isMatchablePlatform,
+  unsupportedMatchPlatformMessage,
+} from "@/lib/matching/platforms";
 
 const schema = z.object({
   // 2 or 3 posts — one per platform (IG / TikTok / YouTube). Duplicate
@@ -114,6 +118,20 @@ export async function POST(req: NextRequest, { params }: Params) {
         { status: 404 },
       );
     }
+  }
+
+  // Matching is an Instagram/TikTok/YouTube feature ("max 3 posts, one per
+  // platform"). A post on any other Platform enum value (e.g. FACEBOOK,
+  // which exists for publishing) is rejected with an explicit 400 instead of
+  // silently widening the group invariant — the UI only offers the three
+  // platforms, but the API is the contract. Runs AFTER the ownership 404s so
+  // it never leaks a foreign post's existence.
+  const unsupported = posts.find((p) => !isMatchablePlatform(p.platform));
+  if (unsupported) {
+    return NextResponse.json(
+      { error: unsupportedMatchPlatformMessage(unsupported.platform) },
+      { status: 400 },
+    );
   }
 
   // A unified group holds at most one post per platform.

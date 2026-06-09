@@ -23,7 +23,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
-type Platform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+// FACEBOOK exists in the real Platform enum (posting) but is NOT matchable —
+// the route must reject it explicitly (see the dedicated test below).
+type Platform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK";
 
 interface PostRow {
   id: string;
@@ -316,6 +318,23 @@ describe("POST /api/brand/creators/[id]/matching/create — validation", () => {
       params(),
     );
     expect(res.status).toBe(400);
+    expect(store.createdGroups).toHaveLength(0);
+  });
+
+  it("returns 400 when a requested post is FACEBOOK (not matchable)", async () => {
+    // FACEBOOK exists in the Platform enum (posting) but matching stays an
+    // IG/TikTok/YouTube feature — all-distinct platforms would otherwise
+    // have passed every shape check and silently created a Facebook-bearing
+    // group. The API must fail closed with an explicit 400.
+    store.posts = [
+      brandPost("ig", "INSTAGRAM"),
+      brandPost("fb", "FACEBOOK"),
+    ];
+    const res = await POST(makeReq({ platformPostIds: ["ig", "fb"] }), params());
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toContain("FACEBOOK");
+    expect(body.error).toContain("not supported for matching");
     expect(store.createdGroups).toHaveLength(0);
   });
 
