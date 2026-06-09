@@ -1083,6 +1083,23 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     // back. youtubeCategoryId is carried through here too (it was silently
     // dropped on this path before — the settings-only path already persisted
     // it), so direct-YouTube publishes keep the caller's category.
+    // Bugbot (Medium): an accounts-only PATCH (no `instagramSettings` in the
+    // body — e.g. the planner's "Save accounts") deletes + recreates targets
+    // and silently DROPPED `igTrialReelType`, demoting a scheduled Trial Reel
+    // to a normal reel. Load the existing per-account flags so they carry
+    // over when the caller expresses no opinion for that account.
+    const existingIgTrialByAccount = new Map(
+      (
+        await prisma.postTarget.findMany({
+          where: {
+            scheduledPostId: id,
+            connectedAccount: { platform: "INSTAGRAM" },
+          },
+          select: { connectedAccountId: true, igTrialReelType: true },
+        })
+      ).map((t) => [t.connectedAccountId, t.igTrialReelType]),
+    );
+
     const targetRows = ownedAccounts.map((account) => {
       const tiktok =
         account.platform === "TIKTOK" ? tiktokSettingsMap[account.id] : null;
@@ -1090,11 +1107,21 @@ export async function PATCH(req: NextRequest, { params }: Params) {
         account.platform === "YOUTUBE" ? youtubeSettingsMap[account.id] : null;
       // Instagram Trial Reels — read for INSTAGRAM accounts only so a
       // crafted body keying instagramSettings by a TikTok/YouTube id is
-      // ignored. Optional: missing entry / trialReel=false → null column
-      // (normal reel). Mirrors the same mapping in POST /api/posts.
+      // ignored. An EXPLICIT entry is authoritative (trialReel=false clears);
+      // NO entry for the account = no opinion → carry the existing target's
+      // flag across the delete/recreate (Bugbot). Mirrors POST /api/posts for
+      // explicit entries and the settings-only path's only-entries-present
+      // semantics for absent ones.
       const instagram =
         account.platform === "INSTAGRAM"
           ? instagramSettings?.[account.id]
+          : null;
+      const igTrialReelType = instagram
+        ? instagram.trialReel
+          ? instagram.trialReelType
+          : null
+        : account.platform === "INSTAGRAM"
+          ? (existingIgTrialByAccount.get(account.id) ?? null)
           : null;
       return {
         scheduledPostId: id,
@@ -1120,9 +1147,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
                 : {}),
             }
           : {}),
-        ...(instagram?.trialReel
-          ? { igTrialReelType: instagram.trialReelType }
-          : {}),
+        ...(igTrialReelType ? { igTrialReelType } : {}),
       };
     });
 

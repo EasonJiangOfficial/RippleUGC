@@ -294,3 +294,84 @@ describe("Instagram target mapping — PATCH settings-only path", () => {
     ).toEqual({ igTrialReelType: null });
   });
 });
+
+// ─── Accounts-PATCH recreate mapping (delete + createMany path) ──────────────
+//
+// Byte-mirrors the igTrialReelType decision in PATCH /api/posts/[id]'s
+// postToAccountIds branch (target delete/recreate). Bugbot (Medium): an
+// accounts-only PATCH carried NO instagramSettings and the recreated rows
+// silently dropped the trial flag. The rule under test:
+//   - EXPLICIT entry → authoritative (trialReel=false clears)
+//   - NO entry for an IG account → carry the EXISTING target's flag over
+//   - non-IG accounts → never carry anything
+function igRecreateValue(
+  account: AccountLike,
+  instagramSettingsMap: IgSettingsMap | undefined,
+  existingIgTrialByAccount: ReadonlyMap<string, "manual" | "performance" | null>,
+): "manual" | "performance" | null {
+  const instagram =
+    account.platform === "INSTAGRAM"
+      ? instagramSettingsMap?.[account.id]
+      : null;
+  return instagram
+    ? instagram.trialReel
+      ? instagram.trialReelType
+      : null
+    : account.platform === "INSTAGRAM"
+      ? (existingIgTrialByAccount.get(account.id) ?? null)
+      : null;
+}
+
+describe("Instagram target mapping — accounts-PATCH recreate (Bugbot carry-over)", () => {
+  const IG = { id: "ig-1", platform: "INSTAGRAM" } as const;
+  const existing = new Map<string, "manual" | "performance" | null>([
+    ["ig-1", "manual"],
+  ]);
+
+  it("accounts-only PATCH (no instagramSettings) PRESERVES the existing trial flag", () => {
+    expect(igRecreateValue(IG, undefined, existing)).toBe("manual");
+  });
+
+  it("instagramSettings present but no entry for the account → still preserves", () => {
+    expect(igRecreateValue(IG, {}, existing)).toBe("manual");
+  });
+
+  it("an explicit entry WINS over the existing flag (turn-off sticks)", () => {
+    expect(
+      igRecreateValue(
+        IG,
+        { "ig-1": { trialReel: false, trialReelType: "manual" } },
+        existing,
+      ),
+    ).toBeNull();
+  });
+
+  it("an explicit entry can change the strategy", () => {
+    expect(
+      igRecreateValue(
+        IG,
+        { "ig-1": { trialReel: true, trialReelType: "performance" } },
+        existing,
+      ),
+    ).toBe("performance");
+  });
+
+  it("a NEWLY-ADDED IG account (no existing target) stays a normal reel", () => {
+    expect(
+      igRecreateValue(
+        { id: "ig-new", platform: "INSTAGRAM" },
+        undefined,
+        existing,
+      ),
+    ).toBeNull();
+  });
+
+  it("non-IG accounts never carry a flag, even if the maps hold their id", () => {
+    const weird = new Map<string, "manual" | "performance" | null>([
+      ["tt-1", "manual"],
+    ]);
+    expect(
+      igRecreateValue({ id: "tt-1", platform: "TIKTOK" }, undefined, weird),
+    ).toBeNull();
+  });
+});
