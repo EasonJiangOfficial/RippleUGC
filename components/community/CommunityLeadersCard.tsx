@@ -91,10 +91,14 @@ export function CommunityLeadersCard() {
       }
 
       // Uniform for new AND existing accounts — the API deliberately doesn't
-      // reveal which (registered-email enumeration, Codex). Both kinds get an
-      // email, so this stays truthful.
+      // reveal which (registered-email enumeration, Codex). Only the DELIVERY
+      // claim varies: when the API reports the email could not be sent
+      // (`warning`), don't say "we've emailed them" — the amber warning
+      // below explains what happened (Bugbot).
       setInviteSuccess(
-        `Added ${data.email ?? email} to the team — we've emailed them.`,
+        data.warning
+          ? `Added ${data.email ?? email} to the team.`
+          : `Added ${data.email ?? email} to the team — we've emailed them.`,
       );
       if (data.warning) {
         setInviteWarning(data.warning);

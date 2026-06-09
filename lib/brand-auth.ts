@@ -2,8 +2,12 @@ import { getServerSession } from "next-auth";
 import { NextResponse } from "next/server";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
 type TeamRole = "OWNER" | "MANAGER";
+
+/** Org sub-type filter for membership resolution (prisma `OrgType`). */
+export type OrgKind = "BRAND" | "COMMUNITY";
 
 interface BrandSessionSuccess {
   userId: string;
@@ -21,33 +25,54 @@ interface BrandSessionError {
 
 type BrandSessionResult = BrandSessionSuccess | BrandSessionError;
 
-interface BrandTeamMemberRow {
+interface MembershipRow {
   brandId: string;
   role: string;
+  brand: { orgType: string };
 }
 
-export async function requireBrandSession(): Promise<BrandSessionResult> {
+function sessionError(status: 401 | 403, message: string): BrandSessionError {
+  return {
+    userId: null,
+    brandId: null,
+    teamRole: null,
+    error: NextResponse.json({ error: message }, { status }),
+  };
+}
+
+/**
+ * Resolve the acting org for the current session, DETERMINISTICALLY.
+ *
+ * BRAND-role users are their own org (OWNER seat). `orgKind` is NOT verified
+ * for them here — callers that need the org sub-type (requireCommunityLeader)
+ * re-check it from the DB so a stale token can't lie about it.
+ *
+ * TEAM MEMBERS (coaching accounts / creators-who-coach) resolve through
+ * their BrandTeamMember rows joined with each org's `orgType`:
+ *   - `orgKind` given → only memberships of that org kind qualify (so the
+ *     community APIs resolve a COMMUNITY membership even when the user is
+ *     ALSO on a brand team — Bugbot: the previous single-row LIMIT 1 with
+ *     no ORDER BY made multi-org users 403 on community routes whenever
+ *     the arbitrary row happened to be the brand one);
+ *   - no `orgKind` → brand-preferred, community org only when the user has
+ *     no brand-org membership (mirrors the client home-workspace rule in
+ *     lib/team/workspace.ts);
+ *   - ties broken by oldest `invitedAt` (then id) — never row order.
+ */
+export async function requireOrgSession(
+  orgKind?: OrgKind,
+): Promise<BrandSessionResult> {
   const session = await getServerSession(authOptions);
 
   if (!session?.user) {
-    return {
-      userId: null,
-      brandId: null,
-      teamRole: null,
-      error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
-    };
+    return sessionError(401, "Unauthorized");
   }
 
   const user = session.user as { id?: string; role?: string };
   const userId = user.id;
 
   if (!userId) {
-    return {
-      userId: null,
-      brandId: null,
-      teamRole: null,
-      error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
-    };
+    return sessionError(401, "Unauthorized");
   }
 
   if (user.role === "BRAND") {
@@ -59,15 +84,29 @@ export async function requireBrandSession(): Promise<BrandSessionResult> {
     };
   }
 
-  const teamMemberships = await prisma.$queryRaw<BrandTeamMemberRow[]>`
-    SELECT "brandId", "role"
-    FROM "BrandTeamMember"
-    WHERE "userId" = ${userId}
-    LIMIT 1
-  `.catch(() => [] as BrandTeamMemberRow[]);
+  // A transient DB error is treated as "no membership" (403) — preserves the
+  // long-standing fail-closed behavior of this helper.
+  const memberships: MembershipRow[] = await prisma.brandTeamMember
+    .findMany({
+      where: {
+        userId,
+        ...(orgKind ? { brand: { orgType: orgKind } } : {}),
+      },
+      select: {
+        brandId: true,
+        role: true,
+        brand: { select: { orgType: true } },
+      },
+      orderBy: [{ invitedAt: "asc" }, { id: "asc" }],
+    })
+    .catch(() => [] as MembershipRow[]);
 
-  if (teamMemberships.length > 0) {
-    const membership = teamMemberships[0];
+  const membership = orgKind
+    ? memberships[0]
+    : (memberships.find((m) => m.brand.orgType !== COMMUNITY_ORG_TYPE) ??
+      memberships[0]);
+
+  if (membership) {
     return {
       userId,
       brandId: membership.brandId,
@@ -76,12 +115,16 @@ export async function requireBrandSession(): Promise<BrandSessionResult> {
     };
   }
 
-  return {
-    userId: null,
-    brandId: null,
-    teamRole: null,
-    error: NextResponse.json({ error: "Forbidden" }, { status: 403 }),
-  };
+  return sessionError(403, "Forbidden");
+}
+
+/**
+ * The generic org-session resolver used by the brand-workspace APIs (and the
+ * shared brand infra the community pages reuse, e.g. settings/theme):
+ * brand-preferred membership resolution, no org-kind filter.
+ */
+export async function requireBrandSession(): Promise<BrandSessionResult> {
+  return requireOrgSession();
 }
 
 export async function requireBrandOwner(): Promise<BrandSessionResult> {
@@ -92,15 +135,7 @@ export async function requireBrandOwner(): Promise<BrandSessionResult> {
   }
 
   if (result.teamRole !== "OWNER") {
-    return {
-      userId: null,
-      brandId: null,
-      teamRole: null,
-      error: NextResponse.json(
-        { error: "Owner access required" },
-        { status: 403 },
-      ),
-    };
+    return sessionError(403, "Owner access required");
   }
 
   return result;

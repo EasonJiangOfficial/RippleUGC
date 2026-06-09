@@ -1,0 +1,130 @@
+/**
+ * Workspace-routing rules for team memberships (coaching accounts).
+ *
+ * THE home-workspace rule — applied EVERYWHERE a session's org workspace is
+ * chosen (the /login landing, AppLayout's coach reroute, the Sidebar's coach
+ * nav + workspace links, and the /brand + /community layout guards), and
+ * mirrored server-side by lib/brand-auth.ts / lib/community/auth.ts:
+ *
+ *   1. A membership counts toward a workspace ONLY when its `orgType` claim
+ *      is present and matches. A membership claim with a MISSING `orgType`
+ *      (JWT minted before the claim existed) counts for NOTHING — fail
+ *      closed (Bugbot: a stale token must not open the brand workspace).
+ *      Claims refresh on every sign-in and via the ~5-min role re-check in
+ *      lib/auth.ts, so the fallout is a few minutes on the creator
+ *      dashboard, never a wrong-workspace grant.
+ *   2. BRAND wins over COMMUNITY when memberships span both org kinds —
+ *      deterministic regardless of claim-array order (Bugbot:
+ *      `teamMemberships[0]` depended on arbitrary DB row order).
+ *
+ * Client-safe: pure functions, no server imports — same contract as
+ * lib/community/constants.ts (import directly, never via a barrel).
+ */
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+
+/** Org sub-type discriminator for a standard brand org (prisma `OrgType`). */
+export const BRAND_ORG_TYPE = "BRAND" as const;
+
+/** The membership claim shape carried on the session/JWT. */
+export interface WorkspaceMembership {
+  orgType?: string;
+}
+
+export type WorkspaceKind = typeof BRAND_ORG_TYPE | typeof COMMUNITY_ORG_TYPE;
+
+/** Minimal session-user shape the workspace guards read. */
+export interface WorkspaceSessionUser {
+  role?: string;
+  orgType?: string;
+  teamMemberships?: WorkspaceMembership[];
+}
+
+/** True when ≥1 membership verifiably belongs to a BRAND org (fail closed). */
+export function hasBrandMembership(
+  memberships: readonly WorkspaceMembership[],
+): boolean {
+  return memberships.some((m) => m.orgType === BRAND_ORG_TYPE);
+}
+
+/** True when ≥1 membership verifiably belongs to a COMMUNITY org. */
+export function hasCommunityMembership(
+  memberships: readonly WorkspaceMembership[],
+): boolean {
+  return memberships.some((m) => m.orgType === COMMUNITY_ORG_TYPE);
+}
+
+/**
+ * The deterministic home workspace for a set of membership claims:
+ * BRAND if any brand-org membership exists, else COMMUNITY if any
+ * community-org membership exists, else null (no verifiable org —
+ * including the stale-claims case where every `orgType` is missing).
+ */
+export function resolveHomeWorkspace(
+  memberships: readonly WorkspaceMembership[],
+): WorkspaceKind | null {
+  if (hasBrandMembership(memberships)) return BRAND_ORG_TYPE;
+  if (hasCommunityMembership(memberships)) return COMMUNITY_ORG_TYPE;
+  return null;
+}
+
+/** Dashboard landing path for a workspace kind. */
+export function workspaceDashboard(
+  kind: WorkspaceKind,
+): "/brand/dashboard" | "/community/dashboard" {
+  return kind === COMMUNITY_ORG_TYPE
+    ? "/community/dashboard"
+    : "/brand/dashboard";
+}
+
+/**
+ * True when this session may use the /brand/* workspace.
+ *
+ * BRAND-role org accounts qualify unless their org is a COMMUNITY (the
+ * session layer always materialises `orgType`, defaulting to BRAND, so the
+ * owner check is equivalent to an explicit BRAND match). TEAM MEMBERS
+ * qualify only via a membership whose `orgType` claim IS "BRAND" — a
+ * missing claim grants nothing (fail closed; see module header).
+ */
+export function sessionHasBrandAccess(
+  user: WorkspaceSessionUser | undefined,
+): boolean {
+  if (!user) return false;
+  if (user.role === "BRAND") {
+    return user.orgType !== COMMUNITY_ORG_TYPE;
+  }
+  return hasBrandMembership(user.teamMemberships ?? []);
+}
+
+/**
+ * True when this session may use the /community/* workspace: the community
+ * org account itself (BRAND role + COMMUNITY orgType) or a team member with
+ * ≥1 verifiable COMMUNITY-org membership. Server-side,
+ * `requireCommunityLeader` resolves the SAME membership set (it filters
+ * BrandTeamMember rows by the org's `orgType`), so any session admitted
+ * here can also use the community APIs.
+ */
+export function sessionHasCommunityAccess(
+  user: WorkspaceSessionUser | undefined,
+): boolean {
+  if (!user) return false;
+  if (user.role === "BRAND") {
+    return user.orgType === COMMUNITY_ORG_TYPE;
+  }
+  return hasCommunityMembership(user.teamMemberships ?? []);
+}
+
+/**
+ * True when this session's home is the community workspace — used by the
+ * /brand layout to bounce community-only sessions to /community/dashboard
+ * instead of the creator dashboard. Follows the home rule: community is
+ * home only when NO brand-org membership exists.
+ */
+export function sessionBelongsInCommunity(
+  user: WorkspaceSessionUser | undefined,
+): boolean {
+  if (!user) return false;
+  if (user.role === "BRAND") {
+    return user.orgType === COMMUNITY_ORG_TYPE;
+  }
+  return resolveHomeWorkspace(user.teamMemberships ?? []) === COMMUNITY_ORG_TYPE;
+}

@@ -1,12 +1,15 @@
 /**
  * Unit tests for lib/community/auth.ts — requireCommunityLeader.
  *
- * A community leader = a brand-session user (owner/team member) whose org
- * `orgType === "COMMUNITY"`. The brand session is resolved via
- * `requireBrandSession`; the org sub-type is re-verified from the DB (the token
- * may be stale). Covers: allows a COMMUNITY leader, rejects a non-leader
- * (propagates brand 401/403), rejects a brand whose org is not COMMUNITY (403).
- * Mirrors the vi.hoisted + vi.mock pattern used across the suite.
+ * A community leader = an authenticated org-session user (owner OR
+ * BrandTeamMember) whose org `orgType === "COMMUNITY"`. The org is resolved
+ * via `requireOrgSession("COMMUNITY")` — for team members this considers
+ * ONLY memberships of COMMUNITY orgs, so a user who is ALSO on a brand team
+ * still resolves their community org here (Bugbot: the old delegation to
+ * requireBrandSession's single arbitrary row could pick the brand
+ * membership and 403 every community API). The org sub-type is then
+ * re-verified from the DB (the token may be stale). Mirrors the vi.hoisted
+ * + vi.mock pattern used across the suite.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextResponse } from "next/server";
@@ -18,22 +21,26 @@ const mocks = vi.hoisted(() => ({
       findUnique: vi.fn(),
     },
   },
-  requireBrandSession: vi.fn(),
+  requireOrgSession: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("@/lib/brand-auth", () => ({
-  requireBrandSession: mocks.requireBrandSession,
+  requireOrgSession: mocks.requireOrgSession,
 }));
 
 // ── Imports (after mocks) ──────────────────────────────────────────────────
 import { requireCommunityLeader } from "@/lib/community/auth";
 
-function seedBrandOwner(brandId = "comm-1", userId = "comm-1") {
-  mocks.requireBrandSession.mockResolvedValue({
+function seedOrgSession(
+  brandId = "comm-1",
+  userId = "comm-1",
+  teamRole: "OWNER" | "MANAGER" = "OWNER",
+) {
+  mocks.requireOrgSession.mockResolvedValue({
     userId,
     brandId,
-    teamRole: "OWNER",
+    teamRole,
     error: null,
   });
 }
@@ -43,8 +50,27 @@ describe("lib/community/auth — requireCommunityLeader", () => {
     vi.clearAllMocks();
   });
 
+  it("resolves the org with the COMMUNITY kind filter (multi-org members get THEIR community org)", async () => {
+    // The org-kind filter is the multi-org fix: a member on BOTH a brand and
+    // a community team must resolve the community membership here, never the
+    // arbitrary first row.
+    seedOrgSession("comm-1", "dual-coach", "MANAGER");
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      orgType: "COMMUNITY",
+      brandName: "Creator Catalyst",
+    });
+
+    const result = await requireCommunityLeader();
+
+    expect(mocks.requireOrgSession).toHaveBeenCalledWith("COMMUNITY");
+    expect(result.error).toBeNull();
+    expect(result.communityId).toBe("comm-1");
+    expect(result.userId).toBe("dual-coach");
+    expect(result.teamRole).toBe("MANAGER");
+  });
+
   it("allows a COMMUNITY-org brand owner and returns the resolved leader", async () => {
-    seedBrandOwner("comm-1", "comm-1");
+    seedOrgSession("comm-1", "comm-1");
     mocks.prisma.user.findUnique.mockResolvedValue({
       orgType: "COMMUNITY",
       brandName: "Creator Catalyst",
@@ -59,7 +85,7 @@ describe("lib/community/auth — requireCommunityLeader", () => {
       communityName: "Creator Catalyst",
       teamRole: "OWNER",
     });
-    // Org sub-type re-verified from the DB against the resolved brandId.
+    // Org sub-type re-verified from the DB against the resolved org id.
     expect(mocks.prisma.user.findUnique).toHaveBeenCalledWith({
       where: { id: "comm-1" },
       select: { orgType: true, brandName: true },
@@ -67,12 +93,7 @@ describe("lib/community/auth — requireCommunityLeader", () => {
   });
 
   it("allows a COMMUNITY-org team member (MANAGER) acting for the org", async () => {
-    mocks.requireBrandSession.mockResolvedValue({
-      userId: "mgr-user",
-      brandId: "comm-1",
-      teamRole: "MANAGER",
-      error: null,
-    });
+    seedOrgSession("comm-1", "mgr-user", "MANAGER");
     mocks.prisma.user.findUnique.mockResolvedValue({
       orgType: "COMMUNITY",
       brandName: "Creator Catalyst",
@@ -86,8 +107,8 @@ describe("lib/community/auth — requireCommunityLeader", () => {
     expect(result.teamRole).toBe("MANAGER");
   });
 
-  it("propagates the brand 401 for an unauthenticated user (no DB lookup)", async () => {
-    mocks.requireBrandSession.mockResolvedValue({
+  it("propagates the 401 for an unauthenticated user (no DB lookup)", async () => {
+    mocks.requireOrgSession.mockResolvedValue({
       userId: null,
       brandId: null,
       teamRole: null,
@@ -103,8 +124,8 @@ describe("lib/community/auth — requireCommunityLeader", () => {
     expect(mocks.prisma.user.findUnique).not.toHaveBeenCalled();
   });
 
-  it("propagates the brand 403 for a non-brand (non-leader) user", async () => {
-    mocks.requireBrandSession.mockResolvedValue({
+  it("propagates the 403 for a user with no COMMUNITY membership (e.g. brand-only coach)", async () => {
+    mocks.requireOrgSession.mockResolvedValue({
       userId: null,
       brandId: null,
       teamRole: null,
@@ -118,7 +139,7 @@ describe("lib/community/auth — requireCommunityLeader", () => {
   });
 
   it("rejects a brand whose org is NOT a COMMUNITY (403 community required)", async () => {
-    seedBrandOwner("brand-1", "brand-1");
+    seedOrgSession("brand-1", "brand-1");
     mocks.prisma.user.findUnique.mockResolvedValue({
       orgType: "BRAND",
       brandName: "Acme",
@@ -135,7 +156,7 @@ describe("lib/community/auth — requireCommunityLeader", () => {
   });
 
   it("rejects when the org row is missing (orgType undefined → 403)", async () => {
-    seedBrandOwner("ghost", "ghost");
+    seedOrgSession("ghost", "ghost");
     mocks.prisma.user.findUnique.mockResolvedValue(null);
 
     const result = await requireCommunityLeader();

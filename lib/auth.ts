@@ -48,6 +48,44 @@ interface AuthorizeRequest {
   headers?: Record<string, unknown>;
 }
 
+/** Team-membership claim carried on the JWT/session for workspace routing. */
+export interface TeamMembershipClaim {
+  brandId: string;
+  role: string;
+  brandName: string | null;
+  orgType: string;
+}
+
+/**
+ * Fresh team-membership claims for a non-BRAND user's JWT, read from the DB.
+ *
+ * Returns `undefined` (not `[]`) when the user has no BrandTeamMember rows so
+ * that EVERY assignment site clears stale claims — a returning coach who was
+ * removed from all teams must not keep workspace nav/access in a re-issued
+ * token (Bugbot: the sign-in path previously assigned only when rows existed,
+ * leaving `token.teamMemberships` stale). Deterministically ordered (oldest
+ * membership first) so no consumer ever depends on arbitrary row order.
+ *
+ * Exported for unit tests; used by every JWT-callback path that (re)builds
+ * membership claims (sign-in, periodic role re-check, `update` trigger).
+ */
+export async function loadTeamMembershipClaims(
+  userId: string,
+): Promise<TeamMembershipClaim[] | undefined> {
+  const memberships = await prisma.brandTeamMember.findMany({
+    where: { userId },
+    include: { brand: { select: { brandName: true, orgType: true } } },
+    orderBy: [{ invitedAt: "asc" }, { id: "asc" }],
+  });
+  if (memberships.length === 0) return undefined;
+  return memberships.map((m) => ({
+    brandId: m.brandId,
+    role: m.role,
+    brandName: m.brand.brandName ?? null,
+    orgType: m.brand.orgType,
+  }));
+}
+
 /**
  * The Credentials-provider `authorize` logic, extracted + exported so it can be
  * unit-tested directly (NextAuth's CredentialsProvider does not expose the
@@ -294,21 +332,9 @@ export const authOptions: NextAuthOptions = {
                   },
                 ];
               } else {
-                const memberships = await prisma.brandTeamMember.findMany({
-                  where: { userId: token.id as string },
-                  include: {
-                    brand: { select: { brandName: true, orgType: true } },
-                  },
-                });
-                token.teamMemberships =
-                  memberships.length > 0
-                    ? memberships.map((m) => ({
-                        brandId: m.brandId,
-                        role: m.role,
-                        brandName: m.brand.brandName ?? null,
-                        orgType: m.brand.orgType,
-                      }))
-                    : undefined;
+                token.teamMemberships = await loadTeamMembershipClaims(
+                  token.id as string,
+                );
               }
             } else {
               // The user no longer exists (deleted as part of access
@@ -351,19 +377,7 @@ export const authOptions: NextAuthOptions = {
               { brandId: refreshId, role: "OWNER", brandName: dbUser.brandName ?? null, orgType: dbUser.orgType },
             ];
           } else {
-            const memberships = await prisma.brandTeamMember.findMany({
-              where: { userId: refreshId },
-              include: { brand: { select: { id: true, brandName: true, orgType: true } } },
-            });
-            token.teamMemberships =
-              memberships.length > 0
-                ? memberships.map((m) => ({
-                    brandId: m.brandId,
-                    role: m.role,
-                    brandName: m.brand.brandName ?? null,
-                    orgType: m.brand.orgType,
-                  }))
-                : undefined;
+            token.teamMemberships = await loadTeamMembershipClaims(refreshId);
           }
         }
       }
@@ -381,28 +395,22 @@ export const authOptions: NextAuthOptions = {
             { brandId: user.id, role: "OWNER", brandName: brandUser?.brandName ?? null, orgType: brandUser?.orgType ?? "BRAND" },
           ];
         } else {
-          // One query for both the memberships (with each org's sub-type, so
-          // the client can route brand vs community workspaces) and the
-          // coaching-account provenance flag (post-login landing).
-          const [memberships, dbUser] = await Promise.all([
-            prisma.brandTeamMember.findMany({
-              where: { userId: user.id },
-              include: { brand: { select: { id: true, brandName: true, orgType: true } } },
-            }),
+          // One parallel read for both the membership claims (with each
+          // org's sub-type, so the client can route brand vs community
+          // workspaces) and the coaching-account provenance flag (post-login
+          // landing).
+          const [membershipClaims, dbUser] = await Promise.all([
+            loadTeamMembershipClaims(user.id),
             prisma.user.findUnique({
               where: { id: user.id },
               select: { isCoachingAccount: true },
             }),
           ]);
           token.isCoachingAccount = dbUser?.isCoachingAccount ?? false;
-          if (memberships.length > 0) {
-            token.teamMemberships = memberships.map((m) => ({
-              brandId: m.brandId,
-              role: m.role,
-              brandName: m.brand.brandName ?? null,
-              orgType: m.brand.orgType,
-            }));
-          }
+          // ALWAYS assign — `undefined` when no rows, so a returning user
+          // who was removed from every team has stale claims CLEARED on
+          // sign-in, matching the role re-check + `update` paths (Bugbot).
+          token.teamMemberships = membershipClaims;
         }
       }
       return token;

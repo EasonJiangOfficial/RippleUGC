@@ -16,6 +16,10 @@ import { HelpWidget } from "@/components/help/HelpWidget";
 import { ImpersonationBanner } from "@/components/ImpersonationBanner";
 import { classifyRoute, isShellLessRoute } from "@/lib/route-classification";
 import { useImpersonationStatus } from "@/lib/community/use-impersonation";
+import {
+  resolveHomeWorkspace,
+  workspaceDashboard,
+} from "@/lib/team/workspace";
 
 export const AppLayout = ({ children }: { children: React.ReactNode }) => {
   const { data: session, status } = useSession();
@@ -87,7 +91,10 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
     // dashboard (e.g. a Google sign-in's default callbackUrl) is rerouted —
     // only the /dashboard landing is intercepted, so a coach who deliberately
     // browses other creator pages is never trapped. Hybrid creator+coach
-    // accounts have isCoachingAccount=false and are unaffected.
+    // accounts have isCoachingAccount=false and are unaffected. The
+    // workspace pick is the SAME deterministic home rule as the /login
+    // landing (lib/team/workspace.ts): brand over community, claims with a
+    // missing orgType pick nothing until they refresh.
     if (status === "authenticated" && pathname === "/dashboard") {
       const u = session?.user as
         | {
@@ -95,13 +102,11 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
             teamMemberships?: { orgType?: string }[];
           }
         | undefined;
-      const memberships = u?.teamMemberships ?? [];
-      if (u?.isCoachingAccount && memberships.length > 0) {
-        router.replace(
-          memberships[0]?.orgType === "COMMUNITY"
-            ? "/community/dashboard"
-            : "/brand/dashboard",
-        );
+      const homeKind = u?.isCoachingAccount
+        ? resolveHomeWorkspace(u.teamMemberships ?? [])
+        : null;
+      if (homeKind) {
+        router.replace(workspaceDashboard(homeKind));
         return;
       }
     }

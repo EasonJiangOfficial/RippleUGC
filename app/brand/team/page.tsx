@@ -79,10 +79,14 @@ export default function BrandTeamPage() {
 
       // One uniform message for new AND existing accounts — the API
       // deliberately doesn't say which (Codex: that would let an inviter
-      // probe whether arbitrary emails are registered). Both kinds get an
-      // email (credentials or added-notification), so this stays truthful.
+      // probe whether arbitrary emails are registered). Only the DELIVERY
+      // claim varies: when the API reports the email could not be sent
+      // (`warning`), don't say "we've emailed them" — the amber warning
+      // below explains what happened (Bugbot).
       setInviteSuccess(
-        `Added ${data.email ?? inviteEmail} to the team — we've emailed them.`,
+        data.warning
+          ? `Added ${data.email ?? inviteEmail} to the team.`
+          : `Added ${data.email ?? inviteEmail} to the team — we've emailed them.`,
       );
       if (data.warning) {
         setInviteWarning(data.warning);

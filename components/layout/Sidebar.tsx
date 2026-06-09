@@ -33,6 +33,11 @@ import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import { useTheme } from "@/lib/theme-context";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { useImpersonationStatus } from "@/lib/community/use-impersonation";
+import {
+  hasBrandMembership,
+  hasCommunityMembership,
+  resolveHomeWorkspace,
+} from "@/lib/team/workspace";
 
 const creatorNavigation = [
   { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
@@ -192,37 +197,51 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
   const PRO_ONLY_HREFS = new Set(["/inspiration", "/tools"]);
   // Coach nav: a team member gets the org workspace nav while ON an org
   // surface (path-scoped, so hybrid creator+coach accounts keep their creator
-  // nav elsewhere). Coach-ONLY accounts (isCoachingAccount) always get the
-  // org nav — the org workspace is their home; orgType of the first
-  // membership picks brand vs community flavor.
+  // nav elsewhere). Coach-ONLY accounts (isCoachingAccount) get the org nav
+  // everywhere — the org workspace is their home. The flavor pick is the
+  // SAME deterministic home rule as the /login landing (lib/team/workspace):
+  // brand over community, NEVER `teamMemberships[0]` (row order is
+  // arbitrary — Bugbot); claims with a missing orgType pick nothing until
+  // they refresh (creator nav fallback, fail closed like the layouts).
   const coachNav = (() => {
     if (isBrand || impersonating || teamMemberships.length === 0) return null;
     if (pathname?.startsWith("/community")) return communityNavigation;
     if (pathname?.startsWith("/brand")) return brandNavigation;
     if (isCoachingAccount) {
-      return teamMemberships[0]?.orgType === COMMUNITY_ORG_TYPE
-        ? communityNavigation
-        : brandNavigation;
+      const home = resolveHomeWorkspace(teamMemberships);
+      if (home === COMMUNITY_ORG_TYPE) return communityNavigation;
+      if (home) return brandNavigation;
     }
     return null;
   })();
 
-  // Hybrid creator+coach browsing CREATOR pages: append a link into the org
-  // workspace so the membership is actually reachable from the creator nav.
-  const workspaceLink =
-    !isBrand && !impersonating && !coachNav && teamMemberships.length > 0
-      ? {
-          name:
-            teamMemberships[0]?.orgType === COMMUNITY_ORG_TYPE
-              ? "Community workspace"
-              : "Brand workspace",
-          href:
-            teamMemberships[0]?.orgType === COMMUNITY_ORG_TYPE
-              ? "/community/dashboard"
-              : "/brand/dashboard",
-          icon: Building2,
-        }
-      : null;
+  // Hybrid creator+coach browsing CREATOR pages: append a link into EACH org
+  // workspace the session verifiably belongs to (brand first — same order as
+  // the home rule), so a member of both a brand and a community staff team
+  // can reach both (a single [0]-based link hid one of them — Bugbot).
+  const workspaceLinks =
+    !isBrand && !impersonating && !coachNav
+      ? [
+          ...(hasBrandMembership(teamMemberships)
+            ? [
+                {
+                  name: "Brand workspace",
+                  href: "/brand/dashboard",
+                  icon: Building2,
+                },
+              ]
+            : []),
+          ...(hasCommunityMembership(teamMemberships)
+            ? [
+                {
+                  name: "Community workspace",
+                  href: "/community/dashboard",
+                  icon: Building2,
+                },
+              ]
+            : []),
+        ]
+      : [];
 
   // Impersonation wins over the leader's BRAND/community nav: show the full
   // creator nav. The Pro-only filter keys off the leader's own plan, which is
@@ -240,7 +259,7 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
               ...(hasProAccess
                 ? creatorNavigation
                 : creatorNavigation.filter((n) => !PRO_ONLY_HREFS.has(n.href))),
-              ...(workspaceLink ? [workspaceLink] : []),
+              ...workspaceLinks,
             ];
 
   // While impersonating, the brand logo/name must NOT render (it would show the

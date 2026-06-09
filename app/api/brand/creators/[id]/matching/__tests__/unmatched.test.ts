@@ -23,7 +23,7 @@ const BRAND_CAMPAIGN_ID = "brand-camp-1";
 const mocks = vi.hoisted(() => ({
   getServerSession: vi.fn(),
   prisma: {
-    $queryRaw: vi.fn(),
+    brandTeamMember: { findMany: vi.fn() },
     user: { findUnique: vi.fn() },
     brandMembership: { findUnique: vi.fn() },
     platformPost: { count: vi.fn(), findMany: vi.fn() },
@@ -73,7 +73,7 @@ beforeEach(() => {
   mocks.getServerSession.mockResolvedValue({
     user: { id: BRAND_ID, role: "BRAND" },
   });
-  mocks.prisma.$queryRaw.mockResolvedValue([]);
+  mocks.prisma.brandTeamMember.findMany.mockResolvedValue([]);
   mocks.prisma.user.findUnique.mockResolvedValue({ orgType: "BRAND" });
   mocks.prisma.brandMembership.findUnique.mockResolvedValue({ id: "m-1" });
   mocks.getOrCreateBrandCampaign.mockResolvedValue({ id: BRAND_CAMPAIGN_ID });

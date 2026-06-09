@@ -25,8 +25,9 @@ const mocks = vi.hoisted(() => ({
     platformPost: { findUnique: vi.fn(), updateMany: vi.fn() },
     brandMembership: { findUnique: vi.fn() },
     unifiedVideoLink: { findMany: vi.fn() },
-    // Used by requireBrandSession to resolve a MANAGER's brandId.
-    $queryRaw: vi.fn(),
+    // Used by requireBrandSession to resolve a MANAGER's brandId
+    // (deterministic findMany — see lib/brand-auth.ts requireOrgSession).
+    brandTeamMember: { findMany: vi.fn() },
   },
   getOrCreateBrandCampaign: vi.fn(),
 }));
@@ -67,8 +68,8 @@ function authedManager() {
   mocks.getServerSession.mockResolvedValue({
     user: { id: "mgr-user", role: "USER" },
   });
-  mocks.prisma.$queryRaw.mockResolvedValue([
-    { brandId: BRAND_ID, role: "MANAGER" },
+  mocks.prisma.brandTeamMember.findMany.mockResolvedValue([
+    { brandId: BRAND_ID, role: "MANAGER", brand: { orgType: "BRAND" } },
   ]);
 }
 
@@ -84,7 +85,7 @@ beforeEach(() => {
   mocks.prisma.brandMembership.findUnique.mockResolvedValue({ id: "m-1" });
   mocks.getOrCreateBrandCampaign.mockResolvedValue({ id: CAMPAIGN_ID });
   mocks.prisma.platformPost.updateMany.mockResolvedValue({ count: 1 });
-  mocks.prisma.$queryRaw.mockResolvedValue([]);
+  mocks.prisma.brandTeamMember.findMany.mockResolvedValue([]);
 });
 
 describe("PATCH /api/brand/posts/[id]/match — auth + IDOR", () => {

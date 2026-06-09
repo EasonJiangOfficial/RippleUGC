@@ -6,56 +6,29 @@
  * Admits:
  *  - BRAND-role org accounts whose `orgType !== "COMMUNITY"` (the owner), and
  *  - TEAM MEMBERS (coaching accounts / creators-who-also-coach): non-BRAND
- *    sessions carrying a `teamMemberships` entry for a non-community org.
- *    Membership entries minted before `orgType` existed on the token read as
- *    BRAND until the ~5-min role re-check refreshes them (documented
- *    staleness lag — mirrors the Sidebar's orgType note).
+ *    sessions carrying a `teamMemberships` entry whose `orgType` claim IS
+ *    "BRAND". Claims with a MISSING `orgType` (stale pre-coaching token)
+ *    grant NOTHING — fail closed (Bugbot: a stale token must not open the
+ *    brand workspace). Claims refresh on every sign-in and via the ~5-min
+ *    role re-check, so the lock-out window is minutes.
  *
- * COMMUNITY orgs (and members whose ONLY memberships are community orgs) are
- * bounced to the community app; everyone else to the creator dashboard. This
- * is client-side defense in depth — API routes re-verify membership
- * server-side via `requireBrandSession` (which reads BrandTeamMember rows).
+ * COMMUNITY-home sessions (community org accounts, and members with
+ * community memberships but NO brand membership) are bounced to the
+ * community app; everyone else to the creator dashboard. The shared rule
+ * lives in lib/team/workspace.ts. This is client-side defense in depth —
+ * API routes re-verify membership server-side via `requireBrandSession`
+ * (which reads BrandTeamMember rows from the DB).
  */
 import { useEffect } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { Spinner } from "@/components/ui/Spinner";
 import { BrandThemeInjector } from "@/components/brand/BrandThemeInjector";
-import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
-
-interface TeamMembershipShape {
-  brandId: string;
-  role: string;
-  orgType?: string;
-}
-
-interface SessionUserShape {
-  role?: string;
-  orgType?: string;
-  teamMemberships?: TeamMembershipShape[];
-}
-
-/** True when this session may use the /brand/* workspace. */
-function hasBrandAccess(user: SessionUserShape | undefined): boolean {
-  if (user?.role === "BRAND") {
-    return user.orgType !== COMMUNITY_ORG_TYPE;
-  }
-  return (user?.teamMemberships ?? []).some(
-    (m) => (m.orgType ?? "BRAND") !== COMMUNITY_ORG_TYPE,
-  );
-}
-
-/** True when this session belongs in the /community/* workspace instead. */
-function belongsInCommunity(user: SessionUserShape | undefined): boolean {
-  if (user?.role === "BRAND") {
-    return user.orgType === COMMUNITY_ORG_TYPE;
-  }
-  const memberships = user?.teamMemberships ?? [];
-  return (
-    memberships.length > 0 &&
-    memberships.every((m) => m.orgType === COMMUNITY_ORG_TYPE)
-  );
-}
+import {
+  sessionBelongsInCommunity,
+  sessionHasBrandAccess,
+  type WorkspaceSessionUser,
+} from "@/lib/team/workspace";
 
 export default function BrandLayout({
   children,
@@ -72,12 +45,12 @@ export default function BrandLayout({
     }
 
     if (status === "authenticated") {
-      const user = session?.user as SessionUserShape | undefined;
-      if (hasBrandAccess(user)) return;
+      const user = session?.user as WorkspaceSessionUser | undefined;
+      if (sessionHasBrandAccess(user)) return;
       // COMMUNITY orgs/leaders are metrics-only — bounce any /brand/* hit
       // into the community app before the brand UI can render.
       router.push(
-        belongsInCommunity(user) ? "/community/dashboard" : "/dashboard",
+        sessionBelongsInCommunity(user) ? "/community/dashboard" : "/dashboard",
       );
     }
   }, [status, session, router]);
@@ -90,8 +63,8 @@ export default function BrandLayout({
     );
   }
 
-  const user = session?.user as SessionUserShape | undefined;
-  if (status === "unauthenticated" || !hasBrandAccess(user)) {
+  const user = session?.user as WorkspaceSessionUser | undefined;
+  if (status === "unauthenticated" || !sessionHasBrandAccess(user)) {
     return null;
   }
 

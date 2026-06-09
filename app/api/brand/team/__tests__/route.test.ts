@@ -16,8 +16,9 @@ const mocks = vi.hoisted(() => ({
   getServerSession: vi.fn(),
   prisma: {
     user: { findUnique: vi.fn() },
-    // Used by requireBrandSession to resolve a non-BRAND user's membership.
-    $queryRaw: vi.fn(),
+    // Used by requireBrandSession to resolve a non-BRAND user's membership
+    // (deterministic findMany — see lib/brand-auth.ts requireOrgSession).
+    brandTeamMember: { findMany: vi.fn() },
   },
   inviteTeamMember: vi.fn(),
   listTeam: vi.fn(),
@@ -54,8 +55,8 @@ function authedManager() {
   mocks.getServerSession.mockResolvedValue({
     user: { id: "mgr-user", role: "CREATOR" },
   });
-  mocks.prisma.$queryRaw.mockResolvedValue([
-    { brandId: BRAND_ID, role: "MANAGER" },
+  mocks.prisma.brandTeamMember.findMany.mockResolvedValue([
+    { brandId: BRAND_ID, role: "MANAGER", brand: { orgType: "BRAND" } },
   ]);
 }
 
@@ -63,8 +64,8 @@ function authedMembershipOwner() {
   mocks.getServerSession.mockResolvedValue({
     user: { id: "team-owner-user", role: "CREATOR" },
   });
-  mocks.prisma.$queryRaw.mockResolvedValue([
-    { brandId: BRAND_ID, role: "OWNER" },
+  mocks.prisma.brandTeamMember.findMany.mockResolvedValue([
+    { brandId: BRAND_ID, role: "OWNER", brand: { orgType: "BRAND" } },
   ]);
 }
 
@@ -108,7 +109,7 @@ describe("POST /api/brand/team — auth", () => {
     mocks.getServerSession.mockResolvedValue({
       user: { id: "rando", role: "CREATOR" },
     });
-    mocks.prisma.$queryRaw.mockResolvedValue([]);
+    mocks.prisma.brandTeamMember.findMany.mockResolvedValue([]);
     const res = await POST(postReq({ email: "x@y.com" }));
     expect(res.status).toBe(403);
     expect(mocks.inviteTeamMember).not.toHaveBeenCalled();

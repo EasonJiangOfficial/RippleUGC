@@ -23,13 +23,24 @@ vi.mock("@/lib/auth", () => ({
 
 // ─── Mock Prisma ───────────────────────────────────────────────────────────
 
-const mockPrismaQueryRaw = vi.fn();
+const mockFindMany = vi.fn();
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    $queryRaw: (...args: unknown[]) => mockPrismaQueryRaw(...args),
+    brandTeamMember: {
+      findMany: (...args: unknown[]) => mockFindMany(...args),
+    },
   },
 }));
+
+/** Membership row in the shape the findMany select returns. */
+function membershipRow(
+  brandId: string,
+  role: string,
+  orgType: "BRAND" | "COMMUNITY" = "BRAND",
+) {
+  return { brandId, role, brand: { orgType } };
+}
 
 // ─── Import under test ────────────────────────────────────────────────────
 
@@ -61,9 +72,7 @@ describe("Brand Auth — requireBrandSession", () => {
     mockGetServerSession.mockResolvedValue({
       user: { id: "team_member_1", role: "CREATOR" },
     });
-    mockPrismaQueryRaw.mockResolvedValue([
-      { brandId: "brand_ABC", role: "OWNER" },
-    ]);
+    mockFindMany.mockResolvedValue([membershipRow("brand_ABC", "OWNER")]);
 
     const result = await requireBrandSession();
 
@@ -77,9 +86,7 @@ describe("Brand Auth — requireBrandSession", () => {
     mockGetServerSession.mockResolvedValue({
       user: { id: "team_member_2", role: "CREATOR" },
     });
-    mockPrismaQueryRaw.mockResolvedValue([
-      { brandId: "brand_ABC", role: "MANAGER" },
-    ]);
+    mockFindMany.mockResolvedValue([membershipRow("brand_ABC", "MANAGER")]);
 
     const result = await requireBrandSession();
 
@@ -94,9 +101,7 @@ describe("Brand Auth — requireBrandSession", () => {
     mockGetServerSession.mockResolvedValue({
       user: { id: "dual_user", role: "CREATOR" },
     });
-    mockPrismaQueryRaw.mockResolvedValue([
-      { brandId: "brand_XYZ", role: "MANAGER" },
-    ]);
+    mockFindMany.mockResolvedValue([membershipRow("brand_XYZ", "MANAGER")]);
 
     const result = await requireBrandSession();
 
@@ -111,7 +116,7 @@ describe("Brand Auth — requireBrandSession", () => {
     mockGetServerSession.mockResolvedValue({
       user: { id: "plain_creator", role: "CREATOR" },
     });
-    mockPrismaQueryRaw.mockResolvedValue([]);
+    mockFindMany.mockResolvedValue([]);
 
     const result = await requireBrandSession();
 
@@ -147,9 +152,7 @@ describe("Brand Auth — requireBrandOwner", () => {
     mockGetServerSession.mockResolvedValue({
       user: { id: "manager_user", role: "CREATOR" },
     });
-    mockPrismaQueryRaw.mockResolvedValue([
-      { brandId: "brand_ABC", role: "MANAGER" },
-    ]);
+    mockFindMany.mockResolvedValue([membershipRow("brand_ABC", "MANAGER")]);
 
     const result = await requireBrandOwner();
 
@@ -176,9 +179,7 @@ describe("Brand Auth — requireBrandOwner", () => {
     mockGetServerSession.mockResolvedValue({
       user: { id: "team_owner", role: "CREATOR" },
     });
-    mockPrismaQueryRaw.mockResolvedValue([
-      { brandId: "brand_DEF", role: "OWNER" },
-    ]);
+    mockFindMany.mockResolvedValue([membershipRow("brand_DEF", "OWNER")]);
 
     const result = await requireBrandOwner();
 
