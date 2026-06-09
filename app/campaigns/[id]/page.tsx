@@ -20,6 +20,7 @@ import { DocumentList } from "@/components/brand/DocumentList";
 import { PayoutInfoCard } from "@/components/creator/PayoutInfoCard";
 import { CampaignLeaderboard } from "@/components/campaigns/CampaignLeaderboard";
 import { CampaignCreatorLeaderboard } from "@/components/campaigns/CampaignCreatorLeaderboard";
+import { CampaignAnalyticsSection } from "@/components/campaigns/analytics/CampaignAnalyticsSection";
 
 import { useToast } from "@/lib/toast-context";
 import { startOAuthFlow } from "@/lib/oauth-popup";
@@ -2305,6 +2306,16 @@ export default function CampaignDetailPage() {
           creator's money is ever shown. Additive — the existing view stays. */}
       {campaign.brandId && (
         <CampaignCreatorLeaderboard campaignId={campaign.id} />
+      )}
+
+      {/* Campaign analytics — community-member-view-style analytics scoped to
+          THIS brand-sponsored campaign's cohort (hero KPIs incl. YOUR earnings
+          only, trends, roster health, top content). Self-gates: renders nothing
+          unless the campaign is brand-sponsored (creator-own campaigns are
+          unchanged). Peers' money/emails never arrive. Additive — every other
+          campaign surface above/below stays. */}
+      {campaign.brandId && (
+        <CampaignAnalyticsSection campaignId={campaign.id} />
       )}
 
       {/* Per-brand payout info (only for brand campaigns) — shown right above Posted Videos */}

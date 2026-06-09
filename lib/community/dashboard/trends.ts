@@ -46,6 +46,9 @@ import type {
 } from "@/lib/community/member-view/dashboard-types";
 
 // ───────────────────────────── date helpers ──────────────────────────────
+// The window/day helpers are exported so the per-CAMPAIGN analytics composer
+// (`lib/campaigns/creator-analytics/aggregate.ts`) builds its series on the
+// SAME bucketing — its numbers reconcile with the community dashboards.
 
 /** YYYY-MM-DD (UTC) key for a date. */
 function toDateKey(date: Date): string {
@@ -53,7 +56,7 @@ function toDateKey(date: Date): string {
 }
 
 /** Window length in days. */
-function windowDays(window: DashboardWindow): number {
+export function windowDays(window: DashboardWindow): number {
   return window === "90d" ? 90 : 30;
 }
 
@@ -61,7 +64,7 @@ function windowDays(window: DashboardWindow): number {
  * UTC midnight `days` ago, inclusive of today (so a 30d window covers the
  * trailing 30 calendar days including the current one).
  */
-function startOfWindow(days: number): Date {
+export function startOfWindow(days: number): Date {
   const start = new Date();
   start.setUTCHours(0, 0, 0, 0);
   start.setUTCDate(start.getUTCDate() - (days - 1));
@@ -72,7 +75,7 @@ function startOfWindow(days: number): Date {
  * Ordered list of every UTC day key from `start` through today (inclusive),
  * used to zero-seed each series for a continuous x-axis.
  */
-function dayKeysInWindow(start: Date): string[] {
+export function dayKeysInWindow(start: Date): string[] {
   const keys: string[] = [];
   const now = new Date();
   const cursor = new Date(start);
@@ -254,12 +257,25 @@ async function fetchWindowPosts(
 // ───────────────────────── visual 1 — views by platform ───────────────────
 
 /**
+ * Minimal PlatformPost row shape the pure views/cadence series builders read.
+ * Both the leader `PlatformPostRow` and the money-free `MoneyFreePostRow` are
+ * structural supersets, and so is any campaign-scoped money-free row — letting
+ * the per-campaign analytics composer reuse these builders WITHOUT importing
+ * (or being able to reach) any pay-bearing field.
+ */
+export interface TrendSeriesPostRow {
+  viewCount: number | null;
+  platform: DashboardPlatform;
+  postedAt: Date | null;
+}
+
+/**
  * (1) Views over time stacked by platform. Buckets PlatformPost.viewCount by
  * UTC day + platform; zero-seeds every day in the window; `total` is the row
  * sum (tooltip convenience).
  */
-function buildViewsByPlatform(
-  posts: readonly PlatformPostRow[],
+export function buildViewsByPlatform(
+  posts: readonly TrendSeriesPostRow[],
   dayKeys: readonly string[],
 ): ViewsByPlatformPoint[] {
   const byDay = new Map<string, ViewsByPlatformPoint>();
@@ -286,8 +302,8 @@ function buildViewsByPlatform(
 // ───────────────────────── visual 2 — posting cadence ─────────────────────
 
 /** (2) Posting cadence — PlatformPost count per UTC day (zero-seeded). */
-function buildCadence(
-  posts: readonly PlatformPostRow[],
+export function buildCadence(
+  posts: readonly TrendSeriesPostRow[],
   dayKeys: readonly string[],
 ): CadencePoint[] {
   const byDay = new Map<string, number>();
@@ -467,7 +483,7 @@ export async function aggregateTrends(
 // ───────────────────────── visual 16 — hero KPIs ──────────────────────────
 
 /** Build a period-over-period delta from a current vs previous total. */
-function makeDelta(current: number, previous: number): KpiDelta {
+export function makeDelta(current: number, previous: number): KpiDelta {
   let deltaPct: number | null;
   let direction: KpiDelta["direction"];
   if (previous === 0) {
@@ -482,7 +498,7 @@ function makeDelta(current: number, previous: number): KpiDelta {
 }
 
 /** UTC midnight `days` ago (inclusive window boundary). */
-function utcDaysAgo(days: number): Date {
+export function utcDaysAgo(days: number): Date {
   const d = new Date();
   d.setUTCHours(0, 0, 0, 0);
   d.setUTCDate(d.getUTCDate() - (days - 1));
@@ -682,7 +698,7 @@ export async function aggregateHeroKpis(
  * view/platform/day fields the views + cadence series need (plus the unified
  * link for de-duped video counts). No pay column is ever selected.
  */
-interface MoneyFreePostRow {
+export interface MoneyFreePostRow {
   viewCount: number | null;
   platform: DashboardPlatform;
   postedAt: Date | null;
@@ -694,10 +710,22 @@ interface MoneyFreePostRow {
  * Fetch in-window PlatformPosts across the members' connected accounts WITHOUT
  * any pay column. `since` bounds the window (omit for all-time). Mirrors the
  * leader fetch's account filter (`disconnectedAt: null`) so reach reconciles.
+ *
+ * Exported for the per-CAMPAIGN analytics composer
+ * (`lib/campaigns/creator-analytics/aggregate.ts`), which passes
+ * `scopeCampaignId` — community callers omit it and stay byte-identical.
  */
-async function fetchMoneyFreePosts(
+export async function fetchMoneyFreePosts(
   memberIds: readonly string[],
   since?: Date,
+  /**
+   * Optional single-CAMPAIGN scope. When set, only posts on accounts CURRENTLY
+   * attached to this exact campaign (`connectedAccount.campaignId ===
+   * scopeCampaignId`) are fetched — the per-campaign creator analytics slice
+   * (THIS campaign only, never the cohort's other campaigns). Omit for the
+   * community member view (ALL the members' synced content).
+   */
+  scopeCampaignId?: string,
 ): Promise<MoneyFreePostRow[]> {
   if (memberIds.length === 0) return [];
   const posts = await prisma.platformPost.findMany({
@@ -705,6 +733,7 @@ async function fetchMoneyFreePosts(
       connectedAccount: {
         userId: { in: [...memberIds] },
         disconnectedAt: null,
+        ...(scopeCampaignId ? { campaignId: scopeCampaignId } : {}),
       },
       ...(since ? { postedAt: { gte: since } } : {}),
     },
@@ -724,9 +753,9 @@ async function fetchMoneyFreePosts(
  * posts whose `postedAt` falls in [start, end). Mirrors the views/video half of
  * the leader `periodTotals` (a cross-posted UnifiedVideo counts once; standalone
  * posts count individually; views are total reach across every post) — but it
- * computes NO pay.
+ * computes NO pay. Exported for the per-campaign analytics composer.
  */
-function moneyFreePeriodTotals(
+export function moneyFreePeriodTotals(
   posts: readonly MoneyFreePostRow[],
   start: Date,
   end: Date,
@@ -753,9 +782,10 @@ function moneyFreePeriodTotals(
  * null-dated posts for all-time totals). The windowed
  * {@link moneyFreePeriodTotals} still requires `postedAt` because a null-dated
  * post cannot be placed in a time window — but the hero headline must match the
- * leaderboard sum, so the all-time totals include them here.
+ * leaderboard sum, so the all-time totals include them here. Exported for the
+ * per-campaign analytics composer.
  */
-function moneyFreeAllTimeTotals(
+export function moneyFreeAllTimeTotals(
   posts: readonly MoneyFreePostRow[],
 ): { videos: number; views: number } {
   const videoGroups = new Set<string>(); // `${userId}::${uvId}`

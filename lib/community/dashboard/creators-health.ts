@@ -99,6 +99,15 @@ export async function aggregateCreatorsHealth(
    * Omit for the community dashboard (ALL the member's synced content).
    */
   scopeBrandId?: string,
+  /**
+   * Optional single-CAMPAIGN scope. When set, every rollup counts ONLY posts on
+   * accounts CURRENTLY attached to this exact campaign
+   * (`connectedAccount.campaignId === scopeCampaignId`) — the per-campaign
+   * creator-analytics slice (THIS campaign only, never the cohort's other
+   * campaigns or brands). Stricter than (and combinable with) `scopeBrandId`.
+   * Community/brand callers omit it and stay byte-identical.
+   */
+  scopeCampaignId?: string,
 ): Promise<CreatorsHealthData> {
   const total = members.length;
 
@@ -127,6 +136,7 @@ export async function aggregateCreatorsHealth(
           userId: { in: [...memberIds] },
           disconnectedAt: null,
           ...(scopeBrandId ? { campaign: { brandId: scopeBrandId } } : {}),
+          ...(scopeCampaignId ? { campaignId: scopeCampaignId } : {}),
         },
       },
       select: {
@@ -137,7 +147,7 @@ export async function aggregateCreatorsHealth(
         connectedAccount: { select: { userId: true } },
       },
     }),
-    aggregateMemberViewStats(memberIds, undefined, scopeBrandId),
+    aggregateMemberViewStats(memberIds, undefined, scopeBrandId, scopeCampaignId),
   ]);
 
   // Single scan → per-member accumulators (last post, lifetime views/engagement,

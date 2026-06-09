@@ -190,6 +190,15 @@ export async function aggregateContent(
    * (ALL the member's synced content).
    */
   scopeBrandId?: string,
+  /**
+   * Optional single-CAMPAIGN scope. When set, content is sourced ONLY from
+   * posts on accounts CURRENTLY attached to this exact campaign
+   * (`connectedAccount.campaignId === scopeCampaignId`) — the per-campaign
+   * creator-analytics slice (THIS campaign only, never the cohort's other
+   * campaigns or brands). Stricter than (and combinable with) `scopeBrandId`.
+   * Community/brand callers omit it and stay byte-identical.
+   */
+  scopeCampaignId?: string,
 ): Promise<ContentData> {
   const identityByCreator = toIdentityMap(members);
 
@@ -205,6 +214,7 @@ export async function aggregateContent(
                 ...(scopeBrandId
                   ? { campaign: { brandId: scopeBrandId } }
                   : {}),
+                ...(scopeCampaignId ? { campaignId: scopeCampaignId } : {}),
               },
             },
             select: TOP_VIDEOS_SELECT,
