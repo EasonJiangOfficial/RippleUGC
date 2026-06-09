@@ -45,7 +45,8 @@ import type {
   TopCreatorsPage,
 } from "@/lib/community/dashboard-types";
 import { HeroKpiRow } from "@/app/community/dashboard/charts/HeroKpiRow";
-import type { FetchTopVideos } from "@/app/community/dashboard/charts/ContentSection";
+import { BrandTopVideos } from "./BrandTopVideosSection";
+import type { FetchTopVideos } from "./BrandTopVideosSection";
 import { CostPerDownloadTile } from "./CostPerDownloadTile";
 import { TopCreatorsSection } from "./TopCreatorsSection";
 import type { FetchTopCreators } from "./TopCreatorsSection";
@@ -313,12 +314,19 @@ export default function BrandDashboardPage() {
         onWindowChange={setWindow}
         isRefreshing={isLoading}
         variant="brand"
-        onFetchTopVideos={fetchTopVideos}
       />
 
-      {/* Top Creators — ranked by views for a Day/Week/Month/Custom range
-          (mirrors the Top Videos controls). Brand-scoped via /api/brand/top-creators. */}
-      <TopCreatorsSection fetchTopCreators={fetchTopCreators} />
+      {/* Top Videos + Top Creators — SIDE-BY-SIDE at half width with compact
+          rows (owner request). Both own their Day/Week/Month/Custom range tabs
+          + "Show more" pagination; they stack on smaller screens. items-start
+          keeps each card its natural height (ranges change row counts). */}
+      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
+        <BrandTopVideos
+          initialVideos={data.content.topVideos}
+          fetchTopVideos={fetchTopVideos}
+        />
+        <TopCreatorsSection fetchTopCreators={fetchTopCreators} />
+      </div>
 
       {/* Creators table (videos · views · campaigns · earnings). The community
           dashboard adds a "Brands" column, but a brand dashboard is scoped to
