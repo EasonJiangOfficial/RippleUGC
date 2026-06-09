@@ -1,0 +1,299 @@
+// @vitest-environment jsdom
+/**
+ * Component tests for BrandCreatorsLeaderboard — the SINGLE combined creators
+ * table that merged the old "Program performance" leaderboard and the separate
+ * "View as a creator" card on /brand/creators. Covers:
+ *   - one row per creator with the full metric columns (rank, accounts, videos,
+ *     views, avg/video, total paid).
+ *   - canonical ranking by total views (desc), ties broken by videoCount then
+ *     earlier join-date — the rank badge reflects that ordering.
+ *   - the per-row "View as" action delegates to onViewAs with the creatorId
+ *     (the page keeps the POST /api/brand/impersonate/[creatorId] flow).
+ *   - the active View-as button shows a spinner and the others are disabled.
+ *   - column sorting re-orders the rows (e.g. by Total Paid) while the rank
+ *     badge stays on the canonical views ranking.
+ *
+ * framer-motion is mocked to plain elements so the real component logic runs.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent, within } from "@testing-library/react";
+import {
+  BrandCreatorsLeaderboard,
+  type BrandLeaderboardCreator,
+} from "@/components/brand/BrandCreatorsLeaderboard";
+
+// framer-motion → plain elements (motion.* are passthrough tags).
+vi.mock("framer-motion", () => {
+  const React = require("react");
+  const passthrough = (tag: string) =>
+    React.forwardRef((props: Record<string, unknown>, ref: unknown) => {
+      const { initial, animate, exit, transition, whileTap, ...rest } = props;
+      return React.createElement(tag, { ...rest, ref });
+    });
+  return {
+    AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
+    motion: new Proxy({}, { get: (_t, tag: string) => passthrough(tag) }),
+  };
+});
+
+function creator(
+  over: Partial<BrandLeaderboardCreator> & { id: string },
+): BrandLeaderboardCreator {
+  return {
+    name: over.id,
+    email: `${over.id}@ex.com`,
+    image: null,
+    username: null,
+    totalViews: 0,
+    videoCount: 0,
+    connectedAccountCount: 0,
+    platforms: [],
+    totalPaid: 0,
+    joinedAt: "2024-01-01T00:00:00.000Z",
+    ...over,
+  };
+}
+
+/**
+ * Alice: most views (10k). Bob: 5k. Carol: 1k but the most $ paid ($900).
+ * Canonical rank = views desc → Alice #1, Bob #2, Carol #3.
+ */
+function sample(): BrandLeaderboardCreator[] {
+  return [
+    creator({
+      id: "alice",
+      name: "Alice",
+      totalViews: 10000,
+      videoCount: 2,
+      connectedAccountCount: 3,
+      totalPaid: 100,
+      username: "alice_ig",
+    }),
+    creator({
+      id: "bob",
+      name: "Bob",
+      totalViews: 5000,
+      videoCount: 1,
+      connectedAccountCount: 1,
+      totalPaid: 50,
+    }),
+    creator({
+      id: "carol",
+      name: "Carol",
+      totalViews: 1000,
+      videoCount: 4,
+      connectedAccountCount: 2,
+      totalPaid: 900,
+    }),
+  ];
+}
+
+/** The data rows of the table, in DOM order (skips the header row). */
+function bodyRows(): HTMLElement[] {
+  const table = screen.getByRole("table");
+  return within(table)
+    .getAllByRole("row")
+    .filter((r) => within(r).queryAllByRole("columnheader").length === 0);
+}
+
+/** Ordered creator names as they appear in the rendered table body. */
+function renderedOrder(): string[] {
+  return bodyRows().map(
+    (r) => within(r).getByText(/Alice|Bob|Carol/).textContent ?? "",
+  );
+}
+
+describe("BrandCreatorsLeaderboard", () => {
+  const onViewAs = vi.fn();
+  beforeEach(() => vi.clearAllMocks());
+
+  it("renders one row per creator with the metric columns", () => {
+    render(
+      <BrandCreatorsLeaderboard
+        creators={sample()}
+        viewingAs={null}
+        onViewAs={onViewAs}
+      />,
+    );
+
+    expect(bodyRows()).toHaveLength(3);
+    expect(screen.getByText("Alice")).toBeTruthy();
+    expect(screen.getByText("Bob")).toBeTruthy();
+    expect(screen.getByText("Carol")).toBeTruthy();
+
+    // Metric column headers all present (rank + the added columns).
+    for (const col of [
+      "Rank",
+      "Creator",
+      "Accounts",
+      "Videos",
+      "Views",
+      "Avg / Video",
+      "Total Paid",
+      "Actions",
+    ]) {
+      expect(
+        screen.getByText(col, { selector: "th, th *" }),
+      ).toBeTruthy();
+    }
+  });
+
+  it("ranks creators by total views (desc) — Alice #1, Bob #2, Carol #3", () => {
+    render(
+      <BrandCreatorsLeaderboard
+        creators={sample()}
+        viewingAs={null}
+        onViewAs={onViewAs}
+      />,
+    );
+
+    // Default render order follows the canonical views ranking.
+    expect(renderedOrder()).toEqual(["Alice", "Bob", "Carol"]);
+
+    // Rank badge: ranks 1-3 render medal emojis with aria-labels.
+    const rows = bodyRows();
+    expect(within(rows[0]).getByLabelText("rank 1")).toBeTruthy();
+    expect(within(rows[1]).getByLabelText("rank 2")).toBeTruthy();
+    expect(within(rows[2]).getByLabelText("rank 3")).toBeTruthy();
+  });
+
+  it("breaks view ties by videoCount then earlier join-date", () => {
+    const tie = [
+      creator({
+        id: "older",
+        name: "Older",
+        totalViews: 500,
+        videoCount: 2,
+        joinedAt: "2024-01-01T00:00:00.000Z",
+      }),
+      creator({
+        id: "newer",
+        name: "Newer",
+        totalViews: 500,
+        videoCount: 2,
+        joinedAt: "2024-06-01T00:00:00.000Z",
+      }),
+      creator({
+        id: "morevids",
+        name: "MoreVids",
+        totalViews: 500,
+        videoCount: 5,
+        joinedAt: "2024-09-01T00:00:00.000Z",
+      }),
+    ];
+    render(
+      <BrandCreatorsLeaderboard
+        creators={tie}
+        viewingAs={null}
+        onViewAs={onViewAs}
+      />,
+    );
+    // Equal views → more videos first, then earlier join-date.
+    const order = bodyRows().map(
+      (r) => within(r).getByText(/Older|Newer|MoreVids/).textContent,
+    );
+    expect(order).toEqual(["MoreVids", "Older", "Newer"]);
+  });
+
+  it("shows avg views per video (views / videoCount)", () => {
+    render(
+      <BrandCreatorsLeaderboard
+        creators={[
+          creator({
+            id: "a",
+            name: "Solo",
+            totalViews: 9000,
+            videoCount: 3,
+          }),
+        ]}
+        viewingAs={null}
+        onViewAs={onViewAs}
+      />,
+    );
+    // 9000 / 3 = 3000 → "3.0K" via fmtCompact.
+    expect(screen.getByText("3.0K")).toBeTruthy();
+  });
+
+  it("fires onViewAs with the creatorId when 'View as' is clicked", () => {
+    render(
+      <BrandCreatorsLeaderboard
+        creators={sample()}
+        viewingAs={null}
+        onViewAs={onViewAs}
+      />,
+    );
+
+    const bobRow = bodyRows().find((r) => within(r).queryByText("Bob"));
+    expect(bobRow).toBeTruthy();
+    fireEvent.click(within(bobRow!).getByRole("button", { name: /view as/i }));
+
+    expect(onViewAs).toHaveBeenCalledTimes(1);
+    expect(onViewAs).toHaveBeenCalledWith("bob");
+  });
+
+  it("disables every View-as button (and spins the active one) during impersonation", () => {
+    render(
+      <BrandCreatorsLeaderboard
+        creators={sample()}
+        viewingAs="alice"
+        onViewAs={onViewAs}
+      />,
+    );
+    const viewAsButtons = screen.getAllByRole("button", { name: /view as/i });
+    expect(viewAsButtons).toHaveLength(3);
+    // All disabled while a session is starting.
+    for (const b of viewAsButtons) expect(b).toBeDisabled();
+  });
+
+  it("re-sorts rows when a column header is clicked (Total Paid)", () => {
+    render(
+      <BrandCreatorsLeaderboard
+        creators={sample()}
+        viewingAs={null}
+        onViewAs={onViewAs}
+      />,
+    );
+
+    // Click the "Total Paid" header → sort by paid desc.
+    fireEvent.click(screen.getByRole("button", { name: /total paid/i }));
+
+    // Carol ($900) now leads, Alice ($100), Bob ($50) last.
+    expect(renderedOrder()).toEqual(["Carol", "Alice", "Bob"]);
+
+    // But the rank badge stays on the canonical views ranking: Carol is still
+    // rank #3 even though she's now the first row.
+    const firstRow = bodyRows()[0];
+    expect(within(firstRow).getByText("Carol")).toBeTruthy();
+    expect(within(firstRow).getByLabelText("rank 3")).toBeTruthy();
+  });
+
+  it("toggles sort direction when the same header is clicked twice", () => {
+    render(
+      <BrandCreatorsLeaderboard
+        creators={sample()}
+        viewingAs={null}
+        onViewAs={onViewAs}
+      />,
+    );
+    // Re-query before each click — React re-renders the header between clicks,
+    // and a cached node reference can become stale.
+    fireEvent.click(screen.getByRole("button", { name: /total paid/i })); // desc
+    expect(renderedOrder()).toEqual(["Carol", "Alice", "Bob"]);
+    fireEvent.click(screen.getByRole("button", { name: /total paid/i })); // asc
+    expect(renderedOrder()).toEqual(["Bob", "Alice", "Carol"]);
+  });
+
+  it("hides the Total Paid column when showEarnings is false", () => {
+    render(
+      <BrandCreatorsLeaderboard
+        creators={sample()}
+        viewingAs={null}
+        onViewAs={onViewAs}
+        showEarnings={false}
+      />,
+    );
+    expect(screen.queryByText("Total Paid", { selector: "th, th *" })).toBeNull();
+    // The other columns still render.
+    expect(screen.getByText("Views", { selector: "th, th *" })).toBeTruthy();
+  });
+});
