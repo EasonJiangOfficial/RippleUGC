@@ -388,10 +388,17 @@ export default function BrandDashboardPage() {
                       // Whole row → the creator's detail page (pointer
                       // convenience). The name stays a real <Link> for keyboard
                       // nav / cmd-click new-tab, so we don't add role/tabIndex
-                      // here (avoids a redundant second tab stop).
-                      onClick={() =>
-                        router.push(`/brand/creators/${m.creatorId}`)
-                      }
+                      // here (avoids a redundant second tab stop). Only a PLAIN
+                      // left-click navigates — modifier clicks (new-tab intent)
+                      // and clicks ending a text selection are ignored. NOTE:
+                      // `document.getSelection()`, not `window.…` — `window` is
+                      // shadowed by the dashboard-window state in this scope.
+                      onClick={(e) => {
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
+                          return;
+                        if (document.getSelection()?.toString()) return;
+                        router.push(`/brand/creators/${m.creatorId}`);
+                      }}
                       className="cursor-pointer border-b border-themed last:border-0 hover:bg-[var(--surface-hover)] transition-colors"
                     >
                       <td className="px-4 py-3 text-sm">

@@ -369,11 +369,18 @@ export function BrandCreatorsLeaderboard({
                 // Whole row is a click target → the creator's detail page (a
                 // convenience for pointer users). The name stays a real <Link>
                 // for keyboard nav / cmd-click new-tab, so we deliberately do
-                // NOT add role/tabIndex here (avoids a redundant second tab
-                // stop to the same destination). Interactive children
-                // (name link, action buttons) stopPropagation so they keep
-                // their own behavior instead of triggering this navigation.
-                onClick={() => router.push(`/brand/creators/${c.id}`)}
+                // NOT add role/tabIndex here (a row containing buttons can't
+                // validly be a link; this avoids a redundant second tab stop).
+                // Interactive children (name link, action buttons)
+                // stopPropagation so they keep their own behavior. Only a
+                // PLAIN left-click navigates: modifier clicks carry
+                // open-in-new-tab intent (use the name link for that), and a
+                // click that ends a text selection isn't a navigation intent.
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                  if (document.getSelection()?.toString()) return;
+                  router.push(`/brand/creators/${c.id}`);
+                }}
                 className="cursor-pointer border-b border-themed transition-colors last:border-0 hover:bg-[var(--surface-hover)]"
               >
                 {/* Rank */}

@@ -453,6 +453,25 @@ describe("BrandCreatorsLeaderboard", () => {
     expect(routerPush).toHaveBeenCalledWith("/brand/creators/bob");
   });
 
+  it("ignores modifier clicks on the row (cmd/ctrl/shift/alt = new-tab intent)", () => {
+    render(
+      <BrandCreatorsLeaderboard
+        creators={sample()}
+        viewingAs={null}
+        onViewAs={onViewAs}
+      />,
+    );
+    const bobRow = bodyRows().find((r) => within(r).queryByText("Bob"))!;
+    const cell = within(bobRow).getAllByText("5.0K")[0];
+    fireEvent.click(cell, { metaKey: true });
+    fireEvent.click(cell, { ctrlKey: true });
+    fireEvent.click(cell, { shiftKey: true });
+    fireEvent.click(cell, { altKey: true });
+    // A modifier click must never hijack into a same-tab router.push — the
+    // name <Link> is the open-in-new-tab path.
+    expect(routerPush).not.toHaveBeenCalled();
+  });
+
   it("keeps the name as a real link to the same detail page (no double-nav)", () => {
     render(
       <BrandCreatorsLeaderboard
