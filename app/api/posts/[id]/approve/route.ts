@@ -71,9 +71,15 @@ export async function POST(
 
   // Atomic compare-and-set inside handleApprovalDecision: only the winner of a
   // concurrent approve/reject proceeds to enqueue + notify. Losers get a 409.
+  //
+  // platform = null ⇒ ON-SITE decision: handleApprovalDecision stamps EVERY
+  // pending ApprovalRecord for this post regardless of platform (Discord AND
+  // Slack), so an in-app approve never strands a SLACK record at PENDING.
+  // Hardcoding "DISCORD" here was the bug — a Slack-only campaign's record
+  // would never be marked decided.
   const result = await handleApprovalDecision(
     id,
-    "DISCORD",
+    null,
     "APPROVED",
     userId,
     actor?.name ?? actor?.email ?? "Brand",

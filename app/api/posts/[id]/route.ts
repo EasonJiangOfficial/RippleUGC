@@ -1115,11 +1115,29 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     }
   }
 
-  // Reset failed targets back to SCHEDULED when rescheduling
-  if (isReschedule && !postToAccountIds) {
+  // ─── Re-queue: reset stale targets to match the parent's new status ──────
+  //
+  // A re-queue is EITHER a FAILED post rescheduled (isReschedule) OR a REJECTED
+  // post re-queued via REJECTED → SCHEDULED (isRequeueToScheduled). In both
+  // cases the parent moves to `requeueStatus` (SCHEDULED here — the re-held
+  // PENDING_APPROVAL case is handled below by the reHoldForApproval block,
+  // which pins ALL targets to PENDING_APPROVAL).
+  //
+  // Bugbot: before, this reset ONLY FAILED targets and ONLY on the reschedule
+  // path. So a REJECTED post re-queued to SCHEDULED kept its targets REJECTED —
+  // the parent was SCHEDULED while every target stayed REJECTED and never
+  // published (a brand REJECT sets EVERY PostTarget to REJECTED). Reset BOTH
+  // FAILED and REJECTED targets so targets and parent stay consistent. Only the
+  // stale (FAILED/REJECTED) targets are touched — PUBLISHED/PUBLISHING targets
+  // are never reset. Skipped when postToAccountIds is supplied because the
+  // target set was just fully recreated above at the parent's new status.
+  if (isRequeueToScheduled && !reHoldForApproval && !postToAccountIds) {
     await prisma.postTarget.updateMany({
-      where: { scheduledPostId: id, status: "FAILED" },
-      data: { status: "SCHEDULED" },
+      where: {
+        scheduledPostId: id,
+        status: { in: ["FAILED", "REJECTED"] },
+      },
+      data: { status: requeueStatus },
     });
   }
 

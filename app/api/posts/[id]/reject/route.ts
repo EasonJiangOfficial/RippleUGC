@@ -69,9 +69,12 @@ export async function POST(
     select: { name: true, email: true },
   });
 
+  // platform = null ⇒ ON-SITE decision: stamp EVERY pending ApprovalRecord for
+  // this post (Discord AND Slack), so an in-app reject never strands a SLACK
+  // record at PENDING. See the approve route for the rationale.
   const result = await handleApprovalDecision(
     id,
-    "DISCORD",
+    null,
     "REJECTED",
     userId,
     actor?.name ?? actor?.email ?? "Brand",

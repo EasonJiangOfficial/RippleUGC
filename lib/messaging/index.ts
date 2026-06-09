@@ -293,7 +293,15 @@ export interface DecisionResult {
  */
 export async function handleApprovalDecision(
   postId: string,
-  platform: "DISCORD" | "SLACK",
+  // The surface that made the decision. A specific platform (DISCORD/SLACK)
+  // comes from that platform's webhook and stamps ONLY its own pending record.
+  // `null` is the ON-SITE decision (the brand clicked approve/reject in the
+  // app): it has no single platform, so it must resolve + stamp EVERY pending
+  // ApprovalRecord for the post regardless of platform — otherwise a record
+  // created for the OTHER channel (e.g. SLACK while the route hardcoded
+  // DISCORD) stays PENDING forever. After an on-site decision, no pending
+  // ApprovalRecord for the post remains.
+  platform: "DISCORD" | "SLACK" | null,
   decision: "APPROVED" | "REJECTED",
   decidedBy: string,
   decidedByName: string,
@@ -410,22 +418,32 @@ export async function handleApprovalDecision(
 
   // Below runs ONLY for the winner of the atomic claim.
 
-  // Stamp the matching pending ApprovalRecord (best-effort — an on-site
-  // approval may have no Discord/Slack record at all).
-  const approvalRecord = await prisma.approvalRecord.findFirst({
-    where: { scheduledPostId: postId, platform, status: "PENDING" },
+  // Stamp the pending ApprovalRecord(s) with the decision (best-effort — an
+  // on-site approval may have no Discord/Slack record at all).
+  //
+  // ON-SITE (platform === null): stamp EVERY pending record for the post, no
+  // matter which platform created it. The on-site brand decided the post as a
+  // whole, so a record for a channel the brand DIDN'T click in (e.g. a SLACK
+  // record while the brand approved in-app) must still be marked decided — it
+  // can never be acted on again. Leaving it PENDING would strand it forever.
+  //
+  // Platform-scoped (DISCORD/SLACK webhook): stamp only that platform's pending
+  // record; the other platforms are independently updated by updateAllApproval-
+  // Messages and their own webhook stamps if/when they fire.
+  const decisionStamp = {
+    status: decision,
+    decidedBy,
+    decidedByName,
+    decidedAt: new Date(),
+  };
+  await prisma.approvalRecord.updateMany({
+    where: {
+      scheduledPostId: postId,
+      status: "PENDING",
+      ...(platform ? { platform } : {}),
+    },
+    data: decisionStamp,
   });
-  if (approvalRecord) {
-    await prisma.approvalRecord.update({
-      where: { id: approvalRecord.id },
-      data: {
-        status: decision,
-        decidedBy,
-        decidedByName,
-        decidedAt: new Date(),
-      },
-    });
-  }
 
   // Edit every platform message for this post (clear buttons, append decision).
   await updateAllApprovalMessages(postId, decision, decidedByName);

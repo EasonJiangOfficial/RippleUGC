@@ -801,6 +801,156 @@ describe("PATCH /api/posts/[id] — Auto Feedback PENDING_APPROVAL guards", () =
   });
 });
 
+// ─── Re-queue resets stale (FAILED/REJECTED) targets ──────────────────────
+//
+// Bugbot finding: after a brand REJECT, every PostTarget is REJECTED. When a
+// creator re-queues a REJECTED post (REJECTED → SCHEDULED), the parent becomes
+// SCHEDULED but the targets used to stay REJECTED — a SCHEDULED post whose
+// targets never publish. The reset must (a) cover REJECTED (not just FAILED),
+// (b) fire on the REJECTED → SCHEDULED re-queue (not only the FAILED
+// reschedule), and (c) re-hold to PENDING_APPROVAL when the campaign requires
+// approval. Targets and parent must stay consistent.
+describe("PATCH /api/posts/[id] — re-queue resets stale targets", () => {
+  const REJECTED_POST = {
+    ...SCHEDULED_POST,
+    id: "post-rej",
+    status: "REJECTED",
+    videoId: "vid-rej",
+  };
+  const FAILED_POST = {
+    ...SCHEDULED_POST,
+    id: "post-failed",
+    status: "FAILED",
+    videoId: "vid-failed",
+  };
+
+  it("REJECTED → SCHEDULED on a NON-approval campaign: REJECTED targets reset to SCHEDULED (consistent with parent)", async () => {
+    scheduledPostFindFirstMock.mockResolvedValueOnce(REJECTED_POST);
+    scheduledPostUpdateMock.mockImplementation(({ where, data }: any) =>
+      Promise.resolve({ ...REJECTED_POST, ...data, id: where.id }),
+    );
+    postNeedsApprovalMock.mockReturnValue(false); // not held
+    postTargetCountMock.mockResolvedValue(1);
+
+    const res = await PATCH(
+      makePatch("post-rej", { status: "SCHEDULED" }),
+      { params: Promise.resolve({ id: "post-rej" }) },
+    );
+    expect(res.status).toBe(200);
+
+    // Parent moves to SCHEDULED…
+    const statusWrites = scheduledPostUpdateMock.mock.calls
+      .map((c) => c[0].data?.status)
+      .filter(Boolean);
+    expect(statusWrites).toContain("SCHEDULED");
+
+    // …and the stale REJECTED/FAILED targets are reset to SCHEDULED to match.
+    expect(postTargetUpdateManyMock).toHaveBeenCalledWith({
+      where: {
+        scheduledPostId: "post-rej",
+        status: { in: ["FAILED", "REJECTED"] },
+      },
+      data: { status: "SCHEDULED" },
+    });
+  });
+
+  it("REJECTED → SCHEDULED on an APPROVAL-required campaign: re-holds to PENDING_APPROVAL, ALL targets pinned to PENDING_APPROVAL", async () => {
+    scheduledPostFindFirstMock.mockResolvedValueOnce(REJECTED_POST);
+    scheduledPostUpdateMock.mockImplementation(({ where, data }: any) =>
+      Promise.resolve({ ...REJECTED_POST, ...data, id: where.id }),
+    );
+    campaignFindUniqueMock.mockResolvedValue({
+      id: "cmp-1",
+      brandId: "brand-1",
+      requireApproval: true,
+      approvalMode: "ON_SITE",
+      brand: { orgType: "BRAND" },
+    });
+    postNeedsApprovalMock.mockReturnValue(true); // re-held
+    postTargetCountMock.mockResolvedValue(1);
+
+    const res = await PATCH(
+      makePatch("post-rej", { status: "SCHEDULED" }),
+      { params: Promise.resolve({ id: "post-rej" }) },
+    );
+    expect(res.status).toBe(200);
+
+    // Parent re-enters PENDING_APPROVAL, never SCHEDULED, and never enqueues.
+    const statusWrites = scheduledPostUpdateMock.mock.calls
+      .map((c) => c[0].data?.status)
+      .filter(Boolean);
+    expect(statusWrites).toContain("PENDING_APPROVAL");
+    expect(statusWrites).not.toContain("SCHEDULED");
+    expect(postQueueAddMock).not.toHaveBeenCalled();
+
+    // ALL targets pinned to PENDING_APPROVAL (re-hold block), so the worker
+    // never claims them — and the SCHEDULED reset never runs.
+    expect(postTargetUpdateManyMock).toHaveBeenCalledWith({
+      where: { scheduledPostId: "post-rej" },
+      data: { status: "PENDING_APPROVAL" },
+    });
+    const resetToScheduled = postTargetUpdateManyMock.mock.calls.some(
+      (c) => c[0]?.data?.status === "SCHEDULED",
+    );
+    expect(resetToScheduled).toBe(false);
+  });
+
+  it("FAILED reschedule resets BOTH FAILED and REJECTED targets (consistency)", async () => {
+    scheduledPostFindFirstMock.mockResolvedValueOnce(FAILED_POST);
+    scheduledPostUpdateMock.mockImplementation(({ where, data }: any) =>
+      Promise.resolve({ ...FAILED_POST, ...data, id: where.id }),
+    );
+    postNeedsApprovalMock.mockReturnValue(false);
+    postTargetCountMock.mockResolvedValue(1);
+
+    const future = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    const res = await PATCH(
+      makePatch("post-failed", { scheduledAt: future }),
+      { params: Promise.resolve({ id: "post-failed" }) },
+    );
+    expect(res.status).toBe(200);
+
+    // The reset now covers REJECTED too — previously it was FAILED-only, so a
+    // FAILED post carrying a REJECTED target left it stranded.
+    expect(postTargetUpdateManyMock).toHaveBeenCalledWith({
+      where: {
+        scheduledPostId: "post-failed",
+        status: { in: ["FAILED", "REJECTED"] },
+      },
+      data: { status: "SCHEDULED" },
+    });
+  });
+
+  it("re-queue with postToAccountIds does NOT run the stale-target reset (targets were just recreated at the new status)", async () => {
+    scheduledPostFindFirstMock.mockResolvedValueOnce(REJECTED_POST);
+    scheduledPostUpdateMock.mockImplementation(({ where, data }: any) =>
+      Promise.resolve({ ...REJECTED_POST, ...data, id: where.id }),
+    );
+    postNeedsApprovalMock.mockReturnValue(false);
+    postTargetCountMock.mockResolvedValue(1);
+    connectedAccountFindManyMock.mockResolvedValue([
+      { id: "acct-1", platform: "INSTAGRAM", username: "ig" },
+    ]);
+
+    const res = await PATCH(
+      makePatch("post-rej", {
+        status: "SCHEDULED",
+        postToAccountIds: ["acct-1"],
+      }),
+      { params: Promise.resolve({ id: "post-rej" }) },
+    );
+    expect(res.status).toBe(200);
+
+    // The target set was fully recreated (deleteMany + createMany) at the
+    // parent's new status, so the stale-status reset must NOT run.
+    const ranStaleReset = postTargetUpdateManyMock.mock.calls.some((c) =>
+      Array.isArray(c[0]?.where?.status?.in),
+    );
+    expect(ranStaleReset).toBe(false);
+    expect(postTargetCreateManyMock).toHaveBeenCalled();
+  });
+});
+
 // ─── DELETE ────────────────────────────────────────────────────────────────
 
 describe("DELETE /api/posts/[id]", () => {

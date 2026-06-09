@@ -80,6 +80,16 @@ vi.mock("@/lib/prisma", () => {
         if (rec) Object.assign(rec, data);
         return rec;
       }),
+      updateMany: vi.fn(async ({ where, data }: any) => {
+        let count = 0;
+        for (const r of store.approvalRecords) {
+          if (matchWhere(r, where)) {
+            Object.assign(r, data);
+            count++;
+          }
+        }
+        return { count };
+      }),
     },
     campaign: {
       findUnique: vi.fn(async ({ where }: any) =>
@@ -266,6 +276,126 @@ describe("handleApprovalDecision — INT-5 reject records", () => {
     expect(store.targets.every((t) => t.status === "REJECTED")).toBe(true);
     expect(queueAdd).not.toHaveBeenCalled();
     expect(publishEvent).toHaveBeenCalledWith("post-2", { status: "REJECTED" });
+  });
+});
+
+describe("handleApprovalDecision — on-site decision stamps ALL pending records", () => {
+  it("on-site approve (platform=null) stamps a SLACK pending record — no orphan PENDING", async () => {
+    seedHeldPost("post-slack", new Date(Date.now() + 60_000));
+    // The post was routed for approval to a SLACK channel only — so the only
+    // pending ApprovalRecord is platform SLACK. The on-site approve must still
+    // stamp it (the route used to hardcode DISCORD, stranding this record).
+    store.approvalRecords.push({
+      id: "rec-slack",
+      scheduledPostId: "post-slack",
+      platform: "SLACK",
+      status: "PENDING",
+      messageId: "ts-1",
+      channelId: "C1",
+    });
+
+    const res = await handleApprovalDecision(
+      "post-slack",
+      null, // ON-SITE: no single platform
+      "APPROVED",
+      "brand-1",
+      "Acme",
+    );
+
+    expect(res.success).toBe(true);
+    const rec = store.approvalRecords.find((r) => r.id === "rec-slack");
+    expect(rec.status).toBe("APPROVED");
+    expect(rec.decidedBy).toBe("brand-1");
+    expect(rec.decidedByName).toBe("Acme");
+    expect(rec.decidedAt).toBeInstanceOf(Date);
+    // No pending ApprovalRecord remains for the post.
+    expect(
+      store.approvalRecords.filter(
+        (r) => r.scheduledPostId === "post-slack" && r.status === "PENDING",
+      ),
+    ).toHaveLength(0);
+  });
+
+  it("on-site reject (platform=null) stamps BOTH a DISCORD and a SLACK pending record", async () => {
+    seedHeldPost("post-both", new Date(Date.now() + 60_000));
+    store.approvalRecords.push(
+      {
+        id: "rec-d",
+        scheduledPostId: "post-both",
+        platform: "DISCORD",
+        status: "PENDING",
+        messageId: "m-d",
+        channelId: "Cd",
+      },
+      {
+        id: "rec-s",
+        scheduledPostId: "post-both",
+        platform: "SLACK",
+        status: "PENDING",
+        messageId: "m-s",
+        channelId: "Cs",
+      },
+    );
+
+    const res = await handleApprovalDecision(
+      "post-both",
+      null,
+      "REJECTED",
+      "brand-1",
+      "Acme",
+    );
+
+    expect(res.success).toBe(true);
+    expect(store.approvalRecords.find((r) => r.id === "rec-d").status).toBe(
+      "REJECTED",
+    );
+    expect(store.approvalRecords.find((r) => r.id === "rec-s").status).toBe(
+      "REJECTED",
+    );
+    expect(
+      store.approvalRecords.filter(
+        (r) => r.scheduledPostId === "post-both" && r.status === "PENDING",
+      ),
+    ).toHaveLength(0);
+  });
+
+  it("a platform-scoped decision (DISCORD) stamps ONLY the DISCORD record, leaving SLACK pending", async () => {
+    seedHeldPost("post-scoped", new Date(Date.now() + 60_000));
+    store.approvalRecords.push(
+      {
+        id: "rec-d2",
+        scheduledPostId: "post-scoped",
+        platform: "DISCORD",
+        status: "PENDING",
+        messageId: "m-d2",
+        channelId: "Cd2",
+      },
+      {
+        id: "rec-s2",
+        scheduledPostId: "post-scoped",
+        platform: "SLACK",
+        status: "PENDING",
+        messageId: "m-s2",
+        channelId: "Cs2",
+      },
+    );
+
+    // A platform webhook (DISCORD) stamps only its own record; the SLACK one is
+    // left for SLACK's own surface. Preserves per-platform webhook semantics.
+    await handleApprovalDecision(
+      "post-scoped",
+      "DISCORD",
+      "APPROVED",
+      "u-discord",
+      "Disc",
+    );
+
+    expect(store.approvalRecords.find((r) => r.id === "rec-d2").status).toBe(
+      "APPROVED",
+    );
+    expect(store.approvalRecords.find((r) => r.id === "rec-s2").status).toBe(
+      "PENDING",
+    );
   });
 });
 

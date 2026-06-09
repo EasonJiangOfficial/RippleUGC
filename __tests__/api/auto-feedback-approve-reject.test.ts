@@ -108,9 +108,12 @@ describe("approve — happy path", () => {
     store.posts.set("p1", heldPost("p1", "brand-1"));
     const res = await approve(req(), ctx("p1"));
     expect(res.status).toBe(200);
+    // platform is null (ON-SITE) so handleApprovalDecision stamps EVERY pending
+    // ApprovalRecord regardless of platform — a SLACK-only campaign's record is
+    // never stranded at PENDING. Hardcoding DISCORD here was the bug.
     expect(decisionSpy).toHaveBeenCalledWith(
       "p1",
-      "DISCORD",
+      null,
       "APPROVED",
       "brand-1",
       expect.any(String),
