@@ -89,18 +89,37 @@ export default function RegisterPage() {
   const handleResend = async () => {
     if (resendCooldown > 0 || isResending) return;
     setIsResending(true);
+    // Honest outcomes (Bugbot: a 429/500 used to show the success notice and
+    // arm the cooldown, leaving users waiting on a code that was never sent):
+    //  - 2xx  → neutral success notice + 60s cooldown.
+    //  - 429  → "wait" notice + cooldown matching the server's retry window
+    //           (the server IS enforcing a wait; let the UI mirror it).
+    //  - other failures (5xx / network) → failure notice, NO cooldown so the
+    //    user can retry immediately.
     try {
-      await fetch("/api/auth/resend-verification", {
+      const res = await fetch("/api/auth/resend-verification", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email }),
       });
+      if (res.ok) {
+        setResendNotice("If that email needs verification, a new code was sent.");
+        setResendCooldown(60);
+      } else if (res.status === 429) {
+        const data = await res.json().catch(() => ({}) as { error?: string });
+        const secs = /(\d+) seconds/.exec(data.error ?? "")?.[1];
+        setResendNotice(
+          "Too many requests — please wait a moment before trying again.",
+        );
+        setResendCooldown(secs ? Number(secs) : 60);
+      } else {
+        setResendNotice(
+          "Couldn't send a code right now. Please try again.",
+        );
+      }
     } catch {
-      // Network blip — fall through to the same neutral notice; the user can
-      // retry after the cooldown.
+      setResendNotice("Couldn't send a code right now. Please try again.");
     }
-    setResendNotice("If that email needs verification, a new code was sent.");
-    setResendCooldown(60);
     setIsResending(false);
   };
 

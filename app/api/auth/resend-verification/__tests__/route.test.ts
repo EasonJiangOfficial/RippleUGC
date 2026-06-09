@@ -146,6 +146,19 @@ describe("POST /api/auth/resend-verification", () => {
     expect(await okRes.text()).toBe(await successRes.text());
   });
 
+  it("DB-update failure → STILL the same generic 200 (no status-gap oracle — Bugbot)", async () => {
+    // A failed persist used to fall through to the outer 500 while unknown /
+    // verified addresses got 200 — a DB blip became an unverified-account
+    // existence oracle. Both failure modes now share the generic 200.
+    mockPrisma.user.update.mockRejectedValueOnce(new Error("DB offline"));
+    const okRes = await POST(req({ email: "user@example.com" }));
+    expect(okRes.status).toBe(200);
+    expect(mockSendVerificationEmail).not.toHaveBeenCalled();
+
+    const successRes = await POST(req({ email: "user@example.com" }));
+    expect(await okRes.text()).toBe(await successRes.text());
+  });
+
   it("per-IP rate limit trips → 429 before any user lookup", async () => {
     mockCheckRateLimit.mockImplementation(async (key: string) =>
       key.startsWith("resend-verification:ip:")

@@ -85,23 +85,23 @@ export async function POST(req: NextRequest) {
     const verificationCode = randomInt(100000, 1000000).toString();
     const verificationExpiry = new Date(Date.now() + 15 * 60 * 1000); // 15 min
 
-    await prisma.user.update({
-      where: { email },
-      data: { verificationCode, verificationExpiry },
-    });
-
     try {
+      await prisma.user.update({
+        where: { email },
+        data: { verificationCode, verificationExpiry },
+      });
       await sendVerificationEmail(email, verificationCode);
-    } catch (sendErr) {
-      // The whole provider chain failed (sendEmailNow throws only after
-      // retry + fallback). STILL return the same generic 200 below — a
-      // distinct error here would only ever fire for existing unverified
-      // accounts, handing out an enumeration oracle during provider
-      // outages (mirrors forgot-password). The user can simply request
-      // again; the failure is logged for ops.
+    } catch (err) {
+      // BOTH the code persist and the send live inside one catch → generic
+      // 200 regardless. A failed `user.update` previously fell through to
+      // the outer 500 — but unknown/already-verified addresses get 200, so
+      // a DB blip turned the status gap into an unverified-account
+      // existence oracle (Bugbot). Same discipline as the send failure
+      // (mirrors forgot-password): log for ops, tell the caller nothing.
+      // The user can simply request again.
       console.error(
-        "[resend-verification] failed to send verification code:",
-        sendErr instanceof Error ? sendErr.message : sendErr,
+        "[resend-verification] failed to persist/send verification code:",
+        err instanceof Error ? err.message : err,
       );
     }
 
