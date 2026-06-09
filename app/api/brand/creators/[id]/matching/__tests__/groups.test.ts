@@ -1,0 +1,196 @@
+/**
+ * Tests for GET /api/brand/creators/[id]/matching — a creator's UnifiedVideo
+ * groups scoped to the brand's campaign (mirror of GET /api/unified-videos).
+ *
+ * Covers:
+ *  - 401 unauthenticated / 403 no brand affiliation / 404 foreign creator
+ *    (a brand can never read another brand's creator — no existence leak);
+ *  - the Prisma where-scope: groups OWNED by the creator with at least one
+ *    post on THIS brand's campaign (the same-campaign invariant makes one
+ *    member sufficient);
+ *  - the response shape the shared ManualMatchPanel consumes: items with
+ *    platformPosts (linkId, platform, username, views, postedAt) + aggregates;
+ *  - pagination clamping (limit is capped at 50).
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+const BRAND_ID = "brand-1";
+const CREATOR_ID = "creator-1";
+const BRAND_CAMPAIGN_ID = "brand-camp-1";
+
+const mocks = vi.hoisted(() => ({
+  getServerSession: vi.fn(),
+  prisma: {
+    $queryRaw: vi.fn(),
+    brandMembership: { findUnique: vi.fn() },
+    unifiedVideo: { count: vi.fn(), findMany: vi.fn() },
+  },
+  getOrCreateBrandCampaign: vi.fn(),
+}));
+
+vi.mock("next-auth", () => ({ getServerSession: mocks.getServerSession }));
+vi.mock("@/lib/auth", () => ({ authOptions: { providers: [] } }));
+vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
+vi.mock("@/lib/brand-campaign", () => ({
+  getOrCreateBrandCampaign: mocks.getOrCreateBrandCampaign,
+}));
+
+import { GET } from "@/app/api/brand/creators/[id]/matching/route";
+
+function makeReq(query = ""): NextRequest {
+  return new NextRequest(
+    `http://localhost/api/brand/creators/${CREATOR_ID}/matching${query}`,
+  );
+}
+
+function params(id = CREATOR_ID) {
+  return { params: Promise.resolve({ id }) };
+}
+
+/** One full UnifiedVideo row as Prisma would return it (2-post group). */
+function uvRow() {
+  return {
+    id: "uv-1",
+    label: null,
+    videoId: null,
+    createdAt: new Date("2026-01-02T00:00:00Z"),
+    links: [
+      {
+        id: "lk-ig",
+        manualOverride: false,
+        platformPost: {
+          id: "pp-ig",
+          platform: "INSTAGRAM",
+          caption: "hello",
+          mediaUrl: "https://cdn/x.jpg",
+          viewCount: 100,
+          likeCount: 5,
+          commentCount: 2,
+          postedAt: new Date("2026-01-01T00:00:00Z"),
+          connectedAccount: { username: "ig_user", platform: "INSTAGRAM" },
+        },
+      },
+      {
+        id: "lk-tt",
+        manualOverride: true,
+        platformPost: {
+          id: "pp-tt",
+          platform: "TIKTOK",
+          caption: "hello",
+          mediaUrl: null,
+          viewCount: 250,
+          likeCount: 9,
+          commentCount: 1,
+          postedAt: new Date("2026-01-01T00:05:00Z"),
+          connectedAccount: { username: "tt_user", platform: "TIKTOK" },
+        },
+      },
+    ],
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.getServerSession.mockResolvedValue({
+    user: { id: BRAND_ID, role: "BRAND" },
+  });
+  mocks.prisma.$queryRaw.mockResolvedValue([]);
+  mocks.prisma.brandMembership.findUnique.mockResolvedValue({ id: "m-1" });
+  mocks.getOrCreateBrandCampaign.mockResolvedValue({ id: BRAND_CAMPAIGN_ID });
+  mocks.prisma.unifiedVideo.count.mockResolvedValue(1);
+  mocks.prisma.unifiedVideo.findMany.mockResolvedValue([uvRow()]);
+});
+
+describe("GET /api/brand/creators/[id]/matching — authz", () => {
+  it("returns 401 when unauthenticated", async () => {
+    mocks.getServerSession.mockResolvedValue(null);
+    const res = await GET(makeReq(), params());
+    expect(res.status).toBe(401);
+  });
+
+  it("returns 403 for a signed-in user with no brand affiliation", async () => {
+    mocks.getServerSession.mockResolvedValue({
+      user: { id: "rando", role: "CREATOR" },
+    });
+    mocks.prisma.$queryRaw.mockResolvedValue([]);
+    const res = await GET(makeReq(), params());
+    expect(res.status).toBe(403);
+  });
+
+  it("returns 404 when the creator is not a member of the caller's brand", async () => {
+    mocks.prisma.brandMembership.findUnique.mockResolvedValue(null);
+    const res = await GET(makeReq(), params());
+    expect(res.status).toBe(404);
+    expect(mocks.prisma.unifiedVideo.findMany).not.toHaveBeenCalled();
+  });
+
+  it("checks membership against the CALLER's brand id", async () => {
+    await GET(makeReq(), params());
+    expect(mocks.prisma.brandMembership.findUnique).toHaveBeenCalledWith({
+      where: {
+        brandId_creatorId: { brandId: BRAND_ID, creatorId: CREATOR_ID },
+      },
+      select: { id: true },
+    });
+  });
+});
+
+describe("GET /api/brand/creators/[id]/matching — scope + payload", () => {
+  it("scopes groups to the creator AND the brand's campaign", async () => {
+    await GET(makeReq(), params());
+    const arg = mocks.prisma.unifiedVideo.findMany.mock.calls[0][0];
+    expect(arg.where).toEqual({
+      userId: CREATOR_ID,
+      links: {
+        some: {
+          platformPost: {
+            connectedAccount: { campaignId: BRAND_CAMPAIGN_ID },
+          },
+        },
+      },
+    });
+  });
+
+  it("returns the match-panel item shape with per-post stats and aggregates", async () => {
+    const res = await GET(makeReq(), params());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.total).toBe(1);
+    expect(body.items).toHaveLength(1);
+    const item = body.items[0];
+    expect(item.id).toBe("uv-1");
+    expect(item.platformPosts).toEqual([
+      expect.objectContaining({
+        linkId: "lk-ig",
+        platformPostId: "pp-ig",
+        platform: "INSTAGRAM",
+        username: "ig_user",
+        viewCount: 100,
+        manualOverride: false,
+      }),
+      expect.objectContaining({
+        linkId: "lk-tt",
+        platformPostId: "pp-tt",
+        platform: "TIKTOK",
+        username: "tt_user",
+        viewCount: 250,
+        manualOverride: true,
+      }),
+    ]);
+    expect(item.aggregated).toEqual({
+      totalViews: 350,
+      totalLikes: 14,
+      totalComments: 3,
+      platformCount: 2,
+      postCount: 2,
+    });
+  });
+
+  it("caps limit at 50 and floors page at 1", async () => {
+    await GET(makeReq("?limit=500&page=0"), params());
+    const arg = mocks.prisma.unifiedVideo.findMany.mock.calls[0][0];
+    expect(arg.take).toBe(50);
+    expect(arg.skip).toBe(0);
+  });
+});

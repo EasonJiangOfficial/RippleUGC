@@ -1,0 +1,366 @@
+/**
+ * Tests for POST /api/brand/creators/[id]/matching/create — brand-side manual
+ * group creation (mirror of POST /api/unified-videos/create with BRAND authz).
+ *
+ * Authz focus:
+ *  - 401 unauthenticated; 403 a signed-in user with no brand affiliation;
+ *  - 404 when the target creator is NOT a member of the caller's brand (a
+ *    brand can never touch another brand's creator);
+ *  - 404 when a post belongs to a different creator, or lives on a campaign
+ *    that is NOT the brand's campaign (e.g. the creator's own creator-only
+ *    campaign) — rejected exactly like a nonexistent post (no existence leak).
+ *
+ * Behaviour focus (must mirror the creator route):
+ *  - 2-3 posts, one per platform, none already linked, 409 on concurrent
+ *    claims caught by the in-transaction re-check;
+ *  - the created UnifiedVideo is owned by the CREATOR (userId = creator id),
+ *    links are manualOverride=true;
+ *  - MatchExclusion rows between the grouped posts are DELETED under the
+ *    CREATOR's userId (the id the per-creator auto-matcher honors); unrelated
+ *    exclusions survive.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+type Platform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+
+interface PostRow {
+  id: string;
+  platform: Platform;
+  userId: string;
+  campaignId: string | null;
+  linked: boolean;
+}
+
+const BRAND_ID = "brand-1";
+const CREATOR_ID = "creator-1";
+const BRAND_CAMPAIGN_ID = "brand-camp-1";
+
+const store = vi.hoisted(() => ({
+  posts: [] as {
+    id: string;
+    platform: string;
+    userId: string;
+    campaignId: string | null;
+    linked: boolean;
+  }[],
+  // null → unauthenticated; role "BRAND" → owner; otherwise the $queryRaw
+  // team-member lookup decides (teamRows).
+  sessionUser: null as { id: string; role: string } | null,
+  teamRows: [] as { brandId: string; role: string }[],
+  isMember: true,
+  rateAllowed: true,
+  // Exclusion rows: userId-scoped canonical pairs.
+  exclusions: [] as { userId: string; a: string; b: string }[],
+  txClaimedPostIds: [] as string[],
+  createdGroups: [] as {
+    userId: string;
+    postIds: string[];
+    manualOverride: boolean[];
+  }[],
+  seq: 0,
+}));
+
+vi.mock("next-auth", () => ({
+  getServerSession: async () =>
+    store.sessionUser ? { user: store.sessionUser } : null,
+}));
+vi.mock("@/lib/auth", () => ({ authOptions: { providers: [] } }));
+vi.mock("@/lib/rate-limit", () => ({
+  checkRateLimit: async () => ({ allowed: store.rateAllowed }),
+}));
+vi.mock("@/lib/brand-campaign", () => ({
+  getOrCreateBrandCampaign: async () => ({ id: BRAND_CAMPAIGN_ID }),
+}));
+
+function keyOf(a: string, b: string): string {
+  return a < b ? `${a}:${b}` : `${b}:${a}`;
+}
+
+vi.mock("@/lib/prisma", () => {
+  const prisma = {
+    // requireBrandSession's team-member fallback (tagged template call).
+    $queryRaw: async () => store.teamRows,
+    brandMembership: {
+      findUnique: async () => (store.isMember ? { id: "m-1" } : null),
+    },
+    platformPost: {
+      findMany: async ({ where }: any) =>
+        store.posts
+          .filter((p) => where.id.in.includes(p.id))
+          .map((p) => ({
+            id: p.id,
+            platform: p.platform,
+            connectedAccount: { userId: p.userId, campaignId: p.campaignId },
+            unifiedVideoLink: p.linked ? { id: `link-${p.id}` } : null,
+          })),
+    },
+    $transaction: async (fn: any) => {
+      const tx = {
+        unifiedVideoLink: {
+          findMany: async ({ where }: any) =>
+            store.txClaimedPostIds
+              .filter((id) => where.platformPostId.in.includes(id))
+              .map((id) => ({ id: `claimed-${id}` })),
+        },
+        matchExclusion: {
+          deleteMany: async ({ where }: any) => {
+            const wanted = new Set(
+              (where.OR ?? []).map((o: any) =>
+                keyOf(o.platformPostIdA, o.platformPostIdB),
+              ),
+            );
+            const before = store.exclusions.length;
+            store.exclusions = store.exclusions.filter(
+              (e) => e.userId !== where.userId || !wanted.has(keyOf(e.a, e.b)),
+            );
+            return { count: before - store.exclusions.length };
+          },
+        },
+        unifiedVideo: {
+          create: async ({ data }: any) => {
+            const id = `uv-${++store.seq}`;
+            store.createdGroups.push({
+              userId: data.userId,
+              postIds: data.links.create.map((l: any) => l.platformPostId),
+              manualOverride: data.links.create.map(
+                (l: any) => !!l.manualOverride,
+              ),
+            });
+            return { id, links: data.links.create };
+          },
+        },
+      };
+      return fn(tx);
+    },
+  };
+  return { prisma };
+});
+
+import { POST } from "@/app/api/brand/creators/[id]/matching/create/route";
+
+function makeReq(body: unknown): NextRequest {
+  return new NextRequest(
+    `http://localhost/api/brand/creators/${CREATOR_ID}/matching/create`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    },
+  );
+}
+
+function params(id = CREATOR_ID) {
+  return { params: Promise.resolve({ id }) };
+}
+
+/** A creator post on the brand's campaign (the happy-path shape). */
+function brandPost(id: string, platform: Platform, over: Partial<PostRow> = {}) {
+  return {
+    id,
+    platform,
+    userId: CREATOR_ID,
+    campaignId: BRAND_CAMPAIGN_ID,
+    linked: false,
+    ...over,
+  };
+}
+
+beforeEach(() => {
+  store.posts = [];
+  store.sessionUser = { id: BRAND_ID, role: "BRAND" };
+  store.teamRows = [];
+  store.isMember = true;
+  store.rateAllowed = true;
+  store.exclusions = [];
+  store.txClaimedPostIds = [];
+  store.createdGroups = [];
+  store.seq = 0;
+});
+
+describe("POST /api/brand/creators/[id]/matching/create — authz", () => {
+  it("returns 401 when unauthenticated", async () => {
+    store.sessionUser = null;
+    const res = await POST(makeReq({ platformPostIds: ["a", "b"] }), params());
+    expect(res.status).toBe(401);
+  });
+
+  it("returns 403 for a signed-in user with no brand affiliation", async () => {
+    store.sessionUser = { id: "random-user", role: "CREATOR" };
+    store.teamRows = [];
+    const res = await POST(makeReq({ platformPostIds: ["a", "b"] }), params());
+    expect(res.status).toBe(403);
+  });
+
+  it("returns 404 when the creator is not a member of the caller's brand", async () => {
+    store.isMember = false;
+    store.posts = [
+      brandPost("ig", "INSTAGRAM"),
+      brandPost("tt", "TIKTOK"),
+    ];
+    const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }), params());
+    expect(res.status).toBe(404);
+    expect(store.createdGroups).toHaveLength(0);
+  });
+
+  it("allows a brand TEAM MANAGER (not just the owner)", async () => {
+    store.sessionUser = { id: "manager-1", role: "CREATOR" };
+    store.teamRows = [{ brandId: BRAND_ID, role: "MANAGER" }];
+    store.posts = [
+      brandPost("ig", "INSTAGRAM"),
+      brandPost("tt", "TIKTOK"),
+    ];
+    const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }), params());
+    expect(res.status).toBe(201);
+  });
+
+  it("returns 429 when rate-limited", async () => {
+    store.rateAllowed = false;
+    const res = await POST(makeReq({ platformPostIds: ["a", "b"] }), params());
+    expect(res.status).toBe(429);
+  });
+
+  it("returns 404 when a post belongs to a DIFFERENT creator", async () => {
+    store.posts = [
+      brandPost("ig", "INSTAGRAM"),
+      brandPost("tt", "TIKTOK", { userId: "creator-2" }),
+    ];
+    const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }), params());
+    expect(res.status).toBe(404);
+    expect(store.createdGroups).toHaveLength(0);
+  });
+
+  it("returns 404 when a post is on the creator's own NON-brand campaign", async () => {
+    store.posts = [
+      brandPost("ig", "INSTAGRAM"),
+      brandPost("tt", "TIKTOK", { campaignId: "creator-own-campaign" }),
+    ];
+    const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }), params());
+    expect(res.status).toBe(404);
+    expect(store.createdGroups).toHaveLength(0);
+  });
+
+  it("returns 404 when a post has a NULL campaign (unattached account)", async () => {
+    store.posts = [
+      brandPost("ig", "INSTAGRAM"),
+      brandPost("tt", "TIKTOK", { campaignId: null }),
+    ];
+    const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }), params());
+    expect(res.status).toBe(404);
+  });
+});
+
+describe("POST /api/brand/creators/[id]/matching/create — validation", () => {
+  it("rejects a single post (min 2 required)", async () => {
+    const res = await POST(makeReq({ platformPostIds: ["ig"] }), params());
+    expect(res.status).toBe(400);
+  });
+
+  it("rejects 4 posts (max 3 — one per platform)", async () => {
+    const res = await POST(
+      makeReq({ platformPostIds: ["a", "b", "c", "d"] }),
+      params(),
+    );
+    expect(res.status).toBe(400);
+  });
+
+  it("rejects duplicate post ids", async () => {
+    const res = await POST(makeReq({ platformPostIds: ["ig", "ig"] }), params());
+    expect(res.status).toBe(400);
+  });
+
+  it("returns 404 when a requested post does not exist", async () => {
+    store.posts = [brandPost("ig", "INSTAGRAM")];
+    const res = await POST(
+      makeReq({ platformPostIds: ["ig", "missing"] }),
+      params(),
+    );
+    expect(res.status).toBe(404);
+  });
+
+  it("returns 400 when two posts share a platform", async () => {
+    store.posts = [
+      brandPost("tt1", "TIKTOK"),
+      brandPost("tt2", "TIKTOK"),
+    ];
+    const res = await POST(
+      makeReq({ platformPostIds: ["tt1", "tt2"] }),
+      params(),
+    );
+    expect(res.status).toBe(400);
+    expect(store.createdGroups).toHaveLength(0);
+  });
+
+  it("returns 409 when a post is already linked to a group", async () => {
+    store.posts = [
+      brandPost("ig", "INSTAGRAM", { linked: true }),
+      brandPost("tt", "TIKTOK"),
+    ];
+    const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }), params());
+    expect(res.status).toBe(409);
+    expect(store.createdGroups).toHaveLength(0);
+  });
+});
+
+describe("POST /api/brand/creators/[id]/matching/create — behaviour", () => {
+  it("creates a CREATOR-owned group with manualOverride links", async () => {
+    store.posts = [
+      brandPost("ig", "INSTAGRAM"),
+      brandPost("tt", "TIKTOK"),
+      brandPost("yt", "YOUTUBE"),
+    ];
+    const res = await POST(
+      makeReq({ platformPostIds: ["ig", "tt", "yt"] }),
+      params(),
+    );
+    expect(res.status).toBe(201);
+    expect(store.createdGroups).toHaveLength(1);
+    // The group belongs to the CREATOR — never the brand.
+    expect(store.createdGroups[0].userId).toBe(CREATOR_ID);
+    expect(store.createdGroups[0].postIds.sort()).toEqual(["ig", "tt", "yt"]);
+    expect(store.createdGroups[0].manualOverride).toEqual([true, true, true]);
+  });
+
+  it("clears prior unmatch exclusions under the CREATOR's userId", async () => {
+    store.posts = [
+      brandPost("ig", "INSTAGRAM"),
+      brandPost("tt", "TIKTOK"),
+    ];
+    // The creator (or brand) once unmatched this pair — exclusion under the
+    // creator's id, which is what the per-creator auto-matcher honors.
+    store.exclusions = [{ userId: CREATOR_ID, a: "ig", b: "tt" }];
+    const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }), params());
+    expect(res.status).toBe(201);
+    expect(store.exclusions).toHaveLength(0);
+  });
+
+  it("leaves unrelated and foreign-user exclusions intact", async () => {
+    store.posts = [
+      brandPost("ig", "INSTAGRAM"),
+      brandPost("tt", "TIKTOK"),
+    ];
+    store.exclusions = [
+      // Same pair but a DIFFERENT user's exclusion — untouched.
+      { userId: "creator-2", a: "ig", b: "tt" },
+      // Same creator but a pair not fully inside the request — untouched.
+      { userId: CREATOR_ID, a: "ig", b: "other-post" },
+    ];
+    const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }), params());
+    expect(res.status).toBe(201);
+    expect(store.exclusions).toEqual([
+      { userId: "creator-2", a: "ig", b: "tt" },
+      { userId: CREATOR_ID, a: "ig", b: "other-post" },
+    ]);
+  });
+
+  it("returns 409 when a post is claimed concurrently (in-tx re-check)", async () => {
+    store.posts = [
+      brandPost("ig", "INSTAGRAM"),
+      brandPost("tt", "TIKTOK"),
+    ];
+    store.txClaimedPostIds = ["tt"];
+    const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }), params());
+    expect(res.status).toBe(409);
+    expect(store.createdGroups).toHaveLength(0);
+  });
+});
