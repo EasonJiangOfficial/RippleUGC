@@ -1,0 +1,149 @@
+"use client";
+
+/**
+ * MessagingIntegrationCard — one messaging platform (Discord or Slack) in brand
+ * settings (Auto Feedback).
+ *
+ * Not connected → a "Connect <platform>" button that starts the OAuth flow
+ * (GET /api/oauth/discord | /api/oauth/slack — built in parallel; we link to the
+ * start URLs). Connected → a "Connected" badge plus the per-creator
+ * ChannelMappingTable. Loads { connected, creators, mappings } from the channel
+ * route and { channels, pending } from the available-channels route.
+ *
+ * Design system: GlassCard section, themed tokens, lucide brand glyphs.
+ */
+
+import { useCallback, useEffect, useState } from "react";
+import { CheckCircle2, MessageSquare, Hash, Link2 } from "lucide-react";
+import { Button } from "@/components/ui/Button";
+import { Spinner } from "@/components/ui/Spinner";
+import { ChannelMappingTable } from "@/components/brand/messaging/ChannelMappingTable";
+import {
+  type AvailableChannel,
+  type AvailableChannelsResponse,
+  type ChannelMapping,
+  type ChannelsResponse,
+  type MessagingCreator,
+  type MessagingPlatform,
+} from "@/lib/approval/messaging-types";
+
+interface MessagingIntegrationCardProps {
+  readonly platform: MessagingPlatform;
+}
+
+const META: Record<
+  MessagingPlatform,
+  { label: string; icon: typeof MessageSquare; oauthPath: string; accent: string }
+> = {
+  DISCORD: {
+    label: "Discord",
+    icon: MessageSquare,
+    oauthPath: "/api/oauth/discord",
+    accent: "text-indigo-500 dark:text-indigo-400",
+  },
+  SLACK: {
+    label: "Slack",
+    icon: Hash,
+    oauthPath: "/api/oauth/slack",
+    accent: "text-emerald-500 dark:text-emerald-400",
+  },
+};
+
+export function MessagingIntegrationCard({
+  platform,
+}: MessagingIntegrationCardProps) {
+  const meta = META[platform];
+  const Icon = meta.icon;
+  const slug = platform.toLowerCase();
+
+  const [loading, setLoading] = useState(true);
+  const [connected, setConnected] = useState(false);
+  const [creators, setCreators] = useState<readonly MessagingCreator[]>([]);
+  const [mappings, setMappings] = useState<readonly ChannelMapping[]>([]);
+  const [channels, setChannels] = useState<readonly AvailableChannel[]>([]);
+  const [channelsPending, setChannelsPending] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const [chRes, availRes] = await Promise.all([
+        fetch(`/api/brand/messaging/${slug}/channels`, { cache: "no-store" }),
+        fetch(`/api/brand/messaging/${slug}/available-channels`, {
+          cache: "no-store",
+        }),
+      ]);
+
+      if (chRes.ok) {
+        const data = (await chRes.json()) as ChannelsResponse;
+        setConnected(!!data.connected);
+        setCreators(data.creators ?? []);
+        setMappings(data.mappings ?? []);
+      }
+      if (availRes.ok) {
+        const avail = (await availRes.json()) as AvailableChannelsResponse;
+        setChannels(avail.channels ?? []);
+        setChannelsPending(!!avail.pending);
+      }
+    } catch {
+      // Surface nothing destructive — a failed load just renders the connect CTA.
+    } finally {
+      setLoading(false);
+    }
+  }, [slug]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  return (
+    <div className="surface-card border border-themed rounded-2xl p-5">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <Icon className={`h-5 w-5 ${meta.accent}`} />
+          <div>
+            <h3 className="text-sm font-semibold text-themed">{meta.label}</h3>
+            <p className="text-xs text-themed-dim">
+              Send held posts to {meta.label} for Approve / Reject.
+            </p>
+          </div>
+        </div>
+
+        {loading ? (
+          <Spinner size="sm" />
+        ) : connected ? (
+          <span
+            data-testid={`${slug}-connected`}
+            className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 px-2.5 py-1 text-xs font-medium"
+          >
+            <CheckCircle2 className="h-3.5 w-3.5" />
+            Connected
+          </span>
+        ) : (
+          // OAuth start route (built in parallel). A plain link navigates the
+          // browser into the provider's consent screen.
+          <a href={meta.oauthPath} data-testid={`connect-${slug}`}>
+            <Button variant="secondary" size="sm" type="button">
+              <Link2 className="h-4 w-4 mr-1.5" />
+              Connect {meta.label}
+            </Button>
+          </a>
+        )}
+      </div>
+
+      {!loading && connected && (
+        <div className="mt-5 pt-5 border-t border-themed">
+          <p className="text-xs uppercase tracking-wider text-themed-dim mb-3">
+            Channel mapping
+          </p>
+          <ChannelMappingTable
+            platform={platform}
+            creators={creators}
+            channels={channels}
+            mappings={mappings}
+            pending={channelsPending}
+            onChanged={load}
+          />
+        </div>
+      )}
+    </div>
+  );
+}

@@ -16,6 +16,7 @@ import {
   Building2,
   Users,
   UserCog,
+  ClipboardCheck,
 } from "lucide-react";
 import { useSession } from "next-auth/react";
 import { fullLogout } from "@/lib/auth/logout";
@@ -25,6 +26,7 @@ import { useTheme } from "@/lib/theme-context";
 const brandNavigation = [
   { name: "Dashboard", href: "/brand/dashboard", icon: LayoutDashboard },
   { name: "Creators", href: "/brand/creators", icon: Users },
+  { name: "Approvals", href: "/brand/approvals", icon: ClipboardCheck },
   { name: "Creator Payments", href: "/brand/payments", icon: DollarSign },
   { name: "Team", href: "/brand/team", icon: UserCog },
   { name: "Settings", href: "/brand/settings", icon: Settings },

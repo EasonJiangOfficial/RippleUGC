@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
+import { ApprovalModeCard } from "@/components/brand/approval/ApprovalModeCard";
+import { MessagingSettingsCard } from "@/components/brand/messaging/MessagingSettingsCard";
 import {
   cadenceEnumToLabel,
   cadenceLabelToEnum,
@@ -815,6 +817,12 @@ export default function BrandSettingsPage() {
           </div>
         </div>
       </GlassCard>
+
+      {/* ── Post Approval (Auto Feedback) ──────────────────────────── */}
+      <ApprovalModeCard />
+
+      {/* ── Messaging Integrations (Discord / Slack) ───────────────── */}
+      <MessagingSettingsCard />
 
       {/* ── Danger Zone ────────────────────────────────────────────── */}
       <GlassCard className="border-red-500/20">
