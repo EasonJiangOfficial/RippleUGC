@@ -8,6 +8,24 @@ This means:
 - The Supabase REST API returns zero rows for `anon` and `authenticated` roles — implicit deny.
 - `REVOKE ALL` has also been issued on every table for `anon` and `authenticated` as a belt-and-suspenders measure.
 
+### New tables MUST get RLS (recurring `rls_disabled_in_public` alert)
+
+Prisma migrations run **exactly once**, so a one-time "enable RLS on everything"
+migration only covers the tables that existed when it ran. Any table created by
+a **later** migration is exposed via the anon PostgREST API with RLS disabled,
+and Supabase re-raises the CRITICAL `rls_disabled_in_public` alert.
+
+The fix is an **idempotent, catalog-driven** migration that re-scans
+`pg_tables WHERE rowsecurity = false` at apply time and enables RLS on whatever
+is missing it (excluding `_prisma_migrations`):
+
+- `prisma/migrations/20260526000000_enable_rls_on_public_tables` — original lockdown.
+- `prisma/migrations/20260609110000_enable_rls_all_public_tables` — catch-up + future-proof; re-enables RLS on every table the original migration missed (tables added since: SystemAlert, StripeEvent, EmailOutbox, EnrichmentBatchRun, ImpersonationSession, TrustedDevice, UsageSnapshot, BrandMonthlyDownloads, CampaignMessaging, CreatorApprovalChannel, ApprovalRecord).
+
+**When you add a new table:** either rely on replaying the catalog-driven
+migration above, or copy its `DO $$ … pg_tables WHERE rowsecurity = false …`
+block into a fresh migration. Do not hand-maintain a table list.
+
 ### Who bypasses RLS (by design)
 
 | Client | Role | Bypass mechanism |
