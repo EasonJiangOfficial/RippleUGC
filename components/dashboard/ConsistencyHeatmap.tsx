@@ -5,9 +5,14 @@
  *
  * 7 rows (Sun-Sat) × ~52 week-columns showing how many posts went live
  * on each day over the past year. Intensity scales 0 / 1 / 2-3 / 4-5 /
- * 6+. Each cell is a hover-tooltipped 11×11px square — no day-of-month
- * labels (matches GitHub). Month labels render above the first column
- * of each month.
+ * 6+. Each cell is a hover-tooltipped fixed 11×11px square — no day-of-
+ * month labels (matches GitHub). Month labels render above the first
+ * column of each month.
+ *
+ * Mobile: cells are fixed px (not 1fr / aspect-square), so the grid keeps
+ * its natural ~52-column width and the overflow-x-auto wrapper scrolls
+ * horizontally on a narrow viewport instead of squishing cells into dots.
+ * The day-label gutter is a fixed width so 3-letter labels never clip.
  *
  * Pure client component — fetches /api/dashboard/posting-consistency
  * (365-day window) once on mount, polls every 5 min so freshly-
@@ -33,6 +38,19 @@ interface ConsistencyResponse {
 
 const POLL_MS = 5 * 60 * 1000;
 const DAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/**
+ * Fixed cell + gap sizing (px). The grid uses these as a *minimum* legible
+ * cell size rather than stretching `1fr` columns to fill the card — on a
+ * narrow viewport `1fr` columns collapsed the 52-week grid into illegible
+ * dots. With fixed-px cells the grid keeps its natural width and the
+ * `overflow-x-auto` wrapper lets the user scroll horizontally through the
+ * year on mobile while every cell stays a legible square.
+ */
+const CELL_PX = 11;
+const GAP_PX = 3;
+/** Day-label gutter — wide enough for 3-letter labels (Mon/Wed/Fri). */
+const LABEL_COL_PX = 30;
 
 function intensityClass(count: number): string {
   if (count === 0) {
@@ -185,15 +203,24 @@ export function ConsistencyHeatmap() {
       ) : error ? (
         <div className="text-center py-8 text-xs text-themed-dim">{error}</div>
       ) : data ? (
-        <div className="overflow-x-auto pb-1">
-          <div className="inline-block min-w-full">
-            {/* Month-label row, aligned to the day-label gutter on the left. */}
+        <div
+          data-testid="heatmap-scroll"
+          className="overflow-x-auto pb-1"
+        >
+          <div className="inline-block">
+            {/* Month-label row, aligned to the day-label gutter on the left.
+                Fixed-px columns (CELL_PX) keep every column the same width as
+                the grid below so labels line up regardless of viewport. */}
             <div className="flex">
-              <div className="w-7 shrink-0" />
               <div
-                className="grid gap-[3px] mb-1.5"
+                className="shrink-0"
+                style={{ width: LABEL_COL_PX }}
+              />
+              <div
+                className="grid mb-1.5"
                 style={{
-                  gridTemplateColumns: `repeat(${weeks.length}, minmax(0, 1fr))`,
+                  gridTemplateColumns: `repeat(${weeks.length}, ${CELL_PX}px)`,
+                  gap: GAP_PX,
                 }}
               >
                 {Array.from({ length: weeks.length }).map((_, i) => {
@@ -201,7 +228,7 @@ export function ConsistencyHeatmap() {
                   return (
                     <div
                       key={`m-${i}`}
-                      className="text-[10px] text-themed-dim font-medium"
+                      className="text-[10px] text-themed-dim font-medium whitespace-nowrap"
                     >
                       {label ?? ""}
                     </div>
@@ -210,31 +237,38 @@ export function ConsistencyHeatmap() {
               </div>
             </div>
 
-            {/* Day-label column + week columns. Cells use min-h/min-w with
-                aspect-square so the grid stretches to fill the card while
-                each cell stays a uniform square. */}
-            <div className="flex gap-1">
+            {/* Day-label column + week columns. Cells are fixed-px squares
+                (CELL_PX) so the grid keeps its natural width — on a narrow
+                viewport the parent's overflow-x-auto scrolls horizontally
+                instead of squishing cells into dots. The label gutter is a
+                fixed width (LABEL_COL_PX) so 3-letter labels never clip. */}
+            <div className="flex" style={{ gap: GAP_PX }}>
               {/* Day-label column */}
-              <div className="flex flex-col gap-[3px] pr-1.5 w-7 shrink-0">
+              <div
+                className="flex flex-col shrink-0 pr-1"
+                style={{ width: LABEL_COL_PX, gap: GAP_PX }}
+              >
                 {DAY_LABELS.map((d, i) => (
                   <div
                     key={d}
-                    className="text-[10px] text-themed-dim flex-1 flex items-center"
-                    style={{ visibility: i % 2 === 1 ? "visible" : "hidden" }}
+                    className="text-[10px] text-themed-dim flex items-center whitespace-nowrap"
+                    style={{
+                      height: CELL_PX,
+                      visibility: i % 2 === 1 ? "visible" : "hidden",
+                    }}
                   >
                     {d}
                   </div>
                 ))}
               </div>
-              {/* Week columns — grid that stretches to fill the container.
-                  aspect-square on each cell keeps them uniform; min-w-0 on
-                  the parent column lets the grid shrink rather than overflow. */}
+              {/* Week columns — fixed-px square cells. */}
               <div
-                className="grid gap-[3px] flex-1 min-w-0"
+                className="grid"
                 style={{
-                  gridTemplateColumns: `repeat(${weeks.length}, minmax(0, 1fr))`,
+                  gridTemplateColumns: `repeat(${weeks.length}, ${CELL_PX}px)`,
+                  gridTemplateRows: `repeat(7, ${CELL_PX}px)`,
                   gridAutoFlow: "column",
-                  gridTemplateRows: "repeat(7, minmax(0, 1fr))",
+                  gap: GAP_PX,
                 }}
               >
                 {weeks.map((week, wi) =>
@@ -244,7 +278,7 @@ export function ConsistencyHeatmap() {
                       return (
                         <div
                           key={cellKey}
-                          className="aspect-square rounded-[3px]"
+                          className="rounded-[3px]"
                         />
                       );
                     }
@@ -253,7 +287,7 @@ export function ConsistencyHeatmap() {
                       <div
                         key={cellKey}
                         title={title}
-                        className={`aspect-square rounded-[3px] transition-transform hover:scale-125 cursor-default ${intensityClass(day.count)}`}
+                        className={`rounded-[3px] transition-transform hover:scale-125 cursor-default ${intensityClass(day.count)}`}
                       />
                     );
                   }),
