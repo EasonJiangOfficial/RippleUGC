@@ -955,6 +955,115 @@ describe("PATCH /api/posts/[id] — re-queue resets stale targets", () => {
     });
   });
 
+  // Bugbot (MEDIUM — "Campaign move leaves held posts stuck"): the SYMMETRIC
+  // case of the re-hold gate above. A creator MOVES an already-HELD post
+  // (PENDING_APPROVAL) onto a campaign that NO LONGER needs approval (own /
+  // community / non-approval brand). Before the fix, nothing cleared the hold:
+  // the post stayed PENDING_APPROVAL with held targets, no brand approve path,
+  // and no publish job → permanently stuck. The move must now RELEASE it to
+  // SCHEDULED, flip the held targets to SCHEDULED, and enqueue a publish job
+  // against the post's existing scheduledAt (5-min buffer if already passed).
+  it("bare campaign MOVE of a HELD post onto a NON-approval campaign RELEASES it to SCHEDULED + enqueues a publish job", async () => {
+    const futureScheduledAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const HELD_POST = {
+      ...SCHEDULED_POST,
+      id: "post-release",
+      status: "PENDING_APPROVAL",
+      videoId: "vid-release",
+      campaignId: "cmp-brand", // currently in an approval campaign
+      publishJobId: "post-release-1690000000000",
+      scheduledAt: futureScheduledAt,
+    };
+    scheduledPostFindFirstMock.mockResolvedValueOnce(HELD_POST);
+    scheduledPostUpdateMock.mockImplementation(({ where, data }: any) =>
+      Promise.resolve({ ...HELD_POST, ...data, id: where.id }),
+    );
+    // Ownership check on the destination campaign passes.
+    campaignFindFirstMock.mockResolvedValue({ id: "cmp-own" });
+    // Re-hold gate loads the destination campaign — it does NOT require approval.
+    campaignFindUniqueMock.mockResolvedValue({
+      id: "cmp-own",
+      brandId: null,
+      requireApproval: false,
+      approvalMode: "NONE",
+      brand: null,
+    });
+    postNeedsApprovalMock.mockReturnValue(false); // destination clears the hold
+    postTargetCountMock.mockResolvedValue(1);
+    // The stale held-life publish job exists and must be removed before re-mint.
+    const removeMock = vi.fn().mockResolvedValue(undefined);
+    postQueueGetJobMock.mockResolvedValue({ remove: removeMock });
+
+    // No status, no scheduledAt — ONLY a campaign move off the approval campaign.
+    const res = await PATCH(
+      makePatch("post-release", { campaignId: "cmp-own" }),
+      { params: Promise.resolve({ id: "post-release" }) },
+    );
+    expect(res.status).toBe(200);
+
+    // Parent is released to SCHEDULED (never stays PENDING_APPROVAL).
+    const statusWrites = scheduledPostUpdateMock.mock.calls
+      .map((c) => c[0].data?.status)
+      .filter(Boolean);
+    expect(statusWrites).toContain("SCHEDULED");
+    expect(statusWrites).not.toContain("PENDING_APPROVAL");
+
+    // Held targets are flipped to SCHEDULED so the worker can claim them.
+    expect(postTargetUpdateManyMock).toHaveBeenCalledWith({
+      where: { scheduledPostId: "post-release", status: "PENDING_APPROVAL" },
+      data: { status: "SCHEDULED" },
+    });
+
+    // The stale job is removed and a fresh publish job is enqueued against the
+    // still-future scheduledAt (no buffer needed since it hasn't passed).
+    expect(removeMock).toHaveBeenCalled();
+    expect(postQueueAddMock).toHaveBeenCalledWith(
+      "publish-post",
+      { scheduledPostId: "post-release" },
+      expect.objectContaining({ jobId: expect.stringContaining("post-release-") }),
+    );
+  });
+
+  it("bare campaign MOVE of a HELD post with a PASSED scheduledAt releases with a 5-min publish buffer", async () => {
+    const pastScheduledAt = new Date(Date.now() - 60 * 60 * 1000); // 1h ago
+    const HELD_PAST = {
+      ...SCHEDULED_POST,
+      id: "post-release-past",
+      status: "PENDING_APPROVAL",
+      videoId: "vid-past",
+      campaignId: "cmp-brand",
+      publishJobId: null,
+      scheduledAt: pastScheduledAt,
+    };
+    scheduledPostFindFirstMock.mockResolvedValueOnce(HELD_PAST);
+    scheduledPostUpdateMock.mockImplementation(({ where, data }: any) =>
+      Promise.resolve({ ...HELD_PAST, ...data, id: where.id }),
+    );
+    campaignFindFirstMock.mockResolvedValue({ id: "cmp-own" });
+    campaignFindUniqueMock.mockResolvedValue({
+      id: "cmp-own",
+      brandId: null,
+      requireApproval: false,
+      approvalMode: "NONE",
+      brand: null,
+    });
+    postNeedsApprovalMock.mockReturnValue(false);
+    postTargetCountMock.mockResolvedValue(1);
+
+    const res = await PATCH(
+      makePatch("post-release-past", { campaignId: "cmp-own" }),
+      { params: Promise.resolve({ id: "post-release-past" }) },
+    );
+    expect(res.status).toBe(200);
+
+    // A passed-due release uses the 5-min buffer delay (never a negative delay).
+    expect(postQueueAddMock).toHaveBeenCalledWith(
+      "publish-post",
+      { scheduledPostId: "post-release-past" },
+      expect.objectContaining({ delay: 5 * 60 * 1000 }),
+    );
+  });
+
   it("FAILED reschedule resets BOTH FAILED and REJECTED targets (consistency)", async () => {
     scheduledPostFindFirstMock.mockResolvedValueOnce(FAILED_POST);
     scheduledPostUpdateMock.mockImplementation(({ where, data }: any) =>

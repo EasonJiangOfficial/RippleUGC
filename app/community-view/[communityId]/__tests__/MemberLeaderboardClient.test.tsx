@@ -144,9 +144,6 @@ function sampleDashboard(): MemberDashboardData {
         { platform: "TIKTOK", views: 5000, videos: 2, pct: 31 },
         { platform: "YOUTUBE", views: 0, videos: 0, pct: 0 },
       ],
-      viewDistribution: [
-        { label: "1K–10K", min: 1000, max: 10000, count: 3 },
-      ],
       // ContentData requires the posted-video COUNT slice + de-duped total
       // (added by the brand/community content-enrichment work). The member
       // dashboard ignores these tiles, but the fixture must still satisfy the
@@ -157,6 +154,9 @@ function sampleDashboard(): MemberDashboardData {
         { platform: "YOUTUBE", videos: 0, pct: 0 },
       ],
       totalVideosDeduped: 4,
+      viewDistribution: [
+        { label: "1K–10K", min: 1000, max: 10000, count: 3 },
+      ],
     },
   };
 }

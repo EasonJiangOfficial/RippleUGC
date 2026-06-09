@@ -41,9 +41,13 @@ import type {
   ContentData,
   DashboardWindow,
   TopVideosPage,
+  TopCreatorsPage,
 } from "@/lib/community/dashboard-types";
 import { HeroKpiRow } from "@/app/community/dashboard/charts/HeroKpiRow";
 import type { FetchTopVideos } from "@/app/community/dashboard/charts/ContentSection";
+import { CostPerDownloadTile } from "./CostPerDownloadTile";
+import { TopCreatorsSection } from "./TopCreatorsSection";
+import type { FetchTopCreators } from "./TopCreatorsSection";
 
 /** Full brand dashboard payload (same shape as the community dashboard). */
 interface DashboardData {
@@ -148,6 +152,26 @@ export default function BrandDashboardPage() {
       throw new Error(body.error ?? `HTTP ${res.status}`);
     }
     return (await res.json()) as TopVideosPage;
+  }, []);
+
+  // Top-Creators control fetcher — drives the Top Creators section's range tabs
+  // + "Show more" pagination off the focused `/api/brand/top-creators` endpoint.
+  // Brand-scoped server-side; throws on a non-2xx so the section surfaces a retry.
+  const fetchTopCreators = useCallback<FetchTopCreators>(async (args) => {
+    const params = new URLSearchParams({
+      range: args.range,
+      offset: String(args.offset),
+    });
+    if (args.range === "custom") {
+      if (args.start) params.set("start", args.start);
+      if (args.end) params.set("end", args.end);
+    }
+    const res = await fetch(`/api/brand/top-creators?${params.toString()}`);
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({ error: "Request failed" }));
+      throw new Error(body.error ?? `HTTP ${res.status}`);
+    }
+    return (await res.json()) as TopCreatorsPage;
   }, []);
 
   const toggleSort = (key: SortKey) => {
@@ -256,8 +280,18 @@ export default function BrandDashboardPage() {
 
       {/* Hero KPI row (visual 16) — eager, recharts-free. The shared HeroKpiRow
           labels the money KPI "Earnings"; for a brand this is accrued spend on
-          creators (same number, brand framing). */}
-      <HeroKpiRow hero={data.hero} />
+          creators (same number, brand framing). `showCpm` appends the brand-only
+          CPM tile (Total Paid ÷ Views × 1000) — the community dashboard omits it. */}
+      <HeroKpiRow hero={data.hero} showCpm />
+
+      {/* Cost-per-download tile — Total Paid ÷ downloads for the period being
+          viewed. BOTH sides are summed over the SAME calendar months the active
+          30d/90d window covers (paid + downloads per calendar month, server-
+          computed), so the ratio is period-coherent — not trailing-day paid over
+          calendar-month downloads. Brand-scoped; the tile reads its own paid +
+          downloads from /api/brand/monthly-downloads. Graceful "—" / "add
+          downloads" when none entered. */}
+      <CostPerDownloadTile window={window} />
 
       {/* The 16 visuals — lazy recharts bundle. The 30d/90d toggle lives on the
           Trends heading inside this module (it scopes the trend series only). */}
@@ -272,6 +306,10 @@ export default function BrandDashboardPage() {
         variant="brand"
         onFetchTopVideos={fetchTopVideos}
       />
+
+      {/* Top Creators — ranked by views for a Day/Week/Month/Custom range
+          (mirrors the Top Videos controls). Brand-scoped via /api/brand/top-creators. */}
+      <TopCreatorsSection fetchTopCreators={fetchTopCreators} />
 
       {/* Creators table (videos · views · campaigns · earnings). The community
           dashboard adds a "Brands" column, but a brand dashboard is scoped to

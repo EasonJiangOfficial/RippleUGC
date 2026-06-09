@@ -297,6 +297,81 @@ describe("BrandCreatorsLeaderboard", () => {
     expect(screen.getByText("Views", { selector: "th, th *" })).toBeTruthy();
   });
 
+  // ───────────────────────────── CPM column ──────────────────────────────
+
+  it("renders a CPM column with paid ÷ views × 1000 per creator", () => {
+    render(
+      <BrandCreatorsLeaderboard
+        creators={sample()}
+        viewingAs={null}
+        onViewAs={onViewAs}
+      />,
+    );
+    // Header present.
+    expect(screen.getByText("CPM", { selector: "th, th *" })).toBeTruthy();
+    // Alice: $100 / 10,000 × 1000 = $10.00.
+    const aliceRow = bodyRows().find((r) => within(r).queryByText("Alice"))!;
+    expect(within(aliceRow).getByText("$10.00")).toBeTruthy();
+    // Bob: $50 / 5,000 × 1000 = $10.00 (also).
+    const bobRow = bodyRows().find((r) => within(r).queryByText("Bob"))!;
+    expect(within(bobRow).getByText("$10.00")).toBeTruthy();
+    // Carol: $900 / 1,000 × 1000 = $900.00.
+    const carolRow = bodyRows().find((r) => within(r).queryByText("Carol"))!;
+    expect(within(carolRow).getByText("$900.00")).toBeTruthy();
+  });
+
+  it("renders '—' for a creator with no views (no divide-by-zero)", () => {
+    render(
+      <BrandCreatorsLeaderboard
+        creators={[
+          creator({ id: "noviews", name: "NoViews", totalViews: 0, totalPaid: 40 }),
+        ]}
+        viewingAs={null}
+        onViewAs={onViewAs}
+      />,
+    );
+    const row = bodyRows()[0];
+    expect(within(row).getByText("—")).toBeTruthy();
+  });
+
+  it("sorts by CPM with no-views rows sinking to the bottom (both directions)", () => {
+    const rows = [
+      creator({ id: "cheap", name: "Cheap", totalViews: 100000, totalPaid: 100 }), // $1.00
+      creator({ id: "pricey", name: "Pricey", totalViews: 1000, totalPaid: 100 }), // $100.00
+      creator({ id: "nov", name: "Nov", totalViews: 0, totalPaid: 50 }), // null → last
+    ];
+    render(
+      <BrandCreatorsLeaderboard
+        creators={rows}
+        viewingAs={null}
+        onViewAs={onViewAs}
+      />,
+    );
+    const order = () =>
+      bodyRows().map(
+        (r) => within(r).getByText(/Cheap|Pricey|Nov/).textContent,
+      );
+    // First CPM click → descending (metric columns default desc, like the
+    // others): priciest first, no-views last.
+    fireEvent.click(screen.getByRole("button", { name: /cpm/i }));
+    expect(order()).toEqual(["Pricey", "Cheap", "Nov"]);
+    // Toggle → ascending: cheapest first, no-views STILL last (nulls always sink).
+    fireEvent.click(screen.getByRole("button", { name: /cpm/i }));
+    expect(order()).toEqual(["Cheap", "Pricey", "Nov"]);
+  });
+
+  it("hides the CPM column too when showEarnings is false", () => {
+    render(
+      <BrandCreatorsLeaderboard
+        creators={sample()}
+        viewingAs={null}
+        onViewAs={onViewAs}
+        showEarnings={false}
+      />,
+    );
+    expect(screen.queryByText("CPM", { selector: "th, th *" })).toBeNull();
+  });
+
   // ── Remove action ─────────────────────────────────────────────────────────
 
   it("does NOT render any Remove button by default (canRemove defaults false)", () => {

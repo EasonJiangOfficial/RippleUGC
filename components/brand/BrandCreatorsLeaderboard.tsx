@@ -39,6 +39,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { fmtCompact, fmtCurrency } from "@/app/community/dashboard/charts/chart-kit";
+import { cpm as computeCpm, fmtCpm } from "@/lib/brand/cpm";
 
 /**
  * Minimal per-creator shape this table renders. Mirrors the `CreatorSummary`
@@ -65,7 +66,8 @@ type SortKey =
   | "videos"
   | "views"
   | "avgViews"
-  | "paid";
+  | "paid"
+  | "cpm";
 
 interface Props {
   creators: BrandLeaderboardCreator[];
@@ -92,6 +94,16 @@ interface Props {
 /** avg views per posted video (0 when the creator has no videos). */
 function avgViewsPerVideo(c: BrandLeaderboardCreator): number {
   return c.videoCount > 0 ? Math.round(c.totalViews / c.videoCount) : 0;
+}
+
+/**
+ * Per-creator CPM = totalPaid ÷ totalViews × 1000 (this creator's cost per 1,000
+ * views). `null` when the creator has no views (rendered "—"); a $0-paid creator
+ * with views is a real $0.00. Delegates to the shared {@link computeCpm} so the
+ * column reconciles with the hero CPM tile.
+ */
+function creatorCpm(c: BrandLeaderboardCreator): number | null {
+  return computeCpm(c.totalPaid, c.totalViews);
 }
 
 /**
@@ -204,6 +216,13 @@ export function BrandCreatorsLeaderboard({
   const sorted = useMemo(() => {
     const rows = [...ranked];
     const dir = direction === "asc" ? 1 : -1;
+    // CPM is null when a creator has no views. Such rows carry no comparable
+    // cost, so they ALWAYS sink to the bottom regardless of sort direction
+    // (rather than masquerading as a $0 or +Infinity cost). Handled before the
+    // numeric compare below.
+    const cpmValue = (
+      c: BrandLeaderboardCreator & { rank: number },
+    ): number | null => creatorCpm(c);
     const value = (
       c: BrandLeaderboardCreator & { rank: number },
     ): number => {
@@ -220,11 +239,26 @@ export function BrandCreatorsLeaderboard({
           return avgViewsPerVideo(c);
         case "paid":
           return c.totalPaid;
+        case "cpm":
+          // Unreachable for the sort math (handled by the null-aware branch),
+          // but keep the switch exhaustive — null coalesces to 0 here.
+          return creatorCpm(c) ?? 0;
         default:
           return c.rank;
       }
     };
     rows.sort((a, b) => {
+      if (sortKey === "cpm") {
+        const av = cpmValue(a);
+        const bv = cpmValue(b);
+        // No-views rows (null CPM) always last, both directions.
+        if (av === null && bv === null) return a.rank - b.rank;
+        if (av === null) return 1;
+        if (bv === null) return -1;
+        const diff = av - bv;
+        if (diff !== 0) return diff * dir;
+        return a.rank - b.rank;
+      }
       const diff = value(a) - value(b);
       if (diff !== 0) return diff * dir;
       // Stable tie-break on canonical rank so ordering never flickers.
@@ -262,7 +296,7 @@ export function BrandCreatorsLeaderboard({
         but not change anything; exit anytime from the banner.
       </p>
       <div className="-mx-6 overflow-x-auto">
-        <table className="w-full min-w-[860px]">
+        <table className="w-full min-w-[960px]">
           <thead>
             <tr className="border-b border-themed">
               <SortHeader
@@ -308,6 +342,15 @@ export function BrandCreatorsLeaderboard({
                   label="Total Paid"
                   sortKey="paid"
                   active={sortKey === "paid"}
+                  direction={direction}
+                  onSort={onSort}
+                />
+              )}
+              {showEarnings && (
+                <SortHeader
+                  label="CPM"
+                  sortKey="cpm"
+                  active={sortKey === "cpm"}
                   direction={direction}
                   onSort={onSort}
                 />
@@ -396,6 +439,17 @@ export function BrandCreatorsLeaderboard({
                       <DollarSign className="h-3.5 w-3.5 text-emerald-500" />
                       {fmtCurrency(c.totalPaid)}
                     </span>
+                  </td>
+                )}
+
+                {/* CPM = paid ÷ views × 1000 (cost per 1K views). "—" when the
+                    creator has no views (no reach to amortize spend over). */}
+                {showEarnings && (
+                  <td
+                    className="px-4 py-3 text-sm text-themed-muted tabular-nums"
+                    title="Cost per 1,000 views (Total Paid ÷ Views × 1000)"
+                  >
+                    {fmtCpm(creatorCpm(c))}
                   </td>
                 )}
 

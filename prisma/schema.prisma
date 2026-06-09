@@ -133,18 +133,19 @@ model User {
   trendAskQueries   TrendAskQuery[]
 
   // Brand platform relations
-  brandMembers           BrandMembership[]    @relation("BrandMembers")
-  creatorMemberships     BrandMembership[]    @relation("CreatorMemberships")
-  brandInvites           BrandInvite[]        @relation("BrandInvitesCreated")
-  brandPayCycles         PayCycle[]           @relation("BrandPayCycles")
-  creatorPayCycleEntries PayCycleEntry[]      @relation("CreatorPayCycleEntries")
-  postComments           PostComment[]        @relation("PostComments")
-  notifications          Notification[]       @relation("UserNotifications")
-  brandTeam              BrandTeamMember[]    @relation("BrandTeam")
-  teamMemberships        BrandTeamMember[]    @relation("TeamMemberships")
-  paymentIntegrations    PaymentIntegration[] @relation("BrandIntegrations")
-  creatorPayoutInfos     CreatorPayoutInfo[]  @relation("CreatorPayoutInfos")
-  brandPayoutInfos       CreatorPayoutInfo[]  @relation("BrandPayoutInfos")
+  brandMembers           BrandMembership[]       @relation("BrandMembers")
+  creatorMemberships     BrandMembership[]       @relation("CreatorMemberships")
+  brandMonthlyDownloads  BrandMonthlyDownloads[] @relation("BrandMonthlyDownloads")
+  brandInvites           BrandInvite[]           @relation("BrandInvitesCreated")
+  brandPayCycles         PayCycle[]              @relation("BrandPayCycles")
+  creatorPayCycleEntries PayCycleEntry[]         @relation("CreatorPayCycleEntries")
+  postComments           PostComment[]           @relation("PostComments")
+  notifications          Notification[]          @relation("UserNotifications")
+  brandTeam              BrandTeamMember[]       @relation("BrandTeam")
+  teamMemberships        BrandTeamMember[]       @relation("TeamMemberships")
+  paymentIntegrations    PaymentIntegration[]    @relation("BrandIntegrations")
+  creatorPayoutInfos     CreatorPayoutInfo[]     @relation("CreatorPayoutInfos")
+  brandPayoutInfos       CreatorPayoutInfo[]     @relation("BrandPayoutInfos")
 
   // Impersonation ("View as") audit — community leaders only.
   impersonationsAsLeader  ImpersonationSession[] @relation("ImpersonationLeader")
@@ -285,10 +286,10 @@ model Campaign {
   // plan campaign-count + gating, and cannot accept new posts. On re-upgrade
   // the most-recently-active archived campaigns are auto-restored up to the new
   // cap. `archivedAt` null = active (the normal state). See lib/campaign-archive.ts.
-  archivedAt        DateTime?
+  archivedAt    DateTime?
   // Why it was archived: "DOWNGRADE" (forced by a plan downgrade) | "MANUAL"
   // (user-initiated). Free-form string (not an enum) to stay migration-light.
-  archiveReason     String?
+  archiveReason String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1422,6 +1423,37 @@ model BrandMembership {
   @@index([creatorId])
 }
 
+// ─── Brand monthly downloads (cost-per-download input) ──────────────────────
+
+/// A brand-entered count of app/site downloads for one calendar month, used to
+/// compute the dashboard's "Cost per download = Total Paid ÷ downloads" metric.
+///
+/// Brand-scoped: keyed on (brandId, year, month) with a unique constraint so a
+/// brand has at most one row per month and an upsert is idempotent. A brand only
+/// ever sets/reads its OWN rows — the API filters every query on the
+/// session-resolved brandId (no IDOR). Months with no row contribute 0
+/// downloads, so the dashboard renders "—" / "add downloads" gracefully.
+///
+/// `downloads` is a non-negative integer (validated at the API boundary). No FK
+/// cascade needed beyond the brand: deleting a brand removes its rows.
+model BrandMonthlyDownloads {
+  id        String   @id @default(cuid())
+  brandId   String
+  /// Four-digit calendar year (e.g. 2026).
+  year      Int
+  /// Calendar month, 1–12.
+  month     Int
+  /// Non-negative download count for that month.
+  downloads Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  brand User @relation("BrandMonthlyDownloads", fields: [brandId], references: [id], onDelete: Cascade)
+
+  @@unique([brandId, year, month])
+  @@index([brandId])
+}
+
 // ─── Community impersonation audit ──────────────────────────────────────────
 
 // Audit trail for a community leader's read-only "View as" session.
@@ -2009,32 +2041,54 @@ model PortfolioJobLog {
  * for a single post / user / campaign.
  */
 model SystemAlert {
-  id                 String    @id @default(cuid())
-  /** INFO | WARN | ERROR | CRITICAL */
-  severity           String
-  /** Registry-controlled source label (lib/alerts/registry.ts ALERT_SOURCES). */
-  source             String
-  /** Registry-controlled code (lib/alerts/registry.ts ALERT_CODES). */
-  code               String
-  /** Human-readable message — the latest occurrence's text. */
-  message            String    @db.Text
-  /** Redacted, capped JSON context (16 KB max). */
-  context            Json?
-  /** True iff redaction truncated `context` to fit the 16 KB cap. */
-  contextTruncated   Boolean   @default(false)
-  /** sha256(source + code) — unique key for dedup-on-write. */
-  fingerprint        String    @unique
-  occurrenceCount    Int       @default(1)
-  firstSeenAt        DateTime  @default(now())
-  lastSeenAt         DateTime  @default(now())
-  /** Ring buffer of the last 5 occurrences (timestamp + 200-char excerpt). */
-  recentOccurrences  Json?
-  /** Set when an admin resolves the row; cleared on auto-reopen. */
-  resolvedAt         DateTime?
-  /** User id of the admin who resolved this. */
-  resolvedBy         String?
-  /** Count of how many times this fingerprint was auto-reopened. */
-  reopenCount        Int       @default(0)
+  id                String    @id @default(cuid())
+  /**
+   * INFO | WARN | ERROR | CRITICAL
+   */
+  severity          String
+  /**
+   * Registry-controlled source label (lib/alerts/registry.ts ALERT_SOURCES).
+   */
+  source            String
+  /**
+   * Registry-controlled code (lib/alerts/registry.ts ALERT_CODES).
+   */
+  code              String
+  /**
+   * Human-readable message — the latest occurrence's text.
+   */
+  message           String    @db.Text
+  /**
+   * Redacted, capped JSON context (16 KB max).
+   */
+  context           Json?
+  /**
+   * True iff redaction truncated `context` to fit the 16 KB cap.
+   */
+  contextTruncated  Boolean   @default(false)
+  /**
+   * sha256(source + code) — unique key for dedup-on-write.
+   */
+  fingerprint       String    @unique
+  occurrenceCount   Int       @default(1)
+  firstSeenAt       DateTime  @default(now())
+  lastSeenAt        DateTime  @default(now())
+  /**
+   * Ring buffer of the last 5 occurrences (timestamp + 200-char excerpt).
+   */
+  recentOccurrences Json?
+  /**
+   * Set when an admin resolves the row; cleared on auto-reopen.
+   */
+  resolvedAt        DateTime?
+  /**
+   * User id of the admin who resolved this.
+   */
+  resolvedBy        String?
+  /**
+   * Count of how many times this fingerprint was auto-reopened.
+   */
+  reopenCount       Int       @default(0)
   /**
    * Last time this ERROR alert was INCLUDED in a sent digest. Suppresses the
    * "re-notify every 10-min tick while an incident stays open" storm: an alert
@@ -2042,10 +2096,12 @@ model SystemAlert {
    * interval (DIGEST_RENOTIFY_MS) or after it resolves+reopens (the reopen path
    * clears this back to NULL). NULL = never digested yet.
    */
-  lastDigestedAt     DateTime?
-  /** Optional pointer for entity-scoped filtering (ScheduledPost / Campaign / etc.). */
-  entityType         String?
-  entityId           String?
+  lastDigestedAt    DateTime?
+  /**
+   * Optional pointer for entity-scoped filtering (ScheduledPost / Campaign / etc.).
+   */
+  entityType        String?
+  entityId          String?
 
   @@index([severity, lastSeenAt(sort: Desc)])
   @@index([resolvedAt, severity])
@@ -2056,13 +2112,11 @@ model SystemAlert {
 /**
  * Daily provider-usage snapshot — powers the capacity early-warning runway
  * projection (a real multi-day slope instead of a coarse month-to-date guess).
- *
  * The daily `capacity-check` cron writes one row per (provider, metric) per UTC
  * day. `day` (UTC YYYY-MM-DD) makes the write idempotent within a day via the
  * unique (day, provider, metric) constraint, so a cron retry never duplicates a
  * snapshot. The evaluator reads the trailing N days of `value` per metric to fit
  * the runway slope.
- *
  * `value` and `limit` are stored as Float because byte-sized metrics
  * (pg_database_size, S3 SUM) exceed Int range; precision loss at that scale is
  * irrelevant to a capacity percentage. `pct` is the captured value/limit at
@@ -2070,17 +2124,29 @@ model SystemAlert {
  */
 model UsageSnapshot {
   id         String   @id @default(cuid())
-  /** UTC YYYY-MM-DD bucket — part of the idempotency key. */
+  /**
+   * UTC YYYY-MM-DD bucket — part of the idempotency key.
+   */
   day        String
-  /** Provider/limit id, e.g. "resend", "supabase:db", "rapidapi:tiktok-api23". */
+  /**
+   * Provider/limit id, e.g. "resend", "supabase:db", "rapidapi:tiktok-api23".
+   */
   provider   String
-  /** Metric unit label from the limit (count|bytes|minutes|tokens|emails). */
+  /**
+   * Metric unit label from the limit (count|bytes|minutes|tokens|emails).
+   */
   metric     String
-  /** Measured usage at capture time. null when the metric was unreadable. */
+  /**
+   * Measured usage at capture time. null when the metric was unreadable.
+   */
   value      Float?
-  /** Configured limit at capture time. null when no limit was configured. */
+  /**
+   * Configured limit at capture time. null when no limit was configured.
+   */
   limit      Float?
-  /** value/limit at capture time. null when unknown/unconfigured. */
+  /**
+   * value/limit at capture time. null when unknown/unconfigured.
+   */
   pct        Float?
   capturedAt DateTime @default(now())
 
