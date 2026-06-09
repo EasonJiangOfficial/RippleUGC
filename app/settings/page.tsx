@@ -550,19 +550,30 @@ export default function SettingsPage() {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
             <Badge
-              variant={profile?.plan === "PRO" || profile?.plan === "ADMIN" ? "success" : "default"}
+              variant={
+                profile?.plan === "PRO" ||
+                profile?.plan === "MAX" ||
+                profile?.plan === "ADMIN"
+                  ? "success"
+                  : "default"
+              }
             >
               {profile?.plan ?? "FREE"}
             </Badge>
             <span className="text-sm text-themed-muted">
               {profile?.plan === "ADMIN"
                 ? "Admin — unlimited access to all features."
-                : profile?.plan === "PRO"
+                : profile?.plan === "PRO" || profile?.plan === "MAX"
                 ? "You have full access to all features."
                 : "Upgrade to PRO for unlimited features."}
             </span>
           </div>
-          {profile?.plan === "PRO" || profile?.plan === "ADMIN" ? (
+          {/* Manage-billing button: a MAX subscriber has a Stripe portal too —
+              the old PRO|ADMIN check hid it from them (same bug family as the
+              sidebar's missing-MAX gate). */}
+          {profile?.plan === "PRO" ||
+          profile?.plan === "MAX" ||
+          profile?.plan === "ADMIN" ? (
             <Button
               variant="secondary"
               size="sm"
