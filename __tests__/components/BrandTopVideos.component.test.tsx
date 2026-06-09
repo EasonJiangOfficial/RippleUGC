@@ -285,6 +285,88 @@ describe("ContentSection · brand interactive Top Videos", () => {
     fireEvent.click(screen.getByText("Retry"));
     expect(await findCaption("recovered")).toBeInTheDocument();
   });
+
+  it("an INITIAL-load (range switch) failure shows the full-card error and wipes the grid", async () => {
+    // BUG-2 guard (initial half): the first/range-switch load owns the card, so
+    // on failure it's correct to replace everything with the error + Retry.
+    const fetcher = vi
+      .fn<FetchTopVideos>()
+      .mockRejectedValue(new Error("initial-failed"));
+    render(
+      <ContentSection
+        content={content([video("baked-a")])}
+        variant="brand"
+        onFetchTopVideos={fetcher}
+      />,
+    );
+    fireEvent.click(screen.getByText("Week"));
+    expect(await screen.findByText("initial-failed")).toBeInTheDocument();
+    // Full-card error → the baked grid is gone and there's no "Show more".
+    expect(queryCaption("baked-a")).toBeNull();
+    expect(screen.queryByText("Show more")).toBeNull();
+  });
+
+  it('a failed "Show more" (append) KEEPS the loaded grid + shows an INLINE error, not the full-card error', async () => {
+    // BUG-2 guard (append half): the append failure must not wipe the videos
+    // already on screen. Page 0 loads two videos with a live cursor; the
+    // "Show more" append then rejects.
+    const fetcher = vi
+      .fn<FetchTopVideos>()
+      .mockImplementationOnce(async () => page([video("p0a"), video("p0b")], 2, 5))
+      .mockRejectedValueOnce(new Error("append-failed"));
+    render(
+      <ContentSection
+        content={content([video("baked-a")])}
+        variant="brand"
+        onFetchTopVideos={fetcher}
+      />,
+    );
+    // Switch range to load a real first page with a cursor (offset 0).
+    fireEvent.click(screen.getByText("Week"));
+    expect(await findCaption("p0a")).toBeInTheDocument();
+    expect(getCaption("p0b")).toBeInTheDocument();
+
+    // Append fails.
+    fireEvent.click(await screen.findByText("Show more"));
+    expect(await screen.findByText("append-failed")).toBeInTheDocument();
+
+    // The previously-loaded grid is STILL visible (not wiped by a full-card error).
+    expect(getCaption("p0a")).toBeInTheDocument();
+    expect(getCaption("p0b")).toBeInTheDocument();
+    // The inline error is an alert (not the full-card layout); cursor still offered.
+    expect(screen.getByRole("alert")).toHaveTextContent("append-failed");
+    expect(screen.getByText("Show more")).toBeInTheDocument();
+  });
+
+  it('the inline "Show more" error clears and appends on retry, grid preserved throughout', async () => {
+    const fetcher = vi
+      .fn<FetchTopVideos>()
+      .mockImplementationOnce(async () => page([video("p0a")], 1, 3))
+      .mockRejectedValueOnce(new Error("append-failed"))
+      .mockImplementationOnce(async () => page([video("p1a")], null, 3));
+    render(
+      <ContentSection
+        content={content([video("baked-a")])}
+        variant="brand"
+        onFetchTopVideos={fetcher}
+      />,
+    );
+    fireEvent.click(screen.getByText("Week"));
+    expect(await findCaption("p0a")).toBeInTheDocument();
+
+    fireEvent.click(await screen.findByText("Show more"));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("append-failed");
+
+    // Retry the append from the inline affordance.
+    fireEvent.click(within(alert).getByText("Retry"));
+    expect(await findCaption("p1a")).toBeInTheDocument();
+    // Original page-0 video is still present (append, not replace).
+    expect(getCaption("p0a")).toBeInTheDocument();
+    // Inline error cleared; cursor exhausted so "Show more" is gone.
+    expect(screen.queryByText("append-failed")).toBeNull();
+    expect(screen.queryByText("Show more")).toBeNull();
+  });
 });
 
 describe("ContentSection · community + un-wired brand UNCHANGED", () => {

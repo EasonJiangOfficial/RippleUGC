@@ -30,7 +30,10 @@ vi.mock("@/lib/inspiration/thumbnail-proxy", () => ({
     url ? `proxied:${url}` : null,
 }));
 
-import { aggregateContent } from "@/lib/community/dashboard/content";
+import {
+  aggregateContent,
+  aggregateTopVideos,
+} from "@/lib/community/dashboard/content";
 import type { DashboardPlatform } from "@/lib/community/dashboard-types";
 
 interface PostStub {
@@ -321,6 +324,101 @@ describe("aggregateContent · videos-per-platform COUNT (brand tile)", () => {
     const ig = data.platformVideos.find((s) => s.platform === "INSTAGRAM")!;
     expect(ig.videos).toBe(1); // same uv on same platform → counted once
     expect(data.totalVideosDeduped).toBe(1);
+  });
+});
+
+describe("aggregateContent vs aggregateTopVideos · shared deterministic order", () => {
+  const EXPECTED_ORDER_BY = [
+    { viewCount: "desc" },
+    { postedAt: "desc" },
+    { id: "asc" },
+  ];
+
+  it("aggregateContent reads with the SAME deterministic orderBy as the paginated path", async () => {
+    // BUG-1 guard: without this orderBy the initial baked grid and the first
+    // paginated "Show more" page could pick different representatives + order
+    // tied-view cross-posts differently (Postgres physical order is unstable).
+    await aggregateContent(
+      ["solo"],
+      [{ creatorId: "solo", name: "Solo" }],
+      12,
+      "brand-z",
+    );
+    const orderBy = mockPrisma.platformPost.findMany.mock.calls[0][0].orderBy;
+    expect(orderBy).toEqual(EXPECTED_ORDER_BY);
+  });
+
+  it("both paths request the identical orderBy (the shared constant can't drift)", async () => {
+    await aggregateContent(
+      ["solo"],
+      [{ creatorId: "solo", name: "Solo" }],
+      12,
+      "brand-z",
+    );
+    const contentOrderBy =
+      mockPrisma.platformPost.findMany.mock.calls[0][0].orderBy;
+
+    vi.clearAllMocks();
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
+
+    await aggregateTopVideos(
+      ["solo"],
+      [{ creatorId: "solo", name: "Solo" }],
+      { range: "all" },
+      "brand-z",
+    );
+    const topOrderBy =
+      mockPrisma.platformPost.findMany.mock.calls[0][0].orderBy;
+
+    // Same constant on both queries → the representative pick + page-1 order
+    // are reproducible and identical for the same data.
+    expect(contentOrderBy).toEqual(EXPECTED_ORDER_BY);
+    expect(topOrderBy).toEqual(contentOrderBy);
+  });
+
+  it("pick the SAME representative + order for tied-view cross-platform copies", async () => {
+    // Two UnifiedVideos, each cross-posted to two platforms, EVERY copy tied on
+    // 1000 views. Whichever copy the de-dup keeps depends solely on input order
+    // (it replaces only on STRICTLY greater views), so feeding both paths the
+    // deterministic order must yield the same representative + the same ranking.
+    const rows = [
+      // uv-1: TikTok (Mar) vs Instagram (Jan) — postedAt desc keeps TikTok.
+      post({ id: "uv1-tt", platform: "TIKTOK", viewCount: 1000, postedAt: new Date("2026-03-01T00:00:00Z"), userId: "solo", unifiedVideoId: "uv-1" }),
+      post({ id: "uv1-ig", platform: "INSTAGRAM", viewCount: 1000, postedAt: new Date("2026-01-01T00:00:00Z"), userId: "solo", unifiedVideoId: "uv-1" }),
+      // uv-2: YouTube (Feb) vs Instagram (Jan) — postedAt desc keeps YouTube.
+      post({ id: "uv2-yt", platform: "YOUTUBE", viewCount: 1000, postedAt: new Date("2026-02-01T00:00:00Z"), userId: "solo", unifiedVideoId: "uv-2" }),
+      post({ id: "uv2-ig", platform: "INSTAGRAM", viewCount: 1000, postedAt: new Date("2026-01-15T00:00:00Z"), userId: "solo", unifiedVideoId: "uv-2" }),
+    ];
+    // The shared orderBy fixes the physical order both paths receive from the DB.
+    const orderedByContract = [...rows].sort((a, b) => {
+      const at = a.postedAt!.getTime();
+      const bt = b.postedAt!.getTime();
+      if (bt !== at) return bt - at; // postedAt desc (views all equal)
+      return a.platformPostId < b.platformPostId ? -1 : 1;
+    });
+
+    mockPrisma.platformPost.findMany.mockResolvedValue(orderedByContract);
+    const content = await aggregateContent(
+      ["solo"],
+      [{ creatorId: "solo", name: "Solo" }],
+      12,
+      "brand-z",
+    );
+
+    vi.clearAllMocks();
+    mockPrisma.platformPost.findMany.mockResolvedValue(orderedByContract);
+    const paged = await aggregateTopVideos(
+      ["solo"],
+      [{ creatorId: "solo", name: "Solo" }],
+      { range: "all", offset: 0, limit: 12 },
+      "brand-z",
+    );
+
+    const contentIds = content.topVideos.map((v) => v.platformPostId);
+    const pagedIds = paged.videos.map((v) => v.platformPostId);
+    // uv-1 → tt (Mar), uv-2 → yt (Feb): same representatives, same order.
+    expect(contentIds).toEqual(["uv1-tt", "uv2-yt"]);
+    expect(pagedIds).toEqual(contentIds);
   });
 });
 

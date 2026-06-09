@@ -396,7 +396,12 @@ function BrandTopVideos({ initialVideos, fetchTopVideos }: BrandTopVideosProps) 
   );
   const [total, setTotal] = useState<number | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  // INITIAL-load error (range switch / mount / retry) → replaces the whole card
+  // with an error + Retry. An APPEND ("Show more") failure must NOT wipe the
+  // already-loaded grid, so it surfaces in `appendError` instead — an inline
+  // message + retry near the Show-more button, leaving the videos visible.
   const [error, setError] = useState("");
+  const [appendError, setAppendError] = useState("");
   // `all` first page comes from the payload, so skip the redundant mount fetch.
   const isInitialAll = useRef(true);
   const requestIdRef = useRef(0);
@@ -406,6 +411,10 @@ function BrandTopVideos({ initialVideos, fetchTopVideos }: BrandTopVideosProps) 
   /**
    * Load page 0 for the active range (replaces the grid), or append the next
    * batch (`append: true`, uses the live cursor). Custom needs both dates.
+   *
+   * Error handling is split by intent: an INITIAL load (range switch / retry)
+   * failing sets `error` (full-card error + Retry); an APPEND failing sets
+   * `appendError` (inline message near "Show more") and KEEPS the loaded grid.
    */
   const load = useCallback(
     async (opts: { append: boolean }) => {
@@ -413,7 +422,10 @@ function BrandTopVideos({ initialVideos, fetchTopVideos }: BrandTopVideosProps) 
       const reqId = ++requestIdRef.current;
       const offset = opts.append ? nextOffset ?? 0 : 0;
       setIsLoading(true);
-      setError("");
+      // Clear only the matching error channel so an append retry doesn't blow
+      // away a full-card error and vice-versa.
+      if (opts.append) setAppendError("");
+      else setError("");
       try {
         const page = await fetchTopVideos({
           range,
@@ -429,9 +441,12 @@ function BrandTopVideos({ initialVideos, fetchTopVideos }: BrandTopVideosProps) 
         setTotal(page.total);
       } catch (err: unknown) {
         if (reqId !== requestIdRef.current) return;
-        setError(
-          err instanceof Error ? err.message : "Failed to load top videos",
-        );
+        const message =
+          err instanceof Error ? err.message : "Failed to load top videos";
+        // Append failure: keep the existing grid, surface inline. Initial
+        // failure: full-card error/retry (no grid to preserve yet).
+        if (opts.append) setAppendError(message);
+        else setError(message);
       } finally {
         if (reqId === requestIdRef.current) setIsLoading(false);
       }
@@ -521,6 +536,24 @@ function BrandTopVideos({ initialVideos, fetchTopVideos }: BrandTopVideosProps) 
               <TopVideoCard key={v.platformPostId} video={v} />
             ))}
           </div>
+          {/* Inline APPEND error — a failed "Show more" keeps the loaded grid
+              above and surfaces here with a retry, instead of wiping the card. */}
+          {appendError && (
+            <div
+              role="alert"
+              className="mt-4 flex flex-wrap items-center justify-center gap-2 text-center"
+            >
+              <span className="text-xs text-themed-muted">{appendError}</span>
+              <button
+                type="button"
+                onClick={() => void load({ append: true })}
+                disabled={isLoading}
+                className="rounded-md surface-secondary px-2.5 py-1 text-xs font-medium text-themed hover:bg-[var(--surface-hover)] disabled:opacity-60"
+              >
+                Retry
+              </button>
+            </div>
+          )}
           {nextOffset != null && (
             <div className="mt-4 flex justify-center">
               <button

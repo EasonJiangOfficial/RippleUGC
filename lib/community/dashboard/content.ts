@@ -19,6 +19,7 @@
  *  - (14) Platform donut — sum PlatformPost.viewCount (+ video count) by platform.
  *  - (15) View histogram — fixed log-ish buckets of PlatformPost.viewCount.
  */
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { proxiedThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import type {
@@ -88,6 +89,70 @@ interface ContentPostRow {
 }
 
 /**
+ * Columns every Top-Videos read selects. Shared so the initial-bake query
+ * (`aggregateContent`) and the paginated query (`aggregateTopVideos`) can never
+ * project a different shape and drift apart.
+ */
+const TOP_VIDEOS_SELECT = {
+  platformPostId: true,
+  platform: true,
+  mediaUrl: true,
+  caption: true,
+  viewCount: true,
+  likeCount: true,
+  commentCount: true,
+  postedAt: true,
+  connectedAccount: { select: { userId: true } },
+  unifiedVideoLink: { select: { unifiedVideoId: true } },
+} satisfies Prisma.PlatformPostSelect;
+
+/**
+ * Deterministic physical read order for EVERY Top-Videos query.
+ *
+ * The de-dup loop in {@link rankDedupedVideos} keeps a UnifiedVideo's
+ * representative by replacing only on STRICTLY greater views, so for
+ * cross-platform copies that TIE on views the *first row seen* wins. Postgres
+ * may return equal-view rows in a different physical order each call, which would
+ * (a) pick a different representative and (b) order page 1 differently — so the
+ * INITIAL baked grid (`aggregateContent`) and the first paginated page
+ * (`aggregateTopVideos`, the "Show more" endpoint) could disagree for the same
+ * data. Pinning the SAME order on both paths makes the representative pick and the
+ * page-1 sequence identical and reproducible. The trailing `id` (PlatformPost PK,
+ * globally unique) guarantees a TOTAL order. Mirrors the ranked tie-break in
+ * `rankDedupedVideos` (views desc → postedAt desc → id asc).
+ */
+const TOP_VIDEOS_ORDER_BY: Prisma.PlatformPostOrderByWithRelationInput[] = [
+  { viewCount: "desc" },
+  { postedAt: "desc" },
+  { id: "asc" },
+];
+
+/** Shape of one raw PlatformPost row returned by {@link TOP_VIDEOS_SELECT}. */
+type RawTopVideoRow = Prisma.PlatformPostGetPayload<{
+  select: typeof TOP_VIDEOS_SELECT;
+}>;
+
+/**
+ * Normalize one raw PlatformPost row into a {@link ContentPostRow} (coalescing
+ * null counts to 0, flattening the relations). Shared by both Top-Videos paths so
+ * the projection can't drift.
+ */
+function toContentPostRow(p: RawTopVideoRow): ContentPostRow {
+  return {
+    platformPostId: p.platformPostId,
+    platform: p.platform as DashboardPlatform,
+    mediaUrl: p.mediaUrl,
+    caption: p.caption,
+    viewCount: p.viewCount ?? 0,
+    likeCount: p.likeCount ?? 0,
+    commentCount: p.commentCount ?? 0,
+    postedAt: p.postedAt,
+    creatorId: p.connectedAccount.userId,
+    unifiedVideoId: p.unifiedVideoLink?.unifiedVideoId ?? null,
+  };
+}
+
+/**
  * Build the content/platform bundle (visuals 13–15) for the community leader.
  *
  * - topVideos: PlatformPost across members' connected accounts ordered by
@@ -135,31 +200,15 @@ export async function aggregateContent(
                   : {}),
               },
             },
-            select: {
-              platformPostId: true,
-              platform: true,
-              mediaUrl: true,
-              caption: true,
-              viewCount: true,
-              likeCount: true,
-              commentCount: true,
-              postedAt: true,
-              connectedAccount: { select: { userId: true } },
-              unifiedVideoLink: { select: { unifiedVideoId: true } },
-            },
+            select: TOP_VIDEOS_SELECT,
+            // SAME deterministic order as `aggregateTopVideos` so the INITIAL
+            // baked Top-Videos grid and the first paginated "Show more" page pick
+            // the same representative + order for tied-view cross-posts. See
+            // {@link TOP_VIDEOS_ORDER_BY}. (Harmless for the donut/histogram —
+            // those aggregate order-independently.)
+            orderBy: TOP_VIDEOS_ORDER_BY,
           })
-        ).map((p) => ({
-          platformPostId: p.platformPostId,
-          platform: p.platform as DashboardPlatform,
-          mediaUrl: p.mediaUrl,
-          caption: p.caption,
-          viewCount: p.viewCount ?? 0,
-          likeCount: p.likeCount ?? 0,
-          commentCount: p.commentCount ?? 0,
-          postedAt: p.postedAt,
-          creatorId: p.connectedAccount.userId,
-          unifiedVideoId: p.unifiedVideoLink?.unifiedVideoId ?? null,
-        }));
+        ).map(toContentPostRow);
 
   const { platformVideos, totalVideosDeduped } = buildPlatformVideos(rows);
 
@@ -471,44 +520,14 @@ export async function aggregateTopVideos(
         },
         ...postedAtFilter,
       },
-      select: {
-        platformPostId: true,
-        platform: true,
-        mediaUrl: true,
-        caption: true,
-        viewCount: true,
-        likeCount: true,
-        commentCount: true,
-        postedAt: true,
-        connectedAccount: { select: { userId: true } },
-        unifiedVideoLink: { select: { unifiedVideoId: true } },
-      },
-      // Deterministic physical order so the de-dup loop's representative
-      // selection (which replaces only on STRICTLY greater views) is STABLE
-      // across requests. Without it Postgres may return equal-view rows in a
-      // different physical order each call, shifting the ranked list and making
-      // offset pagination skip/repeat videos near "Show more" page boundaries.
-      // Mirrors the final ranked tie-break in `rankDedupedVideos`; the trailing
-      // `id` (PlatformPost PK, globally unique) guarantees a TOTAL order so the
-      // row sequence is fully reproducible across page requests.
-      orderBy: [
-        { viewCount: "desc" },
-        { postedAt: "desc" },
-        { id: "asc" },
-      ],
+      select: TOP_VIDEOS_SELECT,
+      // SAME deterministic order as the initial-bake query in `aggregateContent`
+      // (shared {@link TOP_VIDEOS_ORDER_BY}) so the first paginated page matches
+      // the baked grid byte-for-byte, and so offset pagination can't skip/repeat
+      // tied-view videos across "Show more" boundaries.
+      orderBy: TOP_VIDEOS_ORDER_BY,
     })
-  ).map((p) => ({
-    platformPostId: p.platformPostId,
-    platform: p.platform as DashboardPlatform,
-    mediaUrl: p.mediaUrl,
-    caption: p.caption,
-    viewCount: p.viewCount ?? 0,
-    likeCount: p.likeCount ?? 0,
-    commentCount: p.commentCount ?? 0,
-    postedAt: p.postedAt,
-    creatorId: p.connectedAccount.userId,
-    unifiedVideoId: p.unifiedVideoLink?.unifiedVideoId ?? null,
-  }));
+  ).map(toContentPostRow);
 
   const ranked = rankDedupedVideos(rows);
   const total = ranked.length;
