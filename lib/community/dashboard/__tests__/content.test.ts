@@ -261,6 +261,69 @@ describe("aggregateContent · creator on multiple platforms (donut split)", () =
   });
 });
 
+describe("aggregateContent · videos-per-platform COUNT (brand tile)", () => {
+  it("emits all three platform slices with a per-platform de-duped count", async () => {
+    const data = await aggregateContent([], []);
+    // Empty → every platform present at 0, combined total 0 (no gaps/NaN).
+    expect(data.platformVideos.map((s) => s.platform)).toEqual(ALL_PLATFORMS);
+    for (const s of data.platformVideos) {
+      expect(s.videos).toBe(0);
+      expect(s.pct).toBe(0);
+      expect(Number.isNaN(s.pct)).toBe(false);
+    }
+    expect(data.totalVideosDeduped).toBe(0);
+  });
+
+  it("counts standalone posts per platform and a matching combined total", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({ id: "ig1", platform: "INSTAGRAM", viewCount: 10, userId: "a" }),
+      post({ id: "ig2", platform: "INSTAGRAM", viewCount: 20, userId: "a" }),
+      post({ id: "tt1", platform: "TIKTOK", viewCount: 30, userId: "a" }),
+    ]);
+    const data = await aggregateContent(["a"], [{ creatorId: "a", name: "A" }]);
+    const byPlatform = Object.fromEntries(
+      data.platformVideos.map((s) => [s.platform, s.videos]),
+    );
+    expect(byPlatform["INSTAGRAM"]).toBe(2);
+    expect(byPlatform["TIKTOK"]).toBe(1);
+    expect(byPlatform["YOUTUBE"]).toBe(0);
+    // No cross-platform UnifiedVideo here → combined === per-platform sum.
+    expect(data.totalVideosDeduped).toBe(3);
+  });
+
+  it("de-dupes ONE cross-posted UnifiedVideo to a single combined video (per-platform stays split)", async () => {
+    // uv-1 posted to IG + TikTok + YouTube → 3 per-platform rows, but ONE
+    // combined video. uv-2 standalone on TikTok adds one more.
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({ id: "ig", platform: "INSTAGRAM", viewCount: 100, userId: "a", unifiedVideoId: "uv-1" }),
+      post({ id: "tt", platform: "TIKTOK", viewCount: 200, userId: "a", unifiedVideoId: "uv-1" }),
+      post({ id: "yt", platform: "YOUTUBE", viewCount: 300, userId: "a", unifiedVideoId: "uv-1" }),
+      post({ id: "tt2", platform: "TIKTOK", viewCount: 50, userId: "a", unifiedVideoId: "uv-2" }),
+    ]);
+    const data = await aggregateContent(["a"], [{ creatorId: "a", name: "A" }]);
+    const byPlatform = Object.fromEntries(
+      data.platformVideos.map((s) => [s.platform, s.videos]),
+    );
+    // Per-platform: IG 1, TikTok 2 (uv-1 + uv-2), YouTube 1.
+    expect(byPlatform["INSTAGRAM"]).toBe(1);
+    expect(byPlatform["TIKTOK"]).toBe(2);
+    expect(byPlatform["YOUTUBE"]).toBe(1);
+    // Combined de-duped: uv-1 (1) + uv-2 (1) = 2, NOT 4.
+    expect(data.totalVideosDeduped).toBe(2);
+  });
+
+  it("de-dupes a UnifiedVideo re-posted twice to the SAME platform (counts once there)", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({ id: "ig-a", platform: "INSTAGRAM", viewCount: 10, userId: "a", unifiedVideoId: "uv-1" }),
+      post({ id: "ig-b", platform: "INSTAGRAM", viewCount: 20, userId: "a", unifiedVideoId: "uv-1" }),
+    ]);
+    const data = await aggregateContent(["a"], [{ creatorId: "a", name: "A" }]);
+    const ig = data.platformVideos.find((s) => s.platform === "INSTAGRAM")!;
+    expect(ig.videos).toBe(1); // same uv on same platform → counted once
+    expect(data.totalVideosDeduped).toBe(1);
+  });
+});
+
 describe("aggregateContent · view-distribution buckets", () => {
   it("places each post in exactly one bucket across the boundaries", async () => {
     // One post per bucket boundary edge.

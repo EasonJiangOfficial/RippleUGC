@@ -1,13 +1,23 @@
 "use client";
 
 /**
- * Campaigns — visuals 9–12, the leader's core lens (they place creators into
- * named campaigns). Lead chart is per-campaign performance (horizontal bars by
- * views), then creators-per-campaign (10), brand breakdown (11), and a campaign
- * leaderboard (12) with a client-side views/earnings re-sort toggle.
+ * Campaigns — visuals 9–12, the COMMUNITY leader's core lens (they place creators
+ * into many named campaigns). Lead chart is per-campaign performance (horizontal
+ * bars by views), then creators-per-campaign (10), brand breakdown (11), and a
+ * campaign leaderboard (12) with a client-side views/earnings re-sort toggle.
+ *
+ * BRAND variant (`variant="brand"`): a brand owns ONE campaign, so the
+ * "per-campaign across all members (top 8)" framing is wrong AND its source (the
+ * ScheduledPost attribution lane) is empty for a brand. The brand variant instead
+ * renders THIS campaign's per-creator performance from the PlatformPost-backed
+ * `campaigns.brandCampaign` bundle (the same populated source as the hero KPIs),
+ * and DROPS the two community-only cards — Brand breakdown (members-work-with-
+ * brands is N/A for a brand) and the Campaign leaderboard (a single campaign can't
+ * be ranked). All brand-variant additions are gated so the community dashboard +
+ * its copy are byte-for-byte unchanged.
  *
  * Client-safe: types from `@/lib/community/dashboard-types`, primitives from
- * `./chart-kit`. Earnings are read-only METRICS (leader path).
+ * `./chart-kit`. Earnings are read-only METRICS (community) / accrued spend (brand).
  */
 import { useMemo, useState } from "react";
 import {
@@ -24,12 +34,14 @@ import { Megaphone, Users, Building2, Trophy } from "lucide-react";
 import type {
   CampaignsData,
   CampaignLeaderboardEntry,
+  BrandCampaignData,
 } from "@/lib/community/dashboard-types";
 import { SectionHeading } from "./TrendsSection";
 import {
   ChartCard,
   ChartEmpty,
   RankedBarList,
+  Avatar,
   axisTick,
   chartTooltipStyle,
   chartTooltipItemStyle,
@@ -41,8 +53,14 @@ import {
 } from "./chart-kit";
 import type { RankedBarItem } from "./chart-kit";
 
+/** Dashboard variant — community (default) renders visuals 9–12; brand renders the
+ * single-campaign per-creator view and drops the community-only cards. */
+export type DashboardVariant = "community" | "brand";
+
 interface CampaignsSectionProps {
   campaigns: CampaignsData;
+  /** Defaults to `"community"` (existing behavior — fully back-compatible). */
+  variant?: DashboardVariant;
 }
 
 /** Truncate long campaign/brand names for y-axis ticks. */
@@ -52,7 +70,15 @@ function truncate(label: string, max = 16): string {
 
 type LeaderboardMetric = "views" | "earnings";
 
-export function CampaignsSection({ campaigns }: CampaignsSectionProps) {
+export function CampaignsSection({
+  campaigns,
+  variant = "community",
+}: CampaignsSectionProps) {
+  // BRAND variant: a single campaign, sourced from PlatformPost (populated).
+  if (variant === "brand") {
+    return <BrandCampaignSection data={campaigns.brandCampaign} />;
+  }
+
   const { performance, creatorsPerCampaign, brands, leaderboard } = campaigns;
 
   const perfData = useMemo(
@@ -280,5 +306,146 @@ function CampaignLeaderboard({ entries }: CampaignLeaderboardProps) {
         })}
       </ul>
     </div>
+  );
+}
+
+// ───────────────────────────── BRAND variant ──────────────────────────────
+
+interface BrandCampaignSectionProps {
+  /** PlatformPost-backed single-campaign rollup; undefined when not a brand. */
+  data?: BrandCampaignData;
+}
+
+/**
+ * Brand single-campaign band. Two cards — THIS campaign's per-creator views (the
+ * reframed visual 9, lead chart) and "Your creators" (the reframed visual 10).
+ * No "across all members / per campaign (top 8)" framing, and NO Brand-breakdown
+ * or Campaign-leaderboard cards (both community-only). Data comes from
+ * PlatformPost (the same populated source the hero KPIs read), so a brand with
+ * synced demo content shows real numbers instead of an empty ScheduledPost lane.
+ */
+function BrandCampaignSection({ data }: BrandCampaignSectionProps) {
+  const byCreator = data?.byCreator ?? [];
+  const campaignName = data?.campaignName ?? null;
+
+  // Lead chart: per-creator views for the single campaign (horizontal bars).
+  const perfData = useMemo(
+    () =>
+      byCreator.slice(0, 8).map((c) => ({
+        ...c,
+        label: truncate(c.name ?? "Unknown Creator", 16),
+      })),
+    [byCreator],
+  );
+
+  // "Your creators": same rows as a ranked bar list by views.
+  const creatorItems: RankedBarItem[] = byCreator.slice(0, 8).map((c, i) => ({
+    id: c.creatorId,
+    label: (
+      <span className="inline-flex items-center gap-2 min-w-0">
+        <Avatar name={c.name} image={c.image} size={22} />
+        <span className="truncate">{c.name ?? "Unknown Creator"}</span>
+      </span>
+    ),
+    value: c.views,
+    display: fmtCompact(c.views),
+    color: seqColor(i),
+  }));
+
+  const perfSubtitle = campaignName
+    ? `Views by creator · ${campaignName}`
+    : "Views by creator";
+
+  return (
+    <section className="space-y-5">
+      <SectionHeading eyebrow="Campaign" title="Your campaign" />
+
+      {/* Reframed (9): THIS campaign's views by creator — lead chart. */}
+      <ChartCard
+        title="Campaign performance"
+        subtitle={perfSubtitle}
+        icon={Megaphone}
+        accent="var(--chart-1)"
+        height={Math.max(220, perfData.length * 44 + 24)}
+        delay={0.05}
+      >
+        {perfData.length === 0 ? (
+          <ChartEmpty
+            icon={Megaphone}
+            message="No campaign activity yet"
+            hint="Your creators' posts roll up here as their content syncs."
+          />
+        ) : (
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart
+              layout="vertical"
+              data={perfData}
+              margin={{ top: 4, right: 16, bottom: 0, left: 8 }}
+            >
+              <CartesianGrid
+                stroke={GRID_STROKE}
+                strokeDasharray="3 3"
+                horizontal={false}
+              />
+              <XAxis
+                type="number"
+                tick={axisTick}
+                axisLine={false}
+                tickLine={false}
+                tickFormatter={fmtCompact}
+              />
+              <YAxis
+                type="category"
+                dataKey="label"
+                tick={axisTick}
+                axisLine={false}
+                tickLine={false}
+                width={120}
+              />
+              <Tooltip
+                cursor={{ fill: "var(--surface-hover)", radius: 4 }}
+                contentStyle={chartTooltipStyle}
+                itemStyle={chartTooltipItemStyle}
+                labelStyle={chartTooltipLabelStyle}
+                formatter={(v, _name, entry) => {
+                  const row = entry?.payload as
+                    | { videos?: number; earnings?: number }
+                    | undefined;
+                  return [
+                    `${Number(v ?? 0).toLocaleString()} views · ${
+                      row?.videos ?? 0
+                    } videos · ${fmtCurrency(row?.earnings ?? 0)}`,
+                    "Performance",
+                  ];
+                }}
+              />
+              <Bar dataKey="views" radius={[0, 4, 4, 0]} maxBarSize={26}>
+                {perfData.map((_, i) => (
+                  <Cell key={i} fill={seqColor(i)} />
+                ))}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        )}
+      </ChartCard>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {/* Reframed (10): "Your creators" — ranked by views. */}
+        <ChartCard
+          title="Your creators"
+          subtitle="Creators on this campaign, by views"
+          icon={Users}
+          accent="var(--chart-views)"
+          height={260}
+          delay={0.1}
+        >
+          {creatorItems.length === 0 ? (
+            <ChartEmpty icon={Users} message="No creators yet" />
+          ) : (
+            <RankedBarList items={creatorItems} limit={7} />
+          )}
+        </ChartCard>
+      </div>
+    </section>
   );
 }

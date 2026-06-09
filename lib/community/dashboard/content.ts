@@ -26,6 +26,7 @@ import type {
   DashboardPlatform,
   TopVideo,
   PlatformViewsSlice,
+  PlatformVideosSlice,
   ViewDistributionBucket,
 } from "@/lib/community/dashboard-types";
 
@@ -158,10 +159,14 @@ export async function aggregateContent(
           unifiedVideoId: p.unifiedVideoLink?.unifiedVideoId ?? null,
         }));
 
+  const { platformVideos, totalVideosDeduped } = buildPlatformVideos(rows);
+
   return {
     topVideos: buildTopVideos(rows, nameByCreator, topN),
     platformViews: buildPlatformViews(rows),
     viewDistribution: buildViewDistribution(rows),
+    platformVideos,
+    totalVideosDeduped,
   };
 }
 
@@ -227,6 +232,66 @@ function buildPlatformViews(rows: readonly ContentPostRow[]): PlatformViewsSlice
       pct: pctOf(v, totalViews),
     };
   });
+}
+
+/**
+ * Posted-VIDEO COUNT per platform + a de-duped combined total.
+ *
+ * Within a platform a UnifiedVideo is de-duped (the same video re-posted to the
+ * same platform counts once); standalone (un-linked) posts each count once. The
+ * COMBINED total de-dupes across platforms as well — one cross-posted UnifiedVideo
+ * (IG + TikTok + YouTube) is ONE combined video, not three. `pct` is each
+ * platform's share of the (non-deduped-across-platforms) per-platform sum, so the
+ * legend sums to 100% per the platform-split convention used by the views donut.
+ */
+function buildPlatformVideos(rows: readonly ContentPostRow[]): {
+  platformVideos: PlatformVideosSlice[];
+  totalVideosDeduped: number;
+} {
+  // Per-platform de-dup: a UnifiedVideo counts once per platform; standalone posts
+  // each count once. Keyed sets keep the counts idempotent across duplicate rows.
+  const unifiedByPlatform = new Map<DashboardPlatform, Set<string>>();
+  const standaloneByPlatform = new Map<DashboardPlatform, number>();
+  for (const p of PLATFORMS) {
+    unifiedByPlatform.set(p, new Set<string>());
+    standaloneByPlatform.set(p, 0);
+  }
+
+  // Combined de-dup: one cross-posted UnifiedVideo is a single combined video.
+  const globalUnified = new Set<string>();
+  let globalStandalone = 0;
+
+  for (const r of rows) {
+    if (r.unifiedVideoId) {
+      unifiedByPlatform.get(r.platform)?.add(r.unifiedVideoId);
+      globalUnified.add(r.unifiedVideoId);
+    } else {
+      standaloneByPlatform.set(
+        r.platform,
+        (standaloneByPlatform.get(r.platform) ?? 0) + 1,
+      );
+      globalStandalone += 1;
+    }
+  }
+
+  const counts = new Map<DashboardPlatform, number>();
+  let perPlatformSum = 0;
+  for (const p of PLATFORMS) {
+    const c =
+      (unifiedByPlatform.get(p)?.size ?? 0) + (standaloneByPlatform.get(p) ?? 0);
+    counts.set(p, c);
+    perPlatformSum += c;
+  }
+
+  const platformVideos: PlatformVideosSlice[] = PLATFORMS.map((platform) => {
+    const v = counts.get(platform) ?? 0;
+    return { platform, videos: v, pct: pctOf(v, perPlatformSum) };
+  });
+
+  return {
+    platformVideos,
+    totalVideosDeduped: globalUnified.size + globalStandalone,
+  };
 }
 
 /** (15) Count posts into the fixed view buckets; every bucket present at ≥0. */

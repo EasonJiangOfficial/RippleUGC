@@ -26,12 +26,14 @@ import {
   Eye,
   Heart,
   ImageOff,
+  Clapperboard,
 } from "lucide-react";
 import type {
   ContentData,
   TopVideo,
   DashboardPlatform,
 } from "@/lib/community/dashboard-types";
+import type { DashboardVariant } from "./CampaignsSection";
 import { SectionHeading } from "./TrendsSection";
 import {
   ChartCard,
@@ -52,10 +54,23 @@ import type { DonutSlice } from "./chart-kit";
 
 interface ContentSectionProps {
   content: ContentData;
+  /** Defaults to `"community"` (back-compatible). `"brand"` adds the
+   * videos-per-platform COUNT tile beside the views donut. */
+  variant?: DashboardVariant;
 }
 
-export function ContentSection({ content }: ContentSectionProps) {
-  const { topVideos, platformViews, viewDistribution } = content;
+export function ContentSection({
+  content,
+  variant = "community",
+}: ContentSectionProps) {
+  const {
+    topVideos,
+    platformViews,
+    viewDistribution,
+    platformVideos,
+    totalVideosDeduped,
+  } = content;
+  const isBrand = variant === "brand";
 
   const totalPlatformViews = platformViews.reduce((s, p) => s + p.views, 0);
   const platformSlices: DonutSlice[] = platformViews
@@ -64,6 +79,18 @@ export function ContentSection({ content }: ContentSectionProps) {
       id: p.platform,
       label: PLATFORM_LABELS[p.platform],
       value: p.views,
+      color: PLATFORM_COLORS[p.platform],
+    }));
+
+  // Videos-COUNT-per-platform donut (brand variant). `platformVideos` is always
+  // present on the payload, but only the brand dashboard renders this tile so the
+  // community copy/layout stays unchanged.
+  const videoSlices: DonutSlice[] = (platformVideos ?? [])
+    .filter((p) => p.videos > 0)
+    .map((p) => ({
+      id: p.platform,
+      label: PLATFORM_LABELS[p.platform],
+      value: p.videos,
       color: PLATFORM_COLORS[p.platform],
     }));
 
@@ -98,7 +125,11 @@ export function ContentSection({ content }: ContentSectionProps) {
         )}
       </ChartCard>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <div
+        className={`grid grid-cols-1 gap-4 ${
+          isBrand ? "lg:grid-cols-3" : "lg:grid-cols-2"
+        }`}
+      >
         {/* (14) Views by platform donut. */}
         <ChartCard
           title="Views by platform"
@@ -118,6 +149,34 @@ export function ContentSection({ content }: ContentSectionProps) {
             />
           )}
         </ChartCard>
+
+        {/* (14b) Videos by platform COUNT donut — BRAND variant only. The
+            companion to the views donut: how many videos were posted to each
+            platform (de-duped). The center reads the combined de-duped total. */}
+        {isBrand && (
+          <ChartCard
+            title="Videos by platform"
+            subtitle="Posts published per platform"
+            icon={Clapperboard}
+            accent="var(--chart-videos)"
+            height={240}
+            delay={0.12}
+          >
+            {videoSlices.length === 0 ? (
+              <ChartEmpty
+                icon={Clapperboard}
+                message="No videos to split yet"
+              />
+            ) : (
+              <Donut
+                slices={videoSlices}
+                centerValue={fmtCompact(totalVideosDeduped ?? 0)}
+                centerLabel="total videos"
+                valueFormatter={(n) => String(Math.round(n))}
+              />
+            )}
+          </ChartCard>
+        )}
 
         {/* (15) View-distribution histogram. */}
         <ChartCard

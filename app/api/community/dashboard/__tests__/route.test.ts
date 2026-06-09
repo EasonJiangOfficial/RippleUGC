@@ -26,7 +26,7 @@ const mockPrisma = vi.hoisted(() => ({
   brandMembership: { findMany: vi.fn() },
   user: { findMany: vi.fn() },
   scheduledPost: { findMany: vi.fn() },
-  campaign: { findMany: vi.fn() },
+  campaign: { findMany: vi.fn(), findFirst: vi.fn() },
   payment: { groupBy: vi.fn() },
   platformPost: { findMany: vi.fn() },
   postTarget: { findMany: vi.fn() },
@@ -64,6 +64,7 @@ beforeEach(() => {
   mockPrisma.user.findMany.mockResolvedValue([]);
   mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
   mockPrisma.campaign.findMany.mockResolvedValue([]);
+  mockPrisma.campaign.findFirst.mockResolvedValue(null);
   mockPrisma.payment.groupBy.mockResolvedValue([]);
   mockPrisma.platformPost.findMany.mockResolvedValue([]);
   mockPrisma.postTarget.findMany.mockResolvedValue([]);
@@ -214,6 +215,15 @@ describe("GET /api/community/dashboard · cross-campaign aggregation (BUG A)", (
     // Leader-only earnings metric.
     expect(byId["creator-a"].totalEarnings).toBe(300);
     expect(byId["creator-b"].totalEarnings).toBe(0);
+
+    // COMMUNITY UNCHANGED: the multi-campaign visuals 9–12 stand; the brand-only
+    // single-campaign bundle is NEVER attached, and the brand campaign-name
+    // resolver is NEVER invoked on the community path.
+    expect(body.campaigns.brandCampaign).toBeUndefined();
+    expect(body.campaigns.performance).toBeDefined();
+    expect(body.campaigns.brands).toBeDefined();
+    expect(body.campaigns.leaderboard).toBeDefined();
+    expect(mockPrisma.campaign.findFirst).not.toHaveBeenCalled();
   });
 
   it("never pins a single campaignId (groups by userId across ALL campaigns)", async () => {

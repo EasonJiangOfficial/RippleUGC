@@ -30,7 +30,7 @@ const mockPrisma = vi.hoisted(() => ({
   brandMembership: { findMany: vi.fn() },
   user: { findMany: vi.fn(), findUnique: vi.fn() },
   scheduledPost: { findMany: vi.fn() },
-  campaign: { findMany: vi.fn() },
+  campaign: { findMany: vi.fn(), findFirst: vi.fn() },
   platformPost: { findMany: vi.fn() },
   postTarget: { findMany: vi.fn() },
 }));
@@ -77,6 +77,7 @@ beforeEach(() => {
   });
   mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
   mockPrisma.campaign.findMany.mockResolvedValue([]);
+  mockPrisma.campaign.findFirst.mockResolvedValue(null);
   mockPrisma.platformPost.findMany.mockResolvedValue([]);
   mockPrisma.postTarget.findMany.mockResolvedValue([]);
 });
@@ -284,5 +285,125 @@ describe("GET /api/brand/dashboard · brand-scoped aggregation + money", () => {
     expect(Number.isNaN(a.totalViews)).toBe(false);
     expect(Number.isFinite(body.hero.totalEarnings)).toBe(true);
     expect(Number.isFinite(body.hero.totalViews)).toBe(true);
+  });
+});
+
+describe("GET /api/brand/dashboard · brand single-campaign band (PlatformPost-backed)", () => {
+  beforeEach(() => {
+    stubBrand();
+    mockPrisma.brandMembership.findMany.mockResolvedValue([
+      { creatorId: "creator-a", joinedAt: new Date() },
+      { creatorId: "creator-b", joinedAt: new Date() },
+    ]);
+    mockPrisma.user.findMany.mockResolvedValue([
+      { id: "creator-a", name: "Alice", image: null },
+      { id: "creator-b", name: "Bob", image: null },
+    ]);
+    // The brand's single campaign name resolver.
+    mockPrisma.campaign.findFirst.mockResolvedValue({ name: "Spring Launch" });
+    // PlatformPost is the POPULATED source (hero + members read it). The
+    // ScheduledPost lane stays EMPTY — proving the band loads from PlatformPost.
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      {
+        viewCount: 1000,
+        connectedAccountId: "acc-a",
+        connectedAccount: { userId: "creator-a" },
+        unifiedVideoLink: null,
+      },
+      {
+        viewCount: 2500,
+        connectedAccountId: "acc-a",
+        connectedAccount: { userId: "creator-a" },
+        unifiedVideoLink: null,
+      },
+      {
+        viewCount: 300,
+        connectedAccountId: "acc-b",
+        connectedAccount: { userId: "creator-b" },
+        unifiedVideoLink: null,
+      },
+    ]);
+    mockPrisma.campaign.findMany.mockResolvedValue([
+      {
+        userId: "creator-a",
+        name: "Spring Launch",
+        brandId: "brand-1",
+        brand: { brandName: "Acme Co", name: null },
+        paymentPerVideo: 150,
+        basePayMinViews: 0,
+        viewBonuses: null,
+        viewBonusMode: "MAX",
+        connectedAccounts: [{ id: "acc-a" }],
+      },
+      {
+        userId: "creator-b",
+        name: "Spring Launch",
+        brandId: "brand-1",
+        brand: { brandName: "Acme Co", name: null },
+        paymentPerVideo: 50,
+        basePayMinViews: 0,
+        viewBonuses: null,
+        viewBonusMode: "MAX",
+        connectedAccounts: [{ id: "acc-b" }],
+      },
+    ]);
+    // The ScheduledPost attribution lane is EMPTY for this brand (the bug).
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
+  });
+
+  it("populates campaigns.brandCampaign from PlatformPost data (NOT the empty ScheduledPost lane)", async () => {
+    const res = await GET(req());
+    const body = await res.json();
+    expect(res.status).toBe(200);
+
+    // The community-shaped (ScheduledPost-backed) campaign visuals stay empty…
+    expect(body.campaigns.performance).toEqual([]);
+    // …but the brand single-campaign bundle is POPULATED from PlatformPost.
+    const bc = body.campaigns.brandCampaign;
+    expect(bc).toBeDefined();
+    expect(bc.campaignName).toBe("Spring Launch");
+    expect(bc.totalViews).toBe(3800); // 1000 + 2500 + 300
+    expect(bc.totalVideos).toBe(3); // de-duped per creator: 2 + 1
+    // Per-creator rows sorted by views desc, with brand-scoped earnings (spend).
+    expect(bc.byCreator.map((r: { creatorId: string }) => r.creatorId)).toEqual([
+      "creator-a",
+      "creator-b",
+    ]);
+    const a = bc.byCreator[0];
+    expect(a.views).toBe(3500);
+    expect(a.videos).toBe(2);
+    expect(a.earnings).toBe(300); // 2 videos × $150 — the brand's accrued spend
+    const b = bc.byCreator[1];
+    expect(b.views).toBe(300);
+    expect(b.earnings).toBe(50); // 1 video × $50
+  });
+
+  it("includes the videos-per-platform count on content (de-duped combined total)", async () => {
+    // Re-stub content PlatformPost read to carry platform + a cross-posted video.
+    // buildOrgDashboard runs aggregateContent over the SAME platformPost mock; we
+    // assert the additive platformVideos field is present + shaped.
+    const res = await GET(req());
+    const body = await res.json();
+    expect(body.content.platformVideos).toBeDefined();
+    expect(body.content.platformVideos).toHaveLength(3); // IG/TikTok/YouTube
+    expect(typeof body.content.totalVideosDeduped).toBe("number");
+  });
+
+  it("omits brandCampaign rows for creators with zero brand-scoped activity", async () => {
+    // creator-b has NO posts on this brand → excluded from the campaign rows.
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      {
+        viewCount: 1000,
+        connectedAccountId: "acc-a",
+        connectedAccount: { userId: "creator-a" },
+        unifiedVideoLink: null,
+      },
+    ]);
+    const res = await GET(req());
+    const body = await res.json();
+    const ids = body.campaigns.brandCampaign.byCreator.map(
+      (r: { creatorId: string }) => r.creatorId,
+    );
+    expect(ids).toEqual(["creator-a"]);
   });
 });

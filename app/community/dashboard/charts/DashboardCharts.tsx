@@ -23,6 +23,7 @@ import type {
 import { TrendsSection } from "./TrendsSection";
 import { CreatorsSection } from "./CreatorsSection";
 import { CampaignsSection } from "./CampaignsSection";
+import type { DashboardVariant } from "./CampaignsSection";
 import { ContentSection } from "./ContentSection";
 import { WindowToggle } from "./chart-kit";
 
@@ -37,6 +38,12 @@ interface DashboardChartsProps {
   onWindowChange: (w: DashboardWindow) => void;
   /** A refetch is in flight (dims the toggle so rapid double-clicks no-op). */
   isRefreshing?: boolean;
+  /**
+   * Dashboard variant. Defaults to `"community"` (the existing behavior — every
+   * community consumer is unaffected). `"brand"` reframes the Campaigns band to a
+   * single campaign and adds the videos-per-platform tile in Content.
+   */
+  variant?: DashboardVariant;
 }
 
 export default function DashboardCharts({
@@ -47,6 +54,7 @@ export default function DashboardCharts({
   window,
   onWindowChange,
   isRefreshing,
+  variant = "community",
 }: DashboardChartsProps) {
   return (
     <div className="space-y-10">
@@ -61,8 +69,8 @@ export default function DashboardCharts({
         }
       />
       <CreatorsSection creators={creators} />
-      <CampaignsSection campaigns={campaigns} />
-      <ContentSection content={content} />
+      <CampaignsSection campaigns={campaigns} variant={variant} />
+      <ContentSection content={content} variant={variant} />
     </div>
   );
 }
