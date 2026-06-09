@@ -591,21 +591,31 @@ function CreatorVideoBreakdown({ creatorId }: { creatorId: string }) {
     load();
   }, [load]);
 
-  const toggleExclude = useCallback(
+  // Match / unmatch this video TO the brand's campaign for payout. A matched
+  // video counts toward the creator's payout; an unmatched one pays $0 and drops
+  // out of the bonus-view aggregate. Drives PlatformPost.excludeFromEarnings via
+  // /api/brand/posts/[id]/match (matched === !excluded).
+  const toggleMatch = useCallback(
     async (video: BreakdownVideo) => {
       // Use the best platform's PlatformPost id — the endpoint propagates to
-      // the whole group when matched.
+      // the whole cross-platform group.
       const postId = video.platforms[0]?.postId;
       if (!postId) return;
+      // Currently matched when NOT excluded; the toggle flips that.
+      const nextMatched = video.excluded;
       setBusyId(video.earningId);
       try {
-        const res = await fetch(`/api/brand/posts/${postId}/exclude`, {
+        const res = await fetch(`/api/brand/posts/${postId}/match`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ exclude: !video.excluded }),
+          body: JSON.stringify({ matched: nextMatched }),
         });
         if (!res.ok) throw new Error("failed");
-        toast.success(video.excluded ? "Video included" : "Video excluded");
+        toast.success(
+          nextMatched
+            ? "Video matched — it now counts toward this campaign"
+            : "Video unmatched — it no longer counts toward this campaign",
+        );
         await load();
       } catch {
         toast.error("Couldn't update video");
@@ -626,10 +636,10 @@ function CreatorVideoBreakdown({ creatorId }: { creatorId: string }) {
           body: JSON.stringify({ action: "unmatch" }),
         });
         if (!res.ok) throw new Error("failed");
-        toast.success("Video unmatched — it now pays on its own");
+        toast.success("Split from group — this platform now pays on its own");
         await load();
       } catch {
-        toast.error("Couldn't unmatch video");
+        toast.error("Couldn't split video");
       } finally {
         setBusyId(null);
       }
@@ -664,13 +674,15 @@ function CreatorVideoBreakdown({ creatorId }: { creatorId: string }) {
     <GlassCard>
       <SectionHeader icon={DollarSign} title="Earnings by Video" iconColor="text-emerald-500 dark:text-emerald-400" />
       <p className="-mt-3 mb-4 text-xs text-themed-dim">
-        Pay computed at the campaign&apos;s current rate
+        Match or unmatch each video to this campaign — only matched videos count
+        toward the creator&apos;s payout. Pay computed at the campaign&apos;s
+        current rate
         {data.rate.paymentPerVideo > 0
           ? ` (${formatMoney(data.rate.paymentPerVideo)}/video over ${formatNumber(
               data.rate.basePayMinViews,
             )} views)`
           : ""}
-        . Excluded videos and manual overrides are respected. Total:{" "}
+        . Manual overrides are respected. Total:{" "}
         <span className="font-semibold text-themed">{formatMoney(data.totalEarnings)}</span>
       </p>
       <div className="overflow-x-auto -mx-6">
@@ -707,9 +719,13 @@ function CreatorVideoBreakdown({ creatorId }: { creatorId: string }) {
                           <Layers className="h-3 w-3" /> Matched
                         </span>
                       )}
-                      {video.excluded && (
+                      {video.excluded ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-medium text-rose-500">
-                          <EyeOff className="h-3 w-3" /> Excluded
+                          <EyeOff className="h-3 w-3" /> Unmatched
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-500">
+                          <Eye className="h-3 w-3" /> Matched
                         </span>
                       )}
                       {video.hasOverride && (
@@ -740,15 +756,20 @@ function CreatorVideoBreakdown({ creatorId }: { creatorId: string }) {
                         size="sm"
                         variant="ghost"
                         disabled={busy}
-                        onClick={() => toggleExclude(video)}
+                        title={
+                          video.excluded
+                            ? "Match this video so it counts toward this campaign's payout"
+                            : "Unmatch this video so it no longer counts toward this campaign's payout"
+                        }
+                        onClick={() => toggleMatch(video)}
                       >
                         {video.excluded ? (
                           <>
-                            <Eye className="h-3.5 w-3.5" /> Include
+                            <Eye className="h-3.5 w-3.5" /> Match
                           </>
                         ) : (
                           <>
-                            <EyeOff className="h-3.5 w-3.5" /> Exclude
+                            <EyeOff className="h-3.5 w-3.5" /> Unmatch
                           </>
                         )}
                       </Button>
@@ -759,7 +780,7 @@ function CreatorVideoBreakdown({ creatorId }: { creatorId: string }) {
                             size="sm"
                             variant="ghost"
                             disabled={busy}
-                            title={`Unmatch ${p.platform} so it pays on its own`}
+                            title={`Split ${p.platform} out of this cross-platform group so it pays on its own`}
                             onClick={() => unmatch(video, p.postId)}
                           >
                             <Unlink className="h-3.5 w-3.5" /> {p.platform.slice(0, 2)}
