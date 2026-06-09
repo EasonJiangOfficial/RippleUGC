@@ -165,6 +165,9 @@ interface AttemptRecord {
   status: EmailProviderSendResult["status"] | "user-suppressed";
   providerMessageId?: string;
   error?: string;
+  /** Carried through from the provider so the chain-level alert can tell a
+   *  systemic outage apart from a single bad recipient (post-mortem #14). */
+  failureKind?: "systemic" | "recipient";
 }
 
 /** Cast an AttemptRecord[] to Prisma's InputJsonValue. The Prisma generated
@@ -374,6 +377,7 @@ async function processOutboxRow(
       status: result.status,
       providerMessageId: result.providerMessageId,
       error: result.error,
+      failureKind: result.failureKind,
     });
 
     if (result.status === "sent") {
@@ -479,7 +483,9 @@ async function processOutboxRow(
     return "failed";
   }
 
-  // All providers returned definite-failure. Mark FAILED.
+  // All providers returned definite-failure. Mark FAILED (terminal — the row
+  // is NEVER re-enqueued; only PENDING/stale-SENDING rows are picked up by the
+  // next drain, so a definite-failure cannot retry-storm).
   await prisma.emailOutbox.update({
     where: { id: row.id },
     data: {
@@ -489,16 +495,67 @@ async function processOutboxRow(
       attempts: toJsonValue(attempts),
     },
   });
+
+  // Alert routing (post-mortem #14): a single bad/suppressed recipient
+  // hard-failing must NOT fire the loud EMAIL_PROVIDER_DOWN ×N as if all email
+  // is down. Only a SYSTEMIC failure — a provider unconfigured, or an
+  // auth/config 4xx that affects EVERY send — is the real provider-down outage.
+  //
+  // We treat the chain as systemic only when EVERY provider's definite-failure
+  // this pass was systemic. If even one provider would have accepted the
+  // payload for a valid recipient (i.e. its failure was recipient-specific),
+  // the chain failed because of THIS recipient, not the platform.
+  const definiteFailures = attempts.filter(
+    (a) => a.status === "definite-failure",
+  );
+  const allSystemic =
+    definiteFailures.length > 0 &&
+    definiteFailures.every((a) => a.failureKind === "systemic");
+
+  if (allSystemic) {
+    // SYSTEMIC — email is effectively down for everyone (no provider can send).
+    // Loud, escalating ERROR. The message names which providers were
+    // unconfigured/auth-failed so "fallback is unconfigured" is obvious.
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.INTERNAL_NOTIFICATIONS,
+      code: ALERT_CODES.EMAIL_PROVIDER_DOWN,
+      message: `All email providers are unavailable (systemic): ${describeSystemicChain(definiteFailures)}. No email can be sent until this is fixed.`,
+      context: {
+        outboxId: row.id,
+        messageKey: row.messageKey,
+        attempts,
+      },
+    });
+    return "failed";
+  }
+
+  // PER-RECIPIENT — at least one provider rejected THIS address (invalid /
+  // suppressed / hard-bounced) rather than failing systemically. Email is NOT
+  // down; one recipient is bad. Quiet, WARN-level, and ENTITY-SCOPED to the
+  // recipient so the fingerprint dedupes per address (and the digest, which
+  // only notifies ERROR+, stays silent — no ×135 spam).
   await recordAlert({
-    severity: "ERROR",
+    severity: "WARN",
     source: ALERT_SOURCES.INTERNAL_NOTIFICATIONS,
-    code: ALERT_CODES.EMAIL_PROVIDER_DOWN,
-    message: `All email providers returned definite-failure for outbox ${row.id}`,
+    code: ALERT_CODES.EMAIL_RECIPIENT_REJECTED,
+    message: `Email recipient rejected by all providers (not an outage): ${lastAttempt?.error ?? "definite-failure"}`,
+    entityType: "email",
+    entityId: normaliseEmail(row.to),
     context: {
       outboxId: row.id,
       messageKey: row.messageKey,
+      to: row.to,
       attempts,
     },
   });
   return "failed";
+}
+
+/** Build a human-readable "resend: <why>; ses: <why>" summary of a systemic
+ *  chain failure for the EMAIL_PROVIDER_DOWN alert message. */
+function describeSystemicChain(failures: AttemptRecord[]): string {
+  return failures
+    .map((a) => `${a.provider}: ${a.error ?? "definite-failure"}`)
+    .join("; ");
 }

@@ -156,3 +156,78 @@ describe("ResendProvider — thrown-error classification", () => {
     expect((await send()).status).toBe("retryable");
   });
 });
+
+// ─── failureKind: systemic (config/auth, all sends) vs recipient (one address)
+// (post-mortem #14 — drives EMAIL_PROVIDER_DOWN vs EMAIL_RECIPIENT_REJECTED) ──
+
+describe("ResendProvider — failureKind classification on definite-failure", () => {
+  it("not configured (no RESEND_API_KEY) → definite-failure + systemic", async () => {
+    const prev = process.env.RESEND_API_KEY;
+    delete process.env.RESEND_API_KEY;
+    vi.resetModules();
+    const { ResendProvider: FreshResend } = await import("../providers");
+    const r = await new FreshResend().send({
+      to: "x@example.com",
+      subject: "s",
+      html: "<p>h</p>",
+      messageKey: "k",
+    });
+    expect(r.status).toBe("definite-failure");
+    expect(r.failureKind).toBe("systemic");
+    // restore for the rest of the suite
+    if (prev === undefined) delete process.env.RESEND_API_KEY;
+    else process.env.RESEND_API_KEY = prev;
+    vi.resetModules();
+  });
+
+  it("'domain is not verified' 403 → SYSTEMIC (production domain unverified — affects every send)", async () => {
+    sendMock.mockResolvedValueOnce({
+      data: null,
+      error: { statusCode: 403, message: "The rippleugc.com domain is not verified." },
+    });
+    const r = await send();
+    expect(r.status).toBe("definite-failure");
+    expect(r.failureKind).toBe("systemic");
+  });
+
+  it("test-mode key 'can only send testing emails to your own email address' → SYSTEMIC", async () => {
+    sendMock.mockResolvedValueOnce({
+      data: null,
+      error: {
+        statusCode: 403,
+        message: "You can only send testing emails to your own email address (you@acct.com).",
+      },
+    });
+    expect((await send()).failureKind).toBe("systemic");
+  });
+
+  it("invalid `from` field 422 → SYSTEMIC (sender misconfigured)", async () => {
+    sendMock.mockResolvedValueOnce({
+      data: null,
+      error: { statusCode: 422, message: "Invalid `from` field." },
+    });
+    expect((await send()).failureKind).toBe("systemic");
+  });
+
+  it("invalid API key 401 → SYSTEMIC (auth — every send fails)", async () => {
+    sendMock.mockRejectedValueOnce(new Error("Request failed with status 401: API key is invalid"));
+    const r = await send();
+    expect(r.status).toBe("definite-failure");
+    expect(r.failureKind).toBe("systemic");
+  });
+
+  it("a plain 422 'invalid recipient address' → RECIPIENT (one bad address, not an outage)", async () => {
+    sendMock.mockResolvedValueOnce({
+      data: null,
+      error: { statusCode: 422, message: "invalid recipient address: not-an-email" },
+    });
+    const r = await send();
+    expect(r.status).toBe("definite-failure");
+    expect(r.failureKind).toBe("recipient");
+  });
+
+  it("a bare 400 with no config text → RECIPIENT (default for generic 4xx)", async () => {
+    sendMock.mockRejectedValueOnce(new Error("Request failed with status 400 Bad Request"));
+    expect((await send()).failureKind).toBe("recipient");
+  });
+});

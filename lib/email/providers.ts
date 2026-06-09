@@ -43,6 +43,25 @@ export interface EmailProviderSendResult {
   status: "sent" | "definite-failure" | "ambiguous" | "retryable";
   providerMessageId?: string;
   error?: string;
+  /**
+   * Only meaningful on `definite-failure`. Distinguishes WHY the provider
+   * rejected, so the outbox can fire the right alert (post-mortem #14):
+   *
+   * - `systemic` — the failure affects EVERY send through this provider, not
+   *   just this recipient: the provider is unconfigured (missing creds) or
+   *   returned an auth/config 4xx (401, 403, or a Resend "domain not verified"
+   *   / "invalid from" / test-mode 4xx). When the WHOLE chain is systemic,
+   *   email is effectively down → the loud EMAIL_PROVIDER_DOWN.
+   * - `recipient` — the provider rejected THIS recipient specifically: invalid
+   *   address (422 validation) or a suppressed / hard-bounced address (403/422
+   *   on the recipient). Email is NOT down; one address is bad → the quiet,
+   *   per-recipient EMAIL_RECIPIENT_REJECTED.
+   *
+   * Defaults to `recipient` when a provider returns a generic 4xx with no
+   * clearer signal (a bare 400/422 is usually a payload/recipient issue). A
+   * provider that is literally not configured MUST set `systemic`.
+   */
+  failureKind?: "systemic" | "recipient";
 }
 
 export interface EmailProvider {
@@ -65,7 +84,11 @@ const SES_FROM_ADDRESS =
  */
 function classifyThrownError(
   err: unknown,
-): { status: "definite-failure" | "ambiguous" | "retryable"; message: string } {
+): {
+  status: "definite-failure" | "ambiguous" | "retryable";
+  message: string;
+  failureKind?: "systemic" | "recipient";
+} {
   const message = err instanceof Error ? err.message : String(err);
 
   // Rate limiting / throttling — the request was REJECTED before send (so it's
@@ -101,7 +124,11 @@ function classifyThrownError(
 
   if (code !== null) {
     if (code >= 400 && code < 500) {
-      return { status: "definite-failure", message };
+      return {
+        status: "definite-failure",
+        message,
+        failureKind: classifyFailureKind(code, message),
+      };
     }
     if (code >= 500) {
       // Could have been accepted before the 5xx; safer to mark ambiguous.
@@ -109,7 +136,48 @@ function classifyThrownError(
     }
   }
 
+  // A 4xx with no parseable status code but obvious config/auth text still
+  // needs systemic classification (e.g. Resend "domain is not verified" can
+  // arrive without a bare 3-digit code in the message).
+  if (/\b4\d\d\b/.test(message) === false && SYSTEMIC_4XX_TEXT.test(message)) {
+    return { status: "definite-failure", message, failureKind: "systemic" };
+  }
+
   return { status: "ambiguous", message };
+}
+
+/**
+ * Patterns in a provider's 4xx error text that mean the failure is SYSTEMIC
+ * (affects every send: auth, unverified/invalid sender domain, test-mode key),
+ * NOT specific to one recipient. Anything else 4xx defaults to `recipient`.
+ *
+ * Resend surfaces these as messages like:
+ *   - "The <domain> domain is not verified."  (production domain unverified)
+ *   - "You can only send testing emails to your own email address."  (test key)
+ *   - "Invalid `from` field."                  (sender misconfigured)
+ *   - 401 / 403 "API key is invalid"           (auth)
+ * SES surfaces "Email address is not verified" / "AccessDenied" / "not
+ * authorized to perform: ses:SendEmail" — all systemic (config/IAM).
+ */
+const SYSTEMIC_4XX_TEXT =
+  /not verified|domain.*verif|verif.*domain|invalid.*from|`from`|testing emails|own email address|api[_ ]?key|unauthor|access ?denied|forbidden|not configured|signature|invalid_access|sandbox/i;
+
+/**
+ * Decide whether a 4xx definite-failure is systemic (config/auth, affects all
+ * sends) or recipient-specific. 401/403 are auth/permission → systemic by
+ * default UNLESS the text clearly names the recipient. A 422/400 is usually a
+ * validation/recipient problem → recipient by default UNLESS the text matches
+ * a systemic pattern (unverified sender domain, test-mode, invalid `from`).
+ */
+function classifyFailureKind(
+  code: number,
+  message: string,
+): "systemic" | "recipient" {
+  if (SYSTEMIC_4XX_TEXT.test(message)) return "systemic";
+  // 401 Unauthorized / 403 Forbidden are credential/permission failures that
+  // hit every send, so absent recipient-specific text they're systemic.
+  if (code === 401 || code === 403) return "systemic";
+  return "recipient";
 }
 
 // ─── Resend provider ─────────────────────────────────────────────────────────
@@ -131,6 +199,9 @@ export class ResendProvider implements EmailProvider {
     if (!resend) {
       return {
         status: "definite-failure",
+        // Not configured is SYSTEMIC — it fails identically for every
+        // recipient, so the chain-level alert must read as an outage/misconfig.
+        failureKind: "systemic",
         error: "Resend not configured (RESEND_API_KEY missing)",
       };
     }
@@ -156,7 +227,11 @@ export class ResendProvider implements EmailProvider {
             ? JSON.stringify(resendError)
             : String(resendError);
         const cls = classifyThrownError(errMessage);
-        return { status: cls.status, error: cls.message };
+        return {
+          status: cls.status,
+          error: cls.message,
+          ...(cls.failureKind ? { failureKind: cls.failureKind } : {}),
+        };
       }
 
       if (!res.data?.id) {
@@ -174,7 +249,11 @@ export class ResendProvider implements EmailProvider {
       };
     } catch (err) {
       const cls = classifyThrownError(err);
-      return { status: cls.status, error: cls.message };
+      return {
+        status: cls.status,
+        error: cls.message,
+        ...(cls.failureKind ? { failureKind: cls.failureKind } : {}),
+      };
     }
   }
 }
@@ -212,7 +291,11 @@ export class SESProvider implements EmailProvider {
     if (!ses) {
       return {
         status: "definite-failure",
-        error: "SES not configured",
+        // SES missing creds/region is SYSTEMIC — it's the fallback being
+        // unavailable, not a bad recipient. Surfacing this lets the outbox
+        // make "the fallback is unconfigured" explicit in the chain alert.
+        failureKind: "systemic",
+        error: "SES not configured (missing AWS_SES_REGION/AWS_REGION + AWS_ACCESS_KEY_ID + AWS_SECRET_ACCESS_KEY)",
       };
     }
 
@@ -249,9 +332,11 @@ export class SESProvider implements EmailProvider {
       const status = sesErr?.$metadata?.httpStatusCode;
       if (typeof status === "number") {
         if (status >= 400 && status < 500) {
+          const msg = sesErr.message ?? "SES 4xx";
           return {
             status: "definite-failure",
-            error: sesErr.message ?? "SES 4xx",
+            failureKind: classifyFailureKind(status, msg),
+            error: msg,
           };
         }
         if (status >= 500) {
@@ -262,7 +347,11 @@ export class SESProvider implements EmailProvider {
         }
       }
       const cls = classifyThrownError(err);
-      return { status: cls.status, error: cls.message };
+      return {
+        status: cls.status,
+        error: cls.message,
+        ...(cls.failureKind ? { failureKind: cls.failureKind } : {}),
+      };
     }
   }
 }

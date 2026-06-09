@@ -84,10 +84,13 @@ describe("SESProvider", () => {
       messageKey: "post-failure:post-1",
     });
 
-    expect(result).toEqual({
-      status: "definite-failure",
-      error: "SES not configured",
-    });
+    // Unconfigured SES is a SYSTEMIC definite-failure (the fallback is dead for
+    // EVERY recipient, not one bad address) — post-mortem #14. The message
+    // names the missing env so the chain-level alert can say "fallback is
+    // unconfigured" explicitly.
+    expect(result.status).toBe("definite-failure");
+    expect(result.failureKind).toBe("systemic");
+    expect(result.error).toMatch(/SES not configured/);
     expect(sendMock).not.toHaveBeenCalled();
   });
 });

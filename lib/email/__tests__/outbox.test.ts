@@ -34,8 +34,12 @@ vi.mock("@/lib/prisma", () => ({
   prisma: prismaMock,
 }));
 
+const { recordAlertMock } = vi.hoisted(() => ({
+  recordAlertMock: vi.fn().mockResolvedValue(undefined),
+}));
+
 vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: vi.fn().mockResolvedValue(undefined),
+  recordAlert: recordAlertMock,
 }));
 
 import { enqueueEmail, drainOutbox } from "../outbox";
@@ -468,5 +472,140 @@ describe("drainOutbox — atomic claim (MEDIUM: concurrent drainers double-send)
       orBranches.some((b) => b.status === "SENDING"),
     ).toBe(true);
     expect(resend.send).toHaveBeenCalledOnce();
+  });
+});
+
+describe("drainOutbox — alert routing on all-providers-definite-failure (post-mortem #14)", () => {
+  // The incident: a single bad/suppressed recipient hard-failing fired the loud
+  // EMAIL_PROVIDER_DOWN ×135 as if all email was down. The fix splits the
+  // terminal definite-failure branch: SYSTEMIC (provider unconfigured / auth)
+  // → loud ERROR EMAIL_PROVIDER_DOWN; per-RECIPIENT (one bad address) → quiet,
+  // entity-scoped WARN EMAIL_RECIPIENT_REJECTED.
+
+  it("PER-RECIPIENT: a recipient-rejection from both providers → WARN EMAIL_RECIPIENT_REJECTED, NOT the loud EMAIL_PROVIDER_DOWN", async () => {
+    const row = makeOutboxRow({ to: "Bad.Addr@Example.com" });
+    prismaMock.emailOutbox.findMany.mockResolvedValueOnce([row]);
+    prismaMock.user.findFirst.mockResolvedValueOnce(null);
+
+    const resend = makeStubProvider("resend", {
+      status: "definite-failure",
+      failureKind: "recipient",
+      error: "422 invalid recipient address",
+    });
+    const ses = makeStubProvider("ses", {
+      status: "definite-failure",
+      failureKind: "recipient",
+      error: "400 InvalidParameterValue: bad destination",
+    });
+
+    const result = await drainOutbox({ providers: [resend, ses] });
+
+    expect(result).toEqual({ sent: 0, failed: 1, unknown: 0, retried: 0, skipped: 0 });
+    // Row is FAILED (terminal — no re-enqueue).
+    expect(prismaMock.emailOutbox.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: "FAILED" }) }),
+    );
+    // The alert is the QUIET, entity-scoped recipient one — never the loud one.
+    expect(recordAlertMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        severity: "WARN",
+        code: "EMAIL_RECIPIENT_REJECTED",
+        entityType: "email",
+        // entity-scoped + normalised so it dedupes per address and the digest
+        // (ERROR+ only) never notifies — no ×135 spam.
+        entityId: "bad.addr@example.com",
+      }),
+    );
+    const codes = recordAlertMock.mock.calls.map((c) => c[0]?.code);
+    expect(codes).not.toContain("EMAIL_PROVIDER_DOWN");
+  });
+
+  it("SYSTEMIC: both providers unconfigured/auth-failed → loud ERROR EMAIL_PROVIDER_DOWN naming the providers", async () => {
+    const row = makeOutboxRow();
+    prismaMock.emailOutbox.findMany.mockResolvedValueOnce([row]);
+    prismaMock.user.findFirst.mockResolvedValueOnce(null);
+
+    const resend = makeStubProvider("resend", {
+      status: "definite-failure",
+      failureKind: "systemic",
+      error: "The rippleugc.com domain is not verified.",
+    });
+    const ses = makeStubProvider("ses", {
+      status: "definite-failure",
+      failureKind: "systemic",
+      error: "SES not configured",
+    });
+
+    const result = await drainOutbox({ providers: [resend, ses] });
+
+    expect(result.failed).toBe(1);
+    expect(recordAlertMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        severity: "ERROR",
+        code: "EMAIL_PROVIDER_DOWN",
+        message: expect.stringContaining("systemic"),
+      }),
+    );
+    // The message must name both providers so "fallback is unconfigured" is obvious.
+    const downCall = recordAlertMock.mock.calls.find(
+      (c) => c[0]?.code === "EMAIL_PROVIDER_DOWN",
+    );
+    expect(downCall?.[0]?.message).toContain("resend");
+    expect(downCall?.[0]?.message).toContain("ses");
+    expect(downCall?.[0]?.message).toContain("not verified");
+  });
+
+  it("MIXED: Resend rejects this recipient, SES is unconfigured (systemic) → NOT all-systemic → quiet recipient alert", async () => {
+    // The real-world shape: Resend 422 for a bad recipient, SES systemically
+    // dead (unconfigured). Because Resend WOULD have sent for a valid address,
+    // the chain failed because of THIS recipient — so it stays quiet, not loud.
+    const row = makeOutboxRow({ to: "nope@example.com" });
+    prismaMock.emailOutbox.findMany.mockResolvedValueOnce([row]);
+    prismaMock.user.findFirst.mockResolvedValueOnce(null);
+
+    const resend = makeStubProvider("resend", {
+      status: "definite-failure",
+      failureKind: "recipient",
+      error: "422 invalid recipient",
+    });
+    const ses = makeStubProvider("ses", {
+      status: "definite-failure",
+      failureKind: "systemic",
+      error: "SES not configured",
+    });
+
+    await drainOutbox({ providers: [resend, ses] });
+
+    const codes = recordAlertMock.mock.calls.map((c) => c[0]?.code);
+    expect(codes).toContain("EMAIL_RECIPIENT_REJECTED");
+    expect(codes).not.toContain("EMAIL_PROVIDER_DOWN");
+  });
+
+  it("a definite-failure marks FAILED and is NOT re-enqueued (no retry storm)", async () => {
+    const row = makeOutboxRow();
+    prismaMock.emailOutbox.findMany.mockResolvedValueOnce([row]);
+    prismaMock.user.findFirst.mockResolvedValueOnce(null);
+
+    const resend = makeStubProvider("resend", {
+      status: "definite-failure",
+      failureKind: "recipient",
+      error: "422",
+    });
+    const ses = makeStubProvider("ses", {
+      status: "definite-failure",
+      failureKind: "recipient",
+      error: "400",
+    });
+
+    await drainOutbox({ providers: [resend, ses] });
+
+    // The terminal update sets status FAILED + failedAt and never resets to
+    // PENDING — so the next drain's findMany (PENDING / stale-SENDING only)
+    // can never re-pick it.
+    const updateData = prismaMock.emailOutbox.update.mock.calls[0]?.[0]?.data as
+      | Record<string, unknown>
+      | undefined;
+    expect(updateData?.status).toBe("FAILED");
+    expect(updateData?.failedAt).toBeInstanceOf(Date);
   });
 });
