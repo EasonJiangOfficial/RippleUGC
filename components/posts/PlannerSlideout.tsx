@@ -638,6 +638,12 @@ export function PlannerSlideout({
     // leaks into the next one opened in the same slideout instance.
     setIsEditingTiktok(false);
     setEditTiktokByAccount({});
+    // Reset Instagram per-account settings BEFORE the draft restore below.
+    // The restore only SETS this map when the draft carries IG settings —
+    // without this reset, a stale Trial Reel flag from a previous composer
+    // session in the same slideout instance leaks into a new post (and a
+    // draft without IG settings would keep the stale map too). Codex review.
+    setInstagramSettingsByAccount({});
     setPersistedVideoId(null);
     setPersistedVideoFilename(null);
     setShowRestoredBanner(false);
@@ -2312,6 +2318,7 @@ export function PlannerSlideout({
                 setPersistedVideoFilename(null);
                 setTiktokSettingsByAccount({});
                 setYoutubeSettingsByAccount({});
+                setInstagramSettingsByAccount({});
                 setNeedsReattachVideo(false);
               }}
               className="text-xs font-medium text-blue-400 hover:text-blue-300 transition-colors px-2 py-1"

@@ -9,6 +9,7 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { getPublicUrl } from "@/lib/storage";
 import { publishForAccount } from "@/lib/providers";
+import { type IgTrialReelType } from "@/lib/providers/types";
 import { getPostForMePublishStatus } from "@/lib/providers/post-for-me";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { trackPublishedPost } from "@/lib/sync/track-published-post";
@@ -265,6 +266,16 @@ export async function POST(
               data: { providerPostId },
             });
           },
+          // Instagram Trial Reels — mirror the worker's publish path
+          // (worker/index.ts ~L875). Without this, retrying a failed IG
+          // Trial Reel silently republishes it as a NORMAL reel. A null
+          // column is the valid "normal reel" default, so no legacy guard.
+          instagram:
+            account.platform === "INSTAGRAM" && target.igTrialReelType
+              ? {
+                  trialReelType: target.igTrialReelType as IgTrialReelType,
+                }
+              : undefined,
           tiktok:
             account.platform === "TIKTOK"
               ? {
@@ -309,6 +320,16 @@ export async function POST(
             data: { providerPostId },
           });
         },
+        // Instagram Trial Reels — mirror the worker's publish path
+        // (worker/index.ts ~L875). Without this, retrying a failed IG
+        // Trial Reel silently republishes it as a NORMAL reel. A null
+        // column is the valid "normal reel" default, so no legacy guard.
+        instagram:
+          account.platform === "INSTAGRAM" && target.igTrialReelType
+            ? {
+                trialReelType: target.igTrialReelType as IgTrialReelType,
+              }
+            : undefined,
         tiktok:
           account.platform === "TIKTOK"
             ? {
