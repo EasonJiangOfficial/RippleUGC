@@ -206,7 +206,7 @@ export default function BrandDashboardPage() {
           </h1>
           <p className="mt-1.5 text-sm text-themed-muted">
             {data.hero.totalMembers} creator
-            {data.hero.totalMembers !== 1 ? "s" : ""} across all their campaigns
+            {data.hero.totalMembers !== 1 ? "s" : ""} on your campaign
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -246,6 +246,7 @@ export default function BrandDashboardPage() {
         window={window}
         onWindowChange={setWindow}
         isRefreshing={isLoading}
+        variant="brand"
       />
 
       {/* Creators table (videos · views · campaigns · earnings). The community

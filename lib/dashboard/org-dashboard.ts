@@ -28,6 +28,7 @@
  * legacy flat keys (`totalMembers`/`totalVideos`/`totalViews`/`timeSeries`)
  * retained for back-compat with the existing pages + route tests.
  */
+import { prisma } from "@/lib/prisma";
 import type {
   CommunityMemberRowWithEarnings,
   CommunityLeaderboardEntry,
@@ -35,6 +36,7 @@ import type {
 import type {
   CommunityDashboardData,
   DashboardWindow,
+  BrandCampaignData,
 } from "@/lib/community/dashboard-types";
 import {
   getCommunityMemberIds,
@@ -86,6 +88,61 @@ function emptyCampaigns(): CommunityDashboardData["campaigns"] {
     creatorsPerCampaign: [],
     brands: [],
     leaderboard: [],
+  };
+}
+
+/**
+ * Resolve the brand's single campaign display name (the most recently created
+ * campaign owned by `Campaign.brandId === brandId`). A brand owns ONE campaign in
+ * the product model; if more than one row exists we surface the newest so the
+ * brand-variant Campaigns band has a concrete title. Returns `null` when the
+ * brand has no campaign yet (the UI then reads "Your campaign").
+ */
+async function resolveBrandCampaignName(
+  brandId: string,
+): Promise<string | null> {
+  const campaign = await prisma.campaign.findFirst({
+    where: { brandId },
+    orderBy: { createdAt: "desc" },
+    select: { name: true },
+  });
+  return campaign?.name ?? null;
+}
+
+/**
+ * Build the brand-variant single-campaign rollup from the ALREADY-COMPUTED,
+ * PlatformPost-backed member rows (the SAME source the hero KPIs + members table
+ * read). This deliberately bypasses the ScheduledPost attribution lane
+ * (`aggregateCampaigns`), which is empty for a brand whose creators sync content
+ * rather than Ripple-schedule it — the root cause of the blank brand campaign
+ * cards. Per-creator rows are sorted by views desc; only creators with ≥1 video
+ * OR ≥1 view appear (a zero-activity creator isn't a campaign contributor).
+ */
+function buildBrandCampaign(
+  campaignName: string | null,
+  members: readonly CommunityMemberRowWithEarnings[],
+): BrandCampaignData {
+  const byCreator = members
+    .filter((m) => m.videoCount > 0 || m.totalViews > 0)
+    .map((m) => ({
+      creatorId: m.creatorId,
+      name: m.name,
+      image: m.image,
+      views: m.totalViews,
+      videos: m.videoCount,
+      earnings: m.totalEarnings,
+    }))
+    .sort((a, b) =>
+      b.views !== a.views
+        ? b.views - a.views
+        : (a.name ?? "").localeCompare(b.name ?? ""),
+    );
+
+  return {
+    campaignName,
+    totalViews: byCreator.reduce((s, r) => s + r.views, 0),
+    totalVideos: byCreator.reduce((s, r) => s + r.videos, 0),
+    byCreator,
   };
 }
 
@@ -147,13 +204,26 @@ export async function buildOrgDashboard(
       aggregateHeroKpis([], orgId, scopeBrandId),
       aggregateContent([], [], 12, scopeBrandId),
     ]);
+    // BRAND variant on an empty brand: attach a zeroed single-campaign bundle so
+    // the brand UI renders the campaign empty-state (not a community-shaped gap).
+    const campaignsEmpty =
+      scope === "brand"
+        ? {
+            ...emptyCampaigns(),
+            brandCampaign: buildBrandCampaign(
+              await resolveBrandCampaignName(orgId),
+              [],
+            ),
+          }
+        : emptyCampaigns();
+
     return {
       communityName: orgName,
       window,
       hero,
       trends,
       creators: emptyCreators(),
-      campaigns: emptyCampaigns(),
+      campaigns: campaignsEmpty,
       content,
       members: [],
       leaderboard: [],
@@ -219,13 +289,28 @@ export async function buildOrgDashboard(
 
   const leaderboard: CommunityLeaderboardEntry[] = rankLeaderboard(allTimeRows);
 
+  // BRAND variant: attach the single-campaign per-creator rollup from the
+  // PlatformPost-backed `members` rows (NOT the empty ScheduledPost lane). The
+  // community payload leaves `campaigns.brandCampaign` undefined — its
+  // multi-campaign visuals (9–12) stand unchanged.
+  const campaignsForOrg =
+    scope === "brand"
+      ? {
+          ...campaigns,
+          brandCampaign: buildBrandCampaign(
+            await resolveBrandCampaignName(orgId),
+            members,
+          ),
+        }
+      : campaigns;
+
   return {
     communityName: orgName,
     window,
     hero: heroReconciled,
     trends,
     creators,
-    campaigns,
+    campaigns: campaignsForOrg,
     content,
     members,
     leaderboard,

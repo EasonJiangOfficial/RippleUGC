@@ -149,7 +149,7 @@ const mockPrisma = vi.hoisted(() => ({
   brandMembership: { findMany: vi.fn() },
   user: { findMany: vi.fn(), findUnique: vi.fn() },
   scheduledPost: { findMany: vi.fn() },
-  campaign: { findMany: vi.fn() },
+  campaign: { findMany: vi.fn(), findFirst: vi.fn() },
   platformPost: { findMany: vi.fn() },
   postTarget: { findMany: vi.fn() },
 }));
@@ -251,6 +251,15 @@ beforeEach(() => {
         unifiedVideoLink: null,
       }));
       return Promise.resolve(rows);
+    },
+  );
+
+  // Campaign.findFirst — the brand-variant single-campaign name resolver. Honor
+  // the brandId filter so Brand A only ever resolves Brand A's campaign name.
+  mockPrisma.campaign.findFirst.mockImplementation(
+    (args: { where: { brandId?: string } }) => {
+      const match = CAMPAIGNS.find((c) => c.brandId === args.where.brandId);
+      return Promise.resolve(match ? { name: match.name } : null);
     },
   );
 
