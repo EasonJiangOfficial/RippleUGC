@@ -12,16 +12,24 @@ import { prisma } from "@/lib/prisma";
 import { getPublicUrl } from "@/lib/storage";
 import { toNumOrNull } from "@/lib/money";
 import { dissolveCampaign, CampaignDeleteBlockedError } from "@/lib/campaign-delete";
+import {
+  hasUniqueViewThresholds,
+  DUPLICATE_VIEWS_MESSAGE,
+  MAX_PAY_RATE,
+  MAX_PAY_VIEWS,
+} from "@/lib/pay-validation";
 
-
+// .finite()/.max() + the unique-thresholds refine: see lib/pay-validation.ts
+// (Infinity/1e300 500s at the Decimal write; duplicate thresholds pay
+// order-dependently — adversarial review findings 4 + 5, PR #280).
 const viewBonusTierSchema = z.object({
-  views: z.number().int().nonnegative(),
-  bonus: z.number().nonnegative(),
+  views: z.number().int().nonnegative().max(MAX_PAY_VIEWS),
+  bonus: z.number().nonnegative().finite().max(MAX_PAY_RATE),
 });
 
 const cpmTierSchema = z.object({
-  views: z.number().int().positive(),
-  ratePerUnit: z.number().nonnegative(),
+  views: z.number().int().positive().max(MAX_PAY_VIEWS),
+  ratePerUnit: z.number().nonnegative().finite().max(MAX_PAY_RATE),
 });
 
 const patchSchema = z.object({
@@ -31,15 +39,27 @@ const patchSchema = z.object({
     .string()
     .regex(/^#[0-9a-fA-F]{6}$/)
     .optional(),
-  paymentPerVideo: z.number().nonnegative().nullable().optional(),
-  basePayMinViews: z.number().int().nonnegative().optional(),
-  viewBonuses: z.array(viewBonusTierSchema).optional(),
+  paymentPerVideo: z
+    .number()
+    .nonnegative()
+    .finite()
+    .max(MAX_PAY_RATE)
+    .nullable()
+    .optional(),
+  basePayMinViews: z.number().int().nonnegative().max(MAX_PAY_VIEWS).optional(),
+  viewBonuses: z
+    .array(viewBonusTierSchema)
+    .refine(hasUniqueViewThresholds, DUPLICATE_VIEWS_MESSAGE)
+    .optional(),
   viewBonusMode: z.enum(["REPLACE", "ADD"]).optional(),
   // CPM component — composable with base pay + bonuses (lib/pay-cpm.ts).
-  cpmRate: z.number().nonnegative().nullable().optional(),
-  cpmViewUnit: z.number().int().positive().optional(),
-  cpmCapViews: z.number().int().nonnegative().nullable().optional(),
-  cpmTiers: z.array(cpmTierSchema).optional(),
+  cpmRate: z.number().nonnegative().finite().max(MAX_PAY_RATE).nullable().optional(),
+  cpmViewUnit: z.number().int().positive().max(MAX_PAY_VIEWS).optional(),
+  cpmCapViews: z.number().int().nonnegative().max(MAX_PAY_VIEWS).nullable().optional(),
+  cpmTiers: z
+    .array(cpmTierSchema)
+    .refine(hasUniqueViewThresholds, DUPLICATE_VIEWS_MESSAGE)
+    .optional(),
   dailyVideos: z.number().int().min(1).optional(),
   defaultHashtags: z.string().max(2200).nullable().optional().refine(
     (val) => val === null || val === undefined || (val.match(/#\S+/g) ?? []).length <= 5,

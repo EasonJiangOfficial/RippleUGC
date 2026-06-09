@@ -279,6 +279,54 @@ describe("payment-override — PUT", () => {
     expect(mocks.prisma.creatorPaymentOverride.upsert).not.toHaveBeenCalled();
   });
 
+  it("rejects DUPLICATE views thresholds in cpmTiers AND viewBonuses (order-dependent pay)", async () => {
+    // Finding 4 (adversarial review, PR #280): [{500k,$1.5},{500k,$3}] pays
+    // $1,750 on 1M views but $1,375 reversed — duplicates must 400.
+    for (const bad of [
+      {
+        cpmTiers: [
+          { views: 500_000, ratePerUnit: 1.5 },
+          { views: 500_000, ratePerUnit: 3 },
+        ],
+      },
+      {
+        viewBonuses: [
+          { views: 100_000, bonus: 100 },
+          { views: 100_000, bonus: 250 },
+        ],
+      },
+    ]) {
+      const res = await PUT(putReq(bad), params());
+      expect(res.status).toBe(400);
+    }
+    expect(mocks.prisma.creatorPaymentOverride.upsert).not.toHaveBeenCalled();
+  });
+
+  it("rejects non-finite and absurd magnitudes before they reach the Decimal write", async () => {
+    // Finding 5: JSON.parse("1e999") → Infinity, and 1e300 overflows the
+    // Decimal(12,4) column — both used to surface as a 500 at write time.
+    // Raw bodies are needed because JSON.stringify can't emit Infinity.
+    const rawBodies = [
+      '{"paymentPerVideo":1e999}', // Infinity
+      '{"cpmRate":1e999}', // Infinity
+      '{"paymentPerVideo":1e300}', // finite but over MAX_PAY_RATE
+      '{"cpmRate":1e300}',
+      '{"cpmTiers":[{"views":100000,"ratePerUnit":1e300}]}',
+      '{"viewBonuses":[{"views":100000,"bonus":1e300}]}',
+      '{"basePayMinViews":1e15}', // over MAX_PAY_VIEWS
+      '{"cpmCapViews":1e15}',
+    ];
+    for (const raw of rawBodies) {
+      const req = new NextRequest(
+        "http://localhost/api/brand/creators/x/payment-override",
+        { method: "PUT", body: raw, headers: { "Content-Type": "application/json" } },
+      );
+      const res = await PUT(req, params());
+      expect(res.status).toBe(400);
+    }
+    expect(mocks.prisma.creatorPaymentOverride.upsert).not.toHaveBeenCalled();
+  });
+
   it("rejects malformed JSON", async () => {
     const req = new NextRequest(
       "http://localhost/api/brand/creators/x/payment-override",

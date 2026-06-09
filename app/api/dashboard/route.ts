@@ -10,7 +10,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { resolveActingUserId } from "@/lib/community";
-import { Prisma } from "@prisma/client";
 import { toNum, toNumOrNull } from "@/lib/money";
 import {
   calcSnapshotDashboardEarnings,
@@ -209,22 +208,19 @@ export async function GET(_req: NextRequest) {
       _sum: { viewCount: true },
     }),
 
-    // Revenue: campaigns with payment config + their connected account IDs.
-    // A campaign "has payment config" when ANY pay component is set: base
-    // pay-per-video, a flat CPM rate, marginal CPM TIERS (a tiers-only deal
-    // with a null flat rate still pays — Bugbot, PR #280) or view bonuses.
-    // Archived campaigns are excluded from the active dashboard's revenue view.
+    // Revenue: ALL of the user's campaigns + their connected account IDs —
+    // the same scope the finances route uses. The earnings total must NOT be
+    // gated on the campaign's CURRENT pay config or archive state: a post
+    // that carries a pay-rate SNAPSHOT earned under the deal active at sync
+    // time, and finances / the pay cycle still pay it, so zeroing out a deal
+    // or archiving the campaign must not vanish those dollars from the
+    // dashboard (adversarial review finding 2, PR #280). Legacy posts with
+    // NO snapshot keep the one rule that matters: they price at the
+    // campaign's CURRENT config via the fallback below — an unconfigured
+    // campaign falls back to a $0/no-bonus/no-CPM rate, so its legacy posts
+    // contribute nothing (self-gating; no explicit config filter needed).
     prisma.campaign.findMany({
-      where: {
-        userId: userId!,
-        OR: [
-          { paymentPerVideo: { not: null } },
-          { cpmRate: { not: null } },
-          { cpmTiers: { not: Prisma.AnyNull } },
-          { viewBonuses: { not: Prisma.AnyNull } },
-        ],
-        archivedAt: null,
-      },
+      where: { userId: userId! },
       select: {
         id: true,
         name: true,

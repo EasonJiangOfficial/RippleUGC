@@ -2,9 +2,10 @@
  * GET /api/brand/creators/[id]/videos — per-creator earnings-by-video breakdown
  *
  * Returns one row per VIDEO GROUP for a creator in THIS brand's campaign,
- * with the computed pay at the campaign's CURRENT rate (or the per-post
- * snapshot when present), respecting manualEarningsOverride (override wins)
- * and excludeFromEarnings (shown as $0 / excluded).
+ * with the computed pay from each post's pay-rate SNAPSHOT (locked at sync
+ * time; the campaign's CURRENT rate is only the fallback for legacy posts
+ * with no snapshot — see resolveRowRate), respecting manualEarningsOverride
+ * (override wins) and excludeFromEarnings (shown as $0 / excluded).
  *
  * Video grouping mirrors lib/pay-cycle-service.ts: PlatformPost rows that the
  * cross-platform matcher linked under a single unifiedVideoId collapse into

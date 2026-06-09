@@ -35,6 +35,7 @@ const videoFindFirstMock = vi.fn();
 const videoDeleteMock = vi.fn();
 const connectedAccountFindManyMock = vi.fn();
 const postTargetCreateMock = vi.fn();
+const postTargetFindManyMock = vi.fn();
 const postTargetCreateManyMock = vi.fn();
 const postTargetDeleteManyMock = vi.fn();
 const postTargetUpdateManyMock = vi.fn();
@@ -72,6 +73,7 @@ const prismaTransactionMock = vi.fn(async (arg: unknown) => {
         deleteMany: (a: unknown) => postTargetDeleteManyMock(a),
         updateMany: (a: unknown) => postTargetUpdateManyMock(a),
         count: (a: unknown) => postTargetCountMock(a),
+        findMany: (a: unknown) => postTargetFindManyMock(a),
       },
     };
     return (arg as (tx: unknown) => unknown)(tx);
@@ -100,6 +102,10 @@ vi.mock("@/lib/prisma", () => ({
       deleteMany: (args: unknown) => postTargetDeleteManyMock(args),
       updateMany: (args: unknown) => postTargetUpdateManyMock(args),
       count: (args: unknown) => postTargetCountMock(args),
+      // The target-recreate path now loads existing IG trial-reel flags
+      // (prisma.postTarget.findMany) before delete+createMany — the mock
+      // must provide it or every accounts-update test TypeErrors.
+      findMany: (args: unknown) => postTargetFindManyMock(args),
     },
     engagementSession: {
       findMany: (args: unknown) => engagementSessionFindManyMock(args),
@@ -169,7 +175,8 @@ vi.mock("@/lib/money", async () => {
   return actual;
 });
 
-import { PATCH, DELETE } from "@/app/api/posts/[id]/route";
+import { PATCH, DELETE, resolveRate } from "@/app/api/posts/[id]/route";
+import { Prisma } from "@prisma/client";
 
 function makePatch(id: string, body: unknown): NextRequest {
   return new NextRequest(`http://localhost/api/posts/${id}`, {
@@ -228,6 +235,7 @@ beforeEach(() => {
   postTargetCreateManyMock.mockResolvedValue({ count: 0 });
   postTargetUpdateManyMock.mockResolvedValue({ count: 0 });
   postTargetCountMock.mockResolvedValue(0);
+  postTargetFindManyMock.mockResolvedValue([]);
   engagementSessionFindManyMock.mockResolvedValue([]);
   engagementSessionUpdateManyMock.mockResolvedValue({ count: 0 });
   cancelWarmupJobsMock.mockResolvedValue(undefined);
@@ -1188,5 +1196,68 @@ describe("DELETE /api/posts/[id]", () => {
 
     // Pre + post jobs per session × 2 sessions = 4 calls.
     expect(engagementQueueGetJobMock).toHaveBeenCalledTimes(4);
+  });
+});
+
+// ─── resolveRate — snapshot presence from RAW column nullness ───────────────
+//
+// Adversarial review finding 3 (PR #280): the base-pay snapshot column must
+// be `?? null`-normalized like the CPM columns. A snapshot row shape whose
+// select omits paymentPerVideoSnapshot reads it as undefined; the old
+// `!== null` check registered that as "has a snapshot" and silently priced
+// the post at $0 base instead of falling back to the campaign's current
+// rate. Mirrors lib/__tests__/pay-aggregate.test.ts for resolveRowRate.
+
+type RateArgs = Parameters<typeof resolveRate>;
+
+const RATE_CAMPAIGN = {
+  paymentPerVideo: new Prisma.Decimal(35),
+  basePayMinViews: 1000,
+  viewBonuses: [{ views: 100_000, bonus: 100 }],
+  viewBonusMode: "REPLACE",
+  cpmRate: null,
+  cpmViewUnit: 1000,
+  cpmCapViews: null,
+  cpmTiers: null,
+} as unknown as RateArgs[1];
+
+describe("resolveRate — undefined snapshot columns are NOT a snapshot", () => {
+  it("an UNDEFINED paymentPerVideoSnapshot column (narrow select) falls back to the campaign rate", async () => {
+    const row = {
+      // paymentPerVideoSnapshot deliberately MISSING (undefined).
+      basePayMinViewsSnapshot: 0,
+      viewBonusesSnapshot: null,
+      viewBonusModeSnapshot: "REPLACE",
+      cpmRateSnapshot: null,
+      cpmViewUnitSnapshot: 1000,
+      cpmCapViewsSnapshot: null,
+      cpmTiersSnapshot: null,
+      manualEarningsOverride: null,
+    } as unknown as RateArgs[0][number];
+
+    const rate = resolveRate([row], RATE_CAMPAIGN);
+
+    expect(rate.paymentPerVideo).toBe(35); // campaign fallback — NOT a silent $0
+    expect(rate.basePayMinViews).toBe(1000);
+    expect(rate.viewBonuses).toEqual([{ views: 100_000, bonus: 100 }]);
+  });
+
+  it("a REAL base-pay snapshot still wins over the campaign rate", async () => {
+    const row = {
+      paymentPerVideoSnapshot: new Prisma.Decimal(40),
+      basePayMinViewsSnapshot: 2000,
+      viewBonusesSnapshot: null,
+      viewBonusModeSnapshot: "REPLACE",
+      cpmRateSnapshot: null,
+      cpmViewUnitSnapshot: 1000,
+      cpmCapViewsSnapshot: null,
+      cpmTiersSnapshot: null,
+      manualEarningsOverride: null,
+    } as unknown as RateArgs[0][number];
+
+    const rate = resolveRate([row], RATE_CAMPAIGN);
+
+    expect(rate.paymentPerVideo).toBe(40);
+    expect(rate.basePayMinViews).toBe(2000);
   });
 });

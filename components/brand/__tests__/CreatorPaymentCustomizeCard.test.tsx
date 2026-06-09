@@ -6,15 +6,19 @@
  *
  * The card seeds its drafts from EFFECTIVE values for display, so saving
  * must NOT convert inherited fields into explicit overrides: a field is sent
- * as an explicit value ONLY when it was already explicitly overridden or the
- * brand changed it in this session. null = "inherit the campaign value" on
- * the server (lib/pay-overrides.ts), so:
+ * as an explicit value ONLY when it was already explicitly overridden, the
+ * brand changed it in this session, or the brand flipped its section
+ * default→Custom THIS SESSION (pin-at-current-value — adversarial review
+ * finding 1, PR #280). null = "inherit the campaign value" on the server
+ * (lib/pay-overrides.ts), so:
  *
  *   - open → save with nothing changed → EVERY field is null (zero override
  *     fields; the server deletes the no-op row);
  *   - a partial override (base pay only) → save unchanged keeps ONLY that
  *     field explicit — its sibling min-views stays null/inheriting;
- *   - editing one field in a Custom section sends ONLY that field explicit.
+ *   - toggling a section default→Custom this session PINS it: all its fields
+ *     are sent explicitly even when value-equal to the campaign default, so
+ *     a later campaign deal edit can't reprice the pinned creator.
  *
  * useToast is mocked module-level (the real one needs the app-shell
  * provider); fetch is stubbed per-test.
@@ -170,7 +174,80 @@ describe("CreatorPaymentCustomizeCard — per-field override nullness", () => {
     expect(body.viewBonuses).toBeNull();
   });
 
-  it("editing ONE field in a freshly-customized section sends only that field explicit", async () => {
+  it("PIN at current value: toggling a section to Custom WITHOUT editing sends its fields explicitly", async () => {
+    // Finding 1 (adversarial review, PR #280): flipping a section
+    // default→Custom this session is explicit intent to pin the creator at
+    // the values shown — even when value-equal to the campaign default.
+    // Saving must create a REAL override so a later campaign raise doesn't
+    // reprice this creator.
+    const putBodies: unknown[] = [];
+    stubFetch(overrideResponse(null), putBodies);
+    await renderCard();
+
+    // Toggle the BASE section to Custom (first of the three section
+    // toggles); touch NOTHING else.
+    fireEvent.click(screen.getAllByRole("button", { name: "Custom" })[0]);
+
+    const body = await clickSave(putBodies);
+
+    // The whole base section pins at the campaign's current values…
+    expect(body.paymentPerVideo).toBe(25);
+    expect(body.basePayMinViews).toBe(10_000);
+    // …while the untouched sections keep inheriting.
+    expect(body.cpmRate).toBeNull();
+    expect(body.cpmViewUnit).toBeNull();
+    expect(body.cpmCapViews).toBeNull();
+    expect(body.cpmTiers).toBeNull();
+    expect(body.viewBonusMode).toBeNull();
+    expect(body.viewBonuses).toBeNull();
+  });
+
+  it("PIN round-trip: a pinned section LOADS as Custom and an untouched re-save keeps the explicit values", async () => {
+    // After the pin saved, the override row holds the (value-equal) explicit
+    // copy. Re-opening the card must seed the section as Custom-from-load —
+    // and a second untouched save keeps the explicit values (wasExplicit
+    // path), never silently reverting the pin to inherit.
+    const putBodies: unknown[] = [];
+    stubFetch(
+      overrideResponse({
+        paymentPerVideo: 25, // pinned at the campaign value
+        basePayMinViews: 10_000, // pinned at the campaign value
+        viewBonuses: null,
+        viewBonusMode: null,
+        cpmRate: null,
+        cpmViewUnit: null,
+        cpmCapViews: null,
+        cpmTiers: null,
+      }),
+      putBodies,
+    );
+    await renderCard();
+
+    const body = await clickSave(putBodies);
+
+    expect(body.paymentPerVideo).toBe(25);
+    expect(body.basePayMinViews).toBe(10_000);
+    expect(body.cpmRate).toBeNull();
+    expect(body.viewBonuses).toBeNull();
+  });
+
+  it("PIN covers JSON tables too: toggling the bonus section to Custom pins mode + tiers", async () => {
+    const putBodies: unknown[] = [];
+    stubFetch(overrideResponse(null), putBodies);
+    await renderCard();
+
+    // The bonus section's toggle is the LAST of the three.
+    fireEvent.click(screen.getAllByRole("button", { name: "Custom" })[2]);
+
+    const body = await clickSave(putBodies);
+
+    expect(body.viewBonusMode).toBe("ADD");
+    expect(body.viewBonuses).toEqual([{ views: 100_000, bonus: 150 }]);
+    expect(body.paymentPerVideo).toBeNull();
+    expect(body.cpmRate).toBeNull();
+  });
+
+  it("editing ONE field in a freshly-customized section pins the WHOLE section (sibling goes explicit too)", async () => {
     const putBodies: unknown[] = [];
     stubFetch(overrideResponse(null), putBodies);
     await renderCard();
@@ -186,7 +263,11 @@ describe("CreatorPaymentCustomizeCard — per-field override nullness", () => {
     const body = await clickSave(putBodies);
 
     expect(body.paymentPerVideo).toBe(40); // changed → explicit
-    expect(body.basePayMinViews).toBeNull(); // untouched → keeps inheriting
+    // The sibling pins at the campaign value: the section was flipped to
+    // Custom this session, so min-views must NOT keep floating with future
+    // campaign edits (finding 1 — previously this silently stayed null).
+    expect(body.basePayMinViews).toBe(10_000);
+    // Sections NOT flipped this session keep inheriting.
     expect(body.viewBonuses).toBeNull();
     expect(body.cpmRate).toBeNull();
   });

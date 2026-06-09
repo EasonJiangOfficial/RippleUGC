@@ -143,13 +143,18 @@ export function CreatorPaymentCustomizeCard({
   // Per-field override tracking (null = inherit on the server). Drafts are
   // seeded from EFFECTIVE values for display, so the drafts alone can't tell
   // an inherited value from an explicit override. `seeded` remembers, per
-  // field, (a) whether the loaded override row had it EXPLICITLY set and
-  // (b) the seeded draft value — save() only sends a field as explicit when
-  // it was already explicit or the brand actually CHANGED it. Otherwise an
-  // open-then-save would freeze every inherited field as an override copy
-  // and later campaign deal edits would stop flowing (Codex/Bugbot, PR #280).
+  // field, (a) whether the loaded override row had it EXPLICITLY set,
+  // (b) which sections LOADED as Custom, and (c) the seeded draft value —
+  // save() only sends a field as explicit when it was already explicit, the
+  // brand actually CHANGED it, or the brand flipped its whole section
+  // default→Custom THIS SESSION (pin-at-current-value — see save()).
+  // Otherwise an open-then-save would freeze every inherited field as an
+  // override copy and later campaign deal edits would stop flowing
+  // (Codex/Bugbot, PR #280).
   const [seeded, setSeeded] = useState<{
     explicit: Record<keyof OverrideFields, boolean>;
+    /** Section toggle state AT LOAD TIME (true = loaded as Custom). */
+    sections: { base: boolean; cpm: boolean; bonus: boolean };
     drafts: {
       basePay: string;
       minViews: string;
@@ -166,19 +171,19 @@ export function CreatorPaymentCustomizeCard({
   const seed = useCallback((body: OverrideResponse) => {
     const o = body.override;
     const eff = body.effective;
-    setBaseCustom(
-      o !== null && (o.paymentPerVideo !== null || o.basePayMinViews !== null),
-    );
-    setCpmCustom(
+    const baseLoadedCustom =
+      o !== null && (o.paymentPerVideo !== null || o.basePayMinViews !== null);
+    const cpmLoadedCustom =
       o !== null &&
-        (o.cpmRate !== null ||
-          o.cpmViewUnit !== null ||
-          o.cpmCapViews !== null ||
-          o.cpmTiers !== null),
-    );
-    setBonusCustom(
-      o !== null && (o.viewBonuses !== null || o.viewBonusMode !== null),
-    );
+      (o.cpmRate !== null ||
+        o.cpmViewUnit !== null ||
+        o.cpmCapViews !== null ||
+        o.cpmTiers !== null);
+    const bonusLoadedCustom =
+      o !== null && (o.viewBonuses !== null || o.viewBonusMode !== null);
+    setBaseCustom(baseLoadedCustom);
+    setCpmCustom(cpmLoadedCustom);
+    setBonusCustom(bonusLoadedCustom);
     const drafts = {
       basePay: eff.paymentPerVideo === null ? "" : String(eff.paymentPerVideo),
       minViews: eff.basePayMinViews ? String(eff.basePayMinViews) : "",
@@ -207,6 +212,11 @@ export function CreatorPaymentCustomizeCard({
         cpmViewUnit: o !== null && o.cpmViewUnit !== null,
         cpmCapViews: o !== null && o.cpmCapViews !== null,
         cpmTiers: o !== null && o.cpmTiers !== null,
+      },
+      sections: {
+        base: baseLoadedCustom,
+        cpm: cpmLoadedCustom,
+        bonus: bonusLoadedCustom,
       },
       drafts,
     });
@@ -238,19 +248,32 @@ export function CreatorPaymentCustomizeCard({
       // campaign value, an explicit value (incl. 0 / []) = override. A field
       // in a "Campaign default" section always resets to inherit. A field in
       // a Custom section is sent as an explicit value ONLY when it was
-      // already explicitly overridden or the brand changed it in this
-      // session — an untouched inherited field stays null so future campaign
-      // deal edits keep flowing to this creator. Unfinished tier rows
+      // already explicitly overridden, the brand changed it in this session,
+      // or the brand flipped the whole section default→Custom THIS SESSION —
+      // that flip is explicit intent to PIN the creator at the values shown
+      // in the inputs, so every field in the section goes out explicitly
+      // even when value-equal to the campaign default (otherwise a later
+      // campaign raise would silently reprice the "pinned" creator —
+      // adversarial review finding 1, PR #280). An untouched inherited field
+      // in a section that LOADED as Custom stays null so future campaign
+      // deal edits keep flowing to this creator, and an open-then-save with
+      // nothing touched still produces ZERO overrides. Unfinished tier rows
       // (views 0) are dropped.
       const ex = seeded?.explicit;
       const sd = seeded?.drafts;
+      const basePinned = baseCustom && !(seeded?.sections.base ?? false);
+      const cpmPinned = cpmCustom && !(seeded?.sections.cpm ?? false);
+      const bonusPinned = bonusCustom && !(seeded?.sections.bonus ?? false);
       const keep = <T,>(
         sectionCustom: boolean,
+        sectionPinned: boolean,
         wasExplicit: boolean | undefined,
         changed: boolean,
         value: T,
       ): T | null =>
-        sectionCustom && (wasExplicit || changed) ? value : null;
+        sectionCustom && (sectionPinned || wasExplicit || changed)
+          ? value
+          : null;
 
       const parsedBasePay = parseFloat(basePay) || 0;
       const parsedMinViews = parseInt(minViews, 10) || 0;
@@ -266,36 +289,42 @@ export function CreatorPaymentCustomizeCard({
       const body = {
         paymentPerVideo: keep(
           baseCustom,
+          basePinned,
           ex?.paymentPerVideo,
           parsedBasePay !== (parseFloat(sd?.basePay ?? "") || 0),
           parsedBasePay,
         ),
         basePayMinViews: keep(
           baseCustom,
+          basePinned,
           ex?.basePayMinViews,
           parsedMinViews !== (parseInt(sd?.minViews ?? "", 10) || 0),
           parsedMinViews,
         ),
         cpmRate: keep(
           cpmCustom,
+          cpmPinned,
           ex?.cpmRate,
           parsedCpmRate !== (parseFloat(sd?.cpmRate ?? "") || 0),
           parsedCpmRate,
         ),
         cpmViewUnit: keep(
           cpmCustom,
+          cpmPinned,
           ex?.cpmViewUnit,
           parsedCpmUnit !== Math.max(1, parseInt(sd?.cpmUnit ?? "", 10) || 1000),
           parsedCpmUnit,
         ),
         cpmCapViews: keep(
           cpmCustom,
+          cpmPinned,
           ex?.cpmCapViews,
           parsedCpmCap !== (parseInt(sd?.cpmCap ?? "", 10) || 0),
           parsedCpmCap,
         ),
         cpmTiers: keep(
           cpmCustom,
+          cpmPinned,
           ex?.cpmTiers,
           JSON.stringify(cleanCpmTiers) !==
             JSON.stringify((sd?.cpmTiers ?? []).filter((t) => t.views > 0)),
@@ -303,12 +332,14 @@ export function CreatorPaymentCustomizeCard({
         ),
         viewBonusMode: keep(
           bonusCustom,
+          bonusPinned,
           ex?.viewBonusMode,
           bonusMode !== (sd?.bonusMode ?? "REPLACE"),
           bonusMode,
         ),
         viewBonuses: keep(
           bonusCustom,
+          bonusPinned,
           ex?.viewBonuses,
           JSON.stringify(cleanBonusTiers) !==
             JSON.stringify(

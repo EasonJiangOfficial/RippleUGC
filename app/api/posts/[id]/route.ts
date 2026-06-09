@@ -196,8 +196,12 @@ interface ResolvedPostRate {
  * (locked in at sync time) and fall back to the campaign's current values
  * for legacy posts that have no snapshot recorded. "Has a snapshot" = ANY
  * pay component captured (base pay, bonuses, OR CPM).
+ *
+ * Exported for unit tests only (see __tests__/api/posts-id-route.test.ts) —
+ * mirrors the buildConsistencyResponse precedent in
+ * app/api/dashboard/posting-consistency/route.ts.
  */
-function resolveRate(
+export function resolveRate(
   snapshots: readonly PostPaySnapshot[],
   campaign: CampaignPayFallback | null
 ): ResolvedPostRate {
@@ -206,17 +210,23 @@ function resolveRate(
   for (const s of snapshots) {
     const bonuses = (s.viewBonusesSnapshot as ViewBonus[] | null) ?? null;
     const cpmTiers = (s.cpmTiersSnapshot as CpmTier[] | null) ?? null;
-    // `?? null`: row shapes minted before the CPM columns read undefined —
-    // that must mean "no CPM snapshot", never "has a snapshot".
+    // `?? null` everywhere — INCLUDING the base-pay column: row shapes
+    // minted before the CPM columns (or a narrower select) read missing
+    // columns as undefined, and undefined must mean "no snapshot", never
+    // "has a snapshot". Without the base-pay guard an undefined
+    // paymentPerVideoSnapshot passed `!== null` and registered as a $0-base
+    // snapshot (adversarial review finding 3, PR #280 — mirrors
+    // lib/pay-aggregate.ts resolveRowRate).
     const cpmRateSnap = s.cpmRateSnapshot ?? null;
+    const paySnap = s.paymentPerVideoSnapshot ?? null;
     if (
-      s.paymentPerVideoSnapshot !== null ||
+      paySnap !== null ||
       bonuses !== null ||
       cpmRateSnap !== null ||
       cpmTiers !== null
     ) {
       return {
-        paymentPerVideo: toNumOrNull(s.paymentPerVideoSnapshot),
+        paymentPerVideo: toNumOrNull(paySnap),
         basePayMinViews: s.basePayMinViewsSnapshot,
         viewBonuses: bonuses,
         viewBonusMode: s.viewBonusModeSnapshot,

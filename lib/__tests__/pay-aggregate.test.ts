@@ -195,6 +195,29 @@ describe("resolveRowRate", () => {
     expect(r.viewBonuses).toEqual([{ views: 100000, bonus: 100 }]);
   });
 
+  it("an UNDEFINED paymentPerVideoSnapshot column (narrow select) is NOT a $0-base snapshot — fallback applies", () => {
+    // Adversarial review finding 3, PR #280: only the CPM columns were
+    // `?? null`-normalized. A row shape whose select omits the BASE-PAY
+    // snapshot column reads it as undefined; `undefined !== null` made it
+    // register as "has a snapshot" and the row silently paid $0 base
+    // (toNum(undefined) → 0) instead of falling back to the campaign rate.
+    const r = resolveRowRate(
+      {
+        // paymentPerVideoSnapshot deliberately MISSING (undefined).
+        basePayMinViewsSnapshot: 0,
+        viewBonusesSnapshot: null,
+        viewBonusModeSnapshot: "REPLACE",
+        ...noCpmSnapshot,
+      } as unknown as Parameters<typeof resolveRowRate>[0],
+      fallback,
+    );
+    expect(r.paymentPerVideo).toBe(25); // falls back — NOT a silent $0
+    expect(r.basePayMinViews).toBe(1000);
+    expect(r.viewBonuses).toEqual([{ views: 100000, bonus: 100 }]);
+    const agg = computeAggregatePay([video({ bestViews: 10_000, rate: r })]);
+    expect(agg.totalPay.toNumber()).toBe(25);
+  });
+
   it("SNAPSHOT IMMUTABILITY: a later campaign rate/CPM change never moves a snapshotted row", () => {
     const snapshotRow = {
       paymentPerVideoSnapshot: new Prisma.Decimal(25),

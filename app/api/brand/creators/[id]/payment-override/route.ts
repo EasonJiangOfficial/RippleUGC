@@ -35,17 +35,26 @@ import {
   type CampaignPayFields,
   type CreatorPayOverrideFields,
 } from "@/lib/pay-overrides";
+import {
+  hasUniqueViewThresholds,
+  DUPLICATE_VIEWS_MESSAGE,
+  MAX_PAY_RATE,
+  MAX_PAY_VIEWS,
+} from "@/lib/pay-validation";
 
 // ── Validation ──────────────────────────────────────────────────────────────
+// .finite()/.max() + the unique-thresholds refine: see lib/pay-validation.ts
+// (Infinity/1e300 500s at the Decimal write; duplicate thresholds pay
+// order-dependently — adversarial review findings 4 + 5, PR #280).
 
 const viewBonusSchema = z.object({
-  views: z.number().int().min(0),
-  bonus: z.number().min(0),
+  views: z.number().int().min(0).max(MAX_PAY_VIEWS),
+  bonus: z.number().min(0).finite().max(MAX_PAY_RATE),
 });
 
 const cpmTierSchema = z.object({
-  views: z.number().int().positive(),
-  ratePerUnit: z.number().min(0),
+  views: z.number().int().positive().max(MAX_PAY_VIEWS),
+  ratePerUnit: z.number().min(0).finite().max(MAX_PAY_RATE),
 });
 
 /**
@@ -55,14 +64,28 @@ const cpmTierSchema = z.object({
  */
 const putSchema = z
   .object({
-    paymentPerVideo: z.number().min(0).nullable().optional(),
-    basePayMinViews: z.number().int().min(0).nullable().optional(),
-    viewBonuses: z.array(viewBonusSchema).nullable().optional(),
+    paymentPerVideo: z
+      .number()
+      .min(0)
+      .finite()
+      .max(MAX_PAY_RATE)
+      .nullable()
+      .optional(),
+    basePayMinViews: z.number().int().min(0).max(MAX_PAY_VIEWS).nullable().optional(),
+    viewBonuses: z
+      .array(viewBonusSchema)
+      .refine(hasUniqueViewThresholds, DUPLICATE_VIEWS_MESSAGE)
+      .nullable()
+      .optional(),
     viewBonusMode: z.enum(["REPLACE", "ADD"]).nullable().optional(),
-    cpmRate: z.number().min(0).nullable().optional(),
-    cpmViewUnit: z.number().int().positive().nullable().optional(),
-    cpmCapViews: z.number().int().min(0).nullable().optional(),
-    cpmTiers: z.array(cpmTierSchema).nullable().optional(),
+    cpmRate: z.number().min(0).finite().max(MAX_PAY_RATE).nullable().optional(),
+    cpmViewUnit: z.number().int().positive().max(MAX_PAY_VIEWS).nullable().optional(),
+    cpmCapViews: z.number().int().min(0).max(MAX_PAY_VIEWS).nullable().optional(),
+    cpmTiers: z
+      .array(cpmTierSchema)
+      .refine(hasUniqueViewThresholds, DUPLICATE_VIEWS_MESSAGE)
+      .nullable()
+      .optional(),
   })
   .strict();
 

@@ -100,21 +100,26 @@ export function resolveRowRate(
 ): ResolvedRate {
   if (row) {
     const bonuses = (row.viewBonusesSnapshot as ViewBonus[] | null) ?? null;
-    // `?? null` everywhere: a row shape minted before the CPM columns (or a
-    // narrower select) reads them as undefined — that must mean "no CPM
-    // snapshot", never "has a snapshot".
+    // `?? null` everywhere — INCLUDING the base-pay column: a row shape
+    // minted before the CPM columns (or a narrower select) reads missing
+    // columns as undefined, and undefined must mean "no snapshot", never
+    // "has a snapshot". Without the base-pay guard, an undefined
+    // paymentPerVideoSnapshot passed `!== null` and registered as a $0-base
+    // snapshot, silently paying nothing (adversarial review finding 3,
+    // PR #280).
+    const paymentSnapshot = row.paymentPerVideoSnapshot ?? null;
     const cpmRateSnapshot = row.cpmRateSnapshot ?? null;
     const rawCpmTiers = (row.cpmTiersSnapshot as CpmTier[] | null) ?? null;
     const cpmTiers = sanitizeCpmTiers(rawCpmTiers);
     const hasSnapshot =
-      row.paymentPerVideoSnapshot !== null ||
+      paymentSnapshot !== null ||
       bonuses !== null ||
       cpmRateSnapshot !== null ||
       rawCpmTiers !== null;
     if (hasSnapshot) {
       return {
         // Decimal snapshot columns → plain numbers for this single rate.
-        paymentPerVideo: toNum(row.paymentPerVideoSnapshot),
+        paymentPerVideo: toNum(paymentSnapshot),
         basePayMinViews: row.basePayMinViewsSnapshot,
         viewBonuses: bonuses ?? [],
         viewBonusMode: row.viewBonusModeSnapshot,

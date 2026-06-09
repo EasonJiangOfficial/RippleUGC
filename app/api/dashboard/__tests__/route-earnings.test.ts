@@ -1,0 +1,222 @@
+/**
+ * GET /api/dashboard — totalEarnings must align with finances/pay-cycle
+ * (adversarial review finding 2, PR #280).
+ *
+ * The old revenue query gated the earnings scope on the campaign's CURRENT
+ * pay config (4-way OR) + archivedAt:null, while finances/pay-cycle pay from
+ * per-post SNAPSHOTS regardless. Zeroing out a deal or archiving the campaign
+ * made already-earned snapshot dollars vanish from the dashboard while
+ * finances kept paying them. The query now scopes to ALL user campaigns
+ * (finances' scope):
+ *
+ *   - a SNAPSHOT-bearing post always counts (the snapshot proves it earned);
+ *   - legacy never-snapshotted posts keep the one rule that matters: they
+ *     price at the campaign's CURRENT config via the fallback — an
+ *     unconfigured campaign falls back to a $0 rate, so they add nothing.
+ *
+ * Heavy collaborators (prisma, session, sync, queue) are mocked; the actual
+ * pay math runs REAL code (lib/dashboard-earnings + lib/pay-aggregate) so
+ * the asserted dollars are the canonical numbers.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+import { Prisma } from "@prisma/client";
+
+const mocks = vi.hoisted(() => ({
+  requireSession: vi.fn(),
+  resolveActingUserId: vi.fn(),
+  getSiteSettings: vi.fn(),
+  prisma: {
+    user: { findUnique: vi.fn() },
+    scheduledPost: { count: vi.fn(), findMany: vi.fn() },
+    campaign: { findMany: vi.fn() },
+    platformPost: {
+      aggregate: vi.fn(),
+      count: vi.fn(),
+      groupBy: vi.fn(),
+      findMany: vi.fn(),
+    },
+    unifiedVideo: { count: vi.fn() },
+    connectedAccount: { findMany: vi.fn() },
+  },
+}));
+
+vi.mock("@/lib/session", () => ({
+  requireSession: () => mocks.requireSession(),
+}));
+vi.mock("@/lib/community", () => ({
+  resolveActingUserId: (id: string) => mocks.resolveActingUserId(id),
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
+vi.mock("@/lib/site-settings", () => ({
+  getSiteSettings: () => mocks.getSiteSettings(),
+}));
+vi.mock("@/lib/providers", () => ({ syncPostsForAccount: vi.fn() }));
+vi.mock("@/lib/queue", () => ({ matchQueue: { add: vi.fn() } }));
+vi.mock("@/lib/matching/caption-match", () => ({ matchByCaption: vi.fn() }));
+vi.mock("@/lib/matching/hash", () => ({ generateHashes: vi.fn() }));
+vi.mock("@/lib/matching/link-scheduled", () => ({
+  linkFromScheduledPosts: vi.fn(),
+}));
+vi.mock("@/lib/storage", () => ({
+  getPublicUrl: (k: string) => `https://public/${k}`,
+}));
+vi.mock("@/lib/refresh-cap", () => ({ claimDailyRefresh: vi.fn() }));
+
+import { GET } from "@/app/api/dashboard/route";
+
+const USER_ID = "user-1";
+
+function req() {
+  return new NextRequest("http://localhost/api/dashboard");
+}
+
+/**
+ * A campaign whose deal was ZEROED OUT and that was ARCHIVED — under the old
+ * 4-way-OR + archivedAt gate it was excluded from the revenue scope entirely.
+ */
+function zeroedArchivedCampaign() {
+  return {
+    id: "camp-1",
+    name: "Zeroed + archived",
+    paymentPerVideo: null,
+    basePayMinViews: 0,
+    viewBonuses: null,
+    viewBonusMode: "REPLACE",
+    cpmRate: null,
+    cpmViewUnit: 1000,
+    cpmCapViews: null,
+    cpmTiers: null,
+    archivedAt: new Date("2026-05-01T00:00:00Z"),
+    connectedAccounts: [{ id: "acc-1" }],
+  };
+}
+
+/** A post that SNAPSHOTTED a $35 base deal at sync time. */
+function snapshotPost() {
+  return {
+    viewCount: 5000,
+    connectedAccountId: "acc-1",
+    postedAt: new Date("2026-04-15T00:00:00Z"),
+    excludeFromEarnings: false,
+    paymentPerVideoSnapshot: new Prisma.Decimal(35),
+    basePayMinViewsSnapshot: 0,
+    viewBonusesSnapshot: null,
+    viewBonusModeSnapshot: "REPLACE",
+    cpmRateSnapshot: null,
+    cpmViewUnitSnapshot: 1000,
+    cpmCapViewsSnapshot: null,
+    cpmTiersSnapshot: null,
+    manualEarningsOverride: null,
+    unifiedVideoLink: null,
+  };
+}
+
+/** A legacy post with NO snapshot at all. */
+function legacyPost() {
+  return {
+    ...snapshotPost(),
+    paymentPerVideoSnapshot: null,
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.requireSession.mockResolvedValue({ userId: USER_ID, error: null });
+  mocks.resolveActingUserId.mockResolvedValue({
+    actingUserId: USER_ID,
+    error: null,
+  });
+  mocks.getSiteSettings.mockResolvedValue({
+    maxFreeRefreshes: 1,
+    maxProRefreshes: 3,
+    maxMaxRefreshes: 10,
+    viewFreezeDays: 0,
+  });
+  mocks.prisma.user.findUnique.mockResolvedValue({
+    plan: "FREE",
+    adminRole: null,
+    dashboardRefreshCount: 0,
+    dashboardRefreshDate: null,
+  });
+  mocks.prisma.scheduledPost.count.mockResolvedValue(0);
+  mocks.prisma.scheduledPost.findMany.mockResolvedValue([]);
+  // The route runs TWO campaign.findMany queries: the campaigns LIST (still
+  // active-only — selects connectedAccounts + _count) and the REVENUE scope
+  // (selects the pay columns). Route on the select shape.
+  mocks.prisma.campaign.findMany.mockImplementation(
+    (args: { select?: Record<string, unknown> }) =>
+      Promise.resolve(
+        args?.select && "paymentPerVideo" in args.select
+          ? [zeroedArchivedCampaign()]
+          : [],
+      ),
+  );
+  mocks.prisma.platformPost.aggregate.mockResolvedValue({
+    _sum: { viewCount: 0, likeCount: 0, commentCount: 0 },
+    _count: 0,
+  });
+  mocks.prisma.platformPost.count.mockResolvedValue(0);
+  mocks.prisma.platformPost.groupBy.mockResolvedValue([]);
+  mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+  mocks.prisma.unifiedVideo.count.mockResolvedValue(0);
+});
+
+describe("GET /api/dashboard — snapshot earnings survive campaign config changes", () => {
+  it("keeps a snapshot-bearing post's earnings when the campaign deal was zeroed out AND archived", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([snapshotPost()]);
+
+    const res = await GET(req());
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    // The $35 snapshot pays exactly like finances/pay-cycle would — the
+    // campaign's CURRENT (zeroed) config and archive state are irrelevant.
+    expect(body.totalEarnings).toBe(35);
+  });
+
+  it("scopes the revenue query to ALL user campaigns — no pay-config OR-gate, no archivedAt gate", async () => {
+    await GET(req());
+
+    const revenueCall = mocks.prisma.campaign.findMany.mock.calls.find(
+      ([args]) => args?.select && "paymentPerVideo" in args.select,
+    );
+    expect(revenueCall).toBeDefined();
+    // Aligned with finances: the scope is the user's campaigns, period.
+    expect(revenueCall![0].where).toEqual({ userId: USER_ID });
+  });
+
+  it("legacy (never-snapshotted) posts under an unconfigured campaign contribute $0 (kept rule: legacy prices at CURRENT config)", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([legacyPost()]);
+
+    const res = await GET(req());
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    // No snapshot → fallback to the campaign's current config, which is a
+    // $0/no-bonus/no-CPM rate here — self-gating, no dollars invented.
+    expect(body.totalEarnings).toBe(0);
+  });
+
+  it("legacy posts under a CONFIGURED campaign still price at the current rate (finances parity for legacy rows)", async () => {
+    mocks.prisma.campaign.findMany.mockImplementation(
+      (args: { select?: Record<string, unknown> }) =>
+        Promise.resolve(
+          args?.select && "paymentPerVideo" in args.select
+            ? [
+                {
+                  ...zeroedArchivedCampaign(),
+                  paymentPerVideo: new Prisma.Decimal(20),
+                },
+              ]
+            : [],
+        ),
+    );
+    mocks.prisma.platformPost.findMany.mockResolvedValue([legacyPost()]);
+
+    const res = await GET(req());
+    const body = await res.json();
+
+    expect(body.totalEarnings).toBe(20);
+  });
+});
