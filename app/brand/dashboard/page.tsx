@@ -20,6 +20,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import {
   Users,
@@ -96,6 +97,7 @@ function formatCurrency(n: number): string {
 }
 
 export default function BrandDashboardPage() {
+  const router = useRouter();
   const [data, setData] = useState<DashboardData | null>(null);
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(true);
@@ -383,7 +385,14 @@ export default function BrandDashboardPage() {
                   {sortedCreators.map((m) => (
                     <tr
                       key={m.creatorId}
-                      className="border-b border-themed last:border-0 hover:bg-[var(--surface-hover)] transition-colors"
+                      // Whole row → the creator's detail page (pointer
+                      // convenience). The name stays a real <Link> for keyboard
+                      // nav / cmd-click new-tab, so we don't add role/tabIndex
+                      // here (avoids a redundant second tab stop).
+                      onClick={() =>
+                        router.push(`/brand/creators/${m.creatorId}`)
+                      }
+                      className="cursor-pointer border-b border-themed last:border-0 hover:bg-[var(--surface-hover)] transition-colors"
                     >
                       <td className="px-4 py-3 text-sm">
                         <div className="flex items-center gap-3">
@@ -399,9 +408,13 @@ export default function BrandDashboardPage() {
                               {(m.name ?? "?")[0]?.toUpperCase()}
                             </div>
                           )}
-                          <span className="font-medium text-themed">
+                          <Link
+                            href={`/brand/creators/${m.creatorId}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="font-medium text-themed hover:text-blue-600 hover:underline dark:hover:text-blue-400"
+                          >
                             {m.name ?? "Unknown Creator"}
-                          </span>
+                          </Link>
                         </div>
                       </td>
                       <td className="px-4 py-3 text-sm text-themed-muted nums">

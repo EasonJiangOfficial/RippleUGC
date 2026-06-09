@@ -25,6 +25,7 @@
  */
 import { useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import {
   Eye,
@@ -210,6 +211,7 @@ export function BrandCreatorsLeaderboard({
   );
   const sortKey = sort.key;
   const direction = sort.direction;
+  const router = useRouter();
 
   const ranked = useMemo(() => rankCreators(creators), [creators]);
 
@@ -364,7 +366,15 @@ export function BrandCreatorsLeaderboard({
             {sorted.map((c) => (
               <tr
                 key={c.id}
-                className="border-b border-themed transition-colors last:border-0 hover:bg-[var(--surface-hover)]"
+                // Whole row is a click target → the creator's detail page (a
+                // convenience for pointer users). The name stays a real <Link>
+                // for keyboard nav / cmd-click new-tab, so we deliberately do
+                // NOT add role/tabIndex here (avoids a redundant second tab
+                // stop to the same destination). Interactive children
+                // (name link, action buttons) stopPropagation so they keep
+                // their own behavior instead of triggering this navigation.
+                onClick={() => router.push(`/brand/creators/${c.id}`)}
+                className="cursor-pointer border-b border-themed transition-colors last:border-0 hover:bg-[var(--surface-hover)]"
               >
                 {/* Rank */}
                 <td className="px-4 py-3">
@@ -389,6 +399,7 @@ export function BrandCreatorsLeaderboard({
                     <div className="min-w-0">
                       <Link
                         href={`/brand/creators/${c.id}`}
+                        onClick={(e) => e.stopPropagation()}
                         className="block truncate font-medium text-themed hover:text-emerald-600 hover:underline"
                       >
                         {c.name ?? "Unknown Creator"}
@@ -457,7 +468,12 @@ export function BrandCreatorsLeaderboard({
                     for owners/managers when NOT impersonating, a destructive
                     Remove that opens the page's confirm dialog. */}
                 <td className="px-4 py-3 text-right">
-                  <div className="inline-flex items-center justify-end gap-2">
+                  {/* Actions live "outside" the row-navigation: a click here
+                      must run the button, never open the detail page. */}
+                  <div
+                    className="inline-flex items-center justify-end gap-2"
+                    onClick={(e) => e.stopPropagation()}
+                  >
                     <Button
                       variant="ghost"
                       size="sm"
