@@ -50,8 +50,8 @@ describe("PLAN_LIMITS", () => {
       warmupsPerDay: 10,
     });
     expect(PLAN_LIMITS.MAX).toEqual({
-      campaigns: 7,
-      postsPerDay: 25,
+      campaigns: 10,
+      postsPerDay: 30,
       refreshesPerDay: 5,
       warmupsPerDay: 25,
     });
@@ -85,7 +85,7 @@ describe("canCreatePost", () => {
       plan: "MAX",
       trialEndsAt: null,
     });
-    prismaMock.scheduledPost.count.mockResolvedValue(25);
+    prismaMock.scheduledPost.count.mockResolvedValue(30);
 
     const result = await canCreatePost("u1");
     expect(result.allowed).toBe(false);
@@ -96,7 +96,7 @@ describe("canCreatePost", () => {
       plan: "FREE",
       trialEndsAt: new Date(Date.now() + 60_000),
     });
-    prismaMock.scheduledPost.count.mockResolvedValue(24);
+    prismaMock.scheduledPost.count.mockResolvedValue(29);
 
     await expect(canCreatePost("u1")).resolves.toEqual({ allowed: true });
   });
@@ -112,7 +112,7 @@ describe("canCreateCampaign", () => {
       plan: "MAX",
       trialEndsAt: null,
     });
-    prismaMock.campaign.count.mockResolvedValue(7);
+    prismaMock.campaign.count.mockResolvedValue(10);
 
     const result = await canCreateCampaign("u1");
     expect(result.allowed).toBe(false);

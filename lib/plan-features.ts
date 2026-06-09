@@ -12,7 +12,7 @@
  *   - the post-trial decision page (app/pricing/decide)
  *   - the competitor comparison table (components/CompetitorComparisonTable.tsx)
  *   - docs/maps/plan-gating.md
- * i.e. Free 3 posts/1 campaign, Pro 10/3, Max 25/7. We deliver exactly what we
+ * i.e. Free 3 posts/1 campaign, Pro 10/3, Max 30/10. We deliver exactly what we
  * promise — never silently over- or under-deliver vs. the pricing page.
  */
 
@@ -48,8 +48,8 @@ export const PLAN_LIMITS = {
     warmupsPerDay: 10,
   },
   max: {
-    campaigns: 7,
-    postsPerDay: 25,
+    campaigns: 10,
+    postsPerDay: 30,
     refreshesPerDay: 5,
     warmupsPerDay: 25,
   },

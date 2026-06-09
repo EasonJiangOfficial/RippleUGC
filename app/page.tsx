@@ -2711,8 +2711,8 @@ export default function LandingPage() {
 
             <ul className="flex flex-col gap-3 text-sm text-gray-700 mt-8">
               {[
-                "25 posts per day",
-                "7 campaigns",
+                "30 posts per day",
+                "10 campaigns",
                 "5 view refreshes per day",
                 // "25 auto-warmups per day", // (hidden: auto-warmup feature disabled in UI)
                 "Video inspiration scraper",

@@ -14,8 +14,8 @@ comes from the Stripe price IDs in `lib/stripe.ts`.
 ## Tier matrix
 | Capability | FREE | PRO ($29/mo) | MAX ($49/mo, $39/mo yearly) | ADMIN |
 |---|---|---|---|---|
-| Campaigns | 1 | 3 | 7 | unlimited |
-| Posts / day¹ | 3 | 10 | 25 | unlimited |
+| Campaigns | 1 | 3 | 10 | unlimited |
+| Posts / day¹ | 3 | 10 | 30 | unlimited |
 | View refreshes / day | 1 | 3 | 5 | unlimited |
 | Auto-warmups / day | 0 | 10 | 25 | unlimited |
 | Inspiration page | ❌ | ✅ | ✅ | ✅ |
@@ -34,8 +34,8 @@ IG + TikTok + YouTube is ONE post toward the daily limit (counts
 |---|---|---|
 | Inspiration page + scraper/search/trending/niches | `/api/inspiration/*` (except ask) | `requireProUser()` → PRO\|MAX\|ADMIN\|trial |
 | **Research agent (AI Ask)** | `/api/inspiration/ask` (+ `[id]`) | **`requireMaxUser()` → MAX\|ADMIN\|trial only** |
-| Campaign create | `canCreateCampaign()` | per-plan campaign cap (1/3/7), counts only **non-archived** campaigns |
-| Post create | `canCreatePost()` | per-plan posts/day cap (3/10/25), counted per video |
+| Campaign create | `canCreateCampaign()` | per-plan campaign cap (1/3/10), counts only **non-archived** campaigns |
+| Post create | `canCreatePost()` | per-plan posts/day cap (3/10/30), counted per video |
 | View refreshes | `lib/refresh-cap.ts` | per-plan refresh cap (1/3/5) |
 | Auto-warmup | warmup routes/worker | per-plan warmup cap (0/10/25) |
 | **Google Drive batch import** | `/api/videos/from-drive-batch`, `/api/videos/from-drive-folder`, `/api/drive/folders`, `/api/oauth/google-drive`, `POST /api/campaigns/[id]/drive-watch` | **`requireProUser()`** (hardened — these were session-only before; the UI greyed the Drive section but the API was a Free-user bypass) |

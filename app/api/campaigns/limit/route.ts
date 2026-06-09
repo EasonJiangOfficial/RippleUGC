@@ -5,7 +5,7 @@
  * campaigns page uses this to render an accurate "{used}/{limit} campaigns
  * used" and to disable the create button at the cap — the previous UI
  * hardcoded a limit of 5, which was wrong for every plan (Free 1, Pro 3,
- * Max 7).
+ * Max 10).
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
