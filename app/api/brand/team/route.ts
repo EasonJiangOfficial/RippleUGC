@@ -71,14 +71,18 @@ function inviteResponse(result: InviteTeamMemberResult): NextResponse {
     case "added": {
       // Surface email failures WITHOUT rolling back: a provisioned account is
       // recoverable via forgot-password, so tell the inviter what to relay.
+      //
+      // UNIFORM payload (Codex MEDIUM): the response must NOT distinguish a
+      // newly-provisioned account from an existing one (no `accountCreated`,
+      // no per-kind warning text) — that hands any org owner a
+      // registered-email oracle for arbitrary addresses. Both paths send an
+      // email, so one generic message covers both truthfully;
+      // account-created/email-kind details stay server-side.
       const warning = result.emailDelivered
         ? undefined
-        : result.emailKind === "credentials"
-          ? "They were added, but the credentials email could not be delivered. Ask them to use the Forgot password page with this email address to set a password."
-          : "They were added, but the notification email could not be delivered.";
+        : "They were added, but the email could not be delivered. If they can't sign in, ask them to use the Forgot password page with this email address.";
       return NextResponse.json({
         ...result.member,
-        accountCreated: result.accountCreated,
         emailDelivered: result.emailDelivered,
         ...(warning ? { warning } : {}),
       });

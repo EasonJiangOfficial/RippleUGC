@@ -176,14 +176,33 @@ describe("POST /api/brand/team — result mapping", () => {
       id: "m-1",
       email: "coach@example.com",
       role: "MANAGER",
-      accountCreated: true,
       emailDelivered: true,
     });
     expect(JSON.stringify(body).toLowerCase()).not.toContain("password");
     expect(body.warning).toBeUndefined();
   });
 
-  it("surfaces an email-delivery failure as a warning but still 200s (no rollback)", async () => {
+  it("NEVER reveals whether the email already had an account (enumeration — Codex)", async () => {
+    // New-account invite vs existing-account invite must produce
+    // byte-identical response SHAPES: no accountCreated, no emailKind.
+    const newAccount = await (
+      await POST(postReq({ email: "coach@example.com" }))
+    ).json();
+    mocks.inviteTeamMember.mockResolvedValue(
+      addedResult({ accountCreated: false, emailKind: "notification" }),
+    );
+    const existing = await (
+      await POST(postReq({ email: "coach@example.com" }))
+    ).json();
+    expect(newAccount).not.toHaveProperty("accountCreated");
+    expect(existing).not.toHaveProperty("accountCreated");
+    expect(newAccount).not.toHaveProperty("emailKind");
+    expect(Object.keys(newAccount).sort()).toEqual(
+      Object.keys(existing).sort(),
+    );
+  });
+
+  it("surfaces an email-delivery failure as a GENERIC warning but still 200s (no rollback)", async () => {
     mocks.inviteTeamMember.mockResolvedValue(
       addedResult({ emailDelivered: false }),
     );
@@ -191,11 +210,21 @@ describe("POST /api/brand/team — result mapping", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.emailDelivered).toBe(false);
-    expect(body.warning).toMatch(/credentials email could not be delivered/i);
+    expect(body.warning).toMatch(/email could not be delivered/i);
     expect(body.warning).toMatch(/forgot password/i);
+    // Generic on purpose — must not reveal the email KIND (credentials vs
+    // notification) or the inviter learns whether the account pre-existed.
+    expect(body.warning).not.toMatch(/credentials/i);
+    expect(body.warning).not.toMatch(/notification/i);
   });
 
-  it("uses the lighter warning for a failed notification email", async () => {
+  it("the failure warning is IDENTICAL for new and existing accounts", async () => {
+    mocks.inviteTeamMember.mockResolvedValue(
+      addedResult({ emailDelivered: false }),
+    );
+    const newBody = await (
+      await POST(postReq({ email: "coach@example.com" }))
+    ).json();
     mocks.inviteTeamMember.mockResolvedValue(
       addedResult({
         accountCreated: false,
@@ -203,10 +232,10 @@ describe("POST /api/brand/team — result mapping", () => {
         emailKind: "notification",
       }),
     );
-    const res = await POST(postReq({ email: "coach@example.com" }));
-    const body = await res.json();
-    expect(body.warning).toMatch(/notification email could not be delivered/i);
-    expect(body.warning).not.toMatch(/credentials/i);
+    const existingBody = await (
+      await POST(postReq({ email: "coach@example.com" }))
+    ).json();
+    expect(newBody.warning).toBe(existingBody.warning);
   });
 
   it("409s an idempotent re-invite (already a member)", async () => {

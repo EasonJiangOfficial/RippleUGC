@@ -153,14 +153,19 @@ describe("POST /api/community/team", () => {
     );
   });
 
-  it("never returns a password and surfaces email failures as a warning", async () => {
+  it("never returns a password and surfaces email failures as a GENERIC warning", async () => {
     mocks.inviteTeamMember.mockResolvedValue(
       addedResult({ emailDelivered: false }),
     );
     const res = await POST(postReq({ email: "coach@example.com" }));
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.warning).toMatch(/credentials email could not be delivered/i);
+    expect(body.warning).toMatch(/email could not be delivered/i);
+    // Generic on purpose — no "credentials"/"notification" wording and no
+    // accountCreated field, or the inviter learns whether the email already
+    // had an account (registered-email enumeration — Codex).
+    expect(body.warning).not.toMatch(/credentials/i);
+    expect(body).not.toHaveProperty("accountCreated");
     // The advisory copy mentions the word "password" — assert on the DATA
     // fields only: nothing in the payload may carry the actual credential.
     const { warning: _warning, ...data } = body;

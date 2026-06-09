@@ -77,12 +77,12 @@ export default function BrandTeamPage() {
         return;
       }
 
-      // New emails get an auto-provisioned account with emailed credentials;
-      // existing accounts are just added (their password is untouched).
+      // One uniform message for new AND existing accounts — the API
+      // deliberately doesn't say which (Codex: that would let an inviter
+      // probe whether arbitrary emails are registered). Both kinds get an
+      // email (credentials or added-notification), so this stays truthful.
       setInviteSuccess(
-        data.accountCreated
-          ? `Added ${data.email ?? inviteEmail} — we emailed them their login credentials.`
-          : `Added ${data.email ?? inviteEmail} to the team.`,
+        `Added ${data.email ?? inviteEmail} to the team — we've emailed them.`,
       );
       if (data.warning) {
         setInviteWarning(data.warning);

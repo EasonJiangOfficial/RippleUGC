@@ -65,14 +65,14 @@ function inviteResponse(result: InviteTeamMemberResult): NextResponse {
         { status: 409 },
       );
     case "added": {
+      // UNIFORM payload (Codex MEDIUM) — same rule as the brand route: never
+      // reveal whether the email already had an account (no `accountCreated`,
+      // no per-kind warning), or org owners gain a registered-email oracle.
       const warning = result.emailDelivered
         ? undefined
-        : result.emailKind === "credentials"
-          ? "They were added, but the credentials email could not be delivered. Ask them to use the Forgot password page with this email address to set a password."
-          : "They were added, but the notification email could not be delivered.";
+        : "They were added, but the email could not be delivered. If they can't sign in, ask them to use the Forgot password page with this email address.";
       return NextResponse.json({
         ...result.member,
-        accountCreated: result.accountCreated,
         emailDelivered: result.emailDelivered,
         ...(warning ? { warning } : {}),
       });
