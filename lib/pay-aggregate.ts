@@ -246,7 +246,9 @@ export function computeAggregatePay(
     videoCount += 1;
     totalViews += video.bestViews;
 
-    const at = video.postedAt;
+    // `?? null`: a row shape minted without postedAt (narrow select /
+    // test fixture) must behave like null, not crash getTime().
+    const at = video.postedAt ?? null;
     const isLater =
       !bonusTierSeen ||
       (at !== null &&

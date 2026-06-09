@@ -53,6 +53,7 @@ function ppost(opts: {
   uvId?: string | null;
 }) {
   return {
+    id: opts.id ?? `camp-${++earnCampaignSeq}`,
     viewCount: opts.views,
     connectedAccount: { userId: opts.userId },
     unifiedVideoLink: opts.uvId ? { unifiedVideoId: opts.uvId } : null,
@@ -82,7 +83,9 @@ function campaign(opts: {
  * config + the connected accounts it owns. Earnings now apply the current
  * campaign rate to ALL posts on those accounts (no snapshot).
  */
+let earnCampaignSeq = 0;
 function earnCampaign(opts: {
+  id?: string;
   userId: string;
   accountIds: string[];
   pay: number | null;
@@ -463,10 +466,13 @@ describe("aggregateMemberEarnings · all-posts, current campaign rate", () => {
     expect(out.get("A")).toBe(100);
   });
 
-  it("stacks an ADD bonus on top of base pay; takes MAX otherwise", async () => {
+  it("stacks an ADD bonus on top of base pay; REPLACE takes max(base, bonus)", async () => {
+    // The schema's only modes are REPLACE | ADD (zod-enforced). The canonical
+    // aggregate path (PR #280) branches on mode === "REPLACE" → max; the old
+    // fixture's fake "MAX" label would silently hit the ADD branch.
     mocks.prisma.campaign.findMany.mockResolvedValue([
       earnCampaign({ userId: "A", accountIds: ["a1"], pay: 50, bonuses: [{ views: 1000, bonus: 30 }], mode: "ADD" }),
-      earnCampaign({ userId: "B", accountIds: ["b1"], pay: 50, bonuses: [{ views: 1000, bonus: 30 }], mode: "MAX" }),
+      earnCampaign({ userId: "B", accountIds: ["b1"], pay: 50, bonuses: [{ views: 1000, bonus: 30 }], mode: "REPLACE" }),
     ]);
     mocks.prisma.platformPost.findMany.mockResolvedValue([
       earnPost({ accountId: "a1", views: 2000 }), // 50 + 30 = 80

@@ -483,6 +483,9 @@ export async function GET(_req: NextRequest, { params }: Params) {
       ? {
           ...post.campaign,
           paymentPerVideo: toNumOrNull(post.campaign.paymentPerVideo),
+          // cpmRate is the only other Decimal in the cpm field set — raw
+          // Decimals stringify wrong in JSON (Bugbot).
+          cpmRate: toNumOrNull(post.campaign.cpmRate ?? null),
         }
       : post.campaign,
     video: safeVideo,
@@ -594,7 +597,7 @@ async function handlePlatformPostFallback(id: string, userId: string) {
       scheduledAt: firstPost.postedAt.toISOString(),
       createdAt: firstPost.postedAt.toISOString(),
       video: null,
-      campaign: campaign ? { id: campaign.id, name: campaign.name, color: campaign.color, paymentPerVideo: toNumOrNull(campaign.paymentPerVideo), viewBonuses: campaign.viewBonuses } : null,
+      campaign: campaign ? { id: campaign.id, name: campaign.name, color: campaign.color, paymentPerVideo: toNumOrNull(campaign.paymentPerVideo), viewBonuses: campaign.viewBonuses, cpmRate: toNumOrNull(campaign.cpmRate ?? null), cpmViewUnit: campaign.cpmViewUnit ?? 1000, cpmCapViews: campaign.cpmCapViews ?? null, cpmTiers: campaign.cpmTiers ?? null } : null,
       targets,
       logs: [],
       totalViews,
@@ -692,7 +695,7 @@ async function handlePlatformPostFallback(id: string, userId: string) {
       scheduledAt: platformPost.postedAt.toISOString(),
       createdAt: platformPost.postedAt.toISOString(),
       video: null,
-      campaign: campaign ? { id: campaign.id, name: campaign.name, color: campaign.color, paymentPerVideo: toNumOrNull(campaign.paymentPerVideo), viewBonuses: campaign.viewBonuses } : null,
+      campaign: campaign ? { id: campaign.id, name: campaign.name, color: campaign.color, paymentPerVideo: toNumOrNull(campaign.paymentPerVideo), viewBonuses: campaign.viewBonuses, cpmRate: toNumOrNull(campaign.cpmRate ?? null), cpmViewUnit: campaign.cpmViewUnit ?? 1000, cpmCapViews: campaign.cpmCapViews ?? null, cpmTiers: campaign.cpmTiers ?? null } : null,
       targets,
       logs: [],
       totalViews: platformPost.viewCount,
