@@ -107,6 +107,11 @@ export default function BrandDashboardPage() {
   // Monotonic request id so a slow earlier window fetch can't overwrite a newer
   // one (rapid 30d↔90d toggling): only the latest request applies its result.
   const requestIdRef = useRef(0);
+  // Where the latest mousedown landed on a creators-table row — lets the
+  // row-click handler tell a plain click from the click that ENDS a
+  // text-selection drag (the browser clears the old selection on mousedown,
+  // so onClick's getSelection() alone reads empty — Bugbot).
+  const pressOriginRef = useRef<{ x: number; y: number } | null>(null);
 
   const fetchData = useCallback(async (w: DashboardWindow) => {
     const reqId = ++requestIdRef.current;
@@ -390,12 +395,27 @@ export default function BrandDashboardPage() {
                       // nav / cmd-click new-tab, so we don't add role/tabIndex
                       // here (avoids a redundant second tab stop). Only a PLAIN
                       // left-click navigates — modifier clicks (new-tab intent)
-                      // and clicks ending a text selection are ignored. NOTE:
+                      // and press-drag-release (text selection, detected via
+                      // mousedown→click travel) are ignored. NOTE:
                       // `document.getSelection()`, not `window.…` — `window` is
                       // shadowed by the dashboard-window state in this scope.
+                      onMouseDown={(e) => {
+                        pressOriginRef.current = {
+                          x: e.clientX,
+                          y: e.clientY,
+                        };
+                      }}
                       onClick={(e) => {
                         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
                           return;
+                        const origin = pressOriginRef.current;
+                        if (
+                          origin &&
+                          (Math.abs(e.clientX - origin.x) > 5 ||
+                            Math.abs(e.clientY - origin.y) > 5)
+                        ) {
+                          return;
+                        }
                         if (document.getSelection()?.toString()) return;
                         router.push(`/brand/creators/${m.creatorId}`);
                       }}

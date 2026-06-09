@@ -23,7 +23,7 @@
  * additionally sortable (the old leaderboard offered a re-sortable view); the
  * "Rank" column resets to the canonical views ranking.
  */
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
@@ -212,6 +212,11 @@ export function BrandCreatorsLeaderboard({
   const sortKey = sort.key;
   const direction = sort.direction;
   const router = useRouter();
+  // Where the latest mousedown landed — lets the row-click handler tell a
+  // plain click from the click that ENDS a text-selection drag. (Checking
+  // document.getSelection() in onClick alone is not enough: the browser
+  // clears the previous selection on mousedown, so it reads empty — Bugbot.)
+  const pressOrigin = useRef<{ x: number; y: number } | null>(null);
 
   const ranked = useMemo(() => rankCreators(creators), [creators]);
 
@@ -375,9 +380,22 @@ export function BrandCreatorsLeaderboard({
                 // stopPropagation so they keep their own behavior. Only a
                 // PLAIN left-click navigates: modifier clicks carry
                 // open-in-new-tab intent (use the name link for that), and a
-                // click that ends a text selection isn't a navigation intent.
+                // press-drag-release (text selection) isn't navigation intent
+                // — detected by mousedown→click travel, since the browser
+                // clears the old selection on mousedown (Bugbot).
+                onMouseDown={(e) => {
+                  pressOrigin.current = { x: e.clientX, y: e.clientY };
+                }}
                 onClick={(e) => {
                   if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                  const origin = pressOrigin.current;
+                  if (
+                    origin &&
+                    (Math.abs(e.clientX - origin.x) > 5 ||
+                      Math.abs(e.clientY - origin.y) > 5)
+                  ) {
+                    return;
+                  }
                   if (document.getSelection()?.toString()) return;
                   router.push(`/brand/creators/${c.id}`);
                 }}

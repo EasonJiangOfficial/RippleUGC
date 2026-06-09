@@ -472,6 +472,27 @@ describe("BrandCreatorsLeaderboard", () => {
     expect(routerPush).not.toHaveBeenCalled();
   });
 
+  it("ignores a press-drag-release on the row (text selection, not navigation)", () => {
+    render(
+      <BrandCreatorsLeaderboard
+        creators={sample()}
+        viewingAs={null}
+        onViewAs={onViewAs}
+      />,
+    );
+    const bobRow = bodyRows().find((r) => within(r).queryByText("Bob"))!;
+    const cell = within(bobRow).getAllByText("5.0K")[0];
+    // Press at x=10, release/click at x=60 — a 50px drag (selecting metrics).
+    fireEvent.mouseDown(cell, { clientX: 10, clientY: 10 });
+    fireEvent.click(cell, { clientX: 60, clientY: 10 });
+    expect(routerPush).not.toHaveBeenCalled();
+    // A stationary press-release on the same spot still navigates.
+    fireEvent.mouseDown(cell, { clientX: 10, clientY: 10 });
+    fireEvent.click(cell, { clientX: 12, clientY: 11 });
+    expect(routerPush).toHaveBeenCalledTimes(1);
+    expect(routerPush).toHaveBeenCalledWith("/brand/creators/bob");
+  });
+
   it("keeps the name as a real link to the same detail page (no double-nav)", () => {
     render(
       <BrandCreatorsLeaderboard
