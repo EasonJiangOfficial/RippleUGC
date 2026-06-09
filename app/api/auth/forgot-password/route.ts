@@ -39,7 +39,20 @@ export async function POST(req: NextRequest) {
       data: { verificationCode: resetCode, verificationExpiry: resetExpiry },
     });
 
-    await sendPasswordResetEmail(email, resetCode);
+    try {
+      await sendPasswordResetEmail(email, resetCode);
+    } catch (sendErr) {
+      // The whole provider chain failed (sendEmailNow throws only after
+      // retry + fallback). STILL return the same generic 200 below — a
+      // distinct error here would only ever fire for existing verified
+      // accounts, handing out an enumeration oracle during provider
+      // outages (Codex). The user can simply request again; the failure
+      // is logged for ops.
+      console.error(
+        "[forgot-password] failed to send reset code:",
+        sendErr instanceof Error ? sendErr.message : sendErr,
+      );
+    }
 
     return NextResponse.json({ message: "If that email exists, a code was sent" }, { status: 200 });
   } catch (err) {

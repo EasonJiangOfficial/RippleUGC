@@ -1,47 +1,48 @@
 /**
- * Tests for lib/email/two-factor.ts — the 2FA code email (Resend, mocked).
+ * Tests for lib/email/two-factor.ts — the 2FA code email.
  *
- * Asserts the code is rendered into the email, the subject is the sign-in code
- * subject, and the send is addressed to the recipient. The Resend client is
- * mocked so no network call is made.
+ * The sender routes through sendEmailNow (the provider-chain direct sender),
+ * NOT the raw Resend SDK — that module is mocked here. Asserts the code is
+ * rendered into the email, the subject is the sign-in code subject, the send
+ * is addressed to the recipient, and chain failures PROPAGATE to the caller
+ * (the 2fa/start route turns that into a 502 "try again").
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-process.env.RESEND_API_KEY = "re_test_key";
-
-const mockSend = vi.hoisted(() => vi.fn());
-vi.mock("resend", () => ({
-  // Must be constructable (`new Resend(...)`), so use a real class.
-  Resend: class {
-    emails = { send: (...a: unknown[]) => mockSend(...a) };
-  },
+const mockSendEmailNow = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/email/direct-send", () => ({
+  sendEmailNow: mockSendEmailNow,
 }));
 
 import { sendTwoFactorCodeEmail } from "@/lib/email/two-factor";
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mockSend.mockResolvedValue({ data: { id: "msg_1" }, error: null });
+  mockSendEmailNow.mockResolvedValue(undefined);
 });
 
 describe("sendTwoFactorCodeEmail", () => {
   it("sends to the recipient with the sign-in code subject and the code in the body", async () => {
     await sendTwoFactorCodeEmail("user@example.com", "428193");
-    expect(mockSend).toHaveBeenCalledTimes(1);
-    const arg = mockSend.mock.calls[0][0] as {
+    expect(mockSendEmailNow).toHaveBeenCalledTimes(1);
+    const arg = mockSendEmailNow.mock.calls[0][0] as {
       to: string;
       subject: string;
       html: string;
+      messageKey: string;
     };
     expect(arg.to).toBe("user@example.com");
     expect(arg.subject).toMatch(/sign-in code/i);
     expect(arg.html).toContain("428193");
+    // Stable per-code idempotency key so a retried send of the SAME code can
+    // be deduped by providers that honor it.
+    expect(arg.messageKey).toBe("2fa-code-user@example.com-428193");
   });
 
-  it("propagates a Resend send failure to the caller", async () => {
-    mockSend.mockRejectedValue(new Error("resend 500"));
-    await expect(sendTwoFactorCodeEmail("user@example.com", "111111")).rejects.toThrow(
-      /resend 500/,
-    );
+  it("propagates a chain-exhausted failure to the caller", async () => {
+    mockSendEmailNow.mockRejectedValue(new Error("direct email send failed"));
+    await expect(
+      sendTwoFactorCodeEmail("user@example.com", "111111"),
+    ).rejects.toThrow(/direct email send failed/);
   });
 });

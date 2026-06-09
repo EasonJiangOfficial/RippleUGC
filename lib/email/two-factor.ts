@@ -3,15 +3,21 @@
  *
  * Sent on the request hot path of an unrecognized-device login (the user is
  * staring at the screen waiting for the code), so — like the verification and
- * password-reset emails — it calls Resend DIRECTLY rather than going through
- * the outbox worker. The code itself is idempotent (re-sending the same code is
- * harmless), so the small double-send risk of the direct path is acceptable in
- * exchange for zero queue latency.
+ * password-reset emails — it sends DIRECTLY rather than going through the
+ * outbox worker. Direct ≠ raw SDK: it goes through sendEmailNow (the same
+ * Resend→SES provider chain as the outbox, with a bounded retry), which
+ * THROWS on failure. The old implementation called the Resend SDK and ignored
+ * its `{ data, error }` result — the SDK does not throw on API errors, so a
+ * rate-limited send looked successful and the user never got a code.
+ *
+ * The code itself is idempotent (re-sending the same code is harmless), so
+ * the direct path's small double-send risk is acceptable in exchange for
+ * zero queue latency.
  *
  * Never log the code. The caller passes the raw 6-digit code; it is only ever
  * rendered into the email body here.
  */
-import { Resend } from "resend";
+import { sendEmailNow } from "@/lib/email/direct-send";
 import {
   EMAIL_BRAND,
   emailShell,
@@ -20,30 +26,16 @@ import {
   emailFootnote,
 } from "@/lib/email/brand";
 
-let _resend: Resend | null = null;
-function getResend(): Resend {
-  if (!_resend) {
-    if (!process.env.RESEND_API_KEY) {
-      throw new Error("RESEND_API_KEY environment variable is not set");
-    }
-    _resend = new Resend(process.env.RESEND_API_KEY);
-  }
-  return _resend;
-}
-
-const fromAddress =
-  process.env.RESEND_FROM ?? "RippleUGC <noreply@rippleugc.com>";
-
 /**
- * Send the 6-digit 2FA sign-in code. Throws on a hard Resend failure so the
- * caller can decide whether to surface "couldn't send the code, try again".
+ * Send the 6-digit 2FA sign-in code. Throws (DirectEmailSendError) when the
+ * whole provider chain failed, so the caller can surface "couldn't send the
+ * code, try again".
  */
 export async function sendTwoFactorCodeEmail(
   to: string,
   code: string,
 ): Promise<void> {
-  await getResend().emails.send({
-    from: fromAddress,
+  await sendEmailNow({
     to,
     subject: "Your RippleUGC sign-in code",
     html: emailShell(
@@ -56,5 +48,8 @@ export async function sendTwoFactorCodeEmail(
        ${emailFootnote("If this wasn't you, someone may have your password — change it right away. You can safely ignore this email if you didn't try to sign in.")}`,
       480,
     ),
+    // Stable per code → a hot-path retry of the SAME code is dedupable by
+    // providers that honor idempotency keys; a NEW code is a new message.
+    messageKey: `2fa-code-${to}-${code}`,
   });
 }
