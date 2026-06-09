@@ -20,7 +20,17 @@ import axios from "axios";
 import { reconcilePfmAccounts } from "@/lib/providers/pfm-reconcile";
 import type { Platform } from "@prisma/client";
 
-const VALID_PLATFORMS: Platform[] = ["INSTAGRAM", "TIKTOK", "YOUTUBE"];
+// Must cover every platform the Connect buttons can pass via ?platform=.
+// Keep in sync with VALID_PLATFORMS in app/api/oauth/post-for-me/callback/
+// route.ts — omitting one here silently drops the typed-connect check
+// (connectedPlatform stays null → requestedPlatformPresent is always false
+// → post-connect polling shows a wrong-account error for that platform).
+const VALID_PLATFORMS: Platform[] = [
+  "INSTAGRAM",
+  "TIKTOK",
+  "YOUTUBE",
+  "FACEBOOK",
+];
 
 function getApiKey(): string | null {
   return process.env.POST_FOR_ME_API_KEY ?? null;
