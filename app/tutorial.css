@@ -32,3 +32,40 @@
 .tutorial-popover button.driver-popover-prev-btn {
   background: rgba(255, 255, 255, 0.1) !important;
 }
+
+/* ─── "Skip for now" controls ──────────────────────────────────────────────
+   Ghost button injected into EVERY driver.js popover footer by
+   lib/onboarding/popover-skip.ts. Must out-specify the generic
+   `.tutorial-popover button` primary styling above. */
+.tutorial-popover button.tutorial-skip-btn {
+  background: transparent !important;
+  color: rgba(255, 255, 255, 0.55) !important;
+  border: none !important;
+  padding: 6px 10px !important;
+  font-weight: 400 !important;
+  text-shadow: none !important;
+  cursor: pointer;
+}
+
+.tutorial-popover button.tutorial-skip-btn:hover,
+.tutorial-popover button.tutorial-skip-btn:focus {
+  color: #ffffff !important;
+  background: rgba(255, 255, 255, 0.08) !important;
+}
+
+/* While a driver.js step is active, driver's stylesheet disables pointer
+   events on everything outside the highlighted element and the popover
+   (`.driver-active * { pointer-events: none }`) and paints its overlay at
+   z-index 10000. The persistent skip controls in the onboarding chrome
+   (creator floating pill, brand top bar) must stay clickable AND visible
+   above the dimming overlay — otherwise the only escape hatch is dead for
+   the entire tour. Two classes beat driver's one-class selector, so no
+   !important is needed for pointer-events. */
+.driver-active .onboarding-skip-chrome,
+.driver-active .onboarding-skip-chrome * {
+  pointer-events: auto;
+}
+
+.driver-active .onboarding-skip-chrome {
+  z-index: 10001;
+}

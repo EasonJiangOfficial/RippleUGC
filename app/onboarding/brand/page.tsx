@@ -75,6 +75,8 @@ import {
   type BrandTutorialPhase,
 } from "@/lib/brand-tutorial-state";
 import { formatNumber, formatCurrency, chartTooltipStyle } from "@/lib/format";
+import { resolveOnboardingHome, type OnboardingSessionUser } from "@/lib/onboarding/home";
+import { appendSkipToPopover } from "@/lib/onboarding/popover-skip";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import { Spinner } from "@/components/ui/Spinner";
 import { GlassCard } from "@/components/ui/GlassCard";
@@ -2339,6 +2341,10 @@ export default function BrandOnboardingPage() {
   const [isSkipping, setIsSkipping] = useState(false);
   const [isFinishing, setIsFinishing] = useState(false);
   const driverRef = useRef<Driver | null>(null);
+  // Guards against double-fire when both a popover "Skip for now" and the
+  // top-bar control (or skip + finish racing) trigger the teardown. Ref, not
+  // state, so the in-flight handlers keep a stable identity.
+  const endingRef = useRef(false);
 
   const currentPhase = BRAND_PHASE_ORDER[currentPhaseIndex];
 
@@ -2373,19 +2379,34 @@ export default function BrandOnboardingPage() {
     }
   }, []);
 
-  const handleSkip = useCallback(async () => {
-    setIsSkipping(true);
+  // Shared teardown for both skip and finish: destroy the active driver,
+  // persist completion (PATCH /api/user/onboarding-complete — idempotent),
+  // then route to the session's org home. Community org accounts (role=BRAND,
+  // orgType=COMMUNITY) go straight to /community/dashboard instead of
+  // bouncing off the /brand layout guard (lib/onboarding/home.ts).
+  const endTourAndRoute = useCallback(async () => {
     destroyDriver();
     await completeBrandTutorialWithCleanup();
-    router.push("/brand/dashboard");
-  }, [destroyDriver, router]);
+    router.push(
+      resolveOnboardingHome(
+        session?.user as OnboardingSessionUser | undefined,
+      ),
+    );
+  }, [destroyDriver, router, session]);
+
+  const handleSkip = useCallback(async () => {
+    if (endingRef.current) return;
+    endingRef.current = true;
+    setIsSkipping(true);
+    await endTourAndRoute();
+  }, [endTourAndRoute]);
 
   const handleFinish = useCallback(async () => {
+    if (endingRef.current) return;
+    endingRef.current = true;
     setIsFinishing(true);
-    destroyDriver();
-    await completeBrandTutorialWithCleanup();
-    router.push("/brand/dashboard");
-  }, [destroyDriver, router]);
+    await endTourAndRoute();
+  }, [endTourAndRoute]);
 
   const advanceToNextPhase = useCallback(() => {
     const nextIndex = currentPhaseIndex + 1;
@@ -2427,6 +2448,13 @@ export default function BrandOnboardingPage() {
         doneBtnText: isLastPhase ? "Finish Tour" : "Next Section",
         progressText: "{{current}} / {{total}}",
         steps,
+        // Every popover gets a ghost "Skip for now" button — the popover is
+        // the only surface driver.js keeps interactive while a step is shown
+        // (everything else gets pointer-events: none), so the skip control
+        // must live on each step. See lib/onboarding/popover-skip.ts.
+        onPopoverRender: (popover) => {
+          appendSkipToPopover(popover, handleSkip);
+        },
         onNextClick: () => {
           if (driverObj.isLastStep()) {
             driverObj.destroy();
@@ -2488,9 +2516,12 @@ export default function BrandOnboardingPage() {
 
       {/* Main content */}
       <div className="flex-1 flex flex-col min-h-screen overflow-hidden">
-        {/* Top bar with progress */}
+        {/* Top bar with progress. `onboarding-skip-chrome` keeps the bar (and
+            its skip control) clickable + above driver.js's dimming overlay
+            while a tour step is active (see app/tutorial.css); the per-step
+            popover button is the primary skip affordance. */}
         <div
-          className="sticky top-0 z-[50] flex items-center justify-between px-4 sm:px-6 py-3 border-b border-white/5"
+          className="onboarding-skip-chrome sticky top-0 z-[50] flex items-center justify-between px-4 sm:px-6 py-3 border-b border-white/5"
           style={{
             background:
               "linear-gradient(135deg, rgba(37,99,235,0.92) 0%, rgba(6,182,212,0.92) 100%)",
@@ -2533,7 +2564,7 @@ export default function BrandOnboardingPage() {
               (isSkipping || isFinishing) && "opacity-50 cursor-not-allowed",
             )}
           >
-            {isSkipping ? "Finishing..." : "Skip Tour"}
+            {isSkipping ? "Finishing..." : "Skip for now"}
           </button>
         </div>
 
