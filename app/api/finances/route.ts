@@ -56,6 +56,18 @@ import {
   type FallbackRate,
   type ViewBonus,
 } from "@/lib/pay-aggregate";
+import { resolveEffectivePayFields } from "@/lib/pay-overrides";
+import {
+  TRAILING_PERIOD_COUNT,
+  computeAttainment,
+  maxPostsForPeriod,
+  projectedEarnings,
+  realisticEarnings,
+  trailingPeriods,
+  type PeriodWindow,
+  type ProjectionGranularity,
+} from "@/lib/finances/projection";
+import { utcStartOfDay, utcEndOfDay } from "@/lib/date-utc";
 import { startOfMonth } from "date-fns";
 
 interface EarningRow {
@@ -119,6 +131,332 @@ interface CampaignEarningsLine {
   totalEarned: number;
 }
 
+// ─── Projected / Realistic income (DISPLAY ONLY — never feeds payouts) ───────
+//
+// Additive payload computed only when the client sends `projGranularity`
+// (+ `projStart`/`projEnd` for bounded granularities). All formulas live in
+// lib/finances/projection.ts — see its docstring for the maxPosts source
+// decision (Campaign.dailyVideos × days the campaign existed in the period)
+// and the attainment definition. This route only loads data and applies the
+// single roundCents at the boundary, matching the rest of the payload.
+
+/** Accepted `projGranularity` values ("all" = per-campaign lifetime). */
+const PROJ_GRANULARITIES = [
+  "day",
+  "week",
+  "month",
+  "year",
+  "custom",
+  "all",
+] as const;
+type ProjGranularity = (typeof PROJ_GRANULARITIES)[number];
+
+interface ProjectionCampaignLine {
+  campaignId: string;
+  campaignName: string;
+  /** Override-resolved base pay per post for THIS creator (null = no base pay). */
+  basePayPerPost: number | null;
+  /** Campaign.dailyVideos — the documented maxPosts/day source. */
+  maxPostsPerDay: number;
+  /** dailyVideos × days the campaign existed within the period. */
+  maxPosts: number;
+  /** Canonical CURRENT earnings for the window (same number as campaignEarnings). */
+  current: number;
+  /** maxPosts × base pay (bonuses/CPM deliberately excluded — see lib docs). */
+  projected: number;
+  /** Historical attainment ratio in [0, 1], or null = not enough history. */
+  attainment: number | null;
+  /** Trailing periods that carried a usable baseline (max TRAILING_PERIOD_COUNT). */
+  attainmentPeriods: number;
+  /** projected × attainment, or null when attainment is null (never faked). */
+  realistic: number | null;
+}
+
+interface ProjectionPayload {
+  granularity: ProjGranularity;
+  trailingPeriodCount: number;
+  byCampaign: ProjectionCampaignLine[];
+  totals: {
+    projected: number;
+    maxPosts: number;
+    /** null when NO campaign has attainment history. */
+    realistic: number | null;
+    /** Σ projected over campaigns WITH history — denominator for the overall %. */
+    projectedWithHistory: number;
+  };
+}
+
+/** The extra campaign fields the projection needs (additive select below). */
+interface ProjectionCampaignSource {
+  id: string;
+  name: string;
+  brandId: string | null;
+  createdAt: Date;
+  dailyVideos: number;
+  archivedAt: Date | null;
+  paymentPerVideo: Prisma.Decimal | null;
+  basePayMinViews: number;
+  viewBonuses: Prisma.JsonValue | null;
+  viewBonusMode: string;
+  cpmRate: Prisma.Decimal | null;
+  cpmViewUnit: number;
+  cpmCapViews: number | null;
+  cpmTiers: Prisma.JsonValue | null;
+}
+
+/** Lookback post row shape (subset of the main query's select). */
+interface LookbackPost {
+  viewCount: number;
+  postedAt: Date;
+  excludeFromEarnings: boolean;
+  markedIrrelevantAt: Date | null;
+  connectedAccountId: string;
+  paymentPerVideoSnapshot: Prisma.Decimal | null;
+  basePayMinViewsSnapshot: number;
+  viewBonusesSnapshot: Prisma.JsonValue | null;
+  viewBonusModeSnapshot: string;
+  cpmRateSnapshot: Prisma.Decimal | null;
+  cpmViewUnitSnapshot: number;
+  cpmCapViewsSnapshot: number | null;
+  cpmTiersSnapshot: Prisma.JsonValue | null;
+  manualEarningsOverride: Prisma.Decimal | null;
+  unifiedVideoLink: { unifiedVideoId: string } | null;
+}
+
+/**
+ * Build the display-only projection payload. Pure math lives in
+ * lib/finances/projection.ts; this helper resolves per-creator overrides,
+ * loads the trailing-window posts, and runs the canonical aggregate pay over
+ * each trailing window to get honest "actual" numbers (snapshot rates, the
+ * same computeAggregatePay the pay cycle uses).
+ */
+async function buildProjection(opts: {
+  userId: string;
+  campaigns: ProjectionCampaignSource[];
+  accountToCampaign: Map<string, { id: string; name: string; fallback: FallbackRate }>;
+  accountIds: string[];
+  granularity: ProjGranularity;
+  projStart: Date | null;
+  projEnd: Date | null;
+  /** campaignId → canonical CURRENT total for the window (already rounded). */
+  currentByCampaign: Map<string, number>;
+  now: Date;
+}): Promise<ProjectionPayload> {
+  const {
+    userId,
+    accountToCampaign,
+    accountIds,
+    granularity,
+    projStart,
+    projEnd,
+    currentByCampaign,
+    now,
+  } = opts;
+
+  // Archived campaigns can't accept posts — projecting them would mislead.
+  // They keep contributing to the CURRENT view exactly as before.
+  const campaigns = opts.campaigns.filter((c) => c.archivedAt === null);
+
+  // Per-creator payment overrides — keyed brand-wide exactly like the
+  // snapshot path (lib/sync/campaign-pay-snapshot.ts): each brand has ONE
+  // master campaign row and the override hangs off it; orderBy keeps the
+  // pick deterministic if data ever drifts.
+  const brandIds = [
+    ...new Set(
+      campaigns.map((c) => c.brandId).filter((b): b is string => b !== null),
+    ),
+  ];
+  const overrides =
+    brandIds.length > 0
+      ? await prisma.creatorPaymentOverride.findMany({
+          where: {
+            creatorId: userId,
+            campaign: { brandId: { in: brandIds } },
+          },
+          orderBy: { createdAt: "asc" },
+          include: { campaign: { select: { brandId: true } } },
+        })
+      : [];
+  const overrideByBrand = new Map<string, (typeof overrides)[number]>();
+  for (const o of overrides) {
+    const b = o.campaign.brandId;
+    if (b && !overrideByBrand.has(b)) overrideByBrand.set(b, o);
+  }
+
+  // Trailing windows for attainment. "all" has no period of its own — use
+  // trailing full calendar months (the dominant pay-cycle granularity) in
+  // UTC, anchored at the current month. Bounded granularities anchor on the
+  // client-provided period (computed in the USER's timezone).
+  const anchor: PeriodWindow =
+    granularity === "all"
+      ? {
+          start: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)),
+          end: utcEndOfDay(now),
+        }
+      : { start: projStart!, end: projEnd! };
+  const trailingGranularity: ProjectionGranularity =
+    granularity === "all" ? "month" : granularity;
+  const windows = trailingPeriods(trailingGranularity, anchor);
+
+  // Honest "actual earned" per (campaign, trailing window): the canonical
+  // aggregate pay over that window's posts, at their SNAPSHOT rates.
+  const windowInputs = new Map<string, AggregateVideoInput[]>(); // `${campaignId}:${idx}`
+  if (windows.length > 0 && accountIds.length > 0) {
+    const lookbackStart = windows[windows.length - 1].start;
+    const lookbackPosts = (await prisma.platformPost.findMany({
+      where: {
+        connectedAccountId: { in: accountIds },
+        mediaType: { in: ["VIDEO", "REELS", "REEL"] },
+        postedAt: { gte: lookbackStart, lt: anchor.start },
+      },
+      select: {
+        viewCount: true,
+        postedAt: true,
+        excludeFromEarnings: true,
+        markedIrrelevantAt: true,
+        connectedAccountId: true,
+        paymentPerVideoSnapshot: true,
+        basePayMinViewsSnapshot: true,
+        viewBonusesSnapshot: true,
+        viewBonusModeSnapshot: true,
+        cpmRateSnapshot: true,
+        cpmViewUnitSnapshot: true,
+        cpmCapViewsSnapshot: true,
+        cpmTiersSnapshot: true,
+        manualEarningsOverride: true,
+        unifiedVideoLink: { select: { unifiedVideoId: true } },
+      },
+    })) as LookbackPost[];
+
+    // Same grouping rules as the main earnings path: cross-platform groups
+    // collapse to their best (most-viewed) row, which drives rate, campaign
+    // attribution and the canonical date.
+    const groups = new Map<string, LookbackPost[]>();
+    let standaloneKey = 0;
+    for (const post of lookbackPosts) {
+      const key =
+        post.unifiedVideoLink?.unifiedVideoId ?? `solo-${standaloneKey++}`;
+      const group = groups.get(key) ?? [];
+      group.push(post);
+      groups.set(key, group);
+    }
+    for (const posts of groups.values()) {
+      const best = posts.reduce((a, b) => (b.viewCount > a.viewCount ? b : a));
+      const campaign = accountToCampaign.get(best.connectedAccountId);
+      if (!campaign) continue;
+      const idx = windows.findIndex(
+        (w) => best.postedAt >= w.start && best.postedAt <= w.end,
+      );
+      if (idx === -1) continue;
+      const overrideRaw =
+        posts.find((p) => p.manualEarningsOverride !== null)
+          ?.manualEarningsOverride ?? null;
+      const input: AggregateVideoInput = {
+        bestViews: best.viewCount,
+        rate: resolveRowRate(best, campaign.fallback),
+        override: overrideRaw,
+        excluded: posts.some(
+          (p) => p.excludeFromEarnings || p.markedIrrelevantAt != null,
+        ),
+        postedAt: best.postedAt,
+      };
+      const key = `${campaign.id}:${idx}`;
+      const inputs = windowInputs.get(key) ?? [];
+      inputs.push(input);
+      windowInputs.set(key, inputs);
+    }
+  }
+
+  const byCampaign: ProjectionCampaignLine[] = [];
+  let totalProjected = new Prisma.Decimal(0);
+  let totalRealistic = new Prisma.Decimal(0);
+  let totalProjectedWithHistory = new Prisma.Decimal(0);
+  let totalMaxPosts = 0;
+  let anyHistory = false;
+
+  for (const c of campaigns) {
+    const effective = resolveEffectivePayFields(
+      {
+        paymentPerVideo: c.paymentPerVideo,
+        basePayMinViews: c.basePayMinViews,
+        viewBonuses: c.viewBonuses ?? null,
+        viewBonusMode: c.viewBonusMode,
+        cpmRate: c.cpmRate ?? null,
+        cpmViewUnit: c.cpmViewUnit ?? 1000,
+        cpmCapViews: c.cpmCapViews ?? null,
+        cpmTiers: c.cpmTiers ?? null,
+      },
+      c.brandId ? overrideByBrand.get(c.brandId) : null,
+    );
+    const basePay = effective.paymentPerVideo;
+
+    // "all" projects each campaign over its own lifetime (whole UTC days so a
+    // campaign created today still counts as 1 day, never 0).
+    const period: PeriodWindow =
+      granularity === "all"
+        ? { start: utcStartOfDay(c.createdAt), end: utcEndOfDay(now) }
+        : { start: projStart!, end: projEnd! };
+    const maxPosts = maxPostsForPeriod({
+      dailyVideos: c.dailyVideos,
+      period,
+      campaignCreatedAt: c.createdAt,
+    });
+    const projectedDec = projectedEarnings(basePay, maxPosts);
+
+    const { attainment, periodsUsed } = computeAttainment(
+      windows.map((w, idx) => ({
+        projected: projectedEarnings(
+          basePay,
+          maxPostsForPeriod({
+            dailyVideos: c.dailyVideos,
+            period: w,
+            campaignCreatedAt: c.createdAt,
+          }),
+        ),
+        actual: computeAggregatePay(windowInputs.get(`${c.id}:${idx}`) ?? [])
+          .totalPay,
+      })),
+    );
+    const realisticDec = realisticEarnings(projectedDec, attainment);
+
+    totalProjected = totalProjected.plus(projectedDec);
+    totalMaxPosts += maxPosts;
+    if (attainment !== null && realisticDec !== null) {
+      anyHistory = true;
+      totalRealistic = totalRealistic.plus(realisticDec);
+      totalProjectedWithHistory = totalProjectedWithHistory.plus(projectedDec);
+    }
+
+    byCampaign.push({
+      campaignId: c.id,
+      campaignName: c.name,
+      basePayPerPost:
+        basePay === null ? null : roundCents(toNum(basePay)),
+      maxPostsPerDay: c.dailyVideos,
+      maxPosts,
+      current: currentByCampaign.get(c.id) ?? 0,
+      projected: roundCents(toNum(projectedDec)),
+      attainment,
+      attainmentPeriods: periodsUsed,
+      realistic:
+        realisticDec === null ? null : roundCents(toNum(realisticDec)),
+    });
+  }
+  byCampaign.sort((a, b) => b.projected - a.projected);
+
+  return {
+    granularity,
+    trailingPeriodCount: TRAILING_PERIOD_COUNT,
+    byCampaign,
+    totals: {
+      projected: roundCents(toNum(totalProjected)),
+      maxPosts: totalMaxPosts,
+      realistic: anyHistory ? roundCents(toNum(totalRealistic)) : null,
+      projectedWithHistory: roundCents(toNum(totalProjectedWithHistory)),
+    },
+  };
+}
+
 export async function GET(req: NextRequest) {
   const { actingUserId: userId, error } = await resolveActingUserId();
   if (error) return error;
@@ -133,6 +471,39 @@ export async function GET(req: NextRequest) {
   }
   if (endDate && isNaN(new Date(endDate).getTime())) {
     return NextResponse.json({ error: "Invalid end date" }, { status: 400 });
+  }
+
+  // ── Projection params (additive — absent = byte-identical behavior) ──────
+  const projGranularityRaw = searchParams.get("projGranularity");
+  let projGranularity: ProjGranularity | null = null;
+  let projStart: Date | null = null;
+  let projEnd: Date | null = null;
+  if (projGranularityRaw !== null) {
+    if (!(PROJ_GRANULARITIES as readonly string[]).includes(projGranularityRaw)) {
+      return NextResponse.json(
+        { error: "Invalid projGranularity" },
+        { status: 400 },
+      );
+    }
+    projGranularity = projGranularityRaw as ProjGranularity;
+    if (projGranularity !== "all") {
+      const rawStart = searchParams.get("projStart");
+      const rawEnd = searchParams.get("projEnd");
+      projStart = rawStart ? new Date(rawStart) : null;
+      projEnd = rawEnd ? new Date(rawEnd) : null;
+      if (
+        !projStart ||
+        !projEnd ||
+        isNaN(projStart.getTime()) ||
+        isNaN(projEnd.getTime()) ||
+        projEnd.getTime() <= projStart.getTime()
+      ) {
+        return NextResponse.json(
+          { error: "Invalid projection period" },
+          { status: 400 },
+        );
+      }
+    }
   }
 
   // Get all campaigns with payment settings for this user. The campaign data
@@ -155,6 +526,11 @@ export async function GET(req: NextRequest) {
       cpmViewUnit: true,
       cpmCapViews: true,
       cpmTiers: true,
+      // Projection-only fields (additive — unused by the earnings calc).
+      brandId: true,
+      createdAt: true,
+      dailyVideos: true,
+      archivedAt: true,
       connectedAccounts: { select: { id: true } },
     },
     orderBy: { name: "asc" },
@@ -187,11 +563,27 @@ export async function GET(req: NextRequest) {
 
   const accountIds = [...accountToCampaign.keys()];
   if (accountIds.length === 0) {
+    // A campaign with no connected accounts still has a meaningful PROJECTED
+    // number (max posts × base pay) — include the projection when requested.
+    const projection = projGranularity
+      ? await buildProjection({
+          userId: userId!,
+          campaigns,
+          accountToCampaign,
+          accountIds,
+          granularity: projGranularity,
+          projStart,
+          projEnd,
+          currentByCampaign: new Map(),
+          now: new Date(),
+        })
+      : null;
     return NextResponse.json({
       summary: { totalEarned: 0, thisMonth: 0, avgPerVideo: 0, totalVideos: 0 },
       earnings: [],
       campaignEarnings: [],
       campaigns: campaigns.map((c) => ({ id: c.id, name: c.name })),
+      ...(projection ? { projection } : {}),
     });
   }
 
@@ -490,10 +882,29 @@ export async function GET(req: NextRequest) {
   const totalVideos = earnings.filter((e) => !e.excluded).length;
   const avgPerVideo = totalVideos > 0 ? roundCents(totalEarned / totalVideos) : 0;
 
+  // Display-only Projected/Realistic block — computed only when requested so
+  // the default (Current) request stays byte-identical to today.
+  const projection = projGranularity
+    ? await buildProjection({
+        userId: userId!,
+        campaigns,
+        accountToCampaign,
+        accountIds,
+        granularity: projGranularity,
+        projStart,
+        projEnd,
+        currentByCampaign: new Map(
+          campaignEarnings.map((l) => [l.campaignId, l.totalEarned]),
+        ),
+        now,
+      })
+    : null;
+
   return NextResponse.json({
     summary: { totalEarned, thisMonth, avgPerVideo, totalVideos },
     earnings,
     campaignEarnings,
     campaigns: campaigns.map((c) => ({ id: c.id, name: c.name })),
+    ...(projection ? { projection } : {}),
   });
 }

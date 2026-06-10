@@ -57,6 +57,9 @@ import {
 import { useToast } from "@/lib/toast-context";
 import {
   endOfDay,
+  endOfMonth,
+  endOfWeek,
+  endOfYear,
   format,
   startOfDay,
   startOfMonth,
@@ -66,6 +69,13 @@ import {
 
 type TimePeriod = "day" | "week" | "month" | "year" | "all" | "custom";
 type SortBy = "date" | "earnings" | "views";
+/**
+ * Display-only income lens. "current" renders the page EXACTLY as before
+ * (and sends the exact same request). "projected"/"realistic" swap the
+ * headline totals + per-campaign lines to the server-computed projection
+ * (lib/finances/projection.ts) — they never feed payouts or pay cycles.
+ */
+type IncomeView = "current" | "projected" | "realistic";
 
 /**
  * Cap on the number of payments a single bulk action can touch. Matches
@@ -121,6 +131,32 @@ interface CampaignEarningsLine {
   totalEarned: number;
 }
 
+/** Per-campaign projection line (display only — see lib/finances/projection.ts). */
+interface ProjectionCampaignLine {
+  campaignId: string;
+  campaignName: string;
+  basePayPerPost: number | null;
+  maxPostsPerDay: number;
+  maxPosts: number;
+  current: number;
+  projected: number;
+  attainment: number | null;
+  attainmentPeriods: number;
+  realistic: number | null;
+}
+
+interface ProjectionPayload {
+  granularity: string;
+  trailingPeriodCount: number;
+  byCampaign: ProjectionCampaignLine[];
+  totals: {
+    projected: number;
+    maxPosts: number;
+    realistic: number | null;
+    projectedWithHistory: number;
+  };
+}
+
 interface FinancesData {
   summary: {
     totalEarned: number;
@@ -131,6 +167,8 @@ interface FinancesData {
   earnings: EarningRow[];
   campaignEarnings: CampaignEarningsLine[];
   campaigns: { id: string; name: string }[];
+  /** Present only when the request asked for a projection (view ≠ current). */
+  projection?: ProjectionPayload;
 }
 
 const TikTokIcon = ({ className }: { className?: string }) => (
@@ -180,6 +218,44 @@ const SORT_OPTIONS: { label: string; value: SortBy }[] = [
   { label: "Most Views", value: "views" },
 ];
 
+const VIEW_OPTIONS: { label: string; value: IncomeView }[] = [
+  { label: "Current", value: "current" },
+  { label: "Projected", value: "projected" },
+  { label: "Realistic", value: "realistic" },
+];
+
+/**
+ * The FULL bounds of the selected period (not "so far") — a projection is
+ * forward-looking, so "This Month" projects the whole month. Computed in the
+ * user's local timezone, like the page's existing range cutoffs. Returns
+ * null when the period can't be bounded (custom range missing a date).
+ */
+function projectionBounds(
+  timePeriod: TimePeriod,
+  customStart: string,
+  customEnd: string,
+): { start: Date; end: Date } | null {
+  const now = new Date();
+  switch (timePeriod) {
+    case "day":
+      return { start: startOfDay(now), end: endOfDay(now) };
+    case "week":
+      return { start: startOfWeek(now), end: endOfWeek(now) };
+    case "month":
+      return { start: startOfMonth(now), end: endOfMonth(now) };
+    case "year":
+      return { start: startOfYear(now), end: endOfYear(now) };
+    case "custom":
+      if (!customStart || !customEnd) return null;
+      return {
+        start: startOfDay(new Date(customStart)),
+        end: endOfDay(new Date(customEnd)),
+      };
+    default:
+      return null; // "all" — the server projects per-campaign lifetimes
+  }
+}
+
 function buildPlatformUrl(platform: string, username: string, platformPostId: string | null): string | null {
   if (!platformPostId) return null;
   if (platform === "INSTAGRAM") {
@@ -192,6 +268,76 @@ function buildPlatformUrl(platform: string, username: string, platformPostId: st
     return `https://youtu.be/${platformPostId}`;
   }
   return null;
+}
+
+/**
+ * Per-campaign PROJECTED / REALISTIC lines — the display-only counterpart of
+ * BrandEarningsSummary, driven by the route's `projection` block
+ * (lib/finances/projection.ts math; never feeds payouts).
+ */
+function ProjectionBySummary({
+  view,
+  projection,
+}: {
+  view: Exclude<IncomeView, "current">;
+  projection: ProjectionPayload | undefined;
+}) {
+  const lines = useMemo(
+    () =>
+      (projection?.byCampaign ?? []).filter(
+        (l) => l.projected > 0 || l.current > 0,
+      ),
+    [projection],
+  );
+
+  if (!projection || lines.length === 0) return null;
+
+  return (
+    <GlassCard className="p-6">
+      <h2 className="text-lg font-semibold text-themed mb-1 flex items-center gap-2">
+        <TrendingUp className="w-5 h-5 text-blue-400" />
+        {view === "projected" ? "Projected by Campaign" : "Realistic by Campaign"}
+      </h2>
+      <p className="text-xs text-themed-dim mb-4">
+        {view === "projected"
+          ? "Projection — max posts × base pay for the selected period. Display only."
+          : `Projection × your historical attainment (trailing ${projection.trailingPeriodCount} periods). Display only.`}
+      </p>
+      <div className="space-y-3">
+        {lines.map((l) => (
+          <div
+            key={l.campaignId}
+            className="flex items-center justify-between p-3 rounded-xl surface-secondary"
+          >
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-themed truncate">{l.campaignName}</p>
+              <p className="text-xs text-themed-muted mt-0.5">
+                {l.maxPosts} post{l.maxPosts === 1 ? "" : "s"} max
+                {l.basePayPerPost !== null && <> × {fmtMoney(l.basePayPerPost)}</>}
+              </p>
+            </div>
+            <div className="text-right">
+              {view === "projected" ? (
+                <p className="text-sm font-bold text-themed">{fmtMoney(l.projected)}</p>
+              ) : l.realistic !== null ? (
+                <>
+                  <p className="text-sm font-bold text-themed">{fmtMoney(l.realistic)}</p>
+                  <p className="text-xs text-blue-400">
+                    {Math.round((l.attainment ?? 0) * 100)}% of projection historically
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="text-sm font-bold text-themed-dim">—</p>
+                  <p className="text-xs text-themed-dim">Not enough history yet</p>
+                </>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    </GlassCard>
+  );
 }
 
 /**
@@ -256,6 +402,10 @@ export default function FinancesPage() {
   // a glance (current pay cycle) and matches the campaign-page Total
   // Earnings toggle's default in spirit. Switch via the filter dropdown.
   const [timePeriod, setTimePeriod] = useState<TimePeriod>("all");
+  // Display-only income lens — "current" keeps today's behavior (and request)
+  // byte-identical; "projected"/"realistic" additionally ask the API for the
+  // projection block. NEVER feeds payouts.
+  const [incomeView, setIncomeView] = useState<IncomeView>("current");
   const [sortBy, setSortBy] = useState<SortBy>("date");
   const [showTimeDropdown, setShowTimeDropdown] = useState(false);
   const [showSortDropdown, setShowSortDropdown] = useState(false);
@@ -292,6 +442,21 @@ export default function FinancesPage() {
         timePeriod === "month" ? startOfMonth(now) :
         startOfYear(now);
       params.set("start", cutoff.toISOString());
+    }
+    // Projection params (additive): only when the user is on a projection
+    // lens — the Current view's request stays byte-identical to before.
+    if (incomeView !== "current") {
+      const bounds = projectionBounds(timePeriod, customStart, customEnd);
+      if (bounds) {
+        params.set("projGranularity", timePeriod === "custom" ? "custom" : timePeriod);
+        params.set("projStart", bounds.start.toISOString());
+        params.set("projEnd", bounds.end.toISOString());
+      } else if (timePeriod === "all") {
+        // No bounded window — the server projects each campaign's lifetime.
+        params.set("projGranularity", "all");
+      }
+      // custom range missing a date → no projection params; the UI shows a
+      // "pick a full range" hint instead of fake numbers.
     }
     setIsLoading(true);
     fetch(`/api/finances?${params}`)
@@ -426,7 +591,7 @@ export default function FinancesPage() {
   useEffect(() => {
     fetchFinances();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [campaignFilter, timePeriod, customStart, customEnd]);
+  }, [campaignFilter, timePeriod, customStart, customEnd, incomeView]);
 
   // Time filtering happens server-side (see fetchFinances) — only sort here.
   const filteredEarnings = useMemo(() => {
@@ -538,15 +703,67 @@ export default function FinancesPage() {
     : TIME_OPTIONS.find((t) => t.value === timePeriod)?.label ?? "All Time";
   const selectedSortName = SORT_OPTIONS.find((s) => s.value === sortBy)?.label ?? "Most Recent";
 
-  const stats = [
-    { label: "Total Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, color: "text-emerald-400" },
-    // The API anchors summary.thisMonth to the window's effective end —
-    // for a historical custom range the card shows the window's most
-    // recent month, so relabel it (see lib/finances/earnings-report.ts).
-    { label: monthSummaryLabel(timePeriod, customEnd), value: fmtMoney(filteredSummary.thisMonth), icon: Calendar, color: "text-blue-500" },
-    { label: "Avg per Video", value: fmtMoney(filteredSummary.avgPerVideo), icon: TrendingUp, color: "text-blue-400" },
-    { label: "Total Videos", value: filteredSummary.totalVideos.toString(), icon: VideoIcon, color: "text-blue-400" },
-  ];
+  // ── Projection lens (display only — never feeds payouts) ────────────────
+  const projection = data.projection;
+  const overallAttainment =
+    projection &&
+    projection.totals.realistic !== null &&
+    projection.totals.projectedWithHistory > 0
+      ? projection.totals.realistic / projection.totals.projectedWithHistory
+      : null;
+  // Why the projection block may be missing on a projection lens.
+  const projectionUnavailableHint =
+    incomeView !== "current" && !projection
+      ? timePeriod === "custom" && !(customStart && customEnd)
+        ? "Pick both a start and an end date to project a custom range."
+        : "Projection unavailable for this selection."
+      : null;
+
+  const stats =
+    incomeView === "current"
+      ? [
+          { label: "Total Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, color: "text-emerald-400" },
+          // The API anchors summary.thisMonth to the window's effective end —
+          // for a historical custom range the card shows the window's most
+          // recent month, so relabel it (see lib/finances/earnings-report.ts).
+          { label: monthSummaryLabel(timePeriod, customEnd), value: fmtMoney(filteredSummary.thisMonth), icon: Calendar, color: "text-blue-500" },
+          { label: "Avg per Video", value: fmtMoney(filteredSummary.avgPerVideo), icon: TrendingUp, color: "text-blue-400" },
+          { label: "Total Videos", value: filteredSummary.totalVideos.toString(), icon: VideoIcon, color: "text-blue-400" },
+        ]
+      : incomeView === "projected"
+        ? [
+            { label: "Projected Earnings", value: projection ? fmtMoney(projection.totals.projected) : "—", icon: TrendingUp, color: "text-blue-400" },
+            { label: "Current Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, color: "text-emerald-400" },
+            { label: "Max Posts", value: projection ? projection.totals.maxPosts.toLocaleString() : "—", icon: VideoIcon, color: "text-blue-400" },
+            {
+              label: "Avg Base Pay / Post",
+              value:
+                projection && projection.totals.maxPosts > 0
+                  ? fmtMoney(projection.totals.projected / projection.totals.maxPosts)
+                  : "—",
+              icon: DollarSign,
+              color: "text-blue-400",
+            },
+          ]
+        : [
+            {
+              label: "Realistic Earnings",
+              value:
+                projection && projection.totals.realistic !== null
+                  ? fmtMoney(projection.totals.realistic)
+                  : "—",
+              icon: TrendingUp,
+              color: "text-emerald-400",
+            },
+            { label: "Projected", value: projection ? fmtMoney(projection.totals.projected) : "—", icon: TrendingUp, color: "text-blue-400" },
+            { label: "Current Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, color: "text-emerald-400" },
+            {
+              label: "Attainment",
+              value: overallAttainment !== null ? `${Math.round(overallAttainment * 100)}%` : "—",
+              icon: CheckSquare,
+              color: "text-blue-400",
+            },
+          ];
 
   return (
     <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
@@ -569,6 +786,36 @@ export default function FinancesPage() {
           </Button>
         </div>
       </div>
+
+      {/* Projection-lens caption — clear labeling that these are estimates */}
+      {incomeView !== "current" && (
+        <div className="rounded-xl glass-panel border border-blue-500/20 px-4 py-2.5 text-xs text-themed-muted">
+          {incomeView === "projected" ? (
+            <>
+              <span className="font-semibold text-blue-500">Projection</span>
+              {" — max posts × base pay for the selected period (bonuses/CPM excluded). "}
+            </>
+          ) : (
+            <>
+              <span className="font-semibold text-blue-500">Realistic</span>
+              {` — projection × your historical attainment over the trailing ${projection?.trailingPeriodCount ?? 3} periods. `}
+            </>
+          )}
+          Display only — payouts always come from real posts.
+          {incomeView === "realistic" &&
+            projection &&
+            projection.totals.realistic !== null &&
+            projection.totals.projectedWithHistory < projection.totals.projected && (
+              <span className="block mt-1">
+                Campaigns without enough history are excluded from the
+                Realistic total.
+              </span>
+            )}
+          {projectionUnavailableHint && (
+            <span className="block mt-1 text-amber-500">{projectionUnavailableHint}</span>
+          )}
+        </div>
+      )}
 
       {/* Summary Cards */}
       <div data-tutorial="earnings-summary" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -597,8 +844,10 @@ export default function FinancesPage() {
         ))}
       </div>
 
-      {/* Earnings Chart */}
-      {chartData.length > 0 && (
+      {/* Earnings Chart — Current data only. Hidden on the projection lenses:
+          we don't have an honest time-series forecast, and charting current
+          rows under a "Projected" headline would mislead. */}
+      {incomeView === "current" && chartData.length > 0 && (
         <GlassCard className="p-6">
           <h2 className="text-lg font-semibold text-themed mb-4">Earnings Over Time</h2>
           <div className="h-52">
@@ -705,6 +954,35 @@ export default function FinancesPage() {
           )}
         </div>
 
+        {/* Income view — Current | Projected | Realistic (display only) */}
+        <div
+          role="group"
+          aria-label="Income view"
+          className="flex items-center rounded-xl glass-panel p-1"
+        >
+          {VIEW_OPTIONS.map((opt) => (
+            <button
+              key={opt.value}
+              onClick={() => setIncomeView(opt.value)}
+              aria-pressed={incomeView === opt.value}
+              title={
+                opt.value === "current"
+                  ? "Actual earnings — exactly today's numbers"
+                  : opt.value === "projected"
+                    ? "Max posts × base pay for the selected period (display only)"
+                    : "Projection × your historical attainment (display only)"
+              }
+              className={`px-3 py-1.5 rounded-lg text-sm transition-colors ${
+                incomeView === opt.value
+                  ? "bg-blue-600/15 text-blue-500 font-medium"
+                  : "text-themed-muted hover:text-themed"
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
         {/* Custom date range pickers */}
         {timePeriod === "custom" && (
           <div className="flex items-center gap-2">
@@ -759,8 +1037,13 @@ export default function FinancesPage() {
 
       </div>
 
-      {/* Brand Campaign Summary */}
-      <BrandEarningsSummary lines={data.campaignEarnings ?? []} />
+      {/* Brand Campaign Summary — swaps to the projection lines on the
+          Projected/Realistic lenses (same campaigns, display-only math). */}
+      {incomeView === "current" ? (
+        <BrandEarningsSummary lines={data.campaignEarnings ?? []} />
+      ) : (
+        <ProjectionBySummary view={incomeView} projection={projection} />
+      )}
 
       {/* Bulk-select summary bar — shows whenever ≥1 row is selected */}
       {selectedIds.size > 0 && (
