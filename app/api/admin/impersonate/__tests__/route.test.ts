@@ -26,9 +26,12 @@ vi.mock("@/lib/community/cookie", () => ({
   IMPERSONATION_COOKIE: "rc_impersonate",
   verifyImpersonationToken: (raw: string) => mockVerifyViewAs(raw),
 }));
-vi.mock("@/lib/community/impersonation", () => ({
-  validateImpersonationClaimForSession: (orgId: string, claim: unknown) =>
-    mockValidateViewAs(orgId, claim),
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    impersonationSession: {
+      findUnique: (args: unknown) => mockValidateViewAs(args),
+    },
+  },
 }));
 
 vi.mock("@/lib/admin-auth", () => ({
@@ -74,7 +77,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockRequireAdmin.mockResolvedValue({ userId: ADMIN, error: null });
   mockGuard.mockResolvedValue(null);
-  // Default: any rc_impersonate cookie is STALE (claim doesn't validate).
+  // Default: any rc_impersonate cookie is STALE (no live audit row).
   mockVerifyViewAs.mockResolvedValue(null);
   mockValidateViewAs.mockResolvedValue(null);
 });
@@ -99,10 +102,14 @@ describe("POST /api/admin/impersonate · auth", () => {
   });
 
   it("blocks NESTING: a LIVE community View-as session cannot start an act-as session", async () => {
-    // The claim verifies AND validates against the live session — View-as is
-    // genuinely in progress, so act-as must be refused.
-    mockVerifyViewAs.mockResolvedValue({ leaderId: ADMIN, creatorId: "c-1" });
-    mockValidateViewAs.mockResolvedValue({ leaderId: ADMIN, creatorId: "c-1" });
+    // The claim verifies AND its audit row is LIVE — View-as is genuinely
+    // in progress (whoever's org it binds to), so act-as must be refused.
+    mockVerifyViewAs.mockResolvedValue({
+      sessionId: "vs-1",
+      leaderId: "org-1",
+      creatorId: "c-1",
+    });
+    mockValidateViewAs.mockResolvedValue({ endedAt: null });
     const res = await POST(
       req({ userId: TARGET }, "rc_impersonate=some.signed.token"),
     );
@@ -116,8 +123,13 @@ describe("POST /api/admin/impersonate · auth", () => {
     // Cookie present but the View-as session ended / token expired — the
     // validator returns null, so the admin can start act-as without manually
     // clearing the leftover cookie.
-    mockVerifyViewAs.mockResolvedValue({ leaderId: ADMIN, creatorId: "c-1" });
-    mockValidateViewAs.mockResolvedValue(null);
+    mockVerifyViewAs.mockResolvedValue({
+      sessionId: "vs-9",
+      leaderId: "org-1",
+      creatorId: "c-1",
+    });
+    // Audit row ended — the session was exited; only the cookie lingers.
+    mockValidateViewAs.mockResolvedValue({ endedAt: new Date() });
     mockStart.mockResolvedValue({
       claim: { sessionId: "s-1", adminId: ADMIN, targetUserId: TARGET },
       cookie: { name: "admin_impersonation", value: "t", maxAge: 7200 },

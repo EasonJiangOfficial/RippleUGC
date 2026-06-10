@@ -33,7 +33,7 @@ import {
   IMPERSONATION_COOKIE,
   verifyImpersonationToken,
 } from "@/lib/community/cookie";
-import { validateImpersonationClaimForSession } from "@/lib/community/impersonation";
+import { prisma } from "@/lib/prisma";
 
 const bodySchema = z.object({
   userId: z.string().min(1, "userId is required"),
@@ -55,18 +55,28 @@ export async function POST(req: NextRequest) {
   // (mere presence used to 403 here). Middleware still rejects every non-GET
   // while a LIVE rc_impersonate validates, so the invariant holds.
   const rawViewAs = req.cookies.get(IMPERSONATION_COOKIE)?.value;
+  let staleViewAsCookie = false;
   if (rawViewAs) {
+    // Liveness check on the claim's OWN audit row — deliberately NOT
+    // validateImpersonationClaimForSession, whose first argument is the
+    // controlled ORG id (claim.leaderId): for a platform admin who is also a
+    // team manager the leaderId differs from the session user id and a live
+    // View-as would slip through. Any LIVE View-as in this browser blocks
+    // act-as, whoever's org it binds to.
     const viewAsClaim = await verifyImpersonationToken(rawViewAs);
-    const liveViewAs = await validateImpersonationClaimForSession(
-      adminId!,
-      viewAsClaim,
-    );
-    if (liveViewAs) {
+    const liveRow = viewAsClaim
+      ? await prisma.impersonationSession.findUnique({
+          where: { id: viewAsClaim.sessionId },
+          select: { endedAt: true },
+        })
+      : null;
+    if (liveRow && liveRow.endedAt === null) {
       return NextResponse.json(
         { error: "Exit the current View-as session before logging in as another account" },
         { status: 403 },
       );
     }
+    staleViewAsCookie = true;
   }
 
   let body: unknown;
@@ -96,5 +106,11 @@ export async function POST(req: NextRequest) {
     target: result.target,
   });
   res.cookies.set(result.cookie);
+  // Clear a stale View-as cookie as act-as starts — the two sessions never
+  // coexist, and a leftover rc_impersonate would trip the Edge middleware's
+  // presence-based mutation block for the whole act-as session.
+  if (staleViewAsCookie) {
+    res.cookies.set(IMPERSONATION_COOKIE, "", { maxAge: 0, path: "/" });
+  }
   return res;
 }
