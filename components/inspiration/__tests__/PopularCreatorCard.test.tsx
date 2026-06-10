@@ -97,6 +97,25 @@ describe("PopularCreatorCard thumbnails", () => {
     );
   });
 
+  it("swaps a video thumb to the placeholder when /api/thumbnail serves its terminal 1x1 GIF", () => {
+    // Total recovery failure answers HTTP 200 + a transparent 1x1 GIF, so
+    // onError never fires — the onLoad pixel check must catch it instead.
+    const { container } = render(
+      <PopularCreatorCard creator={makeCreator()} />,
+    );
+    const img = Array.from(container.querySelectorAll("img")).find((i) =>
+      i.getAttribute("src")?.startsWith("/api/thumbnail?id=v1"),
+    )!;
+    Object.defineProperty(img, "naturalWidth", { value: 1, configurable: true });
+    Object.defineProperty(img, "naturalHeight", { value: 1, configurable: true });
+    fireEvent.load(img);
+    const srcs = Array.from(container.querySelectorAll("img")).map((i) =>
+      i.getAttribute("src"),
+    );
+    expect(srcs).not.toContain("/api/thumbnail?id=v1&type=PUBLIC_CREATOR_VIDEO");
+    expect(srcs).toContain("/api/thumbnail?id=v2&type=PUBLIC_CREATOR_VIDEO");
+  });
+
   it("swaps a broken video thumb to the placeholder without touching its siblings", () => {
     const { container } = render(
       <PopularCreatorCard creator={makeCreator()} />,

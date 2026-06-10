@@ -5,6 +5,7 @@ import { Instagram, Users, Eye, Play, ArrowUpRight } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import {
+  loadedTerminalThumbPixel,
   proxiedThumbUrl,
   selfHealingThumbUrl,
 } from "@/lib/inspiration/thumbnail-proxy";
@@ -170,6 +171,12 @@ function VideoThumb({
             loading="lazy"
             decoding="async"
             onError={() => setBroken(true)}
+            // /api/thumbnail answers terminal failure with 200 + a 1×1 GIF
+            // (never a broken-image glyph), so onError can't catch it — detect
+            // the placeholder pixel and flip to the icon fallback.
+            onLoad={(e) => {
+              if (loadedTerminalThumbPixel(e.currentTarget)) setBroken(true);
+            }}
             className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.05]"
           />
         ) : (
