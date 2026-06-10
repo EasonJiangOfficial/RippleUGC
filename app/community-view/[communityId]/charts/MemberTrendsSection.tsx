@@ -100,6 +100,12 @@ export function MemberTrendsSection({
   }));
 
   const viewsEmpty = allZero(viewsData.map((p) => p.total));
+  // FACEBOOK joins the stack/legend ONLY when the window actually has FB
+  // views (older payloads may omit the key entirely) — a zero-FB dataset
+  // renders exactly as before: three areas, three legend entries.
+  const stackedPlatforms = PLATFORM_ORDER.filter(
+    (p) => p !== "FACEBOOK" || viewsData.some((d) => (d.FACEBOOK ?? 0) > 0),
+  );
   const cadenceEmpty = allZero(cadenceData.map((p) => p.posts));
   // Empty ONLY when there are no joins AND no standing roster (mirrors the
   // leader dashboard — an established community with no joins in the window
@@ -134,7 +140,7 @@ export function MemberTrendsSection({
               margin={{ top: 8, right: 12, bottom: 0, left: 0 }}
             >
               <defs>
-                {PLATFORM_ORDER.map((p) => (
+                {stackedPlatforms.map((p) => (
                   <linearGradient
                     key={p}
                     id={`mv-fill-${p}`}
@@ -201,7 +207,7 @@ export function MemberTrendsSection({
                   </span>
                 )}
               />
-              {PLATFORM_ORDER.map((p) => (
+              {stackedPlatforms.map((p) => (
                 <Area
                   key={p}
                   type="monotone"

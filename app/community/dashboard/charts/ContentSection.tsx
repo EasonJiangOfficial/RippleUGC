@@ -100,7 +100,13 @@ export function ContentSection({
 
   return (
     <section className="space-y-5">
-      <SectionHeading eyebrow="Content" title="Top performers & platform mix" />
+      {/* The brand variant moved the Top-Videos card out of this band (it
+          renders full-width further down the page), so its heading drops the
+          stale "Top performers" half; the community heading is unchanged. */}
+      <SectionHeading
+        eyebrow="Content"
+        title={isBrand ? "Platform mix" : "Top performers & platform mix"}
+      />
 
       {/* (13) Top videos thumbnail grid — hero of this band on the COMMUNITY
           dashboard. The BRAND dashboard renders its interactive Top-Videos card

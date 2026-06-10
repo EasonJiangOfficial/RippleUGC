@@ -140,6 +140,7 @@ function sampleAnalytics(): CampaignAnalyticsData {
           INSTAGRAM: 6000,
           TIKTOK: 4000,
           YOUTUBE: 0,
+          FACEBOOK: 0,
           total: 10000,
         },
       ],

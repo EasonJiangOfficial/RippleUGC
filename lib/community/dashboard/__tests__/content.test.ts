@@ -6,8 +6,8 @@
  *  - topVideos are ordered by viewCount desc, capped at `topN`, route mediaUrl
  *    through the self-heal thumbnail proxy, and resolve creatorName from the
  *    passed-in identity list (no extra User query).
- *  - platformViews always emits ALL THREE platform slices (donut never has gaps);
- *    `pct` is 0 when the grand total is 0 (no NaN/divide-by-zero).
+ *  - platformViews always emits ALL FOUR platform slices — IG/TT/YT/FB (donut
+ *    never has gaps); `pct` is 0 when the grand total is 0 (no NaN).
  *  - viewDistribution always emits every fixed bucket (≥0 count).
  *  - null views/likes/comments coalesce to 0.
  *
@@ -66,7 +66,12 @@ function post(stub: PostStub) {
   };
 }
 
-const ALL_PLATFORMS: DashboardPlatform[] = ["INSTAGRAM", "TIKTOK", "YOUTUBE"];
+const ALL_PLATFORMS: DashboardPlatform[] = [
+  "INSTAGRAM",
+  "TIKTOK",
+  "YOUTUBE",
+  "FACEBOOK",
+];
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -265,7 +270,7 @@ describe("aggregateContent · creator on multiple platforms (donut split)", () =
 });
 
 describe("aggregateContent · videos-per-platform COUNT (brand tile)", () => {
-  it("emits all three platform slices with a per-platform de-duped count", async () => {
+  it("emits all four platform slices with a per-platform de-duped count", async () => {
     const data = await aggregateContent([], []);
     // Empty → every platform present at 0, combined total 0 (no gaps/NaN).
     expect(data.platformVideos.map((s) => s.platform)).toEqual(ALL_PLATFORMS);
@@ -419,6 +424,50 @@ describe("aggregateContent vs aggregateTopVideos · shared deterministic order",
     // uv-1 → tt (Mar), uv-2 → yt (Feb): same representatives, same order.
     expect(contentIds).toEqual(["uv1-tt", "uv2-yt"]);
     expect(pagedIds).toEqual(contentIds);
+  });
+});
+
+describe("aggregateContent · FACEBOOK is a first-class platform", () => {
+  it("lands a Facebook post's views in the platform donut, video counts and top videos", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({ id: "fb", platform: "FACEBOOK", viewCount: 600, userId: "m1" }),
+      post({ id: "ig", platform: "INSTAGRAM", viewCount: 400, userId: "m1" }),
+    ]);
+
+    const data = await aggregateContent(["m1"], [{ creatorId: "m1", name: "Fb" }]);
+
+    // Hand-checked donut split: 600 FB / 400 IG of 1000 total → 60% / 40%.
+    const byPlatform = Object.fromEntries(
+      data.platformViews.map((s) => [s.platform, s]),
+    );
+    expect(byPlatform["FACEBOOK"].views).toBe(600);
+    expect(byPlatform["FACEBOOK"].videos).toBe(1);
+    expect(byPlatform["FACEBOOK"].pct).toBe(60);
+    expect(byPlatform["INSTAGRAM"].pct).toBe(40);
+    expect(data.platformViews.reduce((s, x) => s + x.pct, 0)).toBe(100);
+
+    // Videos-count tile: FB slice carries its post; combined total counts it.
+    const videosByPlatform = Object.fromEntries(
+      data.platformVideos.map((s) => [s.platform, s.videos]),
+    );
+    expect(videosByPlatform["FACEBOOK"]).toBe(1);
+    expect(data.totalVideosDeduped).toBe(2);
+
+    // Top videos: the FB post ranks first and keeps its FACEBOOK platform
+    // discriminator (the icon switches key off it).
+    expect(data.topVideos[0].platformPostId).toBe("fb");
+    expect(data.topVideos[0].platform).toBe("FACEBOOK");
+  });
+
+  it("keeps the FACEBOOK slice present-but-zero for an FB-less roster (donut hides it by value)", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({ id: "ig", platform: "INSTAGRAM", viewCount: 100, userId: "m1" }),
+    ]);
+    const data = await aggregateContent(["m1"], [{ creatorId: "m1", name: "A" }]);
+    const fb = data.platformViews.find((s) => s.platform === "FACEBOOK")!;
+    expect(fb.views).toBe(0);
+    expect(fb.videos).toBe(0);
+    expect(fb.pct).toBe(0); // ContentSection filters zero-view slices out
   });
 });
 

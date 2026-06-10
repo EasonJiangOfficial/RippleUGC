@@ -342,8 +342,8 @@ describe("buildMemberDashboard — assembled money-free bundle", () => {
     // Creators-health: every identity classified (active/dormant total === 2).
     expect(dash.creators.activity.total).toBe(2);
     expect(dash.creators.engagement.length).toBe(2);
-    // Content: every platform slice present; top videos surfaced.
-    expect(dash.content.platformViews.length).toBe(3);
+    // Content: every platform slice present (IG/TT/YT/FB); top videos surfaced.
+    expect(dash.content.platformViews.length).toBe(4);
     expect(dash.content.topVideos.length).toBeGreaterThan(0);
   });
 

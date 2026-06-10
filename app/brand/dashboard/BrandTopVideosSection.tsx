@@ -29,6 +29,7 @@ import {
   TikTokIcon,
   InstagramIcon,
   YouTubeIcon,
+  FacebookIcon,
 } from "@/components/ui/PlatformIcon";
 import { timeAgo } from "@/lib/relative-time";
 import {
@@ -470,6 +471,13 @@ function PlatformInline({ platform }: { platform: DashboardPlatform }) {
     return (
       <span className="inline-flex items-center gap-1 font-medium text-pink-600 dark:text-pink-400">
         <InstagramIcon className={cls} /> Instagram
+      </span>
+    );
+  }
+  if (platform === "FACEBOOK") {
+    return (
+      <span className="inline-flex items-center gap-1 font-medium text-[var(--chart-facebook)]">
+        <FacebookIcon className={cls} /> Facebook
       </span>
     );
   }

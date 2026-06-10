@@ -85,7 +85,14 @@ function trends(over: Partial<TrendsData> = {}): TrendsData {
   return {
     window: "30d",
     viewsByPlatform: [
-      { date: "2026-06-01", INSTAGRAM: 10, TIKTOK: 5, YOUTUBE: 0, total: 15 },
+      {
+        date: "2026-06-01",
+        INSTAGRAM: 10,
+        TIKTOK: 5,
+        YOUTUBE: 0,
+        FACEBOOK: 0,
+        total: 15,
+      },
     ],
     cadence: [{ date: "2026-06-01", posts: 2 }],
     earnings: [{ date: "2026-06-01", earnings: 12 }],

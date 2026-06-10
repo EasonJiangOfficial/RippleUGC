@@ -126,8 +126,8 @@ describe("GET /api/community/dashboard · empty community · visual bundles", ()
     expect(body.campaigns.performance).toEqual([]);
     expect(body.campaigns.leaderboard).toEqual([]);
 
-    // Content: every platform slice + every bucket present.
-    expect(body.content.platformViews).toHaveLength(3);
+    // Content: every platform slice + every bucket present (IG/TT/YT/FB).
+    expect(body.content.platformViews).toHaveLength(4);
     expect(body.content.viewDistribution.length).toBeGreaterThan(0);
     expect(body.content.topVideos).toEqual([]);
 

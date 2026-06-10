@@ -36,11 +36,12 @@ import type {
 
 // ───────────────────────────── shared helpers ─────────────────────────────
 
-/** All three platform discriminators, in donut/legend display order. */
+/** All four platform discriminators, in donut/legend display order. */
 const PLATFORMS: readonly DashboardPlatform[] = [
   "INSTAGRAM",
   "TIKTOK",
   "YOUTUBE",
+  "FACEBOOK",
 ] as const;
 
 /**

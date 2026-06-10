@@ -425,7 +425,7 @@ describe("members-view — money-free dashboard bundle", () => {
     expect(Array.isArray(d.trends.newMembers)).toBe(true);
     expect(d.creators.activity.total).toBe(3);
     expect(Array.isArray(d.content.topVideos)).toBe(true);
-    expect(d.content.platformViews.length).toBe(3); // IG / TikTok / YouTube
+    expect(d.content.platformViews.length).toBe(4); // IG / TikTok / YouTube / Facebook
   });
 
   it("the hero KPI bundle has NO earnings field (only members/videos/views)", async () => {

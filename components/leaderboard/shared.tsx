@@ -14,6 +14,7 @@ import {
   InstagramIcon,
   TikTokIcon,
   YouTubeIcon,
+  FacebookIcon,
 } from "@/components/ui/PlatformIcon";
 import type { LeaderboardAccount } from "@/lib/community/types";
 
@@ -65,6 +66,14 @@ export function AccountHandle({ account }: { account: LeaderboardAccount }) {
     return (
       <span className="inline-flex min-w-0 max-w-full items-center gap-1 text-[11px] font-medium text-pink-600 dark:text-pink-400">
         <InstagramIcon className={cls} />
+        <span className="truncate">@{account.username}</span>
+      </span>
+    );
+  }
+  if (account.platform === "FACEBOOK") {
+    return (
+      <span className="inline-flex min-w-0 max-w-full items-center gap-1 text-[11px] font-medium text-[var(--chart-facebook)]">
+        <FacebookIcon className={cls} />
         <span className="truncate">@{account.username}</span>
       </span>
     );

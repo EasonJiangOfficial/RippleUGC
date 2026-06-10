@@ -28,11 +28,14 @@ export type BrandOverviewRange =
   | "cycle"
   | "custom";
 
-/** Per-platform split rendered as the IG/TT/YT chips under a hero number. */
+/** Per-platform split rendered as the IG/TT/YT/FB chips under a hero number.
+ *  The FACEBOOK chip renders only when its value is non-zero, so FB-less
+ *  brands see the band exactly as before. */
 export interface OverviewPlatformSplit {
   INSTAGRAM: number;
   TIKTOK: number;
   YOUTUBE: number;
+  FACEBOOK: number;
 }
 
 /** One ranged hero metric: the headline total + its per-platform split. */

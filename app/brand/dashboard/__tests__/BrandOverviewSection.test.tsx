@@ -61,14 +61,22 @@ function overview(over: Partial<BrandOverviewData> = {}): BrandOverviewData {
     start: null,
     end: null,
     cycleId: null,
-    videos: { total: 12, byPlatform: { INSTAGRAM: 5, TIKTOK: 4, YOUTUBE: 3 } },
+    videos: {
+      total: 12,
+      byPlatform: { INSTAGRAM: 5, TIKTOK: 4, YOUTUBE: 3, FACEBOOK: 0 },
+    },
     views: {
       total: 100_000,
-      byPlatform: { INSTAGRAM: 60_000, TIKTOK: 30_000, YOUTUBE: 10_000 },
+      byPlatform: {
+        INSTAGRAM: 60_000,
+        TIKTOK: 30_000,
+        YOUTUBE: 10_000,
+        FACEBOOK: 0,
+      },
     },
     audience: {
       total: 4_200,
-      byPlatform: { INSTAGRAM: 3_000, TIKTOK: 1_000, YOUTUBE: 200 },
+      byPlatform: { INSTAGRAM: 3_000, TIKTOK: 1_000, YOUTUBE: 200, FACEBOOK: 0 },
     },
     payouts: { total: 750, paid: 500, pending: 250 },
     deltas: null,
@@ -116,9 +124,32 @@ describe("BrandOverviewSection · mount + tiles", () => {
     expect(screen.getByLabelText("Instagram 60.0K")).toBeInTheDocument();
     expect(screen.getByLabelText("TikTok 30.0K")).toBeInTheDocument();
     expect(screen.getByLabelText("YouTube 10.0K")).toBeInTheDocument();
+    // A zero-FB brand renders NO Facebook chip — the pre-FB chip row exactly.
+    expect(screen.queryByLabelText(/^Facebook/)).toBeNull();
     // Payouts split chips.
     expect(screen.getByText("Paid $500")).toBeInTheDocument();
     expect(screen.getByText("Pending $250")).toBeInTheDocument();
+  });
+
+  it("renders a Facebook chip on tiles whose FB split is non-zero (hand-checked)", async () => {
+    mockFetchOk(
+      overview({
+        views: {
+          total: 100_000,
+          byPlatform: {
+            INSTAGRAM: 60_000,
+            TIKTOK: 30_000,
+            YOUTUBE: 5_000,
+            FACEBOOK: 5_000,
+          },
+        },
+      }),
+    );
+    render(<BrandOverviewSection />);
+    await waitFor(() => expect(screen.getByText("Videos")).toBeInTheDocument());
+    // Views tile shows its FB chip; the FB-less videos/audience tiles don't.
+    expect(screen.getByLabelText("Facebook 5.0K")).toBeInTheDocument();
+    expect(screen.getAllByLabelText(/^Facebook/)).toHaveLength(1);
   });
 
   it("renders NO CPM tile — CPM lives in the payout calculations (owner)", async () => {

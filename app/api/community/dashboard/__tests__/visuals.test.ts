@@ -97,7 +97,7 @@ function platformPost(opts: {
   views?: number;
   likes?: number;
   comments?: number;
-  platform?: "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+  platform?: "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK";
   postedAt?: Date;
   pay?: number | null;
   uvId?: string | null;
@@ -226,7 +226,7 @@ describe("GET /api/community/dashboard · empty community", () => {
     // content (13–15): donut + histogram are present-but-zeroed.
     expect(body.content.topVideos).toEqual([]);
     expect(body.content.platformViews.map((s: { platform: string }) => s.platform)).toEqual(
-      ["INSTAGRAM", "TIKTOK", "YOUTUBE"],
+      ["INSTAGRAM", "TIKTOK", "YOUTUBE", "FACEBOOK"],
     );
     expect(body.content.platformViews.every((s: { views: number }) => s.views === 0)).toBe(
       true,
@@ -671,6 +671,58 @@ describe("GET /api/community/dashboard · 16 visuals (populated)", () => {
     );
     // Rounded percentages sum to ~100.
     expect(Math.abs(pctSum - 100)).toBeLessThanOrEqual(1);
+  });
+
+  it("FACEBOOK end-to-end: an FB post's views land in views-by-platform, the donut and the top-video platform (hand-checked)", async () => {
+    // Override the universe: Alice has one FACEBOOK post (3k) + one IG post (1k).
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      platformPost({
+        userId: "alice",
+        views: 3_000,
+        platform: "FACEBOOK",
+        postedAt: daysAgo(2),
+        mediaUrl: "https://cdn/fb1.jpg",
+        caption: "Alice FB",
+        postId: "alice-fb-1",
+      }),
+      platformPost({
+        userId: "alice",
+        views: 1_000,
+        platform: "INSTAGRAM",
+        postedAt: daysAgo(3),
+        mediaUrl: "https://cdn/ig2.jpg",
+        caption: "Alice IG",
+        postId: "alice-ig-2",
+      }),
+    ]);
+
+    const res = await GET(req());
+    const body = await res.json();
+    expect(res.status).toBe(200);
+
+    // Trends (1): the FB post stacks under its own FACEBOOK key on its day.
+    const fbDay = body.trends.viewsByPlatform.find(
+      (p: { date: string }) => p.date === dayKey(daysAgo(2)),
+    );
+    expect(fbDay).toMatchObject({ FACEBOOK: 3_000, total: 3_000 });
+
+    // Content (14): the donut carries an FB slice — 3k of 4k total = 75%.
+    const byPlatform = Object.fromEntries(
+      body.content.platformViews.map((s: { platform: string }) => [s.platform, s]),
+    );
+    expect(byPlatform.FACEBOOK).toMatchObject({ views: 3_000, videos: 1, pct: 75 });
+    expect(byPlatform.INSTAGRAM).toMatchObject({ views: 1_000, pct: 25 });
+
+    // Content (13): the FB post ranks first and keeps its FACEBOOK
+    // discriminator (the row/grid platform chips key off it).
+    expect(body.content.topVideos[0]).toMatchObject({
+      platformPostId: "alice-fb-1",
+      platform: "FACEBOOK",
+      views: 3_000,
+    });
+
+    // Hero: FB reach counts toward the total like any platform.
+    expect(body.hero.totalViews).toBe(4_000);
   });
 
   it("content 15 (view distribution): posts bucketed by viewCount", async () => {

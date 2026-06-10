@@ -45,6 +45,7 @@ export const PLATFORM_COLORS: Record<DashboardPlatform, string> = {
   INSTAGRAM: "var(--chart-instagram)",
   TIKTOK: "var(--chart-tiktok)",
   YOUTUBE: "var(--chart-youtube)",
+  FACEBOOK: "var(--chart-facebook)",
 } as const;
 
 /** Human labels for the platform discriminator. */
@@ -52,6 +53,7 @@ export const PLATFORM_LABELS: Record<DashboardPlatform, string> = {
   INSTAGRAM: "Instagram",
   TIKTOK: "TikTok",
   YOUTUBE: "YouTube",
+  FACEBOOK: "Facebook",
 } as const;
 
 /** Stable platform render order (legends, stacks, donuts). */
@@ -59,6 +61,7 @@ export const PLATFORM_ORDER: readonly DashboardPlatform[] = [
   "INSTAGRAM",
   "TIKTOK",
   "YOUTUBE",
+  "FACEBOOK",
 ];
 
 /**

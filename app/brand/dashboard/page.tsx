@@ -220,23 +220,26 @@ export default function BrandDashboardPage() {
         </div>
       </div>
 
-      {/* Range-filterable OVERVIEW band (replaces the fixed all-time
-          HeroKpiRow on the BRAND page only — community hero untouched).
-          Owns its own /api/brand/overview fetch + the "All time · Day · Week ·
-          Month · Cycle ▾ · Custom" selector; tiles (Videos · Views · Audience ·
-          Payouts · CPM) carry per-platform IG/TT/YT chips and the CPM
-          recomputes from the RANGED paid ÷ views (owner: "make them ALL
-          changeable by time: days, weeks, months, custom, CYCLES"). */}
-      <BrandOverviewSection />
+      {/* OVERVIEW band: the range-filterable hero tiles + the cost-per-download
+          strip, grouped at the section's internal rhythm (space-y-4) so the CPD
+          tile reads as the band's full-width summary row instead of an orphan
+          band floating between Overview and the charts.
 
-      {/* Cost-per-download tile — Total Paid ÷ downloads for the period being
-          viewed. BOTH sides are summed over the SAME calendar months the active
-          30d/90d window covers (paid + downloads per calendar month, server-
-          computed), so the ratio is period-coherent — not trailing-day paid over
-          calendar-month downloads. Brand-scoped; the tile reads its own paid +
-          downloads from /api/brand/monthly-downloads. Graceful "—" / "add
-          downloads" when none entered. */}
-      <CostPerDownloadTile window={window} />
+          - BrandOverviewSection (replaces the fixed all-time HeroKpiRow on the
+            BRAND page only — community hero untouched) owns its own
+            /api/brand/overview fetch + the "All time · Day · Week · Month ·
+            Cycle ▾ · Custom" selector; tiles (Videos · Views · Audience ·
+            Payouts) carry per-platform IG/TT/YT (+FB when non-zero) chips.
+          - CostPerDownloadTile — Total Paid ÷ downloads for the period being
+            viewed. BOTH sides are summed over the SAME calendar months the
+            active 30d/90d window covers (paid + downloads per calendar month,
+            server-computed), so the ratio is period-coherent. Brand-scoped;
+            reads its own paid + downloads from /api/brand/monthly-downloads.
+            Graceful "—" / "add downloads" when none entered. */}
+      <div className="space-y-4">
+        <BrandOverviewSection />
+        <CostPerDownloadTile window={window} />
+      </div>
 
       {/* The 16 visuals — lazy recharts bundle. The 30d/90d toggle lives on the
           Trends heading inside this module (it scopes the trend series only). */}
