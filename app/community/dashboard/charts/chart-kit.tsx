@@ -396,6 +396,12 @@ interface DonutProps {
   centerLabel: string;
   /** Tooltip value formatter. Defaults to compact integer. */
   valueFormatter?: (n: number) => string;
+  /**
+   * Hide the built-in side legend (the donut then takes the full width).
+   * Callers that need a different legend layout — e.g. the creator-share
+   * cards' two-column dot legend — render their own beside/below the donut.
+   */
+  hideLegend?: boolean;
 }
 
 /**
@@ -408,6 +414,7 @@ export function Donut({
   centerValue,
   centerLabel,
   valueFormatter = fmtCompact,
+  hideLegend = false,
 }: DonutProps) {
   const total = slices.reduce((sum, s) => sum + Math.max(0, s.value), 0);
 
@@ -448,29 +455,31 @@ export function Donut({
           </span>
         </div>
       </div>
-      <ul className="w-[42%] max-w-[180px] space-y-2.5">
-        {slices.map((s) => {
-          const pct = total > 0 ? Math.round((s.value / total) * 100) : 0;
-          return (
-            <li key={s.id} className="flex items-center gap-2 text-sm">
-              <span
-                aria-hidden
-                className="h-2.5 w-2.5 shrink-0 rounded-sm"
-                style={{ background: s.color }}
-              />
-              <span className="min-w-0 flex-1 truncate text-themed-muted">
-                {s.label}
-              </span>
-              <span className="nums font-semibold text-themed">
-                {valueFormatter(s.value)}
-              </span>
-              <span className="nums w-9 text-right text-xs text-themed-dim">
-                {pct}%
-              </span>
-            </li>
-          );
-        })}
-      </ul>
+      {!hideLegend && (
+        <ul className="w-[42%] max-w-[180px] space-y-2.5">
+          {slices.map((s) => {
+            const pct = total > 0 ? Math.round((s.value / total) * 100) : 0;
+            return (
+              <li key={s.id} className="flex items-center gap-2 text-sm">
+                <span
+                  aria-hidden
+                  className="h-2.5 w-2.5 shrink-0 rounded-sm"
+                  style={{ background: s.color }}
+                />
+                <span className="min-w-0 flex-1 truncate text-themed-muted">
+                  {s.label}
+                </span>
+                <span className="nums font-semibold text-themed">
+                  {valueFormatter(s.value)}
+                </span>
+                <span className="nums w-9 text-right text-xs text-themed-dim">
+                  {pct}%
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 }
