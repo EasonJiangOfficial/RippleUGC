@@ -80,7 +80,10 @@ export async function GET(_req: NextRequest, { params }: Params) {
     where: { id, userId: userId! },
     include: {
       brand: {
-        select: { id: true, brandName: true, name: true },
+        // brandColors: the sponsoring brand's theme JSON — the creator-facing
+        // campaign page re-skins itself with the brand's colors (Ripple logo
+        // kept). Colors only; validated client-side via parseBrandThemeColors.
+        select: { id: true, brandName: true, name: true, brandColors: true },
       },
       connectedAccounts: {
         select: {

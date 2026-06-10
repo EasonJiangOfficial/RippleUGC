@@ -2,104 +2,18 @@
 
 import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
-
-interface BrandColors {
-  primary?: string;
-  secondary?: string;
-  /** Optional custom page background. null/undefined = default theme bg. */
-  background?: string | null;
-}
-
-function parseHex(hex: string): [number, number, number] | null {
-  const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex.trim());
-  if (!m) return null;
-  return [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)];
-}
-
-function isValidHex(hex: string | null | undefined): hex is string {
-  return typeof hex === "string" && parseHex(hex) !== null;
-}
-
-/** WCAG relative luminance (0 = black … 1 = white). */
-function luminance(hex: string): number {
-  const rgb = parseHex(hex);
-  if (!rgb) return 1;
-  const [r, g, b] = rgb.map((c) => {
-    const s = c / 255;
-    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
-  });
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
+import { BrandThemeStyle } from "@/components/brand/BrandThemeStyle";
+import type { BrandThemeColors } from "@/lib/brand-theme";
 
 /**
- * Build CSS variable overrides for a custom page background that keep text and
- * surfaces readable. Picks light text + translucent-white cards on dark
- * backgrounds, dark text + light cards on light backgrounds.
- */
-function backgroundCss(bg: string): string {
-  const dark = luminance(bg) < 0.45;
-  const fg = dark ? "#f4f4f5" : "#111111";
-  const textMuted = dark ? "#a1a1aa" : "#52525b";
-  const textDim = dark ? "#8a8a93" : "#71717a";
-  const surface = dark ? "rgba(255,255,255,0.07)" : "rgba(255,255,255,0.85)";
-  const surfaceSecondary = dark
-    ? "rgba(255,255,255,0.04)"
-    : "rgba(255,255,255,0.6)";
-  const surfaceHover = dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.05)";
-  const border = dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.1)";
-  const glassBg = dark ? "rgba(255,255,255,0.05)" : "rgba(255,255,255,0.7)";
-  const glassHover = dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.04)";
-  const inputBg = dark ? "rgba(255,255,255,0.06)" : "rgba(255,255,255,0.9)";
-  const inputBorder = dark ? "rgba(255,255,255,0.14)" : "rgba(0,0,0,0.12)";
-  const inputText = dark ? "#f4f4f5" : "#111111";
-  const inputPlaceholder = dark ? "#71717a" : "#9ca3af";
-
-  return `
-    :root, .light, .dark {
-      --background: ${bg};
-      --foreground: ${fg};
-      --surface: ${surface};
-      --surface-secondary: ${surfaceSecondary};
-      --surface-hover: ${surfaceHover};
-      --glass-bg: ${glassBg};
-      --glass-border: ${border};
-      --glass-hover: ${glassHover};
-      --glass-text: ${fg};
-      --glass-text-muted: ${textMuted};
-      --glass-text-dim: ${textDim};
-      --input-bg: ${inputBg};
-      --input-border: ${inputBorder};
-      --input-text: ${inputText};
-      --input-placeholder: ${inputPlaceholder};
-    }
-    body { background-color: ${bg}; color: ${fg}; }
-  `;
-}
-
-function rgbString(hex: string): string {
-  const rgb = parseHex(hex);
-  return rgb ? `${rgb[0]} ${rgb[1]} ${rgb[2]}` : "59 130 246";
-}
-
-function darken(hex: string, factor = 0.88): string {
-  const rgb = parseHex(hex);
-  if (!rgb) return hex;
-  const hx = (n: number) => Math.round(n * factor).toString(16).padStart(2, "0");
-  return `#${hx(rgb[0])}${hx(rgb[1])}${hx(rgb[2])}`;
-}
-
-function lighten(hex: string, factor = 1.15): string {
-  const rgb = parseHex(hex);
-  if (!rgb) return hex;
-  const hx = (n: number) =>
-    Math.min(255, Math.round(n * factor)).toString(16).padStart(2, "0");
-  return `#${hx(rgb[0])}${hx(rgb[1])}${hx(rgb[2])}`;
-}
-
-/**
- * Injects CSS overrides so brand users see their custom primary color
- * everywhere blue is used. Overrides both CSS variables (design system) and
- * hardcoded Tailwind `blue-*` utility classes (titles, icons, backgrounds).
+ * SESSION-driven brand theming for the brand/community portals (mounted in
+ * `app/brand/layout.tsx` + `app/community/layout.tsx`): brand users see their
+ * custom primary color everywhere blue is used, plus an optional custom page
+ * background. The CSS generation lives in `lib/brand-theme.ts` and is
+ * rendered through the prop-driven `BrandThemeStyle` — the SAME mount used on
+ * creator-facing brand surfaces (sponsored campaign page, community member
+ * view), which apply the theme WITHOUT the sidebar logo swap. The logo swap
+ * is a separate, session-gated concern in `components/layout/Sidebar.tsx`.
  *
  * Listens for `brand-colors-updated` window events so settings page saves
  * apply instantly without a page refresh.
@@ -109,7 +23,7 @@ export const BrandThemeInjector = () => {
   const role = (session?.user as { role?: string })?.role;
   const isBrand = role === "BRAND";
 
-  const [colors, setColors] = useState<BrandColors | null>(null);
+  const [colors, setColors] = useState<BrandThemeColors | null>(null);
 
   useEffect(() => {
     if (!isBrand) {
@@ -122,7 +36,7 @@ export const BrandThemeInjector = () => {
         .then((r) => (r.ok ? r.json() : null))
         .then((data) => {
           if (data?.brandColors) {
-            setColors(data.brandColors as BrandColors);
+            setColors(data.brandColors as BrandThemeColors);
           }
         })
         .catch(() => {});
@@ -135,103 +49,7 @@ export const BrandThemeInjector = () => {
     return () => window.removeEventListener("brand-colors-updated", handler);
   }, [isBrand]);
 
-  if (!isBrand || !colors) return null;
+  if (!isBrand) return null;
 
-  const blocks: string[] = [];
-
-  if (colors.primary) {
-    blocks.push(primaryColorCss(colors.primary));
-  }
-  if (isValidHex(colors.background)) {
-    blocks.push(backgroundCss(colors.background));
-  }
-
-  if (blocks.length === 0) return null;
-
-  return <style dangerouslySetInnerHTML={{ __html: blocks.join("\n") }} />;
+  return <BrandThemeStyle colors={colors} />;
 };
-
-/** CSS overrides remapping the design system's blue accents to the brand color. */
-function primaryColorCss(primary: string): string {
-  const primaryHover = darken(primary, 0.88);
-  const primaryLight = lighten(primary, 1.15); // used for dark:text-blue-400 equivalent
-  const rgb = rgbString(primary); // space-separated RGB for opacity modifiers
-  // Readable text ON the primary color: dark ink on light brand colors (e.g. a
-  // cream/beige primary), white on dark ones. Buttons that fill with
-  // --color-primary use this instead of hardcoded white (which is unreadable
-  // on a light brand color). WCAG ~0.6 luminance is the cream/white threshold.
-  const primaryFg = luminance(primary) > 0.6 ? "#1a1a1a" : "#ffffff";
-
-  return `
-    /* Override design-system CSS variables */
-    :root, .dark:root, .dark {
-      --color-primary: ${primary};
-      --color-primary-hover: ${primaryHover};
-      --color-primary-foreground: ${primaryFg};
-    }
-
-    /* Override Tailwind blue utilities — brand portal only, so safe to apply globally */
-    .text-blue-300, .text-blue-400, .text-blue-500,
-    .text-blue-600, .text-blue-700 {
-      color: ${primary} !important;
-    }
-    .dark .dark\\:text-blue-300,
-    .dark .dark\\:text-blue-400,
-    .dark .dark\\:text-blue-500 {
-      color: ${primaryLight} !important;
-    }
-    .hover\\:text-blue-500:hover, .hover\\:text-blue-400:hover,
-    .hover\\:text-blue-600:hover, .hover\\:text-blue-300:hover {
-      color: ${primaryLight} !important;
-    }
-
-    .bg-blue-500, .bg-blue-600, .bg-blue-700 {
-      background-color: ${primary} !important;
-    }
-    .hover\\:bg-blue-500:hover, .hover\\:bg-blue-600:hover,
-    .hover\\:bg-blue-700:hover {
-      background-color: ${primaryHover} !important;
-    }
-    /* Opacity variants — Tailwind compiles these with space-separated RGB */
-    .bg-blue-500\\/5, .bg-blue-600\\/5 {
-      background-color: rgb(${rgb} / 0.05) !important;
-    }
-    .bg-blue-500\\/10, .bg-blue-600\\/10, .bg-blue-400\\/10 {
-      background-color: rgb(${rgb} / 0.1) !important;
-    }
-    .bg-blue-500\\/20, .bg-blue-600\\/20 {
-      background-color: rgb(${rgb} / 0.2) !important;
-    }
-    .bg-blue-500\\/30, .bg-blue-600\\/30 {
-      background-color: rgb(${rgb} / 0.3) !important;
-    }
-    .hover\\:bg-blue-500\\/10:hover, .hover\\:bg-blue-600\\/10:hover {
-      background-color: rgb(${rgb} / 0.15) !important;
-    }
-
-    .border-blue-400, .border-blue-500, .border-blue-600 {
-      border-color: ${primary} !important;
-    }
-    .border-blue-500\\/10, .border-blue-500\\/20, .border-blue-500\\/30,
-    .border-blue-600\\/20, .border-blue-600\\/30 {
-      border-color: rgb(${rgb} / 0.3) !important;
-    }
-
-    .ring-blue-500, .ring-blue-600, .focus\\:ring-blue-500:focus {
-      --tw-ring-color: ${primary} !important;
-    }
-    .focus\\:ring-blue-500\\/20:focus {
-      --tw-ring-color: rgb(${rgb} / 0.2) !important;
-    }
-
-    /* Gradient overrides (from-blue-* / to-blue-*) used on some brand buttons */
-    .from-blue-500, .from-blue-600 {
-      --tw-gradient-from: ${primary} var(--tw-gradient-from-position) !important;
-      --tw-gradient-to: rgb(${rgb} / 0) var(--tw-gradient-to-position) !important;
-      --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to) !important;
-    }
-    .to-blue-500, .to-blue-600 {
-      --tw-gradient-to: ${primary} var(--tw-gradient-to-position) !important;
-    }
-  `;
-}

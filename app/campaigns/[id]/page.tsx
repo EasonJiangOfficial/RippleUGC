@@ -16,6 +16,8 @@ import {
   creatorMatchPanelEndpoints,
 } from "@/components/campaigns/ManualMatchPanel";
 import { DocumentList } from "@/components/brand/DocumentList";
+import { BrandThemeStyle } from "@/components/brand/BrandThemeStyle";
+import { parseBrandThemeColors } from "@/lib/brand-theme";
 import { PayoutInfoCard } from "@/components/creator/PayoutInfoCard";
 import { CampaignLeaderboard } from "@/components/campaigns/CampaignLeaderboard";
 import { CampaignCreatorLeaderboard } from "@/components/campaigns/CampaignCreatorLeaderboard";
@@ -126,7 +128,13 @@ interface Campaign {
   color: string | null;
   description: string | null;
   brandId: string | null;
-  brand?: { id: string; brandName: string | null; name: string | null } | null;
+  brand?: {
+    id: string;
+    brandName: string | null;
+    name: string | null;
+    /** Sponsoring brand's theme JSON (raw — validated via parseBrandThemeColors). */
+    brandColors?: unknown;
+  } | null;
   createdAt: string;
   paymentPerVideo: number | null;
   basePayMinViews: number;
@@ -1411,9 +1419,18 @@ export default function CampaignDetailPage() {
   const hasGraphData = graphEntries.length > 0;
   const chartData = hasGraphData ? buildChartData(graphEntries, timeRange, chartPlatform) : (hasPosts ? buildChartData([], timeRange, chartPlatform) : buildPlaceholderData());
   const accentColor = campaign.color ?? "#2563eb";
+  // Sponsoring brand's theme (brand campaigns only; null when the brand has no
+  // usable theme → page renders exactly as before). Colors ONLY — the sidebar
+  // keeps the RIPPLE logo, unlike the brand login experience.
+  const brandTheme = campaign.brandId
+    ? parseBrandThemeColors(campaign.brand?.brandColors)
+    : null;
 
   return (
     <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
+      {/* Brand theme mount — scoped to this page's lifetime; unmounting on
+          navigation restores the default Ripple styling. */}
+      <BrandThemeStyle colors={brandTheme} />
       {/* Header */}
       <div>
         <Link href="/campaigns" className="inline-flex items-center gap-1.5 text-sm text-themed-dim hover:text-themed-muted transition-colors mb-4">

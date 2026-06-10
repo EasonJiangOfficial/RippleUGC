@@ -21,6 +21,8 @@ Confetti → app/dashboard/page.tsx
 VideoLinks → app/campaigns/[id]/page.tsx, app/finances/page.tsx, PostCard (internal)
 DateTimePicker → app/campaigns/[id]/page.tsx, app/posts/[id]/page.tsx, app/finances/page.tsx, BatchDriveModal (internal)
 PlatformIcon (TikTokIcon, InstagramIcon) → app/dashboard/page.tsx, app/campaigns/page.tsx, app/engagement/page.tsx, app/admin/page.tsx, app/posts/create/page.tsx
+BrandThemeInjector → app/brand/layout.tsx, app/community/layout.tsx (session-driven portal theming; logo swap is separate, in Sidebar)
+BrandThemeStyle → app/campaigns/[id]/page.tsx (brand-sponsored only), app/community-view/[communityId]/MemberLeaderboardClient.tsx, BrandThemeInjector (internal) — prop-driven theme-only mount, Ripple logo kept; CSS generation in lib/brand-theme.ts
 
 ## Help Widget Components
 HelpWidget → components/help/HelpWidget.tsx (all authenticated pages via AppLayout)

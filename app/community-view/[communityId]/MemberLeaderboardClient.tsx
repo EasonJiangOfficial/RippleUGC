@@ -17,6 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
+import { BrandThemeStyle } from "@/components/brand/BrandThemeStyle";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Trophy,
@@ -464,6 +465,11 @@ export function MemberLeaderboardClient({
 
   return (
     <div className="space-y-10 animate-in fade-in slide-in-from-bottom-4 duration-500 max-w-6xl mx-auto">
+      {/* Community brand theme (colors only — the sidebar keeps the RIPPLE
+          logo, unlike the community-leader login). Scoped to this page's
+          lifetime: unmounting on navigation restores the default styling.
+          `?? null` tolerates cached/older payloads without the field. */}
+      <BrandThemeStyle colors={data.theme ?? null} />
       {/* Header */}
       <div>
         <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-blue-600 dark:text-blue-400">
