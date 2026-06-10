@@ -306,7 +306,11 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
   const userImage = impersonating
     ? impersonatedImage
     : actingTarget
-      ? avatarUrl ?? actingTarget.image
+      ? // Act-as: the status payload's image is authoritative for the TARGET.
+        // avatarUrl was fetched on mount and may still be the REAL admin's
+        // picture (the profile fetch doesn't re-run when the act-as status
+        // resolves) — never let it win over the target's identity.
+        actingTarget.image
       : avatarUrl ?? session?.user?.image ?? null;
   const initials = userName
     .split(" ")
