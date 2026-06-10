@@ -38,6 +38,7 @@ import {
   scrapeInstagramViaRapidApi,
   scrapeInstagramViaWebApi,
 } from "@/lib/scrape/instagram-inspiration";
+import { Looter2BudgetExhaustedError } from "@/lib/scrape/looter2-budget";
 import { scrapeTikTokInspiration } from "@/lib/scrape/tiktok-inspiration";
 import type { InspirationVideoData } from "@/lib/scrape/instagram-inspiration";
 import { mirrorThumbnails } from "@/lib/inspiration/thumbnail-mirror";
@@ -93,9 +94,17 @@ async function scrapeInstagramForSync(
     );
     errors.push("RapidAPI: skipped (no RAPIDAPI_KEY configured)");
   } else {
-    // 1) RapidAPI (paid, canonical view counts).
+    // 1) RapidAPI (paid, canonical view counts). The daily-sync path is a
+    // deferrable batch job, so it runs at the "bulk" budget tier — blocked
+    // at 80% of the looter2 daily call budget to reserve headroom for
+    // user-triggered scrapes.
     try {
-      scraped = await scrapeInstagramViaRapidApi(username, videoLimit);
+      scraped = await scrapeInstagramViaRapidApi(
+        username,
+        videoLimit,
+        undefined,
+        "bulk",
+      );
       if (!hasResults(scraped)) {
         errors.push("RapidAPI: returned 0 videos");
         console.warn(
@@ -103,6 +112,11 @@ async function scrapeInstagramForSync(
         );
       }
     } catch (rapidErr: unknown) {
+      // Daily budget exhausted: rethrow IMMEDIATELY (skip the web-API
+      // fallback). This is not a creator-level failure — the worker loop
+      // must see the typed error and stop the tick instead of re-checking
+      // the gate once per remaining creator.
+      if (rapidErr instanceof Looter2BudgetExhaustedError) throw rapidErr;
       const rapidMsg =
         rapidErr instanceof Error ? rapidErr.message : String(rapidErr);
       errors.push(`RapidAPI: ${rapidMsg}`);
@@ -200,8 +214,12 @@ export function computeSyncCursor(
  * Pure data layer — does NOT enqueue BullMQ jobs. The caller (worker or
  * admin route) decides whether to push newVideoIds into the enrich queue.
  *
- * Always resolves — scrape failures are caught and surfaced via `error`
- * so the caller's outer loop never has to wrap this in try/catch.
+ * Resolves on every scrape failure (caught and surfaced via `error`) with
+ * ONE deliberate exception: {@link Looter2BudgetExhaustedError} is rethrown
+ * untouched. The daily looter2 budget running out is not a creator-level
+ * failure — no scrapeError is written (the creator is fine), and the worker
+ * loop catches the typed error to stop the whole tick instead of burning a
+ * gate check per remaining creator.
  */
 export async function syncCreator(
   creatorId: string,
@@ -294,6 +312,8 @@ export async function syncCreator(
       };
     }
   } catch (err) {
+    // Budget exhaustion propagates to the worker loop — see the fn doc.
+    if (err instanceof Looter2BudgetExhaustedError) throw err;
     const errMsg = err instanceof Error ? err.message : String(err);
     console.error(
       `[popular-creator-sync] Scrape failed for @${creator.username} (${creator.platform}): ${errMsg}`,

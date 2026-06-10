@@ -51,6 +51,18 @@ vi.mock("child_process", () => ({
   execFile: (...args: unknown[]) => mockExecFile(...args),
 }));
 
+// The looter2 daily-budget gate (lib/scrape/looter2-budget.ts) reads today's
+// spend from Redis before every request. Pin Redis to "no spend recorded" so
+// these tests stay deterministic regardless of any local Redis state.
+vi.mock("@/lib/redis-pubsub", () => ({
+  getPublisher: () => ({
+    get: async () => null,
+    set: async () => "OK",
+    incrby: async () => 1,
+    expire: async () => 1,
+  }),
+}));
+
 // Stub global fetch (oEmbed path uses it).
 beforeEach(() => {
   vi.stubGlobal("fetch", mockFetch);

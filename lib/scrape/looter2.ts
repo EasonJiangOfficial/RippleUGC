@@ -58,6 +58,11 @@ import {
   meterRapidApiRequest,
   captureRapidApiHeaders,
 } from "@/lib/capacity/instrument";
+import {
+  ensureLooter2Budget,
+  Looter2BudgetExhaustedError,
+  type Looter2Tier,
+} from "./looter2-budget";
 
 /** The single canonical RapidAPI host string for this integration. */
 export const LOOTER2_HOST = "instagram-looter2.p.rapidapi.com";
@@ -81,20 +86,30 @@ function truncateForLog(value: unknown, maxLen = 200): string {
 }
 
 /**
- * Standard header bag for every looter2 request. Centralized so the
- * `host` string and `key` env var are read in exactly one place — any
- * future provider swap or env-var rename only touches here.
+ * Standard header bag for every looter2 request — THE single chokepoint
+ * every looter2 HTTP call passes through (this module's fetchers AND the
+ * discovery helpers in ./looter2-discovery.ts). Centralized so the `host`
+ * string, the `key` env var, the daily-budget gate, and capacity metering
+ * all live in exactly one place.
  *
- * Throws when `RAPIDAPI_KEY` is missing so callers can fall back
- * (instead of issuing an unauthenticated call that 401s).
+ * Order of operations:
+ *   1. RAPIDAPI_KEY presence — throws a plain Error when missing so callers
+ *      can fall back (instead of issuing an unauthenticated call that 401s).
+ *   2. Daily budget gate — throws {@link Looter2BudgetExhaustedError} when
+ *      `tier`'s share of today's call budget is spent (bulk blocks at 80%,
+ *      interactive at 100%; fail-open on Redis errors). See ./looter2-budget.
+ *   3. Capacity metering — counts one request (monthly + daily buckets).
+ *      Metered AFTER the gate so a blocked request never consumes budget.
+ *      Fire-and-forget, fail-open.
  */
-function looter2Headers(): Record<string, string> {
+export async function looter2RequestHeaders(
+  tier: Looter2Tier = "interactive",
+): Promise<Record<string, string>> {
   const key = process.env.RAPIDAPI_KEY;
   if (!key) {
     throw new Error("No RAPIDAPI_KEY configured for Instagram looter2.");
   }
-  // Capacity metering — count one request per header-build (the single
-  // chokepoint every looter2 call passes through). Fire-and-forget, fail-open.
+  await ensureLooter2Budget(tier);
   meterRapidApiRequest("rapidapi:instagram-looter2");
   return {
     "x-rapidapi-key": key,
@@ -161,7 +176,7 @@ function unwrapLooterResponse<T extends Record<string, unknown>>(
  */
 export async function resolveInstagramUserId(
   handle: string,
-  options: { forceRefresh?: boolean } = {},
+  options: { forceRefresh?: boolean; tier?: Looter2Tier } = {},
 ): Promise<string> {
   // Strip a leading "@" but keep the user-supplied casing for the
   // Prisma lookup — the project stores PublicCreator.username
@@ -194,7 +209,7 @@ export async function resolveInstagramUserId(
   // normalizes internally but IG's canonical form is lower-case, so
   // passing it explicitly avoids any chance of a mixed-case echo
   // confusing the username-match check below).
-  const headers = looter2Headers();
+  const headers = await looter2RequestHeaders(options.tier);
   let res: {
     data: Record<string, unknown>;
     status: number;
@@ -323,11 +338,16 @@ export async function resolveInstagramUserId(
  */
 export async function fetchLooter2Post(
   postUrl: string,
+  options: { tier?: Looter2Tier } = {},
 ): Promise<Record<string, unknown> | null> {
   let headers: Record<string, string>;
   try {
-    headers = looter2Headers();
-  } catch {
+    headers = await looter2RequestHeaders(options.tier);
+  } catch (err) {
+    // Budget exhaustion is the one "soft" failure that must surface as the
+    // typed error (callers' fallback chains catch it and degrade to
+    // oEmbed / yt-dlp); a missing key keeps the legacy null contract.
+    if (err instanceof Looter2BudgetExhaustedError) throw err;
     console.warn(
       `[Looter2 /post] RAPIDAPI_KEY not set — skipping (${postUrl})`,
     );
@@ -447,9 +467,9 @@ export interface LooterFeedPage {
 
 export async function fetchLooter2UserFeed(
   userId: string,
-  options: { count?: number; maxId?: string } = {},
+  options: { count?: number; maxId?: string; tier?: Looter2Tier } = {},
 ): Promise<LooterFeedPage> {
-  const headers = looter2Headers();
+  const headers = await looter2RequestHeaders(options.tier);
   const params: Record<string, string | number> = {
     id: userId,
     count: Math.max(1, Math.min(options.count ?? 50, 50)),
@@ -539,9 +559,9 @@ export async function fetchLooter2UserFeed(
  */
 export async function fetchLooter2Reels(
   userId: string,
-  options: { count?: number; maxId?: string } = {},
+  options: { count?: number; maxId?: string; tier?: Looter2Tier } = {},
 ): Promise<LooterFeedPage> {
-  const headers = looter2Headers();
+  const headers = await looter2RequestHeaders(options.tier);
   const params: Record<string, string | number> = {
     id: userId,
     count: Math.max(1, Math.min(options.count ?? 50, 50)),
