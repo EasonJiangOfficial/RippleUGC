@@ -147,22 +147,47 @@ export function projectedEarnings(
 }
 
 /**
- * Shift an instant back by `k` calendar months in UTC field space, clamping
- * the day-of-month to the target month's length (Mar 31 − 1mo → Feb 28/29).
+ * Shift an instant back by `k` calendar months in UTC field space, preserving
+ * the anchor's UTC time-of-day. The anchor is the client-supplied projStart —
+ * the exact instant of the USER's local startOfMonth/startOfYear — so a
+ * field-preserving shift keeps every shifted boundary on the user's previous
+ * local period boundary (e.g. anchor 2026-06-01T04:00:00Z for a UTC-4 user
+ * → previous month starts 2026-05-01T04:00:00Z), letting trailing windows
+ * tile the user's calendar months/years.
+ *
+ * Day-of-month mapping: preserved, EXCEPT when the anchor sits on the LAST
+ * day of its UTC month — then the result takes the last day of the target
+ * month. Positive-UTC-offset users depend on this: their local month start
+ * falls on the last UTC day of the *previous* month (local Jul 1 00:00 in
+ * UTC+10 = Jun 30 14:00Z), and the previous local boundary is May 31
+ * 14:00Z — the last day of May, NOT "day 30". Plain min-clamping (the old
+ * behavior) put boundaries up to 3 local days off (Feb 28 → Jan 28).
+ * Non-boundary inputs that still overflow (day 30 → February) clamp to the
+ * target month's length.
  *
  * Deliberately NOT date-fns `sub`: date-fns shifts calendar fields in the
  * RUNTIME's local timezone, so the same anchor would produce different
  * trailing windows on differently-configured servers. UTC field math is
- * deterministic everywhere. For users in positive-UTC-offset timezones a
- * month boundary can land up to one local day off — acceptable for a
+ * deterministic everywhere.
+ *
+ * The ONE remaining approximation: a DST transition between the anchor and a
+ * shifted boundary moves the user's wall-clock boundary by the DST delta
+ * (typically 1h) — e.g. a June 04:00Z anchor (EDT, UTC-4) shifted to March
+ * lands at 04:00Z while local midnight in EST is 05:00Z. Acceptable for a
  * display-only trailing ratio (documented trade-off).
  */
 function shiftMonthsUtc(d: Date, k: number): Date {
   const total = d.getUTCFullYear() * 12 + d.getUTCMonth() - k;
   const year = Math.floor(total / 12);
   const month = total - year * 12;
+  const daysInSource = new Date(
+    Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0),
+  ).getUTCDate();
   const daysInTarget = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-  const day = Math.min(d.getUTCDate(), daysInTarget);
+  const day =
+    d.getUTCDate() === daysInSource
+      ? daysInTarget
+      : Math.min(d.getUTCDate(), daysInTarget);
   return new Date(
     Date.UTC(
       year,
@@ -181,13 +206,17 @@ function shiftMonthsUtc(d: Date, k: number): Date {
  * `anchor` (the currently-selected period), most recent first.
  *
  * month/year shift by UTC calendar months (a trailing "month" of a March
- * anchor is all of February — 28/29 days, not 31) via shiftMonthsUtc above.
+ * anchor is all of February — 28/29 days, not 31) via shiftMonthsUtc above,
+ * which preserves the anchor's UTC time-of-day so the windows tile the
+ * USER's calendar months/years (anchor.start is the client-supplied local
+ * period-start instant; see shiftMonthsUtc for the lone DST caveat).
  * day/week shift by exact 24h multiples; `custom` shifts by the anchor
  * window's exact millisecond length — contiguous, equal-length,
  * non-overlapping windows back from the start.
  *
  * Every returned window ends 1ms before the next one starts (the same
- * end-of-period convention as the anchor).
+ * end-of-period convention as the anchor), so [prevStart, start) chains
+ * tile contiguously back from anchor.start.
  */
 export function trailingPeriods(
   granularity: ProjectionGranularity,

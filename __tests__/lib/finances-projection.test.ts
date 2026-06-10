@@ -6,8 +6,11 @@
  * Covers: period day counts (incl. DST-ish offsets and the end-of-day −1ms
  * convention), campaign-existence proration (partial periods), the
  * dailyVideos × days × basePay formula, override-adjusted base pay (Decimal
- * passthrough), trailing-period generation per granularity, attainment
- * clamping, the zero-history fallback, and multi-brand composition.
+ * passthrough), trailing-period generation per granularity — including
+ * non-UTC-midnight anchors that must tile the USER's local calendar
+ * months/years (the client sends projStart as the user's local period-start
+ * instant) — attainment clamping, the zero-history fallback, and multi-brand
+ * composition.
  */
 import { describe, it, expect } from "vitest";
 import { Prisma } from "@prisma/client";
@@ -289,6 +292,161 @@ describe("trailingPeriods", () => {
     expect(
       trailingPeriods("month", win("2026-06-01", "2026-06-30"), 5),
     ).toHaveLength(5);
+  });
+});
+
+// ── trailingPeriods — non-UTC-midnight anchors (user-local calendar tiling) ──
+//
+// The client sends projStart as the EXACT instant of the user's local
+// startOfMonth / startOfYear. Trailing windows must preserve that instant's
+// UTC time-of-day AND local-boundary day so each window is the user's
+// previous calendar period — not a UTC-floored or day-clamped approximation.
+// Every boundary below is hand-computed for a fixed offset.
+
+describe("trailingPeriods — user-local (non-UTC-midnight) anchors", () => {
+  /** Index of the window containing instant `t`, or -1. */
+  const windowOf = (windows: PeriodWindow[], t: Date) =>
+    windows.findIndex(
+      (w) => w.start.getTime() <= t.getTime() && t.getTime() <= w.end.getTime(),
+    );
+
+  /** Windows must chain [prevStart, start) back from the anchor, gap-free. */
+  function expectContiguous(windows: PeriodWindow[], anchorStart: Date) {
+    expect(windows[0].end.getTime() + 1).toBe(anchorStart.getTime());
+    for (let i = 1; i < windows.length; i++) {
+      expect(windows[i].end.getTime() + 1).toBe(windows[i - 1].start.getTime());
+    }
+  }
+
+  it("month, T04:00Z anchor (UTC-4): trailing windows are the user's May/April/March", () => {
+    // User's June 2026 in UTC-4: [Jun 1 00:00 local, Jun 30 23:59:59.999 local]
+    // = [2026-06-01T04:00:00Z, 2026-07-01T03:59:59.999Z].
+    const anchor: PeriodWindow = {
+      start: D("2026-06-01T04:00:00.000Z"),
+      end: D("2026-07-01T03:59:59.999Z"),
+    };
+    const w = trailingPeriods("month", anchor);
+    expect(w[0].start.toISOString()).toBe("2026-05-01T04:00:00.000Z"); // local May 1
+    expect(w[0].end.toISOString()).toBe("2026-06-01T03:59:59.999Z");
+    expect(w[1].start.toISOString()).toBe("2026-04-01T04:00:00.000Z"); // local Apr 1
+    expect(w[2].start.toISOString()).toBe("2026-03-01T04:00:00.000Z"); // local Mar 1
+    expectContiguous(w, anchor.start);
+    expect(countPeriodDays(w[0].start, w[0].end)).toBe(31); // May
+    expect(countPeriodDays(w[1].start, w[1].end)).toBe(30); // April
+
+    // A post 1h AFTER the local May boundary (May 1 01:00 local =
+    // 2026-05-01T05:00:00Z) belongs to the May window, not April's.
+    expect(windowOf(w, D("2026-05-01T05:00:00.000Z"))).toBe(0);
+    // 1h BEFORE the boundary (Apr 30 23:00 local) is still April.
+    expect(windowOf(w, D("2026-05-01T03:00:00.000Z"))).toBe(1);
+  });
+
+  it("month, T20:00Z anchor (UTC+4, 30→31 edge): July anchor's June window starts May 31, not May 30", () => {
+    // User's July 2026 in UTC+4 starts local Jul 1 00:00 = 2026-06-30T20:00Z —
+    // the LAST UTC day of June. The previous local boundary (Jun 1 00:00
+    // local) is May 31 20:00Z: last day of 31-day May, NOT day-30-preserved.
+    const anchor: PeriodWindow = {
+      start: D("2026-06-30T20:00:00.000Z"),
+      end: D("2026-07-31T19:59:59.999Z"),
+    };
+    const w = trailingPeriods("month", anchor);
+    expect(w[0].start.toISOString()).toBe("2026-05-31T20:00:00.000Z"); // local Jun 1
+    expect(w[0].end.toISOString()).toBe("2026-06-30T19:59:59.999Z");
+    expect(w[1].start.toISOString()).toBe("2026-04-30T20:00:00.000Z"); // local May 1
+    expect(w[2].start.toISOString()).toBe("2026-03-31T20:00:00.000Z"); // local Apr 1
+    expectContiguous(w, anchor.start);
+    expect(countPeriodDays(w[0].start, w[0].end)).toBe(30); // user's June
+    expect(countPeriodDays(w[1].start, w[1].end)).toBe(31); // user's May
+
+    // A post 1h after the local June boundary (Jun 1 01:00 local =
+    // 2026-05-31T21:00:00Z) lands in the June window.
+    expect(windowOf(w, D("2026-05-31T21:00:00.000Z"))).toBe(0);
+    // A post on local May 31 14:00 (2026-05-31T10:00:00Z) is still MAY —
+    // the old day-clamped shift started "June" at May 30 20:00Z and
+    // mis-bucketed this post into June.
+    expect(windowOf(w, D("2026-05-31T10:00:00.000Z"))).toBe(1);
+  });
+
+  it("month, T20:00Z anchor (UTC+4, 31→30 edge): August anchor's July window starts Jun 30", () => {
+    // Local Aug 1 00:00 in UTC+4 = Jul 31 20:00Z (last day of 31-day July).
+    // Previous local boundary Jul 1 00:00 local = Jun 30 20:00Z (30-day June).
+    const anchor: PeriodWindow = {
+      start: D("2026-07-31T20:00:00.000Z"),
+      end: D("2026-08-31T19:59:59.999Z"),
+    };
+    const w = trailingPeriods("month", anchor);
+    expect(w[0].start.toISOString()).toBe("2026-06-30T20:00:00.000Z"); // local Jul 1
+    expect(w[1].start.toISOString()).toBe("2026-05-31T20:00:00.000Z"); // local Jun 1
+    expect(w[2].start.toISOString()).toBe("2026-04-30T20:00:00.000Z"); // local May 1
+    expectContiguous(w, anchor.start);
+    expect(countPeriodDays(w[0].start, w[0].end)).toBe(31); // user's July
+  });
+
+  it("month, T20:00Z anchor (UTC+4, February edge): March anchor's February window starts Jan 31", () => {
+    // Local Mar 1 2026 00:00 in UTC+4 = Feb 28 20:00Z (last day of non-leap
+    // Feb). Previous local boundary Feb 1 00:00 local = Jan 31 20:00Z —
+    // the old min(28, 31) clamp landed 3 local days off at Jan 28.
+    const anchor: PeriodWindow = {
+      start: D("2026-02-28T20:00:00.000Z"),
+      end: D("2026-03-31T19:59:59.999Z"),
+    };
+    const w = trailingPeriods("month", anchor);
+    expect(w[0].start.toISOString()).toBe("2026-01-31T20:00:00.000Z"); // local Feb 1
+    expect(w[1].start.toISOString()).toBe("2025-12-31T20:00:00.000Z"); // local Jan 1
+    expect(w[2].start.toISOString()).toBe("2025-11-30T20:00:00.000Z"); // local Dec 1
+    expectContiguous(w, anchor.start);
+    expect(countPeriodDays(w[0].start, w[0].end)).toBe(28); // user's February
+  });
+
+  it("month, T04:00Z January anchor: trailing months wrap the year (Jan→Dec)", () => {
+    // User's January 2026 in UTC-4 → trailing Dec/Nov/Oct 2025.
+    const anchor: PeriodWindow = {
+      start: D("2026-01-01T04:00:00.000Z"),
+      end: D("2026-02-01T03:59:59.999Z"),
+    };
+    const w = trailingPeriods("month", anchor);
+    expect(w[0].start.toISOString()).toBe("2025-12-01T04:00:00.000Z");
+    expect(w[1].start.toISOString()).toBe("2025-11-01T04:00:00.000Z");
+    expect(w[2].start.toISOString()).toBe("2025-10-01T04:00:00.000Z");
+    expectContiguous(w, anchor.start);
+  });
+
+  it("year, T04:00Z anchor (UTC-4): trailing windows are the user's 2025/2024/2023", () => {
+    // User's 2026 in UTC-4: starts 2026-01-01T04:00:00Z.
+    const anchor: PeriodWindow = {
+      start: D("2026-01-01T04:00:00.000Z"),
+      end: D("2027-01-01T03:59:59.999Z"),
+    };
+    const w = trailingPeriods("year", anchor);
+    expect(w[0].start.toISOString()).toBe("2025-01-01T04:00:00.000Z");
+    expect(w[0].end.toISOString()).toBe("2026-01-01T03:59:59.999Z");
+    expect(w[1].start.toISOString()).toBe("2024-01-01T04:00:00.000Z");
+    expect(w[2].start.toISOString()).toBe("2023-01-01T04:00:00.000Z");
+    expectContiguous(w, anchor.start);
+    // A post 1h after the user's 2025 New Year (Jan 1 01:00 local =
+    // 2025-01-01T05:00:00Z) lands in the 2025 window, not 2024's.
+    expect(windowOf(w, D("2025-01-01T05:00:00.000Z"))).toBe(0);
+    expect(windowOf(w, D("2025-01-01T03:00:00.000Z"))).toBe(1);
+  });
+
+  it("year, T20:00Z anchor (UTC+4, Jan→Dec edge): boundaries stay on Dec 31 20:00Z", () => {
+    // User's 2026 in UTC+4 starts local Jan 1 00:00 = 2025-12-31T20:00Z (last
+    // UTC day of December). Each trailing year boundary must stay on Dec 31
+    // 20:00Z of the prior year — the user's local New Year instant.
+    const anchor: PeriodWindow = {
+      start: D("2025-12-31T20:00:00.000Z"),
+      end: D("2026-12-31T19:59:59.999Z"),
+    };
+    const w = trailingPeriods("year", anchor);
+    expect(w[0].start.toISOString()).toBe("2024-12-31T20:00:00.000Z"); // local 2025
+    expect(w[1].start.toISOString()).toBe("2023-12-31T20:00:00.000Z"); // local 2024
+    expect(w[2].start.toISOString()).toBe("2022-12-31T20:00:00.000Z"); // local 2023
+    expectContiguous(w, anchor.start);
+    expect(countPeriodDays(w[0].start, w[0].end)).toBe(365); // user's 2025
+    expect(countPeriodDays(w[1].start, w[1].end)).toBe(366); // user's 2024 (leap)
+    // A post 1h after the user's 2025 New Year (2024-12-31T21:00:00Z) lands
+    // in the 2025 window.
+    expect(windowOf(w, D("2024-12-31T21:00:00.000Z"))).toBe(0);
   });
 });
 
