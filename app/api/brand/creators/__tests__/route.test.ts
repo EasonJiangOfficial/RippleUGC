@@ -210,6 +210,30 @@ describe("GET /api/brand/creators", () => {
     expect(paymentCall.where.brandId).toBe("brand-1");
   });
 
+  it("includes YOUTUBE in a creator's platforms in the list payload", async () => {
+    seedBrand();
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-A",
+        joinedAt: new Date(),
+        creator: { id: "creator-A", name: "A", email: "a@x", image: null },
+      },
+    ]);
+    // The connected-account select carries NO platform filter — a YouTube
+    // account (disconnectedAt null) must surface exactly like IG/TikTok.
+    mocks.prisma.connectedAccount.findMany.mockResolvedValue([
+      { userId: "creator-A", platform: "YOUTUBE", username: "alice_yt" },
+      { userId: "creator-A", platform: "TIKTOK", username: "alice_tt" },
+    ]);
+
+    const res = await GET(req());
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body.creators[0].platforms).toContain("YOUTUBE");
+    expect(body.creators[0].connectedAccountCount).toBe(2);
+  });
+
   it("returns unique platforms array per creator", async () => {
     seedBrand();
     mocks.prisma.brandMembership.findMany.mockResolvedValue([

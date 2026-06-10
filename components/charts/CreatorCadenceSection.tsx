@@ -33,7 +33,11 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from "recharts";
-import { TikTokIcon } from "@/components/ui/PlatformIcon";
+import {
+  TikTokIcon,
+  YouTubeIcon,
+  FacebookIcon,
+} from "@/components/ui/PlatformIcon";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { PostingCadenceCalendar } from "@/components/charts/PostingCadenceCalendar";
@@ -321,12 +325,22 @@ export function CreatorCadenceSection({ creatorId }: { creatorId: string }) {
                         <Video className="h-5 w-5 text-themed-dim" />
                       )}
                     </div>
+                    {/* Exhaustive platform glyphs — the old binary
+                        IG-else-TikTok branch rendered YouTube and Facebook
+                        posts with a TikTok icon. */}
                     <div className="flex items-center gap-1.5">
                       {v.platforms.map((p) =>
                         p === "INSTAGRAM" ? (
                           <Instagram
                             key={p}
                             className="h-4 w-4 text-[var(--color-instagram)]"
+                          />
+                        ) : p === "YOUTUBE" ? (
+                          <YouTubeIcon key={p} className="h-4 w-4" />
+                        ) : p === "FACEBOOK" ? (
+                          <FacebookIcon
+                            key={p}
+                            className="h-4 w-4 text-[#1877F2]"
                           />
                         ) : (
                           <TikTokIcon key={p} className="h-4 w-4 text-themed" />

@@ -303,3 +303,101 @@ describe("GET /api/brand/top-creators · pagination param", () => {
     expect(body.nextOffset).toBe(12);
   });
 });
+
+describe("GET /api/brand/top-creators · hand-computed fixture (scope + range END-TO-END)", () => {
+  /**
+   * A cross-brand fixture the prisma mock FILTERS with the route's actual
+   * where clause (brand pin + member ids + postedAt window + the
+   * markedIrrelevantAt-null lens), so the assertions prove the produced
+   * ranking — not just the shape of the query.
+   *
+   * brand-1 posts:            creator-a: 500 (Jun 5) + 300 (May 20) = 800
+   *                           creator-b: 400 (Jun 6) + 100 (Apr 1)  = 500
+   * brand-1 marked-irrelevant: creator-b: 1,000 (Jun 7) — must NOT count
+   * brand-2 (foreign) post:   creator-a: 9,999 (Jun 5) — must NEVER appear
+   */
+  const FIXTURE = [
+    { brandId: BRAND, userId: "creator-a", views: 500, postedAt: new Date("2026-06-05T12:00:00Z"), irrelevant: false },
+    { brandId: BRAND, userId: "creator-a", views: 300, postedAt: new Date("2026-05-20T12:00:00Z"), irrelevant: false },
+    { brandId: BRAND, userId: "creator-b", views: 400, postedAt: new Date("2026-06-06T12:00:00Z"), irrelevant: false },
+    { brandId: BRAND, userId: "creator-b", views: 100, postedAt: new Date("2026-04-01T12:00:00Z"), irrelevant: false },
+    { brandId: BRAND, userId: "creator-b", views: 1000, postedAt: new Date("2026-06-07T12:00:00Z"), irrelevant: true },
+    { brandId: "brand-2", userId: "creator-a", views: 9999, postedAt: new Date("2026-06-05T12:00:00Z"), irrelevant: false },
+  ];
+
+  beforeEach(() => {
+    mockPrisma.platformPost.findMany.mockImplementation(
+      async (args: {
+        where: {
+          connectedAccount: {
+            userId: { in: string[] };
+            campaign?: { brandId: string };
+          };
+          postedAt?: { gte?: Date; lte?: Date };
+          markedIrrelevantAt?: null;
+        };
+      }) => {
+        const w = args.where;
+        return FIXTURE.filter(
+          (p) =>
+            p.brandId === w.connectedAccount.campaign?.brandId &&
+            w.connectedAccount.userId.in.includes(p.userId) &&
+            (!w.postedAt?.gte || p.postedAt >= w.postedAt.gte) &&
+            (!w.postedAt?.lte || p.postedAt <= w.postedAt.lte) &&
+            // The brand lens pins markedIrrelevantAt: null — honor it.
+            (w.markedIrrelevantAt !== null || !p.irrelevant),
+        ).map((p) =>
+          makePost({ userId: p.userId, views: p.views, postedAt: p.postedAt }),
+        );
+      },
+    );
+  });
+
+  it("ranks THIS brand's creators by all-time views, excluding the foreign brand's post and the marked-irrelevant post", async () => {
+    const res = await GET(req("?range=all"));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(
+      body.creators.map((c: { creatorId: string; views: number; videos: number }) => ({
+        creatorId: c.creatorId,
+        views: c.views,
+        videos: c.videos,
+      })),
+    ).toEqual([
+      { creatorId: "creator-a", views: 800, videos: 2 }, // NOT 9,999 + 800
+      { creatorId: "creator-b", views: 500, videos: 2 }, // NOT + the 1,000 irrelevant
+    ]);
+    expect(body.total).toBe(2);
+  });
+
+  it("a FOREIGN brand session sees NOTHING (its lens matches none of brand-1's posts)", async () => {
+    // brand-3 shares the same creators but has no posts of its own.
+    mockRequireBrandSession.mockResolvedValue({
+      userId: "brand-3",
+      brandId: "brand-3",
+      teamRole: "OWNER" as const,
+      error: null,
+    });
+    const res = await GET(req("?range=all"));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.creators).toEqual([]);
+    expect(body.total).toBe(0);
+  });
+
+  it("a custom range keeps only the in-window posts (hand-computed June totals)", async () => {
+    const res = await GET(req("?range=custom&start=2026-06-01&end=2026-06-30"));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(
+      body.creators.map((c: { creatorId: string; views: number; videos: number }) => ({
+        creatorId: c.creatorId,
+        views: c.views,
+        videos: c.videos,
+      })),
+    ).toEqual([
+      { creatorId: "creator-a", views: 500, videos: 1 }, // May post out of window
+      { creatorId: "creator-b", views: 400, videos: 1 }, // April post out of window
+    ]);
+  });
+});

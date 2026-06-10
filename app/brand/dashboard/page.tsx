@@ -9,8 +9,10 @@
  *   → Hero KPI row (Creators · Videos · Views · Spent — visual 16, eager)
  *   → Trends · Creators · Campaigns · Content (the 16 visuals, lazy recharts)
  *   → the ONE combined creator leaderboard (shared CreatorLeaderboard: Top-5
- *     cards ↔ all-creators medal rows, metric-only — it replaced the separate
- *     Top Creators section and the bottom creators table)
+ *     cards ↔ all-creators medal rows, metric-only — it replaced the bottom
+ *     creators table)
+ *   → Top Videos + Top Creators side by side (range tabs, click-throughs to
+ *     the live post / the creator's platform profile)
  *
  * The chart sections are the SAME data-driven components the community dashboard
  * renders — imported directly from `app/community/dashboard/charts` (no chart
@@ -39,11 +41,14 @@ import type {
   ContentData,
   DashboardWindow,
   TopVideosPage,
+  TopCreatorsPage,
 } from "@/lib/community/dashboard-types";
 import { AlertNotificationStrip } from "@/components/alerts/AlertNotificationStrip";
 import { BrandOverviewSection } from "./BrandOverviewSection";
 import { BrandTopVideos } from "./BrandTopVideosSection";
 import type { FetchTopVideos } from "./BrandTopVideosSection";
+import { BrandTopCreators } from "./BrandTopCreatorsSection";
+import type { FetchTopCreators } from "./BrandTopCreatorsSection";
 import { CostPerDownloadTile } from "./CostPerDownloadTile";
 import { LatestPostsSection } from "./LatestPostsSection";
 
@@ -149,6 +154,28 @@ export default function BrandDashboardPage() {
       throw new Error(body.error ?? `HTTP ${res.status}`);
     }
     return (await res.json()) as TopVideosPage;
+  }, []);
+
+  // Top-Creators fetcher — same contract against the focused
+  // `/api/brand/top-creators` endpoint (brand-scoped server-side, #244).
+  // `limit=5` keeps the half-width card at the owner-requested top-5 page
+  // size; "Show more" appends the next five via the server cursor.
+  const fetchTopCreators = useCallback<FetchTopCreators>(async (args) => {
+    const params = new URLSearchParams({
+      range: args.range,
+      offset: String(args.offset),
+      limit: "5",
+    });
+    if (args.range === "custom") {
+      if (args.start) params.set("start", args.start);
+      if (args.end) params.set("end", args.end);
+    }
+    const res = await fetch(`/api/brand/top-creators?${params.toString()}`);
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({ error: "Request failed" }));
+      throw new Error(body.error ?? `HTTP ${res.status}`);
+    }
+    return (await res.json()) as TopCreatorsPage;
   }, []);
 
   if (error) {
@@ -277,13 +304,19 @@ export default function BrandDashboardPage() {
         onSelect={(creatorId) => router.push(`/brand/creators/${creatorId}`)}
       />
 
-      {/* Top Videos — FULL width (it took over the former side-by-side row
-          when Top Creators folded into the leaderboard above). Owns its
-          Day/Week/Month/Custom range tabs + "Show more" pagination. */}
-      <BrandTopVideos
-        initialVideos={data.content.topVideos}
-        fetchTopVideos={fetchTopVideos}
-      />
+      {/* Top Videos + Top Creators — side by side >=lg, stacked on mobile
+          (owner: "you use to have the top creators next to the top videos...
+          just like the Top videos"). Each card owns its own Day/Week/Month/
+          All/Custom range tabs + "Show more" pagination; Top Creators ranks
+          by in-range views over the same brand-scoped post set and links
+          each handle chip to the creator's profile on that platform. */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <BrandTopVideos
+          initialVideos={data.content.topVideos}
+          fetchTopVideos={fetchTopVideos}
+        />
+        <BrandTopCreators fetchTopCreators={fetchTopCreators} />
+      </div>
 
       {/* Latest Posts — the brand's newest posts (postedAt desc), NOT de-duped:
           IG + TikTok copies are separate rows by design. Self-contained — owns

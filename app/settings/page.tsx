@@ -43,6 +43,7 @@ interface UserProfile {
   emailOnPostFailure: boolean;
   emailOnPostReminder: boolean;
   emailOnCreatorAlerts: boolean;
+  emailOnPerformance: boolean;
   _count: {
     connectedAccounts: number;
     scheduledPosts: number;
@@ -90,6 +91,7 @@ export default function SettingsPage() {
     | "emailOnPostFailure"
     | "emailOnPostReminder"
     | "emailOnCreatorAlerts"
+    | "emailOnPerformance"
     | null
   >(null);
 
@@ -161,7 +163,8 @@ export default function SettingsPage() {
       | "emailOnPostSuccess"
       | "emailOnPostFailure"
       | "emailOnPostReminder"
-      | "emailOnCreatorAlerts",
+      | "emailOnCreatorAlerts"
+      | "emailOnPerformance",
     next: boolean,
   ) => {
     if (!profile) return;
@@ -575,6 +578,27 @@ export default function SettingsPage() {
               />
             </div>
           )}
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <p className="text-sm font-medium text-themed">
+                Performance check-ins and milestone celebrations
+              </p>
+              <p className="text-xs text-themed-muted mt-0.5">
+                A weekly coaching email when your numbers dip, plus a congrats
+                email when a post crosses a big view milestone.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={profile?.emailOnPerformance ?? true}
+              disabled={savingPref === "emailOnPerformance"}
+              onChange={(e) =>
+                handleToggleEmailPref("emailOnPerformance", e.target.checked)
+              }
+              aria-label="Email performance check-ins and milestone celebrations"
+              className="h-5 w-5 shrink-0 cursor-pointer accent-purple-500 disabled:opacity-50"
+            />
+          </div>
         </div>
       </GlassCard>
 

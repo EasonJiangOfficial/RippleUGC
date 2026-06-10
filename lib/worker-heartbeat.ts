@@ -25,7 +25,9 @@ export type ServiceName =
   | "popular-creator-metric-refresh"
   | "health-alert-digest"
   | "capacity-check"
-  | "creator-trend-alerts";
+  | "creator-trend-alerts"
+  | "creator-performance-emails"
+  | "post-milestone-emails";
 
 export interface ServiceHeartbeat {
   service: ServiceName;
@@ -62,6 +64,10 @@ const STALE_THRESHOLDS: Record<ServiceName, number> = {
   "capacity-check":        25 * 60 * 60 * 1000,
   // Creator trend alerts — runs daily at 05:30 UTC.
   "creator-trend-alerts":  25 * 60 * 60 * 1000,
+  // Weekly performance check-in emails — runs daily at 06:15 UTC.
+  "creator-performance-emails": 25 * 60 * 60 * 1000,
+  // Post view-milestone congrats emails — runs daily at 06:45 UTC.
+  "post-milestone-emails": 25 * 60 * 60 * 1000,
 };
 
 let redisClient: IORedis | null = null;
