@@ -396,6 +396,9 @@ export function BrandOverviewSection() {
   const [customStart, setCustomStart] = useState("");
   const [customEnd, setCustomEnd] = useState("");
   const [data, setData] = useState<BrandOverviewData | null>(null);
+  // The range the current `data` payload was fetched for — captions and pills
+  // must describe the numbers on screen, not the freshly clicked tab.
+  const [dataRange, setDataRange] = useState<BrandOverviewRange>("all");
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   // Monotonic request id — a slow earlier range fetch can't overwrite a newer
@@ -403,6 +406,10 @@ export function BrandOverviewSection() {
   const requestIdRef = useRef(0);
 
   const customReady = Boolean(customStart && customEnd);
+  // The selected range can't fetch yet (custom missing a date, cycle unpicked)
+  // — the tiles still show the prior range, so they must read as stale.
+  const awaitingInput =
+    (range === "custom" && !customReady) || (range === "cycle" && !cycleId);
 
   /** Fetch the overview for the active range (no-op until the range's inputs
    *  are complete: custom needs both dates, cycle needs a picked cycle). */
@@ -428,6 +435,7 @@ export function BrandOverviewSection() {
       const json: BrandOverviewData = await res.json();
       if (reqId !== requestIdRef.current) return; // superseded by a newer load
       setData(json);
+      setDataRange(range);
       setError("");
     } catch (err: unknown) {
       if (reqId !== requestIdRef.current) return; // stale failure — ignore
@@ -460,7 +468,10 @@ export function BrandOverviewSection() {
     />
   );
 
-  const deltaCaption = DELTA_CAPTION[range] ?? "";
+  // Captions follow the range the data was FETCHED for — while a new range's
+  // fetch is in flight (or its inputs are incomplete) the old payload stays on
+  // screen, so its captions must keep describing the old range.
+  const deltaCaption = DELTA_CAPTION[dataRange] ?? "";
 
   return (
     <section className="space-y-4">
@@ -525,8 +536,9 @@ export function BrandOverviewSection() {
         </div>
       ) : (
         <div
+          aria-busy={isLoading || awaitingInput}
           className={`grid grid-cols-1 gap-4 transition-opacity sm:grid-cols-2 xl:grid-cols-4 ${
-            isLoading ? "opacity-60" : ""
+            isLoading || awaitingInput ? "opacity-60" : ""
           }`}
         >
           <OverviewTile

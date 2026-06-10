@@ -12,6 +12,9 @@
  *  - "Cycle ▾" lists the brand's pay cycles (current first, labeled by date
  *    range); picking one refetches with `range=cycle&cycleId=…`.
  *  - Custom needs BOTH dates — no fetch fires until start AND end are set.
+ *  - Captions/pills describe the payload ON SCREEN (the range it was fetched
+ *    for), never the freshly clicked tab; stale tiles read busy + dimmed while
+ *    a new range loads or its inputs (custom dates) are incomplete.
  *  - A failed fetch shows the error + Retry, and Retry refetches.
  *
  * `fetch` is mocked per-test; framer-motion is mocked to plain elements so the
@@ -230,6 +233,90 @@ describe("BrandOverviewSection · custom range", () => {
       expect(fetchUrl(fetchMock, fetchMock.mock.calls.length - 1)).toBe(
         "/api/brand/overview?range=custom&start=2026-01-01&end=2026-01-31",
       ),
+    );
+  });
+});
+
+/** The tiles grid (the [aria-busy] ancestor of the Videos tile). */
+function tilesGrid(): HTMLElement {
+  const grid = screen.getByText("Videos").closest("[aria-busy]");
+  if (!(grid instanceof HTMLElement)) throw new Error("tiles grid not found");
+  return grid;
+}
+
+describe("BrandOverviewSection · stale-range guard", () => {
+  it("keeps captions on the DISPLAYED payload while a new range's fetch is in flight", async () => {
+    let resolveWeek: (v: unknown) => void = () => {};
+    const fn = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => overview() })
+      .mockImplementationOnce(
+        () =>
+          new Promise((res) => {
+            resolveWeek = res;
+          }),
+      );
+    vi.stubGlobal("fetch", fn);
+
+    render(<BrandOverviewSection />);
+    await waitFor(() => expect(screen.getByText("Videos")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: "Week" }));
+    // In flight: the all-time payload is still on screen — its static captions
+    // must stay (no premature "vs. prior 7 days") and the grid reads busy.
+    expect(screen.getByText("posted in range")).toBeInTheDocument();
+    expect(screen.queryByText(/vs\. prior/)).toBeNull();
+    expect(tilesGrid()).toHaveAttribute("aria-busy", "true");
+
+    resolveWeek({
+      ok: true,
+      json: async () =>
+        overview({
+          range: "week",
+          deltas: {
+            videos: { current: 2, previous: 1, deltaPct: 100, direction: "up" },
+            views: {
+              current: 1000,
+              previous: 500,
+              deltaPct: 100,
+              direction: "up",
+            },
+          },
+        }),
+    });
+    await waitFor(() =>
+      expect(screen.getAllByText("vs. prior 7 days").length).toBe(2),
+    );
+    expect(tilesGrid()).toHaveAttribute("aria-busy", "false");
+  });
+
+  it("custom with incomplete dates dims the stale tiles until both dates are set", async () => {
+    const fetchMock = mockFetchOk(overview());
+    render(<BrandOverviewSection />);
+    await waitFor(() => expect(screen.getByText("Videos")).toBeInTheDocument());
+    expect(tilesGrid()).toHaveAttribute("aria-busy", "false");
+
+    // Custom tab without dates: no fetch fires, so the prior range's tiles
+    // stay — they must read busy/dimmed beside the "pick dates" hint.
+    fireEvent.click(screen.getByRole("button", { name: "Custom" }));
+    expect(screen.getByText(/Pick a start and end date/)).toBeInTheDocument();
+    expect(tilesGrid()).toHaveAttribute("aria-busy", "true");
+
+    fireEvent.change(screen.getByLabelText("Overview custom range start"), {
+      target: { value: "2026-01-01" },
+    });
+    expect(tilesGrid()).toHaveAttribute("aria-busy", "true");
+
+    fireEvent.change(screen.getByLabelText("Overview custom range end"), {
+      target: { value: "2026-01-31" },
+    });
+    await waitFor(() =>
+      expect(fetchUrl(fetchMock, fetchMock.mock.calls.length - 1)).toContain(
+        "range=custom",
+      ),
+    );
+    await waitFor(() =>
+      expect(tilesGrid()).toHaveAttribute("aria-busy", "false"),
     );
   });
 });
