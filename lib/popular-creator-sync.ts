@@ -18,9 +18,10 @@
  *
  *   cursor = max(creator.lastScrapedAt - overlapDays, now - 90 days)
  *
- * The 7-day overlap re-fetches the last week of videos every run — that's
- * what catches view-count drift on recent posts without needing a separate
- * metric scrape. The 90-day floor keeps a never-scraped creator's first
+ * The 14-day overlap re-fetches the last two weeks of videos every run —
+ * that's what catches view-count drift on recent posts without needing a
+ * separate metric scrape. (Free quota-wise: the scrape always fetches the
+ * newest page regardless; the cursor only widens which rows get updated.) The 90-day floor keeps a never-scraped creator's first
  * sync from pulling years of history (still capped by the per-page video
  * limit, but this is a defense-in-depth).
  *
@@ -182,7 +183,7 @@ export interface SyncCreatorResult {
   skipReason?: string;
 }
 
-const DEFAULT_OVERLAP_DAYS = 7;
+const DEFAULT_OVERLAP_DAYS = 14;
 const DEFAULT_VIDEO_LIMIT = 20;
 const DEFAULT_MAX_LOOKBACK_DAYS = 90;
 

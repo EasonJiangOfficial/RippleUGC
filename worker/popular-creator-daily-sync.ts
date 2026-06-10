@@ -47,7 +47,7 @@ const SYNC_INTERVAL_MS =
 /** Cap on videos pulled per creator per tick — bounds API spend. */
 const PER_CREATOR_VIDEO_LIMIT = 20;
 /** Re-scrape this many days of recent videos to catch view-count drift. */
-const OVERLAP_DAYS = 7;
+const OVERLAP_DAYS = 14;
 /** Spacing between per-creator scrapes — avoids platform rate limits. */
 const PER_CREATOR_DELAY_MS = 2000;
 /** Hard kill switch — set to "false" to disable the daily run entirely. */
