@@ -93,8 +93,11 @@ describe("buildCreatorPerformanceEmail", () => {
   it("decline-only with flat or rising views does not claim a dip", () => {
     // ENGAGEMENT_DECLINE / CADENCE_COLLAPSE / GOING_DORMANT can fire while
     // views are flat or up; the framing must stay truthful.
+    // A non-view decline type: MOMENTUM_DECLINE by definition implies a
+    // views drop, so a flat-or-up week can only fire the other types.
     const { subject, html } = buildCreatorPerformanceEmail(
       performanceInput({
+        declines: [{ alertType: "ENGAGEMENT_DECLINE" }],
         stats: {
           recentViews: 1200,
           priorViews: 1000,
