@@ -210,6 +210,37 @@ describe("AlertsPageClient · optimistic actions", () => {
     ).toHaveLength(1);
   });
 
+  it("under the Unread filter, mark-read removes the card from the list", async () => {
+    render(<AlertsPageClient variant="brand" />);
+    await waitFor(() =>
+      expect(screen.getByRole("region", { name: "Wins" })).toBeTruthy(),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Unread" }));
+    await waitFor(() => {
+      const urls = fetchMock.mock.calls.map((c) => String(c[0]));
+      expect(urls.some((u) => u.includes("status=unread"))).toBe(true);
+    });
+    await waitFor(() =>
+      expect(screen.getByText("Views surging week-over-week")).toBeTruthy(),
+    );
+
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: () => Promise.resolve({ success: true }),
+    });
+    fireEvent.click(
+      screen.getAllByRole("button", { name: /mark alert as read/i })[0],
+    );
+
+    // The just-read alert no longer matches the Unread query — its card is
+    // dropped immediately, not left stale until the next refetch.
+    await waitFor(() =>
+      expect(screen.queryByText("Views surging week-over-week")).toBeNull(),
+    );
+    expect(screen.getByText("Going dormant")).toBeTruthy();
+  });
+
   it("dismiss removes the card immediately", async () => {
     render(<AlertsPageClient variant="brand" />);
     await waitFor(() => expect(screen.getByText("Going dormant")).toBeTruthy());

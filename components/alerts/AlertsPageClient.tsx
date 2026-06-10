@@ -114,19 +114,24 @@ export function AlertsPageClient({ variant }: AlertsPageClientProps) {
       const prev = data;
       if (!prev) return;
       const now = new Date().toISOString();
+      // Under the Unread filter a just-read alert no longer matches the
+      // active query — drop the card (and the filtered total) instead of
+      // leaving a stale read row in the "Unread" view until the next fetch.
+      const removesFromView = filters.status === "unread";
       setData({
         ...prev,
         unreadCount: Math.max(0, prev.unreadCount - 1),
-        alerts: prev.alerts.map((a) =>
-          a.id === id ? { ...a, readAt: now } : a,
-        ),
+        total: removesFromView ? Math.max(0, prev.total - 1) : prev.total,
+        alerts: removesFromView
+          ? prev.alerts.filter((a) => a.id !== id)
+          : prev.alerts.map((a) => (a.id === id ? { ...a, readAt: now } : a)),
       });
       const res = await fetch(`${base}/${id}/read`, { method: "POST" }).catch(
         () => null,
       );
       if (!res?.ok) setData(prev); // revert on failure
     },
-    [base, data],
+    [base, data, filters.status],
   );
 
   const dismiss = useCallback(
