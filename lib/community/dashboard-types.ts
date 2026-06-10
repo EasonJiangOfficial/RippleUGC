@@ -100,6 +100,20 @@ export interface EarningsPoint {
 }
 
 /**
+ * (3b — BRAND variant) Engagement rate over time — per-UTC-day
+ * (likes + comments) ÷ views across the posts POSTED that day (zero-seeded).
+ * `rate` is a fraction (multiply by 100 for %), 0 when the day's `views` is 0
+ * (never NaN/Infinity). Rendered by the brand Trends band only; the community
+ * dashboard ignores the series (its per-creator engagement visual stands).
+ */
+export interface EngagementRatePoint {
+  date: string; // YYYY-MM-DD (UTC)
+  views: number;
+  interactions: number; // likes + comments
+  rate: number; // interactions / views, 0 when views === 0
+}
+
+/**
  * (4) New members over time — BrandMembership.joinedAt bucketed per UTC day.
  * `cumulative` is the running member total for an area/line growth view.
  */
@@ -109,12 +123,18 @@ export interface NewMembersPoint {
   cumulative: number;
 }
 
-/** Bundle of the four trend series returned by `aggregateTrends`. */
+/** Bundle of the trend series returned by `aggregateTrends`. */
 export interface TrendsData {
   window: DashboardWindow;
   viewsByPlatform: ViewsByPlatformPoint[];
   cadence: CadencePoint[];
   earnings: EarningsPoint[];
+  /**
+   * Per-day engagement rate (brand Trends band). Optional so pre-existing
+   * payload fixtures/clients without the series stay valid; `aggregateTrends`
+   * always populates it.
+   */
+  engagementRate?: EngagementRatePoint[];
   newMembers: NewMembersPoint[];
 }
 

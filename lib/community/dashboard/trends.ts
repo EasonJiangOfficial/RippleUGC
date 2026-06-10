@@ -35,6 +35,7 @@ import type {
   ViewsByPlatformPoint,
   CadencePoint,
   EarningsPoint,
+  EngagementRatePoint,
   NewMembersPoint,
   TrendsData,
   HeroKpis,
@@ -180,6 +181,10 @@ async function buildAccountToCampaign(
  */
 interface PlatformPostRow {
   viewCount: number | null;
+  /** Likes/comments feed the BRAND engagement-rate series; null-coalesced to 0
+   *  there. Optional because the hero-KPI all-time select never reads them. */
+  likeCount?: number | null;
+  commentCount?: number | null;
   platform: DashboardPlatform;
   postedAt: Date | null;
   connectedAccountId: string;
@@ -192,6 +197,8 @@ interface PlatformPostRow {
 /** Raw row shape as selected from Prisma (override is a Decimal before toNum). */
 interface RawPlatformPostRow {
   viewCount: number | null;
+  likeCount?: number | null;
+  commentCount?: number | null;
   platform: DashboardPlatform;
   postedAt: Date | null;
   connectedAccountId: string;
@@ -205,6 +212,8 @@ interface RawPlatformPostRow {
 function normalizeRow(r: RawPlatformPostRow): PlatformPostRow {
   return {
     viewCount: r.viewCount,
+    likeCount: r.likeCount ?? null,
+    commentCount: r.commentCount ?? null,
     platform: r.platform,
     postedAt: r.postedAt,
     connectedAccountId: r.connectedAccountId,
@@ -239,6 +248,9 @@ async function fetchWindowPosts(
     },
     select: {
       viewCount: true,
+      // Likes/comments feed the engagement-rate series (brand Trends band).
+      likeCount: true,
+      commentCount: true,
       platform: true,
       postedAt: true,
       connectedAccountId: true,
@@ -298,6 +310,41 @@ function buildCadence(
     if (byDay.has(key)) byDay.set(key, byDay.get(key)! + 1);
   }
   return dayKeys.map((key) => ({ date: key, posts: byDay.get(key) ?? 0 }));
+}
+
+// ──────────────────── engagement rate over time (brand) ───────────────────
+
+/**
+ * Engagement rate over time — per-UTC-day (likes + comments) ÷ views across
+ * the posts POSTED that day (bucketed by `postedAt`, zero-seeded for every day
+ * in the window). Null likes/comments/views coalesce to 0; a day with zero
+ * views (no posts, or posts that haven't accrued views yet) has `rate: 0` —
+ * never NaN/Infinity. Rendered by the BRAND Trends band only; the community
+ * dashboard receives but ignores the series (its per-creator engagement visual
+ * is unchanged).
+ */
+function buildEngagementRate(
+  posts: readonly PlatformPostRow[],
+  dayKeys: readonly string[],
+): EngagementRatePoint[] {
+  const byDay = new Map<string, { views: number; interactions: number }>();
+  for (const key of dayKeys) byDay.set(key, { views: 0, interactions: 0 });
+  for (const p of posts) {
+    if (!p.postedAt) continue;
+    const point = byDay.get(toDateKey(p.postedAt));
+    if (!point) continue;
+    point.views += p.viewCount ?? 0;
+    point.interactions += (p.likeCount ?? 0) + (p.commentCount ?? 0);
+  }
+  return dayKeys.map((key) => {
+    const { views, interactions } = byDay.get(key)!;
+    return {
+      date: key,
+      views,
+      interactions,
+      rate: views > 0 ? interactions / views : 0,
+    };
+  });
 }
 
 // ───────────────────────── visual 3 — earnings over time ──────────────────
@@ -460,14 +507,20 @@ export async function aggregateTrends(
     viewsByPlatform: buildViewsByPlatform(posts, dayKeys),
     cadence: buildCadence(posts, dayKeys),
     earnings: buildEarnings(posts, dayKeys, accountToCampaign),
+    engagementRate: buildEngagementRate(posts, dayKeys),
     newMembers,
   };
 }
 
 // ───────────────────────── visual 16 — hero KPIs ──────────────────────────
 
-/** Build a period-over-period delta from a current vs previous total. */
-function makeDelta(current: number, previous: number): KpiDelta {
+/**
+ * Build a period-over-period delta from a current vs previous total. Exported
+ * for the brand OVERVIEW aggregation (lib/brand/overview.ts), whose trailing
+ * day/week/month deltas must use the SAME null-when-no-baseline semantics as
+ * the hero KPIs.
+ */
+export function makeDelta(current: number, previous: number): KpiDelta {
   let deltaPct: number | null;
   let direction: KpiDelta["direction"];
   if (previous === 0) {

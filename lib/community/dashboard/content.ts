@@ -318,8 +318,30 @@ function buildTopVideos(
     .map((r) => toTopVideo(r, identityByCreator));
 }
 
+/**
+ * Minimal row shape {@link buildPlatformViews} needs. `ContentPostRow` satisfies
+ * it structurally; exported so the brand OVERVIEW aggregation
+ * (lib/brand/overview.ts) can reuse the SAME platform-views rollup on its own
+ * lighter select instead of reimplementing the split.
+ */
+export interface PlatformViewsInputRow {
+  platform: DashboardPlatform;
+  viewCount: number;
+}
+
+/**
+ * Minimal row shape {@link buildPlatformVideos} needs. Exported for the same
+ * brand-overview reuse as {@link PlatformViewsInputRow}.
+ */
+export interface PlatformVideosInputRow {
+  platform: DashboardPlatform;
+  unifiedVideoId: string | null;
+}
+
 /** (14) Sum views + count videos per platform; every platform slice present. */
-function buildPlatformViews(rows: readonly ContentPostRow[]): PlatformViewsSlice[] {
+export function buildPlatformViews(
+  rows: readonly PlatformViewsInputRow[],
+): PlatformViewsSlice[] {
   const views = new Map<DashboardPlatform, number>();
   const videos = new Map<DashboardPlatform, number>();
   for (const p of PLATFORMS) {
@@ -353,7 +375,7 @@ function buildPlatformViews(rows: readonly ContentPostRow[]): PlatformViewsSlice
  * platform's share of the (non-deduped-across-platforms) per-platform sum, so the
  * legend sums to 100% per the platform-split convention used by the views donut.
  */
-function buildPlatformVideos(rows: readonly ContentPostRow[]): {
+export function buildPlatformVideos(rows: readonly PlatformVideosInputRow[]): {
   platformVideos: PlatformVideosSlice[];
   totalVideosDeduped: number;
 } {
