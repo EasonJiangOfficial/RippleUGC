@@ -203,11 +203,16 @@ export async function GET(
     cursor.setUTCDate(cursor.getUTCDate() + 1);
   }
 
-  // Views per platform
-  const viewsPerPlatform = { instagram: 0, tiktok: 0 };
+  // Views per platform — exhaustive over the Platform enum. The old
+  // IG/TikTok-only accumulator silently dropped YouTube and Facebook views
+  // from the per-platform chart even though the posts were fetched.
+  const viewsPerPlatform = { instagram: 0, tiktok: 0, youtube: 0, facebook: 0 };
   for (const pp of platformPosts) {
     if (pp.platform === "INSTAGRAM") viewsPerPlatform.instagram += pp.viewCount;
     else if (pp.platform === "TIKTOK") viewsPerPlatform.tiktok += pp.viewCount;
+    else if (pp.platform === "YOUTUBE") viewsPerPlatform.youtube += pp.viewCount;
+    else if (pp.platform === "FACEBOOK")
+      viewsPerPlatform.facebook += pp.viewCount;
   }
 
   // Earnings per month (last 12 months). p.amount is a Decimal money column

@@ -207,3 +207,39 @@ describe("CreatorCadenceSection — date filter", () => {
     );
   });
 });
+
+describe("CreatorCadenceSection — platform glyphs", () => {
+  it("renders YouTube and Facebook glyphs in the video list (no TikTok fallback)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      mockFetch(
+        cadenceBody({
+          videos: [
+            {
+              videoId: "v-yt",
+              platform: "YOUTUBE",
+              platforms: ["YOUTUBE", "FACEBOOK"],
+              views: 100,
+              engagement: 5,
+              thumbnail: null,
+              postedAt: "2026-06-10T08:00:00Z",
+            },
+          ],
+        }),
+      ),
+    );
+    const { container } = render(
+      <CreatorCadenceSection creatorId={CREATOR_ID} />,
+    );
+    await waitFor(() =>
+      expect(screen.getByText("Videos in range")).toBeTruthy(),
+    );
+    // YouTube: the fixed brand-red play mark.
+    expect(container.querySelector('path[fill="#FF0000"]')).not.toBeNull();
+    // Facebook: the brand-blue tinted glyph.
+    expect(container.querySelector('svg[class*="1877F2"]')).not.toBeNull();
+    // The old binary IG-else-TikTok branch rendered BOTH of these as the
+    // TikTok icon — no TikTok mark may appear for this payload.
+    expect(container.querySelector('svg[viewBox="0 0 448 512"]')).toBeNull();
+  });
+});

@@ -13,7 +13,11 @@ import {
   TrendingUp,
   Instagram,
 } from "lucide-react";
-import { TikTokIcon } from "@/components/ui/PlatformIcon";
+import {
+  TikTokIcon,
+  YouTubeIcon,
+  FacebookIcon,
+} from "@/components/ui/PlatformIcon";
 import {
   AreaChart,
   Area,
@@ -71,7 +75,12 @@ interface TopVideo {
 interface CreatorResponse {
   creator: CreatorDetail;
   viewsOverTime: ViewsOverTimeEntry[];
-  viewsPerPlatform: { instagram: number; tiktok: number };
+  viewsPerPlatform: {
+    instagram: number;
+    tiktok: number;
+    youtube?: number;
+    facebook?: number;
+  };
   earningsPerMonth: EarningsEntry[];
   postFrequency: PostFrequencyEntry[];
   topVideos: TopVideo[];
@@ -117,6 +126,51 @@ function SectionHeader({
       <h2 className="text-base font-semibold text-themed">{title}</h2>
     </div>
   );
+}
+
+/**
+ * Exhaustive platform glyph — every Platform enum value renders its brand
+ * icon. The old inline IG/TikTok-only checks left a creator's connected
+ * YouTube (and Facebook) accounts invisible on this page. Each glyph carries
+ * an aria-label with the platform name so screen readers (and tests) can see
+ * which accounts are connected.
+ */
+function PlatformGlyph({
+  platform,
+  className = "h-4 w-4",
+}: {
+  platform: string;
+  className?: string;
+}) {
+  if (platform === "INSTAGRAM") {
+    return (
+      <span role="img" aria-label="Instagram" className="inline-flex">
+        <Instagram className={`${className} text-[var(--color-instagram)]`} />
+      </span>
+    );
+  }
+  if (platform === "TIKTOK") {
+    return (
+      <span role="img" aria-label="TikTok" className="inline-flex">
+        <TikTokIcon className={`${className} text-themed`} />
+      </span>
+    );
+  }
+  if (platform === "YOUTUBE") {
+    return (
+      <span role="img" aria-label="YouTube" className="inline-flex">
+        <YouTubeIcon className={className} />
+      </span>
+    );
+  }
+  if (platform === "FACEBOOK") {
+    return (
+      <span role="img" aria-label="Facebook" className="inline-flex">
+        <FacebookIcon className={`${className} text-[#1877F2]`} />
+      </span>
+    );
+  }
+  return null;
 }
 
 const tooltipStyle = {
@@ -186,9 +240,26 @@ export default function BrandCreatorDetailPage({
   }
 
   const { creator } = data;
+  // IG / TikTok / YouTube always chart; Facebook only when it has views
+  // (mirrors the dashboard overview chips, so FB-less brands see no change).
+  const facebookViews = data.viewsPerPlatform.facebook ?? 0;
   const platformData = [
     { name: "Instagram", views: data.viewsPerPlatform.instagram, fill: "#E1306C" },
     { name: "TikTok", views: data.viewsPerPlatform.tiktok, fill: "#6366f1" },
+    {
+      name: "YouTube",
+      views: data.viewsPerPlatform.youtube ?? 0,
+      fill: "var(--chart-youtube)",
+    },
+    ...(facebookViews > 0
+      ? [
+          {
+            name: "Facebook",
+            views: facebookViews,
+            fill: "var(--chart-facebook)",
+          },
+        ]
+      : []),
   ];
 
   const stats = [
@@ -240,13 +311,13 @@ export default function BrandCreatorDetailPage({
             </div>
           </div>
 
+          {/* Connected accounts block — one glyph per connected platform.
+              Rendered from the payload's platforms array (exhaustive), so a
+              YouTube or Facebook account shows up exactly like IG/TikTok. */}
           <div className="flex items-center gap-2">
-            {creator.platforms.includes("INSTAGRAM") && (
-              <Instagram className="h-5 w-5 text-[var(--color-instagram)]" />
-            )}
-            {creator.platforms.includes("TIKTOK") && (
-              <TikTokIcon className="h-5 w-5 text-themed" />
-            )}
+            {creator.platforms.map((p) => (
+              <PlatformGlyph key={p} platform={p} className="h-5 w-5" />
+            ))}
           </div>
         </div>
       </GlassCard>
@@ -465,11 +536,7 @@ export default function BrandCreatorDetailPage({
                       </div>
                     </td>
                     <td className="px-4 py-3">
-                      {video.platform === "INSTAGRAM" ? (
-                        <Instagram className="h-4 w-4 text-[var(--color-instagram)]" />
-                      ) : (
-                        <TikTokIcon className="h-4 w-4 text-themed" />
-                      )}
+                      <PlatformGlyph platform={video.platform} />
                     </td>
                     <td className="px-4 py-3 text-right text-sm text-themed tabular-nums">
                       {formatNumber(video.views)}

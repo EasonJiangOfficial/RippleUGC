@@ -29,7 +29,11 @@ import {
   Unlink,
   Video,
 } from "lucide-react";
-import { FacebookIcon, TikTokIcon } from "@/components/ui/PlatformIcon";
+import {
+  FacebookIcon,
+  TikTokIcon,
+  YouTubeIcon,
+} from "@/components/ui/PlatformIcon";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
@@ -96,6 +100,10 @@ function PlatformGlyph({ platform }: { platform: string }) {
   if (platform === "INSTAGRAM")
     return <Instagram className="h-4 w-4 text-[var(--color-instagram)]" />;
   if (platform === "TIKTOK") return <TikTokIcon className="h-4 w-4 text-themed" />;
+  if (platform === "YOUTUBE")
+    // YouTube rows previously fell through to the generic Video glyph —
+    // render the real brand mark like every other platform.
+    return <YouTubeIcon className="h-4 w-4" />;
   if (platform === "FACEBOOK")
     // Facebook posts join cross-platform groups too — brand-blue glyph,
     // matching the accounts page tint.
