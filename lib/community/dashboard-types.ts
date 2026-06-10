@@ -324,8 +324,11 @@ export interface TopVideo {
   username: string | null;
   /** Owning member's email — shown on the brand ranked-row layout so a brand
    *  can tell same-named creators apart. Null when the caller didn't resolve
-   *  emails (community surfaces omit it). */
-  creatorEmail: string | null;
+   *  emails (community surfaces omit it). OPTIONAL because the creator-facing
+   *  per-campaign analytics payload STRIPS the key entirely (a peer's email
+   *  must never even appear as a field on that surface — see
+   *  `lib/campaigns/creator-analytics/aggregate.ts`). */
+  creatorEmail?: string | null;
   postedAt: string; // ISO
 }
 
