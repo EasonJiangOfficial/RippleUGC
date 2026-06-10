@@ -175,7 +175,12 @@ vi.mock("@/lib/money", async () => {
   return actual;
 });
 
-import { PATCH, DELETE, resolveRate } from "@/app/api/posts/[id]/route";
+import {
+  PATCH,
+  DELETE,
+  resolveRate,
+  alignRevenueWithAggregate,
+} from "@/app/api/posts/[id]/route";
 import { Prisma } from "@prisma/client";
 
 function makePatch(id: string, body: unknown): NextRequest {
@@ -1259,5 +1264,269 @@ describe("resolveRate — undefined snapshot columns are NOT a snapshot", () => 
 
     expect(rate.paymentPerVideo).toBe(40);
     expect(rate.basePayMinViews).toBe(2000);
+  });
+});
+
+// ─── alignRevenueWithAggregate — canonical campaign-level bonus attribution ──
+//
+// Bugbot (PR #280): the post detail applied view bonuses PER VIDEO on that
+// post's best-platform views, while finances / pay cycles / brand breakdown
+// pay ONE campaign-level bonus on SUMMED views (computeAggregatePay). The
+// alignment attributes the campaign bonus proportionally by view share, so
+// per-post displays sum EXACTLY to the canonical campaign total in every
+// mode. Every expectation below is hand-computed against the canonical model.
+
+type AlignArgs = Parameters<typeof alignRevenueWithAggregate>;
+type AlignRow = AlignArgs[0][number];
+
+function alignCampaign(
+  over: Partial<Record<string, unknown>> = {},
+): AlignArgs[2] {
+  return {
+    paymentPerVideo: new Prisma.Decimal(10),
+    basePayMinViews: 0,
+    viewBonuses: [{ views: 1000, bonus: 50 }],
+    viewBonusMode: "REPLACE",
+    cpmRate: null,
+    cpmViewUnit: 1000,
+    cpmCapViews: null,
+    cpmTiers: null,
+    ...over,
+  } as AlignArgs[2];
+}
+
+function alignRow(
+  id: string,
+  views: number,
+  over: Partial<AlignRow> = {},
+): AlignRow {
+  return {
+    id,
+    viewCount: views,
+    postedAt: null,
+    excludeFromEarnings: false,
+    manualEarningsOverride: null,
+    paymentPerVideoSnapshot: null,
+    basePayMinViewsSnapshot: 0,
+    viewBonusesSnapshot: null,
+    viewBonusModeSnapshot: "REPLACE",
+    cpmRateSnapshot: null,
+    cpmViewUnitSnapshot: 1000,
+    cpmCapViewsSnapshot: null,
+    cpmTiersSnapshot: null,
+    unifiedVideoLink: null,
+    ...over,
+  };
+}
+
+const PER_POST_INFLATED = {
+  base: 10,
+  bonus: 50,
+  cpm: 0,
+  total: 50,
+  isManualOverride: false,
+};
+
+describe("alignRevenueWithAggregate — REPLACE deals", () => {
+  it("two posts each matching the tier solo split the ONE campaign bonus by view share", () => {
+    // Tier 500→$50; posts a=600, b=600. OLD math showed bonus $50 on EACH
+    // post ($100 total vs canonical $50). Canonical: baseSum 20, bonus 50>20
+    // (dominated) → pool 50; a's share 0.5 → total 25 = base 10 + bonus 15.
+    const rows = [alignRow("a", 600), alignRow("b", 600)];
+    const out = alignRevenueWithAggregate(
+      rows,
+      new Set(["a"]),
+      alignCampaign({ viewBonuses: [{ views: 500, bonus: 50 }] }),
+      PER_POST_INFLATED,
+    );
+    expect(out).toEqual({
+      base: 10,
+      bonus: 15,
+      cpm: 0,
+      total: 25,
+      isManualOverride: false,
+    });
+  });
+
+  it("a tier crossed only JOINTLY still attributes the bonus (old math showed $0 bonus)", () => {
+    // Tier 1000→$50; a=600, b=600 (neither matches alone, 1200 does).
+    // bonus 50 > baseSum 20 → a's total = 50×0.5 = 25.
+    const rows = [alignRow("a", 600), alignRow("b", 600)];
+    const out = alignRevenueWithAggregate(
+      rows,
+      new Set(["a"]),
+      alignCampaign(),
+      { base: 10, bonus: 0, cpm: 0, total: 10, isManualOverride: false },
+    );
+    expect(out).toEqual({
+      base: 10,
+      bonus: 15,
+      cpm: 0,
+      total: 25,
+      isManualOverride: false,
+    });
+  });
+
+  it("base-dominated REPLACE (no tier matched) pays exactly the per-video base", () => {
+    // Tier 5000 unmatched at 1200 summed views → bonusPay 0 → base+cpm only.
+    const rows = [alignRow("a", 600), alignRow("b", 600)];
+    const out = alignRevenueWithAggregate(
+      rows,
+      new Set(["a"]),
+      alignCampaign({ viewBonuses: [{ views: 5000, bonus: 15 }] }),
+      { base: 10, bonus: 0, cpm: 0, total: 10, isManualOverride: false },
+    );
+    expect(out).toEqual({
+      base: 10,
+      bonus: 0,
+      cpm: 0,
+      total: 10,
+      isManualOverride: false,
+    });
+  });
+
+  it("a single-video campaign reduces exactly to the canonical single-video pay", () => {
+    // Tier 500→$50, one post at 600: canonical max(10, 50) = 50; lines sum.
+    const rows = [alignRow("a", 600)];
+    const out = alignRevenueWithAggregate(
+      rows,
+      new Set(["a"]),
+      alignCampaign({ viewBonuses: [{ views: 500, bonus: 50 }] }),
+      PER_POST_INFLATED,
+    );
+    expect(out).toEqual({
+      base: 10,
+      bonus: 40,
+      cpm: 0,
+      total: 50,
+      isManualOverride: false,
+    });
+  });
+});
+
+describe("alignRevenueWithAggregate — ADD mode, CPM, groups", () => {
+  it("ADD mode: own base + view-share of the campaign bonus", () => {
+    // Tier 1000→$30 ADD; a=800, b=400 → bonus share a = 800/1200 → $20.
+    const rows = [
+      alignRow("a", 800, { viewBonusModeSnapshot: "ADD" }),
+      alignRow("b", 400, { viewBonusModeSnapshot: "ADD" }),
+    ];
+    const out = alignRevenueWithAggregate(
+      rows,
+      new Set(["a"]),
+      alignCampaign({
+        viewBonuses: [{ views: 1000, bonus: 30 }],
+        viewBonusMode: "ADD",
+      }),
+      { base: 10, bonus: 0, cpm: 0, total: 10, isManualOverride: false },
+    );
+    expect(out).toEqual({
+      base: 10,
+      bonus: 20,
+      cpm: 0,
+      total: 30,
+      isManualOverride: false,
+    });
+  });
+
+  it("CPM stays per-video and rides on top of the shared bonus", () => {
+    // $2/1000 CPM + tier 500→$50 REPLACE; a=600, b=600.
+    // a: cpm 1.20, bonus share 25 → total 26.20 = base 10 + bonus 15 + cpm 1.20.
+    const rows = [alignRow("a", 600), alignRow("b", 600)];
+    const out = alignRevenueWithAggregate(
+      rows,
+      new Set(["a"]),
+      alignCampaign({
+        viewBonuses: [{ views: 500, bonus: 50 }],
+        cpmRate: new Prisma.Decimal(2),
+      }),
+      { base: 10, bonus: 50, cpm: 1.2, total: 61.2, isManualOverride: false },
+    );
+    expect(out).toEqual({
+      base: 10,
+      bonus: 15,
+      cpm: 1.2,
+      total: 26.2,
+      isManualOverride: false,
+    });
+  });
+
+  it("a cross-platform UnifiedVideo group pays ONCE on its best platform", () => {
+    // Group uv-1 {600, 300} + standalone b=900 → summed views 1500 (NOT 1800).
+    // Tier 1000→$50 > baseSum 20 → uv-1 share = 600/1500 = 0.4 → total 20.
+    const rows = [
+      alignRow("a1", 600, { unifiedVideoLink: { unifiedVideoId: "uv-1" } }),
+      alignRow("a2", 300, { unifiedVideoLink: { unifiedVideoId: "uv-1" } }),
+      alignRow("b", 900),
+    ];
+    const out = alignRevenueWithAggregate(
+      rows,
+      new Set(["a1", "a2"]),
+      alignCampaign(),
+      PER_POST_INFLATED,
+    );
+    expect(out).toEqual({
+      base: 10,
+      bonus: 10,
+      cpm: 0,
+      total: 20,
+      isManualOverride: false,
+    });
+  });
+});
+
+describe("alignRevenueWithAggregate — pass-throughs and exclusions", () => {
+  it("an excluded post pays $0 across every line", () => {
+    const rows = [
+      alignRow("a", 600, { excludeFromEarnings: true }),
+      alignRow("b", 600),
+    ];
+    const out = alignRevenueWithAggregate(
+      rows,
+      new Set(["a"]),
+      alignCampaign(),
+      PER_POST_INFLATED,
+    );
+    expect(out).toEqual({
+      base: 0,
+      bonus: 0,
+      cpm: 0,
+      total: 0,
+      isManualOverride: false,
+    });
+  });
+
+  it("a manual override passes through untouched (the override IS the pay)", () => {
+    const perPost = {
+      base: 123,
+      bonus: 0,
+      cpm: 0,
+      total: 123,
+      isManualOverride: true,
+    };
+    const out = alignRevenueWithAggregate(
+      [alignRow("a", 600), alignRow("b", 600)],
+      new Set(["a"]),
+      alignCampaign(),
+      perPost,
+    );
+    expect(out).toBe(perPost);
+  });
+
+  it("a post missing from the campaign-wide set keeps its per-post numbers", () => {
+    const perPost = {
+      base: 10,
+      bonus: 0,
+      cpm: 0,
+      total: 10,
+      isManualOverride: false,
+    };
+    const out = alignRevenueWithAggregate(
+      [alignRow("b", 600)],
+      new Set(["not-present"]),
+      alignCampaign(),
+      perPost,
+    );
+    expect(out).toBe(perPost);
   });
 });
