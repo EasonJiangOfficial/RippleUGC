@@ -9,9 +9,9 @@
  * interval, same graceful-degradation behaviour) — the only differences are:
  *   - queries PublicCreatorVideo instead of TrendVideo
  *   - filters by `creator.isPopular = true`
- *   - skips Deepgram transcription on videos > 180s (cost guard — popular
+ *   - skips ASR transcription on videos > 180s (cost guard — popular
  *     creators have full IGTV/long-form posts; we only want shorts data)
- *   - enforces a daily Deepgram-minutes budget via `assertWithinDailyAsrBudget`
+ *   - enforces a daily ASR-minutes budget via `assertWithinDailyAsrBudget`
  *
  * Runs on the Railway worker via a side-effect import from worker/index.ts.
  */
@@ -48,7 +48,7 @@ const ENRICH_INTERVAL_MS =
 /** Default videos enriched per tick — small batches keep API spend bounded. */
 const DEFAULT_BATCH_SIZE = 20;
 /**
- * Skip Deepgram transcription for any video longer than this. TikTok shorts
+ * Skip ASR transcription for any video longer than this. TikTok shorts
  * max out around 60s, IG Reels at 90s — anything longer is almost certainly
  * long-form content where the per-video ASR spend isn't worth the marginal
  * search-quality gain.
@@ -77,8 +77,8 @@ const popularCreatorEnrichWorker = new Worker<PopularCreatorEnrichJobData>(
       }),
       mapError: (err) => {
         const msg = err instanceof Error ? err.message : String(err);
-        if (/deepgram/i.test(msg)) {
-          return { code: ALERT_CODES.DEEPGRAM_FAILED };
+        if (/groq|transcription/i.test(msg)) {
+          return { code: ALERT_CODES.ASR_FAILED };
         }
         if (/openai|embedding/i.test(msg)) {
           return { code: ALERT_CODES.OPENAI_FAILED };
@@ -108,7 +108,7 @@ const popularCreatorEnrichWorker = new Worker<PopularCreatorEnrichJobData>(
     // ───────────────────────────────
     // The previous "findMany → process serially" pattern had a race window:
     // two worker replicas (or a stalled-job retry on the same replica) could
-    // both pull the same row and both run Deepgram+OpenAI against it. That's
+    // both pull the same row and both run ASR+OpenAI against it. That's
     // wasted spend.
     //
     // SELECT ... FOR UPDATE SKIP LOCKED inside a transaction takes a
@@ -220,7 +220,7 @@ const popularCreatorEnrichWorker = new Worker<PopularCreatorEnrichJobData>(
         // 180s cost guard — short-only.
         const overDuration =
           duration > 0 && duration > MAX_TRANSCRIBE_DURATION_SEC;
-        // Daily Deepgram-minutes cap.
+        // Daily ASR-minutes cap.
         const withinBudget = overDuration
           ? true // we're not going to transcribe anyway
           : await assertWithinDailyAsrBudget(duration);
@@ -233,7 +233,7 @@ const popularCreatorEnrichWorker = new Worker<PopularCreatorEnrichJobData>(
         }
         if (!withinBudget) {
           console.warn(
-            `[popular-creator-enrich] Daily Deepgram budget exceeded — skipping transcription for ${video.id}`,
+            `[popular-creator-enrich] Daily ASR budget exceeded — skipping transcription for ${video.id}`,
           );
           skippedBudget++;
         }

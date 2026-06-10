@@ -9,10 +9,10 @@
  *
  * When admin promotes a popular-creator video into TrendVideo (the
  * "Seed Trend from creators" admin button), TrendVideo's row arrives with
- * `enrichedAt: null` and the enrich worker re-Deepgrams + re-OpenAIs a video
+ * `enrichedAt: null` and the enrich worker re-transcribes + re-OpenAIs a video
  * we ALREADY have a transcript for in PublicCreatorVideo. Pure waste.
  *
- * `lookupCachedEnrichment` runs before any Deepgram / OpenAI call inside
+ * `lookupCachedEnrichment` runs before any ASR / OpenAI call inside
  * `enrichVideo`. If any other table has a non-null transcript for the same
  * `(platform, platformVideoId)`, it returns the cached enrichment so the
  * caller can copy-and-short-circuit. Pure read — never mutates.

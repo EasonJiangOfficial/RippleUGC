@@ -1,13 +1,13 @@
 /**
  * POST /api/posts/[id]/transcribe — transcribe the post's OWN uploaded video.
  *
- * Reuses the Inspiration pipeline's Deepgram stack end-to-end:
- *   - lib/inspiration/deepgram.ts `transcribeFromUrl` — the lowest-level
- *     transcribe-by-URL helper (Deepgram fetches the media itself, so we only
+ * Reuses the Inspiration pipeline's ASR (Groq) stack end-to-end:
+ *   - lib/inspiration/transcribe.ts `transcribeFromUrl` — the lowest-level
+ *     transcribe-by-URL helper (Groq fetches the media itself, so we only
  *     POST a URL; no local download, serverless-safe).
  *   - lib/inspiration/asr-budget.ts `assertWithinDailyAsrBudget` — the global
- *     daily Deepgram minutes cap. Intentionally the SAME Redis counter the
- *     Inspiration enrichment uses: both features draw on one Deepgram quota,
+ *     daily ASR minutes cap. Intentionally the SAME Redis counter the
+ *     Inspiration enrichment uses: both features draw on one ASR quota,
  *     so a shared cap is the correct cost guard (not inspiration-specific).
  *   - plus a per-user sliding-window rate limit (lib/rate-limit) so a single
  *     creator can't burn the shared daily budget with force re-runs.
@@ -24,9 +24,9 @@
  * (lib/storage `createSignedDownloadUrl`) — works regardless of bucket ACL,
  * exactly how the publish worker fetches the same object. A published
  * target's platform URL is NOT used as a fallback (yt-dlp is absent on
- * Vercel and Deepgram can't ingest an HTML post page).
+ * Vercel and the ASR provider can't ingest an HTML post page).
  *
- * Idempotent: a stored transcript is returned as-is (no Deepgram call, no
+ * Idempotent: a stored transcript is returned as-is (no ASR call, no
  * rate-limit consumption) unless body `{ force: true }` asks for a re-run.
  *
  * Status codes:
@@ -36,26 +36,26 @@
  *   404 post not found / not owned / synced-fallback id
  *   422 post has no uploaded video to transcribe
  *   429 per-user rate limit or daily ASR budget reached
- *   502 Deepgram returned nothing usable (retryable)
- *   503 DEEPGRAM_API_KEY not configured
+ *   502 transcription returned nothing usable (retryable)
+ *   503 GROQ_API_KEY not configured
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { createSignedDownloadUrl } from "@/lib/storage";
-import { hasDeepgramKey, transcribeFromUrl } from "@/lib/inspiration/deepgram";
+import { hasAsrKey, transcribeFromUrl } from "@/lib/inspiration/transcribe";
 import { reserveDailyAsrBudget } from "@/lib/inspiration/asr-budget";
 import { checkRateLimit } from "@/lib/rate-limit";
 
 type Params = { params: Promise<{ id: string }> };
 
 const bodySchema = z.object({
-  /** Re-run Deepgram even when a transcript is already stored. */
+  /** Re-run transcription even when a transcript is already stored. */
   force: z.boolean().optional(),
 });
 
-/** Per-user cap on actual Deepgram runs (cached returns don't count). */
+/** Per-user cap on actual transcription runs (cached returns don't count). */
 const RATE_LIMIT = { maxRequests: 10, windowSec: 60 * 60 } as const;
 
 export async function POST(req: NextRequest, { params }: Params) {
@@ -114,7 +114,7 @@ export async function POST(req: NextRequest, { params }: Params) {
     );
   }
 
-  if (!hasDeepgramKey()) {
+  if (!hasAsrKey()) {
     return NextResponse.json(
       { error: "Transcription is not configured on this server." },
       { status: 503 },
@@ -136,7 +136,7 @@ export async function POST(req: NextRequest, { params }: Params) {
   }
 
   // Per-user limiter (cheap, fail-open). Deliberately NOT refunded on a
-  // downstream Deepgram failure — the slot throttles hammering a failing
+  // downstream transcription failure — the slot throttles hammering a failing
   // service; only the BUDGET minutes (a real-money proxy) are refunded.
   const limit = await checkRateLimit(`transcribe-post:${userId}`, RATE_LIMIT);
   if (!limit.allowed) {
@@ -151,10 +151,10 @@ export async function POST(req: NextRequest, { params }: Params) {
     );
   }
 
-  // Global daily Deepgram minutes cap (shared with Inspiration enrichment).
+  // Global daily ASR minutes cap (shared with Inspiration enrichment).
   // durationSec may be unknown (null) — the guard counts that as 0 minutes
   // and still enforces the day's running total. The reservation is RELEASED
-  // if Deepgram fails below, so failed attempts don't eat the budget.
+  // if transcription fails below, so failed attempts don't eat the budget.
   const reservation = await reserveDailyAsrBudget(post.video.durationSec ?? 0);
   if (!reservation.allowed) {
     return NextResponse.json(
@@ -166,8 +166,8 @@ export async function POST(req: NextRequest, { params }: Params) {
   const transcript = await transcribeFromUrl(mediaUrl);
   if (!transcript) {
     // transcribeFromUrl never throws on recoverable problems — null covers
-    // Deepgram errors, unfetchable media, and empty audio alike. Refund the
-    // budget minutes: nothing was transcribed.
+    // ASR provider errors, unfetchable media, and empty audio alike. Refund
+    // the budget minutes: nothing was transcribed.
     await reservation.release();
     return NextResponse.json(
       { error: "Transcription failed — the video may have no speech, or the service is busy. Try again." },

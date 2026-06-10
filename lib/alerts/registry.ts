@@ -10,7 +10,7 @@
  * Adding a new source / code:
  *   1. Add the key here (as a `const`-asserted literal).
  *   2. Import that literal at the call site:
- *        recordAlert({ source: ALERT_SOURCES.POPULAR_CREATOR_ENRICH, code: ALERT_CODES.DEEPGRAM_FAILED, ... })
+ *        recordAlert({ source: ALERT_SOURCES.POPULAR_CREATOR_ENRICH, code: ALERT_CODES.ASR_FAILED, ... })
  *   3. TypeScript will narrow the type — typos surface at compile time.
  */
 
@@ -58,7 +58,7 @@ export const ALERT_SOURCES = {
   API_RESEND_WEBHOOK: "api/resend/webhook",
   // External provider integrations called from inside library code
   PROVIDER_POST_FOR_ME: "provider/post-for-me",
-  PROVIDER_DEEPGRAM: "provider/deepgram",
+  PROVIDER_GROQ: "provider/groq",
   PROVIDER_OPENAI: "provider/openai",
   // Internal subsystems
   INTERNAL_NOTIFICATIONS: "internal/notifications",
@@ -73,8 +73,8 @@ export type AlertSource = (typeof ALERT_SOURCES)[keyof typeof ALERT_SOURCES];
  * generic enough that the same code can group multiple specific errors
  * (the human-readable `message` carries the runtime detail).
  *
- * If you find yourself writing two near-identical codes ("DEEPGRAM_TIMEOUT"
- * + "DEEPGRAM_TIMEOUT_LONG"), pick one and let `context` carry the
+ * If you find yourself writing two near-identical codes ("ASR_TIMEOUT"
+ * + "ASR_TIMEOUT_LONG"), pick one and let `context` carry the
  * difference.
  */
 export const ALERT_CODES = {
@@ -88,7 +88,10 @@ export const ALERT_CODES = {
   WORKER_STALLED: "WORKER_STALLED",
   WORKER_JOB_FAILED: "WORKER_JOB_FAILED",
   // Enrichment
-  DEEPGRAM_FAILED: "DEEPGRAM_FAILED",
+  // Speech-to-text (Groq) failures. Renamed from DEEPGRAM_FAILED when the
+  // transcription stack consolidated onto Groq — historical SystemAlert rows
+  // keep the old string; only newly-recorded alerts use this code.
+  ASR_FAILED: "ASR_FAILED",
   OPENAI_FAILED: "OPENAI_FAILED",
   EMBEDDING_FAILED: "EMBEDDING_FAILED",
   ENRICHMENT_BATCH_FAILED: "ENRICHMENT_BATCH_FAILED",

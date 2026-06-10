@@ -110,6 +110,11 @@ interface LimitSpec {
   unit: LimitUnit;
   period: LimitPeriod;
   limitEnv: string;
+  /**
+   * Optional legacy env name still honored when `limitEnv` is unset/invalid —
+   * lets a provider swap keep existing deployments' overrides working.
+   */
+  limitEnvLegacy?: string;
   limitDefault: number;
   hasUsageApi: boolean;
 }
@@ -171,12 +176,15 @@ const SPECS: readonly LimitSpec[] = [
     hasUsageApi: false,
   },
   {
-    id: "deepgram",
-    label: "Deepgram ASR (minutes / day)",
+    id: "groq:asr",
+    label: "Groq ASR (minutes / day)",
     unit: "minutes",
     period: "day",
-    // Reuses the existing knob from lib/inspiration/asr-budget.ts.
-    limitEnv: "DEEPGRAM_DAILY_MINUTES_LIMIT",
+    // Reuses the budget knob from lib/inspiration/asr-budget.ts — same
+    // resolution order: ASR_DAILY_MINUTES_LIMIT, then the legacy
+    // DEEPGRAM_DAILY_MINUTES_LIMIT name (back-compat), then the default.
+    limitEnv: "ASR_DAILY_MINUTES_LIMIT",
+    limitEnvLegacy: "DEEPGRAM_DAILY_MINUTES_LIMIT",
     limitDefault: 500,
     hasUsageApi: false, // we own the ZSET → authoritative, just not provider-reported
   },
@@ -221,16 +229,23 @@ const SPECS: readonly LimitSpec[] = [
  * test can set env then call this to assert overrides.
  */
 export function providerLimits(): ProviderLimit[] {
-  return SPECS.map((spec) => ({
-    id: spec.id,
-    label: spec.label,
-    unit: spec.unit,
-    period: spec.period,
-    limit: envNumber(spec.limitEnv, spec.limitDefault),
-    warnPct: envPct(spec.id, "WARN", "CAPACITY_WARN_PCT", DEFAULT_WARN_PCT),
-    critPct: envPct(spec.id, "CRIT", "CAPACITY_CRIT_PCT", DEFAULT_CRIT_PCT),
-    hasUsageApi: spec.hasUsageApi,
-  }));
+  return SPECS.map((spec) => {
+    // Legacy env name (if any) sits between the primary env and the default
+    // in the fallback chain: primary → legacy → built-in default.
+    const fallback = spec.limitEnvLegacy
+      ? envNumber(spec.limitEnvLegacy, spec.limitDefault)
+      : spec.limitDefault;
+    return {
+      id: spec.id,
+      label: spec.label,
+      unit: spec.unit,
+      period: spec.period,
+      limit: envNumber(spec.limitEnv, fallback),
+      warnPct: envPct(spec.id, "WARN", "CAPACITY_WARN_PCT", DEFAULT_WARN_PCT),
+      critPct: envPct(spec.id, "CRIT", "CAPACITY_CRIT_PCT", DEFAULT_CRIT_PCT),
+      hasUsageApi: spec.hasUsageApi,
+    };
+  });
 }
 
 /** Look up a single provider limit by id (or undefined if unknown). */

@@ -99,7 +99,7 @@ export default function PrivacyPolicyPage() {
                 <ul className="list-disc pl-6 mt-1 space-y-1">
                   <li><strong>Supabase</strong> — Database and file storage hosting.</li>
                   <li><strong>Stripe</strong> — Payment processing.</li>
-                  <li><strong>Deepgram</strong> — Audio transcription of inspiration videos (only when you explicitly request a transcript).</li>
+                  <li><strong>Groq</strong> — Audio transcription of inspiration videos (only when you explicitly request a transcript).</li>
                   <li><strong>Redis/BullMQ</strong> — Job scheduling infrastructure.</li>
                   <li><strong>SMTP Provider</strong> — Transactional email delivery.</li>
                 </ul>

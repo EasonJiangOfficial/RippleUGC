@@ -1,9 +1,9 @@
 /**
  * Tests for worker/popular-creator-enrich.ts — Phase 2.3 of the research-agent
- * overhaul. Mirrors the trend-enrich pattern: mock Deepgram, OpenAI and
+ * overhaul. Mirrors the trend-enrich pattern: mock the ASR helper, OpenAI and
  * Prisma, then assert the batch loop:
  *   1. Picks only popular-creator videos (creator.isPopular = true).
- *   2. Skips Deepgram transcription on videos > 180s — but still enriches
+ *   2. Skips ASR transcription on videos > 180s — but still enriches
  *      everything else (hook from caption, format, embedding).
  *   3. Writes transcript / hook / format / embedding back to the right table
  *      (PublicCreatorVideo — never TrendVideo).
@@ -20,9 +20,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // ─── Mocks ──────────────────────────────────────────────────────────────────
 
-vi.mock("@/lib/inspiration/deepgram", () => ({
+vi.mock("@/lib/inspiration/transcribe", () => ({
   transcribeFromUrl: vi.fn(),
-  hasDeepgramKey: () => true,
+  hasAsrKey: () => true,
 }));
 
 vi.mock("@/lib/inspiration/openai", () => ({
@@ -55,7 +55,7 @@ vi.mock("@/lib/prisma", () => ({
 // ─── Imports (after vi.mock) ────────────────────────────────────────────────
 
 import { prisma } from "@/lib/prisma";
-import { transcribeFromUrl } from "@/lib/inspiration/deepgram";
+import { transcribeFromUrl } from "@/lib/inspiration/transcribe";
 import { embedText } from "@/lib/inspiration/openai";
 import { assertWithinDailyAsrBudget } from "@/lib/inspiration/asr-budget";
 import {
@@ -133,7 +133,7 @@ async function runWorkerOnceForTests(
       }
       if (!withinBudget) {
         console.warn(
-          `[popular-creator-enrich] Daily Deepgram budget exceeded — skipping transcription for ${v.id}`,
+          `[popular-creator-enrich] Daily ASR budget exceeded — skipping transcription for ${v.id}`,
         );
         skippedBudget++;
       }
@@ -268,7 +268,7 @@ describe("popular-creator-enrich worker", () => {
     expect(vi.mocked(transcribeFromUrl)).not.toHaveBeenCalled();
     expect(
       out.warnings.some((w) =>
-        w.includes("Daily Deepgram budget exceeded"),
+        w.includes("Daily ASR budget exceeded"),
       ),
     ).toBe(true);
     // The row should still be marked enriched so the worker doesn't loop on it.

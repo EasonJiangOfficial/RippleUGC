@@ -135,7 +135,7 @@ interface PostData {
     readonly total: number;
   } | null;
   readonly videoUrl: string | null;
-  // Deepgram transcript of the post's own video (POST /api/posts/[id]/
+  // ASR transcript of the post's own video (POST /api/posts/[id]/
   // transcribe). Optional so synced-fallback payloads (which omit the
   // ScheduledPost columns) still typecheck.
   readonly transcript?: string | null;

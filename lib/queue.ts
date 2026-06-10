@@ -332,7 +332,7 @@ export interface TrendEnrichJobData {
 // creator is flagged isPopular. A repeatable job claims batches of
 // un-enriched rows (enrichedAt IS NULL) and flows them through the same
 // transcribe → hook → classify → embed pipeline as TrendVideo. Cost-guarded:
-// videos > 180s skip transcription; a daily Deepgram-minutes budget caps
+// videos > 180s skip transcription; a daily ASR-minutes budget caps
 // total ASR spend.
 
 export const popularCreatorEnrichQueue = new Queue("popular-creator-enrich", {
@@ -355,7 +355,7 @@ export interface PopularCreatorEnrichJobData {
 // A BullMQ daily worker pulls each PublicCreator(isPopular=true)'s latest
 // videos via the existing scrape helpers, upserts via the unique constraint
 // (creatorId, platformVideoId), and enqueues only newly-inserted rows into
-// popularCreatorEnrichQueue for same-day Deepgram/OpenAI enrichment.
+// popularCreatorEnrichQueue for same-day ASR/OpenAI enrichment.
 //
 // Why a separate queue from scrapeQueue: scrapeQueue's PATCH-triggered
 // refreshPublicCreator runs the full IG fallback chain (web → RapidAPI →

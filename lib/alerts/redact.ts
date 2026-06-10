@@ -67,9 +67,9 @@ const BANNED_KEYS: ReadonlyArray<RegExp> = [
  *
  * NOTE on the 40-char hex pattern: we intentionally redact 40-char hex
  * strings. This will incidentally match git commit hashes that appear in
- * stack traces — that's an acceptable false positive because Deepgram API
- * keys (the credential we MUST catch) are also 40 chars of hex and
- * indistinguishable from a commit hash without context.
+ * stack traces — that's an acceptable false positive because several vendors
+ * issue API keys as 40 chars of hex, indistinguishable from a commit hash
+ * without context.
  */
 const BANNED_VALUE_PATTERNS: ReadonlyArray<RegExp> = [
   // Stripe keys / webhook secrets
@@ -86,7 +86,9 @@ const BANNED_VALUE_PATTERNS: ReadonlyArray<RegExp> = [
   /\bsk-[A-Za-z0-9]{20,}\b/,
   // Anthropic keys
   /\bsk-ant-[A-Za-z0-9_-]{20,}\b/,
-  // Deepgram keys (40-char hex). See note above re: SHA-1 false positive.
+  // Groq keys
+  /\bgsk_[A-Za-z0-9]{20,}\b/,
+  // 40-char hex API keys. See note above re: SHA-1 false positive.
   /\b[0-9a-f]{40}\b/,
   // AWS access keys
   /\bAKIA[0-9A-Z]{16}\b/,

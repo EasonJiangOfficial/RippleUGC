@@ -1,7 +1,7 @@
 /**
  * Tests for lib/inspiration/transcript-cache.ts — the cross-table cached
  * transcript lookup that prevents the enrichment pipeline from paying
- * Deepgram twice for the same real-world video.
+ * the ASR provider twice for the same real-world video.
  *
  * The lookup uses Prisma's `$queryRaw` (the embedding column is
  * `Unsupported("vector(1536)")` so Prisma can't type it). Tests mock

@@ -28,7 +28,7 @@ import {
   collectResend,
   collectRedisMemory,
   collectRedisMaxmemory,
-  collectDeepgram,
+  collectGroqAsr,
   collectRapidApi,
   collectAll,
   parseInfoNumber,
@@ -132,16 +132,16 @@ describe("collectRedisMemory / Maxmemory", () => {
   });
 });
 
-describe("collectDeepgram — asr ZSET today", () => {
+describe("collectGroqAsr — asr ZSET today", () => {
   it("sums WITHSCORES minutes", async () => {
     redisMock.zrange.mockResolvedValueOnce(["a", "10", "b", "20.5"]);
-    const m = await collectDeepgram(new Date("2026-06-08T07:00:00Z"));
+    const m = await collectGroqAsr(new Date("2026-06-08T07:00:00Z"));
     expect(m.used).toBeCloseTo(30.5, 5);
   });
 
   it("Redis throw → null (degrade)", async () => {
     redisMock.zrange.mockRejectedValueOnce(new Error("redis down"));
-    expect((await collectDeepgram()).used).toBeNull();
+    expect((await collectGroqAsr()).used).toBeNull();
   });
 });
 

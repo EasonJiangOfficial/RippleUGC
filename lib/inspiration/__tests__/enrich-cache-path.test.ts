@@ -3,7 +3,7 @@
  *
  * The interesting branch: when `lookupCachedEnrichment` returns a hit,
  * `enrichVideo` MUST:
- *   - skip `transcribeFromUrl` (Deepgram)
+ *   - skip `transcribeFromUrl` (the ASR call)
  *   - skip the OpenAI format-classifier call
  *   - reuse the cached embedding when present
  *   - regenerate ONLY the embedding (cheaply) when the cached row lacked one
@@ -23,9 +23,9 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
-vi.mock("@/lib/inspiration/deepgram", () => ({
+vi.mock("@/lib/inspiration/transcribe", () => ({
   transcribeFromUrl: vi.fn(),
-  hasDeepgramKey: () => true,
+  hasAsrKey: () => true,
 }));
 
 vi.mock("@/lib/inspiration/openai", () => ({
@@ -36,7 +36,7 @@ vi.mock("@/lib/inspiration/openai", () => ({
 }));
 
 import { prisma } from "@/lib/prisma";
-import { transcribeFromUrl } from "@/lib/inspiration/deepgram";
+import { transcribeFromUrl } from "@/lib/inspiration/transcribe";
 import { embedText } from "@/lib/inspiration/openai";
 import {
   enrichVideo,
@@ -96,7 +96,7 @@ describe("enrichVideo — cached-transcript path", () => {
     vi.mocked(embedText).mockResolvedValue(SAMPLE_EMBEDDING);
   });
 
-  it("skips Deepgram + classify when a cached transcript exists (with embedding)", async () => {
+  it("skips ASR + classify when a cached transcript exists (with embedding)", async () => {
     mockCacheTables({
       publicCreator: [
         {
@@ -116,7 +116,7 @@ describe("enrichVideo — cached-transcript path", () => {
     expect(res.hasTranscript).toBe(true);
     expect(res.hasEmbedding).toBe(true);
 
-    // No Deepgram call.
+    // No ASR call.
     expect(vi.mocked(transcribeFromUrl)).not.toHaveBeenCalled();
     // No embedding regen — the cached row already had one.
     expect(vi.mocked(embedText)).not.toHaveBeenCalled();
@@ -131,7 +131,7 @@ describe("enrichVideo — cached-transcript path", () => {
     expect(persist.persistEmbedding).toHaveBeenCalledWith(SAMPLE_EMBEDDING);
   });
 
-  it("regenerates the embedding when the cached row had none, but still skips Deepgram", async () => {
+  it("regenerates the embedding when the cached row had none, but still skips ASR", async () => {
     mockCacheTables({
       trend: [
         {
@@ -165,7 +165,7 @@ describe("enrichVideo — cached-transcript path", () => {
     expect(res.enriched).toBe(true);
     expect(res.skippedReason).toBeUndefined();
 
-    // Regression: Deepgram + embedText still fire on a non-cached row.
+    // Regression: transcribeFromUrl + embedText still fire on a non-cached row.
     expect(vi.mocked(transcribeFromUrl)).toHaveBeenCalledWith(
       "https://cdn.example.com/v1.mp4",
     );

@@ -16,6 +16,7 @@ import { mkdtemp, readdir, readFile, rm } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import { prisma } from "@/lib/prisma";
+import { requestGroqTranscription } from "@/lib/groq-transcription";
 
 /**
  * Browser-like UA so platform CDNs return the actual media bytes rather than
@@ -23,9 +24,6 @@ import { prisma } from "@/lib/prisma";
  */
 const BROWSER_USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
-
-/** Groq Whisper model used for transcription (free tier). */
-const GROQ_WHISPER_MODEL = "whisper-large-v3-turbo";
 
 /**
  * Hard cap on downloaded media bytes. Guards against (a) a CDN handing back a
@@ -162,6 +160,10 @@ export async function downloadMediaBytes(
 /**
  * Send video bytes to Groq's Whisper API and return the transcript text.
  *
+ * Thin file-upload wrapper over the shared low-level caller in
+ * lib/groq-transcription.ts (the URL-input path in
+ * lib/inspiration/transcribe.ts shares the same request/error code).
+ *
  * Throws on a missing API key, a non-ok Groq response, or an empty
  * transcript so callers can surface a clear failure (route → 5xx/422,
  * worker → BullMQ retry + alert).
@@ -169,44 +171,10 @@ export async function downloadMediaBytes(
 export async function transcribeBufferWithGroq(
   videoBuffer: ArrayBuffer,
 ): Promise<string> {
-  const apiKey = process.env.GROQ_API_KEY;
-  if (!apiKey) {
-    throw new Error("GROQ_API_KEY is not configured");
-  }
-
-  const formData = new FormData();
-  formData.append(
-    "file",
-    new Blob([videoBuffer], { type: "video/mp4" }),
-    "video.mp4",
-  );
-  formData.append("model", GROQ_WHISPER_MODEL);
-  formData.append("response_format", "verbose_json");
-
-  const groqResponse = await fetch(
-    "https://api.groq.com/openai/v1/audio/transcriptions",
-    {
-      method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}` },
-      body: formData,
-    },
-  );
-
-  if (!groqResponse.ok) {
-    const errText = await groqResponse.text().catch(() => "");
-    throw new Error(
-      `Transcription service error (${groqResponse.status})${
-        errText ? `: ${errText}` : ""
-      }`,
-    );
-  }
-
-  const groqData = await groqResponse.json();
-  const transcript: string = groqData?.text ?? "";
-  if (!transcript) {
-    throw new Error("No transcript could be extracted from the audio");
-  }
-  return transcript;
+  return requestGroqTranscription({
+    file: new Blob([videoBuffer], { type: "video/mp4" }),
+    filename: "video.mp4",
+  });
 }
 
 /**

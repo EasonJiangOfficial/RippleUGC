@@ -20,7 +20,7 @@
  * Idempotency: every video write goes through the
  * (creatorId, platformVideoId) unique constraint via upsert(), so
  * re-running mid-tick produces zero duplicate rows. The enrich worker's
- * own `enrichedAt IS NULL` filter prevents double Deepgram calls even
+ * own `enrichedAt IS NULL` filter prevents double ASR calls even
  * if we over-enqueue here. Runs alongside the existing scrapeQueue cron
  * — they target different creators (scrapeQueue cron syncs ALL public
  * creators by oldest-first; this worker only syncs popular ones, more
@@ -145,7 +145,7 @@ async function runDailySync(
   // Enqueue same-day enrichment for the freshly-inserted videos. The
   // enrich worker also filters by enrichedAt IS NULL, so even if a video
   // somehow got enqueued twice (a previous tick's straggler + this tick),
-  // no duplicate Deepgram call ever fires.
+  // no duplicate ASR call ever fires.
   if (newVideoIds.length > 0) {
     // ── Post-mortem #8 codex revision: register today's batch BEFORE
     // enqueueing the enrich jobs, so when the enrich worker later checks

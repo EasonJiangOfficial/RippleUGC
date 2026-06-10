@@ -1,15 +1,17 @@
 /**
- * Daily ASR (automated speech recognition) budget guard for Deepgram-backed
- * enrichment. Prevents a single bad day (e.g., a creator queue full of long
- * videos, or a stuck retry loop) from blowing through the month's Deepgram
- * quota in one batch.
+ * Daily ASR (automated speech recognition) budget guard for Groq-backed
+ * transcription. Prevents a single bad day (e.g., a creator queue full of
+ * long videos, or a stuck retry loop) from blowing through the month's ASR
+ * budget in one batch.
  *
  * Mechanism
  * ─────────
  * A Redis counter keyed by UTC date tracks total transcribed minutes. Each
  * caller pre-declares how many minutes it intends to transcribe; if adding
- * them would push today's total over `DEEPGRAM_DAILY_MINUTES_LIMIT` (env,
- * default 500), the helper returns `false` and the caller skips the video.
+ * them would push today's total over `ASR_DAILY_MINUTES_LIMIT` (env, default
+ * 500 — the legacy `DEEPGRAM_DAILY_MINUTES_LIMIT` name is still honored when
+ * the new one is unset), the helper returns `false` and the caller skips the
+ * video.
  *
  * Why a sorted set vs. a plain counter
  * ────────────────────────────────────
@@ -28,13 +30,21 @@ import { getPublisher } from "@/lib/redis-pubsub";
 /** Env-configurable daily cap (in minutes). 500 min ≈ 8.3 hours of audio. */
 const DEFAULT_DAILY_LIMIT_MINUTES = 500;
 
+/**
+ * Resolve the daily minutes cap: prefer `ASR_DAILY_MINUTES_LIMIT`; fall back
+ * to the legacy `DEEPGRAM_DAILY_MINUTES_LIMIT` name (kept working so existing
+ * deployments don't lose their cap on upgrade), then to the built-in default.
+ */
 function dailyLimitMinutes(): number {
-  const raw = Number(process.env.DEEPGRAM_DAILY_MINUTES_LIMIT);
+  const raw = Number(
+    process.env.ASR_DAILY_MINUTES_LIMIT?.trim() ||
+      process.env.DEEPGRAM_DAILY_MINUTES_LIMIT?.trim(),
+  );
   if (!Number.isFinite(raw) || raw <= 0) return DEFAULT_DAILY_LIMIT_MINUTES;
   return raw;
 }
 
-/** UTC YYYY-MM-DD bucket — Deepgram quota itself is UTC-aligned. */
+/** UTC YYYY-MM-DD bucket — matches the capacity watcher's per-day window. */
 function todayBucket(now: Date = new Date()): string {
   return now.toISOString().slice(0, 10);
 }
@@ -63,8 +73,8 @@ export interface AsrBudgetReservation {
  * → over budget, the counter was already rolled back.
  *
  * `durationSec` ≤ 0 is treated as "don't know" and counted as 0 minutes —
- * the caller still gets to proceed (the per-call cost is bounded by
- * Deepgram's own response size limits).
+ * the caller still gets to proceed (the per-call cost is bounded by the
+ * provider's own media size limits).
  */
 export async function reserveDailyAsrBudget(
   durationSec: number,

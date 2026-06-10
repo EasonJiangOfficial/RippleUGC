@@ -5,7 +5,7 @@
  *
  * Drives POST /api/posts/[id]/transcribe:
  *   - no stored transcript yet → "Transcribe" button (loading state while the
- *     sync Deepgram call runs — seconds-fast).
+ *     sync transcription call runs — seconds-fast).
  *   - stored transcript (seeded from the page GET payload or a fresh run) →
  *     transcript body + Copy + "Re-transcribe" (`force: true`).
  *   - errors render inline with the button doubling as the retry affordance;

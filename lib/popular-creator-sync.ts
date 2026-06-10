@@ -27,7 +27,7 @@
  * Idempotency: every upsert uses the (creatorId, platformVideoId) unique
  * constraint. Re-running the same sync produces 0 new rows on the second
  * run — only update writes for stable metadata. The enrich worker's own
- * `enrichedAt IS NULL` filter prevents any double Deepgram call even if we
+ * `enrichedAt IS NULL` filter prevents any double ASR call even if we
  * over-enqueue here.
  *
  * YouTube creators are skipped — the scrape path differs (the existing

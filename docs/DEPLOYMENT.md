@@ -160,11 +160,11 @@ Set every variable below in **Vercel > Project > Settings > Environment Variable
 |---|---|---|
 | `GOOGLE_API_KEY` | Google AI API key (used for Gemini-based features). | `AIzaSyD8iNulk...` |
 
-#### Deepgram (Video Transcription)
+#### Groq (Video Transcription)
 
 | Variable | Description | Example |
 |---|---|---|
-| `DEEPGRAM_API_KEY` | Deepgram API key for video-to-text transcription. Get at console.deepgram.com. | `53a461e9c21e...` |
+| `GROQ_API_KEY` | Groq API key for video-to-text transcription (Whisper `whisper-large-v3-turbo`). Get at console.groq.com. | `gsk_abc123...` |
 
 ---
 
@@ -214,7 +214,7 @@ The worker only needs a subset of the main app's variables. Set these in Railway
 | `RAPIDAPI_KEY` | Inspiration scraping cron uses RapidAPI |
 | `ENGAGEMENT_HEADLESS` | Set to `true` -- engagement bot must run headless on Railway |
 | `ENGAGEMENT_RECORD_VIDEO` | Set to `false` -- no local storage for recordings on Railway |
-| `DEEPGRAM_API_KEY` | Video transcription for inspiration videos |
+| `GROQ_API_KEY` | Video transcription for inspiration videos + pasted-link transcription |
 
 ### Health Monitoring
 
@@ -444,7 +444,7 @@ After deployment, verify every feature works end-to-end in production:
 ### Inspiration
 - [ ] Add a public creator as an inspiration source
 - [ ] Inspiration video scraping pulls videos from the creator
-- [ ] Video transcription via Deepgram works
+- [ ] Video transcription via Groq works
 - [ ] Cron-based auto-refresh runs (check worker logs for `[cron] Running daily public creator inspiration refresh`)
 
 ### Debugging and Error Reporting
