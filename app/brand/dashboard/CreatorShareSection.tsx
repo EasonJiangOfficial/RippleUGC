@@ -13,11 +13,12 @@
  *   6. Total views all time      — de-duped all-platform views by creator.
  *   7. Engagement all time       — likes + comments by creator.
  *
- * Self-contained: fetches `/api/brand/creator-shares` itself (all-time,
- * brand-scoped server-side) so the hot dashboard payload stays untouched.
- * One shared creatorId → color map keeps every creator the same hue across
- * all cards. The whole band hides when the brand has no posts at all (no
- * grid of empty donuts).
+ * Self-contained: fetches its `endpoint` itself (all-time, org-scoped
+ * server-side — `/api/brand/creator-shares` by default; the community
+ * dashboard passes `/api/community/creator-shares`, same payload shape) so
+ * the hot dashboard payload stays untouched. One shared creatorId → color map
+ * keeps every creator the same hue across all cards. The whole band hides
+ * when the org has no posts at all (no grid of empty donuts).
  *
  * Client-safe: chart-kit + dashboard-types + the pure model module only —
  * never the `@/lib/community` server barrel.
@@ -71,7 +72,17 @@ const PLATFORM_CARDS: Record<
   },
 };
 
-export default function CreatorShareSection() {
+interface CreatorShareSectionProps {
+  /**
+   * Creator-shares API endpoint. Defaults to the brand route; the community
+   * dashboard passes `/api/community/creator-shares` (same payload shape).
+   */
+  endpoint?: string;
+}
+
+export default function CreatorShareSection({
+  endpoint = "/api/brand/creator-shares",
+}: CreatorShareSectionProps = {}) {
   const [data, setData] = useState<CreatorSharesData | null>(null);
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(true);
@@ -79,7 +90,7 @@ export default function CreatorShareSection() {
   const fetchShares = useCallback(async () => {
     setIsLoading(true);
     try {
-      const res = await fetch("/api/brand/creator-shares");
+      const res = await fetch(endpoint);
       if (!res.ok) {
         const body = await res
           .json()
@@ -96,7 +107,7 @@ export default function CreatorShareSection() {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [endpoint]);
 
   useEffect(() => {
     void fetchShares();

@@ -1,21 +1,25 @@
 // @vitest-environment jsdom
 /**
- * Component tests for TrendsSection — variant gating for the brand-only
- * "Engagement rate" over-time card.
+ * Component tests for TrendsSection — prop gating for the "Engagement rate"
+ * over-time card.
  *
  * Pinned:
- *  - COMMUNITY variant (no flags) renders the original band — "Earnings over
- *    time" present, NO "Engagement rate" card — so the community dashboard is
- *    byte-for-byte unchanged (the new card is opt-in).
- *  - BRAND variant (`hideEarnings` + `showEngagementRate`, as DashboardCharts
- *    threads for variant="brand") renders the Engagement-rate card in the slot
- *    the removed Earnings card freed, and NO Earnings card.
+ *  - With NO flags the card is opt-in: "Earnings over time" present, NO
+ *    "Engagement rate" card. (DashboardCharts passes `showEngagementRate` for
+ *    BOTH leader dashboards since the brand-parity pass; the member-facing
+ *    trends variant is a separate component that never opts in.)
+ *  - `hideEarnings` + `showEngagementRate` (as DashboardCharts threads for
+ *    variant="brand") renders the Engagement-rate card in the slot the
+ *    removed Earnings card freed, and NO Earnings card.
+ *  - Community leader combination (`showEngagementRate` WITHOUT hideEarnings)
+ *    renders BOTH Earnings and Engagement rate.
  *  - The engagement card shows its empty state when the window saw no reach
  *    and no interactions, and never crashes when the (optional) series is
  *    absent from an older payload.
  *
- * recharts + framer-motion + the cadence calendar are mocked to plain elements
- * so the real gating/render logic runs without an SVG layout engine.
+ * recharts + framer-motion + the month-grid posting calendar are mocked to
+ * plain elements so the real gating/render logic runs without an SVG layout
+ * engine or network.
  */
 import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
@@ -63,8 +67,10 @@ vi.mock("recharts", () => {
   };
 });
 
-vi.mock("@/components/charts/PostingCadenceCalendar", () => ({
-  PostingCadenceCalendar: () => <div data-testid="cadence-calendar" />,
+// The cadence card's Calendar view mounts the month-grid browser (it owns a
+// network fetch) — stub it so these gating tests stay offline and focused.
+vi.mock("@/app/brand/dashboard/PostingCalendarSection", () => ({
+  PostingCalendarSection: () => <div data-testid="month-calendar" />,
 }));
 
 /** One engagement-rate point. */
@@ -102,14 +108,14 @@ function trends(over: Partial<TrendsData> = {}): TrendsData {
   };
 }
 
-describe("TrendsSection · variant gating", () => {
-  it("community variant (no flags) keeps Earnings and never renders Engagement rate", () => {
+describe("TrendsSection · prop gating", () => {
+  it("with no flags keeps Earnings and does not render Engagement rate (opt-in)", () => {
     render(<TrendsSection trends={trends()} />);
     expect(screen.getByText("Earnings over time")).toBeInTheDocument();
     expect(screen.queryByText("Engagement rate")).toBeNull();
   });
 
-  it("brand variant (hideEarnings + showEngagementRate) swaps Earnings for Engagement rate", () => {
+  it("brand combination (hideEarnings + showEngagementRate) swaps Earnings for Engagement rate", () => {
     render(
       <TrendsSection trends={trends()} hideEarnings showEngagementRate />,
     );
@@ -118,6 +124,12 @@ describe("TrendsSection · variant gating", () => {
     expect(
       screen.getByText(/\(Likes \+ comments\) ÷ views, per day/),
     ).toBeInTheDocument();
+  });
+
+  it("community leader combination (showEngagementRate, earnings kept) renders BOTH", () => {
+    render(<TrendsSection trends={trends()} showEngagementRate />);
+    expect(screen.getByText("Earnings over time")).toBeInTheDocument();
+    expect(screen.getByText("Engagement rate")).toBeInTheDocument();
   });
 
   it("shows the empty state when the window has no reach and no interactions", () => {

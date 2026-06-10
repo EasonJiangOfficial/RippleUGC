@@ -192,6 +192,9 @@ export interface BrandTopVideosProps {
    * tab/refetch replaces it — avoids a blank flash on mount. */
   initialVideos: readonly TopVideo[];
   fetchTopVideos: FetchTopVideos;
+  /** Subtitle scope phrase shown before the first total lands. Defaults to the
+   *  brand copy; the community dashboard passes "across the community". */
+  scopeLabel?: string;
 }
 
 /**
@@ -201,7 +204,11 @@ export interface BrandTopVideosProps {
  * earlier range resolving after a newer one (rapid tab toggling), and "Show more"
  * appends the next batch via the server `nextOffset` cursor.
  */
-export function BrandTopVideos({ initialVideos, fetchTopVideos }: BrandTopVideosProps) {
+export function BrandTopVideos({
+  initialVideos,
+  fetchTopVideos,
+  scopeLabel = "on your campaign",
+}: BrandTopVideosProps) {
   const [range, setRange] = useState<TopVideosRange>("all");
   const [sort, setSort] = useState<TopVideosSort>("views");
   const [customStart, setCustomStart] = useState("");
@@ -338,7 +345,7 @@ export function BrandTopVideos({ initialVideos, fetchTopVideos }: BrandTopVideos
   const subtitle =
     total != null
       ? `${sortLabel} · showing ${showCount} of ${total}`
-      : `${sortLabel} on your campaign`;
+      : `${sortLabel} ${scopeLabel}`;
 
   return (
     <ChartCard

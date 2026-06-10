@@ -1,26 +1,34 @@
 "use client";
 
 /**
- * BrandOverviewSection — the brand dashboard's range-filterable OVERVIEW band
- * (owner: "make them ALL changeable by time: days, weeks, months, custom,
- * CYCLES"). Replaces the fixed all-time HeroKpiRow on the BRAND page only
- * (community hero untouched).
+ * BrandOverviewSection — the range-filterable OVERVIEW band (owner: "make
+ * them ALL changeable by time: days, weeks, months, custom, CYCLES").
+ * Replaced the fixed all-time HeroKpiRow on the brand page first; the
+ * community dashboard now renders the SAME band via `variant="community"`
+ * (the brand-parity pass).
  *
- *   Heading ("Overview") · [All time · Day · Week · Month · Cycle ▾ · Custom]
- *   → Videos · Views · Audience · Payouts tiles, each with per-platform
- *     IG/TT/YT (and, when non-zero, FB) chips under the number.
+ *   BRAND (default):
+ *     Heading ("Overview") · [All time · Day · Week · Month · Cycle ▾ · Custom]
+ *     → Videos · Views · Audience · Payouts tiles, each with per-platform
+ *       IG/TT/YT (and, when non-zero, FB) chips under the number.
+ *   COMMUNITY (`variant="community"`, MONEY-FREE):
+ *     Heading · [All time · Day · Week · Month · Custom] — NO Cycle tab (a
+ *     pay-cycle window is a money construct)
+ *     → Members · Videos · Views · Audience tiles — NO Payouts tile. Data
+ *       comes from `GET /api/community/overview` (member-scoped, no pay keys).
  *
- * Data comes from `GET /api/brand/overview` (brand-scoped server-side). No
- * CPM tile by owner decision — CPM lives inside the payout CALCULATIONS (the
- * CPM payment component), not as a headline stat. Deltas (▲/▼ vs the prior
- * equal window) render ONLY for the trailing day/week/month ranges —
- * all-time/custom/cycle have no meaningful prior period, so those show a
- * static caption instead.
+ * Data comes from `GET /api/brand/overview` (brand-scoped server-side) on the
+ * brand variant. No CPM tile by owner decision — CPM lives inside the payout
+ * CALCULATIONS (the CPM payment component), not as a headline stat. Deltas
+ * (▲/▼ vs the prior equal window) render ONLY for the trailing day/week/month
+ * ranges — all-time/custom/cycle have no meaningful prior period, so those
+ * show a static caption instead.
  *
- * "Cycle ▾" lists the brand's pay cycles (current OPEN first, then recent past
- * ones, labeled by date range) and scopes every ranged number to the selected
- * cycle's bounds. Selector mechanics mirror BrandTopVideosSection's RangeTabs +
- * CustomRangePicker (monotonic request-id guard, custom needs both dates).
+ * "Cycle ▾" (brand only) lists the brand's pay cycles (current OPEN first,
+ * then recent past ones, labeled by date range) and scopes every ranged
+ * number to the selected cycle's bounds. Selector mechanics mirror
+ * BrandTopVideosSection's RangeTabs + CustomRangePicker (monotonic request-id
+ * guard, custom needs both dates).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
@@ -28,6 +36,7 @@ import {
   Video,
   Eye,
   Users,
+  UsersRound,
   Wallet,
   ChevronDown,
   AlertOctagon,
@@ -50,8 +59,32 @@ import type {
   BrandOverviewData,
   BrandOverviewRange,
   OverviewCycleOption,
+  OverviewPayouts,
   OverviewPlatformSplit,
 } from "@/lib/brand/overview-types";
+
+/** Which org lens the band renders — picks endpoint, tabs and tiles. */
+export type OverviewVariant = "brand" | "community";
+
+/**
+ * Internal payload shape covering BOTH lenses: the brand response carries
+ * `payouts`/`cycles`/`cycleId`; the community response (money-free) carries
+ * `members` instead. Tiles/tabs render strictly off the variant, so a missing
+ * optional key is never dereferenced.
+ */
+interface OverviewPayload {
+  range: BrandOverviewRange;
+  start: string | null;
+  end: string | null;
+  videos: { total: number; byPlatform: OverviewPlatformSplit };
+  views: { total: number; byPlatform: OverviewPlatformSplit };
+  audience: { total: number; byPlatform: OverviewPlatformSplit };
+  deltas: BrandOverviewData["deltas"];
+  cycleId?: string | null;
+  payouts?: OverviewPayouts;
+  cycles?: OverviewCycleOption[];
+  members?: { total: number };
+}
 
 // ───────────────────────────── range selector ─────────────────────────────
 
@@ -89,13 +122,16 @@ interface RangeSelectorProps {
   cycleId: string | null;
   onCycle: (id: string) => void;
   disabled?: boolean;
+  /** Render the "Cycle ▾" pay-cycle tab (brand only — a pay cycle is a money
+   *  construct, so the community variant never offers it). */
+  showCycle?: boolean;
 }
 
 /**
- * Segmented "All time · Day · Week · Month · Cycle ▾ · Custom" control. The
- * Cycle tab opens a dropdown of the brand's pay cycles (current first, labeled
- * by date range); picking one activates the cycle range. Styled after the
- * BrandTopVideosSection RangeTabs.
+ * Segmented "All time · Day · Week · Month · [Cycle ▾ ·] Custom" control. The
+ * Cycle tab (brand only) opens a dropdown of the brand's pay cycles (current
+ * first, labeled by date range); picking one activates the cycle range.
+ * Styled after the BrandTopVideosSection RangeTabs.
  */
 function RangeSelector({
   range,
@@ -104,6 +140,7 @@ function RangeSelector({
   cycleId,
   onCycle,
   disabled,
+  showCycle = true,
 }: RangeSelectorProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -145,7 +182,9 @@ function RangeSelector({
         </button>
       ))}
 
-      {/* Cycle ▾ — dropdown of the brand's pay cycles (current first). */}
+      {/* Cycle ▾ — dropdown of the brand's pay cycles (current first).
+          Brand-only: the community variant hides the tab entirely. */}
+      {showCycle && (
       <div className="relative" ref={menuRef}>
         <button
           type="button"
@@ -205,6 +244,7 @@ function RangeSelector({
           </div>
         )}
       </div>
+      )}
 
       <button
         type="button"
@@ -401,12 +441,29 @@ function OverviewTile({
 
 // ─────────────────────────────── section ──────────────────────────────────
 
-export function BrandOverviewSection() {
+interface BrandOverviewSectionProps {
+  /**
+   * Org lens. `"brand"` (default — existing behavior, byte-identical) fetches
+   * `/api/brand/overview` and renders Videos · Views · Audience · Payouts with
+   * the Cycle ▾ tab. `"community"` fetches the MONEY-FREE
+   * `/api/community/overview` and renders Members · Videos · Views · Audience
+   * with no Cycle tab and no Payouts tile.
+   */
+  variant?: OverviewVariant;
+}
+
+export function BrandOverviewSection({
+  variant = "brand",
+}: BrandOverviewSectionProps = {}) {
+  const isCommunity = variant === "community";
+  const endpoint = isCommunity
+    ? "/api/community/overview"
+    : "/api/brand/overview";
   const [range, setRange] = useState<BrandOverviewRange>("all");
   const [cycleId, setCycleId] = useState<string | null>(null);
   const [customStart, setCustomStart] = useState("");
   const [customEnd, setCustomEnd] = useState("");
-  const [data, setData] = useState<BrandOverviewData | null>(null);
+  const [data, setData] = useState<OverviewPayload | null>(null);
   // The range the current `data` payload was fetched for — captions and pills
   // must describe the numbers on screen, not the freshly clicked tab.
   const [dataRange, setDataRange] = useState<BrandOverviewRange>("all");
@@ -436,14 +493,14 @@ export function BrandOverviewSection() {
         params.set("end", customEnd);
       }
       if (range === "cycle" && cycleId) params.set("cycleId", cycleId);
-      const res = await fetch(`/api/brand/overview?${params.toString()}`);
+      const res = await fetch(`${endpoint}?${params.toString()}`);
       if (!res.ok) {
         const body = await res
           .json()
           .catch(() => ({ error: "Request failed" }));
         throw new Error(body.error ?? `HTTP ${res.status}`);
       }
-      const json: BrandOverviewData = await res.json();
+      const json: OverviewPayload = await res.json();
       if (reqId !== requestIdRef.current) return; // superseded by a newer load
       setData(json);
       setDataRange(range);
@@ -454,7 +511,7 @@ export function BrandOverviewSection() {
     } finally {
       if (reqId === requestIdRef.current) setIsLoading(false);
     }
-  }, [range, cycleId, customReady, customStart, customEnd]);
+  }, [endpoint, range, cycleId, customReady, customStart, customEnd]);
 
   // Mount + every (complete) range change.
   useEffect(() => {
@@ -476,6 +533,8 @@ export function BrandOverviewSection() {
         setRange("cycle");
       }}
       disabled={isLoading && data !== null}
+      // Money-free community lens: no pay-cycle tab.
+      showCycle={!isCommunity}
     />
   );
 
@@ -499,7 +558,7 @@ export function BrandOverviewSection() {
             Overview
           </p>
           <h2 className="text-xl font-bold leading-tight tracking-tight text-themed">
-            Campaign at a glance
+            {isCommunity ? "Community at a glance" : "Campaign at a glance"}
           </h2>
         </div>
         <div className="ml-auto shrink-0">{selector}</div>
@@ -554,12 +613,28 @@ export function BrandOverviewSection() {
             isLoading || awaitingInput ? "opacity-60" : ""
           }`}
         >
+          {/* COMMUNITY-only lead tile: the roster headline (a point-in-time
+              snapshot — membership isn't range-filtered here, so no delta).
+              It takes the slot the money-free variant frees by dropping
+              Payouts, keeping the band a clean 4-up. */}
+          {isCommunity && (
+            <OverviewTile
+              label="Members"
+              value={fmtCompact(data.members?.total ?? 0)}
+              icon={Users}
+              accent={ACCENT.members}
+              index={0}
+              delta={null}
+              caption="current roster"
+            />
+          )}
+
           <OverviewTile
             label="Videos"
             value={fmtCompact(data.videos.total)}
             icon={Video}
             accent={ACCENT.videos}
-            index={0}
+            index={isCommunity ? 1 : 0}
             delta={data.deltas?.videos ?? null}
             caption={data.deltas ? deltaCaption : "posted in range"}
           >
@@ -571,7 +646,7 @@ export function BrandOverviewSection() {
             value={fmtCompact(data.views.total)}
             icon={Eye}
             accent={ACCENT.views}
-            index={1}
+            index={isCommunity ? 2 : 1}
             delta={data.deltas?.views ?? null}
             caption={data.deltas ? deltaCaption : "total reach in range"}
           >
@@ -583,35 +658,41 @@ export function BrandOverviewSection() {
           <OverviewTile
             label="Audience"
             value={fmtCompact(data.audience.total)}
-            icon={Users}
-            accent={ACCENT.members}
-            index={2}
+            icon={isCommunity ? UsersRound : Users}
+            // Community already spends the members hue on its roster tile, so
+            // its Audience tile takes the positive hue instead.
+            accent={isCommunity ? ACCENT.positive : ACCENT.members}
+            index={isCommunity ? 3 : 2}
             delta={null}
             caption="current followers"
           >
             <PlatformChips split={data.audience.byPlatform} />
           </OverviewTile>
 
-          <OverviewTile
-            label="Payouts"
-            value={fmtCurrency(data.payouts.total)}
-            icon={Wallet}
-            accent={ACCENT.earnings}
-            index={3}
-            delta={null}
-            caption="paid + pending in range"
-          >
-            {/* Payments are per-creator, not per-platform — the split here is
-                settlement state instead of platform chips. */}
-            <div className="mt-3 flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-600 nums dark:text-emerald-400">
-                Paid {fmtCurrency(data.payouts.paid)}
-              </span>
-              <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-600 nums dark:text-amber-400">
-                Pending {fmtCurrency(data.payouts.pending)}
-              </span>
-            </div>
-          </OverviewTile>
+          {/* Payouts — BRAND only. Money never crosses to the community
+              variant (hard rule); its payload doesn't even carry the key. */}
+          {!isCommunity && (
+            <OverviewTile
+              label="Payouts"
+              value={fmtCurrency(data.payouts?.total ?? 0)}
+              icon={Wallet}
+              accent={ACCENT.earnings}
+              index={3}
+              delta={null}
+              caption="paid + pending in range"
+            >
+              {/* Payments are per-creator, not per-platform — the split here is
+                  settlement state instead of platform chips. */}
+              <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-600 nums dark:text-emerald-400">
+                  Paid {fmtCurrency(data.payouts?.paid ?? 0)}
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-600 nums dark:text-amber-400">
+                  Pending {fmtCurrency(data.payouts?.pending ?? 0)}
+                </span>
+              </div>
+            </OverviewTile>
+          )}
 
         </div>
       )}

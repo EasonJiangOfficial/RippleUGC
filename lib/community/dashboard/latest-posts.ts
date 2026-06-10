@@ -92,16 +92,18 @@ export interface LatestPostsQuery {
   limit?: number;
 }
 
-/** The brand-scoped PlatformPost filter (#244) shared by count + page reads. */
+/** The org-scoped PlatformPost filter shared by count + page reads. A set
+ *  `scopeBrandId` pins reads to that brand's campaign accounts (#244); the
+ *  community lens omits it (every member account, across all campaigns). */
 function latestPostsWhere(
   memberIds: readonly string[],
-  scopeBrandId: string,
+  scopeBrandId?: string,
 ): Prisma.PlatformPostWhereInput {
   return {
     connectedAccount: {
       userId: { in: [...memberIds] },
       disconnectedAt: null,
-      campaign: { brandId: scopeBrandId },
+      ...(scopeBrandId ? { campaign: { brandId: scopeBrandId } } : {}),
     },
   };
 }
@@ -118,7 +120,8 @@ function latestPostsWhere(
 export async function aggregateLatestPosts(
   memberIds: readonly string[],
   query: LatestPostsQuery,
-  scopeBrandId: string,
+  /** BRAND scope (#244) — omit for the community lens (all member accounts). */
+  scopeBrandId?: string,
 ): Promise<LatestPostsPage> {
   const offset = Math.max(0, Math.floor(query.offset ?? 0));
   const limit = Math.min(

@@ -1,20 +1,21 @@
 "use client";
 
 /**
- * Campaigns — visuals 9–12, the COMMUNITY leader's core lens (they place creators
- * into many named campaigns). Lead chart is per-campaign performance (horizontal
- * bars by views), then creators-per-campaign (10), brand breakdown (11), and a
+ * Campaigns — visuals 9, 10 and 12, the COMMUNITY leader's core lens (they
+ * place creators into many named campaigns). Lead chart is per-campaign
+ * performance (horizontal bars by views), then creators-per-campaign (10) and a
  * campaign leaderboard (12) with a client-side views/earnings re-sort toggle.
+ * The old Brand-breakdown card (visual 11, "Views by brand members work with")
+ * was REMOVED on owner request ("this doesn't make sense — get rid of this");
+ * the remaining two small cards reflow to a 2-up row so no empty cell is left.
  *
  * BRAND variant (`variant="brand"`): a brand owns ONE campaign, so the
  * "per-campaign across all members (top 8)" framing is wrong AND its source (the
  * ScheduledPost attribution lane) is empty for a brand. The brand variant instead
  * renders THIS campaign's per-creator performance from the PlatformPost-backed
  * `campaigns.brandCampaign` bundle (the same populated source as the hero KPIs),
- * and DROPS the two community-only cards — Brand breakdown (members-work-with-
- * brands is N/A for a brand) and the Campaign leaderboard (a single campaign can't
- * be ranked). All brand-variant additions are gated so the community dashboard +
- * its copy are byte-for-byte unchanged.
+ * and DROPS the community-only Campaign-leaderboard card (a single campaign
+ * can't be ranked).
  *
  * Client-safe: types from `@/lib/community/dashboard-types`, primitives from
  * `./chart-kit`. Earnings are read-only METRICS (community) / accrued spend (brand).
@@ -30,7 +31,7 @@ import {
   ResponsiveContainer,
   Cell,
 } from "recharts";
-import { Megaphone, Users, Building2, Trophy, DollarSign } from "lucide-react";
+import { Megaphone, Users, Trophy, DollarSign } from "lucide-react";
 import type {
   CampaignsData,
   CampaignLeaderboardEntry,
@@ -79,7 +80,7 @@ export function CampaignsSection({
     return <BrandCampaignSection data={campaigns.brandCampaign} />;
   }
 
-  const { performance, creatorsPerCampaign, brands, leaderboard } = campaigns;
+  const { performance, creatorsPerCampaign, leaderboard } = campaigns;
 
   const perfData = useMemo(
     () =>
@@ -99,19 +100,6 @@ export function CampaignsSection({
       display: String(c.creatorCount),
       color: seqColor(i),
     }));
-
-  const brandItems: RankedBarItem[] = brands.slice(0, 8).map((b, i) => ({
-    id: b.brand,
-    label: (
-      <span className="inline-flex items-center gap-1.5 min-w-0">
-        <Building2 className="h-3.5 w-3.5 shrink-0 text-themed-dim" />
-        <span className="truncate">{b.brand}</span>
-      </span>
-    ),
-    value: b.views,
-    display: fmtCompact(b.views),
-    color: seqColor(i),
-  }));
 
   return (
     <section className="space-y-5">
@@ -188,7 +176,9 @@ export function CampaignsSection({
         )}
       </ChartCard>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+      {/* 2-up row — the removed Brand-breakdown card's slot is reflowed away
+          (owner: "make sure there's not an empty gap"), never left blank. */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* (10) Creators per campaign. */}
         <ChartCard
           title="Creators per campaign"
@@ -205,22 +195,6 @@ export function CampaignsSection({
           )}
         </ChartCard>
 
-        {/* (11) Brand breakdown. */}
-        <ChartCard
-          title="Brand breakdown"
-          subtitle="Views by brand members work with"
-          icon={Building2}
-          accent="var(--chart-videos)"
-          height={260}
-          delay={0.15}
-        >
-          {brandItems.length === 0 ? (
-            <ChartEmpty icon={Building2} message="No brands linked yet" />
-          ) : (
-            <RankedBarList items={brandItems} limit={7} />
-          )}
-        </ChartCard>
-
         {/* (12) Campaign leaderboard. */}
         <ChartCard
           title="Campaign leaderboard"
@@ -228,7 +202,7 @@ export function CampaignsSection({
           icon={Trophy}
           accent="var(--chart-5)"
           height={260}
-          delay={0.2}
+          delay={0.15}
         >
           {leaderboard.length === 0 ? (
             <ChartEmpty icon={Trophy} message="No ranked campaigns yet" />
