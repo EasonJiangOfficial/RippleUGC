@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Badge } from "@/components/ui/Badge";
 import { Spinner } from "@/components/ui/Spinner";
+import { PasswordSection } from "@/components/settings/PasswordSection";
 import { useToast } from "@/lib/toast-context";
 import { useTheme } from "@/lib/theme-context";
 import {
@@ -423,6 +424,9 @@ export default function SettingsPage() {
           </div>
         </div>
       </GlassCard>
+
+      {/* ── Password ────────────────────────────────────────── */}
+      <PasswordSection />
 
       {/* ── Appearance ──────────────────────────────────────── */}
       <GlassCard data-tutorial="settings-appearance">

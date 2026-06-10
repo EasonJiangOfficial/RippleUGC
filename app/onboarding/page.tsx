@@ -60,6 +60,8 @@ import {
   Legend,
 } from "recharts";
 import { completeTutorialWithCleanup, PHASE_ORDER, TOTAL_PHASES, PHASE_LABELS } from "@/lib/tutorial-state";
+import { resolveOnboardingHome, type OnboardingSessionUser } from "@/lib/onboarding/home";
+import { appendSkipToPopover } from "@/lib/onboarding/popover-skip";
 import { formatNumber, formatCurrency, chartTooltipStyle } from "@/lib/format";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import { Spinner } from "@/components/ui/Spinner";
@@ -2036,11 +2038,15 @@ function PhaseContent({ phase }: { phase: DemoPhase }) {
 
 export default function OnboardingPage() {
   const router = useRouter();
-  const { status } = useSession();
+  const { data: session, status } = useSession();
   const [currentPhaseIndex, setCurrentPhaseIndex] = useState(0);
   const [isSkipping, setIsSkipping] = useState(false);
   const [isFinishing, setIsFinishing] = useState(false);
   const driverRef = useRef<Driver | null>(null);
+  // Guards against double-fire when both a popover "Skip for now" and the
+  // chrome pill (or a fast double-click) trigger the teardown. Ref, not
+  // state, so the in-flight handlers keep a stable identity.
+  const endingRef = useRef(false);
 
   const currentPhase = DEMO_PHASES[currentPhaseIndex];
 
@@ -2059,8 +2065,10 @@ export default function OnboardingPage() {
   }, []);
 
   // Shared teardown for both skip and finish: destroy the active driver, mark
-  // the tutorial complete, then route. If the user arrived via a brand invite
-  // link, auto-accept it and route to /campaigns; otherwise go to /dashboard.
+  // the tutorial complete (PATCH /api/user/onboarding-complete + tutorial
+  // data cleanup), then route. If the user arrived via a brand invite link,
+  // auto-accept it and route to /campaigns; otherwise go to the session's
+  // post-onboarding home (lib/onboarding/home.ts — /dashboard for creators).
   const finishTutorialAndRoute = useCallback(async () => {
     destroyDriver();
     await completeTutorialWithCleanup();
@@ -2090,15 +2098,23 @@ export default function OnboardingPage() {
       return;
     }
 
-    router.push("/dashboard");
-  }, [destroyDriver, router]);
+    router.push(
+      resolveOnboardingHome(
+        session?.user as OnboardingSessionUser | undefined,
+      ),
+    );
+  }, [destroyDriver, router, session]);
 
   const handleSkip = useCallback(async () => {
+    if (endingRef.current) return;
+    endingRef.current = true;
     setIsSkipping(true);
     await finishTutorialAndRoute();
   }, [finishTutorialAndRoute]);
 
   const handleFinish = useCallback(async () => {
+    if (endingRef.current) return;
+    endingRef.current = true;
     setIsFinishing(true);
     await finishTutorialAndRoute();
   }, [finishTutorialAndRoute]);
@@ -2141,6 +2157,13 @@ export default function OnboardingPage() {
         doneBtnText: isLastPhase ? "Finish Tour" : "Next Section",
         progressText: "{{current}} / {{total}}",
         steps,
+        // Every popover gets a ghost "Skip for now" button — the popover is
+        // the only surface driver.js keeps interactive while a step is shown
+        // (everything else gets pointer-events: none), so the skip control
+        // must live on each step. See lib/onboarding/popover-skip.ts.
+        onPopoverRender: (popover) => {
+          appendSkipToPopover(popover, handleSkip);
+        },
         onNextClick: () => {
           if (driverObj.isLastStep()) {
             driverObj.destroy();
@@ -2258,18 +2281,22 @@ export default function OnboardingPage() {
         </div>
       </div>
 
-      {/* Skip button — fixed bottom-right */}
+      {/* Skip button — fixed bottom-right. `onboarding-skip-chrome` keeps it
+          clickable + above driver.js's dimming overlay while a tour step is
+          active (see app/tutorial.css); the per-step popover button is the
+          primary skip affordance, this pill is the persistent fallback. */}
       <button
+        type="button"
         onClick={handleSkip}
         disabled={isSkipping}
         className={cn(
-          "fixed bottom-6 right-6 z-[100] flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-medium transition-all",
+          "onboarding-skip-chrome fixed bottom-6 right-6 z-[100] flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-medium transition-all",
           "bg-black/40 dark:bg-white/10 backdrop-blur-md text-white/80 hover:text-white hover:bg-black/60 dark:hover:bg-white/20",
           "border border-white/10 shadow-lg",
           isSkipping && "opacity-50 cursor-not-allowed",
         )}
       >
-        {isSkipping ? "Finishing..." : "Skip Tutorial"} <ChevronRight className="h-4 w-4" />
+        {isSkipping ? "Finishing..." : "Skip for now"} <ChevronRight className="h-4 w-4" />
       </button>
     </div>
   );

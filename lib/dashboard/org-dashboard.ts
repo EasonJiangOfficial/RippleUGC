@@ -53,6 +53,7 @@ import {
 import { aggregateCreatorsHealth } from "@/lib/community/dashboard/creators-health";
 import { aggregateCampaigns } from "@/lib/community/dashboard/campaigns";
 import { aggregateContent } from "@/lib/community/dashboard/content";
+import { attachLeaderboardAccounts } from "@/lib/community/dashboard/leaderboard-accounts";
 
 /**
  * Full serialized dashboard payload: the foundation {@link CommunityDashboardData}
@@ -309,7 +310,13 @@ export async function buildOrgDashboard(
   const totalVideos = allTimeRows.reduce((sum, r) => sum + r.videoCount, 0);
   const totalViews = allTimeRows.reduce((sum, r) => sum + r.totalViews, 0);
 
-  const leaderboard: CommunityLeaderboardEntry[] = rankLeaderboard(allTimeRows);
+  // Views-ranked leaderboard, with per-platform @handles attached to the TOP
+  // rows only (the top-5 card leaderboard renders them; the brand scope pins
+  // handles to this brand's campaign accounts — #244). Money-free.
+  const leaderboard: CommunityLeaderboardEntry[] =
+    await attachLeaderboardAccounts(rankLeaderboard(allTimeRows), {
+      scopeBrandId,
+    });
 
   // BRAND variant: attach the single-campaign per-creator rollup from the
   // PlatformPost-backed `members` rows (NOT the empty ScheduledPost lane). The
