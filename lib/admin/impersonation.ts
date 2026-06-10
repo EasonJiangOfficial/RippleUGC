@@ -88,6 +88,10 @@ export async function readAdminImpersonationClaim(): Promise<AdminImpersonationC
  *  3. The audit row exists, is LIVE (endedAt null), and matches the claim's
  *     adminId/targetUserId — server-side revocation defeats stolen/stale
  *     cookies the moment the row is closed.
+ *  4. The TARGET is still a non-admin — a target promoted to ADMIN mid-
+ *     session kills the claim everywhere at once (the swap already refused
+ *     to act as an admin; without this rule the mutation guard kept 403ing
+ *     while requests ran as the real admin — a stuck half-state).
  *
  * Mirrors `validateImpersonationClaimForSession` in the community system.
  */
@@ -99,9 +103,13 @@ export async function validateAdminImpersonationClaimForSession(
     return null;
   }
 
-  const [admin, row] = await Promise.all([
+  const [admin, target, row] = await Promise.all([
     prisma.user.findUnique({
       where: { id: claim.adminId },
+      select: { adminRole: true },
+    }),
+    prisma.user.findUnique({
+      where: { id: claim.targetUserId },
       select: { adminRole: true },
     }),
     prisma.adminImpersonationSession.findUnique({
@@ -113,6 +121,8 @@ export async function validateAdminImpersonationClaimForSession(
   const valid =
     admin !== null &&
     admin.adminRole === "ADMIN" &&
+    target !== null &&
+    target.adminRole !== "ADMIN" &&
     row !== null &&
     row.endedAt === null &&
     row.adminId === claim.adminId &&

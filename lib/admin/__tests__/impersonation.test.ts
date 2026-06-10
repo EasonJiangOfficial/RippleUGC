@@ -183,7 +183,13 @@ describe("startAdminImpersonation", () => {
 
 describe("validateAdminImpersonationClaimForSession", () => {
   function seedValidDb() {
-    mocks.prisma.user.findUnique.mockResolvedValue({ adminRole: "ADMIN" });
+    // Validation re-reads BOTH sides: the admin must still be an ADMIN and
+    // the target must still be a non-admin (rule 4 — mid-session promotion
+    // kills the claim). Key the mock by the looked-up id.
+    mocks.prisma.user.findUnique.mockImplementation(
+      async ({ where }: { where: { id: string } }) =>
+        where.id === ADMIN ? { adminRole: "ADMIN" } : { adminRole: "USER" },
+    );
     mocks.prisma.adminImpersonationSession.findUnique.mockResolvedValue({
       endedAt: null,
       adminId: ADMIN,
@@ -195,6 +201,22 @@ describe("validateAdminImpersonationClaimForSession", () => {
     seedValidDb();
     const valid = await validateAdminImpersonationClaimForSession(ADMIN, CLAIM);
     expect(valid).toEqual(CLAIM);
+  });
+
+  it("rejects when the TARGET was promoted to admin mid-session (no half-state)", async () => {
+    // The swap refuses to act as an admin; the guard must agree — otherwise
+    // requests run as the real admin while mutations still 403.
+    mocks.prisma.user.findUnique.mockImplementation(
+      async () => ({ adminRole: "ADMIN" }),
+    );
+    mocks.prisma.adminImpersonationSession.findUnique.mockResolvedValue({
+      endedAt: null,
+      adminId: ADMIN,
+      targetUserId: TARGET,
+    });
+    expect(
+      await validateAdminImpersonationClaimForSession(ADMIN, CLAIM),
+    ).toBeNull();
   });
 
   it("rejects when the live session user is not the claim's adminId (stolen cookie)", async () => {
@@ -364,7 +386,11 @@ describe("guardAdminImpersonation", () => {
   it("403s a guarded mutation while a fully valid act-as session is live", async () => {
     await seedCookie();
     mocks.getServerSession.mockResolvedValue({ user: { id: ADMIN } });
-    mocks.prisma.user.findUnique.mockResolvedValue({ adminRole: "ADMIN" });
+    // Admin still ADMIN, target still non-admin (validation rule 4).
+    mocks.prisma.user.findUnique.mockImplementation(
+      async ({ where }: { where: { id: string } }) =>
+        where.id === ADMIN ? { adminRole: "ADMIN" } : { adminRole: "USER" },
+    );
     mocks.prisma.adminImpersonationSession.findUnique.mockResolvedValue({
       endedAt: null,
       adminId: ADMIN,
