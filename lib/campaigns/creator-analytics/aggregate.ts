@@ -68,6 +68,15 @@ export interface CampaignAnalyticsIdentity {
  * the roster-health and content label maps. Selects NO email — peers' emails
  * must never enter this path. Mirrors the identity resolution in
  * `aggregateCampaignCreatorLeaderboard`.
+ *
+ * Returns EXACTLY ONE identity per input id, in input order: an id with no
+ * matching `User` row (e.g. a deleted user whose connected account is still
+ * live on the campaign) gets a null-name/null-image FALLBACK identity instead
+ * of being dropped. This keeps the roster consistent — `hero.totalCreators`
+ * (derived from the id list) and the creators band (derived from THIS list via
+ * `aggregateCreatorsHealth`, which uses `members.length` for its activity
+ * totals) always count the same cohort. The UI already renders null names as
+ * "Unknown Member".
  */
 export async function getCampaignCreatorIdentities(
   creatorIds: readonly string[],
@@ -80,11 +89,15 @@ export async function getCampaignCreatorIdentities(
   const resolvedImages = await Promise.all(
     creators.map((c) => resolveDisplayImage(c.image)),
   );
-  return creators.map((c, i) => ({
-    creatorId: c.id,
-    name: c.name,
-    image: resolvedImages[i],
-  }));
+  const identityById = new Map<string, CampaignAnalyticsIdentity>(
+    creators.map((c, i) => [
+      c.id,
+      { creatorId: c.id, name: c.name, image: resolvedImages[i] },
+    ]),
+  );
+  return creatorIds.map(
+    (id) => identityById.get(id) ?? { creatorId: id, name: null, image: null },
+  );
 }
 
 /** Parse a JSON view-bonus config into a typed tier list (defensive). */
@@ -190,7 +203,9 @@ async function aggregateViewerCampaignEarnings(
  *                   `getCampaignCreatorIds`) — each appears in the roster even
  *                   with zero content on this campaign.
  * @param identities cohort identities (from {@link getCampaignCreatorIdentities})
- *                   so the health/content label maps need no re-query.
+ *                   so the health/content label maps need no re-query. ONE per
+ *                   creatorId (ids with no User row get a fallback identity),
+ *                   so `hero.totalCreators` and the creators band agree.
  * @param viewerId   the creator viewing the analytics — drives the ONLY money
  *                   field (`hero.viewerEarnings`), never a peer's.
  * @param window     trend-series window (30d default / 90d) — widens the trend
