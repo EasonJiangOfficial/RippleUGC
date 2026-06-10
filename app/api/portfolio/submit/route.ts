@@ -9,6 +9,9 @@
  * creator manages the portfolio via the emailed magic link, never an id.
  */
 import { NextRequest, NextResponse } from "next/server";
+import { randomBytes } from "crypto";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { getClientIp } from "@/lib/rate-limit";
 import {
@@ -86,6 +89,53 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // ── Live example selection (connected Instagram/TikTok accounts) ──────────
+  //
+  // Requires a signed-in Ripple session: connected accounts belong to a User,
+  // and the saved selection is re-read under that user's id on every brief
+  // build + live-endpoint request. The selection persists on dedicated
+  // Portfolio columns (account ids + live flag + owning user) — NOT inside
+  // formData — so there is exactly one source of truth and the stored form
+  // JSON stays byte-compatible with manual portfolios.
+  const { liveExamples, ...formForStorage } = form;
+  let liveSelection: { userId: string; accountIds: string[] } | null = null;
+  if (liveExamples && liveExamples.accountIds.length > 0) {
+    const session = await getServerSession(authOptions);
+    const sessionUserId = (session?.user as { id?: string } | undefined)?.id;
+    if (!sessionUserId) {
+      return NextResponse.json(
+        {
+          error:
+            "Sign in to your RippleUGC account to use connected-account example videos, or remove the selection.",
+        },
+        { status: 401 },
+      );
+    }
+    const requestedIds = [...new Set(liveExamples.accountIds)];
+    const owned = await prisma.connectedAccount.findMany({
+      where: {
+        id: { in: requestedIds },
+        userId: sessionUserId,
+        disconnectedAt: null,
+        platform: { in: ["INSTAGRAM", "TIKTOK"] },
+      },
+      select: { id: true },
+    });
+    if (owned.length !== requestedIds.length) {
+      return NextResponse.json(
+        {
+          error:
+            "Some selected accounts are not Instagram/TikTok accounts connected to your RippleUGC login. Re-select and try again.",
+        },
+        { status: 400 },
+      );
+    }
+    liveSelection = {
+      userId: sessionUserId,
+      accountIds: owned.map((o) => o.id),
+    };
+  }
+
   try {
 
     // Persist Portfolio + assets + INITIAL job atomically. `allocateSlug` is
@@ -106,10 +156,24 @@ export async function POST(req: NextRequest) {
               slug,
               email: form.email.toLowerCase(),
               status: "PENDING",
-              formData: form,
+              // The live-example selection is stripped from the stored form
+              // (see above) — it lives on the dedicated columns below.
+              formData: formForStorage,
               subdomain: subdomainFor(slug),
               // Apply the admin-configured self-serve regeneration cap.
               regenLimit: settings.defaultRegenLimit,
+              // Live example selection (account ids + live flag + owner) and
+              // the unguessable public token the deployed site's hydration
+              // endpoint is keyed by. Manual portfolios keep the defaults
+              // (disabled, empty, null publicId).
+              ...(liveSelection
+                ? {
+                    liveExamplesEnabled: true,
+                    liveExampleAccountIds: liveSelection.accountIds,
+                    liveExampleUserId: liveSelection.userId,
+                    publicId: randomBytes(16).toString("hex"),
+                  }
+                : {}),
               assets: {
                 create: assetRefs.map(({ kind, ref }, idx) => ({
                   kind,

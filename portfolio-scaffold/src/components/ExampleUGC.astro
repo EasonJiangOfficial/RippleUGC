@@ -10,7 +10,7 @@
  *   - an optional plain caption (e.g. niche / hook)
  *
  * SKILL CONTRACT (fixed props):
- *   items   — { src, type?, caption?, brand?, viewCount? }[]
+ *   items   — { src, type?, caption?, brand?, viewCount?, liveId? }[]
  *             `src`        public path to the screenshot OR video clip
  *             `type`       "image" (default) or "video" — video items render
  *                          as a native <video> player (self-hosted file, never
@@ -18,9 +18,22 @@
  *             `caption`    optional plain caption
  *             `brand`      optional brand tag (clients only — shown as chip)
  *             `viewCount`  optional verbatim view count, e.g. "880k+"
+ *             `liveId`     ONLY for live example tiles (brief.liveExamples
+ *                          items) — the post id the live endpoint serves, so
+ *                          hydration can match tile ↔ payload entry
  *   eyebrow — section kicker
  *   heading — section title
  *   lead    — optional supporting line
+ *   liveEndpoint — OPTIONAL public live-data URL (brief.liveExamples.endpoint).
+ *             When set, the section renders the SAME strict-col grid as a
+ *             plain (non-React) grid and re-hydrates the live tiles
+ *             client-side from the endpoint, so refreshed view counts show
+ *             up without a rebuild. The build-time snapshot is the fallback:
+ *             any fetch/shape failure leaves the baked tiles untouched —
+ *             never a blank section. Manual items (no `liveId`) are never
+ *             replaced. When the prop is absent NOTHING about the section
+ *             changes (no script is emitted) — manual portfolios build
+ *             byte-identically.
  *
  * LAYOUT CONTRACT (STRICT cols + hard per-tile cap — matches About.astro):
  *   - The grid uses a HARD column count (not auto-fit guessing):
@@ -78,6 +91,12 @@ interface ShowcaseItem {
   brand?: string | null;
   /** Verbatim view count, e.g. "880k+" / "1.2M". Renders as a sub-caption. */
   viewCount?: string | null;
+  /**
+   * Live-example post id (brief.liveExamples items only). Tiles carrying a
+   * liveId live inside the hydration region and may be replaced by fresh
+   * endpoint data; tiles without one are manual uploads and never touched.
+   */
+  liveId?: string | null;
 }
 
 interface Props {
@@ -85,6 +104,11 @@ interface Props {
   eyebrow?: string;
   heading?: string;
   lead?: string;
+  /**
+   * Public live-data URL (brief.liveExamples.endpoint). Absent on manual
+   * portfolios — the component then renders EXACTLY its classic output.
+   */
+  liveEndpoint?: string | null;
 }
 
 const {
@@ -92,6 +116,7 @@ const {
   eyebrow = "Example UGC",
   heading = "Example UGC",
   lead = "A snapshot of the content I've been making — every piece tagged with its organic reach.",
+  liveEndpoint = null,
 } = Astro.props;
 
 // STRICT-column grid passed via INLINE STYLE — same pattern as About.astro.
@@ -136,10 +161,31 @@ const gridStyle: CSSProperties = {
   gridTemplateColumns: items.length <= 2 ? "repeat(2, 1fr)" : "repeat(3, 1fr)",
   gap: "0.75rem",
 };
+
+// ── Live mode (liveEndpoint set) ─────────────────────────────────────────────
+//
+// The live variant renders the SAME strict-col recipe as a plain inline-style
+// string on a non-React grid. Reveal.Group is a React island that owns its
+// subtree after hydration — external DOM swaps inside it would fight React,
+// so live tiles deliberately live OUTSIDE any island. Same column math, same
+// per-tile max-w-[220px] mx-auto hard cap, no auto-fit, no 1fr-bounded
+// minmax, no grid-level centering.
+const liveItems = liveEndpoint ? items.filter((i) => i.liveId) : [];
+const manualItems = liveEndpoint ? items.filter((i) => !i.liveId) : [];
+// Baked snapshot src per live post id — the hydration script's per-image
+// fallback when a fresh platform CDN thumbnail fails to load.
+const bakedSrcById = Object.fromEntries(
+  liveItems.map((i) => [i.liveId as string, i.src]),
+);
+const liveGridStyle = [
+  "display: grid",
+  `grid-template-columns: ${items.length <= 2 ? "repeat(2, 1fr)" : "repeat(3, 1fr)"}`,
+  "gap: 0.75rem",
+].join("; ");
 ---
 
 {
-  items.length > 0 && (
+  items.length > 0 && !liveEndpoint && (
     <section
       id="example-ugc"
       class="section bg-surface"
@@ -204,6 +250,230 @@ const gridStyle: CSSProperties = {
             </Reveal.Item>
           ))}
         </Reveal.Group>
+      </div>
+    </section>
+  )
+}
+{
+  items.length > 0 && liveEndpoint && (
+    <section
+      id="example-ugc"
+      class="section bg-surface"
+      aria-label="Example UGC gallery"
+    >
+      <div class="container-page">
+        <SectionHeader eyebrow={eyebrow} title={heading} lead={lead} />
+
+        <div class="mt-12" style={liveGridStyle} data-live-grid>
+          {/* Hydration region — ONLY live tiles are ever replaced. display:
+              contents keeps the wrapper out of the grid layout so live +
+              manual tiles share one grid. */}
+          <div style="display: contents" data-live-region>
+            {liveItems.map((item) => (
+              <figure
+                data-live-id={item.liveId}
+                class="group mx-auto flex w-full max-w-[220px] flex-col overflow-hidden rounded-card border border-border bg-bg shadow-card transition-transform duration-300 hover:-translate-y-1"
+              >
+                <div class="relative aspect-[4/5] overflow-hidden bg-surface-alt">
+                  <img
+                    src={item.src}
+                    alt={item.caption ?? item.brand ?? "Example UGC screenshot"}
+                    loading="lazy"
+                    class="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                  />
+                  {item.brand && (
+                    <span class="absolute left-3 top-3 rounded-badge bg-bg/90 px-2.5 py-1 font-display text-xs font-semibold text-text shadow-sm backdrop-blur">
+                      {item.brand}
+                    </span>
+                  )}
+                </div>
+                {(item.viewCount || item.caption) && (
+                  <figcaption class="flex flex-col gap-1 border-t border-border px-4 py-3">
+                    {item.viewCount && (
+                      <span class="font-mono text-xs font-semibold uppercase tracking-wide text-accent">
+                        {item.viewCount} views
+                      </span>
+                    )}
+                    {item.caption && (
+                      <span class="text-sm leading-snug text-muted">
+                        {item.caption}
+                      </span>
+                    )}
+                  </figcaption>
+                )}
+              </figure>
+            ))}
+          </div>
+          {manualItems.map((item) => (
+            <figure class="group mx-auto flex w-full max-w-[220px] flex-col overflow-hidden rounded-card border border-border bg-bg shadow-card transition-transform duration-300 hover:-translate-y-1">
+              <div class="relative aspect-[4/5] overflow-hidden bg-surface-alt">
+                {item.type === "video" ? (
+                  <video
+                    src={item.src}
+                    controls
+                    preload="metadata"
+                    playsinline
+                    aria-label={item.caption ?? item.brand ?? "Example UGC video"}
+                    class="h-full w-full bg-black object-cover"
+                  />
+                ) : (
+                  <img
+                    src={item.src}
+                    alt={item.caption ?? item.brand ?? "Example UGC screenshot"}
+                    loading="lazy"
+                    class="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                  />
+                )}
+                {item.brand && (
+                  <span class="absolute left-3 top-3 rounded-badge bg-bg/90 px-2.5 py-1 font-display text-xs font-semibold text-text shadow-sm backdrop-blur">
+                    {item.brand}
+                  </span>
+                )}
+              </div>
+              {(item.viewCount || item.caption) && (
+                <figcaption class="flex flex-col gap-1 border-t border-border px-4 py-3">
+                  {item.viewCount && (
+                    <span class="font-mono text-xs font-semibold uppercase tracking-wide text-accent">
+                      {item.viewCount} views
+                    </span>
+                  )}
+                  {item.caption && (
+                    <span class="text-sm leading-snug text-muted">
+                      {item.caption}
+                    </span>
+                  )}
+                </figcaption>
+              )}
+            </figure>
+          ))}
+        </div>
+
+        {/* Tile skeleton the hydration script clones per live payload item. */}
+        <template data-live-tile>
+          <figure class="group mx-auto flex w-full max-w-[220px] flex-col overflow-hidden rounded-card border border-border bg-bg shadow-card transition-transform duration-300 hover:-translate-y-1">
+            <div class="relative aspect-[4/5] overflow-hidden bg-surface-alt">
+              <img
+                loading="lazy"
+                class="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+              />
+              <span
+                data-live-brand
+                class="absolute left-3 top-3 rounded-badge bg-bg/90 px-2.5 py-1 font-display text-xs font-semibold text-text shadow-sm backdrop-blur"
+              />
+            </div>
+            <figcaption class="flex flex-col gap-1 border-t border-border px-4 py-3">
+              <span
+                data-live-views
+                class="font-mono text-xs font-semibold uppercase tracking-wide text-accent"
+              />
+              <span data-live-caption class="text-sm leading-snug text-muted" />
+            </figcaption>
+          </figure>
+        </template>
+
+        {/* Client-side hydration — define:vars makes this an INLINE script
+            that is emitted ONLY when this branch renders, so manual
+            portfolios carry zero extra bytes. Fail-soft by design: any
+            network / shape / image failure leaves the baked build-time
+            snapshot in place (never a blank section). Text lands via
+            textContent and image srcs must be https — no HTML injection
+            path from the payload. */}
+        <script define:vars={{ liveEndpoint, bakedSrcById }}>
+          (() => {
+            const region = document.querySelector("[data-live-region]");
+            const tpl = document.querySelector("template[data-live-tile]");
+            if (!region || !tpl || !liveEndpoint) return;
+            const baked = bakedSrcById || {};
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 8000);
+            fetch(liveEndpoint, {
+              signal: controller.signal,
+              headers: { accept: "application/json" },
+            })
+              .then((r) =>
+                r.ok ? r.json() : Promise.reject(new Error(`status ${r.status}`)),
+              )
+              .then((data) => {
+                if (!data || !Array.isArray(data.items) || data.items.length === 0)
+                  return;
+                const next = [];
+                for (const item of data.items) {
+                  if (!item || typeof item.id !== "string") continue;
+                  const fresh =
+                    typeof item.thumbnailUrl === "string" &&
+                    /^https:\/\//.test(item.thumbnailUrl)
+                      ? item.thumbnailUrl
+                      : null;
+                  const fallback =
+                    typeof baked[item.id] === "string" ? baked[item.id] : null;
+                  const src = fresh || fallback;
+                  if (!src) continue;
+                  const node = tpl.content.firstElementChild.cloneNode(true);
+                  const img = node.querySelector("img");
+                  img.src = src;
+                  img.alt =
+                    (typeof item.caption === "string" && item.caption) ||
+                    (typeof item.brand === "string" && item.brand) ||
+                    "Example UGC screenshot";
+                  if (fresh && fallback && fresh !== fallback) {
+                    // Platform CDN thumbnails expire — fall back to the
+                    // baked copy this site serves itself.
+                    img.addEventListener(
+                      "error",
+                      () => {
+                        img.src = fallback;
+                      },
+                      { once: true },
+                    );
+                  } else if (!fallback) {
+                    img.addEventListener(
+                      "error",
+                      () => {
+                        node.remove();
+                      },
+                      { once: true },
+                    );
+                  }
+                  const brandEl = node.querySelector("[data-live-brand]");
+                  if (typeof item.brand === "string" && item.brand.trim()) {
+                    brandEl.textContent = item.brand;
+                  } else {
+                    brandEl.remove();
+                  }
+                  const viewsEl = node.querySelector("[data-live-views]");
+                  if (
+                    typeof item.viewsDisplay === "string" &&
+                    item.viewsDisplay.trim()
+                  ) {
+                    viewsEl.textContent = `${item.viewsDisplay} views`;
+                  } else {
+                    viewsEl.remove();
+                  }
+                  const captionEl = node.querySelector("[data-live-caption]");
+                  if (typeof item.caption === "string" && item.caption.trim()) {
+                    captionEl.textContent = item.caption;
+                  } else {
+                    captionEl.remove();
+                  }
+                  if (
+                    !node.querySelector("[data-live-views]") &&
+                    !node.querySelector("[data-live-caption]")
+                  ) {
+                    const figcap = node.querySelector("figcaption");
+                    if (figcap) figcap.remove();
+                  }
+                  next.push(node);
+                }
+                // Swap only when the payload produced at least one tile —
+                // the baked snapshot is the floor, never an empty grid.
+                if (next.length > 0) region.replaceChildren(...next);
+              })
+              .catch(() => {
+                /* fetch failed — baked build-time snapshot stays */
+              })
+              .finally(() => clearTimeout(timer));
+          })();
+        </script>
       </div>
     </section>
   )

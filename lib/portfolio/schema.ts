@@ -47,6 +47,9 @@ export const PORTFOLIO_LIMITS = {
   maxLifestylePhotos: 12,
   maxTestimonials: 8,
   feedbackMaxChars: 2000,
+  // Connected Instagram/TikTok accounts that may feed the live Example-UGC
+  // pick. Mirrors maxHandles — nobody showcases more than 8 accounts.
+  maxLiveExampleAccounts: 8,
 } as const;
 
 /** Max bytes for an uploaded example-video clip — mirrors the upload route. */
@@ -250,6 +253,27 @@ export const PortfolioFormSchema = z.object({
     .array(videoAssetRefSchema)
     .max(PORTFOLIO_LIMITS.maxExampleVideos)
     .default([]),
+
+  // Step 6c — connected-account selection for LIVE example videos.
+  //
+  // Optional and OMITTED (not defaulted) on purpose: a manual portfolio's
+  // stored formData must keep parsing to exactly the same JSON as before this
+  // feature existed — the worker's brief hash (and therefore the skill-output
+  // cache + byte-identical rebuilds) depends on it.
+  //
+  // The ids are ConnectedAccount ids belonging to the SIGNED-IN Ripple user.
+  // The submit route re-validates ownership server-side (session-scoped) and
+  // persists the selection onto dedicated Portfolio columns — the selection
+  // is intentionally NOT stored inside formData (one source of truth), so
+  // the server strips this field before persisting the form JSON.
+  liveExamples: z
+    .object({
+      accountIds: z
+        .array(z.string().min(1).max(64))
+        .min(1)
+        .max(PORTFOLIO_LIMITS.maxLiveExampleAccounts),
+    })
+    .optional(),
 
   // Step 7 — brands
   brands: z.array(brandSchema).max(PORTFOLIO_LIMITS.maxBrands).default([]),

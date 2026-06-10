@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Check, ImageOff, Link2Off, Plus, Search, Trash2 } from "lucide-react";
 import { AssetUploader } from "@/components/portfolio/AssetUploader";
+import { ConnectedAccountsPicker } from "@/components/portfolio/ConnectedAccountsPicker";
+import { DetectedBrands } from "@/components/portfolio/DetectedBrands";
 import { TextField, TextAreaField, TagInput } from "@/components/portfolio/FormFields";
 import {
   PORTFOLIO_LIMITS,
@@ -348,6 +350,20 @@ export function ViralStep({ draft, update }: StepProps) {
 
   return (
     <div className="space-y-4">
+      {/* Live path — connected Instagram/TikTok accounts auto-fill the
+          showcase with top-viewed videos that keep updating after deploy.
+          Additive: the manual uploaders below stay fully usable (externally
+          posted work, creators without a Ripple login, etc.). */}
+      <ConnectedAccountsPicker
+        selectedIds={draft.liveExamples?.accountIds ?? []}
+        onChange={(next) =>
+          update({
+            liveExamples: next.length > 0 ? { accountIds: next } : undefined,
+          })
+        }
+        max={PORTFOLIO_LIMITS.maxLiveExampleAccounts}
+      />
+
       <div>
         <p className="text-sm font-medium">Your best work</p>
         <p className="-mt-0.5 text-xs text-[var(--glass-text-muted)]">
@@ -585,6 +601,32 @@ export function BrandsStep({ draft, update }: StepProps) {
     });
   };
 
+  // Auto-detected brand add (DetectedBrands). A detected name that exactly
+  // matches an admin-library brand becomes a library pick (vetted logo wins);
+  // otherwise it lands as a custom entry — with the public-safe copied logo
+  // when Ripple has one on file, or logo-less so the row below prompts an
+  // upload via the regular AssetUploader.
+  const addDetectedBrand = (entry: {
+    name: string;
+    customLogo?: NonNullable<PortfolioDraft["brands"]>[number]["customLogo"];
+  }): void => {
+    if (atCap) return;
+    if (isDuplicateName(brands, entry.name)) return;
+    const match = findLibraryMatch(library, entry.name);
+    if (match) {
+      addLibraryBrand(match);
+      return;
+    }
+    update({
+      brands: [
+        ...brands,
+        entry.customLogo
+          ? { name: entry.name, customLogo: entry.customLogo }
+          : { name: entry.name },
+      ],
+    });
+  };
+
   return (
     <div className="space-y-5">
       <div>
@@ -594,6 +636,13 @@ export function BrandsStep({ draft, update }: StepProps) {
           show whichever you provide on your portfolio.
         </p>
       </div>
+
+      {/* ── Auto-detected brands (signed-in creators) ───────────────────── */}
+      <DetectedBrands
+        existingNames={brands.map((b) => b.name)}
+        onAdd={(entry) => addDetectedBrand(entry)}
+        disabled={atCap}
+      />
 
       {/* ── Search + library picker ─────────────────────────────────────── */}
       <div>

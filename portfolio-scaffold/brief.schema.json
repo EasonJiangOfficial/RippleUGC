@@ -35,6 +35,7 @@
       "type": "array",
       "items": { "$ref": "#/definitions/BriefAsset" }
     },
+    "liveExamples": { "$ref": "#/definitions/LiveExamples" },
     "trial": { "$ref": "#/definitions/TrialInfo" }
   },
   "definitions": {
@@ -276,7 +277,8 @@
             "VIRAL_SCREENSHOT",
             "EXAMPLE_VIDEO",
             "BRAND_LOGO",
-            "HERO_BG"
+            "HERO_BG",
+            "LIVE_EXAMPLE"
           ]
         },
         "localFile": {
@@ -301,6 +303,32 @@
           "maxLength": 32
         },
         "sortOrder": { "type": "integer" }
+      }
+    },
+    "LiveExamples": {
+      "description": "Account-driven live example videos. Present ONLY when the creator opted into connected-account examples — manual briefs omit the key entirely. `items` is the build-time snapshot (each thumbnail also rides in brief.assets[] as a LIVE_EXAMPLE asset); `endpoint` is the public tokenized live-data URL ExampleUGC.astro re-hydrates from client-side, falling back to the baked snapshot when the fetch fails.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["endpoint", "items"],
+      "properties": {
+        "endpoint": { "type": "string", "format": "uri", "maxLength": 512 },
+        "items": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "platform", "brand", "viewCount", "caption", "localFile"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+              "platform": { "type": "string", "enum": ["INSTAGRAM", "TIKTOK"] },
+              "brand": { "type": ["string", "null"], "maxLength": 120 },
+              "viewCount": { "type": "string", "minLength": 1, "maxLength": 32 },
+              "caption": { "type": ["string", "null"] },
+              "localFile": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
       }
     },
     "TrialInfo": {

@@ -1931,6 +1931,26 @@ model Portfolio {
   regenerationCount Int @default(0)
   regenLimit        Int @default(5)
 
+  // ─── Live example videos (account-driven Example UGC) ──────────────────────
+  // `publicId`: unguessable public token for the live-data endpoint
+  // (`GET /api/portfolio/live/[publicId]`). 32 hex chars from
+  // crypto.randomBytes — NOT the cuid `id` (the id already appears in the
+  // deployed site's keep-live URL, so it cannot double as a capability token
+  // for a second surface). Null for portfolios that never opted in.
+  publicId String? @unique
+  // `liveExamplesEnabled`: when true, the Example-UGC section is fed by the
+  // creator's connected Instagram/TikTok accounts — the worker snapshots the
+  // current top-viewed videos into the brief at build time AND the deployed
+  // site re-hydrates from the live endpoint. What persists is the SELECTION
+  // below, never a frozen copy of the videos.
+  liveExamplesEnabled   Boolean  @default(false)
+  // ConnectedAccount ids the creator picked (Instagram/TikTok only).
+  liveExampleAccountIds String[] @default([])
+  // The Ripple user whose session saved the selection. Every read re-scopes
+  // account + post queries to this user, so a stale or tampered account id
+  // can never pull another creator's videos.
+  liveExampleUserId     String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
