@@ -5,12 +5,13 @@ import { useRouter } from "next/navigation";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { Toggle } from "@/components/ui/Toggle";
-import { Check, Crown, Sparkles, ChevronLeft, X, Rocket } from "lucide-react";
+import { Check, Crown, Sparkles, ChevronLeft, X, Rocket , Zap } from "lucide-react";
 import { CompetitorComparisonTable } from "@/components/CompetitorComparisonTable";
 import Link from "next/link";
 import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
-import { PRICING } from "@/lib/pricing-display";
+import { PRICING, ANCHOR_PRICING } from "@/lib/pricing-display";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
+import { EarlyBirdSpotsLeft } from "@/components/pricing/EarlyBirdSpotsLeft";
 
 type Interval = "monthly" | "yearly";
 type Tier = "PRO" | "MAX";
@@ -95,9 +96,16 @@ export default function PricingPage() {
         </Link>
 
         <div className="text-center mb-8">
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-xs font-semibold mb-4">
-            <Sparkles className="w-3 h-3" />
-            7-day free trial — full Max access, no card required
+          <div className="flex flex-wrap items-center justify-center gap-2 mb-4">
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-xs font-semibold">
+              <Sparkles className="w-3 h-3" />
+              7-day free trial — full Max access, no card required
+            </div>
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-amber-500/10 border border-amber-500/20 text-amber-600 dark:text-amber-400 text-xs font-semibold">
+              <Zap className="w-3 h-3" />
+              Early bird pricing — lock in these rates before they go up
+            </div>
+            <EarlyBirdSpotsLeft variant="themed" className="w-full" />
           </div>
           <h1 className="text-2xl sm:text-3xl font-bold text-themed">
             Pick your plan
@@ -138,6 +146,7 @@ export default function PricingPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5 max-w-3xl mx-auto">
           {cards.map((c) => {
             const price = PRICING[c.key];
+            const anchor = ANCHOR_PRICING[c.key];
             const BadgeIcon = c.badgeIcon;
             return (
               <GlassCard
@@ -163,6 +172,9 @@ export default function PricingPage() {
                     {c.label}
                   </p>
                   <div className="flex items-end gap-1">
+                    <s className="text-lg font-semibold text-themed-dim line-through decoration-themed-dim/60 mb-1 mr-1">
+                      ${interval === "yearly" ? anchor.yearlyMonthly : anchor.monthly}
+                    </s>
                     <span className="text-4xl font-extrabold text-themed">
                       ${interval === "yearly" ? price.yearlyMonthly : price.monthly}
                     </span>
