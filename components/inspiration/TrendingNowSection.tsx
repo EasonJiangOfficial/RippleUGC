@@ -14,7 +14,7 @@ import {
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Badge } from "@/components/ui/Badge";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
-import { proxiedThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
+import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import { SectionHeader } from "./SectionHeader";
 import { EmptyState } from "./EmptyState";
 import { SkeletonGrid } from "./SkeletonGrid";
@@ -250,8 +250,10 @@ function TrendingVideoCard({
   rank: number;
 }) {
   const [broken, setBroken] = useState(false);
-  // Signed IG/TikTok CDN URLs expire — route through the proxy + handle 410.
-  const proxied = proxiedThumbUrl(item.thumbnailUrl);
+  // Signed IG/TikTok CDN URLs expire — route through the SELF-HEALING
+  // /api/thumbnail (these are TrendVideo rows) so an expired URL is recovered
+  // + mirrored durably instead of 410ing through the byte-forwarding proxy.
+  const proxied = selfHealingThumbUrl(item.id, "TREND_VIDEO", item.thumbnailUrl);
   return (
     <GlassCard className="group relative flex flex-col overflow-hidden !p-0">
       {/* Copy-link sits OUTSIDE the anchor (a <button> can't nest in an <a>),

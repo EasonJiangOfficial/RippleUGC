@@ -11,7 +11,10 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
-import { proxiedThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
+import {
+  proxiedThumbUrl,
+  selfHealingThumbUrl,
+} from "@/lib/inspiration/thumbnail-proxy";
 import { formatCompact } from "./format";
 import type {
   AskCitation,
@@ -80,7 +83,15 @@ function VideoCitationCard({
   baseClasses,
 }: VariantProps<AskVideoCitation>) {
   const [broken, setBroken] = useState(false);
-  const proxied = proxiedThumbUrl(citation.thumbnailUrl);
+  // Self-healing /api/thumbnail keyed by the citation's source row — the
+  // citation DTO carries `source` (TREND_VIDEO / PUBLIC_CREATOR_VIDEO /
+  // TRENDING_FORMAT_EXAMPLE) precisely so the route can resolve the right
+  // model and recover an expired signed CDN URL instead of 410ing.
+  const proxied = selfHealingThumbUrl(
+    citation.trendVideoId,
+    citation.source,
+    citation.thumbnailUrl,
+  );
 
   return (
     <a
@@ -150,6 +161,9 @@ function CreatorCitationCard({
   baseClasses,
 }: VariantProps<AskCreatorCitation>) {
   const [broken, setBroken] = useState(false);
+  // Profile pics stay on the byte-forwarding proxy: /api/thumbnail self-heals
+  // VIDEO rows only (no PublicCreator source type), and the platform-glyph
+  // fallback below is an acceptable render when a pic eventually expires.
   const proxied = proxiedThumbUrl(citation.profilePicUrl);
 
   return (

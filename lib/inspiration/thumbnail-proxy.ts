@@ -76,10 +76,17 @@ export function isAllowlistedThumbnailHost(urlHost: string): boolean {
 /**
  * Source model an inspiration thumbnail id belongs to. Kept here (rather than
  * importing from videos-list) so this server-safe, dependency-free helper file
- * has no Prisma/import side effects. Must stay in lockstep with
- * `InspirationVideoType` in lib/inspiration/videos-list.ts.
+ * has no Prisma/import side effects. Must stay in lockstep with THREE peers:
+ *   - `InspirationVideoType` in lib/inspiration/videos-list.ts (picker wire
+ *     shape — TREND_VIDEO / PUBLIC_CREATOR_VIDEO only),
+ *   - `AskCitationSource` in lib/inspiration/ask.ts (citation DTO — all three),
+ *   - `ThumbnailSource` in app/api/thumbnail/route.ts (the route that resolves
+ *     each value to its Prisma model — all three).
  */
-export type SelfHealingThumbSource = "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO";
+export type SelfHealingThumbSource =
+  | "TREND_VIDEO"
+  | "PUBLIC_CREATOR_VIDEO"
+  | "TRENDING_FORMAT_EXAMPLE";
 
 /**
  * Build the SELF-HEALING thumbnail URL for an inspiration row:

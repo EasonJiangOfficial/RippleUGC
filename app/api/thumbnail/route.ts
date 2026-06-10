@@ -1,10 +1,14 @@
 /**
- * GET /api/thumbnail?id=<row id>&type=<TREND_VIDEO|PUBLIC_CREATOR_VIDEO>
+ * GET /api/thumbnail?id=<row id>
+ *   &type=<TREND_VIDEO|PUBLIC_CREATOR_VIDEO|TRENDING_FORMAT_EXAMPLE>
  *
  * Self-healing proxy for inspiration video thumbnails. Instagram/TikTok CDN
  * URLs are SIGNED and EXPIRE within hours, so this endpoint:
  *   1. Tries the stored thumbnailUrl first (fast if still valid).
  *   2. (Instagram) falls back to fetching a fresh URL via Instagram oEmbed.
+ *      NOTE: recovery deliberately uses ONLY the free oEmbed endpoint — it
+ *      must never call the paid RapidAPI scrapers, so thumbnail traffic can't
+ *      burn scraper quota.
  *   3. Mirrors freshly-fetched bytes to durable storage (media.rippleugc.com)
  *      and repoints the row at the durable URL, so a once-expiring CDN URL we
  *      successfully fetched never blanks out again.
@@ -29,12 +33,16 @@ import axios from "axios";
 
 /**
  * Which source model a thumbnail id belongs to. Mirrors
- * `InspirationVideoType` in lib/inspiration/videos-list.ts so the wire shapes
- * stay in lockstep.
+ * `SelfHealingThumbSource` in lib/inspiration/thumbnail-proxy.ts (and through
+ * it `InspirationVideoType` in videos-list.ts + `AskCitationSource` in ask.ts)
+ * so the wire shapes stay in lockstep.
  */
-type ThumbnailSource = "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO";
+type ThumbnailSource =
+  | "TREND_VIDEO"
+  | "PUBLIC_CREATOR_VIDEO"
+  | "TRENDING_FORMAT_EXAMPLE";
 
-/** Resolved thumbnail row — common shape across both source models. */
+/** Resolved thumbnail row — common shape across all source models. */
 interface ThumbnailRow {
   readonly thumbnailUrl: string | null;
   readonly postUrl: string | null;
@@ -42,7 +50,11 @@ interface ThumbnailRow {
 }
 
 function parseSource(raw: string | null): ThumbnailSource {
-  return raw === "TREND_VIDEO" ? "TREND_VIDEO" : "PUBLIC_CREATOR_VIDEO";
+  if (raw === "TREND_VIDEO") return "TREND_VIDEO";
+  if (raw === "TRENDING_FORMAT_EXAMPLE") return "TRENDING_FORMAT_EXAMPLE";
+  // Default for missing/unknown values — back-compat with callers that only
+  // pass `id` (e.g. components/campaigns/InspirationCard.tsx).
+  return "PUBLIC_CREATOR_VIDEO";
 }
 
 /** Load the thumbnail row for an id from the requested source model. */
@@ -52,6 +64,18 @@ async function loadRow(
 ): Promise<ThumbnailRow | null> {
   if (source === "TREND_VIDEO") {
     const row = await prisma.trendVideo.findUnique({
+      where: { id },
+      select: { thumbnailUrl: true, postUrl: true, platform: true },
+    });
+    if (!row) return null;
+    return {
+      thumbnailUrl: row.thumbnailUrl,
+      postUrl: row.postUrl,
+      platform: row.platform,
+    };
+  }
+  if (source === "TRENDING_FORMAT_EXAMPLE") {
+    const row = await prisma.trendingFormatExampleVideo.findUnique({
       where: { id },
       select: { thumbnailUrl: true, postUrl: true, platform: true },
     });
@@ -90,6 +114,10 @@ async function updateRowThumbnail(
   try {
     if (source === "TREND_VIDEO") {
       await prisma.trendVideo
+        .update({ where: { id }, data: { thumbnailUrl: url } })
+        .catch(() => {});
+    } else if (source === "TRENDING_FORMAT_EXAMPLE") {
+      await prisma.trendingFormatExampleVideo
         .update({ where: { id }, data: { thumbnailUrl: url } })
         .catch(() => {});
     } else {
@@ -134,7 +162,14 @@ export async function GET(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
 
-  const rl = await checkRateLimit(`thumbnail:${userId}`, { maxRequests: 60, windowSec: 60 });
+  // 300/min, NOT 60: this endpoint now serves every inspiration surface
+  // (picker, Trending Now, Trending Formats example grids, popular-creator top
+  // videos, Ask citations). A single inspiration-page load can fan out to
+  // 100+ thumbnails; at 60/min the page itself trips the limiter and the
+  // excess images 429 into placeholders — recreating the exact "thumbnails
+  // don't load" bug this route exists to fix. Browser caching (max-age=3600)
+  // keeps repeat views well under the cap.
+  const rl = await checkRateLimit(`thumbnail:${userId}`, { maxRequests: 300, windowSec: 60 });
   if (!rl.allowed) return NextResponse.json({ error: "Too many requests" }, { status: 429 });
 
   const id = req.nextUrl.searchParams.get("id");
