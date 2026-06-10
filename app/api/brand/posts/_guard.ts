@@ -25,6 +25,8 @@ export interface GuardOk {
   unifiedVideoId: string | null;
   /** All PlatformPost ids in the group (incl. this one). */
   groupPostIds: string[];
+  /** The brand's campaign the post was verified against. */
+  campaignId: string;
 }
 
 export interface GuardFail {
@@ -87,5 +89,6 @@ export async function guardBrandPost(
     creatorId,
     unifiedVideoId,
     groupPostIds,
+    campaignId: campaign.id,
   };
 }

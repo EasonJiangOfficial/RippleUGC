@@ -213,6 +213,29 @@ describe("POST /api/brand/posts/[id]/irrelevant — marks (idempotent)", () => {
     expect(arg.where.id).toEqual({ in: ["pp-1", "pp-2"] });
   });
 
+  it("scopes the in-tx member sweep to THIS brand's campaign (no cross-brand flagging)", async () => {
+    mocks.prisma.platformPost.findUnique.mockResolvedValue({
+      id: "pp-1",
+      connectedAccount: { userId: CREATOR_ID, campaignId: CAMPAIGN_ID },
+      unifiedVideoLink: { unifiedVideoId: "uv-1" },
+    });
+    mocks.prisma.unifiedVideoLink.findUnique.mockResolvedValue({
+      unifiedVideoId: "uv-1",
+    });
+    mocks.prisma.unifiedVideoLink.findMany.mockResolvedValue([
+      { platformPostId: "pp-1" },
+    ]);
+    await POST(req("POST"), params());
+    // The locked membership re-read must pin the campaign — a corrupt
+    // cross-campaign group can never let one brand flag another's posts.
+    const txWhere = mocks.prisma.unifiedVideoLink.findMany.mock.calls.at(-1)![0]
+      .where;
+    expect(txWhere).toMatchObject({
+      unifiedVideoId: "uv-1",
+      platformPost: { connectedAccount: { campaignId: CAMPAIGN_ID } },
+    });
+  });
+
   it("never writes UnifiedVideoLink rows (flag ≠ unmatch)", async () => {
     mocks.prisma.platformPost.findUnique.mockResolvedValue({
       id: "pp-1",
