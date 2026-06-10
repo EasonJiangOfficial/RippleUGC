@@ -19,13 +19,21 @@ vi.mock("@/lib/brand-auth", () => ({
 }));
 
 const findFirst = vi.fn();
+const findUnique = vi.fn();
 const upsert = vi.fn();
+const deleteMany = vi.fn();
+const $transaction = vi.fn();
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     campaignMessaging: {
       findFirst: (...a: unknown[]) => findFirst(...a),
+      findUnique: (...a: unknown[]) => findUnique(...a),
       upsert: (...a: unknown[]) => upsert(...a),
     },
+    creatorApprovalChannel: {
+      deleteMany: (...a: unknown[]) => deleteMany(...a),
+    },
+    $transaction: (...a: unknown[]) => $transaction(...a),
   },
 }));
 
@@ -95,7 +103,12 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue({ brandId: "brand-1", error: null });
   findFirst.mockReset().mockResolvedValue(null);
+  findUnique.mockReset().mockResolvedValue(null); // default: no existing connection
   upsert.mockReset().mockResolvedValue({ id: "cm-1", campaignId: "camp-brand-1" });
+  deleteMany.mockReset().mockResolvedValue({ count: 0 });
+  $transaction
+    .mockReset()
+    .mockImplementation((ops: unknown) => Promise.all(ops as Promise<unknown>[]));
   getOrCreateBrandCampaign.mockReset().mockResolvedValue({ id: "camp-brand-1" });
   httpRequest.mockReset();
   mockDiscordHappy();
@@ -370,6 +383,26 @@ describe("POST /api/brand/messaging/discord/manual — persistence", () => {
     expect(arg.create.channelId).toBeNull();
     expect(arg.update.channelId).toBeNull(); // stale fallback can't outlive a server change
     expect(arg.update.channelName).toBeNull();
+  });
+
+  it("switching to a DIFFERENT server wipes the old per-creator mappings (new channel kept)", async () => {
+    // Existing connection points at another guild — its channel ids are stale.
+    findUnique.mockResolvedValue({ id: "cm-1", guildId: "111111111111111111" });
+    const res = await POST(postReq({ guildId: GUILD, defaultChannelId: CHANNEL }));
+    expect(res.status).toBe(200);
+    const arg = upsert.mock.calls[0][0];
+    expect(arg.update.guildId).toBe(GUILD);
+    expect(arg.update.channelId).toBe(CHANNEL); // validated against the NEW guild
+    expect(deleteMany).toHaveBeenCalledWith({
+      where: { campaignMessagingId: "cm-1" },
+    });
+  });
+
+  it("re-saving the SAME server leaves the per-creator mappings alone", async () => {
+    findUnique.mockResolvedValue({ id: "cm-1", guildId: GUILD });
+    const res = await POST(postReq({ guildId: GUILD, defaultChannelId: CHANNEL }));
+    expect(res.status).toBe(200);
+    expect(deleteMany).not.toHaveBeenCalled();
   });
 
   it("500s with a clear message when DISCORD_BOT_TOKEN is unset (no Discord call, no save)", async () => {

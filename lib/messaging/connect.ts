@@ -26,6 +26,10 @@ export async function saveDiscordConnection(params: {
    * FALLBACK channel for creators without a per-creator mapping (manual setup).
    * `undefined` → leave any existing value untouched (OAuth callback path);
    * `null` → clear it; a string → set it (pair with `channelName`).
+   *
+   * Exception: when the connected GUILD changes, `undefined` is escalated to a
+   * clear — a channel id from the previous guild is meaningless under the new
+   * one, and the static bot token would keep delivering into the OLD server.
    */
   channelId?: string | null;
   channelName?: string | null;
@@ -35,11 +39,25 @@ export async function saveDiscordConnection(params: {
 
   const campaign = await getOrCreateBrandCampaign(brandId);
   const encrypted = encrypt(botToken);
+  const where = {
+    campaignId_platform: { campaignId: campaign.id, platform: "DISCORD" as const },
+  };
 
-  const row = await prisma.campaignMessaging.upsert({
-    where: {
-      campaignId_platform: { campaignId: campaign.id, platform: "DISCORD" },
-    },
+  // Channel ids only mean something inside the guild they belong to. If the
+  // brand connects a DIFFERENT guild (OAuth re-install or manual switch), the
+  // stored fallback channel AND every per-creator mapping still point into the
+  // old server — and since one static bot serves all guilds, messages would
+  // keep landing there. Detect the change up front so both get cleared below.
+  const existing = await prisma.campaignMessaging.findUnique({
+    where,
+    select: { id: true, guildId: true },
+  });
+  const staleConnectionId =
+    existing !== null && existing.guildId !== guildId ? existing.id : null;
+  const guildChanged = staleConnectionId !== null;
+
+  const upsertOp = prisma.campaignMessaging.upsert({
+    where,
     create: {
       campaignId: campaign.id,
       platform: "DISCORD",
@@ -53,11 +71,32 @@ export async function saveDiscordConnection(params: {
       guildId,
       guildName,
       botAccessToken: encrypted,
-      ...(channelId !== undefined ? { channelId } : {}),
-      ...(channelName !== undefined ? { channelName } : {}),
+      // Tri-state (undefined = leave, null = clear, string = set) — except on
+      // a guild change, where "leave" would preserve an old-guild channel, so
+      // `undefined` clears instead. An explicit string still wins (the manual
+      // route validates it against the NEW guild before calling us).
+      ...(channelId !== undefined || guildChanged
+        ? { channelId: channelId ?? null }
+        : {}),
+      ...(channelName !== undefined || guildChanged
+        ? { channelName: channelName ?? null }
+        : {}),
     },
     select: { id: true, campaignId: true },
   });
+
+  if (staleConnectionId === null) return upsertOp;
+
+  // Same transaction as the guild switch: the per-creator mappings are keyed
+  // to this CampaignMessaging row and reference old-guild channels. A
+  // non-atomic wipe could fail AFTER the new guild was saved — a retry would
+  // then see no guild change and the stale mappings would survive forever.
+  const [row] = await prisma.$transaction([
+    upsertOp,
+    prisma.creatorApprovalChannel.deleteMany({
+      where: { campaignMessagingId: staleConnectionId },
+    }),
+  ]);
   return row;
 }
 
