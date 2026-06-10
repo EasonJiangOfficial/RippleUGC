@@ -19,6 +19,7 @@ import {
   Sun,
   Moon,
   Sparkles,
+  AlertCircle,
   AlertTriangle,
   Users,
   UserCog,
@@ -37,6 +38,7 @@ import {
   hasCommunityMembership,
   resolveHomeWorkspace,
 } from "@/lib/team/workspace";
+import { useUnreadAlerts } from "@/components/alerts/useUnreadAlerts";
 
 const creatorNavigation = [
   { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
@@ -53,6 +55,7 @@ const creatorNavigation = [
 const brandNavigation = [
   { name: "Dashboard", href: "/brand/dashboard", icon: LayoutDashboard },
   { name: "Creators", href: "/brand/creators", icon: Users },
+  { name: "Alerts", href: "/brand/alerts", icon: AlertCircle },
   { name: "Creator Payments", href: "/brand/payments", icon: DollarSign },
   { name: "Team", href: "/brand/team", icon: UserCog },
   { name: "Settings", href: "/brand/settings", icon: Settings },
@@ -63,6 +66,7 @@ const brandNavigation = [
 const communityNavigation = [
   { name: "Dashboard", href: "/community/dashboard", icon: LayoutDashboard },
   { name: "Members", href: "/community/creators", icon: Users },
+  { name: "Alerts", href: "/community/alerts", icon: AlertCircle },
   { name: "Leaderboard", href: "/community/leaderboard", icon: Trophy },
   { name: "Team", href: "/community/team", icon: UserCog },
   { name: "Settings", href: "/community/settings", icon: Settings },
@@ -231,6 +235,32 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
   const creatorItems = hasProAccess
     ? creatorNavigation
     : creatorNavigation.filter((n) => !PRO_ONLY_HREFS.has(n.href));
+
+  // Unread creator-trend-alert badges for the Alerts nav items. Polls ONLY
+  // the workspace nav(s) actually shown (enabled flags) — creators and
+  // impersonation sessions never fetch. Silent failure ⇒ badge hidden.
+  const showsBrandNav =
+    !impersonating &&
+    ((isBrand && !isCommunity) ||
+      coachOnlyNav === brandNavigation ||
+      (isHybridCoach && hasBrandMembership(teamMemberships)));
+  const showsCommunityNav =
+    !impersonating &&
+    (isCommunity ||
+      coachOnlyNav === communityNavigation ||
+      (isHybridCoach && hasCommunityMembership(teamMemberships)));
+  const brandAlerts = useUnreadAlerts("brand", {
+    enabled: showsBrandNav,
+    limit: 1,
+  });
+  const communityAlerts = useUnreadAlerts("community", {
+    enabled: showsCommunityNav,
+    limit: 1,
+  });
+  const alertsUnreadByHref: Record<string, number> = {
+    "/brand/alerts": brandAlerts.unreadCount,
+    "/community/alerts": communityAlerts.unreadCount,
+  };
 
   // The sidebar renders SECTIONS — label null = no divider (the regular
   // single-surface navs); labeled sections appear only for hybrids.
@@ -413,6 +443,16 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
                       aria-hidden="true"
                     />
                     <span className="relative z-10">{item.name}</span>
+                    {(alertsUnreadByHref[item.href] ?? 0) > 0 && (
+                      <span
+                        aria-label={`${alertsUnreadByHref[item.href]} unread alerts`}
+                        className="relative z-10 ml-auto inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 text-[10px] font-bold text-white bg-red-500 rounded-full"
+                      >
+                        {alertsUnreadByHref[item.href] > 99
+                          ? "99+"
+                          : alertsUnreadByHref[item.href]}
+                      </span>
+                    )}
                   </Link>
                 );
               })}

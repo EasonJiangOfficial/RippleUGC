@@ -40,6 +40,7 @@ import type {
   DashboardWindow,
   TopVideosPage,
 } from "@/lib/community/dashboard-types";
+import { AlertNotificationStrip } from "@/components/alerts/AlertNotificationStrip";
 import { BrandOverviewSection } from "./BrandOverviewSection";
 import { BrandTopVideos } from "./BrandTopVideosSection";
 import type { FetchTopVideos } from "./BrandTopVideosSection";
@@ -219,6 +220,10 @@ export default function BrandDashboardPage() {
           </Button>
         </div>
       </div>
+
+      {/* Creator trend alerts — renders ONLY when unread alerts exist; fetch
+          failures are silent (alerts are secondary to the dashboard). */}
+      <AlertNotificationStrip variant="brand" />
 
       {/* OVERVIEW band: the range-filterable hero tiles + the cost-per-download
           strip, grouped at the section's internal rhythm (space-y-4) so the CPD

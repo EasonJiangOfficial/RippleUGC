@@ -171,6 +171,11 @@ model User {
   // each creator (by userId) to a distinct Discord/Slack channel; these are
   // the rows where this user is the CREATOR being routed.
   creatorApprovalChannels CreatorApprovalChannel[] @relation("CreatorApprovalChannels")
+
+  // Creator trend alerts — rows this user OWNS as the org (brand/community)
+  // and rows ABOUT this user as the creator. See lib/alerts/creator-trends.
+  brandTrendAlerts   CreatorTrendAlert[] @relation("BrandTrendAlerts")
+  creatorTrendAlerts CreatorTrendAlert[] @relation("CreatorTrendAlerts")
 }
 
 /// Email-code 2FA trusted device.
@@ -2342,4 +2347,39 @@ model EmailOutbox {
   @@index([status, createdAt])
   @@index([to])
   @@index([providerMessageId])
+}
+
+/// Creator trend alert — one row per (org, creator, alertType, period); the
+/// composite unique IS the idempotency key (the daily cron upserts on it, R7).
+/// Money-free by construction: `context` carries only views/engagement/cadence
+/// snapshots (see lib/alerts/creator-trends — never pay columns).
+model CreatorTrendAlert {
+  id        String @id @default(cuid())
+  // Org scope: the BRAND-role User that owns this alert. Communities are
+  // User(role: BRAND, orgType: COMMUNITY) — the lens used at evaluation time
+  // follows brand.orgType (BRAND → campaign-scoped, COMMUNITY → all content).
+  brandId   String
+  creatorId String
+
+  alertType String                   // see lib/alerts/creator-trends/catalog.ts
+  severity  String @default("WARN")  // "WIN" | "INFO" | "WARN"
+  title     String
+  message   String @db.Text
+  context   Json?                    // snapshot: { recentViews, priorViews, deltaPct, ... }
+  period    String @default("7d")
+
+  readAt          DateTime?
+  dismissedAt     DateTime?
+  cooldownUntil   DateTime
+  lastTriggeredAt DateTime  @default(now())
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  brand   User @relation("BrandTrendAlerts", fields: [brandId], references: [id], onDelete: Cascade)
+  creator User @relation("CreatorTrendAlerts", fields: [creatorId], references: [id], onDelete: Cascade)
+
+  @@unique([brandId, creatorId, alertType, period])
+  @@index([brandId, dismissedAt, readAt])
+  @@index([brandId, lastTriggeredAt(sort: Desc)])
+  @@index([creatorId])
 }

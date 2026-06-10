@@ -24,7 +24,8 @@ export type ServiceName =
   | "stripe-reconciliation"
   | "popular-creator-metric-refresh"
   | "health-alert-digest"
-  | "capacity-check";
+  | "capacity-check"
+  | "creator-trend-alerts";
 
 export interface ServiceHeartbeat {
   service: ServiceName;
@@ -59,6 +60,8 @@ const STALE_THRESHOLDS: Record<ServiceName, number> = {
   "health-alert-digest":   20 * 60 * 1000,
   // Provider capacity check — runs daily at 07:00 UTC.
   "capacity-check":        25 * 60 * 60 * 1000,
+  // Creator trend alerts — runs daily at 05:30 UTC.
+  "creator-trend-alerts":  25 * 60 * 60 * 1000,
 };
 
 let redisClient: IORedis | null = null;

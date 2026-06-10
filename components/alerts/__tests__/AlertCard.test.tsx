@@ -1,0 +1,139 @@
+// @vitest-environment jsdom
+/**
+ * Component tests for AlertCard (§9.5): WIN → emerald accent + TrendingUp,
+ * WARN → amber accent + TrendingDown, metric chip text per type, the
+ * Mark Read / Dismiss callbacks, and variant-aware creator links.
+ */
+import { describe, it, expect, vi } from "vitest";
+import { render, screen, fireEvent } from "@testing-library/react";
+import { AlertCard, alertChipText } from "@/components/alerts/AlertCard";
+import type { CreatorTrendAlertDTO } from "@/lib/alerts/creator-trends/types";
+
+function alert(over: Partial<CreatorTrendAlertDTO> = {}): CreatorTrendAlertDTO {
+  return {
+    id: "alert-1",
+    creatorId: "creator-a",
+    creatorName: "Alice",
+    creatorImage: null,
+    alertType: "MOMENTUM_SURGE",
+    severity: "WIN",
+    group: "WINS",
+    title: "Views surging week-over-week",
+    message: "Views jumped 240% week-over-week (100 → 340).",
+    context: { recentViews: 340, priorViews: 100, deltaPct: 240 },
+    readAt: null,
+    dismissedAt: null,
+    lastTriggeredAt: "2026-06-10T05:30:00.000Z",
+    createdAt: "2026-06-10T05:30:00.000Z",
+    ...over,
+  };
+}
+
+const noop = () => {};
+
+describe("AlertCard · styling per group", () => {
+  it("renders a WIN with the emerald accent and a TrendingUp icon", () => {
+    const { container } = render(
+      <AlertCard alert={alert()} variant="brand" onMarkRead={noop} onDismiss={noop} />,
+    );
+    expect(container.querySelector("svg.lucide-trending-up")).toBeTruthy();
+    expect(container.innerHTML).toContain("emerald");
+    expect(container.innerHTML).not.toContain("amber");
+  });
+
+  it("renders a WARN decline with the amber accent and a TrendingDown icon", () => {
+    const { container } = render(
+      <AlertCard
+        alert={alert({
+          alertType: "MOMENTUM_DECLINE",
+          severity: "WARN",
+          group: "NEEDS_ATTENTION",
+          title: "Views dropped week-over-week",
+          context: { recentViews: 110, priorViews: 200, deltaPct: -45 },
+        })}
+        variant="brand"
+        onMarkRead={noop}
+        onDismiss={noop}
+      />,
+    );
+    expect(container.querySelector("svg.lucide-trending-down")).toBeTruthy();
+    expect(container.innerHTML).toContain("amber");
+  });
+});
+
+describe("AlertCard · metric chip", () => {
+  it("shows the signed views delta chip for momentum alerts", () => {
+    render(
+      <AlertCard alert={alert()} variant="brand" onMarkRead={noop} onDismiss={noop} />,
+    );
+    expect(screen.getByText("+240% views")).toBeTruthy();
+  });
+
+  it.each([
+    ["GOING_DORMANT", { daysSinceLast: 31 }, "31d quiet"],
+    ["BREAKOUT_POST", { multiplier: 3.33 }, "3.33x avg"],
+    ["CONSISTENCY_MILESTONE", { streakDays: 7 }, "7-day streak"],
+    ["ENGAGEMENT_DECLINE", { deltaPct: -67 }, "-67% engagement"],
+    ["CADENCE_COLLAPSE", { priorPosts: 4, recentPosts: 1 }, "4 → 1 posts/wk"],
+  ] as const)("chips %s", (type, context, expected) => {
+    expect(
+      alertChipText(
+        alert({ alertType: type, context: context as never }),
+      ),
+    ).toBe(expected);
+  });
+
+  it("omits the chip when the context lacks the metric", () => {
+    expect(alertChipText(alert({ context: {} }))).toBeNull();
+  });
+});
+
+describe("AlertCard · actions", () => {
+  it("fires onMarkRead with the alert id", () => {
+    const onMarkRead = vi.fn();
+    render(
+      <AlertCard alert={alert()} variant="brand" onMarkRead={onMarkRead} onDismiss={noop} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /mark alert as read/i }));
+    expect(onMarkRead).toHaveBeenCalledWith("alert-1");
+  });
+
+  it("hides Mark Read once the alert is read", () => {
+    render(
+      <AlertCard
+        alert={alert({ readAt: "2026-06-10T06:00:00.000Z" })}
+        variant="brand"
+        onMarkRead={noop}
+        onDismiss={noop}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /mark alert as read/i })).toBeNull();
+  });
+
+  it("fires onDismiss with the alert id", () => {
+    const onDismiss = vi.fn();
+    render(
+      <AlertCard alert={alert()} variant="brand" onMarkRead={noop} onDismiss={onDismiss} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /dismiss alert/i }));
+    expect(onDismiss).toHaveBeenCalledWith("alert-1");
+  });
+
+  it("links to the brand creator page on the brand variant", () => {
+    render(
+      <AlertCard alert={alert()} variant="brand" onMarkRead={noop} onDismiss={noop} />,
+    );
+    expect(
+      screen.getByRole("link", { name: /view creator/i }).getAttribute("href"),
+    ).toBe("/brand/creators/creator-a");
+  });
+
+  it("links to the members page on the community variant (no per-member page exists)", () => {
+    render(
+      <AlertCard alert={alert()} variant="community" onMarkRead={noop} onDismiss={noop} />,
+    );
+    expect(
+      screen.getByRole("link", { name: /view creator/i }).getAttribute("href"),
+    ).toBe("/community/creators");
+  });
+});
