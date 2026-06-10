@@ -16,12 +16,22 @@ import { resolveActingUserId } from "@/lib/community";
 import { prisma } from "@/lib/prisma";
 import { getSiteSettings } from "@/lib/site-settings";
 import { syncPostsForAccount } from "@/lib/providers";
+import { ensureFreshAccountToken } from "@/lib/token-refresh";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 import { matchQueue } from "@/lib/queue";
 import { isSameUtcDay } from "@/lib/date-utc";
 import { claimDailyRefresh } from "@/lib/refresh-cap";
 
 type Params = { params: Promise<{ id: string }> };
+
+/** Human label for sync error messages, covering every platform. */
+function platformLabel(platform: string): string {
+  if (platform === "INSTAGRAM") return "Instagram";
+  if (platform === "TIKTOK") return "TikTok";
+  if (platform === "YOUTUBE") return "YouTube";
+  if (platform === "FACEBOOK") return "Facebook";
+  return platform;
+}
 
 async function getRefreshStatus(
   user: {
@@ -145,35 +155,32 @@ export async function POST(_req: NextRequest, { params }: Params) {
   let totalSynced = 0;
   const syncErrors: string[] = [];
 
-  // Full sync for each connected account in this campaign
+  // Full sync for each connected account in this campaign — ALL platforms.
+  // The previous INSTAGRAM/TIKTOK filter silently skipped YouTube + Facebook
+  // accounts, so the campaign's "Refresh Views" never backfilled or updated
+  // their history. syncPostsForAccount routes by account.provider.
   for (const account of campaign.connectedAccounts) {
-    const platformName = account.platform === "INSTAGRAM" ? "Instagram" : "TikTok";
-    const label = `${platformName} @${account.username}`;
+    const label = `${platformLabel(account.platform)} @${account.username}`;
 
     // POST_FOR_ME accounts auto-refresh through PFM — tokenExpiresAt is
-    // null and the expired check would otherwise short-circuit syncs.
-    // Only direct-provider accounts need this pre-flight check.
-    if (
-      account.provider !== "POST_FOR_ME" &&
-      account.tokenExpiresAt &&
-      new Date(account.tokenExpiresAt) < new Date()
-    ) {
+    // null there. Direct-provider tokens are refreshed when stale (YouTube
+    // direct tokens expire after 1 hour, so a hard skip-on-expired would
+    // block nearly every YouTube refresh).
+    let freshAccount = account;
+    try {
+      freshAccount = await ensureFreshAccountToken(account);
+    } catch {
       syncErrors.push(`${label}: Token expired, please reconnect the account`);
       continue;
     }
 
     try {
-      if (
-        account.platform === "INSTAGRAM" ||
-        account.platform === "TIKTOK"
-      ) {
-        const result = await syncPostsForAccount(account, {
-          viewFreezeDays: settings.viewFreezeDays,
-        });
-        totalSynced += result.synced;
-        if (result.errors > 0) {
-          syncErrors.push(`${label}: ${result.errors} sync errors`);
-        }
+      const result = await syncPostsForAccount(freshAccount, {
+        viewFreezeDays: settings.viewFreezeDays,
+      });
+      totalSynced += result.synced;
+      if (result.errors > 0) {
+        syncErrors.push(`${label}: ${result.errors} sync errors`);
       }
     } catch (err: unknown) {
       const isAxiosLike = (e: unknown): e is { response?: { data?: { error?: { message?: string } } } } =>

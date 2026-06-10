@@ -8,9 +8,9 @@
  *   - The success toast NEVER says "TikTok connected" for a YouTube
  *     connection (regression: prior ternary defaulted to TikTok for any
  *     unrecognised platform value).
- *   - YouTube does NOT trigger Post-For-Me reconcile + scrape + matching
- *     polling (regression: spinner stuck for ~110 seconds because PFM
- *     phases run against an account that PFM doesn't manage).
+ *   - Every Connect-button platform (incl. YouTube, which routes through
+ *     PFM for USER + ADMIN) triggers the PFM reconcile + feed-scrape
+ *     polling phases, so a fresh connect waits for its history to land.
  */
 import { describe, it, expect } from "vitest";
 import {
@@ -32,15 +32,16 @@ import {
 } from "@/lib/oauth-connect-helpers";
 
 describe("oauth-connect-helpers — platform constants", () => {
-  it("PFM-managed list covers Instagram, TikTok and Facebook", () => {
+  it("PFM-managed list covers every Connect-button platform (incl. YouTube)", () => {
     expect([...PFM_MANAGED_PLATFORMS].sort()).toEqual([
       "facebook",
       "instagram",
       "tiktok",
+      "youtube",
     ]);
   });
 
-  it("supported list includes YouTube alongside the PFM platforms", () => {
+  it("supported list covers all four platforms", () => {
     expect([...SUPPORTED_PLATFORMS].sort()).toEqual([
       "facebook",
       "instagram",
@@ -122,22 +123,22 @@ describe("resolvePlatformLabel", () => {
 });
 
 describe("isPfmManaged", () => {
-  it("returns true for Instagram, TikTok and Facebook (all PFM-hosted connects)", () => {
+  it("returns true for every Connect-button platform (all PFM-hosted connects)", () => {
     expect(isPfmManaged("instagram")).toBe(true);
     expect(isPfmManaged("tiktok")).toBe(true);
     expect(isPfmManaged("facebook")).toBe(true);
-  });
-
-  it("returns false for YouTube (direct Prisma save, not PFM)", () => {
-    // CRITICAL: regression guard — running the PFM phases for YouTube is
-    // what made the connect spinner hang for ~110 seconds.
-    expect(isPfmManaged("youtube")).toBe(false);
+    // YouTube routes through PFM for USER + ADMIN since the provider
+    // rework; treating it as non-PFM made the campaign page skip the
+    // feed-scrape poll, so a fresh YouTube connect never waited for its
+    // history. The polling loops are attempt-capped, so the reviewer
+    // (direct OAuth) flow is bounded too.
+    expect(isPfmManaged("youtube")).toBe(true);
   });
 
   it("is case-insensitive (callers pass UPPERCASE state-machine values)", () => {
     expect(isPfmManaged("INSTAGRAM")).toBe(true);
     expect(isPfmManaged("TIKTOK")).toBe(true);
-    expect(isPfmManaged("YOUTUBE")).toBe(false);
+    expect(isPfmManaged("YOUTUBE")).toBe(true);
   });
 
   it("returns false for unknown / empty / null input (no PFM polling on garbage)", () => {

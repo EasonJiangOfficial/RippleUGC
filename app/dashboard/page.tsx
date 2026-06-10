@@ -553,7 +553,12 @@ export default function DashboardPage() {
           {[
             { label: "Posted", value: data.totalPosted, icon: CheckCircle2, color: "text-emerald-500" },
             { label: "Scheduled", value: data.scheduledCount, icon: CalendarClock, color: "text-blue-500" },
-            { label: "This Week", value: data.publishedThisWeek, icon: TrendingUp, color: "text-cyan-500" },
+            // publishedThisWeek counts posts published THROUGH Ripple in the
+            // last 7 days (a scheduling stat), while "Posted" covers the full
+            // account history of every connected platform. The label makes
+            // that scope explicit so the two numbers don't read as
+            // contradictory.
+            { label: "Via Ripple (7d)", value: data.publishedThisWeek, icon: TrendingUp, color: "text-cyan-500" },
             { label: "Videos", value: data.platformPostCount, icon: Video, color: "text-violet-500" },
             {
               label: "Earnings",

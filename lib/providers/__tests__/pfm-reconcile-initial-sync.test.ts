@@ -1,0 +1,183 @@
+/**
+ * Tests for the post-reconcile feed-sync scheduling in reconcilePfmAccounts —
+ * specifically the initial-sync guarantee for accounts with no synced history.
+ *
+ * Bug history (the "YouTube shows 0 posts" report): the PFM webhook fires
+ * seconds after a connect, BEFORE PFM has ingested the account's feed. That
+ * first (empty) sync consumed the only 30-minute throttle slot, so the
+ * connect-callback reconcile and every post-connect page-mount reconcile
+ * were skipped — and platforms without another refresh surface stayed frozen
+ * at zero PlatformPost rows indefinitely.
+ *
+ * These tests pin:
+ *   - An account with ZERO synced posts is synced on every reconcile,
+ *     bypassing (and not consuming) the throttle.
+ *   - An account WITH history still honors the 30-minute throttle.
+ *   - A sync failure is contained: other accounts still sync and the match
+ *     job is still enqueued (the connect flow never breaks).
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const mockAxiosGet = vi.fn();
+const mockFindUnique = vi.fn();
+const mockFindFirst = vi.fn();
+const mockUpsert = vi.fn();
+const mockUpdateMany = vi.fn();
+const mockPlatformPostFindFirst = vi.fn();
+const mockCheckRateLimit = vi.fn();
+const mockSyncPosts = vi.fn();
+const mockMatchQueueAdd = vi.fn();
+
+vi.mock("axios", async () => {
+  const actual = await vi.importActual<typeof import("axios")>("axios");
+  return {
+    ...actual,
+    default: {
+      ...actual.default,
+      get: (...args: unknown[]) => mockAxiosGet(...args),
+    },
+  };
+});
+
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    connectedAccount: {
+      findUnique: (...a: unknown[]) => mockFindUnique(...a),
+      findFirst: (...a: unknown[]) => mockFindFirst(...a),
+      upsert: (...a: unknown[]) => mockUpsert(...a),
+      update: vi.fn(),
+      updateMany: (...a: unknown[]) => mockUpdateMany(...a),
+    },
+    platformPost: {
+      findFirst: (...a: unknown[]) => mockPlatformPostFindFirst(...a),
+    },
+  },
+}));
+
+vi.mock("@/lib/encrypt", () => ({ encrypt: (s: string) => `enc:${s}` }));
+
+// Capture after() callbacks so the post-response sync path can be driven
+// deterministically inside the test.
+const afterCallbacks: Array<() => Promise<void>> = [];
+vi.mock("next/server", () => ({
+  after: (cb: () => Promise<void>) => {
+    afterCallbacks.push(cb);
+  },
+}));
+
+vi.mock("@/lib/queue", () => ({
+  matchQueue: { add: (...a: unknown[]) => mockMatchQueueAdd(...a) },
+  matchJobId: (u: string) => `match:${u}`,
+}));
+vi.mock("@/lib/rate-limit", () => ({
+  checkRateLimit: (...a: unknown[]) => mockCheckRateLimit(...a),
+}));
+vi.mock("@/lib/providers/post-for-me", () => ({
+  postForMeProvider: { syncPosts: (...a: unknown[]) => mockSyncPosts(...a) },
+}));
+
+import { reconcilePfmAccounts } from "@/lib/providers/pfm-reconcile";
+
+const pfmYouTube = {
+  id: "sa_yt",
+  platform: "youtube",
+  username: "yt_user",
+  user_id: "yt-456",
+};
+const pfmTikTok = {
+  id: "sa_tt",
+  platform: "tiktok",
+  username: "tt_user",
+  user_id: "tt-123",
+};
+
+async function runReconcileAndFlushAfter() {
+  const result = await reconcilePfmAccounts({
+    userId: "u1",
+    attachCampaignId: null,
+    connectedPlatform: null,
+  });
+  for (const cb of afterCallbacks) {
+    await cb();
+  }
+  return result;
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  afterCallbacks.length = 0;
+  process.env.POST_FOR_ME_API_KEY = "test-key";
+  mockFindUnique.mockResolvedValue(null);
+  mockFindFirst.mockResolvedValue(null);
+  mockUpdateMany.mockResolvedValue({ count: 0 });
+  mockUpsert.mockImplementation(
+    async (args: { create: { platform: string; username: string } }) => ({
+      id: `row-${args.create.platform}`,
+      platform: args.create.platform,
+      username: args.create.username,
+    }),
+  );
+  mockPlatformPostFindFirst.mockResolvedValue(null);
+  mockCheckRateLimit.mockResolvedValue({ allowed: true });
+  mockSyncPosts.mockResolvedValue({ synced: 0, errors: 0 });
+  mockMatchQueueAdd.mockResolvedValue(undefined);
+});
+
+describe("reconcilePfmAccounts — zero-history initial sync", () => {
+  it("syncs a zero-history account even when the throttle is exhausted", async () => {
+    mockAxiosGet.mockResolvedValue({ data: { data: [pfmYouTube] } });
+    mockPlatformPostFindFirst.mockResolvedValue(null); // no synced posts yet
+    mockCheckRateLimit.mockResolvedValue({ allowed: false }); // slot consumed
+
+    await runReconcileAndFlushAfter();
+
+    expect(mockSyncPosts).toHaveBeenCalledTimes(1);
+    // The throttle is not even consulted (or consumed) for empty accounts.
+    expect(mockCheckRateLimit).not.toHaveBeenCalled();
+  });
+
+  it("honors the throttle for an account that already has history", async () => {
+    mockAxiosGet.mockResolvedValue({ data: { data: [pfmYouTube] } });
+    mockPlatformPostFindFirst.mockResolvedValue({ id: "pp-1" });
+    mockCheckRateLimit.mockResolvedValue({ allowed: false });
+
+    await runReconcileAndFlushAfter();
+
+    expect(mockCheckRateLimit).toHaveBeenCalledTimes(1);
+    expect(mockSyncPosts).not.toHaveBeenCalled();
+    // The match job still runs after a throttled sync pass.
+    expect(mockMatchQueueAdd).toHaveBeenCalledTimes(1);
+  });
+
+  it("syncs a history-bearing account when the throttle allows", async () => {
+    mockAxiosGet.mockResolvedValue({ data: { data: [pfmTikTok] } });
+    mockPlatformPostFindFirst.mockResolvedValue({ id: "pp-1" });
+    mockCheckRateLimit.mockResolvedValue({ allowed: true });
+
+    await runReconcileAndFlushAfter();
+
+    expect(mockSyncPosts).toHaveBeenCalledTimes(1);
+  });
+
+  it("one account's sync failure does not stop the others or the match job", async () => {
+    mockAxiosGet.mockResolvedValue({ data: { data: [pfmYouTube, pfmTikTok] } });
+    mockPlatformPostFindFirst.mockResolvedValue(null);
+    mockSyncPosts
+      .mockRejectedValueOnce(new Error("PFM feed 500"))
+      .mockResolvedValueOnce({ synced: 3, errors: 0 });
+
+    await expect(runReconcileAndFlushAfter()).resolves.toBeDefined();
+
+    expect(mockSyncPosts).toHaveBeenCalledTimes(2);
+    expect(mockMatchQueueAdd).toHaveBeenCalledTimes(1);
+  });
+
+  it("reconcile itself never rejects when the after() sync path fails wholesale", async () => {
+    mockAxiosGet.mockResolvedValue({ data: { data: [pfmYouTube] } });
+    mockPlatformPostFindFirst.mockRejectedValue(new Error("db down"));
+
+    await expect(runReconcileAndFlushAfter()).resolves.toBeDefined();
+    // The failure is contained per-account; the match enqueue still runs.
+    expect(mockMatchQueueAdd).toHaveBeenCalledTimes(1);
+  });
+});

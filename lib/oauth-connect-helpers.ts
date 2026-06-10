@@ -15,19 +15,25 @@
  *
  *   2. `isPfmManaged` — tells the post-connect polling loop whether to run
  *      the Post-For-Me-specific reconcile + scrape + cross-platform-match
- *      phases. YouTube saves the account directly via Prisma in its OAuth
- *      callback, so all those PFM phases are no-ops (the
- *      sync-from-pfm endpoint can't pull YouTube, and the matching pass
- *      runs only for IG/TikTok cross-grouping). Running them anyway used
- *      to leave the spinner stuck for ~110 seconds.
+ *      phases after the account row appears.
  */
 
 /** Canonical lowercase keys for every platform the Connect button supports. */
-// Facebook is PFM-managed: connect goes through PFM's hosted OAuth and the
-// post-connect reconcile + feed-scrape + matching phases all apply (Phase 1
-// has no FACEBOOK_DIRECT provider — see app/api/oauth/facebook/route.ts).
-export const PFM_MANAGED_PLATFORMS = ["instagram", "tiktok", "facebook"] as const;
-export const NON_PFM_PLATFORMS = ["youtube"] as const;
+// All four platforms are PFM-managed for USER + ADMIN: connect goes through
+// PFM's hosted OAuth and the post-connect reconcile + feed-scrape + matching
+// phases all apply. YouTube used to be listed as non-PFM (a leftover from
+// when every YouTube connect was direct Google OAuth) which made the
+// campaign page skip the feed-scrape poll after a YouTube connect — the
+// account appeared but the page never waited for its history to land. Only
+// REVIEWER accounts still take the direct flows, and for them the extra
+// phases are cheap no-ops bounded by the poll's attempt caps.
+export const PFM_MANAGED_PLATFORMS = [
+  "instagram",
+  "tiktok",
+  "youtube",
+  "facebook",
+] as const;
+export const NON_PFM_PLATFORMS = [] as const;
 export const SUPPORTED_PLATFORMS = [
   ...PFM_MANAGED_PLATFORMS,
   ...NON_PFM_PLATFORMS,

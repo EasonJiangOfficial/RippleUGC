@@ -26,12 +26,19 @@ vi.mock("@/lib/prisma", () => ({
       findMany: vi.fn(),
       updateMany: vi.fn(),
     },
+    connectedAccount: {
+      update: vi.fn(),
+    },
   },
 }));
 
 import axios from "axios";
 import { prisma } from "@/lib/prisma";
-import { syncYouTubePosts, refreshYouTubeViews } from "@/lib/sync/youtube-sync";
+import {
+  syncYouTubePosts,
+  syncYouTubeChannelStats,
+  refreshYouTubeViews,
+} from "@/lib/sync/youtube-sync";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -429,8 +436,140 @@ describe("syncYouTubePosts — pagination (nextPageToken)", () => {
 
     const result = await syncYouTubePosts(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN);
 
-    // Both pages are fetched
-    expect(vi.mocked(axios.get)).toHaveBeenCalledTimes(3); // 2 search + 1 videos
+    // Both pages are fetched (+ the trailing channels.list stats call)
+    expect(vi.mocked(axios.get)).toHaveBeenCalledTimes(4); // 2 search + 1 videos + 1 channels
     expect(result.synced).toBe(2);
+  });
+});
+
+describe("syncYouTubeChannelStats — platform-true mediaCount", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  function mockChannelsResponse(videoCount: string | undefined) {
+    return {
+      data: {
+        items: [
+          {
+            statistics:
+              videoCount === undefined ? {} : { videoCount },
+          },
+        ],
+      },
+    };
+  }
+
+  it("persists the channel's total video count as mediaCount", async () => {
+    vi.mocked(axios.get).mockResolvedValueOnce(mockChannelsResponse("52"));
+
+    await syncYouTubeChannelStats(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN);
+
+    expect(vi.mocked(axios.get)).toHaveBeenCalledWith(
+      expect.stringContaining("googleapis.com/youtube/v3/channels"),
+      expect.objectContaining({
+        params: { part: "statistics", id: MOCK_CHANNEL_ID },
+        headers: { Authorization: `Bearer ${MOCK_ACCESS_TOKEN}` },
+      }),
+    );
+    expect(prisma.connectedAccount.update).toHaveBeenCalledWith({
+      where: { id: MOCK_ACCOUNT_ID },
+      data: { mediaCount: 52 },
+    });
+  });
+
+  it("records an honest 0 for an empty channel", async () => {
+    vi.mocked(axios.get).mockResolvedValueOnce(mockChannelsResponse("0"));
+
+    await syncYouTubeChannelStats(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN);
+
+    expect(prisma.connectedAccount.update).toHaveBeenCalledWith({
+      where: { id: MOCK_ACCOUNT_ID },
+      data: { mediaCount: 0 },
+    });
+  });
+
+  it("skips the DB write when statistics are missing or non-numeric", async () => {
+    vi.mocked(axios.get)
+      .mockResolvedValueOnce(mockChannelsResponse(undefined))
+      .mockResolvedValueOnce(mockChannelsResponse("N/A"));
+
+    await syncYouTubeChannelStats(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN);
+    await syncYouTubeChannelStats(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN);
+
+    expect(prisma.connectedAccount.update).not.toHaveBeenCalled();
+  });
+
+  it("never throws when the channels.list call fails", async () => {
+    vi.mocked(axios.get).mockRejectedValueOnce(new Error("quota exceeded"));
+
+    await expect(
+      syncYouTubeChannelStats(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN),
+    ).resolves.toBeUndefined();
+    expect(prisma.connectedAccount.update).not.toHaveBeenCalled();
+  });
+
+  it("never throws when the DB update fails", async () => {
+    vi.mocked(axios.get).mockResolvedValueOnce(mockChannelsResponse("12"));
+    vi.mocked(prisma.connectedAccount.update).mockRejectedValueOnce(
+      new Error("db down"),
+    );
+
+    await expect(
+      syncYouTubeChannelStats(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN),
+    ).resolves.toBeUndefined();
+  });
+});
+
+describe("syncYouTubePosts — mediaCount population during sync", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("sets mediaCount from channel statistics after syncing videos", async () => {
+    vi.mocked(axios.get)
+      .mockResolvedValueOnce(mockSearchResponse(["vid-1"])) // search.list
+      .mockResolvedValueOnce(mockVideosResponse([{ id: "vid-1" }])) // videos.list
+      .mockResolvedValueOnce({
+        data: { items: [{ statistics: { videoCount: "37" } }] },
+      }); // channels.list
+    vi.mocked(prisma.platformPost.upsert).mockResolvedValue({} as never);
+
+    const result = await syncYouTubePosts(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN);
+
+    expect(result.synced).toBe(1);
+    expect(prisma.connectedAccount.update).toHaveBeenCalledWith({
+      where: { id: MOCK_ACCOUNT_ID },
+      data: { mediaCount: 37 },
+    });
+  });
+
+  it("sets mediaCount even when the channel has zero videos", async () => {
+    vi.mocked(axios.get)
+      .mockResolvedValueOnce(mockSearchResponse([])) // search.list (empty)
+      .mockResolvedValueOnce({
+        data: { items: [{ statistics: { videoCount: "0" } }] },
+      }); // channels.list
+
+    const result = await syncYouTubePosts(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN);
+
+    expect(result).toEqual({ synced: 0, errors: 0 });
+    expect(prisma.connectedAccount.update).toHaveBeenCalledWith({
+      where: { id: MOCK_ACCOUNT_ID },
+      data: { mediaCount: 0 },
+    });
+  });
+
+  it("a failing stats call does not fail an otherwise-successful sync", async () => {
+    vi.mocked(axios.get)
+      .mockResolvedValueOnce(mockSearchResponse(["vid-1"]))
+      .mockResolvedValueOnce(mockVideosResponse([{ id: "vid-1" }]))
+      .mockRejectedValueOnce(new Error("channels.list 403"));
+    vi.mocked(prisma.platformPost.upsert).mockResolvedValue({} as never);
+
+    const result = await syncYouTubePosts(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN);
+
+    expect(result.synced).toBe(1);
+    expect(result.errors).toBe(0);
   });
 });

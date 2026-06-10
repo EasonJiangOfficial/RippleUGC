@@ -4,7 +4,7 @@
  * Exchanges code for access + refresh tokens, fetches the channel,
  * and saves a ConnectedAccount with platform=YOUTUBE.
  */
-import { NextRequest } from "next/server";
+import { NextRequest, after } from "next/server";
 import axios, { isAxiosError } from "axios";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
@@ -204,41 +204,53 @@ async function youtubeCallbackHandler(req: NextRequest) {
       },
     });
 
-    // Fire-and-forget initial sync of all YouTube videos
+    // Initial sync of ALL YouTube videos. Runs in `after()` so the
+    // serverless function stays alive until the full-history sync
+    // finishes — a bare fire-and-forget promise gets killed by Vercel
+    // the moment the OAuth redirect response is returned, truncating
+    // the sync mid-loop (the same failure mode the IG + TikTok
+    // callbacks were already fixed for). That kill left freshly
+    // connected channels with zero/partial PlatformPost rows and an
+    // accounts page reading "0 posts".
     const savedAccount = await prisma.connectedAccount.findFirst({
       where: { userId: userId!, platform: "YOUTUBE", platformUserId: channelId },
     });
     if (savedAccount) {
-      syncYouTubePosts(savedAccount.id, channelId, accessToken)
-        .then(() => migrateLinksAfterReconnect(userId!, savedAccount.id))
-        .then(() => {
-          return matchQueue.add(
+      after(async () => {
+        try {
+          await syncYouTubePosts(savedAccount.id, channelId, accessToken);
+          await migrateLinksAfterReconnect(userId!, savedAccount.id);
+          await matchQueue.add(
             "match-after-oauth",
             { userId: userId! },
             { jobId: `match-user-${userId}` },
           );
-        })
-        .catch((err) =>
-          console.error("[youtube/callback] Initial sync or match trigger failed:", err),
-        );
+        } catch (err: unknown) {
+          console.error(
+            "[youtube/callback] Initial sync or match trigger failed:",
+            err instanceof Error ? err.message : String(err),
+          );
+        }
 
-      // Propagate the newly-connected account to every brand this creator
-      // belongs to (fire-and-forget; never block OAuth success).
-      prisma.brandMembership
-        .findMany({
-          where: { creatorId: userId! },
-          select: { brandId: true },
-        })
-        .then((memberships) =>
-          Promise.all(
+        // Propagate the newly-connected account to every brand this creator
+        // belongs to (still post-response; never blocks OAuth success).
+        try {
+          const memberships = await prisma.brandMembership.findMany({
+            where: { creatorId: userId! },
+            select: { brandId: true },
+          });
+          await Promise.all(
             memberships.map((m) =>
               syncBrandInspirationForCreator(m.brandId, userId!),
             ),
-          ),
-        )
-        .catch((err) =>
-          console.error("[youtube/callback] Brand inspiration sync failed:", err),
-        );
+          );
+        } catch (err: unknown) {
+          console.error(
+            "[youtube/callback] Brand inspiration sync failed:",
+            err instanceof Error ? err.message : String(err),
+          );
+        }
+      });
     }
 
     const redirect = campaignId
