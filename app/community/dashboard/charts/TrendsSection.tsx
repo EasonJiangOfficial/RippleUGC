@@ -36,7 +36,9 @@ import {
   Heart,
 } from "lucide-react";
 import { PostingCadenceCalendar } from "@/components/charts/PostingCadenceCalendar";
+import { PostingCalendarSection } from "@/app/brand/dashboard/PostingCalendarSection";
 import type { TrendsData } from "@/lib/community/dashboard-types";
+import type { DashboardVariant } from "./CampaignsSection";
 import {
   ChartCard,
   ChartEmpty,
@@ -71,6 +73,15 @@ interface TrendsSectionProps {
    */
   hideEarnings?: boolean;
   /**
+   * Dashboard variant. `"brand"` swaps the cadence card's Calendar view from
+   * the 53-week heatmap strip to the month-grid posting calendar (the
+   * "All Creators Videos Calendar" month-by-month browser, which fetches its
+   * own per-month data — the windowed 30/90d cadence series can't span all
+   * tracked history). The COMMUNITY dashboard never sets this and keeps the
+   * existing heatmap untouched. The Bars view is identical on both variants.
+   */
+  variant?: DashboardVariant;
+  /**
    * BRAND-only: render the "Engagement rate" over-time card (owner: "make
    * sure there's engagement rate over time as a graph on the brand side") in
    * the 3-up grid slot the removed Earnings card freed. The community
@@ -93,6 +104,7 @@ export function TrendsSection({
   trends,
   windowControl,
   hideEarnings = false,
+  variant = "community",
   showEngagementRate = false,
 }: TrendsSectionProps) {
   const { window, viewsByPlatform, cadence, earnings, newMembers } = trends;
@@ -107,6 +119,11 @@ export function TrendsSection({
   const [cadenceView, setCadenceView] = useState<"calendar" | "bars">(
     "calendar",
   );
+  // BRAND-only: the Calendar view is the month-grid browser instead of the
+  // 53-week heatmap. It spans ALL tracked history (own per-month fetch), so it
+  // must render even when the WINDOWED cadence series is empty — the windowed
+  // empty state only applies to the heatmap/bars views.
+  const brandMonthCalendar = variant === "brand" && cadenceView === "calendar";
 
   const viewsData = viewsByPlatform.map((p) => ({
     ...p,
@@ -267,13 +284,17 @@ export function TrendsSection({
             : "lg:grid-cols-2"
         }`}
       >
-        {/* (2) Posting cadence — calendar heatmap (default) ↔ bars toggle.
-            The calendar is the same GitHub-style component the brand
-            creator-detail page uses; the original bar chart stays one click
-            away behind the toggle. */}
+        {/* (2) Posting cadence — calendar (default) ↔ bars toggle. COMMUNITY
+            keeps the GitHub-style heatmap strip; BRAND's Calendar view is the
+            month-grid browser (PostingCalendarSection) spanning all tracked
+            history. The original bar chart stays one click away on both. */}
         <ChartCard
           title="Posting cadence"
-          subtitle={`Posts per day · ${span}`}
+          subtitle={
+            brandMonthCalendar
+              ? "Month-by-month · all tracked history"
+              : `Posts per day · ${span}`
+          }
           icon={CalendarDays}
           accent="var(--chart-videos)"
           height={cadenceView === "calendar" ? "auto" : 220}
@@ -311,57 +332,93 @@ export function TrendsSection({
             </div>
           }
         >
-          {cadenceEmpty ? (
-            <ChartEmpty icon={CalendarDays} message="No posts in this window" />
-          ) : cadenceView === "calendar" ? (
-            <PostingCadenceCalendar
-              // CadencePoint { date, posts } → CadenceDay { date, count }.
-              // The series is already continuous + zero-seeded per UTC day.
-              days={cadence.map((p) => ({ date: p.date, count: p.posts }))}
-              totalPosts={cadence.reduce((sum, p) => sum + p.posts, 0)}
-            />
-          ) : (
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart
-                data={cadenceData}
-                margin={{ top: 8, right: 8, bottom: 0, left: 0 }}
-              >
-                <CartesianGrid
-                  stroke={GRID_STROKE}
-                  strokeDasharray="3 3"
-                  vertical={false}
+          {(() => {
+            const cadenceBars = (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={cadenceData}
+                  margin={{ top: 8, right: 8, bottom: 0, left: 0 }}
+                >
+                  <CartesianGrid
+                    stroke={GRID_STROKE}
+                    strokeDasharray="3 3"
+                    vertical={false}
+                  />
+                  <XAxis
+                    dataKey="label"
+                    tick={axisTick}
+                    axisLine={false}
+                    tickLine={false}
+                    interval={axisInterval(cadenceData.length)}
+                    minTickGap={16}
+                  />
+                  <YAxis
+                    tick={axisTick}
+                    axisLine={false}
+                    tickLine={false}
+                    allowDecimals={false}
+                    width={30}
+                  />
+                  <Tooltip
+                    contentStyle={chartTooltipStyle}
+                    itemStyle={chartTooltipItemStyle}
+                    labelStyle={chartTooltipLabelStyle}
+                    cursor={{ fill: "var(--surface-hover)", radius: 4 }}
+                    formatter={(v) => [Number(v ?? 0), "Posts"]}
+                  />
+                  <Bar
+                    dataKey="posts"
+                    fill={ACCENT.videos}
+                    radius={[4, 4, 0, 0]}
+                    maxBarSize={28}
+                  />
+                </BarChart>
+              </ResponsiveContainer>
+            );
+
+            if (variant === "brand") {
+              /* BRAND month-grid calendar — fetches its own per-month data, so
+                 it renders regardless of the windowed series' emptiness (an
+                 empty month shows a full all-gray grid, never a blank card).
+                 It stays MOUNTED (hidden) while Bars is active, so toggling
+                 Calendar↔Bars never resets the opened month or refetches. */
+              return (
+                <>
+                  <div hidden={cadenceView !== "calendar"}>
+                    <PostingCalendarSection />
+                  </div>
+                  {cadenceView === "bars" &&
+                    (cadenceEmpty ? (
+                      <ChartEmpty
+                        icon={CalendarDays}
+                        message="No posts in this window"
+                      />
+                    ) : (
+                      cadenceBars
+                    ))}
+                </>
+              );
+            }
+
+            if (cadenceEmpty) {
+              return (
+                <ChartEmpty
+                  icon={CalendarDays}
+                  message="No posts in this window"
                 />
-                <XAxis
-                  dataKey="label"
-                  tick={axisTick}
-                  axisLine={false}
-                  tickLine={false}
-                  interval={axisInterval(cadenceData.length)}
-                  minTickGap={16}
-                />
-                <YAxis
-                  tick={axisTick}
-                  axisLine={false}
-                  tickLine={false}
-                  allowDecimals={false}
-                  width={30}
-                />
-                <Tooltip
-                  contentStyle={chartTooltipStyle}
-                  itemStyle={chartTooltipItemStyle}
-                  labelStyle={chartTooltipLabelStyle}
-                  cursor={{ fill: "var(--surface-hover)", radius: 4 }}
-                  formatter={(v) => [Number(v ?? 0), "Posts"]}
-                />
-                <Bar
-                  dataKey="posts"
-                  fill={ACCENT.videos}
-                  radius={[4, 4, 0, 0]}
-                  maxBarSize={28}
-                />
-              </BarChart>
-            </ResponsiveContainer>
-          )}
+              );
+            }
+            return cadenceView === "calendar" ? (
+              <PostingCadenceCalendar
+                // CadencePoint { date, posts } → CadenceDay { date, count }.
+                // The series is already continuous + zero-seeded per UTC day.
+                days={cadence.map((p) => ({ date: p.date, count: p.posts }))}
+                totalPosts={cadence.reduce((sum, p) => sum + p.posts, 0)}
+              />
+            ) : (
+              cadenceBars
+            );
+          })()}
         </ChartCard>
 
         {/* (3) Earnings over time (community-leader only — a brand hides it,
