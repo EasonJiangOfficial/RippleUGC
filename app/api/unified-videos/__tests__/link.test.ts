@@ -47,6 +47,8 @@ const store = vi.hoisted(() => ({
   exclusions: [] as { a: string; b: string }[],
   /** Captured irrelevant-flag propagation writes (tx platformPost.updateMany). */
   flagWrites: [] as { where: unknown; data: unknown }[],
+  /** Simulates a concurrent unmatch dissolving the group before the lock. */
+  dissolveAtLock: false,
 }));
 
 function keyOf(a: string, b: string): string {
@@ -152,9 +154,12 @@ vi.mock("@/lib/prisma", () => {
   // callback transaction. tx exposes the same surface the route touches.
   (prisma as any).$transaction = async (fn: any) =>
     fn({
-      // The FOR UPDATE group lock — found unless the group vanished.
+      // The FOR UPDATE group lock — found unless the group vanished (or a
+      // test simulates a concurrent dissolve via dissolveAtLock).
       $queryRaw: async (_s: TemplateStringsArray, gid: string) =>
-        store.uvs.some((u) => u.id === gid) ? [{ id: gid }] : [],
+        !store.dissolveAtLock && store.uvs.some((u) => u.id === gid)
+          ? [{ id: gid }]
+          : [],
       unifiedVideoLink: {
         findMany: prisma.unifiedVideoLink.findMany,
         findUnique: prisma.unifiedVideoLink.findUnique,
@@ -211,6 +216,7 @@ function resetStore() {
   store.createdLinks = [];
   store.exclusions = [];
   store.flagWrites = [];
+  store.dissolveAtLock = false;
 }
 
 beforeEach(resetStore);
@@ -392,6 +398,23 @@ describe("POST /api/unified-videos/[id]/link", () => {
     ]);
     // other1↔other2 was untouched.
     expect(store.exclusions).toEqual([{ a: "other1", b: "other2" }]);
+  });
+});
+
+describe("POST /api/unified-videos/[id]/link — dissolved group under the lock", () => {
+  it("returns 404 (not 409) when the group vanished before the FOR UPDATE lock", async () => {
+    store.uvs = [
+      { id: "uv1", userId: "user-1", linkPlatforms: ["INSTAGRAM"], linkPostIds: ["ig1"] },
+    ];
+    store.posts = [
+      { id: "ig1", platform: "INSTAGRAM", userId: "user-1", linked: true },
+      { id: "tt1", platform: "TIKTOK", userId: "user-1", linked: false },
+    ];
+    // The pre-checks see the group; it dissolves before the in-tx lock.
+    store.dissolveAtLock = true;
+    const res = await POST(makeReq({ platformPostId: "tt1" }), ctx("uv1"));
+    expect(res.status).toBe(404);
+    expect(store.createdLinks).toHaveLength(0);
   });
 });
 

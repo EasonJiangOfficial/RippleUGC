@@ -17,6 +17,9 @@ const schema = z.object({
 /** Thrown inside the link transaction to surface a 409 to the caller. */
 class LinkConflict extends Error {}
 
+/** Thrown when the group vanished (dissolved) before the lock — a 404. */
+class GroupGone extends Error {}
+
 export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -172,7 +175,7 @@ export async function POST(
       `;
       // Dissolved by a concurrent unmatch while we waited — gone is gone.
       if (lockedGroup.length === 0) {
-        throw new LinkConflict("Not found");
+        throw new GroupGone("Not found");
       }
       const currentLinks = await tx.unifiedVideoLink.findMany({
         where: { unifiedVideoId: id },
@@ -261,6 +264,9 @@ export async function POST(
   } catch (err) {
     if (err instanceof LinkConflict) {
       return NextResponse.json({ error: err.message }, { status: 409 });
+    }
+    if (err instanceof GroupGone) {
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
     }
     throw err;
   }
