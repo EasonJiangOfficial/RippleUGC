@@ -10,6 +10,7 @@ import {
   type ReferenceVideoType,
   initialReferenceFromPost,
 } from "@/lib/planner/reference-video";
+import { getPlatformPostUrl } from "@/lib/platform-display";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -169,6 +170,10 @@ interface ExistingPost {
     status: string;
     publishedAt: string | null;
     viewCount: number | null;
+    // External platform post id — GET /api/posts/[id] returns it via `...t`
+    // (raw PostTarget column). Set once the target is published; drives the
+    // click-through link to the live post on its platform.
+    platformPostId: string | null;
     connectedAccount: { id: string; platform: string; username: string };
     metrics: TargetMetrics | null;
     // Per-target TikTok compliance settings — GET /api/posts/[id] returns
@@ -2094,9 +2099,34 @@ export function PlannerSlideout({
                       <PlatformGlyph platform={t.connectedAccount.platform} className="w-3.5 h-3.5" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-themed truncate">
-                        @{t.connectedAccount.username}
-                      </p>
+                      {(() => {
+                        // Click-through to the live post — shared URL builder
+                        // (lib/platform-display). PUBLISHED + platformPostId
+                        // only; everything else stays plain text.
+                        const liveUrl =
+                          t.status === "PUBLISHED" && t.platformPostId
+                            ? getPlatformPostUrl(
+                                t.connectedAccount.platform,
+                                t.platformPostId,
+                                t.connectedAccount.username,
+                              )
+                            : null;
+                        return liveUrl ? (
+                          <a
+                            href={liveUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-sm font-medium text-themed hover:text-blue-500 transition-colors truncate"
+                          >
+                            @{t.connectedAccount.username}
+                            <ExternalLink className="w-3 h-3 opacity-70 shrink-0" />
+                          </a>
+                        ) : (
+                          <p className="text-sm font-medium text-themed truncate">
+                            @{t.connectedAccount.username}
+                          </p>
+                        );
+                      })()}
                       {t.metrics && (
                         <p className="text-[10px] text-themed-dim mt-0.5">
                           {fmtNumber(t.metrics.viewCount)} views · {fmtNumber(t.metrics.likeCount)} likes
