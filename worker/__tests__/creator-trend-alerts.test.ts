@@ -30,6 +30,11 @@ vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 const mockRecordAlert = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock("@/lib/alerts/record", () => ({ recordAlert: mockRecordAlert }));
 
+const mockEnqueueEmail = vi.hoisted(() =>
+  vi.fn().mockResolvedValue({ outboxId: "ob-1", deduped: false }),
+);
+vi.mock("@/lib/email/outbox", () => ({ enqueueEmail: mockEnqueueEmail }));
+
 import { evaluateAllCreatorTrends } from "@/worker/creator-trend-alerts";
 import { utcDaysAgo } from "@/lib/alerts/creator-trends/evaluate";
 
@@ -263,5 +268,89 @@ describe("evaluateAllCreatorTrends · fail-soft", () => {
     expect(summary).toMatchObject({ orgs: 1, creators: 0, upserted: 0, errors: 0 });
     expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
     expect(mockPrisma.creatorTrendAlert.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("evaluateAllCreatorTrends · org digest email", () => {
+  /** stubOrg + an org row WITH email/name, and a creator-names lookup. */
+  function stubOrgWithEmail(orgType: "BRAND" | "COMMUNITY") {
+    stubOrg(orgType);
+    mockEnqueueEmail.mockResolvedValue({ outboxId: "ob-1", deduped: false });
+    // FULL reset before queuing: vi.clearAllMocks() does NOT drain once-value
+    // queues, so an unconsumed Once from a prior test (a digest that never
+    // ran) would leak into this test's orgs query as phantom orgs.
+    mockPrisma.user.findMany.mockReset();
+    // user.findMany is called twice: (1) the orgs query, (2) the digest's
+    // creator-name lookup.
+    mockPrisma.user.findMany
+      .mockResolvedValue([])
+      .mockResolvedValueOnce([
+        { id: "org-1", orgType, email: "owner@acme.com", name: "Acme" },
+      ])
+      .mockResolvedValueOnce([
+        { id: "creator-a", name: "Alice", email: "a@x.com" },
+        { id: "creator-b", name: null, email: "b@x.com" },
+      ]);
+  }
+
+  it("enqueues ONE digest to the org email listing the fired alerts", async () => {
+    stubOrgWithEmail("BRAND");
+    await evaluateAllCreatorTrends(NOW);
+
+    expect(mockEnqueueEmail).toHaveBeenCalledTimes(1);
+    const arg = mockEnqueueEmail.mock.calls[0][0];
+    expect(arg.to).toBe("owner@acme.com");
+    expect(arg.messageKey).toBe("creator-trend-digest:org-1:2026-06-10");
+    expect(arg.subject).toContain("2 creator alerts");
+    // Surge (Alice) is a win; dormant (creator-b, name-falls-back-to-email)
+    // needs attention; the CTA links to the BRAND alerts page.
+    expect(arg.html).toContain("Alice");
+    expect(arg.html).toContain("b@x.com");
+    expect(arg.html).toContain("/brand/alerts");
+  });
+
+  it("links the COMMUNITY alerts page on the community lens", async () => {
+    stubOrgWithEmail("COMMUNITY");
+    await evaluateAllCreatorTrends(NOW);
+    expect(mockEnqueueEmail).toHaveBeenCalledTimes(1);
+    expect(mockEnqueueEmail.mock.calls[0][0].html).toContain(
+      "/community/alerts",
+    );
+  });
+
+  it("sends NOTHING when no alerts fired (cooldown-skipped re-run)", async () => {
+    stubOrgWithEmail("BRAND");
+    // Every candidate's row is inside cooldown → zero writes → zero fired.
+    mockPrisma.creatorTrendAlert.findMany.mockResolvedValue([
+      {
+        id: "row-a",
+        creatorId: "creator-a",
+        alertType: "MOMENTUM_SURGE",
+        period: "7d",
+        cooldownUntil: new Date(NOW.getTime() + 24 * 60 * 60 * 1000),
+        dismissedAt: null,
+      },
+      {
+        id: "row-b",
+        creatorId: "creator-b",
+        alertType: "GOING_DORMANT",
+        period: "30d",
+        cooldownUntil: new Date(NOW.getTime() + 24 * 60 * 60 * 1000),
+        dismissedAt: null,
+      },
+    ]);
+
+    const summary = await evaluateAllCreatorTrends(NOW);
+    expect(summary.upserted).toBe(0);
+    expect(mockEnqueueEmail).not.toHaveBeenCalled();
+  });
+
+  it("digest failure is fail-soft — alerts still persist, run completes", async () => {
+    stubOrgWithEmail("BRAND");
+    mockEnqueueEmail.mockRejectedValue(new Error("smtp down"));
+
+    const summary = await evaluateAllCreatorTrends(NOW);
+    expect(summary.upserted).toBe(2); // both alerts landed despite the email
+    expect(summary.errors).toBe(0); // email is best-effort, not an eval error
   });
 });
