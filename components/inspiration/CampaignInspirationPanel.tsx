@@ -56,7 +56,7 @@ export function CampaignInspirationPanel() {
             Tracked <em>competitors</em>
           </>
         }
-        description="Follow specific accounts per campaign — their latest videos surface here while you write scripts."
+        description="Follow specific accounts per campaign. Their latest videos surface here while you write scripts."
         meta={
           !loading && !error && campaigns.length > 0 && selectedId ? (
             <div className="relative">

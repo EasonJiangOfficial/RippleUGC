@@ -58,7 +58,7 @@ interface PaymentRecord {
 
 function disabledReason(p: PaymentRecord): string | null {
   if (p.status === "CONFIRMED") return "Already confirmed";
-  if (p.status === "SENT") return "Payout in flight — check back soon";
+  if (p.status === "SENT") return "Payout in flight, check back soon";
   if (p.status === "FAILED") return null; // allow retry
   return null;
 }
@@ -783,7 +783,7 @@ export default function BrandCreatorPaymentsPage() {
                     CPM Pay (per views)
                   </label>
                   <p className="text-xs text-themed-dim mb-3">
-                    Pays per view block on top of base pay and bonuses — e.g.
+                    Pays per view block on top of base pay and bonuses, e.g.
                     $2 per 1,000 views. Combine any of base pay, CPM, and view
                     bonuses on one deal.
                   </p>
@@ -852,7 +852,7 @@ export default function BrandCreatorPaymentsPage() {
 
                   <div className="mt-3">
                     <label className="block text-xs text-themed-dim mb-1.5">
-                      Rate tiers above thresholds (optional) — e.g. $2 up to
+                      Rate tiers above thresholds (optional), e.g. $2 up to
                       500K views, then $1.50 above
                     </label>
                     <div className="flex flex-col gap-2">
@@ -1110,7 +1110,7 @@ export default function BrandCreatorPaymentsPage() {
                           {cycle.campaign.name}
                         </p>
                         <p className="text-xs text-themed-muted">
-                          {format(new Date(cycle.periodStart), "MMM d")} &ndash;{" "}
+                          {format(new Date(cycle.periodStart), "MMM d")} to{" "}
                           {format(new Date(cycle.periodEnd), "MMM d, yyyy")}
                         </p>
                       </div>

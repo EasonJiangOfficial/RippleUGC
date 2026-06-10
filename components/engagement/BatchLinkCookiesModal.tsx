@@ -192,7 +192,7 @@ export function BatchLinkCookiesModal({
                 Cookie Bridge Extension Required
               </p>
               <p className="text-xs text-themed-muted">
-                Install the RippleUGC Cookie Bridge extension to link your accounts. It&apos;s a tiny extension — it just allows RippleUGC to read your login sessions.
+                Install the RippleUGC Cookie Bridge extension to link your accounts. It&apos;s a tiny extension. It just allows RippleUGC to read your login sessions.
               </p>
             </div>
           </div>
@@ -247,7 +247,7 @@ export function BatchLinkCookiesModal({
     <Modal isOpen onClose={handleDone} title="Link Browser Sessions">
       <div className="space-y-4">
         <p className="text-sm text-themed-muted">
-          Click &quot;Link&quot; on each account. A login window will open — log in and the session will be captured automatically.
+          Click &quot;Link&quot; on each account. A login window will open. Log in and the session will be captured automatically.
         </p>
 
         {/* Instagram accounts */}

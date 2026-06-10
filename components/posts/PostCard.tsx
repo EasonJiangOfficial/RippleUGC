@@ -91,7 +91,7 @@ export function PostCard({ id, description, status, video, targets }: PostCardPr
             // the copy + themed classes match the planner row.
             <span
               className={`${pendingApprovalPillClasses("md")} shrink-0`}
-              title="Held for brand approval — the brand will approve or reject this post before it publishes."
+              title="Held for brand approval. The brand will approve or reject this post before it publishes."
             >
               <Clock className="w-3 h-3" aria-hidden="true" />
               {PENDING_APPROVAL_LABEL}

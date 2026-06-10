@@ -116,7 +116,7 @@ export function KeepLiveForm({ portfolioId }: KeepLiveFormProps) {
         {state === "submitting" && (
           <Loader2 className="h-4 w-4 animate-spin" />
         )}
-        Continue to checkout — $50
+        Continue to checkout ($50)
       </button>
       {message && (
         <p

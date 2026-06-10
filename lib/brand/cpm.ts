@@ -67,7 +67,7 @@ export function costPerDownload(
  * all format money the same way (two decimals — these are small per-unit costs
  * where whole-dollar rounding would erase the signal).
  */
-export function fmtCpm(value: number | null, emptyLabel = "—"): string {
+export function fmtCpm(value: number | null, emptyLabel = "-"): string {
   if (value === null) return emptyLabel;
   return new Intl.NumberFormat("en-US", {
     style: "currency",

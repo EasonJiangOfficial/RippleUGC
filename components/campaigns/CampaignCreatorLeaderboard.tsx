@@ -330,8 +330,7 @@ export function CampaignCreatorLeaderboard({
             How you rank vs the other {data.totalCreators} creators here
             {data.viewerRank != null && (
               <>
-                {" "}
-                — you&rsquo;re{" "}
+                . You&rsquo;re{" "}
                 <span className="font-semibold text-themed">
                   #{data.viewerRank}
                 </span>

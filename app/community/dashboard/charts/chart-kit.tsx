@@ -369,7 +369,7 @@ export function DeltaPill({ direction, deltaPct, size = "sm" }: DeltaPillProps) 
     : isDown
       ? "bg-rose-500/10 text-rose-600 dark:text-rose-400"
       : "bg-[var(--surface-secondary)] text-themed-muted";
-  const arrow = isUp ? "▲" : isDown ? "▼" : "—";
+  const arrow = isUp ? "▲" : isDown ? "▼" : "-";
 
   return (
     <span

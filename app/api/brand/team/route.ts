@@ -69,7 +69,7 @@ function inviteResponse(result: InviteTeamMemberResult): NextResponse {
       );
     case "conflict":
       return NextResponse.json(
-        { error: "This invite raced another change — please try again" },
+        { error: "This invite raced another change, please try again" },
         { status: 409 },
       );
     case "added": {

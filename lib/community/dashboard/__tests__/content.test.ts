@@ -488,11 +488,11 @@ describe("aggregateContent · view-distribution buckets", () => {
 
     const byLabel = Object.fromEntries(data.viewDistribution.map((b) => [b.label, b.count]));
     expect(byLabel["0"]).toBe(1);
-    expect(byLabel["1–100"]).toBe(1);
-    expect(byLabel["100–1K"]).toBe(1);
-    expect(byLabel["1K–10K"]).toBe(1);
-    expect(byLabel["10K–100K"]).toBe(1);
-    expect(byLabel["100K–1M"]).toBe(1);
+    expect(byLabel["1-100"]).toBe(1);
+    expect(byLabel["100-1K"]).toBe(1);
+    expect(byLabel["1K-10K"]).toBe(1);
+    expect(byLabel["10K-100K"]).toBe(1);
+    expect(byLabel["100K-1M"]).toBe(1);
     expect(byLabel["1M+"]).toBe(1);
     // Every post landed in exactly one bucket (no double-count, none dropped).
     const total = data.viewDistribution.reduce((s, b) => s + b.count, 0);

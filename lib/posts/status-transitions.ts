@@ -220,7 +220,7 @@ export function explainBlockedTransition(
     return "Use the retry-target action to recover partially-published posts";
   }
   if (actor === "user" && from === "CANCELLED") {
-    return "Cancelled posts are final — duplicate the post to start over";
+    return "Cancelled posts are final. Duplicate the post to start over";
   }
   return `Cannot move post from ${from} to ${to}`;
 }

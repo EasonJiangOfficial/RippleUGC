@@ -35,7 +35,7 @@ export default function CheckEmailPage() {
       <h1 className="mt-6 text-2xl font-bold">Check your email</h1>
       <p className="mt-2 text-sm text-[var(--glass-text-muted)]">
         We sent a private link to manage your portfolio and track its progress.
-        It can take a couple of minutes to arrive — and check spam.
+        It can take a couple of minutes to arrive, and check spam.
       </p>
 
       <div className="mt-8 w-full rounded-2xl border border-[var(--input-border)] bg-[var(--surface)] p-6 text-left">

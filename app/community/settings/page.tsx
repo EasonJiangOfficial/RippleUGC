@@ -375,7 +375,7 @@ export default function CommunitySettingsPage() {
                   JPEG, PNG, or WebP. Transparent PNG recommended.
                 </p>
                 <p className="text-xs text-themed-dim mt-1">
-                  Works with any shape — icon marks, wordmarks, or combination
+                  Works with any shape: icon marks, wordmarks, or combination
                   logos. The sidebar scales your logo to fit 32px height with
                   unlimited width, so horizontal wordmarks display correctly.
                 </p>

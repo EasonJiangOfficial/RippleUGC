@@ -55,7 +55,7 @@ export class SlackConfigError extends Error {
 function botAuth(token: string): Record<string, string> {
   if (typeof token !== "string" || token.trim().length === 0) {
     throw new SlackConfigError(
-      "bot token is empty — connect the brand's Slack workspace first.",
+      "bot token is empty. Connect the brand's Slack workspace first.",
     );
   }
   return { Authorization: `Bearer ${token}` };
@@ -82,7 +82,7 @@ function approvalBlocks(post: ApprovalPostInfo, mention: string) {
       text: {
         type: "mrkdwn",
         text: clamp(
-          `${header}*Approval needed — ${post.campaignName}*\n${post.description || "(no caption)"}`,
+          `${header}*Approval needed: ${post.campaignName}*\n${post.description || "(no caption)"}`,
           3000,
         ),
       },
@@ -136,7 +136,7 @@ export async function sendApprovalMessage(
       headers: { ...botAuth(config.slackBotToken), "Content-Type": "application/json; charset=utf-8" },
       body: JSON.stringify({
         channel: config.slackChannelId,
-        text: `Approval needed — ${post.campaignName}`, // notification fallback
+        text: `Approval needed: ${post.campaignName}`, // notification fallback
         blocks: approvalBlocks(post, mentionLine(config)),
       }),
     },
@@ -162,7 +162,7 @@ export async function sendInfoMessage(
       headers: { ...botAuth(config.slackBotToken), "Content-Type": "application/json; charset=utf-8" },
       body: JSON.stringify({
         channel: config.slackChannelId,
-        text: `Update — ${post.campaignName}`,
+        text: `Update: ${post.campaignName}`,
         blocks,
       }),
     },

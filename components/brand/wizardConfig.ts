@@ -92,7 +92,7 @@ export const PAYPAL_SCREENSHOTS: Record<
   navigate: {
     path: "/images/paypal-wizard/step3-create-app.png",
     description:
-      "'Create App' form — name it 'RippleUGC' and select the REST API app type.",
+      "'Create App' form. Name it 'RippleUGC' and select the REST API app type.",
   },
   create: {
     path: "/images/paypal-wizard/step4-credentials.png",

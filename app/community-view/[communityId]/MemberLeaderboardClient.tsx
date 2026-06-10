@@ -72,7 +72,7 @@ function fmtPct(rate: number): string {
 }
 
 function fmtCadence(perWeek: number): string {
-  if (perWeek <= 0) return "—";
+  if (perWeek <= 0) return "-";
   if (perWeek < 1) return `${perWeek.toFixed(1)}/wk`;
   return `${perWeek.toFixed(1)}/wk`;
 }
@@ -564,7 +564,7 @@ export function MemberLeaderboardClient({
         <div className="px-5 py-4 border-b border-themed flex items-center gap-2">
           <Trophy className="w-4 h-4 text-amber-500" />
           <h2 className="text-sm font-semibold text-themed">
-            Leaderboard — ranked by views
+            Leaderboard, ranked by views
           </h2>
         </div>
 
@@ -572,7 +572,7 @@ export function MemberLeaderboardClient({
           <div className="p-12 text-center">
             <Users className="w-12 h-12 mx-auto mb-4 text-themed-dim" />
             <p className="text-themed-muted">
-              No members with content yet — you&rsquo;re early.
+              No members with content yet. You&rsquo;re early.
             </p>
           </div>
         ) : (

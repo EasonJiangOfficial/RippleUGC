@@ -126,7 +126,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   if (!guildId) {
     return jsonError(
       400,
-      "Server ID must be a 17–20 digit Discord ID. In Discord: Settings → Advanced → enable Developer Mode, then right-click your server → Copy Server ID.",
+      "Server ID must be a 17 to 20 digit Discord ID. In Discord: Settings → Advanced → enable Developer Mode, then right-click your server → Copy Server ID.",
     );
   }
 
@@ -141,7 +141,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     if (!channelId) {
       return jsonError(
         400,
-        "Default channel ID must be a 17–20 digit Discord ID (right-click the channel → Copy Channel ID), or leave it blank.",
+        "Default channel ID must be a 17 to 20 digit Discord ID (right-click the channel → Copy Channel ID), or leave it blank.",
       );
     }
   }
@@ -151,7 +151,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     console.error("[messaging/discord/manual] DISCORD_BOT_TOKEN is not configured");
     return jsonError(
       500,
-      "Discord isn't configured on this server yet — contact support.",
+      "Discord isn't configured on this server yet. Contact support.",
     );
   }
 
@@ -186,13 +186,13 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     if (channel?.guild_id !== guildId) {
       return jsonError(
         422,
-        "That channel belongs to a different server — pick a channel in the server you entered above.",
+        "That channel belongs to a different server. Pick a channel in the server you entered above.",
       );
     }
     if (typeof channel.type !== "number" || !POSTABLE_CHANNEL_TYPES.has(channel.type)) {
       return jsonError(
         422,
-        "That channel isn't a text channel — pick a text or announcement channel.",
+        "That channel isn't a text channel. Pick a text or announcement channel.",
       );
     }
     channelName = channel.name ?? null;
@@ -210,7 +210,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     });
   } catch (err) {
     console.error("[messaging/discord/manual] failed to persist connection:", err);
-    return jsonError(500, "Couldn't save the connection — please try again.");
+    return jsonError(500, "Couldn't save the connection. Please try again.");
   }
 
   return NextResponse.json({ ok: true, guildId, guildName, channelId });
@@ -222,16 +222,16 @@ function guildVerificationError(err: unknown, guildId: string): NextResponse {
     // The bot can't see the guild ⇒ it hasn't been invited (or the id is wrong).
     return jsonError(
       422,
-      "The Ripple bot isn't in that server yet. Invite it first, then save again — and double-check the server ID.",
+      "The Ripple bot isn't in that server yet. Invite it first, then save again, and double-check the server ID.",
       { inviteUrl: buildInviteUrl(guildId) },
     );
   }
   if (err instanceof MessagingApiError && err.status === 401) {
     console.error("[messaging/discord/manual] Discord rejected the bot token (401)");
-    return jsonError(500, "Discord rejected the bot credentials — contact support.");
+    return jsonError(500, "Discord rejected the bot credentials. Contact support.");
   }
   console.error("[messaging/discord/manual] guild verification failed:", err);
-  return jsonError(502, "Couldn't reach Discord to verify the server — please try again.");
+  return jsonError(502, "Couldn't reach Discord to verify the server. Please try again.");
 }
 
 /** Map a failed GET /channels/{id} to a user-facing response (token never echoed). */
@@ -239,13 +239,13 @@ function channelVerificationError(err: unknown): NextResponse {
   if (err instanceof MessagingApiError && (err.status === 403 || err.status === 404)) {
     return jsonError(
       422,
-      "The bot can't see that channel — double-check the channel ID and make sure the bot has access to it.",
+      "The bot can't see that channel. Double-check the channel ID and make sure the bot has access to it.",
     );
   }
   if (err instanceof MessagingApiError && err.status === 401) {
     console.error("[messaging/discord/manual] Discord rejected the bot token (401)");
-    return jsonError(500, "Discord rejected the bot credentials — contact support.");
+    return jsonError(500, "Discord rejected the bot credentials. Contact support.");
   }
   console.error("[messaging/discord/manual] channel verification failed:", err);
-  return jsonError(502, "Couldn't reach Discord to verify the channel — please try again.");
+  return jsonError(502, "Couldn't reach Discord to verify the channel. Please try again.");
 }

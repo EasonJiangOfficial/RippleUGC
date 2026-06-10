@@ -205,7 +205,7 @@ async function enqueueExampleVideo(id: string, jobIdPrefix: string): Promise<voi
         where: { id },
         data: {
           fetchStatus: "FAILED",
-          fetchError: "Could not queue metadata fetch — use Refetch to retry",
+          fetchError: "Could not queue metadata fetch. Use Refetch to retry",
         },
       })
       .catch(() => {

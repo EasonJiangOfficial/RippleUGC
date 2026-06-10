@@ -147,7 +147,7 @@ export async function POST(req: NextRequest, { params }: Params) {
     return NextResponse.json(
       {
         error:
-          "One or more posts are marked irrelevant — undo the flag before matching",
+          "One or more posts are marked irrelevant. Undo the flag before matching",
       },
       { status: 400 },
     );
@@ -216,7 +216,7 @@ export async function POST(req: NextRequest, { params }: Params) {
       `;
       if (lockedRows.some((r) => r.markedIrrelevantAt != null)) {
         throw new FlaggedError(
-          "One or more posts are marked irrelevant — undo the flag before matching",
+          "One or more posts are marked irrelevant. Undo the flag before matching",
         );
       }
       const claimed = await tx.unifiedVideoLink.findMany({

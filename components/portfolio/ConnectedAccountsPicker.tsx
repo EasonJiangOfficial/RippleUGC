@@ -127,7 +127,7 @@ export function ConnectedAccountsPicker({
         </p>
         <p className="mt-1 text-xs">
           Sign in to your RippleUGC account and we&apos;ll auto-fill this
-          section with your top-viewed videos — view counts keep updating on
+          section with your top-viewed videos. View counts keep updating on
           your live portfolio, no manual swaps needed.
         </p>
         <a
@@ -143,7 +143,7 @@ export function ConnectedAccountsPicker({
   if (loadError) {
     return (
       <p className="text-xs text-[var(--glass-text-muted)]">
-        Couldn&apos;t load your connected accounts — you can still add
+        Couldn&apos;t load your connected accounts. You can still add
         screenshots and clips manually below.
       </p>
     );
@@ -161,8 +161,8 @@ export function ConnectedAccountsPicker({
   if (accounts.length === 0) {
     return (
       <p className="text-xs text-[var(--glass-text-muted)]">
-        No connected Instagram or TikTok accounts on your RippleUGC login yet
-        — connect one in the app, or add screenshots and clips manually below.
+        No connected Instagram or TikTok accounts on your RippleUGC login yet.
+        Connect one in the app, or add screenshots and clips manually below.
       </p>
     );
   }
@@ -173,7 +173,7 @@ export function ConnectedAccountsPicker({
         <p className="text-sm font-medium">Use my connected accounts</p>
         <p className="mt-0.5 text-xs text-[var(--glass-text-muted)]">
           We&apos;ll showcase your top-viewed videos across your brands and
-          keep the view counts fresh on your live portfolio — no manual
+          keep the view counts fresh on your live portfolio. No manual
           swaps, no stale numbers.
         </p>
       </div>
@@ -228,7 +228,7 @@ export function ConnectedAccountsPicker({
           </p>
           {!previewLoading && preview.length === 0 && (
             <p className="mt-2 text-xs text-[var(--glass-text-muted)]">
-              No synced videos with views yet on the selected accounts — pick
+              No synced videos with views yet on the selected accounts. Pick
               another account or add work manually below.
             </p>
           )}

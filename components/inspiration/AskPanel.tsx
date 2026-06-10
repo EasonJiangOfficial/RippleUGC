@@ -282,7 +282,7 @@ export function AskPanel() {
                 </h2>
                 <p className="max-w-xl text-sm leading-relaxed text-themed-muted">
                   Every answer is grounded in real trending videos, creators,
-                  and formats from your niches — with sources you can open.
+                  and formats from your niches, with sources you can open.
                 </p>
               </div>
             </div>

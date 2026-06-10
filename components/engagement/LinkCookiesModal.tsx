@@ -119,7 +119,7 @@ export function LinkCookiesModal({
         <div className="flex items-start gap-2 p-3 rounded-lg border border-amber-500/30 bg-amber-500/10 text-xs text-amber-400">
           <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
           <span>
-            This bot scrolls your general feed — it cannot detect your niche or target audience. It is designed to add natural activity around your scheduled posts, not to replace niche-specific engagement.
+            This bot scrolls your general feed. It cannot detect your niche or target audience. It is designed to add natural activity around your scheduled posts, not to replace niche-specific engagement.
           </span>
         </div>
 

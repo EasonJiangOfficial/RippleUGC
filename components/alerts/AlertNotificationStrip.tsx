@@ -90,8 +90,8 @@ export function AlertNotificationStrip({
               <span className="truncate">
                 <span className="font-medium text-themed">
                   {a.creatorName ?? "Unknown creator"}
-                </span>{" "}
-                — {a.title}
+                </span>
+                : {a.title}
               </span>
               <span className="ml-auto shrink-0 text-xs text-themed-dim">
                 {timeAgo(a.lastTriggeredAt)}

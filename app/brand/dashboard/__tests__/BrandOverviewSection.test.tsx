@@ -213,9 +213,9 @@ describe("BrandOverviewSection · cycle selector", () => {
     const items = screen.getAllByRole("menuitem");
     expect(items).toHaveLength(2);
     // Current (OPEN) cycle first, labeled by its date range + Current badge.
-    expect(items[0]).toHaveTextContent("Jun 1 – Jun 14, 2026");
+    expect(items[0]).toHaveTextContent("Jun 1 to Jun 14, 2026");
     expect(items[0]).toHaveTextContent("Current");
-    expect(items[1]).toHaveTextContent("May 15 – May 31, 2026");
+    expect(items[1]).toHaveTextContent("May 15 to May 31, 2026");
 
     fireEvent.click(items[0]);
     await waitFor(() =>

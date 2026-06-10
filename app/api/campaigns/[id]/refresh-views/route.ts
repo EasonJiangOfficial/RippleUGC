@@ -158,7 +158,7 @@ export async function POST(_req: NextRequest, { params }: Params) {
       account.tokenExpiresAt &&
       new Date(account.tokenExpiresAt) < new Date()
     ) {
-      syncErrors.push(`${label}: Token expired — please reconnect the account`);
+      syncErrors.push(`${label}: Token expired, please reconnect the account`);
       continue;
     }
 

@@ -116,7 +116,7 @@ export async function GET(_req: Request, { params }: Params): Promise<NextRespon
       {
         insights: null,
         error:
-          "Instagram Graph API did not return data. You may be rate-limited — try again in a few minutes.",
+          "Instagram Graph API did not return data. You may be rate-limited. Try again in a few minutes.",
       },
       { status: 503 },
     );

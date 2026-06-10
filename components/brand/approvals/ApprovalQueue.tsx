@@ -86,7 +86,7 @@ export function ApprovalQueue() {
         }
       } catch {
         if (removed) setPosts((prev) => [removed, ...prev]);
-        toast.error("Network error — please try again.");
+        toast.error("Network error. Please try again.");
         return;
       }
       // Reconcile with the server (handles 409s + concurrent submissions).
@@ -102,7 +102,7 @@ export function ApprovalQueue() {
         postId,
         "approve",
         undefined,
-        `Approved${name ? ` ${approvalCreatorName(name)}'s post` : ""} — it will publish as scheduled.`,
+        `Approved${name ? ` ${approvalCreatorName(name)}'s post` : ""}. It will publish as scheduled.`,
       );
     },
     [decide, posts],
@@ -114,7 +114,7 @@ export function ApprovalQueue() {
         postId,
         "reject",
         reason ? { reason } : {},
-        "Post rejected — the creator has been notified.",
+        "Post rejected. The creator has been notified.",
       );
     },
     [decide],

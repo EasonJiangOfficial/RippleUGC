@@ -371,8 +371,8 @@ export function ManualMatchPanel({
       }
       toast.success(
         next
-          ? "Marked irrelevant — it no longer counts in payouts or stats"
-          : "Restored — it counts in payouts and stats again",
+          ? "Marked irrelevant. It no longer counts in payouts or stats"
+          : "Restored. It counts in payouts and stats again",
       );
       await fetchAll();
       (onChanged ?? onMatched)();
@@ -657,8 +657,8 @@ function MatchedTab({
       <div className="flex items-center justify-between gap-2 mb-2">
         <p className="text-xs text-themed-dim">
           {readOnly
-            ? "Read-only — exit the View-as session to manage matches."
-            : "Remove a post to unmatch just that platform — the rest stay matched. Click an empty slot to add a missing platform."}
+            ? "Read-only: exit the View-as session to manage matches."
+            : "Remove a post to unmatch just that platform. The rest stay matched. Click an empty slot to add a missing platform."}
         </p>
         <select
           value={sortOption}
@@ -933,7 +933,7 @@ function PlaceholderSlot({
                   disabled={adding !== null || irrelevant}
                   title={
                     irrelevant
-                      ? "Marked irrelevant — undo the flag before matching"
+                      ? "Marked irrelevant. Undo the flag before matching"
                       : undefined
                   }
                   onClick={async () => {
@@ -1032,8 +1032,8 @@ function UnmatchedTab({
     <div className="flex flex-col h-full">
       <p className="text-xs text-themed-dim mb-4">
         {readOnly
-          ? "Read-only — exit the View-as session to build matches."
-          : "Click cards to build a match — one video per platform (2 to 4 platforms). Click another card on a platform you already picked to finish that match and start the next one."}
+          ? "Read-only: exit the View-as session to build matches."
+          : "Click cards to build a match: one video per platform (2 to 4 platforms). Click another card on a platform you already picked to finish that match and start the next one."}
       </p>
 
       {/* Committed matches summary */}
@@ -1084,7 +1084,7 @@ function UnmatchedTab({
         <div className="mb-4">
           <p className="text-xs font-medium text-themed-dim mb-1.5">
             Building match {selection.committed.length + 1}
-            {draftReady ? " — ready" : " — pick one more platform"}
+            {draftReady ? ": ready" : ": pick one more platform"}
           </p>
           <div
             className={`flex items-center gap-2 px-3 py-1.5 rounded-lg border border-dashed text-xs ${
@@ -1251,8 +1251,8 @@ function IrrelevantToggle({
       }}
       title={
         irrelevant
-          ? "Undo — count this post in payouts and stats again"
-          : "Mark irrelevant — exclude this post from payouts and every brand statistic"
+          ? "Undo: count this post in payouts and stats again"
+          : "Mark irrelevant: exclude this post from payouts and every brand statistic"
       }
       className="mt-1 inline-flex items-center gap-1 text-[10px] font-medium text-red-500 hover:text-red-600 transition-colors"
     >

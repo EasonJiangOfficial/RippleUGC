@@ -205,7 +205,7 @@ export async function notifyWarmupReminder(
   return createNotification({
     userId: params.userId,
     type: "WARMUP_REMINDER",
-    title: "Warm up — your post goes live soon",
+    title: "Warm up: your post goes live soon",
     body: `Warm up ${n} account${n === 1 ? "" : "s"} now (scroll & engage for a few minutes) so your post performs better when it publishes.`,
     linkUrl: `/posts/${params.postId}`,
     skipEmail: true,

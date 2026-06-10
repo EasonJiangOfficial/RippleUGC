@@ -87,7 +87,7 @@ describe("InstagramPostSettings — render (trial off)", () => {
     renderCard();
     expect(
       screen.getByText(
-        /Shown to non-followers first — Instagram decides promotion based on performance/,
+        /Shown to non-followers first. Instagram decides promotion based on performance/,
       ),
     ).toBeInTheDocument();
   });

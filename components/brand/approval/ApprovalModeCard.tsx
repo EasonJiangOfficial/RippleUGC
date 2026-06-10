@@ -187,7 +187,7 @@ export function ApprovalModeCard() {
             <p className="mt-2 text-xs text-themed-dim">
               {MODE_OPTIONS.find((o) => o.value === mode)?.blurb}
               {(mode === "DISCORD" || mode === "SLACK") &&
-                " Connect a workspace and map creators to channels in Messaging below — held posts still appear in the on-site queue as a backstop."}
+                " Connect a workspace and map creators to channels in Messaging below. Held posts still appear in the on-site queue as a backstop."}
             </p>
           </div>
         )}

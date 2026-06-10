@@ -335,7 +335,7 @@ function Header({
         )}
       </h1>
       <p className="mt-1.5 text-sm text-themed-muted">
-        Creator trend shifts from the nightly evaluation — wins worth
+        Creator trend shifts from the nightly evaluation: wins worth
         amplifying and declines worth a check-in.
       </p>
     </div>

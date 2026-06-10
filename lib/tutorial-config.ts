@@ -16,7 +16,7 @@ const dashboardPhase: TutorialStep[] = [
     popover: {
       title: "Welcome to Ripple UGC! 🎉",
       description:
-        "We've set up a demo campaign with sample data so you can explore everything. Let's take a quick tour — you'll be posting in minutes!",
+        "We've set up a demo campaign with sample data so you can explore everything. Let's take a quick tour. You'll be posting in minutes!",
       side: "over",
       align: "center",
     },
@@ -38,7 +38,7 @@ const dashboardPhase: TutorialStep[] = [
     popover: {
       title: "Key Metrics at a Glance",
       description:
-        "Track your scheduled posts, published content, total views, and earnings — all updated in real time. These numbers will grow as you start posting!",
+        "Track your scheduled posts, published content, total views, and earnings, all updated in real time. These numbers will grow as you start posting!",
       side: "bottom",
       align: "start",
     },
@@ -71,7 +71,7 @@ const dashboardPhase: TutorialStep[] = [
     popover: {
       title: "Recent Activity",
       description:
-        "Your latest scheduled and published posts appear here. You can see we've already got some demo posts — click any post to see full details.",
+        "Your latest scheduled and published posts appear here. You can see we've already got some demo posts. Click any post to see full details.",
       side: "top",
       align: "start",
     },
@@ -97,7 +97,7 @@ const campaignsPhase: TutorialStep[] = [
     popover: {
       title: "Your Campaigns",
       description:
-        "Campaigns group your social accounts, videos, and posts together. We've created a demo campaign for you — let's take a look!",
+        "Campaigns group your social accounts, videos, and posts together. We've created a demo campaign for you. Let's take a look!",
       side: "over",
       align: "center",
     },
@@ -119,7 +119,7 @@ const campaignsPhase: TutorialStep[] = [
     popover: {
       title: "Campaign Cards",
       description:
-        "Each campaign card shows connected accounts, scheduled post counts, and performance stats. Click a campaign to dive into its details — let's do that next!",
+        "Each campaign card shows connected accounts, scheduled post counts, and performance stats. Click a campaign to dive into its details. Let's do that next!",
       side: "top",
       align: "start",
     },
@@ -134,7 +134,7 @@ const campaignDetailPhase: TutorialStep[] = [
     popover: {
       title: "Campaign Details",
       description:
-        "This is your campaign's command center. Everything about this campaign — accounts, videos, posts, earnings — lives here.",
+        "This is your campaign's command center. Everything about this campaign (accounts, videos, posts, earnings) lives here.",
       side: "over",
       align: "center",
     },
@@ -156,7 +156,7 @@ const campaignDetailPhase: TutorialStep[] = [
     popover: {
       title: "Campaign Posts",
       description:
-        "All posts for this campaign appear here with their status — scheduled, published, or failed. You can see the demo posts we created.",
+        "All posts for this campaign appear here with their status: scheduled, published, or failed. You can see the demo posts we created.",
       side: "top",
       align: "start",
     },
@@ -193,7 +193,7 @@ const createPostPhase: TutorialStep[] = [
     popover: {
       title: "Your Daily Content Blocks",
       description:
-        "Each block represents a video slot based on your campaign's daily target. Empty blocks show what you still need to create — filled blocks are scheduled posts. Click any block to schedule or edit.",
+        "Each block represents a video slot based on your campaign's daily target. Empty blocks show what you still need to create. Filled blocks are scheduled posts. Click any block to schedule or edit.",
       side: "bottom",
       align: "center",
     },
@@ -281,7 +281,7 @@ const createPostPhase: TutorialStep[] = [
     popover: {
       title: "Schedule It! 🚀",
       description:
-        "Hit Schedule to queue up your post. In tutorial mode, this creates a simulated post — go ahead and click it!",
+        "Hit Schedule to queue up your post. In tutorial mode, this creates a simulated post. Go ahead and click it!",
       side: "top",
       align: "center",
     },
@@ -322,7 +322,7 @@ const financesPhase: TutorialStep[] = [
     popover: {
       title: "Track Your Earnings 💰",
       description:
-        "See exactly how much you've earned across all campaigns. Base pay plus view bonuses — automatically calculated.",
+        "See exactly how much you've earned across all campaigns. Base pay plus view bonuses, automatically calculated.",
       side: "over",
       align: "center",
     },
@@ -344,7 +344,7 @@ const financesPhase: TutorialStep[] = [
     popover: {
       title: "Earnings Breakdown",
       description:
-        "A detailed table showing earnings per video — base pay, bonus, views, and campaign info. Export to CSV anytime.",
+        "A detailed table showing earnings per video: base pay, bonus, views, and campaign info. Export to CSV anytime.",
       side: "top",
       align: "start",
     },
@@ -370,7 +370,7 @@ const accountsPhase: TutorialStep[] = [
     popover: {
       title: "Connect Instagram",
       description:
-        "Connect your Instagram Business account to start posting Reels automatically. Uses the official Graph API — safe and secure.",
+        "Connect your Instagram Business account to start posting Reels automatically. Uses the official Graph API, safe and secure.",
       side: "bottom",
       align: "start",
     },
@@ -455,7 +455,7 @@ const engagementPhase: TutorialStep[] = [
     popover: {
       title: "Engagement Bot ⚡",
       description:
-        "Your account warmup and engagement bot runs in the background — simulating real scrolling, likes, and saves to keep your accounts healthy before and after each post.",
+        "Your account warmup and engagement bot runs in the background, simulating real scrolling, likes, and saves to keep your accounts healthy before and after each post.",
       side: "over",
       align: "center",
     },
@@ -470,7 +470,7 @@ const inspirationPhase: TutorialStep[] = [
     popover: {
       title: "Find Your Next Viral Idea 💡",
       description:
-        "The Inspiration page surfaces top-performing UGC videos in your niche so you never run out of ideas. Browse hooks, formats, and trending concepts — then turn the best ones into posts in one click.",
+        "The Inspiration page surfaces top-performing UGC videos in your niche so you never run out of ideas. Browse hooks, formats, and trending concepts, then turn the best ones into posts in one click.",
       side: "over",
       align: "center",
     },

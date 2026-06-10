@@ -119,7 +119,7 @@ export function InstagramPostSettings({
         <div className="min-w-0">
           <p className="text-sm font-medium text-themed">Trial reel</p>
           <p className="text-xs text-themed-dim mt-0.5">
-            Shown to non-followers first — Instagram decides promotion based
+            Shown to non-followers first. Instagram decides promotion based
             on performance.
           </p>
         </div>
@@ -164,7 +164,7 @@ export function InstagramPostSettings({
               it's advisory only — an ineligible account surfaces a publish-
               time error on the target instead of being silently downgraded. */}
           <p className="text-xs text-themed-dim bg-black/5 dark:bg-white/5 border border-themed rounded-lg p-2 mt-2">
-            Requires a public professional account with 1,000+ followers —
+            Requires a public professional account with 1,000+ followers.
             Instagram decides eligibility at publish time.
           </p>
         </div>

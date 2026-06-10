@@ -8,7 +8,7 @@ export const metadata: Metadata = {
     canonical: "https://rippleugc.com/terms",
   },
   openGraph: {
-    title: "Terms of Service — RippleUGC",
+    title: "Terms of Service - RippleUGC",
     description: "Terms and conditions for using the RippleUGC platform.",
     url: "https://rippleugc.com/terms",
   },
@@ -158,7 +158,7 @@ export default function TermsOfServicePage() {
             <p>
               When you (the brand) use RippleUGC&apos;s payout integrations (PayPal, Wise), you are
               the merchant of record. All funds flow directly from your connected PayPal or Wise
-              account to the creator&apos;s account — RippleUGC never holds, transmits, or custodies
+              account to the creator&apos;s account. RippleUGC never holds, transmits, or custodies
               funds on your behalf.
             </p>
             <p className="mt-2">You are solely responsible for:</p>

@@ -61,7 +61,7 @@ export async function POST(req: NextRequest) {
     }
     if (!brand.brandLogo) {
       return NextResponse.json(
-        { error: "This brand has no logo on file — upload one instead." },
+        { error: "This brand has no logo on file. Upload one instead." },
         { status: 404 },
       );
     }

@@ -12,7 +12,7 @@ export const metadata: Metadata = {
     follow: true,
   },
   openGraph: {
-    title: "Sign In — RippleUGC",
+    title: "Sign In - RippleUGC",
     description:
       "Log in to your RippleUGC account to schedule and auto-post videos to Instagram and TikTok.",
     url: "https://rippleugc.com/login",

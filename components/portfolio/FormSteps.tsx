@@ -369,7 +369,7 @@ export function ViralStep({ draft, update }: StepProps) {
         <p className="-mt-0.5 text-xs text-[var(--glass-text-muted)]">
           Add screenshots and/or short video clips of your standout content.
           Tag each one with the brand it was made for (optional) and its
-          organic view count (optional) — both render as captions on your
+          organic view count (optional). Both render as captions on your
           portfolio, mixed into one showcase grid.
         </p>
       </div>
@@ -436,7 +436,7 @@ export function ViralStep({ draft, update }: StepProps) {
         onChange={(next) => update({ exampleVideos: next })}
         accept="video/mp4,video/quicktime,video/webm"
         maxBytes={EXAMPLE_VIDEO_MAX_BYTES}
-        hint="MP4, MOV or WebM up to 50 MB — short, compressed clips load fastest"
+        hint="MP4, MOV or WebM up to 50 MB. Short, compressed clips load fastest"
         noun="video"
       />
 
@@ -632,7 +632,7 @@ export function BrandsStep({ draft, update }: StepProps) {
       <div>
         <p className="text-sm font-medium">Brands you've worked with</p>
         <p className="mt-1 text-xs text-[var(--glass-text-muted)]">
-          Search the library to grab a vetted logo, or upload your own — we
+          Search the library to grab a vetted logo, or upload your own. We
           show whichever you provide on your portfolio.
         </p>
       </div>
@@ -694,7 +694,7 @@ export function BrandsStep({ draft, update }: StepProps) {
             ) : (
               <div className="rounded-lg border border-dashed border-[var(--input-border)] bg-[var(--surface)] p-3 text-center text-xs text-[var(--glass-text-muted)]">
                 {query
-                  ? "No matches in the library — press Enter to add it as a custom brand."
+                  ? "No matches in the library. Press Enter to add it as a custom brand."
                   : "No more brands in the library."}
               </div>
             )}
@@ -704,7 +704,7 @@ export function BrandsStep({ draft, update }: StepProps) {
         {/* Empty library — keep the custom-add affordance obvious */}
         {libraryLoaded && library.length === 0 && (
           <p className="mt-2 text-xs text-[var(--glass-text-muted)]">
-            The brand library is empty right now — type a name and press Enter
+            The brand library is empty right now. Type a name and press Enter
             to add your own.
           </p>
         )}
@@ -799,7 +799,7 @@ export function BrandsStep({ draft, update }: StepProps) {
                         className="w-full rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2 text-sm"
                       />
                       <p className="text-xs text-[var(--glass-text-muted)]">
-                        Upload a logo or just leave the name — we'll save it as
+                        Upload a logo or just leave the name. We'll save it as
                         a new brand.
                       </p>
                     </div>

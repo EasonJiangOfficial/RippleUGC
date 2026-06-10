@@ -280,7 +280,7 @@ describe("post-publish senders route through the outbox (not Resend) and keep th
   it("legacy 2-arg post-failure (no targets) still enqueues with the no-breakdown subject", async () => {
     await sendFailureEmail("u@example.com", "post-1");
     const { subject, html } = lastEnqueue();
-    expect(subject).toBe("Heads up — your scheduled post had an issue");
+    expect(subject).toBe("Heads up: your scheduled post had an issue");
     expect(html).not.toContain("<table");
   });
 });

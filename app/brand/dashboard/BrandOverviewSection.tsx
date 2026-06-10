@@ -112,7 +112,7 @@ function fmtCycleLabel(startIso: string, endIso: string): string {
       ...(withYear ? { year: "numeric" } : {}),
       timeZone: "UTC",
     });
-  return `${fmt(startIso, false)} – ${fmt(endIso, true)}`;
+  return `${fmt(startIso, false)} to ${fmt(endIso, true)}`;
 }
 
 interface RangeSelectorProps {

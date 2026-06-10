@@ -75,7 +75,7 @@ describe("buildDigestEmail", () => {
       alert({ severity: "ERROR" }),
       alert({ severity: "CRITICAL", id: "a2" }),
     ]);
-    expect(subject).toBe("[RippleUGC] 2 new system-health alert(s) — CRITICAL");
+    expect(subject).toBe("[RippleUGC] 2 new system-health alert(s): CRITICAL");
     expect(html).toContain("PUBLISH_FAILED");
     expect(html).toContain("/admin");
   });
@@ -92,15 +92,15 @@ describe("buildDigestEmail", () => {
       [alert({ severity: "ERROR" }), alert({ severity: "ERROR", id: "a2" })],
       60,
     );
-    expect(subject).toBe("[RippleUGC] 60 new system-health alert(s) — ERROR");
+    expect(subject).toBe("[RippleUGC] 60 new system-health alert(s): ERROR");
     expect(html).toContain("60 alert(s) fired");
     expect(html).toContain("and 58 more");
   });
 
   it("no '+N more' line when the displayed list is the whole incident", () => {
     const { subject, html } = buildDigestEmail([alert({ severity: "ERROR" })], 1);
-    expect(subject).toBe("[RippleUGC] 1 new system-health alert(s) — ERROR");
-    expect(html).not.toContain("more —");
+    expect(subject).toBe("[RippleUGC] 1 new system-health alert(s): ERROR");
+    expect(html).not.toContain("more, showing");
   });
 
   it("clamps a stale undercount to the displayed length (never under-reports)", () => {
@@ -110,7 +110,7 @@ describe("buildDigestEmail", () => {
       [alert({ severity: "ERROR" }), alert({ severity: "ERROR", id: "a2" })],
       1,
     );
-    expect(subject).toBe("[RippleUGC] 2 new system-health alert(s) — ERROR");
+    expect(subject).toBe("[RippleUGC] 2 new system-health alert(s): ERROR");
   });
 });
 
@@ -146,7 +146,7 @@ describe("buildCriticalEmail + sendCriticalAlert", () => {
     const { subject } = buildCriticalEmail(
       alert({ severity: "CRITICAL", source: "cron/x", code: "Y" }),
     );
-    expect(subject).toBe("[RippleUGC] CRITICAL — cron/x:Y");
+    expect(subject).toBe("[RippleUGC] CRITICAL: cron/x:Y");
   });
 
   it("immediate key includes alertId + reopenCount + recipient", async () => {
@@ -190,7 +190,7 @@ describe("buildCapacityEmail", () => {
       unconfigured: 0,
     };
     const { subject, html } = buildCapacityEmail(findings, summary);
-    expect(subject).toBe("[RippleUGC] Capacity warning — 1 critical / 1 near limit");
+    expect(subject).toBe("[RippleUGC] Capacity warning: 1 critical / 1 near limit");
     // CritOne row appears before WarnOne which appears before UnknownOne.
     expect(html.indexOf("CritOne")).toBeLessThan(html.indexOf("WarnOne"));
     expect(html.indexOf("WarnOne")).toBeLessThan(html.indexOf("UnknownOne"));

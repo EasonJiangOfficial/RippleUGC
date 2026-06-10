@@ -154,7 +154,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   // This post must currently be standalone.
   if (guard.unifiedVideoId) {
     return NextResponse.json(
-      { error: "Post is already matched — unmatch it first" },
+      { error: "Post is already matched. Unmatch it first" },
       { status: 409 },
     );
   }

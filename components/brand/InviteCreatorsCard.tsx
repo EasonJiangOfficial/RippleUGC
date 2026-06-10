@@ -105,7 +105,7 @@ export const InviteCreatorsCard = ({
                   </label>
                   <div className="flex items-center gap-2">
                     <code className="flex-1 rounded-lg bg-black/5 dark:bg-white/5 px-4 py-2.5 font-mono text-sm text-cyan-500 dark:text-cyan-300 border border-themed">
-                      {inviteCode ?? "—"}
+                      {inviteCode ?? "-"}
                     </code>
                     <Button size="sm" variant="secondary" onClick={copyCode}>
                       {codeCopied ? <Check size={14} /> : <Copy size={14} />}

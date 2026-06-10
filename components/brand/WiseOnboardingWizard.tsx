@@ -621,7 +621,7 @@ function StepCreateToken({
           Click <strong className="text-themed">Create token</strong>
         </li>
         <li>
-          <strong className="text-themed">Copy the token immediately</strong> —
+          <strong className="text-themed">Copy the token immediately</strong>.
           Wise only shows it once.
         </li>
       </NumberedList>
@@ -647,7 +647,7 @@ function StepCreateToken({
             onClick={onSkipToPaste}
             className="text-xs text-themed-muted hover:text-themed underline decoration-dotted underline-offset-4"
           >
-            Skip — I already have a token
+            Skip, I already have a token
           </button>
         }
       />
@@ -688,8 +688,8 @@ function StepPaste({
       return "Live mode is disabled on this deployment. Credentials will test against the sandbox environment.";
     }
     return live
-      ? "Using live credentials — real payouts will be processed."
-      : "Using sandbox credentials — test only, no money moves.";
+      ? "Using live credentials: real payouts will be processed."
+      : "Using sandbox credentials: test only, no money moves.";
   }, [liveAllowed, live]);
 
   return (

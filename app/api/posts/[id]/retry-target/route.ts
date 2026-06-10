@@ -57,7 +57,7 @@ export async function POST(
   // still be inside the provider call; accepting it here can double-post.
   if (target.status !== "FAILED") {
     return NextResponse.json(
-      { error: `Target is ${target.status} — only FAILED targets can be retried` },
+      { error: `Target is ${target.status}. Only FAILED targets can be retried` },
       { status: 409 },
     );
   }
@@ -83,7 +83,7 @@ export async function POST(
       return NextResponse.json(
         {
           error:
-            "This account is on a direct provider but is no longer reviewer-eligible — disconnect and reconnect it to re-route through Post for Me.",
+            "This account is on a direct provider but is no longer reviewer-eligible. Disconnect and reconnect it to re-route through Post for Me.",
         },
         { status: 403 },
       );
@@ -98,7 +98,7 @@ export async function POST(
     return NextResponse.json(
       {
         error:
-          "This TikTok target was scheduled before the compliant flow shipped — please cancel and re-schedule the post.",
+          "This TikTok target was scheduled before the compliant flow shipped. Please cancel and re-schedule the post.",
       },
       { status: 400 },
     );
@@ -111,7 +111,7 @@ export async function POST(
     return NextResponse.json(
       {
         error:
-          "This YouTube target was scheduled before the YouTube flow shipped — please cancel and re-schedule the post.",
+          "This YouTube target was scheduled before the YouTube flow shipped. Please cancel and re-schedule the post.",
       },
       { status: 400 },
     );
@@ -192,13 +192,13 @@ export async function POST(
       data: {
         scheduledPostId: postId,
         level: "WARN",
-        message: `Retry cancelled for ${account.platform} @${account.username} — campaign was deleted mid-flight (${outcome.reason})`,
+        message: `Retry cancelled for ${account.platform} @${account.username}: campaign was deleted mid-flight (${outcome.reason})`,
       },
     });
     return NextResponse.json(
       {
         error:
-          "This post's campaign was deleted — its account is no longer attached. Retrying would publish to a disconnected campaign.",
+          "This post's campaign was deleted. Its account is no longer attached. Retrying would publish to a disconnected campaign.",
       },
       { status: 409 },
     );
@@ -214,7 +214,7 @@ export async function POST(
     return NextResponse.json(
       {
         error:
-          "This post has no video attached — finish setting it up in the slideout before retrying.",
+          "This post has no video attached. Finish setting it up in the slideout before retrying.",
       },
       { status: 409 },
     );
@@ -407,7 +407,7 @@ export async function POST(
       data: {
         scheduledPostId: postId,
         level: "INFO",
-        message: `Retry succeeded for ${account.platform} @${account.username} — post ID: ${platformPostId}`,
+        message: `Retry succeeded for ${account.platform} @${account.username}. Post ID: ${platformPostId}`,
       },
     });
 

@@ -122,7 +122,7 @@ export function BrandVideoMatchingSection({
         <div>
           <p className="text-sm text-themed-muted">
             Review how this creator&apos;s videos are linked across Instagram,
-            TikTok, YouTube and Facebook — a linked group counts once, on its
+            TikTok, YouTube and Facebook. A linked group counts once, on its
             best-performing platform.
           </p>
           <p className="mt-1 text-xs text-themed-dim">

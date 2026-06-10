@@ -80,7 +80,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error:
-          "POST_FOR_ME_API_KEY is not configured — non-admin posting via Post for Me is disabled.",
+          "POST_FOR_ME_API_KEY is not configured, so non-admin posting via Post for Me is disabled.",
       },
       { status: 503 },
     );

@@ -52,7 +52,7 @@ export function ErrorReportModal({ toast, onClose }: ErrorReportModalProps) {
       }
 
       clearErrorLogs();
-      success("Debug request submitted — our team will look into it!");
+      success("Debug request submitted. Our team will look into it!");
       setNote("");
       onClose();
     } catch {

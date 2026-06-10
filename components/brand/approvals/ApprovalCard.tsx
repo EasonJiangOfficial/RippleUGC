@@ -175,7 +175,7 @@ export function ApprovalCard({ post, onApprove, onReject }: ApprovalCardProps) {
         ) : (
           <div className="mt-auto pt-1 flex flex-col gap-2">
             <label className="text-xs text-themed-muted" htmlFor={`reason-${post.id}`}>
-              Reason for rejection (optional — shared with the creator)
+              Reason for rejection (optional, shared with the creator)
             </label>
             <textarea
               id={`reason-${post.id}`}

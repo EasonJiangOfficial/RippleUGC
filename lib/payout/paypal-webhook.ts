@@ -306,7 +306,7 @@ export async function handlePayPalWebhookEvent(
           userId: payment.creatorId,
           type: "PAYOUT_FAILED",
           title: "Payout attempt failed",
-          body: "A payout attempt failed — please contact the brand to resolve.",
+          body: "A payout attempt failed. Please contact the brand to resolve.",
           linkUrl: "/creator/earnings",
         });
       }

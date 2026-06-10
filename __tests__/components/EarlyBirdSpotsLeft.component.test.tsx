@@ -55,7 +55,7 @@ describe("EarlyBirdSpotsLeft", () => {
     await waitFor(() => {
       expect(
         screen.getByText(
-          /early-bird spots are gone — current pricing still locked for existing users/i,
+          /early-bird spots are gone. current pricing still locked for existing users/i,
         ),
       ).toBeInTheDocument();
     });

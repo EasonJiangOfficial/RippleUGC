@@ -419,7 +419,7 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
       setVideoMetas(metas);
     } catch (err) {
       console.error("[BatchDriveModal] scan error:", err);
-      setScanError("Network error — could not reach the server. Please try again.");
+      setScanError("Network error: could not reach the server. Please try again.");
     } finally {
       setScanning(false);
     }
@@ -978,7 +978,7 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                                     </button>
                                   </div>
                                   {s.madeForKids === null && (
-                                    <p className="text-xs text-red-400">Required by COPPA — select one.</p>
+                                    <p className="text-xs text-red-400">Required by COPPA. Select one.</p>
                                   )}
                                 </div>
                               </div>
@@ -1031,13 +1031,13 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                                       <option value="MUTUAL_FOLLOW_FRIENDS">Friends</option>
                                       <option value="FOLLOWER_OF_CREATOR">Followers</option>
                                       <option value="SELF_ONLY" disabled={brandedBlocksPrivate}>
-                                        Only me{brandedBlocksPrivate ? " — branded content can't be private" : ""}
+                                        Only me{brandedBlocksPrivate ? " (branded content can't be private)" : ""}
                                       </option>
                                     </select>
                                     <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-themed-muted pointer-events-none" />
                                   </div>
                                   {!s.privacyLevel && (
-                                    <p className="text-xs text-red-400">Required by TikTok — select one.</p>
+                                    <p className="text-xs text-red-400">Required by TikTok. Select one.</p>
                                   )}
                                   {brandedBlocksPrivate && (
                                     <p className="text-xs text-themed-muted">Branded content visibility can&apos;t be set to private.</p>
@@ -1317,7 +1317,7 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                           className="rounded-xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.02] p-4 space-y-2"
                         >
                           <p className="text-sm font-medium text-themed">
-                            Upload Complete — {results.filter((r) => r.status === "success").length} succeeded
+                            Upload Complete: {results.filter((r) => r.status === "success").length} succeeded
                             {results.some((r) => r.status === "error") && `, ${results.filter((r) => r.status === "error").length} failed`}
                           </p>
                         </motion.div>

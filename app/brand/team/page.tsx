@@ -93,7 +93,7 @@ export default function BrandTeamPage() {
       setInviteSuccess(
         data.warning
           ? `Added ${data.email ?? inviteEmail} to the team.`
-          : `Added ${data.email ?? inviteEmail} to the team — we've emailed them.`,
+          : `Added ${data.email ?? inviteEmail} to the team. We've emailed them.`,
       );
       if (data.warning) {
         setInviteWarning(data.warning);

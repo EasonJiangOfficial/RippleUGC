@@ -169,7 +169,7 @@ export async function POST(req: NextRequest) {
     const missingIds = accountIds.filter((id) => !foundIds.has(id));
     console.warn(`[posts] Missing/disconnected account IDs: ${missingIds.join(", ")}`);
     return NextResponse.json(
-      { error: `${missingIds.length} account(s) are no longer connected — they may have been disconnected. Please re-select your accounts.` },
+      { error: `${missingIds.length} account(s) are no longer connected. They may have been disconnected. Please re-select your accounts.` },
       { status: 404 }
     );
   }
@@ -262,7 +262,7 @@ export async function POST(req: NextRequest) {
     if (!s) {
       return NextResponse.json(
         {
-          error: `TikTok account @${a.username} requires privacy + interaction settings — please review the TikTok section in the planner.`,
+          error: `TikTok account @${a.username} requires privacy + interaction settings. Please review the TikTok section in the planner.`,
         },
         { status: 400 },
       );
@@ -304,7 +304,7 @@ export async function POST(req: NextRequest) {
     if (!s) {
       return NextResponse.json(
         {
-          error: `YouTube account ${a.username} requires a title, visibility, category, and a made-for-kids choice — please review the YouTube section in the planner.`,
+          error: `YouTube account ${a.username} requires a title, visibility, category, and a made-for-kids choice. Please review the YouTube section in the planner.`,
         },
         { status: 400 },
       );

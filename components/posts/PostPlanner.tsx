@@ -758,7 +758,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                   ? "Schedule"
                   : "Stages"}
               {plannerMode !== "stages" && (
-                <> — {viewMode === "day" ? "Today" : "7 days"}</>
+                <>: {viewMode === "day" ? "Today" : "7 days"}</>
               )}
             </span>
           </div>

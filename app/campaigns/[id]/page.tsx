@@ -327,7 +327,7 @@ function ViewCountInput({
       title="Click to update views"
     >
       <Eye className="w-3 h-3" />
-      <span>{initial !== null ? fmtViews(initial) : "—"}</span>
+      <span>{initial !== null ? fmtViews(initial) : "-"}</span>
       <Pencil className="w-2.5 h-2.5 opacity-0 group-hover:opacity-60 transition-opacity" />
     </button>
   );
@@ -512,13 +512,13 @@ export default function CampaignDetailPage() {
     if (errorReason) {
       const reasonText: Record<string, string> = {
         instagram_denied: "you cancelled the authorization",
-        instagram_failed: "the token exchange failed — please try again",
-        session_expired: "your session expired during login — please try again",
-        invalid_state: "the OAuth session was invalid — please retry",
+        instagram_failed: "the token exchange failed, please try again",
+        session_expired: "your session expired during login, please try again",
+        invalid_state: "the OAuth session was invalid, please retry",
         youtube_denied: "you cancelled the authorization",
-        youtube_failed: "the token exchange failed — please try again",
+        youtube_failed: "the token exchange failed, please try again",
         youtube_no_channel: "no YouTube channel was found for that Google account",
-        post_for_me_failed: "the connection failed — please try again",
+        post_for_me_failed: "the connection failed, please try again",
       };
       const explanation = reasonText[errorReason] ?? errorReason;
       toast.error(`Connection failed: ${explanation}`);
@@ -724,7 +724,7 @@ export default function CampaignDetailPage() {
         if (requestedPlatformPresent === false) {
           const label = resolvePlatformLabel(P);
           toast.error(
-            `You clicked ${label}, but no ${label} account was linked. Post for Me uses whatever account is signed into this browser — sign out or use a private/incognito window, then connect again.`,
+            `You clicked ${label}, but no ${label} account was linked. Post for Me uses whatever account is signed into this browser. Sign out or use a private/incognito window, then connect again.`,
           );
         }
         return;
@@ -1025,7 +1025,7 @@ export default function CampaignDetailPage() {
         toast.error(msg);
       }
     } catch {
-      toast.error("Network error — could not rename campaign");
+      toast.error("Network error: could not rename campaign");
     } finally {
       setSavingName(false);
     }
@@ -1053,7 +1053,7 @@ export default function CampaignDetailPage() {
         toast.error(msg);
       }
     } catch {
-      toast.error("Network error — could not update color");
+      toast.error("Network error: could not update color");
     } finally {
       setSavingColor(false);
     }
@@ -1077,7 +1077,7 @@ export default function CampaignDetailPage() {
         toast.error(msg);
       }
     } catch {
-      toast.error("Network error — could not save hashtags");
+      toast.error("Network error: could not save hashtags");
     } finally {
       setSavingHashtags(false);
     }
@@ -1102,7 +1102,7 @@ export default function CampaignDetailPage() {
         toast.error(msg);
       }
     } catch {
-      toast.error("Network error — could not save notes");
+      toast.error("Network error: could not save notes");
     } finally {
       setSavingNotes(false);
     }
@@ -1152,7 +1152,7 @@ export default function CampaignDetailPage() {
       const remainingMsg = data.isAdmin
         ? "unlimited refreshes (admin)"
         : `${remaining} refresh${remaining !== 1 ? "es" : ""} remaining`;
-      toast.success(`Synced ${data.synced} videos${errors} — ${remainingMsg}`);
+      toast.success(`Synced ${data.synced} videos${errors}. ${remainingMsg}`);
 
       // Re-fetch videos after a delay to allow matching job to complete
       setTimeout(async () => {
@@ -1630,7 +1630,7 @@ export default function CampaignDetailPage() {
               onChange={(e) => {
                 if (e.target.value.length <= 10_000) setDraftNotes(e.target.value);
               }}
-              placeholder="Write notes for this campaign — content ideas, brand guidelines, post hooks, anything you want to remember…"
+              placeholder="Write notes for this campaign: content ideas, brand guidelines, post hooks, anything you want to remember…"
               rows={6}
               className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-600/50 rounded-xl px-3 py-2 text-sm text-themed focus:outline-none transition-all resize-y leading-relaxed"
             />
@@ -1662,7 +1662,7 @@ export default function CampaignDetailPage() {
           </p>
         ) : (
           <p className="mt-1 text-sm text-themed-dim italic">
-            No notes yet — click Add to jot down ideas, briefs, or reminders.
+            No notes yet. Click Add to jot down ideas, briefs, or reminders.
           </p>
         )}
       </GlassCard>
@@ -1985,7 +1985,7 @@ export default function CampaignDetailPage() {
                 <div>
                   <label className="text-xs text-themed-dim">CPM pay (per views)</label>
                   <p className="text-xs text-themed-dim mt-0.5">
-                    Pays per view block on top of base pay and bonuses — e.g. $2 per 1,000 views
+                    Pays per view block on top of base pay and bonuses, e.g. $2 per 1,000 views
                   </p>
                 </div>
                 {editingRevenue && (
@@ -2032,7 +2032,7 @@ export default function CampaignDetailPage() {
                     <input
                       type="number"
                       min="0"
-                      placeholder="View cap — flat rate stops here (optional)"
+                      placeholder="View cap: flat rate stops here (optional)"
                       aria-label="CPM view cap"
                       value={draftCpmCap}
                       onChange={(e) => setDraftCpmCap(e.target.value)}

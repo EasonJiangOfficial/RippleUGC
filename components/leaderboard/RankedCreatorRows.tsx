@@ -73,7 +73,7 @@ function RowBody({
       <span
         data-testid="lb-rank-badge"
         data-medal={medal}
-        aria-label={medal ? `Rank ${rank} — ${medal} medal` : `Rank ${rank}`}
+        aria-label={medal ? `Rank ${rank}, ${medal} medal` : `Rank ${rank}`}
         className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-xs font-bold shadow-sm ${rankBadgeClass(
           rank,
         )}`}

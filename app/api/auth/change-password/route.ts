@@ -78,7 +78,7 @@ export async function POST(req: NextRequest) {
 
     if (!user.passwordHash) {
       return NextResponse.json(
-        { error: "Your account uses Google sign-in — there's no password to change." },
+        { error: "Your account uses Google sign-in, so there's no password to change." },
         { status: 400 }
       );
     }

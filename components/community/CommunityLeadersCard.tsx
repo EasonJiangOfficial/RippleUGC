@@ -98,7 +98,7 @@ export function CommunityLeadersCard() {
       setInviteSuccess(
         data.warning
           ? `Added ${data.email ?? email} to the team.`
-          : `Added ${data.email ?? email} to the team — we've emailed them.`,
+          : `Added ${data.email ?? email} to the team. We've emailed them.`,
       );
       if (data.warning) {
         setInviteWarning(data.warning);

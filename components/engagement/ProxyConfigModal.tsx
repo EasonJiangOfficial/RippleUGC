@@ -77,7 +77,7 @@ export function ProxyConfigModal({
       setProxyUrl("");
       onClose();
     } catch {
-      setError("Network error — try again");
+      setError("Network error, try again");
     } finally {
       setIsSaving(false);
     }
@@ -101,7 +101,7 @@ export function ProxyConfigModal({
       onSaved(false);
       onClose();
     } catch {
-      toast.error("Network error — try again");
+      toast.error("Network error, try again");
     } finally {
       setIsClearing(false);
     }

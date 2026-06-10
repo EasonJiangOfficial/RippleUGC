@@ -128,7 +128,7 @@ export function describeAdminApiError(err: unknown): string {
     err instanceof TypeError &&
     FETCH_NETWORK_ERROR_PATTERNS.some((re) => re.test(err.message))
   ) {
-    return "Network error — couldn't reach the server. Check your connection.";
+    return "Network error: couldn't reach the server. Check your connection.";
   }
   if (err instanceof Error) return err.message;
   return String(err);

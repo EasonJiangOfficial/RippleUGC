@@ -460,7 +460,7 @@ function renderWarmupReminderHtml(
   options: PostEmailOptions,
 ): { subject: string; html: string } {
   const url = `${process.env.NEXTAUTH_URL ?? ""}/posts/${scheduledPostId}`;
-  const subject = "Warm up your accounts — your post goes live in ~5 min";
+  const subject = "Warm up your accounts: your post goes live in ~5 min";
   return {
     subject,
     html: emailShell(
@@ -508,8 +508,8 @@ function renderFailureHtml(
   const notLive = targets.filter((t) => t.status !== "PUBLISHED").length;
   const subject =
     targets.length === 0
-      ? "Heads up — your scheduled post had an issue"
-      : `Heads up — your post had an issue on ${notLive} ${notLive === 1 ? "platform" : "platforms"}`;
+      ? "Heads up: your scheduled post had an issue"
+      : `Heads up: your post had an issue on ${notLive} ${notLive === 1 ? "platform" : "platforms"}`;
 
   const intro =
     targets.length === 0
@@ -581,7 +581,7 @@ export async function sendPaymentFailedEmail(
   await enqueueEmail({
     messageKey,
     to,
-    subject: "⚠️ Your payment failed — update your billing info",
+    subject: "⚠️ Your payment failed. Update your billing info",
     html: `
       <p>We were unable to process your latest payment for RippleUGC Pro.</p>
       <p>Please <a href="${settingsUrl}">update your billing information</a> to keep your Pro features active.</p>

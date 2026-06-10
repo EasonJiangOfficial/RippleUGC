@@ -172,7 +172,7 @@ describe("sendFailureEmail", () => {
     const arg = enqueueEmailMock.mock.calls[0][0];
     // Subject falls back to the no-breakdown copy when targets is empty.
     expect(arg.subject).toBe(
-      "Heads up — your scheduled post had an issue",
+      "Heads up: your scheduled post had an issue",
     );
     // No per-target table when targets is empty.
     expect(arg.html).not.toContain("<table");
@@ -184,7 +184,7 @@ describe("sendFailureEmail", () => {
     const arg = enqueueEmailMock.mock.calls[0][0];
     // 1 of 2 not live → 1 platform.
     expect(arg.subject).toBe(
-      "Heads up — your post had an issue on 1 platform",
+      "Heads up: your post had an issue on 1 platform",
     );
   });
 

@@ -87,7 +87,7 @@ export async function sendMagicLinkEmail(params: {
     </p>
     <p style="color:#52525b;margin:0 0 8px;line-height:1.6;text-align:center;">
       Use the secure link below to track progress, preview your site, and keep
-      it live. <strong>Bookmark it</strong> — it's how you manage your portfolio
+      it live. <strong>Bookmark it</strong>. It's how you manage your portfolio
       (no password needed).
     </p>
     ${button(params.statusUrl, "View my portfolio status")}
@@ -141,7 +141,7 @@ export async function sendTrialReminderEmail(params: {
     <p style="color:#52525b;margin:0 0 8px;line-height:1.6;text-align:center;">
       Hi ${escapeHtml(params.displayName)}, your portfolio's free preview ends
       in about ${Math.max(1, Math.round(params.hoursLeft))} hours. Claim it for
-      a one-time $50 to keep it online — otherwise it will be taken down.
+      a one-time $50 to keep it online, otherwise it will be taken down.
     </p>
     ${button(params.statusUrl, "Keep my portfolio ($50)")}
   `);
@@ -159,7 +159,7 @@ export async function sendTakenDownEmail(params: {
     <h1 style="font-size:24px;margin:0 0 12px;text-align:center;">Your portfolio was taken down</h1>
     <p style="color:#52525b;margin:0 0 8px;line-height:1.6;text-align:center;">
       Hi ${escapeHtml(params.displayName)}, the free preview has ended and your
-      portfolio is now offline. Your data is kept for 30 days — pay the
+      portfolio is now offline. Your data is kept for 30 days. Pay the
       one-time $50 within that window to restore it instantly.
     </p>
     ${button(params.statusUrl, "Restore my portfolio ($50)")}
@@ -179,8 +179,8 @@ export async function sendGenerationFailedEmail(params: {
     <h1 style="font-size:24px;margin:0 0 12px;text-align:center;">We hit a snag</h1>
     <p style="color:#52525b;margin:0 0 8px;line-height:1.6;text-align:center;">
       Hi ${escapeHtml(params.displayName)}, something went wrong while building
-      your portfolio. Our team has been notified and will retry it shortly —
-      you don't need to do anything.
+      your portfolio. Our team has been notified and will retry it shortly.
+      You don't need to do anything.
     </p>
     ${button(params.statusUrl, "Check status")}
   `);

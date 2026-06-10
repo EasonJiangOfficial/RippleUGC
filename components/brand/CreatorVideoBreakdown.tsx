@@ -170,8 +170,8 @@ export function CreatorVideoBreakdown({
         if (!res.ok) throw new Error("failed");
         toast.success(
           nextMatched
-            ? "Video matched — it now counts toward this campaign"
-            : "Video unmatched — it no longer counts toward this campaign",
+            ? "Video matched. It now counts toward this campaign"
+            : "Video unmatched. It no longer counts toward this campaign",
         );
         await load();
       } catch {
@@ -193,7 +193,7 @@ export function CreatorVideoBreakdown({
           body: JSON.stringify({ action: "unmatch" }),
         });
         if (!res.ok) throw new Error("failed");
-        toast.success("Split from group — this platform now pays on its own");
+        toast.success("Split from group. This platform now pays on its own");
         await load();
       } catch {
         toast.error("Couldn't split video");
@@ -221,8 +221,8 @@ export function CreatorVideoBreakdown({
         if (!res.ok) throw new Error("failed");
         toast.success(
           next
-            ? "Marked irrelevant — it no longer counts in payouts or stats"
-            : "Restored — it counts in payouts and stats again",
+            ? "Marked irrelevant. It no longer counts in payouts or stats"
+            : "Restored. It counts in payouts and stats again",
         );
         await load();
         // The flag is page-wide (hero totals, charts, cadence) — tell the
@@ -264,7 +264,7 @@ export function CreatorVideoBreakdown({
     <GlassCard>
       <BreakdownHeader />
       <p className="-mt-3 mb-4 text-xs text-themed-dim">
-        Match or unmatch each video to this campaign — only matched videos count
+        Match or unmatch each video to this campaign. Only matched videos count
         toward the creator&apos;s payout. Pay computed at the campaign&apos;s
         current rate
         {data.rate.paymentPerVideo > 0
@@ -400,8 +400,8 @@ export function CreatorVideoBreakdown({
                         className="text-red-500 hover:text-red-600"
                         title={
                           video.markedIrrelevant
-                            ? "Undo — count this video in payouts and stats again"
-                            : "Mark irrelevant — exclude this video from payouts and every brand statistic"
+                            ? "Undo: count this video in payouts and stats again"
+                            : "Mark irrelevant: exclude this video from payouts and every brand statistic"
                         }
                         onClick={() => toggleIrrelevant(video)}
                       >

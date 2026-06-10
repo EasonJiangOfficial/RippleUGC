@@ -107,7 +107,7 @@ export async function POST(
       return NextResponse.json(
         {
           error:
-            "Posts without a campaign can't be linked into a group — assign the account to a campaign first.",
+            "Posts without a campaign can't be linked into a group. Assign the account to a campaign first.",
         },
         { status: 409 },
       );
@@ -116,7 +116,7 @@ export async function POST(
       return NextResponse.json(
         {
           error:
-            "This post belongs to a different campaign than the group — a unified video can only hold posts from one campaign.",
+            "This post belongs to a different campaign than the group: a unified video can only hold posts from one campaign.",
         },
         { status: 409 },
       );
@@ -144,7 +144,7 @@ export async function POST(
     return NextResponse.json(
       {
         error:
-          "This group already has a post from that platform — one post per platform",
+          "This group already has a post from that platform. One post per platform",
       },
       { status: 409 }
     );
@@ -199,7 +199,7 @@ export async function POST(
         )
       ) {
         throw new LinkConflict(
-          "This group already has a post from that platform — one post per platform",
+          "This group already has a post from that platform. One post per platform",
         );
       }
       if (currentLinks.length >= 4) {

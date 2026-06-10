@@ -202,7 +202,7 @@ export const TREND_ALERT_INVERSE: Partial<
 type AlertContext = Record<string, number | string | null>;
 
 const fmt = (v: unknown): string =>
-  typeof v === "number" ? v.toLocaleString("en-US") : String(v ?? "—");
+  typeof v === "number" ? v.toLocaleString("en-US") : String(v ?? "-");
 
 /**
  * Build the stored title + message for a fired alert from its metric
@@ -222,7 +222,7 @@ export function buildAlertCopy(
     case "ENGAGEMENT_DECLINE":
       return {
         title: "Engagement rate falling",
-        message: `Engagement fell to ${fmt(ctx.currentRatePct)}% from ${fmt(ctx.priorRatePct)}% week-over-week. Their audience may be cooling on the current format — suggest fresh hooks or a format mix-up.`,
+        message: `Engagement fell to ${fmt(ctx.currentRatePct)}% from ${fmt(ctx.priorRatePct)}% week-over-week. Their audience may be cooling on the current format. Suggest fresh hooks or a format mix-up.`,
       };
     case "CADENCE_COLLAPSE":
       return {
@@ -240,27 +240,27 @@ export function buildAlertCopy(
     case "AVG_VIEWS_DECLINE":
       return {
         title: "Average views per post declining",
-        message: `Average views per post fell to ${fmt(ctx.currentAvgViews)} from ${fmt(ctx.priorAvgViews)} (${fmt(ctx.deltaPct)}%). Review what changed — format, timing, or topic — and steer back to what worked.`,
+        message: `Average views per post fell to ${fmt(ctx.currentAvgViews)} from ${fmt(ctx.priorAvgViews)} (${fmt(ctx.deltaPct)}%). Review what changed (format, timing, or topic) and steer back to what worked.`,
       };
     case "MOMENTUM_SURGE":
       return {
         title: "Views surging week-over-week",
-        message: `Views jumped ${fmt(ctx.deltaPct)}% week-over-week (${fmt(ctx.priorViews)} → ${fmt(ctx.recentViews)}). This creator's recent content style is resonating — consider boosting similar themes & posting at peak times.`,
+        message: `Views jumped ${fmt(ctx.deltaPct)}% week-over-week (${fmt(ctx.priorViews)} → ${fmt(ctx.recentViews)}). This creator's recent content style is resonating. Consider boosting similar themes & posting at peak times.`,
       };
     case "BREAKOUT_POST":
       return {
         title: "Breakout post detected",
-        message: `A post hit ${fmt(ctx.postViews)} views — ${fmt(ctx.multiplier)}x their usual ${fmt(ctx.priorAvgViews)} average. Promote it and plan a follow-up.`,
+        message: `A post hit ${fmt(ctx.postViews)} views, ${fmt(ctx.multiplier)}x their usual ${fmt(ctx.priorAvgViews)} average. Promote it and plan a follow-up.`,
       };
     case "ENGAGEMENT_SURGE":
       return {
         title: "Engagement rate surging",
-        message: `Engagement climbed to ${fmt(ctx.currentRatePct)}% from ${fmt(ctx.priorRatePct)}% week-over-week. Their audience is hooked — a great moment for community prompts or a series.`,
+        message: `Engagement climbed to ${fmt(ctx.currentRatePct)}% from ${fmt(ctx.priorRatePct)}% week-over-week. Their audience is hooked, a great moment for community prompts or a series.`,
       };
     case "CONSISTENCY_MILESTONE":
       return {
         title: `${fmt(ctx.streakDays)}-day posting streak`,
-        message: `Posted every day for ${fmt(ctx.streakDays)} consecutive days on top of a ${fmt(ctx.baselineWeekly)}/week baseline. Consistency compounds — celebrate it and keep the cadence going.`,
+        message: `Posted every day for ${fmt(ctx.streakDays)} consecutive days on top of a ${fmt(ctx.baselineWeekly)}/week baseline. Consistency compounds. Celebrate it and keep the cadence going.`,
       };
   }
 }

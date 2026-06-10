@@ -56,11 +56,11 @@ const VIEW_BUCKETS: ReadonlyArray<{
   max: number | null;
 }> = [
   { label: "0", min: 0, max: 1 },
-  { label: "1–100", min: 1, max: 100 },
-  { label: "100–1K", min: 100, max: 1_000 },
-  { label: "1K–10K", min: 1_000, max: 10_000 },
-  { label: "10K–100K", min: 10_000, max: 100_000 },
-  { label: "100K–1M", min: 100_000, max: 1_000_000 },
+  { label: "1-100", min: 1, max: 100 },
+  { label: "100-1K", min: 100, max: 1_000 },
+  { label: "1K-10K", min: 1_000, max: 10_000 },
+  { label: "10K-100K", min: 10_000, max: 100_000 },
+  { label: "100K-1M", min: 100_000, max: 1_000_000 },
   { label: "1M+", min: 1_000_000, max: null },
 ];
 

@@ -32,7 +32,7 @@ export function AlertsPagination({
       className="flex items-center justify-between gap-3"
     >
       <p className="text-xs text-themed-dim nums">
-        Showing {from}–{to} of {total} alert{total !== 1 ? "s" : ""}
+        Showing {from}-{to} of {total} alert{total !== 1 ? "s" : ""}
       </p>
       <div className="flex items-center gap-1">
         <button

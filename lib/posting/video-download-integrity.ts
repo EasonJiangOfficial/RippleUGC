@@ -40,7 +40,7 @@ export function assertCompleteVideoDownload(
 
   if (buffer.length === 0) {
     throw new Error(
-      `Downloaded ${name} is empty (0 bytes) — the source may be missing or inaccessible.`,
+      `Downloaded ${name} is empty (0 bytes). The source may be missing or inaccessible.`,
     );
   }
 

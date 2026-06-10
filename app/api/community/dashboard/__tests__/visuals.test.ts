@@ -732,9 +732,9 @@ describe("GET /api/community/dashboard · 16 visuals (populated)", () => {
       body.content.viewDistribution.map((b: { label: string }) => [b.label, b]),
     );
     // Views present: 10_000 (10K–100K), 4_000 (1K–10K), 2_000 (1K–10K), 500 (100–1K).
-    expect(byLabel["10K–100K"].count).toBe(1);
-    expect(byLabel["1K–10K"].count).toBe(2);
-    expect(byLabel["100–1K"].count).toBe(1);
+    expect(byLabel["10K-100K"].count).toBe(1);
+    expect(byLabel["1K-10K"].count).toBe(2);
+    expect(byLabel["100-1K"].count).toBe(1);
     expect(byLabel["1M+"].count).toBe(0);
     const totalBucketed = body.content.viewDistribution.reduce(
       (s: number, b: { count: number }) => s + b.count,

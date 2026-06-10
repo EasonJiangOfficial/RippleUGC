@@ -246,7 +246,7 @@ export function TikTokPostSettings({
         <div className="flex items-start gap-2 text-xs text-red-400 bg-red-500/5 border border-red-500/40 rounded-lg p-2">
           <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
           <div>
-            Video is {videoDurationSec}s — TikTok allows up to{" "}
+            Video is {videoDurationSec}s, but TikTok allows up to{" "}
             {info.maxVideoPostDurationSec}s for this account. Trim or replace
             before posting.
           </div>
@@ -301,7 +301,7 @@ export function TikTokPostSettings({
                 }
               >
                 {PRIVACY_LABEL[level] ?? opt}
-                {disabled ? " — branded content cannot be private" : ""}
+                {disabled ? " (branded content cannot be private)" : ""}
               </option>
             );
           })}
@@ -316,8 +316,8 @@ export function TikTokPostSettings({
             className="text-xs text-amber-400 bg-amber-500/5 border border-amber-500/40 rounded-lg p-2 mt-2"
             data-testid={`tiktok-privacy-cleared-${accountId}`}
           >
-            Privacy was cleared because branded content cannot be private —
-            choose Public, Friends, or Followers above.
+            Privacy was cleared because branded content cannot be private.
+            Choose Public, Friends, or Followers above.
           </p>
         )}
       </div>

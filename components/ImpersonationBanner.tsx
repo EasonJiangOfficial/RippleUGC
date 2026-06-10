@@ -151,7 +151,7 @@ export function ImpersonationBanner({
             <span className="font-semibold">
               {status.name ?? "member"}
             </span>{" "}
-            — read-only
+            (read-only)
           </span>
           <button
             type="button"

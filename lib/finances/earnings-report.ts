@@ -283,7 +283,7 @@ export function buildEarningsCsv(
     csvRows.push([
       anchor ? format(anchor, "yyyy-MM-dd") : "",
       quote(line.campaignName),
-      quote("Campaign view bonus (aggregate — matched on summed views)"),
+      quote("Campaign view bonus (aggregate: matched on summed views)"),
       "",
       (0).toFixed(2),
       delta.toFixed(2),

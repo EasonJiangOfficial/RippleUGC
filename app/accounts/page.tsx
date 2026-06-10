@@ -158,7 +158,7 @@ export default function AccountsPage() {
     } else if (error === "session_expired") {
       toast.error("Your session expired during Instagram login. Please log in again and retry.");
     } else if (error === "invalid_state") {
-      toast.error("Instagram login session was invalid. Please retry — the link may have expired.");
+      toast.error("Instagram login session was invalid. Please retry. The link may have expired.");
     } else if (error === "youtube_denied") {
       toast.error("YouTube authorization was denied.");
     } else if (error === "youtube_failed") {
@@ -215,9 +215,9 @@ export default function AccountsPage() {
     };
     const reasonText: Record<string, string> = {
       instagram_denied: "you cancelled the authorization",
-      instagram_failed: "the token exchange failed — check Railway logs for details",
-      session_expired: "your RippleUGC session expired during login — please try again",
-      invalid_state: "the OAuth session was invalid — please retry",
+      instagram_failed: "the token exchange failed, check Railway logs for details",
+      session_expired: "your RippleUGC session expired during login, please try again",
+      invalid_state: "the OAuth session was invalid, please retry",
     };
     // Track which signal IDs we've already shown a toast for, to prevent
     // duplicates when multiple signals fire (postMessage + storage + focus).
@@ -583,7 +583,7 @@ export default function AccountsPage() {
   // anything that isn't TIKTOK + POST_FOR_ME.
   const handleRenameTikTok = async (account: ConnectedAccount) => {
     const next = window.prompt(
-      "Enter your TikTok @handle (letters, numbers, dots, underscores — no @)",
+      "Enter your TikTok @handle (letters, numbers, dots, underscores, no @)",
       account.username,
     );
     if (next === null) return;

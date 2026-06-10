@@ -282,7 +282,7 @@ export function ConsistencyHeatmap() {
                         />
                       );
                     }
-                    const title = `${formatDateLabel(day.date)} — ${day.count} post${day.count === 1 ? "" : "s"}`;
+                    const title = `${formatDateLabel(day.date)}: ${day.count} post${day.count === 1 ? "" : "s"}`;
                     return (
                       <div
                         key={cellKey}

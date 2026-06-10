@@ -222,7 +222,7 @@ function getDemoSteps(phase: DemoPhase, phaseIndex: number) {
           element: '[data-tutorial="stat-cards"]',
           popover: {
             title: "Key Metrics at a Glance",
-            description: progressHtml("Track your scheduled posts, published content, total views, and earnings — all updated in real time."),
+            description: progressHtml("Track your scheduled posts, published content, total views, and earnings, all updated in real time."),
             side: "bottom" as const,
             align: "start" as const,
           },
@@ -273,7 +273,7 @@ function getDemoSteps(phase: DemoPhase, phaseIndex: number) {
         {
           popover: {
             title: "Campaign Details",
-            description: progressHtml("This is your campaign's command center. Everything about this campaign — accounts, videos, posts, earnings — lives here."),
+            description: progressHtml("This is your campaign's command center. Everything about this campaign (accounts, videos, posts, earnings) lives here."),
             side: "over" as const,
             align: "center" as const,
           },
@@ -291,7 +291,7 @@ function getDemoSteps(phase: DemoPhase, phaseIndex: number) {
           element: '[data-tutorial="campaign-posts"]',
           popover: {
             title: "Campaign Posts",
-            description: progressHtml("All posts for this campaign appear here with their status — scheduled, published, or failed."),
+            description: progressHtml("All posts for this campaign appear here with their status: scheduled, published, or failed."),
             side: "top" as const,
             align: "start" as const,
           },
@@ -312,7 +312,7 @@ function getDemoSteps(phase: DemoPhase, phaseIndex: number) {
         {
           popover: {
             title: "Find What's Working",
-            description: progressHtml("The Inspiration page surfaces proven content formats and the creators crushing your niche — so you never start from a blank page."),
+            description: progressHtml("The Inspiration page surfaces proven content formats and the creators crushing your niche, so you never start from a blank page."),
             side: "over" as const,
             align: "center" as const,
           },
@@ -330,7 +330,7 @@ function getDemoSteps(phase: DemoPhase, phaseIndex: number) {
           element: '[data-tutorial="inspiration-formats"]',
           popover: {
             title: "Proven Formats",
-            description: progressHtml("Each card is a content format that's trending now — with example videos to model. 'Working now' shows the niches it's hot in."),
+            description: progressHtml("Each card is a content format that's trending now, with example videos to model. 'Working now' shows the niches it's hot in."),
             side: "top" as const,
             align: "center" as const,
           },
@@ -339,7 +339,7 @@ function getDemoSteps(phase: DemoPhase, phaseIndex: number) {
           element: '[data-tutorial="inspiration-research"]',
           popover: {
             title: "Research Agent (Max)",
-            description: progressHtml("On the Max plan, ask the research agent anything — it digs through trending videos and tells you exactly what to make next."),
+            description: progressHtml("On the Max plan, ask the research agent anything. It digs through trending videos and tells you exactly what to make next."),
             side: "top" as const,
             align: "center" as const,
           },
@@ -351,7 +351,7 @@ function getDemoSteps(phase: DemoPhase, phaseIndex: number) {
         {
           popover: {
             title: "Plan Your Content",
-            description: progressHtml("The Post Planner is your content command center — a Notion-style board where every video moves through stages from idea to posted. Nothing posts during this tour!"),
+            description: progressHtml("The Post Planner is your content command center: a Notion-style board where every video moves through stages from idea to posted. Nothing posts during this tour!"),
             side: "over" as const,
             align: "center" as const,
           },
@@ -360,7 +360,7 @@ function getDemoSteps(phase: DemoPhase, phaseIndex: number) {
           element: '[data-tutorial="planner-phases"]',
           popover: {
             title: "Stages, not a calendar",
-            description: progressHtml("Every video lives in a stage — Not started, Filming, Editing, Feedback, Posted. Drag a card to move it forward as you work."),
+            description: progressHtml("Every video lives in a stage: Not started, Filming, Editing, Feedback, Posted. Drag a card to move it forward as you work."),
             side: "bottom" as const,
             align: "center" as const,
           },
@@ -369,7 +369,7 @@ function getDemoSteps(phase: DemoPhase, phaseIndex: number) {
           element: '[data-tutorial="planner-placeholder"]',
           popover: {
             title: "Daily slots, auto-filled",
-            description: progressHtml("Each morning the planner drops in empty slots matching your campaign's daily video target — so you always know how many to make. Click one to start a draft."),
+            description: progressHtml("Each morning the planner drops in empty slots matching your campaign's daily video target, so you always know how many to make. Click one to start a draft."),
             side: "bottom" as const,
             align: "start" as const,
           },
@@ -378,7 +378,7 @@ function getDemoSteps(phase: DemoPhase, phaseIndex: number) {
           element: '[data-tutorial="planner-status"]',
           popover: {
             title: "One post, every platform",
-            description: progressHtml("A row publishes to Instagram, TikTok & YouTube at once — that counts as ONE post toward your daily limit. The status chip tracks publish state."),
+            description: progressHtml("A row publishes to Instagram, TikTok & YouTube at once. That counts as ONE post toward your daily limit. The status chip tracks publish state."),
             side: "left" as const,
             align: "start" as const,
           },
@@ -387,7 +387,7 @@ function getDemoSteps(phase: DemoPhase, phaseIndex: number) {
           element: '[data-tutorial="planner-add"]',
           popover: {
             title: "Add & schedule",
-            description: progressHtml("Add a video to any stage, pick a time, and it's queued. In the real app this sends it to the publishing queue — here it's just a tour."),
+            description: progressHtml("Add a video to any stage, pick a time, and it's queued. In the real app this sends it to the publishing queue. Here it's just a tour."),
             side: "top" as const,
             align: "center" as const,
           },
@@ -399,7 +399,7 @@ function getDemoSteps(phase: DemoPhase, phaseIndex: number) {
         {
           popover: {
             title: "Track Your Earnings",
-            description: progressHtml("See exactly how much you've earned across all campaigns. Base pay plus view bonuses — automatically calculated."),
+            description: progressHtml("See exactly how much you've earned across all campaigns. Base pay plus view bonuses, automatically calculated."),
             side: "over" as const,
             align: "center" as const,
           },
@@ -417,7 +417,7 @@ function getDemoSteps(phase: DemoPhase, phaseIndex: number) {
           element: '[data-tutorial="earnings-table"]',
           popover: {
             title: "Earnings Breakdown",
-            description: progressHtml("A detailed table showing earnings per video — base pay, bonus, views, and campaign info. Export to CSV anytime."),
+            description: progressHtml("A detailed table showing earnings per video: base pay, bonus, views, and campaign info. Export to CSV anytime."),
             side: "top" as const,
             align: "start" as const,
           },
@@ -429,7 +429,7 @@ function getDemoSteps(phase: DemoPhase, phaseIndex: number) {
         {
           popover: {
             title: "Engagement Warmup Bot",
-            description: progressHtml("RippleUGC's warmup bot automatically engages with content on Instagram and TikTok before and after your posts go live — boosting your account's algorithmic reach."),
+            description: progressHtml("RippleUGC's warmup bot automatically engages with content on Instagram and TikTok before and after your posts go live, boosting your account's algorithmic reach."),
             side: "over" as const,
             align: "center" as const,
           },
@@ -438,7 +438,7 @@ function getDemoSteps(phase: DemoPhase, phaseIndex: number) {
           element: '[data-tutorial="engagement-explainer"]',
           popover: {
             title: "How It Works",
-            description: progressHtml("The bot watches videos, likes, comments, follows, and shares — mimicking real user behavior. It runs automatically around your scheduled posts to warm up the algorithm."),
+            description: progressHtml("The bot watches videos, likes, comments, follows, and shares, mimicking real user behavior. It runs automatically around your scheduled posts to warm up the algorithm."),
             side: "bottom" as const,
             align: "start" as const,
           },
@@ -456,7 +456,7 @@ function getDemoSteps(phase: DemoPhase, phaseIndex: number) {
           element: '[data-tutorial="engagement-sessions"]',
           popover: {
             title: "Session History",
-            description: progressHtml("Every warmup session is logged with detailed action counts — watches, likes, comments, follows. You can even watch recordings of each session."),
+            description: progressHtml("Every warmup session is logged with detailed action counts: watches, likes, comments, follows. You can even watch recordings of each session."),
             side: "top" as const,
             align: "start" as const,
           },
@@ -1329,7 +1329,7 @@ function InspirationView() {
   const formats = [
     {
       name: "Would You Rather",
-      desc: "Pose two contrasting options on-screen and react — viewers comment their pick. High completion + comment rate.",
+      desc: "Pose two contrasting options on-screen and react. Viewers comment their pick. High completion + comment rate.",
       working: ["Study", "Dating"],
       experimental: ["Finance"],
       thumbs: [248, 244, 119],
@@ -1352,7 +1352,7 @@ function InspirationView() {
           <h1 className="text-2xl font-bold text-themed">Inspiration</h1>
         </div>
         <p className="mt-2 text-themed-muted">
-          Proven content formats and the creators winning your niche — so you
+          Proven content formats and the creators winning your niche, so you
           always know what to make next.
         </p>
       </div>
@@ -1797,7 +1797,7 @@ function FinancesView() {
                       {e.bonus > 0 ? (
                         <span className="text-emerald-400">${e.bonus.toFixed(2)}</span>
                       ) : (
-                        <span className="text-themed-dim">&mdash;</span>
+                        <span className="text-themed-dim">-</span>
                       )}
                     </td>
                     <td className="px-4 py-3 text-right font-semibold text-themed">${e.total.toFixed(2)}</td>
@@ -1845,7 +1845,7 @@ function EngagementView() {
               <h2 className="text-base font-semibold text-themed mb-2">How Engagement Warmup Works</h2>
               <p className="text-sm text-themed-muted leading-relaxed mb-4">
                 RippleUGC&apos;s warmup bot automatically engages with content on Instagram and TikTok before and after your posts go live.
-                This mimics natural user behavior and signals to the algorithm that your account is active — boosting your reach and engagement rates.
+                This mimics natural user behavior and signals to the algorithm that your account is active, boosting your reach and engagement rates.
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {[
@@ -1986,7 +1986,7 @@ function EngagementView() {
                           <Play className="w-3 h-3" /> Watch
                         </span>
                       ) : (
-                        <span className="text-xs text-themed-dim">&mdash;</span>
+                        <span className="text-xs text-themed-dim">-</span>
                       )}
                     </td>
                     <td className="px-4 py-3 text-center">

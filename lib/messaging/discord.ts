@@ -142,7 +142,7 @@ function approvalComponents(postId: string) {
 /** The embed body shared by approval + info messages. */
 function approvalEmbed(post: ApprovalPostInfo) {
   return {
-    title: clamp(`Approval needed — ${post.campaignName}`, 256),
+    title: clamp(`Approval needed: ${post.campaignName}`, 256),
     description: clamp(post.description || "(no caption)", 4096),
     color: 0x5865f2, // Discord blurple
     fields: [
@@ -161,7 +161,7 @@ function approvalEmbed(post: ApprovalPostInfo) {
 function botAuth(botToken: string): Record<string, string> {
   if (typeof botToken !== "string" || botToken.trim().length === 0) {
     throw new DiscordConfigError(
-      "bot token is empty — connect the brand's Discord workspace first.",
+      "bot token is empty. Connect the brand's Discord workspace first.",
     );
   }
   return { Authorization: `Bot ${botToken}` };

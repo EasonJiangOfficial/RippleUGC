@@ -109,7 +109,7 @@ export default function RegisterPage() {
         const data = await res.json().catch(() => ({}) as { error?: string });
         const secs = /(\d+) seconds/.exec(data.error ?? "")?.[1];
         setResendNotice(
-          "Too many requests — please wait a moment before trying again.",
+          "Too many requests. Please wait a moment before trying again.",
         );
         setResendCooldown(secs ? Number(secs) : 60);
       } else {

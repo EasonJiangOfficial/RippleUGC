@@ -23,8 +23,8 @@ export function MessagingSettingsCard() {
 
       <p className="text-sm text-themed-muted mb-4">
         Connect Discord or Slack to review held posts where your team already
-        works. Map each creator to the channel their posts should be sent to —
-        every creator&apos;s posts stay in their own channel.
+        works. Map each creator to the channel their posts should be sent to.
+        Every creator&apos;s posts stay in their own channel.
       </p>
 
       <div className="space-y-4">

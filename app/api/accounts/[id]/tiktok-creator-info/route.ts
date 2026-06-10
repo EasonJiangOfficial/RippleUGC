@@ -80,7 +80,7 @@ export async function GET(
 
   if (!account.accessToken) {
     return NextResponse.json(
-      { error: "Account is not authenticated — please reconnect" },
+      { error: "Account is not authenticated, please reconnect" },
       { status: 400 },
     );
   }
@@ -91,7 +91,7 @@ export async function GET(
       await refreshAccountToken(account);
     } catch {
       return NextResponse.json(
-        { error: "Token refresh failed — please reconnect this account" },
+        { error: "Token refresh failed, please reconnect this account" },
         { status: 401 },
       );
     }

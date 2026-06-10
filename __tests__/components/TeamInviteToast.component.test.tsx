@@ -90,7 +90,7 @@ describe("Brand team page — invite toast", () => {
     await waitFor(() => {
       expect(
         screen.getByText(
-          "Added newcoach@example.com to the team — we've emailed them.",
+          "Added newcoach@example.com to the team. We've emailed them.",
         ),
       ).toBeInTheDocument();
     });
@@ -133,7 +133,7 @@ describe("CommunityLeadersCard — invite toast", () => {
     await waitFor(() => {
       expect(
         screen.getByText(
-          "Added newcoach@example.com to the team — we've emailed them.",
+          "Added newcoach@example.com to the team. We've emailed them.",
         ),
       ).toBeInTheDocument();
     });

@@ -410,7 +410,7 @@ export function BrandTopVideos({
           hint={
             range === "custom" && !customReady
               ? undefined
-              : "Try a wider range — top posts surface as content syncs."
+              : "Try a wider range. Top posts surface as content syncs."
           }
         />
       ) : (

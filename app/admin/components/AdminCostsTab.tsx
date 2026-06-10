@@ -364,7 +364,7 @@ export default function AdminCostsTab() {
                           <span className="text-themed-dim font-normal">/mo</span>
                         </span>
                       ) : (
-                        <span className="text-xs text-themed-dim">—</span>
+                        <span className="text-xs text-themed-dim">-</span>
                       )}
                     </div>
                   </div>

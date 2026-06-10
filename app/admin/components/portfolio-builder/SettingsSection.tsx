@@ -150,7 +150,7 @@ export default function SettingsSection() {
             />
           </div>
           <p className="text-xs text-themed-dim">
-            Admin-initiated regenerations are always unlimited — this cap only
+            Admin-initiated regenerations are always unlimited. This cap only
             applies to creator self-serve regenerations on new portfolios.
           </p>
         </div>

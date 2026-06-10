@@ -301,7 +301,7 @@ function ProjectionBySummary({
         Projected by Campaign
       </h2>
       <p className="text-xs text-themed-dim mb-4">
-        Projection — max posts × base pay for the selected period. Display only.
+        Projection: max posts × base pay for the selected period. Display only.
       </p>
       <div className="space-y-3">
         {lines.map((l) => (
@@ -470,7 +470,7 @@ export default function FinancesPage() {
       if (!res.ok) {
         toast.error(json.error || "Refresh failed");
       } else {
-        toast.success(`Views refreshed — ${json.updated} videos synced`);
+        toast.success(`Views refreshed: ${json.updated} videos synced`);
         fetchFinances();
       }
     } catch {
@@ -524,7 +524,7 @@ export default function FinancesPage() {
     if (ids.length === 0) return;
     if (ids.length > MAX_BULK_SELECTION) {
       toast.error(
-        `Can only update ${MAX_BULK_SELECTION} posts at a time — narrow your selection.`,
+        `Can only update ${MAX_BULK_SELECTION} posts at a time. Narrow your selection.`,
       );
       return;
     }
@@ -704,7 +704,7 @@ export default function FinancesPage() {
     : "All Campaigns";
 
   const selectedTimeName = timePeriod === "custom" && (customStart || customEnd)
-    ? `${customStart ? format(new Date(customStart), "MMM d") : "..."} – ${customEnd ? format(new Date(customEnd), "MMM d") : "..."}`
+    ? `${customStart ? format(new Date(customStart), "MMM d") : "..."} to ${customEnd ? format(new Date(customEnd), "MMM d") : "..."}`
     : TIME_OPTIONS.find((t) => t.value === timePeriod)?.label ?? "All Time";
   const selectedSortName = SORT_OPTIONS.find((s) => s.value === sortBy)?.label ?? "Most Recent";
 
@@ -730,15 +730,15 @@ export default function FinancesPage() {
           { label: "Total Videos", value: filteredSummary.totalVideos.toString(), icon: VideoIcon, color: "text-blue-400" },
         ]
       : [
-          { label: "Projected Earnings", value: projection ? fmtMoney(projection.totals.projected) : "—", icon: TrendingUp, color: "text-blue-400" },
+          { label: "Projected Earnings", value: projection ? fmtMoney(projection.totals.projected) : "-", icon: TrendingUp, color: "text-blue-400" },
           { label: "Current Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, color: "text-emerald-400" },
-          { label: "Max Posts", value: projection ? projection.totals.maxPosts.toLocaleString() : "—", icon: VideoIcon, color: "text-blue-400" },
+          { label: "Max Posts", value: projection ? projection.totals.maxPosts.toLocaleString() : "-", icon: VideoIcon, color: "text-blue-400" },
           {
             label: "Avg Base Pay / Post",
             value:
               projection && projection.totals.maxPosts > 0
                 ? fmtMoney(projection.totals.projected / projection.totals.maxPosts)
-                : "—",
+                : "-",
             icon: DollarSign,
             color: "text-blue-400",
           },
@@ -770,8 +770,8 @@ export default function FinancesPage() {
       {incomeView === "projected" && (
         <div className="rounded-xl glass-panel border border-blue-500/20 px-4 py-2.5 text-xs text-themed-muted">
           <span className="font-semibold text-blue-500">Projection</span>
-          {" — max posts × base pay for the selected period (bonuses/CPM excluded). "}
-          Display only — payouts always come from real posts.
+          {": max posts × base pay for the selected period (bonuses/CPM excluded). "}
+          Display only. Payouts always come from real posts.
           {projectionUnavailableHint && (
             <span className="block mt-1 text-amber-500">{projectionUnavailableHint}</span>
           )}
@@ -779,7 +779,7 @@ export default function FinancesPage() {
               the projected line over — point users at the bounded ranges. */}
           {timePeriod === "all" && projection && (
             <span className="block mt-1">
-              The projected line needs a bounded period — pick a week, month,
+              The projected line needs a bounded period. Pick a week, month,
               year, or custom range to see it on the chart.
             </span>
           )}
@@ -952,7 +952,7 @@ export default function FinancesPage() {
               aria-pressed={incomeView === opt.value}
               title={
                 opt.value === "current"
-                  ? "Actual earnings — exactly today's numbers"
+                  ? "Actual earnings: exactly today's numbers"
                   : "Max posts × base pay for the selected period (display only)"
               }
               className={`px-3 py-1.5 rounded-lg text-sm transition-colors ${
@@ -1132,7 +1132,7 @@ export default function FinancesPage() {
                           const cap = visibleIds.slice(0, MAX_BULK_SELECTION);
                           if (visibleIds.length > MAX_BULK_SELECTION) {
                             toast.error(
-                              `Max ${MAX_BULK_SELECTION} at a time — selected first ${MAX_BULK_SELECTION}`,
+                              `Max ${MAX_BULK_SELECTION} at a time, selected first ${MAX_BULK_SELECTION}`,
                             );
                           }
                           setSelectedIds((prev) => {
@@ -1233,7 +1233,7 @@ export default function FinancesPage() {
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right text-themed-muted">
-                      {isOverride ? <span className="text-themed-dim">—</span> : fmtMoney(e.basePay)}
+                      {isOverride ? <span className="text-themed-dim">-</span> : fmtMoney(e.basePay)}
                     </td>
                     <td className="px-4 py-3 text-right">
                       {isOverride ? (
@@ -1244,7 +1244,7 @@ export default function FinancesPage() {
                           {e.tier && <span className="text-xs text-themed-dim ml-1">({e.tier})</span>}
                         </span>
                       ) : (
-                        <span className="text-themed-dim">—</span>
+                        <span className="text-themed-dim">-</span>
                       )}
                     </td>
                     {/* Clickable payment amount → opens PaymentControlModal */}
@@ -1282,7 +1282,7 @@ export default function FinancesPage() {
                               rel="noopener noreferrer"
                               onClick={(ev) => ev.stopPropagation()}
                               className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs surface-secondary hover:bg-black/10 dark:hover:bg-white/10 transition-colors text-themed-muted hover:text-themed"
-                              title={`${t.platform} — @${t.username} (${fmtViews(t.viewCount ?? 0)} views)`}
+                              title={`${t.platform} @${t.username} (${fmtViews(t.viewCount ?? 0)} views)`}
                             >
                               {t.platform === "INSTAGRAM" ? (
                                 <Instagram className="w-3 h-3" />

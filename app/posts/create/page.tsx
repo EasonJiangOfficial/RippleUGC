@@ -628,7 +628,7 @@ export default function CreatePostPage() {
     );
     if (hasTikTok && !isTikTokSettingsValid(driveTiktok)) {
       toast.error(
-        "Finish the TikTok settings below — pick who can view, and if disclosure is on choose at least one content type.",
+        "Finish the TikTok settings below: pick who can view, and if disclosure is on choose at least one content type.",
       );
       return;
     }
@@ -640,7 +640,7 @@ export default function CreatePostPage() {
     );
     if (hasYouTube && driveYoutube.madeForKids === null) {
       toast.error(
-        "Finish the YouTube settings below — choose whether the videos are made for kids (required by COPPA).",
+        "Finish the YouTube settings below: choose whether the videos are made for kids (required by COPPA).",
       );
       return;
     }
@@ -1533,7 +1533,7 @@ export default function CreatePostPage() {
                   <span className="flex-shrink-0 w-6 h-6 rounded-full bg-blue-600/20 text-blue-400 text-xs font-bold flex items-center justify-center">6</span>
                   <div>
                     <span className="font-medium text-themed">Drop videos in the folder</span>
-                    {" -- whenever you add a new video, RippleUGC automatically detects it, downloads it, and schedules it at the next available time slot. Name each file what you want the caption to say — the filename becomes the post caption"}
+                    {" -- whenever you add a new video, RippleUGC automatically detects it, downloads it, and schedules it at the next available time slot. Name each file what you want the caption to say: the filename becomes the post caption"}
                   </div>
                 </li>
                 <li className="flex gap-3">
@@ -1546,7 +1546,7 @@ export default function CreatePostPage() {
               </ol>
 
               <div className="mt-5 p-3 rounded-xl bg-blue-600/5 border border-blue-600/10 text-xs text-themed-dim">
-                The caption is automatically set to the file&apos;s name from Google Drive — so name each file what you want the caption to read — along with your campaign&apos;s default hashtags.
+                The caption is automatically set to the file&apos;s name from Google Drive (so name each file what you want the caption to read) along with your campaign&apos;s default hashtags.
                 You can edit any scheduled post before it publishes.
               </div>
 

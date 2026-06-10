@@ -142,7 +142,7 @@ export async function POST(req: NextRequest, { params }: Params) {
   if (!limit.allowed) {
     return NextResponse.json(
       {
-        error: `You've hit the transcription limit — try again in ${Math.ceil(
+        error: `You've hit the transcription limit. Try again in ${Math.ceil(
           limit.retryAfterSec / 60,
         )} min.`,
         retryAfterSec: limit.retryAfterSec,
@@ -158,7 +158,7 @@ export async function POST(req: NextRequest, { params }: Params) {
   const reservation = await reserveDailyAsrBudget(post.video.durationSec ?? 0);
   if (!reservation.allowed) {
     return NextResponse.json(
-      { error: "Daily transcription budget reached — try again tomorrow." },
+      { error: "Daily transcription budget reached. Try again tomorrow." },
       { status: 429 },
     );
   }
@@ -170,7 +170,7 @@ export async function POST(req: NextRequest, { params }: Params) {
     // the budget minutes: nothing was transcribed.
     await reservation.release();
     return NextResponse.json(
-      { error: "Transcription failed — the video may have no speech, or the service is busy. Try again." },
+      { error: "Transcription failed: the video may have no speech, or the service is busy. Try again." },
       { status: 502 },
     );
   }

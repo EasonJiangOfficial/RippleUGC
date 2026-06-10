@@ -284,7 +284,7 @@ export function friendlyPhaseSummary(
       // re-run automatically.
       return {
         title: "Waiting for capacity",
-        body: "We've hit today's generation cap. Your portfolio will start automatically when capacity is available — no action needed.",
+        body: "We've hit today's generation cap. Your portfolio will start automatically when capacity is available, no action needed.",
       };
     case "SKIPPED":
       // Stale-enqueue no-op — the portfolio row was deleted or the job

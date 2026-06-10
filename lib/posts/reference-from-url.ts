@@ -146,7 +146,7 @@ export async function resolvePublicCreatorVideoFromUrl(
   const parsed = parseVideoUrl(rawUrl);
   if (!parsed) {
     throw new InvalidReferenceUrlError(
-      "Unrecognized video URL — paste a TikTok, Instagram, or YouTube link.",
+      "Unrecognized video URL. Paste a TikTok, Instagram, or YouTube link.",
     );
   }
 

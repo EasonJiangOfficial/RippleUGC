@@ -167,7 +167,7 @@ export default function PricingDecidePage() {
   ];
 
   const CARD_TAGLINE: Record<"free" | "pro" | "max", string> = {
-    free: "Essentials only — no inspiration or research agent.",
+    free: "Essentials only: no inspiration or research agent.",
     pro: "For creators scaling real output.",
     max: "Maximum reach & the AI research agent.",
   };
@@ -203,7 +203,7 @@ export default function PricingDecidePage() {
           </p>
           <p className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-amber-600 dark:text-amber-400">
             <Zap className="w-3 h-3" />
-            Early bird pricing — lock in today&apos;s rates before they go up.
+            Early bird pricing: lock in today&apos;s rates before they go up.
           </p>
           <EarlyBirdSpotsLeft variant="themed" className="mt-1.5" />
         </motion.div>

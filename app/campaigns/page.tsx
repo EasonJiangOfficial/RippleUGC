@@ -516,7 +516,7 @@ export default function CampaignsPage() {
             disabled={atCampaignLimit}
             title={
               atCampaignLimit
-                ? "Campaign limit reached — upgrade your plan to add more"
+                ? "Campaign limit reached. Upgrade your plan to add more"
                 : undefined
             }
           >

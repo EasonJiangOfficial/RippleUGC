@@ -130,7 +130,7 @@ export async function PUT(req: NextRequest) {
   const parsed = putSchema.safeParse(json);
   if (!parsed.success) {
     return NextResponse.json(
-      { error: "year (2000–2100), month (1–12), and downloads (≥0) are required" },
+      { error: "year (2000 to 2100), month (1 to 12), and downloads (≥0) are required" },
       { status: 400 },
     );
   }

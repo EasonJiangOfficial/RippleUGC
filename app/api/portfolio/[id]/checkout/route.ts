@@ -68,7 +68,7 @@ export async function POST(
       data: { status: "PAID", takenDownAt: null, purgeAfter: null },
     });
     return NextResponse.json(
-      { error: "Your plan includes a portfolio for free — no payment needed.", entitled: true },
+      { error: "Your plan includes a portfolio for free, no payment needed.", entitled: true },
       { status: 409 },
     );
   }
