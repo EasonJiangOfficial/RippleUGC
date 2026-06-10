@@ -469,7 +469,10 @@ async function alignWithCampaignAggregate(
 ): Promise<PayoutBreakdown> {
   if (perPost.isManualOverride) return perPost;
   const rows = await prisma.platformPost.findMany({
-    where: { connectedAccount: { campaignId } },
+    // disconnectedAt: null — the dashboard/finances/pay-cycle aggregates only
+    // count posts on currently-connected accounts; a disconnected account's
+    // old videos must not skew this post's bonus attribution either.
+    where: { connectedAccount: { campaignId, disconnectedAt: null } },
     select: {
       id: true,
       viewCount: true,
