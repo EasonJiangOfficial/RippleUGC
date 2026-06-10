@@ -6,10 +6,16 @@
  * Scans ALL creators with at least one connected account (role CREATOR, no
  * org scoping) using the community-style lens: posts across all their
  * accounts, no campaign filter, marked-irrelevant kept. Reuses the PURE
- * trend evaluator (lib/alerts/creator-trends) and keeps ONLY the decline
- * alert types; when at least one decline fired, the creator gets ONE
- * motivational coaching email per calendar week via the outbox messageKey
- * `creator-performance:{userId}:{ISO week}`.
+ * trend evaluator (lib/alerts/creator-trends) in BOTH directions: decline
+ * types get the coaching tone, win types (MOMENTUM_SURGE, ENGAGEMENT_SURGE,
+ * BREAKOUT_POST, CONSISTENCY_MILESTONE) get the celebration tone, and a
+ * mixed week sends ONE email leading with the wins. When at least one type
+ * fired, the creator gets ONE motivational email per calendar week via the
+ * outbox messageKey `creator-performance:{userId}:{ISO week}`.
+ *
+ * Video card: win weeks show the surging/breakout post (the breakout post
+ * by id when BREAKOUT_POST fired, otherwise the top recent-window post);
+ * decline-only weeks keep the creator's latest post.
  *
  * Opt-out: `User.emailOnPerformance` (Settings toggle) is honored BEFORE any
  * evaluation work; suppressed/bounced recipients are additionally blocked by
@@ -29,15 +35,20 @@ import { enqueueEmail } from "@/lib/email/outbox";
 import {
   buildCreatorPerformanceEmail,
   isPerformanceDeclineType,
+  isPerformanceWinType,
   isoWeekLabel,
   type PerformanceDecline,
+  type PerformanceWin,
 } from "@/lib/email/creator-performance";
 import {
   computeCreatorAggregates,
   evaluateCreatorTrends,
   utcDaysAgo,
 } from "@/lib/alerts/creator-trends/evaluate";
-import type { TrendPostInput } from "@/lib/alerts/creator-trends/types";
+import type {
+  CandidateAlert,
+  TrendPostInput,
+} from "@/lib/alerts/creator-trends/types";
 
 /** Same scan horizon as the trend cron — deepest window is utcDaysAgo(34). */
 const SCAN_DAYS_AGO = 34;
@@ -62,23 +73,28 @@ interface CreatorRow {
   emailOnPerformance: boolean;
 }
 
-/** Latest-post lookup for the email's video card. Fail-soft to null. */
-async function loadLatestPostCard(creatorId: string): Promise<{
+interface PostCard {
   caption: string | null;
   thumbnailUrl: string | null;
   platform: string;
   viewCount: number;
-} | null> {
-  const post = await prisma.platformPost.findFirst({
-    where: { connectedAccount: { userId: creatorId, disconnectedAt: null } },
-    orderBy: { postedAt: "desc" },
-    select: {
-      caption: true,
-      mediaUrl: true,
-      platform: true,
-      viewCount: true,
-    },
-  });
+}
+
+const POST_CARD_SELECT = {
+  caption: true,
+  mediaUrl: true,
+  platform: true,
+  viewCount: true,
+} as const;
+
+function toPostCard(
+  post: {
+    caption: string | null;
+    mediaUrl: string | null;
+    platform: string;
+    viewCount: number;
+  } | null,
+): PostCard | null {
   if (!post) return null;
   return {
     caption: post.caption,
@@ -86,6 +102,58 @@ async function loadLatestPostCard(creatorId: string): Promise<{
     platform: post.platform,
     viewCount: post.viewCount,
   };
+}
+
+/** Latest-post lookup for the email's video card. Fail-soft to null. */
+async function loadLatestPostCard(creatorId: string): Promise<PostCard | null> {
+  const post = await prisma.platformPost.findFirst({
+    where: { connectedAccount: { userId: creatorId, disconnectedAt: null } },
+    orderBy: { postedAt: "desc" },
+    select: POST_CARD_SELECT,
+  });
+  return toPostCard(post);
+}
+
+/** By-id lookup for the win weeks' surging/breakout post card. */
+async function loadPostCardById(postId: string): Promise<PostCard | null> {
+  const post = await prisma.platformPost.findFirst({
+    where: { id: postId },
+    select: POST_CARD_SELECT,
+  });
+  return toPostCard(post);
+}
+
+/**
+ * Pick the post id whose card headlines a WIN week:
+ *  - BREAKOUT_POST fired: the breakout post itself (highest `postViews` when
+ *    several broke out at once) — the win IS that post,
+ *  - otherwise (surge/streak wins): the top recent-window post by views,
+ * Pure (exported for tests). Null when no recent post exists; the caller
+ * falls back to the latest-post card.
+ */
+export function pickWinPostId(
+  winCandidates: ReadonlyArray<Pick<CandidateAlert, "alertType" | "context">>,
+  posts: readonly TrendPostInput[],
+  now: Date,
+): string | null {
+  const breakouts = winCandidates.filter(
+    (c) => c.alertType === "BREAKOUT_POST",
+  );
+  if (breakouts.length > 0) {
+    const best = breakouts.reduce((a, b) =>
+      Number(b.context.postViews ?? 0) > Number(a.context.postViews ?? 0)
+        ? b
+        : a,
+    );
+    if (typeof best.context.postId === "string") return best.context.postId;
+  }
+  const recentCutoff = utcDaysAgo(6, now);
+  let top: TrendPostInput | null = null;
+  for (const p of posts) {
+    if (p.postedAt < recentCutoff) continue;
+    if (!top || (p.viewCount ?? 0) > (top.viewCount ?? 0)) top = p;
+  }
+  return top?.postId ?? null;
 }
 
 /**
@@ -169,31 +237,44 @@ async function processBatch(
     postsByCreator.set(creatorId, list);
   }
 
-  // Per-creator: evaluate, filter to declines, email. Fail-soft per creator.
+  // Per-creator: evaluate, split into wins + declines, email. Fail-soft per
+  // creator. ONE email per week regardless of mix (wins lead in the body).
   for (const creator of sendable) {
     try {
+      const creatorPosts = postsByCreator.get(creator.id) ?? [];
       const agg = computeCreatorAggregates(
         creator.id,
-        postsByCreator.get(creator.id) ?? [],
+        creatorPosts,
         lifetimeByCreator.get(creator.id) ?? {
           lifetimeVideos: 0,
           lastPostedAt: null,
         },
         now,
       );
-      const declines: PerformanceDecline[] = evaluateCreatorTrends(
-        agg,
-        undefined,
-        now,
-      )
+      const candidates = evaluateCreatorTrends(agg, undefined, now);
+      const declines: PerformanceDecline[] = candidates
         .map((c) => c.alertType)
         .filter(isPerformanceDeclineType)
         .map((alertType) => ({ alertType }));
-      if (declines.length === 0) continue;
+      const winCandidates = candidates.filter((c) =>
+        isPerformanceWinType(c.alertType),
+      );
+      const wins: PerformanceWin[] = winCandidates
+        .map((c) => c.alertType)
+        .filter(isPerformanceWinType)
+        .map((alertType) => ({ alertType }));
+      if (wins.length === 0 && declines.length === 0) continue;
 
-      const videoCard = await loadLatestPostCard(creator.id);
+      // Win weeks headline the surging/breakout post; decline-only weeks
+      // keep the latest post.
+      const winPostId =
+        wins.length > 0 ? pickWinPostId(winCandidates, creatorPosts, now) : null;
+      const videoCard = winPostId
+        ? await loadPostCardById(winPostId)
+        : await loadLatestPostCard(creator.id);
       const { subject, html } = buildCreatorPerformanceEmail({
         creatorName: creator.name,
+        wins,
         declines,
         stats: {
           recentViews: agg.recentViews,

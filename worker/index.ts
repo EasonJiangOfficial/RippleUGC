@@ -2019,12 +2019,14 @@ cron.schedule("30 5 * * *", () => {
 });
 
 // ─── Creator performance check-in emails — runs daily at 06:15 UTC ──────────
-// Re-evaluates the pure decline trend rules for EVERY creator with an active
+// Re-evaluates the pure trend rules for EVERY creator with an active
 // connected account (community-style lens, no org scoping) and sends the
-// weekly motivational check-in email when at least one decline fired. One
-// email per creator per ISO week (outbox messageKey), so daily re-runs after
-// the first send of the week are no-ops. 06:15 runs after the 05:30 trend
-// cron so both read the same UTC-day windows.
+// weekly motivational check-in email when at least one type fired in either
+// direction: wins get the celebration tone, declines the coaching tone, and
+// a mixed week sends ONE email leading with the wins. One email per creator
+// per ISO week (outbox messageKey), so daily re-runs after the first send of
+// the week are no-ops. 06:15 runs after the 05:30 trend cron so both read
+// the same UTC-day windows.
 
 cron.schedule("15 6 * * *", () => {
   // 15 min TTL — full creator sweep; well under the daily cadence.

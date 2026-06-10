@@ -1,11 +1,15 @@
 /**
  * Tests for the weekly creator performance check-in cron body:
  *  - a decline creator gets ONE coaching email with the weekly messageKey,
+ *  - a WIN creator gets ONE celebration email with the SAME weekly key
+ *    shape, and the video card targets the surging/breakout post by id,
+ *  - a MIXED week (wins + declines) sends ONE email leading with the wins,
  *  - the messageKey is deterministic within an ISO week (outbox dedupe) and
  *    rolls over across weeks,
- *  - no email when nothing declined (surge-only creators stay quiet),
+ *  - no email when NOTHING fired (quiet creators stay quiet),
  *  - the `emailOnPerformance` opt-out short-circuits BEFORE any scan work,
- *  - enqueue failures are fail-soft per creator (the rest still send).
+ *  - enqueue failures are fail-soft per creator (the rest still send),
+ *  - `pickWinPostId` priority: breakout post first, else top recent post.
  *
  * Mock hygiene (per the trend-cron test learnings): vi.clearAllMocks does
  * NOT drain mockResolvedValueOnce queues, so the per-describe helpers fully
@@ -26,7 +30,10 @@ vi.mock("@/lib/alerts/record", () => ({ recordAlert: mockRecordAlert }));
 const mockEnqueueEmail = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/email/outbox", () => ({ enqueueEmail: mockEnqueueEmail }));
 
-import { runCreatorPerformanceEmails } from "@/worker/creator-performance-emails";
+import {
+  pickWinPostId,
+  runCreatorPerformanceEmails,
+} from "@/worker/creator-performance-emails";
 import { utcDaysAgo } from "@/lib/alerts/creator-trends/evaluate";
 
 const NOW = new Date("2026-06-10T06:15:00.000Z"); // ISO week 2026-W24
@@ -41,15 +48,59 @@ interface CreatorFixture {
   email: string | null;
   name?: string | null;
   emailOnPerformance?: boolean;
-  /** "decline" → momentum decline fires; "surge" → wins only, no email. */
-  shape: "decline" | "surge";
+  /**
+   * "decline"  → MOMENTUM_DECLINE + AVG_VIEWS_DECLINE (1,000 → 100 views),
+   * "surge"    → MOMENTUM_SURGE only (50 → 100 views),
+   * "quiet"    → nothing fires (100 → 90 views),
+   * "mixed"    → MOMENTUM_SURGE + CADENCE_COLLAPSE (3 small prior posts →
+   *              1 big recent post),
+   * "breakout" → BREAKOUT_POST + MOMENTUM_SURGE (5 lifetime posts, the
+   *              recent post at 25x the prior one).
+   */
+  shape: "decline" | "surge" | "quiet" | "mixed" | "breakout";
 }
 
-/**
- * FULL reset + fixture queueing for a set of creators. Decline creators get
- * prior-week 1,000 views vs recent-week 100 (MOMENTUM_DECLINE +
- * AVG_VIEWS_DECLINE); surge creators get 50 → 100 (MOMENTUM_SURGE only).
- */
+function postsFor(c: CreatorFixture, now: Date) {
+  const post = (id: string, viewCount: number, daysAgo: number) => ({
+    id,
+    viewCount,
+    likeCount: 0,
+    commentCount: 0,
+    postedAt: at(daysAgo, now),
+    connectedAccount: { userId: c.id },
+  });
+  switch (c.shape) {
+    case "decline":
+      return [
+        post(`post-prior-${c.id}`, 1_000, 8),
+        post(`post-recent-${c.id}`, 100, 1),
+      ];
+    case "surge":
+      return [
+        post(`post-prior-${c.id}`, 50, 8),
+        post(`post-recent-${c.id}`, 100, 1),
+      ];
+    case "quiet":
+      return [
+        post(`post-prior-${c.id}`, 100, 8),
+        post(`post-recent-${c.id}`, 90, 1),
+      ];
+    case "mixed":
+      return [
+        post(`post-prior-${c.id}-1`, 20, 8),
+        post(`post-prior-${c.id}-2`, 20, 9),
+        post(`post-prior-${c.id}-3`, 20, 10),
+        post(`post-recent-${c.id}`, 200, 1),
+      ];
+    case "breakout":
+      return [
+        post(`post-prior-${c.id}`, 200, 8),
+        post(`post-recent-${c.id}`, 5_000, 1),
+      ];
+  }
+}
+
+/** FULL reset + fixture queueing for a set of creators (see shape map above). */
 function stubCreators(creators: CreatorFixture[], now: Date = NOW) {
   mockPrisma.user.findMany.mockReset();
   mockPrisma.connectedAccount.findMany.mockReset();
@@ -73,29 +124,14 @@ function stubCreators(creators: CreatorFixture[], now: Date = NOW) {
     creators.map((c) => ({ id: `acc-${c.id}`, userId: c.id })),
   );
   mockPrisma.platformPost.findMany.mockResolvedValue(
-    creators.flatMap((c) => [
-      {
-        id: `post-prior-${c.id}`,
-        viewCount: c.shape === "decline" ? 1_000 : 50,
-        likeCount: 0,
-        commentCount: 0,
-        postedAt: at(8, now),
-        connectedAccount: { userId: c.id },
-      },
-      {
-        id: `post-recent-${c.id}`,
-        viewCount: 100,
-        likeCount: 0,
-        commentCount: 0,
-        postedAt: at(1, now),
-        connectedAccount: { userId: c.id },
-      },
-    ]),
+    creators.flatMap((c) => postsFor(c, now)),
   );
   mockPrisma.platformPost.groupBy.mockResolvedValue(
     creators.map((c) => ({
       connectedAccountId: `acc-${c.id}`,
-      _count: { _all: 4 },
+      // BREAKOUT_POST needs >= 5 lifetime videos; everyone else stays at 4
+      // so the breakout rule cannot leak into the other shapes.
+      _count: { _all: c.shape === "breakout" ? 5 : 4 },
       _max: { postedAt: at(1, now) },
     })),
   );
@@ -134,6 +170,11 @@ describe("runCreatorPerformanceEmails · decline creators", () => {
     );
     expect(arg.html).toContain("Latest reel"); // the video card made it in
     expect(arg.html).toContain("Views dipped"); // momentum coaching chip
+    expect(arg.html).toContain("This week's game plan"); // coaching tone kept
+    expect(arg.html).not.toContain("Keep it going"); // no win section
+    // Decline-only weeks keep the LATEST-post card lookup (orderBy, not id).
+    const cardArg = mockPrisma.platformPost.findFirst.mock.calls[0][0];
+    expect(cardArg.orderBy).toEqual({ postedAt: "desc" });
   });
 
   it("keys the SAME messageKey across re-runs within the ISO week (outbox dedupes)", async () => {
@@ -171,16 +212,137 @@ describe("runCreatorPerformanceEmails · decline creators", () => {
   });
 });
 
-describe("runCreatorPerformanceEmails · quiet paths", () => {
-  it("sends NOTHING when no decline fired (surge-only creator)", async () => {
+describe("runCreatorPerformanceEmails · win + mixed weeks", () => {
+  it("celebrates a win-only week with the SAME weekly messageKey shape", async () => {
     stubCreators([
-      { id: "creator-b", email: "b@x.com", shape: "surge" },
+      { id: "creator-b", email: "b@x.com", name: "Bea", shape: "surge" },
+    ]);
+    const summary = await runCreatorPerformanceEmails(NOW);
+
+    expect(summary).toMatchObject({ creators: 1, emailed: 1, errors: 0 });
+    expect(mockEnqueueEmail).toHaveBeenCalledTimes(1);
+    const arg = mockEnqueueEmail.mock.calls[0][0];
+    expect(arg.messageKey).toBe("creator-performance:creator-b:2026-W24");
+    expect(arg.subject).toBe("You're on a roll: big wins this week");
+    expect(arg.html).toContain("Views surging"); // momentum surge chip
+    expect(arg.html).toContain("Keep it going"); // win motivation section
+    expect(arg.html).not.toContain("tighten up"); // no decline section
+    // Win weeks load the surging post BY ID (the top recent-window post).
+    const cardArg = mockPrisma.platformPost.findFirst.mock.calls[0][0];
+    expect(cardArg.where).toEqual({ id: "post-recent-creator-b" });
+  });
+
+  it("targets the breakout post's card when BREAKOUT_POST fired", async () => {
+    stubCreators([
+      { id: "creator-b", email: "b@x.com", shape: "breakout" },
+    ]);
+    const summary = await runCreatorPerformanceEmails(NOW);
+
+    expect(summary.emailed).toBe(1);
+    const arg = mockEnqueueEmail.mock.calls[0][0];
+    expect(arg.html).toContain("Breakout post"); // breakout chip rendered
+    expect(arg.html).toContain("Views surging"); // surge co-fired
+    const cardArg = mockPrisma.platformPost.findFirst.mock.calls[0][0];
+    expect(cardArg.where).toEqual({ id: "post-recent-creator-b" });
+  });
+
+  it("a MIXED week sends ONE email leading with the wins", async () => {
+    stubCreators([
+      { id: "creator-m", email: "m@x.com", name: "Max", shape: "mixed" },
+    ]);
+    const summary = await runCreatorPerformanceEmails(NOW);
+
+    expect(summary).toMatchObject({ creators: 1, emailed: 1, errors: 0 });
+    expect(mockEnqueueEmail).toHaveBeenCalledTimes(1); // never two emails
+    const arg = mockEnqueueEmail.mock.calls[0][0];
+    expect(arg.messageKey).toBe("creator-performance:creator-m:2026-W24");
+    expect(arg.subject).toBe(
+      "Big wins this week, plus one thing to tighten up",
+    );
+    // Wins lead, the decline section trails.
+    const winIdx = arg.html.indexOf("Views surging");
+    const declineIdx = arg.html.indexOf("Posting slowed down");
+    expect(winIdx).toBeGreaterThan(-1);
+    expect(declineIdx).toBeGreaterThan(-1);
+    expect(winIdx).toBeLessThan(declineIdx);
+    expect(arg.html).toContain("One thing to tighten up");
+  });
+});
+
+describe("pickWinPostId", () => {
+  const post = (postId: string, viewCount: number, daysAgo: number) => ({
+    postId,
+    viewCount,
+    likeCount: 0,
+    commentCount: 0,
+    postedAt: at(daysAgo),
+  });
+
+  it("prefers the breakout post even over a higher-view recent post", () => {
+    const id = pickWinPostId(
+      [
+        {
+          alertType: "BREAKOUT_POST",
+          context: { postId: "p-breakout", postViews: 900 },
+        },
+      ],
+      [post("p-top", 5_000, 1), post("p-breakout", 900, 2)],
+      NOW,
+    );
+    expect(id).toBe("p-breakout");
+  });
+
+  it("picks the HIGHEST-views breakout when several fired", () => {
+    const id = pickWinPostId(
+      [
+        {
+          alertType: "BREAKOUT_POST",
+          context: { postId: "p-small", postViews: 900 },
+        },
+        {
+          alertType: "BREAKOUT_POST",
+          context: { postId: "p-big", postViews: 4_000 },
+        },
+      ],
+      [],
+      NOW,
+    );
+    expect(id).toBe("p-big");
+  });
+
+  it("falls back to the top RECENT-window post (prior-window posts ignored)", () => {
+    const id = pickWinPostId(
+      [{ alertType: "MOMENTUM_SURGE", context: {} }],
+      [
+        post("p-prior-huge", 9_000, 8), // outside the recent 7d window
+        post("p-recent-small", 100, 3),
+        post("p-recent-top", 400, 1),
+      ],
+      NOW,
+    );
+    expect(id).toBe("p-recent-top");
+  });
+
+  it("returns null when no recent post exists", () => {
+    const id = pickWinPostId(
+      [{ alertType: "CONSISTENCY_MILESTONE", context: {} }],
+      [post("p-prior", 100, 10)],
+      NOW,
+    );
+    expect(id).toBeNull();
+  });
+});
+
+describe("runCreatorPerformanceEmails · quiet paths", () => {
+  it("sends NOTHING when nothing fired (quiet creator)", async () => {
+    stubCreators([
+      { id: "creator-q", email: "q@x.com", shape: "quiet" },
     ]);
     const summary = await runCreatorPerformanceEmails(NOW);
 
     expect(summary.emailed).toBe(0);
     expect(mockEnqueueEmail).not.toHaveBeenCalled();
-    // No declines → the video-card lookup never runs either.
+    // Nothing fired → the video-card lookup never runs either.
     expect(mockPrisma.platformPost.findFirst).not.toHaveBeenCalled();
   });
 
@@ -213,7 +375,7 @@ describe("runCreatorPerformanceEmails · fail-soft", () => {
   it("an enqueue failure never blocks the other creators", async () => {
     stubCreators([
       { id: "creator-a", email: "a@x.com", shape: "decline" },
-      { id: "creator-c", email: "c@x.com", shape: "decline" },
+      { id: "creator-c", email: "c@x.com", shape: "surge" },
     ]);
     mockEnqueueEmail
       .mockRejectedValueOnce(new Error("outbox exploded"))

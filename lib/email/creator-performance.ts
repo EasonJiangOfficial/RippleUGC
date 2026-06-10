@@ -1,18 +1,27 @@
 /**
  * Weekly creator performance check-in email — sent BY the 06:15 UTC
- * `worker/creator-performance-emails.ts` cron when at least one DECLINE
- * trend rule (lib/alerts/creator-trends) fired for the creator. One email
- * per creator per ISO week via the outbox messageKey
+ * `worker/creator-performance-emails.ts` cron when at least one trend rule
+ * (lib/alerts/creator-trends) fired for the creator, in EITHER direction:
+ *  - decline-only weeks (MOMENTUM_DECLINE, AVG_VIEWS_DECLINE,
+ *    CADENCE_COLLAPSE, GOING_DORMANT, ENGAGEMENT_DECLINE) keep the coaching
+ *    tone,
+ *  - win-only weeks (MOMENTUM_SURGE, ENGAGEMENT_SURGE, BREAKOUT_POST,
+ *    CONSISTENCY_MILESTONE) are pure celebration: green/up graphics, the
+ *    surging or breakout post's video card, keep-it-going motivation,
+ *  - mixed weeks send ONE email leading with the wins, then a single
+ *    "one thing to tighten up" section for the declines.
+ * Always one email per creator per ISO week via the outbox messageKey
  * `creator-performance:{userId}:{isoWeekLabel}`.
  *
- * This is a MOTIVATIONAL coaching email, not an alert dump: encouraging
- * subject, big week-over-week delta numbers, simple table-based comparison
- * bars (email-safe HTML only), the creator's latest post as a video card,
- * and per-decline coaching copy with concrete next actions.
+ * This is a MOTIVATIONAL email, not an alert dump: encouraging subjects, big
+ * week-over-week delta numbers, simple table-based comparison bars
+ * (email-safe HTML only), the creator's standout (win weeks) or latest
+ * (decline weeks) post as a video card, and per-type copy with concrete
+ * next actions.
  *
  * Copy rule (owner mandate): NO em dashes or en dashes anywhere. The trend
  * catalog's stored alert copy uses them, so this module writes its OWN
- * creator-facing coaching copy instead of reusing `buildAlertCopy`.
+ * creator-facing copy instead of reusing `buildAlertCopy`.
  *
  * Money-free by construction: views and post counts only.
  */
@@ -49,6 +58,22 @@ export function isPerformanceDeclineType(
   type: string,
 ): type is PerformanceDeclineType {
   return (PERFORMANCE_DECLINE_TYPES as readonly string[]).includes(type);
+}
+
+/** The win-side trend alert types this email celebrates. */
+export const PERFORMANCE_WIN_TYPES = [
+  "MOMENTUM_SURGE",
+  "ENGAGEMENT_SURGE",
+  "BREAKOUT_POST",
+  "CONSISTENCY_MILESTONE",
+] as const;
+
+export type PerformanceWinType = (typeof PERFORMANCE_WIN_TYPES)[number];
+
+export function isPerformanceWinType(
+  type: string,
+): type is PerformanceWinType {
+  return (PERFORMANCE_WIN_TYPES as readonly string[]).includes(type);
 }
 
 /**
@@ -97,9 +122,37 @@ const DECLINE_COACHING: Record<PerformanceDeclineType, string> = {
     "Views are landing but fewer people are liking and commenting, which is a hook and prompt problem, not a you problem. End your next post with one direct question your viewers can answer in a comment, and reply to the first few comments quickly. Conversation trains the algorithm to push you further.",
 };
 
+/** Short human label per win type, used on the celebration section chips. */
+const WIN_LABEL: Record<PerformanceWinType, string> = {
+  MOMENTUM_SURGE: "Views surging",
+  ENGAGEMENT_SURGE: "Engagement climbing",
+  BREAKOUT_POST: "Breakout post",
+  CONSISTENCY_MILESTONE: "Posting streak",
+};
+
+/**
+ * Per-win keep-it-going copy: 2 to 3 sentences each, concrete "double down"
+ * advice, pure celebration. NO em dashes or en dashes.
+ */
+const WIN_MOTIVATION: Record<PerformanceWinType, string> = {
+  MOMENTUM_SURGE:
+    "Your views jumped big this week, and momentum like this is earned, not lucky. Double down on the exact format, topic, and posting time behind the spike, and ship two more posts in that style while the algorithm is pushing you. Riding a hot streak beats starting a new one.",
+  ENGAGEMENT_SURGE:
+    "More of your viewers are liking and commenting, which means your hooks and prompts are landing. Double down on the call to action that sparked the conversation, and reply to comments fast to keep the thread alive. An engaged audience is the strongest signal you can send the algorithm.",
+  BREAKOUT_POST:
+    "One of your posts broke way past your usual numbers, and breakouts are a recipe, not an accident. Study the hook, the topic, and the format that made it pop, then film a direct follow up while new viewers are still arriving. A fast sequel is the easiest win in content.",
+  CONSISTENCY_MILESTONE:
+    "You posted every single day for a week straight, and consistency like that compounds. Protect the streak: keep two or three ready to post clips on deck so a busy day never breaks the chain. Showing up daily is how accounts go from steady to unstoppable.",
+};
+
 /** One fired decline, already filtered to the decline-side types. */
 export interface PerformanceDecline {
   alertType: PerformanceDeclineType;
+}
+
+/** One fired win, already filtered to the win-side types. */
+export interface PerformanceWin {
+  alertType: PerformanceWinType;
 }
 
 /** Week-over-week aggregates rendered as the "graphics" block. */
@@ -112,9 +165,15 @@ export interface PerformanceWeekStats {
 
 export interface CreatorPerformanceEmailInput {
   creatorName: string | null;
+  /** Fired win types (celebrated first). Empty on decline-only weeks. */
+  wins: PerformanceWin[];
+  /** Fired decline types (coached after wins). Empty on win-only weeks. */
   declines: PerformanceDecline[];
   stats: PerformanceWeekStats;
-  /** Latest post card; null when the creator has no posts to show. */
+  /**
+   * Post card: the surging/breakout post on win weeks, otherwise the latest
+   * post; null when the creator has no posts to show.
+   */
   videoCard: EmailVideoCardInput | null;
 }
 
@@ -163,29 +222,66 @@ function coachingSection(type: PerformanceDeclineType): string {
   return `<div style="margin:14px 0 0;"><span style="display:inline-block;padding:3px 10px;border-radius:999px;background:#fef3c7;border:1px solid #fde68a;color:${EMAIL_BRAND.warning};font-size:11px;font-weight:700;letter-spacing:0.4px;">${DECLINE_LABEL[type]}</span><p style="margin:8px 0 0;color:${EMAIL_BRAND.body};font-size:14px;line-height:1.55;">${DECLINE_COACHING[type]}</p></div>`;
 }
 
+/** Green chip + keep-it-going paragraph for one fired win type. */
+function winSection(type: PerformanceWinType): string {
+  return `<div style="margin:14px 0 0;"><span style="display:inline-block;padding:3px 10px;border-radius:999px;background:#d1fae5;border:1px solid #a7f3d0;color:${EMAIL_BRAND.success};font-size:11px;font-weight:700;letter-spacing:0.4px;">${WIN_LABEL[type]}</span><p style="margin:8px 0 0;color:${EMAIL_BRAND.body};font-size:14px;line-height:1.55;">${WIN_MOTIVATION[type]}</p></div>`;
+}
+
+/** Small uppercase section label (card / wins / declines blocks). */
+function sectionLabel(text: string): string {
+  return `<p style="margin:20px 0 0;color:${EMAIL_BRAND.faint};font-size:12px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;">${text}</p>`;
+}
+
 /**
- * Build the weekly check-in subject + HTML. Caller guarantees
- * `declines.length > 0` (no-decline creators never reach the template).
+ * Build the weekly check-in subject + HTML. Caller guarantees at least one
+ * win or decline fired (quiet creators never reach the template). Three
+ * tones share one shell:
+ *  - win-only: pure celebration (green chips, keep-it-going motivation),
+ *  - decline-only: the original coaching tone, unchanged,
+ *  - mixed: ONE email leading with the wins, then a single "one thing to
+ *    tighten up" section for the declines.
  */
 export function buildCreatorPerformanceEmail(
   input: CreatorPerformanceEmailInput,
 ): { subject: string; html: string } {
-  const subject = "Your weekly performance check-in: time to bounce back";
-
   const firstName = (input.creatorName ?? "").trim().split(/\s+/)[0] || null;
   const greetingName = firstName ? escapeHtml(firstName) : "there";
 
   // De-duplicate types defensively, preserving first-seen order.
-  const types = [...new Set(input.declines.map((d) => d.alertType))].filter(
-    isPerformanceDeclineType,
+  const winTypes = [...new Set(input.wins.map((w) => w.alertType))].filter(
+    isPerformanceWinType,
   );
+  const declineTypes = [
+    ...new Set(input.declines.map((d) => d.alertType)),
+  ].filter(isPerformanceDeclineType);
+  const hasWins = winTypes.length > 0;
+  const hasDeclines = declineTypes.length > 0;
+
+  const subject =
+    hasWins && hasDeclines
+      ? "Big wins this week, plus one thing to tighten up"
+      : hasWins
+        ? "You're on a roll: big wins this week"
+        : "Your weekly performance check-in: time to bounce back";
+
+  const heading =
+    hasWins && hasDeclines
+      ? "Wins first, then one fix"
+      : hasWins
+        ? "You're on a roll"
+        : "Your weekly check-in";
+
+  const greeting =
+    hasWins && hasDeclines
+      ? `Hey ${greetingName}, you put real wins on the board this week, so let us start there. There is also one thing to tighten up, and it is a quick fix. Momentum first, polish second.`
+      : hasWins
+        ? `Hey ${greetingName}, what a week. Your numbers moved the right way, and that is no accident. Here is what is working, and exactly how to keep it rolling.`
+        : `Hey ${greetingName}, last week dipped a little, and that is completely normal. Here is the honest picture, plus exactly what to do next. Small adjustments this week can flip these numbers fast.`;
 
   const inner = [
     emailEyebrow(),
-    emailHeading("Your weekly check-in"),
-    emailParagraph(
-      `Hey ${greetingName}, last week dipped a little, and that is completely normal. Here is the honest picture, plus exactly what to do next. Small adjustments this week can flip these numbers fast.`,
-    ),
+    emailHeading(heading),
+    emailParagraph(greeting),
     deltaHeadline(input.stats),
     comparisonBars("Views", input.stats.recentViews, input.stats.priorViews),
     comparisonBars(
@@ -194,10 +290,16 @@ export function buildCreatorPerformanceEmail(
       input.stats.priorVideos,
     ),
     input.videoCard
-      ? `<p style="margin:20px 0 0;color:${EMAIL_BRAND.faint};font-size:12px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;">Your latest post</p>${emailVideoCard(input.videoCard)}`
+      ? `${sectionLabel(hasWins ? "Your standout post" : "Your latest post")}${emailVideoCard(input.videoCard)}`
       : "",
-    `<p style="margin:20px 0 0;color:${EMAIL_BRAND.faint};font-size:12px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;">This week's game plan</p>`,
-    ...types.map(coachingSection),
+    hasWins ? sectionLabel("Keep it going") : "",
+    ...winTypes.map(winSection),
+    hasDeclines
+      ? sectionLabel(
+          hasWins ? "One thing to tighten up" : "This week's game plan",
+        )
+      : "",
+    ...declineTypes.map(coachingSection),
     `<div style="margin-top:20px;">${emailButton(escapeHtml(`${APP_URL}/dashboard`), "Open my dashboard")}</div>`,
     emailFootnote(
       "You are receiving this weekly check-in because performance emails are enabled in your RippleUGC settings. You can turn them off any time under Settings, Email notifications.",

@@ -1,9 +1,12 @@
 /**
  * Template tests for the creator performance check-in + post milestone
  * congrats emails, plus the shared video card:
+ *  - the check-in's three tones: decline-only coaching, win-only
+ *    celebration, and mixed weeks leading with the wins,
  *  - per-tier subject/message uniqueness (each tier's copy is distinct),
  *  - the owner copy mandate: NO em dashes or en dashes anywhere in ANY
- *    template output (explicit regression test),
+ *    template output (explicit regression test over declines, wins, and
+ *    the mixed variant),
  *  - video-card graceful degradation: expiring/missing thumbnails drop the
  *    <img> entirely (never a broken image) while caption/stats stay,
  *  - HTML escaping of user-controlled captions and names,
@@ -14,6 +17,7 @@ import {
   buildCreatorPerformanceEmail,
   isoWeekLabel,
   PERFORMANCE_DECLINE_TYPES,
+  PERFORMANCE_WIN_TYPES,
   type CreatorPerformanceEmailInput,
 } from "@/lib/email/creator-performance";
 import {
@@ -34,6 +38,7 @@ function performanceInput(
 ): CreatorPerformanceEmailInput {
   return {
     creatorName: "Alice Example",
+    wins: [],
     declines: [{ alertType: "MOMENTUM_DECLINE" }],
     stats: {
       recentViews: 380,
@@ -49,6 +54,23 @@ function performanceInput(
     },
     ...over,
   };
+}
+
+/** Win-only variant: surging week (views up), no declines. */
+function winInput(
+  over: Partial<CreatorPerformanceEmailInput> = {},
+): CreatorPerformanceEmailInput {
+  return performanceInput({
+    wins: [{ alertType: "MOMENTUM_SURGE" }],
+    declines: [],
+    stats: {
+      recentViews: 1_000,
+      priorViews: 380,
+      recentVideos: 5,
+      priorVideos: 2,
+    },
+    ...over,
+  });
 }
 
 describe("isoWeekLabel", () => {
@@ -120,6 +142,97 @@ describe("buildCreatorPerformanceEmail", () => {
       expect(subject).not.toMatch(EM_OR_EN_DASH);
       expect(html).not.toMatch(EM_OR_EN_DASH);
     }
+  });
+});
+
+describe("buildCreatorPerformanceEmail · win weeks", () => {
+  it("renders the celebratory subject, green delta, and keep-it-going copy", () => {
+    const { subject, html } = buildCreatorPerformanceEmail(winInput());
+    expect(subject).toBe("You're on a roll: big wins this week");
+    expect(html).toContain("+163%"); // 380 → 1,000 views, rounded, green/up
+    expect(html).toContain("#059669"); // EMAIL_BRAND.success on the delta
+    expect(html).toContain("Views surging"); // momentum surge chip
+    expect(html).toContain("Keep it going");
+    expect(html).toContain("Double down");
+    // Pure celebration: no coaching tone anywhere.
+    expect(html).not.toContain("This week's game plan");
+    expect(html).not.toContain("tighten up");
+  });
+
+  it("labels the video card as the standout post on win weeks", () => {
+    const { html } = buildCreatorPerformanceEmail(winInput());
+    expect(html).toContain("Your standout post");
+    expect(html).not.toContain("Your latest post");
+    // Decline-only weeks keep the latest-post label.
+    const decline = buildCreatorPerformanceEmail(performanceInput());
+    expect(decline.html).toContain("Your latest post");
+    expect(decline.html).not.toContain("Your standout post");
+  });
+
+  it("renders one motivation section per DISTINCT win type", () => {
+    const { html } = buildCreatorPerformanceEmail(
+      winInput({
+        wins: [
+          { alertType: "BREAKOUT_POST" },
+          { alertType: "CONSISTENCY_MILESTONE" },
+          { alertType: "BREAKOUT_POST" }, // duplicate — rendered once
+        ],
+      }),
+    );
+    expect(html.match(/Breakout post/g)).toHaveLength(1);
+    expect(html.match(/Posting streak/g)).toHaveLength(1);
+  });
+
+  it("MIXED weeks lead with the wins, then ONE tighten-up section", () => {
+    const { subject, html } = buildCreatorPerformanceEmail(
+      winInput({
+        wins: [{ alertType: "ENGAGEMENT_SURGE" }],
+        declines: [{ alertType: "CADENCE_COLLAPSE" }],
+      }),
+    );
+    expect(subject).toBe("Big wins this week, plus one thing to tighten up");
+    const winIdx = html.indexOf("Engagement climbing");
+    const declineIdx = html.indexOf("Posting slowed down");
+    expect(winIdx).toBeGreaterThan(-1);
+    expect(declineIdx).toBeGreaterThan(-1);
+    expect(winIdx).toBeLessThan(declineIdx);
+    expect(html).toContain("One thing to tighten up");
+    expect(html).not.toContain("This week's game plan");
+  });
+
+  it("every win type renders its own DISTINCT chip and copy", () => {
+    const rendered = PERFORMANCE_WIN_TYPES.map(
+      (alertType) =>
+        buildCreatorPerformanceEmail(
+          winInput({ wins: [{ alertType }], videoCard: null }),
+        ).html,
+    );
+    expect(new Set(rendered).size).toBe(PERFORMANCE_WIN_TYPES.length);
+    expect(rendered[0]).toContain("Views surging");
+    expect(rendered[1]).toContain("Engagement climbing");
+    expect(rendered[2]).toContain("Breakout post");
+    expect(rendered[3]).toContain("Posting streak");
+  });
+
+  it("contains NO em or en dashes for ANY win type or the mixed variant (owner mandate)", () => {
+    for (const alertType of PERFORMANCE_WIN_TYPES) {
+      const { subject, html } = buildCreatorPerformanceEmail(
+        winInput({ wins: [{ alertType }] }),
+      );
+      expect(subject).not.toMatch(EM_OR_EN_DASH);
+      expect(html).not.toMatch(EM_OR_EN_DASH);
+    }
+    // The everything-fired mixed email: all wins + all declines at once.
+    const mixed = buildCreatorPerformanceEmail(
+      winInput({
+        wins: PERFORMANCE_WIN_TYPES.map((alertType) => ({ alertType })),
+        declines: PERFORMANCE_DECLINE_TYPES.map((alertType) => ({
+          alertType,
+        })),
+      }),
+    );
+    expect(mixed.subject).not.toMatch(EM_OR_EN_DASH);
+    expect(mixed.html).not.toMatch(EM_OR_EN_DASH);
   });
 });
 
