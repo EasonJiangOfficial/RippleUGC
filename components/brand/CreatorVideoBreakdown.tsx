@@ -108,7 +108,20 @@ function BreakdownHeader() {
   );
 }
 
-export function CreatorVideoBreakdown({ creatorId }: { creatorId: string }) {
+export function CreatorVideoBreakdown({
+  creatorId,
+  onChanged,
+}: {
+  creatorId: string;
+  /**
+   * Fired after a successful Mark Irrelevant / Undo — the flag changes
+   * page-LEVEL data (hero totals, charts, cadence all exclude flagged posts
+   * server-side), not just this table, so the page must refetch everything.
+   * The page wires this to the same matchVersion bump the matching panel
+   * uses. Optional — the table still reloads itself either way.
+   */
+  onChanged?: () => void;
+}) {
   const toast = useToast();
   const [data, setData] = useState<BreakdownResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -208,13 +221,16 @@ export function CreatorVideoBreakdown({ creatorId }: { creatorId: string }) {
             : "Restored — it counts in payouts and stats again",
         );
         await load();
+        // The flag is page-wide (hero totals, charts, cadence) — tell the
+        // page so it refetches everything, not just this table.
+        onChanged?.();
       } catch {
         toast.error("Couldn't update video");
       } finally {
         setBusyId(null);
       }
     },
-    [load, toast],
+    [load, toast, onChanged],
   );
 
   if (loading) {

@@ -147,6 +147,46 @@ function unmatchedPayload(opts: { flagTikTok?: boolean } = {}) {
   };
 }
 
+/** Two unmatched YOUTUBE posts for the matched-tab placeholder picker —
+ *  one flagged irrelevant, one clean (the platform-filtered unmatched URL). */
+function youtubePickerPayload() {
+  return {
+    items: [
+      {
+        id: "up-yt-flagged",
+        platform: "YOUTUBE",
+        username: "yt_flagged",
+        caption: "flagged yt",
+        mediaUrl: null,
+        viewCount: 33,
+        likeCount: 0,
+        commentCount: 0,
+        postedAt: "2026-01-04T00:00:00.000Z",
+        hashStatus: "hashed",
+        // Flagged posts stay LISTED in the picker but are muted+unselectable
+        // (the add-link route 400s them server-side too).
+        markedIrrelevant: true,
+      },
+      {
+        id: "up-yt-ok",
+        platform: "YOUTUBE",
+        username: "yt_ok",
+        caption: "clean yt",
+        mediaUrl: null,
+        viewCount: 44,
+        likeCount: 0,
+        commentCount: 0,
+        postedAt: "2026-01-04T00:01:00.000Z",
+        hashStatus: "hashed",
+        markedIrrelevant: false,
+      },
+    ],
+    total: 2,
+    page: 1,
+    limit: 100,
+  };
+}
+
 /** URL-routed fetch mock covering the whole brand matching family. */
 function installFetch(opts: { flagTikTokUnmatched?: boolean } = {}) {
   const calls: { url: string; method: string; body: unknown }[] = [];
@@ -162,11 +202,23 @@ function installFetch(opts: { flagTikTokUnmatched?: boolean } = {}) {
     if (method === "GET" && url.startsWith(`${BASE}?`)) {
       return ok(matchedPayload());
     }
+    // The placeholder picker's platform-filtered unmatched list — must be
+    // routed BEFORE the generic unmatched URL (same path, extra param).
+    if (
+      method === "GET" &&
+      url.startsWith(`${BASE}/unmatched`) &&
+      url.includes("platform=YOUTUBE")
+    ) {
+      return ok(youtubePickerPayload());
+    }
     if (method === "GET" && url.startsWith(`${BASE}/unmatched`)) {
       return ok(unmatchedPayload({ flagTikTok: opts.flagTikTokUnmatched }));
     }
     if (method === "POST" && url === `${BASE}/create`) {
       return ok({ id: "uv-new" }, 201);
+    }
+    if (method === "POST" && url === `${BASE}/uv-1/link`) {
+      return ok({ id: "lk-new" }, 201);
     }
     if (method === "DELETE" && url.startsWith(`${BASE}/uv-1/link/`)) {
       return ok({ deleted: true, groupRemoved: true });
@@ -386,6 +438,42 @@ describe("BrandVideoMatchingSection — Mark Irrelevant (panel cards)", () => {
             c.url === "/api/brand/posts/up-tt/irrelevant",
         ),
       ).toBe(true);
+    });
+  });
+
+  it("the matched-tab placeholder picker mutes+disables flagged posts (add-to-group gate)", async () => {
+    const { calls } = installFetch();
+    render(<BrandVideoMatchingSection creatorId={CREATOR_ID} />);
+    await openPanel(/manage matching/i);
+
+    // The IG+TikTok group is missing YouTube — open its placeholder picker.
+    // (The slot button's accessible name is its visible "Add YouTube" text.)
+    fireEvent.click(screen.getByText(/add youtube/i));
+    await waitFor(() => {
+      expect(screen.getByText("@yt_ok")).toBeInTheDocument();
+    });
+
+    // The flagged option renders muted with the red badge and is NOT
+    // selectable — a pre-flagged post must not join an existing group
+    // (its unflagged siblings' views would still count in brand stats).
+    expect(screen.getByText("Irrelevant")).toBeInTheDocument();
+    const flagged = screen.getByText("@yt_flagged").closest("button");
+    expect(flagged).toBeDisabled();
+    fireEvent.click(flagged!);
+    expect(
+      calls.some((c) => c.method === "POST" && c.url === `${BASE}/uv-1/link`),
+    ).toBe(false);
+
+    // The clean option stays selectable and POSTs to the brand add-link URL.
+    const clean = screen.getByText("@yt_ok").closest("button");
+    expect(clean).toBeEnabled();
+    fireEvent.click(clean!);
+    await waitFor(() => {
+      const link = calls.find(
+        (c) => c.method === "POST" && c.url === `${BASE}/uv-1/link`,
+      );
+      expect(link).toBeDefined();
+      expect(link!.body).toEqual({ platformPostId: "up-yt-ok" });
     });
   });
 });

@@ -181,3 +181,54 @@ describe("CreatorVideoBreakdown — Mark Irrelevant", () => {
     });
   });
 });
+
+describe("CreatorVideoBreakdown — page-level invalidation (onChanged)", () => {
+  it("fires onChanged after a successful mark AND after a successful undo", async () => {
+    // The flag changes page-LEVEL data (hero totals, charts, cadence), not
+    // just this table — the page wires onChanged to its matchVersion bump.
+    const { calls } = installFetch([video()]);
+    const onChanged = vi.fn();
+    render(
+      <CreatorVideoBreakdown creatorId={CREATOR_ID} onChanged={onChanged} />,
+    );
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /mark irrelevant/i }),
+    );
+    await waitFor(() => {
+      expect(onChanged).toHaveBeenCalledTimes(1);
+    });
+    // The toggle still reloads its own table BEFORE notifying the page.
+    expect(
+      calls.filter((c) => c.method === "GET" && c.url === VIDEOS_URL).length,
+    ).toBeGreaterThan(1);
+  });
+
+  it("does NOT fire onChanged when the toggle fails", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (method === "GET" && url === VIDEOS_URL) {
+          return new Response(JSON.stringify(breakdownPayload([video()])), {
+            status: 200,
+          });
+        }
+        return new Response(JSON.stringify({ error: "nope" }), { status: 500 });
+      }),
+    );
+    const onChanged = vi.fn();
+    render(
+      <CreatorVideoBreakdown creatorId={CREATOR_ID} onChanged={onChanged} />,
+    );
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /mark irrelevant/i }),
+    );
+    await waitFor(() => {
+      expect(state.toast.error).toHaveBeenCalled();
+    });
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+});

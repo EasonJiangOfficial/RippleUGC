@@ -135,28 +135,45 @@ export default function BrandCreatorDetailPage({
   const toast = useToast();
   const [data, setData] = useState<CreatorResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  // Bumped after every match/unmatch in the Video Matching panel — remounts
-  // the grouping-dependent sections (earnings breakdown, cadence dedup) so
-  // they refetch against the new UnifiedVideo state.
+  // Bumped after every match/unmatch in the Video Matching panel AND every
+  // Mark Irrelevant / Undo (panel cards or the Earnings-by-Video table) —
+  // remounts the grouping-dependent sections (earnings breakdown, cadence
+  // dedup) so they refetch, and silently refetches the page's own GET (hero
+  // totals + charts) below, which excludes flagged posts server-side.
   const [matchVersion, setMatchVersion] = useState(0);
 
-  const loadDetail = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await fetch(`/api/brand/creators/${creatorId}`);
-      if (!res.ok) throw new Error("load-failed");
-      const body: CreatorResponse = await res.json();
-      setData(body);
-    } catch {
-      toast.error("Failed to load creator");
-    } finally {
-      setLoading(false);
-    }
-  }, [creatorId, toast]);
+  // `silent` skips the loading flip so a refetch never collapses the mounted
+  // page into the full-page spinner (that would unmount the matching panel /
+  // breakdown mid-session). Stale data stays visible until the fresh payload
+  // lands.
+  const loadDetail = useCallback(
+    async ({ silent = false }: { silent?: boolean } = {}) => {
+      if (!silent) setLoading(true);
+      try {
+        const res = await fetch(`/api/brand/creators/${creatorId}`);
+        if (!res.ok) throw new Error("load-failed");
+        const body: CreatorResponse = await res.json();
+        setData(body);
+      } catch {
+        toast.error("Failed to load creator");
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [creatorId, toast],
+  );
 
   useEffect(() => {
     loadDetail();
   }, [loadDetail]);
+
+  // Match / irrelevant changes alter the page-level payload server-side
+  // (hero totals, views/earnings charts, top videos all exclude
+  // marked-irrelevant posts) — refetch it on every bump, silently.
+  useEffect(() => {
+    if (matchVersion === 0) return;
+    loadDetail({ silent: true });
+  }, [matchVersion, loadDetail]);
 
   if (loading || !data) {
     return (
@@ -237,8 +254,15 @@ export default function BrandCreatorDetailPage({
 
       {/* Earnings by Video — breakdown + match/unmatch controls. Keyed on
           matchVersion so a grouping change in the Video Matching panel below
-          refetches the breakdown (group membership drives best-platform pay). */}
-      <CreatorVideoBreakdown key={`breakdown-${matchVersion}`} creatorId={creatorId} />
+          refetches the breakdown (group membership drives best-platform pay).
+          Its own Mark Irrelevant / Undo bumps the SAME matchVersion so the
+          hero totals, charts and cadence refetch too — the flag drops the
+          post from every brand statistic, not just this table. */}
+      <CreatorVideoBreakdown
+        key={`breakdown-${matchVersion}`}
+        creatorId={creatorId}
+        onChanged={() => setMatchVersion((v) => v + 1)}
+      />
 
       {/* Video Matching — the creator-grade cross-platform match panel,
           scoped to this brand's campaign + this creator. Orthogonal to the

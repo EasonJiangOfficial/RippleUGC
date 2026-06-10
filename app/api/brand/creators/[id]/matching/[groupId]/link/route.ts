@@ -135,6 +135,23 @@ export async function POST(req: NextRequest, { params }: Params) {
     );
   }
 
+  // "Mark Irrelevant" (brand lens): a disowned post can't be pulled into an
+  // EXISTING group either — same guard (and error shape) as the create route.
+  // Letting it join would flag-orphan its new siblings: the irrelevant flag
+  // propagates per-group at toggle time, so an already-flagged post slipping
+  // in leaves the rest of the group unflagged and their views still counting
+  // in brand-scoped stats. Runs AFTER the ownership 404 so it never leaks a
+  // foreign post's existence.
+  if (platformPost.markedIrrelevantAt != null) {
+    return NextResponse.json(
+      {
+        error:
+          "One or more posts are marked irrelevant — undo the flag before matching",
+      },
+      { status: 400 },
+    );
+  }
+
   // Friendly pre-checks (the transaction below re-verifies all of them).
   const existingLink = await prisma.unifiedVideoLink.findUnique({
     where: { platformPostId: body.platformPostId },

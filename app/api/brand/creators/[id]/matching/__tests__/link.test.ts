@@ -113,11 +113,17 @@ function groupRow(
 
 /** The incoming post — the creator's YouTube post on the brand campaign. */
 function incomingPost(
-  over: Partial<{ userId: string; campaignId: string | null; platform: string }> = {},
+  over: Partial<{
+    userId: string;
+    campaignId: string | null;
+    platform: string;
+    markedIrrelevantAt: Date | null;
+  }> = {},
 ) {
   return {
     id: "pp-yt",
     platform: over.platform ?? "YOUTUBE",
+    markedIrrelevantAt: over.markedIrrelevantAt ?? null,
     connectedAccount: {
       userId: over.userId ?? CREATOR_ID,
       campaignId:
@@ -277,6 +283,30 @@ describe("POST .../matching/[groupId]/link — invariants", () => {
     expect(body.error).toContain("FACEBOOK");
     expect(body.error).toContain("not supported for matching");
     expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 when the incoming post is marked irrelevant (flag ≠ unmatch)", async () => {
+    // A brand-disowned ("Mark Irrelevant") post can't be pulled into an
+    // EXISTING group either — mirror of the create route's guard. Letting it
+    // join would leave its new siblings unflagged, so their views would
+    // still count in brand-scoped stats.
+    mocks.prisma.platformPost.findUnique.mockResolvedValue(
+      incomingPost({ markedIrrelevantAt: new Date("2026-06-01T00:00:00Z") }),
+    );
+    const res = await POST(makeReq({ platformPostId: "pp-yt" }), params());
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toContain("irrelevant");
+    expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("still adds an UNFLAGGED post (markedIrrelevantAt explicitly null)", async () => {
+    mocks.prisma.platformPost.findUnique.mockResolvedValue(
+      incomingPost({ markedIrrelevantAt: null }),
+    );
+    const res = await POST(makeReq({ platformPostId: "pp-yt" }), params());
+    expect(res.status).toBe(201);
+    expect(mocks.txClient.unifiedVideoLink.create).toHaveBeenCalled();
   });
 
   it("returns 409 when the post is claimed concurrently (in-tx re-check)", async () => {

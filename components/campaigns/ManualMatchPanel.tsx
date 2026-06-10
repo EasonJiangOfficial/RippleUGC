@@ -831,6 +831,9 @@ function PlaceholderSlot({
   // picker opens. Every unmatched video on the platform is offered — a
   // deliberate manual add intentionally OVERRIDES any prior manual-unmatch
   // exclusion (the server clears the exclusion rows on the add request).
+  // EXCEPT marked-irrelevant posts (brand family): they stay listed but
+  // render muted/unselectable, exactly like the Unmatched-tab cards — the
+  // add-link route 400s them server-side too.
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
@@ -894,40 +897,56 @@ function PlaceholderSlot({
               No unmatched {PLATFORM_LABEL[platform]} videos
             </p>
           ) : (
-            options.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                disabled={adding !== null}
-                onClick={async () => {
-                  setAdding(opt.id);
-                  // onPick refreshes the panel — on success it unmounts this
-                  // component; on failure it stays mounted, so clear `adding`
-                  // afterwards or every option stays permanently disabled.
-                  try {
-                    await onPick(opt.id);
-                  } finally {
-                    setAdding(null);
+            options.map((opt) => {
+              // A marked-irrelevant post can't join an EXISTING group either
+              // (the add-link route 400s it) — mirror the Unmatched-tab cards:
+              // muted, badged, unselectable.
+              const irrelevant = opt.markedIrrelevant === true;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  disabled={adding !== null || irrelevant}
+                  title={
+                    irrelevant
+                      ? "Marked irrelevant — undo the flag before matching"
+                      : undefined
                   }
-                }}
-                className="w-full flex items-center gap-2 rounded-md border border-themed p-1.5 text-left hover:border-blue-500/40 hover:bg-blue-500/5 disabled:opacity-50 transition-colors"
-              >
-                <Thumbnail url={opt.mediaUrl} size={36} />
-                <div className="min-w-0 flex-1">
-                  <span className="text-[11px] font-medium text-themed truncate block">
-                    @{opt.username}
-                  </span>
-                  {opt.caption && (
-                    <p className="text-[10px] text-themed/50 truncate">
-                      {truncate(opt.caption, 36)}
-                    </p>
+                  onClick={async () => {
+                    setAdding(opt.id);
+                    // onPick refreshes the panel — on success it unmounts this
+                    // component; on failure it stays mounted, so clear `adding`
+                    // afterwards or every option stays permanently disabled.
+                    try {
+                      await onPick(opt.id);
+                    } finally {
+                      setAdding(null);
+                    }
+                  }}
+                  className={`w-full flex items-center gap-2 rounded-md border border-themed p-1.5 text-left hover:border-blue-500/40 hover:bg-blue-500/5 disabled:opacity-50 transition-colors ${
+                    irrelevant ? "opacity-50 cursor-not-allowed" : ""
+                  }`}
+                >
+                  <Thumbnail url={opt.mediaUrl} size={36} />
+                  <div className="min-w-0 flex-1">
+                    <span className="flex items-center gap-1 min-w-0">
+                      <span className="text-[11px] font-medium text-themed truncate">
+                        @{opt.username}
+                      </span>
+                      {irrelevant && <IrrelevantBadge />}
+                    </span>
+                    {opt.caption && (
+                      <p className="text-[10px] text-themed/50 truncate">
+                        {truncate(opt.caption, 36)}
+                      </p>
+                    )}
+                  </div>
+                  {adding === opt.id && (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-500 shrink-0" />
                   )}
-                </div>
-                {adding === opt.id && (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-500 shrink-0" />
-                )}
-              </button>
-            ))
+                </button>
+              );
+            })
           )}
         </div>
       )}
