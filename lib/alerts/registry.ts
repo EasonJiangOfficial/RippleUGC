@@ -46,6 +46,8 @@ export const ALERT_SOURCES = {
   CRON_HEALTH_ALERT_DIGEST: "cron/health-alert-digest",
   CRON_CAPACITY_CHECK: "cron/capacity-check",
   CRON_CREATOR_TREND_ALERTS: "cron/creator-trend-alerts",
+  CRON_CREATOR_PERFORMANCE_EMAILS: "cron/creator-performance-emails",
+  CRON_POST_MILESTONE_EMAILS: "cron/post-milestone-emails",
   // API routes — only the ones we actively wrap with withRouteAlerts
   API_STRIPE_WEBHOOK: "api/stripe/webhook",
   API_STRIPE_CHECKOUT: "api/stripe/checkout",

@@ -93,6 +93,8 @@ import { withCronLock } from "@/lib/cron-lock";
 import { writeHeartbeat, writeWorkerStarted } from "@/lib/worker-heartbeat";
 import type { ServiceName } from "@/lib/worker-heartbeat";
 import { evaluateAllCreatorTrends } from "./creator-trend-alerts";
+import { runCreatorPerformanceEmails } from "./creator-performance-emails";
+import { runPostMilestoneEmails } from "./post-milestone-emails";
 
 function effectivePlanForWarmups(user: {
   plan: string;
@@ -2008,6 +2010,84 @@ cron.schedule("30 5 * * *", () => {
       await recordAlert({
         severity: "ERROR",
         source: ALERT_SOURCES.CRON_CREATOR_TREND_ALERTS,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+});
+
+// ─── Creator performance check-in emails — runs daily at 06:15 UTC ──────────
+// Re-evaluates the pure decline trend rules for EVERY creator with an active
+// connected account (community-style lens, no org scoping) and sends the
+// weekly motivational check-in email when at least one decline fired. One
+// email per creator per ISO week (outbox messageKey), so daily re-runs after
+// the first send of the week are no-ops. 06:15 runs after the 05:30 trend
+// cron so both read the same UTC-day windows.
+
+cron.schedule("15 6 * * *", () => {
+  // 15 min TTL — full creator sweep; well under the daily cadence.
+  void safeWithCronLock("creator-performance-emails", 15 * 60 * 1000, async () => {
+    console.log("[cron] Running creator performance check-in emails...");
+    const start = Date.now();
+    try {
+      const r = await runCreatorPerformanceEmails();
+      await heartbeat(
+        "creator-performance-emails",
+        "ok",
+        `Scanned ${r.creators} creators — ${r.emailed} emailed, ${r.deduped} deduped, ${r.optedOut} opted out, ${r.errors} errors`,
+        Date.now() - start,
+      );
+    } catch (err) {
+      console.error("[cron] Creator performance email error:", err);
+      await heartbeat(
+        "creator-performance-emails",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_CREATOR_PERFORMANCE_EMAILS,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+});
+
+// ─── Post view-milestone congrats emails — runs daily at 06:45 UTC ──────────
+// Emails creators when a post crosses 5k/10k/50k/100k/500k/1M views. Only the
+// highest newly-crossed tier per post per run; PlatformPost.milestoneEmailedViews
+// + the outbox messageKey make re-runs no-ops. Capped per run so a backfilled
+// view-sync can't blast thousands of emails at once.
+
+cron.schedule("45 6 * * *", () => {
+  // 15 min TTL — capped sweep; well under the daily cadence.
+  void safeWithCronLock("post-milestone-emails", 15 * 60 * 1000, async () => {
+    console.log("[cron] Running post milestone congrats emails...");
+    const start = Date.now();
+    try {
+      const r = await runPostMilestoneEmails();
+      await heartbeat(
+        "post-milestone-emails",
+        "ok",
+        `Scanned ${r.scanned} posts — ${r.emailed} emailed, ${r.deduped} deduped, ${r.optedOut} opted out, ${r.overflow} deferred, ${r.errors} errors`,
+        Date.now() - start,
+      );
+    } catch (err) {
+      console.error("[cron] Post milestone email error:", err);
+      await heartbeat(
+        "post-milestone-emails",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_POST_MILESTONE_EMAILS,
         code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
         message: err instanceof Error ? err.message : String(err),
         error: err,

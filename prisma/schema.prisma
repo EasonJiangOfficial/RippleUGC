@@ -102,6 +102,11 @@ model User {
   /// telling the user to warm up the accounts the post will publish to.
   /// Defaults ON; users can disable it in Settings.
   emailOnPostReminder Boolean @default(true)
+  /// Creator performance emails: the weekly performance check-in (sent when
+  /// the decline trend rules fire) AND the per-post view-milestone congrats.
+  /// Defaults ON, same convention as the emailOnPost* prefs above; toggled in
+  /// Settings and honored by both worker senders.
+  emailOnPerformance  Boolean @default(true)
 
   /// Delivery status from Resend / SES bounce + complaint webhooks.
   /// "ok"         — no delivery problems recorded
@@ -812,6 +817,12 @@ model PlatformPost {
   // Manual creator override — when non-null, this is the truth for finances.
   // Bypasses all base pay / bonus calc. Money column — Decimal(12,2) (audit P1-8).
   manualEarningsOverride Decimal? @db.Decimal(12, 2)
+
+  // Highest view-milestone tier (5k/10k/50k/100k/500k/1M) already emailed to
+  // the creator by the post-milestone congrats cron. null = never emailed.
+  // Only the HIGHEST newly-crossed tier is emailed per run; the EmailOutbox
+  // messageKey (`post-milestone:{id}:{tier}`) is the second idempotency layer.
+  milestoneEmailedViews Int?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
