@@ -152,6 +152,8 @@ const mockPrisma = vi.hoisted(() => ({
   campaign: { findMany: vi.fn(), findFirst: vi.fn() },
   platformPost: { findMany: vi.fn() },
   postTarget: { findMany: vi.fn() },
+  // @handle decoration for the TOP leaderboard rows (attachLeaderboardAccounts).
+  connectedAccount: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 vi.mock("@/lib/resolve-image", () => ({
@@ -265,6 +267,7 @@ beforeEach(() => {
 
   mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
   mockPrisma.postTarget.findMany.mockResolvedValue([]);
+  mockPrisma.connectedAccount.findMany.mockResolvedValue([]);
 });
 
 describe("GET /api/brand/dashboard · cross-brand leak (shared creator)", () => {

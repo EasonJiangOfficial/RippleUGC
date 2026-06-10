@@ -8,6 +8,7 @@
  *   Header (brand name · creators · 30d/90d window · refresh · Payouts link)
  *   → Hero KPI row (Creators · Videos · Views · Spent — visual 16, eager)
  *   → Trends · Creators · Campaigns · Content (the 16 visuals, lazy recharts)
+ *   → top-5 all-time card leaderboard (shared TopFiveLeaderboard, metric-only)
  *   → Creators table (videos · views · campaigns · earnings)
  *
  * The chart sections are the SAME data-driven components the community dashboard
@@ -33,7 +34,14 @@ import {
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import type { CommunityMemberRowWithEarnings } from "@/lib/community/types";
+import {
+  TopFiveLeaderboard,
+  TOP_FIVE_SOURCE_ROWS,
+} from "@/components/leaderboard/TopFiveLeaderboard";
+import type {
+  CommunityLeaderboardEntry,
+  CommunityMemberRowWithEarnings,
+} from "@/lib/community/types";
 import type {
   HeroKpis,
   TrendsData,
@@ -62,6 +70,8 @@ interface DashboardData {
   campaigns: CampaignsData;
   content: ContentData;
   members: CommunityMemberRowWithEarnings[]; // the brand's creators
+  /** All-time views ranking (money-free); top rows carry @handles. */
+  leaderboard: CommunityLeaderboardEntry[];
 }
 
 const DashboardCharts = dynamic(
@@ -317,6 +327,16 @@ export default function BrandDashboardPage() {
         onWindowChange={setWindow}
         isRefreshing={isLoading}
         variant="brand"
+      />
+
+      {/* All-time top-5 creator CARD leaderboard — the brand's leaderboard
+          visual, shared with the community surfaces. Metric-only (views /
+          videos, client-side re-sort): the reference shows no money here —
+          spend lives in the creators table + /brand/payments. Cards open the
+          creator's detail page. */}
+      <TopFiveLeaderboard
+        entries={data.leaderboard.slice(0, TOP_FIVE_SOURCE_ROWS)}
+        onSelect={(creatorId) => router.push(`/brand/creators/${creatorId}`)}
       />
 
       {/* Top Videos + Top Creators — SIDE-BY-SIDE at half width with compact
