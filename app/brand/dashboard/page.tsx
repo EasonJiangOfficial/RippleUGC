@@ -50,6 +50,7 @@ import type { FetchTopVideos } from "./BrandTopVideosSection";
 import { CostPerDownloadTile } from "./CostPerDownloadTile";
 import { TopCreatorsSection } from "./TopCreatorsSection";
 import type { FetchTopCreators } from "./TopCreatorsSection";
+import { LatestPostsSection } from "./LatestPostsSection";
 
 /** Full brand dashboard payload (same shape as the community dashboard). */
 interface DashboardData {
@@ -149,6 +150,7 @@ export default function BrandDashboardPage() {
     const params = new URLSearchParams({
       range: args.range,
       offset: String(args.offset),
+      sort: args.sort,
     });
     if (args.range === "custom") {
       if (args.start) params.set("start", args.start);
@@ -328,6 +330,11 @@ export default function BrandDashboardPage() {
         />
         <TopCreatorsSection fetchTopCreators={fetchTopCreators} />
       </div>
+
+      {/* Latest Posts — the brand's newest posts (postedAt desc), NOT de-duped:
+          IG + TikTok copies are separate rows by design. Self-contained — owns
+          its own /api/brand/latest-posts fetch + "View All"/Show-more cursor. */}
+      <LatestPostsSection />
 
       {/* Creators table (videos · views · campaigns · earnings). The community
           dashboard adds a "Brands" column, but a brand dashboard is scoped to

@@ -374,6 +374,113 @@ describe("aggregateTopVideos · pagination", () => {
   });
 });
 
+// ───────────────────────── aggregateTopVideos · sort ────────────────────────
+
+describe("aggregateTopVideos · sort", () => {
+  it("omitting `sort` keeps the views ranking byte-identical to before", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({ id: "old-high", viewCount: 9000, postedAt: new Date("2026-01-01T00:00:00Z"), userId: "solo" }),
+      post({ id: "new-low", viewCount: 100, postedAt: new Date("2026-06-01T00:00:00Z"), userId: "solo" }),
+    ]);
+    const omitted = await aggregateTopVideos(["solo"], IDENTS, { range: "all" }, "brand-z");
+    expect(omitted.videos.map((v) => v.platformPostId)).toEqual(["old-high", "new-low"]);
+
+    const explicit = await aggregateTopVideos(
+      ["solo"],
+      IDENTS,
+      { range: "all", sort: "views" },
+      "brand-z",
+    );
+    expect(explicit.videos).toEqual(omitted.videos);
+  });
+
+  it("`recent` re-orders the de-duped list by postedAt desc (views ignored)", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({ id: "old-high", viewCount: 9000, postedAt: new Date("2026-01-01T00:00:00Z"), userId: "solo" }),
+      post({ id: "mid", viewCount: 500, postedAt: new Date("2026-03-01T00:00:00Z"), userId: "solo" }),
+      post({ id: "new-low", viewCount: 100, postedAt: new Date("2026-06-01T00:00:00Z"), userId: "solo" }),
+    ]);
+    const page = await aggregateTopVideos(
+      ["solo"],
+      IDENTS,
+      { range: "all", sort: "recent" },
+      "brand-z",
+    );
+    expect(page.videos.map((v) => v.platformPostId)).toEqual(["new-low", "mid", "old-high"]);
+    expect(page.total).toBe(3);
+  });
+
+  it("`recent` keeps the BEST-VIEWS representative per UnifiedVideo (a newer low-view copy neither wins the group nor bumps it up)", async () => {
+    // uv-1: high-views OLD TikTok copy + low-views NEW IG copy. The dedup is
+    // identical under both sorts, so the representative stays the high-views
+    // copy and the GROUP sorts by ITS postedAt (Jan) — below the standalone
+    // March post, even though uv-1's IG copy is from June.
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({ id: "tt-old-high", platform: "TIKTOK", viewCount: 9000, postedAt: new Date("2026-01-01T00:00:00Z"), userId: "solo", unifiedVideoId: "uv-1" }),
+      post({ id: "ig-new-low", platform: "INSTAGRAM", viewCount: 100, postedAt: new Date("2026-06-01T00:00:00Z"), userId: "solo", unifiedVideoId: "uv-1" }),
+      post({ id: "standalone", viewCount: 500, postedAt: new Date("2026-03-01T00:00:00Z"), userId: "solo" }),
+    ]);
+    const page = await aggregateTopVideos(
+      ["solo"],
+      IDENTS,
+      { range: "all", sort: "recent" },
+      "brand-z",
+    );
+    // Standalone (Mar) above uv-1's representative (Jan); the June copy is gone.
+    expect(page.videos.map((v) => v.platformPostId)).toEqual(["standalone", "tt-old-high"]);
+    expect(page.total).toBe(2); // de-duped total identical to the views sort
+  });
+
+  it("`recent` breaks postedAt ties by platformPostId asc (total order)", async () => {
+    const when = new Date("2026-02-01T00:00:00Z");
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({ id: "b", viewCount: 10, postedAt: when, userId: "solo" }),
+      post({ id: "a", viewCount: 20, postedAt: when, userId: "solo" }),
+    ]);
+    const page = await aggregateTopVideos(
+      ["solo"],
+      IDENTS,
+      { range: "all", sort: "recent" },
+      "brand-z",
+    );
+    expect(page.videos.map((v) => v.platformPostId)).toEqual(["a", "b"]);
+  });
+
+  it("`recent` pages partition the list cleanly across a cursor boundary (no skip/repeat)", async () => {
+    // 6 posts, views ASCENDING while dates DESCEND — under `recent` the order
+    // is v0..v5 (newest first), the REVERSE of the views ranking, so a stale
+    // views-ordered cursor would visibly skip/repeat.
+    const posts = Array.from({ length: 6 }, (_, i) =>
+      post({
+        id: `v${i}`,
+        viewCount: 100 + i,
+        postedAt: new Date(2026, 5, 30 - i), // v0 newest … v5 oldest
+        userId: "solo",
+      }),
+    );
+    mockPrisma.platformPost.findMany.mockResolvedValue(posts);
+
+    const page1 = await aggregateTopVideos(
+      ["solo"],
+      IDENTS,
+      { range: "all", sort: "recent", offset: 0, limit: 3 },
+      "brand-z",
+    );
+    const page2 = await aggregateTopVideos(
+      ["solo"],
+      IDENTS,
+      { range: "all", sort: "recent", offset: page1.nextOffset ?? 0, limit: 3 },
+      "brand-z",
+    );
+
+    expect(page1.videos.map((v) => v.platformPostId)).toEqual(["v0", "v1", "v2"]);
+    expect(page2.videos.map((v) => v.platformPostId)).toEqual(["v3", "v4", "v5"]);
+    const seen = [...page1.videos, ...page2.videos].map((v) => v.platformPostId);
+    expect(new Set(seen).size).toBe(6);
+    expect(page2.nextOffset).toBeNull();
+  });
+});
+
 // ─────────────────────── aggregateTopVideos · empty range ───────────────────
 
 describe("aggregateTopVideos · empty range", () => {
