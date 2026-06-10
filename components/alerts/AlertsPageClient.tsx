@@ -109,6 +109,22 @@ export function AlertsPageClient({ variant }: AlertsPageClientProps) {
 
   // ── Optimistic actions ─────────────────────────────────────────────────────
 
+  // When an optimistic removal empties the current page while matching rows
+  // remain (total > 0), pull the page back into range / refill it — otherwise
+  // the list shows an empty view with stale pagination until a manual change.
+  const refillIfPageEmptied = useCallback(
+    (next: AlertsListPayload) => {
+      if (next.alerts.length > 0 || next.total <= 0) return;
+      const maxPage = Math.max(1, Math.ceil(next.total / next.limit));
+      if (page > maxPage) {
+        setPage(maxPage); // effect refetches at the clamped page
+      } else {
+        fetchAlerts(filters, page);
+      }
+    },
+    [fetchAlerts, filters, page],
+  );
+
   const markRead = useCallback(
     async (id: string) => {
       const prev = data;
@@ -118,20 +134,22 @@ export function AlertsPageClient({ variant }: AlertsPageClientProps) {
       // active query — drop the card (and the filtered total) instead of
       // leaving a stale read row in the "Unread" view until the next fetch.
       const removesFromView = filters.status === "unread";
-      setData({
+      const next: AlertsListPayload = {
         ...prev,
         unreadCount: Math.max(0, prev.unreadCount - 1),
         total: removesFromView ? Math.max(0, prev.total - 1) : prev.total,
         alerts: removesFromView
           ? prev.alerts.filter((a) => a.id !== id)
           : prev.alerts.map((a) => (a.id === id ? { ...a, readAt: now } : a)),
-      });
+      };
+      setData(next);
       const res = await fetch(`${base}/${id}/read`, { method: "POST" }).catch(
         () => null,
       );
       if (!res?.ok) setData(prev); // revert on failure
+      else refillIfPageEmptied(next);
     },
-    [base, data, filters.status],
+    [base, data, filters.status, refillIfPageEmptied],
   );
 
   const dismiss = useCallback(
@@ -139,7 +157,7 @@ export function AlertsPageClient({ variant }: AlertsPageClientProps) {
       const prev = data;
       if (!prev) return;
       const target = prev.alerts.find((a) => a.id === id);
-      setData({
+      const next: AlertsListPayload = {
         ...prev,
         total: Math.max(0, prev.total - 1),
         unreadCount:
@@ -147,13 +165,15 @@ export function AlertsPageClient({ variant }: AlertsPageClientProps) {
             ? Math.max(0, prev.unreadCount - 1)
             : prev.unreadCount,
         alerts: prev.alerts.filter((a) => a.id !== id),
-      });
+      };
+      setData(next);
       const res = await fetch(`${base}/${id}/dismiss`, {
         method: "POST",
       }).catch(() => null);
       if (!res?.ok) setData(prev); // restore on failure
+      else refillIfPageEmptied(next);
     },
-    [base, data],
+    [base, data, refillIfPageEmptied],
   );
 
   // ── Render states ──────────────────────────────────────────────────────────
@@ -201,6 +221,16 @@ export function AlertsPageClient({ variant }: AlertsPageClientProps) {
   const alerts = data?.alerts ?? [];
   const wins = alerts.filter((a) => a.group === "WINS");
   const attention = alerts.filter((a) => a.group === "NEEDS_ATTENTION");
+  const hasActiveFilters =
+    filters.status !== DEFAULT_ALERTS_FILTERS.status ||
+    filters.group !== DEFAULT_ALERTS_FILTERS.group ||
+    filters.creatorId !== DEFAULT_ALERTS_FILTERS.creatorId;
+  // "No alerts yet" is reserved for a genuinely empty org view — an empty
+  // page with active filters (or with matching rows still counted in total,
+  // e.g. mid-refill after dismissing the page's last card) gets the
+  // narrower no-matches state instead.
+  const isTrulyEmpty =
+    alerts.length === 0 && !hasActiveFilters && (data?.total ?? 0) === 0;
 
   return (
     <div className="space-y-6">
@@ -213,21 +243,43 @@ export function AlertsPageClient({ variant }: AlertsPageClientProps) {
       />
 
       {alerts.length === 0 ? (
-        <GlassCard className="py-16 text-center">
-          <Zap className="mx-auto mb-3 h-10 w-10 text-themed-dim" />
-          <h2 className="text-lg font-semibold text-themed">No alerts yet</h2>
-          <p className="mx-auto mt-1 max-w-md text-sm text-themed-muted">
-            Your creators&apos; performance is looking solid. We&apos;ll notify
-            you here when trends shift or opportunities emerge.
-          </p>
-          <Link
-            href={dashboardHref}
-            className="mt-5 inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 transition-colors hover:text-blue-500 dark:text-blue-400"
-          >
-            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-            Back to Dashboard
-          </Link>
-        </GlassCard>
+        isTrulyEmpty ? (
+          <GlassCard className="py-16 text-center">
+            <Zap className="mx-auto mb-3 h-10 w-10 text-themed-dim" />
+            <h2 className="text-lg font-semibold text-themed">No alerts yet</h2>
+            <p className="mx-auto mt-1 max-w-md text-sm text-themed-muted">
+              Your creators&apos; performance is looking solid. We&apos;ll
+              notify you here when trends shift or opportunities emerge.
+            </p>
+            <Link
+              href={dashboardHref}
+              className="mt-5 inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 transition-colors hover:text-blue-500 dark:text-blue-400"
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              Back to Dashboard
+            </Link>
+          </GlassCard>
+        ) : (
+          <GlassCard className="py-16 text-center">
+            <Zap className="mx-auto mb-3 h-10 w-10 text-themed-dim" />
+            <h2 className="text-lg font-semibold text-themed">
+              No alerts match these filters
+            </h2>
+            <p className="mx-auto mt-1 max-w-md text-sm text-themed-muted">
+              Try widening the read-status, group, or creator filters.
+            </p>
+            {hasActiveFilters && (
+              <Button
+                variant="secondary"
+                size="sm"
+                className="mt-5"
+                onClick={() => onFiltersChange({ ...DEFAULT_ALERTS_FILTERS })}
+              >
+                Clear filters
+              </Button>
+            )}
+          </GlassCard>
+        )
       ) : (
         <>
           {wins.length > 0 && (

@@ -157,6 +157,29 @@ describe("AlertsPageClient · grouping + filters", () => {
     });
   });
 
+  it("shows the no-matches state (not 'No alerts yet') when filters empty the list", async () => {
+    render(<AlertsPageClient variant="brand" />);
+    await waitFor(() => expect(screen.getByRole("region", { name: "Wins" })).toBeTruthy());
+
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: () =>
+        Promise.resolve(payload({ alerts: [], unreadCount: 0, total: 0 })),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Unread" }));
+
+    await waitFor(() =>
+      expect(screen.getByText(/no alerts match these filters/i)).toBeTruthy(),
+    );
+    expect(screen.queryByText("No alerts yet")).toBeNull();
+
+    // Clear filters resets to defaults and refetches.
+    fireEvent.click(screen.getByRole("button", { name: /clear filters/i }));
+    await waitFor(() =>
+      expect(screen.getByText("Views surging week-over-week")).toBeTruthy(),
+    );
+  });
+
   it("hits the community endpoint on the community variant", async () => {
     render(<AlertsPageClient variant="community" />);
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
@@ -261,5 +284,35 @@ describe("AlertsPageClient · optimistic actions", () => {
       (c) => c[1]?.method === "POST" && String(c[0]).includes("/dismiss"),
     );
     expect(String(posted![0])).toBe("/api/brand/alerts/alert-2/dismiss");
+  });
+
+  it("refetches the page when dismissing its last card while more alerts remain", async () => {
+    // Page shows one card but total says 21 (another page exists).
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve(payload({ alerts: [dto()], total: 21 })),
+    });
+    render(<AlertsPageClient variant="brand" />);
+    await waitFor(() =>
+      expect(screen.getByText("Views surging week-over-week")).toBeTruthy(),
+    );
+    const listFetchesBefore = fetchMock.mock.calls.filter(
+      (c) => c[1]?.method !== "POST",
+    ).length;
+
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: () => Promise.resolve({ success: true }),
+    });
+    fireEvent.click(screen.getByRole("button", { name: /dismiss alert/i }));
+
+    // The optimistic removal empties the page with total still > 0 — the
+    // client must refill rather than strand an empty list.
+    await waitFor(() => {
+      const listFetchesAfter = fetchMock.mock.calls.filter(
+        (c) => c[1]?.method !== "POST",
+      ).length;
+      expect(listFetchesAfter).toBe(listFetchesBefore + 1);
+    });
   });
 });

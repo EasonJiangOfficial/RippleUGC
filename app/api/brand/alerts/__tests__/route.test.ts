@@ -222,7 +222,12 @@ describe("POST /api/brand/alerts/[id]/read", () => {
     );
     expect(res.status).toBe(404);
     const ff = mockPrisma.creatorTrendAlert.findFirst.mock.calls[0][0];
-    expect(ff.where).toMatchObject({ id: "foreign-id", brandId: "brand-1" });
+    // Same scope as the list queries — brand-keyed AND current-membership.
+    expect(ff.where).toMatchObject({
+      id: "foreign-id",
+      brandId: "brand-1",
+      creator: { creatorMemberships: { some: { brandId: "brand-1" } } },
+    });
     expect(mockPrisma.creatorTrendAlert.update).not.toHaveBeenCalled();
   });
 

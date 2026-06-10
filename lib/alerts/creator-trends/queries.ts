@@ -146,9 +146,19 @@ export async function listCreatorTrendAlerts(
 }
 
 /**
+ * Membership scope shared by the mutations — mirrors the list queries, so an
+ * alert that vanished from view (creator removed from the org) also rejects
+ * read/dismiss POSTs instead of silently accepting ids the UI no longer shows.
+ */
+function mutationMemberScope(brandId: string) {
+  return { creator: { creatorMemberships: { some: { brandId } } } };
+}
+
+/**
  * Mark one alert read (idempotent — a second call leaves the original
- * timestamp untouched). Returns "not-found" when the row doesn't exist OR
- * belongs to another org (no existence leak).
+ * timestamp untouched). Returns "not-found" when the row doesn't exist,
+ * belongs to another org, or its creator is no longer a current member
+ * (no existence leak).
  */
 export async function markCreatorTrendAlertRead(
   brandId: string,
@@ -156,7 +166,7 @@ export async function markCreatorTrendAlertRead(
   now: Date = new Date(),
 ): Promise<"ok" | "not-found"> {
   const row = await prisma.creatorTrendAlert.findFirst({
-    where: { id: alertId, brandId },
+    where: { id: alertId, brandId, ...mutationMemberScope(brandId) },
     select: { id: true, readAt: true },
   });
   if (!row) return "not-found";
@@ -172,7 +182,8 @@ export async function markCreatorTrendAlertRead(
 /**
  * Dismiss one alert and snooze its re-fire: `cooldownUntil` is pushed to at
  * least `now + snoozeDays` (never shortened). Idempotent — re-dismissing an
- * already-dismissed alert changes nothing.
+ * already-dismissed alert changes nothing. Same membership scope as the list
+ * queries (removed creators' alerts return "not-found").
  */
 export async function dismissCreatorTrendAlert(
   brandId: string,
@@ -181,7 +192,7 @@ export async function dismissCreatorTrendAlert(
   now: Date = new Date(),
 ): Promise<"ok" | "not-found"> {
   const row = await prisma.creatorTrendAlert.findFirst({
-    where: { id: alertId, brandId },
+    where: { id: alertId, brandId, ...mutationMemberScope(brandId) },
     select: { id: true, dismissedAt: true, cooldownUntil: true },
   });
   if (!row) return "not-found";

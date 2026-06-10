@@ -45,14 +45,20 @@ export function useUnreadAlerts(
     fetch(`${alertsApiBase(variant)}?status=unread&limit=${limit}`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (!mountedRef.current || !data) return;
+        if (!mountedRef.current) return;
+        // Failure contract: report zero. A non-OK poll (expired session,
+        // revoked membership) must not leave a stale badge from an earlier
+        // successful poll; a transient blip recovers on the next interval.
         setUnreadCount(
-          typeof data.unreadCount === "number" ? data.unreadCount : 0,
+          typeof data?.unreadCount === "number" ? data.unreadCount : 0,
         );
-        setAlerts(Array.isArray(data.alerts) ? data.alerts : []);
+        setAlerts(Array.isArray(data?.alerts) ? data.alerts : []);
       })
       .catch(() => {
-        /* silent — alerts are secondary */
+        // silent — alerts are secondary; same report-zero contract
+        if (!mountedRef.current) return;
+        setUnreadCount(0);
+        setAlerts([]);
       })
       .finally(() => {
         if (mountedRef.current) setLoading(false);

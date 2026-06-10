@@ -5,7 +5,7 @@
  * badge caps at "99+".
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 
 vi.mock("framer-motion", () => {
   const React = require("react");
@@ -125,6 +125,56 @@ describe("AlertNotificationStrip", () => {
     stubUnread(120, [dto({})]);
     render(<AlertNotificationStrip variant="brand" />);
     await waitFor(() => expect(screen.getByText("99+")).toBeTruthy());
+  });
+
+  it("fetches a 20-row triage window so older WARNs outrank newer WINs", async () => {
+    // 4 newest unread are WINs; the WARN is older. With a limit=3 fetch the
+    // WARN would never reach orderStripAlerts — the wider window must.
+    stubUnread(5, [
+      dto({ id: "w1", severity: "WIN", lastTriggeredAt: "2026-06-10T09:00:00.000Z", title: "Win one" }),
+      dto({ id: "w2", severity: "WIN", lastTriggeredAt: "2026-06-10T08:00:00.000Z", title: "Win two" }),
+      dto({ id: "w3", severity: "WIN", lastTriggeredAt: "2026-06-10T07:00:00.000Z", title: "Win three" }),
+      dto({ id: "w4", severity: "WIN", lastTriggeredAt: "2026-06-10T06:00:00.000Z", title: "Win four" }),
+      dto({
+        id: "warn",
+        severity: "WARN",
+        group: "NEEDS_ATTENTION",
+        lastTriggeredAt: "2026-06-09T05:00:00.000Z",
+        title: "Going dormant",
+      }),
+    ]);
+    render(<AlertNotificationStrip variant="brand" />);
+    await waitFor(() => expect(screen.getByText("5")).toBeTruthy());
+
+    expect(String(fetchMock.mock.calls[0][0])).toContain("limit=20");
+    const items = screen.getAllByRole("listitem");
+    expect(items).toHaveLength(3);
+    expect(items[0].textContent).toContain("Going dormant");
+  });
+
+  it("clears a previously-shown badge when a later poll fails", async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockResolvedValueOnce({
+        ok: true,
+        json: () =>
+          Promise.resolve({ alerts: [dto({})], unreadCount: 2, total: 2 }),
+      });
+      fetchMock.mockResolvedValue({ ok: false, json: () => Promise.resolve({}) });
+      const { container } = render(<AlertNotificationStrip variant="brand" />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(screen.getByText("2")).toBeTruthy();
+
+      // Next 5-minute poll returns non-OK — the stale badge must clear.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+      });
+      expect(container.innerHTML).toBe("");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

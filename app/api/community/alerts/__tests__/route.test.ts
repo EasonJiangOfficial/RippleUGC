@@ -158,7 +158,11 @@ describe("POST /api/community/alerts/[id]/read|dismiss · normal flow", () => {
     expect(res.status).toBe(200);
     expect(
       mockPrisma.creatorTrendAlert.findFirst.mock.calls[0][0].where,
-    ).toMatchObject({ id: "alert-1", brandId: "community-1" });
+    ).toMatchObject({
+      id: "alert-1",
+      brandId: "community-1",
+      creator: { creatorMemberships: { some: { brandId: "community-1" } } },
+    });
   });
 
   it("404s on a foreign alert id (no existence leak)", async () => {

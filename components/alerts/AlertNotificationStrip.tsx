@@ -17,6 +17,16 @@ import { useUnreadAlerts, type AlertsVariant } from "./useUnreadAlerts";
 
 const SEVERITY_RANK: Record<string, number> = { WARN: 0, INFO: 1, WIN: 2 };
 
+/**
+ * Triage window: the strip shows 3 rows but fetches the 20 most-recent unread
+ * (the API's newest-first page) so WARN-first ordering ranks the real unread
+ * set — with limit=3 the newest WIN/INFO rows would crowd WARNs out of the
+ * fetch before triage could see them. 20 matches the API's default page size;
+ * a WARN older than the 20 newest unread can still miss, which is acceptable
+ * for a dashboard teaser whose "View All" page has the full triage.
+ */
+const STRIP_FETCH_LIMIT = 20;
+
 /** WARN first, then most recent — the strip's triage ordering. */
 export function orderStripAlerts(
   alerts: readonly CreatorTrendAlertDTO[],
@@ -34,7 +44,9 @@ export function AlertNotificationStrip({
 }: {
   variant: AlertsVariant;
 }) {
-  const { unreadCount, alerts } = useUnreadAlerts(variant, { limit: 3 });
+  const { unreadCount, alerts } = useUnreadAlerts(variant, {
+    limit: STRIP_FETCH_LIMIT,
+  });
   if (unreadCount <= 0) return null;
 
   const href = variant === "brand" ? "/brand/alerts" : "/community/alerts";
