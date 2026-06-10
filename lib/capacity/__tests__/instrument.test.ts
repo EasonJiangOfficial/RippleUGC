@@ -26,9 +26,13 @@ beforeEach(() => {
 });
 
 describe("meter* — increment the right counter", () => {
-  it("RapidAPI request → monthly counter", () => {
+  it("RapidAPI request → monthly counter PLUS the per-day bucket (budget gate)", () => {
     meterRapidApiRequest("rapidapi:tiktok-api23");
+    expect(incrMock).toHaveBeenCalledTimes(2);
     expect(incrMock).toHaveBeenCalledWith("rapidapi:tiktok-api23", 1, "month");
+    // The day bucket feeds the looter2 daily budget gate
+    // (lib/scrape/looter2-budget.ts) and per-day visibility.
+    expect(incrMock).toHaveBeenCalledWith("rapidapi:tiktok-api23", 1, "day");
   });
 
   it("PFM publish → monthly counter", () => {

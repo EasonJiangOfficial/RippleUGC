@@ -202,6 +202,8 @@ describe("executeTrendWritePlan", () => {
     const result = await executeTrendWritePlan("brand-1", plan, NOW);
 
     expect(result.upserted).toBe(1);
+    // The landed re-fire is reported back for the org digest email.
+    expect(result.fired.map((c) => c.alertType)).toEqual(["MOMENTUM_DECLINE"]);
     const arg = mockPrisma.creatorTrendAlert.updateMany.mock.calls[0][0];
     expect(arg.where).toEqual({
       brandId: "brand-1",
@@ -224,6 +226,7 @@ describe("executeTrendWritePlan", () => {
     const result = await executeTrendWritePlan("brand-1", plan, NOW);
 
     expect(result.upserted).toBe(1);
+    expect(result.fired).toHaveLength(1);
     expect(mockPrisma.creatorTrendAlert.create).toHaveBeenCalledTimes(1);
     const data = mockPrisma.creatorTrendAlert.create.mock.calls[0][0].data;
     expect(data.brandId).toBe("brand-1");
@@ -246,8 +249,9 @@ describe("executeTrendWritePlan", () => {
 
     const result = await executeTrendWritePlan("brand-1", plan, NOW);
 
-    // The candidate is skipped — no write ever resets the user's dismissedAt.
-    expect(result).toEqual({ upserted: 0, autoDismissed: 0 });
+    // The candidate is skipped — no write ever resets the user's dismissedAt,
+    // and the race-skipped candidate is NOT reported as fired (no digest row).
+    expect(result).toEqual({ upserted: 0, autoDismissed: 0, fired: [] });
     expect(mockPrisma.creatorTrendAlert.updateMany).toHaveBeenCalledTimes(1);
     expect(mockPrisma.creatorTrendAlert.create).toHaveBeenCalledTimes(1);
   });
@@ -282,7 +286,7 @@ describe("executeTrendWritePlan", () => {
   it("performs zero DB calls for an empty plan", async () => {
     const plan = planWrites([], [], NOW);
     const result = await executeTrendWritePlan("brand-1", plan, NOW);
-    expect(result).toEqual({ upserted: 0, autoDismissed: 0 });
+    expect(result).toEqual({ upserted: 0, autoDismissed: 0, fired: [] });
     expect(mockPrisma.creatorTrendAlert.create).not.toHaveBeenCalled();
     expect(mockPrisma.creatorTrendAlert.updateMany).not.toHaveBeenCalled();
   });

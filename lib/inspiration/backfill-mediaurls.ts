@@ -303,7 +303,13 @@ export async function runBackfill(
   const sleep = options.sleep ?? defaultSleep;
   const igScraper =
     options.scrapers?.instagram ??
-    ((username: string) => scrapeInstagramViaRapidApi(username, 50));
+    // Backfill is a deferrable maintenance batch — run at the "bulk"
+    // looter2 budget tier (blocked at 80% of the daily cap so user-facing
+    // scrapes keep their headroom). A budget-exhausted throw lands in the
+    // per-row catch below as a transient error (its message matches no
+    // permanent-failure pattern), so rows are retried on a later run.
+    ((username: string) =>
+      scrapeInstagramViaRapidApi(username, 50, undefined, "bulk"));
   const ttScraper =
     options.scrapers?.tiktok ??
     ((username: string) => scrapeTikTokInspiration(username, 50));

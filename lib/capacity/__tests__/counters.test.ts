@@ -69,6 +69,23 @@ describe("incrUsage — happy path", () => {
     expect(redisMock.incrby).toHaveBeenCalledWith(expect.any(String), 1235);
   });
 
+  it("day bucket increments the YYYY-MM-DD key with the 48 h TTL", async () => {
+    // The per-day counter is what the looter2 daily budget gate reads
+    // (lib/scrape/looter2-budget.ts) — the key must self-expire so stale
+    // buckets clean up without ops attention.
+    await incrUsage("rapidapi:instagram-looter2", 1, "day");
+    expect(redisMock.incrby).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /^usage:rapidapi:instagram-looter2:\d{4}-\d{2}-\d{2}$/,
+      ),
+      1,
+    );
+    expect(redisMock.expire).toHaveBeenCalledWith(
+      expect.any(String),
+      48 * 60 * 60,
+    );
+  });
+
   it("by <= 0 is a no-op (no negative/zero writes)", async () => {
     await incrUsage("x", 0);
     await incrUsage("x", -5);

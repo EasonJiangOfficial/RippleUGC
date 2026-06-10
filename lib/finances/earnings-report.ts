@@ -139,6 +139,108 @@ export function buildEarningsChartData(
     }));
 }
 
+/** One server-computed projection bucket (subset of the API's payload). */
+export interface ReportProjectionBucket {
+  /** ISO instant the bucket starts at (inclusive). */
+  start: string;
+  /** ISO last instant of the bucket (end-of-period convention). */
+  end: string;
+  /** Projected earnings for the bucket (already rounded server-side). */
+  projected: number;
+}
+
+export interface UnifiedChartPoint {
+  /** Bucket-start epoch ms — stable x value. */
+  ts: number;
+  /** Bucket label rendered on the x-axis. */
+  week: string;
+  /** Per-video earnings in the bucket — null for buckets fully after today. */
+  earnings: number | null;
+  /** Aggregate campaign bonuses attributed to this bucket (own series). */
+  bonus: number | null;
+  /** The server-computed projected series for the bucket. */
+  projected: number;
+}
+
+/**
+ * Unified Current + Projected chart data: ONE x-axis whose buckets are the
+ * SERVER's projection windows (tileBucketWindows — weekly, anchored at the
+ * selected period's start), carrying:
+ *
+ *   - `earnings`/`bonus`: the same per-video + aggregate-bonus attribution as
+ *     buildEarningsChartData, just bucketed into the server windows so both
+ *     series share an x-axis. Buckets that start AFTER today carry null —
+ *     no actuals can exist yet, and null stops the area instead of drawing a
+ *     misleading $0 floor under the projection.
+ *   - `projected`: the server-computed projected series, verbatim.
+ *
+ * Rows outside every bucket are skipped defensively (the server window and
+ * the chart period should always match). Returns [] when there are no
+ * buckets — the page falls back to the history-only chart.
+ */
+export function buildUnifiedChartData(
+  rows: readonly ReportEarningRow[],
+  lines: readonly ReportCampaignLine[],
+  buckets: readonly ReportProjectionBucket[],
+  now: Date = new Date(),
+): UnifiedChartPoint[] {
+  const windows = buckets
+    .map((b) => ({
+      start: new Date(b.start).getTime(),
+      end: new Date(b.end).getTime(),
+      projected: safeAmount(b.projected),
+    }))
+    .filter((w) => !isNaN(w.start) && !isNaN(w.end) && w.end >= w.start)
+    .sort((a, b) => a.start - b.start);
+  if (windows.length === 0) return [];
+
+  const bucketIdxOf = (at: Date): number =>
+    windows.findIndex(
+      (w) => at.getTime() >= w.start && at.getTime() <= w.end,
+    );
+
+  const earnings = windows.map(() => 0);
+  const bonus = windows.map(() => 0);
+  for (const row of rows) {
+    if (row.excluded) continue;
+    const at = new Date(row.postedAt);
+    if (isNaN(at.getTime())) continue;
+    const idx = bucketIdxOf(at);
+    if (idx === -1) continue; // outside the charted period — defensive
+    earnings[idx] += safeAmount(row.totalEarned);
+  }
+
+  // Aggregate-bonus attribution: same anchor choice as buildEarningsChartData
+  // (each campaign's most recent non-excluded row, falling back to the newest
+  // visible row), mapped into its bucket.
+  const latestByCampaign = latestRowDateByCampaign(rows);
+  const fallbackAnchor = [...latestByCampaign.values()].reduce<Date | null>(
+    (max, d) => (max === null || d.getTime() > max.getTime() ? d : max),
+    null,
+  );
+  for (const line of lines) {
+    const delta = safeAmount(line.bonusDelta);
+    if (delta <= 0) continue;
+    const anchor = latestByCampaign.get(line.campaignId) ?? fallbackAnchor;
+    if (!anchor) continue; // nothing visible to chart against
+    const idx = bucketIdxOf(anchor);
+    if (idx === -1) continue;
+    bonus[idx] += delta;
+  }
+
+  const nowMs = now.getTime();
+  return windows.map((w, i) => {
+    const isFuture = w.start > nowMs;
+    return {
+      ts: w.start,
+      week: format(new Date(w.start), "MMM d"),
+      earnings: isFuture ? null : toCents(earnings[i]),
+      bonus: isFuture ? null : toCents(bonus[i]),
+      projected: w.projected,
+    };
+  });
+}
+
 /**
  * CSV export: the per-video rows in their given (user-sorted) order, then
  * one clearly-labelled aggregate-bonus row per campaign with a non-zero

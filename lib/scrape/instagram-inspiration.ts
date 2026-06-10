@@ -32,6 +32,10 @@ import {
   resolveInstagramUserId,
   isUserNotFoundMessage,
 } from "./looter2";
+import {
+  Looter2BudgetExhaustedError,
+  type Looter2Tier,
+} from "./looter2-budget";
 
 const GRAPH = "https://graph.instagram.com/v25.0";
 
@@ -516,11 +520,13 @@ export async function scrapeInstagramViaRapidApi(
   targetUsername: string,
   limit = 50,
   incremental?: IncrementalSyncOptions,
+  tier: Looter2Tier = "interactive",
 ): Promise<InspirationVideoData[]> {
   const result = await scrapeInstagramViaRapidApiWithCutoff(
     targetUsername,
     limit,
     incremental,
+    tier,
   );
   return result.videos;
 }
@@ -536,6 +542,15 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
   targetUsername: string,
   limit = 50,
   incremental?: IncrementalSyncOptions,
+  /**
+   * Daily-budget priority tier (see ./looter2-budget). Defaults to
+   * "interactive" (user-triggered refresh); deferrable batch callers
+   * (popular-creator sync, media backfill) pass "bulk" so they stop at the
+   * 80% daily ceiling and leave headroom for users. A budget-exhausted
+   * {@link Looter2BudgetExhaustedError} is rethrown UN-wrapped from every
+   * catch below so callers can identify it by instanceof.
+   */
+  tier: Looter2Tier = "interactive",
 ): Promise<ScrapeIgRapidApiResult> {
   // Eager env check so callers fail loudly (instead of the resolver
   // returning a more cryptic error message a few stack frames in).
@@ -551,8 +566,11 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
   // subsequent refresh hits the cache and skips this entirely.
   let userId: string;
   try {
-    userId = await resolveInstagramUserId(cleanUsername);
+    userId = await resolveInstagramUserId(cleanUsername, { tier });
   } catch (err) {
+    // Budget exhaustion must propagate UN-wrapped — bulk callers stop their
+    // loops on the typed error (instanceof check).
+    if (err instanceof Looter2BudgetExhaustedError) throw err;
     const msg = err instanceof Error ? err.message : String(err);
     throw new Error(`Looter2 user-id resolution failed: ${msg}`);
   }
@@ -572,7 +590,7 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
    */
   type FeedFetcher = (
     id: string,
-    opts: { count?: number; maxId?: string },
+    opts: { count?: number; maxId?: string; tier?: Looter2Tier },
   ) => Promise<{ items: Array<Record<string, unknown>>; nextMaxId: string | null; hasMore: boolean }>;
 
   const pageThrough = async (
@@ -588,6 +606,7 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
         pageResult = await fetcher(userId, {
           count: PAGE_SIZE,
           maxId: cursor ?? undefined,
+          tier,
         });
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -601,8 +620,12 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
             `[IG Inspiration] Looter2 reports user_id=${userId} stale for @${cleanUsername}; re-resolving once`,
           );
           try {
-            userId = await resolveInstagramUserId(cleanUsername, { forceRefresh: true });
+            userId = await resolveInstagramUserId(cleanUsername, {
+              forceRefresh: true,
+              tier,
+            });
           } catch (resolveErr) {
+            if (resolveErr instanceof Looter2BudgetExhaustedError) throw resolveErr;
             const rm = resolveErr instanceof Error ? resolveErr.message : String(resolveErr);
             throw new Error(
               `Looter2 user-id re-resolution failed for @${cleanUsername}: ${rm}`,
@@ -635,6 +658,10 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
   try {
     reelItems = await pageThrough("/reels", fetchLooter2Reels, limit);
   } catch (err) {
+    // Budget exhausted mid-scrape: /user-feeds would hit the same gate, so
+    // continuing only burns a pointless check. Propagate the typed error
+    // now (the creator re-syncs on the next tick / via fallback chains).
+    if (err instanceof Looter2BudgetExhaustedError) throw err;
     const msg = err instanceof Error ? err.message : String(err);
     // /reels is best-effort: if it fails, log and continue with
     // /user-feeds-only. Don't let a reels-endpoint outage block
@@ -650,6 +677,7 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
   try {
     feedItems = await pageThrough("/user-feeds", fetchLooter2UserFeed, limit);
   } catch (err) {
+    if (err instanceof Looter2BudgetExhaustedError) throw err;
     const msg = err instanceof Error ? err.message : String(err);
     // /user-feeds is the primary path — if it fails AND /reels also
     // returned nothing, surface the error so the caller can fall

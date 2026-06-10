@@ -352,6 +352,83 @@ describe("BrandOverviewSection · stale-range guard", () => {
   });
 });
 
+/** Money-free community payload (no payouts/cycles keys; members instead). */
+function communityOverview() {
+  const base = overview();
+  return {
+    range: base.range,
+    start: base.start,
+    end: base.end,
+    videos: base.videos,
+    views: base.views,
+    audience: base.audience,
+    members: { total: 7 },
+    deltas: null,
+  };
+}
+
+describe("BrandOverviewSection · community variant (money-free)", () => {
+  it("fetches the COMMUNITY endpoint and renders Members · Videos · Views · Audience", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => communityOverview(),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<BrandOverviewSection variant="community" />);
+
+    await waitFor(() => expect(screen.getByText("Videos")).toBeInTheDocument());
+    expect(String(fetchMock.mock.calls[0][0])).toBe(
+      "/api/community/overview?range=all",
+    );
+
+    for (const label of ["Members", "Videos", "Views", "Audience"]) {
+      expect(screen.getByText(label)).toBeInTheDocument();
+    }
+    // Roster headline + caption.
+    expect(screen.getByText("7")).toBeInTheDocument();
+    expect(screen.getByText("current roster")).toBeInTheDocument();
+    // Community heading copy.
+    expect(screen.getByText("Community at a glance")).toBeInTheDocument();
+    expect(screen.queryByText("Campaign at a glance")).toBeNull();
+  });
+
+  it("renders NO Payouts tile, NO Cycle tab and no money anywhere (hard rule)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => communityOverview(),
+      }),
+    );
+    const { container } = render(<BrandOverviewSection variant="community" />);
+    await waitFor(() => expect(screen.getByText("Videos")).toBeInTheDocument());
+
+    expect(screen.queryByText("Payouts")).toBeNull();
+    expect(screen.queryByText(/^Paid /)).toBeNull();
+    expect(screen.queryByText(/^Pending /)).toBeNull();
+    expect(screen.queryByRole("button", { name: /cycle/i })).toBeNull();
+    // No currency renders at all on the money-free variant.
+    expect(container.textContent).not.toContain("$");
+  });
+
+  it("keeps the range tabs (All time · Day · Week · Month · Custom) working against the community endpoint", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => communityOverview(),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<BrandOverviewSection variant="community" />);
+    await waitFor(() => expect(screen.getByText("Videos")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: "Week" }));
+    await waitFor(() =>
+      expect(
+        String(fetchMock.mock.calls[fetchMock.mock.calls.length - 1][0]),
+      ).toBe("/api/community/overview?range=week"),
+    );
+  });
+});
+
 describe("BrandOverviewSection · errors", () => {
   it("surfaces a failed fetch with Retry, and Retry refetches", async () => {
     const fn = vi

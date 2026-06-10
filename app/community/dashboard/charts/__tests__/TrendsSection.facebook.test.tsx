@@ -70,6 +70,13 @@ vi.mock("framer-motion", () => {
   };
 });
 
+// The cadence card's Calendar view mounts the month-grid browser (it owns a
+// network fetch) — stub it so these stacking tests stay offline and focused.
+vi.mock("@/app/brand/dashboard/PostingCalendarSection", () => ({
+  PostingCalendarSection: () =>
+    React.createElement("div", { "data-testid": "month-calendar" }),
+}));
+
 import { TrendsSection } from "@/app/community/dashboard/charts/TrendsSection";
 import type { TrendsData } from "@/lib/community/dashboard-types";
 

@@ -1,16 +1,14 @@
 // @vitest-environment jsdom
 /**
  * CampaignIncomeOutlook — the campaign page's display-only
- * Current / Projected / Realistic row (this-month scope).
+ * Current / Projected row (this-month scope).
  *
  * Locks the surface contract:
  *   1. Requests /api/finances with the campaignId AND the full-month
  *      projection params (projGranularity=month + projStart/projEnd).
- *   2. Renders the three server-computed numbers verbatim (no client math),
- *      including the "N posts max × $X" projection sub-label and the
- *      attainment percentage on Realistic.
- *   3. Honest fallback: null attainment renders "—" + "Not enough history
- *      yet" — never a fabricated dollar amount.
+ *   2. Renders the two server-computed numbers verbatim (no client math),
+ *      including the "N posts max × $X" projection sub-label.
+ *   3. No Realistic column anywhere (the lens was removed product-wide).
  *   4. A failed fetch shows an inline error, not a crash or fake zeros.
  */
 import React from "react";
@@ -34,8 +32,6 @@ function mockOutlookResponse(opts: {
   projected?: number;
   maxPosts?: number;
   basePayPerPost?: number | null;
-  attainment?: number | null;
-  realistic?: number | null;
 }) {
   fetchMock.mockResolvedValue({
     ok: true,
@@ -43,15 +39,15 @@ function mockOutlookResponse(opts: {
       summary: { totalEarned: opts.current ?? 0 },
       projection: {
         granularity: "month",
-        trailingPeriodCount: 3,
+        buckets: [],
         byCampaign: [
           {
             campaignId: "camp-1",
             maxPosts: opts.maxPosts ?? 30,
-            basePayPerPost: opts.basePayPerPost ?? 10,
+            // `?? 10` would coerce an EXPLICIT null (no base pay) into $10.
+            basePayPerPost:
+              opts.basePayPerPost === undefined ? 10 : opts.basePayPerPost,
             projected: opts.projected ?? 300,
-            attainment: opts.attainment ?? null,
-            realistic: opts.realistic ?? null,
           },
         ],
       },
@@ -76,39 +72,41 @@ describe("CampaignIncomeOutlook", () => {
     expect(url.searchParams.get("projEnd")).toBeTruthy();
   });
 
-  it("renders the three server numbers with the projection sub-label and attainment %", async () => {
+  it("renders the two server numbers with the projection sub-label", async () => {
     mockOutlookResponse({
       current: 120,
       projected: 300,
       maxPosts: 30,
       basePayPerPost: 10,
-      attainment: 0.73,
-      realistic: 219,
     });
     render(<CampaignIncomeOutlook campaignId="camp-1" />);
 
     expect(await screen.findByText("$120.00")).toBeTruthy(); // Current
     expect(screen.getByText("$300.00")).toBeTruthy(); // Projected
-    expect(screen.getByText("$219.00")).toBeTruthy(); // Realistic
     expect(screen.getByText("30 posts max × $10.00")).toBeTruthy();
-    expect(screen.getByText("73% of projection historically")).toBeTruthy();
     expect(screen.getByText("Display only")).toBeTruthy();
   });
 
-  it("null attainment → '—' and 'Not enough history yet' (never a fake number)", async () => {
+  it("shows no Realistic column (the lens was removed)", async () => {
+    mockOutlookResponse({ current: 50, projected: 500 });
+    render(<CampaignIncomeOutlook campaignId="camp-1" />);
+
+    await screen.findByText("$50.00");
+    expect(screen.queryByText("Realistic")).toBeNull();
+    expect(screen.queryByText(/of projection historically/)).toBeNull();
+    expect(screen.queryByText("Not enough history yet")).toBeNull();
+  });
+
+  it("null base pay omits the '× $X' suffix but keeps the max-posts label", async () => {
     mockOutlookResponse({
       current: 0,
-      projected: 1500,
-      maxPosts: 60,
-      basePayPerPost: 25,
-      attainment: null,
-      realistic: null,
+      projected: 0,
+      maxPosts: 12,
+      basePayPerPost: null,
     });
     render(<CampaignIncomeOutlook campaignId="camp-1" />);
 
-    expect(await screen.findByText("$1,500.00")).toBeTruthy();
-    expect(screen.getByText("—")).toBeTruthy();
-    expect(screen.getByText("Not enough history yet")).toBeTruthy();
+    expect(await screen.findByText("12 posts max")).toBeTruthy();
   });
 
   it("shows an inline error when the fetch fails", async () => {

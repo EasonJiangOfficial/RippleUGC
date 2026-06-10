@@ -1,44 +1,43 @@
 "use client";
 
 /**
- * Community LEADER dashboard — the redesigned, design-forward layout. Metrics
- * only (no payments / pay-cycles / posting / approval UI). Strong top-to-bottom
- * hierarchy rather than a flat grid of identical cards:
+ * Community LEADER dashboard — the redesigned, design-forward layout, at
+ * BRAND-PARITY (owner: "bring all the metrics from the brand side over that
+ * would make sense, that includes changes to some of the ui"). Metrics only;
+ * the page-level structure mirrors app/brand/dashboard/page.tsx with every
+ * money band skipped (the community lens is MONEY-FREE for ported metrics):
  *
- *   Header (name · members · 30d/90d window · refresh)
- *   → Hero KPI row (visual 16, eager, recharts-free)
- *   → Trends · Creators · Campaigns · Content (the 16 visuals, lazy recharts)
- *   → the ONE combined all-time leaderboard (shared CreatorLeaderboard:
- *     Top-5 cards ↔ all-creators medal rows, payload-fed)
- *   → members table (KEPT — it carries management functions the leaderboard
- *     never will: the "View as" action, earnings + brand columns)
+ *   Header (name · members · refresh)
+ *   → Overview band (shared BrandOverviewSection, variant="community":
+ *     Members · Videos · Views · Audience tiles, range-filterable — no Cycle
+ *     tab, no Payouts tile; fetches /api/community/overview)
+ *   → Trends · Creators · Campaigns · Content (the shared chart sections,
+ *     with the month-grid posting calendar + engagement-rate graph +
+ *     platform-mix Content band, exactly like the brand side)
+ *   → Creator-share donuts (who drives the numbers — Top 10 + Others)
+ *   → the ONE combined all-time leaderboard (shared CreatorLeaderboard)
+ *   → Top Videos (interactive: Day/Week/Month/Custom tabs + Show more)
+ *   → Latest Posts (newest member posts, cursor-paginated)
  *
- * Earnings shown here are read-only METRICS (leader path only). The 16-visual
- * payload is the foundation `CommunityDashboardData` shape (hero + 4 bundles).
- * See docs/plans/community-dashboard.md.
+ * REMOVED on owner request: the Brand-breakdown card (inside the Campaigns
+ * band — "this doesn't make sense") and the bottom Members table (the unified
+ * leaderboard already covers every member; its "View as" action now lives on
+ * the leaderboard rows via `onSelect`).
+ *
+ * Earnings shown here (Trends band, campaign leaderboard) are pre-existing
+ * read-only METRICS (leader path only). The 16-visual payload is the
+ * foundation `CommunityDashboardData` shape. See
+ * docs/plans/community-dashboard.md.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
-import { motion } from "framer-motion";
-import {
-  Users,
-  ArrowUpDown,
-  RefreshCw,
-  AlertOctagon,
-  Building2,
-  Megaphone,
-  Eye as EyeIcon,
-} from "lucide-react";
+import { RefreshCw, AlertOctagon } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
-import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
 import { CreatorLeaderboard } from "@/components/leaderboard/CreatorLeaderboard";
-import type {
-  CommunityLeaderboardEntry,
-  CommunityMemberRowWithEarnings,
-} from "@/lib/community/types";
+import type { CommunityLeaderboardEntry } from "@/lib/community/types";
 import type {
   HeroKpis,
   TrendsData,
@@ -46,11 +45,16 @@ import type {
   CampaignsData,
   ContentData,
   DashboardWindow,
+  TopVideosPage,
 } from "@/lib/community/dashboard-types";
 import { AlertNotificationStrip } from "@/components/alerts/AlertNotificationStrip";
-import { HeroKpiRow } from "./charts/HeroKpiRow";
+import { BrandOverviewSection } from "@/app/brand/dashboard/BrandOverviewSection";
+import { BrandTopVideos } from "@/app/brand/dashboard/BrandTopVideosSection";
+import type { FetchTopVideos } from "@/app/brand/dashboard/BrandTopVideosSection";
+import { LatestPostsSection } from "@/app/brand/dashboard/LatestPostsSection";
+import type { FetchLatestPosts } from "@/app/brand/dashboard/LatestPostsSection";
 
-/** Full dashboard payload (the foundation shape + retained legacy table keys). */
+/** Full dashboard payload (the foundation shape; `hero` feeds the header). */
 interface DashboardData {
   communityName: string;
   window: DashboardWindow;
@@ -59,7 +63,6 @@ interface DashboardData {
   creators: CreatorsHealthData;
   campaigns: CampaignsData;
   content: ContentData;
-  members: CommunityMemberRowWithEarnings[];
   /** All-time views ranking (money-free), FULL roster; rows carry @handles. */
   leaderboard: CommunityLeaderboardEntry[];
 }
@@ -78,23 +81,23 @@ const DashboardCharts = dynamic(() => import("./charts/DashboardCharts"), {
   ),
 });
 
-type SortKey =
-  | "name"
-  | "videoCount"
-  | "totalViews"
-  | "brandCount"
-  | "campaignCount"
-  | "totalEarnings";
-type SortDir = "asc" | "desc";
-
-function formatCurrency(n: number): string {
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
-  }).format(n);
-}
+// Creator-share donut band (Top 10 + Others by creator) — lazy like the other
+// recharts bundles. Self-contained: it fetches /api/community/creator-shares
+// itself, so the page passes only the endpoint and the dashboard payload is
+// untouched. Shared with the brand dashboard.
+const CreatorShareSection = dynamic(
+  () => import("@/app/brand/dashboard/CreatorShareSection"),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <div key={i} className="chart-card skeleton-shimmer h-[320px]" />
+        ))}
+      </div>
+    ),
+  },
+);
 
 export default function CommunityDashboardPage() {
   const router = useRouter();
@@ -103,8 +106,6 @@ export default function CommunityDashboardPage() {
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [window, setWindow] = useState<DashboardWindow>("30d");
-  const [sortKey, setSortKey] = useState<SortKey>("totalViews");
-  const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [viewingAs, setViewingAs] = useState<string | null>(null);
   // Monotonic request id so a slow earlier window fetch can't overwrite a newer
   // one (rapid 30d↔90d toggling): only the latest request applies its result.
@@ -139,6 +140,10 @@ export default function CommunityDashboardPage() {
 
   const viewAs = useCallback(
     async (creatorId: string) => {
+      // One impersonation at a time — a second click while a session is being
+      // minted is a no-op (the removed Members table used to disable its
+      // buttons for this; the leaderboard rows delegate the guard here).
+      if (viewingAs !== null) return;
       setViewingAs(creatorId);
       try {
         const res = await fetch(`/api/community/impersonate/${creatorId}`, {
@@ -161,45 +166,52 @@ export default function CommunityDashboardPage() {
         setViewingAs(null);
       }
     },
-    [router, toast],
+    [router, toast, viewingAs],
   );
 
-  const toggleSort = (key: SortKey) => {
-    if (key === sortKey) {
-      setSortDir((prev) => (prev === "asc" ? "desc" : "asc"));
-    } else {
-      setSortKey(key);
-      setSortDir("desc");
-    }
-  };
-
-  const sortedMembers = useMemo(() => {
-    if (!data) return [];
-    return [...data.members].sort((a, b) => {
-      let cmp = 0;
-      switch (sortKey) {
-        case "name":
-          cmp = (a.name ?? "").localeCompare(b.name ?? "");
-          break;
-        case "videoCount":
-          cmp = a.videoCount - b.videoCount;
-          break;
-        case "totalViews":
-          cmp = a.totalViews - b.totalViews;
-          break;
-        case "brandCount":
-          cmp = a.brandCount - b.brandCount;
-          break;
-        case "campaignCount":
-          cmp = a.campaignCount - b.campaignCount;
-          break;
-        case "totalEarnings":
-          cmp = a.totalEarnings - b.totalEarnings;
-          break;
-      }
-      return sortDir === "asc" ? cmp : -cmp;
+  // Top-Videos control fetcher — drives the Content band's range tabs + "Show
+  // more" pagination off the focused `/api/community/top-videos` endpoint (NOT
+  // a full dashboard refetch). Community-scoped server-side; throws on a
+  // non-2xx so the Top-Videos control surfaces a retry.
+  const fetchTopVideos = useCallback<FetchTopVideos>(async (args) => {
+    const params = new URLSearchParams({
+      range: args.range,
+      offset: String(args.offset),
+      sort: args.sort,
     });
-  }, [data, sortKey, sortDir]);
+    if (args.range === "custom") {
+      if (args.start) params.set("start", args.start);
+      if (args.end) params.set("end", args.end);
+    }
+    const res = await fetch(`/api/community/top-videos?${params.toString()}`);
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({ error: "Request failed" }));
+      throw new Error(body.error ?? `HTTP ${res.status}`);
+    }
+    return (await res.json()) as TopVideosPage;
+  }, []);
+
+  // Latest-Posts page fetcher — the shared LatestPostsSection pointed at the
+  // community endpoint (the component's default fetcher is brand-scoped).
+  const fetchLatestPosts = useCallback<FetchLatestPosts>(
+    async ({ offset, limit }) => {
+      const params = new URLSearchParams({
+        offset: String(offset),
+        limit: String(limit),
+      });
+      const res = await fetch(
+        `/api/community/latest-posts?${params.toString()}`,
+      );
+      if (!res.ok) {
+        const body = await res
+          .json()
+          .catch(() => ({ error: "Request failed" }));
+        throw new Error(body.error ?? `HTTP ${res.status}`);
+      }
+      return await res.json();
+    },
+    [],
+  );
 
   if (error) {
     return (
@@ -270,8 +282,12 @@ export default function CommunityDashboardPage() {
           MONEY-FREE: community alert rows carry no pay data. */}
       <AlertNotificationStrip variant="community" />
 
-      {/* Hero KPI row (visual 16) — eager, recharts-free. */}
-      <HeroKpiRow hero={data.hero} />
+      {/* OVERVIEW band — the brand dashboard's range-filterable hero tiles
+          (shared component), money-free community variant: Members · Videos ·
+          Views · Audience with All time/Day/Week/Month/Custom tabs (no Cycle,
+          no Payouts). Replaces the fixed all-time HeroKpiRow (brand parity —
+          the brand page made the same swap). */}
+      <BrandOverviewSection variant="community" />
 
       {/* The 16 visuals — lazy recharts bundle. The 30d/90d toggle lives on the
           Trends heading inside this module (it scopes the trend series only). */}
@@ -285,213 +301,50 @@ export default function CommunityDashboardPage() {
         isRefreshing={isLoading}
       />
 
+      {/* Creator-share donuts — who drives videos / per-platform views /
+          engagement (Top 10 creators + Others), directly below the Content
+          band. All-time by design; community-scoped server-side (money-free
+          payload). */}
+      <CreatorShareSection endpoint="/api/community/creator-shares" />
+
       {/* The ONE combined all-time leaderboard (shared with the brand
           dashboard) — Top-5 cards (default) ↔ all-creators medal rows, fed
           from the payload (no extra fetch); Most Views / Most Videos is a
-          client-side re-sort over the FULL roster. Cards/rows start "View as". */}
+          client-side re-sort over the FULL roster. Cards/rows start "View as"
+          — the management action the removed Members table used to carry. */}
       <CreatorLeaderboard
         entries={data.leaderboard}
         showAllCreatorsView
         onSelect={viewAs}
       />
 
-      {/* Members table — KEPT alongside the leaderboard: it is a MANAGEMENT
-          surface, not a ranking duplicate (the "View as" action, earnings,
-          brand/campaign columns live here). */}
-      <motion.div
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.35, ease: "easeOut", delay: 0.1 }}
-      >
-        <GlassCard>
-          <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <Users className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-            <h2 className="text-base font-semibold text-themed">Members</h2>
-            <Badge variant="glass" className="ml-auto">
-              {data.members.length} member
-              {data.members.length !== 1 ? "s" : ""}
-            </Badge>
-          </div>
+      {/* Top Videos — FULL width, interactive (brand parity): owns its
+          Day/Week/Month/Custom range tabs, views/recent sort + "Show more"
+          pagination via /api/community/top-videos; the payload bakes the
+          all-time first page. */}
+      <BrandTopVideos
+        initialVideos={data.content.topVideos}
+        fetchTopVideos={fetchTopVideos}
+        scopeLabel="across the community"
+      />
 
-          {sortedMembers.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-12 text-center">
-              <Users className="h-10 w-10 text-themed-dim mb-3" />
-              <p className="text-sm text-themed-muted">
-                No members yet. Creators with a campaign under this community
-                appear here automatically.
-              </p>
-            </div>
-          ) : (
-            <div className="overflow-x-auto -mx-6">
-              <table className="w-full min-w-[860px]">
-                <thead>
-                  <tr className="border-b border-themed">
-                    <SortableHeader
-                      label="Member"
-                      sortKey="name"
-                      currentKey={sortKey}
-                      currentDir={sortDir}
-                      onClick={toggleSort}
-                    />
-                    <SortableHeader
-                      label="Videos"
-                      sortKey="videoCount"
-                      currentKey={sortKey}
-                      currentDir={sortDir}
-                      onClick={toggleSort}
-                    />
-                    <SortableHeader
-                      label="Views"
-                      sortKey="totalViews"
-                      currentKey={sortKey}
-                      currentDir={sortDir}
-                      onClick={toggleSort}
-                    />
-                    <SortableHeader
-                      label="Campaigns"
-                      sortKey="campaignCount"
-                      currentKey={sortKey}
-                      currentDir={sortDir}
-                      onClick={toggleSort}
-                    />
-                    <SortableHeader
-                      label="Brands"
-                      sortKey="brandCount"
-                      currentKey={sortKey}
-                      currentDir={sortDir}
-                      onClick={toggleSort}
-                    />
-                    <SortableHeader
-                      label="Earnings"
-                      sortKey="totalEarnings"
-                      currentKey={sortKey}
-                      currentDir={sortDir}
-                      onClick={toggleSort}
-                    />
-                    <th className="px-4 py-3 text-right text-xs font-medium text-themed-dim uppercase tracking-wide">
-                      Actions
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {sortedMembers.map((m) => (
-                    <tr
-                      key={m.creatorId}
-                      className="border-b border-themed last:border-0 hover:bg-[var(--surface-hover)] transition-colors"
-                    >
-                      <td className="px-4 py-3 text-sm">
-                        <div className="flex items-center gap-3">
-                          {m.image ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              src={m.image}
-                              alt={m.name ?? "Member"}
-                              className="w-8 h-8 rounded-full object-cover"
-                            />
-                          ) : (
-                            <div className="w-8 h-8 rounded-full surface-secondary flex items-center justify-center text-xs font-bold text-themed-muted">
-                              {(m.name ?? "?")[0]?.toUpperCase()}
-                            </div>
-                          )}
-                          <span className="font-medium text-themed">
-                            {m.name ?? "Unknown Member"}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 text-sm text-themed-muted nums">
-                        {m.videoCount.toLocaleString()}
-                      </td>
-                      <td className="px-4 py-3 text-sm text-themed-muted nums">
-                        {m.totalViews.toLocaleString()}
-                      </td>
-                      <td className="px-4 py-3 text-sm text-themed-muted">
-                        <span
-                          className="inline-flex items-center gap-1.5"
-                          title={m.campaigns.join(", ")}
-                        >
-                          <Megaphone className="h-3.5 w-3.5 text-themed-dim" />
-                          {m.campaignCount}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-sm text-themed-muted">
-                        <span
-                          className="inline-flex items-center gap-1.5"
-                          title={m.brands.join(", ")}
-                        >
-                          <Building2 className="h-3.5 w-3.5 text-themed-dim" />
-                          {m.brandCount}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-sm font-medium text-themed nums">
-                        {formatCurrency(m.totalEarnings)}
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="border border-themed"
-                          isLoading={viewingAs === m.creatorId}
-                          disabled={viewingAs !== null}
-                          onClick={() => viewAs(m.creatorId)}
-                        >
-                          <EyeIcon className="h-3.5 w-3.5 mr-1.5" />
-                          View as
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </GlassCard>
-      </motion.div>
+      {/* Latest Posts — the members' newest posts (postedAt desc), NOT
+          de-duped: IG + TikTok copies are separate rows by design. Shared
+          section pointed at /api/community/latest-posts with its own
+          "View All"/Show-more cursor. */}
+      <LatestPostsSection
+        fetchLatestPosts={fetchLatestPosts}
+        subtitle="Newest posts across your members · cross-platform copies listed separately"
+      />
     </div>
-  );
-}
-
-interface SortableHeaderProps {
-  label: string;
-  sortKey: SortKey;
-  currentKey: SortKey;
-  currentDir: SortDir;
-  onClick: (key: SortKey) => void;
-}
-
-function SortableHeader({
-  label,
-  sortKey,
-  currentKey,
-  currentDir,
-  onClick,
-}: SortableHeaderProps) {
-  const active = sortKey === currentKey;
-  return (
-    <th className="px-4 py-3 text-left text-xs font-medium text-themed-dim uppercase tracking-wide">
-      <button
-        type="button"
-        onClick={() => onClick(sortKey)}
-        className={`inline-flex items-center gap-1 transition-colors hover:text-themed ${
-          active ? "text-themed" : ""
-        }`}
-      >
-        {label}
-        <ArrowUpDown
-          className={`h-3 w-3 ${active ? "opacity-100" : "opacity-40"}`}
-          style={{
-            transform: active && currentDir === "asc" ? "scaleY(-1)" : undefined,
-          }}
-        />
-      </button>
-    </th>
   );
 }
 
 /**
  * On-brand loading state: a structural skeleton that mirrors the real layout
- * (header → hero KPI row → lead chart → 3-up grid → table) so the page doesn't
- * jump on hydrate. Uses the shared `.skeleton-shimmer` sweep + `.chart-card`
- * elevation for consistency with the loaded view.
+ * (header → overview tiles → lead chart → 3-up grid → leaderboard) so the page
+ * doesn't jump on hydrate. Uses the shared `.skeleton-shimmer` sweep +
+ * `.chart-card` elevation for consistency with the loaded view.
  */
 function DashboardSkeleton() {
   return (
@@ -505,7 +358,7 @@ function DashboardSkeleton() {
         <div className="skeleton-shimmer h-9 w-40 rounded-lg bg-[var(--surface-secondary)]" />
       </div>
 
-      {/* Hero KPI row */}
+      {/* Overview tile row */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {Array.from({ length: 4 }).map((_, i) => (
           <div key={i} className="chart-card skeleton-shimmer h-[148px]" />
@@ -522,7 +375,7 @@ function DashboardSkeleton() {
         </div>
       </div>
 
-      {/* Table */}
+      {/* Leaderboard */}
       <div className="chart-card skeleton-shimmer h-[320px]" />
     </div>
   );

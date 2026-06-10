@@ -9,11 +9,14 @@
  *   Title block ("All Creators Videos Calendar" + history subtitle)
  *   → MonthPostingCalendar (the pure Sun→Sat month grid)
  *
- * Owns the data flow: fetches GET /api/brand/posting-calendar?month=YYYY-MM
- * per navigation, with a loading skeleton (first load), an error + retry
- * state, and a monotonic request id so a slow earlier month can't overwrite a
- * newer one (rapid ‹/› clicking). An empty month still renders the full
- * all-gray grid — the API zero-seeds every day — never a blank card.
+ * Owns the data flow: fetches GET `${endpoint}?month=YYYY-MM` per navigation
+ * (the brand dashboard's /api/brand/posting-calendar by default; the community
+ * dashboard passes its own /api/community/posting-calendar — both serve the
+ * same {@link MonthCalendarData} shape), with a loading skeleton (first load),
+ * an error + retry state, and a monotonic request id so a slow earlier month
+ * can't overwrite a newer one (rapid ‹/› clicking). An empty month still
+ * renders the full all-gray grid — the API zero-seeds every day — never a
+ * blank card.
  *
  * Nav clamping: ‹ prev stops at the org's `firstActivityMonth` (from the API)
  * and next › stops at the current UTC month — no browsing before tracked
@@ -34,7 +37,18 @@ import {
   type MonthCalendarData,
 } from "@/lib/brand/posting-calendar";
 
-export function PostingCalendarSection() {
+interface PostingCalendarSectionProps {
+  /**
+   * Month-calendar API endpoint. Defaults to the brand dashboard's route; the
+   * community dashboard passes `/api/community/posting-calendar`. Both serve
+   * the identical {@link MonthCalendarData} shape.
+   */
+  endpoint?: string;
+}
+
+export function PostingCalendarSection({
+  endpoint = "/api/brand/posting-calendar",
+}: PostingCalendarSectionProps = {}) {
   const [month, setMonth] = useState<string>(() => currentUtcMonthKey());
   const [data, setData] = useState<MonthCalendarData | null>(null);
   // FIRST-load failure (nothing on screen yet) → full error panel. A failed
@@ -60,7 +74,7 @@ export function PostingCalendarSection() {
     setIsLoading(true);
     setNavError(null);
     try {
-      const res = await fetch(`/api/brand/posting-calendar?month=${m}`);
+      const res = await fetch(`${endpoint}?month=${m}`);
       if (!res.ok) {
         const body = await res
           .json()
@@ -91,7 +105,7 @@ export function PostingCalendarSection() {
     } finally {
       if (reqId === requestIdRef.current) setIsLoading(false);
     }
-  }, []);
+  }, [endpoint]);
 
   useEffect(() => {
     if (skipNextLoadRef.current) {
