@@ -18,6 +18,7 @@ import {
   type TrendThresholds,
 } from "./catalog";
 import type {
+  BreakoutCandidatePost,
   CandidateAlert,
   CreatorLifetimeStats,
   CreatorTrendAggregates,
@@ -82,7 +83,7 @@ export function computeCreatorAggregates(
   let views30d = 0;
   let videos30d = 0;
   let baselinePosts28d = 0;
-  let bestRecentPostViews: number | null = null;
+  const breakoutCandidates: BreakoutCandidatePost[] = [];
   const postDayIdx = new Set<number>();
 
   for (const p of posts) {
@@ -108,8 +109,10 @@ export function computeCreatorAggregates(
     if (d >= 7) {
       baselinePosts28d += 1; // the 4 full weeks before the recent window
     }
-    if (d <= 2 && (bestRecentPostViews === null || views > bestRecentPostViews)) {
-      bestRecentPostViews = views; // breakout candidate (≤ 3 calendar days old)
+    if (d <= 2) {
+      // Breakout candidates (≤ 3 calendar days old) — EVERY recent post with
+      // its identity, so multiple breakouts stay distinct alerts.
+      breakoutCandidates.push({ postId: p.postId, views });
     }
   }
 
@@ -135,24 +138,30 @@ export function computeCreatorAggregates(
     videos30d,
     baselinePosts28d,
     streakDays,
-    bestRecentPostViews,
+    breakoutCandidates,
     lifetimeVideos: lifetime.lifetimeVideos,
     lastPostedAt: lifetime.lastPostedAt,
   };
 }
 
-/** Assemble a candidate with catalog severity/period/cooldown + copy. */
+/**
+ * Assemble a candidate with catalog severity/period/cooldown + copy.
+ * `periodSuffix` extends the dedupe identity — BREAKOUT_POST passes the
+ * postId so each breakout post keys its own row (`7d#<postId>`).
+ */
 function candidate(
   type: CreatorTrendAlertType,
   creatorId: string,
   context: Record<string, number | string | null>,
+  periodSuffix?: string,
 ): CandidateAlert {
   const { title, message } = buildAlertCopy(type, context);
+  const basePeriod = TREND_ALERT_PERIOD[type];
   return {
     creatorId,
     alertType: type,
     severity: TREND_ALERT_SEVERITY[type],
-    period: TREND_ALERT_PERIOD[type],
+    period: periodSuffix ? `${basePeriod}#${periodSuffix}` : basePeriod,
     title,
     message,
     context,
@@ -181,7 +190,7 @@ export function evaluateCreatorTrends(
   if (
     agg.priorViews >= t.momentumDecline.minPriorViews &&
     agg.recentVideos >= 1 &&
-    agg.recentViews / agg.priorViews < t.momentumDecline.declineThreshold / 100
+    agg.recentViews / agg.priorViews < t.momentumDecline.declineThreshold
   ) {
     out.push(
       candidate("MOMENTUM_DECLINE", agg.creatorId, {
@@ -196,7 +205,7 @@ export function evaluateCreatorTrends(
   if (
     agg.priorViews >= t.momentumSurge.minPriorViews &&
     agg.recentVideos >= 1 &&
-    agg.recentViews / agg.priorViews >= t.momentumSurge.surgeThreshold / 100
+    agg.recentViews / agg.priorViews >= t.momentumSurge.surgeThreshold
   ) {
     out.push(
       candidate("MOMENTUM_SURGE", agg.creatorId, {
@@ -207,11 +216,14 @@ export function evaluateCreatorTrends(
     );
   }
 
-  // 2 · ENGAGEMENT_DECLINE — rate halved, current ≥ 0.5%, prior sample ≥ 500 views.
+  // 2 · ENGAGEMENT_DECLINE — rate halved vs a ≥0.5% BASELINE. The rate floor
+  // sits on the baseline side ONLY: a true collapse to 0% must fire, so the
+  // current rate is unconstrained. Both windows carry views-sample guards
+  // (prior ≥ 500, recent ≥ 200) so a 3-view week can't fake a collapse.
   if (
-    currentRate >= t.engagementDecline.minEngagementRate / 100 &&
-    priorRate > 0 &&
-    agg.priorViews >= t.engagementDecline.minSampleViews &&
+    priorRate >= t.engagementDecline.minPriorRate &&
+    agg.priorViews >= t.engagementDecline.minPriorSampleViews &&
+    agg.recentViews >= t.engagementDecline.minRecentSampleViews &&
     currentRate / priorRate < RULE_CONSTANTS.engagementDeclineRatio
   ) {
     out.push(
@@ -226,7 +238,7 @@ export function evaluateCreatorTrends(
   // 8 · ENGAGEMENT_SURGE — ≥1.5× prior on a ≥1% baseline, current ≥ 1.5%,
   // recent sample ≥ 200 views.
   if (
-    priorRate >= t.engagementSurge.minPriorRate / 100 &&
+    priorRate >= t.engagementSurge.minPriorRate &&
     agg.recentViews >= t.engagementSurge.minSampleViews &&
     currentRate >= priorRate * t.engagementSurge.surgeMultiplier &&
     currentRate >= RULE_CONSTANTS.engagementSurgeMinCurrentRate
@@ -264,11 +276,15 @@ export function evaluateCreatorTrends(
     }
   }
 
-  // 4 · GOING_DORMANT — no post in the 30d activity window, ≥5 lifetime videos.
+  // 4 · GOING_DORMANT — the exact COMPLEMENT of the active-30d window: the
+  // cutoff is utcDaysAgo(activeWindowDays − 1) — the same boundary as the
+  // `views30d`/`videos30d` window (`postedAt >= utcDaysAgo(29)`, day 0 =
+  // today) — so every boundary post is active XOR dormant, never neither.
+  // ≥5 lifetime videos.
+  const dormantCutoff = utcDaysAgo(t.goingDormant.activeWindowDays - 1, now);
   if (
     agg.lifetimeVideos >= t.goingDormant.minLifetimeVideos &&
-    (agg.lastPostedAt === null ||
-      agg.lastPostedAt < utcDaysAgo(t.goingDormant.activeWindowDays, now))
+    (agg.lastPostedAt === null || agg.lastPostedAt < dormantCutoff)
   ) {
     out.push(
       candidate("GOING_DORMANT", agg.creatorId, {
@@ -286,7 +302,7 @@ export function evaluateCreatorTrends(
     const currentAvg = agg.recentViews / agg.recentVideos;
     if (
       priorAvg >= t.avgViewsDecline.minPriorAvgViews &&
-      currentAvg / priorAvg < t.avgViewsDecline.declineThreshold / 100
+      currentAvg / priorAvg < t.avgViewsDecline.declineThreshold
     ) {
       out.push(
         candidate("AVG_VIEWS_DECLINE", agg.creatorId, {
@@ -298,26 +314,34 @@ export function evaluateCreatorTrends(
     }
   }
 
-  // 7 · BREAKOUT_POST — a ≤3-day-old post at ≥3× the 30d average (avg ≥ 100,
-  // ≥5 lifetime videos).
-  if (
-    agg.lifetimeVideos >= 5 &&
-    agg.videos30d > 0 &&
-    agg.bestRecentPostViews !== null
-  ) {
-    const avg30d = agg.views30d / agg.videos30d;
-    if (
-      avg30d >= t.breakoutPost.minCreatorAvg &&
-      agg.bestRecentPostViews >= avg30d * t.breakoutPost.breakoutMultiplier
-    ) {
-      out.push(
-        candidate("BREAKOUT_POST", agg.creatorId, {
-          postViews: agg.bestRecentPostViews,
-          priorAvgViews: Math.round(avg30d),
-          multiplier:
-            Math.round((agg.bestRecentPostViews / avg30d) * 100) / 100,
-        }),
-      );
+  // 7 · BREAKOUT_POST — a ≤3-day-old post at ≥3× the creator's 30d average
+  // EXCLUDING the post itself (a huge post must not dilute its own baseline;
+  // avg ≥ 100, ≥5 lifetime videos). EACH qualifying post fires its own alert:
+  // the period key carries a `#<postId>` suffix so two breakouts in one
+  // window never collapse into one row.
+  if (agg.lifetimeVideos >= 5) {
+    for (const post of agg.breakoutCandidates) {
+      const baselineVideos = agg.videos30d - 1; // self-exclusive baseline
+      if (baselineVideos < 1) continue; // no baseline beyond the post itself
+      const avg30d = Math.max(0, agg.views30d - post.views) / baselineVideos;
+      if (
+        avg30d >= t.breakoutPost.minCreatorAvg &&
+        post.views >= avg30d * t.breakoutPost.breakoutMultiplier
+      ) {
+        out.push(
+          candidate(
+            "BREAKOUT_POST",
+            agg.creatorId,
+            {
+              postId: post.postId,
+              postViews: post.views,
+              priorAvgViews: Math.round(avg30d),
+              multiplier: Math.round((post.views / avg30d) * 100) / 100,
+            },
+            post.postId,
+          ),
+        );
+      }
     }
   }
 

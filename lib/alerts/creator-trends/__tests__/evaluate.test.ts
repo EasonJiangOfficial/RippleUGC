@@ -12,6 +12,8 @@ import {
   evaluateCreatorTrends,
 } from "@/lib/alerts/creator-trends/evaluate";
 import {
+  DEFAULT_THRESHOLDS,
+  RULE_CONSTANTS,
   TREND_ALERT_GROUP,
   TREND_ALERT_SEVERITY,
 } from "@/lib/alerts/creator-trends/catalog";
@@ -38,7 +40,7 @@ function agg(over: Partial<CreatorTrendAggregates>): CreatorTrendAggregates {
     videos30d: 0,
     baselinePosts28d: 0,
     streakDays: 0,
-    bestRecentPostViews: null,
+    breakoutCandidates: [],
     lifetimeVideos: 0,
     lastPostedAt: new Date("2026-06-09T10:00:00.000Z"),
     ...over,
@@ -65,16 +67,24 @@ function candidate(
 }
 
 /** A post helper at a given UTC day offset from NOW. */
+let postSeq = 0;
 function post(
   daysAgo: number,
   views: number,
   likes = 0,
   comments = 0,
+  postId?: string,
 ): TrendPostInput {
   const d = utcDaysAgo(daysAgo, NOW);
   // Place mid-day so the post is strictly inside the UTC day.
   const postedAt = new Date(d.getTime() + 10 * 60 * 60 * 1000);
-  return { viewCount: views, likeCount: likes, commentCount: comments, postedAt };
+  return {
+    postId: postId ?? `post-${++postSeq}`,
+    viewCount: views,
+    likeCount: likes,
+    commentCount: comments,
+    postedAt,
+  };
 }
 
 // ─── MOMENTUM_DECLINE ────────────────────────────────────────────────────────
@@ -150,8 +160,25 @@ describe("ENGAGEMENT_DECLINE", () => {
     ).not.toContain("ENGAGEMENT_DECLINE");
   });
 
-  it("does NOT fire when the current rate is below the 0.5% floor", () => {
-    // current 0.4% (1000 / 4) vs prior 3.0% — ratio 0.133 but floor blocks it
+  it("fires on a TRUE drop to 0% — no floor on the CURRENT side", () => {
+    // prior 3.0% (1000 / 30) → current 0% on a REAL 500-view recent sample.
+    const c = candidate(
+      {
+        priorViews: 1000,
+        priorInteractions: 30,
+        priorVideos: 3,
+        recentViews: 500,
+        recentInteractions: 0,
+        recentVideos: 2,
+      },
+      "ENGAGEMENT_DECLINE",
+    );
+    expect(c.context.currentRatePct).toBe(0);
+    expect(c.context.priorRatePct).toBe(3);
+  });
+
+  it("fires below the old 0.5% current-rate floor (0.4% from 3.0%)", () => {
+    // The floor lives on the BASELINE side only — a deep slide must fire.
     expect(
       fired({
         priorViews: 1000,
@@ -159,6 +186,34 @@ describe("ENGAGEMENT_DECLINE", () => {
         priorVideos: 3,
         recentViews: 1000,
         recentInteractions: 4,
+        recentVideos: 2,
+      }),
+    ).toContain("ENGAGEMENT_DECLINE");
+  });
+
+  it("does NOT fire on a tiny recent-views sample (199 < 200)", () => {
+    // 0 interactions over only 199 views is noise, not a collapse.
+    expect(
+      fired({
+        priorViews: 1000,
+        priorInteractions: 30,
+        priorVideos: 3,
+        recentViews: 199,
+        recentInteractions: 0,
+        recentVideos: 1,
+      }),
+    ).not.toContain("ENGAGEMENT_DECLINE");
+  });
+
+  it("does NOT fire when the BASELINE rate is below the 0.5% floor", () => {
+    // prior 0.4% (1000 / 4) → current 0.1%: ratio 0.25 but baseline too weak.
+    expect(
+      fired({
+        priorViews: 1000,
+        priorInteractions: 4,
+        priorVideos: 3,
+        recentViews: 1000,
+        recentInteractions: 1,
         recentVideos: 2,
       }),
     ).not.toContain("ENGAGEMENT_DECLINE");
@@ -238,11 +293,44 @@ describe("GOING_DORMANT", () => {
     ).not.toContain("GOING_DORMANT");
   });
 
-  it("does NOT fire at exactly 30 days (strict <)", () => {
-    // Last post exactly AT the utcDaysAgo(30) boundary instant.
+  // The dormancy cutoff is utcDaysAgo(activeWindowDays − 1) = utcDaysAgo(29)
+  // — the SAME boundary as the 30d post window (`postedAt >= utcDaysAgo(29)`,
+  // day 0 = today), so active-30d and dormant are exact complements.
+  it("does NOT fire when the last post sits exactly AT the utcDaysAgo(29) cutoff instant", () => {
     expect(
-      fired({ lastPostedAt: utcDaysAgo(30, NOW), lifetimeVideos: 6 }),
+      fired({ lastPostedAt: utcDaysAgo(29, NOW), lifetimeVideos: 6 }),
     ).not.toContain("GOING_DORMANT");
+  });
+
+  it("fires when the last post is 1ms BEFORE the utcDaysAgo(29) cutoff", () => {
+    const justOutside = new Date(utcDaysAgo(29, NOW).getTime() - 1);
+    const c = candidate(
+      { lastPostedAt: justOutside, lifetimeVideos: 6 },
+      "GOING_DORMANT",
+    );
+    expect(c.context.daysSinceLast).toBe(30);
+  });
+
+  it("boundary instants: every post is in the active-30d window XOR dormant — never neither", () => {
+    const lifetime = { lifetimeVideos: 6, lastPostedAt: null as Date | null };
+    const cutoff = utcDaysAgo(29, NOW);
+    for (const [postedAt, expectActive] of [
+      [cutoff, true], // exactly AT the cutoff → active AND inside 30d window
+      [new Date(cutoff.getTime() - 1), false], // 1ms earlier → dormant AND outside
+    ] as const) {
+      const a = computeCreatorAggregates(
+        "c1",
+        [{ ...post(0, 100), postedAt }],
+        { ...lifetime, lastPostedAt: postedAt },
+        NOW,
+      );
+      const dormant = evaluateCreatorTrends(a, undefined, NOW)
+        .map((c) => c.alertType)
+        .includes("GOING_DORMANT");
+      const inActiveWindow = a.videos30d === 1;
+      expect(inActiveWindow).toBe(expectActive);
+      expect(dormant).toBe(!expectActive); // complementary — no gap, no overlap
+    }
   });
 
   it("does NOT fire below 5 lifetime videos", () => {
@@ -332,43 +420,100 @@ describe("MOMENTUM_SURGE", () => {
 // ─── BREAKOUT_POST ───────────────────────────────────────────────────────────
 
 describe("BREAKOUT_POST", () => {
-  const base = {
-    views30d: 1200,
+  // 9 baseline posts totalling 1080 views (avg 120) + the breakout candidate.
+  // `views30d` INCLUDES the candidate (as the aggregator produces it); the
+  // evaluator's baseline must EXCLUDE it.
+  const withBreakout = (views: number, postId = "p1") => ({
+    views30d: 1080 + views,
     videos30d: 10,
     lifetimeVideos: 10,
-  };
-
-  it("fires for a 400-view post against a 120 avg (3.33x)", () => {
-    const c = candidate(
-      { ...base, bestRecentPostViews: 400 },
-      "BREAKOUT_POST",
-    );
-    expect(c.severity).toBe("WIN");
-    expect(c.context.postViews).toBe(400);
-    expect(c.context.priorAvgViews).toBe(120);
-    expect(c.context.multiplier).toBe(3.33);
-    expect(c.message).toContain("3.33x");
+    breakoutCandidates: [{ postId, views }],
   });
 
-  it("does NOT fire at 359 views (below 3.0 × 120 = 360)", () => {
-    expect(fired({ ...base, bestRecentPostViews: 359 })).not.toContain(
+  it("fires for a 400-view post against a self-exclusive 120 avg (3.33x)", () => {
+    const c = candidate(withBreakout(400), "BREAKOUT_POST");
+    expect(c.severity).toBe("WIN");
+    expect(c.context.postId).toBe("p1");
+    expect(c.context.postViews).toBe(400);
+    expect(c.context.priorAvgViews).toBe(120); // (1480 − 400) / 9 — post excluded
+    expect(c.context.multiplier).toBe(3.33);
+    expect(c.message).toContain("3.33x");
+    expect(c.period).toBe("7d#p1"); // postId is part of the dedupe identity
+  });
+
+  it("does NOT fire at 359 views (below 3.0 × the self-exclusive 120 avg)", () => {
+    expect(fired(withBreakout(359))).not.toContain("BREAKOUT_POST");
+  });
+
+  it("EXCLUDES the breakout post from its own baseline (no self-dilution)", () => {
+    // 9 posts totalling 900 (avg 100) + a 350-view post. The self-INCLUSIVE
+    // avg would be 1250 / 10 = 125 → threshold 375 → 350 misses. The correct
+    // self-exclusive avg is 100 → threshold 300 → 350 fires at 3.5x.
+    const c = candidate(
+      {
+        views30d: 1250,
+        videos30d: 10,
+        lifetimeVideos: 10,
+        breakoutCandidates: [{ postId: "p1", views: 350 }],
+      },
       "BREAKOUT_POST",
+    );
+    expect(c.context.priorAvgViews).toBe(100);
+    expect(c.context.multiplier).toBe(3.5);
+  });
+
+  it("fires one alert PER breakout post — distinct period keys, no collapse", () => {
+    // 8 baseline posts totalling 800 + two breakouts (3000, 2400).
+    const all = evaluateCreatorTrends(
+      agg({
+        views30d: 800 + 3000 + 2400,
+        videos30d: 10,
+        lifetimeVideos: 10,
+        breakoutCandidates: [
+          { postId: "p1", views: 3000 },
+          { postId: "p2", views: 2400 },
+        ],
+      }),
+      undefined,
+      NOW,
+    ).filter((c) => c.alertType === "BREAKOUT_POST");
+
+    expect(all).toHaveLength(2);
+    expect(all.map((c) => c.period).sort()).toEqual(["7d#p1", "7d#p2"]);
+    expect(all.map((c) => c.context.postId).sort()).toEqual(["p1", "p2"]);
+    // Each baseline excludes only the post itself (the OTHER breakout stays).
+    expect(all.find((c) => c.context.postId === "p1")!.context.priorAvgViews).toBe(
+      Math.round((800 + 2400) / 9),
+    );
+    expect(all.find((c) => c.context.postId === "p2")!.context.priorAvgViews).toBe(
+      Math.round((800 + 3000) / 9),
     );
   });
 
   it("does NOT fire when no post is recent enough (no candidate post)", () => {
-    expect(fired({ ...base, bestRecentPostViews: null })).not.toContain(
-      "BREAKOUT_POST",
-    );
+    expect(
+      fired({ views30d: 1480, videos30d: 10, lifetimeVideos: 10 }),
+    ).not.toContain("BREAKOUT_POST");
   });
 
-  it("does NOT fire below the 100 avg-views floor (avg 99)", () => {
+  it("does NOT fire when the breakout post is the only 30d post (no baseline)", () => {
     expect(
       fired({
-        views30d: 990,
+        views30d: 400,
+        videos30d: 1,
+        lifetimeVideos: 10,
+        breakoutCandidates: [{ postId: "p1", views: 400 }],
+      }),
+    ).not.toContain("BREAKOUT_POST");
+  });
+
+  it("does NOT fire below the 100 avg-views floor (self-exclusive avg 99)", () => {
+    expect(
+      fired({
+        views30d: 891 + 400, // 9 × 99 + the candidate
         videos30d: 10,
         lifetimeVideos: 10,
-        bestRecentPostViews: 400,
+        breakoutCandidates: [{ postId: "p1", views: 400 }],
       }),
     ).not.toContain("BREAKOUT_POST");
   });
@@ -376,10 +521,10 @@ describe("BREAKOUT_POST", () => {
   it("does NOT fire below 5 lifetime videos", () => {
     expect(
       fired({
-        views30d: 480,
+        views30d: 480 + 400,
         videos30d: 4,
         lifetimeVideos: 4,
-        bestRecentPostViews: 400,
+        breakoutCandidates: [{ postId: "p1", views: 400 }],
       }),
     ).not.toContain("BREAKOUT_POST");
   });
@@ -549,14 +694,19 @@ describe("computeCreatorAggregates — UTC windows", () => {
     expect(a.lifetimeVideos).toBe(12);
   });
 
-  it("tracks the best post within the 3-calendar-day breakout window only", () => {
+  it("collects EVERY post (with identity) inside the 3-calendar-day breakout window", () => {
     const a = computeCreatorAggregates(
       "c1",
-      [post(0, 120), post(2, 400), post(3, 9000)],
+      [post(0, 120, 0, 0, "id-a"), post(2, 400, 0, 0, "id-b"), post(3, 9000, 0, 0, "id-c")],
       lifetime,
       NOW,
     );
-    expect(a.bestRecentPostViews).toBe(400); // day-3 post is too old
+    // The day-3 post is too old; both in-window posts are kept with ids so
+    // multiple breakouts stay distinct alerts.
+    expect(a.breakoutCandidates).toEqual([
+      { postId: "id-a", views: 120 },
+      { postId: "id-b", views: 400 },
+    ]);
   });
 
   it("counts a streak ending today", () => {
@@ -582,6 +732,7 @@ describe("computeCreatorAggregates — UTC windows", () => {
       "c1",
       [
         {
+          postId: "p-null",
           viewCount: null,
           likeCount: null,
           commentCount: null,
@@ -604,5 +755,140 @@ describe("computeCreatorAggregates — UTC windows", () => {
     const b = computeCreatorAggregates("c1", posts, lifetime, late);
     expect(a).toEqual(b);
     expect(utcDaysAgo(6, early).getTime()).toBe(utcDaysAgo(6, late).getTime());
+  });
+});
+
+// ─── Catalog unit round-trip (single fraction convention) ────────────────────
+//
+// Every rate/ratio constant in the catalog is a FRACTION and the evaluator
+// consumes it verbatim. These cases DERIVE their fixtures from the catalog
+// constants themselves, so any unit drift (a constant changed back to a
+// percent, or a ×100/÷100 sneaking into the evaluator) breaks a boundary case
+// here: a ratio exactly AT a threshold behaves per the spec's strict (declines)
+// / inclusive (surges) rule.
+
+describe("catalog unit round-trip", () => {
+  const T = DEFAULT_THRESHOLDS;
+
+  it("MOMENTUM_DECLINE: exactly AT declineThreshold → no fire (strict); just below → fires", () => {
+    const prior = 1000;
+    const atThreshold = prior * T.momentumDecline.declineThreshold; // 600
+    expect(Number.isInteger(atThreshold)).toBe(true);
+    const base = { priorViews: prior, priorVideos: 2, recentVideos: 1 };
+    expect(fired({ ...base, recentViews: atThreshold })).not.toContain(
+      "MOMENTUM_DECLINE",
+    );
+    expect(fired({ ...base, recentViews: atThreshold - 1 })).toContain(
+      "MOMENTUM_DECLINE",
+    );
+  });
+
+  it("MOMENTUM_SURGE: exactly AT surgeThreshold → fires (inclusive); just below → no fire", () => {
+    const prior = 100;
+    const atThreshold = prior * T.momentumSurge.surgeThreshold; // 200
+    const base = { priorViews: prior, priorVideos: 1, recentVideos: 1 };
+    expect(fired({ ...base, recentViews: atThreshold })).toContain(
+      "MOMENTUM_SURGE",
+    );
+    expect(fired({ ...base, recentViews: atThreshold - 1 })).not.toContain(
+      "MOMENTUM_SURGE",
+    );
+  });
+
+  it("AVG_VIEWS_DECLINE: recent avg exactly AT declineThreshold × prior avg → no fire (strict)", () => {
+    const priorAvg = 1000; // one prior video
+    const atThreshold = priorAvg * T.avgViewsDecline.declineThreshold; // 650
+    expect(Number.isInteger(atThreshold)).toBe(true);
+    const base = { priorViews: priorAvg, priorVideos: 1, recentVideos: 1 };
+    expect(fired({ ...base, recentViews: atThreshold })).not.toContain(
+      "AVG_VIEWS_DECLINE",
+    );
+    expect(fired({ ...base, recentViews: atThreshold - 1 })).toContain(
+      "AVG_VIEWS_DECLINE",
+    );
+  });
+
+  it("ENGAGEMENT_DECLINE: current/prior exactly AT engagementDeclineRatio → no fire (strict)", () => {
+    // priorRate = 4 × the minPriorRate floor (comfortably eligible).
+    const priorViews = 1000;
+    const priorInteractions =
+      priorViews * T.engagementDecline.minPriorRate * 4; // 20 → 2.0%
+    const recentViews = 1000;
+    const atRatio =
+      recentViews *
+      (priorInteractions / priorViews) *
+      RULE_CONSTANTS.engagementDeclineRatio; // 10 → exactly half the rate
+    expect(Number.isInteger(atRatio)).toBe(true);
+    const base = {
+      priorViews,
+      priorInteractions,
+      priorVideos: 2,
+      recentViews,
+      recentVideos: 2,
+    };
+    expect(fired({ ...base, recentInteractions: atRatio })).not.toContain(
+      "ENGAGEMENT_DECLINE",
+    );
+    expect(fired({ ...base, recentInteractions: atRatio - 1 })).toContain(
+      "ENGAGEMENT_DECLINE",
+    );
+  });
+
+  it("ENGAGEMENT_DECLINE: prior rate exactly AT the minPriorRate floor is eligible (inclusive)", () => {
+    const priorViews = 1000;
+    const priorInteractions = priorViews * T.engagementDecline.minPriorRate; // 5 → 0.5%
+    expect(Number.isInteger(priorInteractions)).toBe(true);
+    expect(
+      fired({
+        priorViews,
+        priorInteractions,
+        priorVideos: 2,
+        recentViews: T.engagementDecline.minRecentSampleViews, // exactly AT the sample floor
+        recentInteractions: 0, // true drop to 0%
+        recentVideos: 1,
+      }),
+    ).toContain("ENGAGEMENT_DECLINE");
+  });
+
+  it("ENGAGEMENT_SURGE: current exactly AT priorRate × surgeMultiplier → fires (inclusive)", () => {
+    // Dyadic fixtures (1024 views, rate 16/1024 = 1.5625%) keep every rate
+    // and the ×1.5 product exactly representable — the boundary comparison is
+    // a true equality, not a float coincidence.
+    const priorViews = 1024;
+    const priorInteractions = 16; // 1.5625% ≥ the 1% minPriorRate floor
+    const recentViews = 1024; // ≥ the 200-view sample floor
+    const atMultiplier =
+      recentViews *
+      (priorInteractions / priorViews) *
+      T.engagementSurge.surgeMultiplier; // 24 → exactly 1.5× the prior rate
+    expect(Number.isInteger(atMultiplier)).toBe(true);
+    const base = {
+      priorViews,
+      priorInteractions,
+      priorVideos: 2,
+      recentViews,
+      recentVideos: 2,
+    };
+    expect(fired({ ...base, recentInteractions: atMultiplier })).toContain(
+      "ENGAGEMENT_SURGE",
+    );
+    expect(
+      fired({ ...base, recentInteractions: atMultiplier - 1 }),
+    ).not.toContain("ENGAGEMENT_SURGE");
+  });
+
+  it("BREAKOUT_POST: exactly AT breakoutMultiplier × the self-exclusive avg → fires (inclusive)", () => {
+    const baselineAvg = T.breakoutPost.minCreatorAvg + 20; // 120, above the floor
+    const baselineViews = baselineAvg * 9;
+    const atMultiplier = baselineAvg * T.breakoutPost.breakoutMultiplier; // 360
+    expect(Number.isInteger(atMultiplier)).toBe(true);
+    const make = (views: number) => ({
+      views30d: baselineViews + views,
+      videos30d: 10,
+      lifetimeVideos: 10,
+      breakoutCandidates: [{ postId: "p1", views }],
+    });
+    expect(fired(make(atMultiplier))).toContain("BREAKOUT_POST");
+    expect(fired(make(atMultiplier - 1))).not.toContain("BREAKOUT_POST");
   });
 });

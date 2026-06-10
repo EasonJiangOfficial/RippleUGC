@@ -98,6 +98,19 @@ describe("GET /api/community/alerts", () => {
     }
   });
 
+  it("scopes lists to CURRENT members — a removed creator's alerts vanish", async () => {
+    await GET(listReq());
+    const memberScope = {
+      creatorMemberships: { some: { brandId: "community-1" } },
+    };
+    expect(
+      mockPrisma.creatorTrendAlert.findMany.mock.calls[0][0].where.creator,
+    ).toEqual(memberScope);
+    for (const call of mockPrisma.creatorTrendAlert.count.mock.calls) {
+      expect(call[0].where.creator).toEqual(memberScope);
+    }
+  });
+
   it("is UNAFFECTED by an impersonation cookie (guard only blocks non-GET)", async () => {
     const res = await GET(listReq("", true));
     expect(res.status).toBe(200);

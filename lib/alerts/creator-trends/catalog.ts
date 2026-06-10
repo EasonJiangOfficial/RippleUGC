@@ -14,41 +14,118 @@ import type {
 } from "./types";
 
 /**
- * Default threshold object — shipped verbatim from the metrics design (§3.3).
- * Percent-style fields: `declineThreshold`/`surgeThreshold` are ratio×100
- * (60 → fire below 0.6; 200 → fire at/above 2.0); `minEngagementRate` and
- * `minPriorRate` are engagement-rate percents (0.5 → 0.005).
- * `consistencyStreak.altWindow14Days` is recorded but DEFERRED (R15) — v1
- * implements only the 7-consecutive-days rule.
+ * UNIT CONVENTION (single, shared — see evaluate.test.ts "catalog unit
+ * round-trip"): every rate / ratio / multiplier constant in this catalog is a
+ * plain FRACTION. 0.6 means 60%, 2.0 means 200%, an engagement rate of 0.005
+ * means 0.5%. The evaluator consumes these values VERBATIM — no ×100 / ÷100
+ * conversion exists anywhere in the pipeline; percents appear only in the
+ * stored copy/context via `ratePct`.
  */
-export const DEFAULT_THRESHOLDS = {
-  momentumDecline: { minPriorViews: 100, declineThreshold: 60, cooldownDays: 7 },
-  engagementDecline: { minEngagementRate: 0.5, minSampleViews: 500, cooldownDays: 7 },
+export type Fraction = number;
+
+/** Typed threshold shape — `Fraction` marks every ratio-convention field. */
+export interface TrendThresholds {
+  momentumDecline: {
+    minPriorViews: number;
+    /** Fires when recent/prior views < this (strict). */
+    declineThreshold: Fraction;
+    cooldownDays: number;
+  };
+  engagementDecline: {
+    /** BASELINE-side floor: prior-window engagement rate must be ≥ this. */
+    minPriorRate: Fraction;
+    /** Prior-window views sample floor. */
+    minPriorSampleViews: number;
+    /** Recent-window VIEWS sample floor — a 3-view week can't fake a collapse. */
+    minRecentSampleViews: number;
+    cooldownDays: number;
+  };
+  cadenceCollapse: {
+    /** Posts per day (not a ratio). */
+    minPriorCadence: number;
+    /** Fires when prior/recent pace > this (strict). */
+    minDropMultiplier: Fraction;
+    cooldownDays: number;
+  };
+  goingDormant: {
+    /** Active window size INCLUDING today — cutoff is utcDaysAgo(days − 1). */
+    activeWindowDays: number;
+    minLifetimeVideos: number;
+    cooldownDays: number;
+  };
+  avgViewsDecline: {
+    minPriorAvgViews: number;
+    /** Fires when recent avg / prior avg < this (strict). */
+    declineThreshold: Fraction;
+    cooldownDays: number;
+  };
+  momentumSurge: {
+    minPriorViews: number;
+    /** Fires when recent/prior views ≥ this (inclusive). */
+    surgeThreshold: Fraction;
+    cooldownDays: number;
+  };
+  breakoutPost: {
+    minCreatorAvg: number;
+    /** Fires when post views ≥ this × the self-exclusive 30d avg (inclusive). */
+    breakoutMultiplier: Fraction;
+    recencyDays: number;
+    cooldownDays: number;
+  };
+  engagementSurge: {
+    /** Prior-window engagement-rate floor. */
+    minPriorRate: Fraction;
+    /** Fires when currentRate ≥ this × priorRate (inclusive). */
+    surgeMultiplier: Fraction;
+    /** Recent-window views sample floor. */
+    minSampleViews: number;
+    cooldownDays: number;
+  };
+  consistencyStreak: {
+    minBaselineWeekly: number;
+    consecutiveDays: number;
+    altWindow14Days: number;
+    cooldownDays: number;
+  };
+}
+
+/**
+ * Default threshold object — the metrics design (§3.3) normalized to the
+ * fraction convention above. `consistencyStreak.altWindow14Days` is recorded
+ * but DEFERRED (R15) — v1 implements only the 7-consecutive-days rule.
+ */
+export const DEFAULT_THRESHOLDS: TrendThresholds = {
+  momentumDecline: { minPriorViews: 100, declineThreshold: 0.6, cooldownDays: 7 },
+  engagementDecline: { minPriorRate: 0.005, minPriorSampleViews: 500, minRecentSampleViews: 200, cooldownDays: 7 },
   cadenceCollapse: { minPriorCadence: 0.28, minDropMultiplier: 2.5, cooldownDays: 14 },
   goingDormant: { activeWindowDays: 30, minLifetimeVideos: 5, cooldownDays: 30 },
-  avgViewsDecline: { minPriorAvgViews: 500, declineThreshold: 65, cooldownDays: 7 },
-  momentumSurge: { minPriorViews: 50, surgeThreshold: 200, cooldownDays: 7 },
+  avgViewsDecline: { minPriorAvgViews: 500, declineThreshold: 0.65, cooldownDays: 7 },
+  momentumSurge: { minPriorViews: 50, surgeThreshold: 2.0, cooldownDays: 7 },
   breakoutPost: { minCreatorAvg: 100, breakoutMultiplier: 3.0, recencyDays: 3, cooldownDays: 7 },
-  engagementSurge: { minPriorRate: 1.0, surgeMultiplier: 1.5, minSampleViews: 200, cooldownDays: 7 },
+  engagementSurge: { minPriorRate: 0.01, surgeMultiplier: 1.5, minSampleViews: 200, cooldownDays: 7 },
   consistencyStreak: { minBaselineWeekly: 2, consecutiveDays: 7, altWindow14Days: 3, cooldownDays: 30 },
-} as const;
-
-export type TrendThresholds = typeof DEFAULT_THRESHOLDS;
+};
 
 /**
  * Rule constants that live OUTSIDE the threshold object (they are part of the
- * fire conditions in §3 but not org-tunable in the v1 config shape).
+ * fire conditions in §3 but not org-tunable in the v1 config shape). Same
+ * fraction convention.
  */
-export const RULE_CONSTANTS = {
-  /** ENGAGEMENT_DECLINE fires when currentRate / priorRate < this ratio. */
+export const RULE_CONSTANTS: {
+  engagementDeclineRatio: Fraction;
+  engagementSurgeMinCurrentRate: Fraction;
+  cadenceCollapseMaxRecentPerDay: number;
+  cadenceCollapseMinLifetimePosts: number;
+} = {
+  /** ENGAGEMENT_DECLINE fires when currentRate / priorRate < this (strict). */
   engagementDeclineRatio: 0.5,
-  /** ENGAGEMENT_SURGE absolute floor — currentRate must also be >= 1.5%. */
+  /** ENGAGEMENT_SURGE absolute floor — currentRate must also be ≥ 1.5%. */
   engagementSurgeMinCurrentRate: 0.015,
   /** CADENCE_COLLAPSE only fires when the recent pace is at/below 0.5/day. */
   cadenceCollapseMaxRecentPerDay: 0.5,
   /** CADENCE_COLLAPSE skip guard: creators with <= 1 lifetime post. */
   cadenceCollapseMinLifetimePosts: 2,
-} as const;
+};
 
 /** Stored severity per type (R4). */
 export const TREND_ALERT_SEVERITY: Record<CreatorTrendAlertType, TrendAlertSeverity> = {

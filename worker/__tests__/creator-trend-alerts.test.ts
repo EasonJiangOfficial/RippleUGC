@@ -7,7 +7,7 @@
  *     cross-brand leak guard) + `markedIrrelevantAt: null`; the COMMUNITY
  *     lens scans ALL member content with neither filter,
  *   - the money-free invariant: the PlatformPost select carries ONLY
- *     views/likes/comments/postedAt — never a pay-snapshot column.
+ *     id/views/likes/comments/postedAt — never a pay-snapshot column.
  *
  * Unlike worker/index.ts (top-level side effects), creator-trend-alerts.ts is
  * a clean module — it is imported directly with prisma + recordAlert mocked.
@@ -21,7 +21,7 @@ const mockPrisma = vi.hoisted(() => ({
   platformPost: { findMany: vi.fn(), groupBy: vi.fn() },
   creatorTrendAlert: {
     findMany: vi.fn(),
-    upsert: vi.fn(),
+    create: vi.fn(),
     updateMany: vi.fn(),
   },
 }));
@@ -57,6 +57,7 @@ function stubOrg(orgType: "BRAND" | "COMMUNITY") {
   ]);
   mockPrisma.platformPost.findMany.mockResolvedValue([
     {
+      id: "post-prior",
       viewCount: 50,
       likeCount: 0,
       commentCount: 0,
@@ -64,6 +65,7 @@ function stubOrg(orgType: "BRAND" | "COMMUNITY") {
       connectedAccount: { userId: "creator-a" },
     },
     {
+      id: "post-recent",
       viewCount: 100,
       likeCount: 0,
       commentCount: 0,
@@ -80,12 +82,14 @@ function stubOrg(orgType: "BRAND" | "COMMUNITY") {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mockPrisma.creatorTrendAlert.upsert.mockResolvedValue({});
+  mockPrisma.creatorTrendAlert.create.mockResolvedValue({});
+  // The executor's guarded update matches nothing on a fresh store, so the
+  // first run falls through to create per candidate.
   mockPrisma.creatorTrendAlert.updateMany.mockResolvedValue({ count: 0 });
 });
 
 describe("evaluateAllCreatorTrends · fixture evaluation", () => {
-  it("upserts exactly the fired alerts (surge for A, dormant for B)", async () => {
+  it("writes exactly the fired alerts (surge for A, dormant for B)", async () => {
     stubOrg("BRAND");
     const summary = await evaluateAllCreatorTrends(NOW);
 
@@ -94,8 +98,8 @@ describe("evaluateAllCreatorTrends · fixture evaluation", () => {
     expect(summary.upserted).toBe(2);
     expect(summary.errors).toBe(0);
 
-    const types = mockPrisma.creatorTrendAlert.upsert.mock.calls.map(
-      (c) => c[0].create.alertType + ":" + c[0].create.creatorId,
+    const types = mockPrisma.creatorTrendAlert.create.mock.calls.map(
+      (c) => c[0].data.alertType + ":" + c[0].data.creatorId,
     );
     expect(types).toContain("MOMENTUM_SURGE:creator-a");
     expect(types).toContain("GOING_DORMANT:creator-b");
@@ -105,19 +109,21 @@ describe("evaluateAllCreatorTrends · fixture evaluation", () => {
   it("re-running within the same UTC day performs ZERO additional writes", async () => {
     stubOrg("BRAND");
     await evaluateAllCreatorTrends(NOW);
-    const firstRunUpserts = mockPrisma.creatorTrendAlert.upsert.mock.calls.map(
+    const firstRunCreates = mockPrisma.creatorTrendAlert.create.mock.calls.map(
       (c) => c[0],
     );
-    expect(firstRunUpserts).toHaveLength(2);
+    expect(firstRunCreates).toHaveLength(2);
+    const firstRunUpdateCalls =
+      mockPrisma.creatorTrendAlert.updateMany.mock.calls.length;
 
     // Second run sees the rows the first run wrote (cooldowns now in the future).
     mockPrisma.creatorTrendAlert.findMany.mockResolvedValue(
-      firstRunUpserts.map((u, i) => ({
+      firstRunCreates.map((u, i) => ({
         id: `row-${i}`,
-        creatorId: u.create.creatorId,
-        alertType: u.create.alertType,
-        period: u.create.period,
-        cooldownUntil: u.create.cooldownUntil,
+        creatorId: u.data.creatorId,
+        alertType: u.data.alertType,
+        period: u.data.period,
+        cooldownUntil: u.data.cooldownUntil,
         dismissedAt: null,
       })),
     );
@@ -126,13 +132,18 @@ describe("evaluateAllCreatorTrends · fixture evaluation", () => {
     expect(second.upserted).toBe(0);
     expect(second.skippedInCooldown).toBe(2);
     // No new writes of any kind — the stored row set is unchanged.
-    expect(mockPrisma.creatorTrendAlert.upsert).toHaveBeenCalledTimes(2);
-    expect(mockPrisma.creatorTrendAlert.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.creatorTrendAlert.create).toHaveBeenCalledTimes(2);
+    expect(mockPrisma.creatorTrendAlert.updateMany).toHaveBeenCalledTimes(
+      firstRunUpdateCalls,
+    );
   });
 });
 
 describe("evaluateAllCreatorTrends · lens scoping", () => {
+  // `id` is post IDENTITY (money-free) — required so BREAKOUT_POST can key
+  // each breakout post's alert row separately. Still no pay-snapshot column.
   const MONEY_FREE_SELECT_KEYS = [
+    "id",
     "viewCount",
     "likeCount",
     "commentCount",
@@ -170,7 +181,7 @@ describe("evaluateAllCreatorTrends · lens scoping", () => {
   it("selects ONLY money-free columns on both lenses (no pay snapshots)", async () => {
     for (const lens of ["BRAND", "COMMUNITY"] as const) {
       vi.clearAllMocks();
-      mockPrisma.creatorTrendAlert.upsert.mockResolvedValue({});
+      mockPrisma.creatorTrendAlert.create.mockResolvedValue({});
       mockPrisma.creatorTrendAlert.updateMany.mockResolvedValue({ count: 0 });
       stubOrg(lens);
       await evaluateAllCreatorTrends(NOW);
@@ -208,6 +219,7 @@ describe("evaluateAllCreatorTrends · fail-soft", () => {
       .mockRejectedValueOnce(new Error("scan exploded"))
       .mockResolvedValueOnce([
         {
+          id: "post-prior",
           viewCount: 50,
           likeCount: 0,
           commentCount: 0,
@@ -215,6 +227,7 @@ describe("evaluateAllCreatorTrends · fail-soft", () => {
           connectedAccount: { userId: "creator-a" },
         },
         {
+          id: "post-recent",
           viewCount: 100,
           likeCount: 0,
           commentCount: 0,
@@ -249,6 +262,6 @@ describe("evaluateAllCreatorTrends · fail-soft", () => {
     const summary = await evaluateAllCreatorTrends(NOW);
     expect(summary).toMatchObject({ orgs: 1, creators: 0, upserted: 0, errors: 0 });
     expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
-    expect(mockPrisma.creatorTrendAlert.upsert).not.toHaveBeenCalled();
+    expect(mockPrisma.creatorTrendAlert.create).not.toHaveBeenCalled();
   });
 });

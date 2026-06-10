@@ -5,7 +5,9 @@
  * Server-only (imports prisma). Every function is keyed on the
  * session-resolved `brandId` (a community's org id IS its brandId — R6), so a
  * row can never be read or mutated across orgs (no IDOR); a foreign id looks
- * exactly like a missing one (404, no existence leak).
+ * exactly like a missing one (404, no existence leak). List queries are
+ * additionally scoped to CURRENT BrandMembership members — a removed
+ * creator's alerts disappear from view (and from the unread badge) at once.
  *
  * Money-free: rows were computed money-free at write time and this module
  * selects no pay columns.
@@ -63,8 +65,17 @@ export async function listCreatorTrendAlerts(
   const page = Math.max(1, params.page);
   const visibleSince = new Date(now.getTime() - ALERT_VISIBILITY_DAYS * DAY_MS);
 
+  // Membership scope: only CURRENT BrandMembership members' alerts are
+  // visible — removing a creator from the org makes their alerts vanish from
+  // every list (and from the unread badge) immediately, even though the rows
+  // persist until ageout.
+  const memberScope = {
+    creator: { creatorMemberships: { some: { brandId } } },
+  };
+
   const where = {
     brandId,
+    ...memberScope,
     lastTriggeredAt: { gte: visibleSince },
     ...(params.creatorId ? { creatorId: params.creatorId } : {}),
     ...(params.group !== "all"
@@ -102,6 +113,7 @@ export async function listCreatorTrendAlerts(
     prisma.creatorTrendAlert.count({
       where: {
         brandId,
+        ...memberScope,
         lastTriggeredAt: { gte: visibleSince },
         readAt: null,
         dismissedAt: null,

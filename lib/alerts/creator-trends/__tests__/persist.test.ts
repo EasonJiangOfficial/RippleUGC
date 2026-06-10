@@ -1,12 +1,15 @@
 /**
  * Unit tests for the persistence planner (§9.2) — cooldown skip / re-fire /
- * inverse-pair auto-dismiss decisions — plus the thin upsert executor.
+ * inverse-pair auto-dismiss / same-key pre-dedupe decisions — plus the
+ * guarded executor (conditional readAt/dismissedAt resets, dismiss-race
+ * safety).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { Prisma } from "@prisma/client";
 
 const mockPrisma = vi.hoisted(() => ({
   creatorTrendAlert: {
-    upsert: vi.fn(),
+    create: vi.fn(),
     updateMany: vi.fn(),
   },
 }));
@@ -148,36 +151,116 @@ describe("planWrites", () => {
     expect(plan.upserts).toHaveLength(0);
     expect(plan.skippedInCooldown).toBe(1);
   });
+
+  it("pre-dedupes same-key candidates within one run, keeping the strongest", () => {
+    const weak = cand({ context: { recentViews: 110, priorViews: 200, deltaPct: -45 } });
+    const strong = cand({ context: { recentViews: 40, priorViews: 200, deltaPct: -80 } });
+    const plan = planWrites([], [weak, strong], NOW);
+
+    expect(plan.upserts).toHaveLength(1); // never two writes to one row
+    expect(plan.upserts[0].candidate.context.deltaPct).toBe(-80);
+    expect(plan.skippedInCooldown).toBe(0); // dedupe is not a cooldown skip
+  });
+
+  it("pre-dedupe ties (no numeric strength signal) keep the FIRST candidate", () => {
+    const first = cand({
+      alertType: "CADENCE_COLLAPSE",
+      context: { priorPosts: 4, recentPosts: 1 },
+    });
+    const second = cand({
+      alertType: "CADENCE_COLLAPSE",
+      context: { priorPosts: 9, recentPosts: 0 },
+    });
+    const plan = planWrites([], [first, second], NOW);
+    expect(plan.upserts).toHaveLength(1);
+    expect(plan.upserts[0].candidate.context.priorPosts).toBe(4);
+  });
+
+  it("does NOT dedupe across distinct period keys (two breakout posts stay separate)", () => {
+    const b1 = cand({ alertType: "BREAKOUT_POST", period: "7d#post-1", context: { postId: "post-1", multiplier: 3.5 } });
+    const b2 = cand({ alertType: "BREAKOUT_POST", period: "7d#post-2", context: { postId: "post-2", multiplier: 4.1 } });
+    const plan = planWrites([], [b1, b2], NOW);
+    expect(plan.upserts).toHaveLength(2);
+  });
 });
 
 describe("executeTrendWritePlan", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockPrisma.creatorTrendAlert.upsert.mockResolvedValue({});
+    mockPrisma.creatorTrendAlert.create.mockResolvedValue({});
     mockPrisma.creatorTrendAlert.updateMany.mockResolvedValue({ count: 1 });
   });
 
-  it("upserts on the composite unique and resets readAt/dismissedAt on update", async () => {
+  const uniqueViolation = () =>
+    new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
+      code: "P2002",
+      clientVersion: "test",
+    });
+
+  it("re-fires via a GUARDED updateMany — cooldown re-checked at write time, resets readAt/dismissedAt", async () => {
+    const plan = planWrites([row()], [cand()], NOW);
+    const result = await executeTrendWritePlan("brand-1", plan, NOW);
+
+    expect(result.upserted).toBe(1);
+    const arg = mockPrisma.creatorTrendAlert.updateMany.mock.calls[0][0];
+    expect(arg.where).toEqual({
+      brandId: "brand-1",
+      creatorId: "creator-1",
+      alertType: "MOMENTUM_DECLINE",
+      period: "7d",
+      cooldownUntil: { lte: NOW }, // conditional on prior state — not trusted from the plan's read
+    });
+    expect(arg.data.readAt).toBeNull();
+    expect(arg.data.dismissedAt).toBeNull();
+    expect(arg.data.lastTriggeredAt).toEqual(NOW);
+    expect(arg.data.cooldownUntil.getTime()).toBe(NOW.getTime() + 7 * DAY_MS);
+    // The guarded update matched — no create needed.
+    expect(mockPrisma.creatorTrendAlert.create).not.toHaveBeenCalled();
+  });
+
+  it("creates the row when no existing row matches the guard", async () => {
+    mockPrisma.creatorTrendAlert.updateMany.mockResolvedValue({ count: 0 });
     const plan = planWrites([], [cand()], NOW);
     const result = await executeTrendWritePlan("brand-1", plan, NOW);
 
     expect(result.upserted).toBe(1);
-    expect(mockPrisma.creatorTrendAlert.upsert).toHaveBeenCalledTimes(1);
-    const arg = mockPrisma.creatorTrendAlert.upsert.mock.calls[0][0];
-    expect(arg.where).toEqual({
-      brandId_creatorId_alertType_period: {
-        brandId: "brand-1",
-        creatorId: "creator-1",
-        alertType: "MOMENTUM_DECLINE",
-        period: "7d",
-      },
-    });
-    expect(arg.create.brandId).toBe("brand-1");
-    expect(arg.create.severity).toBe("WARN");
-    expect(arg.create.cooldownUntil.getTime()).toBe(NOW.getTime() + 7 * DAY_MS);
-    expect(arg.update.readAt).toBeNull();
-    expect(arg.update.dismissedAt).toBeNull();
-    expect(arg.update.lastTriggeredAt).toEqual(NOW);
+    expect(mockPrisma.creatorTrendAlert.create).toHaveBeenCalledTimes(1);
+    const data = mockPrisma.creatorTrendAlert.create.mock.calls[0][0].data;
+    expect(data.brandId).toBe("brand-1");
+    expect(data.creatorId).toBe("creator-1");
+    expect(data.alertType).toBe("MOMENTUM_DECLINE");
+    expect(data.period).toBe("7d");
+    expect(data.severity).toBe("WARN");
+    expect(data.cooldownUntil.getTime()).toBe(NOW.getTime() + 7 * DAY_MS);
+    expect(data.lastTriggeredAt).toEqual(NOW);
+  });
+
+  it("a user dismiss landing between the cron's read and write is NOT undone", async () => {
+    // Interleaving: the plan read saw the row past cooldown (re-fire allowed),
+    // but the user dismissed it before the cron wrote — the dismiss pushed
+    // cooldownUntil into the future, so the guarded updateMany matches
+    // NOTHING and the follow-up create hits the composite unique (P2002).
+    const plan = planWrites([row()], [cand()], NOW);
+    mockPrisma.creatorTrendAlert.updateMany.mockResolvedValue({ count: 0 });
+    mockPrisma.creatorTrendAlert.create.mockRejectedValue(uniqueViolation());
+
+    const result = await executeTrendWritePlan("brand-1", plan, NOW);
+
+    // The candidate is skipped — no write ever resets the user's dismissedAt.
+    expect(result).toEqual({ upserted: 0, autoDismissed: 0 });
+    expect(mockPrisma.creatorTrendAlert.updateMany).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.creatorTrendAlert.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("rethrows non-P2002 create errors (fail-soft happens at the org level)", async () => {
+    mockPrisma.creatorTrendAlert.updateMany.mockResolvedValue({ count: 0 });
+    mockPrisma.creatorTrendAlert.create.mockRejectedValue(
+      new Error("connection lost"),
+    );
+    const plan = planWrites([], [cand()], NOW);
+    await expect(executeTrendWritePlan("brand-1", plan, NOW)).rejects.toThrow(
+      "connection lost",
+    );
   });
 
   it("dismisses inverse-pair rows via a brand-scoped updateMany", async () => {
@@ -200,7 +283,7 @@ describe("executeTrendWritePlan", () => {
     const plan = planWrites([], [], NOW);
     const result = await executeTrendWritePlan("brand-1", plan, NOW);
     expect(result).toEqual({ upserted: 0, autoDismissed: 0 });
-    expect(mockPrisma.creatorTrendAlert.upsert).not.toHaveBeenCalled();
+    expect(mockPrisma.creatorTrendAlert.create).not.toHaveBeenCalled();
     expect(mockPrisma.creatorTrendAlert.updateMany).not.toHaveBeenCalled();
   });
 });

@@ -114,6 +114,9 @@ async function evaluateOrg(
       ...(brandLens ? { markedIrrelevantAt: null } : {}),
     },
     select: {
+      // `id` is post IDENTITY (money-free) — BREAKOUT_POST keys each breakout
+      // post's alert on it so multiple breakouts never collapse into one.
+      id: true,
       viewCount: true,
       likeCount: true,
       commentCount: true,
@@ -158,6 +161,7 @@ async function evaluateOrg(
     const creatorId = p.connectedAccount.userId;
     const list = postsByCreator.get(creatorId) ?? [];
     list.push({
+      postId: p.id,
       viewCount: p.viewCount,
       likeCount: p.likeCount,
       commentCount: p.commentCount,

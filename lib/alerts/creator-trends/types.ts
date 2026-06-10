@@ -39,10 +39,22 @@ export type TrendAlertGroup = "WINS" | "NEEDS_ATTENTION";
  * Null counts coalesce to 0 at accumulation time.
  */
 export interface TrendPostInput {
+  /**
+   * `PlatformPost.id` — post identity for BREAKOUT_POST: each breakout post
+   * keys its own alert row (the period gets a `#<postId>` suffix), so two
+   * breakouts in one window never collapse into one alert.
+   */
+  postId: string;
   viewCount: number | null;
   likeCount: number | null;
   commentCount: number | null;
   postedAt: Date;
+}
+
+/** A ≤3-calendar-day-old post eligible for the BREAKOUT_POST rule. */
+export interface BreakoutCandidatePost {
+  postId: string;
+  views: number;
 }
 
 /** Lifetime (date-unbounded) stats per creator, from the scoped account scan. */
@@ -82,8 +94,12 @@ export interface CreatorTrendAggregates {
    * runs before most posting), so counting may start at yesterday instead.
    */
   streakDays: number;
-  /** Highest-viewed post posted within the last 3 calendar days, if any. */
-  bestRecentPostViews: number | null;
+  /**
+   * Every post ≤3 calendar days old (the BREAKOUT_POST recency window), with
+   * its identity. The evaluator checks EACH against a baseline that excludes
+   * the post itself, and emits one candidate per qualifying post.
+   */
+  breakoutCandidates: BreakoutCandidatePost[];
   /** Lifetime stats (date-unbounded, same lens scope). */
   lifetimeVideos: number;
   lastPostedAt: Date | null;
@@ -94,7 +110,10 @@ export interface CandidateAlert {
   creatorId: string;
   alertType: CreatorTrendAlertType;
   severity: TrendAlertSeverity;
-  /** Window label — part of the composite unique key (R7). */
+  /**
+   * Window label — part of the composite unique key (R7). BREAKOUT_POST
+   * appends `#<postId>` so each breakout post is its own dedupe identity.
+   */
   period: string;
   title: string;
   message: string;

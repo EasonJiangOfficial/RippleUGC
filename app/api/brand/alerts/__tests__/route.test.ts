@@ -158,6 +158,21 @@ describe("GET /api/brand/alerts · filters + validation", () => {
     expect(where.lastTriggeredAt.gte).toBeInstanceOf(Date);
   });
 
+  it("scopes the list AND the unread badge to CURRENT BrandMembership members", async () => {
+    // A creator removed from the org keeps their rows in the DB, but they
+    // must vanish from every list and from the badge count immediately.
+    await GET(listReq());
+    const memberScope = { creatorMemberships: { some: { brandId: "brand-1" } } };
+    expect(
+      mockPrisma.creatorTrendAlert.findMany.mock.calls[0][0].where.creator,
+    ).toEqual(memberScope);
+    // Both counts (filtered total + org-wide unread badge) carry the scope.
+    expect(mockPrisma.creatorTrendAlert.count).toHaveBeenCalledTimes(2);
+    for (const call of mockPrisma.creatorTrendAlert.count.mock.calls) {
+      expect(call[0].where.creator).toEqual(memberScope);
+    }
+  });
+
   it("status=unread filters to readAt+dismissedAt null", async () => {
     await GET(listReq("?status=unread"));
     const where = mockPrisma.creatorTrendAlert.findMany.mock.calls[0][0].where;
