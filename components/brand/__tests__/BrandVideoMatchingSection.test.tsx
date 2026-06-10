@@ -58,7 +58,7 @@ const CREATOR_ID = "creator-1";
 const BASE = `/api/brand/creators/${CREATOR_ID}/matching`;
 
 /** One matched IG+TikTok group as the brand matched-groups route returns it. */
-function matchedPayload() {
+function matchedPayload(opts: { flagIg?: boolean } = {}) {
   return {
     items: [
       {
@@ -79,6 +79,9 @@ function matchedPayload() {
             commentCount: 1,
             postedAt: "2026-01-01T00:00:00.000Z",
             manualOverride: false,
+            // Group-side flag: a flagged member disowns the WHOLE group for
+            // new additions (the link route 400s; the panel hides the slots).
+            markedIrrelevant: opts.flagIg === true,
           },
           {
             linkId: "lk-tt",
@@ -188,7 +191,9 @@ function youtubePickerPayload() {
 }
 
 /** URL-routed fetch mock covering the whole brand matching family. */
-function installFetch(opts: { flagTikTokUnmatched?: boolean } = {}) {
+function installFetch(
+  opts: { flagTikTokUnmatched?: boolean; flagIgMatched?: boolean } = {},
+) {
   const calls: { url: string; method: string; body: unknown }[] = [];
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -200,7 +205,7 @@ function installFetch(opts: { flagTikTokUnmatched?: boolean } = {}) {
       new Response(JSON.stringify(payload), { status });
 
     if (method === "GET" && url.startsWith(`${BASE}?`)) {
-      return ok(matchedPayload());
+      return ok(matchedPayload({ flagIg: opts.flagIgMatched }));
     }
     // The placeholder picker's platform-filtered unmatched list — must be
     // routed BEFORE the generic unmatched URL (same path, extra param).
@@ -475,5 +480,17 @@ describe("BrandVideoMatchingSection — Mark Irrelevant (panel cards)", () => {
       expect(link).toBeDefined();
       expect(link!.body).toEqual({ platformPostId: "up-yt-ok" });
     });
+  });
+
+  it("a group with a FLAGGED member hides its placeholder slots (no mixed groups)", async () => {
+    // Mirror of the server guard: the link route 400s a clean post joining a
+    // group with flagged members, so the panel doesn't offer the pick at all.
+    installFetch({ flagIgMatched: true });
+    render(<BrandVideoMatchingSection creatorId={CREATOR_ID} />);
+    await openPanel(/manage matching/i);
+
+    // The IG+TikTok group is missing YouTube, but its IG member is flagged —
+    // the "Add YouTube" placeholder slot must NOT render.
+    expect(screen.queryByText(/add youtube/i)).toBeNull();
   });
 });

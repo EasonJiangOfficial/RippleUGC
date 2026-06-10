@@ -80,7 +80,13 @@ function params(id = CREATOR_ID, groupId = GROUP_ID) {
 function groupRow(
   over: Partial<{
     userId: string;
-    members: { linkId: string; postId: string; platform: string; campaignId: string | null }[];
+    members: {
+      linkId: string;
+      postId: string;
+      platform: string;
+      campaignId: string | null;
+      markedIrrelevantAt?: Date | null;
+    }[];
   }> = {},
 ) {
   const members = over.members ?? [
@@ -105,6 +111,7 @@ function groupRow(
       platformPostId: m.postId,
       platformPost: {
         platform: m.platform,
+        markedIrrelevantAt: m.markedIrrelevantAt ?? null,
         connectedAccount: { campaignId: m.campaignId },
       },
     })),
@@ -307,6 +314,39 @@ describe("POST .../matching/[groupId]/link — invariants", () => {
     const res = await POST(makeReq({ platformPostId: "pp-yt" }), params());
     expect(res.status).toBe(201);
     expect(mocks.txClient.unifiedVideoLink.create).toHaveBeenCalled();
+  });
+
+  it("returns 400 when the TARGET GROUP already has a flagged member (no mixed groups)", async () => {
+    // Mirror image of the flagged-incoming guard: a clean post joining a
+    // disowned group would leave a MIXED group whose unflagged platforms
+    // keep counting in brand-scoped stats.
+    mocks.prisma.unifiedVideo.findUnique.mockResolvedValue(
+      groupRow({
+        members: [
+          {
+            linkId: "lk-ig",
+            postId: "pp-ig",
+            platform: "INSTAGRAM",
+            campaignId: BRAND_CAMPAIGN_ID,
+            markedIrrelevantAt: new Date("2026-06-01T00:00:00Z"),
+          },
+          {
+            linkId: "lk-tt",
+            postId: "pp-tt",
+            platform: "TIKTOK",
+            campaignId: BRAND_CAMPAIGN_ID,
+          },
+        ],
+      }),
+    );
+    mocks.prisma.platformPost.findUnique.mockResolvedValue(
+      incomingPost({ markedIrrelevantAt: null }),
+    );
+    const res = await POST(makeReq({ platformPostId: "pp-yt" }), params());
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toContain("irrelevant");
+    expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
   });
 
   it("returns 409 when the post is claimed concurrently (in-tx re-check)", async () => {

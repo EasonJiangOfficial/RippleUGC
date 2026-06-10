@@ -89,6 +89,7 @@ export async function POST(req: NextRequest, { params }: Params) {
           platformPost: {
             select: {
               platform: true,
+              markedIrrelevantAt: true,
               connectedAccount: { select: { campaignId: true } },
             },
           },
@@ -143,6 +144,21 @@ export async function POST(req: NextRequest, { params }: Params) {
   // in brand-scoped stats. Runs AFTER the ownership 404 so it never leaks a
   // foreign post's existence.
   if (platformPost.markedIrrelevantAt != null) {
+    return NextResponse.json(
+      {
+        error:
+          "One or more posts are marked irrelevant — undo the flag before matching",
+      },
+      { status: 400 },
+    );
+  }
+
+  // …and the mirror image: a RELEVANT post can't join a group that already
+  // has flagged members. The flag propagates per-group at toggle time, so a
+  // clean post slipping into a disowned group would create a MIXED group —
+  // its unflagged platforms' views would keep counting in brand-scoped stats
+  // while the group is conceptually irrelevant. Same error shape as above.
+  if (uv.links.some((l) => l.platformPost.markedIrrelevantAt != null)) {
     return NextResponse.json(
       {
         error:

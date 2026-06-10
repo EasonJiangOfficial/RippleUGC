@@ -708,7 +708,13 @@ function MatchedTab({
                       }
                     />
                   ))}
+                  {/* A group with flagged members can't take new posts —
+                      the server 400s the link (a clean post joining a
+                      disowned group would make a MIXED group whose unflagged
+                      platforms still count in brand stats). Hide the
+                      placeholder slots instead of offering a doomed pick. */}
                   {!readOnly &&
+                    !posts.some((p) => p.markedIrrelevant) &&
                     missingPlatforms.map((platform) => {
                       const slotKey = `${group.id}:${platform}`;
                       return (
