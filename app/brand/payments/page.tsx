@@ -511,6 +511,10 @@ export default function BrandCreatorPaymentsPage() {
     if (isPresetFrequency(value) && newStart) {
       const end = presetCycleEndYmd(newStart, value);
       if (end) setNewEnd(end);
+    } else if (!isPresetFrequency(value)) {
+      // Custom never prefills: clear any cadence-derived end date left over
+      // from a preset so the brand always picks the end explicitly.
+      setNewEnd("");
     }
   };
 

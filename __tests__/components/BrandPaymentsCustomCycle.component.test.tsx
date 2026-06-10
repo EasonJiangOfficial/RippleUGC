@@ -222,4 +222,15 @@ describe('BrandPaymentsPage — custom pay cycle dates', () => {
     );
     expect(posts).toHaveLength(0);
   });
+  it("switching from a preset to Custom clears the prefilled end date", async () => {
+    // Regression: the preset-derived end date must not survive into Custom,
+    // which is documented as never prefilling.
+    renderPage();
+    const { frequencySelect, startInput, endInput } = await openCreateModal();
+    fireEvent.change(frequencySelect, { target: { value: 'WEEKLY' } });
+    fireEvent.change(startInput, { target: { value: '2026-06-15' } });
+    expect(endInput.value).toBe('2026-06-22'); // weekly prefill (+7d)
+    fireEvent.change(frequencySelect, { target: { value: 'CUSTOM' } });
+    expect(endInput.value).toBe('');
+  });
 });
