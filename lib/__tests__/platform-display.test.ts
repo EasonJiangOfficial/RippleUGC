@@ -6,7 +6,11 @@
  * NOT fall through to TikTok's null URL / neutral styling.
  */
 import { describe, it, expect } from "vitest";
-import { getPlatformPostUrl, platformStyles } from "@/lib/platform-display";
+import {
+  getPlatformPostUrl,
+  getPlatformProfileUrl,
+  platformStyles,
+} from "@/lib/platform-display";
 
 describe("getPlatformPostUrl", () => {
   it("builds an Instagram reel URL", () => {
@@ -45,6 +49,68 @@ describe("getPlatformPostUrl", () => {
 
   it("returns null for an unknown platform", () => {
     expect(getPlatformPostUrl("MYSPACE", "id1", "u")).toBeNull();
+  });
+
+  it("returns null for a TikTok post with NO handle (the URL needs one) — never a broken @-less link", () => {
+    expect(getPlatformPostUrl("TIKTOK", "999", "")).toBeNull();
+    expect(getPlatformPostUrl("TIKTOK", "999", "   ")).toBeNull();
+  });
+
+  it("strips a stray leading @ from a TikTok handle", () => {
+    expect(getPlatformPostUrl("TIKTOK", "999", "@eason.lifts")).toBe(
+      "https://www.tiktok.com/@eason.lifts/video/999",
+    );
+  });
+});
+
+describe("getPlatformProfileUrl", () => {
+  it("builds an Instagram profile URL", () => {
+    expect(getPlatformProfileUrl("INSTAGRAM", "eason.lifts")).toBe(
+      "https://www.instagram.com/eason.lifts/",
+    );
+  });
+
+  it("builds a TikTok profile URL", () => {
+    expect(getPlatformProfileUrl("TIKTOK", "eason.lifts")).toBe(
+      "https://www.tiktok.com/@eason.lifts",
+    );
+  });
+
+  it("builds a YouTube channel URL — not null", () => {
+    expect(getPlatformProfileUrl("YOUTUBE", "easonlifts")).toBe(
+      "https://www.youtube.com/@easonlifts",
+    );
+  });
+
+  it("builds a Facebook profile URL — not null", () => {
+    expect(getPlatformProfileUrl("FACEBOOK", "eason.lifts")).toBe(
+      "https://www.facebook.com/eason.lifts",
+    );
+  });
+
+  it("is case-insensitive on the platform name", () => {
+    expect(getPlatformProfileUrl("tiktok", "u")).toBe(
+      "https://www.tiktok.com/@u",
+    );
+    expect(getPlatformProfileUrl("instagram", "u")).toBe(
+      "https://www.instagram.com/u/",
+    );
+  });
+
+  it("strips a stray leading @ from the handle", () => {
+    expect(getPlatformProfileUrl("TIKTOK", "@eason")).toBe(
+      "https://www.tiktok.com/@eason",
+    );
+  });
+
+  it("returns null for an unknown platform", () => {
+    expect(getPlatformProfileUrl("MYSPACE", "u")).toBeNull();
+  });
+
+  it("returns null for an empty/blank handle — never a broken link", () => {
+    expect(getPlatformProfileUrl("INSTAGRAM", "")).toBeNull();
+    expect(getPlatformProfileUrl("TIKTOK", "  ")).toBeNull();
+    expect(getPlatformProfileUrl("YOUTUBE", "@")).toBeNull();
   });
 });
 

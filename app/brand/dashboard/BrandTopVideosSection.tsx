@@ -17,7 +17,8 @@
  * server-side; `views` keeps the original ranking byte-identical.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Film, ImageOff, Loader2 } from "lucide-react";
+import { ExternalLink, Film, ImageOff, Loader2 } from "lucide-react";
+import { getPlatformPostUrl } from "@/lib/platform-display";
 import type {
   TopVideo,
   TopVideosPage,
@@ -36,6 +37,7 @@ import {
   ChartCard,
   ChartEmpty,
   fmtCompact,
+  PLATFORM_LABELS,
 } from "@/app/community/dashboard/charts/chart-kit";
 
 /**
@@ -500,6 +502,14 @@ function PlatformInline({ platform }: { platform: DashboardPlatform }) {
  * vertical thumbnail · @handle / creator email / platform + age / caption ·
  * right-aligned views + likes. The community dashboard keeps the thumbnail
  * GRID ({@link TopVideoCard}); this row layout is the brand variant only.
+ *
+ * CLICK-THROUGHS (owner: "I'd want to click on the video or the tiktok logo
+ * and then that send me to that video"): the THUMBNAIL and the PLATFORM CHIP
+ * each open the live post on its platform in a new tab, via the shared
+ * `getPlatformPostUrl` builder. The row never navigated in-app before, so
+ * nothing is hijacked — the rest of the row (caption, metrics) stays inert.
+ * When no public URL is constructible (unknown platform, or a TikTok row
+ * whose legacy data has no handle) BOTH render as plain non-links.
  */
 function TopVideoRankedRow({
   video,
@@ -508,6 +518,30 @@ function TopVideoRankedRow({
   video: TopVideo;
   rank: number;
 }) {
+  const postUrl = getPlatformPostUrl(
+    video.platform,
+    video.platformPostId,
+    video.username ?? "",
+  );
+
+  const thumbnail = (
+    <div className="relative h-16 w-12 shrink-0 overflow-hidden rounded-lg surface-secondary">
+      {video.thumbnailUrl ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={video.thumbnailUrl}
+          alt={video.caption ?? "Top video"}
+          loading="lazy"
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        <div className="flex h-full w-full items-center justify-center">
+          <ImageOff className="h-4 w-4 text-themed-dim" />
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <li className="flex items-center gap-3 rounded-xl px-2 py-2 transition-colors hover:bg-[var(--surface-hover)]">
       {/* Rank — plain muted number, like the reference. */}
@@ -518,22 +552,20 @@ function TopVideoRankedRow({
         {rank}
       </span>
 
-      {/* Vertical (9:16-ish) thumbnail. */}
-      <div className="relative h-16 w-12 shrink-0 overflow-hidden rounded-lg surface-secondary">
-        {video.thumbnailUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={video.thumbnailUrl}
-            alt={video.caption ?? "Top video"}
-            loading="lazy"
-            className="h-full w-full object-cover"
-          />
-        ) : (
-          <div className="flex h-full w-full items-center justify-center">
-            <ImageOff className="h-4 w-4 text-themed-dim" />
-          </div>
-        )}
-      </div>
+      {/* Vertical (9:16-ish) thumbnail — links to the live post when possible. */}
+      {postUrl ? (
+        <a
+          href={postUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Open this post on its platform"
+          className="shrink-0 rounded-lg transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--chart-8)]"
+        >
+          {thumbnail}
+        </a>
+      ) : (
+        thumbnail
+      )}
 
       {/* Identity + byline + caption. */}
       <div className="min-w-0 flex-1">
@@ -548,7 +580,20 @@ function TopVideoRankedRow({
           </p>
         )}
         <p className="mt-0.5 flex items-center gap-1.5 text-[11px]">
-          <PlatformInline platform={video.platform} />
+          {postUrl ? (
+            <a
+              href={postUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={`Open this post on ${PLATFORM_LABELS[video.platform]}`}
+              className="inline-flex items-center gap-1 rounded transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--chart-8)]"
+            >
+              <PlatformInline platform={video.platform} />
+              <ExternalLink className="h-3 w-3 text-themed-dim" />
+            </a>
+          ) : (
+            <PlatformInline platform={video.platform} />
+          )}
           {/* The data layer coalesces a missing postedAt to the Unix epoch
               (TopVideo.postedAt is a non-null ISO string) — suppress the age
               for those legacy rows instead of rendering "56 years ago"

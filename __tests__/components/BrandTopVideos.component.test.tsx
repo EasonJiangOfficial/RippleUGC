@@ -647,6 +647,81 @@ describe("BrandTopVideos · sort toggle (Views ↓ / Newest ↓)", () => {
   });
 });
 
+describe("BrandTopVideos · click-throughs to the live post", () => {
+  function renderRow(v: TopVideo) {
+    const fetcher: FetchTopVideos = vi.fn(async () => page([], null, 0));
+    render(<BrandTopVideos initialVideos={[v]} fetchTopVideos={fetcher} />);
+    return within(screen.getByLabelText("rank 1").closest("li")!);
+  }
+
+  it("links the THUMBNAIL and the PLATFORM CHIP to the Instagram reel (new tab)", () => {
+    const row = renderRow(video("ig-post-1"));
+    const thumb = row.getByRole("link", {
+      name: "Open this post on its platform",
+    });
+    expect(thumb).toHaveAttribute(
+      "href",
+      "https://www.instagram.com/reel/ig-post-1/",
+    );
+    expect(thumb).toHaveAttribute("target", "_blank");
+    expect(thumb).toHaveAttribute("rel", "noopener noreferrer");
+
+    const chip = row.getByRole("link", { name: "Open this post on Instagram" });
+    expect(chip).toHaveAttribute(
+      "href",
+      "https://www.instagram.com/reel/ig-post-1/",
+    );
+    expect(chip).toHaveAttribute("target", "_blank");
+    expect(chip).toHaveAttribute("rel", "noopener noreferrer");
+  });
+
+  it("a TikTok row links through the @handle video URL", () => {
+    const row = renderRow({
+      ...video("tt-post-9"),
+      platform: "TIKTOK",
+      username: "alice_tt",
+    });
+    expect(
+      row.getByRole("link", { name: "Open this post on TikTok" }),
+    ).toHaveAttribute(
+      "href",
+      "https://www.tiktok.com/@alice_tt/video/tt-post-9",
+    );
+  });
+
+  it("YouTube and Facebook rows link their canonical post URLs", () => {
+    const fetcher: FetchTopVideos = vi.fn(async () => page([], null, 0));
+    render(
+      <BrandTopVideos
+        initialVideos={[
+          { ...video("yt-id-1", 2), platform: "YOUTUBE" },
+          { ...video("fb-id-1", 1), platform: "FACEBOOK" },
+        ]}
+        fetchTopVideos={fetcher}
+      />,
+    );
+    expect(
+      screen.getByRole("link", { name: "Open this post on YouTube" }),
+    ).toHaveAttribute("href", "https://youtu.be/yt-id-1");
+    expect(
+      screen.getByRole("link", { name: "Open this post on Facebook" }),
+    ).toHaveAttribute("href", "https://www.facebook.com/reel/fb-id-1");
+  });
+
+  it("a TikTok row with NO stored handle renders NON-LINKS (no broken @-less URL)", () => {
+    const row = renderRow({
+      ...video("tt-legacy"),
+      platform: "TIKTOK",
+      username: null,
+    });
+    // Neither the thumbnail nor the platform chip is an anchor…
+    expect(row.queryAllByRole("link")).toHaveLength(0);
+    // …but the row chrome still renders (platform byline + creator fallback).
+    expect(row.getByText("TikTok")).toBeInTheDocument();
+    expect(row.getByText("Alice")).toBeInTheDocument();
+  });
+});
+
 describe("ContentSection · community + un-wired brand UNCHANGED", () => {
   it("community variant renders the static grid and NONE of the new controls", () => {
     render(<ContentSection content={content([video("a"), video("b")])} />);
