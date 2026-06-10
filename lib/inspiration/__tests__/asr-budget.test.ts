@@ -58,6 +58,25 @@ describe("asrBudgetKey", () => {
 });
 
 describe("reserveDailyAsrBudget — env resolution", () => {
+  it("an INVALID primary falls through to the legacy env, not the default (Bugbot)", async () => {
+    // capacity/limits resolves primary→legacy→default; the budget must agree
+    // or enforcement and alerts disagree on the day's cap.
+    process.env.ASR_DAILY_MINUTES_LIMIT = "not-a-number";
+    process.env.DEEPGRAM_DAILY_MINUTES_LIMIT = "1";
+    // 1-minute cap + a 120s reservation → over budget (proves the legacy
+    // value, not the 500 default, is in force).
+    const r = await reserveDailyAsrBudget(120);
+    expect(r.allowed).toBe(false);
+  });
+
+  it("invalid primary AND legacy → the built-in default applies", async () => {
+    process.env.ASR_DAILY_MINUTES_LIMIT = "nope";
+    process.env.DEEPGRAM_DAILY_MINUTES_LIMIT = "-5";
+    // 120s ≪ 500-minute default → allowed.
+    const r = await reserveDailyAsrBudget(120);
+    expect(r.allowed).toBe(true);
+  });
+
   it("prefers ASR_DAILY_MINUTES_LIMIT over the legacy name", async () => {
     process.env.ASR_DAILY_MINUTES_LIMIT = "1";
     process.env.DEEPGRAM_DAILY_MINUTES_LIMIT = "1000";

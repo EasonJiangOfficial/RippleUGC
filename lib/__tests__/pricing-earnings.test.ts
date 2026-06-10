@@ -3,6 +3,8 @@ import {
   computePlanEarnings,
   formatUSD,
   EARNINGS_ASSUMPTIONS,
+  PRICING,
+  ANCHOR_PRICING,
 } from "@/lib/pricing-display";
 
 /**
@@ -54,5 +56,41 @@ describe("computePlanEarnings", () => {
   it("formats USD with thousands separators and no cents", () => {
     expect(formatUSD(7000)).toBe("$7,000");
     expect(formatUSD(1000)).toBe("$1,000");
+  });
+});
+
+/**
+ * Locks the post-launch ANCHOR prices shown struck-through beside the live
+ * early-bird prices. Product-confirmed: Pro → $49/mo, Max → $79/mo. Yearly
+ * mirrors the live presentation ($10/mo off; total = per-month × 12).
+ */
+describe("ANCHOR_PRICING", () => {
+  it("matches the product-confirmed post-launch rates", () => {
+    expect(ANCHOR_PRICING.pro).toEqual({
+      monthly: 49,
+      yearlyMonthly: 39,
+      yearlyTotal: 468,
+    });
+    expect(ANCHOR_PRICING.max).toEqual({
+      monthly: 79,
+      yearlyMonthly: 69,
+      yearlyTotal: 828,
+    });
+  });
+
+  it("stays strictly above the live early-bird prices on every variant", () => {
+    for (const tier of ["pro", "max"] as const) {
+      expect(ANCHOR_PRICING[tier].monthly).toBeGreaterThan(PRICING[tier].monthly);
+      expect(ANCHOR_PRICING[tier].yearlyMonthly).toBeGreaterThan(
+        PRICING[tier].yearlyMonthly,
+      );
+      // Internal consistency: same $10/mo yearly discount, total = ×12.
+      expect(ANCHOR_PRICING[tier].yearlyMonthly).toBe(
+        ANCHOR_PRICING[tier].monthly - 10,
+      );
+      expect(ANCHOR_PRICING[tier].yearlyTotal).toBe(
+        ANCHOR_PRICING[tier].yearlyMonthly * 12,
+      );
+    }
   });
 });

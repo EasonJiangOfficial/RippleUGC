@@ -127,11 +127,44 @@ describe("buildBrandThemeCss", () => {
     expect(buildBrandThemeCss({ secondary: "#00ff00" })).toBe(null);
   });
 
-  it("never references any logo — theme and logo are decoupled by construction", () => {
+  it("never references the BRAND logo — theme and logo swap stay decoupled", () => {
     const css = buildBrandThemeCss({
       primary: "#ff0066",
       background: "#101820",
     })!;
-    expect(css).not.toMatch(/logo/i);
+    // The CSS may pick WHICH Ripple wordmark variant is visible
+    // (data-logo-variant — readable on the themed background), but it must
+    // never reference the brand's own logo asset/endpoint: creator surfaces
+    // keep the Ripple logo by construction.
+    expect(css).not.toContain("/api/brand/logo");
+    expect(css).not.toMatch(/brandLogo/i);
+  });
+});
+
+
+describe("buildBrandThemeCss — logo variant follows the THEMED background", () => {
+  it("a dark background forces the LIGHT wordmark (and hides the dark one)", () => {
+    const css = buildBrandThemeCss({ background: "#1f1b16" })!;
+    expect(css).toContain(
+      'img[data-logo-variant="dark"] { display: none !important; }',
+    );
+    expect(css).toContain(
+      'img[data-logo-variant="light"] { display: block !important; }',
+    );
+  });
+
+  it("a light background forces the DARK wordmark (covers dark-mode users)", () => {
+    const css = buildBrandThemeCss({ background: "#f6f1e7" })!;
+    expect(css).toContain(
+      'img[data-logo-variant="dark"] { display: block !important; }',
+    );
+    expect(css).toContain(
+      'img[data-logo-variant="light"] { display: none !important; }',
+    );
+  });
+
+  it("a primary-only theme (no background) emits NO logo rules", () => {
+    const css = buildBrandThemeCss({ primary: "#ff5500", background: null })!;
+    expect(css).not.toContain("data-logo-variant");
   });
 });

@@ -35,13 +35,23 @@ const DEFAULT_DAILY_LIMIT_MINUTES = 500;
  * to the legacy `DEEPGRAM_DAILY_MINUTES_LIMIT` name (kept working so existing
  * deployments don't lose their cap on upgrade), then to the built-in default.
  */
+/** A positive finite number from an env string, else null. */
+function parsePositive(v: string | undefined): number | null {
+  if (v === undefined || v.trim() === "") return null;
+  const n = Number(v.trim());
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
 function dailyLimitMinutes(): number {
-  const raw = Number(
-    process.env.ASR_DAILY_MINUTES_LIMIT?.trim() ||
-      process.env.DEEPGRAM_DAILY_MINUTES_LIMIT?.trim(),
+  // Each env is parsed INDEPENDENTLY: a non-empty but invalid primary must
+  // fall through to the legacy env (then the default) — the capacity
+  // watcher's providerLimits resolves the same way, and the two must never
+  // disagree on the day's cap (Bugbot, PR #312).
+  return (
+    parsePositive(process.env.ASR_DAILY_MINUTES_LIMIT) ??
+    parsePositive(process.env.DEEPGRAM_DAILY_MINUTES_LIMIT) ??
+    DEFAULT_DAILY_LIMIT_MINUTES
   );
-  if (!Number.isFinite(raw) || raw <= 0) return DEFAULT_DAILY_LIMIT_MINUTES;
-  return raw;
 }
 
 /** UTC YYYY-MM-DD bucket — matches the capacity watcher's per-day window. */
