@@ -16,6 +16,7 @@ import { HelpWidget } from "@/components/help/HelpWidget";
 import { ImpersonationBanner } from "@/components/ImpersonationBanner";
 import { AdminImpersonationBanner } from "@/components/AdminImpersonationBanner";
 import { classifyRoute, isShellLessRoute } from "@/lib/route-classification";
+import { useAdminImpersonationStatus } from "@/lib/admin/use-admin-impersonation";
 import { useImpersonationStatus } from "@/lib/community/use-impersonation";
 import {
   resolveHomeWorkspace,
@@ -34,6 +35,14 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
   // hook consults the status endpoint. Fails open to "not impersonating".
   const { impersonating, loading: impersonationLoading } =
     useImpersonationStatus();
+
+  // Admin "Log in as" status — same problem as View-as, opposite direction:
+  // while acting as a creator, the NextAuth JWT still belongs to the REAL
+  // admin, so the coaching-home + onboarding redirects below would read the
+  // ADMIN's claims and eject the session off the target's creator pages.
+  // Wait for the status to resolve, then skip all redirect logic while live.
+  const { impersonating: adminActingAs, loading: adminActAsLoading } =
+    useAdminImpersonationStatus();
 
   // Mobile sidebar state — must be declared before early returns (React hooks rules)
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -85,7 +94,10 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
     // While impersonating, the BRAND-role leader is browsing the creator's app
     // read-only — never push them into brand onboarding. Wait for the status to
     // resolve before deciding (avoids a redirect flicker on first paint).
+    // Same for an admin act-as session: the JWT belongs to the real admin,
+    // so the coaching-home/onboarding logic below must never run on it.
     if (impersonationLoading || impersonating) return;
+    if (adminActAsLoading || adminActingAs) return;
 
     // Coaching accounts (auto-provisioned by a brand/community TEAM invite)
     // home in their org workspace. Any path that drops them on the CREATOR
@@ -133,6 +145,8 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
     session,
     impersonating,
     impersonationLoading,
+    adminActingAs,
+    adminActAsLoading,
   ]);
 
   // Close mobile sidebar on route change
