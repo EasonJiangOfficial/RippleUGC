@@ -193,6 +193,52 @@ describe("PostingCalendarSection — month navigation & clamping", () => {
 });
 
 describe("PostingCalendarSection — error & retry", () => {
+  it("a failed month NAVIGATION keeps the shown month's grid + inline retry banner", async () => {
+    // First request for PREV fails; everything else (incl. the retry) succeeds.
+    let failedPrevOnce = false;
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      const month = new URL(String(url), "http://localhost").searchParams.get(
+        "month",
+      )!;
+      if (month === PREV && !failedPrevOnce) {
+        failedPrevOnce = true;
+        return {
+          ok: false,
+          json: async () => ({ error: "Month unavailable" }),
+        } as Response;
+      }
+      return { ok: true, json: async () => monthBody(month) } as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<PostingCalendarSection />);
+    await waitFor(() =>
+      expect(screen.getByText(formatMonthHeading(CURRENT))).toBeTruthy(),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
+    // The failure surfaces INLINE — the current month's grid stays visible
+    // (never swapped for a full error panel), naming the month that failed.
+    const banner = await screen.findByRole("alert");
+    expect(banner.textContent).toContain(formatMonthHeading(PREV));
+    expect(banner.textContent).toContain("Month unavailable");
+    expect(screen.getByText(formatMonthHeading(CURRENT))).toBeTruthy();
+    expect(screen.getAllByRole("gridcell")).toHaveLength(
+      daysInUtcMonth(CURRENT),
+    );
+
+    // `month` rolled back to the shown month, so ‹ prev is still enabled and
+    // the banner's Retry re-attempts the failed month — succeeding this time.
+    fireEvent.click(screen.getByRole("button", { name: /Retry/i }));
+    await waitFor(() =>
+      expect(screen.getByText(formatMonthHeading(PREV))).toBeTruthy(),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(fetchMock.mock.calls.at(-1)?.[0]).toBe(
+      `/api/brand/posting-calendar?month=${PREV}`,
+    );
+  });
+
   it("shows the error state, then Retry refetches and renders the grid", async () => {
     const good = mockMonthFetch(() => ({}));
     const fetchMock = vi

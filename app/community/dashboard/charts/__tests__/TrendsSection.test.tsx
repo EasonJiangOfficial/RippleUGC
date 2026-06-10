@@ -47,37 +47,51 @@ vi.mock("recharts", () => {
   return Object.fromEntries(names.map((n) => [n, Passthrough]));
 });
 
-vi.mock("framer-motion", () => ({
-  motion: new Proxy(
-    {},
-    {
-      get:
-        (_t, tag: string) =>
-        ({ children, ...props }: Record<string, unknown>) => {
-          const {
-            initial,
-            animate,
-            exit,
-            transition,
-            whileHover,
-            whileTap,
-            ...rest
-          } = props;
-          return React.createElement(
-            tag as string,
-            rest,
-            children as React.ReactNode,
-          );
+vi.mock("framer-motion", () => {
+  // Cache per tag — real framer-motion's motion.div is a STABLE component
+  // type. An uncached proxy would mint a new type per render, remounting the
+  // whole card subtree on every parent re-render (e.g. the cadence toggle)
+  // and silently destroying child state the real library preserves.
+  const cache = new Map<string, React.ComponentType<Record<string, unknown>>>();
+  const make =
+    (tag: string) =>
+    ({ children, ...props }: Record<string, unknown>) => {
+      const {
+        initial,
+        animate,
+        exit,
+        transition,
+        whileHover,
+        whileTap,
+        ...rest
+      } = props;
+      return React.createElement(
+        tag,
+        rest,
+        children as React.ReactNode,
+      );
+    };
+  return {
+    motion: new Proxy(
+      {},
+      {
+        get: (_t, tag: string) => {
+          if (!cache.has(tag)) cache.set(tag, make(tag));
+          return cache.get(tag);
         },
-    },
-  ),
-  AnimatePresence: ({ children }: { children?: React.ReactNode }) => children,
-}));
+      },
+    ),
+    AnimatePresence: ({ children }: { children?: React.ReactNode }) =>
+      children,
+  };
+});
 
 import { TrendsSection } from "@/app/community/dashboard/charts/TrendsSection";
 import {
   currentUtcMonthKey,
   daysInUtcMonth,
+  formatMonthHeading,
+  prevMonthKey,
 } from "@/lib/brand/posting-calendar";
 import type { TrendsData } from "@/lib/community/dashboard-types";
 
@@ -179,16 +193,60 @@ describe("TrendsSection — brand variant swaps in the month grid", () => {
     );
   });
 
-  it("keeps the Bars view as the windowed bar chart (no month grid)", async () => {
+  it("keeps the Bars view as the windowed bar chart (month grid hidden, not shown)", async () => {
     render(<TrendsSection trends={trends()} variant="brand" />);
     // Let the calendar view's initial month fetch land before toggling away.
     await waitFor(() =>
       expect(screen.getAllByRole("gridcell").length).toBeGreaterThan(0),
     );
     fireEvent.click(screen.getByRole("button", { name: /Bars/i }));
-    expect(screen.queryByText("All Creators Videos Calendar")).toBeNull();
-    expect(screen.queryAllByRole("gridcell")).toHaveLength(0);
+    // The month browser stays MOUNTED (so its opened month survives the
+    // toggle) but must not be visible behind the bars.
+    expect(screen.getByText("All Creators Videos Calendar")).not.toBeVisible();
     // Windowed subtitle returns with the bars.
     expect(screen.getByText("Posts per day · last 30 days")).toBeTruthy();
+  });
+
+  it("toggling Calendar→Bars→Calendar PRESERVES the opened month (no reset, no refetch)", async () => {
+    // Serve every month so ‹ prev can open last month; track call count.
+    const month = currentUtcMonthKey();
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      const m = new URL(String(url), "http://localhost").searchParams.get(
+        "month",
+      )!;
+      return {
+        ok: true,
+        json: async () => ({
+          month: m,
+          days: Array.from({ length: daysInUtcMonth(m) }, (_, i) => ({
+            date: `${m}-${String(i + 1).padStart(2, "0")}`,
+            count: 0,
+          })),
+          firstActivityMonth: "2020-01",
+          stats: { activeDays: 0, totalPosts: 0, peakDay: 0 },
+        }),
+      } as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<TrendsSection trends={trends()} variant="brand" />);
+    await waitFor(() =>
+      expect(screen.getAllByRole("gridcell").length).toBeGreaterThan(0),
+    );
+
+    // Open a historical month.
+    fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
+    const prev = prevMonthKey(month);
+    await waitFor(() =>
+      expect(screen.getByText(formatMonthHeading(prev))).toBeTruthy(),
+    );
+    const callsAfterNav = fetchMock.mock.calls.length;
+
+    // Bars and back: the opened month survives, with NO extra fetch.
+    fireEvent.click(screen.getByRole("button", { name: /Bars/i }));
+    expect(screen.getByText(formatMonthHeading(prev))).not.toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /Calendar/i }));
+    expect(screen.getByText(formatMonthHeading(prev))).toBeVisible();
+    expect(fetchMock.mock.calls.length).toBe(callsAfterNav);
   });
 });

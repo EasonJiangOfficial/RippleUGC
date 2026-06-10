@@ -28,6 +28,7 @@ import { MonthPostingCalendar } from "@/components/charts/MonthPostingCalendar";
 import {
   clampMonthKey,
   currentUtcMonthKey,
+  formatMonthHeading,
   nextMonthKey,
   prevMonthKey,
   type MonthCalendarData,
@@ -36,15 +37,28 @@ import {
 export function PostingCalendarSection() {
   const [month, setMonth] = useState<string>(() => currentUtcMonthKey());
   const [data, setData] = useState<MonthCalendarData | null>(null);
+  // FIRST-load failure (nothing on screen yet) → full error panel. A failed
+  // month NAVIGATION must NOT hide the month already shown, so it lands in
+  // `navError` instead — an inline banner over the still-visible grid.
   const [error, setError] = useState("");
+  const [navError, setNavError] = useState<{
+    month: string;
+    message: string;
+  } | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   // Monotonic request id — only the LATEST month fetch may apply its result,
   // so rapid ‹/› navigation can't land a stale month over a newer one.
   const requestIdRef = useRef(0);
+  // Latest applied payload — lets a failed nav roll `month` back to the month
+  // still on screen without `load` closing over `data`.
+  const dataRef = useRef<MonthCalendarData | null>(null);
+  // One-shot guard: that rollback must not refetch the month already shown.
+  const skipNextLoadRef = useRef(false);
 
   const load = useCallback(async (m: string) => {
     const reqId = ++requestIdRef.current;
     setIsLoading(true);
+    setNavError(null);
     try {
       const res = await fetch(`/api/brand/posting-calendar?month=${m}`);
       if (!res.ok) {
@@ -55,17 +69,35 @@ export function PostingCalendarSection() {
       }
       const json: MonthCalendarData = await res.json();
       if (reqId !== requestIdRef.current) return; // superseded by newer nav
+      dataRef.current = json;
       setData(json);
       setError("");
     } catch (err: unknown) {
       if (reqId !== requestIdRef.current) return; // stale failure — ignore
-      setError(err instanceof Error ? err.message : "Failed to load calendar");
+      const message =
+        err instanceof Error ? err.message : "Failed to load calendar";
+      const shown = dataRef.current;
+      if (!shown) {
+        setError(message);
+      } else {
+        // Nav failure: keep the prior month's grid and step `month` back to
+        // it, so ‹/› keep navigating from what's actually on screen.
+        setNavError({ month: m, message });
+        if (shown.month !== m) {
+          skipNextLoadRef.current = true;
+          setMonth(shown.month);
+        }
+      }
     } finally {
       if (reqId === requestIdRef.current) setIsLoading(false);
     }
   }, []);
 
   useEffect(() => {
+    if (skipNextLoadRef.current) {
+      skipNextLoadRef.current = false;
+      return;
+    }
     load(month);
   }, [load, month]);
 
@@ -123,16 +155,41 @@ export function PostingCalendarSection() {
         </div>
       ) : (
         /* Month-nav refetches keep the last month visible (no flash); the nav
-           buttons disable while in flight via canPrev/canNext. */
-        <MonthPostingCalendar
-          month={data.month}
-          days={data.days}
-          stats={data.stats}
-          onPrevMonth={goPrev}
-          onNextMonth={goNext}
-          canPrev={canPrev}
-          canNext={canNext}
-        />
+           buttons disable while in flight via canPrev/canNext. A failed nav
+           keeps this grid too — the inline banner above it carries the retry. */
+        <>
+          {navError && (
+            <div
+              role="alert"
+              className="mb-3 flex flex-wrap items-center justify-center gap-2 rounded-lg border border-red-500/20 bg-red-500/5 px-3 py-2 text-center"
+            >
+              <span className="text-xs text-themed-muted">
+                Couldn&apos;t load {formatMonthHeading(navError.month)} —{" "}
+                {navError.message}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = navError.month;
+                  setNavError(null);
+                  setMonth(target);
+                }}
+                className="inline-flex items-center gap-1 rounded-md surface-secondary px-2 py-1 text-xs font-medium text-themed transition-colors hover:bg-[var(--surface-hover)]"
+              >
+                <RefreshCw className="h-3 w-3" /> Retry
+              </button>
+            </div>
+          )}
+          <MonthPostingCalendar
+            month={data.month}
+            days={data.days}
+            stats={data.stats}
+            onPrevMonth={goPrev}
+            onNextMonth={goNext}
+            canPrev={canPrev}
+            canNext={canNext}
+          />
+        </>
       )}
     </div>
   );

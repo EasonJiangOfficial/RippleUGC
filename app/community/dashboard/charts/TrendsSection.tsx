@@ -305,62 +305,93 @@ export function TrendsSection({
             </div>
           }
         >
-          {brandMonthCalendar ? (
-            /* BRAND month-grid calendar — fetches its own per-month data, so
-               it renders regardless of the windowed series' emptiness (an
-               empty month shows a full all-gray grid, never a blank card). */
-            <PostingCalendarSection />
-          ) : cadenceEmpty ? (
-            <ChartEmpty icon={CalendarDays} message="No posts in this window" />
-          ) : cadenceView === "calendar" ? (
-            <PostingCadenceCalendar
-              // CadencePoint { date, posts } → CadenceDay { date, count }.
-              // The series is already continuous + zero-seeded per UTC day.
-              days={cadence.map((p) => ({ date: p.date, count: p.posts }))}
-              totalPosts={cadence.reduce((sum, p) => sum + p.posts, 0)}
-            />
-          ) : (
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart
-                data={cadenceData}
-                margin={{ top: 8, right: 8, bottom: 0, left: 0 }}
-              >
-                <CartesianGrid
-                  stroke={GRID_STROKE}
-                  strokeDasharray="3 3"
-                  vertical={false}
+          {(() => {
+            const cadenceBars = (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={cadenceData}
+                  margin={{ top: 8, right: 8, bottom: 0, left: 0 }}
+                >
+                  <CartesianGrid
+                    stroke={GRID_STROKE}
+                    strokeDasharray="3 3"
+                    vertical={false}
+                  />
+                  <XAxis
+                    dataKey="label"
+                    tick={axisTick}
+                    axisLine={false}
+                    tickLine={false}
+                    interval={axisInterval(cadenceData.length)}
+                    minTickGap={16}
+                  />
+                  <YAxis
+                    tick={axisTick}
+                    axisLine={false}
+                    tickLine={false}
+                    allowDecimals={false}
+                    width={30}
+                  />
+                  <Tooltip
+                    contentStyle={chartTooltipStyle}
+                    itemStyle={chartTooltipItemStyle}
+                    labelStyle={chartTooltipLabelStyle}
+                    cursor={{ fill: "var(--surface-hover)", radius: 4 }}
+                    formatter={(v) => [Number(v ?? 0), "Posts"]}
+                  />
+                  <Bar
+                    dataKey="posts"
+                    fill={ACCENT.videos}
+                    radius={[4, 4, 0, 0]}
+                    maxBarSize={28}
+                  />
+                </BarChart>
+              </ResponsiveContainer>
+            );
+
+            if (variant === "brand") {
+              /* BRAND month-grid calendar — fetches its own per-month data, so
+                 it renders regardless of the windowed series' emptiness (an
+                 empty month shows a full all-gray grid, never a blank card).
+                 It stays MOUNTED (hidden) while Bars is active, so toggling
+                 Calendar↔Bars never resets the opened month or refetches. */
+              return (
+                <>
+                  <div hidden={cadenceView !== "calendar"}>
+                    <PostingCalendarSection />
+                  </div>
+                  {cadenceView === "bars" &&
+                    (cadenceEmpty ? (
+                      <ChartEmpty
+                        icon={CalendarDays}
+                        message="No posts in this window"
+                      />
+                    ) : (
+                      cadenceBars
+                    ))}
+                </>
+              );
+            }
+
+            if (cadenceEmpty) {
+              return (
+                <ChartEmpty
+                  icon={CalendarDays}
+                  message="No posts in this window"
                 />
-                <XAxis
-                  dataKey="label"
-                  tick={axisTick}
-                  axisLine={false}
-                  tickLine={false}
-                  interval={axisInterval(cadenceData.length)}
-                  minTickGap={16}
-                />
-                <YAxis
-                  tick={axisTick}
-                  axisLine={false}
-                  tickLine={false}
-                  allowDecimals={false}
-                  width={30}
-                />
-                <Tooltip
-                  contentStyle={chartTooltipStyle}
-                  itemStyle={chartTooltipItemStyle}
-                  labelStyle={chartTooltipLabelStyle}
-                  cursor={{ fill: "var(--surface-hover)", radius: 4 }}
-                  formatter={(v) => [Number(v ?? 0), "Posts"]}
-                />
-                <Bar
-                  dataKey="posts"
-                  fill={ACCENT.videos}
-                  radius={[4, 4, 0, 0]}
-                  maxBarSize={28}
-                />
-              </BarChart>
-            </ResponsiveContainer>
-          )}
+              );
+            }
+            return cadenceView === "calendar" ? (
+              <PostingCadenceCalendar
+                // CadencePoint { date, posts } → CadenceDay { date, count }.
+                // The series is already continuous + zero-seeded per UTC day.
+                days={cadence.map((p) => ({ date: p.date, count: p.posts }))}
+                totalPosts={cadence.reduce((sum, p) => sum + p.posts, 0)}
+              />
+            ) : (
+              cadenceBars
+            );
+          })()}
         </ChartCard>
 
         {/* (3) Earnings over time (community-leader only — a brand hides it,
