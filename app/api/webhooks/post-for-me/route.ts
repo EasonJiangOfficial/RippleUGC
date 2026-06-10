@@ -23,6 +23,7 @@ import { encrypt } from "@/lib/encrypt";
 import { matchQueue, matchJobId } from "@/lib/queue";
 import { postForMeProvider } from "@/lib/providers/post-for-me";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { syncFollowerCount } from "@/lib/sync/follower-sync";
 import type { Platform } from "@prisma/client";
 
 /**
@@ -214,6 +215,11 @@ async function handleAccountEvent(
         : null;
       if (!hasHistory || throttle?.allowed) {
         await postForMeProvider.syncPosts(account, {});
+        // Audience metric: followersCount rides the same webhook-driven
+        // connect trigger (background → bulk budget tier; the shared 30-min
+        // throttle above bounds per-account spend). Never throws; a failed
+        // fetch keeps the last-known-good value.
+        await syncFollowerCount(account, { tier: "bulk" });
       }
     } catch (err) {
       console.error(

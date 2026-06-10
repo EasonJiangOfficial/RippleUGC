@@ -17,6 +17,7 @@ import { prisma } from "@/lib/prisma";
 import { getSiteSettings } from "@/lib/site-settings";
 import { syncPostsForAccount } from "@/lib/providers";
 import { ensureFreshAccountToken } from "@/lib/token-refresh";
+import { syncFollowerCount } from "@/lib/sync/follower-sync";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 import { matchQueue } from "@/lib/queue";
 import { isSameUtcDay } from "@/lib/date-utc";
@@ -182,6 +183,10 @@ export async function POST(_req: NextRequest, { params }: Params) {
       if (result.errors > 0) {
         syncErrors.push(`${label}: ${result.errors} sync errors`);
       }
+      // Audience metric: followersCount rides the same refresh trigger
+      // (user-triggered → interactive budget tier). Never throws; a failed
+      // fetch keeps the last-known-good value.
+      await syncFollowerCount(freshAccount, { tier: "interactive" });
     } catch (err: unknown) {
       const isAxiosLike = (e: unknown): e is { response?: { data?: { error?: { message?: string } } } } =>
         typeof e === "object" && e !== null && "response" in e;

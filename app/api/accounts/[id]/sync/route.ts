@@ -8,6 +8,7 @@ import { prisma } from "@/lib/prisma";
 import { syncPostsForAccount } from "@/lib/providers";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { ensureFreshAccountToken } from "@/lib/token-refresh";
+import { syncFollowerCount } from "@/lib/sync/follower-sync";
 
 // Every platform a ConnectedAccount can hold. This route used to 400 on
 // anything that wasn't INSTAGRAM/TIKTOK, which left YouTube + Facebook
@@ -65,6 +66,10 @@ export async function POST(
     // accounts pass through unchanged.
     const freshAccount = await ensureFreshAccountToken(account);
     const result = await syncPostsForAccount(freshAccount);
+    // Audience metric: refresh followersCount on the same manual-sync
+    // trigger (user-triggered → interactive budget tier). Never throws and
+    // never zeroes out a stored count on a failed fetch.
+    await syncFollowerCount(freshAccount, { tier: "interactive" });
     return NextResponse.json(result);
   } catch (err: unknown) {
     console.error(`[Sync API] Error syncing account ${id}:`, err);

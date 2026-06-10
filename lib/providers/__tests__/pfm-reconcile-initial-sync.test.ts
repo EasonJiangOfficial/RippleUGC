@@ -26,6 +26,7 @@ const mockUpdateMany = vi.fn();
 const mockPlatformPostFindFirst = vi.fn();
 const mockCheckRateLimit = vi.fn();
 const mockSyncPosts = vi.fn();
+const mockSyncFollowerCount = vi.fn();
 const mockMatchQueueAdd = vi.fn();
 
 vi.mock("axios", async () => {
@@ -75,6 +76,9 @@ vi.mock("@/lib/rate-limit", () => ({
 vi.mock("@/lib/providers/post-for-me", () => ({
   postForMeProvider: { syncPosts: (...a: unknown[]) => mockSyncPosts(...a) },
 }));
+vi.mock("@/lib/sync/follower-sync", () => ({
+  syncFollowerCount: (...a: unknown[]) => mockSyncFollowerCount(...a),
+}));
 
 import { reconcilePfmAccounts } from "@/lib/providers/pfm-reconcile";
 
@@ -120,6 +124,7 @@ beforeEach(() => {
   mockPlatformPostFindFirst.mockResolvedValue(null);
   mockCheckRateLimit.mockResolvedValue({ allowed: true });
   mockSyncPosts.mockResolvedValue({ synced: 0, errors: 0 });
+  mockSyncFollowerCount.mockResolvedValue(null);
   mockMatchQueueAdd.mockResolvedValue(undefined);
 });
 
@@ -179,5 +184,42 @@ describe("reconcilePfmAccounts — zero-history initial sync", () => {
     await expect(runReconcileAndFlushAfter()).resolves.toBeDefined();
     // The failure is contained per-account; the match enqueue still runs.
     expect(mockMatchQueueAdd).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("reconcilePfmAccounts — follower-count refresh (Audience tile)", () => {
+  it("refreshes followersCount at the bulk tier after each account's feed sync", async () => {
+    mockAxiosGet.mockResolvedValue({ data: { data: [pfmTikTok] } });
+    mockPlatformPostFindFirst.mockResolvedValue(null); // initial connect
+
+    await runReconcileAndFlushAfter();
+
+    expect(mockSyncFollowerCount).toHaveBeenCalledTimes(1);
+    expect(mockSyncFollowerCount).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "row-TIKTOK" }),
+      { tier: "bulk" },
+    );
+  });
+
+  it("does NOT refresh followers for a throttled history-bearing account (spend rides the same 30-min gate)", async () => {
+    mockAxiosGet.mockResolvedValue({ data: { data: [pfmTikTok] } });
+    mockPlatformPostFindFirst.mockResolvedValue({ id: "pp-1" });
+    mockCheckRateLimit.mockResolvedValue({ allowed: false });
+
+    await runReconcileAndFlushAfter();
+
+    expect(mockSyncFollowerCount).not.toHaveBeenCalled();
+  });
+
+  it("a feed-sync failure skips that account's follower refresh but not the other account's", async () => {
+    mockAxiosGet.mockResolvedValue({ data: { data: [pfmYouTube, pfmTikTok] } });
+    mockPlatformPostFindFirst.mockResolvedValue(null);
+    mockSyncPosts
+      .mockRejectedValueOnce(new Error("PFM feed 500"))
+      .mockResolvedValueOnce({ synced: 3, errors: 0 });
+
+    await runReconcileAndFlushAfter();
+
+    expect(mockSyncFollowerCount).toHaveBeenCalledTimes(1);
   });
 });

@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   getSiteSettings: vi.fn(),
   claimDailyRefresh: vi.fn(),
   syncPostsForAccount: vi.fn(),
+  syncFollowerCount: vi.fn(),
   ensureFreshAccountToken: vi.fn(),
   linkFromScheduledPosts: vi.fn(),
   matchQueueAdd: vi.fn(),
@@ -43,6 +44,9 @@ vi.mock("@/lib/site-settings", () => ({
 }));
 vi.mock("@/lib/providers", () => ({
   syncPostsForAccount: (...a: unknown[]) => mocks.syncPostsForAccount(...a),
+}));
+vi.mock("@/lib/sync/follower-sync", () => ({
+  syncFollowerCount: (...a: unknown[]) => mocks.syncFollowerCount(...a),
 }));
 vi.mock("@/lib/token-refresh", () => ({
   ensureFreshAccountToken: (...a: unknown[]) =>
@@ -103,6 +107,7 @@ beforeEach(() => {
   mocks.claimDailyRefresh.mockResolvedValue({ claimed: true, count: 1 });
   mocks.ensureFreshAccountToken.mockImplementation(async (a: unknown) => a);
   mocks.syncPostsForAccount.mockResolvedValue({ synced: 2, errors: 0 });
+  mocks.syncFollowerCount.mockResolvedValue(null);
   mocks.linkFromScheduledPosts.mockResolvedValue(undefined);
   mocks.matchQueueAdd.mockResolvedValue(undefined);
 });
@@ -131,6 +136,13 @@ describe("POST /api/dashboard — all platforms sync on refresh", () => {
       "YOUTUBE",
     ]);
     expect(await res.json()).toMatchObject({ updated: 8 });
+    // Follower counts (Audience tile) ride the same refresh, at the
+    // user-facing interactive budget tier, for every account — the helper
+    // itself decides which platforms have a source.
+    expect(mocks.syncFollowerCount).toHaveBeenCalledTimes(4);
+    for (const call of mocks.syncFollowerCount.mock.calls) {
+      expect(call[1]).toEqual({ tier: "interactive" });
+    }
   });
 
   it("refreshes a stale direct token before syncing that account", async () => {
@@ -164,6 +176,9 @@ describe("POST /api/dashboard — all platforms sync on refresh", () => {
     expect(res.status).toBe(200);
     expect(mocks.syncPostsForAccount).toHaveBeenCalledTimes(2);
     expect(await res.json()).toMatchObject({ updated: 3 });
+    // The failed account never reaches its follower refresh; the healthy
+    // one still does.
+    expect(mocks.syncFollowerCount).toHaveBeenCalledTimes(1);
   });
 
   it("a failed token refresh skips only that account", async () => {

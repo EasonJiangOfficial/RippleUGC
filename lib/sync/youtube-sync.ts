@@ -120,8 +120,21 @@ function pickThumbnailUrl(snippet: YouTubeSnippet | undefined): string | null {
 }
 
 /**
+ * Parse a channels.list statistics counter. YouTube serializes these
+ * unsigned longs as JSON strings (e.g. `"52"`); only an all-numeric string
+ * parses — sentinel/garbage values return null so a degraded payload never
+ * overwrites a real stored count.
+ */
+function parseChannelStat(raw: string | undefined): number | null {
+  if (typeof raw !== "string" || !/^\d+$/.test(raw.trim())) return null;
+  const n = Number(raw.trim());
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+/**
  * Fetch the channel's public statistics and persist the platform-true total
- * video count as ConnectedAccount.mediaCount.
+ * video count as ConnectedAccount.mediaCount AND the subscriber count as
+ * ConnectedAccount.followersCount.
  *
  * The accounts list shows `mediaCount ?? count(platformPosts)` as "N posts" —
  * Instagram populates mediaCount via the profile sync and TikTok via its OAuth
@@ -129,6 +142,15 @@ function pickThumbnailUrl(snippet: YouTubeSnippet | undefined): string | null {
  * PlatformPost count (0 until the history sync lands) instead of the channel's
  * real total. channels.list costs 1 quota unit, so this is cheap to run on
  * every sync.
+ *
+ * followersCount rides the SAME response (`statistics.subscriberCount` —
+ * zero extra quota; verified against the channels resource docs,
+ * developers.google.com/youtube/v3/docs/channels, 2026-06-10) so the brand
+ * Overview "Audience" tile gets a real number for direct YouTube accounts.
+ * Skipped when `hiddenSubscriberCount` is true (the channel hides its count;
+ * writing the placeholder would clobber a previously captured real value).
+ * Each field writes only when it parses — a degraded stats payload never
+ * zeroes out last-known-good values.
  *
  * Never throws — a stats failure must not fail the surrounding post sync.
  */
@@ -139,24 +161,39 @@ export async function syncYouTubeChannelStats(
 ): Promise<void> {
   try {
     const res = await axios.get<{
-      items?: Array<{ statistics?: { videoCount?: string } }>;
+      items?: Array<{
+        statistics?: {
+          videoCount?: string;
+          subscriberCount?: string;
+          hiddenSubscriberCount?: boolean;
+        };
+      }>;
     }>(YT_CHANNELS_URL, {
       params: { part: "statistics", id: channelId },
       headers: { Authorization: `Bearer ${accessToken}` },
       timeout: 15_000,
     });
 
-    const videoCountRaw = res?.data?.items?.[0]?.statistics?.videoCount;
-    if (typeof videoCountRaw !== "string") return;
-    const videoCount = Number(videoCountRaw);
-    if (!Number.isFinite(videoCount) || videoCount < 0) return;
+    const stats = res?.data?.items?.[0]?.statistics;
+    const data: { mediaCount?: number; followersCount?: number } = {};
+
+    const videoCount = parseChannelStat(stats?.videoCount);
+    if (videoCount !== null) data.mediaCount = videoCount;
+
+    if (stats?.hiddenSubscriberCount !== true) {
+      const subscriberCount = parseChannelStat(stats?.subscriberCount);
+      if (subscriberCount !== null) data.followersCount = subscriberCount;
+    }
+
+    if (Object.keys(data).length === 0) return;
 
     await prisma.connectedAccount.update({
       where: { id: connectedAccountId },
-      data: { mediaCount: videoCount },
+      data,
     });
     console.log(
-      `[YT Sync] Channel stats: mediaCount=${videoCount} for account ${connectedAccountId}`,
+      `[YT Sync] Channel stats: mediaCount=${data.mediaCount ?? "kept"} ` +
+        `followersCount=${data.followersCount ?? "kept"} for account ${connectedAccountId}`,
     );
   } catch (err) {
     console.error(

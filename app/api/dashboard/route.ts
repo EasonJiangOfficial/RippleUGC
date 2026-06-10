@@ -19,6 +19,7 @@ import { sanitizeCpmTiers, type CpmTier } from "@/lib/pay-cpm";
 import { type ViewBonus } from "@/lib/pay-aggregate";
 import { syncPostsForAccount } from "@/lib/providers";
 import { ensureFreshAccountToken } from "@/lib/token-refresh";
+import { syncFollowerCount } from "@/lib/sync/follower-sync";
 import { getSiteSettings } from "@/lib/site-settings";
 import { matchQueue } from "@/lib/queue";
 import { matchByCaption } from "@/lib/matching/caption-match";
@@ -489,6 +490,10 @@ export async function POST(_req: NextRequest) {
         viewFreezeDays: settings.viewFreezeDays,
       });
       totalSynced += result.synced;
+      // Audience metric: followersCount rides the same refresh trigger
+      // (user-triggered → interactive budget tier). Never throws; a failed
+      // fetch keeps the last-known-good value.
+      await syncFollowerCount(freshAccount, { tier: "interactive" });
     } catch (err) {
       console.error(`[Dashboard Refresh] Error syncing account ${account.id}:`, err);
     }

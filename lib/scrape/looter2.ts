@@ -26,7 +26,7 @@
  *   GET /post?url=<full-url>            single-post lookup (paste-link)
  *   GET /tag-feeds?query=<hashtag>      hashtag feed (discovery)
  *   GET /search?query=<q>&select=users|hashtags|places   discovery
- *   GET /profile?username=<handle>      profile metadata (V1 GraphQL shape)
+ *   GET /profile?username=<handle>      profile metadata (GraphQL user shape)
  *
  * Wire-shape note (May 2026, verified live)
  * ─────────────────────────────────────────
@@ -47,6 +47,10 @@
  *                   (error envelope: { status: false, errorMessage })
  *   /tag-feeds    → { data: { hashtag: { … } }, status, attempts }
  *   /search       → { status, users: [{ position, user }], attempts }
+ *   /profile      → { status, id, username, full_name, biography,
+ *                     edge_followed_by: { count }, edge_follow: { count }, … }
+ *                   (FLAT GraphQL "web profile" user — verified live against
+ *                   natgeo on 2026-06-10)
  *
  * Auth: standard RapidAPI headers (`x-rapidapi-key`, `x-rapidapi-host`).
  * The key reuses the project's existing `RAPIDAPI_KEY` env var.
@@ -429,6 +433,92 @@ export async function fetchLooter2Post(
     return null;
   }
 
+  return payload;
+}
+
+/**
+ * Fetch a public Instagram profile by handle via GET /profile?username=…
+ *
+ * Wire shape (verified live, 2026-06-10, FLAT GraphQL "web profile" user):
+ *   { status: true, id: "787132", username: "natgeo", full_name, biography,
+ *     edge_followed_by: { count: 269348508 }, edge_follow: { count: 194 },
+ *     is_business_account, profile_pic_url, … }
+ *
+ * Used by the follower-count sync (lib/sync/follower-sync.ts) to populate
+ * ConnectedAccount.followersCount for PFM-connected accounts that have no
+ * Graph API token.
+ *
+ * Returns the unwrapped payload on success, or `null` on:
+ *   - `RAPIDAPI_KEY` missing (caller skips, keeps last-known-good)
+ *   - The endpoint returns an error envelope (`{ status: false, … }`)
+ *   - Network / non-2xx response or an empty payload
+ *
+ * Budget exhaustion ({@link Looter2BudgetExhaustedError}) propagates so the
+ * caller can distinguish "deferred by budget" from "profile unavailable".
+ */
+export async function fetchLooter2Profile(
+  handle: string,
+  options: { tier?: Looter2Tier } = {},
+): Promise<Record<string, unknown> | null> {
+  // IG canonicalizes handles to lower-case server-side; pass the clean form
+  // so the echoed-username check downstream is reliable.
+  const cleanHandle = handle.replace(/^@/, "").trim().toLowerCase();
+  if (!cleanHandle) return null;
+
+  let headers: Record<string, string>;
+  try {
+    headers = await looter2RequestHeaders(options.tier);
+  } catch (err) {
+    // Budget exhaustion is the one "soft" failure that surfaces as the typed
+    // error (callers defer to the next sync); a missing key returns null.
+    if (err instanceof Looter2BudgetExhaustedError) throw err;
+    console.warn(
+      `[Looter2 /profile] RAPIDAPI_KEY not set — skipping (@${cleanHandle})`,
+    );
+    return null;
+  }
+
+  let res;
+  try {
+    res = await axios.get<Record<string, unknown>>(`${LOOTER2_BASE}/profile`, {
+      params: { username: cleanHandle },
+      headers,
+      timeout: TIMEOUT_MS,
+      ...getProxyConfig(),
+    });
+    // Capture RapidAPI rate-limit headers — authoritative usage when present.
+    captureRapidApiHeaders(LOOTER2_HOST, res.headers);
+  } catch (err) {
+    const axErr = isAxiosError(err) ? err : null;
+    const status = axErr?.response?.status;
+    const message = truncateForLog(
+      axErr?.response?.data?.message ??
+        (err instanceof Error ? err.message : String(err)),
+    );
+    console.warn(
+      `[Looter2 /profile] request failed (status=${status ?? "n/a"}): ${message} for @${cleanHandle}`,
+    );
+    return null;
+  }
+
+  const data = res.data ?? {};
+  // Error envelope: `{ status: false, errorMessage: "…" }` (same contract
+  // as /post — see fetchLooter2Post).
+  if (data.status === false) {
+    const errSnippet = truncateForLog(
+      data.errorMessage ?? data.error ?? data.message ?? "<no error message>",
+    );
+    console.warn(
+      `[Looter2 /profile] bail=status-false (${errSnippet}) for @${cleanHandle}`,
+    );
+    return null;
+  }
+
+  const payload = unwrapLooterResponse(data);
+  if (Object.keys(payload).length === 0) {
+    console.warn(`[Looter2 /profile] bail=empty-payload for @${cleanHandle}`);
+    return null;
+  }
   return payload;
 }
 
