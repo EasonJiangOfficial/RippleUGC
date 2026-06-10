@@ -15,6 +15,7 @@ import { render, screen, fireEvent, waitFor, within } from "@testing-library/rea
 import { MemberLeaderboardClient } from "@/app/community-view/[communityId]/MemberLeaderboardClient";
 import type { MemberViewResponse } from "@/lib/community/member-view/types";
 import type { MemberDashboardData } from "@/lib/community/member-view/dashboard-types";
+import type { BrandThemeColors } from "@/lib/brand-theme";
 
 // framer-motion → plain elements (AnimatePresence renders children, motion.* are divs).
 vi.mock("framer-motion", () => {
@@ -163,9 +164,12 @@ function sampleDashboard(): MemberDashboardData {
   };
 }
 
-function sampleResponse(): MemberViewResponse {
+function sampleResponse(
+  theme: BrandThemeColors | null = null,
+): MemberViewResponse {
   return {
     communityName: "The Pod",
+    theme,
     totalMembers: 3,
     totalVideos: 4,
     totalViews: 16000,
@@ -515,6 +519,58 @@ describe("MemberLeaderboardClient", () => {
     expect(fetch).toHaveBeenCalledWith(
       "/api/community/community-2/members-view?window=30d",
     );
+  });
+
+  it("applies the community's brand theme (CSS vars) while KEEPING the Ripple logo", async () => {
+    mockFetchOk(sampleResponse({ primary: "#ff0066", background: "#101820" }));
+    render(<MemberLeaderboardClient communityId="community-1" />);
+    await waitFor(() => expect(screen.getByText("The Pod")).toBeTruthy());
+
+    // The theme <style> mount is present with the community's colors…
+    const style = document.querySelector("style[data-brand-theme]");
+    expect(style).toBeTruthy();
+    expect(style!.textContent).toContain("--color-primary: #ff0066");
+    expect(style!.textContent).toContain("--background: #101820");
+    // …with dark/light parity (same selectors as the brand-side login theming).
+    expect(style!.textContent).toContain(".dark");
+    expect(style!.textContent).toContain(".light");
+
+    // NO logo swap: the member view injects COLORS ONLY — it renders no brand
+    // logo element, and the injected CSS never touches the sidebar logo (the
+    // swap lives in Sidebar.tsx and is brand-session-gated, not theme-driven).
+    expect(screen.queryByAltText(/logo/i)).toBeNull();
+    expect(style!.textContent).not.toMatch(/logo/i);
+  });
+
+  it("renders the DEFAULT styling (no injected style) when the community has no theme", async () => {
+    mockFetchOk(sampleResponse(null));
+    render(<MemberLeaderboardClient communityId="community-1" />);
+    await waitFor(() => expect(screen.getByText("The Pod")).toBeTruthy());
+
+    expect(document.querySelector("style[data-brand-theme]")).toBeNull();
+  });
+
+  it("tolerates a payload MISSING the theme field (older/cached responses)", async () => {
+    const legacy = sampleResponse() as unknown as Record<string, unknown>;
+    delete legacy.theme;
+    mockFetchOk(legacy as unknown as MemberViewResponse);
+    render(<MemberLeaderboardClient communityId="community-1" />);
+    await waitFor(() => expect(screen.getByText("The Pod")).toBeTruthy());
+
+    expect(document.querySelector("style[data-brand-theme]")).toBeNull();
+  });
+
+  it("removes the theme on unmount — navigating away restores the Ripple default", async () => {
+    mockFetchOk(sampleResponse({ primary: "#ff0066" }));
+    const { unmount } = render(
+      <MemberLeaderboardClient communityId="community-1" />,
+    );
+    await waitFor(() =>
+      expect(document.querySelector("style[data-brand-theme]")).toBeTruthy(),
+    );
+
+    unmount();
+    expect(document.querySelector("style[data-brand-theme]")).toBeNull();
   });
 
   it("never renders money/earnings/payout text in the DOM", async () => {

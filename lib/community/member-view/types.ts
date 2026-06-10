@@ -15,6 +15,7 @@
  * See docs/plans/community-feature.md.
  */
 import type { MemberDashboardData } from "@/lib/community/member-view/dashboard-types";
+import type { BrandThemeColors } from "@/lib/brand-theme";
 
 /** A single video in a member's drill-down. Money-free. */
 export interface MemberVideo {
@@ -66,6 +67,14 @@ export interface MemberLeaderboardRow {
 /** Full creator-facing community response. NO money anywhere. */
 export interface MemberViewResponse {
   communityName: string;
+  /**
+   * The community's brand theme (validated colors only — NO logo): the member
+   * view re-skins itself with these for the duration of the page while the
+   * sidebar keeps the RIPPLE logo, unlike the community-leader login
+   * experience. Null when the community has no usable theme → members see the
+   * default app styling.
+   */
+  theme: BrandThemeColors | null;
   totalMembers: number;
   totalVideos: number;
   totalViews: number;

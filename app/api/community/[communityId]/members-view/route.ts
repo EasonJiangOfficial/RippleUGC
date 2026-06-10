@@ -39,6 +39,7 @@ import {
   aggregateMemberLeaderboard,
 } from "@/lib/community/member-view/aggregate";
 import { buildMemberDashboard } from "@/lib/community/member-view/dashboard";
+import { parseBrandThemeColors } from "@/lib/brand-theme";
 import type { DashboardWindow } from "@/lib/community/dashboard-types";
 import type { MemberViewResponse } from "@/lib/community/member-view/types";
 
@@ -73,7 +74,16 @@ export async function GET(
   // 2. The target must be a real COMMUNITY org (not an arbitrary user/brand id).
   const community = await prisma.user.findUnique({
     where: { id: communityId },
-    select: { id: true, orgType: true, brandName: true, name: true },
+    // brandColors: the community's theme JSON — the member view re-skins
+    // itself with the community's colors (Ripple logo kept). Parsed/validated
+    // server-side into `theme` below; never returned raw.
+    select: {
+      id: true,
+      orgType: true,
+      brandName: true,
+      name: true,
+      brandColors: true,
+    },
   });
 
   if (!community || community.orgType !== COMMUNITY_ORG_TYPE) {
@@ -99,6 +109,10 @@ export async function GET(
   }
 
   const communityName = community.brandName ?? community.name ?? "Community";
+  // Community brand theme (colors only — NO logo; the member view keeps the
+  // Ripple logo). Invalid/absent brandColors → null → members see the default
+  // app styling.
+  const theme = parseBrandThemeColors(community.brandColors);
   const window: DashboardWindow = windowSchema.parse(
     req.nextUrl.searchParams.get("window") ?? "30d",
   );
@@ -108,6 +122,7 @@ export async function GET(
   if (memberIds.length === 0) {
     const empty: MemberViewResponse = {
       communityName,
+      theme,
       totalMembers: 0,
       totalVideos: 0,
       totalViews: 0,
@@ -144,6 +159,7 @@ export async function GET(
 
   const response: MemberViewResponse = {
     communityName,
+    theme,
     totalMembers: memberIds.length,
     totalVideos,
     totalViews,

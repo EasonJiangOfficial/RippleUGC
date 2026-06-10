@@ -537,3 +537,61 @@ describe("members-view — leaderboard + viewer flag", () => {
     expect(body.totalViews).toBe(16000);
   });
 });
+
+// ───────────────────────────── BRAND THEME ────────────────────────────────
+
+describe("members-view — community brand theme (colors only, NO logo)", () => {
+  /** Re-mock the community org row with the given brandColors JSON. */
+  function setCommunityBrandColors(brandColors: unknown) {
+    mockPrisma.user.findUnique.mockResolvedValue({
+      id: COMMUNITY_ID,
+      orgType: "COMMUNITY",
+      brandName: "The Pod",
+      name: "The Pod",
+      brandColors,
+    });
+  }
+
+  it("returns the VALIDATED theme when the community has brandColors", async () => {
+    seedHealthyCommunity();
+    setCommunityBrandColors({
+      primary: "#ff0066",
+      secondary: "#00cc88",
+      background: "#101820",
+    });
+
+    const res = await call();
+    const body = (await res.json()) as { theme: unknown };
+    // Only the colors the theme CSS uses are passed through — no logo field,
+    // no raw JSON passthrough.
+    expect(body.theme).toEqual({ primary: "#ff0066", background: "#101820" });
+  });
+
+  it("returns theme:null when the community has no brandColors (default styling)", async () => {
+    seedHealthyCommunity(); // seed has no brandColors field
+
+    const res = await call();
+    const body = (await res.json()) as { theme: unknown };
+    expect(body.theme).toBeNull();
+  });
+
+  it("returns theme:null for MALFORMED brandColors (no half-applied theme, no 500)", async () => {
+    seedHealthyCommunity();
+    setCommunityBrandColors({ primary: "not-a-color", background: 42 });
+
+    const res = await call();
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { theme: unknown };
+    expect(body.theme).toBeNull();
+  });
+
+  it("never returns any logo field with the theme", async () => {
+    seedHealthyCommunity();
+    setCommunityBrandColors({ primary: "#ff0066" });
+
+    const res = await call();
+    const body = (await res.json()) as Record<string, unknown>;
+    const keys = JSON.stringify(body).toLowerCase();
+    expect(keys.includes("logo")).toBe(false);
+  });
+});
