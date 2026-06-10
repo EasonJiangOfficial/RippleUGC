@@ -16,6 +16,7 @@ const updateSchema = z
     emailOnPostSuccess: z.boolean().optional(),
     emailOnPostFailure: z.boolean().optional(),
     emailOnPostReminder: z.boolean().optional(),
+    emailOnCreatorAlerts: z.boolean().optional(),
     emailOnPerformance: z.boolean().optional(),
   })
   .refine(
@@ -24,6 +25,7 @@ const updateSchema = z
       v.emailOnPostSuccess !== undefined ||
       v.emailOnPostFailure !== undefined ||
       v.emailOnPostReminder !== undefined ||
+      v.emailOnCreatorAlerts !== undefined ||
       v.emailOnPerformance !== undefined,
     { message: "No fields to update" },
   );
@@ -55,6 +57,7 @@ export async function PATCH(req: NextRequest) {
     emailOnPostSuccess?: boolean;
     emailOnPostFailure?: boolean;
     emailOnPostReminder?: boolean;
+    emailOnCreatorAlerts?: boolean;
     emailOnPerformance?: boolean;
   } = {};
   if (parsed.data.name !== undefined) data.name = parsed.data.name;
@@ -64,6 +67,8 @@ export async function PATCH(req: NextRequest) {
     data.emailOnPostFailure = parsed.data.emailOnPostFailure;
   if (parsed.data.emailOnPostReminder !== undefined)
     data.emailOnPostReminder = parsed.data.emailOnPostReminder;
+  if (parsed.data.emailOnCreatorAlerts !== undefined)
+    data.emailOnCreatorAlerts = parsed.data.emailOnCreatorAlerts;
   if (parsed.data.emailOnPerformance !== undefined)
     data.emailOnPerformance = parsed.data.emailOnPerformance;
 
@@ -78,6 +83,7 @@ export async function PATCH(req: NextRequest) {
       emailOnPostSuccess: true,
       emailOnPostFailure: true,
       emailOnPostReminder: true,
+      emailOnCreatorAlerts: true,
       emailOnPerformance: true,
     },
   });
@@ -107,6 +113,7 @@ export async function GET() {
       emailOnPostSuccess: true,
       emailOnPostFailure: true,
       emailOnPostReminder: true,
+      emailOnCreatorAlerts: true,
       emailOnPerformance: true,
       _count: {
         select: {

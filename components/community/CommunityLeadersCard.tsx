@@ -17,6 +17,7 @@
  * client-side guess).
  */
 import { useState, useEffect, useCallback } from "react";
+import { useSession } from "next-auth/react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
@@ -30,9 +31,11 @@ interface LeaderEntry {
   image: string | null;
   role: string;
   isOwner: boolean;
+  emailOnCreatorAlerts: boolean;
 }
 
 export function CommunityLeadersCard() {
+  const { data: session } = useSession();
   const [team, setTeam] = useState<LeaderEntry[]>([]);
   const [viewerRole, setViewerRole] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -44,8 +47,19 @@ export function CommunityLeadersCard() {
   const [inviteWarning, setInviteWarning] = useState("");
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [changingRoleId, setChangingRoleId] = useState<string | null>(null);
+  const [togglingAlertsId, setTogglingAlertsId] = useState<string | null>(null);
 
   const isOwner = viewerRole === "OWNER";
+  const currentUserId = session?.user
+    ? ((session.user as { id?: string }).id ?? null)
+    : null;
+
+  // Who may flip a member row's "Creator alert emails" toggle: the OWNER
+  // seat for any row, or the leader themself for their OWN row (matches the
+  // PATCH route's per-field permission rule).
+  const canToggleAlerts = (member: LeaderEntry) =>
+    !member.isOwner &&
+    (isOwner || (!!member.userId && member.userId === currentUserId));
 
   const loadTeam = useCallback(async () => {
     try {
@@ -155,6 +169,35 @@ export function CommunityLeadersCard() {
     }
   };
 
+  // Optimistic flip with rollback — the digest pref is low-stakes, so the
+  // toggle responds immediately and reverts (with the API's error) on failure.
+  const handleToggleAlerts = async (memberId: string, next: boolean) => {
+    const prevTeam = team;
+    setTogglingAlertsId(memberId);
+    setTeam((t) =>
+      t.map((m) =>
+        m.id === memberId ? { ...m, emailOnCreatorAlerts: next } : m,
+      ),
+    );
+    try {
+      const res = await fetch(`/api/community/team/${memberId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ emailOnCreatorAlerts: next }),
+      });
+      if (!res.ok) {
+        const data = await res.json();
+        alert(data.error ?? "Failed to update email preference");
+        setTeam(prevTeam);
+      }
+    } catch {
+      alert("Network error");
+      setTeam(prevTeam);
+    } finally {
+      setTogglingAlertsId(null);
+    }
+  };
+
   return (
     <GlassCard>
       <div className="mb-6 flex items-center gap-3 border-b border-themed pb-4">
@@ -239,6 +282,29 @@ export function CommunityLeadersCard() {
                   {member.email}
                 </p>
               </div>
+
+              {/* Per-member digest opt-out. Owner row excluded: the org
+                  account's toggle lives in community settings (profile API). */}
+              {!member.isOwner && (
+                <label
+                  className="flex items-center gap-1.5 text-xs text-themed-muted"
+                  title="Creator alert emails"
+                >
+                  <input
+                    type="checkbox"
+                    checked={member.emailOnCreatorAlerts}
+                    disabled={
+                      !canToggleAlerts(member) || togglingAlertsId === member.id
+                    }
+                    onChange={(e) =>
+                      handleToggleAlerts(member.id, e.target.checked)
+                    }
+                    aria-label={`Creator alert emails for ${member.email}`}
+                    className="h-4 w-4 shrink-0 cursor-pointer accent-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+                  />
+                  <span className="hidden sm:inline">Creator alert emails</span>
+                </label>
+              )}
 
               <span
                 className={`rounded-full px-2.5 py-1 text-xs font-semibold ${

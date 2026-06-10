@@ -10,6 +10,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
 import { ApprovalModeCard } from "@/components/brand/approval/ApprovalModeCard";
 import { MessagingSettingsCard } from "@/components/brand/messaging/MessagingSettingsCard";
+import { CreatorAlertEmailCard } from "@/components/settings/CreatorAlertEmailCard";
 import {
   cadenceEnumToLabel,
   cadenceLabelToEnum,
@@ -823,6 +824,9 @@ export default function BrandSettingsPage() {
 
       {/* ── Messaging Integrations (Discord / Slack) ───────────────── */}
       <MessagingSettingsCard />
+
+      {/* ── Email Notifications (creator alert digest) ─────────────── */}
+      <CreatorAlertEmailCard />
 
       {/* ── Danger Zone ────────────────────────────────────────────── */}
       <GlassCard className="border-red-500/20">

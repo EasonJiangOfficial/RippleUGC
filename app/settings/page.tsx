@@ -37,10 +37,12 @@ interface UserProfile {
   email: string;
   image: string | null;
   plan: string;
+  role: string;
   createdAt: string;
   emailOnPostSuccess: boolean;
   emailOnPostFailure: boolean;
   emailOnPostReminder: boolean;
+  emailOnCreatorAlerts: boolean;
   emailOnPerformance: boolean;
   _count: {
     connectedAccounts: number;
@@ -88,6 +90,7 @@ export default function SettingsPage() {
     | "emailOnPostSuccess"
     | "emailOnPostFailure"
     | "emailOnPostReminder"
+    | "emailOnCreatorAlerts"
     | "emailOnPerformance"
     | null
   >(null);
@@ -160,6 +163,7 @@ export default function SettingsPage() {
       | "emailOnPostSuccess"
       | "emailOnPostFailure"
       | "emailOnPostReminder"
+      | "emailOnCreatorAlerts"
       | "emailOnPerformance",
     next: boolean,
   ) => {
@@ -547,6 +551,33 @@ export default function SettingsPage() {
             />
           </div>
 
+          {/* Org accounts only: the creator-alert digest goes to the org
+              account email plus its team. A creator never receives it, so
+              the toggle would be a confusing no-op for them. */}
+          {profile?.role === "BRAND" && (
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <p className="text-sm font-medium text-themed">
+                  Creator alert emails
+                </p>
+                <p className="text-xs text-themed-muted mt-0.5">
+                  A daily digest when performance alerts fire for creators in
+                  your workspace. Team members control their own copy on the
+                  team page.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={profile?.emailOnCreatorAlerts ?? true}
+                disabled={savingPref === "emailOnCreatorAlerts"}
+                onChange={(e) =>
+                  handleToggleEmailPref("emailOnCreatorAlerts", e.target.checked)
+                }
+                aria-label="Creator alert emails"
+                className="h-5 w-5 shrink-0 cursor-pointer accent-purple-500 disabled:opacity-50"
+              />
+            </div>
+          )}
           <div className="flex items-center justify-between gap-4">
             <div>
               <p className="text-sm font-medium text-themed">

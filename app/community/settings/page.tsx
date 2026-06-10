@@ -16,6 +16,7 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Spinner } from "@/components/ui/Spinner";
+import { CreatorAlertEmailCard } from "@/components/settings/CreatorAlertEmailCard";
 import { useToast } from "@/lib/toast-context";
 import {
   Building2,
@@ -577,6 +578,9 @@ export default function CommunitySettingsPage() {
           </div>
         </div>
       </GlassCard>
+
+      {/* ── Email Notifications (creator alert digest) ─────────────── */}
+      <CreatorAlertEmailCard />
     </div>
   );
 }
