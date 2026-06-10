@@ -14,6 +14,15 @@ export type SupportedPlatform =
   | "FACEBOOK";
 
 /**
+ * Normalizes a stored handle for URL building: trims whitespace and strips a
+ * single leading "@" (handles are stored bare, but defensive against legacy
+ * rows). Returns "" when nothing usable remains.
+ */
+function cleanUsername(username: string): string {
+  return username.trim().replace(/^@/, "");
+}
+
+/**
  * Builds the public URL for a posted video on its platform.
  *
  * Returns `null` for unknown platforms so callers can hide the link rather
@@ -29,7 +38,12 @@ export function getPlatformPostUrl(
     return `https://www.instagram.com/reel/${platformPostId}/`;
   }
   if (p === "TIKTOK") {
-    return `https://www.tiktok.com/@${username}/video/${platformPostId}`;
+    // A TikTok permalink REQUIRES the handle — `tiktok.com/@/video/{id}` is a
+    // broken URL, so a legacy row with no stored username gets no link at all
+    // (callers render a non-link) instead of a dead one.
+    const u = cleanUsername(username);
+    if (!u) return null;
+    return `https://www.tiktok.com/@${u}/video/${platformPostId}`;
   }
   if (p === "YOUTUBE") {
     return `https://youtu.be/${platformPostId}`;
@@ -38,6 +52,35 @@ export function getPlatformPostUrl(
     // We publish FB video as Reels (PFM placement: "reels"); the canonical
     // public URL is facebook.com/reel/{video-id}.
     return `https://www.facebook.com/reel/${platformPostId}`;
+  }
+  return null;
+}
+
+/**
+ * Builds the public PROFILE (account) URL for a creator handle on its
+ * platform — the account-level companion to {@link getPlatformPostUrl}.
+ *
+ * Returns `null` for unknown platforms or an empty/blank handle so callers
+ * can render a non-link rather than a broken one.
+ */
+export function getPlatformProfileUrl(
+  platform: string,
+  username: string,
+): string | null {
+  const u = cleanUsername(username);
+  if (!u) return null;
+  const p = platform.toUpperCase();
+  if (p === "INSTAGRAM") {
+    return `https://www.instagram.com/${u}/`;
+  }
+  if (p === "TIKTOK") {
+    return `https://www.tiktok.com/@${u}`;
+  }
+  if (p === "YOUTUBE") {
+    return `https://www.youtube.com/@${u}`;
+  }
+  if (p === "FACEBOOK") {
+    return `https://www.facebook.com/${u}`;
   }
   return null;
 }

@@ -8,9 +8,10 @@
  * Pinned:
  *  - The combined section renders with BOTH toggles (Top 5 / All creators +
  *    Most Views / Most Videos) and is fed the FULL roster from the payload.
- *  - "Top Creators" is GONE; the bottom creators table is GONE (no <table>).
- *  - BrandTopVideos is full-width — the former side-by-side `xl:grid-cols-2`
- *    wrapper no longer exists.
+ *  - The bottom creators table is GONE (no <table>).
+ *  - BrandTopVideos and the (restored, owner-requested) BrandTopCreators card
+ *    sit SIDE BY SIDE in a `lg:grid-cols-2` row; the Top-Creators fetcher
+ *    targets /api/brand/top-creators with the top-5 page size.
  *  - Row/card clicks keep the brand behavior: router.push to
  *    `/brand/creators/[id]` — including all-creators rows BEYOND the top 5.
  *
@@ -84,6 +85,15 @@ vi.mock("@/app/brand/dashboard/LatestPostsSection", () => ({
 vi.mock("@/app/brand/dashboard/BrandTopVideosSection", () => ({
   BrandTopVideos: () =>
     React.createElement("div", { "data-testid": "top-videos-stub" }),
+}));
+const topCreatorsProps = vi.hoisted(
+  () => ({ current: null as Record<string, unknown> | null }),
+);
+vi.mock("@/app/brand/dashboard/BrandTopCreatorsSection", () => ({
+  BrandTopCreators: (props: Record<string, unknown>) => {
+    topCreatorsProps.current = props;
+    return React.createElement("div", { "data-testid": "top-creators-stub" });
+  },
 }));
 
 import BrandDashboardPage from "@/app/brand/dashboard/page";
@@ -163,13 +173,7 @@ describe("BrandDashboardPage · unified leaderboard section", () => {
   });
 });
 
-describe("BrandDashboardPage · the two old rankings are gone", () => {
-  it("renders NO 'Top Creators' section", async () => {
-    render(<BrandDashboardPage />);
-    await screen.findByText("All-Time Leaderboard");
-    expect(screen.queryByText("Top Creators")).toBeNull();
-  });
-
+describe("BrandDashboardPage · Top Videos + Top Creators row", () => {
   it("renders NO bottom creators table", async () => {
     render(<BrandDashboardPage />);
     await screen.findByText("All-Time Leaderboard");
@@ -178,12 +182,51 @@ describe("BrandDashboardPage · the two old rankings are gone", () => {
     expect(screen.queryByText("Creators")).toBeNull();
   });
 
-  it("BrandTopVideos stands full-width — the side-by-side grid wrapper is gone", async () => {
+  it("Top Videos and Top Creators sit SIDE BY SIDE in one lg:grid-cols-2 row (owner ask)", async () => {
     const { container } = render(<BrandDashboardPage />);
     await screen.findByText("All-Time Leaderboard");
-    const stub = screen.getByTestId("top-videos-stub");
-    expect(stub).toBeInTheDocument();
-    expect(container.querySelector(".xl\\:grid-cols-2")).toBeNull();
+    const wrapper = container.querySelector(".lg\\:grid-cols-2");
+    expect(wrapper).not.toBeNull();
+    expect(
+      within(wrapper as HTMLElement).getByTestId("top-videos-stub"),
+    ).toBeInTheDocument();
+    expect(
+      within(wrapper as HTMLElement).getByTestId("top-creators-stub"),
+    ).toBeInTheDocument();
+  });
+
+  it("the Top-Creators fetcher targets /api/brand/top-creators with the top-5 page size", async () => {
+    render(<BrandDashboardPage />);
+    await screen.findByText("All-Time Leaderboard");
+    const fetcher = topCreatorsProps.current?.fetchTopCreators as (args: {
+      range: string;
+      offset: number;
+    }) => Promise<unknown>;
+    expect(typeof fetcher).toBe("function");
+    await fetcher({ range: "week", offset: 0 });
+    expect(global.fetch).toHaveBeenCalledWith(
+      "/api/brand/top-creators?range=week&offset=0&limit=5",
+    );
+  });
+
+  it("a custom range forwards start/end to the Top-Creators endpoint", async () => {
+    render(<BrandDashboardPage />);
+    await screen.findByText("All-Time Leaderboard");
+    const fetcher = topCreatorsProps.current?.fetchTopCreators as (args: {
+      range: string;
+      start?: string;
+      end?: string;
+      offset: number;
+    }) => Promise<unknown>;
+    await fetcher({
+      range: "custom",
+      start: "2026-01-01",
+      end: "2026-01-31",
+      offset: 0,
+    });
+    expect(global.fetch).toHaveBeenCalledWith(
+      "/api/brand/top-creators?range=custom&offset=0&limit=5&start=2026-01-01&end=2026-01-31",
+    );
   });
 
   it("the leaderboard section itself stays money-free", async () => {
