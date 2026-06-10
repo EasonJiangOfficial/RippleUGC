@@ -89,6 +89,51 @@ async function resolveBrandPost(
   return { ok: true, userId: userId!, groupPostIds: guard.groupPostIds };
 }
 
+/**
+ * Re-resolve the post's cross-platform group MEMBERSHIP inside a transaction,
+ * under row locks, and apply `apply` to the member ids.
+ *
+ * Race safety (Bugbot, PR #297): the guard's groupPostIds are a PRE-read — a
+ * concurrent add-link can commit a new member between that read and the
+ * updateMany, leaving a mixed group (the new member unflagged while its
+ * siblings are flagged). So inside the transaction we (1) lock the post row
+ * (serializes with the create route's candidate-row locks), (2) re-read the
+ * post's UnifiedVideo link and, when grouped, take the SAME UnifiedVideo
+ * FOR UPDATE lock the add-link route holds while inserting, then (3) re-read
+ * the member list under that lock. Whichever side commits first, the other
+ * sees it: a link landing first is included in the flag sweep; a flag landing
+ * first trips the link/create routes' in-tx flag re-checks (400).
+ */
+async function updateGroupUnderLock(
+  postId: string,
+  apply: (
+    tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0],
+    memberIds: string[],
+  ) => Promise<{ count: number }>,
+): Promise<{ count: number }> {
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`
+      SELECT "id" FROM "PlatformPost" WHERE "id" = ${postId} FOR UPDATE
+    `;
+    const link = await tx.unifiedVideoLink.findUnique({
+      where: { platformPostId: postId },
+      select: { unifiedVideoId: true },
+    });
+    let memberIds = [postId];
+    if (link) {
+      await tx.$queryRaw`
+        SELECT "id" FROM "UnifiedVideo" WHERE "id" = ${link.unifiedVideoId} FOR UPDATE
+      `;
+      const members = await tx.unifiedVideoLink.findMany({
+        where: { unifiedVideoId: link.unifiedVideoId },
+        select: { platformPostId: true },
+      });
+      memberIds = members.map((m) => m.platformPostId);
+    }
+    return apply(tx, memberIds);
+  });
+}
+
 export async function POST(_req: NextRequest, { params }: Params) {
   const { id: postId } = await params;
   const resolved = await resolveBrandPost(postId);
@@ -96,13 +141,17 @@ export async function POST(_req: NextRequest, { params }: Params) {
 
   // Only stamp rows that are still relevant — an already-flagged row keeps its
   // ORIGINAL markedIrrelevantAt/By (idempotent re-POST, stable audit trail).
-  const result = await prisma.platformPost.updateMany({
-    where: { id: { in: resolved.groupPostIds }, markedIrrelevantAt: null },
-    data: {
-      markedIrrelevantAt: new Date(),
-      markedIrrelevantBy: resolved.userId,
-    },
-  });
+  // Membership is re-resolved UNDER LOCKS (see updateGroupUnderLock) so a
+  // link committed after the guard's pre-read still gets flagged.
+  const result = await updateGroupUnderLock(postId, (tx, memberIds) =>
+    tx.platformPost.updateMany({
+      where: { id: { in: memberIds }, markedIrrelevantAt: null },
+      data: {
+        markedIrrelevantAt: new Date(),
+        markedIrrelevantBy: resolved.userId,
+      },
+    }),
+  );
 
   return NextResponse.json({
     success: true,
@@ -116,11 +165,14 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
   const resolved = await resolveBrandPost(postId);
   if (!resolved.ok) return resolved.response;
 
-  // Clearing an already-clear group is a no-op (idempotent undo).
-  const result = await prisma.platformPost.updateMany({
-    where: { id: { in: resolved.groupPostIds } },
-    data: { markedIrrelevantAt: null, markedIrrelevantBy: null },
-  });
+  // Clearing an already-clear group is a no-op (idempotent undo). Same
+  // locked membership re-resolution as POST, for the mirror-image race.
+  const result = await updateGroupUnderLock(postId, (tx, memberIds) =>
+    tx.platformPost.updateMany({
+      where: { id: { in: memberIds } },
+      data: { markedIrrelevantAt: null, markedIrrelevantBy: null },
+    }),
+  );
 
   return NextResponse.json({
     success: true,

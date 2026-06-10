@@ -26,8 +26,10 @@
  *
  * See docs/plans/community-dashboard.md.
  */
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { toNum, type MaybeDecimal } from "@/lib/money";
+import { toNum, toNumOrNull, type MaybeDecimal } from "@/lib/money";
+import { computeCpmPay, type CpmTier } from "@/lib/pay-cpm";
 import type { CampaignConfig } from "@/lib/dashboard-earnings";
 import type {
   DashboardWindow,
@@ -35,6 +37,7 @@ import type {
   ViewsByPlatformPoint,
   CadencePoint,
   EarningsPoint,
+  EngagementRatePoint,
   NewMembersPoint,
   TrendsData,
   HeroKpis,
@@ -46,6 +49,9 @@ import type {
 } from "@/lib/community/member-view/dashboard-types";
 
 // ───────────────────────────── date helpers ──────────────────────────────
+// The window/day helpers are exported so the per-CAMPAIGN analytics composer
+// (`lib/campaigns/creator-analytics/aggregate.ts`) builds its series on the
+// SAME bucketing — its numbers reconcile with the community dashboards.
 
 /** YYYY-MM-DD (UTC) key for a date. */
 function toDateKey(date: Date): string {
@@ -53,7 +59,7 @@ function toDateKey(date: Date): string {
 }
 
 /** Window length in days. */
-function windowDays(window: DashboardWindow): number {
+export function windowDays(window: DashboardWindow): number {
   return window === "90d" ? 90 : 30;
 }
 
@@ -61,7 +67,7 @@ function windowDays(window: DashboardWindow): number {
  * UTC midnight `days` ago, inclusive of today (so a 30d window covers the
  * trailing 30 calendar days including the current one).
  */
-function startOfWindow(days: number): Date {
+export function startOfWindow(days: number): Date {
   const start = new Date();
   start.setUTCHours(0, 0, 0, 0);
   start.setUTCDate(start.getUTCDate() - (days - 1));
@@ -72,7 +78,7 @@ function startOfWindow(days: number): Date {
  * Ordered list of every UTC day key from `start` through today (inclusive),
  * used to zero-seed each series for a continuous x-axis.
  */
-function dayKeysInWindow(start: Date): string[] {
+export function dayKeysInWindow(start: Date): string[] {
   const keys: string[] = [];
   const now = new Date();
   const cursor = new Date(start);
@@ -111,7 +117,8 @@ function parseViewBonuses(raw: unknown): ViewBonusTier[] {
 /**
  * Pay one video at the CURRENT campaign rate: base pay (gated by a min-views
  * floor) plus the highest matching view-bonus tier (ADD = stack on base,
- * otherwise MAX). Mirrors lib/dashboard-earnings::_applyConfig.
+ * otherwise MAX) plus the CPM component (lib/pay-cpm.ts — rides on top in
+ * both modes). Mirrors lib/dashboard-earnings::_applyConfig.
  */
 function payForVideo(views: number, config: CampaignConfig): number {
   const basePay =
@@ -123,11 +130,21 @@ function payForVideo(views: number, config: CampaignConfig): number {
     const sorted = [...config.viewBonuses].sort((a, b) => a.views - b.views);
     for (const tier of sorted) if (views >= tier.views) bonus = tier.bonus;
   }
-  return bonus > 0
-    ? config.viewBonusMode === "ADD"
-      ? basePay + bonus
-      : Math.max(basePay, bonus)
-    : basePay;
+  const cpm = toNum(
+    computeCpmPay(views, {
+      ratePerUnit: config.cpmRate ?? null,
+      viewUnit: config.cpmViewUnit ?? 1000,
+      capViews: config.cpmCapViews ?? null,
+      tiers: config.cpmTiers ?? [],
+    }),
+  );
+  const baseAndBonus =
+    bonus > 0
+      ? config.viewBonusMode === "ADD"
+        ? basePay + bonus
+        : Math.max(basePay, bonus)
+      : basePay;
+  return baseAndBonus + cpm;
 }
 
 /**
@@ -145,7 +162,15 @@ async function buildAccountToCampaign(
   const campaigns = await prisma.campaign.findMany({
     where: {
       userId: { in: [...memberIds] },
-      paymentPerVideo: { not: null },
+      // "Paying campaign" = ANY pay component configured: base pay-per-video,
+      // a flat CPM rate, marginal CPM TIERS (a tiers-only deal with a null
+      // flat rate still pays — Bugbot, PR #280) or view bonuses.
+      OR: [
+        { paymentPerVideo: { not: null } },
+        { cpmRate: { not: null } },
+        { cpmTiers: { not: Prisma.AnyNull } },
+        { viewBonuses: { not: Prisma.AnyNull } },
+      ],
       // BRAND scope: only this brand's own paying campaigns.
       ...(scopeBrandId ? { brandId: scopeBrandId } : {}),
     },
@@ -154,6 +179,10 @@ async function buildAccountToCampaign(
       basePayMinViews: true,
       viewBonuses: true,
       viewBonusMode: true,
+      cpmRate: true,
+      cpmViewUnit: true,
+      cpmCapViews: true,
+      cpmTiers: true,
       connectedAccounts: { select: { id: true } },
     },
   });
@@ -163,6 +192,10 @@ async function buildAccountToCampaign(
       basePayMinViews: c.basePayMinViews,
       viewBonuses: parseViewBonuses(c.viewBonuses),
       viewBonusMode: c.viewBonusMode,
+      cpmRate: toNumOrNull(c.cpmRate),
+      cpmViewUnit: c.cpmViewUnit ?? 1000,
+      cpmCapViews: c.cpmCapViews ?? null,
+      cpmTiers: (c.cpmTiers as CpmTier[] | null) ?? [],
     };
     for (const acc of c.connectedAccounts ?? []) map.set(acc.id, config);
   }
@@ -180,6 +213,10 @@ async function buildAccountToCampaign(
  */
 interface PlatformPostRow {
   viewCount: number | null;
+  /** Likes/comments feed the BRAND engagement-rate series; null-coalesced to 0
+   *  there. Optional because the hero-KPI all-time select never reads them. */
+  likeCount?: number | null;
+  commentCount?: number | null;
   platform: DashboardPlatform;
   postedAt: Date | null;
   connectedAccountId: string;
@@ -197,6 +234,8 @@ interface PlatformPostRow {
 /** Raw row shape as selected from Prisma (override is a Decimal before toNum). */
 interface RawPlatformPostRow {
   viewCount: number | null;
+  likeCount?: number | null;
+  commentCount?: number | null;
   platform: DashboardPlatform;
   postedAt: Date | null;
   connectedAccountId: string;
@@ -211,6 +250,8 @@ interface RawPlatformPostRow {
 function normalizeRow(r: RawPlatformPostRow): PlatformPostRow {
   return {
     viewCount: r.viewCount,
+    likeCount: r.likeCount ?? null,
+    commentCount: r.commentCount ?? null,
     platform: r.platform,
     postedAt: r.postedAt,
     connectedAccountId: r.connectedAccountId,
@@ -258,6 +299,9 @@ async function fetchWindowPosts(
     },
     select: {
       viewCount: true,
+      // Likes/comments feed the engagement-rate series (brand Trends band).
+      likeCount: true,
+      commentCount: true,
       platform: true,
       postedAt: true,
       connectedAccountId: true,
@@ -274,12 +318,25 @@ async function fetchWindowPosts(
 // ───────────────────────── visual 1 — views by platform ───────────────────
 
 /**
+ * Minimal PlatformPost row shape the pure views/cadence series builders read.
+ * Both the leader `PlatformPostRow` and the money-free `MoneyFreePostRow` are
+ * structural supersets, and so is any campaign-scoped money-free row — letting
+ * the per-campaign analytics composer reuse these builders WITHOUT importing
+ * (or being able to reach) any pay-bearing field.
+ */
+export interface TrendSeriesPostRow {
+  viewCount: number | null;
+  platform: DashboardPlatform;
+  postedAt: Date | null;
+}
+
+/**
  * (1) Views over time stacked by platform. Buckets PlatformPost.viewCount by
  * UTC day + platform; zero-seeds every day in the window; `total` is the row
  * sum (tooltip convenience).
  */
-function buildViewsByPlatform(
-  posts: readonly PlatformPostRow[],
+export function buildViewsByPlatform(
+  posts: readonly TrendSeriesPostRow[],
   dayKeys: readonly string[],
 ): ViewsByPlatformPoint[] {
   const byDay = new Map<string, ViewsByPlatformPoint>();
@@ -306,8 +363,8 @@ function buildViewsByPlatform(
 // ───────────────────────── visual 2 — posting cadence ─────────────────────
 
 /** (2) Posting cadence — PlatformPost count per UTC day (zero-seeded). */
-function buildCadence(
-  posts: readonly PlatformPostRow[],
+export function buildCadence(
+  posts: readonly TrendSeriesPostRow[],
   dayKeys: readonly string[],
 ): CadencePoint[] {
   const byDay = new Map<string, number>();
@@ -318,6 +375,41 @@ function buildCadence(
     if (byDay.has(key)) byDay.set(key, byDay.get(key)! + 1);
   }
   return dayKeys.map((key) => ({ date: key, posts: byDay.get(key) ?? 0 }));
+}
+
+// ──────────────────── engagement rate over time (brand) ───────────────────
+
+/**
+ * Engagement rate over time — per-UTC-day (likes + comments) ÷ views across
+ * the posts POSTED that day (bucketed by `postedAt`, zero-seeded for every day
+ * in the window). Null likes/comments/views coalesce to 0; a day with zero
+ * views (no posts, or posts that haven't accrued views yet) has `rate: 0` —
+ * never NaN/Infinity. Rendered by the BRAND Trends band only; the community
+ * dashboard receives but ignores the series (its per-creator engagement visual
+ * is unchanged).
+ */
+function buildEngagementRate(
+  posts: readonly PlatformPostRow[],
+  dayKeys: readonly string[],
+): EngagementRatePoint[] {
+  const byDay = new Map<string, { views: number; interactions: number }>();
+  for (const key of dayKeys) byDay.set(key, { views: 0, interactions: 0 });
+  for (const p of posts) {
+    if (!p.postedAt) continue;
+    const point = byDay.get(toDateKey(p.postedAt));
+    if (!point) continue;
+    point.views += p.viewCount ?? 0;
+    point.interactions += (p.likeCount ?? 0) + (p.commentCount ?? 0);
+  }
+  return dayKeys.map((key) => {
+    const { views, interactions } = byDay.get(key)!;
+    return {
+      date: key,
+      views,
+      interactions,
+      rate: views > 0 ? interactions / views : 0,
+    };
+  });
 }
 
 // ───────────────────────── visual 3 — earnings over time ──────────────────
@@ -480,14 +572,20 @@ export async function aggregateTrends(
     viewsByPlatform: buildViewsByPlatform(posts, dayKeys),
     cadence: buildCadence(posts, dayKeys),
     earnings: buildEarnings(posts, dayKeys, accountToCampaign),
+    engagementRate: buildEngagementRate(posts, dayKeys),
     newMembers,
   };
 }
 
 // ───────────────────────── visual 16 — hero KPIs ──────────────────────────
 
-/** Build a period-over-period delta from a current vs previous total. */
-function makeDelta(current: number, previous: number): KpiDelta {
+/**
+ * Build a period-over-period delta from a current vs previous total. Exported
+ * for the brand OVERVIEW aggregation (lib/brand/overview.ts), whose trailing
+ * day/week/month deltas must use the SAME null-when-no-baseline semantics as
+ * the hero KPIs.
+ */
+export function makeDelta(current: number, previous: number): KpiDelta {
   let deltaPct: number | null;
   let direction: KpiDelta["direction"];
   if (previous === 0) {
@@ -502,7 +600,7 @@ function makeDelta(current: number, previous: number): KpiDelta {
 }
 
 /** UTC midnight `days` ago (inclusive window boundary). */
-function utcDaysAgo(days: number): Date {
+export function utcDaysAgo(days: number): Date {
   const d = new Date();
   d.setUTCHours(0, 0, 0, 0);
   d.setUTCDate(d.getUTCDate() - (days - 1));
@@ -708,7 +806,7 @@ export async function aggregateHeroKpis(
  * view/platform/day fields the views + cadence series need (plus the unified
  * link for de-duped video counts). No pay column is ever selected.
  */
-interface MoneyFreePostRow {
+export interface MoneyFreePostRow {
   viewCount: number | null;
   platform: DashboardPlatform;
   postedAt: Date | null;
@@ -724,10 +822,22 @@ interface MoneyFreePostRow {
  * Deliberately NO markedIrrelevantAt filter: "Mark Irrelevant" is a BRAND
  * lens, and the member view is the money-free coaching lens across ALL the
  * member's brands — a creator's own reach is not any one brand's to scrub.
+ *
+ * Exported for the per-CAMPAIGN analytics composer
+ * (`lib/campaigns/creator-analytics/aggregate.ts`), which passes
+ * `scopeCampaignId` — community callers omit it and stay byte-identical.
  */
-async function fetchMoneyFreePosts(
+export async function fetchMoneyFreePosts(
   memberIds: readonly string[],
   since?: Date,
+  /**
+   * Optional single-CAMPAIGN scope. When set, only posts on accounts CURRENTLY
+   * attached to this exact campaign (`connectedAccount.campaignId ===
+   * scopeCampaignId`) are fetched — the per-campaign creator analytics slice
+   * (THIS campaign only, never the cohort's other campaigns). Omit for the
+   * community member view (ALL the members' synced content).
+   */
+  scopeCampaignId?: string,
 ): Promise<MoneyFreePostRow[]> {
   if (memberIds.length === 0) return [];
   const posts = await prisma.platformPost.findMany({
@@ -735,6 +845,7 @@ async function fetchMoneyFreePosts(
       connectedAccount: {
         userId: { in: [...memberIds] },
         disconnectedAt: null,
+        ...(scopeCampaignId ? { campaignId: scopeCampaignId } : {}),
       },
       ...(since ? { postedAt: { gte: since } } : {}),
     },
@@ -754,9 +865,9 @@ async function fetchMoneyFreePosts(
  * posts whose `postedAt` falls in [start, end). Mirrors the views/video half of
  * the leader `periodTotals` (a cross-posted UnifiedVideo counts once; standalone
  * posts count individually; views are total reach across every post) — but it
- * computes NO pay.
+ * computes NO pay. Exported for the per-campaign analytics composer.
  */
-function moneyFreePeriodTotals(
+export function moneyFreePeriodTotals(
   posts: readonly MoneyFreePostRow[],
   start: Date,
   end: Date,
@@ -783,9 +894,10 @@ function moneyFreePeriodTotals(
  * null-dated posts for all-time totals). The windowed
  * {@link moneyFreePeriodTotals} still requires `postedAt` because a null-dated
  * post cannot be placed in a time window — but the hero headline must match the
- * leaderboard sum, so the all-time totals include them here.
+ * leaderboard sum, so the all-time totals include them here. Exported for the
+ * per-campaign analytics composer.
  */
-function moneyFreeAllTimeTotals(
+export function moneyFreeAllTimeTotals(
   posts: readonly MoneyFreePostRow[],
 ): { videos: number; views: number } {
   const videoGroups = new Set<string>(); // `${userId}::${uvId}`

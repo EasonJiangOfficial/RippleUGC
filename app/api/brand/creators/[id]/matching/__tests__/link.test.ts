@@ -47,6 +47,8 @@ const mocks = vi.hoisted(() => ({
       findUnique: vi.fn(),
       create: vi.fn(),
     },
+    // The in-tx irrelevant-flag re-check (Bugbot race fix).
+    platformPost: { findMany: vi.fn() },
     matchExclusion: { deleteMany: vi.fn() },
   },
   getOrCreateBrandCampaign: vi.fn(),
@@ -162,6 +164,8 @@ beforeEach(() => {
     { platformPostId: "pp-tt", platformPost: { platform: "TIKTOK" } },
   ]);
   mocks.txClient.unifiedVideoLink.findUnique.mockResolvedValue(null);
+  // No flags landed under the lock by default (the race re-check passes).
+  mocks.txClient.platformPost.findMany.mockResolvedValue([]);
   mocks.txClient.unifiedVideoLink.create.mockResolvedValue({ id: "lk-new" });
   mocks.txClient.matchExclusion.deleteMany.mockResolvedValue({ count: 0 });
 });
@@ -347,6 +351,18 @@ describe("POST .../matching/[groupId]/link — invariants", () => {
     const body = await res.json();
     expect(body.error).toContain("irrelevant");
     expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 when a flag lands UNDER the group lock (concurrent mark race)", async () => {
+    // Pre-checks saw a clean group + clean incoming post; the in-tx re-check
+    // (after the FOR UPDATE lock) sees a flag a concurrent mark-irrelevant
+    // committed — the add must abort instead of building a mixed group.
+    mocks.txClient.platformPost.findMany.mockResolvedValue([{ id: "pp-ig" }]);
+    const res = await POST(makeReq({ platformPostId: "pp-yt" }), params());
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toContain("irrelevant");
+    expect(mocks.txClient.unifiedVideoLink.create).not.toHaveBeenCalled();
   });
 
   it("returns 409 when the post is claimed concurrently (in-tx re-check)", async () => {

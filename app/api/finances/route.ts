@@ -3,73 +3,120 @@
  *
  * Calculates earnings from ALL synced PlatformPosts on connected accounts
  * linked to campaigns with payment settings. Videos matched across platforms
- * (via UnifiedVideo) are grouped so combined views determine the bonus tier.
+ * (via UnifiedVideo) are grouped and paid ONCE on the best (most-viewed)
+ * platform.
  *
  * Pay rates are read from the per-PlatformPost SNAPSHOT fields (locked in at
  * sync time) so changes to a campaign's payment settings only affect newly-
  * synced posts. Manual overrides on any post short-circuit the calculation.
  *
+ * Totals use the CANONICAL aggregate pay model (lib/pay-aggregate.ts) — the
+ * same math the pay cycle pays out: per-video gated base pay + per-video CPM,
+ * plus ONE aggregate view bonus per campaign matched on the summed
+ * non-excluded best-platform views. The bonus is NEVER applied per video
+ * (Codex MEDIUM, PR #280); it is exposed as its own per-campaign line in
+ * `campaignEarnings`.
+ *
+ * Dates: a cross-platform group has ONE canonical date — `best.postedAt`,
+ * the posting time of its best (most-viewed) platform row. That row already
+ * drives the rate snapshot, the campaign attribution and the bonus tier-table
+ * choice (and is exactly what lib/pay-cycle-service.ts feeds
+ * computeAggregatePay), so month membership and the row's reported `postedAt`
+ * use the SAME field. Keying membership off a different row's date could
+ * aggregate a month-straddling group under one date but bucket it under
+ * another (Bugbot MEDIUM, PR #280).
+ *
+ * summary.thisMonth anchors to the EFFECTIVE END of the requested window:
+ * with no `end` bound (All Time / rolling windows) it is the current calendar
+ * month, as before; with a historical `end` it is the most recent calendar
+ * month OF THE WINDOW — otherwise a historical range always reads "$0 This
+ * Month" beside a non-zero Total Earned (Bugbot LOW, PR #280). The client
+ * relabels the card "Latest Month" for historical windows.
+ *
  * Returns:
  *   - summary: totalEarned, thisMonth, avgPerVideo, totalVideos
- *   - earnings: per-video breakdown with campaign, views, base pay, bonus,
- *               isManualOverride
+ *   - earnings: per-video breakdown with campaign, views, base pay, CPM,
+ *               isManualOverride (per-row `bonus` is always 0 — aggregate)
+ *   - campaignEarnings: per-campaign aggregate lines (base, CPM, the ONE
+ *               aggregate bonus + mode + reconciling bonusDelta, total) for
+ *               the requested window
  *   - campaigns: list of campaigns with payment info (for filters)
  */
 import { NextRequest, NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { resolveActingUserId } from "@/lib/community";
 import { prisma } from "@/lib/prisma";
 import { toNum, toNumOrNull, roundCents } from "@/lib/money";
+import { hasCpmComponent, sanitizeCpmTiers, type CpmTier } from "@/lib/pay-cpm";
+import {
+  resolveRowRate,
+  computeAggregatePay,
+  cpmPayForRate,
+  type AggregateVideoInput,
+  type FallbackRate,
+  type ViewBonus,
+} from "@/lib/pay-aggregate";
 import { startOfMonth } from "date-fns";
 
-interface ViewBonus {
-  views: number;
+interface EarningRow {
+  id: string;
+  description: string;
+  postedAt: string;
+  campaignId: string | null;
+  campaignName: string;
+  videoFilename: string;
+  totalViews: number;
+  basePay: number;
+  /**
+   * Always 0 — the view bonus is a per-campaign AGGREGATE line (see
+   * `campaignEarnings`), never per-video. Kept for response-shape back-compat.
+   */
   bonus: number;
+  /** Per-video CPM earnings (lib/pay-cpm.ts) — 0 when no CPM component. */
+  cpm: number;
+  totalEarned: number;
+  /** Campaign-computed pay, ignoring any override or ignore flag. */
+  computedAmount: number;
+  excluded: boolean;
+  tier: string | null;
+  isManualOverride: boolean;
+  /** Raw override dollar amount, or null when none is set. */
+  paymentOverride: number | null;
+  scheduledPostId: string | null;
+  targets: {
+    platform: string;
+    username: string;
+    viewCount: number | null;
+    platformPostId: string | null;
+  }[];
 }
 
-/**
- * Calculate earnings for a video (or unified group of videos).
- * Uses the HIGHEST single-platform view count for tier matching.
- * View bonus tiers REPLACE base pay (highest matching tier wins).
- */
-function calculateEarnings(
-  basePay: number,
-  perPlatformViews: number[],
-  viewBonuses: ViewBonus[],
-  bonusMode: string = "REPLACE",
-  basePayMinViews: number = 0
-): { base: number; bonus: number; total: number; tier: string | null } {
-  const bestViews = Math.max(0, ...perPlatformViews);
-
-  // Base pay requires minimum views (0 = no minimum)
-  const base = basePayMinViews > 0 && bestViews < basePayMinViews ? 0 : basePay;
-
-  if (!bestViews || viewBonuses.length === 0) {
-    return { base, bonus: 0, total: base, tier: null };
-  }
-
-  const sorted = [...viewBonuses].sort((a, b) => a.views - b.views);
-  let matchedTier: ViewBonus | null = null;
-  for (const tier of sorted) {
-    if (bestViews >= tier.views) {
-      matchedTier = tier;
-    }
-  }
-
-  if (!matchedTier) {
-    return { base, bonus: 0, total: base, tier: null };
-  }
-
-  const bonus = matchedTier.bonus;
-  // `base + bonus` is plain-number money math — round to cents so a single
-  // earning never carries float drift into the per-row / summary totals.
-  const total =
-    bonusMode === "ADD" ? roundCents(base + bonus) : Math.max(base, bonus);
-  return {
-    base,
-    bonus,
-    total,
-    tier: `${(matchedTier.views / 1000).toFixed(0)}K+`,
-  };
+/** One per-campaign aggregate line — mirrors lib/pay-aggregate semantics. */
+interface CampaignEarningsLine {
+  campaignId: string;
+  campaignName: string;
+  /** Count of non-excluded videos feeding this campaign's aggregate. */
+  videoCount: number;
+  /** Summed non-excluded best-platform views (what the bonus matched on). */
+  totalViews: number;
+  /** Per-video base pay sum + manual overrides. */
+  basePay: number;
+  /** Sum of per-video CPM earnings. */
+  cpm: number;
+  /** The ONE aggregate view bonus matched on totalViews. */
+  bonus: number;
+  bonusMode: string;
+  /**
+   * The amount the aggregate bonus adds ON TOP of this campaign's per-video
+   * rows (sum of row `totalEarned`): STACK → the full bonus; REPLACE →
+   * max(0, bonus − base-pay sum), since REPLACE only pays the bonus where it
+   * exceeds the base sum. The client's trend chart and CSV export add this
+   * per-campaign delta to the per-row sums so their totals reconcile exactly
+   * with summary.totalEarned for any window (Bugbot MEDIUM, PR #280).
+   */
+  bonusDelta: number;
+  /** The canonical campaign total — the same number a pay cycle would pay. */
+  totalEarned: number;
 }
 
 export async function GET(req: NextRequest) {
@@ -104,37 +151,37 @@ export async function GET(req: NextRequest) {
       basePayMinViews: true,
       viewBonuses: true,
       viewBonusMode: true,
+      cpmRate: true,
+      cpmViewUnit: true,
+      cpmCapViews: true,
+      cpmTiers: true,
       connectedAccounts: { select: { id: true } },
     },
     orderBy: { name: "asc" },
   });
 
-  // Build a map of connectedAccountId → campaign metadata. The pay fields
-  // here are used as a FALLBACK when a PlatformPost has no snapshot
-  // (legacy data) — primary source is the snapshot on each post.
+  // Build a map of connectedAccountId → campaign identity + fallback rate.
+  // The fallback is used ONLY when a PlatformPost has no snapshot (legacy
+  // data) — primary source is the snapshot on each post (resolveRowRate).
   const accountToCampaign = new Map<
     string,
-    {
-      id: string;
-      name: string;
-      paymentPerVideo: number | null;
-      basePayMinViews: number;
-      viewBonuses: ViewBonus[];
-      viewBonusMode: string;
-    }
+    { id: string; name: string; fallback: FallbackRate }
   >();
   for (const c of campaigns) {
-    const bonuses = (c.viewBonuses as ViewBonus[] | null) ?? [];
+    const fallback: FallbackRate = {
+      // paymentPerVideo / cpmRate are Decimal money columns — collapse at
+      // the boundary.
+      paymentPerVideo: toNum(c.paymentPerVideo),
+      basePayMinViews: c.basePayMinViews,
+      viewBonuses: (c.viewBonuses as ViewBonus[] | null) ?? [],
+      viewBonusMode: c.viewBonusMode,
+      cpmRatePerUnit: toNumOrNull(c.cpmRate),
+      cpmViewUnit: c.cpmViewUnit ?? 1000,
+      cpmCapViews: c.cpmCapViews ?? null,
+      cpmTiers: sanitizeCpmTiers((c.cpmTiers as CpmTier[] | null) ?? null),
+    };
     for (const acc of c.connectedAccounts) {
-      accountToCampaign.set(acc.id, {
-        id: c.id,
-        name: c.name,
-        // paymentPerVideo is a Decimal money column — collapse at the boundary.
-        paymentPerVideo: toNumOrNull(c.paymentPerVideo),
-        basePayMinViews: c.basePayMinViews,
-        viewBonuses: bonuses,
-        viewBonusMode: c.viewBonusMode,
-      });
+      accountToCampaign.set(acc.id, { id: c.id, name: c.name, fallback });
     }
   }
 
@@ -143,6 +190,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       summary: { totalEarned: 0, thisMonth: 0, avgPerVideo: 0, totalVideos: 0 },
       earnings: [],
+      campaignEarnings: [],
       campaigns: campaigns.map((c) => ({ id: c.id, name: c.name })),
     });
   }
@@ -185,6 +233,10 @@ export async function GET(req: NextRequest) {
       basePayMinViewsSnapshot: true,
       viewBonusesSnapshot: true,
       viewBonusModeSnapshot: true,
+      cpmRateSnapshot: true,
+      cpmViewUnitSnapshot: true,
+      cpmCapViewsSnapshot: true,
+      cpmTiersSnapshot: true,
       manualEarningsOverride: true,
       connectedAccount: {
         select: { platform: true, username: true },
@@ -210,71 +262,7 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  // Build earnings rows — one per video (or unified group)
-  const earnings: {
-    id: string;
-    description: string;
-    postedAt: string;
-    campaignId: string | null;
-    campaignName: string;
-    videoFilename: string;
-    totalViews: number;
-    basePay: number;
-    bonus: number;
-    totalEarned: number;
-    /** Campaign-computed pay, ignoring any override or ignore flag. */
-    computedAmount: number;
-    excluded: boolean;
-    tier: string | null;
-    isManualOverride: boolean;
-    /** Raw override dollar amount, or null when none is set. */
-    paymentOverride: number | null;
-    scheduledPostId: string | null;
-    targets: {
-      platform: string;
-      username: string;
-      viewCount: number | null;
-      platformPostId: string | null;
-    }[];
-  }[] = [];
-
   type Post = (typeof allPosts)[number];
-
-  /**
-   * Resolve the snapshot to use for a post. If the snapshot is missing
-   * (legacy row pre-snapshot), fall back to the campaign's CURRENT values
-   * so legacy posts still get reasonable earnings.
-   */
-  function resolveSnapshot(post: Post): {
-    paymentPerVideo: number;
-    basePayMinViews: number;
-    viewBonuses: ViewBonus[];
-    viewBonusMode: string;
-  } {
-    const fallback = accountToCampaign.get(post.connectedAccountId);
-    const snapshotBonuses =
-      (post.viewBonusesSnapshot as ViewBonus[] | null) ?? null;
-
-    const hasSnapshot =
-      post.paymentPerVideoSnapshot !== null || snapshotBonuses !== null;
-
-    if (hasSnapshot) {
-      return {
-        // paymentPerVideoSnapshot is a Decimal money column (audit P1-8).
-        paymentPerVideo: toNum(post.paymentPerVideoSnapshot),
-        basePayMinViews: post.basePayMinViewsSnapshot,
-        viewBonuses: snapshotBonuses ?? [],
-        viewBonusMode: post.viewBonusModeSnapshot,
-      };
-    }
-
-    return {
-      paymentPerVideo: fallback?.paymentPerVideo ?? 0,
-      basePayMinViews: fallback?.basePayMinViews ?? 0,
-      viewBonuses: fallback?.viewBonuses ?? [],
-      viewBonusMode: fallback?.viewBonusMode ?? "REPLACE",
-    };
-  }
 
   /**
    * Pick the override amount to use for a group of posts. If multiple posts
@@ -292,76 +280,117 @@ export async function GET(req: NextRequest) {
     return null;
   }
 
-  // Process unified groups (cross-platform matched videos)
-  for (const [uvId, posts] of groupedByUnified) {
-    if (posts.length === 0) continue; // empty group safety: Math.max() with no args returns -Infinity
-    const totalViews = Math.max(0, ...posts.map((p) => p.viewCount));
-    const firstPost = posts[0];
-    const campaign = accountToCampaign.get(firstPost.connectedAccountId);
-    if (!campaign) continue;
+  // Build earnings rows — one per video (or unified group) — and, in
+  // parallel, the per-campaign AggregateVideoInput lists that feed the
+  // canonical pay helper. EVERY group feeds its campaign's aggregate (its
+  // views count toward the bonus aggregate, exactly like the pay cycle) even
+  // when the group has no payable component and is hidden from the rows.
+  const earnings: EarningRow[] = [];
+  const aggregateInputs = new Map<string, AggregateVideoInput[]>();
+  const monthInputs = new Map<string, AggregateVideoInput[]>();
+  // summary.thisMonth anchors to the EFFECTIVE END of the requested window
+  // (Bugbot LOW, PR #280): no `end` bound or an end in the future → the
+  // current calendar month, exactly as before; a HISTORICAL `end` → the most
+  // recent calendar month OF THE WINDOW, so a custom past range never shows
+  // "$0 This Month" beside a non-zero Total Earned. The upper bound needs no
+  // re-check here — the DB query already filtered rows past `end`.
+  const now = new Date();
+  const windowEnd = endDate ? new Date(endDate) : null;
+  const monthStart = startOfMonth(
+    windowEnd && windowEnd < now ? windowEnd : now,
+  );
 
-    const snapshot = resolveSnapshot(firstPost);
+  /** Process one video group (cross-platform or standalone) into a row + aggregate input. */
+  function processGroup(posts: Post[], earningId: string): void {
+    if (posts.length === 0) return; // empty group safety
+    // Best (most-viewed) platform row drives the pay structure AND the
+    // campaign attribution — a video is paid ONCE, on its best platform.
+    const best = posts.reduce((a, b) => (b.viewCount > a.viewCount ? b : a));
+    const campaign = accountToCampaign.get(best.connectedAccountId);
+    if (!campaign) return;
+
+    const rate = resolveRowRate(best, campaign.fallback);
     const override = pickGroupOverride(posts);
-
-    // Skip rows that have no payment AND no override AND no bonuses configured.
-    if (
-      override === null &&
-      snapshot.paymentPerVideo === 0 &&
-      snapshot.viewBonuses.length === 0
-    ) {
-      continue;
-    }
-
     // A brand-side "Mark Irrelevant" flag composes with excludeFromEarnings:
-    // either one zeroes the group's pay (the row stays listed).
+    // either one zeroes the group's pay AND drops its views from the bonus
+    // aggregate (the row stays listed so the creator sees the $0/excluded
+    // state mirroring the brand lens).
     const excluded = posts.some(
       (p) => p.excludeFromEarnings || p.markedIrrelevantAt != null,
     );
+    const firstPost = posts[0];
 
-    // Always compute the campaign-default earning so the UI can show what
-    // the post would pay if the override were cleared.
-    const computed = calculateEarnings(
-      snapshot.paymentPerVideo,
-      posts.map((p) => p.viewCount),
-      snapshot.viewBonuses,
-      snapshot.viewBonusMode,
-      snapshot.basePayMinViews
-    );
-
-    let basePay = 0;
-    let bonus = 0;
-    let totalEarned = 0;
-    let tier: string | null = null;
-    let isManualOverride = false;
-
-    if (override !== null) {
-      // Manual override — bypass all base/bonus calc.
-      basePay = override;
-      bonus = 0;
-      totalEarned = excluded ? 0 : override;
-      tier = "Manual";
-      isManualOverride = true;
-    } else {
-      basePay = computed.base;
-      bonus = computed.bonus;
-      totalEarned = excluded ? 0 : computed.total;
-      tier = computed.tier;
+    const input: AggregateVideoInput = {
+      bestViews: best.viewCount,
+      rate,
+      override: override === null ? null : new Prisma.Decimal(override),
+      excluded,
+      postedAt: best.postedAt,
+    };
+    const inputs = aggregateInputs.get(campaign.id) ?? [];
+    inputs.push(input);
+    aggregateInputs.set(campaign.id, inputs);
+    // CANONICAL group date = best.postedAt — the same field the aggregate
+    // input above (and lib/pay-cycle-service.ts) uses, and the date the row
+    // reports below. Month membership MUST key off the same date or a
+    // cross-platform group straddling a month boundary gets aggregated under
+    // one date but counted under another (Bugbot MEDIUM, PR #280).
+    if (best.postedAt >= monthStart) {
+      const month = monthInputs.get(campaign.id) ?? [];
+      month.push(input);
+      monthInputs.set(campaign.id, month);
     }
 
+    // Hide rows that have no payment AND no override AND no bonuses AND no
+    // CPM component configured (their views still fed the aggregate above).
+    if (
+      override === null &&
+      rate.paymentPerVideo === 0 &&
+      rate.viewBonuses.length === 0 &&
+      !hasCpmComponent({ ratePerUnit: rate.cpmRatePerUnit, tiers: rate.cpmTiers })
+    ) {
+      return;
+    }
+
+    // This video's OWN contribution (no aggregate bonus): gated base pay +
+    // per-video CPM. Matches computeAggregatePay exactly (override wins →
+    // no base/CPM; CPM is not gated by min-views). Decimal money math.
+    const base =
+      best.viewCount >= rate.basePayMinViews
+        ? new Prisma.Decimal(rate.paymentPerVideo)
+        : new Prisma.Decimal(0);
+    const cpmDec = cpmPayForRate(best.viewCount, rate);
+    // Campaign-default earning, regardless of override / ignore flag — the
+    // UI shows what the post would pay if the override were cleared.
+    const computedAmount = roundCents(toNum(base.plus(cpmDec)));
+
+    const isManualOverride = override !== null;
+    const basePay = isManualOverride ? override! : roundCents(toNum(base));
+    const cpm = isManualOverride ? 0 : roundCents(toNum(cpmDec));
+    const totalEarned = excluded
+      ? 0
+      : isManualOverride
+        ? override!
+        : computedAmount;
+
     earnings.push({
-      id: uvId,
+      id: earningId,
       description: firstPost.caption ?? "Untitled video",
-      postedAt: firstPost.postedAt.toISOString(),
+      // Canonical group date (see month-membership comment above): the best
+      // row's postedAt, NOT the first row's — keeps the date the client
+      // charts/exports consistent with the date the aggregates used.
+      postedAt: best.postedAt.toISOString(),
       campaignId: campaign.id,
       campaignName: campaign.name,
       videoFilename: "",
-      totalViews,
+      totalViews: best.viewCount,
       basePay,
-      bonus,
+      bonus: 0,
+      cpm,
       totalEarned,
-      computedAmount: computed.total,
+      computedAmount,
       excluded,
-      tier,
+      tier: isManualOverride ? "Manual" : null,
       isManualOverride,
       paymentOverride: override,
       scheduledPostId: null,
@@ -374,82 +403,8 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  // Process standalone posts (single-platform videos)
-  for (const post of standalonePosts) {
-    const campaign = accountToCampaign.get(post.connectedAccountId);
-    if (!campaign) continue;
-
-    // Same composition as the unified-group path: "Mark Irrelevant" zeroes
-    // the pay exactly like excludeFromEarnings (row stays listed).
-    const standaloneExcluded =
-      post.excludeFromEarnings || post.markedIrrelevantAt != null;
-
-    const snapshot = resolveSnapshot(post);
-    const override = pickGroupOverride([post]);
-
-    if (
-      override === null &&
-      snapshot.paymentPerVideo === 0 &&
-      snapshot.viewBonuses.length === 0
-    ) {
-      continue;
-    }
-
-    // Campaign-default earning, regardless of override / ignore flag.
-    const computed = calculateEarnings(
-      snapshot.paymentPerVideo,
-      [post.viewCount],
-      snapshot.viewBonuses,
-      snapshot.viewBonusMode,
-      snapshot.basePayMinViews
-    );
-
-    let basePay = 0;
-    let bonus = 0;
-    let totalEarned = 0;
-    let tier: string | null = null;
-    let isManualOverride = false;
-
-    if (override !== null) {
-      basePay = override;
-      bonus = 0;
-      totalEarned = standaloneExcluded ? 0 : override;
-      tier = "Manual";
-      isManualOverride = true;
-    } else {
-      basePay = computed.base;
-      bonus = computed.bonus;
-      totalEarned = standaloneExcluded ? 0 : computed.total;
-      tier = computed.tier;
-    }
-
-    earnings.push({
-      id: post.id,
-      description: post.caption ?? "Untitled video",
-      postedAt: post.postedAt.toISOString(),
-      campaignId: campaign.id,
-      campaignName: campaign.name,
-      videoFilename: "",
-      totalViews: post.viewCount,
-      basePay,
-      bonus,
-      totalEarned,
-      computedAmount: computed.total,
-      excluded: standaloneExcluded,
-      tier,
-      isManualOverride,
-      paymentOverride: override,
-      scheduledPostId: null,
-      targets: [
-        {
-          platform: post.connectedAccount.platform,
-          username: post.connectedAccount.username,
-          viewCount: post.viewCount,
-          platformPostId: post.platformPostId,
-        },
-      ],
-    });
-  }
+  for (const [uvId, posts] of groupedByUnified) processGroup(posts, uvId);
+  for (const post of standalonePosts) processGroup([post], post.id);
 
   // Look up scheduledPostId for each earning via PostTarget
   const postTargets = await prisma.postTarget.findMany({
@@ -494,23 +449,51 @@ export async function GET(req: NextRequest) {
     (a, b) => new Date(b.postedAt).getTime() - new Date(a.postedAt).getTime()
   );
 
-  // Summary calculations. Earnings are plain numbers here (collapsed from
-  // Decimal at the read boundary), so `reduce` accumulates binary-float
-  // drift — round each aggregate to whole cents before returning so the UI
-  // never shows values like `$0.30000000000000004` (audit codex review).
-  const totalEarned = roundCents(earnings.reduce((s, e) => s + e.totalEarned, 0));
-  const thisMonthStart = startOfMonth(new Date());
-  const thisMonth = roundCents(
-    earnings
-      .filter((e) => new Date(e.postedAt) >= thisMonthStart)
-      .reduce((s, e) => s + e.totalEarned, 0),
-  );
-  const totalVideos = earnings.length;
+  // Per-campaign aggregates — the canonical creator totals. Money stays in
+  // Decimal until the final per-line roundCents at this API boundary.
+  const campaignNameById = new Map(campaigns.map((c) => [c.id, c.name]));
+  const campaignEarnings: CampaignEarningsLine[] = [];
+  let totalEarnedDec = new Prisma.Decimal(0);
+  for (const [campaignId, inputs] of aggregateInputs) {
+    const agg = computeAggregatePay(inputs);
+    totalEarnedDec = totalEarnedDec.plus(agg.totalPay);
+    // What the per-video rows for this campaign sum to (gated base + CPM +
+    // overrides, all Decimal) — the bonusDelta is whatever the canonical
+    // aggregate total pays ABOVE that, i.e. the bonus component the rows
+    // cannot carry (STACK: the full bonus; REPLACE: max(0, bonus − baseSum)).
+    const rowSum = agg.basePaySum.plus(agg.overrideSum).plus(agg.cpmPay);
+    campaignEarnings.push({
+      campaignId,
+      campaignName: campaignNameById.get(campaignId) ?? "",
+      videoCount: agg.videoCount,
+      totalViews: agg.totalViews,
+      basePay: roundCents(toNum(agg.basePay)),
+      cpm: roundCents(toNum(agg.cpmPay)),
+      bonus: roundCents(toNum(agg.bonusPay)),
+      bonusMode: agg.bonusMode,
+      bonusDelta: roundCents(toNum(agg.totalPay.minus(rowSum))),
+      totalEarned: roundCents(toNum(agg.totalPay)),
+    });
+  }
+  campaignEarnings.sort((a, b) => b.totalEarned - a.totalEarned);
+
+  // This-month total: the same aggregate formula over this month's groups
+  // only (the bonus re-matches on the month's summed views).
+  let thisMonthDec = new Prisma.Decimal(0);
+  for (const [, inputs] of monthInputs) {
+    thisMonthDec = thisMonthDec.plus(computeAggregatePay(inputs).totalPay);
+  }
+
+  const totalEarned = roundCents(toNum(totalEarnedDec));
+  const thisMonth = roundCents(toNum(thisMonthDec));
+  // Video tally / average count VISIBLE, non-excluded rows (matches the UI).
+  const totalVideos = earnings.filter((e) => !e.excluded).length;
   const avgPerVideo = totalVideos > 0 ? roundCents(totalEarned / totalVideos) : 0;
 
   return NextResponse.json({
     summary: { totalEarned, thisMonth, avgPerVideo, totalVideos },
     earnings,
+    campaignEarnings,
     campaigns: campaigns.map((c) => ({ id: c.id, name: c.name })),
   });
 }

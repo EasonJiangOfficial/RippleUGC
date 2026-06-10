@@ -505,6 +505,148 @@ describe("ContentSection · brand interactive Top Videos", () => {
   });
 });
 
+describe("BrandTopVideos · sort toggle (Views ↓ / Newest ↓)", () => {
+  it("renders the segmented sort control with Views active by default, no fetch", () => {
+    const fetcher: FetchTopVideos = vi.fn(async () => page([], null, 0));
+    render(
+      <BrandTopVideos initialVideos={[video("baked-a")]} fetchTopVideos={fetcher} />,
+    );
+    const group = screen.getByRole("group", { name: "Top videos sort" });
+    expect(within(group).getByText("Views ↓")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(within(group).getByText("Newest ↓")).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    // The default views+all view reuses the baked-in payload — no fetch.
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('selecting "Newest ↓" refetches page 0 with sort: "recent" and REPLACES the grid', async () => {
+    const fetcher = vi.fn<FetchTopVideos>(async ({ sort }) =>
+      page([video(`${sort}-1`)], null, 1),
+    );
+    render(
+      <BrandTopVideos initialVideos={[video("baked-a")]} fetchTopVideos={fetcher} />,
+    );
+    fireEvent.click(screen.getByText("Newest ↓"));
+    await waitFor(() =>
+      expect(fetcher).toHaveBeenCalledWith(
+        expect.objectContaining({ sort: "recent", range: "all", offset: 0 }),
+      ),
+    );
+    expect(await findCaption("recent-1")).toBeInTheDocument();
+    expect(queryCaption("baked-a")).toBeNull();
+  });
+
+  it('switching back to "Views ↓" refetches page 0 with sort: "views"', async () => {
+    const fetcher = vi.fn<FetchTopVideos>(async ({ sort }) =>
+      page([video(`${sort}-1`)], null, 1),
+    );
+    render(
+      <BrandTopVideos initialVideos={[video("baked-a")]} fetchTopVideos={fetcher} />,
+    );
+    fireEvent.click(screen.getByText("Newest ↓"));
+    expect(await findCaption("recent-1")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("Views ↓"));
+    await waitFor(() =>
+      expect(fetcher).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sort: "views", offset: 0 }),
+      ),
+    );
+    expect(await findCaption("views-1")).toBeInTheDocument();
+  });
+
+  it("range switches and Show-more both carry the ACTIVE sort", async () => {
+    const fetcher = vi.fn<FetchTopVideos>(async ({ offset }) =>
+      offset === 0 ? page([video("p0")], 1, 2) : page([video("p1")], null, 2),
+    );
+    render(
+      <BrandTopVideos initialVideos={[video("baked-a")]} fetchTopVideos={fetcher} />,
+    );
+    fireEvent.click(screen.getByText("Newest ↓"));
+    expect(await findCaption("p0")).toBeInTheDocument();
+
+    // Range switch under the recent sort keeps sort: "recent".
+    fireEvent.click(screen.getByText("Week"));
+    await waitFor(() =>
+      expect(fetcher).toHaveBeenLastCalledWith(
+        expect.objectContaining({ range: "week", sort: "recent", offset: 0 }),
+      ),
+    );
+
+    // The cursor append also keeps the sort (stable pagination per sort).
+    fireEvent.click(await screen.findByText("Show more"));
+    await waitFor(() =>
+      expect(fetcher).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sort: "recent", offset: 1 }),
+      ),
+    );
+    expect(await findCaption("p1")).toBeInTheDocument();
+  });
+
+  it("the sort toggle is DISABLED while the custom range is missing a date (no label drift)", async () => {
+    const fetcher = vi.fn<FetchTopVideos>(async ({ sort }) =>
+      page([video(`${sort}-1`)], null, 1),
+    );
+    render(
+      <BrandTopVideos initialVideos={[video("baked-a")]} fetchTopVideos={fetcher} />,
+    );
+    // Custom tab without dates: the refetch effect early-returns, so the sort
+    // toggle must be inert — otherwise it flips the "Newest posts" label while
+    // the grid keeps the prior range's views ranking.
+    fireEvent.click(screen.getByText("Custom"));
+    const newest = screen.getByText("Newest ↓");
+    expect(newest).toBeDisabled();
+    fireEvent.click(newest);
+    expect(newest).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByText(/Most-viewed posts/)).toBeInTheDocument();
+    expect(fetcher).not.toHaveBeenCalled();
+
+    // Both dates set → fetch fires and the toggle re-enables.
+    fireEvent.change(screen.getByLabelText("Custom range start"), {
+      target: { value: "2026-01-01" },
+    });
+    fireEvent.change(screen.getByLabelText("Custom range end"), {
+      target: { value: "2026-01-31" },
+    });
+    await waitFor(() =>
+      expect(fetcher).toHaveBeenCalledWith(
+        expect.objectContaining({ range: "custom", sort: "views" }),
+      ),
+    );
+    await waitFor(() => expect(screen.getByText("Newest ↓")).toBeEnabled());
+  });
+
+  it("a parent seed reconcile resets the sort to the default Views", async () => {
+    const fetcher = vi.fn<FetchTopVideos>(async ({ sort }) =>
+      page([video(`${sort}-1`)], null, 1),
+    );
+    const { rerender } = render(
+      <BrandTopVideos initialVideos={[video("stale-a")]} fetchTopVideos={fetcher} />,
+    );
+    fireEvent.click(screen.getByText("Newest ↓"));
+    expect(await findCaption("recent-1")).toBeInTheDocument();
+
+    // Parent refetch hands down a NEW seed → card resets to all-time + Views
+    // and reuses the seed without fetching.
+    fetcher.mockClear();
+    rerender(
+      <BrandTopVideos initialVideos={[video("fresh-a")]} fetchTopVideos={fetcher} />,
+    );
+    expect(await findCaption("fresh-a")).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("group", { name: "Top videos sort" })).getByText(
+        "Views ↓",
+      ),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+});
+
 describe("ContentSection · community + un-wired brand UNCHANGED", () => {
   it("community variant renders the static grid and NONE of the new controls", () => {
     render(<ContentSection content={content([video("a"), video("b")])} />);

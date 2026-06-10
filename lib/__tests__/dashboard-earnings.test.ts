@@ -6,12 +6,16 @@
  * earnings math on small fixtures so regressions are caught immediately.
  */
 import { describe, it, expect } from "vitest";
+import { Prisma } from "@prisma/client";
 import {
   calcDashboardEarnings,
   calcDashboardEarningsWithOverrides,
+  calcSnapshotDashboardEarnings,
   type CampaignConfig,
+  type CampaignRateScope,
   type PlatformPostSlim,
   type PlatformPostSlimWithOverride,
+  type SnapshotPostRow,
 } from "@/lib/dashboard-earnings";
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
@@ -266,5 +270,249 @@ describe("calcDashboardEarningsWithOverrides", () => {
     const map = new Map([["acct1", makeConfig({ paymentPerVideo: 50 })]]);
     // override 0 → paid $0, NOT the $50 base rate.
     expect(calcDashboardEarningsWithOverrides(posts, map)).toBe(0);
+  });
+});
+
+describe("calcDashboardEarnings — CPM component", () => {
+  it("CPM-only campaign pays per view block", () => {
+    const posts = [makePost("acct1", 50_000)];
+    const config = makeConfig({
+      paymentPerVideo: 0,
+      cpmRate: 2,
+      cpmViewUnit: 1000,
+    });
+    expect(calcDashboardEarnings(posts, new Map([["acct1", config]]))).toBe(100);
+  });
+
+  it("base + CPM + bonus: REPLACE replaces BASE only, CPM rides on top", () => {
+    const posts = [makePost("acct1", 120_000)];
+    const config = makeConfig({
+      paymentPerVideo: 25,
+      viewBonuses: [{ views: 100_000, bonus: 100 }],
+      viewBonusMode: "REPLACE",
+      cpmRate: 2,
+      cpmViewUnit: 1000,
+    });
+    // max(25, 100) + 240 = 340
+    expect(calcDashboardEarnings(posts, new Map([["acct1", config]]))).toBe(340);
+  });
+
+  it("CPM uses the MAX views of a cross-platform group (dedup), not the sum", () => {
+    const posts = [
+      makePost("acct1", 30_000, "uv1"),
+      makePost("acct1", 50_000, "uv1"),
+    ];
+    const config = makeConfig({ paymentPerVideo: 0, cpmRate: 2, cpmViewUnit: 1000 });
+    // 50k (max) × $2/1k = 100 — not 160 on the 80k sum.
+    expect(calcDashboardEarnings(posts, new Map([["acct1", config]]))).toBe(100);
+  });
+
+  it("CPM respects the cap and view unit ≠ 1000", () => {
+    const posts = [makePost("acct1", 700_000)];
+    const config = makeConfig({
+      paymentPerVideo: 0,
+      cpmRate: 0.2,
+      cpmViewUnit: 100,
+      cpmCapViews: 500_000,
+    });
+    // 500k capped × $0.20/100 = $1000.
+    expect(calcDashboardEarnings(posts, new Map([["acct1", config]]))).toBe(1000);
+  });
+
+  it("no float drift on $2 × 333,333 views", () => {
+    const posts = [makePost("acct1", 333_333)];
+    const config = makeConfig({ paymentPerVideo: 0, cpmRate: 2, cpmViewUnit: 1000 });
+    expect(calcDashboardEarnings(posts, new Map([["acct1", config]]))).toBe(666.67);
+  });
+
+  it("configs without cpm fields keep their exact pre-CPM numbers", () => {
+    const posts = [makePost("acct1", 100_000)];
+    const config = makeConfig({ paymentPerVideo: 30 });
+    expect(calcDashboardEarnings(posts, new Map([["acct1", config]]))).toBe(30);
+  });
+});
+
+// ── Snapshot-aware creator-dashboard total (Codex MEDIUM + Bugbot, PR #280) ──
+
+describe("calcSnapshotDashboardEarnings", () => {
+  function makeScope(
+    campaignId: string,
+    fallback: Partial<CampaignRateScope["fallback"]> = {},
+  ): CampaignRateScope {
+    return {
+      campaignId,
+      fallback: {
+        paymentPerVideo: 0,
+        basePayMinViews: 0,
+        viewBonuses: [],
+        viewBonusMode: "REPLACE",
+        cpmRatePerUnit: null,
+        cpmViewUnit: 1000,
+        cpmCapViews: null,
+        cpmTiers: [],
+        ...fallback,
+      },
+    };
+  }
+
+  function makeSnapshotPost(
+    over: Partial<SnapshotPostRow> = {},
+  ): SnapshotPostRow {
+    return {
+      viewCount: 0,
+      connectedAccountId: "acct1",
+      postedAt: new Date("2026-05-01T00:00:00Z"),
+      excludeFromEarnings: false,
+      manualEarningsOverride: null,
+      unifiedVideoLink: null,
+      paymentPerVideoSnapshot: null,
+      basePayMinViewsSnapshot: 0,
+      viewBonusesSnapshot: null,
+      viewBonusModeSnapshot: "REPLACE",
+      cpmRateSnapshot: null,
+      cpmViewUnitSnapshot: 1000,
+      cpmCapViewsSnapshot: null,
+      cpmTiersSnapshot: null,
+      ...over,
+    };
+  }
+
+  it("returns 0 when no posts", () => {
+    expect(calcSnapshotDashboardEarnings([], new Map())).toBe(0);
+  });
+
+  it("SNAPSHOT WINS: a campaign rate edit never reprices a snapshotted row", () => {
+    // The post was snapshotted at $5/video; the campaign NOW pays $100.
+    const posts = [
+      makeSnapshotPost({
+        viewCount: 10_000,
+        paymentPerVideoSnapshot: new Prisma.Decimal(5),
+      }),
+    ];
+    const scopes = new Map([
+      ["acct1", makeScope("camp1", { paymentPerVideo: 100 })],
+    ]);
+    expect(calcSnapshotDashboardEarnings(posts, scopes)).toBe(5);
+  });
+
+  it("falls back to the campaign's CURRENT rate only for legacy no-snapshot rows", () => {
+    const posts = [makeSnapshotPost({ viewCount: 10_000 })];
+    const scopes = new Map([
+      ["acct1", makeScope("camp1", { paymentPerVideo: 20 })],
+    ]);
+    expect(calcSnapshotDashboardEarnings(posts, scopes)).toBe(20);
+  });
+
+  it("manualEarningsOverride wins for its video (no base / CPM on it)", () => {
+    const posts = [
+      makeSnapshotPost({
+        viewCount: 50_000,
+        paymentPerVideoSnapshot: new Prisma.Decimal(10),
+        cpmRateSnapshot: new Prisma.Decimal(2),
+        manualEarningsOverride: new Prisma.Decimal(75),
+      }),
+    ];
+    const scopes = new Map([["acct1", makeScope("camp1")]]);
+    expect(calcSnapshotDashboardEarnings(posts, scopes)).toBe(75);
+  });
+
+  it("the view bonus is ONE aggregate per campaign on summed views — never per video", () => {
+    const snapshot = {
+      paymentPerVideoSnapshot: new Prisma.Decimal(10),
+      viewBonusesSnapshot: [{ views: 1000, bonus: 50 }] as unknown as Prisma.JsonValue,
+    };
+    const posts = [
+      makeSnapshotPost({ viewCount: 2000, ...snapshot }),
+      makeSnapshotPost({ viewCount: 3000, ...snapshot }),
+    ];
+    const scopes = new Map([["acct1", makeScope("camp1")]]);
+    // REPLACE: max(baseSum 20, ONE bonus 50) = 50 — NOT max(10,50) × 2 = 100.
+    expect(calcSnapshotDashboardEarnings(posts, scopes)).toBe(50);
+  });
+
+  it("an explicit-empty bonus snapshot ([]) stays disabled — no live-rate fallback", () => {
+    const posts = [
+      makeSnapshotPost({
+        viewCount: 200_000,
+        viewBonusesSnapshot: [] as unknown as Prisma.JsonValue,
+      }),
+    ];
+    // The campaign CURRENTLY has a bonus table — must not resurrect.
+    const scopes = new Map([
+      ["acct1", makeScope("camp1", { viewBonuses: [{ views: 1000, bonus: 100 }] })],
+    ]);
+    expect(calcSnapshotDashboardEarnings(posts, scopes)).toBe(0);
+  });
+
+  it("TIERS-ONLY CPM campaign (null flat rate) computes CPM via the fallback", () => {
+    // Bugbot (PR #280): a deal with marginal CPM tiers but no flat cpmRate
+    // must still produce earnings. Legacy row (no snapshot) → campaign rate.
+    const posts = [makeSnapshotPost({ viewCount: 3000 })];
+    const scopes = new Map([
+      [
+        "acct1",
+        makeScope("camp1", { cpmTiers: [{ views: 1000, ratePerUnit: 2 }] }),
+      ],
+    ]);
+    // Marginal: (3000 − 1000) × $2 / 1000 = $4.
+    expect(calcSnapshotDashboardEarnings(posts, scopes)).toBe(4);
+  });
+
+  it("cross-platform (UnifiedVideo) groups pay ONCE on the best platform", () => {
+    const posts = [
+      makeSnapshotPost({
+        viewCount: 30_000,
+        connectedAccountId: "acct1",
+        paymentPerVideoSnapshot: new Prisma.Decimal(10),
+        unifiedVideoLink: { unifiedVideoId: "uv1" },
+      }),
+      makeSnapshotPost({
+        viewCount: 50_000,
+        connectedAccountId: "acct2",
+        paymentPerVideoSnapshot: new Prisma.Decimal(10),
+        unifiedVideoLink: { unifiedVideoId: "uv1" },
+      }),
+    ];
+    const scopes = new Map([
+      ["acct1", makeScope("camp1")],
+      ["acct2", makeScope("camp1")],
+    ]);
+    expect(calcSnapshotDashboardEarnings(posts, scopes)).toBe(10);
+  });
+
+  it("excluded rows pay nothing and their views don't feed the bonus aggregate", () => {
+    const snapshot = {
+      paymentPerVideoSnapshot: new Prisma.Decimal(10),
+      viewBonusesSnapshot: [{ views: 100_000, bonus: 500 }] as unknown as Prisma.JsonValue,
+    };
+    const posts = [
+      makeSnapshotPost({ viewCount: 90_000, ...snapshot }),
+      makeSnapshotPost({
+        viewCount: 90_000,
+        excludeFromEarnings: true,
+        ...snapshot,
+      }),
+    ];
+    const scopes = new Map([["acct1", makeScope("camp1")]]);
+    // Only the non-excluded 90k counts → tier (100k) NOT reached → base 10.
+    expect(calcSnapshotDashboardEarnings(posts, scopes)).toBe(10);
+  });
+
+  it("bonuses aggregate PER CAMPAIGN, not across campaigns", () => {
+    const snapshot = {
+      paymentPerVideoSnapshot: new Prisma.Decimal(0),
+      viewBonusesSnapshot: [{ views: 100_000, bonus: 50 }] as unknown as Prisma.JsonValue,
+    };
+    const posts = [
+      makeSnapshotPost({ viewCount: 60_000, connectedAccountId: "acct1", ...snapshot }),
+      makeSnapshotPost({ viewCount: 60_000, connectedAccountId: "acct2", ...snapshot }),
+    ];
+    // Same tier table but DIFFERENT campaigns: 60k + 60k never crosses the
+    // 100k tier within either campaign → $0. (One campaign would pay $50.)
+    const scopes = new Map([
+      ["acct1", makeScope("camp1")],
+      ["acct2", makeScope("camp2")],
+    ]);
+    expect(calcSnapshotDashboardEarnings(posts, scopes)).toBe(0);
   });
 });

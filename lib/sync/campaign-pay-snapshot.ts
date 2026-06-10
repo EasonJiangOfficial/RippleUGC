@@ -3,30 +3,66 @@
  *
  * RippleUGC snapshots the campaign's pay rate onto each PlatformPost at sync
  * CREATE time (paymentPerVideoSnapshot, basePayMinViewsSnapshot,
- * viewBonusesSnapshot, viewBonusModeSnapshot) so a later rate change does not
- * retroactively rewrite the dollar value of already-posted videos.
+ * viewBonusesSnapshot, viewBonusModeSnapshot + the cpm*Snapshot fields) so a
+ * later rate change does not retroactively rewrite the dollar value of
+ * already-posted videos.
  *
  * This used to be a private copy inside instagram-sync.ts and tiktok-sync.ts
  * only — the Post for Me provider's syncPosts never wrote the snapshot fields,
  * so every PFM-synced post had a null snapshot and silently recomputed at the
  * campaign's CURRENT rate (cross-feature P0-1). Extracting it here lets the
  * PFM provider use the exact same logic.
+ *
+ * ── Per-creator overrides (brand campaigns) ────────────────────────────────
+ * When the account's campaign is brand-linked (brandId set), any
+ * CreatorPaymentOverride the brand configured for this creator is resolved
+ * here, PER FIELD (override.field ?? campaign.field — lib/pay-overrides.ts),
+ * and the RESOLVED values are what get snapshotted. Because the snapshot is
+ * CREATE-only, an override edit affects only posts synced AFTER it — history
+ * never reprices. The override is looked up by (creatorId, campaign.brandId)
+ * rather than the account's campaignId because a brand campaign exists as
+ * two rows (the brand's master copy + the creator's replicated copy) and the
+ * account may be attached to either; the brand UI keys overrides on its
+ * master campaign row.
  */
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-
-interface ViewBonus {
-  views: number;
-  bonus: number;
-}
+import {
+  resolveEffectivePayFields,
+  type CampaignPayFields,
+} from "@/lib/pay-overrides";
 
 export interface CampaignPaySnapshot {
-  // Decimal column — copied straight through from Campaign.paymentPerVideo
-  // (also a Decimal). No float round-trip (audit P1-8).
+  // Decimal columns — copied straight through from the (override-resolved)
+  // Campaign Decimal fields. No float round-trip (audit P1-8).
   paymentPerVideoSnapshot: Prisma.Decimal | null;
   basePayMinViewsSnapshot: number;
   viewBonusesSnapshot: Prisma.InputJsonValue | typeof Prisma.JsonNull;
   viewBonusModeSnapshot: string;
+  cpmRateSnapshot: Prisma.Decimal | null;
+  cpmViewUnitSnapshot: number;
+  cpmCapViewsSnapshot: number | null;
+  cpmTiersSnapshot: Prisma.InputJsonValue | typeof Prisma.JsonNull;
+}
+
+const EMPTY_SNAPSHOT: CampaignPaySnapshot = {
+  paymentPerVideoSnapshot: null,
+  basePayMinViewsSnapshot: 0,
+  viewBonusesSnapshot: Prisma.JsonNull,
+  viewBonusModeSnapshot: "REPLACE",
+  cpmRateSnapshot: null,
+  cpmViewUnitSnapshot: 1000,
+  cpmCapViewsSnapshot: null,
+  cpmTiersSnapshot: Prisma.JsonNull,
+};
+
+/** JSON column → InputJsonValue/JsonNull for writing back into a snapshot. */
+function toJsonSnapshot(
+  value: Prisma.JsonValue | null | undefined,
+): Prisma.InputJsonValue | typeof Prisma.JsonNull {
+  return value === null || value === undefined
+    ? Prisma.JsonNull
+    : (value as Prisma.InputJsonValue);
 }
 
 /**
@@ -45,35 +81,64 @@ export async function loadCampaignPaySnapshot(
   const account = await prisma.connectedAccount.findUnique({
     where: { id: connectedAccountId },
     select: {
+      userId: true,
       campaign: {
         select: {
+          brandId: true,
           paymentPerVideo: true,
           basePayMinViews: true,
           viewBonuses: true,
           viewBonusMode: true,
+          cpmRate: true,
+          cpmViewUnit: true,
+          cpmCapViews: true,
+          cpmTiers: true,
         },
       },
     },
   });
 
   const campaign = account?.campaign;
-  if (!campaign) {
-    return {
-      paymentPerVideoSnapshot: null,
-      basePayMinViewsSnapshot: 0,
-      viewBonusesSnapshot: Prisma.JsonNull,
-      viewBonusModeSnapshot: "REPLACE",
-    };
-  }
+  if (!campaign) return { ...EMPTY_SNAPSHOT };
 
-  const viewBonuses = (campaign.viewBonuses as ViewBonus[] | null) ?? null;
+  // Brand campaigns only: pull this creator's override (if any) and resolve
+  // per-field. Overrides are a brand-side feature; creator-own campaigns
+  // (brandId null) never have one. Looked up brand-wide (see module
+  // docstring) — each brand has exactly ONE campaign, keyed on its master
+  // row; orderBy keeps the pick deterministic if data ever drifts.
+  const override = campaign.brandId
+    ? await prisma.creatorPaymentOverride.findFirst({
+        where: {
+          creatorId: account.userId,
+          campaign: { brandId: campaign.brandId },
+        },
+        orderBy: { createdAt: "asc" },
+      })
+    : null;
+
+  const effective: CampaignPayFields = resolveEffectivePayFields(
+    {
+      paymentPerVideo: campaign.paymentPerVideo,
+      basePayMinViews: campaign.basePayMinViews,
+      viewBonuses: campaign.viewBonuses ?? null,
+      viewBonusMode: campaign.viewBonusMode,
+      // Defensive ?? for partially-mocked campaigns in tests / legacy shapes.
+      cpmRate: campaign.cpmRate ?? null,
+      cpmViewUnit: campaign.cpmViewUnit ?? 1000,
+      cpmCapViews: campaign.cpmCapViews ?? null,
+      cpmTiers: campaign.cpmTiers ?? null,
+    },
+    override,
+  );
+
   return {
-    paymentPerVideoSnapshot: campaign.paymentPerVideo,
-    basePayMinViewsSnapshot: campaign.basePayMinViews,
-    viewBonusesSnapshot:
-      viewBonuses === null
-        ? Prisma.JsonNull
-        : (viewBonuses as unknown as Prisma.InputJsonValue),
-    viewBonusModeSnapshot: campaign.viewBonusMode,
+    paymentPerVideoSnapshot: effective.paymentPerVideo,
+    basePayMinViewsSnapshot: effective.basePayMinViews,
+    viewBonusesSnapshot: toJsonSnapshot(effective.viewBonuses),
+    viewBonusModeSnapshot: effective.viewBonusMode,
+    cpmRateSnapshot: effective.cpmRate,
+    cpmViewUnitSnapshot: effective.cpmViewUnit,
+    cpmCapViewsSnapshot: effective.cpmCapViews,
+    cpmTiersSnapshot: toJsonSnapshot(effective.cpmTiers),
   };
 }

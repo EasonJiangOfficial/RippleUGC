@@ -51,6 +51,9 @@ class LinkConflict extends Error {}
 /** Thrown when the group vanished (dissolved) before the lock — a 404. */
 class GroupGone extends Error {}
 
+/** Thrown when a flag landed under the lock (concurrent mark) — a 400. */
+class FlaggedConflict extends Error {}
+
 type Params = { params: Promise<{ id: string; groupId: string }> };
 
 export async function POST(req: NextRequest, { params }: Params) {
@@ -223,6 +226,27 @@ export async function POST(req: NextRequest, { params }: Params) {
           platformPost: { select: { platform: true } },
         },
       });
+      // Re-check the irrelevant flags UNDER THE LOCK — the pre-checks above
+      // run before this transaction, so a concurrent mark-irrelevant (which
+      // takes this same group lock before propagating) can land in between.
+      // Both the incoming post and every current member must be unflagged.
+      const flagged = await tx.platformPost.findMany({
+        where: {
+          id: {
+            in: [
+              body.platformPostId,
+              ...currentLinks.map((l) => l.platformPostId),
+            ],
+          },
+          markedIrrelevantAt: { not: null },
+        },
+        select: { id: true },
+      });
+      if (flagged.length > 0) {
+        throw new FlaggedConflict(
+          "One or more posts are marked irrelevant — undo the flag before matching",
+        );
+      }
       // Re-check: post not claimed elsewhere since the snapshot.
       const claimed = await tx.unifiedVideoLink.findUnique({
         where: { platformPostId: body.platformPostId },
@@ -271,6 +295,9 @@ export async function POST(req: NextRequest, { params }: Params) {
   } catch (err) {
     if (err instanceof LinkConflict) {
       return NextResponse.json({ error: err.message }, { status: 409 });
+    }
+    if (err instanceof FlaggedConflict) {
+      return NextResponse.json({ error: err.message }, { status: 400 });
     }
     if (err instanceof GroupGone) {
       return NextResponse.json({ error: "Not found" }, { status: 404 });

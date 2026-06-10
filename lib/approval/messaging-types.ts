@@ -51,6 +51,47 @@ export interface AvailableChannelsResponse {
   readonly error?: string;
 }
 
+/** The brand's current Discord connection, as shown in the manual-setup UI. */
+export interface DiscordConnectionSummary {
+  readonly guildId: string;
+  readonly guildName: string | null;
+  /** Fallback channel for creators without a per-creator mapping. */
+  readonly channelId: string | null;
+}
+
+/**
+ * GET /api/brand/messaging/discord/manual response.
+ *
+ *   - `configured: false` → the server is missing Discord env (bot token /
+ *     client id); the UI greys the manual form out.
+ *   - `inviteUrl` → the bot-install link (server-built so the client never
+ *     needs the client id); null when unconfigured.
+ *   - `connection` → the brand's current Discord connection, or null.
+ */
+export interface DiscordManualSetupInfo {
+  readonly configured: boolean;
+  readonly inviteUrl: string | null;
+  readonly connection: DiscordConnectionSummary | null;
+}
+
+/** POST /api/brand/messaging/discord/manual success response. */
+export interface DiscordManualSaveResponse {
+  readonly ok: true;
+  readonly guildId: string;
+  readonly guildName: string | null;
+  readonly channelId: string | null;
+}
+
+/**
+ * POST /api/brand/messaging/discord/manual error body (4xx/5xx).
+ * `inviteUrl` is present only on the bot-not-in-guild 422 so the UI can offer
+ * the install link inline (with the guild preselected).
+ */
+export interface DiscordManualErrorResponse {
+  readonly error: string;
+  readonly inviteUrl?: string | null;
+}
+
 /** Display name for a creator row. */
 export function messagingCreatorName(c: MessagingCreator): string {
   return c.name ?? c.email;

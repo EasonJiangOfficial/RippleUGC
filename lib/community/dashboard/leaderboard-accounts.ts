@@ -1,0 +1,96 @@
+/**
+ * Leaderboard @handle decoration — attaches each TOP creator's connected-account
+ * handles to ranked {@link CommunityLeaderboardEntry} rows so the top-5 card
+ * leaderboard can render per-platform @handles (IG / TikTok / YouTube) under
+ * each name.
+ *
+ * Server-only: imports `prisma`. Mirrors the `aggregateTopCreators` accounts
+ * pattern exactly (#244): handles come ONLY from currently-connected accounts
+ * (`disconnectedAt: null`), pinned to the brand's own campaign accounts when
+ * `scopeBrandId` is set (brand dashboard) and UNPINNED for the community lens
+ * (a member's accounts across ALL their campaigns — the layer-above-brands
+ * model). Deduped per (platform, lowercased handle) with a deterministic
+ * platform → handle order so a card's chips don't reshuffle between loads.
+ *
+ * Only the first `limit` entries get a lookup (default 10 — the card row's
+ * "fetch top ~10, display 5" payload); deeper rows pass through with no
+ * `accounts` key so a full-table consumer pays nothing extra. NEVER selects
+ * emails or money — platform + username only. Inputs are never mutated.
+ */
+import { prisma } from "@/lib/prisma";
+import type {
+  CommunityLeaderboardEntry,
+  LeaderboardAccount,
+} from "@/lib/community/types";
+
+/** How many top entries get handles by default ("fetch top ~10, display 5"). */
+export const LEADERBOARD_ACCOUNTS_LIMIT = 10;
+
+/** Options bag for {@link attachLeaderboardAccounts}. */
+export interface AttachLeaderboardAccountsOptions {
+  /** Entries past this rank skip the account lookup. Defaults to
+   *  {@link LEADERBOARD_ACCOUNTS_LIMIT}. */
+  limit?: number;
+  /**
+   * BRAND scope — pin handles to accounts on THIS brand's own campaigns
+   * (`connectedAccount.campaign.brandId === scopeBrandId`, #244) so a shared
+   * creator's accounts on OTHER brands never leak. Omit for the community
+   * lens (all the member's connected accounts).
+   */
+  scopeBrandId?: string;
+}
+
+/**
+ * Return NEW leaderboard entries where the first `limit` rows carry their
+ * creator's deduped per-platform handles (`accounts`, possibly empty) and the
+ * remaining rows are shallow copies without the key. Runs NO query when there
+ * is nothing to decorate.
+ */
+export async function attachLeaderboardAccounts(
+  entries: ReadonlyArray<CommunityLeaderboardEntry>,
+  options: AttachLeaderboardAccountsOptions = {},
+): Promise<CommunityLeaderboardEntry[]> {
+  const limit = Math.max(
+    0,
+    Math.floor(options.limit ?? LEADERBOARD_ACCOUNTS_LIMIT),
+  );
+  const top = entries.slice(0, limit);
+  if (top.length === 0) return entries.map((entry) => ({ ...entry }));
+
+  // Handles for the TOP creators only — brand-scoped exactly like the post
+  // queries when a brand id is given (#244), community-unpinned otherwise.
+  const accountRows = await prisma.connectedAccount.findMany({
+    where: {
+      userId: { in: top.map((e) => e.creatorId) },
+      disconnectedAt: null,
+      ...(options.scopeBrandId
+        ? { campaign: { brandId: options.scopeBrandId } }
+        : {}),
+    },
+    select: { userId: true, platform: true, username: true },
+    orderBy: [{ platform: "asc" }, { username: "asc" }],
+  });
+
+  // Dedupe per (creator, platform, lowercased handle) — a relinked account or
+  // case-variant duplicate renders one chip, in a stable order.
+  const byCreator = new Map<string, LeaderboardAccount[]>();
+  const seen = new Set<string>();
+  for (const a of accountRows) {
+    if (!a.username) continue;
+    const key = `${a.userId}:${a.platform}:${a.username.toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const list = byCreator.get(a.userId) ?? [];
+    list.push({
+      platform: a.platform as LeaderboardAccount["platform"],
+      username: a.username,
+    });
+    byCreator.set(a.userId, list);
+  }
+
+  return entries.map((entry, i) =>
+    i < limit
+      ? { ...entry, accounts: byCreator.get(entry.creatorId) ?? [] }
+      : { ...entry },
+  );
+}

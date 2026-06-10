@@ -151,6 +151,7 @@ model User {
   brandInvites           BrandInvite[]           @relation("BrandInvitesCreated")
   brandPayCycles         PayCycle[]              @relation("BrandPayCycles")
   creatorPayCycleEntries PayCycleEntry[]         @relation("CreatorPayCycleEntries")
+  paymentOverrides       CreatorPaymentOverride[] @relation("CreatorPaymentOverrides")
   postComments           PostComment[]           @relation("PostComments")
   notifications          Notification[]          @relation("UserNotifications")
   brandTeam              BrandTeamMember[]       @relation("BrandTeam")
@@ -282,6 +283,23 @@ model Campaign {
   viewBonuses     Json? // [{views: number, bonus: number}] sorted by views asc
   viewBonusMode   String   @default("REPLACE") // REPLACE = bonus replaces base pay, ADD = bonus adds onto base pay
 
+  // ─── CPM component (composable with base pay + view bonuses) ──────────────
+  // A deal may have ANY subset of {base pay, CPM, view bonuses} active at
+  // once — see lib/pay-cpm.ts for the exact piecewise-rate semantics.
+  // cpmRate is $ per cpmViewUnit views. Decimal(12,4) — a RATE may need
+  // sub-cent precision (e.g. $0.0150 per 10 views); PAYABLE amounts are
+  // still rounded to whole cents (12,2) when computed. null = no CPM.
+  cpmRate     Decimal? @db.Decimal(12, 4)
+  // "per whatever views" — the view block one cpmRate buys (default mille).
+  cpmViewUnit Int      @default(1000)
+  // Views beyond the cap stop paying the flat cpmRate. With cpmTiers present
+  // the cap only bounds the BASE-rate segment (tiers pay above it); 0/null =
+  // uncapped. See lib/pay-cpm.ts.
+  cpmCapViews Int?
+  // [{views: number, ratePerUnit: number}] asc — marginal rate ABOVE each
+  // threshold ("$2 CPM up to 500k, then tiers"). null/[] = flat rate only.
+  cpmTiers    Json?
+
   // View count refresh rate-limiting (3 per day per campaign)
   viewsRefreshCount Int       @default(0)
   viewsRefreshDate  DateTime?
@@ -317,6 +335,7 @@ model Campaign {
   documents             CampaignDocument[]
   brandInvites          BrandInvite[]
   messagingIntegrations CampaignMessaging[]
+  paymentOverrides      CreatorPaymentOverride[]
 
   // Name uniqueness is scoped to ACTIVE campaigns only. A PARTIAL unique index
   // on (userId, name) WHERE "archivedAt" IS NULL is created via raw SQL
@@ -762,6 +781,14 @@ model PlatformPost {
   basePayMinViewsSnapshot Int      @default(0)
   viewBonusesSnapshot     Json? // [{views: number, bonus: number}] — inner bonus numbers stay JSON
   viewBonusModeSnapshot   String   @default("REPLACE")
+  // CPM component snapshot — mirrors the Campaign cpm* fields, resolved
+  // through any CreatorPaymentOverride at sync time (lib/sync/
+  // campaign-pay-snapshot.ts). CREATE-only like the fields above, so a later
+  // rate/override edit never reprices an already-synced post.
+  cpmRateSnapshot     Decimal? @db.Decimal(12, 4)
+  cpmViewUnitSnapshot Int      @default(1000)
+  cpmCapViewsSnapshot Int?
+  cpmTiersSnapshot    Json? // [{views: number, ratePerUnit: number}] asc
 
   // Manual creator override — when non-null, this is the truth for finances.
   // Bypasses all base pay / bonus calc. Money column — Decimal(12,2) (audit P1-8).
@@ -1573,6 +1600,9 @@ model PayCycleEntry {
   // Money columns — Decimal(12,2), never Float (audit P1-8).
   basePay    Decimal  @default(0) @db.Decimal(12, 2)
   bonusPay   Decimal  @default(0) @db.Decimal(12, 2)
+  // Sum of per-video CPM earnings for the period (own line, never folded
+  // into basePay/bonusPay). totalPay = base/bonus combination + cpmPay.
+  cpmPay     Decimal  @default(0) @db.Decimal(12, 2)
   totalPay   Decimal  @default(0) @db.Decimal(12, 2)
   createdAt  DateTime @default(now())
 
@@ -1580,6 +1610,50 @@ model PayCycleEntry {
   creator  User     @relation("CreatorPayCycleEntries", fields: [creatorId], references: [id])
 
   @@unique([payCycleId, creatorId])
+  @@index([creatorId])
+}
+
+// ─── Per-creator payment overrides (brand side) ─────────────────────────────
+//
+// A brand can customize the payment deal for ONE creator on its campaign
+// without touching the campaign defaults. Inheritance is PER FIELD:
+// every column here is nullable, and NULL means "inherit the campaign's
+// value" — so bumping base pay for one creator keeps the campaign's view
+// bonuses and CPM schedule intact. Resolution happens in
+// lib/pay-overrides.ts (resolveEffectivePayFields) and is applied at
+// PlatformPost SNAPSHOT time only (lib/sync/campaign-pay-snapshot.ts):
+// posts synced BEFORE an override change keep their original snapshot —
+// history never reprices.
+//
+// To explicitly DISABLE a component for a creator (rather than inherit),
+// set an explicit zero/empty value: paymentPerVideo = 0, cpmRate = 0,
+// viewBonuses = [], cpmTiers = []. cpmCapViews = 0 means "explicitly
+// uncapped" (a 0-view cap would be meaningless — see lib/pay-cpm.ts).
+
+model CreatorPaymentOverride {
+  id         String @id @default(cuid())
+  campaignId String
+  creatorId  String
+
+  // Base-pay component — Decimal(12,2) money column (audit P1-8).
+  paymentPerVideo Decimal? @db.Decimal(12, 2)
+  basePayMinViews Int?
+  // View-bonus component — same JSON shape as Campaign.viewBonuses.
+  viewBonuses     Json?
+  viewBonusMode   String? // REPLACE | ADD | null = inherit
+  // CPM component — same semantics as the Campaign cpm* fields.
+  cpmRate         Decimal? @db.Decimal(12, 4)
+  cpmViewUnit     Int?
+  cpmCapViews     Int?
+  cpmTiers        Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  creator  User     @relation("CreatorPaymentOverrides", fields: [creatorId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, creatorId])
   @@index([creatorId])
 }
 

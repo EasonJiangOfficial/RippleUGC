@@ -16,14 +16,16 @@
  * helper (`aggregateMemberEarnings`) the leader-only routes layer on top of the
  * money-free {@link CommunityMemberRow}. See docs/plans/community-feature.md.
  */
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { toNum } from "@/lib/money";
+import { toNum, toNumOrNull } from "@/lib/money";
+import { sanitizeCpmTiers, type CpmTier } from "@/lib/pay-cpm";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 import { aggregateMemberViewStats } from "@/lib/brand-view-stats";
 import {
-  calcDashboardEarningsWithOverrides,
-  type CampaignConfig,
-  type PlatformPostSlimWithOverride,
+  calcSnapshotDashboardEarnings,
+  type CampaignRateScope,
+  type SnapshotPostRow,
 } from "@/lib/dashboard-earnings";
 import type {
   CommunityMemberRow,
@@ -248,36 +250,59 @@ export async function aggregateMemberEarnings(
   const campaigns = await prisma.campaign.findMany({
     where: {
       userId: { in: memberIds },
-      paymentPerVideo: { not: null },
+      // "Paying campaign" = ANY pay component configured: base pay-per-video,
+      // a flat CPM rate, marginal CPM TIERS (a tiers-only deal with a null
+      // flat rate still pays — Bugbot, PR #280) or view bonuses.
+      OR: [
+        { paymentPerVideo: { not: null } },
+        { cpmRate: { not: null } },
+        { cpmTiers: { not: Prisma.AnyNull } },
+        { viewBonuses: { not: Prisma.AnyNull } },
+      ],
       // BRAND scope: only this brand's own paying campaigns.
       ...(scopeBrandId ? { brandId: scopeBrandId } : {}),
     },
     select: {
+      id: true,
       userId: true,
       paymentPerVideo: true,
       basePayMinViews: true,
       viewBonuses: true,
       viewBonusMode: true,
+      cpmRate: true,
+      cpmViewUnit: true,
+      cpmCapViews: true,
+      cpmTiers: true,
       connectedAccounts: { select: { id: true } },
     },
   });
 
-  const accountToCampaign = new Map<string, CampaignConfig>();
+  // SNAPSHOT-AWARE scopes (Bugbot, PR #280): leader earnings now run the SAME
+  // canonical path as the creator dashboard + pay cycle
+  // (calcSnapshotDashboardEarnings) — per-post rate snapshots first, the
+  // campaign's CURRENT config only as the legacy no-snapshot fallback — so
+  // coaching totals can no longer diverge under REPLACE bonuses or CPM-only
+  // deals.
+  const accountScopes = new Map<string, CampaignRateScope>();
   const accountToUser = new Map<string, string>();
   for (const c of campaigns) {
-    const config: CampaignConfig = {
+    const fallback = {
       paymentPerVideo: toNum(c.paymentPerVideo),
       basePayMinViews: c.basePayMinViews,
       viewBonuses: parseViewBonuses(c.viewBonuses),
       viewBonusMode: c.viewBonusMode,
+      cpmRatePerUnit: toNumOrNull(c.cpmRate),
+      cpmViewUnit: c.cpmViewUnit ?? 1000,
+      cpmCapViews: c.cpmCapViews ?? null,
+      cpmTiers: sanitizeCpmTiers((c.cpmTiers as CpmTier[] | null) ?? null),
     };
     for (const acc of c.connectedAccounts ?? []) {
-      accountToCampaign.set(acc.id, config);
+      accountScopes.set(acc.id, { campaignId: c.id, fallback });
       accountToUser.set(acc.id, c.userId);
     }
   }
 
-  const accountIds = [...accountToCampaign.keys()];
+  const accountIds = [...accountScopes.keys()];
   if (accountIds.length === 0) return result;
 
   // ALL posts on those accounts (currently-connected, not earnings-excluded) —
@@ -296,6 +321,16 @@ export async function aggregateMemberEarnings(
     select: {
       viewCount: true,
       connectedAccountId: true,
+      postedAt: true,
+      excludeFromEarnings: true,
+      paymentPerVideoSnapshot: true,
+      basePayMinViewsSnapshot: true,
+      viewBonusesSnapshot: true,
+      viewBonusModeSnapshot: true,
+      cpmRateSnapshot: true,
+      cpmViewUnitSnapshot: true,
+      cpmCapViewsSnapshot: true,
+      cpmTiersSnapshot: true,
       manualEarningsOverride: true,
       unifiedVideoLink: { select: { unifiedVideoId: true } },
     },
@@ -305,17 +340,15 @@ export async function aggregateMemberEarnings(
   // (cross-platform UnifiedVideo dedup on MAX views + base/min/bonus rules,
   // override-first per pay-cycle-service) so the leader sees the exact number
   // the creator sees.
-  const postsByMember = new Map<string, PlatformPostSlimWithOverride[]>();
+  const postsByMember = new Map<string, SnapshotPostRow[]>();
   for (const p of posts) {
     const userId = accountToUser.get(p.connectedAccountId);
     if (!userId) continue;
     const list = postsByMember.get(userId) ?? [];
     list.push({
+      ...p,
       viewCount: p.viewCount ?? 0,
-      connectedAccountId: p.connectedAccountId,
-      manualEarningsOverride:
-        p.manualEarningsOverride == null ? null : toNum(p.manualEarningsOverride),
-      unifiedVideoLink: p.unifiedVideoLink,
+      postedAt: p.postedAt ?? null,
     });
     postsByMember.set(userId, list);
   }
@@ -323,7 +356,7 @@ export async function aggregateMemberEarnings(
   for (const [userId, memberPosts] of postsByMember) {
     result.set(
       userId,
-      calcDashboardEarningsWithOverrides(memberPosts, accountToCampaign),
+      calcSnapshotDashboardEarnings(memberPosts, accountScopes),
     );
   }
 

@@ -32,7 +32,8 @@
  * See docs/plans/community-dashboard.md and lib/community/dashboard-types.ts.
  */
 import { prisma } from "@/lib/prisma";
-import { toNum } from "@/lib/money";
+import { toNum, toNumOrNull } from "@/lib/money";
+import { computeCpmPay, type CpmTier } from "@/lib/pay-cpm";
 import type { CampaignConfig } from "@/lib/dashboard-earnings";
 import type {
   CampaignsData,
@@ -68,7 +69,8 @@ function parseViewBonuses(raw: unknown): ViewBonusTier[] {
 /**
  * Pay one video at the campaign's CURRENT rate: base pay (gated by a min-views
  * floor) plus the highest matching view-bonus tier (ADD stacks on base, else
- * MAX). Mirrors `lib/dashboard-earnings::_applyConfig`.
+ * MAX) plus the CPM component (lib/pay-cpm.ts — never part of the REPLACE
+ * comparison). Mirrors `lib/dashboard-earnings::_applyConfig`.
  */
 function payForVideo(views: number, config: CampaignConfig): number {
   const basePay =
@@ -80,11 +82,21 @@ function payForVideo(views: number, config: CampaignConfig): number {
     const sorted = [...config.viewBonuses].sort((a, b) => a.views - b.views);
     for (const tier of sorted) if (views >= tier.views) bonus = tier.bonus;
   }
-  return bonus > 0
-    ? config.viewBonusMode === "ADD"
-      ? basePay + bonus
-      : Math.max(basePay, bonus)
-    : basePay;
+  const cpm = toNum(
+    computeCpmPay(views, {
+      ratePerUnit: config.cpmRate ?? null,
+      viewUnit: config.cpmViewUnit ?? 1000,
+      capViews: config.cpmCapViews ?? null,
+      tiers: config.cpmTiers ?? [],
+    }),
+  );
+  const baseAndBonus =
+    bonus > 0
+      ? config.viewBonusMode === "ADD"
+        ? basePay + bonus
+        : Math.max(basePay, bonus)
+      : basePay;
+  return baseAndBonus + cpm;
 }
 
 /** One attributed video resolved from a published target's PlatformPost. */
@@ -222,6 +234,10 @@ export async function aggregateCampaigns(
           basePayMinViews: true,
           viewBonuses: true,
           viewBonusMode: true,
+          cpmRate: true,
+          cpmViewUnit: true,
+          cpmCapViews: true,
+          cpmTiers: true,
         },
       },
       targets: {
@@ -259,6 +275,10 @@ export async function aggregateCampaigns(
       basePayMinViews: post.campaign?.basePayMinViews ?? 0,
       viewBonuses: parseViewBonuses(post.campaign?.viewBonuses),
       viewBonusMode: post.campaign?.viewBonusMode ?? "REPLACE",
+      cpmRate: toNumOrNull(post.campaign?.cpmRate ?? null),
+      cpmViewUnit: post.campaign?.cpmViewUnit ?? 1000,
+      cpmCapViews: post.campaign?.cpmCapViews ?? null,
+      cpmTiers: (post.campaign?.cpmTiers as CpmTier[] | null) ?? [],
     };
 
     const campaignGroup = byCampaign.get(campaignName) ?? newGroup();

@@ -51,10 +51,25 @@ import {
   GRID_STROKE,
 } from "@/app/community/dashboard/charts/chart-kit";
 
+/**
+ * Accepted trends input: the community `MemberTrendsData` (new-members series
+ * present), OR a campaign-scoped bundle where `newMembers` is OMITTED — the
+ * per-campaign creator analytics reuses this section without a membership
+ * growth lane (a campaign cohort has no joins series). When `newMembers` is
+ * absent the new-members chart is not rendered and the cadence chart goes
+ * full-width.
+ */
+export interface MemberTrendsInput
+  extends Omit<MemberTrendsData, "newMembers"> {
+  newMembers?: MemberTrendsData["newMembers"];
+}
+
 interface MemberTrendsSectionProps {
-  trends: MemberTrendsData;
+  trends: MemberTrendsInput;
   /** Section-scoped control rendered on the heading (the 30d/90d window toggle). */
   windowControl?: ReactNode;
+  /** Heading title override — defaults to the community wording. */
+  title?: string;
 }
 
 function windowLabel(window: MemberTrendsData["window"]): string {
@@ -69,6 +84,7 @@ function allZero(values: number[]): boolean {
 export function MemberTrendsSection({
   trends,
   windowControl,
+  title = "Reach & growth over time",
 }: MemberTrendsSectionProps) {
   const { window, viewsByPlatform, cadence, newMembers } = trends;
   const span = windowLabel(window);
@@ -78,7 +94,7 @@ export function MemberTrendsSection({
     label: fmtDayShort(p.date),
   }));
   const cadenceData = cadence.map((p) => ({ ...p, label: fmtDayShort(p.date) }));
-  const membersData = newMembers.map((p) => ({
+  const membersData = (newMembers ?? []).map((p) => ({
     ...p,
     label: fmtDayShort(p.date),
   }));
@@ -94,11 +110,7 @@ export function MemberTrendsSection({
 
   return (
     <section className="space-y-5">
-      <SectionHeading
-        eyebrow="Trends"
-        title="Reach & growth over time"
-        action={windowControl}
-      />
+      <SectionHeading eyebrow="Trends" title={title} action={windowControl} />
 
       {/* (1) Views over time, stacked by platform — full-width lead chart. */}
       <ChartCard
@@ -205,8 +217,12 @@ export function MemberTrendsSection({
         )}
       </ChartCard>
 
-      {/* 2-up: cadence · new members (NO earnings band — money-free). */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      {/* 2-up: cadence · new members (NO earnings band — money-free). When the
+          new-members series is absent (campaign scope) the cadence chart takes
+          the full row instead. */}
+      <div
+        className={`grid grid-cols-1 gap-4 ${newMembers ? "lg:grid-cols-2" : ""}`}
+      >
         {/* (2) Posting cadence. */}
         <ChartCard
           title="Posting cadence"
@@ -262,7 +278,9 @@ export function MemberTrendsSection({
           )}
         </ChartCard>
 
-        {/* (4) New members over time. */}
+        {/* (4) New members over time — only when the series exists (community
+            scope; a campaign cohort has no joins lane). */}
+        {newMembers && (
         <ChartCard
           title="New members"
           subtitle={`Joins per day + cumulative · ${span}`}
@@ -328,6 +346,7 @@ export function MemberTrendsSection({
             </ResponsiveContainer>
           )}
         </ChartCard>
+        )}
       </div>
     </section>
   );

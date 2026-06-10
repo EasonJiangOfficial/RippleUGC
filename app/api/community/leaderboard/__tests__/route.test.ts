@@ -26,6 +26,8 @@ const mockPrisma = vi.hoisted(() => ({
   scheduledPost: { findMany: vi.fn() },
   campaign: { findMany: vi.fn() },
   platformPost: { findMany: vi.fn() },
+  // @handle decoration for the TOP leaderboard rows (attachLeaderboardAccounts).
+  connectedAccount: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
@@ -79,6 +81,7 @@ beforeEach(() => {
   mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
   mockPrisma.campaign.findMany.mockResolvedValue([]);
   mockPrisma.platformPost.findMany.mockResolvedValue([]);
+  mockPrisma.connectedAccount.findMany.mockResolvedValue([]);
 });
 
 describe("GET /api/community/leaderboard · auth", () => {
@@ -205,5 +208,39 @@ describe("GET /api/community/leaderboard · ranking", () => {
     // No earnings/money keys leak into the leaderboard payload.
     expect(body[0]).not.toHaveProperty("totalEarnings");
     expect(body[0]).not.toHaveProperty("brands");
+  });
+
+  it("attaches @handles to top rows COMMUNITY-scoped (no brand pin, no emails)", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      pp("creator-a", 10),
+      pp("creator-b", 5000, "uv-b"),
+    ]);
+    mockPrisma.connectedAccount.findMany.mockResolvedValue([
+      { userId: "creator-b", platform: "INSTAGRAM", username: "bob.ig" },
+      { userId: "creator-b", platform: "TIKTOK", username: "bob.tt" },
+    ]);
+
+    const res = await GET(req("all"));
+    const body = await res.json();
+
+    // Handle lookup: currently-connected accounts only, NEVER pinned to a
+    // campaign/brand (the community lens spans ALL a member's campaigns), and
+    // never selecting emails.
+    const args = mockPrisma.connectedAccount.findMany.mock.calls[0][0];
+    expect(args.where.userId.in).toEqual(["creator-b", "creator-a"]);
+    expect(args.where.disconnectedAt).toBeNull();
+    expect(args.where).not.toHaveProperty("campaign");
+    expect(args.select).toEqual({
+      userId: true,
+      platform: true,
+      username: true,
+    });
+
+    expect(body[0].accounts).toEqual([
+      { platform: "INSTAGRAM", username: "bob.ig" },
+      { platform: "TIKTOK", username: "bob.tt" },
+    ]);
+    expect(body[1].accounts).toEqual([]);
+    expect(JSON.stringify(body)).not.toMatch(/email/i);
   });
 });

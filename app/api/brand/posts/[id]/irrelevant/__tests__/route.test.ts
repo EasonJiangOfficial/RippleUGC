@@ -25,7 +25,12 @@ const mocks = vi.hoisted(() => ({
   prisma: {
     platformPost: { findUnique: vi.fn(), updateMany: vi.fn() },
     brandMembership: { findUnique: vi.fn() },
-    unifiedVideoLink: { findMany: vi.fn() },
+    unifiedVideoLink: { findMany: vi.fn(), findUnique: vi.fn() },
+    // The locked membership re-resolution runs in a transaction whose tx
+    // client is THIS same mock (the $transaction impl below passes it
+    // through), so every existing updateMany assertion keeps working.
+    $transaction: vi.fn(),
+    $queryRaw: vi.fn(),
     // requireBrandSession resolves a MANAGER's brandId via findMany; the
     // route itself re-verifies orgType via user.findUnique.
     brandTeamMember: { findMany: vi.fn() },
@@ -88,6 +93,14 @@ beforeEach(() => {
   mocks.getOrCreateBrandCampaign.mockResolvedValue({ id: CAMPAIGN_ID });
   mocks.prisma.platformPost.updateMany.mockResolvedValue({ count: 1 });
   mocks.prisma.brandTeamMember.findMany.mockResolvedValue([]);
+  // Locked membership re-resolution (Bugbot race fix): the tx client is the
+  // same prisma mock; row locks are plain SELECTs here.
+  mocks.prisma.$transaction.mockImplementation(
+    async (fn: (tx: unknown) => unknown) => fn(mocks.prisma),
+  );
+  mocks.prisma.$queryRaw.mockResolvedValue([{ id: "pp-1" }]);
+  // Ungrouped by default — the in-tx re-read mirrors the guard's default.
+  mocks.prisma.unifiedVideoLink.findUnique.mockResolvedValue(null);
 });
 
 describe("POST/DELETE /api/brand/posts/[id]/irrelevant — auth + IDOR", () => {
@@ -183,6 +196,9 @@ describe("POST /api/brand/posts/[id]/irrelevant — marks (idempotent)", () => {
       connectedAccount: { userId: CREATOR_ID, campaignId: CAMPAIGN_ID },
       unifiedVideoLink: { unifiedVideoId: "uv-1" },
     });
+    mocks.prisma.unifiedVideoLink.findUnique.mockResolvedValue({
+      unifiedVideoId: "uv-1",
+    });
     mocks.prisma.unifiedVideoLink.findMany.mockResolvedValue([
       { platformPostId: "pp-1" },
       { platformPostId: "pp-2" },
@@ -203,14 +219,18 @@ describe("POST /api/brand/posts/[id]/irrelevant — marks (idempotent)", () => {
       connectedAccount: { userId: CREATOR_ID, campaignId: CAMPAIGN_ID },
       unifiedVideoLink: { unifiedVideoId: "uv-1" },
     });
+    mocks.prisma.unifiedVideoLink.findUnique.mockResolvedValue({
+      unifiedVideoId: "uv-1",
+    });
     mocks.prisma.unifiedVideoLink.findMany.mockResolvedValue([
       { platformPostId: "pp-1" },
       { platformPostId: "pp-2" },
     ]);
     await POST(req("POST"), params());
     // The links are only READ (to resolve the group), never mutated — there
-    // is no delete/update mock to call, and findMany is the only access.
-    expect(mocks.prisma.unifiedVideoLink.findMany).toHaveBeenCalledTimes(1);
+    // is no delete/update mock to call. Two reads: the guard's pre-read and
+    // the in-transaction locked re-resolution (Bugbot race fix).
+    expect(mocks.prisma.unifiedVideoLink.findMany).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -220,6 +240,9 @@ describe("DELETE /api/brand/posts/[id]/irrelevant — undoes (idempotent)", () =
       id: "pp-1",
       connectedAccount: { userId: CREATOR_ID, campaignId: CAMPAIGN_ID },
       unifiedVideoLink: { unifiedVideoId: "uv-1" },
+    });
+    mocks.prisma.unifiedVideoLink.findUnique.mockResolvedValue({
+      unifiedVideoId: "uv-1",
     });
     mocks.prisma.unifiedVideoLink.findMany.mockResolvedValue([
       { platformPostId: "pp-1" },

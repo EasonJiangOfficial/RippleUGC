@@ -69,6 +69,11 @@ describe("GET /api/oauth/discord/callback", () => {
         botToken: "static-bot-token",
       }),
     );
+    // The OAuth path must OMIT channelId/channelName (tri-state `undefined` =
+    // leave a same-guild fallback untouched; saveDiscordConnection itself
+    // clears it when the guild changes).
+    expect(saveDiscordConnection.mock.calls[0][0]).not.toHaveProperty("channelId");
+    expect(saveDiscordConnection.mock.calls[0][0]).not.toHaveProperty("channelName");
     expect(locationOf(res)).toContain("discord=connected");
   });
 

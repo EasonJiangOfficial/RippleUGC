@@ -11,7 +11,6 @@ import { VideoLinks } from "@/components/ui/VideoLinks";
 import { PostCard } from "@/components/posts/PostCard";
 import { InspirationSection } from "@/components/campaigns/InspirationSection";
 import { CampaignStatsCard } from "@/components/campaigns/CampaignStatsCard";
-import { BatchLinkCookiesModal } from "@/components/engagement/BatchLinkCookiesModal";
 import {
   ManualMatchPanel,
   creatorMatchPanelEndpoints,
@@ -20,7 +19,9 @@ import { DocumentList } from "@/components/brand/DocumentList";
 import { PayoutInfoCard } from "@/components/creator/PayoutInfoCard";
 import { CampaignLeaderboard } from "@/components/campaigns/CampaignLeaderboard";
 import { CampaignCreatorLeaderboard } from "@/components/campaigns/CampaignCreatorLeaderboard";
+import { CampaignAnalyticsSection } from "@/components/campaigns/analytics/CampaignAnalyticsSection";
 
+import { FacebookIcon } from "@/components/ui/PlatformIcon";
 import { useToast } from "@/lib/toast-context";
 import { startOAuthFlow } from "@/lib/oauth-popup";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
@@ -41,6 +42,7 @@ import {
   calcPay,
   viewsByPlatform,
   type ViewBonusTier,
+  type CpmTier,
 } from "@/lib/campaign-earnings";
 import {
   sortVideosByMostRecentMatch,
@@ -130,6 +132,11 @@ interface Campaign {
   basePayMinViews: number;
   viewBonuses: ViewBonusTier[] | null;
   viewBonusMode: string;
+  // CPM component — composable with base pay + bonuses (lib/pay-cpm.ts).
+  cpmRate: number | null;
+  cpmViewUnit: number;
+  cpmCapViews: number | null;
+  cpmTiers: CpmTier[] | null;
   defaultHashtags: string | null;
   notes: string | null;
   dailyVideos: number;
@@ -369,7 +376,6 @@ export default function CampaignDetailPage() {
   const [chartPlatform, setChartPlatform] = useState<PlatformFilter>("ALL");
   const [graphEntries, setGraphEntries] = useState<GraphEntry[]>([]);
   const [disconnecting, setDisconnecting] = useState<string | null>(null);
-  const [showBatchLink, setShowBatchLink] = useState(false);
 
 
   // Default hashtags
@@ -424,6 +430,10 @@ export default function CampaignDetailPage() {
   const [draftMinViews, setDraftMinViews] = useState("");
   const [draftTiers, setDraftTiers] = useState<ViewBonusTier[]>([]);
   const [draftBonusMode, setDraftBonusMode] = useState("REPLACE");
+  const [draftCpmRate, setDraftCpmRate] = useState("");
+  const [draftCpmViewUnit, setDraftCpmViewUnit] = useState("1000");
+  const [draftCpmCap, setDraftCpmCap] = useState("");
+  const [draftCpmTiers, setDraftCpmTiers] = useState<CpmTier[]>([]);
   const [savingRevenue, setSavingRevenue] = useState(false);
 
   // Plan status — used to gate Pro-only features
@@ -917,6 +927,10 @@ export default function CampaignDetailPage() {
         setDraftMinViews(String(data.basePayMinViews || ""));
         setDraftTiers(data.viewBonuses ?? []);
         setDraftBonusMode(data.viewBonusMode ?? "REPLACE");
+        setDraftCpmRate(String(data.cpmRate ?? ""));
+        setDraftCpmViewUnit(String(data.cpmViewUnit ?? 1000));
+        setDraftCpmCap(String(data.cpmCapViews ?? ""));
+        setDraftCpmTiers(data.cpmTiers ?? []);
         setDraftHashtags(data.defaultHashtags ?? "");
         setDraftDailyVideos(data.dailyVideos ?? 1);
       } else {
@@ -1175,11 +1189,19 @@ export default function CampaignDetailPage() {
     try {
       const payment = parseFloat(draftPayment);
       const minViews = parseInt(draftMinViews, 10);
+      const cpmRate = parseFloat(draftCpmRate);
+      const cpmViewUnit = parseInt(draftCpmViewUnit, 10);
+      const cpmCap = parseInt(draftCpmCap, 10);
       const body: Record<string, any> = {
         paymentPerVideo: isNaN(payment) ? null : payment,
         basePayMinViews: isNaN(minViews) ? 0 : minViews,
         viewBonuses: draftTiers.filter((t) => t.views > 0 || t.bonus > 0),
         viewBonusMode: draftBonusMode,
+        cpmRate: isNaN(cpmRate) ? null : cpmRate,
+        cpmViewUnit: isNaN(cpmViewUnit) || cpmViewUnit < 1 ? 1000 : cpmViewUnit,
+        cpmCapViews: isNaN(cpmCap) ? null : cpmCap,
+        // A threshold of 0 is not a valid tier — drop unfinished rows.
+        cpmTiers: draftCpmTiers.filter((t) => t.views > 0),
       };
       const res = await fetch(`/api/campaigns/${id}`, {
         method: "PATCH",
@@ -1188,7 +1210,7 @@ export default function CampaignDetailPage() {
       });
       if (res.ok) {
         const updated = await res.json();
-        setCampaign((prev) => prev ? { ...prev, paymentPerVideo: updated.paymentPerVideo, basePayMinViews: updated.basePayMinViews, viewBonuses: updated.viewBonuses, viewBonusMode: updated.viewBonusMode } : prev);
+        setCampaign((prev) => prev ? { ...prev, paymentPerVideo: updated.paymentPerVideo, basePayMinViews: updated.basePayMinViews, viewBonuses: updated.viewBonuses, viewBonusMode: updated.viewBonusMode, cpmRate: updated.cpmRate, cpmViewUnit: updated.cpmViewUnit, cpmCapViews: updated.cpmCapViews, cpmTiers: updated.cpmTiers } : prev);
         setEditingRevenue(false);
         toast.success("Revenue settings saved");
       } else {
@@ -1248,18 +1270,39 @@ export default function CampaignDetailPage() {
   const payPerVideo = campaign?.paymentPerVideo ?? 0;
   const bonusTiers = (campaign?.viewBonuses ?? []) as ViewBonusTier[];
   const bonusMode = campaign?.viewBonusMode === "ADD" ? "ADD" : "REPLACE";
+  const cpmRateVal = campaign?.cpmRate ?? null;
+  const cpmViewUnitVal = campaign?.cpmViewUnit ?? 1000;
+  const cpmCapViewsVal = campaign?.cpmCapViews ?? null;
+  const cpmTiersVal = useMemo(
+    () => (campaign?.cpmTiers ?? []) as CpmTier[],
+    [campaign?.cpmTiers],
+  );
+  const hasCpm =
+    (cpmRateVal !== null && cpmRateVal > 0) || cpmTiersVal.length > 0;
   const revenueByVideo = useMemo(() => {
     return campaignVideos.map((video) => {
       // Sum views per platform across all members (Instagram / TikTok /
       // YouTube). calcPay tier-matches on the best single-platform total,
       // so every connected platform must be represented here.
       const perPlatformViews = Object.values(viewsByPlatform(video.posts));
-      const { pay, tier } = calcPay(perPlatformViews, payPerVideo, bonusTiers, bonusMode, campaign?.basePayMinViews ?? 0);
-      return { video, perPlatformViews, totalViews: video.totalViews, pay, total: pay, tier };
+      const { pay, tier, cpmPay } = calcPay(
+        perPlatformViews,
+        payPerVideo,
+        bonusTiers,
+        bonusMode,
+        campaign?.basePayMinViews ?? 0,
+        {
+          cpmRate: cpmRateVal,
+          cpmViewUnit: cpmViewUnitVal,
+          cpmCapViews: cpmCapViewsVal,
+          cpmTiers: cpmTiersVal,
+        },
+      );
+      return { video, perPlatformViews, totalViews: video.totalViews, pay, total: pay, tier, cpmPay };
     });
     // basePayMinViews must be a dependency — calcPay gates base pay on it, so
     // a campaign rate edit that changes the view minimum has to recompute.
-  }, [campaignVideos, payPerVideo, bonusTiers, bonusMode, campaign?.basePayMinViews]);
+  }, [campaignVideos, payPerVideo, bonusTiers, bonusMode, campaign?.basePayMinViews, cpmRateVal, cpmViewUnitVal, cpmCapViewsVal, cpmTiersVal]);
   const grandTotal = revenueByVideo.reduce((s, r) => s + r.total, 0);
 
   // Earnings scope toggle on the Total Earnings card. Defaults to
@@ -1298,17 +1341,20 @@ export default function CampaignDetailPage() {
         ? grandTotalThisMonth
         : grandTotal;
 
-  // Group videos by tier for the earnings breakdown summary
+  // Group videos by tier for the earnings breakdown summary. The CPM
+  // component is its OWN line (cpmTotal) — tier/base subtotals show only the
+  // base/bonus contribution (pay − cpmPay) so the rows still sum to the total.
   const tierSummary = useMemo(() => {
     const baseTierVideos = revenueByVideo.filter((r) => !r.tier);
     const sortedTiers = [...bonusTiers].sort((a, b) => a.views - b.views);
     const tiers = sortedTiers.map((t) => {
       const videos = revenueByVideo.filter((r) => r.tier && r.tier.views === t.views);
-      return { tier: t, count: videos.length, subtotal: videos.reduce((s, v) => s + v.pay, 0) };
+      return { tier: t, count: videos.length, subtotal: videos.reduce((s, v) => s + (v.pay - v.cpmPay), 0) };
     });
     return {
-      base: { count: baseTierVideos.length, subtotal: baseTierVideos.reduce((s, v) => s + v.pay, 0) },
+      base: { count: baseTierVideos.length, subtotal: baseTierVideos.reduce((s, v) => s + (v.pay - v.cpmPay), 0) },
       tiers,
+      cpmTotal: revenueByVideo.reduce((s, v) => s + v.cpmPay, 0),
     };
   }, [revenueByVideo, bonusTiers]);
 
@@ -1333,6 +1379,7 @@ export default function CampaignDetailPage() {
   const instagramAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "instagram");
   const tiktokAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "tiktok");
   const youtubeAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "youtube");
+  const facebookAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "facebook");
 
   // "Finished" posts leave the Scheduled Posts list once they're done —
   // published content shows in the per-platform sections below; cancelled /
@@ -1859,7 +1906,7 @@ export default function CampaignDetailPage() {
             </button>
           ) : (
             <div className="flex gap-2">
-              <button onClick={() => { setEditingRevenue(false); setDraftPayment(String(campaign.paymentPerVideo ?? "")); setDraftMinViews(String(campaign.basePayMinViews || "")); setDraftTiers(campaign.viewBonuses ?? []); setDraftBonusMode(campaign.viewBonusMode ?? "REPLACE"); }} className="text-xs text-themed-dim hover:text-themed-muted border border-themed rounded-lg px-3 py-1.5 transition-colors">
+              <button onClick={() => { setEditingRevenue(false); setDraftPayment(String(campaign.paymentPerVideo ?? "")); setDraftMinViews(String(campaign.basePayMinViews || "")); setDraftTiers(campaign.viewBonuses ?? []); setDraftBonusMode(campaign.viewBonusMode ?? "REPLACE"); setDraftCpmRate(String(campaign.cpmRate ?? "")); setDraftCpmViewUnit(String(campaign.cpmViewUnit ?? 1000)); setDraftCpmCap(String(campaign.cpmCapViews ?? "")); setDraftCpmTiers(campaign.cpmTiers ?? []); }} className="text-xs text-themed-dim hover:text-themed-muted border border-themed rounded-lg px-3 py-1.5 transition-colors">
                 Cancel
               </button>
               <button onClick={handleSaveRevenue} disabled={savingRevenue} className="flex items-center gap-1.5 text-xs text-emerald-400 hover:text-emerald-300 border border-emerald-500/30 hover:border-emerald-500/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50">
@@ -1911,6 +1958,127 @@ export default function CampaignDetailPage() {
                     ? `${fmtViews(campaign!.basePayMinViews)} views required`
                     : "No minimum"}
                 </p>
+              )}
+            </div>
+
+            {/* CPM component — mix-and-match with base pay + view bonuses */}
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <div>
+                  <label className="text-xs text-themed-dim">CPM pay (per views)</label>
+                  <p className="text-xs text-themed-dim mt-0.5">
+                    Pays per view block on top of base pay and bonuses — e.g. $2 per 1,000 views
+                  </p>
+                </div>
+                {editingRevenue && (
+                  <button
+                    type="button"
+                    onClick={() => setDraftCpmTiers((t) => [...t, { views: 0, ratePerUnit: 0 }])}
+                    className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add CPM tier
+                  </button>
+                )}
+              </div>
+              {editingRevenue ? (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2">
+                    <div className="relative flex-1">
+                      <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-themed-dim text-xs">$</span>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        placeholder="Rate"
+                        aria-label="CPM rate in dollars"
+                        value={draftCpmRate}
+                        onChange={(e) => setDraftCpmRate(e.target.value)}
+                        className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl pl-7 pr-3 py-2 text-themed text-xs focus:outline-none transition-all"
+                      />
+                    </div>
+                    <span className="text-themed-dim text-xs shrink-0">per</span>
+                    <input
+                      type="number"
+                      min="1"
+                      placeholder="1000"
+                      aria-label="CPM view unit"
+                      value={draftCpmViewUnit}
+                      onChange={(e) => setDraftCpmViewUnit(e.target.value)}
+                      className="flex-1 bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl px-3 py-2 text-themed text-xs focus:outline-none transition-all"
+                    />
+                    <span className="text-themed-dim text-xs shrink-0">views</span>
+                  </div>
+                  <div className="relative">
+                    <Eye className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-themed-dim" />
+                    <input
+                      type="number"
+                      min="0"
+                      placeholder="View cap — flat rate stops here (optional)"
+                      aria-label="CPM view cap"
+                      value={draftCpmCap}
+                      onChange={(e) => setDraftCpmCap(e.target.value)}
+                      className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl pl-8 pr-3 py-2 text-themed text-xs focus:outline-none transition-all"
+                    />
+                  </div>
+                  {draftCpmTiers.map((tier, i) => (
+                    <div key={i} className="flex items-center gap-2">
+                      <div className="relative flex-1">
+                        <Eye className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-themed-dim" />
+                        <input
+                          type="number"
+                          min="0"
+                          placeholder="Above views"
+                          aria-label="CPM tier views threshold"
+                          value={tier.views || ""}
+                          onChange={(e) => setDraftCpmTiers((ts) => ts.map((t, j) => j === i ? { ...t, views: parseInt(e.target.value) || 0 } : t))}
+                          className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl pl-8 pr-3 py-2 text-themed text-xs focus:outline-none transition-all"
+                        />
+                      </div>
+                      <span className="text-themed-dim text-xs shrink-0">→</span>
+                      <div className="relative flex-1">
+                        <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-themed-dim text-xs">$</span>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          placeholder="Rate"
+                          aria-label="CPM tier rate per unit"
+                          value={tier.ratePerUnit || ""}
+                          onChange={(e) => setDraftCpmTiers((ts) => ts.map((t, j) => j === i ? { ...t, ratePerUnit: parseFloat(e.target.value) || 0 } : t))}
+                          className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl pl-7 pr-3 py-2 text-themed text-xs focus:outline-none transition-all"
+                        />
+                      </div>
+                      <button onClick={() => setDraftCpmTiers((ts) => ts.filter((_, j) => j !== i))} className="text-themed-dim hover:text-red-400 transition-colors shrink-0" aria-label="Remove CPM tier">
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : hasCpm ? (
+                <div className="space-y-1.5">
+                  {cpmRateVal !== null && cpmRateVal > 0 && (
+                    <p className="text-sm text-themed-muted">
+                      <span className="text-sky-400 font-medium">${fmt(cpmRateVal)}</span>
+                      {" "}per {fmtViews(cpmViewUnitVal)} views
+                      {cpmCapViewsVal && cpmCapViewsVal > 0
+                        ? ` up to ${fmtViews(cpmCapViewsVal)} views`
+                        : ""}
+                    </p>
+                  )}
+                  {cpmTiersVal.map((tier, i) => (
+                    <div key={i} className="flex items-center gap-3 text-sm">
+                      <div className="flex items-center gap-1.5 text-themed-muted">
+                        <Eye className="w-3.5 h-3.5 text-sky-500" />
+                        <span>Above {fmtViews(tier.views)} views</span>
+                      </div>
+                      <span className="text-themed-dim">→</span>
+                      <span className="text-sky-400 font-medium">${fmt(tier.ratePerUnit)} / {fmtViews(cpmViewUnitVal)}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-sm text-themed-dim italic">No CPM pay set</p>
               )}
             </div>
 
@@ -2052,6 +2220,20 @@ export default function CampaignDetailPage() {
                     </div>
                   )
                 ))}
+                {/* CPM earnings — its own line so rows still sum to the total */}
+                {tierSummary.cpmTotal > 0 && (
+                  <div className="flex justify-between items-center text-sm">
+                    <div className="flex items-center gap-2 text-themed-muted">
+                      <span className="text-xs px-2 py-0.5 rounded-md bg-sky-500/10 border border-sky-500/20 text-sky-400 font-medium">CPM</span>
+                      <span>
+                        {cpmRateVal !== null && cpmRateVal > 0
+                          ? `$${fmt(cpmRateVal)} / ${fmtViews(cpmViewUnitVal)} views`
+                          : "tiered rate"}
+                      </span>
+                    </div>
+                    <span className="text-sky-400 font-medium">${fmt(tierSummary.cpmTotal)}</span>
+                  </div>
+                )}
               </div>
             )}
 
@@ -2079,16 +2261,9 @@ export default function CampaignDetailPage() {
       </div>
 
       {/* Connected Accounts */}
-      {campaign.connectedAccounts.length > 0 && (
-        <div className="flex justify-end">
-          <button
-            onClick={() => setShowBatchLink(true)}
-            className="text-xs text-blue-400 hover:text-blue-300 transition-colors"
-          >
-            Link All Sessions
-          </button>
-        </div>
-      )}
+      {/* (removed: the "Link All Sessions" trigger + its BatchLinkCookiesModal —
+          engagement-bot cookie linking existed only for auto-warmup, which is
+          disabled. The accounts page dropped its equivalent CTA the same way.) */}
       {/* Cross-platform matching banner — shown live while the matcher
           groups the freshly-synced posts after a connect. */}
       {matchingActive && (
@@ -2099,14 +2274,7 @@ export default function CampaignDetailPage() {
           </span>
         </div>
       )}
-      {/* Heads-up about the #1 wrong-account cause: the hosted connect reuses
-          whatever account is already signed into this browser. */}
-      <div className="rounded-xl surface-secondary border border-themed px-3.5 py-2.5 text-xs text-themed-dim">
-        Connecting opens each platform&apos;s login using whatever account you&apos;re
-        already signed into in this browser. If the wrong account links, sign out
-        of that platform (or use a private/incognito window) and connect again.
-      </div>
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4" data-tutorial="campaign-accounts">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4" data-tutorial="campaign-accounts">
         {/* Instagram */}
         <GlassCard className="p-5">
           <div className="flex items-center justify-between mb-4">
@@ -2294,6 +2462,66 @@ export default function CampaignDetailPage() {
             syncing={syncingPlatform === "YOUTUBE"}
           />
         </GlassCard>
+
+        {/* Facebook — PFM-managed like Instagram (token lifecycle handled by
+            Post-for-Me; no Auto Warmup, same as YouTube). */}
+        <GlassCard className="p-5">
+          <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center gap-3">
+              <div className="p-2 rounded-xl bg-blue-600/15 border border-themed">
+                <FacebookIcon className="w-5 h-5 text-[#1877F2]" />
+              </div>
+              <h3 className="font-semibold text-themed">Facebook</h3>
+            </div>
+            <button onClick={() => startConnect("facebook")} className="flex items-center gap-1.5 text-xs text-blue-400 hover:text-blue-300 transition-colors border border-blue-500/20 hover:border-blue-500/40 rounded-lg px-2.5 py-1.5">
+              <Plus className="w-3.5 h-3.5" />
+              Connect
+            </button>
+          </div>
+          {connectingPlatform === "FACEBOOK" && <ConnectingRow />}
+          {facebookAccounts.length === 0 && connectingPlatform !== "FACEBOOK" ? (
+            <div className="py-5 text-center border border-dashed border-themed rounded-xl">
+              <p className="text-sm text-themed-dim">No Facebook pages linked</p>
+              <button onClick={() => startConnect("facebook")} className="mt-2 text-xs text-blue-400 hover:text-blue-300 transition-colors">Connect Facebook →</button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {facebookAccounts.map((a) => {
+                const expired = a.tokenExpired || (a.tokenExpiresAt ? isBefore(new Date(a.tokenExpiresAt), new Date()) : false);
+                return (
+                  <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <div className={`w-1.5 h-1.5 rounded-full ${expired ? "bg-red-400" : "bg-emerald-400"}`} />
+                        <span className="text-sm text-themed-muted">{a.username}</span>
+                        {expired && <div className="flex items-center gap-1 text-xs text-red-400"><ShieldAlert className="w-3 h-3" />Expired</div>}
+                      </div>
+                      {expired ? (
+                        <button
+                          onClick={() => startConnect("facebook")}
+                          className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-blue-400 hover:text-blue-300 hover:bg-black/5 dark:hover:bg-white/5 transition-colors touch-manipulation"
+                          aria-label="Reconnect account"
+                          title="Reconnect account"
+                        >
+                          <RefreshCw className="w-4 h-4" />
+                        </button>
+                      ) : (
+                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-red-400 hover:bg-black/5 dark:hover:bg-white/5 transition-colors disabled:opacity-50 touch-manipulation">
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <PlatformPostCount
+            count={campaignVideos.flatMap((v) => v.posts).filter((p) => p.platform.toUpperCase() === "FACEBOOK").length}
+            platformLabel="Facebook"
+            syncing={syncingPlatform === "FACEBOOK"}
+          />
+        </GlassCard>
       </div>
 
       {/* Program leaderboard (brand campaigns only) */}
@@ -2305,6 +2533,16 @@ export default function CampaignDetailPage() {
           creator's money is ever shown. Additive — the existing view stays. */}
       {campaign.brandId && (
         <CampaignCreatorLeaderboard campaignId={campaign.id} />
+      )}
+
+      {/* Campaign analytics — community-member-view-style analytics scoped to
+          THIS brand-sponsored campaign's cohort (hero KPIs incl. YOUR earnings
+          only, trends, roster health, top content). Self-gates: renders nothing
+          unless the campaign is brand-sponsored (creator-own campaigns are
+          unchanged). Peers' money/emails never arrive. Additive — every other
+          campaign surface above/below stays. */}
+      {campaign.brandId && (
+        <CampaignAnalyticsSection campaignId={campaign.id} />
       )}
 
       {/* Per-brand payout info (only for brand campaigns) — shown right above Posted Videos */}
@@ -2563,21 +2801,6 @@ export default function CampaignDetailPage() {
         </div>
       )}
 
-      {showBatchLink && (
-        <BatchLinkCookiesModal
-          accounts={campaign.connectedAccounts.map((a) => ({
-            id: a.id,
-            platform: a.platform,
-            platformUserId: a.platformUserId,
-            username: a.username,
-            cookieLinked: a.cookieLinked,
-            cookieExpired: a.cookieExpired,
-            cookieExpiresInDays: a.cookieExpiresInDays,
-          }))}
-          onClose={() => setShowBatchLink(false)}
-          onSuccess={() => fetchCampaign()}
-        />
-      )}
 
       <ManualMatchPanel
         open={matchPanelOpen}

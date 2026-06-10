@@ -279,4 +279,27 @@ describe("GET /api/brand/top-creators · pagination param", () => {
     expect(body.creators).toHaveLength(12); // default page size
     expect(body.nextOffset).toBe(12);
   });
+
+  it("a MISSING limit uses the default page size, not 1 (Number(null)===0 regression)", async () => {
+    // The dashboard fetcher omits `limit` entirely; `Number(null)` is 0
+    // (finite), which used to clamp the page to a single row instead of the
+    // documented 12.
+    mockPrisma.platformPost.findMany.mockResolvedValue(manyPosts(25));
+    mockPrisma.brandMembership.findMany.mockResolvedValue(
+      Array.from({ length: 25 }, (_, i) => ({
+        creatorId: `c${String(i).padStart(3, "0")}`,
+      })),
+    );
+    mockPrisma.user.findMany.mockResolvedValue(
+      Array.from({ length: 25 }, (_, i) => ({
+        id: `c${String(i).padStart(3, "0")}`,
+        name: `C${i}`,
+        image: null,
+      })),
+    );
+    const res = await GET(req("?range=all"));
+    const body = await res.json();
+    expect(body.creators).toHaveLength(12);
+    expect(body.nextOffset).toBe(12);
+  });
 });

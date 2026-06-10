@@ -83,6 +83,8 @@ interface PayCycleEntry {
   totalViews: number;
   basePay: number;
   bonusPay: number;
+  /** CPM earnings line — 0 for cycles computed before the CPM component. */
+  cpmPay: number;
   totalPay: number;
   payoutStatus: PayoutStatus;
   creator: { name: string | null; image: string | null };
@@ -113,6 +115,12 @@ interface ViewBonus {
   bonus: number;
 }
 
+/** One marginal CPM tier: views at/above `views` pay `ratePerUnit` per unit. */
+interface CpmTier {
+  views: number;
+  ratePerUnit: number;
+}
+
 type PayCycleFrequency = "NONE" | "WEEKLY" | "BIWEEKLY" | "MONTHLY";
 type ViewBonusMode = "REPLACE" | "ADD";
 
@@ -121,6 +129,13 @@ interface PaymentSettings {
   basePayMinViews: number;
   viewBonuses: ViewBonus[];
   viewBonusMode: ViewBonusMode;
+  // CPM component — composable with base pay + bonuses (any subset may be
+  // active on one deal). cpmRate is $ per cpmViewUnit views; cpmCapViews
+  // bounds the flat-rate segment; cpmTiers pay marginally above thresholds.
+  cpmRate: number | null;
+  cpmViewUnit: number;
+  cpmCapViews: number | null;
+  cpmTiers: CpmTier[];
   payCycleFrequency: PayCycleFrequency;
 }
 
@@ -247,6 +262,10 @@ export default function BrandCreatorPaymentsPage() {
     // form seeded with the wrong mode; saving any unrelated field would then
     // flip the campaign REPLACE->ADD for all creators and inflate payouts.
     viewBonusMode: "REPLACE",
+    cpmRate: null,
+    cpmViewUnit: 1000,
+    cpmCapViews: null,
+    cpmTiers: [],
     payCycleFrequency: "NONE",
   });
   const [settingsLoading, setSettingsLoading] = useState(true);
@@ -306,6 +325,10 @@ export default function BrandCreatorPaymentsPage() {
         // Fall back to the schema/live DB default (REPLACE), never "ADD", so a
         // response missing viewBonusMode cannot silently inflate creator pay.
         viewBonusMode: (data.viewBonusMode ?? "REPLACE") as ViewBonusMode,
+        cpmRate: data.cpmRate ?? null,
+        cpmViewUnit: data.cpmViewUnit ?? 1000,
+        cpmCapViews: data.cpmCapViews ?? null,
+        cpmTiers: Array.isArray(data.cpmTiers) ? data.cpmTiers : [],
         payCycleFrequency: (data.payCycleFrequency ?? "NONE") as PayCycleFrequency,
       });
     } catch {
@@ -363,6 +386,33 @@ export default function BrandCreatorPaymentsPage() {
     }));
   };
 
+  const addCpmTierRow = () => {
+    setPaymentSettings((prev) => ({
+      ...prev,
+      cpmTiers: [...prev.cpmTiers, { views: 0, ratePerUnit: 0 }],
+    }));
+  };
+
+  const updateCpmTier = (
+    index: number,
+    field: keyof CpmTier,
+    value: number,
+  ) => {
+    setPaymentSettings((prev) => ({
+      ...prev,
+      cpmTiers: prev.cpmTiers.map((t, i) =>
+        i === index ? { ...t, [field]: value } : t,
+      ),
+    }));
+  };
+
+  const removeCpmTier = (index: number) => {
+    setPaymentSettings((prev) => ({
+      ...prev,
+      cpmTiers: prev.cpmTiers.filter((_, i) => i !== index),
+    }));
+  };
+
   const savePaymentSettings = async () => {
     setSavingSettings(true);
     try {
@@ -373,6 +423,11 @@ export default function BrandCreatorPaymentsPage() {
           (vb) => vb.views > 0 || vb.bonus > 0,
         ),
         viewBonusMode: paymentSettings.viewBonusMode,
+        cpmRate: paymentSettings.cpmRate ?? null,
+        cpmViewUnit: paymentSettings.cpmViewUnit || 1000,
+        cpmCapViews: paymentSettings.cpmCapViews ?? null,
+        // Drop unfinished tier rows (a threshold of 0 is not a valid tier).
+        cpmTiers: paymentSettings.cpmTiers.filter((t) => t.views > 0),
         payCycleFrequency: paymentSettings.payCycleFrequency,
       };
       const res = await fetch("/api/brand/campaign", {
@@ -722,6 +777,143 @@ export default function BrandCreatorPaymentsPage() {
                   </div>
                 </div>
 
+                {/* CPM component — mix-and-match with base pay + bonuses */}
+                <div className="border-t border-themed pt-4">
+                  <label className="block text-sm font-medium text-themed-muted mb-1.5">
+                    CPM Pay (per views)
+                  </label>
+                  <p className="text-xs text-themed-dim mb-3">
+                    Pays per view block on top of base pay and bonuses — e.g.
+                    $2 per 1,000 views. Combine any of base pay, CPM, and view
+                    bonuses on one deal.
+                  </p>
+                  <div className="grid gap-4 md:grid-cols-3">
+                    <div>
+                      <label className="block text-xs text-themed-dim mb-1.5">
+                        Rate ($)
+                      </label>
+                      <Input
+                        type="number"
+                        min={0}
+                        step={0.01}
+                        value={paymentSettings.cpmRate ?? ""}
+                        placeholder="0.00"
+                        aria-label="CPM rate in dollars"
+                        onChange={(e) =>
+                          updateSettingsField(
+                            "cpmRate",
+                            e.target.value === ""
+                              ? null
+                              : parseFloat(e.target.value),
+                          )
+                        }
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-themed-dim mb-1.5">
+                        Per how many views
+                      </label>
+                      <Input
+                        type="number"
+                        min={1}
+                        value={paymentSettings.cpmViewUnit || ""}
+                        placeholder="1000"
+                        aria-label="CPM view unit"
+                        onChange={(e) => {
+                          const n = parseInt(e.target.value, 10);
+                          updateSettingsField(
+                            "cpmViewUnit",
+                            isNaN(n) ? 1000 : Math.max(1, n),
+                          );
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-themed-dim mb-1.5">
+                        View cap (optional)
+                      </label>
+                      <Input
+                        type="number"
+                        min={0}
+                        value={paymentSettings.cpmCapViews ?? ""}
+                        placeholder="e.g. 500000"
+                        aria-label="CPM view cap"
+                        onChange={(e) =>
+                          updateSettingsField(
+                            "cpmCapViews",
+                            e.target.value === ""
+                              ? null
+                              : parseInt(e.target.value, 10) || 0,
+                          )
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <div className="mt-3">
+                    <label className="block text-xs text-themed-dim mb-1.5">
+                      Rate tiers above thresholds (optional) — e.g. $2 up to
+                      500K views, then $1.50 above
+                    </label>
+                    <div className="flex flex-col gap-2">
+                      {paymentSettings.cpmTiers.map((tier, i) => (
+                        <div key={i} className="flex items-center gap-2">
+                          <Input
+                            type="number"
+                            min={0}
+                            placeholder="Views threshold"
+                            aria-label="CPM tier views threshold"
+                            value={tier.views || ""}
+                            onChange={(e) =>
+                              updateCpmTier(
+                                i,
+                                "views",
+                                parseInt(e.target.value) || 0,
+                              )
+                            }
+                            className="flex-1"
+                          />
+                          <Input
+                            type="number"
+                            min={0}
+                            step={0.01}
+                            placeholder="Rate above threshold ($)"
+                            aria-label="CPM tier rate per unit"
+                            value={tier.ratePerUnit || ""}
+                            onChange={(e) =>
+                              updateCpmTier(
+                                i,
+                                "ratePerUnit",
+                                parseFloat(e.target.value) || 0,
+                              )
+                            }
+                            className="flex-1"
+                          />
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            onClick={() => removeCpmTier(i)}
+                            aria-label="Remove CPM tier"
+                          >
+                            <Trash2 size={16} className="text-red-400" />
+                          </Button>
+                        </div>
+                      ))}
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={addCpmTierRow}
+                        className="self-start"
+                      >
+                        <Plus size={14} className="mr-1" />
+                        Add CPM Tier
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+
                 <div>
                   <label className="block text-sm font-medium text-themed-muted mb-2">
                     View Bonus Mode
@@ -966,6 +1158,7 @@ export default function BrandCreatorPaymentsPage() {
                                   <th className="text-right px-4 py-3">Videos</th>
                                   <th className="text-right px-4 py-3">Views</th>
                                   <th className="text-right px-4 py-3">Base</th>
+                                  <th className="text-right px-4 py-3">CPM</th>
                                   <th className="text-right px-4 py-3">Bonus</th>
                                   <th className="text-right px-4 py-3">Total</th>
                                   <th className="text-right px-4 py-3">Payout</th>
@@ -1004,6 +1197,9 @@ export default function BrandCreatorPaymentsPage() {
                                     </td>
                                     <td className="px-4 py-3 text-right text-themed-muted">
                                       {fmtMoneyShort(entry.basePay)}
+                                    </td>
+                                    <td className="px-4 py-3 text-right text-sky-400">
+                                      {fmtMoneyShort(entry.cpmPay ?? 0)}
                                     </td>
                                     <td className="px-4 py-3 text-right text-emerald-400">
                                       {fmtMoneyShort(entry.bonusPay)}

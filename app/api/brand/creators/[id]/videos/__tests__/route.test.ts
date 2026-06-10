@@ -282,6 +282,93 @@ describe("GET /api/brand/creators/[id]/videos — aggregate bonus (Codex #221)",
   });
 });
 
+describe("GET /api/brand/creators/[id]/videos — CPM component", () => {
+  it("per-video CPM from the snapshot shows on the row and in totalEarnings", async () => {
+    // CPM-only snapshot deal: paymentPerVideoSnapshot null = no base pay on
+    // that deal (the snapshot IS the deal — no fallback to current rate).
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      pp({
+        id: "pp-cpm",
+        viewCount: 50000,
+        cpmRateSnapshot: 2,
+        cpmViewUnitSnapshot: 1000,
+        cpmCapViewsSnapshot: null,
+        cpmTiersSnapshot: null,
+      }),
+    ]);
+    const res = await GET(req(), params());
+    const body = await res.json();
+    expect(body.videos[0].cpmPay).toBe(100); // 50k × $2/1k
+    expect(body.videos[0].basePay).toBe(0);
+    expect(body.videos[0].totalPay).toBe(100);
+    expect(body.cpm.amount).toBe(100);
+    expect(body.totalEarnings).toBe(100);
+  });
+
+  it("base + CPM + bonus: REPLACE replaces BASE only — CPM never erased", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      pp({
+        id: "pp-1",
+        viewCount: 120000,
+        paymentPerVideoSnapshot: 25,
+        basePayMinViewsSnapshot: 1000,
+        viewBonusesSnapshot: [{ views: 100000, bonus: 100 }],
+        viewBonusModeSnapshot: "REPLACE",
+        cpmRateSnapshot: 2,
+        cpmViewUnitSnapshot: 1000,
+        cpmCapViewsSnapshot: null,
+        cpmTiersSnapshot: null,
+      }),
+    ]);
+    const res = await GET(req(), params());
+    const body = await res.json();
+    expect(body.videos[0].basePay).toBe(25);
+    expect(body.videos[0].cpmPay).toBe(240);
+    expect(body.videos[0].totalPay).toBe(265); // own contribution: base + cpm
+    expect(body.bonus.amount).toBe(100);
+    // REPLACE: max(25, 100) + 240 = 340.
+    expect(body.totalEarnings).toBe(340);
+  });
+
+  it("manually-overridden video earns NO CPM", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      pp({
+        id: "pp-ov-cpm",
+        viewCount: 50000,
+        manualEarningsOverride: 70,
+        cpmRateSnapshot: 2,
+        cpmViewUnitSnapshot: 1000,
+      }),
+    ]);
+    const res = await GET(req(), params());
+    const body = await res.json();
+    expect(body.videos[0].cpmPay).toBe(0);
+    expect(body.videos[0].totalPay).toBe(70);
+    expect(body.totalEarnings).toBe(70);
+  });
+
+  it("rate block exposes the campaign's CPM config for the UI", async () => {
+    mocks.getOrCreateBrandCampaign.mockResolvedValue({
+      id: "camp-1",
+      paymentPerVideo: 25,
+      basePayMinViews: 1000,
+      viewBonuses: [],
+      viewBonusMode: "REPLACE",
+      cpmRate: 2,
+      cpmViewUnit: 1000,
+      cpmCapViews: 500000,
+      cpmTiers: [{ views: 500000, ratePerUnit: 1.5 }],
+    });
+    mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+    const res = await GET(req(), params());
+    const body = await res.json();
+    expect(body.rate.cpmRate).toBe(2);
+    expect(body.rate.cpmViewUnit).toBe(1000);
+    expect(body.rate.cpmCapViews).toBe(500000);
+    expect(body.rate.cpmTiers).toEqual([{ views: 500000, ratePerUnit: 1.5 }]);
+  });
+});
+
 describe("GET /api/brand/creators/[id]/videos — Mark Irrelevant", () => {
   it("a marked-irrelevant video STAYS listed but pays $0 (composes with excluded)", async () => {
     mocks.prisma.platformPost.findMany.mockResolvedValue([

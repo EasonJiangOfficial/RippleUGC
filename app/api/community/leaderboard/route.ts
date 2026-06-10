@@ -7,12 +7,16 @@
  *
  * Returns a bare `CommunityLeaderboardEntry[]` so the shared
  * `components/brand/Leaderboard.tsx` can consume it via its `apiPath` prop.
+ * The TOP rows additionally carry per-platform @handles (`accounts`) for the
+ * top-5 card leaderboard — community-scoped (all the member's connected
+ * accounts, never another member's), no emails, no money.
  * Money-free by type. Guarded by `requireCommunityLeader()`. An invalid
  * `window` value is a 400. See docs/plans/community-feature.md.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireCommunityLeader } from "@/lib/community/auth";
+import { attachLeaderboardAccounts } from "@/lib/community/dashboard/leaderboard-accounts";
 import {
   getCommunityMemberIds,
   aggregateMembers,
@@ -41,5 +45,9 @@ export async function GET(req: NextRequest) {
   }
 
   const rows = await aggregateMembers(memberIds, parsed.data, leader.communityId);
-  return NextResponse.json(rankLeaderboard(rows));
+  // Attach per-platform @handles to the top rows (card leaderboard payload).
+  // No brand pin: the community lens spans ALL a member's campaigns.
+  return NextResponse.json(
+    await attachLeaderboardAccounts(rankLeaderboard(rows)),
+  );
 }

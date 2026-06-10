@@ -6,10 +6,22 @@
  * actual platform members (Instagram / TikTok / YouTube) — never a
  * hardcoded 2-platform list.
  */
+import { toNum } from "@/lib/money";
+import { computeCpmPay, type CpmTier } from "@/lib/pay-cpm";
 
 export interface ViewBonusTier {
   views: number;
   bonus: number;
+}
+
+export type { CpmTier } from "@/lib/pay-cpm";
+
+/** The CPM component of a campaign rate (lib/pay-cpm.ts semantics). */
+export interface CpmConfig {
+  cpmRate: number | null;
+  cpmViewUnit: number;
+  cpmCapViews: number | null;
+  cpmTiers: CpmTier[];
 }
 
 /** How a matched bonus tier combines with base pay. */
@@ -46,6 +58,11 @@ export function viewsByPlatform(
  * aggregate across platforms) so a video is rewarded for its best
  * performing platform. `perPlatformViews` should come from
  * `Object.values(viewsByPlatform(posts))`.
+ *
+ * The optional CPM component (lib/pay-cpm.ts) is computed on the same best
+ * single-platform views and rides ON TOP of the base/bonus combination in
+ * both modes — REPLACE only ever compares the bonus against BASE pay, so a
+ * bonus never erases CPM earnings.
  */
 export function calcPay(
   perPlatformViews: ReadonlyArray<number>,
@@ -53,7 +70,8 @@ export function calcPay(
   tiers: ReadonlyArray<ViewBonusTier>,
   bonusMode: BonusMode = "REPLACE",
   basePayMinViews: number = 0,
-): { pay: number; tier: ViewBonusTier | null } {
+  cpm?: CpmConfig,
+): { pay: number; tier: ViewBonusTier | null; cpmPay: number } {
   const bestViews = Math.max(0, ...perPlatformViews);
   // Base pay requires minimum views (0 = no minimum).
   const basePay =
@@ -65,10 +83,22 @@ export function calcPay(
       matchedTier = tier;
     }
   }
-  const pay = matchedTier
+  // CPM is NOT gated by min-views (it already scales with views). Decimal
+  // math inside computeCpmPay; collapsed at this display boundary.
+  const cpmPay = cpm
+    ? toNum(
+        computeCpmPay(bestViews, {
+          ratePerUnit: cpm.cpmRate,
+          viewUnit: cpm.cpmViewUnit,
+          capViews: cpm.cpmCapViews,
+          tiers: cpm.cpmTiers,
+        }),
+      )
+    : 0;
+  const baseAndBonus = matchedTier
     ? bonusMode === "ADD"
       ? basePay + matchedTier.bonus
       : Math.max(basePay, matchedTier.bonus)
     : basePay;
-  return { pay, tier: matchedTier };
+  return { pay: baseAndBonus + cpmPay, tier: matchedTier, cpmPay };
 }

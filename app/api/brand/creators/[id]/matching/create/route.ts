@@ -50,6 +50,9 @@ const schema = z.object({
 /** Thrown inside the create transaction to surface a 409 to the caller. */
 class ConflictError extends Error {}
 
+/** Thrown when a flag landed under the lock (concurrent mark) — a 400. */
+class FlaggedError extends Error {}
+
 type Params = { params: Promise<{ id: string }> };
 
 export async function POST(req: NextRequest, { params }: Params) {
@@ -197,6 +200,25 @@ export async function POST(req: NextRequest, { params }: Params) {
   let group;
   try {
     group = await prisma.$transaction(async (tx) => {
+      // Lock the candidate rows (sorted — stable order avoids deadlocks with
+      // a concurrent create over an overlapping set) and re-check the
+      // irrelevant flags UNDER the lock: the pre-check above runs before this
+      // transaction, and a concurrent mark-irrelevant takes these same row
+      // locks via its updateMany — so whichever side commits first, the other
+      // sees it (flagged → 400 here; created → the mark re-resolves the new
+      // group and flags every member).
+      const lockedIds = [...body.platformPostIds].sort();
+      const lockedRows = await tx.$queryRaw<
+        { id: string; markedIrrelevantAt: Date | null }[]
+      >`
+        SELECT "id", "markedIrrelevantAt" FROM "PlatformPost"
+        WHERE "id" = ANY(${lockedIds}) ORDER BY "id" FOR UPDATE
+      `;
+      if (lockedRows.some((r) => r.markedIrrelevantAt != null)) {
+        throw new FlaggedError(
+          "One or more posts are marked irrelevant — undo the flag before matching",
+        );
+      }
       const claimed = await tx.unifiedVideoLink.findMany({
         where: { platformPostId: { in: body.platformPostIds } },
         select: { id: true },
@@ -236,6 +258,9 @@ export async function POST(req: NextRequest, { params }: Params) {
   } catch (err) {
     if (err instanceof ConflictError) {
       return NextResponse.json({ error: err.message }, { status: 409 });
+    }
+    if (err instanceof FlaggedError) {
+      return NextResponse.json({ error: err.message }, { status: 400 });
     }
     // Lost race on UnifiedVideoLink.platformPostId AFTER the in-tx re-check:
     // the unique constraint is the final arbiter — surface the promised 409,

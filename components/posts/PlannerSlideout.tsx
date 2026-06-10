@@ -187,7 +187,9 @@ interface ExistingPost {
     igTrialReelType: IgTrialReelType | null;
   }>;
   totalViews: number;
-  revenue: { base: number; bonus: number; total: number } | null;
+  // `cpm` is the per-video CPM component folded into `total` (optional so
+  // older cached payloads still typecheck).
+  revenue: { base: number; bonus: number; cpm?: number; total: number } | null;
   logs: Array<{ id: string; level: string; message: string; createdAt: string }>;
   // Reference-video link fields — returned by GET /api/posts/[id] so a
   // pre-existing reference renders the moment the slideout reopens, not just
@@ -1794,7 +1796,15 @@ export function PlannerSlideout({
               <DollarSign className="w-4 h-4 text-emerald-400" />
               <span className="text-xs font-semibold text-themed">Revenue</span>
             </div>
-            <div className="grid grid-cols-3 gap-2 text-center">
+            {/* CPM column renders only when the deal has a CPM component, so
+                Base + Bonus (+ CPM) always sum to the Total shown. */}
+            <div
+              className={`grid gap-2 text-center ${
+                (existingPost.revenue.cpm ?? 0) > 0
+                  ? "grid-cols-4"
+                  : "grid-cols-3"
+              }`}
+            >
               <div>
                 <p className="text-[10px] text-themed-dim">Base</p>
                 <p className="text-sm font-bold text-themed">{fmtMoney(existingPost.revenue.base)}</p>
@@ -1803,6 +1813,12 @@ export function PlannerSlideout({
                 <p className="text-[10px] text-themed-dim">Bonus</p>
                 <p className="text-sm font-bold text-emerald-400">{fmtMoney(existingPost.revenue.bonus)}</p>
               </div>
+              {(existingPost.revenue.cpm ?? 0) > 0 && (
+                <div>
+                  <p className="text-[10px] text-themed-dim">CPM</p>
+                  <p className="text-sm font-bold text-emerald-400">{fmtMoney(existingPost.revenue.cpm ?? 0)}</p>
+                </div>
+              )}
               <div>
                 <p className="text-[10px] text-themed-dim">Total</p>
                 <p className="text-sm font-bold text-emerald-500">{fmtMoney(existingPost.revenue.total)}</p>
