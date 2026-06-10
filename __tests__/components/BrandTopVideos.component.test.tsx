@@ -588,6 +588,39 @@ describe("BrandTopVideos · sort toggle (Views ↓ / Newest ↓)", () => {
     expect(await findCaption("p1")).toBeInTheDocument();
   });
 
+  it("the sort toggle is DISABLED while the custom range is missing a date (no label drift)", async () => {
+    const fetcher = vi.fn<FetchTopVideos>(async ({ sort }) =>
+      page([video(`${sort}-1`)], null, 1),
+    );
+    render(
+      <BrandTopVideos initialVideos={[video("baked-a")]} fetchTopVideos={fetcher} />,
+    );
+    // Custom tab without dates: the refetch effect early-returns, so the sort
+    // toggle must be inert — otherwise it flips the "Newest posts" label while
+    // the grid keeps the prior range's views ranking.
+    fireEvent.click(screen.getByText("Custom"));
+    const newest = screen.getByText("Newest ↓");
+    expect(newest).toBeDisabled();
+    fireEvent.click(newest);
+    expect(newest).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByText(/Most-viewed posts/)).toBeInTheDocument();
+    expect(fetcher).not.toHaveBeenCalled();
+
+    // Both dates set → fetch fires and the toggle re-enables.
+    fireEvent.change(screen.getByLabelText("Custom range start"), {
+      target: { value: "2026-01-01" },
+    });
+    fireEvent.change(screen.getByLabelText("Custom range end"), {
+      target: { value: "2026-01-31" },
+    });
+    await waitFor(() =>
+      expect(fetcher).toHaveBeenCalledWith(
+        expect.objectContaining({ range: "custom", sort: "views" }),
+      ),
+    );
+    await waitFor(() => expect(screen.getByText("Newest ↓")).toBeEnabled());
+  });
+
   it("a parent seed reconcile resets the sort to the default Views", async () => {
     const fetcher = vi.fn<FetchTopVideos>(async ({ sort }) =>
       page([video(`${sort}-1`)], null, 1),

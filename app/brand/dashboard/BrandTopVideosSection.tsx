@@ -123,6 +123,7 @@ function SortTabs({ value, onChange, disabled }: SortTabsProps) {
           key={t.value}
           type="button"
           aria-pressed={value === t.value}
+          disabled={disabled}
           onClick={() => onChange(t.value)}
           className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
             value === t.value
@@ -351,7 +352,14 @@ export function BrandTopVideos({ initialVideos, fetchTopVideos }: BrandTopVideos
         // both controls side by side without wrapping awkwardly.
         <div className="flex flex-col items-end gap-1.5">
           <RangeTabs value={range} onChange={setRange} disabled={isLoading} />
-          <SortTabs value={sort} onChange={setSort} disabled={isLoading} />
+          {/* Sort stays disabled while custom is missing a date — the refetch
+              effect early-returns then, so a toggle would only flip the label
+              while the grid kept the prior range's views ranking. */}
+          <SortTabs
+            value={sort}
+            onChange={setSort}
+            disabled={isLoading || (range === "custom" && !customReady)}
+          />
         </div>
       }
     >
