@@ -212,13 +212,40 @@ export async function POST(
           where: { userId: userId!, OR: pairs },
         });
       }
-      return tx.unifiedVideoLink.create({
+      const created = await tx.unifiedVideoLink.create({
         data: {
           unifiedVideoId: id,
           platformPostId: body.platformPostId,
           manualOverride: true,
         },
       });
+      // "Mark Irrelevant" propagation (brand lens): the flag is group-wide —
+      // if the incoming post OR any current member is flagged, the WHOLE
+      // resulting group must end up flagged, or its unflagged platforms keep
+      // counting in brand-scoped stats (mixed group). Creators can't SEE the
+      // flag, so unlike the brand matching routes (which 400 — the brand can
+      // undo first) we never block here: the newcomer inherits the group's
+      // state (or spreads its own). The ORIGINAL stamp (earliest at/by) is
+      // preserved as the audit source.
+      const groupIds = [
+        body.platformPostId,
+        ...currentLinks.map((l) => l.platformPostId),
+      ];
+      const earliestFlag = await tx.platformPost.findFirst({
+        where: { id: { in: groupIds }, markedIrrelevantAt: { not: null } },
+        select: { markedIrrelevantAt: true, markedIrrelevantBy: true },
+        orderBy: { markedIrrelevantAt: "asc" },
+      });
+      if (earliestFlag) {
+        await tx.platformPost.updateMany({
+          where: { id: { in: groupIds }, markedIrrelevantAt: null },
+          data: {
+            markedIrrelevantAt: earliestFlag.markedIrrelevantAt,
+            markedIrrelevantBy: earliestFlag.markedIrrelevantBy,
+          },
+        });
+      }
+      return created;
     });
   } catch (err) {
     if (err instanceof LinkConflict) {

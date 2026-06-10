@@ -31,6 +31,9 @@ interface PostRow {
   platform: Platform;
   userId: string;
   linked: boolean;
+  /** "Mark Irrelevant" stamp (brand lens) — drives group-wide propagation. */
+  markedIrrelevantAt?: Date | null;
+  markedIrrelevantBy?: string | null;
 }
 
 const store = vi.hoisted(() => ({
@@ -42,6 +45,8 @@ const store = vi.hoisted(() => ({
   // any of these between the added post and the group's members, instead of
   // being blocked by them.
   exclusions: [] as { a: string; b: string }[],
+  /** Captured irrelevant-flag propagation writes (tx platformPost.updateMany). */
+  flagWrites: [] as { where: unknown; data: unknown }[],
 }));
 
 function keyOf(a: string, b: string): string {
@@ -153,6 +158,32 @@ vi.mock("@/lib/prisma", () => {
         create: prisma.unifiedVideoLink.create,
       },
       matchExclusion: { deleteMany: prisma.matchExclusion.deleteMany },
+      // The irrelevant-flag propagation reads the earliest stamp among the
+      // group + newcomer, then stamps the still-clean rows.
+      platformPost: {
+        findFirst: async ({ where }: any) => {
+          const flagged = store.posts
+            .filter(
+              (x) =>
+                where.id.in.includes(x.id) && x.markedIrrelevantAt != null,
+            )
+            .sort(
+              (a, b) =>
+                a.markedIrrelevantAt!.getTime() -
+                b.markedIrrelevantAt!.getTime(),
+            );
+          return flagged.length > 0
+            ? {
+                markedIrrelevantAt: flagged[0].markedIrrelevantAt,
+                markedIrrelevantBy: flagged[0].markedIrrelevantBy ?? null,
+              }
+            : null;
+        },
+        updateMany: async ({ where, data }: any) => {
+          store.flagWrites.push({ where, data });
+          return { count: where.id.in.length };
+        },
+      },
     });
   return { prisma };
 });
@@ -176,6 +207,7 @@ function resetStore() {
   store.sessionUserId = "user-1";
   store.createdLinks = [];
   store.exclusions = [];
+  store.flagWrites = [];
 }
 
 beforeEach(resetStore);
@@ -357,5 +389,88 @@ describe("POST /api/unified-videos/[id]/link", () => {
     ]);
     // other1↔other2 was untouched.
     expect(store.exclusions).toEqual([{ a: "other1", b: "other2" }]);
+  });
+});
+
+describe("POST /api/unified-videos/[id]/link — Mark Irrelevant propagation", () => {
+  // The flag is GROUP-WIDE (brand lens). Creators can't see it, so the
+  // creator route never blocks (unlike the brand matching routes' 400) —
+  // joining propagates the earliest stamp so brand-scoped stats can never
+  // see a mixed group.
+  it("a clean post joining a group with a FLAGGED member inherits the flag (201, no block)", async () => {
+    const at = new Date("2026-06-01T00:00:00Z");
+    store.uvs = [
+      {
+        id: "uv1",
+        userId: "user-1",
+        linkPlatforms: ["INSTAGRAM"],
+        linkPostIds: ["ig1"],
+      },
+    ];
+    store.posts = [
+      {
+        id: "ig1",
+        platform: "INSTAGRAM",
+        userId: "user-1",
+        linked: true,
+        markedIrrelevantAt: at,
+        markedIrrelevantBy: "brand-1",
+      },
+      { id: "tt1", platform: "TIKTOK", userId: "user-1", linked: false },
+    ];
+    const res = await POST(makeReq({ platformPostId: "tt1" }), ctx("uv1"));
+    expect(res.status).toBe(201);
+    expect(store.flagWrites).toHaveLength(1);
+    expect(store.flagWrites[0]).toMatchObject({
+      where: { id: { in: ["tt1", "ig1"] }, markedIrrelevantAt: null },
+      data: { markedIrrelevantAt: at, markedIrrelevantBy: "brand-1" },
+    });
+  });
+
+  it("a FLAGGED post joining a clean group spreads its flag to the members", async () => {
+    const at = new Date("2026-06-02T00:00:00Z");
+    store.uvs = [
+      {
+        id: "uv1",
+        userId: "user-1",
+        linkPlatforms: ["INSTAGRAM"],
+        linkPostIds: ["ig1"],
+      },
+    ];
+    store.posts = [
+      { id: "ig1", platform: "INSTAGRAM", userId: "user-1", linked: true },
+      {
+        id: "tt1",
+        platform: "TIKTOK",
+        userId: "user-1",
+        linked: false,
+        markedIrrelevantAt: at,
+        markedIrrelevantBy: "brand-1",
+      },
+    ];
+    const res = await POST(makeReq({ platformPostId: "tt1" }), ctx("uv1"));
+    expect(res.status).toBe(201);
+    expect(store.flagWrites).toHaveLength(1);
+    expect(store.flagWrites[0]).toMatchObject({
+      data: { markedIrrelevantAt: at, markedIrrelevantBy: "brand-1" },
+    });
+  });
+
+  it("clean + clean → no flag writes", async () => {
+    store.uvs = [
+      {
+        id: "uv1",
+        userId: "user-1",
+        linkPlatforms: ["INSTAGRAM"],
+        linkPostIds: ["ig1"],
+      },
+    ];
+    store.posts = [
+      { id: "ig1", platform: "INSTAGRAM", userId: "user-1", linked: true },
+      { id: "tt1", platform: "TIKTOK", userId: "user-1", linked: false },
+    ];
+    const res = await POST(makeReq({ platformPostId: "tt1" }), ctx("uv1"));
+    expect(res.status).toBe(201);
+    expect(store.flagWrites).toHaveLength(0);
   });
 });

@@ -199,7 +199,7 @@ export async function POST(req: NextRequest) {
           },
         });
       }
-      return tx.unifiedVideo.create({
+      const created = await tx.unifiedVideo.create({
         data: {
           userId,
           links: {
@@ -211,6 +211,34 @@ export async function POST(req: NextRequest) {
         },
         include: { links: true },
       });
+      // "Mark Irrelevant" propagation (brand lens): the flag is group-wide —
+      // if ANY of the grouped posts is flagged, the whole new group must be
+      // flagged, or its unflagged platforms keep counting in brand-scoped
+      // stats (mixed group). Creators can't SEE the flag, so unlike the brand
+      // matching routes (which 400 — the brand can undo first) we never block
+      // here: the clean members inherit the flag. The ORIGINAL stamp
+      // (earliest at/by) is preserved as the audit source.
+      const earliestFlag = await tx.platformPost.findFirst({
+        where: {
+          id: { in: body.platformPostIds },
+          markedIrrelevantAt: { not: null },
+        },
+        select: { markedIrrelevantAt: true, markedIrrelevantBy: true },
+        orderBy: { markedIrrelevantAt: "asc" },
+      });
+      if (earliestFlag) {
+        await tx.platformPost.updateMany({
+          where: {
+            id: { in: body.platformPostIds },
+            markedIrrelevantAt: null,
+          },
+          data: {
+            markedIrrelevantAt: earliestFlag.markedIrrelevantAt,
+            markedIrrelevantBy: earliestFlag.markedIrrelevantBy,
+          },
+        });
+      }
+      return created;
     });
   } catch (err) {
     if (err instanceof ConflictError) {

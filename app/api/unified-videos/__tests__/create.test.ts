@@ -32,6 +32,9 @@ interface PostRow {
   userId: string;
   campaignId: string | null;
   linked: boolean;
+  /** "Mark Irrelevant" stamp (brand lens) — drives group-wide propagation. */
+  markedIrrelevantAt?: Date | null;
+  markedIrrelevantBy?: string | null;
 }
 
 const store = vi.hoisted(() => ({
@@ -45,6 +48,8 @@ const store = vi.hoisted(() => ({
   // Post ids claimed by a group at transaction time — simulates a
   // concurrent link/match that grabbed a post after the pre-checks.
   txClaimedPostIds: [] as string[],
+  /** Captured irrelevant-flag propagation writes (tx platformPost.updateMany). */
+  flagWrites: [] as { where: unknown; data: unknown }[],
   createdGroups: [] as {
     userId: string;
     postIds: string[];
@@ -114,6 +119,32 @@ vi.mock("@/lib/prisma", () => {
             return { count: before - store.exclusions.length };
           },
         },
+        // The irrelevant-flag propagation reads the earliest stamp among
+        // the grouped posts, then stamps the still-clean rows.
+        platformPost: {
+          findFirst: async ({ where }: any) => {
+            const flagged = store.posts
+              .filter(
+                (x) =>
+                  where.id.in.includes(x.id) && x.markedIrrelevantAt != null,
+              )
+              .sort(
+                (a, b) =>
+                  a.markedIrrelevantAt!.getTime() -
+                  b.markedIrrelevantAt!.getTime(),
+              );
+            return flagged.length > 0
+              ? {
+                  markedIrrelevantAt: flagged[0].markedIrrelevantAt,
+                  markedIrrelevantBy: flagged[0].markedIrrelevantBy ?? null,
+                }
+              : null;
+          },
+          updateMany: async ({ where, data }: any) => {
+            store.flagWrites.push({ where, data });
+            return { count: where.id.in.length };
+          },
+        },
         unifiedVideo: {
           create: async ({ data }: any) => {
             const id = `uv-${++store.seq}`;
@@ -149,6 +180,7 @@ function resetStore() {
   store.sessionUserId = "user-1";
   store.rateAllowed = true;
   store.exclusions = [];
+  store.flagWrites = [];
   store.txClaimedPostIds = [];
   store.createdGroups = [];
   store.seq = 0;
@@ -431,5 +463,45 @@ describe("POST /api/unified-videos/create", () => {
     const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }));
     expect(res.status).toBe(409);
     expect(store.createdGroups).toHaveLength(0);
+  });
+});
+
+describe("POST /api/unified-videos/create — Mark Irrelevant propagation", () => {
+  // The flag is GROUP-WIDE (brand lens). Creators can't see it, so the
+  // creator route never blocks (unlike the brand matching routes' 400) —
+  // grouping propagates the earliest stamp so brand-scoped stats can never
+  // see a mixed group.
+  it("grouping a FLAGGED post with a clean one stamps the clean member (201)", async () => {
+    const at = new Date("2026-06-01T00:00:00Z");
+    store.posts = [
+      {
+        id: "ig",
+        platform: "INSTAGRAM",
+        userId: "user-1",
+        campaignId: "c1",
+        linked: false,
+        markedIrrelevantAt: at,
+        markedIrrelevantBy: "brand-1",
+      },
+      { id: "tt", platform: "TIKTOK", userId: "user-1", campaignId: "c1", linked: false },
+    ];
+    const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }));
+    expect(res.status).toBe(201);
+    expect(store.createdGroups).toHaveLength(1);
+    expect(store.flagWrites).toHaveLength(1);
+    expect(store.flagWrites[0]).toMatchObject({
+      where: { id: { in: ["ig", "tt"] }, markedIrrelevantAt: null },
+      data: { markedIrrelevantAt: at, markedIrrelevantBy: "brand-1" },
+    });
+  });
+
+  it("grouping clean posts writes no flags", async () => {
+    store.posts = [
+      { id: "ig", platform: "INSTAGRAM", userId: "user-1", campaignId: "c1", linked: false },
+      { id: "tt", platform: "TIKTOK", userId: "user-1", campaignId: "c1", linked: false },
+    ];
+    const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }));
+    expect(res.status).toBe(201);
+    expect(store.flagWrites).toHaveLength(0);
   });
 });
