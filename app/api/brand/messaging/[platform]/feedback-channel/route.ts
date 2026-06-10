@@ -1,0 +1,128 @@
+/**
+ * Shared feedback channel — brand-only (Auto Feedback).
+ *
+ *   GET /api/brand/messaging/[platform]/feedback-channel
+ *         → { connected, feedbackChannelId, feedbackChannelName }
+ *   PUT /api/brand/messaging/[platform]/feedback-channel
+ *         body { channelId, channelName? }   → set the shared channel
+ *         body { channelId: null }           → turn community posting off
+ *
+ * When set, every rejection WITH a reason also posts a bot message to this
+ * channel (lib/messaging/feedback.ts) so the whole campaign community can
+ * learn from the brand's feedback. Off (null) by default.
+ *
+ * Authorization (IDOR-safe, R4): brand owner / team member ONLY
+ * (requireBrandSession). A creator gets 403. The connection is resolved via
+ * the brand's OWN master campaign — request data can never pick the target
+ * brand or another brand's connection.
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { requireBrandSession } from "@/lib/brand-auth";
+
+type Platform = "DISCORD" | "SLACK";
+
+function parsePlatform(raw: string): Platform | null {
+  const upper = raw.toUpperCase();
+  return upper === "DISCORD" || upper === "SLACK" ? (upper as Platform) : null;
+}
+
+/** Resolve the brand's connection for a platform (id + current value). */
+async function resolveConnection(brandId: string, platform: Platform) {
+  return prisma.campaignMessaging.findFirst({
+    where: { platform, campaign: { brandId, userId: brandId } },
+    select: { id: true, feedbackChannelId: true, feedbackChannelName: true },
+  });
+}
+
+export async function GET(
+  _req: NextRequest,
+  { params }: { params: Promise<{ platform: string }> },
+): Promise<NextResponse> {
+  const { brandId, error } = await requireBrandSession();
+  if (error) return error;
+
+  const { platform: rawPlatform } = await params;
+  const platform = parsePlatform(rawPlatform);
+  if (!platform) {
+    return NextResponse.json({ error: "Unknown platform" }, { status: 400 });
+  }
+
+  const connection = await resolveConnection(brandId, platform);
+  if (!connection) {
+    return NextResponse.json({
+      connected: false,
+      feedbackChannelId: null,
+      feedbackChannelName: null,
+    });
+  }
+  return NextResponse.json({
+    connected: true,
+    feedbackChannelId: connection.feedbackChannelId,
+    feedbackChannelName: connection.feedbackChannelName,
+  });
+}
+
+export async function PUT(
+  req: NextRequest,
+  { params }: { params: Promise<{ platform: string }> },
+): Promise<NextResponse> {
+  const { brandId, error } = await requireBrandSession();
+  if (error) return error;
+
+  const { platform: rawPlatform } = await params;
+  const platform = parsePlatform(rawPlatform);
+  if (!platform) {
+    return NextResponse.json({ error: "Unknown platform" }, { status: 400 });
+  }
+
+  // Boundary validation: channelId must be a non-empty string (set) or null
+  // (clear). channelName is an optional display label.
+  const body = (await req.json().catch(() => null)) as {
+    channelId?: unknown;
+    channelName?: unknown;
+  } | null;
+  if (!body || typeof body !== "object" || !("channelId" in body)) {
+    return NextResponse.json(
+      { error: "channelId is required (string to set, null to turn off)" },
+      { status: 400 },
+    );
+  }
+  const rawChannelId = body.channelId;
+  if (
+    rawChannelId !== null &&
+    (typeof rawChannelId !== "string" || rawChannelId.trim().length === 0)
+  ) {
+    return NextResponse.json(
+      { error: "channelId must be a non-empty string or null" },
+      { status: 400 },
+    );
+  }
+  const channelId = rawChannelId === null ? null : rawChannelId.trim();
+  const channelName =
+    channelId !== null && typeof body.channelName === "string"
+      ? body.channelName
+      : null;
+
+  const connection = await resolveConnection(brandId, platform);
+  if (!connection) {
+    return NextResponse.json(
+      { error: `No ${platform} workspace connected` },
+      { status: 404 },
+    );
+  }
+
+  await prisma.campaignMessaging.update({
+    where: { id: connection.id },
+    data: {
+      feedbackChannelId: channelId,
+      feedbackChannelName: channelId === null ? null : channelName,
+    },
+  });
+
+  return NextResponse.json({
+    ok: true,
+    feedbackChannelId: channelId,
+    feedbackChannelName: channelId === null ? null : channelName,
+  });
+}

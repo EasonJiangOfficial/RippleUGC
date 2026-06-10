@@ -25,6 +25,7 @@ import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { ChannelMappingTable } from "@/components/brand/messaging/ChannelMappingTable";
 import { DiscordManualSetup } from "@/components/brand/messaging/DiscordManualSetup";
+import { SharedFeedbackChannelPicker } from "@/components/brand/messaging/SharedFeedbackChannelPicker";
 import {
   type AvailableChannel,
   type AvailableChannelsResponse,
@@ -69,12 +70,19 @@ export function MessagingIntegrationCard({
   const [mappings, setMappings] = useState<readonly ChannelMapping[]>([]);
   const [channels, setChannels] = useState<readonly AvailableChannel[]>([]);
   const [channelsPending, setChannelsPending] = useState(false);
+  const [feedbackChannelId, setFeedbackChannelId] = useState<string | null>(null);
+  const [feedbackChannelName, setFeedbackChannelName] = useState<string | null>(
+    null,
+  );
 
   const load = useCallback(async () => {
     try {
-      const [chRes, availRes] = await Promise.all([
+      const [chRes, availRes, feedbackRes] = await Promise.all([
         fetch(`/api/brand/messaging/${slug}/channels`, { cache: "no-store" }),
         fetch(`/api/brand/messaging/${slug}/available-channels`, {
+          cache: "no-store",
+        }),
+        fetch(`/api/brand/messaging/${slug}/feedback-channel`, {
           cache: "no-store",
         }),
       ]);
@@ -97,6 +105,16 @@ export function MessagingIntegrationCard({
       const liveChannels = avail?.channels ?? [];
       setChannels(liveChannels);
       setChannelsPending(liveChannels.length === 0);
+      // Shared feedback channel (optional, off by default). A failed read just
+      // leaves the picker at "Off" — degrades like the other loads.
+      if (feedbackRes.ok) {
+        const feedback = (await feedbackRes.json().catch(() => null)) as {
+          feedbackChannelId?: string | null;
+          feedbackChannelName?: string | null;
+        } | null;
+        setFeedbackChannelId(feedback?.feedbackChannelId ?? null);
+        setFeedbackChannelName(feedback?.feedbackChannelName ?? null);
+      }
     } catch {
       // Surface nothing destructive — a failed load just renders the connect CTA.
     } finally {
@@ -158,6 +176,22 @@ export function MessagingIntegrationCard({
             channels={channels}
             mappings={mappings}
             pending={channelsPending}
+            onChanged={load}
+          />
+        </div>
+      )}
+
+      {!loading && connected && (
+        <div className="mt-5 pt-5 border-t border-themed">
+          <p className="text-xs uppercase tracking-wider text-themed-dim mb-3">
+            Shared feedback channel
+          </p>
+          <SharedFeedbackChannelPicker
+            platform={platform}
+            channels={channels}
+            pending={channelsPending}
+            feedbackChannelId={feedbackChannelId}
+            feedbackChannelName={feedbackChannelName}
             onChanged={load}
           />
         </div>

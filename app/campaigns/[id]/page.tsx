@@ -22,6 +22,7 @@ import { PayoutInfoCard } from "@/components/creator/PayoutInfoCard";
 import { CampaignIncomeOutlook } from "@/components/creator/CampaignIncomeOutlook";
 import { CampaignLeaderboard } from "@/components/campaigns/CampaignLeaderboard";
 import { CampaignCreatorLeaderboard } from "@/components/campaigns/CampaignCreatorLeaderboard";
+import { CampaignFeedbackFeed } from "@/components/campaigns/CampaignFeedbackFeed";
 import { CampaignAnalyticsSection } from "@/components/campaigns/analytics/CampaignAnalyticsSection";
 
 import { FacebookIcon } from "@/components/ui/PlatformIcon";
@@ -2556,6 +2557,13 @@ export default function CampaignDetailPage() {
       {campaign.brandId && (
         <CampaignCreatorLeaderboard campaignId={campaign.id} />
       )}
+
+      {/* Campaign-wide brand feedback feed — recent rejection feedback across
+          the WHOLE campaign so any member can learn from peer feedback. The
+          API is member-guarded (owner / brand / BrandMembership) and money-
+          and email-free. The post owner's own experience (decision email +
+          the card on their post page) is unchanged. Additive. */}
+      {campaign.brandId && <CampaignFeedbackFeed campaignId={campaign.id} />}
 
       {/* Campaign analytics — community-member-view-style analytics scoped to
           THIS brand-sponsored campaign's cohort (hero KPIs incl. YOUR earnings
