@@ -95,9 +95,19 @@ export default function AdminManageTab({
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => onLoginAs(b.id)}
-                  disabled={loginAsId !== null}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-blue-400/80 hover:text-blue-400 hover:bg-blue-500/10 text-xs font-medium transition-colors disabled:opacity-50"
-                  title={`Log in as this ${community ? "community" : "brand"} (full impersonation — audited)`}
+                  disabled={
+                    loginAsId !== null ||
+                    b.adminRole === "ADMIN" ||
+                    b.id === currentUserId
+                  }
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-blue-400/80 hover:text-blue-400 hover:bg-blue-500/10 text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  title={
+                    b.id === currentUserId
+                      ? "This is your own account"
+                      : b.adminRole === "ADMIN"
+                        ? "Admins cannot impersonate other admins"
+                        : `Log in as this ${community ? "community" : "brand"} (full impersonation — audited)`
+                  }
                 >
                   {loginAsId === b.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <LogIn className="w-3.5 h-3.5" />}
                   Log in as

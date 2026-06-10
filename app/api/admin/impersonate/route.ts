@@ -29,7 +29,11 @@ import {
   guardAdminImpersonation,
   startAdminImpersonation,
 } from "@/lib/admin/impersonation";
-import { IMPERSONATION_COOKIE } from "@/lib/community/cookie";
+import {
+  IMPERSONATION_COOKIE,
+  verifyImpersonationToken,
+} from "@/lib/community/cookie";
+import { validateImpersonationClaimForSession } from "@/lib/community/impersonation";
 
 const bodySchema = z.object({
   userId: z.string().min(1, "userId is required"),
@@ -44,14 +48,25 @@ export async function POST(req: NextRequest) {
   const nested = await guardAdminImpersonation();
   if (nested) return nested;
 
-  // No nesting (community "View as" → admin act-as): middleware already
-  // rejects every non-GET while rc_impersonate is present; keep an in-process
-  // guard too so the invariant holds even for callers that bypass middleware.
-  if (req.cookies.has(IMPERSONATION_COOKIE)) {
-    return NextResponse.json(
-      { error: "Exit the current View-as session before logging in as another account" },
-      { status: 403 },
+  // No nesting (community "View as" → admin act-as): block only when the
+  // View-as claim is actually LIVE — signature valid, bound to this login,
+  // audit row unrevoked. A leftover rc_impersonate cookie from an exited or
+  // expired session must NOT lock the admin out of act-as until it ages out
+  // (mere presence used to 403 here). Middleware still rejects every non-GET
+  // while a LIVE rc_impersonate validates, so the invariant holds.
+  const rawViewAs = req.cookies.get(IMPERSONATION_COOKIE)?.value;
+  if (rawViewAs) {
+    const viewAsClaim = await verifyImpersonationToken(rawViewAs);
+    const liveViewAs = await validateImpersonationClaimForSession(
+      adminId!,
+      viewAsClaim,
     );
+    if (liveViewAs) {
+      return NextResponse.json(
+        { error: "Exit the current View-as session before logging in as another account" },
+        { status: 403 },
+      );
+    }
   }
 
   let body: unknown;

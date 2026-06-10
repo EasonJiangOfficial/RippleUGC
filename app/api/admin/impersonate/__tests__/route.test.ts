@@ -19,6 +19,17 @@ import { NextRequest, NextResponse } from "next/server";
 const mockRequireAdmin = vi.hoisted(() => vi.fn());
 const mockGuard = vi.hoisted(() => vi.fn());
 const mockStart = vi.hoisted(() => vi.fn());
+const mockVerifyViewAs = vi.hoisted(() => vi.fn());
+const mockValidateViewAs = vi.hoisted(() => vi.fn());
+
+vi.mock("@/lib/community/cookie", () => ({
+  IMPERSONATION_COOKIE: "rc_impersonate",
+  verifyImpersonationToken: (raw: string) => mockVerifyViewAs(raw),
+}));
+vi.mock("@/lib/community/impersonation", () => ({
+  validateImpersonationClaimForSession: (orgId: string, claim: unknown) =>
+    mockValidateViewAs(orgId, claim),
+}));
 
 vi.mock("@/lib/admin-auth", () => ({
   requireAdmin: () => mockRequireAdmin(),
@@ -63,6 +74,9 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockRequireAdmin.mockResolvedValue({ userId: ADMIN, error: null });
   mockGuard.mockResolvedValue(null);
+  // Default: any rc_impersonate cookie is STALE (claim doesn't validate).
+  mockVerifyViewAs.mockResolvedValue(null);
+  mockValidateViewAs.mockResolvedValue(null);
 });
 
 describe("POST /api/admin/impersonate · auth", () => {
@@ -84,7 +98,11 @@ describe("POST /api/admin/impersonate · auth", () => {
     expect(mockStart).not.toHaveBeenCalled();
   });
 
-  it("blocks NESTING: a live community View-as cookie cannot start an act-as session", async () => {
+  it("blocks NESTING: a LIVE community View-as session cannot start an act-as session", async () => {
+    // The claim verifies AND validates against the live session — View-as is
+    // genuinely in progress, so act-as must be refused.
+    mockVerifyViewAs.mockResolvedValue({ leaderId: ADMIN, creatorId: "c-1" });
+    mockValidateViewAs.mockResolvedValue({ leaderId: ADMIN, creatorId: "c-1" });
     const res = await POST(
       req({ userId: TARGET }, "rc_impersonate=some.signed.token"),
     );
@@ -92,6 +110,26 @@ describe("POST /api/admin/impersonate · auth", () => {
     const body = await res.json();
     expect(body.error).toMatch(/view-as/i);
     expect(mockStart).not.toHaveBeenCalled();
+  });
+
+  it("a STALE rc_impersonate cookie does NOT block act-as (Bugbot: presence is not liveness)", async () => {
+    // Cookie present but the View-as session ended / token expired — the
+    // validator returns null, so the admin can start act-as without manually
+    // clearing the leftover cookie.
+    mockVerifyViewAs.mockResolvedValue({ leaderId: ADMIN, creatorId: "c-1" });
+    mockValidateViewAs.mockResolvedValue(null);
+    mockStart.mockResolvedValue({
+      claim: { sessionId: "s-1", adminId: ADMIN, targetUserId: TARGET },
+      cookie: { name: "admin_impersonation", value: "t", maxAge: 7200 },
+      redirect: "/dashboard",
+      target: { id: TARGET, name: "T", email: "t@x.com" },
+      error: null,
+    });
+    const res = await POST(
+      req({ userId: TARGET }, "rc_impersonate=stale.signed.token"),
+    );
+    expect(res.status).toBe(200);
+    expect(mockStart).toHaveBeenCalledWith(ADMIN, TARGET, null);
   });
 });
 
