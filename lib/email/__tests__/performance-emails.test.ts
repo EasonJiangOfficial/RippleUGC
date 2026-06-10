@@ -90,6 +90,27 @@ describe("isoWeekLabel", () => {
 });
 
 describe("buildCreatorPerformanceEmail", () => {
+  it("decline-only with flat or rising views does not claim a dip", () => {
+    // ENGAGEMENT_DECLINE / CADENCE_COLLAPSE / GOING_DORMANT can fire while
+    // views are flat or up; the framing must stay truthful.
+    const { subject, html } = buildCreatorPerformanceEmail(
+      performanceInput({
+        stats: {
+          recentViews: 1200,
+          priorViews: 1000,
+          recentVideos: 2,
+          priorVideos: 5,
+        },
+      }),
+    );
+    expect(subject).toBe(
+      "Your weekly performance check-in: one thing to tighten up",
+    );
+    expect(html).toContain("holding steady");
+    expect(html).not.toContain("dipped");
+    expect(html).toContain("+20%"); // the delta block stays honest too
+  });
+
   it("renders the encouraging subject, deltas, bars, and the video card", () => {
     const { subject, html } = buildCreatorPerformanceEmail(performanceInput());
     expect(subject).toBe(

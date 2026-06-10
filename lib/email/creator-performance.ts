@@ -257,12 +257,19 @@ export function buildCreatorPerformanceEmail(
   const hasWins = winTypes.length > 0;
   const hasDeclines = declineTypes.length > 0;
 
+  // Declines like ENGAGEMENT_DECLINE / CADENCE_COLLAPSE / GOING_DORMANT can
+  // fire while total views are flat or up, so the decline-only framing must
+  // not claim a views dip unless views actually dropped week over week.
+  const viewsDropped = input.stats.recentViews < input.stats.priorViews;
+
   const subject =
     hasWins && hasDeclines
       ? "Big wins this week, plus one thing to tighten up"
       : hasWins
         ? "You're on a roll: big wins this week"
-        : "Your weekly performance check-in: time to bounce back";
+        : viewsDropped
+          ? "Your weekly performance check-in: time to bounce back"
+          : "Your weekly performance check-in: one thing to tighten up";
 
   const heading =
     hasWins && hasDeclines
@@ -276,7 +283,9 @@ export function buildCreatorPerformanceEmail(
       ? `Hey ${greetingName}, you put real wins on the board this week, so let us start there. There is also one thing to tighten up, and it is a quick fix. Momentum first, polish second.`
       : hasWins
         ? `Hey ${greetingName}, what a week. Your numbers moved the right way, and that is no accident. Here is what is working, and exactly how to keep it rolling.`
-        : `Hey ${greetingName}, last week dipped a little, and that is completely normal. Here is the honest picture, plus exactly what to do next. Small adjustments this week can flip these numbers fast.`;
+        : viewsDropped
+          ? `Hey ${greetingName}, last week dipped a little, and that is completely normal. Here is the honest picture, plus exactly what to do next. Small adjustments this week can flip these numbers fast.`
+          : `Hey ${greetingName}, your views are holding steady, but one habit slipped a little this week. Here is the honest picture, plus exactly what to do next. A small adjustment now keeps your momentum safe.`;
 
   const inner = [
     emailEyebrow(),
