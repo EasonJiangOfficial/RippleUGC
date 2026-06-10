@@ -33,6 +33,13 @@ export async function GET(req: NextRequest) {
     where: {
       campaignId,
       status: "PUBLISHED",
+      // "Mark Irrelevant" (brand lens): a disowned video drops out of the
+      // brand leaderboard's videoCount/views. The flag propagates to every
+      // linked PlatformPost of the video, so "no target carries a flagged
+      // platform post" excludes the whole video.
+      targets: {
+        none: { platformPost: { markedIrrelevantAt: { not: null } } },
+      },
     },
     select: {
       userId: true,

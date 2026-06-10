@@ -33,6 +33,8 @@ interface PostRow {
   userId: string;
   campaignId: string | null;
   linked: boolean;
+  /** "Mark Irrelevant" flag — a flagged post can't join a NEW manual match. */
+  markedIrrelevantAt?: Date | null;
 }
 
 const BRAND_ID = "brand-1";
@@ -46,6 +48,7 @@ const store = vi.hoisted(() => ({
     userId: string;
     campaignId: string | null;
     linked: boolean;
+    markedIrrelevantAt?: Date | null;
   }[],
   // null → unauthenticated; role "BRAND" → owner; otherwise the
   // BrandTeamMember findMany lookup decides (teamRows).
@@ -55,6 +58,10 @@ const store = vi.hoisted(() => ({
   orgType: "BRAND" as string,
   isMember: true,
   rateAllowed: true,
+  // Ids whose irrelevant flag lands ONLY at transaction time — simulates a
+  // concurrent mark-irrelevant committing between the pre-check and the
+  // in-tx FOR UPDATE re-read (Bugbot race fix).
+  flagAtTxIds: [] as string[],
   // Exclusion rows: userId-scoped canonical pairs.
   exclusions: [] as { userId: string; a: string; b: string }[],
   txClaimedPostIds: [] as string[],
@@ -106,12 +113,25 @@ vi.mock("@/lib/prisma", () => {
           .map((p) => ({
             id: p.id,
             platform: p.platform,
+            markedIrrelevantAt: p.markedIrrelevantAt ?? null,
             connectedAccount: { userId: p.userId, campaignId: p.campaignId },
             unifiedVideoLink: p.linked ? { id: `link-${p.id}` } : null,
           })),
     },
     $transaction: async (fn: any) => {
       const tx = {
+        // The FOR UPDATE candidate-row lock + in-tx flag re-check (Bugbot
+        // race fix): serve the locked read from the same store so a flag
+        // set between the pre-check and the transaction is visible.
+        $queryRaw: async (_strings: TemplateStringsArray, ids: string[]) =>
+          store.posts
+            .filter((p) => ids.includes(p.id))
+            .map((p) => ({
+              id: p.id,
+              markedIrrelevantAt: store.flagAtTxIds.includes(p.id)
+                ? new Date("2026-06-10T00:00:00Z")
+                : (p.markedIrrelevantAt ?? null),
+            })),
         unifiedVideoLink: {
           findMany: async ({ where }: any) =>
             store.txClaimedPostIds
@@ -194,6 +214,7 @@ beforeEach(() => {
   store.isMember = true;
   store.rateAllowed = true;
   store.exclusions = [];
+  store.flagAtTxIds = [];
   store.txClaimedPostIds = [];
   store.txCreateThrowsP2002 = false;
   store.createdGroups = [];
@@ -348,6 +369,34 @@ describe("POST /api/brand/creators/[id]/matching/create — validation", () => {
     ];
     const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }), params());
     expect(res.status).toBe(409);
+    expect(store.createdGroups).toHaveLength(0);
+  });
+
+  it("returns 400 when a requested post is marked irrelevant (flag ≠ unmatch)", async () => {
+    // A brand-disowned ("Mark Irrelevant") post can't be pulled into a NEW
+    // manual match — undo the flag first. Existing groups keep their links.
+    store.posts = [
+      brandPost("ig", "INSTAGRAM"),
+      brandPost("tt", "TIKTOK", {
+        markedIrrelevantAt: new Date("2026-06-01T00:00:00Z"),
+      }),
+    ];
+    const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }), params());
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toContain("irrelevant");
+    expect(store.createdGroups).toHaveLength(0);
+  });
+
+  it("returns 400 when the flag lands UNDER the lock (concurrent mark race)", async () => {
+    // Pre-checks see clean posts; the in-tx FOR UPDATE re-read sees the flag
+    // a concurrent mark-irrelevant just committed — the create must abort.
+    store.posts = [brandPost("ig", "INSTAGRAM"), brandPost("tt", "TIKTOK")];
+    store.flagAtTxIds = ["tt"];
+    const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }), params());
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toContain("irrelevant");
     expect(store.createdGroups).toHaveLength(0);
   });
 });

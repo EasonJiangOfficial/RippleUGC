@@ -6,15 +6,12 @@ import { motion } from "framer-motion";
 import {
   ArrowLeft,
   Eye,
-  EyeOff,
   Video,
   DollarSign,
   Share2,
   BarChart3,
   TrendingUp,
   Instagram,
-  Layers,
-  Unlink,
 } from "lucide-react";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import {
@@ -29,12 +26,12 @@ import {
   ResponsiveContainer,
 } from "recharts";
 import { GlassCard } from "@/components/ui/GlassCard";
-import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { CreatorCadenceSection } from "@/components/charts/CreatorCadenceSection";
-import { CreatorPaymentCustomizeCard } from "@/components/brand/CreatorPaymentCustomizeCard";
-import { CreatorPayoutInfoCard } from "@/components/brand/CreatorPayoutInfoCard";
 import { BrandVideoMatchingSection } from "@/components/brand/BrandVideoMatchingSection";
+import { CreatorVideoBreakdown } from "@/components/brand/CreatorVideoBreakdown";
+import { CreatorPayoutInfoCard } from "@/components/brand/CreatorPayoutInfoCard";
+import { CreatorPaymentCustomizeCard } from "@/components/brand/CreatorPaymentCustomizeCard";
 import { useToast } from "@/lib/toast-context";
 
 interface CreatorDetail {
@@ -140,28 +137,45 @@ export default function BrandCreatorDetailPage({
   const toast = useToast();
   const [data, setData] = useState<CreatorResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  // Bumped after every match/unmatch in the Video Matching panel — remounts
-  // the grouping-dependent sections (earnings breakdown, cadence dedup) so
-  // they refetch against the new UnifiedVideo state.
+  // Bumped after every match/unmatch in the Video Matching panel AND every
+  // Mark Irrelevant / Undo (panel cards or the Earnings-by-Video table) —
+  // remounts the grouping-dependent sections (earnings breakdown, cadence
+  // dedup) so they refetch, and silently refetches the page's own GET (hero
+  // totals + charts) below, which excludes flagged posts server-side.
   const [matchVersion, setMatchVersion] = useState(0);
 
-  const loadDetail = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await fetch(`/api/brand/creators/${creatorId}`);
-      if (!res.ok) throw new Error("load-failed");
-      const body: CreatorResponse = await res.json();
-      setData(body);
-    } catch {
-      toast.error("Failed to load creator");
-    } finally {
-      setLoading(false);
-    }
-  }, [creatorId, toast]);
+  // `silent` skips the loading flip so a refetch never collapses the mounted
+  // page into the full-page spinner (that would unmount the matching panel /
+  // breakdown mid-session). Stale data stays visible until the fresh payload
+  // lands.
+  const loadDetail = useCallback(
+    async ({ silent = false }: { silent?: boolean } = {}) => {
+      if (!silent) setLoading(true);
+      try {
+        const res = await fetch(`/api/brand/creators/${creatorId}`);
+        if (!res.ok) throw new Error("load-failed");
+        const body: CreatorResponse = await res.json();
+        setData(body);
+      } catch {
+        toast.error("Failed to load creator");
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [creatorId, toast],
+  );
 
   useEffect(() => {
     loadDetail();
   }, [loadDetail]);
+
+  // Match / irrelevant changes alter the page-level payload server-side
+  // (hero totals, views/earnings charts, top videos all exclude
+  // marked-irrelevant posts) — refetch it on every bump, silently.
+  useEffect(() => {
+    if (matchVersion === 0) return;
+    loadDetail({ silent: true });
+  }, [matchVersion, loadDetail]);
 
   if (loading || !data) {
     return (
@@ -246,8 +260,15 @@ export default function BrandCreatorDetailPage({
 
       {/* Earnings by Video — breakdown + match/unmatch controls. Keyed on
           matchVersion so a grouping change in the Video Matching panel below
-          refetches the breakdown (group membership drives best-platform pay). */}
-      <CreatorVideoBreakdown key={`breakdown-${matchVersion}`} creatorId={creatorId} />
+          refetches the breakdown (group membership drives best-platform pay).
+          Its own Mark Irrelevant / Undo bumps the SAME matchVersion so the
+          hero totals, charts and cadence refetch too — the flag drops the
+          post from every brand statistic, not just this table. */}
+      <CreatorVideoBreakdown
+        key={`breakdown-${matchVersion}`}
+        creatorId={creatorId}
+        onChanged={() => setMatchVersion((v) => v + 1)}
+      />
 
       {/* Video Matching — the creator-grade cross-platform match panel,
           scoped to this brand's campaign + this creator. Orthogonal to the
@@ -469,313 +490,3 @@ export default function BrandCreatorDetailPage({
 
 // CreatorPayoutInfoBrandView moved to components/brand/CreatorPayoutInfoCard
 // (file-size cap) — same redacted brand-side payout view.
-
-// ─── Earnings-by-video breakdown + match/unmatch controls ───────────────────
-
-interface BreakdownPlatform {
-  postId: string;
-  platform: string;
-  views: number;
-  postedAt: string;
-  thumbnail: string | null;
-}
-interface BreakdownVideo {
-  earningId: string;
-  unifiedVideoId: string | null;
-  platforms: BreakdownPlatform[];
-  bestPlatform: string;
-  views: number;
-  postedAt: string;
-  excluded: boolean;
-  hasOverride: boolean;
-  basePay: number;
-  bonusPay: number;
-  /** Per-video CPM earnings — already included in `totalPay`. */
-  cpmPay: number;
-  totalPay: number;
-}
-interface BreakdownResponse {
-  videos: BreakdownVideo[];
-  totalEarnings: number;
-  // The view bonus is ONE aggregate line (matched on the creator's summed
-  // non-excluded views), not a per-video amount — so the per-video `totalPay`
-  // column plus this bonus reconciles to `totalEarnings`.
-  bonus: {
-    amount: number;
-    mode: string;
-    basePay: number;
-    totalViews: number;
-  };
-  /** Creator-level CPM total (sum of the per-video cpmPay lines). */
-  cpm: { amount: number };
-  rate: {
-    paymentPerVideo: number;
-    basePayMinViews: number;
-    viewBonusMode: string;
-    cpmRate: number | null;
-    cpmViewUnit: number;
-    cpmCapViews: number | null;
-    cpmTiers: { views: number; ratePerUnit: number }[];
-    currency: string;
-  };
-}
-
-function PlatformGlyph({ platform }: { platform: string }) {
-  if (platform === "INSTAGRAM")
-    return <Instagram className="h-4 w-4 text-[var(--color-instagram)]" />;
-  if (platform === "TIKTOK") return <TikTokIcon className="h-4 w-4 text-themed" />;
-  return <Video className="h-4 w-4 text-themed-dim" />;
-}
-
-function CreatorVideoBreakdown({ creatorId }: { creatorId: string }) {
-  const toast = useToast();
-  const [data, setData] = useState<BreakdownResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [busyId, setBusyId] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await fetch(`/api/brand/creators/${creatorId}/videos`);
-      if (!res.ok) throw new Error("load-failed");
-      setData(await res.json());
-    } catch {
-      setData(null);
-    } finally {
-      setLoading(false);
-    }
-  }, [creatorId]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
-
-  // Match / unmatch this video TO the brand's campaign for payout. A matched
-  // video counts toward the creator's payout; an unmatched one pays $0 and drops
-  // out of the bonus-view aggregate. Drives PlatformPost.excludeFromEarnings via
-  // /api/brand/posts/[id]/match (matched === !excluded).
-  const toggleMatch = useCallback(
-    async (video: BreakdownVideo) => {
-      // Use the best platform's PlatformPost id — the endpoint propagates to
-      // the whole cross-platform group.
-      const postId = video.platforms[0]?.postId;
-      if (!postId) return;
-      // Currently matched when NOT excluded; the toggle flips that.
-      const nextMatched = video.excluded;
-      setBusyId(video.earningId);
-      try {
-        const res = await fetch(`/api/brand/posts/${postId}/match`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ matched: nextMatched }),
-        });
-        if (!res.ok) throw new Error("failed");
-        toast.success(
-          nextMatched
-            ? "Video matched — it now counts toward this campaign"
-            : "Video unmatched — it no longer counts toward this campaign",
-        );
-        await load();
-      } catch {
-        toast.error("Couldn't update video");
-      } finally {
-        setBusyId(null);
-      }
-    },
-    [load, toast],
-  );
-
-  const unmatch = useCallback(
-    async (video: BreakdownVideo, postId: string) => {
-      setBusyId(video.earningId);
-      try {
-        const res = await fetch(`/api/brand/posts/${postId}/unmatch`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "unmatch" }),
-        });
-        if (!res.ok) throw new Error("failed");
-        toast.success("Split from group — this platform now pays on its own");
-        await load();
-      } catch {
-        toast.error("Couldn't split video");
-      } finally {
-        setBusyId(null);
-      }
-    },
-    [load, toast],
-  );
-
-  if (loading) {
-    return (
-      <GlassCard>
-        <SectionHeader icon={DollarSign} title="Earnings by Video" iconColor="text-emerald-500 dark:text-emerald-400" />
-        <div className="flex items-center justify-center py-8">
-          <Spinner size="md" />
-        </div>
-      </GlassCard>
-    );
-  }
-
-  if (!data || data.videos.length === 0) {
-    return (
-      <GlassCard>
-        <SectionHeader icon={DollarSign} title="Earnings by Video" iconColor="text-emerald-500 dark:text-emerald-400" />
-        <div className="flex flex-col items-center justify-center py-10 text-center">
-          <Video className="h-10 w-10 text-themed-dim mb-3" />
-          <p className="text-sm text-themed-muted">No videos in your program yet.</p>
-        </div>
-      </GlassCard>
-    );
-  }
-
-  return (
-    <GlassCard>
-      <SectionHeader icon={DollarSign} title="Earnings by Video" iconColor="text-emerald-500 dark:text-emerald-400" />
-      <p className="-mt-3 mb-4 text-xs text-themed-dim">
-        Match or unmatch each video to this campaign — only matched videos count
-        toward the creator&apos;s payout. Pay computed at the campaign&apos;s
-        current rate
-        {data.rate.paymentPerVideo > 0
-          ? ` (${formatMoney(data.rate.paymentPerVideo)}/video over ${formatNumber(
-              data.rate.basePayMinViews,
-            )} views)`
-          : ""}
-        . Manual overrides are respected. Total:{" "}
-        <span className="font-semibold text-themed">{formatMoney(data.totalEarnings)}</span>
-      </p>
-      <div className="overflow-x-auto -mx-6">
-        <table className="w-full">
-          <thead>
-            <tr className="border-b border-themed">
-              <th className="px-4 py-3 text-left text-xs font-medium text-themed-dim uppercase tracking-wide">Video</th>
-              <th className="px-4 py-3 text-left text-xs font-medium text-themed-dim uppercase tracking-wide">Posted</th>
-              <th className="px-4 py-3 text-right text-xs font-medium text-themed-dim uppercase tracking-wide">Views</th>
-              <th className="px-4 py-3 text-right text-xs font-medium text-themed-dim uppercase tracking-wide">Pay</th>
-              <th className="px-4 py-3 text-right text-xs font-medium text-themed-dim uppercase tracking-wide">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.videos.map((video) => {
-              const busy = busyId === video.earningId;
-              const isGroup = video.platforms.length > 1;
-              return (
-                <tr
-                  key={video.earningId}
-                  className={`border-b border-themed last:border-b-0 hover:bg-[var(--surface-hover)] transition-colors ${
-                    video.excluded ? "opacity-60" : ""
-                  }`}
-                >
-                  <td className="px-4 py-3">
-                    <div className="flex items-center gap-2">
-                      {video.platforms.map((p) => (
-                        <span key={p.postId} title={p.platform}>
-                          <PlatformGlyph platform={p.platform} />
-                        </span>
-                      ))}
-                      {isGroup && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-secondary)] px-2 py-0.5 text-[10px] font-medium text-themed-muted">
-                          <Layers className="h-3 w-3" /> Matched
-                        </span>
-                      )}
-                      {video.excluded ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-medium text-rose-500">
-                          <EyeOff className="h-3 w-3" /> Unmatched
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-500">
-                          <Eye className="h-3 w-3" /> Matched
-                        </span>
-                      )}
-                      {video.hasOverride && (
-                        <span className="inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-500">
-                          Override
-                        </span>
-                      )}
-                    </div>
-                  </td>
-                  <td className="px-4 py-3 text-left text-xs text-themed-dim tabular-nums">
-                    {formatDate(video.postedAt)}
-                  </td>
-                  <td className="px-4 py-3 text-right text-sm text-themed tabular-nums">
-                    {formatNumber(video.views)}
-                  </td>
-                  <td className="px-4 py-3 text-right text-sm tabular-nums">
-                    {video.excluded ? (
-                      <span className="text-themed-dim">{formatMoney(0)}</span>
-                    ) : (
-                      <span className="font-medium text-themed">
-                        {formatMoney(video.totalPay)}
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="flex items-center justify-end gap-2">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={busy}
-                        title={
-                          video.excluded
-                            ? "Match this video so it counts toward this campaign's payout"
-                            : "Unmatch this video so it no longer counts toward this campaign's payout"
-                        }
-                        onClick={() => toggleMatch(video)}
-                      >
-                        {video.excluded ? (
-                          <>
-                            <Eye className="h-3.5 w-3.5" /> Match
-                          </>
-                        ) : (
-                          <>
-                            <EyeOff className="h-3.5 w-3.5" /> Unmatch
-                          </>
-                        )}
-                      </Button>
-                      {isGroup &&
-                        video.platforms.map((p) => (
-                          <Button
-                            key={p.postId}
-                            size="sm"
-                            variant="ghost"
-                            disabled={busy}
-                            title={`Split ${p.platform} out of this cross-platform group so it pays on its own`}
-                            onClick={() => unmatch(video, p.postId)}
-                          >
-                            <Unlink className="h-3.5 w-3.5" /> {p.platform.slice(0, 2)}
-                          </Button>
-                        ))}
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-          {data.bonus.amount > 0 && (
-            <tfoot>
-              <tr className="border-t border-themed">
-                <td
-                  colSpan={3}
-                  className="px-4 py-3 text-left text-sm text-themed"
-                >
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-500">
-                    Bonus
-                  </span>{" "}
-                  <span className="text-themed-dim">
-                    {data.bonus.mode === "REPLACE" ? "replaces base if higher" : "added on top"}{" "}
-                    · {formatNumber(data.bonus.totalViews)} total views
-                  </span>
-                </td>
-                <td className="px-4 py-3 text-right text-sm font-medium text-emerald-500 tabular-nums">
-                  {data.bonus.mode === "REPLACE" ? "" : "+"}
-                  {formatMoney(data.bonus.amount)}
-                </td>
-                <td />
-              </tr>
-            </tfoot>
-          )}
-        </table>
-      </div>
-    </GlassCard>
-  );
-}

@@ -120,6 +120,10 @@ export async function aggregateMemberLeaderboard(
     aggregateMemberViewStats(ids),
     prisma.platformPost.findMany({
       where: {
+        // Deliberately NO markedIrrelevantAt filter: "Mark Irrelevant" is a
+        // BRAND lens, and the member view is the creator-facing coaching lens
+        // across ALL the member's brands — a creator's own video list / reach
+        // is not any one brand's to scrub.
         connectedAccount: { userId: { in: ids }, disconnectedAt: null },
       },
       select: {

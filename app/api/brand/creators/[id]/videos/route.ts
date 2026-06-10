@@ -5,7 +5,10 @@
  * with the computed pay from each post's pay-rate SNAPSHOT (locked at sync
  * time; the campaign's CURRENT rate is only the fallback for legacy posts
  * with no snapshot — see resolveRowRate), respecting manualEarningsOverride
- * (override wins) and excludeFromEarnings (shown as $0 / excluded).
+ * (override wins), excludeFromEarnings (shown as $0 / excluded) and
+ * markedIrrelevantAt ("Mark Irrelevant" — composes with excludeFromEarnings:
+ * $0 + dropped from the bonus aggregate, but the row stays visible so the
+ * brand can undo it).
  *
  * Video grouping mirrors lib/pay-cycle-service.ts: PlatformPost rows that the
  * cross-platform matcher linked under a single unifiedVideoId collapse into
@@ -52,6 +55,11 @@ interface VideoBreakdownRow {
   views: number; // best platform's views
   postedAt: string; // best platform's postedAt
   excluded: boolean;
+  // "Mark Irrelevant" (brand-side lens): the video is disowned — $0 pay AND
+  // dropped from every brand statistic. The row STAYS in this breakdown
+  // (visibly muted, with an Undo affordance) so the brand can reverse it;
+  // it composes with `excluded` for the pay math below.
+  markedIrrelevant: boolean;
   hasOverride: boolean;
   // Per-video base pay (the gated per-video rate, or the override amount when
   // this video has a manual override). The view bonus is NOT per-video — it is
@@ -122,6 +130,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
       mediaUrl: true,
       postedAt: true,
       excludeFromEarnings: true,
+      markedIrrelevantAt: true,
       paymentPerVideoSnapshot: true,
       basePayMinViewsSnapshot: true,
       viewBonusesSnapshot: true,
@@ -164,6 +173,11 @@ export async function GET(_req: NextRequest, { params }: Params) {
     const best = rows.reduce((a, b) => (b.viewCount > a.viewCount ? b : a));
     const rate = resolveRowRate(best, fallbackRate);
     const excluded = rows.some((r) => r.excludeFromEarnings);
+    // "Mark Irrelevant" composes with excludeFromEarnings: either flag pays
+    // the video $0 and drops its views from the bonus aggregate. Kept separate
+    // in the response so the UI can render the two states distinctly.
+    const markedIrrelevant = rows.some((r) => r.markedIrrelevantAt != null);
+    const payExcluded = excluded || markedIrrelevant;
     const override =
       rows.find((r) => r.manualEarningsOverride !== null)
         ?.manualEarningsOverride ?? null;
@@ -172,18 +186,18 @@ export async function GET(_req: NextRequest, { params }: Params) {
       bestViews: best.viewCount,
       rate,
       override,
-      excluded,
+      excluded: payExcluded,
       postedAt: best.postedAt,
     });
 
     // This video's OWN contribution (no aggregate bonus): the override amount,
-    // or gated per-video base pay + per-video CPM. Excluded → $0. Matches
-    // computeAggregatePay exactly (override wins → no base/CPM; CPM is not
-    // gated by min-views).
+    // or gated per-video base pay + per-video CPM. Excluded / irrelevant →
+    // $0. Matches computeAggregatePay exactly (override wins → no base/CPM;
+    // CPM is not gated by min-views).
     let basePay = new Prisma.Decimal(0);
     let cpmPay = new Prisma.Decimal(0);
     let videoTotal = new Prisma.Decimal(0);
-    if (!excluded) {
+    if (!payExcluded) {
       if (override !== null) {
         videoTotal = override;
       } else {
@@ -212,6 +226,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
       views: best.viewCount,
       postedAt: best.postedAt.toISOString(),
       excluded,
+      markedIrrelevant,
       hasOverride: override !== null,
       basePay: roundCents(toNum(basePay)),
       // The view bonus is aggregate, never per-video — see `bonus` below.

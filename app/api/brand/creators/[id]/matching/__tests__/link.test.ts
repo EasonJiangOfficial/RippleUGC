@@ -47,6 +47,8 @@ const mocks = vi.hoisted(() => ({
       findUnique: vi.fn(),
       create: vi.fn(),
     },
+    // The in-tx irrelevant-flag re-check (Bugbot race fix).
+    platformPost: { findMany: vi.fn() },
     matchExclusion: { deleteMany: vi.fn() },
   },
   getOrCreateBrandCampaign: vi.fn(),
@@ -80,7 +82,13 @@ function params(id = CREATOR_ID, groupId = GROUP_ID) {
 function groupRow(
   over: Partial<{
     userId: string;
-    members: { linkId: string; postId: string; platform: string; campaignId: string | null }[];
+    members: {
+      linkId: string;
+      postId: string;
+      platform: string;
+      campaignId: string | null;
+      markedIrrelevantAt?: Date | null;
+    }[];
   }> = {},
 ) {
   const members = over.members ?? [
@@ -105,6 +113,7 @@ function groupRow(
       platformPostId: m.postId,
       platformPost: {
         platform: m.platform,
+        markedIrrelevantAt: m.markedIrrelevantAt ?? null,
         connectedAccount: { campaignId: m.campaignId },
       },
     })),
@@ -113,11 +122,17 @@ function groupRow(
 
 /** The incoming post — the creator's YouTube post on the brand campaign. */
 function incomingPost(
-  over: Partial<{ userId: string; campaignId: string | null; platform: string }> = {},
+  over: Partial<{
+    userId: string;
+    campaignId: string | null;
+    platform: string;
+    markedIrrelevantAt: Date | null;
+  }> = {},
 ) {
   return {
     id: "pp-yt",
     platform: over.platform ?? "YOUTUBE",
+    markedIrrelevantAt: over.markedIrrelevantAt ?? null,
     connectedAccount: {
       userId: over.userId ?? CREATOR_ID,
       campaignId:
@@ -149,6 +164,8 @@ beforeEach(() => {
     { platformPostId: "pp-tt", platformPost: { platform: "TIKTOK" } },
   ]);
   mocks.txClient.unifiedVideoLink.findUnique.mockResolvedValue(null);
+  // No flags landed under the lock by default (the race re-check passes).
+  mocks.txClient.platformPost.findMany.mockResolvedValue([]);
   mocks.txClient.unifiedVideoLink.create.mockResolvedValue({ id: "lk-new" });
   mocks.txClient.matchExclusion.deleteMany.mockResolvedValue({ count: 0 });
 });
@@ -277,6 +294,75 @@ describe("POST .../matching/[groupId]/link — invariants", () => {
     expect(body.error).toContain("FACEBOOK");
     expect(body.error).toContain("not supported for matching");
     expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 when the incoming post is marked irrelevant (flag ≠ unmatch)", async () => {
+    // A brand-disowned ("Mark Irrelevant") post can't be pulled into an
+    // EXISTING group either — mirror of the create route's guard. Letting it
+    // join would leave its new siblings unflagged, so their views would
+    // still count in brand-scoped stats.
+    mocks.prisma.platformPost.findUnique.mockResolvedValue(
+      incomingPost({ markedIrrelevantAt: new Date("2026-06-01T00:00:00Z") }),
+    );
+    const res = await POST(makeReq({ platformPostId: "pp-yt" }), params());
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toContain("irrelevant");
+    expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("still adds an UNFLAGGED post (markedIrrelevantAt explicitly null)", async () => {
+    mocks.prisma.platformPost.findUnique.mockResolvedValue(
+      incomingPost({ markedIrrelevantAt: null }),
+    );
+    const res = await POST(makeReq({ platformPostId: "pp-yt" }), params());
+    expect(res.status).toBe(201);
+    expect(mocks.txClient.unifiedVideoLink.create).toHaveBeenCalled();
+  });
+
+  it("returns 400 when the TARGET GROUP already has a flagged member (no mixed groups)", async () => {
+    // Mirror image of the flagged-incoming guard: a clean post joining a
+    // disowned group would leave a MIXED group whose unflagged platforms
+    // keep counting in brand-scoped stats.
+    mocks.prisma.unifiedVideo.findUnique.mockResolvedValue(
+      groupRow({
+        members: [
+          {
+            linkId: "lk-ig",
+            postId: "pp-ig",
+            platform: "INSTAGRAM",
+            campaignId: BRAND_CAMPAIGN_ID,
+            markedIrrelevantAt: new Date("2026-06-01T00:00:00Z"),
+          },
+          {
+            linkId: "lk-tt",
+            postId: "pp-tt",
+            platform: "TIKTOK",
+            campaignId: BRAND_CAMPAIGN_ID,
+          },
+        ],
+      }),
+    );
+    mocks.prisma.platformPost.findUnique.mockResolvedValue(
+      incomingPost({ markedIrrelevantAt: null }),
+    );
+    const res = await POST(makeReq({ platformPostId: "pp-yt" }), params());
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toContain("irrelevant");
+    expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 when a flag lands UNDER the group lock (concurrent mark race)", async () => {
+    // Pre-checks saw a clean group + clean incoming post; the in-tx re-check
+    // (after the FOR UPDATE lock) sees a flag a concurrent mark-irrelevant
+    // committed — the add must abort instead of building a mixed group.
+    mocks.txClient.platformPost.findMany.mockResolvedValue([{ id: "pp-ig" }]);
+    const res = await POST(makeReq({ platformPostId: "pp-yt" }), params());
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toContain("irrelevant");
+    expect(mocks.txClient.unifiedVideoLink.create).not.toHaveBeenCalled();
   });
 
   it("returns 409 when the post is claimed concurrently (in-tx re-check)", async () => {

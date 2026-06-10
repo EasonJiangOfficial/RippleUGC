@@ -94,7 +94,16 @@ export async function GET(req: NextRequest) {
     }
 
     const posts = await prisma.scheduledPost.findMany({
-      where: { campaignId, status: "PUBLISHED" },
+      where: {
+        campaignId,
+        status: "PUBLISHED",
+        // "Mark Irrelevant" (brand lens): disowned videos drop out of the
+        // performance CSV's videoCount/views, matching the leaderboard. The
+        // flag propagates to every linked PlatformPost of the video.
+        targets: {
+          none: { platformPost: { markedIrrelevantAt: { not: null } } },
+        },
+      },
       select: {
         userId: true,
         user: { select: { name: true, email: true } },

@@ -205,6 +205,9 @@ export async function aggregateTopCreators(
           ...(scopeBrandId ? { campaign: { brandId: scopeBrandId } } : {}),
         },
         ...postedAtFilter,
+        // BRAND lens only: a marked-irrelevant post contributes nothing to
+        // the brand's Top Creators ranking. No-scope readers keep it.
+        ...(scopeBrandId ? { markedIrrelevantAt: null } : {}),
       },
       select: TOP_CREATORS_SELECT,
     })

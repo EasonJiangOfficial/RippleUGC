@@ -58,7 +58,7 @@ const CREATOR_ID = "creator-1";
 const BASE = `/api/brand/creators/${CREATOR_ID}/matching`;
 
 /** One matched IG+TikTok group as the brand matched-groups route returns it. */
-function matchedPayload() {
+function matchedPayload(opts: { flagIg?: boolean } = {}) {
   return {
     items: [
       {
@@ -79,6 +79,9 @@ function matchedPayload() {
             commentCount: 1,
             postedAt: "2026-01-01T00:00:00.000Z",
             manualOverride: false,
+            // Group-side flag: a flagged member disowns the WHOLE group for
+            // new additions (the link route 400s; the panel hides the slots).
+            markedIrrelevant: opts.flagIg === true,
           },
           {
             linkId: "lk-tt",
@@ -110,7 +113,7 @@ function matchedPayload() {
 }
 
 /** Two unmatched posts (one IG, one TikTok) for the builder columns. */
-function unmatchedPayload() {
+function unmatchedPayload(opts: { flagTikTok?: boolean } = {}) {
   return {
     items: [
       {
@@ -136,6 +139,9 @@ function unmatchedPayload() {
         commentCount: 0,
         postedAt: "2026-01-03T00:01:00.000Z",
         hashStatus: "pending",
+        // "Mark Irrelevant": flagged posts stay listed (muted + badge + Undo)
+        // but can't be selected into a NEW manual match.
+        markedIrrelevant: opts.flagTikTok === true,
       },
     ],
     total: 2,
@@ -144,8 +150,50 @@ function unmatchedPayload() {
   };
 }
 
+/** Two unmatched YOUTUBE posts for the matched-tab placeholder picker —
+ *  one flagged irrelevant, one clean (the platform-filtered unmatched URL). */
+function youtubePickerPayload() {
+  return {
+    items: [
+      {
+        id: "up-yt-flagged",
+        platform: "YOUTUBE",
+        username: "yt_flagged",
+        caption: "flagged yt",
+        mediaUrl: null,
+        viewCount: 33,
+        likeCount: 0,
+        commentCount: 0,
+        postedAt: "2026-01-04T00:00:00.000Z",
+        hashStatus: "hashed",
+        // Flagged posts stay LISTED in the picker but are muted+unselectable
+        // (the add-link route 400s them server-side too).
+        markedIrrelevant: true,
+      },
+      {
+        id: "up-yt-ok",
+        platform: "YOUTUBE",
+        username: "yt_ok",
+        caption: "clean yt",
+        mediaUrl: null,
+        viewCount: 44,
+        likeCount: 0,
+        commentCount: 0,
+        postedAt: "2026-01-04T00:01:00.000Z",
+        hashStatus: "hashed",
+        markedIrrelevant: false,
+      },
+    ],
+    total: 2,
+    page: 1,
+    limit: 100,
+  };
+}
+
 /** URL-routed fetch mock covering the whole brand matching family. */
-function installFetch() {
+function installFetch(
+  opts: { flagTikTokUnmatched?: boolean; flagIgMatched?: boolean } = {},
+) {
   const calls: { url: string; method: string; body: unknown }[] = [];
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -157,16 +205,35 @@ function installFetch() {
       new Response(JSON.stringify(payload), { status });
 
     if (method === "GET" && url.startsWith(`${BASE}?`)) {
-      return ok(matchedPayload());
+      return ok(matchedPayload({ flagIg: opts.flagIgMatched }));
+    }
+    // The placeholder picker's platform-filtered unmatched list — must be
+    // routed BEFORE the generic unmatched URL (same path, extra param).
+    if (
+      method === "GET" &&
+      url.startsWith(`${BASE}/unmatched`) &&
+      url.includes("platform=YOUTUBE")
+    ) {
+      return ok(youtubePickerPayload());
     }
     if (method === "GET" && url.startsWith(`${BASE}/unmatched`)) {
-      return ok(unmatchedPayload());
+      return ok(unmatchedPayload({ flagTikTok: opts.flagTikTokUnmatched }));
     }
     if (method === "POST" && url === `${BASE}/create`) {
       return ok({ id: "uv-new" }, 201);
     }
+    if (method === "POST" && url === `${BASE}/uv-1/link`) {
+      return ok({ id: "lk-new" }, 201);
+    }
     if (method === "DELETE" && url.startsWith(`${BASE}/uv-1/link/`)) {
       return ok({ deleted: true, groupRemoved: true });
+    }
+    // The brand-only "Mark Irrelevant" toggle (POST flags / DELETE undoes).
+    if (
+      (method === "POST" || method === "DELETE") &&
+      /\/api\/brand\/posts\/[^/]+\/irrelevant$/.test(url)
+    ) {
+      return ok({ success: true });
     }
     return ok({ error: "unexpected" }, 500);
   });
@@ -311,5 +378,119 @@ describe("BrandVideoMatchingSection — read-only impersonation", () => {
     // Every post card is disabled in read-only mode.
     const igCard = screen.getByText("solo ig").closest("button");
     expect(igCard).toBeDisabled();
+
+    // Mark Irrelevant is a mutation — its controls are hidden too.
+    expect(
+      screen.queryByRole("button", { name: /mark irrelevant/i }),
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe("BrandVideoMatchingSection — Mark Irrelevant (panel cards)", () => {
+  it("matched-group cards expose a red Mark Irrelevant control that POSTs", async () => {
+    const { calls } = installFetch();
+    const onChanged = vi.fn();
+    render(
+      <BrandVideoMatchingSection creatorId={CREATOR_ID} onChanged={onChanged} />,
+    );
+    await openPanel(/manage matching/i);
+
+    // One control per post card (IG + TikTok in the group).
+    const toggles = screen.getAllByRole("button", { name: /mark irrelevant/i });
+    expect(toggles.length).toBe(2);
+    fireEvent.click(toggles[0]);
+
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (c) =>
+            c.method === "POST" &&
+            c.url === "/api/brand/posts/pp-ig/irrelevant",
+        ),
+      ).toBe(true);
+    });
+    await waitFor(() => {
+      expect(onChanged).toHaveBeenCalled();
+    });
+  });
+
+  it("a flagged unmatched card is muted+badged, unselectable, and Undo DELETEs", async () => {
+    const { calls } = installFetch({ flagTikTokUnmatched: true });
+    render(<BrandVideoMatchingSection creatorId={CREATOR_ID} />);
+    await openPanel(/manage matching/i);
+
+    fireEvent.click(screen.getByRole("button", { name: /unmatched \(2\)/i }));
+    await waitFor(() => {
+      expect(screen.getByText("solo tt")).toBeInTheDocument();
+    });
+
+    // The flagged card renders the red badge and its select button is inert —
+    // it can't join a NEW manual match (flag ≠ unmatch).
+    expect(screen.getByText("Irrelevant")).toBeInTheDocument();
+    const ttCard = screen.getByText("solo tt").closest("button");
+    expect(ttCard).toBeDisabled();
+    // The relevant IG card stays selectable.
+    const igCard = screen.getByText("solo ig").closest("button");
+    expect(igCard).toBeEnabled();
+
+    // Undo sends DELETE to the irrelevant endpoint for that post.
+    fireEvent.click(screen.getByRole("button", { name: /undo irrelevant/i }));
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (c) =>
+            c.method === "DELETE" &&
+            c.url === "/api/brand/posts/up-tt/irrelevant",
+        ),
+      ).toBe(true);
+    });
+  });
+
+  it("the matched-tab placeholder picker mutes+disables flagged posts (add-to-group gate)", async () => {
+    const { calls } = installFetch();
+    render(<BrandVideoMatchingSection creatorId={CREATOR_ID} />);
+    await openPanel(/manage matching/i);
+
+    // The IG+TikTok group is missing YouTube — open its placeholder picker.
+    // (The slot button's accessible name is its visible "Add YouTube" text.)
+    fireEvent.click(screen.getByText(/add youtube/i));
+    await waitFor(() => {
+      expect(screen.getByText("@yt_ok")).toBeInTheDocument();
+    });
+
+    // The flagged option renders muted with the red badge and is NOT
+    // selectable — a pre-flagged post must not join an existing group
+    // (its unflagged siblings' views would still count in brand stats).
+    expect(screen.getByText("Irrelevant")).toBeInTheDocument();
+    const flagged = screen.getByText("@yt_flagged").closest("button");
+    expect(flagged).toBeDisabled();
+    fireEvent.click(flagged!);
+    expect(
+      calls.some((c) => c.method === "POST" && c.url === `${BASE}/uv-1/link`),
+    ).toBe(false);
+
+    // The clean option stays selectable and POSTs to the brand add-link URL.
+    const clean = screen.getByText("@yt_ok").closest("button");
+    expect(clean).toBeEnabled();
+    fireEvent.click(clean!);
+    await waitFor(() => {
+      const link = calls.find(
+        (c) => c.method === "POST" && c.url === `${BASE}/uv-1/link`,
+      );
+      expect(link).toBeDefined();
+      expect(link!.body).toEqual({ platformPostId: "up-yt-ok" });
+    });
+  });
+
+  it("a group with a FLAGGED member hides its placeholder slots (no mixed groups)", async () => {
+    // Mirror of the server guard: the link route 400s a clean post joining a
+    // group with flagged members, so the panel doesn't offer the pick at all.
+    installFetch({ flagIgMatched: true });
+    render(<BrandVideoMatchingSection creatorId={CREATOR_ID} />);
+    await openPanel(/manage matching/i);
+
+    // The IG+TikTok group is missing YouTube, but its IG member is flagged —
+    // the "Add YouTube" placeholder slot must NOT render.
+    expect(screen.queryByText(/add youtube/i)).toBeNull();
   });
 });

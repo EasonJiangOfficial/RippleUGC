@@ -700,6 +700,94 @@ describe("calculatePayCycleEntries", () => {
     expect(upsertCall.create.videoCount).toBe(0);
   });
 
+  // ── "Mark Irrelevant" (brand-side) — composes with excludeFromEarnings ────
+
+  it("a marked-irrelevant video earns $0 and is dropped from the entry", async () => {
+    const campaign = makeCampaign({ paymentPerVideo: 50 });
+    mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      makePostWithPlatform("creator-1", [1000], "acct-1", "irr"),
+    ]);
+    // NOT excludeFromEarnings — markedIrrelevantAt alone must zero the video
+    // (the brand disowned it; stronger than the pay-only exclude flag).
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      {
+        connectedAccountId: "acct-1",
+        platformPostId: "irr-0",
+        viewCount: 1000,
+        postedAt: new Date("2026-01-03"),
+        excludeFromEarnings: false,
+        markedIrrelevantAt: new Date("2026-01-05"),
+        paymentPerVideoSnapshot: 50,
+        basePayMinViewsSnapshot: 0,
+        viewBonusesSnapshot: null,
+        viewBonusModeSnapshot: "REPLACE",
+        manualEarningsOverride: null,
+      },
+    ]);
+
+    await calculatePayCycleEntries("pc-1");
+
+    const upsertCall = mockPrisma.payCycleEntry.upsert.mock.calls[0][0];
+    // Irrelevant → skipped entirely: no videoCount, no views, no pay.
+    expect(upsertCall.create.videoCount).toBe(0);
+    expect(upsertCall.create.totalViews).toBe(0);
+    expect(money(upsertCall.create.basePay)).toBe(0);
+    expect(money(upsertCall.create.totalPay)).toBe(0);
+  });
+
+  it("a marked-irrelevant video's views do not inflate the bonus aggregate", async () => {
+    // Same shape as the excludeFromEarnings tier test: if the irrelevant
+    // 4000 views counted, 3000+4000 would cross the 5000 tier and wrongly
+    // pay the $100 bonus. They must not → aggregate is 3000 → $0.
+    const campaign = makeCampaign({
+      paymentPerVideo: 0,
+      viewBonuses: [{ views: 5000, bonus: 100 }],
+      viewBonusMode: "ADD",
+    });
+    mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      makePostWithPlatform("creator-1", [3000], "acct-a", "keep"),
+      makePostWithPlatform("creator-1", [4000], "acct-b", "irr"),
+    ]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      {
+        connectedAccountId: "acct-a",
+        platformPostId: "keep-0",
+        viewCount: 3000,
+        postedAt: new Date("2026-01-02"),
+        excludeFromEarnings: false,
+        markedIrrelevantAt: null,
+        paymentPerVideoSnapshot: 0,
+        basePayMinViewsSnapshot: 0,
+        viewBonusesSnapshot: [{ views: 5000, bonus: 100 }],
+        viewBonusModeSnapshot: "ADD",
+        manualEarningsOverride: null,
+      },
+      {
+        connectedAccountId: "acct-b",
+        platformPostId: "irr-0",
+        viewCount: 4000,
+        postedAt: new Date("2026-01-04"),
+        excludeFromEarnings: false,
+        markedIrrelevantAt: new Date("2026-01-05"),
+        paymentPerVideoSnapshot: 0,
+        basePayMinViewsSnapshot: 0,
+        viewBonusesSnapshot: [{ views: 5000, bonus: 100 }],
+        viewBonusModeSnapshot: "ADD",
+        manualEarningsOverride: null,
+      },
+    ]);
+
+    await calculatePayCycleEntries("pc-1");
+
+    const upsertCall = mockPrisma.payCycleEntry.upsert.mock.calls[0][0];
+    expect(upsertCall.create.videoCount).toBe(1); // only the relevant video
+    expect(upsertCall.create.totalViews).toBe(3000); // irrelevant 4000 dropped
+    expect(money(upsertCall.create.bonusPay)).toBe(0); // 3000 < 5000 tier
+    expect(money(upsertCall.create.totalPay)).toBe(0);
+  });
+
   // ── NEW: deterministic bonus tier table (latest deal) ──────────────────────
 
   it("bonus tier table is taken from the chronologically-latest video, order-independent (HIGH)", async () => {

@@ -51,6 +51,9 @@ class LinkConflict extends Error {}
 /** Thrown when the group vanished (dissolved) before the lock — a 404. */
 class GroupGone extends Error {}
 
+/** Thrown when a flag landed under the lock (concurrent mark) — a 400. */
+class FlaggedConflict extends Error {}
+
 type Params = { params: Promise<{ id: string; groupId: string }> };
 
 export async function POST(req: NextRequest, { params }: Params) {
@@ -89,6 +92,7 @@ export async function POST(req: NextRequest, { params }: Params) {
           platformPost: {
             select: {
               platform: true,
+              markedIrrelevantAt: true,
               connectedAccount: { select: { campaignId: true } },
             },
           },
@@ -131,6 +135,38 @@ export async function POST(req: NextRequest, { params }: Params) {
   if (!isMatchablePlatform(platformPost.platform)) {
     return NextResponse.json(
       { error: unsupportedMatchPlatformMessage(platformPost.platform) },
+      { status: 400 },
+    );
+  }
+
+  // "Mark Irrelevant" (brand lens): a disowned post can't be pulled into an
+  // EXISTING group either — same guard (and error shape) as the create route.
+  // Letting it join would flag-orphan its new siblings: the irrelevant flag
+  // propagates per-group at toggle time, so an already-flagged post slipping
+  // in leaves the rest of the group unflagged and their views still counting
+  // in brand-scoped stats. Runs AFTER the ownership 404 so it never leaks a
+  // foreign post's existence.
+  if (platformPost.markedIrrelevantAt != null) {
+    return NextResponse.json(
+      {
+        error:
+          "One or more posts are marked irrelevant — undo the flag before matching",
+      },
+      { status: 400 },
+    );
+  }
+
+  // …and the mirror image: a RELEVANT post can't join a group that already
+  // has flagged members. The flag propagates per-group at toggle time, so a
+  // clean post slipping into a disowned group would create a MIXED group —
+  // its unflagged platforms' views would keep counting in brand-scoped stats
+  // while the group is conceptually irrelevant. Same error shape as above.
+  if (uv.links.some((l) => l.platformPost.markedIrrelevantAt != null)) {
+    return NextResponse.json(
+      {
+        error:
+          "One or more posts are marked irrelevant — undo the flag before matching",
+      },
       { status: 400 },
     );
   }
@@ -190,6 +226,27 @@ export async function POST(req: NextRequest, { params }: Params) {
           platformPost: { select: { platform: true } },
         },
       });
+      // Re-check the irrelevant flags UNDER THE LOCK — the pre-checks above
+      // run before this transaction, so a concurrent mark-irrelevant (which
+      // takes this same group lock before propagating) can land in between.
+      // Both the incoming post and every current member must be unflagged.
+      const flagged = await tx.platformPost.findMany({
+        where: {
+          id: {
+            in: [
+              body.platformPostId,
+              ...currentLinks.map((l) => l.platformPostId),
+            ],
+          },
+          markedIrrelevantAt: { not: null },
+        },
+        select: { id: true },
+      });
+      if (flagged.length > 0) {
+        throw new FlaggedConflict(
+          "One or more posts are marked irrelevant — undo the flag before matching",
+        );
+      }
       // Re-check: post not claimed elsewhere since the snapshot.
       const claimed = await tx.unifiedVideoLink.findUnique({
         where: { platformPostId: body.platformPostId },
@@ -238,6 +295,9 @@ export async function POST(req: NextRequest, { params }: Params) {
   } catch (err) {
     if (err instanceof LinkConflict) {
       return NextResponse.json({ error: err.message }, { status: 409 });
+    }
+    if (err instanceof FlaggedConflict) {
+      return NextResponse.json({ error: err.message }, { status: 400 });
     }
     if (err instanceof GroupGone) {
       return NextResponse.json({ error: "Not found" }, { status: 404 });

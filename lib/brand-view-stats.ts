@@ -72,6 +72,11 @@ export async function aggregateMemberViewStats(
         ...(scopeCampaignId ? { campaignId: scopeCampaignId } : {}),
       },
       ...(since ? { postedAt: { gte: since } } : {}),
+      // "Mark Irrelevant" is a BRAND lens: only the brand-scoped read drops
+      // flagged posts. The community (no-scope) AND the campaign-scoped
+      // creator-facing leaderboard deliberately keep them — a creator's own
+      // reach/video counts are not the brand's to scrub.
+      ...(scopeBrandId ? { markedIrrelevantAt: null } : {}),
     },
     select: {
       viewCount: true,

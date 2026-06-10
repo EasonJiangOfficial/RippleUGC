@@ -217,6 +217,10 @@ export async function aggregateContent(
                   : {}),
                 ...(scopeCampaignId ? { campaignId: scopeCampaignId } : {}),
               },
+              // BRAND lens only: "Mark Irrelevant" drops the post from the
+              // brand's top-videos/donut/histogram. Community (no-scope)
+              // readers deliberately keep it.
+              ...(scopeBrandId ? { markedIrrelevantAt: null } : {}),
             },
             select: TOP_VIDEOS_SELECT,
             // SAME deterministic order as `aggregateTopVideos` so the INITIAL
@@ -624,6 +628,9 @@ export async function aggregateTopVideos(
           ...(scopeBrandId ? { campaign: { brandId: scopeBrandId } } : {}),
         },
         ...postedAtFilter,
+        // BRAND lens only: a marked-irrelevant post never ranks in the
+        // brand's paginated Top Videos. No-scope readers keep it.
+        ...(scopeBrandId ? { markedIrrelevantAt: null } : {}),
       },
       select: TOP_VIDEOS_SELECT,
       // SAME deterministic order as the initial-bake query in `aggregateContent`

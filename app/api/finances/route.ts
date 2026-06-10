@@ -222,6 +222,12 @@ export async function GET(req: NextRequest) {
       commentCount: true,
       postedAt: true,
       excludeFromEarnings: true,
+      // CREATOR-SIDE SPLIT for "Mark Irrelevant" (brand-side lens): the row
+      // STAYS in the creator's earnings list (their video lists keep the
+      // post), but it pays $0 — creator earnings derive from the same posts
+      // the brand pays for, and the brand will never pay an irrelevant one.
+      // Composed into `excluded` below, exactly like excludeFromEarnings.
+      markedIrrelevantAt: true,
       connectedAccountId: true,
       paymentPerVideoSnapshot: true,
       basePayMinViewsSnapshot: true,
@@ -305,7 +311,13 @@ export async function GET(req: NextRequest) {
 
     const rate = resolveRowRate(best, campaign.fallback);
     const override = pickGroupOverride(posts);
-    const excluded = posts.some((p) => p.excludeFromEarnings);
+    // A brand-side "Mark Irrelevant" flag composes with excludeFromEarnings:
+    // either one zeroes the group's pay AND drops its views from the bonus
+    // aggregate (the row stays listed so the creator sees the $0/excluded
+    // state mirroring the brand lens).
+    const excluded = posts.some(
+      (p) => p.excludeFromEarnings || p.markedIrrelevantAt != null,
+    );
     const firstPost = posts[0];
 
     const input: AggregateVideoInput = {

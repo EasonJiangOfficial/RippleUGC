@@ -177,6 +177,12 @@ export async function GET(_req: NextRequest) {
         // Disconnect is a soft delete (sets disconnectedAt) and the
         // child PlatformPost rows persist for re-connect resync, but
         // they shouldn't leak into the dashboard's "your posts" totals.
+        //
+        // Deliberately NO markedIrrelevantAt filter here (or on the other
+        // view/video-count lanes below): "Mark Irrelevant" is a BRAND-side
+        // lens — the creator's OWN dashboard keeps the post's views/counts.
+        // Only the earnings query further down drops it (the brand will
+        // never pay it, so it can't show as creator money).
         connectedAccount: { userId: userId!, disconnectedAt: null },
       },
       _sum: {
@@ -295,6 +301,10 @@ export async function GET(_req: NextRequest) {
         connectedAccount: { disconnectedAt: null },
         mediaType: { in: ["VIDEO", "REELS", "REEL"] },
         excludeFromEarnings: false,
+        // CREATOR-SIDE SPLIT for "Mark Irrelevant": the creator's stats lanes
+        // keep the post, but EARNINGS drop it — the brand disowned the video
+        // and will never pay it, so it must not show as creator money.
+        markedIrrelevantAt: null,
       },
       select: {
         viewCount: true,
