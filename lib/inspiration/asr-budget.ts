@@ -44,21 +44,37 @@ export function asrBudgetKey(now: Date = new Date()): string {
   return `inspiration:asr:minutes:${todayBucket(now)}`;
 }
 
+/** A budget reservation: `allowed` + a `release()` to refund it. */
+export interface AsrBudgetReservation {
+  allowed: boolean;
+  /**
+   * Refund this reservation (zrem its audit entry) — for callers whose
+   * downstream transcription FAILED after reserving, so the failed attempt
+   * doesn't eat the day's budget. Releasing a disabled/failed-open or
+   * already-rolled-back reservation is a safe no-op.
+   */
+  release: () => Promise<void>;
+}
+
 /**
- * Reserve `durationSec` worth of ASR minutes for today. Returns:
- *  - `true`  → caller is under budget; the minutes have been counted, proceed.
- *  - `false` → caller is over budget; do NOT transcribe (the counter is
- *              rolled back so a smaller follow-up call can still fit).
+ * Reserve `durationSec` worth of ASR minutes for today. Returns the
+ * reservation: `allowed: true` → proceed (call `release()` if the downstream
+ * transcription fails and the minutes should be refunded); `allowed: false`
+ * → over budget, the counter was already rolled back.
  *
  * `durationSec` ≤ 0 is treated as "don't know" and counted as 0 minutes —
- * the worker still gets to proceed (the per-call cost is bounded by
+ * the caller still gets to proceed (the per-call cost is bounded by
  * Deepgram's own response size limits).
  */
-export async function assertWithinDailyAsrBudget(
+export async function reserveDailyAsrBudget(
   durationSec: number,
-): Promise<boolean> {
+): Promise<AsrBudgetReservation> {
+  const noop: AsrBudgetReservation = {
+    allowed: true,
+    release: async () => {},
+  };
   const limit = dailyLimitMinutes();
-  if (limit <= 0) return true; // disabled
+  if (limit <= 0) return noop; // disabled
 
   const minutes = durationSec > 0 ? durationSec / 60 : 0;
   const key = asrBudgetKey();
@@ -71,7 +87,7 @@ export async function assertWithinDailyAsrBudget(
       "[asr-budget] Redis unavailable — failing open:",
       err instanceof Error ? err.message : String(err),
     );
-    return true;
+    return noop;
   }
 
   try {
@@ -98,14 +114,34 @@ export async function assertWithinDailyAsrBudget(
       // Roll back this reservation so a smaller follow-up call (shorter
       // video) can still fit under the cap.
       await redis.zrem(key, member);
-      return false;
+      return { allowed: false, release: async () => {} };
     }
-    return true;
+    return {
+      allowed: true,
+      release: async () => {
+        try {
+          await redis.zrem(key, member);
+        } catch {
+          // refund is best-effort — a lost refund only over-counts the day
+        }
+      },
+    };
   } catch (err) {
     console.warn(
       "[asr-budget] Redis error — failing open:",
       err instanceof Error ? err.message : String(err),
     );
-    return true;
+    return noop;
   }
+}
+
+/**
+ * Boolean wrapper preserving the original API for callers that never refund
+ * (the Inspiration enrichment worker): reserve and discard the handle.
+ */
+export async function assertWithinDailyAsrBudget(
+  durationSec: number,
+): Promise<boolean> {
+  const reservation = await reserveDailyAsrBudget(durationSec);
+  return reservation.allowed;
 }

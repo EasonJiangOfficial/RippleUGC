@@ -21,7 +21,8 @@ const {
   createSignedDownloadUrlMock,
   hasDeepgramKeyMock,
   transcribeFromUrlMock,
-  assertWithinDailyAsrBudgetMock,
+  reserveDailyAsrBudgetMock,
+  releaseMock,
   checkRateLimitMock,
 } = vi.hoisted(() => ({
   requireSessionMock: vi.fn(),
@@ -34,7 +35,8 @@ const {
   createSignedDownloadUrlMock: vi.fn(),
   hasDeepgramKeyMock: vi.fn(),
   transcribeFromUrlMock: vi.fn(),
-  assertWithinDailyAsrBudgetMock: vi.fn(),
+  reserveDailyAsrBudgetMock: vi.fn(),
+  releaseMock: vi.fn(),
   checkRateLimitMock: vi.fn(),
 }));
 
@@ -48,7 +50,7 @@ vi.mock("@/lib/inspiration/deepgram", () => ({
   transcribeFromUrl: transcribeFromUrlMock,
 }));
 vi.mock("@/lib/inspiration/asr-budget", () => ({
-  assertWithinDailyAsrBudget: assertWithinDailyAsrBudgetMock,
+  reserveDailyAsrBudget: reserveDailyAsrBudgetMock,
 }));
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: checkRateLimitMock }));
 
@@ -124,7 +126,8 @@ beforeEach(() => {
   );
   hasDeepgramKeyMock.mockReturnValue(true);
   transcribeFromUrlMock.mockResolvedValue("hello world transcript");
-  assertWithinDailyAsrBudgetMock.mockResolvedValue(true);
+  releaseMock.mockResolvedValue(undefined);
+  reserveDailyAsrBudgetMock.mockResolvedValue({ allowed: true, release: releaseMock });
   checkRateLimitMock.mockResolvedValue({
     allowed: true,
     remaining: 9,
@@ -179,7 +182,7 @@ describe("POST /api/posts/[id]/transcribe — idempotency", () => {
     });
     expect(transcribeFromUrlMock).not.toHaveBeenCalled();
     expect(checkRateLimitMock).not.toHaveBeenCalled();
-    expect(assertWithinDailyAsrBudgetMock).not.toHaveBeenCalled();
+    expect(reserveDailyAsrBudgetMock).not.toHaveBeenCalled();
     expect(prismaMock.scheduledPost.update).not.toHaveBeenCalled();
   });
 
@@ -237,22 +240,22 @@ describe("POST /api/posts/[id]/transcribe — guards", () => {
     const json = await res.json();
     expect(json.retryAfterSec).toBe(600);
     expect(transcribeFromUrlMock).not.toHaveBeenCalled();
-    expect(assertWithinDailyAsrBudgetMock).not.toHaveBeenCalled();
+    expect(reserveDailyAsrBudgetMock).not.toHaveBeenCalled();
   });
 
   it("returns 429 when the daily ASR budget blocks (passing the video's duration)", async () => {
     seedPost();
-    assertWithinDailyAsrBudgetMock.mockResolvedValue(false);
+    reserveDailyAsrBudgetMock.mockResolvedValue({ allowed: false, release: releaseMock });
     const res = await POST(makeReq(), { params });
     expect(res.status).toBe(429);
-    expect(assertWithinDailyAsrBudgetMock).toHaveBeenCalledWith(42);
+    expect(reserveDailyAsrBudgetMock).toHaveBeenCalledWith(42);
     expect(transcribeFromUrlMock).not.toHaveBeenCalled();
   });
 
   it("treats an unknown duration as 0 minutes for the budget guard", async () => {
     seedPost({ video: { storagePath: "videos/u1/clip.mp4", durationSec: null } });
     await POST(makeReq(), { params });
-    expect(assertWithinDailyAsrBudgetMock).toHaveBeenCalledWith(0);
+    expect(reserveDailyAsrBudgetMock).toHaveBeenCalledWith(0);
   });
 });
 
@@ -280,6 +283,28 @@ describe("POST /api/posts/[id]/transcribe — transcription", () => {
         transcribedAt: expect.any(Date),
       },
     });
+  });
+
+  it("a SIGNING failure (422) consumes no rate slot and no budget", async () => {
+    seedPost();
+    createSignedDownloadUrlMock.mockRejectedValue(new Error("s3 down"));
+    const res = await POST(makeReq(), { params });
+    expect(res.status).toBe(422);
+    // Signing runs FIRST — quota guards were never reached.
+    expect(checkRateLimitMock).not.toHaveBeenCalled();
+    expect(reserveDailyAsrBudgetMock).not.toHaveBeenCalled();
+  });
+
+  it("a Deepgram failure RELEASES the budget reservation (rate slot stays spent)", async () => {
+    seedPost();
+    transcribeFromUrlMock.mockResolvedValue(null);
+    const res = await POST(makeReq(), { params });
+    expect(res.status).toBe(502);
+    // The reserved minutes are refunded — nothing was transcribed…
+    expect(releaseMock).toHaveBeenCalledTimes(1);
+    // …but the rate slot deliberately stays consumed (throttles hammering a
+    // failing service).
+    expect(checkRateLimitMock).toHaveBeenCalledTimes(1);
   });
 
   it("returns 502 and persists nothing when Deepgram yields no transcript", async () => {

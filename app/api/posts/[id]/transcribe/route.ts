@@ -45,7 +45,7 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { createSignedDownloadUrl } from "@/lib/storage";
 import { hasDeepgramKey, transcribeFromUrl } from "@/lib/inspiration/deepgram";
-import { assertWithinDailyAsrBudget } from "@/lib/inspiration/asr-budget";
+import { reserveDailyAsrBudget } from "@/lib/inspiration/asr-budget";
 import { checkRateLimit } from "@/lib/rate-limit";
 
 type Params = { params: Promise<{ id: string }> };
@@ -121,7 +121,23 @@ export async function POST(req: NextRequest, { params }: Params) {
     );
   }
 
-  // Per-user limiter first (cheap, fail-open), then the shared daily budget.
+
+  // Presigned GET URL FIRST — it consumes no quota, so a signing failure
+  // (422) can never burn the caller's rate slot or the day's ASR budget.
+  let mediaUrl: string;
+  try {
+    mediaUrl = await createSignedDownloadUrl(post.video.storagePath);
+  } catch (err) {
+    console.error("[transcribe-post] failed to sign video URL:", err);
+    return NextResponse.json(
+      { error: "The video file could not be accessed. Try again later." },
+      { status: 422 },
+    );
+  }
+
+  // Per-user limiter (cheap, fail-open). Deliberately NOT refunded on a
+  // downstream Deepgram failure — the slot throttles hammering a failing
+  // service; only the BUDGET minutes (a real-money proxy) are refunded.
   const limit = await checkRateLimit(`transcribe-post:${userId}`, RATE_LIMIT);
   if (!limit.allowed) {
     return NextResponse.json(
@@ -137,33 +153,22 @@ export async function POST(req: NextRequest, { params }: Params) {
 
   // Global daily Deepgram minutes cap (shared with Inspiration enrichment).
   // durationSec may be unknown (null) — the guard counts that as 0 minutes
-  // and still enforces the day's running total.
-  const withinBudget = await assertWithinDailyAsrBudget(
-    post.video.durationSec ?? 0,
-  );
-  if (!withinBudget) {
+  // and still enforces the day's running total. The reservation is RELEASED
+  // if Deepgram fails below, so failed attempts don't eat the budget.
+  const reservation = await reserveDailyAsrBudget(post.video.durationSec ?? 0);
+  if (!reservation.allowed) {
     return NextResponse.json(
       { error: "Daily transcription budget reached — try again tomorrow." },
       { status: 429 },
     );
   }
 
-  // Presigned GET URL for the video object — Deepgram fetches it directly.
-  let mediaUrl: string;
-  try {
-    mediaUrl = await createSignedDownloadUrl(post.video.storagePath);
-  } catch (err) {
-    console.error("[transcribe-post] failed to sign video URL:", err);
-    return NextResponse.json(
-      { error: "The video file could not be accessed. Try again later." },
-      { status: 422 },
-    );
-  }
-
   const transcript = await transcribeFromUrl(mediaUrl);
   if (!transcript) {
     // transcribeFromUrl never throws on recoverable problems — null covers
-    // Deepgram errors, unfetchable media, and empty audio alike.
+    // Deepgram errors, unfetchable media, and empty audio alike. Refund the
+    // budget minutes: nothing was transcribed.
+    await reservation.release();
     return NextResponse.json(
       { error: "Transcription failed — the video may have no speech, or the service is busy. Try again." },
       { status: 502 },

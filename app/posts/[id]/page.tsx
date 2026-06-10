@@ -945,7 +945,10 @@ export default function PostDetailPage() {
       {/* ─── Transcript (Transcribe my video) ─────────────────────────────── */}
       <PostTranscriptCard
         postId={post.id}
-        hasVideo={!!post.videoUrl}
+        // The TRANSCRIBE capability follows the uploaded video object, not the
+        // (best-effort) public preview URL — getPublicUrl can fail while the
+        // S3 object is fine, and the route signs its own URL anyway.
+        hasVideo={!!post.video}
         initialTranscript={post.transcript ?? null}
         initialTranscribedAt={post.transcribedAt ?? null}
       />
