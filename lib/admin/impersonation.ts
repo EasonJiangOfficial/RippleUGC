@@ -207,9 +207,20 @@ export async function startAdminImpersonation(
     );
   }
 
-  const row = await prisma.adminImpersonationSession.create({
-    data: { adminId, targetUserId, reason: reason ?? null },
-    select: { id: true },
+  // ONE live session per admin: end any earlier live rows first. Without
+  // this, replacing/clearing the cookie orphans the previous row — still
+  // "live" in the audit table, revocable only via the old JWT until it
+  // expires. Starting a new session supersedes any prior one, so the old
+  // row is stamped ended in the same transaction that opens the new one.
+  const row = await prisma.$transaction(async (tx) => {
+    await tx.adminImpersonationSession.updateMany({
+      where: { adminId, endedAt: null },
+      data: { endedAt: new Date() },
+    });
+    return tx.adminImpersonationSession.create({
+      data: { adminId, targetUserId, reason: reason ?? null },
+      select: { id: true },
+    });
   });
 
   const claim: AdminImpersonationClaim = {

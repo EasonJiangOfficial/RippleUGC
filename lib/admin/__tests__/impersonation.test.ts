@@ -31,6 +31,9 @@ const mocks = vi.hoisted(() => ({
       findUnique: vi.fn(),
       updateMany: vi.fn(),
     },
+    // start runs supersede-then-create in a transaction whose tx client is
+    // this same mock (passthrough impl set in beforeEach).
+    $transaction: vi.fn(),
   },
   getServerSession: vi.fn(),
   cookieStore: { get: vi.fn() },
@@ -74,6 +77,11 @@ async function seedCookie(claim = CLAIM) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // start runs supersede-then-create in a transaction; the tx client is this
+  // same mock. Re-primed AFTER clearAllMocks so it survives the reset.
+  mocks.prisma.$transaction.mockImplementation(
+    async (fn: (tx: unknown) => unknown) => fn(mocks.prisma),
+  );
   mocks.cookieStore.get.mockReturnValue(undefined);
 });
 
@@ -272,6 +280,42 @@ describe("readAdminImpersonationClaim", () => {
 });
 
 // ─── endAdminImpersonation ──────────────────────────────────────────────────
+
+describe("startAdminImpersonation — single live session per admin", () => {
+  it("ends every earlier live row for this admin before opening the new one", async () => {
+    mocks.getServerSession.mockResolvedValue({ user: { id: ADMIN } });
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      id: TARGET,
+      name: "Creator",
+      email: "c@x.com",
+      role: "CREATOR",
+      orgType: "BRAND",
+      adminRole: "USER",
+    });
+    mocks.prisma.adminImpersonationSession.create.mockResolvedValue({
+      id: SESSION_ID,
+    });
+
+    const result = await startAdminImpersonation(ADMIN, TARGET, null);
+    expect(result.error).toBeNull();
+
+    // The supersede sweep ran, scoped to THIS admin's live rows, before the
+    // create — a replaced/cleared cookie can never orphan a live audit row.
+    expect(
+      mocks.prisma.adminImpersonationSession.updateMany,
+    ).toHaveBeenCalledWith({
+      where: { adminId: ADMIN, endedAt: null },
+      data: { endedAt: expect.any(Date) },
+    });
+    const updateOrder =
+      mocks.prisma.adminImpersonationSession.updateMany.mock
+        .invocationCallOrder[0];
+    const createOrder =
+      mocks.prisma.adminImpersonationSession.create.mock
+        .invocationCallOrder[0];
+    expect(updateOrder).toBeLessThan(createOrder);
+  });
+});
 
 describe("endAdminImpersonation", () => {
   it("stamps endedAt on the live row (bound to the session admin) and clears the cookie", async () => {
