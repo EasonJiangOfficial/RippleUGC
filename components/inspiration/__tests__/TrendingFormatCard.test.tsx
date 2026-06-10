@@ -97,6 +97,42 @@ describe("TrendingFormatCard example-video thumbnails", () => {
     expect(container.querySelector("img")).toBeNull();
   });
 
+  it("swaps to the placeholder when /api/thumbnail serves its terminal 1x1 GIF", () => {
+    // Total recovery failure answers HTTP 200 + a transparent 1x1 GIF, so
+    // onError never fires — the onLoad pixel check must catch it instead.
+    const { container } = render(
+      <TrendingFormatCard
+        format={makeFormat([
+          exampleVideo("ev1", "https://scontent.cdninstagram.com/v/t.jpg?sig=x"),
+        ])}
+        nicheNames={{}}
+      />,
+    );
+
+    const img = container.querySelector("img")!;
+    Object.defineProperty(img, "naturalWidth", { value: 1, configurable: true });
+    Object.defineProperty(img, "naturalHeight", { value: 1, configurable: true });
+    fireEvent.load(img);
+    expect(container.querySelector("img")).toBeNull();
+  });
+
+  it("keeps a successfully-loaded real thumbnail rendered", () => {
+    const { container } = render(
+      <TrendingFormatCard
+        format={makeFormat([
+          exampleVideo("ev1", "https://scontent.cdninstagram.com/v/t.jpg?sig=x"),
+        ])}
+        nicheNames={{}}
+      />,
+    );
+
+    const img = container.querySelector("img")!;
+    Object.defineProperty(img, "naturalWidth", { value: 1080, configurable: true });
+    Object.defineProperty(img, "naturalHeight", { value: 1920, configurable: true });
+    fireEvent.load(img);
+    expect(container.querySelector("img")).not.toBeNull();
+  });
+
   it("renders the placeholder (no <img>) when thumbnailUrl is null", () => {
     const { container } = render(
       <TrendingFormatCard

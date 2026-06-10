@@ -111,6 +111,12 @@ function VideoCitationCard({
             loading="lazy"
             decoding="async"
             onError={() => setBroken(true)}
+            // /api/thumbnail answers terminal failure with 200 + a 1×1 GIF
+            // (never a broken-image glyph), so onError can't catch it — detect
+            // the placeholder pixel and flip to the icon fallback.
+            onLoad={(e) => {
+              if (loadedTerminalThumbPixel(e.currentTarget)) setBroken(true);
+            }}
             className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.05]"
           />
         ) : (
@@ -185,6 +191,12 @@ function CreatorCitationCard({
               loading="lazy"
               decoding="async"
               onError={() => setBroken(true)}
+              // /api/thumbnail answers terminal failure with 200 + a 1×1 GIF
+              // (never a broken-image glyph), so onError can't catch it — detect
+              // the placeholder pixel and flip to the icon fallback.
+              onLoad={(e) => {
+                if (loadedTerminalThumbPixel(e.currentTarget)) setBroken(true);
+              }}
               className="h-full w-full object-cover"
             />
           ) : (

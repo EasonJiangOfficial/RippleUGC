@@ -114,6 +114,17 @@ export function selfHealingThumbUrl(
   return `/api/thumbnail?id=${encodeURIComponent(id)}&type=${type}`;
 }
 
+/**
+ * True when an <img> pointed at /api/thumbnail actually loaded the route's
+ * TERMINAL placeholder: total recovery failure answers HTTP 200 with a
+ * transparent 1×1 GIF (so feeds never show the browser's broken-image
+ * glyph). A successful 200 means onError never fires — callers must check
+ * this in onLoad and flip to their own placeholder when it returns true.
+ */
+export function loadedTerminalThumbPixel(img: HTMLImageElement): boolean {
+  return img.naturalWidth <= 1 && img.naturalHeight <= 1;
+}
+
 export function proxiedThumbUrl(url: string | null | undefined): string | null {
   if (!url) return null;
   const trimmed = url.trim();
