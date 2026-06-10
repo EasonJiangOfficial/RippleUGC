@@ -187,12 +187,14 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
             <img
               src="/logo-black.webp"
               alt="RippleUGC logo"
+              data-logo-variant="dark"
               className="h-8 dark:hidden"
             />
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/logo-white.webp"
               alt="RippleUGC logo"
+              data-logo-variant="light"
               className="h-8 hidden dark:block"
             />
           </Link>
