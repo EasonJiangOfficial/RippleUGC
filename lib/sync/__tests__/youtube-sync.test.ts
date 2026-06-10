@@ -447,13 +447,18 @@ describe("syncYouTubeChannelStats — platform-true mediaCount", () => {
     vi.clearAllMocks();
   });
 
-  function mockChannelsResponse(videoCount: string | undefined) {
+  function mockChannelsResponse(
+    videoCount: string | undefined,
+    extraStats: Record<string, unknown> = {},
+  ) {
     return {
       data: {
         items: [
           {
             statistics:
-              videoCount === undefined ? {} : { videoCount },
+              videoCount === undefined
+                ? { ...extraStats }
+                : { videoCount, ...extraStats },
           },
         ],
       },
@@ -518,6 +523,86 @@ describe("syncYouTubeChannelStats — platform-true mediaCount", () => {
     await expect(
       syncYouTubeChannelStats(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN),
     ).resolves.toBeUndefined();
+  });
+
+  // ── followersCount rides the SAME channels.list call (Audience tile) ──────
+
+  it("writes subscriberCount as followersCount alongside mediaCount (zero extra quota)", async () => {
+    vi.mocked(axios.get).mockResolvedValueOnce(
+      mockChannelsResponse("52", { subscriberCount: "12300" }),
+    );
+
+    await syncYouTubeChannelStats(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN);
+
+    // Still exactly ONE channels.list call — no extra quota spent.
+    expect(vi.mocked(axios.get)).toHaveBeenCalledTimes(1);
+    expect(prisma.connectedAccount.update).toHaveBeenCalledWith({
+      where: { id: MOCK_ACCOUNT_ID },
+      data: { mediaCount: 52, followersCount: 12_300 },
+    });
+  });
+
+  it("records an honest 0 subscribers for a brand-new channel", async () => {
+    vi.mocked(axios.get).mockResolvedValueOnce(
+      mockChannelsResponse("0", { subscriberCount: "0" }),
+    );
+
+    await syncYouTubeChannelStats(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN);
+
+    expect(prisma.connectedAccount.update).toHaveBeenCalledWith({
+      where: { id: MOCK_ACCOUNT_ID },
+      data: { mediaCount: 0, followersCount: 0 },
+    });
+  });
+
+  it("skips followersCount when the channel hides its subscriber count", async () => {
+    vi.mocked(axios.get).mockResolvedValueOnce(
+      mockChannelsResponse("52", {
+        subscriberCount: "12300",
+        hiddenSubscriberCount: true,
+      }),
+    );
+
+    await syncYouTubeChannelStats(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN);
+
+    expect(prisma.connectedAccount.update).toHaveBeenCalledWith({
+      where: { id: MOCK_ACCOUNT_ID },
+      data: { mediaCount: 52 },
+    });
+  });
+
+  it("writes only mediaCount when subscriberCount is missing or non-numeric (keeps last-known-good)", async () => {
+    vi.mocked(axios.get).mockResolvedValueOnce(
+      mockChannelsResponse("52", { subscriberCount: "N/A" }),
+    );
+
+    await syncYouTubeChannelStats(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN);
+
+    expect(prisma.connectedAccount.update).toHaveBeenCalledWith({
+      where: { id: MOCK_ACCOUNT_ID },
+      data: { mediaCount: 52 },
+    });
+  });
+
+  it("writes only followersCount when videoCount is missing", async () => {
+    vi.mocked(axios.get).mockResolvedValueOnce(
+      mockChannelsResponse(undefined, { subscriberCount: "777" }),
+    );
+
+    await syncYouTubeChannelStats(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN);
+
+    expect(prisma.connectedAccount.update).toHaveBeenCalledWith({
+      where: { id: MOCK_ACCOUNT_ID },
+      data: { followersCount: 777 },
+    });
+  });
+
+  it("a failed channels.list never zeroes out stored counts", async () => {
+    vi.mocked(axios.get).mockRejectedValueOnce(new Error("quota exceeded"));
+
+    await syncYouTubeChannelStats(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN);
+
+    expect(prisma.connectedAccount.update).not.toHaveBeenCalled();
   });
 });
 

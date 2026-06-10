@@ -46,6 +46,11 @@ vi.mock("@/lib/token-refresh", () => ({
     mockEnsureFreshAccountToken(...a),
 }));
 
+const mockSyncFollowerCount = vi.fn();
+vi.mock("@/lib/sync/follower-sync", () => ({
+  syncFollowerCount: (...a: unknown[]) => mockSyncFollowerCount(...a),
+}));
+
 import { POST } from "@/app/api/accounts/[id]/sync/route";
 
 function makeAccount(platform: string, overrides: Record<string, unknown> = {}) {
@@ -71,6 +76,7 @@ beforeEach(() => {
   mockRequireSession.mockResolvedValue({ userId: "u1", error: null });
   mockCheckRateLimit.mockResolvedValue({ allowed: true });
   mockSyncPostsForAccount.mockResolvedValue({ synced: 5, errors: 0 });
+  mockSyncFollowerCount.mockResolvedValue(null);
   // Default: token already fresh — pass the account straight through.
   mockEnsureFreshAccountToken.mockImplementation(async (a: unknown) => a);
 });
@@ -88,6 +94,12 @@ describe("POST /api/accounts/[id]/sync — platform coverage", () => {
       expect(await res.json()).toEqual({ synced: 5, errors: 0 });
       expect(mockSyncPostsForAccount).toHaveBeenCalledTimes(1);
       expect(mockSyncPostsForAccount).toHaveBeenCalledWith(account);
+      // Follower count (Audience tile) rides the same manual-sync trigger,
+      // at the user-facing interactive budget tier.
+      expect(mockSyncFollowerCount).toHaveBeenCalledTimes(1);
+      expect(mockSyncFollowerCount).toHaveBeenCalledWith(account, {
+        tier: "interactive",
+      });
     },
   );
 
@@ -113,6 +125,10 @@ describe("POST /api/accounts/[id]/sync — token freshness", () => {
     expect(res.status).toBe(200);
     expect(mockEnsureFreshAccountToken).toHaveBeenCalledWith(stale);
     expect(mockSyncPostsForAccount).toHaveBeenCalledWith(refreshed);
+    // The follower refresh also receives the REFRESHED row.
+    expect(mockSyncFollowerCount).toHaveBeenCalledWith(refreshed, {
+      tier: "interactive",
+    });
   });
 
   it("returns 500 when the token refresh fails (caller surfaces reconnect)", async () => {
@@ -146,5 +162,7 @@ describe("POST /api/accounts/[id]/sync — guards", () => {
 
     expect(res.status).toBe(429);
     expect(mockSyncPostsForAccount).not.toHaveBeenCalled();
+    // Guarded requests never reach the follower fetch either.
+    expect(mockSyncFollowerCount).not.toHaveBeenCalled();
   });
 });

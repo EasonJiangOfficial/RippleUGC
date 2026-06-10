@@ -30,6 +30,7 @@ import { encrypt } from "@/lib/encrypt";
 import { matchQueue, matchJobId } from "@/lib/queue";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { postForMeProvider } from "@/lib/providers/post-for-me";
+import { syncFollowerCount } from "@/lib/sync/follower-sync";
 import type { ConnectedAccount, Platform } from "@prisma/client";
 
 interface PfmSocialAccount {
@@ -317,6 +318,14 @@ export async function reconcilePfmAccounts(args: {
               if (!throttle.allowed) return;
             }
             await postForMeProvider.syncPosts(account, {});
+            // Audience metric: refresh followersCount on the same
+            // connect/reconcile trigger. PFM exposes no follower field on
+            // its social-account API (verified 2026-06-10), so this routes
+            // to the per-platform scraper fallbacks at the "bulk" tier —
+            // page-mount reconciles are deferrable, and the 30-min throttle
+            // above already bounds per-account spend. Never throws; a
+            // failed fetch keeps the last-known-good value.
+            await syncFollowerCount(account, { tier: "bulk" });
           } catch (err) {
             console.error(
               `[pfm-reconcile] feed sync failed for ${account.id}:`,

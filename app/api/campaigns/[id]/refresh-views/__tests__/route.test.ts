@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   getSiteSettings: vi.fn(),
   claimDailyRefresh: vi.fn(),
   syncPostsForAccount: vi.fn(),
+  syncFollowerCount: vi.fn(),
   ensureFreshAccountToken: vi.fn(),
   linkFromScheduledPosts: vi.fn(),
   matchQueueAdd: vi.fn(),
@@ -38,6 +39,9 @@ vi.mock("@/lib/site-settings", () => ({
 }));
 vi.mock("@/lib/providers", () => ({
   syncPostsForAccount: (...a: unknown[]) => mocks.syncPostsForAccount(...a),
+}));
+vi.mock("@/lib/sync/follower-sync", () => ({
+  syncFollowerCount: (...a: unknown[]) => mocks.syncFollowerCount(...a),
 }));
 vi.mock("@/lib/token-refresh", () => ({
   ensureFreshAccountToken: (...a: unknown[]) =>
@@ -96,6 +100,7 @@ beforeEach(() => {
   mocks.claimDailyRefresh.mockResolvedValue({ claimed: true, count: 1 });
   mocks.ensureFreshAccountToken.mockImplementation(async (a: unknown) => a);
   mocks.syncPostsForAccount.mockResolvedValue({ synced: 1, errors: 0 });
+  mocks.syncFollowerCount.mockResolvedValue(null);
   mocks.linkFromScheduledPosts.mockResolvedValue(undefined);
   mocks.matchQueueAdd.mockResolvedValue(undefined);
 });
@@ -126,6 +131,12 @@ describe("POST /api/campaigns/[id]/refresh-views — platform coverage", () => {
       "YOUTUBE",
     ]);
     expect(await res.json()).toMatchObject({ synced: 4, syncErrors: [] });
+    // Follower counts (Audience tile) ride the same refresh, at the
+    // user-facing interactive budget tier.
+    expect(mocks.syncFollowerCount).toHaveBeenCalledTimes(4);
+    for (const call of mocks.syncFollowerCount.mock.calls) {
+      expect(call[1]).toEqual({ tier: "interactive" });
+    }
   });
 
   it("refreshes a stale direct YouTube token instead of skipping the account", async () => {
@@ -170,5 +181,7 @@ describe("POST /api/campaigns/[id]/refresh-views — platform coverage", () => {
     ]);
     expect(body.synced).toBe(1);
     expect(mocks.syncPostsForAccount).toHaveBeenCalledTimes(1);
+    // The token-expired account never reaches its follower refresh either.
+    expect(mocks.syncFollowerCount).toHaveBeenCalledTimes(1);
   });
 });

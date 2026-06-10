@@ -51,6 +51,11 @@ vi.mock("@/lib/providers/post-for-me", () => ({
   postForMeProvider: { syncPosts: (...a: unknown[]) => mockSyncPosts(...a) },
 }));
 
+const mockSyncFollowerCount = vi.fn();
+vi.mock("@/lib/sync/follower-sync", () => ({
+  syncFollowerCount: (...a: unknown[]) => mockSyncFollowerCount(...a),
+}));
+
 const mockCheckRateLimit = vi.fn();
 vi.mock("@/lib/rate-limit", () => ({
   checkRateLimit: (...a: unknown[]) => mockCheckRateLimit(...a),
@@ -101,6 +106,7 @@ beforeEach(() => {
   mockPlatformPostFindFirst.mockResolvedValue(null);
   mockCheckRateLimit.mockResolvedValue({ allowed: true });
   mockSyncPosts.mockResolvedValue({ synced: 0, errors: 0 });
+  mockSyncFollowerCount.mockResolvedValue(null);
   mockMatchQueueAdd.mockResolvedValue(undefined);
 });
 
@@ -164,6 +170,13 @@ describe("PFM webhook — Facebook account created", () => {
     // after() is stubbed to run inline — flush its microtasks.
     await new Promise((r) => setTimeout(r, 0));
     expect(mockSyncPosts).toHaveBeenCalledTimes(1);
+    // Follower count (Audience tile) rides the same webhook-driven connect
+    // trigger, at the background bulk budget tier.
+    expect(mockSyncFollowerCount).toHaveBeenCalledTimes(1);
+    expect(mockSyncFollowerCount).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "acc-fb-1" }),
+      { tier: "bulk" },
+    );
     expect(mockMatchQueueAdd).toHaveBeenCalledWith(
       "match-after-webhook",
       { userId: "user-1" },
@@ -211,6 +224,9 @@ describe("PFM webhook — initial-sync throttle bypass", () => {
 
     expect(mockCheckRateLimit).toHaveBeenCalledTimes(1);
     expect(mockSyncPosts).not.toHaveBeenCalled();
+    // The follower refresh rides the same throttle — no scraper spend on a
+    // throttled redelivery.
+    expect(mockSyncFollowerCount).not.toHaveBeenCalled();
     // The match enqueue still runs even when the sync is throttled.
     expect(mockMatchQueueAdd).toHaveBeenCalledTimes(1);
   });
