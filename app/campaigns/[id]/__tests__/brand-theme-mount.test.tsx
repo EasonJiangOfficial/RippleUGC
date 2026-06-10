@@ -208,11 +208,15 @@ describe("CampaignDetailPage — brand theme on creator surface", () => {
     expect(style!.textContent).toContain(":root, .dark:root, .dark");
     expect(style!.textContent).toContain(":root, .light, .dark");
 
-    // NO logo swap: the page injects COLORS ONLY. No logo element renders in
-    // the page tree and the injected CSS never touches a logo — the sidebar's
-    // (separate, session-gated) Ripple logo is untouched.
+    // NO logo swap: the page injects THEME CSS ONLY. No logo element renders
+    // in the page tree and the CSS never references the brand's own logo
+    // asset/endpoint — the sidebar's (separate, session-gated) logo swap is
+    // untouched. The CSS MAY pick which Ripple wordmark variant is visible
+    // (data-logo-variant, PR #307) — that is theme work, same narrowed pin
+    // as lib/__tests__/brand-theme.test.ts.
     expect(screen.queryByAltText(/logo/i)).toBeNull();
-    expect(style!.textContent).not.toMatch(/logo/i);
+    expect(style!.textContent).not.toContain("/api/brand/logo");
+    expect(style!.textContent).not.toMatch(/brandLogo/i);
   });
 
   it("renders a creator-own campaign (brandId null) with NO injected theme", async () => {
