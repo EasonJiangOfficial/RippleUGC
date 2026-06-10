@@ -182,6 +182,37 @@ describe("CreatorVideoBreakdown — Mark Irrelevant", () => {
   });
 });
 
+describe("CreatorVideoBreakdown — platform glyphs", () => {
+  it("renders the YouTube brand mark for a YOUTUBE row (not the generic video glyph)", async () => {
+    installFetch([
+      video({
+        earningId: "pp-yt",
+        platforms: [
+          {
+            postId: "pp-yt",
+            platform: "YOUTUBE",
+            views: 900,
+            postedAt: "2026-05-01T00:00:00.000Z",
+            thumbnail: null,
+          },
+        ],
+        bestPlatform: "YOUTUBE",
+      }),
+    ]);
+    const { container } = render(
+      <CreatorVideoBreakdown creatorId={CREATOR_ID} />,
+    );
+    await screen.findByRole("button", { name: /mark irrelevant/i });
+
+    const wrap = container.querySelector('span[title="YOUTUBE"]');
+    expect(wrap).not.toBeNull();
+    // The YouTube mark carries its fixed brand-red fill…
+    expect(wrap!.querySelector('path[fill="#FF0000"]')).not.toBeNull();
+    // …NOT the generic lucide Video fallback the old switch fell through to.
+    expect(wrap!.querySelector("svg.lucide-video")).toBeNull();
+  });
+});
+
 describe("CreatorVideoBreakdown — page-level invalidation (onChanged)", () => {
   it("fires onChanged after a successful mark AND after a successful undo", async () => {
     // The flag changes page-LEVEL data (hero totals, charts, cadence), not

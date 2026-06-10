@@ -188,6 +188,70 @@ describe("GET /api/brand/creators/[id]", () => {
     ]);
   });
 
+  it("includes YOUTUBE in creator.platforms when a YouTube account is connected", async () => {
+    seedBrand();
+    mocks.prisma.brandMembership.findUnique.mockResolvedValue({
+      brandId: "brand-1",
+      creatorId: "creator-A",
+      joinedAt: new Date(),
+      creator: { id: "creator-A", name: "A", email: "a@x", image: null },
+    });
+    seedBaseline();
+    mocks.prisma.connectedAccount.findMany.mockResolvedValue([
+      { id: "ca-yt", platform: "YOUTUBE", username: "alice_yt" },
+      { id: "ca-ig", platform: "INSTAGRAM", username: "alice_ig" },
+    ]);
+
+    const res = await GET(req(), params("creator-A"));
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body.creator.platforms).toContain("YOUTUBE");
+    expect(body.creator.platforms).toEqual(["INSTAGRAM", "YOUTUBE"]);
+    expect(body.creator.connectedAccountCount).toBe(2);
+  });
+
+  it("viewsPerPlatform counts YouTube and Facebook views instead of dropping them", async () => {
+    seedBrand();
+    mocks.prisma.brandMembership.findUnique.mockResolvedValue({
+      brandId: "brand-1",
+      creatorId: "creator-A",
+      joinedAt: new Date(),
+      creator: { id: "creator-A", name: "A", email: "a@x", image: null },
+    });
+    const now = new Date();
+    mocks.prisma.connectedAccount.findMany.mockResolvedValue([]);
+    mocks.prisma.scheduledPost.findMany.mockResolvedValue([]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      { id: "1", platform: "YOUTUBE", viewCount: 300, mediaUrl: null, postedAt: now },
+      { id: "2", platform: "FACEBOOK", viewCount: 40, mediaUrl: null, postedAt: now },
+      { id: "3", platform: "INSTAGRAM", viewCount: 100, mediaUrl: null, postedAt: now },
+    ]);
+    mocks.prisma.payment.findMany.mockResolvedValue([]);
+    mocks.prisma.payment.aggregate.mockResolvedValue({ _sum: { amount: 0 } });
+
+    const res = await GET(req(), params("creator-A"));
+    const body = await res.json();
+
+    expect(body.viewsPerPlatform.youtube).toBe(300);
+    expect(body.viewsPerPlatform.facebook).toBe(40);
+    expect(body.viewsPerPlatform.instagram).toBe(100);
+    expect(body.viewsPerPlatform.tiktok).toBe(0);
+    // All four platform buckets reconcile with the time-series total — the
+    // old accumulator lost the YouTube/Facebook share here.
+    const platformSum =
+      body.viewsPerPlatform.instagram +
+      body.viewsPerPlatform.tiktok +
+      body.viewsPerPlatform.youtube +
+      body.viewsPerPlatform.facebook;
+    const overTimeSum = body.viewsOverTime.reduce(
+      (acc: number, e: { views: number }) => acc + e.views,
+      0,
+    );
+    expect(platformSum).toBe(440);
+    expect(overTimeSum).toBe(440);
+  });
+
   it("viewsPerPlatform totals match sum of viewsOverTime total", async () => {
     seedBrand();
     mocks.prisma.brandMembership.findUnique.mockResolvedValue({

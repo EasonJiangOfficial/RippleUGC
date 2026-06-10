@@ -122,8 +122,14 @@ import BrandCreatorDetailPage from "@/app/brand/creators/[id]/page";
 const CREATOR_ID = "creator-1";
 const DETAIL_URL = `/api/brand/creators/${CREATOR_ID}`;
 
+/** Per-test payload overrides (connected platforms, top videos). */
+interface DetailOver {
+  platforms?: string[];
+  topVideos?: unknown[];
+}
+
 /** The page payload — first load reports 12K views, refetches report 7K. */
-function detailPayload(totalViews: number) {
+function detailPayload(totalViews: number, over: DetailOver = {}) {
   return {
     creator: {
       id: CREATOR_ID,
@@ -135,14 +141,14 @@ function detailPayload(totalViews: number) {
       totalViews,
       videoCount: 3,
       totalPaid: 100,
-      platforms: ["INSTAGRAM", "TIKTOK"],
+      platforms: over.platforms ?? ["INSTAGRAM", "TIKTOK"],
       connectedAccountCount: 2,
     },
     viewsOverTime: [],
     viewsPerPlatform: { instagram: totalViews, tiktok: 0 },
     earningsPerMonth: [],
     postFrequency: [],
-    topVideos: [],
+    topVideos: over.topVideos ?? [],
   };
 }
 
@@ -185,7 +191,7 @@ function breakdownPayload() {
 }
 
 /** URL-routed fetch mock for everything the page tree requests. */
-function installFetch() {
+function installFetch(over: DetailOver = {}) {
   const calls: { url: string; method: string }[] = [];
   let detailCalls = 0;
   const fetchMock = vi.fn(
@@ -200,7 +206,7 @@ function installFetch() {
         detailCalls += 1;
         // First load: 12K hero views. Any refetch: 7K (the server now
         // excludes the freshly-flagged post) — a stale page keeps 12K.
-        return ok(detailPayload(detailCalls === 1 ? 12000 : 7000));
+        return ok(detailPayload(detailCalls === 1 ? 12000 : 7000, over));
       }
       if (method === "GET" && url === `${DETAIL_URL}/payout-info`) {
         return ok({ method: null });
@@ -245,6 +251,41 @@ function detailGetCount(calls: { url: string; method: string }[]) {
 beforeEach(() => {
   vi.clearAllMocks();
   state.cadenceMounts.count = 0;
+});
+
+describe("BrandCreatorDetailPage — connected accounts block", () => {
+  it("renders a YouTube glyph for a connected YouTube account and for YouTube top videos", async () => {
+    installFetch({
+      platforms: ["INSTAGRAM", "TIKTOK", "YOUTUBE"],
+      topVideos: [
+        {
+          postId: "pp-yt",
+          thumbnail: null,
+          views: 999,
+          platform: "YOUTUBE",
+          publishedAt: "2026-05-01T00:00:00.000Z",
+        },
+      ],
+    });
+    renderPage();
+
+    expect(await screen.findByText("12.0K")).toBeInTheDocument();
+    // One glyph in the header accounts block + one in the Top Videos table —
+    // the old header rendered ONLY IG/TikTok, leaving a connected YouTube
+    // account invisible to the brand.
+    expect(screen.getAllByLabelText("YouTube")).toHaveLength(2);
+    expect(screen.getAllByLabelText("Instagram")).toHaveLength(1);
+    expect(screen.getAllByLabelText("TikTok")).toHaveLength(1);
+  });
+
+  it("renders a Facebook glyph when a Facebook account is connected", async () => {
+    installFetch({ platforms: ["FACEBOOK"] });
+    renderPage();
+
+    expect(await screen.findByText("12.0K")).toBeInTheDocument();
+    expect(screen.getAllByLabelText("Facebook")).toHaveLength(1);
+    expect(screen.queryByLabelText("YouTube")).not.toBeInTheDocument();
+  });
 });
 
 describe("BrandCreatorDetailPage — irrelevant toggles invalidate the WHOLE page", () => {
