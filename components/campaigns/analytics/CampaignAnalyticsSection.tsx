@@ -172,6 +172,22 @@ export function CampaignAnalyticsSection({
   // one (rapid 30d↔90d toggling): only the latest request applies its result.
   const requestIdRef = useRef(0);
 
+  // A campaignId swap must NEVER render the previous campaign's cohort (or its
+  // "Your earnings") — drop the stale bundle during render (no stale frame),
+  // discard any in-flight fetch for the old campaign, and reset the controls.
+  // The fetch effect below then loads the new campaign; if that request fails,
+  // data is already null so the section stays hidden instead of keeping the
+  // old campaign's numbers on screen.
+  const renderedCampaignRef = useRef(campaignId);
+  if (renderedCampaignRef.current !== campaignId) {
+    renderedCampaignRef.current = campaignId;
+    requestIdRef.current++;
+    setData(null);
+    setLoading(true);
+    setRefetchError(false);
+    setWindow("30d");
+  }
+
   const fetchData = useCallback(
     (w: DashboardWindow) => {
       if (!campaignId) return;

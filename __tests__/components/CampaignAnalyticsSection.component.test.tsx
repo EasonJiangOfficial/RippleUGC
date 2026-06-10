@@ -298,6 +298,37 @@ describe("CampaignAnalyticsSection · brand-sponsored-only gate", () => {
   });
 });
 
+describe("CampaignAnalyticsSection · campaign swap", () => {
+  it("a campaignId change drops the old cohort immediately and stays hidden if the new fetch fails", async () => {
+    let resolveSecond: (r: Response) => void = () => {};
+    fetchMock.mockImplementation((url: string) =>
+      url.includes("camp-2")
+        ? new Promise<Response>((res) => {
+            resolveSecond = res;
+          })
+        : Promise.resolve(okJson(eligibleResponse())),
+    );
+    const { rerender, container } = render(
+      <CampaignAnalyticsSection campaignId={CAMPAIGN} />,
+    );
+    await screen.findByText("Campaign analytics");
+
+    // Swap campaigns: the old campaign's cohort (incl. "Your earnings") must
+    // vanish in the SAME render — never shown beside the new campaign id.
+    rerender(<CampaignAnalyticsSection campaignId="camp-2" />);
+    expect(container).toBeEmptyDOMElement();
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/campaigns/camp-2/analytics?window=30d",
+      ),
+    );
+
+    // A FAILED fetch for the new campaign must NOT resurrect the old bundle.
+    resolveSecond({ ok: false, status: 500 } as Response);
+    await waitFor(() => expect(container).toBeEmptyDOMElement());
+  });
+});
+
 describe("CampaignAnalyticsSection · solo cohort", () => {
   it("still renders at 1 creator, with the just-you note", async () => {
     const solo = eligibleResponse({ totalCreators: 1 });
