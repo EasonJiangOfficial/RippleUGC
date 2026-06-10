@@ -1,14 +1,14 @@
 "use client";
 
 /**
- * CampaignIncomeOutlook — display-only Current / Projected / Realistic row for
- * ONE campaign, scoped to the current calendar month (the dominant pay-cycle
+ * CampaignIncomeOutlook — display-only Current / Projected row for ONE
+ * campaign, scoped to the current calendar month (the dominant pay-cycle
  * granularity and the campaign page's default earnings scope).
  *
- * All three numbers come from GET /api/finances (campaignId-scoped) — the
- * exact same canonical earnings + lib/finances/projection.ts math the
- * finances page uses. ZERO duplicated math client-side, and these values
- * NEVER feed payouts or pay cycles.
+ * Both numbers come from GET /api/finances (campaignId-scoped) — the exact
+ * same canonical earnings + lib/finances/projection.ts math the finances
+ * page uses. ZERO duplicated math client-side, and these values NEVER feed
+ * payouts or pay cycles.
  */
 import { useEffect, useState } from "react";
 import { endOfMonth, startOfMonth } from "date-fns";
@@ -18,8 +18,6 @@ interface ProjectionLine {
   maxPosts: number;
   basePayPerPost: number | null;
   projected: number;
-  attainment: number | null;
-  realistic: number | null;
 }
 
 interface OutlookData {
@@ -45,7 +43,7 @@ export function CampaignIncomeOutlook({ campaignId }: { campaignId: string }) {
       // Current = canonical earnings for this calendar month…
       start: start.toISOString(),
       end: end.toISOString(),
-      // …Projected/Realistic for the same full month.
+      // …Projected for the same full month.
       projGranularity: "month",
       projStart: start.toISOString(),
       projEnd: end.toISOString(),
@@ -88,7 +86,7 @@ export function CampaignIncomeOutlook({ campaignId }: { campaignId: string }) {
       {error ? (
         <p className="text-sm text-themed-dim italic">{error}</p>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {/* Current — exactly the canonical month earnings */}
           <div className="rounded-lg surface-secondary border border-themed p-3">
             <p className="text-xs text-themed-dim mb-1">Current</p>
@@ -112,23 +110,6 @@ export function CampaignIncomeOutlook({ campaignId }: { campaignId: string }) {
                       : ""
                   }`
                 : "Max posts × base pay"}
-            </p>
-          </div>
-
-          {/* Realistic — projection × historical attainment (never faked) */}
-          <div className="rounded-lg surface-secondary border border-themed p-3">
-            <p className="text-xs text-themed-dim mb-1">Realistic</p>
-            <p
-              className={`text-lg font-bold tabular-nums ${
-                line && line.realistic !== null ? "text-themed" : "text-themed-dim"
-              }`}
-            >
-              {line && line.realistic !== null ? fmtMoney(line.realistic) : "—"}
-            </p>
-            <p className="text-[11px] text-themed-dim mt-0.5">
-              {line && line.attainment !== null
-                ? `${Math.round(line.attainment * 100)}% of projection historically`
-                : "Not enough history yet"}
             </p>
           </div>
         </div>

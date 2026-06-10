@@ -1011,7 +1011,7 @@ describe("GET /api/finances", () => {
     });
   });
 
-  // ── Projected / Realistic (display-only `projection` block) ───────────────
+  // ── Projected (display-only `projection` block) ───────────────────────────
 
   describe("projection (projGranularity/projStart/projEnd)", () => {
     afterEach(() => {
@@ -1035,7 +1035,6 @@ describe("GET /api/finances", () => {
       const res = await GET(getRequest());
       const body = await res.json();
       expect(body.projection).toBeUndefined();
-      // Only the ONE platformPost query ran — no lookback.
       expect(mocks.prisma.platformPost.findMany).toHaveBeenCalledTimes(1);
       expect(mocks.prisma.creatorPaymentOverride.findMany).not.toHaveBeenCalled();
     });
@@ -1064,9 +1063,8 @@ describe("GET /api/finances", () => {
       expect(res.status).toBe(400);
     });
 
-    it("projected = dailyVideos × days × base pay; brand-new campaign → null attainment (never faked)", async () => {
+    it("projected = dailyVideos × days × base pay (no realistic/attainment fields)", async () => {
       authedSession();
-      // Created exactly at the period start → zero trailing-period overlap.
       mocks.prisma.campaign.findMany.mockResolvedValue([
         makeCampaign({
           paymentPerVideo: 25,
@@ -1074,29 +1072,96 @@ describe("GET /api/finances", () => {
           createdAt: new Date("2026-06-01T00:00:00Z"),
         }),
       ]);
-      mocks.prisma.platformPost.findMany
-        .mockResolvedValueOnce([]) // main window
-        .mockResolvedValueOnce([]); // lookback
+      mocks.prisma.platformPost.findMany.mockResolvedValue([]);
 
       const res = await GET(getRequest(JUNE));
       const body = await res.json();
 
       expect(body.projection.granularity).toBe("month");
-      expect(body.projection.trailingPeriodCount).toBe(3);
       const line = body.projection.byCampaign[0];
       // 2 posts/day × 30 days of June = 60 → 60 × $25 = $1,500.
       expect(line.maxPostsPerDay).toBe(2);
       expect(line.maxPosts).toBe(60);
       expect(line.basePayPerPost).toBe(25);
       expect(line.projected).toBe(1500);
-      // No trailing month overlaps the campaign's existence → honest null.
-      expect(line.attainment).toBeNull();
-      expect(line.attainmentPeriods).toBe(0);
-      expect(line.realistic).toBeNull();
       expect(body.projection.totals.projected).toBe(1500);
       expect(body.projection.totals.maxPosts).toBe(60);
-      expect(body.projection.totals.realistic).toBeNull();
-      expect(body.projection.totals.projectedWithHistory).toBe(0);
+      // The Realistic lens is GONE — no attainment/realistic anywhere.
+      expect(line).not.toHaveProperty("attainment");
+      expect(line).not.toHaveProperty("realistic");
+      expect(body.projection.totals).not.toHaveProperty("realistic");
+      expect(body.projection.totals).not.toHaveProperty("projectedWithHistory");
+      expect(body.projection).not.toHaveProperty("trailingPeriodCount");
+    });
+
+    it("no trailing-window lookback query: ONE platformPost query even with projection params", async () => {
+      authedSession();
+      mocks.prisma.campaign.findMany.mockResolvedValue([
+        makeCampaign({ paymentPerVideo: 10, dailyVideos: 1 }),
+      ]);
+      mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+
+      const res = await GET(getRequest(JUNE));
+      expect(res.status).toBe(200);
+      // The attainment lookback used to issue a SECOND platformPost query —
+      // deleted with the Realistic view.
+      expect(mocks.prisma.platformPost.findMany).toHaveBeenCalledTimes(1);
+    });
+
+    it("hand-computed buckets: June weekly windows carry 350/350/350/350/100", async () => {
+      authedSession();
+      // dailyVideos 2 × $25: full 7-day buckets = 2 × 7 × 25 = $350; the
+      // final partial bucket (Jun 29–30, 2 days) = 2 × 2 × 25 = $100.
+      mocks.prisma.campaign.findMany.mockResolvedValue([
+        makeCampaign({
+          paymentPerVideo: 25,
+          dailyVideos: 2,
+          createdAt: new Date("2026-01-01T00:00:00Z"),
+        }),
+      ]);
+      mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+
+      const res = await GET(getRequest(JUNE));
+      const body = await res.json();
+      const buckets = body.projection.buckets;
+
+      expect(buckets).toHaveLength(5);
+      expect(buckets.map((b: { projected: number }) => b.projected)).toEqual([
+        350, 350, 350, 350, 100,
+      ]);
+      // Window boundaries tile the requested period exactly.
+      expect(buckets[0].start).toBe("2026-06-01T00:00:00.000Z");
+      expect(buckets[0].end).toBe("2026-06-07T23:59:59.999Z");
+      expect(buckets[1].start).toBe("2026-06-08T00:00:00.000Z");
+      expect(buckets[4].start).toBe("2026-06-29T00:00:00.000Z");
+      expect(buckets[4].end).toBe("2026-06-30T23:59:59.999Z");
+      // Bucket sum === the headline projected total.
+      const sum = buckets.reduce(
+        (s: number, b: { projected: number }) => s + b.projected,
+        0,
+      );
+      expect(sum).toBe(body.projection.totals.projected);
+    });
+
+    it("buckets prorate a campaign created mid-period (Jun 20 08:30, 3/day, $10 → 0/0/60/210/60)", async () => {
+      authedSession();
+      mocks.prisma.campaign.findMany.mockResolvedValue([
+        makeCampaign({
+          paymentPerVideo: 10,
+          dailyVideos: 3,
+          createdAt: new Date("2026-06-20T08:30:00Z"),
+        }),
+      ]);
+      mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+
+      const res = await GET(getRequest(JUNE));
+      const body = await res.json();
+      // Bucket 3 (Jun 15–21) clamps to creation → 2 inclusive days × 3 ×
+      // $10 = $60; bucket 4 full ($210); bucket 5 (2 days) $60.
+      expect(
+        body.projection.buckets.map((b: { projected: number }) => b.projected),
+      ).toEqual([0, 0, 60, 210, 60]);
+      expect(body.projection.totals.projected).toBe(330);
     });
 
     it("prorates a partial period from campaign creation (Jun 20 08:30 → 11 days × 3/day = 33)", async () => {
@@ -1108,113 +1173,13 @@ describe("GET /api/finances", () => {
           createdAt: new Date("2026-06-20T08:30:00Z"),
         }),
       ]);
-      mocks.prisma.platformPost.findMany
-        .mockResolvedValueOnce([])
-        .mockResolvedValueOnce([]);
+      mocks.prisma.platformPost.findMany.mockResolvedValue([]);
 
       const res = await GET(getRequest(JUNE));
       const body = await res.json();
       const line = body.projection.byCampaign[0];
       expect(line.maxPosts).toBe(33);
       expect(line.projected).toBe(330); // 33 × $10
-    });
-
-    it("hand-computed attainment: $30 earned of $920 trailing baseline → realistic $9.78", async () => {
-      authedSession();
-      // dailyVideos 1, $10/post, created Jan 1 → trailing baselines:
-      //   May 31d → $310, Apr 30d → $300, Mar 31d → $310; sum $920.
-      mocks.prisma.campaign.findMany.mockResolvedValue([
-        makeCampaign({ paymentPerVideo: 10, dailyVideos: 1 }),
-      ]);
-      mocks.prisma.platformPost.findMany
-        .mockResolvedValueOnce([]) // main window: nothing earned yet in June
-        .mockResolvedValueOnce([
-          // Lookback: one $10 post in May, two in April → actual $30.
-          makePlatformPost({
-            id: "lb-may",
-            platformPostId: "ig-lb-may",
-            paymentPerVideoSnapshot: 10,
-            postedAt: new Date("2026-05-10T12:00:00Z"),
-            viewCount: 500,
-          }),
-          makePlatformPost({
-            id: "lb-apr-1",
-            platformPostId: "ig-lb-apr-1",
-            paymentPerVideoSnapshot: 10,
-            postedAt: new Date("2026-04-05T12:00:00Z"),
-            viewCount: 300,
-          }),
-          makePlatformPost({
-            id: "lb-apr-2",
-            platformPostId: "ig-lb-apr-2",
-            paymentPerVideoSnapshot: 10,
-            postedAt: new Date("2026-04-20T12:00:00Z"),
-            viewCount: 200,
-          }),
-        ]);
-
-      const res = await GET(getRequest(JUNE));
-      const body = await res.json();
-      const line = body.projection.byCampaign[0];
-
-      // June projection: 30 × $10 = $300.
-      expect(line.projected).toBe(300);
-      // Attainment = 30 / 920 = 0.0326086…, three usable trailing periods.
-      expect(line.attainment).toBeCloseTo(30 / 920, 10);
-      expect(line.attainmentPeriods).toBe(3);
-      // Realistic = 300 × 30/920 = 9.7826… → single roundCents → 9.78.
-      expect(line.realistic).toBe(9.78);
-      expect(body.projection.totals.realistic).toBe(9.78);
-      expect(body.projection.totals.projectedWithHistory).toBe(300);
-    });
-
-    it("attainment is clamped to 1 when history beats the baseline (realistic ≤ projected)", async () => {
-      authedSession();
-      // Created May 1 → only May has a baseline ($310). A manual-override
-      // $999 post smashes it → ratio clamps to 1.
-      mocks.prisma.campaign.findMany.mockResolvedValue([
-        makeCampaign({
-          paymentPerVideo: 10,
-          dailyVideos: 1,
-          createdAt: new Date("2026-05-01T00:00:00Z"),
-        }),
-      ]);
-      mocks.prisma.platformPost.findMany
-        .mockResolvedValueOnce([])
-        .mockResolvedValueOnce([
-          makePlatformPost({
-            id: "lb-big",
-            platformPostId: "ig-lb-big",
-            manualEarningsOverride: 999,
-            postedAt: new Date("2026-05-15T12:00:00Z"),
-            viewCount: 100,
-          }),
-        ]);
-
-      const res = await GET(getRequest(JUNE));
-      const body = await res.json();
-      const line = body.projection.byCampaign[0];
-      expect(line.attainment).toBe(1);
-      expect(line.attainmentPeriods).toBe(1); // only May had a baseline
-      expect(line.realistic).toBe(line.projected); // never exceeds projected
-    });
-
-    it("zero posts with a real baseline → honest attainment 0 (NOT 'no history')", async () => {
-      authedSession();
-      mocks.prisma.campaign.findMany.mockResolvedValue([
-        makeCampaign({ paymentPerVideo: 10, dailyVideos: 1 }),
-      ]);
-      mocks.prisma.platformPost.findMany
-        .mockResolvedValueOnce([])
-        .mockResolvedValueOnce([]); // existed all spring, posted nothing
-
-      const res = await GET(getRequest(JUNE));
-      const body = await res.json();
-      const line = body.projection.byCampaign[0];
-      expect(line.attainment).toBe(0);
-      expect(line.attainmentPeriods).toBe(3);
-      expect(line.realistic).toBe(0);
-      expect(body.projection.totals.realistic).toBe(0); // 0 ≠ null here
     });
 
     it("respects a per-creator payment override on a brand campaign", async () => {
@@ -1242,15 +1207,15 @@ describe("GET /api/finances", () => {
           campaign: { brandId: "brand-1" },
         },
       ]);
-      mocks.prisma.platformPost.findMany
-        .mockResolvedValueOnce([])
-        .mockResolvedValueOnce([]);
+      mocks.prisma.platformPost.findMany.mockResolvedValue([]);
 
       const res = await GET(getRequest(JUNE));
       const body = await res.json();
       const line = body.projection.byCampaign[0];
       expect(line.basePayPerPost).toBe(40); // override, not the $25 default
       expect(line.projected).toBe(1200); // 30 × $40
+      // The override-resolved rate feeds the buckets too: $40 × 7 = $280/wk.
+      expect(body.projection.buckets[0].projected).toBe(280);
     });
 
     it("excludes archived campaigns from the projection (they stay in Current)", async () => {
@@ -1263,22 +1228,25 @@ describe("GET /api/finances", () => {
           archivedAt: new Date("2026-05-01T00:00:00Z"),
         }),
       ]);
-      mocks.prisma.platformPost.findMany
-        .mockResolvedValueOnce([
-          makePlatformPost({ paymentPerVideoSnapshot: 50, viewCount: 100 }),
-        ])
-        .mockResolvedValueOnce([]);
+      mocks.prisma.platformPost.findMany.mockResolvedValue([
+        makePlatformPost({ paymentPerVideoSnapshot: 50, viewCount: 100 }),
+      ]);
 
       const res = await GET(getRequest(JUNE));
       const body = await res.json();
       // Current still counts its earnings…
       expect(body.summary.totalEarned).toBe(50);
-      // …but the projection skips it entirely.
+      // …but the projection skips it entirely (buckets included).
       expect(body.projection.byCampaign).toHaveLength(0);
       expect(body.projection.totals.projected).toBe(0);
+      expect(
+        body.projection.buckets.every(
+          (b: { projected: number }) => b.projected === 0,
+        ),
+      ).toBe(true);
     });
 
-    it("granularity=all projects each campaign over its own lifetime (whole UTC days)", async () => {
+    it("granularity=all projects each campaign over its own lifetime (whole UTC days) with NO buckets", async () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date("2026-06-10T12:00:00Z"));
       authedSession();
@@ -1290,18 +1258,15 @@ describe("GET /api/finances", () => {
           createdAt: new Date("2026-06-01T12:00:00Z"),
         }),
       ]);
-      mocks.prisma.platformPost.findMany
-        .mockResolvedValueOnce([])
-        .mockResolvedValueOnce([]);
+      mocks.prisma.platformPost.findMany.mockResolvedValue([]);
 
       const res = await GET(getRequest({ projGranularity: "all" }));
       const body = await res.json();
       const line = body.projection.byCampaign[0];
       expect(line.maxPosts).toBe(10);
       expect(line.projected).toBe(100);
-      // Trailing months (Mar/Apr/May) predate the campaign → no history.
-      expect(line.attainment).toBeNull();
-      expect(line.realistic).toBeNull();
+      // No period bound → no chart buckets (the client omits the line).
+      expect(body.projection.buckets).toEqual([]);
     });
 
     it("still projects when the campaign has no connected accounts (empty-accounts path)", async () => {
@@ -1320,9 +1285,11 @@ describe("GET /api/finances", () => {
       const line = body.projection.byCampaign[0];
       expect(line.projected).toBe(750); // 30 × $25
       expect(line.current).toBe(0);
-      // No accounts → no posts ever → real baselines, honest 0 attainment.
-      expect(line.attainment).toBe(0);
-      // The lookback post query is skipped entirely without accounts.
+      // 7-day buckets × $25/day = $175; final 2-day bucket $50.
+      expect(
+        body.projection.buckets.map((b: { projected: number }) => b.projected),
+      ).toEqual([175, 175, 175, 175, 50]);
+      // No accounts → the post query never runs at all.
       expect(mocks.prisma.platformPost.findMany).not.toHaveBeenCalled();
     });
 
@@ -1331,11 +1298,9 @@ describe("GET /api/finances", () => {
       mocks.prisma.campaign.findMany.mockResolvedValue([
         makeCampaign({ paymentPerVideo: 10, dailyVideos: 1 }),
       ]);
-      mocks.prisma.platformPost.findMany
-        .mockResolvedValueOnce([
-          makePlatformPost({ paymentPerVideoSnapshot: 10, viewCount: 100 }),
-        ])
-        .mockResolvedValueOnce([]);
+      mocks.prisma.platformPost.findMany.mockResolvedValue([
+        makePlatformPost({ paymentPerVideoSnapshot: 10, viewCount: 100 }),
+      ]);
 
       const res = await GET(getRequest(JUNE));
       const body = await res.json();
