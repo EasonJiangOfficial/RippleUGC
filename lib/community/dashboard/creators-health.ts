@@ -128,6 +128,9 @@ export async function aggregateCreatorsHealth(
           disconnectedAt: null,
           ...(scopeBrandId ? { campaign: { brandId: scopeBrandId } } : {}),
         },
+        // BRAND lens only: marked-irrelevant posts drop out of the brand's
+        // activity/engagement/momentum stats. No-scope readers keep them.
+        ...(scopeBrandId ? { markedIrrelevantAt: null } : {}),
       },
       select: {
         viewCount: true,

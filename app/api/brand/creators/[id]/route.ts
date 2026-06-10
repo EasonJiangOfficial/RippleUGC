@@ -108,6 +108,13 @@ export async function GET(
         userId: creatorId,
         campaignId: campaign.id,
         status: "PUBLISHED",
+        // "Mark Irrelevant" (brand lens): a disowned video drops out of the
+        // brand's per-creator videoCount/views. The flag propagates to every
+        // linked PlatformPost of the video, so "no target carries a flagged
+        // platform post" excludes the whole video.
+        targets: {
+          none: { platformPost: { markedIrrelevantAt: { not: null } } },
+        },
       },
       orderBy: { updatedAt: "desc" },
       select: {
@@ -133,6 +140,9 @@ export async function GET(
           campaignId: campaign.id,
         },
         postedAt: { gte: ninetyDaysAgo },
+        // "Mark Irrelevant" (brand lens): disowned posts vanish from the
+        // brand's views-over-time / per-platform / top-videos stats.
+        markedIrrelevantAt: null,
       },
       select: {
         id: true,

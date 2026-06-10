@@ -126,6 +126,10 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
           // excludeFromEarnings mirrors /api/finances: an excluded video earns
           // $0 and its views must NOT count toward the creator's bonus aggregate.
           excludeFromEarnings: true,
+          // markedIrrelevantAt ("Mark Irrelevant", brand-side) composes with
+          // excludeFromEarnings below: an irrelevant video is paid $0 and its
+          // views never reach the bonus aggregate — the brand disowned it.
+          markedIrrelevantAt: true,
           paymentPerVideoSnapshot: true,
           basePayMinViewsSnapshot: true,
           viewBonusesSnapshot: true,
@@ -158,9 +162,10 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
     viewCount: number;
     rate: ReturnType<typeof resolveRowRate>;
     override: Prisma.Decimal | null;
-    // True when the linked PlatformPost is flagged excludeFromEarnings — the
-    // whole video group is then skipped (no base pay, no override, no views in
-    // the bonus aggregate), matching /api/finances which reports it as $0.
+    // True when the linked PlatformPost is flagged excludeFromEarnings OR
+    // markedIrrelevantAt ("Mark Irrelevant" composes with the pay-only flag) —
+    // the whole video group is then skipped (no base pay, no override, no
+    // views in the bonus aggregate), matching /api/finances ($0).
     excluded: boolean;
     // Posting time of the linked PlatformPost (null for legacy targets without
     // a snapshot). Used only to pick the cycle's bonus-tier table from the
@@ -195,7 +200,9 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
         viewCount: row?.viewCount ?? target.viewCount ?? 0,
         rate: resolveRowRate(row, fallbackRate),
         override: row?.manualEarningsOverride ?? null,
-        excluded: row?.excludeFromEarnings ?? false,
+        excluded:
+          (row?.excludeFromEarnings ?? false) ||
+          (row?.markedIrrelevantAt ?? null) !== null,
         postedAt: row?.postedAt ?? null,
       });
     }

@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import {
+  Ban,
   Instagram,
   Eye,
   Loader2,
@@ -96,6 +97,13 @@ interface UnmatchedPost {
   commentCount: number;
   postedAt: string;
   hashStatus: "pending" | "hashed" | "failed";
+  /**
+   * "Mark Irrelevant" (BRAND family only — absent on the creator-side
+   * /api/unified-videos responses, treated as false). A flagged post renders
+   * muted with a red Irrelevant badge and can't join a NEW manual match, but
+   * it stays listed so the brand can undo the flag right on the card.
+   */
+  markedIrrelevant?: boolean;
 }
 
 interface MatchedPairPost {
@@ -107,6 +115,8 @@ interface MatchedPairPost {
   mediaUrl: string | null;
   viewCount: number;
   postedAt: string;
+  /** See {@link UnmatchedPost.markedIrrelevant} — brand family only. */
+  markedIrrelevant?: boolean;
 }
 
 interface MatchedGroup {
@@ -128,6 +138,15 @@ interface ManualMatchPanelProps {
    * the middleware already rejects non-GET requests, this keeps the UI honest.
    */
   readOnly?: boolean;
+  /**
+   * BRAND-side "Mark Irrelevant" support: URL of the irrelevant toggle for a
+   * post (POST marks, DELETE undoes — /api/brand/posts/[id]/irrelevant).
+   * When provided, every panel card gets a red 🚫 Mark Irrelevant / Undo
+   * control and flagged cards render muted with an "Irrelevant" badge.
+   * Omit on the creator side — the flag is the brand's lens, not the
+   * creator's.
+   */
+  irrelevantUrl?: (postId: string) => string;
   onClose: () => void;
   /** Fired after a batch match — closes the panel and refreshes the campaign. */
   onMatched: () => void;
@@ -216,6 +235,7 @@ export function ManualMatchPanel({
   open,
   endpoints,
   readOnly = false,
+  irrelevantUrl,
   onClose,
   onMatched,
   onChanged,
@@ -321,6 +341,34 @@ export function ManualMatchPanel({
     }
   }
 
+  // ── Mark / un-mark a post IRRELEVANT (brand-side only) ──
+  // POST flags the post's whole cross-platform group (the brand disowns the
+  // video: $0 pay + dropped from every brand statistic); DELETE undoes it.
+  // The card stays visible either way — flagged cards just render muted with
+  // an Irrelevant badge so the brand can always see and reverse the call.
+  async function handleToggleIrrelevant(postId: string, next: boolean) {
+    if (!irrelevantUrl) return;
+    try {
+      const res = await fetch(irrelevantUrl(postId), {
+        method: next ? "POST" : "DELETE",
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        throw new Error(body?.error ?? "Failed to update post");
+      }
+      toast.success(
+        next
+          ? "Marked irrelevant — it no longer counts in payouts or stats"
+          : "Restored — it counts in payouts and stats again",
+      );
+      await fetchAll();
+      (onChanged ?? onMatched)();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to update post");
+      await fetchAll();
+    }
+  }
+
   // ── Add a post to an existing group (fills a missing-platform slot) ──
   async function handleAddToGroup(groupId: string, platformPostId: string) {
     try {
@@ -353,6 +401,10 @@ export function ManualMatchPanel({
   function handleSelect(postId: string) {
     const post = unmatchedPosts.find((p) => p.id === postId);
     if (!post) return;
+    // A marked-irrelevant post can't join a NEW manual match (the brand just
+    // disowned it; the create route rejects it server-side too). The card is
+    // already disabled — this is the state-machine-level guard.
+    if (post.markedIrrelevant) return;
     setSelection((prev) => selectPost(prev, post));
   }
 
@@ -506,6 +558,9 @@ export function ManualMatchPanel({
           onRemovePost={handleRemovePost}
           onOpenPicker={setPickerSlot}
           onAddToGroup={handleAddToGroup}
+          onToggleIrrelevant={
+            irrelevantUrl && !readOnly ? handleToggleIrrelevant : undefined
+          }
         />
       ) : (
         <UnmatchedTab
@@ -521,6 +576,9 @@ export function ManualMatchPanel({
           onRemoveCommitted={(i) => setSelection((p) => removeCommitted(p, i))}
           onRemoveDraftSlot={(pl) => setSelection((p) => removeFromDraft(p, pl))}
           onMatchAll={handleMatchAll}
+          onToggleIrrelevant={
+            irrelevantUrl && !readOnly ? handleToggleIrrelevant : undefined
+          }
         />
       )}
     </SlideoutPanel>
@@ -540,6 +598,7 @@ function MatchedTab({
   onRemovePost,
   onOpenPicker,
   onAddToGroup,
+  onToggleIrrelevant,
 }: {
   groups: MatchedGroup[];
   endpoints: MatchPanelEndpoints;
@@ -551,6 +610,8 @@ function MatchedTab({
   onRemovePost: (group: MatchedGroup, post: MatchedPairPost) => void;
   onOpenPicker: (slot: string | null) => void;
   onAddToGroup: (groupId: string, platformPostId: string) => Promise<void>;
+  /** Brand-side Mark Irrelevant / Undo; absent on the creator side. */
+  onToggleIrrelevant?: (postId: string, next: boolean) => void;
 }) {
   // Sort the groups according to the selected option. Pure — returns a new
   // array so the original `groups` state is never mutated.
@@ -636,6 +697,15 @@ function MatchedTab({
                       disabled={groupBusy}
                       hideRemove={readOnly}
                       onRemove={() => onRemovePost(group, post)}
+                      onToggleIrrelevant={
+                        onToggleIrrelevant
+                          ? () =>
+                              onToggleIrrelevant(
+                                post.platformPostId,
+                                !post.markedIrrelevant,
+                              )
+                          : undefined
+                      }
                     />
                   ))}
                   {!readOnly &&
@@ -671,6 +741,7 @@ function MatchedPostCard({
   disabled,
   hideRemove,
   onRemove,
+  onToggleIrrelevant,
 }: {
   post: MatchedPairPost;
   removing: boolean;
@@ -679,12 +750,15 @@ function MatchedPostCard({
   /** Read-only mode — render the card without its remove control. */
   hideRemove: boolean;
   onRemove: () => void;
+  /** Brand-side Mark Irrelevant / Undo for this post; absent on creator side. */
+  onToggleIrrelevant?: () => void;
 }) {
+  const irrelevant = post.markedIrrelevant === true;
   return (
     <div
       className={`relative flex items-center gap-2 min-w-[160px] flex-1 rounded-lg border border-themed bg-white/60 dark:bg-white/5 p-2 ${
         hideRemove ? "" : "pr-7"
-      }`}
+      } ${irrelevant ? "opacity-50" : ""}`}
     >
       <Thumbnail url={post.mediaUrl} size={40} />
       <div className="min-w-0">
@@ -693,6 +767,7 @@ function MatchedPostCard({
           <span className="text-xs font-medium text-themed truncate">
             @{post.username}
           </span>
+          {irrelevant && <IrrelevantBadge />}
         </div>
         {post.caption && (
           <p className="text-[10px] text-themed/50 truncate">
@@ -702,6 +777,12 @@ function MatchedPostCard({
         <span className="text-[10px] text-themed/40">
           {fmtCount(post.viewCount)} views
         </span>
+        {onToggleIrrelevant && (
+          <IrrelevantToggle
+            irrelevant={irrelevant}
+            onToggle={onToggleIrrelevant}
+          />
+        )}
       </div>
       {!hideRemove && (
         <button
@@ -869,6 +950,7 @@ function UnmatchedTab({
   onRemoveCommitted,
   onRemoveDraftSlot,
   onMatchAll,
+  onToggleIrrelevant,
 }: {
   unmatchedByPlatform: Record<MatchPlatform, UnmatchedPost[]>;
   unmatchedTotal: number;
@@ -882,6 +964,8 @@ function UnmatchedTab({
   onRemoveCommitted: (index: number) => void;
   onRemoveDraftSlot: (platform: MatchPlatform) => void;
   onMatchAll: () => void;
+  /** Brand-side Mark Irrelevant / Undo; absent on the creator side. */
+  onToggleIrrelevant?: (postId: string, next: boolean) => void;
 }) {
   // "All matched" only when there are genuinely zero unmatched posts — not
   // just zero IG/TikTok (a YouTube-only remainder must still show).
@@ -1019,9 +1103,23 @@ function UnmatchedTab({
                       style={getPostStyle(post.id)}
                       // Only committed posts are locked; draft posts stay
                       // clickable so the user can toggle them off. In
-                      // read-only mode every card is inert.
-                      disabled={readOnly || lockedIds.has(post.id)}
+                      // read-only mode every card is inert. A marked-
+                      // irrelevant post can't join a new match.
+                      disabled={
+                        readOnly ||
+                        lockedIds.has(post.id) ||
+                        post.markedIrrelevant === true
+                      }
                       onSelect={() => onSelect(post.id)}
+                      onToggleIrrelevant={
+                        onToggleIrrelevant
+                          ? () =>
+                              onToggleIrrelevant(
+                                post.id,
+                                !post.markedIrrelevant,
+                              )
+                          : undefined
+                      }
                     />
                   ))}
                 </div>
@@ -1078,50 +1176,117 @@ function Thumbnail({ url, size = 48 }: { url: string | null; size?: number }) {
   );
 }
 
+// ─── "Mark Irrelevant" (brand-side) badge + toggle ──────────────────────────
+
+/** Red "Irrelevant" pill — a flagged card stays visible but clearly disowned. */
+function IrrelevantBadge() {
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full bg-red-500/15 px-1.5 py-0.5 text-[9px] font-medium text-red-500 shrink-0">
+      <Ban className="w-2.5 h-2.5" /> Irrelevant
+    </span>
+  );
+}
+
+/**
+ * Red 🚫 "Mark Irrelevant" / "Undo" text control (brand panels only). Rendered
+ * OUTSIDE any selectable button so the action never collides with card
+ * selection (nested buttons are invalid HTML).
+ */
+function IrrelevantToggle({
+  irrelevant,
+  onToggle,
+}: {
+  irrelevant: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        onToggle();
+      }}
+      title={
+        irrelevant
+          ? "Undo — count this post in payouts and stats again"
+          : "Mark irrelevant — exclude this post from payouts and every brand statistic"
+      }
+      className="mt-1 inline-flex items-center gap-1 text-[10px] font-medium text-red-500 hover:text-red-600 transition-colors"
+    >
+      <Ban className="w-2.5 h-2.5" />
+      {irrelevant ? "Undo irrelevant" : "Mark Irrelevant"}
+    </button>
+  );
+}
+
 interface PostCardProps {
   post: UnmatchedPost;
   style: PostStyle | null;
   disabled: boolean;
   onSelect: () => void;
+  /** Brand-side Mark Irrelevant / Undo for this post; absent on creator side. */
+  onToggleIrrelevant?: () => void;
 }
 
-function PostCard({ post, style, disabled, onSelect }: PostCardProps) {
+function PostCard({
+  post,
+  style,
+  disabled,
+  onSelect,
+  onToggleIrrelevant,
+}: PostCardProps) {
+  const irrelevant = post.markedIrrelevant === true;
   return (
-    <button
-      type="button"
-      onClick={onSelect}
-      disabled={disabled}
-      className={`w-full text-left rounded-lg border p-2.5 transition-all duration-150 ${
-        style
-          ? `${style.border} ${style.bg} ring-1 ${style.ring}`
-          : "border-themed hover:border-blue-500/30 bg-white/50 dark:bg-white/5"
-      } ${disabled && !style ? "opacity-40 cursor-not-allowed" : ""}`}
-    >
-      <div className="flex gap-2.5">
-        <div className="relative">
-          <Thumbnail url={post.mediaUrl} size={56} />
-          {style && (
-            <div className={`absolute top-1 right-1 w-3 h-3 rounded-full ${style.dotColor} border border-white/50`} />
-          )}
-        </div>
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-1.5 mb-0.5">
-            <PlatformIcon platform={post.platform} />
-            <span className="text-xs font-medium text-themed truncate">@{post.username}</span>
-            {style && <span className="text-[9px] font-semibold text-themed-dim ml-auto">{style.label}</span>}
-          </div>
-          {post.caption && (
-            <p className="text-[11px] text-themed/60 line-clamp-2 leading-snug mb-1">{truncate(post.caption, 80)}</p>
-          )}
-          <div className="flex items-center gap-2 text-[10px] text-themed/40">
-            {post.viewCount > 0 && (
-              <span className="flex items-center gap-0.5">
-                <Eye className="w-2.5 h-2.5" /> {fmtCount(post.viewCount)}
-              </span>
+    // A wrapper div (not the select button itself) hosts the Mark Irrelevant
+    // control — nested buttons are invalid HTML and would fire selection.
+    <div className="relative">
+      <button
+        type="button"
+        onClick={onSelect}
+        disabled={disabled}
+        className={`w-full text-left rounded-lg border p-2.5 transition-all duration-150 ${
+          style
+            ? `${style.border} ${style.bg} ring-1 ${style.ring}`
+            : "border-themed hover:border-blue-500/30 bg-white/50 dark:bg-white/5"
+        } ${disabled && !style ? "opacity-40 cursor-not-allowed" : ""} ${
+          irrelevant ? "opacity-50" : ""
+        }`}
+      >
+        <div className="flex gap-2.5">
+          <div className="relative">
+            <Thumbnail url={post.mediaUrl} size={56} />
+            {style && (
+              <div className={`absolute top-1 right-1 w-3 h-3 rounded-full ${style.dotColor} border border-white/50`} />
             )}
           </div>
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center gap-1.5 mb-0.5">
+              <PlatformIcon platform={post.platform} />
+              <span className="text-xs font-medium text-themed truncate">@{post.username}</span>
+              {irrelevant && <IrrelevantBadge />}
+              {style && <span className="text-[9px] font-semibold text-themed-dim ml-auto">{style.label}</span>}
+            </div>
+            {post.caption && (
+              <p className="text-[11px] text-themed/60 line-clamp-2 leading-snug mb-1">{truncate(post.caption, 80)}</p>
+            )}
+            <div className="flex items-center gap-2 text-[10px] text-themed/40">
+              {post.viewCount > 0 && (
+                <span className="flex items-center gap-0.5">
+                  <Eye className="w-2.5 h-2.5" /> {fmtCount(post.viewCount)}
+                </span>
+              )}
+            </div>
+          </div>
         </div>
-      </div>
-    </button>
+      </button>
+      {onToggleIrrelevant && (
+        <div className="px-2.5 pb-1 -mt-1">
+          <IrrelevantToggle
+            irrelevant={irrelevant}
+            onToggle={onToggleIrrelevant}
+          />
+        </div>
+      )}
+    </div>
   );
 }

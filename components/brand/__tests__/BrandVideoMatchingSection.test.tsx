@@ -110,7 +110,7 @@ function matchedPayload() {
 }
 
 /** Two unmatched posts (one IG, one TikTok) for the builder columns. */
-function unmatchedPayload() {
+function unmatchedPayload(opts: { flagTikTok?: boolean } = {}) {
   return {
     items: [
       {
@@ -136,6 +136,9 @@ function unmatchedPayload() {
         commentCount: 0,
         postedAt: "2026-01-03T00:01:00.000Z",
         hashStatus: "pending",
+        // "Mark Irrelevant": flagged posts stay listed (muted + badge + Undo)
+        // but can't be selected into a NEW manual match.
+        markedIrrelevant: opts.flagTikTok === true,
       },
     ],
     total: 2,
@@ -145,7 +148,7 @@ function unmatchedPayload() {
 }
 
 /** URL-routed fetch mock covering the whole brand matching family. */
-function installFetch() {
+function installFetch(opts: { flagTikTokUnmatched?: boolean } = {}) {
   const calls: { url: string; method: string; body: unknown }[] = [];
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -160,13 +163,20 @@ function installFetch() {
       return ok(matchedPayload());
     }
     if (method === "GET" && url.startsWith(`${BASE}/unmatched`)) {
-      return ok(unmatchedPayload());
+      return ok(unmatchedPayload({ flagTikTok: opts.flagTikTokUnmatched }));
     }
     if (method === "POST" && url === `${BASE}/create`) {
       return ok({ id: "uv-new" }, 201);
     }
     if (method === "DELETE" && url.startsWith(`${BASE}/uv-1/link/`)) {
       return ok({ deleted: true, groupRemoved: true });
+    }
+    // The brand-only "Mark Irrelevant" toggle (POST flags / DELETE undoes).
+    if (
+      (method === "POST" || method === "DELETE") &&
+      /\/api\/brand\/posts\/[^/]+\/irrelevant$/.test(url)
+    ) {
+      return ok({ success: true });
     }
     return ok({ error: "unexpected" }, 500);
   });
@@ -311,5 +321,71 @@ describe("BrandVideoMatchingSection — read-only impersonation", () => {
     // Every post card is disabled in read-only mode.
     const igCard = screen.getByText("solo ig").closest("button");
     expect(igCard).toBeDisabled();
+
+    // Mark Irrelevant is a mutation — its controls are hidden too.
+    expect(
+      screen.queryByRole("button", { name: /mark irrelevant/i }),
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe("BrandVideoMatchingSection — Mark Irrelevant (panel cards)", () => {
+  it("matched-group cards expose a red Mark Irrelevant control that POSTs", async () => {
+    const { calls } = installFetch();
+    const onChanged = vi.fn();
+    render(
+      <BrandVideoMatchingSection creatorId={CREATOR_ID} onChanged={onChanged} />,
+    );
+    await openPanel(/manage matching/i);
+
+    // One control per post card (IG + TikTok in the group).
+    const toggles = screen.getAllByRole("button", { name: /mark irrelevant/i });
+    expect(toggles.length).toBe(2);
+    fireEvent.click(toggles[0]);
+
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (c) =>
+            c.method === "POST" &&
+            c.url === "/api/brand/posts/pp-ig/irrelevant",
+        ),
+      ).toBe(true);
+    });
+    await waitFor(() => {
+      expect(onChanged).toHaveBeenCalled();
+    });
+  });
+
+  it("a flagged unmatched card is muted+badged, unselectable, and Undo DELETEs", async () => {
+    const { calls } = installFetch({ flagTikTokUnmatched: true });
+    render(<BrandVideoMatchingSection creatorId={CREATOR_ID} />);
+    await openPanel(/manage matching/i);
+
+    fireEvent.click(screen.getByRole("button", { name: /unmatched \(2\)/i }));
+    await waitFor(() => {
+      expect(screen.getByText("solo tt")).toBeInTheDocument();
+    });
+
+    // The flagged card renders the red badge and its select button is inert —
+    // it can't join a NEW manual match (flag ≠ unmatch).
+    expect(screen.getByText("Irrelevant")).toBeInTheDocument();
+    const ttCard = screen.getByText("solo tt").closest("button");
+    expect(ttCard).toBeDisabled();
+    // The relevant IG card stays selectable.
+    const igCard = screen.getByText("solo ig").closest("button");
+    expect(igCard).toBeEnabled();
+
+    // Undo sends DELETE to the irrelevant endpoint for that post.
+    fireEvent.click(screen.getByRole("button", { name: /undo irrelevant/i }));
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (c) =>
+            c.method === "DELETE" &&
+            c.url === "/api/brand/posts/up-tt/irrelevant",
+        ),
+      ).toBe(true);
+    });
   });
 });

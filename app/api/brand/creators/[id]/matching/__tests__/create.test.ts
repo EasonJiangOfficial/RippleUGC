@@ -33,6 +33,8 @@ interface PostRow {
   userId: string;
   campaignId: string | null;
   linked: boolean;
+  /** "Mark Irrelevant" flag — a flagged post can't join a NEW manual match. */
+  markedIrrelevantAt?: Date | null;
 }
 
 const BRAND_ID = "brand-1";
@@ -46,6 +48,7 @@ const store = vi.hoisted(() => ({
     userId: string;
     campaignId: string | null;
     linked: boolean;
+    markedIrrelevantAt?: Date | null;
   }[],
   // null → unauthenticated; role "BRAND" → owner; otherwise the
   // BrandTeamMember findMany lookup decides (teamRows).
@@ -106,6 +109,7 @@ vi.mock("@/lib/prisma", () => {
           .map((p) => ({
             id: p.id,
             platform: p.platform,
+            markedIrrelevantAt: p.markedIrrelevantAt ?? null,
             connectedAccount: { userId: p.userId, campaignId: p.campaignId },
             unifiedVideoLink: p.linked ? { id: `link-${p.id}` } : null,
           })),
@@ -348,6 +352,22 @@ describe("POST /api/brand/creators/[id]/matching/create — validation", () => {
     ];
     const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }), params());
     expect(res.status).toBe(409);
+    expect(store.createdGroups).toHaveLength(0);
+  });
+
+  it("returns 400 when a requested post is marked irrelevant (flag ≠ unmatch)", async () => {
+    // A brand-disowned ("Mark Irrelevant") post can't be pulled into a NEW
+    // manual match — undo the flag first. Existing groups keep their links.
+    store.posts = [
+      brandPost("ig", "INSTAGRAM"),
+      brandPost("tt", "TIKTOK", {
+        markedIrrelevantAt: new Date("2026-06-01T00:00:00Z"),
+      }),
+    ];
+    const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }), params());
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toContain("irrelevant");
     expect(store.createdGroups).toHaveLength(0);
   });
 });

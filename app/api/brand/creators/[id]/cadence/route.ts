@@ -125,6 +125,9 @@ export async function GET(req: NextRequest, { params }: Params) {
     where: {
       connectedAccount: { userId: creatorId, campaignId: campaign.id },
       postedAt: { gte: fetchFrom, lte: fetchTo },
+      // "Mark Irrelevant" (brand lens): disowned posts drop out of the
+      // brand's cadence calendar + date-filtered video list.
+      markedIrrelevantAt: null,
     },
     select: {
       id: true,
@@ -171,6 +174,9 @@ export async function GET(req: NextRequest, { params }: Params) {
         // Same no-IDOR scope — only this creator + this brand's campaign.
         connectedAccount: { userId: creatorId, campaignId: campaign.id },
         unifiedVideoLink: { unifiedVideoId: { in: inWindowUnifiedIds } },
+        // Same brand-lens filter as the main window query (the irrelevant
+        // flag propagates group-wide, so consistent here by construction).
+        markedIrrelevantAt: null,
       },
       select: {
         id: true,

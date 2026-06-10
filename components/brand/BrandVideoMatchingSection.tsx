@@ -158,6 +158,12 @@ export function BrandVideoMatchingSection({
         open={open}
         endpoints={endpoints}
         readOnly={readOnly}
+        // BRAND-only "Mark Irrelevant" support: POST flags / DELETE undoes.
+        // Flagged posts render muted with a red Irrelevant badge, can't join
+        // new manual matches, and drop out of payouts + every brand stat.
+        irrelevantUrl={(postId) =>
+          `/api/brand/posts/${encodeURIComponent(postId)}/irrelevant`
+        }
         onClose={() => setOpen(false)}
         onMatched={() => {
           setOpen(false);

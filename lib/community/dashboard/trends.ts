@@ -185,6 +185,11 @@ interface PlatformPostRow {
   connectedAccountId: string;
   manualEarningsOverride: number | null;
   excludeFromEarnings: boolean;
+  // "Mark Irrelevant" (brand-side). On the BRAND path flagged rows never reach
+  // here (filtered in the WHERE); on the COMMUNITY path the row stays (its
+  // reach still counts) but the EARNINGS lanes skip it — the brand disowned
+  // the video and will never pay it.
+  markedIrrelevantAt: Date | null;
   connectedAccount: { userId: string };
   unifiedVideoLink: { unifiedVideoId: string } | null;
 }
@@ -197,6 +202,7 @@ interface RawPlatformPostRow {
   connectedAccountId: string;
   manualEarningsOverride: MaybeDecimal;
   excludeFromEarnings: boolean;
+  markedIrrelevantAt: Date | null;
   connectedAccount: { userId: string };
   unifiedVideoLink: { unifiedVideoId: string } | null;
 }
@@ -211,9 +217,17 @@ function normalizeRow(r: RawPlatformPostRow): PlatformPostRow {
     manualEarningsOverride:
       r.manualEarningsOverride == null ? null : toNum(r.manualEarningsOverride),
     excludeFromEarnings: r.excludeFromEarnings,
+    markedIrrelevantAt: r.markedIrrelevantAt,
     connectedAccount: r.connectedAccount,
     unifiedVideoLink: r.unifiedVideoLink,
   };
+}
+
+/** True when a row must earn $0 (pay-only exclude OR brand "Mark Irrelevant"). */
+function isPayExcluded(p: PlatformPostRow): boolean {
+  // Loose != so a row that never selected the column (money-free casts) is
+  // treated as relevant, never as flagged.
+  return p.excludeFromEarnings || p.markedIrrelevantAt != null;
 }
 
 /**
@@ -236,6 +250,11 @@ async function fetchWindowPosts(
         ...(scopeBrandId ? { campaign: { brandId: scopeBrandId } } : {}),
       },
       postedAt: { gte: start },
+      // BRAND lens only: marked-irrelevant posts vanish from every brand
+      // trend (views/cadence/earnings). The community (no-scope) read keeps
+      // them for reach/cadence; its earnings lanes skip them via the
+      // selected markedIrrelevantAt below.
+      ...(scopeBrandId ? { markedIrrelevantAt: null } : {}),
     },
     select: {
       viewCount: true,
@@ -244,6 +263,7 @@ async function fetchWindowPosts(
       connectedAccountId: true,
       manualEarningsOverride: true,
       excludeFromEarnings: true,
+      markedIrrelevantAt: true,
       connectedAccount: { select: { userId: true } },
       unifiedVideoLink: { select: { unifiedVideoId: true } },
     },
@@ -345,7 +365,7 @@ function buildEarnings(
 
   for (const p of posts) {
     if (!p.postedAt) continue;
-    if (p.excludeFromEarnings) continue; // excluded videos earn $0 (match members table)
+    if (isPayExcluded(p)) continue; // excluded / irrelevant videos earn $0 (match members table)
     const views = p.viewCount ?? 0;
     const pay = resolvePostPay(p, views, accountToCampaign);
     const day = toDateKey(p.postedAt);
@@ -534,8 +554,9 @@ function periodTotals(
     // Count the video (every post, deduped per unified group).
     if (uvId) videoGroups.add(`${p.connectedAccount.userId}::${uvId}`);
     else standaloneVideoCount += 1;
-    // Earnings skip earnings-excluded posts (match the members table).
-    if (p.excludeFromEarnings) continue;
+    // Earnings skip pay-excluded posts — excludeFromEarnings OR a brand-side
+    // "Mark Irrelevant" flag (match the members table).
+    if (isPayExcluded(p)) continue;
     const pay = resolvePostPay(p, views, accountToCampaign);
     if (uvId) {
       const key = `${p.connectedAccount.userId}::${uvId}`;
@@ -602,6 +623,10 @@ export async function aggregateHeroKpis(
                 // BRAND scope: only accounts on this brand's own campaigns.
                 ...(scopeBrandId ? { campaign: { brandId: scopeBrandId } } : {}),
               },
+              // BRAND lens only: marked-irrelevant posts drop out of the
+              // brand hero KPIs entirely. Community keeps them for reach;
+              // periodTotals skips their pay via markedIrrelevantAt.
+              ...(scopeBrandId ? { markedIrrelevantAt: null } : {}),
             },
             select: {
               viewCount: true,
@@ -610,6 +635,7 @@ export async function aggregateHeroKpis(
               connectedAccountId: true,
               manualEarningsOverride: true,
               excludeFromEarnings: true,
+              markedIrrelevantAt: true,
               connectedAccount: { select: { userId: true } },
               unifiedVideoLink: { select: { unifiedVideoId: true } },
             },
@@ -694,6 +720,10 @@ interface MoneyFreePostRow {
  * Fetch in-window PlatformPosts across the members' connected accounts WITHOUT
  * any pay column. `since` bounds the window (omit for all-time). Mirrors the
  * leader fetch's account filter (`disconnectedAt: null`) so reach reconciles.
+ *
+ * Deliberately NO markedIrrelevantAt filter: "Mark Irrelevant" is a BRAND
+ * lens, and the member view is the money-free coaching lens across ALL the
+ * member's brands — a creator's own reach is not any one brand's to scrub.
  */
 async function fetchMoneyFreePosts(
   memberIds: readonly string[],

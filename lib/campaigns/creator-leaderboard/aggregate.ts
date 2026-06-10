@@ -104,6 +104,10 @@ export async function aggregateCampaignCreatorLeaderboard(
     aggregateMemberViewStats(ids, undefined, undefined, campaignId),
     prisma.platformPost.findMany({
       where: {
+        // Deliberately NO markedIrrelevantAt filter: "Mark Irrelevant" is a
+        // BRAND lens, and this leaderboard is CREATOR-facing (a member sees
+        // their campaign peers) — creators keep their posts in their own and
+        // peers' video lists even when the brand disowned one.
         connectedAccount: {
           userId: { in: ids },
           disconnectedAt: null,

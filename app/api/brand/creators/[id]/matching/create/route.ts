@@ -134,6 +134,22 @@ export async function POST(req: NextRequest, { params }: Params) {
     );
   }
 
+  // "Mark Irrelevant" (brand lens): a disowned post can't be pulled into a
+  // NEW manual match — the brand just removed it from its stats, silently
+  // re-matching it would be inconsistent UX. (Existing UnifiedVideo groups
+  // keep their links — the flag is NOT an unmatch.) Runs AFTER the ownership
+  // 404s so it never leaks a foreign post's existence.
+  const irrelevant = posts.find((p) => p.markedIrrelevantAt != null);
+  if (irrelevant) {
+    return NextResponse.json(
+      {
+        error:
+          "One or more posts are marked irrelevant — undo the flag before matching",
+      },
+      { status: 400 },
+    );
+  }
+
   // A unified group holds at most one post per platform.
   const platforms = new Set(posts.map((p) => p.platform));
   if (platforms.size !== posts.length) {

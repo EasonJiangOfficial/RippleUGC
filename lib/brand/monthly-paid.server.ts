@@ -112,6 +112,9 @@ export async function aggregatePaidByMonth(
         disconnectedAt: null,
         campaign: { brandId },
       },
+      // "Mark Irrelevant" (brand lens): a disowned post never contributes to
+      // the brand's paid numerator (cost-per-download / CPM math).
+      markedIrrelevantAt: null,
     },
     select: {
       viewCount: true,

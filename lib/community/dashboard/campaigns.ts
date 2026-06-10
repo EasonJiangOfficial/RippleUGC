@@ -232,6 +232,7 @@ export async function aggregateCampaigns(
               viewCount: true,
               manualEarningsOverride: true,
               excludeFromEarnings: true,
+              markedIrrelevantAt: true,
               unifiedVideoLink: { select: { unifiedVideoId: true } },
             },
           },
@@ -268,6 +269,11 @@ export async function aggregateCampaigns(
     for (const t of post.targets) {
       const pp = t.platformPost;
       if (!pp) continue;
+      const irrelevant = pp.markedIrrelevantAt != null;
+      // BRAND lens: a marked-irrelevant post vanishes from EVERY stat
+      // (views/videos/earnings). COMMUNITY keeps its reach but pays $0
+      // (composed into `excluded` below) — a brand never pays a disowned video.
+      if (scopeBrandId && irrelevant) continue;
       const views = pp.viewCount ?? 0;
       const pay = payForVideo(views, config);
       const override =
@@ -280,7 +286,7 @@ export async function aggregateCampaigns(
         pay,
         override,
         unifiedVideoId: pp.unifiedVideoLink?.unifiedVideoId ?? null,
-        excluded: pp.excludeFromEarnings ?? false,
+        excluded: (pp.excludeFromEarnings ?? false) || irrelevant,
       };
       addVideo(campaignGroup, video);
       if (brandGroup) addVideo(brandGroup, video);

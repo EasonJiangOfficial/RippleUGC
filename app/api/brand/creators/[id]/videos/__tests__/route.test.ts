@@ -56,6 +56,7 @@ function pp(over: Partial<Record<string, unknown>> = {}) {
     mediaUrl: null,
     postedAt: new Date("2026-05-01T00:00:00Z"),
     excludeFromEarnings: false,
+    markedIrrelevantAt: null,
     paymentPerVideoSnapshot: null,
     basePayMinViewsSnapshot: 0,
     viewBonusesSnapshot: null,
@@ -278,5 +279,70 @@ describe("GET /api/brand/creators/[id]/videos — aggregate bonus (Codex #221)",
     // REPLACE: max(base+override=65, bonus=100)=100, + overrideSum already in
     // base... canonical: max(baseSum=25, bonus=100)=100, + overrideSum(40)=140.
     expect(body.totalEarnings).toBe(140);
+  });
+});
+
+describe("GET /api/brand/creators/[id]/videos — Mark Irrelevant", () => {
+  it("a marked-irrelevant video STAYS listed but pays $0 (composes with excluded)", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      pp({
+        id: "pp-irr",
+        viewCount: 5000,
+        markedIrrelevantAt: new Date("2026-05-02T00:00:00Z"),
+      }),
+    ]);
+    const res = await GET(req(), params());
+    const body = await res.json();
+    // The row does NOT vanish — the brand needs to see + undo it.
+    expect(body.videos).toHaveLength(1);
+    expect(body.videos[0].markedIrrelevant).toBe(true);
+    // It was NOT pay-excluded via the match toggle — the two states are
+    // reported separately so the UI can distinguish them.
+    expect(body.videos[0].excluded).toBe(false);
+    expect(body.videos[0].totalPay).toBe(0);
+    expect(body.totalEarnings).toBe(0);
+  });
+
+  it("a marked-irrelevant video's views do NOT count toward the aggregate bonus", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      pp({ id: "pp-keep", viewCount: 60000 }),
+      // Irrelevant — its 60k views must not push the aggregate over the tier.
+      pp({
+        id: "pp-irr",
+        viewCount: 60000,
+        markedIrrelevantAt: new Date("2026-05-02T00:00:00Z"),
+      }),
+    ]);
+    const res = await GET(req(), params());
+    const body = await res.json();
+
+    expect(body.bonus.totalViews).toBe(60000);
+    expect(body.bonus.amount).toBe(0);
+    // Only the kept video's base pay; no bonus tier reached.
+    expect(body.totalEarnings).toBe(25);
+  });
+
+  it("ANY flagged platform row marks the whole cross-platform group irrelevant", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      pp({
+        id: "pp-ig",
+        platform: "INSTAGRAM",
+        viewCount: 9000,
+        unifiedVideoLink: { unifiedVideoId: "uv-1" },
+      }),
+      pp({
+        id: "pp-tt",
+        platform: "TIKTOK",
+        viewCount: 4000,
+        markedIrrelevantAt: new Date("2026-05-02T00:00:00Z"),
+        unifiedVideoLink: { unifiedVideoId: "uv-1" },
+      }),
+    ]);
+    const res = await GET(req(), params());
+    const body = await res.json();
+    expect(body.videos).toHaveLength(1);
+    expect(body.videos[0].markedIrrelevant).toBe(true);
+    expect(body.videos[0].totalPay).toBe(0);
+    expect(body.totalEarnings).toBe(0);
   });
 });

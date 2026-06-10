@@ -117,6 +117,10 @@ export async function GET(req: NextRequest, { params }: Params) {
       commentCount: link.platformPost.commentCount,
       postedAt: link.platformPost.postedAt,
       manualOverride: link.manualOverride,
+      // "Mark Irrelevant" (brand lens): the group keeps its links (flag ≠
+      // unmatch) but the panel card renders the flagged state with an Undo.
+      // Absent on the creator-side family — the shared panel defaults false.
+      markedIrrelevant: link.platformPost.markedIrrelevantAt != null,
     }));
 
     return {

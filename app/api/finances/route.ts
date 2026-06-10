@@ -174,6 +174,12 @@ export async function GET(req: NextRequest) {
       commentCount: true,
       postedAt: true,
       excludeFromEarnings: true,
+      // CREATOR-SIDE SPLIT for "Mark Irrelevant" (brand-side lens): the row
+      // STAYS in the creator's earnings list (their video lists keep the
+      // post), but it pays $0 — creator earnings derive from the same posts
+      // the brand pays for, and the brand will never pay an irrelevant one.
+      // Composed into `excluded` below, exactly like excludeFromEarnings.
+      markedIrrelevantAt: true,
       connectedAccountId: true,
       paymentPerVideoSnapshot: true,
       basePayMinViewsSnapshot: true,
@@ -306,7 +312,11 @@ export async function GET(req: NextRequest) {
       continue;
     }
 
-    const excluded = posts.some((p) => p.excludeFromEarnings);
+    // A brand-side "Mark Irrelevant" flag composes with excludeFromEarnings:
+    // either one zeroes the group's pay (the row stays listed).
+    const excluded = posts.some(
+      (p) => p.excludeFromEarnings || p.markedIrrelevantAt != null,
+    );
 
     // Always compute the campaign-default earning so the UI can show what
     // the post would pay if the override were cleared.
@@ -369,6 +379,11 @@ export async function GET(req: NextRequest) {
     const campaign = accountToCampaign.get(post.connectedAccountId);
     if (!campaign) continue;
 
+    // Same composition as the unified-group path: "Mark Irrelevant" zeroes
+    // the pay exactly like excludeFromEarnings (row stays listed).
+    const standaloneExcluded =
+      post.excludeFromEarnings || post.markedIrrelevantAt != null;
+
     const snapshot = resolveSnapshot(post);
     const override = pickGroupOverride([post]);
 
@@ -398,13 +413,13 @@ export async function GET(req: NextRequest) {
     if (override !== null) {
       basePay = override;
       bonus = 0;
-      totalEarned = post.excludeFromEarnings ? 0 : override;
+      totalEarned = standaloneExcluded ? 0 : override;
       tier = "Manual";
       isManualOverride = true;
     } else {
       basePay = computed.base;
       bonus = computed.bonus;
-      totalEarned = post.excludeFromEarnings ? 0 : computed.total;
+      totalEarned = standaloneExcluded ? 0 : computed.total;
       tier = computed.tier;
     }
 
@@ -420,7 +435,7 @@ export async function GET(req: NextRequest) {
       bonus,
       totalEarned,
       computedAmount: computed.total,
-      excluded: post.excludeFromEarnings,
+      excluded: standaloneExcluded,
       tier,
       isManualOverride,
       paymentOverride: override,

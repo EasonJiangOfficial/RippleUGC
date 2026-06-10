@@ -288,6 +288,10 @@ export async function aggregateMemberEarnings(
       connectedAccountId: { in: accountIds },
       connectedAccount: { disconnectedAt: null },
       excludeFromEarnings: false,
+      // "Mark Irrelevant" drops out of EARNINGS unconditionally (brand AND
+      // community lens): accrued earnings mirror what brands will actually
+      // pay, and a brand never pays a video it disowned.
+      markedIrrelevantAt: null,
     },
     select: {
       viewCount: true,
@@ -400,8 +404,18 @@ export async function aggregateTimeSeries(
         userId: { in: memberIds },
         status: "PUBLISHED",
         updatedAt: { gte: start },
-        // BRAND scope: only posts in this brand's own campaigns.
-        ...(scopeBrandId ? { campaign: { brandId: scopeBrandId } } : {}),
+        // BRAND scope: only posts in this brand's own campaigns, and (brand
+        // lens only) drop videos the brand marked irrelevant — the flag is
+        // propagated to every linked PlatformPost of the video, so "no
+        // target carries a flagged platform post" excludes the whole video.
+        ...(scopeBrandId
+          ? {
+              campaign: { brandId: scopeBrandId },
+              targets: {
+                none: { platformPost: { markedIrrelevantAt: { not: null } } },
+              },
+            }
+          : {}),
       },
       select: { updatedAt: true },
     }),
@@ -419,7 +433,7 @@ export async function aggregateTimeSeries(
       },
       select: {
         publishedAt: true,
-        platformPost: { select: { viewCount: true } },
+        platformPost: { select: { viewCount: true, markedIrrelevantAt: true } },
       },
     }),
   ]);
@@ -430,6 +444,9 @@ export async function aggregateTimeSeries(
   }
   for (const t of targetsForSeries) {
     if (!t.publishedAt) continue;
+    // BRAND lens only: skip views from marked-irrelevant posts (the nested
+    // to-one select can't be where-filtered). Community keeps the reach.
+    if (scopeBrandId && t.platformPost?.markedIrrelevantAt) continue;
     const point = seriesMap.get(toDateKey(t.publishedAt));
     if (point) point.views += t.platformPost?.viewCount ?? 0;
   }

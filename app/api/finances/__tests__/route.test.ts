@@ -94,6 +94,7 @@ function makePlatformPost(opts: {
   viewBonusModeSnapshot?: string;
   manualEarningsOverride?: number | null;
   excludeFromEarnings?: boolean;
+  markedIrrelevantAt?: Date | null;
 }) {
   return {
     id: opts.id ?? "pp-1",
@@ -106,6 +107,7 @@ function makePlatformPost(opts: {
     commentCount: 5,
     postedAt: new Date("2026-01-15T10:00:00Z"),
     excludeFromEarnings: opts.excludeFromEarnings ?? false,
+    markedIrrelevantAt: opts.markedIrrelevantAt ?? null,
     connectedAccountId: opts.connectedAccountId ?? "acct-1",
     paymentPerVideoSnapshot: opts.paymentPerVideoSnapshot ?? null,
     basePayMinViewsSnapshot: opts.basePayMinViewsSnapshot ?? 0,
@@ -243,6 +245,31 @@ describe("GET /api/finances", () => {
 
     expect(earning.isManualOverride).toBe(true);
     expect(earning.totalEarned).toBe(0); // excluded overrides the amount
+  });
+
+  it("a brand-marked-irrelevant post stays LISTED but earns $0 (creator-side split)", async () => {
+    // "Mark Irrelevant" is the brand's lens, but creator earnings derive from
+    // the same posts the brand pays for — the row must show $0/excluded here
+    // while the creator's video lists elsewhere keep the post.
+    authedSession();
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      makeCampaign({ paymentPerVideo: 25 }),
+    ]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost({
+        paymentPerVideoSnapshot: 25,
+        viewCount: 5000,
+        markedIrrelevantAt: new Date("2026-06-01T00:00:00Z"),
+      }),
+    ]);
+
+    const res = await GET(getRequest());
+    const body = await res.json();
+
+    expect(body.earnings).toHaveLength(1); // still listed
+    expect(body.earnings[0].excluded).toBe(true); // reported like an exclude
+    expect(body.earnings[0].totalEarned).toBe(0); // money the brand never pays
+    expect(body.summary.totalEarned).toBe(0);
   });
 
   it("returns paymentOverride (raw amount) and computedAmount for each row", async () => {

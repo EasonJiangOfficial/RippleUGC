@@ -105,6 +105,12 @@ export async function GET(req: NextRequest, { params }: Params) {
         ? "failed"
         : "hashed"
       : "pending",
+    // "Mark Irrelevant" (brand lens): flagged posts STAY in the list so the
+    // brand can see + undo the flag on the panel card, but they render muted
+    // and can't be selected into a NEW manual match (the create route also
+    // rejects them server-side). The creator-side /api/unified-videos family
+    // doesn't carry this field — the shared panel treats absent as false.
+    markedIrrelevant: p.markedIrrelevantAt != null,
   }));
 
   return NextResponse.json({ items, total, page, limit });
