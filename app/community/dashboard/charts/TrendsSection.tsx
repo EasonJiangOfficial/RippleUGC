@@ -3,9 +3,14 @@
 /**
  * Trends — visuals 1–4. Lead chart is the full-width stacked
  * views-by-platform area (Instagram / TikTok / YouTube, plus Facebook
- * whenever the window has FB views), then a 3-up row of
- * posting cadence (bars), earnings over time (area), and new-members growth
- * (area + cumulative line).
+ * whenever the window has FB views), then a grid row of posting cadence
+ * (month-grid calendar ↔ bars), earnings over time (community only),
+ * engagement rate over time, and new-members growth (area + cumulative line).
+ *
+ * The cadence card's Calendar view is the month-grid history browser
+ * (PostingCalendarSection) on BOTH variants — the owner asked for the brand's
+ * calendar UI on the community side too; `variant` only picks which
+ * posting-calendar endpoint the browser fetches.
  *
  * Client-safe: types from `@/lib/community/dashboard-types`, primitives from
  * `./chart-kit`. Every chart is `ResponsiveContainer`-wrapped with themed axes,
@@ -36,7 +41,6 @@ import {
   BarChart3,
   Heart,
 } from "lucide-react";
-import { PostingCadenceCalendar } from "@/components/charts/PostingCadenceCalendar";
 import { PostingCalendarSection } from "@/app/brand/dashboard/PostingCalendarSection";
 import type { TrendsData } from "@/lib/community/dashboard-types";
 import type { DashboardVariant } from "./CampaignsSection";
@@ -74,20 +78,20 @@ interface TrendsSectionProps {
    */
   hideEarnings?: boolean;
   /**
-   * Dashboard variant. `"brand"` swaps the cadence card's Calendar view from
-   * the 53-week heatmap strip to the month-grid posting calendar (the
-   * "All Creators Videos Calendar" month-by-month browser, which fetches its
-   * own per-month data — the windowed 30/90d cadence series can't span all
-   * tracked history). The COMMUNITY dashboard never sets this and keeps the
-   * existing heatmap untouched. The Bars view is identical on both variants.
+   * Dashboard variant. The cadence card's Calendar view is the month-grid
+   * posting calendar (the "All Creators Videos Calendar" month-by-month
+   * browser, which fetches its own per-month data — the windowed 30/90d
+   * cadence series can't span all tracked history) on BOTH variants; the
+   * variant only picks the endpoint the browser fetches (`"community"` →
+   * /api/community/posting-calendar, `"brand"` → /api/brand/posting-calendar).
+   * The Bars view is identical on both variants.
    */
   variant?: DashboardVariant;
   /**
-   * BRAND-only: render the "Engagement rate" over-time card (owner: "make
-   * sure there's engagement rate over time as a graph on the brand side") in
-   * the 3-up grid slot the removed Earnings card freed. The community
-   * dashboard never sets this — its Trends band is byte-for-byte unchanged
-   * (its per-creator engagement visual lives in CreatorsSection).
+   * Render the "Engagement rate" over-time card (owner: "make sure there's
+   * engagement rate over time as a graph"). Both leader dashboards set this
+   * (brand first, community in the parity pass); the member-facing trends
+   * variant has its own component and never renders it.
    */
   showEngagementRate?: boolean;
 }
@@ -113,18 +117,24 @@ export function TrendsSection({
   // brand card renders an empty state, never crashes.
   const engagementRate = trends.engagementRate ?? [];
   const span = windowLabel(window);
-  // Cadence card view — GitHub-style calendar heatmap (default; reads cadence
-  // at a glance) ↔ the original posts-per-day bars. Same toggle as the brand
-  // creator-detail cadence section (owner: "there should be a calendar option
-  // on here instead of just bars").
+  // Cadence card view — month-grid posting calendar (default; browses all
+  // tracked history) ↔ the original posts-per-day bars. Same toggle as the
+  // brand creator-detail cadence section (owner: "there should be a calendar
+  // option on here instead of just bars").
   const [cadenceView, setCadenceView] = useState<"calendar" | "bars">(
     "calendar",
   );
-  // BRAND-only: the Calendar view is the month-grid browser instead of the
-  // 53-week heatmap. It spans ALL tracked history (own per-month fetch), so it
-  // must render even when the WINDOWED cadence series is empty — the windowed
-  // empty state only applies to the heatmap/bars views.
-  const brandMonthCalendar = variant === "brand" && cadenceView === "calendar";
+  // The Calendar view is the month-grid browser on BOTH variants (the owner
+  // asked for the brand's calendar UI on the community side too). It spans
+  // ALL tracked history (own per-month fetch), so it must render even when
+  // the WINDOWED cadence series is empty — the windowed empty state only
+  // applies to the bars view.
+  const monthCalendar = cadenceView === "calendar";
+  // The browser fetches the lens-correct endpoint; both serve the same shape.
+  const calendarEndpoint =
+    variant === "brand"
+      ? "/api/brand/posting-calendar"
+      : "/api/community/posting-calendar";
 
   const viewsData = viewsByPlatform.map((p) => ({
     ...p,
@@ -279,26 +289,27 @@ export function TrendsSection({
         )}
       </ChartCard>
 
-      {/* 3-up: cadence · earnings (community) / engagement rate (brand) ·
-          new members. Brand hides the earnings card (its own spend isn't a
-          trend it tracks here) and the engagement-rate card takes its slot;
-          a brand-less, engagement-less combination falls back to 2-up so the
-          row stays balanced. */}
+      {/* Cadence · earnings (community only) · engagement rate · new members.
+          Brand hides the earnings card (its own spend isn't a trend it tracks
+          here) so it rows 3-up; community keeps earnings AND gains the
+          engagement card (parity pass) so its 4 cards row as a deliberate 2×2
+          — never a 3-up with one orphaned cell. */}
       <div
-        className={`grid grid-cols-1 gap-4 ${
-          2 + (hideEarnings ? 0 : 1) + (showEngagementRate ? 1 : 0) >= 3
-            ? "lg:grid-cols-3"
-            : "lg:grid-cols-2"
-        }`}
+        className={`grid grid-cols-1 gap-4 ${(() => {
+          const cards =
+            2 + (hideEarnings ? 0 : 1) + (showEngagementRate ? 1 : 0);
+          if (cards >= 4) return "lg:grid-cols-2";
+          return cards === 3 ? "lg:grid-cols-3" : "lg:grid-cols-2";
+        })()}`}
       >
-        {/* (2) Posting cadence — calendar (default) ↔ bars toggle. COMMUNITY
-            keeps the GitHub-style heatmap strip; BRAND's Calendar view is the
-            month-grid browser (PostingCalendarSection) spanning all tracked
-            history. The original bar chart stays one click away on both. */}
+        {/* (2) Posting cadence — calendar (default) ↔ bars toggle. The
+            Calendar view is the month-grid browser (PostingCalendarSection)
+            spanning all tracked history on BOTH variants; the original bar
+            chart stays one click away. */}
         <ChartCard
           title="Posting cadence"
           subtitle={
-            brandMonthCalendar
+            monthCalendar
               ? "Month-by-month · all tracked history"
               : `Posts per day · ${span}`
           }
@@ -383,47 +394,26 @@ export function TrendsSection({
               </ResponsiveContainer>
             );
 
-            if (variant === "brand") {
-              /* BRAND month-grid calendar — fetches its own per-month data, so
-                 it renders regardless of the windowed series' emptiness (an
-                 empty month shows a full all-gray grid, never a blank card).
-                 It stays MOUNTED (hidden) while Bars is active, so toggling
-                 Calendar↔Bars never resets the opened month or refetches. */
-              return (
-                <>
-                  <div hidden={cadenceView !== "calendar"}>
-                    <PostingCalendarSection />
-                  </div>
-                  {cadenceView === "bars" &&
-                    (cadenceEmpty ? (
-                      <ChartEmpty
-                        icon={CalendarDays}
-                        message="No posts in this window"
-                      />
-                    ) : (
-                      cadenceBars
-                    ))}
-                </>
-              );
-            }
-
-            if (cadenceEmpty) {
-              return (
-                <ChartEmpty
-                  icon={CalendarDays}
-                  message="No posts in this window"
-                />
-              );
-            }
-            return cadenceView === "calendar" ? (
-              <PostingCadenceCalendar
-                // CadencePoint { date, posts } → CadenceDay { date, count }.
-                // The series is already continuous + zero-seeded per UTC day.
-                days={cadence.map((p) => ({ date: p.date, count: p.posts }))}
-                totalPosts={cadence.reduce((sum, p) => sum + p.posts, 0)}
-              />
-            ) : (
-              cadenceBars
+            /* Month-grid calendar (both variants) — fetches its own per-month
+               data, so it renders regardless of the windowed series' emptiness
+               (an empty month shows a full all-gray grid, never a blank card).
+               It stays MOUNTED (hidden) while Bars is active, so toggling
+               Calendar↔Bars never resets the opened month or refetches. */
+            return (
+              <>
+                <div hidden={cadenceView !== "calendar"}>
+                  <PostingCalendarSection endpoint={calendarEndpoint} />
+                </div>
+                {cadenceView === "bars" &&
+                  (cadenceEmpty ? (
+                    <ChartEmpty
+                      icon={CalendarDays}
+                      message="No posts in this window"
+                    />
+                  ) : (
+                    cadenceBars
+                  ))}
+              </>
             );
           })()}
         </ChartCard>
@@ -503,8 +493,8 @@ export function TrendsSection({
         </ChartCard>
         )}
 
-        {/* (3b) Engagement rate over time (brand variant only — takes the grid
-            slot the removed Earnings card freed; community untouched). */}
+        {/* (3b) Engagement rate over time — both leader dashboards render it
+            (brand first; community gained it in the brand-parity pass). */}
         {showEngagementRate && (
           <ChartCard
             title="Engagement rate"

@@ -1,18 +1,21 @@
 // @vitest-environment jsdom
 /**
- * Variant-gating tests for TrendsSection's posting-cadence card.
+ * Variant tests for TrendsSection's posting-cadence card.
  *
- * The cadence card's Calendar view forks by dashboard variant:
- *   - COMMUNITY (default): the existing 53-week GitHub-style heatmap strip
- *     (PostingCadenceCalendar) — PINNED here so the brand month-grid swap can
- *     never leak into the community dashboard.
- *   - BRAND: the month-grid history browser (PostingCalendarSection), which
- *     renders even when the WINDOWED cadence series is empty (it fetches its
- *     own all-history month data).
- *   - The Bars view stays the same recharts bar chart on BOTH variants.
+ * The cadence card's Calendar view is the MONTH-GRID history browser
+ * (PostingCalendarSection) on BOTH variants — the brand-parity pass replaced
+ * the community's old 53-week heatmap with the same calendar UI the brand
+ * got first (owner: "the posting cadence calendar should've been changed on
+ * the community side as well as the brand side"). The variant only picks the
+ * endpoint the browser fetches:
+ *   - COMMUNITY (default): /api/community/posting-calendar
+ *   - BRAND:               /api/brand/posting-calendar
+ * The Bars view stays the same windowed recharts bar chart on both, and the
+ * month grid renders even when the WINDOWED cadence series is empty (it
+ * fetches its own all-history month data).
  *
- * recharts + framer-motion are stubbed; `fetch` is mocked for the brand
- * month-calendar's own data fetch. Real toggle/gating logic runs.
+ * recharts + framer-motion are stubbed; `fetch` is mocked for the month
+ * calendar's own data fetch. Real toggle/gating logic runs.
  */
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -109,7 +112,7 @@ function trends(posts = 2): TrendsData {
   };
 }
 
-/** fetch mock serving the brand month-calendar a zero-seeded current month. */
+/** fetch mock serving the month calendar a zero-seeded current month. */
 function mockCalendarFetch() {
   const month = currentUtcMonthKey();
   return vi.fn().mockResolvedValue({
@@ -132,36 +135,9 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-describe("TrendsSection — community variant (default) keeps the heatmap", () => {
-  it("renders PostingCadenceCalendar on the Calendar view, NOT the month grid", () => {
+describe("TrendsSection — community variant (default) renders the month grid", () => {
+  it("mounts the month-grid browser on the Calendar view, fetching the COMMUNITY endpoint", async () => {
     render(<TrendsSection trends={trends()} />);
-    // The 53-week heatmap strip: weekday gutter labels + per-day cells.
-    expect(screen.getByText("Mon")).toBeTruthy();
-    expect(
-      screen.getAllByRole("gridcell").some(
-        (c) => c.getAttribute("data-date") === "2026-06-08",
-      ),
-    ).toBe(true);
-    // The brand month-grid browser must NOT leak into community.
-    expect(screen.queryByText("All Creators Videos Calendar")).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: "Previous month" }),
-    ).toBeNull();
-    expect(fetch).not.toHaveBeenCalled();
-    // Windowed subtitle stays.
-    expect(screen.getByText("Posts per day · last 30 days")).toBeTruthy();
-  });
-
-  it("shows the windowed empty state when the community cadence is empty", () => {
-    render(<TrendsSection trends={trends(0)} />);
-    expect(screen.getByText("No posts in this window")).toBeTruthy();
-    expect(screen.queryByText("All Creators Videos Calendar")).toBeNull();
-  });
-});
-
-describe("TrendsSection — brand variant swaps in the month grid", () => {
-  it("renders the month-grid browser on the Calendar view instead of the heatmap", async () => {
-    render(<TrendsSection trends={trends()} variant="brand" />);
     expect(screen.getByText("All Creators Videos Calendar")).toBeTruthy();
     expect(
       screen.getByText("Browse month-by-month across all tracked history"),
@@ -177,14 +153,14 @@ describe("TrendsSection — brand variant swaps in the month grid", () => {
       ),
     );
     expect(vi.mocked(fetch).mock.calls[0][0]).toBe(
-      `/api/brand/posting-calendar?month=${currentUtcMonthKey()}`,
+      `/api/community/posting-calendar?month=${currentUtcMonthKey()}`,
     );
-    // The 53-week heatmap's weekday gutter must be gone.
+    // The old 53-week heatmap's weekday gutter must be gone.
     expect(screen.queryByText("Mon")).toBeNull();
   });
 
   it("renders the month grid even when the WINDOWED cadence series is empty", async () => {
-    render(<TrendsSection trends={trends(0)} variant="brand" />);
+    render(<TrendsSection trends={trends(0)} />);
     expect(screen.getByText("All Creators Videos Calendar")).toBeTruthy();
     expect(screen.queryByText("No posts in this window")).toBeNull();
     // Flush the month fetch so no state lands after the test tears down.
@@ -193,9 +169,8 @@ describe("TrendsSection — brand variant swaps in the month grid", () => {
     );
   });
 
-  it("keeps the Bars view as the windowed bar chart (month grid hidden, not shown)", async () => {
-    render(<TrendsSection trends={trends()} variant="brand" />);
-    // Let the calendar view's initial month fetch land before toggling away.
+  it("keeps the Bars view as the windowed bar chart (month grid hidden, not unmounted)", async () => {
+    render(<TrendsSection trends={trends()} />);
     await waitFor(() =>
       expect(screen.getAllByRole("gridcell").length).toBeGreaterThan(0),
     );
@@ -205,6 +180,15 @@ describe("TrendsSection — brand variant swaps in the month grid", () => {
     expect(screen.getByText("All Creators Videos Calendar")).not.toBeVisible();
     // Windowed subtitle returns with the bars.
     expect(screen.getByText("Posts per day · last 30 days")).toBeTruthy();
+  });
+
+  it("shows the windowed empty state on the BARS view when the cadence is empty", async () => {
+    render(<TrendsSection trends={trends(0)} />);
+    await waitFor(() =>
+      expect(screen.getAllByRole("gridcell").length).toBeGreaterThan(0),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Bars/i }));
+    expect(screen.getByText("No posts in this window")).toBeTruthy();
   });
 
   it("toggling Calendar→Bars→Calendar PRESERVES the opened month (no reset, no refetch)", async () => {
@@ -229,7 +213,7 @@ describe("TrendsSection — brand variant swaps in the month grid", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    render(<TrendsSection trends={trends()} variant="brand" />);
+    render(<TrendsSection trends={trends()} />);
     await waitFor(() =>
       expect(screen.getAllByRole("gridcell").length).toBeGreaterThan(0),
     );
@@ -248,5 +232,20 @@ describe("TrendsSection — brand variant swaps in the month grid", () => {
     fireEvent.click(screen.getByRole("button", { name: /Calendar/i }));
     expect(screen.getByText(formatMonthHeading(prev))).toBeVisible();
     expect(fetchMock.mock.calls.length).toBe(callsAfterNav);
+  });
+});
+
+describe("TrendsSection — brand variant fetches the BRAND endpoint", () => {
+  it("renders the same month-grid browser against /api/brand/posting-calendar", async () => {
+    render(<TrendsSection trends={trends()} variant="brand" />);
+    expect(screen.getByText("All Creators Videos Calendar")).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.getAllByRole("gridcell")).toHaveLength(
+        daysInUtcMonth(currentUtcMonthKey()),
+      ),
+    );
+    expect(vi.mocked(fetch).mock.calls[0][0]).toBe(
+      `/api/brand/posting-calendar?month=${currentUtcMonthKey()}`,
+    );
   });
 });

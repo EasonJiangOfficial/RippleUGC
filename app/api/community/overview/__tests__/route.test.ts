@@ -1,0 +1,197 @@
+/**
+ * Integration tests for GET /api/community/overview — the MONEY-FREE
+ * community port of the brand Overview endpoint.
+ *
+ * Pinned:
+ *  - 401/403 propagates when the caller is not a community leader; no DB read.
+ *  - `range` parsing: unknown values fall back to "all"; "cycle" is NOT a
+ *    community range (it parses as the all fallback and reads no pay cycle).
+ *  - Custom range validation: missing/invalid/inverted bounds → 400 before
+ *    any aggregation.
+ *  - The payload is MONEY-FREE: `members/videos/views/audience/deltas` only —
+ *    NO `payouts`, NO `cycles`, NO `cycleId` key, and no Payment read at all.
+ *  - COMMUNITY scope: posts + audience reads cover member accounts across ALL
+ *    their campaigns — NO `campaign.brandId` pin.
+ *  - Trailing ranges return current-vs-prior deltas; all-time returns null.
+ *
+ * Only prisma + the leader guard are mocked; the real aggregateOverviewCore
+ * runs through the mocked prisma.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+const mockRequireCommunityLeader = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/community/auth", () => ({
+  requireCommunityLeader: () => mockRequireCommunityLeader(),
+}));
+
+// NOTE: no `payment` / `payCycle` models here ON PURPOSE — if the community
+// route ever touched a pay lane, the undefined mock would throw loudly.
+const mockPrisma = vi.hoisted(() => ({
+  brandMembership: { findMany: vi.fn() },
+  platformPost: { findMany: vi.fn() },
+  connectedAccount: { findMany: vi.fn() },
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
+
+import { GET } from "@/app/api/community/overview/route";
+
+const leaderOk = {
+  userId: "leader-1",
+  communityId: "community-1",
+  communityName: "Creator Catalyst",
+  teamRole: "OWNER" as const,
+  error: null,
+};
+
+function req(qs = ""): NextRequest {
+  return new NextRequest(`http://localhost/api/community/overview${qs}`);
+}
+
+function makePost(p: {
+  platform?: string;
+  views?: number;
+  postedAt?: Date | null;
+  uv?: string | null;
+}) {
+  return {
+    platform: p.platform ?? "INSTAGRAM",
+    viewCount: p.views ?? 0,
+    postedAt: p.postedAt === undefined ? new Date("2026-06-01T00:00:00Z") : p.postedAt,
+    unifiedVideoLink: p.uv ? { unifiedVideoId: p.uv } : null,
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mockRequireCommunityLeader.mockResolvedValue(leaderOk);
+  mockPrisma.brandMembership.findMany.mockResolvedValue([
+    { creatorId: "creator-a" },
+    { creatorId: "creator-b" },
+  ]);
+  mockPrisma.platformPost.findMany.mockResolvedValue([]);
+  mockPrisma.connectedAccount.findMany.mockResolvedValue([]);
+});
+
+describe("GET /api/community/overview · auth", () => {
+  it("propagates the guard's error and never touches the DB", async () => {
+    const forbidden = new Response(JSON.stringify({ error: "x" }), {
+      status: 403,
+    });
+    mockRequireCommunityLeader.mockResolvedValue({
+      userId: null,
+      communityId: null,
+      communityName: null,
+      teamRole: null,
+      error: forbidden,
+    });
+    const res = await GET(req());
+    expect(res).toBe(forbidden);
+    expect(mockPrisma.brandMembership.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET /api/community/overview · range parsing", () => {
+  it("falls back to all-time for unknown ranges (including the brand-only 'cycle')", async () => {
+    const res = await GET(req("?range=cycle"));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.range).toBe("all");
+  });
+
+  it.each([
+    ["missing end", "?range=custom&start=2026-01-01"],
+    ["missing start", "?range=custom&end=2026-01-31"],
+    ["garbage bounds", "?range=custom&start=garbage&end=2026-01-31"],
+    ["inverted", "?range=custom&start=2026-02-01&end=2026-01-01"],
+  ])("rejects a custom range with %s (400, no aggregation)", async (_l, qs) => {
+    const res = await GET(req(qs));
+    expect(res.status).toBe(400);
+    expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET /api/community/overview · payload (money-free)", () => {
+  it("returns members/videos/views/audience with NO pay keys and no Payment read", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePost({ platform: "INSTAGRAM", views: 100, uv: "uv1" }),
+      makePost({ platform: "TIKTOK", views: 300, uv: "uv1" }),
+      makePost({ platform: "YOUTUBE", views: 50 }),
+    ]);
+    mockPrisma.connectedAccount.findMany.mockResolvedValue([
+      { platform: "INSTAGRAM", followersCount: 1000 },
+      { platform: "TIKTOK", followersCount: 250 },
+      { platform: "INSTAGRAM", followersCount: null },
+    ]);
+
+    const res = await GET(req());
+    const body = await res.json();
+    expect(res.status).toBe(200);
+
+    expect(body.range).toBe("all");
+    expect(body.members).toEqual({ total: 2 });
+    // Videos de-dupe per UnifiedVideo (the cross-post is ONE video).
+    expect(body.videos.total).toBe(2);
+    // Views are total reach (every copy counts).
+    expect(body.views.total).toBe(450);
+    expect(body.views.byPlatform).toEqual({
+      INSTAGRAM: 100,
+      TIKTOK: 300,
+      YOUTUBE: 50,
+      FACEBOOK: 0,
+    });
+    expect(body.audience.total).toBe(1250);
+    expect(body.deltas).toBeNull();
+
+    // HARD RULE: money-free — the keys must not even exist.
+    expect(body).not.toHaveProperty("payouts");
+    expect(body).not.toHaveProperty("cycles");
+    expect(body).not.toHaveProperty("cycleId");
+    expect(JSON.stringify(body)).not.toMatch(
+      /payout|earnings|paid|pending|cycle|budget/i,
+    );
+  });
+});
+
+describe("GET /api/community/overview · community scope", () => {
+  it("reads posts + audience across ALL member campaigns — no brand pin", async () => {
+    await GET(req());
+    const postWhere = mockPrisma.platformPost.findMany.mock.calls[0][0].where;
+    expect(postWhere.connectedAccount.userId.in).toEqual([
+      "creator-a",
+      "creator-b",
+    ]);
+    expect(postWhere.connectedAccount.disconnectedAt).toBeNull();
+    expect(postWhere.connectedAccount.campaign).toBeUndefined();
+
+    const audienceWhere =
+      mockPrisma.connectedAccount.findMany.mock.calls[0][0].where;
+    expect(audienceWhere.userId.in).toEqual(["creator-a", "creator-b"]);
+    expect(audienceWhere.campaign).toBeUndefined();
+  });
+});
+
+describe("GET /api/community/overview · trailing deltas", () => {
+  it("a trailing week range partitions current vs prior and reports deltas", async () => {
+    const now = Date.now();
+    const DAY = 24 * 60 * 60 * 1000;
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      // Current week: 100 views, 1 video.
+      makePost({ views: 100, postedAt: new Date(now - 1 * DAY) }),
+      // Prior week: 50 views, 1 video.
+      makePost({ views: 50, postedAt: new Date(now - 10 * DAY) }),
+    ]);
+
+    const res = await GET(req("?range=week"));
+    const body = await res.json();
+    expect(body.range).toBe("week");
+    expect(body.views.total).toBe(100); // current window only
+    expect(body.deltas.views).toMatchObject({
+      current: 100,
+      previous: 50,
+      direction: "up",
+    });
+    expect(body.deltas.videos).toMatchObject({ current: 1, previous: 1 });
+  });
+});

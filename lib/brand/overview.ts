@@ -117,15 +117,17 @@ function rollupPosts(rows: readonly OverviewPostRow[]): {
 }
 
 /**
- * Fetch the brand-scoped PlatformPost rows for `[since?, lte?]`. `since` may
+ * Fetch the org-scoped PlatformPost rows for `[since?, lte?]`. `since` may
  * predate the visible window (trailing ranges fetch the prior window too, for
- * the delta) — the caller partitions.
+ * the delta) — the caller partitions. `scopeBrandId` pins the read to one
+ * brand's campaign accounts (#244); omit it for the community lens (every
+ * member account counts, across all their campaigns).
  */
 async function fetchOverviewPosts(
-  brandId: string,
   memberIds: readonly string[],
   since: Date | undefined,
   lte: Date | undefined,
+  scopeBrandId?: string,
 ): Promise<OverviewPostRow[]> {
   if (memberIds.length === 0) return [];
   const posts = await prisma.platformPost.findMany({
@@ -134,7 +136,7 @@ async function fetchOverviewPosts(
         userId: { in: [...memberIds] },
         disconnectedAt: null,
         // BRAND scope (#244): only accounts on this brand's own campaigns.
-        campaign: { brandId },
+        ...(scopeBrandId ? { campaign: { brandId: scopeBrandId } } : {}),
       },
       ...(since || lte
         ? {
@@ -161,15 +163,16 @@ async function fetchOverviewPosts(
 }
 
 /**
- * Sum CURRENT follower counts across the brand's live connected accounts —
+ * Sum CURRENT follower counts across the org's live connected accounts —
  * a point-in-time snapshot (follower history isn't stored), so it does NOT
  * vary with the selected range. Null `followersCount` coalesces to 0; only
  * the four split platforms count toward the total so the headline always
- * equals the sum of its chips.
+ * equals the sum of its chips. `scopeBrandId` pins the read to one brand's
+ * campaign accounts (#244); omit for the community lens.
  */
 async function aggregateAudience(
-  brandId: string,
   memberIds: readonly string[],
+  scopeBrandId?: string,
 ): Promise<OverviewMetric> {
   if (memberIds.length === 0) return emptyMetric();
   const accounts = await prisma.connectedAccount.findMany({
@@ -177,7 +180,7 @@ async function aggregateAudience(
       userId: { in: [...memberIds] },
       disconnectedAt: null,
       // BRAND scope (#244): only accounts on this brand's own campaigns.
-      campaign: { brandId },
+      ...(scopeBrandId ? { campaign: { brandId: scopeBrandId } } : {}),
     },
     select: { platform: true, followersCount: true },
   });
@@ -279,21 +282,40 @@ export async function listBrandPayCycleOptions(
   ];
 }
 
+/** Inputs for {@link aggregateOverviewCore} — the money-free metric lanes. */
+export interface OverviewCoreQuery {
+  memberIds: readonly string[];
+  range: BrandOverviewRange;
+  /** Already-resolved `postedAt` window (the route owns range→window). */
+  window: OverviewWindow;
+  /** BRAND scope (#244) — omit for the community lens (all member accounts). */
+  scopeBrandId?: string;
+  /** Injectable clock for deterministic trailing-window tests. */
+  now?: Date;
+}
+
+/** The money-free overview metric bundle shared by both org lenses. */
+export interface OverviewCoreResult {
+  start: string | null;
+  end: string | null;
+  videos: OverviewMetric;
+  views: OverviewMetric;
+  audience: OverviewMetric;
+  deltas: OverviewDeltas | null;
+}
+
 /**
- * Build the ranged overview metrics (everything except the `cycles` list,
- * which the route fetches in parallel via {@link listBrandPayCycleOptions}).
- *
- * Trailing ranges (`day`/`week`/`month`: a `gte` with no `lte`) fetch ONE
- * post set spanning the prior window too, then partition in memory — so the
- * delta costs no second query. A memberless brand short-circuits the post +
- * audience reads (zeroed metrics) but still reports payouts: Payment rows are
- * brand-keyed and survive a creator leaving.
+ * Build the MONEY-FREE ranged overview metrics (videos · views · audience ·
+ * deltas) shared by the brand AND community Overview bands. Trailing ranges
+ * (`day`/`week`/`month`: a `gte` with no `lte`) fetch ONE post set spanning
+ * the prior window too, then partition in memory — so the delta costs no
+ * second query. Payouts/cycles (brand-only money lanes) are layered on by
+ * {@link aggregateBrandOverview}; they never enter this core.
  */
-export async function aggregateBrandOverview(
-  query: BrandOverviewQuery,
-): Promise<Omit<BrandOverviewData, "cycles">> {
-  const { brandId, memberIds, range, window } = query;
-  const cycleId = query.cycleId ?? null;
+export async function aggregateOverviewCore(
+  query: OverviewCoreQuery,
+): Promise<OverviewCoreResult> {
+  const { memberIds, range, window, scopeBrandId } = query;
   const now = query.now ?? new Date();
 
   // Trailing ranges have an open-ended `gte` window; widen the fetch to cover
@@ -306,10 +328,9 @@ export async function aggregateBrandOverview(
       ? new Date(window.gte.getTime() - (now.getTime() - window.gte.getTime()))
       : window.gte;
 
-  const [rows, audience, payouts] = await Promise.all([
-    fetchOverviewPosts(brandId, memberIds, fetchSince, window.lte),
-    aggregateAudience(brandId, memberIds),
-    aggregatePayouts(brandId, window, cycleId),
+  const [rows, audience] = await Promise.all([
+    fetchOverviewPosts(memberIds, fetchSince, window.lte, scopeBrandId),
+    aggregateAudience(memberIds, scopeBrandId),
   ]);
 
   // Partition into the visible window vs the prior window (trailing ranges
@@ -334,14 +355,45 @@ export async function aggregateBrandOverview(
   }
 
   return {
-    range,
     start: window.gte ? window.gte.toISOString() : null,
     end: window.lte ? window.lte.toISOString() : null,
-    cycleId,
     videos,
     views,
     audience,
-    payouts,
     deltas,
+  };
+}
+
+/**
+ * Build the ranged overview metrics (everything except the `cycles` list,
+ * which the route fetches in parallel via {@link listBrandPayCycleOptions}).
+ *
+ * The money-free lanes run through the shared {@link aggregateOverviewCore}
+ * (brand-scoped); payouts layer on top. A memberless brand short-circuits the
+ * post + audience reads (zeroed metrics) but still reports payouts: Payment
+ * rows are brand-keyed and survive a creator leaving.
+ */
+export async function aggregateBrandOverview(
+  query: BrandOverviewQuery,
+): Promise<Omit<BrandOverviewData, "cycles">> {
+  const { brandId, memberIds, range, window } = query;
+  const cycleId = query.cycleId ?? null;
+
+  const [core, payouts] = await Promise.all([
+    aggregateOverviewCore({
+      memberIds,
+      range,
+      window,
+      scopeBrandId: brandId,
+      now: query.now,
+    }),
+    aggregatePayouts(brandId, window, cycleId),
+  ]);
+
+  return {
+    range,
+    cycleId,
+    payouts,
+    ...core,
   };
 }

@@ -62,13 +62,16 @@ export default function DashboardCharts({
         trends={trends}
         // A brand tracks its CREATORS, not its own spend curve — drop the
         // "Earnings over time" card on the brand variant (owner request).
+        // Community keeps it (member earnings ARE the coaching story there).
         hideEarnings={variant === "brand"}
-        // The brand variant swaps the cadence card's Calendar view to the
-        // month-grid history browser; community keeps the 53-week heatmap.
+        // The cadence card's Calendar view is the month-grid history browser
+        // on BOTH variants (owner: the calendar UI change "should've been
+        // changed on the community side as well"); the variant picks which
+        // posting-calendar endpoint it fetches.
         variant={variant}
-        // …and the brand-only "Engagement rate" over-time card takes the
-        // freed slot (owner request). Community never renders it.
-        showEngagementRate={variant === "brand"}
+        // The "Engagement rate" over-time card renders on BOTH leader
+        // dashboards (brand first; community gained it in the parity pass).
+        showEngagementRate
         windowControl={
           <WindowToggle
             value={window}
@@ -82,6 +85,12 @@ export default function DashboardCharts({
       <ContentSection
         content={content}
         variant={variant}
+        // BOTH leader dashboards render the interactive Top-Videos card
+        // full-width further down the page, so the Content band shows only
+        // the platform mix (views donut · videos donut · distribution). The
+        // member-facing view uses ContentSection directly (no flag) and keeps
+        // its static top-videos grid.
+        platformMixOnly
       />
     </div>
   );

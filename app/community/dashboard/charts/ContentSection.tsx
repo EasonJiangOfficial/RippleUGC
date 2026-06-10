@@ -58,11 +58,22 @@ interface ContentSectionProps {
   /** Defaults to `"community"` (back-compatible). `"brand"` adds the
    * videos-per-platform COUNT tile beside the views donut. */
   variant?: DashboardVariant;
+  /**
+   * Platform-mix-only mode: drop the static top-videos thumbnail grid (the
+   * page renders the interactive Top-Videos card full-width instead) and add
+   * the videos-per-platform COUNT donut. BOTH leader dashboards set this
+   * (brand achieved it via `variant="brand"` first; the community dashboard
+   * gained it in the brand-parity pass). The member-facing view omits it and
+   * keeps the static grid. Defaults to the brand-variant behavior so existing
+   * `variant="brand"` callers are unchanged.
+   */
+  platformMixOnly?: boolean;
 }
 
 export function ContentSection({
   content,
   variant = "community",
+  platformMixOnly,
 }: ContentSectionProps) {
   const {
     topVideos,
@@ -71,7 +82,7 @@ export function ContentSection({
     platformVideos,
     totalVideosDeduped,
   } = content;
-  const isBrand = variant === "brand";
+  const platformMix = platformMixOnly ?? variant === "brand";
 
   const totalPlatformViews = platformViews.reduce((s, p) => s + p.views, 0);
   const platformSlices: DonutSlice[] = platformViews
@@ -105,14 +116,14 @@ export function ContentSection({
           stale "Top performers" half; the community heading is unchanged. */}
       <SectionHeading
         eyebrow="Content"
-        title={isBrand ? "Platform mix" : "Top performers & platform mix"}
+        title={platformMix ? "Platform mix" : "Top performers & platform mix"}
       />
 
       {/* (13) Top videos thumbnail grid — hero of this band on the COMMUNITY
           dashboard. The BRAND dashboard renders its interactive Top-Videos card
           (app/brand/dashboard/BrandTopVideosSection) side-by-side with Top
           Creators on the page itself, so the brand variant skips this card. */}
-      {!isBrand && (
+      {!platformMix && (
         <ChartCard
           title="Top videos"
           subtitle="Most-viewed posts across the community"
@@ -139,7 +150,7 @@ export function ContentSection({
 
       <div
         className={`grid grid-cols-1 gap-4 ${
-          isBrand ? "lg:grid-cols-3" : "lg:grid-cols-2"
+          platformMix ? "lg:grid-cols-3" : "lg:grid-cols-2"
         }`}
       >
         {/* (14) Views by platform donut. */}
@@ -165,7 +176,7 @@ export function ContentSection({
         {/* (14b) Videos by platform COUNT donut — BRAND variant only. The
             companion to the views donut: how many videos were posted to each
             platform (de-duped). The center reads the combined de-duped total. */}
-        {isBrand && (
+        {platformMix && (
           <ChartCard
             title="Videos by platform"
             subtitle="Posts published per platform"

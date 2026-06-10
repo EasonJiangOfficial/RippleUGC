@@ -81,12 +81,16 @@ const defaultFetchLatestPosts: FetchLatestPosts = async ({ offset, limit }) => {
 };
 
 interface LatestPostsSectionProps {
-  /** Override the page fetcher (tests); defaults to the brand endpoint. */
+  /** Override the page fetcher (tests / the community dashboard, which points
+   *  it at `/api/community/latest-posts`); defaults to the brand endpoint. */
   fetchLatestPosts?: FetchLatestPosts;
+  /** Header subtitle — the community dashboard reframes the brand copy. */
+  subtitle?: string;
 }
 
 export function LatestPostsSection({
   fetchLatestPosts = defaultFetchLatestPosts,
+  subtitle = "Newest posts on your campaigns · cross-platform copies listed separately",
 }: LatestPostsSectionProps) {
   const [posts, setPosts] = useState<LatestPost[]>([]);
   const [nextOffset, setNextOffset] = useState<number | null>(null);
@@ -169,10 +173,7 @@ export function LatestPostsSection({
                 </span>
               )}
             </h2>
-            <p className="text-xs text-themed-dim">
-              Newest posts on your campaigns · cross-platform copies listed
-              separately
-            </p>
+            <p className="text-xs text-themed-dim">{subtitle}</p>
           </div>
         </div>
 

@@ -108,3 +108,37 @@ export interface BrandOverviewData {
   /** The brand's pay cycles for the Cycle ▾ dropdown — current first. */
   cycles: OverviewCycleOption[];
 }
+
+/**
+ * Time-range preset for the COMMUNITY Overview band — the brand presets minus
+ * `"cycle"` (a pay-cycle window is a money construct; the community lens is
+ * money-free, so its selector never offers it).
+ */
+export type CommunityOverviewRange = Exclude<BrandOverviewRange, "cycle">;
+
+/**
+ * Full GET /api/community/overview response — the MONEY-FREE port of
+ * {@link BrandOverviewData} for the community dashboard's Overview band:
+ * NO `payouts`, NO `cycles`, NO `cycleId` (pay constructs never cross to the
+ * community lens), plus the community's own `members` headline (the roster is
+ * THE community metric the brand band has no equivalent for).
+ */
+export interface CommunityOverviewData {
+  /** The range the server actually resolved (echoes the request). */
+  range: CommunityOverviewRange;
+  /** Resolved window bounds (ISO); null side = unbounded (e.g. all-time). */
+  start: string | null;
+  end: string | null;
+  /** Same semantics as {@link BrandOverviewData.videos}, community-scoped. */
+  videos: OverviewMetric;
+  /** Same semantics as {@link BrandOverviewData.views}, community-scoped. */
+  views: OverviewMetric;
+  /** Same semantics as {@link BrandOverviewData.audience} — followers across
+   *  ALL the members' connected accounts (no brand-campaign pin). */
+  audience: OverviewMetric;
+  /** Current community roster size — a point-in-time snapshot (membership
+   *  history isn't range-filtered here), so it carries no delta. */
+  members: { total: number };
+  /** Trailing-window deltas; null for all-time/custom. */
+  deltas: OverviewDeltas | null;
+}
