@@ -1,0 +1,161 @@
+/**
+ * Selection logic for the errored/stale public-creator re-scrape backfill.
+ *
+ * Extracted from scripts/backfill-rescrape-errored-creators.ts so the
+ * where-clause / filter that decides WHICH creators get re-scraped is a pure,
+ * unit-testable function (mock the prisma surface; assert the selected set).
+ *
+ * A creator qualifies for re-scrape when ALL of:
+ *   - platform != "YOUTUBE"   (YouTube scraping is intentionally disabled —
+ *     syncCreator() skips it with skipReason="youtube-not-implemented", so
+ *     re-scraping a YouTube creator is a guaranteed no-op; we exclude them
+ *     up-front to avoid wasting an iteration on a known skip)
+ *   AND one of:
+ *     (a) scrapeError is non-null  — the last scrape failed and left an error
+ *     (b) the creator has 0 PublicCreatorVideo rows posted in the last
+ *         STALE_WINDOW_DAYS (default 30) — "0 recent videos", which covers
+ *         both never-successfully-scraped creators and ones whose scrape
+ *         silently returned nothing.
+ *
+ * We additionally scope to isPopular = true to match the daily sync's own
+ * target set (only popular/inspiration creators are surfaced + worth the API
+ * spend). syncCreator() itself also guards on isPopular, so an un-popular
+ * creator would be skipped anyway — scoping here just avoids the wasted call.
+ *
+ * The "(a) OR (b)" split is intentionally done with TWO queries rather than a
+ * single Prisma `OR` that mixes a scalar filter with a relation `none`:
+ * mixing those in one OR is awkward to read and to mock, and the union is
+ * trivially de-duplicated by id in memory. Both queries share the same
+ * non-YouTube + popular base filter.
+ */
+import { Platform } from "@prisma/client";
+
+/** Default window for "recent" videos — a creator with zero in this window is stale. */
+export const DEFAULT_STALE_WINDOW_DAYS = 30;
+
+/** Shape of a selected creator — the minimum the script needs to re-scrape + log. */
+export interface SelectedCreator {
+  id: string;
+  username: string;
+  platform: Platform;
+  scrapeError: string | null;
+  lastScrapedAt: Date | null;
+  /** Why it was selected — "errored" (scrapeError set) or "stale" (0 recent videos). */
+  reason: "errored" | "stale";
+}
+
+/**
+ * The narrow slice of PrismaClient this selector touches. Declaring it as an
+ * interface (rather than importing the full PrismaClient type) keeps the unit
+ * test's mock tiny and makes the exact queries explicit.
+ */
+export interface CreatorSelectorPrisma {
+  publicCreator: {
+    findMany: (args: unknown) => Promise<
+      Array<{
+        id: string;
+        username: string;
+        platform: Platform;
+        scrapeError: string | null;
+        lastScrapedAt: Date | null;
+      }>
+    >;
+  };
+}
+
+export interface SelectErroredCreatorsOptions {
+  /** Days back that count as "recent" for the stale check (default 30). */
+  staleWindowDays?: number;
+  /** Reference "now" — injectable for deterministic tests. */
+  now?: Date;
+  /**
+   * Cap the total number of creators returned (errored first, then stale).
+   * Applied AFTER de-duplication so `--limit N` always yields ≤ N distinct
+   * creators. Undefined / non-positive means no cap.
+   */
+  limit?: number;
+}
+
+/**
+ * Base where-clause shared by both the errored and stale queries: popular,
+ * non-YouTube creators. Exported so the script and the test can assert the
+ * exact filter without duplicating the literal.
+ */
+export function baseCreatorWhere() {
+  return {
+    isPopular: true,
+    platform: { not: Platform.YOUTUBE },
+  } as const;
+}
+
+/**
+ * Select the popular, non-YouTube creators that need a re-scrape:
+ * those with a scrapeError set (errored) OR with zero videos posted in the
+ * last `staleWindowDays` (stale). Errored creators take precedence in the
+ * `reason` label when a creator qualifies under both.
+ *
+ * Pure w.r.t. its inputs — all DB access goes through the injected `prisma`
+ * surface, so the unit test drives it with a mock and asserts the resulting
+ * set + the where-clauses passed to Prisma.
+ */
+export async function selectErroredCreatorIds(
+  prisma: CreatorSelectorPrisma,
+  options: SelectErroredCreatorsOptions = {},
+): Promise<SelectedCreator[]> {
+  const staleWindowDays = options.staleWindowDays ?? DEFAULT_STALE_WINDOW_DAYS;
+  const now = options.now ?? new Date();
+  const staleCutoff = new Date(
+    now.getTime() - staleWindowDays * 24 * 60 * 60 * 1000,
+  );
+
+  const select = {
+    id: true,
+    username: true,
+    platform: true,
+    scrapeError: true,
+    lastScrapedAt: true,
+  } as const;
+
+  // (a) errored — scrapeError explicitly set by syncCreator's catch path.
+  const errored = await prisma.publicCreator.findMany({
+    where: {
+      ...baseCreatorWhere(),
+      scrapeError: { not: null },
+    },
+    select,
+    orderBy: { lastScrapedAt: "asc" },
+  });
+
+  // (b) stale — zero PublicCreatorVideo rows with postedAt in the recent
+  // window. `videos: { none: { postedAt: >= cutoff } }` matches creators with
+  // NO recent video, which includes creators with no videos at all.
+  const stale = await prisma.publicCreator.findMany({
+    where: {
+      ...baseCreatorWhere(),
+      videos: { none: { postedAt: { gte: staleCutoff } } },
+    },
+    select,
+    orderBy: { lastScrapedAt: "asc" },
+  });
+
+  // Union, de-duplicated by id. Errored wins the `reason` label and ordering
+  // precedence — an errored creator is the clearer signal of a fixable failure.
+  const seen = new Set<string>();
+  const result: SelectedCreator[] = [];
+
+  for (const c of errored) {
+    if (seen.has(c.id)) continue;
+    seen.add(c.id);
+    result.push({ ...c, reason: "errored" });
+  }
+  for (const c of stale) {
+    if (seen.has(c.id)) continue;
+    seen.add(c.id);
+    result.push({ ...c, reason: "stale" });
+  }
+
+  if (options.limit && options.limit > 0) {
+    return result.slice(0, options.limit);
+  }
+  return result;
+}
