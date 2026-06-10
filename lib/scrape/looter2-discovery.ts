@@ -22,7 +22,8 @@
  * never run in production.
  */
 import axios, { isAxiosError } from "axios";
-import { LOOTER2_HOST } from "./looter2";
+import { LOOTER2_HOST, looter2RequestHeaders } from "./looter2";
+import { Looter2BudgetExhaustedError } from "./looter2-budget";
 import { getProxyConfig } from "./proxy";
 
 const LOOTER2_BASE = `https://${LOOTER2_HOST}`;
@@ -36,15 +37,18 @@ function truncateForLog(value: unknown, maxLen = 200): string {
   return `${s.slice(0, maxLen)}…[${s.length - maxLen} chars elided]`;
 }
 
-function looter2Headers(): Record<string, string> {
-  const key = process.env.RAPIDAPI_KEY;
-  if (!key) {
-    throw new Error("No RAPIDAPI_KEY configured for Instagram looter2 discovery.");
-  }
-  return {
-    "x-rapidapi-key": key,
-    "x-rapidapi-host": LOOTER2_HOST,
-  };
+/**
+ * Discovery headers — delegates to the shared looter2 chokepoint at tier
+ * "bulk" (discovery is deferrable; it must never eat the interactive
+ * headroom). This also routes discovery calls through capacity metering,
+ * which the old module-local header builder skipped entirely.
+ *
+ * Throws {@link Looter2BudgetExhaustedError} when the bulk budget is spent
+ * (callers propagate it) and a plain Error when RAPIDAPI_KEY is missing
+ * (callers map that to their empty-result contract).
+ */
+async function looter2Headers(): Promise<Record<string, string>> {
+  return looter2RequestHeaders("bulk");
 }
 
 /** Lightweight user summary from /search. */
@@ -93,8 +97,9 @@ export interface DiscoveredHashtagMedia {
 export async function searchUsers(query: string): Promise<DiscoveredUser[]> {
   let headers: Record<string, string>;
   try {
-    headers = looter2Headers();
-  } catch {
+    headers = await looter2Headers();
+  } catch (err) {
+    if (err instanceof Looter2BudgetExhaustedError) throw err;
     console.warn(`[Looter2 /search users] RAPIDAPI_KEY not set — skipping`);
     return [];
   }
@@ -175,8 +180,9 @@ export async function searchUsers(query: string): Promise<DiscoveredUser[]> {
 export async function searchHashtags(query: string): Promise<DiscoveredHashtag[]> {
   let headers: Record<string, string>;
   try {
-    headers = looter2Headers();
-  } catch {
+    headers = await looter2Headers();
+  } catch (err) {
+    if (err instanceof Looter2BudgetExhaustedError) throw err;
     console.warn(`[Looter2 /search hashtags] RAPIDAPI_KEY not set — skipping`);
     return [];
   }
@@ -260,8 +266,9 @@ export async function searchHashtags(query: string): Promise<DiscoveredHashtag[]
 export async function fetchTagFeed(hashtag: string): Promise<DiscoveredHashtagMedia[]> {
   let headers: Record<string, string>;
   try {
-    headers = looter2Headers();
-  } catch {
+    headers = await looter2Headers();
+  } catch (err) {
+    if (err instanceof Looter2BudgetExhaustedError) throw err;
     console.warn(`[Looter2 /tag-feeds] RAPIDAPI_KEY not set — skipping`);
     return [];
   }
@@ -388,8 +395,9 @@ export async function fetchMusicFeed(
 ): Promise<Record<string, unknown> | null> {
   let headers: Record<string, string>;
   try {
-    headers = looter2Headers();
-  } catch {
+    headers = await looter2Headers();
+  } catch (err) {
+    if (err instanceof Looter2BudgetExhaustedError) throw err;
     console.warn(`[Looter2 /music] RAPIDAPI_KEY not set — skipping`);
     return null;
   }

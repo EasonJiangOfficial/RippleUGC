@@ -37,6 +37,7 @@ import {
   type PopularCreatorDailySyncJobData,
 } from "@/lib/queue";
 import { syncCreator } from "@/lib/popular-creator-sync";
+import { Looter2BudgetExhaustedError } from "@/lib/scrape/looter2-budget";
 import { upsertEnrichmentBatch } from "@/lib/inspiration/enrichment-batch-run";
 import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
 
@@ -63,12 +64,20 @@ async function runDailySync(
   newVideos: number;
   updatedVideos: number;
   errors: number;
+  /** Creators NOT attempted because the looter2 daily budget ran out. */
+  deferred: number;
 }> {
   if (!ENABLED) {
     console.log(
       "[popular-creator-daily-sync] Disabled via POPULAR_CREATOR_SYNC_ENABLED=false — skipping tick",
     );
-    return { creatorsSynced: 0, newVideos: 0, updatedVideos: 0, errors: 0 };
+    return {
+      creatorsSynced: 0,
+      newVideos: 0,
+      updatedVideos: 0,
+      errors: 0,
+      deferred: 0,
+    };
   }
 
   const creators = scopedCreatorId
@@ -88,13 +97,20 @@ async function runDailySync(
         scopedCreatorId ? ` matching id=${scopedCreatorId}` : ""
       })`,
     );
-    return { creatorsSynced: 0, newVideos: 0, updatedVideos: 0, errors: 0 };
+    return {
+      creatorsSynced: 0,
+      newVideos: 0,
+      updatedVideos: 0,
+      errors: 0,
+      deferred: 0,
+    };
   }
 
   let creatorsSynced = 0;
   let newVideos = 0;
   let updatedVideos = 0;
   let errors = 0;
+  let deferred = 0;
   const newVideoIds: string[] = [];
 
   for (let i = 0; i < creators.length; i++) {
@@ -127,9 +143,23 @@ async function runDailySync(
         );
       }
     } catch (err) {
-      // syncCreator should never throw (its own catch wraps everything),
-      // but a defensive net here means one creator's surprise bug can't
-      // sink the whole tick.
+      // Looter2 daily budget exhausted (bulk tier blocks at 80% of the
+      // day's call budget): STOP the tick instead of re-hitting the gate
+      // once per remaining creator. The deferred creators are simply
+      // picked up by tomorrow's tick (orderBy lastScrapedAt asc puts them
+      // first). The once-per-day admin alert is fired by the gate itself
+      // (lib/scrape/looter2-budget.ts), not here.
+      if (err instanceof Looter2BudgetExhaustedError) {
+        deferred = creators.length - i;
+        console.warn(
+          `[popular-creator-daily-sync] ${err.message} — stopping tick; ` +
+            `${deferred} creator(s) deferred to the next tick`,
+        );
+        break;
+      }
+      // syncCreator should otherwise never throw (its own catch wraps
+      // everything), but a defensive net here means one creator's surprise
+      // bug can't sink the whole tick.
       errors++;
       const msg = err instanceof Error ? err.message : String(err);
       console.error(
@@ -188,10 +218,10 @@ async function runDailySync(
   }
 
   console.log(
-    `[popular-creator-daily-sync] tick=${new Date().toISOString()} creators_synced=${creatorsSynced} new_videos=${newVideos} updated_videos=${updatedVideos} errors=${errors}`,
+    `[popular-creator-daily-sync] tick=${new Date().toISOString()} creators_synced=${creatorsSynced} new_videos=${newVideos} updated_videos=${updatedVideos} errors=${errors} deferred=${deferred}`,
   );
 
-  return { creatorsSynced, newVideos, updatedVideos, errors };
+  return { creatorsSynced, newVideos, updatedVideos, errors, deferred };
 }
 
 const popularCreatorDailySyncWorker = new Worker<PopularCreatorDailySyncJobData>(

@@ -11,9 +11,14 @@ import { getPublisher } from "@/lib/redis-pubsub";
 import { incrUsage } from "./counters";
 import { rapidApiHeaderKey } from "./keys";
 
-/** Count one RapidAPI request for `id` (monthly bucket). Fire-and-forget. */
+/**
+ * Count one RapidAPI request for `id` — monthly bucket (capacity watcher)
+ * PLUS a per-day bucket (48 h TTL, see counters.ts) that feeds the looter2
+ * daily budget gate (lib/scrape/looter2-budget.ts). Fire-and-forget.
+ */
 export function meterRapidApiRequest(id: string): void {
   void incrUsage(id, 1, "month");
+  void incrUsage(id, 1, "day");
 }
 
 /**
