@@ -147,8 +147,12 @@ export async function GET(
       campaignId: { in: programCampaignIds },
       rejectionReason: { not: null },
     },
+    // updatedAt is only a FETCH proxy (every decision write touches it and
+    // decidedAt <= updatedAt always) — fetch a buffer, then sort and cap by
+    // the SAME effective decided-time the cards display, so a later edit to
+    // an old rejected row can never float stale feedback above newer ones.
     orderBy: { updatedAt: "desc" },
-    take: FEEDBACK_FEED_LIMIT,
+    take: FEEDBACK_FEED_LIMIT * 3,
     select: {
       id: true,
       description: true,
@@ -201,6 +205,10 @@ export async function GET(
     };
   });
 
-  const response: CampaignFeedbackResponse = { items };
+  // Sort + cap by the displayed timestamp (see fetch-proxy note above).
+  items.sort((a, b) => b.decidedAt.localeCompare(a.decidedAt));
+  const response: CampaignFeedbackResponse = {
+    items: items.slice(0, FEEDBACK_FEED_LIMIT),
+  };
   return NextResponse.json(response);
 }

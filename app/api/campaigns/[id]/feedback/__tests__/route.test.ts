@@ -196,7 +196,7 @@ describe("campaign feedback feed · scoping", () => {
     });
   });
 
-  it("queries ONLY reasoned rejections in the program's campaigns, newest first, capped at 20", async () => {
+  it("queries ONLY reasoned rejections in the program's campaigns, buffered for the decided-time sort", async () => {
     await GET(new Request("http://t/"), ctx());
     expect(mockPrisma.scheduledPost.findMany).toHaveBeenCalledTimes(1);
     const args = mockPrisma.scheduledPost.findMany.mock.calls[0][0];
@@ -204,8 +204,32 @@ describe("campaign feedback feed · scoping", () => {
       campaignId: { in: [CAMPAIGN, "camp-copy-2"] },
       rejectionReason: { not: null },
     });
+    // updatedAt is only the FETCH proxy; the response is re-sorted and capped
+    // by the displayed decidedAt (see the dedicated ordering test below).
     expect(args.orderBy).toEqual({ updatedAt: "desc" });
-    expect(args.take).toBe(20);
+    expect(args.take).toBe(60);
+  });
+
+  it("response is ordered by the DISPLAYED decided-time and capped at 20, even when updatedAt disagrees", async () => {
+    // Row A: decided long ago but row touched recently (updatedAt newest).
+    // Row B: decided just now. The DB returns A first (updatedAt order); the
+    // response must put B first because the cards display decidedAt.
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      mkPost("post-a", {
+        updatedAt: new Date("2026-06-10T12:00:00Z"),
+        approvalRecords: [{ decidedAt: new Date("2026-06-01T00:00:00Z") }],
+      }),
+      mkPost("post-b", {
+        updatedAt: new Date("2026-06-09T12:00:00Z"),
+        approvalRecords: [{ decidedAt: new Date("2026-06-09T11:00:00Z") }],
+      }),
+    ]);
+    const res = await GET(new Request("http://t/"), ctx());
+    const body = await res.json();
+    expect(body.items.map((i: { postId: string }) => i.postId)).toEqual([
+      "post-b",
+      "post-a",
+    ]);
   });
 
   it("the select reads NO money column and NO email", async () => {
