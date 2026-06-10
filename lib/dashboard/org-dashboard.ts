@@ -310,12 +310,17 @@ export async function buildOrgDashboard(
   const totalVideos = allTimeRows.reduce((sum, r) => sum + r.videoCount, 0);
   const totalViews = allTimeRows.reduce((sum, r) => sum + r.totalViews, 0);
 
-  // Views-ranked leaderboard, with per-platform @handles attached to the TOP
-  // rows only (the top-5 card leaderboard renders them; the brand scope pins
-  // handles to this brand's campaign accounts — #244). Money-free.
+  // Views-ranked leaderboard over the FULL roster, with per-platform @handles
+  // attached to EVERY row (the unified leaderboard's all-creators rows view
+  // renders handles at any depth, and the card view's Most Videos re-sort can
+  // surface any row into the top 5 — so the old top-10 decoration cap is
+  // lifted here; the brand scope pins handles to this brand's campaign
+  // accounts — #244). Still money- and email-free.
+  const rankedLeaderboard = rankLeaderboard(allTimeRows);
   const leaderboard: CommunityLeaderboardEntry[] =
-    await attachLeaderboardAccounts(rankLeaderboard(allTimeRows), {
+    await attachLeaderboardAccounts(rankedLeaderboard, {
       scopeBrandId,
+      limit: rankedLeaderboard.length,
     });
 
   // BRAND variant: attach the single-campaign per-creator rollup from the

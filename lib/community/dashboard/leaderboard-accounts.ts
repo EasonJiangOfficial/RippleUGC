@@ -12,10 +12,12 @@
  * model). Deduped per (platform, lowercased handle) with a deterministic
  * platform → handle order so a card's chips don't reshuffle between loads.
  *
- * Only the first `limit` entries get a lookup (default 10 — the card row's
- * "fetch top ~10, display 5" payload); deeper rows pass through with no
- * `accounts` key so a full-table consumer pays nothing extra. NEVER selects
- * emails or money — platform + username only. Inputs are never mutated.
+ * Only the first `limit` entries get a lookup (default 10); deeper rows pass
+ * through with no `accounts` key so a capped consumer pays nothing extra.
+ * The unified-leaderboard surfaces (org dashboard payload + the community
+ * leaderboard route) pass `limit: entries.length` — their all-creators medal
+ * rows render @handles at ANY depth. NEVER selects emails or money — platform
+ * + username only. Inputs are never mutated.
  */
 import { prisma } from "@/lib/prisma";
 import type {
@@ -23,7 +25,7 @@ import type {
   LeaderboardAccount,
 } from "@/lib/community/types";
 
-/** How many top entries get handles by default ("fetch top ~10, display 5"). */
+/** How many top entries get handles by default (capped consumers only). */
 export const LEADERBOARD_ACCOUNTS_LIMIT = 10;
 
 /** Options bag for {@link attachLeaderboardAccounts}. */

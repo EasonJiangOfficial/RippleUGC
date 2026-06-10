@@ -3,20 +3,19 @@
 /**
  * Community LEADER leaderboard page — the dedicated nav destination
  * (`/community/leaderboard`). HERO: the shared top-5 all-time CARD leaderboard
- * (`TopFiveLeaderboard`, Most Views / Most Videos client-side toggle, top ~10
- * fetched so the re-sort stays honest). Below it, the fuller member list with
- * its 7d/30d/all window toggle. Clicking a card or row starts a read-only
- * "View as" session. Money-free. See docs/plans/community-feature.md.
+ * (`CreatorLeaderboard`, Most Views / Most Videos client-side toggle over the
+ * full roster — cards-only here, since the fuller list lives right below).
+ * Below it, the member list with its 7d/30d/all window toggle and the SAME
+ * medal-badge ranked rows the dashboards' "All creators" view renders.
+ * Clicking a card or row starts a read-only "View as" session. Money-free.
+ * See docs/plans/community-feature.md.
  */
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Trophy } from "lucide-react";
 import { useToast } from "@/lib/toast-context";
 import type { CommunityLeaderboardEntry } from "@/lib/community/types";
-import {
-  TopFiveLeaderboard,
-  TOP_FIVE_SOURCE_ROWS,
-} from "@/components/leaderboard/TopFiveLeaderboard";
+import { CreatorLeaderboard } from "@/components/leaderboard/CreatorLeaderboard";
 import { CommunityLeaderboard } from "../CommunityLeaderboard";
 
 export default function CommunityLeaderboardPage() {
@@ -27,7 +26,8 @@ export default function CommunityLeaderboardPage() {
   const [topLoading, setTopLoading] = useState(true);
 
   // One all-time fetch for the hero cards (the card row is all-time by design;
-  // the fuller list below owns the 7d/30d window). Top rows carry @handles.
+  // the fuller list below owns the 7d/30d window). The FULL roster feeds the
+  // cards so the Most Videos re-sort stays honest; rows carry @handles.
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -36,9 +36,7 @@ export default function CommunityLeaderboardPage() {
         if (!res.ok) throw new Error("load-failed");
         const data: CommunityLeaderboardEntry[] = await res.json();
         if (!cancelled) {
-          setTopEntries(
-            Array.isArray(data) ? data.slice(0, TOP_FIVE_SOURCE_ROWS) : [],
-          );
+          setTopEntries(Array.isArray(data) ? data : []);
         }
       } catch {
         // The hero degrades to its empty state; the list below still loads.
@@ -95,14 +93,17 @@ export default function CommunityLeaderboardPage() {
         </div>
       </div>
 
-      {/* Hero: the shared top-5 card leaderboard (all-time, re-sortable). */}
-      <TopFiveLeaderboard
+      {/* Hero: the shared top-5 card leaderboard (all-time, re-sortable).
+          Cards-only — no "All creators" toggle here, because the fuller
+          windowed list below IS that view for this page. */}
+      <CreatorLeaderboard
         entries={topEntries}
         isLoading={topLoading}
         onSelect={viewAs}
       />
 
-      {/* Fuller member list with its own 7d/30d/all window toggle. */}
+      {/* Fuller member list — 7d/30d/all window toggle + the shared
+          medal-badge ranked rows. */}
       <CommunityLeaderboard
         apiPath="/api/community/leaderboard"
         onSelect={viewAs}

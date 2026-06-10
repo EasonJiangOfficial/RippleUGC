@@ -1,23 +1,27 @@
 "use client";
 
 /**
- * TopFiveLeaderboard — the shared 🏆 "All-Time Leaderboard" top-5 CARD row used
+ * CreatorLeaderboard — the ONE combined 🏆 "All-Time Leaderboard" section used
  * by BOTH the brand dashboard and the community leader surfaces (dashboard +
- * /community/leaderboard). One presentational component, props for the rows —
- * no duplicated card markup between sides.
+ * /community/leaderboard). It unifies what used to be several overlapping
+ * rankings into a single section with a VIEW toggle:
  *
- * Layout (owner's reference design): header with a trophy + right-aligned
- * "Most Views" / "Most Videos" segmented toggle, then FIVE creator cards in a
- * responsive row (5-up desktop → 2-up → 1-up). Each card: large avatar circle
- * (initial fallback in a distinct hue per rank), a numbered rank chip under
- * the avatar, the name, per-platform @handles (IG / TikTok / YouTube icons,
- * one line each), and the big metric value in indigo/violet. Rank styling:
- * #1 gold border + soft gold gradient + a crown above the avatar; #3 a warm
- * orange tint on its avatar/chip; others neutral.
+ * - **Top 5** (default): the original card row — header with a trophy +
+ *   right-aligned "Most Views" / "Most Videos" segmented toggle, then FIVE
+ *   creator cards (5-up desktop → 2-up → 1-up). Each card: large avatar circle
+ *   (initial fallback in a distinct hue per rank), a numbered rank chip under
+ *   the avatar, the name, per-platform @handles, and the big metric value in
+ *   indigo/violet. Rank styling: #1 gold border + soft gold gradient + a crown
+ *   above the avatar; #3 a warm orange tint; others neutral.
+ * - **All creators** (opt-in via `showAllCreatorsView`): EVERY creator as
+ *   ranked ROWS (shared `RankedCreatorRows`) with GOLD / SILVER / BRONZE medal
+ *   chips on ranks 1/2/3, ~15 rows then "Show more". Same metric toggle —
+ *   the sort follows it in both views.
  *
  * "Most Views" / "Most Videos" is a CLIENT-side re-sort of the same payload —
- * pass the top ~10 rows (each carrying BOTH metrics) so the toggle stays
- * honest without a refetch; the component always DISPLAYS the top 5 per sort.
+ * pass the FULL ranked roster (each row carrying BOTH metrics) so the toggle
+ * and the all-creators view stay honest without a refetch; the card view
+ * always DISPLAYS the top 5 per sort.
  *
  * Client-safe and money-free by type: rows carry views / videos / handles —
  * no earnings, no emails.
@@ -25,70 +29,47 @@
 import { useMemo, useState } from "react";
 import { Crown, Users } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
+import { RankedCreatorRows } from "./RankedCreatorRows";
 import {
-  InstagramIcon,
-  TikTokIcon,
-  YouTubeIcon,
-} from "@/components/ui/PlatformIcon";
-import type { LeaderboardAccount } from "@/lib/community/types";
+  AccountHandle,
+  fmtCompact,
+  type CreatorLeaderboardEntry,
+  type LeaderboardMetric,
+} from "./shared";
 
-/**
- * Compact metric formatter (8123456 → "8.1M"). Local copy (mirrors chart-kit's
- * `fmtCompact`) so this card row never drags the recharts-importing chart-kit
- * module into recharts-free pages like /community/leaderboard.
- */
-function fmtCompact(n: number): string {
-  const v = Number(n ?? 0);
-  if (!Number.isFinite(v)) return "0";
-  const abs = Math.abs(v);
-  if (abs >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
-  if (abs >= 1_000) return `${(v / 1_000).toFixed(1)}K`;
-  return String(Math.round(v));
-}
+export type { CreatorLeaderboardEntry } from "./shared";
 
-/**
- * One creator row the card leaderboard renders. A structural subset of
- * `CommunityLeaderboardEntry` (whose ranked output is directly assignable), so
- * both the community payloads and the brand dashboard payload pass through
- * unchanged. Deliberately NO earnings and NO email fields.
- */
-export interface TopFiveLeaderboardEntry {
-  creatorId: string;
-  name: string | null;
-  image: string | null;
-  totalViews: number;
-  videoCount: number;
-  /** Per-platform handles (no "@"); rows without a lookup render none. */
-  accounts?: LeaderboardAccount[];
-}
-
-interface TopFiveLeaderboardProps {
-  /** Top rows, ~10 deep — re-sorted client-side; only the top 5 display. */
-  entries: ReadonlyArray<TopFiveLeaderboardEntry>;
+interface CreatorLeaderboardProps {
+  /** FULL ranked roster — re-sorted client-side; the card view shows the top 5. */
+  entries: ReadonlyArray<CreatorLeaderboardEntry>;
   /** Card header title. */
   title?: string;
   /** Renders skeleton cards while the caller is still fetching. */
   isLoading?: boolean;
-  /** Optional click handler per creator card (e.g. "View as" / detail page). */
+  /** Optional click handler per creator card/row (e.g. "View as" / detail page). */
   onSelect?: (creatorId: string) => void;
+  /**
+   * Offers the "Top 5" / "All creators" view toggle (the combined dashboards).
+   * Leave unset where a fuller list already lives elsewhere on the page
+   * (e.g. /community/leaderboard pairs the cards with its own windowed list).
+   */
+  showAllCreatorsView?: boolean;
 }
-
-type LeaderboardMetric = "views" | "videos";
 
 const METRICS: ReadonlyArray<{ value: LeaderboardMetric; label: string }> = [
   { value: "views", label: "Most Views" },
   { value: "videos", label: "Most Videos" },
 ];
 
-/** The card row always displays the top FIVE of the active sort. */
-const DISPLAY_COUNT = 5;
+type LeaderboardView = "top5" | "all";
 
-/**
- * How many top rows callers should pass (`entries.slice(0, …)`) — deep enough
- * that the "Most Videos" re-sort stays honest without a refetch, matching the
- * server's handle-decoration depth (`LEADERBOARD_ACCOUNTS_LIMIT`).
- */
-export const TOP_FIVE_SOURCE_ROWS = 10;
+const VIEWS: ReadonlyArray<{ value: LeaderboardView; label: string }> = [
+  { value: "top5", label: "Top 5" },
+  { value: "all", label: "All creators" },
+];
+
+/** The card view always displays the top FIVE of the active sort. */
+const DISPLAY_COUNT = 5;
 
 /** Distinct initial-avatar hue per rank — #1 gold, #3 warm (reference). */
 const RANK_AVATAR_HUES = [
@@ -114,33 +95,6 @@ function cardClass(rank: number): string {
     : "border-themed bg-[var(--surface-secondary)]";
 }
 
-/** One platform-icon + @handle line (platform-colored, like Top Creators). */
-function AccountHandle({ account }: { account: LeaderboardAccount }) {
-  const cls = "h-3 w-3 shrink-0";
-  if (account.platform === "TIKTOK") {
-    return (
-      <span className="inline-flex min-w-0 max-w-full items-center gap-1 text-[11px] font-medium text-cyan-600 dark:text-cyan-400">
-        <TikTokIcon className={cls} />
-        <span className="truncate">@{account.username}</span>
-      </span>
-    );
-  }
-  if (account.platform === "INSTAGRAM") {
-    return (
-      <span className="inline-flex min-w-0 max-w-full items-center gap-1 text-[11px] font-medium text-pink-600 dark:text-pink-400">
-        <InstagramIcon className={cls} />
-        <span className="truncate">@{account.username}</span>
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex min-w-0 max-w-full items-center gap-1 text-[11px] font-medium text-red-600 dark:text-red-400">
-      <YouTubeIcon className={cls} />
-      <span className="truncate">@{account.username}</span>
-    </span>
-  );
-}
-
 /** One ranked creator card (see the file docblock for the reference layout). */
 function LeaderCard({
   entry,
@@ -148,7 +102,7 @@ function LeaderCard({
   metric,
   onSelect,
 }: {
-  entry: TopFiveLeaderboardEntry;
+  entry: CreatorLeaderboardEntry;
   rank: number;
   metric: LeaderboardMetric;
   onSelect?: (creatorId: string) => void;
@@ -248,31 +202,72 @@ function LeaderCard({
   );
 }
 
-export function TopFiveLeaderboard({
+/** A small segmented toggle (shared chrome for the view + metric controls). */
+function SegmentedToggle<T extends string>({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: ReadonlyArray<{ value: T; label: string }>;
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={label}
+      className="flex items-center gap-1 rounded-lg surface-secondary p-0.5"
+    >
+      {options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          aria-pressed={value === o.value}
+          onClick={() => onChange(o.value)}
+          className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+            value === o.value
+              ? "bg-[var(--surface)] text-themed shadow-sm"
+              : "text-themed-muted hover:text-themed"
+          }`}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function CreatorLeaderboard({
   entries,
   title = "All-Time Leaderboard",
   isLoading = false,
   onSelect,
-}: TopFiveLeaderboardProps) {
+  showAllCreatorsView = false,
+}: CreatorLeaderboardProps) {
   const [metric, setMetric] = useState<LeaderboardMetric>("views");
+  const [view, setView] = useState<LeaderboardView>("top5");
 
-  // Client-side re-sort of the supplied top rows (NEW array — inputs are never
+  // Client-side re-sort of the FULL roster (NEW array — inputs are never
   // mutated): active metric desc, the other metric breaking ties, then name
-  // for a stable order. Display caps at the top 5.
-  const ranked = useMemo(() => {
-    const primary = (e: TopFiveLeaderboardEntry) =>
+  // for a stable order. The card view displays the top 5; the all-creators
+  // rows view renders the whole ranking.
+  const rankedAll = useMemo(() => {
+    const primary = (e: CreatorLeaderboardEntry) =>
       metric === "views" ? e.totalViews : e.videoCount;
-    const secondary = (e: TopFiveLeaderboardEntry) =>
+    const secondary = (e: CreatorLeaderboardEntry) =>
       metric === "views" ? e.videoCount : e.totalViews;
-    return [...entries]
-      .sort(
-        (a, b) =>
-          primary(b) - primary(a) ||
-          secondary(b) - secondary(a) ||
-          (a.name ?? "").localeCompare(b.name ?? ""),
-      )
-      .slice(0, DISPLAY_COUNT);
+    return [...entries].sort(
+      (a, b) =>
+        primary(b) - primary(a) ||
+        secondary(b) - secondary(a) ||
+        (a.name ?? "").localeCompare(b.name ?? ""),
+    );
   }, [entries, metric]);
+
+  const topFive = rankedAll.slice(0, DISPLAY_COUNT);
+  const showRows = showAllCreatorsView && view === "all";
 
   return (
     <GlassCard className="p-0 overflow-hidden">
@@ -281,26 +276,21 @@ export function TopFiveLeaderboard({
           🏆
         </span>
         <h3 className="text-sm font-semibold text-themed">{title}</h3>
-        <div
-          role="group"
-          aria-label="Leaderboard metric"
-          className="ml-auto flex items-center gap-1 rounded-lg surface-secondary p-0.5"
-        >
-          {METRICS.map((m) => (
-            <button
-              key={m.value}
-              type="button"
-              aria-pressed={metric === m.value}
-              onClick={() => setMetric(m.value)}
-              className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                metric === m.value
-                  ? "bg-[var(--surface)] text-themed shadow-sm"
-                  : "text-themed-muted hover:text-themed"
-              }`}
-            >
-              {m.label}
-            </button>
-          ))}
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {showAllCreatorsView && (
+            <SegmentedToggle
+              label="Leaderboard view"
+              options={VIEWS}
+              value={view}
+              onChange={setView}
+            />
+          )}
+          <SegmentedToggle
+            label="Leaderboard metric"
+            options={METRICS}
+            value={metric}
+            onChange={setMetric}
+          />
         </div>
       </div>
 
@@ -314,14 +304,20 @@ export function TopFiveLeaderboard({
               />
             ))}
           </div>
-        ) : ranked.length === 0 ? (
+        ) : rankedAll.length === 0 ? (
           <div className="py-8 text-center">
             <Users className="mx-auto mb-3 h-10 w-10 text-themed-dim" />
             <p className="text-themed-muted">No leaderboard activity yet</p>
           </div>
+        ) : showRows ? (
+          <RankedCreatorRows
+            entries={rankedAll}
+            metric={metric}
+            onSelect={onSelect}
+          />
         ) : (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
-            {ranked.map((entry, i) => (
+            {topFive.map((entry, i) => (
               <LeaderCard
                 key={entry.creatorId}
                 entry={entry}

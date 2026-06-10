@@ -68,8 +68,9 @@ export interface CommunityLeaderboardEntry {
   totalViews: number;
   videoCount: number;
   /**
-   * Per-platform @handles for the TOP entries only (the card leaderboard
-   * renders them; deep rows skip the lookup). Populated by
+   * Per-platform @handles. The unified-leaderboard payloads decorate EVERY
+   * ranked row (cards + the all-creators medal rows render them at any
+   * depth); capped consumers may decorate only their top rows. Populated by
    * `attachLeaderboardAccounts` — brand-scoped (`campaign.brandId`) or
    * community-scoped (all the member's accounts) exactly like the
    * `aggregateTopCreators` accounts pattern. Optional: plain `rankLeaderboard`
