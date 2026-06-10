@@ -2545,9 +2545,15 @@ export default function LandingPage() {
           variants={stagger}
           className="text-center"
         >
-          <motion.div variants={fadeUp} className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-600 text-xs font-semibold mb-4">
-            <Sparkles className="w-3 h-3" />
-            7-day free trial included
+          <motion.div variants={fadeUp} className="flex flex-wrap items-center justify-center gap-2 mb-4">
+            <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-600 text-xs font-semibold">
+              <Sparkles className="w-3 h-3" />
+              7-day free trial included
+            </span>
+            <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-amber-50 border border-amber-200 text-amber-600 text-xs font-semibold">
+              <Zap className="w-3 h-3" />
+              Early bird pricing — rates go up after launch
+            </span>
           </motion.div>
           <motion.h2 variants={fadeUp} className="text-4xl md:text-6xl font-bold text-gray-900 tracking-tight mb-4">
             Pricing, <span className="font-display italic font-normal text-shimmer">made simple</span>

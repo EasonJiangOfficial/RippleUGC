@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { Toggle } from "@/components/ui/Toggle";
-import { Check, Crown, Sparkles, ChevronLeft, X, Rocket } from "lucide-react";
+import { Check, Crown, Sparkles, ChevronLeft, X, Rocket , Zap } from "lucide-react";
 import { CompetitorComparisonTable } from "@/components/CompetitorComparisonTable";
 import Link from "next/link";
 import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
@@ -95,9 +95,15 @@ export default function PricingPage() {
         </Link>
 
         <div className="text-center mb-8">
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-xs font-semibold mb-4">
-            <Sparkles className="w-3 h-3" />
-            7-day free trial — full Max access, no card required
+          <div className="flex flex-wrap items-center justify-center gap-2 mb-4">
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-xs font-semibold">
+              <Sparkles className="w-3 h-3" />
+              7-day free trial — full Max access, no card required
+            </div>
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-amber-500/10 border border-amber-500/20 text-amber-600 dark:text-amber-400 text-xs font-semibold">
+              <Zap className="w-3 h-3" />
+              Early bird pricing — lock in these rates before they go up
+            </div>
           </div>
           <h1 className="text-2xl sm:text-3xl font-bold text-themed">
             Pick your plan

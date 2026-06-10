@@ -9,7 +9,7 @@ import { Toggle } from "@/components/ui/Toggle";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
 import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
 import { PRICING } from "@/lib/pricing-display";
-import { Check, X, Crown, Rocket, Timer } from "lucide-react";
+import { Check, X, Crown, Rocket, Timer , Zap } from "lucide-react";
 
 type Interval = "monthly" | "yearly";
 type Action = "free" | "pro" | "max" | null;
@@ -199,6 +199,10 @@ export default function PricingDecidePage() {
             You&apos;ve been on Max during your trial. Keep it, step down to Pro,
             or continue on Free.{" "}
             <span className="text-themed font-medium">No charge until you pick a paid plan.</span>
+          </p>
+          <p className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-amber-600 dark:text-amber-400">
+            <Zap className="w-3 h-3" />
+            Early bird pricing — lock in today&apos;s rates before they go up.
           </p>
         </motion.div>
 
