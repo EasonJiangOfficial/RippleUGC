@@ -2,18 +2,23 @@
 
 /**
  * Community leaderboard with a 7d / 30d / all-time window toggle. Ranks members
- * by total video views across ALL their campaigns. Shared by the leader
- * dashboard, the standalone leader leaderboard page, and (via the same shape)
- * the member-facing community page. Money-free by design.
+ * by total video views across ALL their campaigns. Money-free by design.
+ *
+ * The rows are the SHARED medal-badge ranked rows (`RankedCreatorRows`) — the
+ * exact row treatment the unified `CreatorLeaderboard` renders in its
+ * "All creators" view, so /community/leaderboard's full list matches the
+ * dashboards: gold/silver/bronze chips on ranks 1/2/3, @handles when the
+ * payload carries them, and a "Show more" expander past ~15 rows. The 7d/30d/
+ * all WINDOW control stays — it scopes the fetch, not the row markup.
  *
  * Fetches from a caller-supplied `apiPath` (e.g. `/api/community/leaderboard`
  * or `/api/communities/[id]`) and appends `?window=`. See
  * docs/plans/community-feature.md.
  */
 import { useCallback, useEffect, useState } from "react";
-import { motion } from "framer-motion";
-import { Trophy, Eye, Video, Users } from "lucide-react";
+import { Trophy, Users } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
+import { RankedCreatorRows } from "@/components/leaderboard/RankedCreatorRows";
 import type {
   CommunityLeaderboardEntry,
   LeaderboardWindow,
@@ -32,23 +37,6 @@ const WINDOWS: { value: LeaderboardWindow; label: string }[] = [
   { value: "30d", label: "30 days" },
   { value: "all", label: "All time" },
 ];
-
-function fmtViews(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
-}
-
-function RankBadge({ rank }: { rank: number }) {
-  if (rank === 1) return <span className="text-lg" title="1st place">&#x1F947;</span>;
-  if (rank === 2) return <span className="text-lg" title="2nd place">&#x1F948;</span>;
-  if (rank === 3) return <span className="text-lg" title="3rd place">&#x1F949;</span>;
-  return (
-    <span className="w-7 h-7 rounded-full surface-secondary flex items-center justify-center text-xs font-bold text-themed-muted">
-      {rank}
-    </span>
-  );
-}
 
 export function CommunityLeaderboard({
   apiPath,
@@ -121,53 +109,11 @@ export function CommunityLeaderboard({
           <p className="text-themed-muted">No published videos in this window</p>
         </div>
       ) : (
-        <div className="divide-y divide-themed">
-          {entries.map((entry, i) => {
-            const clickable = Boolean(onSelect);
-            return (
-              <motion.div
-                key={entry.creatorId}
-                initial={{ opacity: 0, x: -8 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{ delay: i * 0.03 }}
-                onClick={clickable ? () => onSelect?.(entry.creatorId) : undefined}
-                className={`flex items-center gap-3 px-5 py-3 transition-colors ${
-                  clickable
-                    ? "cursor-pointer hover:bg-black/3 dark:hover:bg-white/3"
-                    : ""
-                }`}
-              >
-                <RankBadge rank={entry.rank} />
-                {entry.image ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={entry.image}
-                    alt={entry.name ?? "Member"}
-                    className="w-8 h-8 rounded-full object-cover"
-                  />
-                ) : (
-                  <div className="w-8 h-8 rounded-full surface-secondary flex items-center justify-center text-xs font-bold text-themed-muted">
-                    {(entry.name ?? "?")[0]?.toUpperCase()}
-                  </div>
-                )}
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-themed truncate">
-                    {entry.name ?? "Unknown Member"}
-                  </p>
-                  <div className="flex items-center gap-3 text-xs text-themed-muted">
-                    <span className="flex items-center gap-1">
-                      <Video className="w-3 h-3" />
-                      {entry.videoCount}
-                    </span>
-                  </div>
-                </div>
-                <div className="flex items-center gap-1 text-sm font-semibold text-themed">
-                  <Eye className="w-3.5 h-3.5 text-themed-dim" />
-                  {fmtViews(entry.totalViews)}
-                </div>
-              </motion.div>
-            );
-          })}
+        <div className="p-4">
+          {/* Server-ranked window payload — rank is positional, identical to
+              the server's `rank` field. Row click keeps this surface's
+              behavior (the page passes its "View as" starter). */}
+          <RankedCreatorRows entries={entries} onSelect={onSelect} />
         </div>
       )}
     </GlassCard>

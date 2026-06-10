@@ -243,4 +243,29 @@ describe("GET /api/community/leaderboard · ranking", () => {
     expect(body[1].accounts).toEqual([]);
     expect(JSON.stringify(body)).not.toMatch(/email/i);
   });
+
+  it("decorates EVERY ranked row with handles — no top-10 depth cap (rows view)", async () => {
+    // 12 members — past the old LEADERBOARD_ACCOUNTS_LIMIT of 10.
+    const ids = Array.from({ length: 12 }, (_, i) => `creator-${i + 1}`);
+    mockPrisma.brandMembership.findMany.mockResolvedValue(
+      ids.map((creatorId) => ({ creatorId })),
+    );
+    mockPrisma.user.findMany.mockResolvedValue(
+      ids.map((id) => ({ id, name: id, image: null })),
+    );
+    mockPrisma.platformPost.findMany.mockResolvedValue(
+      ids.map((id, i) => pp(id, (12 - i) * 100)),
+    );
+
+    const res = await GET(req("all"));
+    const body = await res.json();
+
+    expect(body).toHaveLength(12);
+    // The handle lookup spans the FULL roster …
+    const args = mockPrisma.connectedAccount.findMany.mock.calls[0][0];
+    expect(args.where.userId.in).toHaveLength(12);
+    // … and even the deepest row carries the accounts key (empty here).
+    expect(body[10].accounts).toEqual([]);
+    expect(body[11].accounts).toEqual([]);
+  });
 });

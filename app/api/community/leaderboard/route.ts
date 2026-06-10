@@ -45,9 +45,11 @@ export async function GET(req: NextRequest) {
   }
 
   const rows = await aggregateMembers(memberIds, parsed.data, leader.communityId);
-  // Attach per-platform @handles to the top rows (card leaderboard payload).
-  // No brand pin: the community lens spans ALL a member's campaigns.
+  // Attach per-platform @handles to EVERY ranked row — the medal-badge rows
+  // view renders handles at any depth (the old top-10 decoration cap is
+  // lifted). No brand pin: the community lens spans ALL a member's campaigns.
+  const ranked = rankLeaderboard(rows);
   return NextResponse.json(
-    await attachLeaderboardAccounts(rankLeaderboard(rows)),
+    await attachLeaderboardAccounts(ranked, { limit: ranked.length }),
   );
 }

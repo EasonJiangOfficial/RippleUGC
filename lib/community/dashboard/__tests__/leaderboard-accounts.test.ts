@@ -101,6 +101,17 @@ describe("attachLeaderboardAccounts · top-N decoration", () => {
     expect(out[11]).not.toHaveProperty("accounts");
   });
 
+  it("limit: entries.length decorates EVERY row (the all-creators rows contract)", async () => {
+    const input = entries(12);
+    const out = await attachLeaderboardAccounts(input, { limit: input.length });
+    const args = mockPrisma.connectedAccount.findMany.mock.calls[0][0];
+    expect(args.where.userId.in).toHaveLength(12);
+    expect(args.where.userId.in).toContain("c12");
+    // No undecorated tail — rows past the old top-10 cap carry accounts too.
+    expect(out[10]).toHaveProperty("accounts");
+    expect(out[11]).toHaveProperty("accounts");
+  });
+
   it("a decorated creator with no connected accounts gets an EMPTY array", async () => {
     const out = await attachLeaderboardAccounts(entries(2));
     expect(out[0].accounts).toEqual([]);

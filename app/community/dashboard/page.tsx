@@ -8,8 +8,10 @@
  *   Header (name · members · 30d/90d window · refresh)
  *   → Hero KPI row (visual 16, eager, recharts-free)
  *   → Trends · Creators · Campaigns · Content (the 16 visuals, lazy recharts)
- *   → top-5 all-time card leaderboard (shared TopFiveLeaderboard, payload-fed)
- *   → members table (now with a Campaigns column — FIX 2)
+ *   → the ONE combined all-time leaderboard (shared CreatorLeaderboard:
+ *     Top-5 cards ↔ all-creators medal rows, payload-fed)
+ *   → members table (KEPT — it carries management functions the leaderboard
+ *     never will: the "View as" action, earnings + brand columns)
  *
  * Earnings shown here are read-only METRICS (leader path only). The 16-visual
  * payload is the foundation `CommunityDashboardData` shape (hero + 4 bundles).
@@ -32,10 +34,7 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
-import {
-  TopFiveLeaderboard,
-  TOP_FIVE_SOURCE_ROWS,
-} from "@/components/leaderboard/TopFiveLeaderboard";
+import { CreatorLeaderboard } from "@/components/leaderboard/CreatorLeaderboard";
 import type {
   CommunityLeaderboardEntry,
   CommunityMemberRowWithEarnings,
@@ -60,7 +59,7 @@ interface DashboardData {
   campaigns: CampaignsData;
   content: ContentData;
   members: CommunityMemberRowWithEarnings[];
-  /** All-time views ranking (money-free); top rows carry @handles. */
+  /** All-time views ranking (money-free), FULL roster; rows carry @handles. */
   leaderboard: CommunityLeaderboardEntry[];
 }
 
@@ -280,15 +279,19 @@ export default function CommunityDashboardPage() {
         isRefreshing={isLoading}
       />
 
-      {/* Top-5 all-time card leaderboard (shared with the brand dashboard) —
-          fed from the payload (no extra fetch); Most Views / Most Videos is a
-          client-side re-sort over the top ~10 rows. Cards start "View as". */}
-      <TopFiveLeaderboard
-        entries={data.leaderboard.slice(0, TOP_FIVE_SOURCE_ROWS)}
+      {/* The ONE combined all-time leaderboard (shared with the brand
+          dashboard) — Top-5 cards (default) ↔ all-creators medal rows, fed
+          from the payload (no extra fetch); Most Views / Most Videos is a
+          client-side re-sort over the FULL roster. Cards/rows start "View as". */}
+      <CreatorLeaderboard
+        entries={data.leaderboard}
+        showAllCreatorsView
         onSelect={viewAs}
       />
 
-      {/* Members table (now with a Campaigns column — FIX 2). */}
+      {/* Members table — KEPT alongside the leaderboard: it is a MANAGEMENT
+          surface, not a ranking duplicate (the "View as" action, earnings,
+          brand/campaign columns live here). */}
       <motion.div
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
