@@ -53,7 +53,6 @@ function ppost(opts: {
   uvId?: string | null;
 }) {
   return {
-    id: opts.id ?? `camp-${++earnCampaignSeq}`,
     viewCount: opts.views,
     connectedAccount: { userId: opts.userId },
     unifiedVideoLink: opts.uvId ? { unifiedVideoId: opts.uvId } : null,
@@ -96,6 +95,7 @@ function earnCampaign(opts: {
   cpmTiers?: { views: number; ratePerUnit: number }[] | null;
 }) {
   return {
+    id: opts.id ?? `camp-${++earnCampaignSeq}`,
     userId: opts.userId,
     paymentPerVideo: opts.pay,
     basePayMinViews: opts.minViews ?? 0,

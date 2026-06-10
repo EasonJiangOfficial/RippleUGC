@@ -126,6 +126,9 @@ interface PostData {
   readonly revenue: {
     readonly base: number;
     readonly bonus: number;
+    // Per-video CPM component — folded into total; optional so older cached
+    // payloads (pre-CPM) still typecheck.
+    readonly cpm?: number;
     readonly total: number;
   } | null;
   readonly videoUrl: string | null;
@@ -1030,7 +1033,13 @@ export default function PostDetailPage() {
             <DollarSign className="w-5 h-5 text-emerald-400" />
             <h3 className="text-sm font-semibold text-themed">Estimated Revenue</h3>
           </div>
-          <div className="grid grid-cols-3 gap-4">
+          {/* CPM column renders only when the deal has a CPM component, so
+              Base + Bonus (+ CPM) always sum to the Total shown. */}
+          <div
+            className={`grid gap-4 ${
+              (post.revenue.cpm ?? 0) > 0 ? "grid-cols-4" : "grid-cols-3"
+            }`}
+          >
             <div>
               <p className="text-xs text-themed-dim">Base Payment</p>
               <p className="text-lg font-bold text-themed">{fmtMoney(post.revenue.base)}</p>
@@ -1039,6 +1048,14 @@ export default function PostDetailPage() {
               <p className="text-xs text-themed-dim">View Bonus</p>
               <p className="text-lg font-bold text-emerald-400">{fmtMoney(post.revenue.bonus)}</p>
             </div>
+            {(post.revenue.cpm ?? 0) > 0 && (
+              <div>
+                <p className="text-xs text-themed-dim">CPM</p>
+                <p className="text-lg font-bold text-emerald-400">
+                  {fmtMoney(post.revenue.cpm ?? 0)}
+                </p>
+              </div>
+            )}
             <div>
               <p className="text-xs text-themed-dim">Total</p>
               <p className="text-2xl font-bold text-emerald-500 dark:text-emerald-400">
