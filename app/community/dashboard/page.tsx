@@ -47,6 +47,7 @@ import type {
   ContentData,
   DashboardWindow,
 } from "@/lib/community/dashboard-types";
+import { AlertNotificationStrip } from "@/components/alerts/AlertNotificationStrip";
 import { HeroKpiRow } from "./charts/HeroKpiRow";
 
 /** Full dashboard payload (the foundation shape + retained legacy table keys). */
@@ -263,6 +264,11 @@ export default function CommunityDashboardPage() {
           {isLoading ? "Refreshing…" : "Refresh"}
         </Button>
       </div>
+
+      {/* Creator trend alerts — renders ONLY when unread alerts exist; fetch
+          failures are silent (alerts are secondary to the dashboard).
+          MONEY-FREE: community alert rows carry no pay data. */}
+      <AlertNotificationStrip variant="community" />
 
       {/* Hero KPI row (visual 16) — eager, recharts-free. */}
       <HeroKpiRow hero={data.hero} />

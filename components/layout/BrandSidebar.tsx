@@ -17,15 +17,18 @@ import {
   Users,
   UserCog,
   ClipboardCheck,
+  AlertCircle,
 } from "lucide-react";
 import { useSession } from "next-auth/react";
 import { fullLogout } from "@/lib/auth/logout";
 import { AnimatePresence, motion } from "framer-motion";
 import { useTheme } from "@/lib/theme-context";
+import { useUnreadAlerts } from "@/components/alerts/useUnreadAlerts";
 
 const brandNavigation = [
   { name: "Dashboard", href: "/brand/dashboard", icon: LayoutDashboard },
   { name: "Creators", href: "/brand/creators", icon: Users },
+  { name: "Alerts", href: "/brand/alerts", icon: AlertCircle },
   { name: "Approvals", href: "/brand/approvals", icon: ClipboardCheck },
   { name: "Creator Payments", href: "/brand/payments", icon: DollarSign },
   { name: "Team", href: "/brand/team", icon: UserCog },
@@ -38,6 +41,10 @@ export const BrandSidebar = () => {
   const { theme, toggle } = useTheme();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  // Unread creator-trend-alert badge on the Alerts nav item (5-min poll,
+  // silent failure ⇒ badge hidden).
+  const { unreadCount: alertsUnread } = useUnreadAlerts("brand", { limit: 1 });
 
   const userName = session?.user?.name ?? session?.user?.email ?? "Brand";
   const userEmail = session?.user?.email ?? "";
@@ -130,6 +137,14 @@ export const BrandSidebar = () => {
                 aria-hidden="true"
               />
               {item.name}
+              {item.href === "/brand/alerts" && alertsUnread > 0 && (
+                <span
+                  aria-label={`${alertsUnread} unread alerts`}
+                  className="ml-auto inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 text-[10px] font-bold text-white bg-red-500 rounded-full"
+                >
+                  {alertsUnread > 99 ? "99+" : alertsUnread}
+                </span>
+              )}
             </Link>
           );
         })}

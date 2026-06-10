@@ -92,6 +92,7 @@ import cron from "node-cron";
 import { withCronLock } from "@/lib/cron-lock";
 import { writeHeartbeat, writeWorkerStarted } from "@/lib/worker-heartbeat";
 import type { ServiceName } from "@/lib/worker-heartbeat";
+import { evaluateAllCreatorTrends } from "./creator-trend-alerts";
 
 function effectivePlanForWarmups(user: {
   plan: string;
@@ -1967,6 +1968,46 @@ cron.schedule("0 5 * * *", () => {
       await recordAlert({
         severity: "ERROR",
         source: ALERT_SOURCES.CRON_STRIPE_RECONCILIATION,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+});
+
+// ─── Creator trend alerts — runs daily at 05:30 UTC ─────────────────────────
+// Evaluates the 9-type creator trend catalog (lib/alerts/creator-trends) for
+// every BRAND-role org (brands AND communities) and upserts CreatorTrendAlert
+// rows. 05:30 runs after token-refresh (02:00) and the 04:00 reconciler;
+// 05:00 is taken by stripe-reconciliation. Idempotent within a UTC day
+// (composite-unique upsert + cooldown-skip), so the lock TTL is a safety net,
+// not a correctness requirement.
+
+cron.schedule("30 5 * * *", () => {
+  // 15 min TTL — full sweep over every org; well under the daily cadence.
+  void safeWithCronLock("creator-trend-alerts", 15 * 60 * 1000, async () => {
+    console.log("[cron] Running creator trend evaluation...");
+    const start = Date.now();
+    try {
+      const r = await evaluateAllCreatorTrends();
+      await heartbeat(
+        "creator-trend-alerts",
+        "ok",
+        `Evaluated ${r.creators} creators across ${r.orgs} orgs — ${r.upserted} alerts upserted, ${r.errors} errors`,
+        Date.now() - start,
+      );
+    } catch (err) {
+      console.error("[cron] Creator trend evaluation error:", err);
+      await heartbeat(
+        "creator-trend-alerts",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_CREATOR_TREND_ALERTS,
         code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
         message: err instanceof Error ? err.message : String(err),
         error: err,

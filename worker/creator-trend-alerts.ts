@@ -1,0 +1,275 @@
+/**
+ * Daily creator-trend evaluation (cron 05:30 UTC — registered in
+ * worker/index.ts with the safeWithCronLock + heartbeat pattern).
+ *
+ * For every BRAND-role org (covers brands AND communities — a community is a
+ * `User(role: BRAND, orgType: COMMUNITY)`, R6), this:
+ *   1. loads the org's creators (BrandMembership),
+ *   2. runs ONE windowed PlatformPost scan over their connected accounts
+ *      (mirroring the single-scan accumulator style of
+ *      `aggregateCreatorsHealth`) plus one lifetime groupBy,
+ *   3. evaluates the pure trend catalog per creator,
+ *   4. persists via the cooldown-aware planner (skip / re-fire /
+ *      inverse-pair auto-dismiss, R9).
+ *
+ * Lenses:
+ *  - BRAND org → posts on accounts attached to the org's OWN campaigns only
+ *    (`campaign.brandId === org.id`, the #244 cross-brand leak guard) and
+ *    `markedIrrelevantAt: null` (disowned posts drop out of brand stats).
+ *  - COMMUNITY org → ALL member content, no campaign scope, and MONEY-FREE:
+ *    the select below carries views/likes/comments/postedAt only — never a
+ *    pay-snapshot column. (The same lean select serves both lenses.)
+ *
+ * Fail-soft: a creator-level evaluation error or an org-level query error
+ * never blocks the remaining creators/orgs — errors are counted, logged, and
+ * org failures are filed as SystemAlerts under `cron/creator-trend-alerts`.
+ *
+ * Idempotency invariant: UTC start-of-day windows + composite-unique upsert +
+ * cooldown-skip ⇒ re-running within the same UTC day is a no-op after the
+ * first run.
+ */
+import { prisma } from "@/lib/prisma";
+import { recordAlert } from "@/lib/alerts/record";
+import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
+import {
+  computeCreatorAggregates,
+  evaluateCreatorTrends,
+  utcDaysAgo,
+} from "@/lib/alerts/creator-trends/evaluate";
+import {
+  executeTrendWritePlan,
+  planWrites,
+  type ExistingTrendAlertRow,
+} from "@/lib/alerts/creator-trends/persist";
+import type {
+  CandidateAlert,
+  TrendPostInput,
+} from "@/lib/alerts/creator-trends/types";
+
+/**
+ * Scan horizon: the deepest window is the consistency baseline
+ * (`utcDaysAgo(34) <= postedAt < utcDaysAgo(6)` — 4 full weeks before the
+ * recent 7d window), so one ≥ utcDaysAgo(34) scan feeds every rule.
+ */
+const SCAN_DAYS_AGO = 34;
+
+export interface TrendRunSummary {
+  orgs: number;
+  creators: number;
+  upserted: number;
+  autoDismissed: number;
+  skippedInCooldown: number;
+  errors: number;
+}
+
+interface OrgRow {
+  id: string;
+  orgType: string;
+}
+
+/** Evaluate + persist one org. Throws only on org-level query failure. */
+async function evaluateOrg(
+  org: OrgRow,
+  now: Date,
+): Promise<{
+  creators: number;
+  upserted: number;
+  autoDismissed: number;
+  skippedInCooldown: number;
+  errors: number;
+}> {
+  const members = await prisma.brandMembership.findMany({
+    where: { brandId: org.id },
+    select: { creatorId: true },
+  });
+  const memberIds = members.map((m) => m.creatorId);
+  if (memberIds.length === 0) {
+    return { creators: 0, upserted: 0, autoDismissed: 0, skippedInCooldown: 0, errors: 0 };
+  }
+
+  const brandLens = org.orgType === "BRAND";
+
+  // Account universe for the lens — also the lifetime-groupBy id → creator map.
+  const accounts = await prisma.connectedAccount.findMany({
+    where: {
+      userId: { in: memberIds },
+      disconnectedAt: null,
+      ...(brandLens ? { campaign: { brandId: org.id } } : {}),
+    },
+    select: { id: true, userId: true },
+  });
+  const creatorByAccount = new Map(accounts.map((a) => [a.id, a.userId]));
+
+  // ONE windowed scan per org. Lean, MONEY-FREE select (both lenses).
+  const posts = await prisma.platformPost.findMany({
+    where: {
+      connectedAccount: {
+        userId: { in: memberIds },
+        disconnectedAt: null,
+        ...(brandLens ? { campaign: { brandId: org.id } } : {}),
+      },
+      postedAt: { gte: utcDaysAgo(SCAN_DAYS_AGO, now) },
+      // BRAND lens only: marked-irrelevant posts drop out of brand stats
+      // (constraint 2 — column verified present). No-scope readers keep them.
+      ...(brandLens ? { markedIrrelevantAt: null } : {}),
+    },
+    select: {
+      // `id` is post IDENTITY (money-free) — BREAKOUT_POST keys each breakout
+      // post's alert on it so multiple breakouts never collapse into one.
+      id: true,
+      viewCount: true,
+      likeCount: true,
+      commentCount: true,
+      postedAt: true,
+      connectedAccount: { select: { userId: true } },
+    },
+  });
+
+  // Lifetime stats (date-unbounded, same lens scope) for the dormancy /
+  // breakout / cadence lifetime guards.
+  const lifetimeRows = await prisma.platformPost.groupBy({
+    by: ["connectedAccountId"],
+    where: {
+      connectedAccountId: { in: accounts.map((a) => a.id) },
+      ...(brandLens ? { markedIrrelevantAt: null } : {}),
+    },
+    _count: { _all: true },
+    _max: { postedAt: true },
+  });
+  const lifetimeByCreator = new Map<
+    string,
+    { lifetimeVideos: number; lastPostedAt: Date | null }
+  >();
+  for (const row of lifetimeRows) {
+    const creatorId = creatorByAccount.get(row.connectedAccountId);
+    if (!creatorId) continue;
+    const acc = lifetimeByCreator.get(creatorId) ?? {
+      lifetimeVideos: 0,
+      lastPostedAt: null,
+    };
+    acc.lifetimeVideos += row._count._all;
+    const last = row._max.postedAt;
+    if (last && (!acc.lastPostedAt || last > acc.lastPostedAt)) {
+      acc.lastPostedAt = last;
+    }
+    lifetimeByCreator.set(creatorId, acc);
+  }
+
+  // Group the scan per creator (bounded: ≤35 days of posts per org).
+  const postsByCreator = new Map<string, TrendPostInput[]>();
+  for (const p of posts) {
+    const creatorId = p.connectedAccount.userId;
+    const list = postsByCreator.get(creatorId) ?? [];
+    list.push({
+      postId: p.id,
+      viewCount: p.viewCount,
+      likeCount: p.likeCount,
+      commentCount: p.commentCount,
+      postedAt: p.postedAt,
+    });
+    postsByCreator.set(creatorId, list);
+  }
+
+  // Per-creator evaluation — fail-soft so one bad creator never blocks the rest.
+  const candidates: CandidateAlert[] = [];
+  let errors = 0;
+  for (const creatorId of memberIds) {
+    try {
+      const agg = computeCreatorAggregates(
+        creatorId,
+        postsByCreator.get(creatorId) ?? [],
+        lifetimeByCreator.get(creatorId) ?? {
+          lifetimeVideos: 0,
+          lastPostedAt: null,
+        },
+        now,
+      );
+      candidates.push(...evaluateCreatorTrends(agg, undefined, now));
+    } catch (err) {
+      errors += 1;
+      console.error(
+        `[creator-trend-alerts] creator ${creatorId} (org ${org.id}) evaluation failed:`,
+        err,
+      );
+    }
+  }
+
+  // Load the org's existing rows ONCE, plan, execute (R9).
+  const existing: ExistingTrendAlertRow[] =
+    await prisma.creatorTrendAlert.findMany({
+      where: { brandId: org.id },
+      select: {
+        id: true,
+        creatorId: true,
+        alertType: true,
+        period: true,
+        cooldownUntil: true,
+        dismissedAt: true,
+      },
+    });
+  const plan = planWrites(existing, candidates, now);
+  const { upserted, autoDismissed } = await executeTrendWritePlan(
+    org.id,
+    plan,
+    now,
+  );
+
+  return {
+    creators: memberIds.length,
+    upserted,
+    autoDismissed,
+    skippedInCooldown: plan.skippedInCooldown,
+    errors,
+  };
+}
+
+/**
+ * Evaluate creator trends for EVERY org (brands + communities). Fail-soft at
+ * the org level: a failing org is logged + filed as a SystemAlert and the run
+ * continues.
+ */
+export async function evaluateAllCreatorTrends(
+  now: Date = new Date(),
+): Promise<TrendRunSummary> {
+  const orgs: OrgRow[] = await prisma.user.findMany({
+    where: { role: "BRAND" },
+    select: { id: true, orgType: true },
+  });
+
+  const summary: TrendRunSummary = {
+    orgs: orgs.length,
+    creators: 0,
+    upserted: 0,
+    autoDismissed: 0,
+    skippedInCooldown: 0,
+    errors: 0,
+  };
+
+  for (const org of orgs) {
+    try {
+      const r = await evaluateOrg(org, now);
+      summary.creators += r.creators;
+      summary.upserted += r.upserted;
+      summary.autoDismissed += r.autoDismissed;
+      summary.skippedInCooldown += r.skippedInCooldown;
+      summary.errors += r.errors;
+      console.log(
+        `[creator-trend-alerts] org=${org.id} lens=${org.orgType} creators=${r.creators} upserted=${r.upserted} autoDismissed=${r.autoDismissed} skipped=${r.skippedInCooldown} errors=${r.errors}`,
+      );
+    } catch (err) {
+      summary.errors += 1;
+      console.error(`[creator-trend-alerts] org ${org.id} failed:`, err);
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_CREATOR_TREND_ALERTS,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: `Creator trend evaluation failed for org ${org.id}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+        error: err,
+      }).catch(() => {});
+    }
+  }
+
+  return summary;
+}
