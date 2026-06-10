@@ -22,8 +22,15 @@ export async function saveDiscordConnection(params: {
   guildId: string;
   guildName: string | null;
   botToken: string; // PLAINTEXT — encrypted here before persisting
+  /**
+   * FALLBACK channel for creators without a per-creator mapping (manual setup).
+   * `undefined` → leave any existing value untouched (OAuth callback path);
+   * `null` → clear it; a string → set it (pair with `channelName`).
+   */
+  channelId?: string | null;
+  channelName?: string | null;
 }): Promise<{ id: string; campaignId: string }> {
-  const { brandId, guildId, guildName, botToken } = params;
+  const { brandId, guildId, guildName, botToken, channelId, channelName } = params;
   if (!botToken) throw new Error("saveDiscordConnection: botToken is required");
 
   const campaign = await getOrCreateBrandCampaign(brandId);
@@ -39,11 +46,15 @@ export async function saveDiscordConnection(params: {
       guildId,
       guildName,
       botAccessToken: encrypted,
+      channelId: channelId ?? null,
+      channelName: channelName ?? null,
     },
     update: {
       guildId,
       guildName,
       botAccessToken: encrypted,
+      ...(channelId !== undefined ? { channelId } : {}),
+      ...(channelName !== undefined ? { channelName } : {}),
     },
     select: { id: true, campaignId: true },
   });

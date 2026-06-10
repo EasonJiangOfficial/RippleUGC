@@ -11,6 +11,11 @@
  * route and { connected, channels } from the available-channels route; an empty
  * live list is treated as "pending" so the table degrades gracefully.
  *
+ * Discord additionally offers DiscordManualSetup — invite the bot via the
+ * install link, then paste the server ID (+ optional default channel) — as an
+ * alternative to OAuth. A successful manual save calls back into `load`, which
+ * flips the card to connected exactly like the OAuth redirect does.
+ *
  * Design system: GlassCard section, themed tokens, lucide brand glyphs.
  */
 
@@ -19,6 +24,7 @@ import { CheckCircle2, MessageSquare, Hash, Link2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { ChannelMappingTable } from "@/components/brand/messaging/ChannelMappingTable";
+import { DiscordManualSetup } from "@/components/brand/messaging/DiscordManualSetup";
 import {
   type AvailableChannel,
   type AvailableChannelsResponse,
@@ -136,6 +142,10 @@ export function MessagingIntegrationCard({
           </a>
         )}
       </div>
+
+      {!loading && platform === "DISCORD" && (
+        <DiscordManualSetup connected={connected} onConnected={load} />
+      )}
 
       {!loading && connected && (
         <div className="mt-5 pt-5 border-t border-themed">

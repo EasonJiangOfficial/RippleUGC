@@ -58,6 +58,49 @@ describe("saveDiscordConnection", () => {
     ).rejects.toThrow(/botToken is required/);
     expect(upsert).not.toHaveBeenCalled();
   });
+
+  it("stores the fallback channel when channelId/channelName are provided (manual setup)", async () => {
+    await saveDiscordConnection({
+      brandId: "brand-1",
+      guildId: "g-1",
+      guildName: "My Guild",
+      botToken: "raw-bot-token",
+      channelId: "chan-9",
+      channelName: "general",
+    });
+    const arg = upsert.mock.calls[0][0];
+    expect(arg.create.channelId).toBe("chan-9");
+    expect(arg.create.channelName).toBe("general");
+    expect(arg.update.channelId).toBe("chan-9");
+    expect(arg.update.channelName).toBe("general");
+  });
+
+  it("leaves an existing fallback channel untouched when channelId is undefined (OAuth path)", async () => {
+    await saveDiscordConnection({
+      brandId: "brand-1",
+      guildId: "g-1",
+      guildName: "My Guild",
+      botToken: "raw-bot-token",
+    });
+    const arg = upsert.mock.calls[0][0];
+    expect(arg.update).not.toHaveProperty("channelId");
+    expect(arg.update).not.toHaveProperty("channelName");
+    expect(arg.create.channelId).toBeNull(); // a fresh row starts without a fallback
+  });
+
+  it("clears the fallback channel when channelId is explicitly null (server change)", async () => {
+    await saveDiscordConnection({
+      brandId: "brand-1",
+      guildId: "g-2",
+      guildName: "Other Guild",
+      botToken: "raw-bot-token",
+      channelId: null,
+      channelName: null,
+    });
+    const arg = upsert.mock.calls[0][0];
+    expect(arg.update.channelId).toBeNull();
+    expect(arg.update.channelName).toBeNull();
+  });
 });
 
 describe("saveSlackConnection", () => {
