@@ -507,7 +507,7 @@ export default function CampaignsPage() {
         <div className="flex items-center gap-2">
           <Button variant="secondary" onClick={() => setShowJoinBrand(true)}>
             <Link2 className="w-4 h-4 mr-2" />
-            Join Brand
+            Join Brand/Community
           </Button>
           <Button
             data-tutorial="new-campaign-btn"
@@ -896,7 +896,7 @@ export default function CampaignsPage() {
             >
               <GlassCard glowColor="accent" className="p-8">
                 <div className="flex items-center justify-between mb-6">
-                  <h2 className="text-xl font-bold text-themed">Join a Brand Campaign</h2>
+                  <h2 className="text-xl font-bold text-themed">Join a Brand or Community</h2>
                   <button
                     onClick={() => { setShowJoinBrand(false); setJoinMessage(""); setInviteCode(""); }}
                     aria-label="Close"
@@ -906,7 +906,7 @@ export default function CampaignsPage() {
                   </button>
                 </div>
                 <p className="text-sm text-themed-muted mb-4">
-                  Enter the invite code shared by your brand to link their campaign.
+                  Enter the invite code shared by your brand or community to link their campaign.
                 </p>
                 <form
                   onSubmit={async (e) => {
