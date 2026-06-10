@@ -30,12 +30,18 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { startImpersonation } from "@/lib/community";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { prisma } from "@/lib/prisma";
 
 type Params = { params: Promise<{ creatorId: string }> };
 
 export async function POST(_req: NextRequest, { params }: Params) {
+  // GUARDRAIL (no nesting): while an admin is logged in as a brand (admin
+  // act-as), starting a read-only "View as" on top is blocked.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
+
   const brand = await requireBrandSession();
   if (brand.error) return brand.error;
 

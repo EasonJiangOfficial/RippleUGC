@@ -217,6 +217,7 @@ export async function GET(_req: NextRequest) {
         id: true,
         email: true,
         brandName: true,
+        adminRole: true,
         orgType: true,
         createdAt: true,
         onboardingCompleted: true,

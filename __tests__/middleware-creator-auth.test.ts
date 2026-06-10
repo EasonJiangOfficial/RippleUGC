@@ -17,6 +17,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 import { IMPERSONATION_COOKIE } from "@/lib/community/cookie";
+import { ADMIN_IMPERSONATION_COOKIE } from "@/lib/admin/impersonation-cookie";
 
 const mockGetToken = vi.hoisted(() => vi.fn());
 
@@ -68,5 +69,32 @@ describe("middleware — creator route auth", () => {
     // The rc_impersonate cookie exempts the BRAND guard — no eject to /brand.
     expect(res.headers.get("location")).toBeNull();
     expect(res.status).toBe(200);
+  });
+
+  it("lets a BRAND-role ADMIN through a creator page while an admin act-as session is live", async () => {
+    mockGetToken.mockResolvedValue({ role: "BRAND", adminRole: "ADMIN" });
+    const res = await middleware(
+      reqFor("/dashboard", `${ADMIN_IMPERSONATION_COOKIE}=signed.jwt.token`),
+    );
+    // The admin_impersonation cookie exempts the BRAND guard the same way the
+    // community View-as cookie does — Edge-safe presence check only; the full
+    // trust chain runs in the server guards.
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.status).toBe(200);
+  });
+
+  it("does NOT let the admin act-as cookie trigger the community read-only non-GET block", async () => {
+    mockGetToken.mockResolvedValue({ role: "CREATOR", adminRole: "ADMIN" });
+    // A mutation with ONLY the admin act-as cookie present must pass the
+    // community mutation guard (mutations are allowed during admin act-as —
+    // the two impersonation systems must not interfere).
+    const req = new NextRequest(
+      new Request("https://app.test/api/posts", {
+        method: "POST",
+        headers: { cookie: `${ADMIN_IMPERSONATION_COOKIE}=signed.jwt.token` },
+      }),
+    );
+    const res = await middleware(req);
+    expect(res.status).toBe(200); // not the 403 read-only block
   });
 });

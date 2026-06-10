@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+import { resolveEffectiveSession } from "@/lib/admin/effective-user";
 
 type TeamRole = "OWNER" | "MANAGER";
 
@@ -62,11 +63,17 @@ function sessionError(status: 401 | 403, message: string): BrandSessionError {
 export async function requireOrgSession(
   orgKind?: OrgKind,
 ): Promise<BrandSessionResult> {
-  const session = await getServerSession(authOptions);
+  const realSession = await getServerSession(authOptions);
 
-  if (!session?.user) {
+  if (!realSession?.user) {
     return sessionError(401, "Unauthorized");
   }
+
+  // Admin "Log in as": when a fully validated act-as claim is live, resolve
+  // the org for the TARGET user (shared chokepoint — see
+  // lib/admin/effective-user.ts). With no claim the original session is
+  // returned untouched, so behavior is byte-identical.
+  const { session } = await resolveEffectiveSession(realSession);
 
   const user = session.user as { id?: string; role?: string };
   const userId = user.id;

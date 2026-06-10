@@ -21,10 +21,18 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { requireCommunityLeader, startImpersonation } from "@/lib/community";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 
 type Params = { params: Promise<{ creatorId: string }> };
 
 export async function POST(_req: NextRequest, { params }: Params) {
+  // GUARDRAIL (no nesting): while an admin is logged in as a community leader
+  // (admin act-as), starting a read-only "View as" on top is blocked — the
+  // admin guard validates the ADMIN claim against the REAL session, which the
+  // act-as swap below would otherwise mask.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
+
   const leader = await requireCommunityLeader();
   if (leader.error) return leader.error;
 

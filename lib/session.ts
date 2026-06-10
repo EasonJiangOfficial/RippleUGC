@@ -1,6 +1,7 @@
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextResponse } from "next/server";
+import { resolveEffectiveSession } from "@/lib/admin/effective-user";
 
 export async function requireSession() {
   const session = await getServerSession(authOptions);
@@ -11,9 +12,14 @@ export async function requireSession() {
       error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
     };
   }
+  // Admin "Log in as": when a fully validated act-as claim is live, serve the
+  // TARGET user's identity (shared chokepoint — lib/admin/effective-user.ts).
+  // With no claim this returns the original session untouched.
+  const effective = await resolveEffectiveSession(session);
   return {
-    session,
-    userId: (session.user as { id: string }).id,
+    session: effective.session,
+    userId:
+      effective.userId ?? (effective.session.user as { id: string }).id,
     error: null,
   };
 }

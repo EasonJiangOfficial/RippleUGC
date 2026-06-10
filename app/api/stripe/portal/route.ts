@@ -4,12 +4,18 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import { stripe } from "@/lib/stripe";
 
 export async function POST(_req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
+
+  // GUARDRAIL: Stripe billing mutations are blocked while an admin is
+  // logged in as this account (admin act-as) — see lib/admin/impersonation.ts.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
 
   const user = await prisma.user.findUnique({ where: { id: userId! } });
   if (!user?.stripeCustomerId) {

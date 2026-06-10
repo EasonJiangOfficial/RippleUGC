@@ -64,6 +64,8 @@ export interface AdminStats {
       id: string;
       email: string;
       brandName: string | null;
+      /** Platform admin role — act-as must be disabled for ADMIN rows. */
+      adminRole: string;
       /** Org sub-type — "COMMUNITY" for metrics-only orgs, otherwise "BRAND". */
       orgType: string;
       createdAt: string;

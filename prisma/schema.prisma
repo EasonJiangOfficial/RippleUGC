@@ -164,6 +164,12 @@ model User {
   impersonationsAsLeader  ImpersonationSession[] @relation("ImpersonationLeader")
   impersonationsAsCreator ImpersonationSession[] @relation("ImpersonationCreator")
 
+  // Admin "Log in as" (full act-as) audit — platform admins only. Kept fully
+  // distinct from ImpersonationSession: different cookie, different validator,
+  // different middleware semantics (mutations allowed, guardrails enforced).
+  adminImpersonationsAsAdmin  AdminImpersonationSession[] @relation("AdminImpersonationAdmin")
+  adminImpersonationsAsTarget AdminImpersonationSession[] @relation("AdminImpersonationTarget")
+
   // Email-code 2FA: devices/browsers this user has verified via an emailed code.
   trustedDevices TrustedDevice[]
 
@@ -1548,6 +1554,31 @@ model ImpersonationSession {
   @@index([leaderId])
   @@index([creatorId])
   @@index([leaderId, endedAt]) // fast "is there a live session for this leader?"
+}
+
+// ─── Admin impersonation audit ───────────────────────────────────────────────
+
+// Audit trail for an admin "Log in as" (full act-as) session. One row per
+// session; endedAt is null while the session is live — the live row is the
+// server-side source of truth (closing it revokes the cookie's authority, so
+// a stolen/stale cookie stops validating). Deliberately SEPARATE from the
+// community ImpersonationSession model: the two trust models stay distinct
+// (different cookie, validator, and middleware semantics).
+model AdminImpersonationSession {
+  id           String    @id @default(cuid())
+  adminId      String
+  targetUserId String
+  /// Optional free-text note the admin can attach when starting the session.
+  reason       String?
+  startedAt    DateTime  @default(now())
+  endedAt      DateTime?
+
+  admin  User @relation("AdminImpersonationAdmin", fields: [adminId], references: [id], onDelete: Cascade)
+  target User @relation("AdminImpersonationTarget", fields: [targetUserId], references: [id], onDelete: Cascade)
+
+  @@index([adminId])
+  @@index([targetUserId])
+  @@index([adminId, endedAt]) // fast "is there a live session for this admin?"
 }
 
 // ─── Brand Team Members (multi-user brand accounts) ─────────────────────────

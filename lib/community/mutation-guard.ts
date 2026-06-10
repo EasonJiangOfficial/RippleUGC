@@ -36,6 +36,14 @@ export function assertNotImpersonatingMutation(
 
   const path = req.nextUrl.pathname;
   if (path === IMPERSONATION_EXIT_PATH) return null;
+  // Admin "Log in as" start/exit must stay reachable even with a leftover
+  // rc_impersonate cookie: presence is NOT liveness (the start route
+  // validates the View-as claim server-side and blocks only a LIVE session,
+  // clearing a stale cookie as it proceeds). Without this exemption a stale
+  // cookie deadlocks the admin out of act-as until it ages out.
+  if (path === "/api/admin/impersonate" || path === "/api/admin/impersonate/exit") {
+    return null;
+  }
 
   return NextResponse.json(
     { error: "Read-only session — action blocked while viewing as a member" },

@@ -566,8 +566,16 @@ export async function requireMaxUser(): Promise<{
 async function redirectIfMissingAccess(allowedPlans: readonly Plan[]): Promise<void> {
   const { redirect } = await import("next/navigation");
   const session = await getServerSession(authOptions);
-  const userId = (session?.user as { id?: string } | undefined)?.id;
-  if (!session?.user || !userId) {
+  if (!session?.user) {
+    redirect("/login");
+    return;
+  }
+  // Admin "Log in as": page-level plan gates check the TARGET's plan while a
+  // validated act-as claim is live (shared chokepoint —
+  // lib/admin/effective-user.ts). No claim → original session id, unchanged.
+  const { resolveEffectiveSession } = await import("@/lib/admin/effective-user");
+  const { userId } = await resolveEffectiveSession(session);
+  if (!userId) {
     redirect("/login");
     return;
   }
