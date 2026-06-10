@@ -152,6 +152,9 @@ vi.mock("@/lib/prisma", () => {
   // callback transaction. tx exposes the same surface the route touches.
   (prisma as any).$transaction = async (fn: any) =>
     fn({
+      // The FOR UPDATE group lock — found unless the group vanished.
+      $queryRaw: async (_s: TemplateStringsArray, gid: string) =>
+        store.uvs.some((u) => u.id === gid) ? [{ id: gid }] : [],
       unifiedVideoLink: {
         findMany: prisma.unifiedVideoLink.findMany,
         findUnique: prisma.unifiedVideoLink.findUnique,

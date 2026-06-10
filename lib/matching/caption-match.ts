@@ -409,8 +409,9 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
       }
     } else if (gA !== undefined && gB !== undefined && gA !== gB) {
       // Both grouped in different groups → merge only if platform sets
-      // are disjoint (no collision), the union stays within 3, and no
-      // cross-group pair carries a manual-unmatch exclusion.
+      // are disjoint (no collision), the union stays within 4 (one per
+      // matchable platform — e.g. IG+TikTok merging with YouTube+Facebook),
+      // and no cross-group pair carries a manual-unmatch exclusion.
       const groupA = groups.get(gA)!;
       const groupB = groups.get(gB)!;
       let disjoint = true;
@@ -422,7 +423,7 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
       }
       if (
         disjoint &&
-        groupA.platforms.size + groupB.platforms.size <= 3 &&
+        groupA.platforms.size + groupB.platforms.size <= 4 &&
         !groupsHaveExclusion(groupA, groupB)
       ) {
         for (const id of groupB.postIds) {

@@ -303,7 +303,7 @@ describe("matchByCaption — 3-way cross-platform grouping", () => {
     await matchByCaption(store.userId);
 
     for (const g of store.groups) {
-      expect(g.postIds.length).toBeLessThanOrEqual(3);
+      expect(g.postIds.length).toBeLessThanOrEqual(4);
       // No group may contain two posts of the same platform.
       const platforms = g.postIds.map(
         (id) => store.posts.find((p) => p.id === id)!.platform,
@@ -328,6 +328,25 @@ describe("matchByCaption — 3-way cross-platform grouping", () => {
     expect(result.groupsCreated).toBe(1);
     expect(result.linksCreated).toBe(3);
     expect(store.groups[0].postIds.sort()).toEqual(["ig", "tt", "yt"]);
+  });
+
+  it("phase-2 merges disjoint groups into ONE 4-platform group (IG+TT ∪ YT+FB)", async () => {
+    // All four share a caption — pairing forms partial groups, and the
+    // phase-2 cross-group merge (combined platform count ≤ 4, raised from
+    // ≤ 3 with Facebook matching) must collapse them into a single
+    // 4-platform UnifiedVideo instead of leaving two 2-platform groups.
+    store.posts = [
+      { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption: "same words everywhere always", postedAt: new Date("2026-01-01T12:00:00Z") },
+      { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption: "same words everywhere always", postedAt: new Date("2026-01-01T20:00:00Z") },
+      { id: "yt", platform: "YOUTUBE", accountId: "a-yt", caption: "same words everywhere always", postedAt: new Date("2026-01-02T09:00:00Z") },
+      { id: "fb", platform: "FACEBOOK", accountId: "a-fb", caption: "same words everywhere always", postedAt: new Date("2026-01-02T15:00:00Z") },
+    ];
+
+    const result = await matchByCaption(store.userId);
+
+    expect(result.groupsCreated).toBe(1);
+    expect(result.linksCreated).toBe(4);
+    expect(store.groups[0].postIds.sort()).toEqual(["fb", "ig", "tt", "yt"]);
   });
 
   it("treats the time window as an OR signal — pairs captioned-differently posts within 10 min", async () => {

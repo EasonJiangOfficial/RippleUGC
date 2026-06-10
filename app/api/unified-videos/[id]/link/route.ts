@@ -162,7 +162,18 @@ export async function POST(
   let link;
   try {
     link = await prisma.$transaction(async (tx) => {
-      // The group may have been dissolved by a concurrent unmatch.
+      // Serialize against concurrent adds AND the brand mark-irrelevant
+      // route (which takes this same lock before its flag sweep): without
+      // it, a mark could read the member list, then this link commits,
+      // leaving the new post unflagged inside a flagged group. Same
+      // SELECT ... FOR UPDATE the brand add-link route holds.
+      const lockedGroup = await tx.$queryRaw<{ id: string }[]>`
+        SELECT "id" FROM "UnifiedVideo" WHERE "id" = ${id} FOR UPDATE
+      `;
+      // Dissolved by a concurrent unmatch while we waited — gone is gone.
+      if (lockedGroup.length === 0) {
+        throw new LinkConflict("Not found");
+      }
       const currentLinks = await tx.unifiedVideoLink.findMany({
         where: { unifiedVideoId: id },
         select: {

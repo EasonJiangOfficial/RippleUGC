@@ -96,6 +96,11 @@ vi.mock("@/lib/prisma", () => {
     },
     $transaction: async (fn: any) => {
       const tx = {
+        // The FOR UPDATE candidate-row lock (serializes with mark-irrelevant).
+        $queryRaw: async (_s: TemplateStringsArray, ids: string[]) =>
+          store.posts
+            .filter((x) => ids.includes(x.id))
+            .map((x) => ({ id: x.id })),
         unifiedVideoLink: {
           findMany: async ({ where }: any) =>
             store.txClaimedPostIds

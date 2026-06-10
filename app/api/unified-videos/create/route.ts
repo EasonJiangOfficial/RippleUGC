@@ -175,6 +175,16 @@ export async function POST(req: NextRequest) {
   let group;
   try {
     group = await prisma.$transaction(async (tx) => {
+      // Lock the candidate rows (sorted — stable order avoids deadlocks with
+      // a concurrent create over an overlapping set) so the flag propagation
+      // below serializes with the brand mark-irrelevant route, whose
+      // updateMany takes these same row locks. Without the lock, a mark
+      // could commit between the flag read and the group insert, leaving a
+      // mixed group. Mirrors the brand create route's locked re-check.
+      await tx.$queryRaw`
+        SELECT "id" FROM "PlatformPost"
+        WHERE "id" = ANY(${[...body.platformPostIds].sort()}) ORDER BY "id" FOR UPDATE
+      `;
       const claimed = await tx.unifiedVideoLink.findMany({
         where: { platformPostId: { in: body.platformPostIds } },
         select: { id: true },
