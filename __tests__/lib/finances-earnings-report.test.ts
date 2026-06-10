@@ -12,9 +12,11 @@ import { describe, it, expect } from "vitest";
 import {
   buildEarningsChartData,
   buildEarningsCsv,
+  buildUnifiedChartData,
   monthSummaryLabel,
   type ReportCampaignLine,
   type ReportEarningRow,
+  type ReportProjectionBucket,
 } from "@/lib/finances/earnings-report";
 
 // ── Fixtures ───────────────────────────────────────────────────────────────
@@ -205,6 +207,130 @@ describe("buildEarningsCsv", () => {
     expect(csv.split("\n")[0]).toBe(
       "Date,Campaign,Description,Views,Base Pay,Bonus,Total Earned,Tier",
     );
+  });
+});
+
+// ── Unified Current + Projected chart data ─────────────────────────────────
+
+describe("buildUnifiedChartData", () => {
+  // June 2026 tiled weekly (the server's tileBucketWindows shape).
+  const JUNE_BUCKETS: ReportProjectionBucket[] = [
+    { start: "2026-06-01T00:00:00.000Z", end: "2026-06-07T23:59:59.999Z", projected: 350 },
+    { start: "2026-06-08T00:00:00.000Z", end: "2026-06-14T23:59:59.999Z", projected: 350 },
+    { start: "2026-06-15T00:00:00.000Z", end: "2026-06-21T23:59:59.999Z", projected: 350 },
+    { start: "2026-06-22T00:00:00.000Z", end: "2026-06-28T23:59:59.999Z", projected: 350 },
+    { start: "2026-06-29T00:00:00.000Z", end: "2026-06-30T23:59:59.999Z", projected: 100 },
+  ];
+  const NOW = new Date("2026-06-10T12:00:00.000Z"); // inside bucket 2
+
+  it("buckets actual rows into the SERVER windows and carries projected verbatim", () => {
+    const rows = [
+      makeRow({ postedAt: "2026-06-02T10:00:00.000Z", totalEarned: 10 }),
+      makeRow({ postedAt: "2026-06-06T10:00:00.000Z", totalEarned: 5 }),
+      makeRow({ postedAt: "2026-06-09T10:00:00.000Z", totalEarned: 20 }),
+    ];
+    const data = buildUnifiedChartData(rows, [], JUNE_BUCKETS, NOW);
+
+    expect(data).toHaveLength(5);
+    expect(data[0].earnings).toBe(15); // Jun 2 + Jun 6
+    expect(data[1].earnings).toBe(20); // Jun 9
+    expect(data.map((d) => d.projected)).toEqual([350, 350, 350, 350, 100]);
+    expect(data[0].ts).toBe(new Date(JUNE_BUCKETS[0].start).getTime());
+  });
+
+  it("future buckets carry null actuals (area stops at today), never a $0 floor", () => {
+    const rows = [
+      makeRow({ postedAt: "2026-06-02T10:00:00.000Z", totalEarned: 10 }),
+    ];
+    const data = buildUnifiedChartData(rows, [], JUNE_BUCKETS, NOW);
+
+    // Bucket 2 contains today → real (zero) actuals still render…
+    expect(data[1].earnings).toBe(0);
+    // …buckets 3–5 start after today → null, but projected still present.
+    for (const point of data.slice(2)) {
+      expect(point.earnings).toBeNull();
+      expect(point.bonus).toBeNull();
+      expect(point.projected).toBeGreaterThan(0);
+    }
+  });
+
+  it("attributes each campaign's bonusDelta to the bucket of its latest non-excluded row", () => {
+    const rows = [
+      makeRow({ postedAt: "2026-06-02T10:00:00.000Z", totalEarned: 10 }),
+      makeRow({ postedAt: "2026-06-09T10:00:00.000Z", totalEarned: 10 }),
+      // Newer but EXCLUDED — must not become the bonus anchor.
+      makeRow({
+        postedAt: "2026-06-10T10:00:00.000Z",
+        totalEarned: 0,
+        excluded: true,
+      }),
+    ];
+    const data = buildUnifiedChartData(
+      rows,
+      [makeLine({ bonusDelta: 30 })],
+      JUNE_BUCKETS,
+      NOW,
+    );
+
+    expect(data[0].bonus).toBe(0);
+    expect(data[1].bonus).toBe(30); // rides on the Jun 9 bucket
+    // Reconciliation: chart total = rows (20) + delta (30).
+    const total = data.reduce(
+      (sum, d) => sum + (d.earnings ?? 0) + (d.bonus ?? 0),
+      0,
+    );
+    expect(total).toBeCloseTo(50, 2);
+  });
+
+  it("skips excluded rows and rows outside every bucket (defensive)", () => {
+    const rows = [
+      makeRow({ postedAt: "2026-06-02T10:00:00.000Z", totalEarned: 10 }),
+      makeRow({
+        postedAt: "2026-06-03T10:00:00.000Z",
+        totalEarned: 99,
+        excluded: true,
+      }),
+      makeRow({ postedAt: "2026-05-20T10:00:00.000Z", totalEarned: 77 }), // pre-period
+    ];
+    const data = buildUnifiedChartData(rows, [], JUNE_BUCKETS, NOW);
+    const total = data.reduce((sum, d) => sum + (d.earnings ?? 0), 0);
+    expect(total).toBe(10);
+  });
+
+  it("a single bucket renders one sane point", () => {
+    const data = buildUnifiedChartData(
+      [makeRow({ postedAt: "2026-06-10T01:00:00.000Z", totalEarned: 12 })],
+      [],
+      [
+        {
+          start: "2026-06-10T00:00:00.000Z",
+          end: "2026-06-10T23:59:59.999Z",
+          projected: 25,
+        },
+      ],
+      NOW,
+    );
+    expect(data).toHaveLength(1);
+    expect(data[0].earnings).toBe(12);
+    expect(data[0].projected).toBe(25);
+  });
+
+  it("returns [] with no buckets (All Time / incomplete custom range)", () => {
+    expect(buildUnifiedChartData([makeRow()], [], [], NOW)).toEqual([]);
+  });
+
+  it("drops malformed buckets instead of charting NaN", () => {
+    const data = buildUnifiedChartData(
+      [],
+      [],
+      [
+        { start: "not-a-date", end: "2026-06-07T23:59:59.999Z", projected: 1 },
+        ...JUNE_BUCKETS,
+      ],
+      NOW,
+    );
+    expect(data).toHaveLength(5);
+    expect(data.every((d) => Number.isFinite(d.projected))).toBe(true);
   });
 });
 

@@ -24,16 +24,14 @@ import { applyBulkAction } from "@/lib/finances/bulk-apply";
 import {
   buildEarningsChartData,
   buildEarningsCsv,
+  buildUnifiedChartData,
   monthSummaryLabel,
 } from "@/lib/finances/earnings-report";
-import { buildProjectionConeData } from "@/lib/finances/projection-cone";
+import { UnifiedEarningsChart } from "@/components/finances/UnifiedEarningsChart";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   AreaChart,
   Area,
-  ComposedChart,
-  Line,
-  ReferenceLine,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -74,12 +72,12 @@ import {
 type TimePeriod = "day" | "week" | "month" | "year" | "all" | "custom";
 type SortBy = "date" | "earnings" | "views";
 /**
- * Display-only income lens. "current" renders the page EXACTLY as before
- * (and sends the exact same request). "projected"/"realistic" swap the
- * headline totals + per-campaign lines to the server-computed projection
- * (lib/finances/projection.ts) — they never feed payouts or pay cycles.
+ * Display-only income lens. Both views render the SAME unified chart —
+ * the lens only decides which series is highlighted and whether the headline
+ * totals/per-campaign lines show actuals or the server-computed projection
+ * (lib/finances/projection.ts) — it never feeds payouts or pay cycles.
  */
-type IncomeView = "current" | "projected" | "realistic";
+type IncomeView = "current" | "projected";
 
 /**
  * Cap on the number of payments a single bulk action can touch. Matches
@@ -144,20 +142,23 @@ interface ProjectionCampaignLine {
   maxPosts: number;
   current: number;
   projected: number;
-  attainment: number | null;
-  attainmentPeriods: number;
-  realistic: number | null;
+}
+
+/** One chart bucket of the server-computed projected series. */
+interface ProjectionBucket {
+  start: string;
+  end: string;
+  projected: number;
 }
 
 interface ProjectionPayload {
   granularity: string;
-  trailingPeriodCount: number;
   byCampaign: ProjectionCampaignLine[];
+  /** Weekly buckets tiling the bounded period — empty for "All Time". */
+  buckets: ProjectionBucket[];
   totals: {
     projected: number;
     maxPosts: number;
-    realistic: number | null;
-    projectedWithHistory: number;
   };
 }
 
@@ -197,49 +198,6 @@ const CustomTooltip = ({ active, payload, label }: any) => {
   );
 };
 
-/**
- * Projection-cone series colors — actual stays the page's emerald; the
- * trajectories use violet/amber so the estimates can never be mistaken for
- * real earnings. Fixed hexes (like the existing chart) read on both themes.
- */
-const CONE_COLORS = {
-  actual: "#34d399", // emerald-400 — matches the Current-lens chart
-  projected: "#a78bfa", // violet-400
-  realistic: "#fbbf24", // amber-400
-} as const;
-
-/**
- * Tooltip for the projection-cone chart: exact $ for each series present at
- * the hovered day. Skips the band series (its value is a [low, high] pair the
- * lines already show) and null gaps; the label is the hovered day's epoch ts.
- */
-const ConeTooltip = ({ active, payload, label }: any) => {
-  if (!active || !payload?.length) return null;
-  const entries = payload.filter(
-    (entry: any) => entry.dataKey !== "cone" && typeof entry.value === "number",
-  );
-  if (!entries.length) return null;
-  // Guard before format(): date-fns throws on invalid dates and the label
-  // can transiently be undefined while recharts mounts.
-  const dayTs = typeof label === "number" && Number.isFinite(label) ? label : null;
-  return (
-    <div className="bg-white/95 dark:bg-[var(--background)] border border-themed rounded-xl p-3 text-sm shadow-xl">
-      {dayTs !== null && (
-        <p className="text-themed-muted mb-2 text-xs">
-          {format(new Date(dayTs), "MMM d, yyyy")}
-        </p>
-      )}
-      {entries.map((entry: any) => (
-        <div key={entry.name} className="flex items-center gap-2">
-          <div className="w-2 h-2 rounded-full" style={{ backgroundColor: entry.color }} />
-          <span className="text-themed">{entry.name}</span>
-          <span className="text-themed font-bold ml-1">${entry.value.toFixed(2)}</span>
-        </div>
-      ))}
-    </div>
-  );
-};
-
 function fmtMoney(n: number): string {
   return n.toLocaleString("en-US", { style: "currency", currency: "USD" });
 }
@@ -268,7 +226,6 @@ const SORT_OPTIONS: { label: string; value: SortBy }[] = [
 const VIEW_OPTIONS: { label: string; value: IncomeView }[] = [
   { label: "Current", value: "current" },
   { label: "Projected", value: "projected" },
-  { label: "Realistic", value: "realistic" },
 ];
 
 /**
@@ -318,15 +275,13 @@ function buildPlatformUrl(platform: string, username: string, platformPostId: st
 }
 
 /**
- * Per-campaign PROJECTED / REALISTIC lines — the display-only counterpart of
+ * Per-campaign PROJECTED lines — the display-only counterpart of
  * BrandEarningsSummary, driven by the route's `projection` block
  * (lib/finances/projection.ts math; never feeds payouts).
  */
 function ProjectionBySummary({
-  view,
   projection,
 }: {
-  view: Exclude<IncomeView, "current">;
   projection: ProjectionPayload | undefined;
 }) {
   const lines = useMemo(
@@ -343,12 +298,10 @@ function ProjectionBySummary({
     <GlassCard className="p-6">
       <h2 className="text-lg font-semibold text-themed mb-1 flex items-center gap-2">
         <TrendingUp className="w-5 h-5 text-blue-400" />
-        {view === "projected" ? "Projected by Campaign" : "Realistic by Campaign"}
+        Projected by Campaign
       </h2>
       <p className="text-xs text-themed-dim mb-4">
-        {view === "projected"
-          ? "Projection — max posts × base pay for the selected period. Display only."
-          : `Projection × your historical attainment (trailing ${projection.trailingPeriodCount} periods). Display only.`}
+        Projection — max posts × base pay for the selected period. Display only.
       </p>
       <div className="space-y-3">
         {lines.map((l) => (
@@ -364,21 +317,7 @@ function ProjectionBySummary({
               </p>
             </div>
             <div className="text-right">
-              {view === "projected" ? (
-                <p className="text-sm font-bold text-themed">{fmtMoney(l.projected)}</p>
-              ) : l.realistic !== null ? (
-                <>
-                  <p className="text-sm font-bold text-themed">{fmtMoney(l.realistic)}</p>
-                  <p className="text-xs text-blue-400">
-                    {Math.round((l.attainment ?? 0) * 100)}% of projection historically
-                  </p>
-                </>
-              ) : (
-                <>
-                  <p className="text-sm font-bold text-themed-dim">—</p>
-                  <p className="text-xs text-themed-dim">Not enough history yet</p>
-                </>
-              )}
+              <p className="text-sm font-bold text-themed">{fmtMoney(l.projected)}</p>
             </div>
           </div>
         ))}
@@ -449,9 +388,10 @@ export default function FinancesPage() {
   // a glance (current pay cycle) and matches the campaign-page Total
   // Earnings toggle's default in spirit. Switch via the filter dropdown.
   const [timePeriod, setTimePeriod] = useState<TimePeriod>("all");
-  // Display-only income lens — "current" keeps today's behavior (and request)
-  // byte-identical; "projected"/"realistic" additionally ask the API for the
-  // projection block. NEVER feeds payouts.
+  // Display-only income lens — decides which chart series is highlighted and
+  // whether the headline totals show actuals or the projection. Switching is
+  // purely client-side (the projection block is always requested), so the
+  // chart can animate the swap without a refetch. NEVER feeds payouts.
   const [incomeView, setIncomeView] = useState<IncomeView>("current");
   const [sortBy, setSortBy] = useState<SortBy>("date");
   const [showTimeDropdown, setShowTimeDropdown] = useState(false);
@@ -490,16 +430,18 @@ export default function FinancesPage() {
         startOfYear(now);
       params.set("start", cutoff.toISOString());
     }
-    // Projection params (additive): only when the user is on a projection
-    // lens — the Current view's request stays byte-identical to before.
-    if (incomeView !== "current") {
+    // Projection params (additive): ALWAYS requested — the unified chart
+    // renders the projected line (dimmed) on the Current view too, and the
+    // Current|Projected toggle swaps highlights without refetching.
+    {
       const bounds = projectionBounds(timePeriod, customStart, customEnd);
       if (bounds) {
         params.set("projGranularity", timePeriod === "custom" ? "custom" : timePeriod);
         params.set("projStart", bounds.start.toISOString());
         params.set("projEnd", bounds.end.toISOString());
       } else if (timePeriod === "all") {
-        // No bounded window — the server projects each campaign's lifetime.
+        // No bounded window — the server projects each campaign's lifetime
+        // (totals only; no chart buckets without a period bound).
         params.set("projGranularity", "all");
       }
       // custom range missing a date → no projection params; the UI shows a
@@ -637,8 +579,10 @@ export default function FinancesPage() {
 
   useEffect(() => {
     fetchFinances();
+    // incomeView is deliberately NOT a dependency: both views consume the
+    // same payload, so the toggle swaps chart highlights without a refetch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [campaignFilter, timePeriod, customStart, customEnd, incomeView]);
+  }, [campaignFilter, timePeriod, customStart, customEnd]);
 
   // Time filtering happens server-side (see fetchFinances) — only sort here.
   const filteredEarnings = useMemo(() => {
@@ -716,42 +660,18 @@ export default function FinancesPage() {
     [chartData],
   );
 
-  // Projection-cone chart data (Projected/Realistic lenses only) — ONE merged
-  // daily array: cumulative actuals up to today, then dashed trajectories
-  // anchored at today's actual total ramping LINEARLY over the remaining days
-  // to the period-end Projected/Realistic totals (the projection math is
-  // linear in days — lib/finances/projection-cone.ts documents the ramp
-  // assumption and boundary behavior). "All Time" has no period end to ramp
-  // to (an unbounded ramp is meaningless) and the one-day "Today" window
-  // yields a single degenerate point — both keep the cards-only layout via
-  // the ≥ 2 points render gate below.
-  const conePoints = useMemo(() => {
-    if (incomeView === "current" || !data?.projection) return [];
-    const bounds = projectionBounds(timePeriod, customStart, customEnd);
-    if (!bounds) return []; // "all" or an incomplete custom range
-    return buildProjectionConeData({
-      rows: data.earnings ?? [],
-      lines: data.campaignEarnings ?? [],
-      period: bounds,
-      projectedTotal: data.projection.totals.projected,
-      realisticTotal: data.projection.totals.realistic,
-    });
-  }, [incomeView, timePeriod, customStart, customEnd, data]);
-  const coneTodayTs = useMemo(
-    () => conePoints.find((p) => p.isToday)?.ts ?? null,
-    [conePoints],
-  );
-  // Realistic series present? (False when attainment is null — the line and
-  // band are omitted and the "not enough history" note shows instead.)
-  const coneHasRealistic = useMemo(
-    () => conePoints.some((p) => p.realistic !== null),
-    [conePoints],
-  );
-  // Projected series present? (False for a range entirely in the past —
-  // nothing is left to project, so only the actual line renders.)
-  const coneHasProjection = useMemo(
-    () => conePoints.some((p) => p.projected !== null),
-    [conePoints],
+  // Unified chart data — BOTH views render this one chart when the server
+  // sent projection buckets (any bounded period): actual earnings + bonuses
+  // bucketed into the SAME weekly windows as the projected series. Empty for
+  // "All Time" / incomplete custom ranges → the history-only chart instead.
+  const unifiedChartData = useMemo(
+    () =>
+      buildUnifiedChartData(
+        data?.earnings ?? [],
+        data?.campaignEarnings ?? [],
+        data?.projection?.buckets ?? [],
+      ),
+    [data],
   );
 
   const exportCSV = () => {
@@ -790,15 +710,9 @@ export default function FinancesPage() {
 
   // ── Projection lens (display only — never feeds payouts) ────────────────
   const projection = data.projection;
-  const overallAttainment =
-    projection &&
-    projection.totals.realistic !== null &&
-    projection.totals.projectedWithHistory > 0
-      ? projection.totals.realistic / projection.totals.projectedWithHistory
-      : null;
-  // Why the projection block may be missing on a projection lens.
+  // Why the projection block may be missing on the Projected lens.
   const projectionUnavailableHint =
-    incomeView !== "current" && !projection
+    incomeView === "projected" && !projection
       ? timePeriod === "custom" && !(customStart && customEnd)
         ? "Pick both a start and an end date to project a custom range."
         : "Projection unavailable for this selection."
@@ -815,40 +729,20 @@ export default function FinancesPage() {
           { label: "Avg per Video", value: fmtMoney(filteredSummary.avgPerVideo), icon: TrendingUp, color: "text-blue-400" },
           { label: "Total Videos", value: filteredSummary.totalVideos.toString(), icon: VideoIcon, color: "text-blue-400" },
         ]
-      : incomeView === "projected"
-        ? [
-            { label: "Projected Earnings", value: projection ? fmtMoney(projection.totals.projected) : "—", icon: TrendingUp, color: "text-blue-400" },
-            { label: "Current Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, color: "text-emerald-400" },
-            { label: "Max Posts", value: projection ? projection.totals.maxPosts.toLocaleString() : "—", icon: VideoIcon, color: "text-blue-400" },
-            {
-              label: "Avg Base Pay / Post",
-              value:
-                projection && projection.totals.maxPosts > 0
-                  ? fmtMoney(projection.totals.projected / projection.totals.maxPosts)
-                  : "—",
-              icon: DollarSign,
-              color: "text-blue-400",
-            },
-          ]
-        : [
-            {
-              label: "Realistic Earnings",
-              value:
-                projection && projection.totals.realistic !== null
-                  ? fmtMoney(projection.totals.realistic)
-                  : "—",
-              icon: TrendingUp,
-              color: "text-emerald-400",
-            },
-            { label: "Projected", value: projection ? fmtMoney(projection.totals.projected) : "—", icon: TrendingUp, color: "text-blue-400" },
-            { label: "Current Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, color: "text-emerald-400" },
-            {
-              label: "Attainment",
-              value: overallAttainment !== null ? `${Math.round(overallAttainment * 100)}%` : "—",
-              icon: CheckSquare,
-              color: "text-blue-400",
-            },
-          ];
+      : [
+          { label: "Projected Earnings", value: projection ? fmtMoney(projection.totals.projected) : "—", icon: TrendingUp, color: "text-blue-400" },
+          { label: "Current Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, color: "text-emerald-400" },
+          { label: "Max Posts", value: projection ? projection.totals.maxPosts.toLocaleString() : "—", icon: VideoIcon, color: "text-blue-400" },
+          {
+            label: "Avg Base Pay / Post",
+            value:
+              projection && projection.totals.maxPosts > 0
+                ? fmtMoney(projection.totals.projected / projection.totals.maxPosts)
+                : "—",
+            icon: DollarSign,
+            color: "text-blue-400",
+          },
+        ];
 
   return (
     <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
@@ -873,39 +767,20 @@ export default function FinancesPage() {
       </div>
 
       {/* Projection-lens caption — clear labeling that these are estimates */}
-      {incomeView !== "current" && (
+      {incomeView === "projected" && (
         <div className="rounded-xl glass-panel border border-blue-500/20 px-4 py-2.5 text-xs text-themed-muted">
-          {incomeView === "projected" ? (
-            <>
-              <span className="font-semibold text-blue-500">Projection</span>
-              {" — max posts × base pay for the selected period (bonuses/CPM excluded). "}
-            </>
-          ) : (
-            <>
-              <span className="font-semibold text-blue-500">Realistic</span>
-              {` — projection × your historical attainment over the trailing ${projection?.trailingPeriodCount ?? 3} periods. `}
-            </>
-          )}
+          <span className="font-semibold text-blue-500">Projection</span>
+          {" — max posts × base pay for the selected period (bonuses/CPM excluded). "}
           Display only — payouts always come from real posts.
-          {incomeView === "realistic" &&
-            projection &&
-            projection.totals.realistic !== null &&
-            projection.totals.projectedWithHistory < projection.totals.projected && (
-              <span className="block mt-1">
-                Campaigns without enough history are excluded from the
-                Realistic total.
-              </span>
-            )}
           {projectionUnavailableHint && (
             <span className="block mt-1 text-amber-500">{projectionUnavailableHint}</span>
           )}
-          {/* "All Time" stays cards-only: with no period end there is no
-              date to ramp the trajectory to — an unbounded ramp would be
-              meaningless. Point users at the bounded ranges instead. */}
+          {/* "All Time" has no period bound, so there is nothing to prorate
+              the projected line over — point users at the bounded ranges. */}
           {timePeriod === "all" && projection && (
             <span className="block mt-1">
-              The trajectory chart needs a bounded period — pick a week,
-              month, year, or custom range to see the projection cone.
+              The projected line needs a bounded period — pick a week, month,
+              year, or custom range to see it on the chart.
             </span>
           )}
         </div>
@@ -938,9 +813,26 @@ export default function FinancesPage() {
         ))}
       </div>
 
-      {/* Earnings Chart — Current lens only (kept byte-identical). The
-          projection lenses get their own cumulative cone chart below. */}
-      {incomeView === "current" && chartData.length > 0 && (
+      {/* Earnings Chart — ONE chart for BOTH income views. With a bounded
+          period the server's projection buckets drive the x-axis and the
+          projected line renders alongside actual earnings; the selected
+          view's series is highlighted and the other dimmed
+          (components/finances/UnifiedEarningsChart). Without buckets
+          ("All Time" / incomplete custom range) the original history-only
+          weekly chart renders below instead. */}
+      {unifiedChartData.length > 0 && (
+        <GlassCard className="p-6">
+          <h2 className="text-lg font-semibold text-themed mb-3">Earnings Over Time</h2>
+          <UnifiedEarningsChart
+            data={unifiedChartData}
+            view={incomeView}
+            onViewChange={setIncomeView}
+          />
+        </GlassCard>
+      )}
+
+      {/* History-only fallback chart — periods without projection buckets. */}
+      {unifiedChartData.length === 0 && chartData.length > 0 && (
         <GlassCard className="p-6">
           <h2 className="text-lg font-semibold text-themed mb-4">Earnings Over Time</h2>
           <div className="h-52">
@@ -981,172 +873,6 @@ export default function FinancesPage() {
               </AreaChart>
             </ResponsiveContainer>
           </div>
-        </GlassCard>
-      )}
-
-      {/* Projection cone — Projected/Realistic lenses. ONE merged daily
-          array (lib/finances/projection-cone.ts): solid emerald = actual
-          cumulative earnings up to today; dashed violet/amber = Projected /
-          Realistic trajectories anchored at today's actual total, ramping
-          linearly over the remaining days; the shaded band between them is
-          the projection cone. BOTH trajectories render on either lens — the
-          cone is unreadable with one edge missing — and the badge labels the
-          active lens. Display only, like every projection number. */}
-      {incomeView !== "current" && projection && conePoints.length >= 2 && (
-        <GlassCard className="p-6">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-            <h2 className="text-lg font-semibold text-themed flex items-center gap-2">
-              <TrendingUp className="w-5 h-5 text-blue-400" />
-              Earnings Trajectory
-            </h2>
-            <Badge variant="default">
-              {incomeView === "projected" ? "Projected lens" : "Realistic lens"}
-            </Badge>
-          </div>
-          <p className="text-xs text-themed-dim mb-3">
-            {coneHasProjection
-              ? "Solid line — actual cumulative earnings this period. Dashed lines ramp evenly from today's total to the period-end projections. Display only."
-              : "This range is entirely in the past — showing actual cumulative earnings only; there are no remaining days to project."}
-          </p>
-          {/* Legend — custom markers so the dashed trajectories and the
-              gradient band read exactly like their chart counterparts. */}
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mb-3 text-xs text-themed-muted">
-            <span className="flex items-center gap-1.5">
-              <span
-                className="inline-block w-4 border-t-2"
-                style={{ borderColor: CONE_COLORS.actual }}
-              />
-              Actual
-            </span>
-            {coneHasProjection && (
-              <span className="flex items-center gap-1.5">
-                <span
-                  className="inline-block w-4 border-t-2 border-dashed"
-                  style={{ borderColor: CONE_COLORS.projected }}
-                />
-                Projected
-              </span>
-            )}
-            {coneHasRealistic && (
-              <>
-                <span className="flex items-center gap-1.5">
-                  <span
-                    className="inline-block w-4 border-t-2 border-dashed"
-                    style={{ borderColor: CONE_COLORS.realistic }}
-                  />
-                  Realistic
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="inline-block w-3 h-3 rounded-[3px] bg-gradient-to-b from-violet-400/40 to-amber-400/25" />
-                  Projection range
-                </span>
-              </>
-            )}
-          </div>
-          <div className="h-60">
-            <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart
-                data={conePoints}
-                margin={{ top: 12, right: 8, left: -12, bottom: 0 }}
-              >
-                <defs>
-                  <linearGradient id="coneActualGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor={CONE_COLORS.actual} stopOpacity={0.35} />
-                    <stop offset="95%" stopColor={CONE_COLORS.actual} stopOpacity={0} />
-                  </linearGradient>
-                  {/* Cone band: violet (projected, top edge) fading into
-                      amber (realistic, bottom edge) — soft on both themes. */}
-                  <linearGradient id="coneBandGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor={CONE_COLORS.projected} stopOpacity={0.28} />
-                    <stop offset="100%" stopColor={CONE_COLORS.realistic} stopOpacity={0.12} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
-                <XAxis
-                  dataKey="ts"
-                  type="number"
-                  scale="time"
-                  domain={["dataMin", "dataMax"]}
-                  tickFormatter={(ts: number) => format(new Date(ts), "MMM d")}
-                  tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }}
-                  axisLine={false}
-                  tickLine={false}
-                  minTickGap={32}
-                />
-                <YAxis
-                  tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }}
-                  axisLine={false}
-                  tickLine={false}
-                  tickFormatter={(v) => `$${v}`}
-                />
-                <Tooltip content={<ConeTooltip />} />
-                {/* The cone itself: a [realistic, projected] range area. */}
-                {coneHasRealistic && (
-                  <Area
-                    type="linear"
-                    dataKey="cone"
-                    name="Range"
-                    stroke="none"
-                    fill="url(#coneBandGrad)"
-                    activeDot={false}
-                    dot={false}
-                  />
-                )}
-                <Area
-                  type="monotone"
-                  dataKey="actual"
-                  name="Actual"
-                  stroke={CONE_COLORS.actual}
-                  strokeWidth={2}
-                  fill="url(#coneActualGrad)"
-                  dot={false}
-                />
-                {coneHasProjection && (
-                  <Line
-                    type="linear"
-                    dataKey="projected"
-                    name="Projected"
-                    stroke={CONE_COLORS.projected}
-                    strokeWidth={2}
-                    strokeDasharray="6 4"
-                    dot={false}
-                  />
-                )}
-                {coneHasRealistic && (
-                  <Line
-                    type="linear"
-                    dataKey="realistic"
-                    name="Realistic"
-                    stroke={CONE_COLORS.realistic}
-                    strokeWidth={2}
-                    strokeDasharray="6 4"
-                    dot={false}
-                  />
-                )}
-                {coneTodayTs !== null && (
-                  <ReferenceLine
-                    x={coneTodayTs}
-                    stroke="var(--glass-text-muted)"
-                    strokeDasharray="2 4"
-                    label={{
-                      value: "Today",
-                      position: "insideTopLeft",
-                      fill: "var(--glass-text-muted)",
-                      fontSize: 10,
-                    }}
-                  />
-                )}
-              </ComposedChart>
-            </ResponsiveContainer>
-          </div>
-          {/* Honest-null note: attainment unavailable → no Realistic edge,
-              and we say so instead of faking one. */}
-          {!coneHasRealistic && coneHasProjection && (
-            <p className="text-xs text-amber-500 mt-2">
-              Realistic line omitted — not enough history yet to compute
-              attainment.
-            </p>
-          )}
         </GlassCard>
       )}
 
@@ -1213,7 +939,7 @@ export default function FinancesPage() {
           )}
         </div>
 
-        {/* Income view — Current | Projected | Realistic (display only) */}
+        {/* Income view — Current | Projected (display only) */}
         <div
           role="group"
           aria-label="Income view"
@@ -1227,9 +953,7 @@ export default function FinancesPage() {
               title={
                 opt.value === "current"
                   ? "Actual earnings — exactly today's numbers"
-                  : opt.value === "projected"
-                    ? "Max posts × base pay for the selected period (display only)"
-                    : "Projection × your historical attainment (display only)"
+                  : "Max posts × base pay for the selected period (display only)"
               }
               className={`px-3 py-1.5 rounded-lg text-sm transition-colors ${
                 incomeView === opt.value
@@ -1297,11 +1021,11 @@ export default function FinancesPage() {
       </div>
 
       {/* Brand Campaign Summary — swaps to the projection lines on the
-          Projected/Realistic lenses (same campaigns, display-only math). */}
+          Projected lens (same campaigns, display-only math). */}
       {incomeView === "current" ? (
         <BrandEarningsSummary lines={data.campaignEarnings ?? []} />
       ) : (
-        <ProjectionBySummary view={incomeView} projection={projection} />
+        <ProjectionBySummary projection={projection} />
       )}
 
       {/* Bulk-select summary bar — shows whenever ≥1 row is selected */}
