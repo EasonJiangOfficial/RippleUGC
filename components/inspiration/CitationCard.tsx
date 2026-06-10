@@ -12,6 +12,7 @@ import {
 import { Badge } from "@/components/ui/Badge";
 import { TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
 import {
+  loadedTerminalThumbPixel,
   proxiedThumbUrl,
   selfHealingThumbUrl,
 } from "@/lib/inspiration/thumbnail-proxy";
