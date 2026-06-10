@@ -89,12 +89,34 @@ export function useAdminImpersonationStatus(): AdminImpersonationStatusState {
 
   useEffect(() => {
     let cancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
-    const load = async () => {
+    // A failed/non-OK status fetch is UNKNOWN, not "not impersonating": a
+    // live act-as cookie may still validate server-side, so concluding false
+    // here would let the layout redirects run as the real admin while every
+    // API call still acts as the target (split-brain). Retry with backoff
+    // while holding `loading: true` (the layouts' wait posture — they skip
+    // redirects until the status resolves); only after the retries are
+    // exhausted fail open, matching the community hook's documented posture.
+    const MAX_ATTEMPTS = 4;
+    const retryDelayMs = (attempt: number) => 500 * 2 ** attempt;
+
+    const load = async (attempt: number) => {
+      const unknown = () => {
+        if (cancelled) return;
+        if (attempt + 1 < MAX_ATTEMPTS) {
+          retryTimer = setTimeout(
+            () => void load(attempt + 1),
+            retryDelayMs(attempt),
+          );
+        } else {
+          setState({ ...INITIAL, loading: false });
+        }
+      };
       try {
         const res = await fetch(STATUS_PATH, { cache: "no-store" });
         if (!res.ok) {
-          if (!cancelled) setState({ ...INITIAL, loading: false });
+          unknown();
           return;
         }
         const data = (await res.json()) as {
@@ -110,13 +132,14 @@ export function useAdminImpersonationStatus(): AdminImpersonationStatusState {
           loading: false,
         });
       } catch {
-        if (!cancelled) setState({ ...INITIAL, loading: false });
+        unknown();
       }
     };
 
-    void load();
+    void load(0);
     return () => {
       cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
     };
   }, [pathname]);
 
