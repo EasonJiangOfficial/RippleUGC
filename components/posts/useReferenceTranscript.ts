@@ -143,7 +143,7 @@ export function useReferenceTranscript({
       // Worker job enqueued — no transcript yet. Keep the spinner up and poll.
       if (res.status === 202 || body?.status === "processing") {
         if (attempt + 1 >= POLL_MAX_ATTEMPTS) {
-          setTranscriptStatus("Still transcribing — check back in a moment.");
+          setTranscriptStatus("Still transcribing. Check back in a moment.");
           return true;
         }
         setTranscriptStatus("Transcribing… this can take up to a minute.");
@@ -161,7 +161,7 @@ export function useReferenceTranscript({
 
       const text = body?.transcript ?? "";
       if (!text) {
-        setTranscriptError("Empty transcript — try again later.");
+        setTranscriptError("Empty transcript. Try again later.");
         return true;
       }
       transcriptCache.set(key, text);

@@ -299,7 +299,7 @@ export function BrandCreatorsLeaderboard({
       <p className="mb-4 text-sm text-themed-muted">
         Every creator in your program, ranked by total views. Open a member&apos;s
         dashboard in a read-only session with{" "}
-        <span className="font-medium text-themed">View as</span> — you can browse
+        <span className="font-medium text-themed">View as</span>. You can browse
         but not change anything; exit anytime from the banner.
       </p>
       <div className="-mx-6 overflow-x-auto">

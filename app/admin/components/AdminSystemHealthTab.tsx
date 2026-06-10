@@ -447,7 +447,7 @@ export default function AdminSystemHealthTab() {
                       {r.contextTruncated && (
                         <div className="text-[10px] text-amber-600 dark:text-amber-400 flex items-center gap-1">
                           <AlertTriangle className="h-3 w-3" />
-                          Context was redacted + truncated for size — original payload exceeded the 16 KB cap.
+                          Context was redacted + truncated for size: original payload exceeded the 16 KB cap.
                         </div>
                       )}
                       <details>

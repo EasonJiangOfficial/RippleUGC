@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 export const metadata: Metadata = {
   title: "Tools",
   description:
-    "Creator tools for your UGC business — build a portfolio site and more.",
+    "Creator tools for your UGC business: build a portfolio site and more.",
   robots: { index: false, follow: false },
 };
 

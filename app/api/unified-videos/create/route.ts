@@ -135,7 +135,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error:
-          "Posts without a campaign can't be grouped — assign the account to a campaign first.",
+          "Posts without a campaign can't be grouped. Assign the account to a campaign first.",
       },
       { status: 409 }
     );
@@ -144,7 +144,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error:
-          "All posts must belong to the same campaign — a unified video can only hold posts from one campaign.",
+          "All posts must belong to the same campaign: a unified video can only hold posts from one campaign.",
       },
       { status: 409 }
     );

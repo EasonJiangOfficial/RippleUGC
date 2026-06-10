@@ -721,8 +721,8 @@ function LiveModeToggle({ live, setLive }: LiveModeToggleProps) {
       return "Live mode is disabled on this deployment. Credentials will test against the sandbox environment.";
     }
     return live
-      ? "Using live credentials — real payouts will be processed."
-      : "Using sandbox credentials — test only, no money moves.";
+      ? "Using live credentials: real payouts will be processed."
+      : "Using sandbox credentials: test only, no money moves.";
   }, [liveAllowed, live]);
 
   return (

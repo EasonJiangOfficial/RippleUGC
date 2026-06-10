@@ -58,7 +58,7 @@ export function RemoveCreatorDialog({
             <span className="font-semibold text-themed">{creatorName}</span> from
             your roster? Their connected accounts will be detached so their views
             and earnings stop counting toward your program. Their own account and
-            posts are kept — you can undo this by re-inviting them.
+            posts are kept. You can undo this by re-inviting them.
           </p>
         </div>
 

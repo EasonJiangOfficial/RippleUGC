@@ -62,7 +62,7 @@ export function AdminImpersonationBanner() {
         <span className="font-semibold">
           {target.name || target.email}
         </span>{" "}
-        — admin session
+        (admin session)
       </span>
       <button
         type="button"

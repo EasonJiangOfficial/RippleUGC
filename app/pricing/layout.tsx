@@ -8,7 +8,7 @@ export const metadata: Metadata = {
     canonical: "https://rippleugc.com/pricing",
   },
   openGraph: {
-    title: "Pricing — RippleUGC",
+    title: "Pricing - RippleUGC",
     description:
       "Simple, transparent pricing for UGC creators. Start free, upgrade when you grow. Schedule and auto-post videos to Instagram and TikTok.",
     url: "https://rippleugc.com/pricing",

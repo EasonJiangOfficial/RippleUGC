@@ -190,14 +190,14 @@ describe("AlertsPageClient · grouping + filters", () => {
 });
 
 describe("AlertsPageClient · pagination math", () => {
-  it("47 alerts → 'Showing 1–20 of 47' and 3 page buttons", async () => {
+  it("47 alerts → 'Showing 1-20 of 47' and 3 page buttons", async () => {
     fetchMock.mockResolvedValue({
       ok: true,
       json: () => Promise.resolve(payload({ total: 47 })),
     });
     render(<AlertsPageClient variant="brand" />);
     await waitFor(() =>
-      expect(screen.getByText(/showing 1–20 of 47 alerts/i)).toBeTruthy(),
+      expect(screen.getByText(/showing 1-20 of 47 alerts/i)).toBeTruthy(),
     );
     expect(screen.getByRole("button", { name: "1" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "2" })).toBeTruthy();

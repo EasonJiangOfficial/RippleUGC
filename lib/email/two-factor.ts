@@ -45,7 +45,7 @@ export async function sendTwoFactorCodeEmail(
        <div style="background:${EMAIL_BRAND.surface};border:1px solid ${EMAIL_BRAND.border};border-radius:12px;padding:24px;text-align:center;font-size:36px;font-weight:700;letter-spacing:12px;color:${EMAIL_BRAND.ink};">
          ${code}
        </div>
-       ${emailFootnote("If this wasn't you, someone may have your password — change it right away. You can safely ignore this email if you didn't try to sign in.")}`,
+       ${emailFootnote("If this wasn't you, someone may have your password. Change it right away. You can safely ignore this email if you didn't try to sign in.")}`,
       480,
     ),
     // Stable per code → a hot-path retry of the SAME code is dedupable by

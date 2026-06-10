@@ -691,4 +691,4 @@ export function buildAskUserPrompt(
 /** The grounded "no corpus hits" answer — returned without invoking the CLI. */
 export const ASK_NO_RESULTS_ANSWER =
   "I couldn't find any trending videos, creators, or formats in the corpus that match your question yet. " +
-  "The trend index may still be filling in for this niche — try again later or broaden your question.";
+  "The trend index may still be filling in for this niche. Try again later or broaden your question.";

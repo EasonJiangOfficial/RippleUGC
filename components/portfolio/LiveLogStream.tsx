@@ -249,7 +249,7 @@ export function LiveLogStream({
           {job && !TERMINAL.has(job.status) && (
             <>
               <Loader2 className="h-3 w-3 animate-spin text-blue-500" />
-              <span>Building — {job.status}</span>
+              <span>Building: {job.status}</span>
             </>
           )}
           {job && TERMINAL.has(job.status) && (

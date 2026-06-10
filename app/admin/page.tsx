@@ -349,10 +349,10 @@ export default function AdminPage() {
       const cr = data?.creator;
       const handle = cr?.username ?? trimmed;
       const platform = cr?.platform ?? addCreatorPlatform;
-      const note = data?.note ? ` — ${data.note}` : "";
+      const note = data?.note ? ` Note: ${data.note}` : "";
       setRefreshResult(
         data?.queued
-          ? `Queued scrape for @${handle} (${platform}) — videos will appear in a couple of minutes.${note}`
+          ? `Queued scrape for @${handle} (${platform}). Videos will appear in a couple of minutes.${note}`
           : `Saved @${handle} (${platform}).${note}`,
       );
       setAddCreatorUsername("");
@@ -389,7 +389,7 @@ export default function AdminPage() {
       // error", masking the real (working!) behaviour.
       await readAdminApiResponse<{ queued?: boolean; creatorId?: string }>(res);
       setRefreshResult(
-        `Sync queued for ${label}. Scrape runs in the background — check back in a couple of minutes.`,
+        `Sync queued for ${label}. Scrape runs in the background. Check back in a couple of minutes.`,
       );
       loadInspirationStats();
     } catch (err) {

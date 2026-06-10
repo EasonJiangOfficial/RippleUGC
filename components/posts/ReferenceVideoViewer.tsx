@@ -126,7 +126,7 @@ export function ReferenceVideoViewer({
             {snapshot.title?.trim() || "Untitled"}
           </div>
           <div className="flex items-center gap-2 text-xs text-themed-dim">
-            <span className="uppercase tracking-wider">{snapshot.platform ?? "—"}</span>
+            <span className="uppercase tracking-wider">{snapshot.platform ?? "-"}</span>
             {/* Anchors only render for parseable http(s) URLs. A poisoned
              *  snapshot containing `javascript:alert(1)` would otherwise
              *  execute on click (codex-review-pass-2). */}

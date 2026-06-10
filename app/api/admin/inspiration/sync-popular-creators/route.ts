@@ -35,7 +35,7 @@ export async function POST(req: NextRequest) {
   });
   if (!rl.allowed) {
     return NextResponse.json(
-      { error: "Too many requests — wait a minute and try again." },
+      { error: "Too many requests. Wait a minute and try again." },
       { status: 429 },
     );
   }
@@ -61,7 +61,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           error:
-            "Creator is not flagged isPopular — toggle the popular flag first.",
+            "Creator is not flagged isPopular. Toggle the popular flag first.",
         },
         { status: 400 },
       );

@@ -66,7 +66,7 @@ function getApiKey(): string {
   const k = process.env.POST_FOR_ME_API_KEY;
   if (!k) {
     throw new Error(
-      "POST_FOR_ME_API_KEY is missing — set it in env to enable the Post for Me provider",
+      "POST_FOR_ME_API_KEY is missing. Set it in env to enable the Post for Me provider",
     );
   }
   return k;
@@ -321,7 +321,7 @@ export const postForMeProvider: PostingProvider = {
     const providerAccountId = account.providerAccountId;
     if (!providerAccountId) {
       throw new Error(
-        `ConnectedAccount ${account.id} has no providerAccountId — reconnect via Post for Me`,
+        `ConnectedAccount ${account.id} has no providerAccountId. Reconnect via Post for Me`,
       );
     }
     const platform = platformSlug(account.platform);

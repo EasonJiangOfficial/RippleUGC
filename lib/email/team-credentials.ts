@@ -103,7 +103,7 @@ export async function sendTeamCredentialsEmail(
 
   const html = wrapCard(`
       <h1 style="font-size:24px;color:#09090b;margin:0 0 12px;line-height:1.3;text-align:center;">You're on <span style="color:#2563eb;font-style:italic;">${orgName}</span>'s team</h1>
-      <p style="color:#52525b;margin:0 0 24px;line-height:1.6;text-align:center;">${orgName} added you to their ${label} team on RippleUGC. We created an account for you — here are your login details:</p>
+      <p style="color:#52525b;margin:0 0 24px;line-height:1.6;text-align:center;">${orgName} added you to their ${label} team on RippleUGC. We created an account for you. Here are your login details:</p>
       <div style="background:#f4f4f5;border:1px solid #e4e4e7;border-radius:10px;padding:16px 20px;margin:0 0 24px;">
         <p style="margin:0 0 8px;color:#52525b;font-size:13px;">Email</p>
         <p style="margin:0 0 16px;color:#09090b;font-size:15px;font-weight:600;">${email}</p>

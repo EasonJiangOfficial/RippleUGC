@@ -446,7 +446,7 @@ export async function handleApprovalDecision(
       );
       return {
         success: false,
-        error: "Approval channel mismatch — this decision is not authorized for this post.",
+        error: "Approval channel mismatch: this decision is not authorized for this post.",
       };
     }
   }
@@ -519,7 +519,7 @@ export async function handleApprovalDecision(
       );
       return {
         success: false,
-        error: "Failed to schedule the post for publishing — please retry.",
+        error: "Failed to schedule the post for publishing. Please retry.",
       };
     }
 

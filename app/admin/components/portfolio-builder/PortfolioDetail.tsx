@@ -135,7 +135,7 @@ export default function PortfolioDetail({
             value={
               data.trialEndsAt
                 ? new Date(data.trialEndsAt).toLocaleDateString()
-                : "—"
+                : "-"
             }
           />
         </div>
@@ -161,7 +161,7 @@ export default function PortfolioDetail({
       <GlassCard>
         <h3 className="mb-3 flex items-center gap-2 text-sm font-medium uppercase tracking-wide text-themed-muted">
           <Sparkles className="h-4 w-4 text-blue-500" />
-          Claude Code — live build log
+          Claude Code: live build log
         </h3>
         <LiveLogStream
           endpoint={`/api/admin/portfolio-builder/portfolios/${data.id}/logs`}
@@ -175,7 +175,7 @@ export default function PortfolioDetail({
       <GlassCard>
         <h3 className="flex items-center gap-2 text-sm font-medium text-themed">
           <Sparkles className="h-4 w-4 text-blue-500" />
-          Edit &amp; regenerate (admin — unlimited)
+          Edit &amp; regenerate (admin, unlimited)
         </h3>
         <p className="mt-1 text-xs text-themed-dim">
           Enter edit instructions. This runs a Claude Code regeneration against

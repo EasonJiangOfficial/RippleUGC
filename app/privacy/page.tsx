@@ -8,7 +8,7 @@ export const metadata: Metadata = {
     canonical: "https://rippleugc.com/privacy",
   },
   openGraph: {
-    title: "Privacy Policy — RippleUGC",
+    title: "Privacy Policy - RippleUGC",
     description: "How RippleUGC collects, uses, and protects your personal information.",
     url: "https://rippleugc.com/privacy",
   },
@@ -97,11 +97,11 @@ export default function PrivacyPolicyPage() {
               <li><strong>Social Media Platforms:</strong> Instagram and TikTok receive your content when you schedule posts. This is the core function of the Service.</li>
               <li><strong>Service Providers:</strong> We use third-party services to operate the platform:
                 <ul className="list-disc pl-6 mt-1 space-y-1">
-                  <li><strong>Supabase</strong> — Database and file storage hosting.</li>
-                  <li><strong>Stripe</strong> — Payment processing.</li>
-                  <li><strong>Groq</strong> — Audio transcription of inspiration videos (only when you explicitly request a transcript).</li>
-                  <li><strong>Redis/BullMQ</strong> — Job scheduling infrastructure.</li>
-                  <li><strong>SMTP Provider</strong> — Transactional email delivery.</li>
+                  <li><strong>Supabase</strong>: Database and file storage hosting.</li>
+                  <li><strong>Stripe</strong>: Payment processing.</li>
+                  <li><strong>Groq</strong>: Audio transcription of inspiration videos (only when you explicitly request a transcript).</li>
+                  <li><strong>Redis/BullMQ</strong>: Job scheduling infrastructure.</li>
+                  <li><strong>SMTP Provider</strong>: Transactional email delivery.</li>
                 </ul>
               </li>
               <li><strong>Legal Requirements:</strong> We may disclose information if required by law, regulation, legal process, or governmental request.</li>

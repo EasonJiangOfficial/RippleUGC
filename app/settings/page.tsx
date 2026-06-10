@@ -566,7 +566,7 @@ export default function SettingsPage() {
             </Badge>
             <span className="text-sm text-themed-muted">
               {profile?.plan === "ADMIN"
-                ? "Admin — unlimited access to all features."
+                ? "Admin: unlimited access to all features."
                 : profile?.plan === "PRO" || profile?.plan === "MAX"
                 ? "You have full access to all features."
                 : "Upgrade to PRO for unlimited features."}

@@ -102,8 +102,8 @@ describe("fmtCpm — money formatting with cents", () => {
     expect(fmtCpm(1234.5)).toBe("$1,234.50");
   });
 
-  it("null → the default empty label '—'", () => {
-    expect(fmtCpm(null)).toBe("—");
+  it("null → the default empty label '-'", () => {
+    expect(fmtCpm(null)).toBe("-");
   });
 
   it("null → a custom empty label when provided", () => {

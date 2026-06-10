@@ -75,7 +75,7 @@ export default async function KeepLivePage({ params }: PageProps) {
       <h1 className="mt-6 text-2xl font-bold">Keep your portfolio live</h1>
       <p className="mt-2 text-sm text-[var(--glass-text-muted)]">
         Confirm the email this portfolio was created with to continue to
-        secure Stripe checkout. A single $50 payment — no subscription.
+        secure Stripe checkout. A single $50 payment, no subscription.
       </p>
       <div className="mt-8 w-full">
         <Suspense fallback={null}>
@@ -135,7 +135,7 @@ function AlreadyPaidShell({ slug }: { slug: string }) {
       </div>
       <h1 className="mt-6 text-2xl font-bold">You&apos;re already paid up</h1>
       <p className="mt-2 text-sm text-[var(--glass-text-muted)]">
-        Your portfolio is permanently online — no further payment needed.
+        Your portfolio is permanently online, no further payment needed.
       </p>
       <Link
         href={`https://${slug}.rippleugc.com`}

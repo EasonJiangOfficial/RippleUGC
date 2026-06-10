@@ -20,7 +20,7 @@ import {
 // admins can still curate YouTube creators (niche/popular flags) without the
 // worker accidentally calling scrapeTikTokInspiration() on the YouTube handle.
 const YOUTUBE_SCRAPER_PENDING_MESSAGE =
-  "YouTube scraping is not yet implemented at the worker level — the row is saved for niche/popular curation but no videos will be fetched until the worker adds a YouTube branch.";
+  "YouTube scraping is not yet implemented at the worker level. The row is saved for niche/popular curation but no videos will be fetched until the worker adds a YouTube branch.";
 
 // ─── GET — Stats ────────────────────────────────────────────────────────────
 
@@ -419,7 +419,7 @@ export async function POST(_req: NextRequest) {
   );
 
   return NextResponse.json({
-    message: `Queued ${creators.length} creator(s) for refresh — they'll process in the background. Check back in a couple of minutes.`,
+    message: `Queued ${creators.length} creator(s) for refresh. They'll process in the background. Check back in a couple of minutes.`,
     queued: creators.length,
     creators: creators.map((c) => ({ id: c.id, username: c.username })),
   });

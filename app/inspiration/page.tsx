@@ -4,7 +4,7 @@ import { InspirationCreatorsPage } from "@/components/inspiration/InspirationCre
 export const metadata: Metadata = {
   title: "Inspiration Creators",
   description:
-    "Track competitors, browse popular creators by niche, and study trending content formats — your one stop for UGC content research.",
+    "Track competitors, browse popular creators by niche, and study trending content formats. Your one stop for UGC content research.",
 };
 
 /**

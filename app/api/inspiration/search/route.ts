@@ -50,7 +50,7 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     if (err instanceof MissingOpenAIKeyError) {
       return NextResponse.json(
-        { error: "Semantic search is not available — the server is missing an OpenAI key." },
+        { error: "Semantic search is not available: the server is missing an OpenAI key." },
         { status: 503 },
       );
     }

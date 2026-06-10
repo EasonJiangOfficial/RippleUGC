@@ -318,7 +318,7 @@ export function InspirationPickerPanel({
           }
           if (res.status === 403) {
             toast.error(
-              "Reference videos are a Pro feature — upgrade to enable.",
+              "Reference videos are a Pro feature. Upgrade to enable.",
             );
           } else {
             toast.error(msg);
@@ -538,7 +538,7 @@ export function InspirationPickerPanel({
         {!loading && !loadError && filtered.length === 0 && (
           <div className="text-center text-sm text-themed-dim py-6">
             {query.trim()
-              ? "No matches — try a different search."
+              ? "No matches. Try a different search."
               : "No inspiration videos yet."}
           </div>
         )}
@@ -749,7 +749,7 @@ function PickerPreview({ card, attaching, onBack, onAttach }: PickerPreviewProps
         </div>
         <div className="flex items-center gap-2 text-xs text-themed-dim">
           <span className="uppercase tracking-wider">
-            {snapshot.platform ?? "—"}
+            {snapshot.platform ?? "-"}
           </span>
           {externalHref && (
             <a

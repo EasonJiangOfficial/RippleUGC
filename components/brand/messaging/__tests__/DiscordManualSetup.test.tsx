@@ -190,7 +190,7 @@ describe("DiscordManualSetup", () => {
 
     await waitFor(() =>
       expect(screen.getByTestId("discord-manual-error")).toHaveTextContent(
-        /17–20 digit/,
+        /17 to 20 digit/,
       ),
     );
     const post = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");

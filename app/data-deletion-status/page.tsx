@@ -2,7 +2,7 @@ import { Metadata } from "next";
 import Link from "next/link";
 
 export const metadata: Metadata = {
-  title: "Data Deletion Status — RippleUGC",
+  title: "Data Deletion Status - RippleUGC",
   description:
     "Track the status of a data deletion request submitted to RippleUGC.",
   alternates: { canonical: "https://rippleugc.com/data-deletion-status" },

@@ -56,7 +56,7 @@ export async function publishToTikTok(
   // disabled-state and stops bad payloads server-side too.
   if (options.isBrandedContent && options.privacyLevel === "SELF_ONLY") {
     throw new Error(
-      "TikTok rejects branded content with private (SELF_ONLY) visibility — choose a public privacy level or turn off branded content.",
+      "TikTok rejects branded content with private (SELF_ONLY) visibility. Choose a public privacy level or turn off branded content.",
     );
   }
 

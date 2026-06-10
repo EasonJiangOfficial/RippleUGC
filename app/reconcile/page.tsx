@@ -182,7 +182,7 @@ export default function ReconcilePage() {
         >
           <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-amber-500/10 border border-amber-500/25 text-amber-600 dark:text-amber-400 text-xs font-semibold mb-5 tracking-wide">
             <AlertTriangle className="w-3.5 h-3.5" />
-            Your plan changed — choose what to keep
+            Your plan changed: choose what to keep
           </div>
           <h1 className="text-3xl sm:text-4xl font-bold text-themed tracking-tight leading-tight">
             Keep up to{" "}
@@ -194,7 +194,7 @@ export default function ReconcilePage() {
             You&apos;re now on{" "}
             <span className="text-themed font-medium">{planLabel}</span>, which
             includes {limit} active campaign{limit === 1 ? "" : "s"}. You have{" "}
-            {data.activeCount}. Pick the {limit} to keep — the rest are{" "}
+            {data.activeCount}. Pick the {limit} to keep. The rest are{" "}
             <span className="text-themed font-medium">archived, not deleted</span>
             . Nothing is lost: archived campaigns keep all their posts and data,
             and are restored automatically if you upgrade again.

@@ -36,7 +36,7 @@ function castProviderName(account: ConnectedAccount): ProviderName {
   // platform's API entirely. Never guess a provider for a row that posts —
   // throw so the publish layer surfaces "reconnect this account".
   throw new Error(
-    `Account ${account.id} has an unrecognized provider "${account.provider}" — please disconnect and reconnect this account.`,
+    `Account ${account.id} has an unrecognized provider "${account.provider}". Please disconnect and reconnect this account.`,
   );
 }
 

@@ -361,7 +361,7 @@ export default function CommunityViewPage() {
             <GlassCard className="p-12 text-center">
               <Users className="w-12 h-12 mx-auto mb-4 text-themed-dim" />
               <p className="text-themed-muted">
-                No other creators here yet — you&rsquo;re the first.
+                No other creators here yet. You&rsquo;re the first.
               </p>
             </GlassCard>
           ) : (

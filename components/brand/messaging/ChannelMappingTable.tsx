@@ -178,7 +178,7 @@ export function ChannelMappingTable({
                       }
                       className="glass-input w-full max-w-xs px-3 py-2 text-sm rounded-lg disabled:opacity-50"
                     >
-                      <option value={NO_CHANNEL}>— No channel —</option>
+                      <option value={NO_CHANNEL}>No channel</option>
                       {options.map((c) => (
                         <option key={c.id} value={c.id}>
                           {platform === "SLACK" ? `#${c.name}` : c.name}

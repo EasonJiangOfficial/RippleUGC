@@ -57,7 +57,7 @@ function sectionHtml(
   const items = shown
     .map(
       (r) =>
-        `<tr><td style="padding:7px 0;border-bottom:1px solid ${EMAIL_BRAND.border};font-size:14px;line-height:1.45;color:${EMAIL_BRAND.body};"><span style="color:${EMAIL_BRAND.ink};font-weight:600;">${escapeHtml(r.creatorName)}</span> — ${escapeHtml(r.title)}</td></tr>`,
+        `<tr><td style="padding:7px 0;border-bottom:1px solid ${EMAIL_BRAND.border};font-size:14px;line-height:1.45;color:${EMAIL_BRAND.body};"><span style="color:${EMAIL_BRAND.ink};font-weight:600;">${escapeHtml(r.creatorName)}</span>: ${escapeHtml(r.title)}</td></tr>`,
     )
     .join("");
   const more =
@@ -101,7 +101,7 @@ export function buildCreatorTrendDigestEmail(
     emailEyebrow(),
     emailHeading("Creator trend alerts"),
     emailParagraph(
-      `Last night's evaluation flagged ${total} trend shift${total === 1 ? "" : "s"} across the creators in your ${noun} — here's the quick read.`,
+      `Last night's evaluation flagged ${total} trend shift${total === 1 ? "" : "s"} across the creators in your ${noun}. Here's the quick read.`,
     ),
     // Needs-attention first: the actionable half is the reason to open the
     // email; wins close it on a high note.

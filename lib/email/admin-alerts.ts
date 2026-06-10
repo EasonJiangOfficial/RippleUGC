@@ -111,11 +111,11 @@ export function buildDigestEmail(
   const worst = worstSeverity(alerts);
   const total = Math.max(totalCount, alerts.length);
   const overflow = total - alerts.length;
-  const subject = `[RippleUGC] ${total} new system-health alert(s) — ${worst}`;
+  const subject = `[RippleUGC] ${total} new system-health alert(s): ${worst}`;
   const rows = alerts.map(alertRowHtml).join("");
   const moreLine =
     overflow > 0
-      ? `<p style="color:#71717a;font-size:12px;margin:10px 0 0;text-align:center;">…and ${overflow} more — showing the ${alerts.length} most recent. <a href="${escapeHtml(APP_URL)}/admin" style="color:${ACCENT};">Open System Health</a> for the full list.</p>`
+      ? `<p style="color:#71717a;font-size:12px;margin:10px 0 0;text-align:center;">…and ${overflow} more, showing the ${alerts.length} most recent. <a href="${escapeHtml(APP_URL)}/admin" style="color:${ACCENT};">Open System Health</a> for the full list.</p>`
       : "";
   const html = shell(`
     <h1 style="font-size:20px;margin:0 0 8px;">New system-health alerts</h1>
@@ -171,7 +171,7 @@ export async function sendHealthAlertDigest(
 export function buildCriticalEmail(
   alert: HealthAlertRow,
 ): { subject: string; html: string } {
-  const subject = `[RippleUGC] CRITICAL — ${alert.source}:${alert.code}`;
+  const subject = `[RippleUGC] CRITICAL: ${alert.source}:${alert.code}`;
   const html = shell(`
     <h1 style="font-size:20px;margin:0 0 8px;color:${CRIT_COLOR};">CRITICAL system-health alert</h1>
     <table style="width:100%;border-collapse:collapse;font-size:14px;color:#3f3f46;">
@@ -243,10 +243,10 @@ function findingColor(level: CapacityFinding["level"]): string {
 
 function findingRowHtml(f: CapacityFinding): string {
   const color = findingColor(f.level);
-  const pctLabel = f.pct === null ? "—" : `${(f.pct * 100).toFixed(1)}%`;
+  const pctLabel = f.pct === null ? "-" : `${(f.pct * 100).toFixed(1)}%`;
   const usedLabel = f.used === null ? "unknown" : fmtUnit(f.used, f.unit);
   const limitLabel = fmtUnit(f.limit, f.unit);
-  const runwayLabel = f.runwayDays === null ? "—" : `~${f.runwayDays}d`;
+  const runwayLabel = f.runwayDays === null ? "-" : `~${f.runwayDays}d`;
   const flags = [f.estimated ? "est." : null, f.over ? "OVER" : null]
     .filter(Boolean)
     .join(" · ");
@@ -275,7 +275,7 @@ export function buildCapacityEmail(
     )
     .sort((a, b) => (order[a.level] ?? 9) - (order[b.level] ?? 9));
 
-  const subject = `[RippleUGC] Capacity warning — ${summary.crit} critical / ${summary.warn} near limit`;
+  const subject = `[RippleUGC] Capacity warning: ${summary.crit} critical / ${summary.warn} near limit`;
 
   const rows = actionable.map(findingRowHtml).join("");
   const estimated = actionable.filter((f) => f.estimated).map((f) => f.label);

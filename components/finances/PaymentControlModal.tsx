@@ -344,7 +344,7 @@ export function PaymentControlModal({
                 disabled={isSaving || !hasAnyCustom}
                 title={
                   hasAnyCustom
-                    ? "Clear override and un-ignore — revert to campaign default"
+                    ? "Clear override and un-ignore: revert to campaign default"
                     : "Already using the campaign default"
                 }
               >

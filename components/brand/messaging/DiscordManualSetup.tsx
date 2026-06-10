@@ -86,14 +86,14 @@ export function DiscordManualSetup({
     // route re-validates at the boundary regardless.
     if (!SNOWFLAKE_RE.test(guildId)) {
       setInlineError({
-        message: "Server ID should be a 17–20 digit number — copy it via Copy Server ID.",
+        message: "Server ID should be a 17 to 20 digit number. Copy it via Copy Server ID.",
         inviteUrl: null,
       });
       return;
     }
     if (channelId !== "" && !SNOWFLAKE_RE.test(channelId)) {
       setInlineError({
-        message: "Default channel ID should be a 17–20 digit number, or leave it blank.",
+        message: "Default channel ID should be a 17 to 20 digit number, or leave it blank.",
         inviteUrl: null,
       });
       return;
@@ -118,7 +118,7 @@ export function DiscordManualSetup({
       if (!res.ok || !data || !("ok" in data)) {
         const err = data as DiscordManualErrorResponse | null;
         setInlineError({
-          message: err?.error ?? "Couldn't save your server — please try again.",
+          message: err?.error ?? "Couldn't save your server. Please try again.",
           inviteUrl: err?.inviteUrl ?? null,
         });
         return;
@@ -144,7 +144,7 @@ export function DiscordManualSetup({
       onConnected();
     } catch {
       setInlineError({
-        message: "Couldn't save your server — please check your connection and try again.",
+        message: "Couldn't save your server. Please check your connection and try again.",
         inviteUrl: null,
       });
     } finally {
@@ -187,7 +187,7 @@ export function DiscordManualSetup({
         >
           {!configured && (
             <p data-testid="discord-manual-unconfigured" className="text-xs text-themed-dim">
-              Manual setup isn&apos;t available yet — Discord isn&apos;t configured on
+              Manual setup isn&apos;t available yet. Discord isn&apos;t configured on
               this server. Contact support.
             </p>
           )}

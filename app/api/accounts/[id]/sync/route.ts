@@ -39,7 +39,7 @@ export async function POST(
   });
   if (!rl.allowed) {
     return NextResponse.json(
-      { error: "Too many syncs for this account — try again later." },
+      { error: "Too many syncs for this account. Try again later." },
       { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } },
     );
   }

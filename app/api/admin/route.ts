@@ -347,7 +347,7 @@ const updateUserSchema = z.object({
   // `trialDays` silently clobber an explicit `plan` (cross-feature P1-2).
   // Reject the ambiguous combination so the admin's intent is never guessed.
   (data) => !(data.plan !== undefined && data.trialDays !== undefined),
-  { message: "Set either `plan` or `trialDays`, not both — they conflict." },
+  { message: "Set either `plan` or `trialDays`, not both. They conflict." },
 );
 
 export async function PATCH(req: NextRequest) {
@@ -387,7 +387,7 @@ export async function PATCH(req: NextRequest) {
         error:
           "User has an active Stripe subscription (" +
           user.stripeSubscriptionId +
-          "). Cancel it on Stripe first, then re-apply the trial — setting it here would desync local state.",
+          "). Cancel it on Stripe first, then re-apply the trial. Setting it here would desync local state.",
       },
       { status: 409 },
     );

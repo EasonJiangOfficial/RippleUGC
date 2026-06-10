@@ -74,7 +74,7 @@ export function PopularCreatorsSection({
             Popular <em>creators</em>
           </>
         }
-        description="Hand-picked accounts worth studying — their best videos, grouped by niche."
+        description="Hand-picked accounts worth studying: their best videos, grouped by niche."
         meta={
           !loading && !error && creators.length > 0 ? (
             <span className="hidden rounded-full surface-secondary px-3 py-1 text-xs font-medium text-themed-muted sm:inline">
@@ -103,7 +103,7 @@ export function PopularCreatorsSection({
               ? `No creators picked for ${selectedNicheName} yet`
               : "No creators picked yet"
           }
-          description="Our team curates standout creators niche by niche. This list grows as new picks are added — check back soon."
+          description="Our team curates standout creators niche by niche. This list grows as new picks are added. Check back soon."
         />
       ) : (
         <>

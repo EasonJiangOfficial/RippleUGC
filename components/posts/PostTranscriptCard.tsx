@@ -71,14 +71,14 @@ export function PostTranscriptCard({
       });
       const data = (await res.json().catch(() => null)) as TranscribeResponse | null;
       if (!res.ok || !data?.transcript) {
-        setErrorMessage(data?.error ?? "Transcription failed — please try again.");
+        setErrorMessage(data?.error ?? "Transcription failed. Please try again.");
         return;
       }
       setTranscript(data.transcript);
       setTranscribedAt(data.transcribedAt ?? null);
       toast.success(force ? "Video re-transcribed" : "Video transcribed");
     } catch {
-      setErrorMessage("Transcription failed — check your connection and try again.");
+      setErrorMessage("Transcription failed. Check your connection and try again.");
     } finally {
       setIsTranscribing(false);
     }
@@ -90,7 +90,7 @@ export function PostTranscriptCard({
       await navigator.clipboard.writeText(transcript);
       toast.success("Transcript copied");
     } catch {
-      toast.error("Couldn't copy — select the text manually");
+      toast.error("Couldn't copy. Select the text manually");
     }
   };
 
@@ -157,7 +157,7 @@ export function PostTranscriptCard({
       ) : (
         !errorMessage && (
           <p className="mt-2 text-xs text-themed-muted">
-            Generate a text transcript of this video&apos;s audio — handy for
+            Generate a text transcript of this video&apos;s audio, handy for
             captions, scripts, and repurposing.
           </p>
         )

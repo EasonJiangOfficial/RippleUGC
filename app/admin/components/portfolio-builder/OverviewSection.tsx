@@ -139,7 +139,7 @@ export default function OverviewSection() {
             </div>
           ) : (
             <p className="text-sm text-amber-500">
-              Queue unavailable — Redis may be down.
+              Queue unavailable. Redis may be down.
             </p>
           )}
         </GlassCard>

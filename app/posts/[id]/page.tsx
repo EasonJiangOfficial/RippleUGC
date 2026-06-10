@@ -287,7 +287,7 @@ function InstagramInsightsSection({ postId, hasReel }: InstagramInsightsSectionP
   })();
 
   const fmt = (n: number | null): string => {
-    if (n === null) return "—";
+    if (n === null) return "-";
     if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
     if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
     return n.toLocaleString();
@@ -313,7 +313,7 @@ function InstagramInsightsSection({ postId, hasReel }: InstagramInsightsSectionP
         <div className="py-6 text-center">
           <Clock className="w-5 h-5 text-themed-dim mx-auto mb-2" />
           <p className="text-sm text-themed-muted">
-            Insights are populating — check back in a few minutes after publishing.
+            Insights are populating. Check back in a few minutes after publishing.
           </p>
         </div>
       ) : (
@@ -327,7 +327,7 @@ function InstagramInsightsSection({ postId, hasReel }: InstagramInsightsSectionP
           <InsightStat
             icon={<TrendingUp className="w-4 h-4" />}
             label="Engagement"
-            value={engagementRate !== null ? `${engagementRate.toFixed(1)}%` : "—"}
+            value={engagementRate !== null ? `${engagementRate.toFixed(1)}%` : "-"}
           />
           {hasReel && (
             <InsightStat
@@ -336,7 +336,7 @@ function InstagramInsightsSection({ postId, hasReel }: InstagramInsightsSectionP
               value={
                 insights.avgWatchTimeMs !== null
                   ? `${(insights.avgWatchTimeMs / 1000).toFixed(1)}s`
-                  : "—"
+                  : "-"
               }
             />
           )}
@@ -502,7 +502,7 @@ export default function PostDetailPage() {
     if (post?.status === "PUBLISHING" && !publishToastShownRef.current) {
       publishToastShownRef.current = true;
       toast.info(
-        "Publishing in progress — feel free to click off and come back later",
+        "Publishing in progress, feel free to click off and come back later",
       );
     }
   }, [post?.status, toast]);
@@ -1001,7 +1001,7 @@ export default function PostDetailPage() {
                 <label className="flex flex-col items-center justify-center w-full h-32 border-2 border-dashed border-themed rounded-xl cursor-pointer hover:border-blue-600/50 transition-colors">
                   <Upload className="w-8 h-8 text-themed-dim mb-2" />
                   <span className="text-sm text-themed-muted">Click to select video</span>
-                  <span className="text-xs text-themed-dim mt-1">MP4, MOV, AVI, WebM — max 500 MB</span>
+                  <span className="text-xs text-themed-dim mt-1">MP4, MOV, AVI, WebM (max 500 MB)</span>
                   <input
                     type="file"
                     className="hidden"
@@ -1120,7 +1120,7 @@ export default function PostDetailPage() {
                   />
                 </div>
                 <p className="text-xs text-themed-dim mt-2">
-                  Updating live — you can leave this page and come back anytime.
+                  Updating live. You can leave this page and come back anytime.
                 </p>
               </div>
             );

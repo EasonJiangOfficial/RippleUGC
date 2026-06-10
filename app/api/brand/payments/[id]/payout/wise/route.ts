@@ -100,7 +100,7 @@ export async function POST(
     details = parsePayoutDetails(plain);
   } catch {
     return NextResponse.json(
-      { error: "Unable to read creator payout details — ask the creator to re-enter them" },
+      { error: "Unable to read creator payout details. Ask the creator to re-enter them" },
       { status: 500 },
     );
   }

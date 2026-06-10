@@ -176,7 +176,7 @@ export default function AdminSettingsTab({
               />
               <div className="grid grid-cols-2 gap-4">
                 <SettingField
-                  label="Refresh hour (0–23)"
+                  label="Refresh hour (0 to 23)"
                   value={settingsForm.inspirationRefreshHour}
                   onChange={(v) =>
                     onSetSettingsForm({
@@ -203,7 +203,7 @@ export default function AdminSettingsTab({
               iconBg="bg-emerald-500/10"
               iconColor="text-emerald-600 dark:text-emerald-400"
               title="Daily auto view refresh"
-              hint="Free pass — doesn't count against user limit"
+              hint="Free pass: doesn't count against user limit"
             >
               <AdminToggle
                 checked={settingsForm.autoRefreshEnabled}
@@ -217,7 +217,7 @@ export default function AdminSettingsTab({
                 description="Syncs view counts for every user once a day"
               />
               <SettingField
-                label="Refresh hour (0–23 UTC)"
+                label="Refresh hour (0 to 23 UTC)"
                 value={settingsForm.autoRefreshHour}
                 onChange={(v) =>
                   onSetSettingsForm({

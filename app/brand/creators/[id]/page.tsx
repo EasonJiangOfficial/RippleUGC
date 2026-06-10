@@ -308,7 +308,7 @@ export default function BrandCreatorDetailPage({
       <GlassCard>
         <SectionHeader
           icon={BarChart3}
-          title="Views Over Time — this creator (last 90 days)"
+          title="Views Over Time: this creator (last 90 days)"
           iconColor="text-blue-500 dark:text-blue-400"
         />
         <ResponsiveContainer width="100%" height={280}>

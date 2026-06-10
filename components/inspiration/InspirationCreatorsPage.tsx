@@ -256,7 +256,7 @@ function ResearchAgentMaxGate() {
                 feature
               </h2>
               <p className="max-w-xl text-sm leading-relaxed text-themed-muted">
-                Ask the AI research agent anything — it answers grounded in
+                Ask the AI research agent anything. It answers grounded in
                 real trending videos, creators, and formats with cited sources.
                 Available on the Max plan.
               </p>

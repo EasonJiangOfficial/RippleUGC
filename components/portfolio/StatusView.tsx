@@ -155,7 +155,7 @@ function StatusBody({
       };
       if (res.ok && d.queued) {
         setFeedback("");
-        setActionMsg("Regeneration started — this page will update shortly.");
+        setActionMsg("Regeneration started. This page will update shortly.");
         await onRefresh();
       } else if (d.needsApproval) {
         setActionMsg(d.message ?? "Sent to our team for review.");
@@ -224,7 +224,7 @@ function StatusBody({
                 : "Keep it forever"}
             </h2>
             <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
-              A single $50 payment — no subscription. Your portfolio stays
+              A single $50 payment, no subscription. Your portfolio stays
               online permanently.
             </p>
             <button
@@ -236,7 +236,7 @@ function StatusBody({
               {busy === "checkout" && (
                 <Loader2 className="h-4 w-4 animate-spin" />
               )}
-              Keep my portfolio — $50
+              Keep my portfolio ($50)
             </button>
           </div>
         )}
@@ -466,12 +466,12 @@ function StatusHeader({
     PAID: {
       icon: <CheckCircle2 className="h-6 w-6 text-[var(--color-success)]" />,
       title: "Portfolio active",
-      body: "Thanks — your portfolio is permanently online.",
+      body: "Thanks! Your portfolio is permanently online.",
     },
     GENERATION_FAILED: {
       icon: <AlertTriangle className="h-6 w-6 text-[var(--color-danger)]" />,
       title: "Generation hit a snag",
-      body: "We're on it — our team will retry your portfolio automatically.",
+      body: "We're on it. Our team will retry your portfolio automatically.",
     },
     TAKEN_DOWN: {
       icon: <AlertTriangle className="h-6 w-6 text-[var(--color-warning)]" />,

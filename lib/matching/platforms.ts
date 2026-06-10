@@ -40,5 +40,5 @@ export function isMatchablePlatform(
  * is the contract — fail closed, loudly.
  */
 export function unsupportedMatchPlatformMessage(platform: Platform): string {
-  return `${platform} posts are not supported for matching — a unified video can only group Instagram, TikTok, YouTube, and Facebook posts.`;
+  return `${platform} posts are not supported for matching: a unified video can only group Instagram, TikTok, YouTube, and Facebook posts.`;
 }

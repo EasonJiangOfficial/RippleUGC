@@ -158,7 +158,7 @@ export function YouTubePostSettings({
               {titleMissing
                 ? "Title is required."
                 : titleTooLong
-                  ? "Title is too long — YouTube allows 100 characters."
+                  ? "Title is too long. YouTube allows 100 characters."
                   : ""}
             </span>
             <span

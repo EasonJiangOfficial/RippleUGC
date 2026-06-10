@@ -108,7 +108,7 @@ export function AlertCard({
 
   return (
     <article
-      aria-label={`${alert.title} — ${alert.creatorName ?? "creator"}`}
+      aria-label={`${alert.title}: ${alert.creatorName ?? "creator"}`}
       className={cn(
         "surface-card p-4 rounded-lg border border-themed hover:bg-[var(--surface-hover)] transition-colors",
         !alert.readAt && "border-l-2",

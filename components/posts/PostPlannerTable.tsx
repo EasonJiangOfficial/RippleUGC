@@ -607,7 +607,7 @@ export function PostPlannerTable({
           return [...prev, snapshot as ApiPost];
         });
         toast.error(
-          err instanceof Error ? err.message : "Network error — couldn't delete",
+          err instanceof Error ? err.message : "Network error: couldn't delete",
         );
       } finally {
         pendingDeleteRef.current.delete(postId);
@@ -1484,7 +1484,7 @@ export function PostPlannerTable({
         toast.error(
           err instanceof Error
             ? err.message
-            : "Network error — couldn't add a draft row.",
+            : "Network error: couldn't add a draft row.",
         );
       } finally {
         // Always release the click guard — even on error paths — so the
@@ -2309,7 +2309,7 @@ function Row({
       {isPendingApproval(post.status) ? (
         <div
           className={pendingApprovalPillClasses("sm")}
-          title="Held for brand approval — the brand will approve or reject this post before it publishes."
+          title="Held for brand approval. The brand will approve or reject this post before it publishes."
         >
           <Clock className="w-3 h-3" aria-hidden="true" />
           {PENDING_APPROVAL_LABEL}
@@ -2320,7 +2320,7 @@ function Row({
 
       <div className="flex items-center gap-1.5">
         {platforms.length === 0 ? (
-          <span className="text-themed-dim">—</span>
+          <span className="text-themed-dim">-</span>
         ) : (
           platforms.map((p) => <PlatformGlyph key={p} platform={p} />)
         )}
@@ -2336,7 +2336,7 @@ function Row({
           // Placeholder rows aren't backed by a real ScheduledPost — the
           // reference-video PATCH would 404. Show a passive "—" instead so
           // the user clicks the row body to mint a real draft first.
-          <span className="text-themed-dim text-xs">—</span>
+          <span className="text-themed-dim text-xs">-</span>
         ) : (
           <ReferenceVideoCell
             post={refCellPost}
@@ -2351,7 +2351,7 @@ function Row({
       </div>
 
       <div className="text-right tabular-nums text-themed-muted">
-        {isPublished && views > 0 ? formatViews(views) : <span className="text-themed-dim">—</span>}
+        {isPublished && views > 0 ? formatViews(views) : <span className="text-themed-dim">-</span>}
       </div>
     </div>
   );

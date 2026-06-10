@@ -106,7 +106,7 @@ export default function AdminManageTab({
                       ? "This is your own account"
                       : b.adminRole === "ADMIN"
                         ? "Admins cannot impersonate other admins"
-                        : `Log in as this ${community ? "community" : "brand"} (full impersonation — audited)`
+                        : `Log in as this ${community ? "community" : "brand"} (full impersonation, audited)`
                   }
                 >
                   {loginAsId === b.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <LogIn className="w-3.5 h-3.5" />}
@@ -118,7 +118,7 @@ export default function AdminManageTab({
                   className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
                     b.onboardingCompleted ? "bg-green-500/20 text-green-400" : "bg-orange-500/20 text-orange-400"
                   }`}
-                  title={`Onboarding ${b.onboardingCompleted ? "completed" : "not completed"} — click to ${b.onboardingCompleted ? "reset" : "mark complete"}`}
+                  title={`Onboarding ${b.onboardingCompleted ? "completed" : "not completed"}. Click to ${b.onboardingCompleted ? "reset" : "mark complete"}`}
                 >
                   {togglingOnboardingId === b.id ? "..." : b.onboardingCompleted ? "Onboarded" : "Onboarding"}
                 </button>
@@ -180,7 +180,7 @@ export default function AdminManageTab({
                   className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
                     u.plan === "ADMIN" ? "bg-red-500/20 text-red-300" : u.plan === "MAX" ? "bg-violet-500/20 text-violet-300" : u.plan === "PRO" ? "bg-amber-500/20 text-amber-300" : "bg-zinc-500/20 text-themed-muted"
                   }`}
-                  title={`Plan (billing tier) — click to cycle: ${u.plan} → ${u.plan === "FREE" ? "PRO" : u.plan === "PRO" ? "ADMIN" : "FREE"}`}
+                  title={`Plan (billing tier). Click to cycle: ${u.plan} → ${u.plan === "FREE" ? "PRO" : u.plan === "PRO" ? "ADMIN" : "FREE"}`}
                 >
                   {togglingPlanId === u.id ? "..." : u.trialUser ? "TRIAL" : u.plan}
                 </button>
@@ -192,7 +192,7 @@ export default function AdminManageTab({
                       ? "bg-purple-500/20 text-purple-300"
                       : "bg-zinc-500/20 text-themed-dim"
                   }`}
-                  title={`Admin role (platform permission, separate from plan) — click to flip ${u.adminRole} → ${u.adminRole === "ADMIN" ? "USER" : "ADMIN"}${u.id === currentUserId ? ". WARNING: this is YOUR account — demoting locks you out of /admin." : ""}`}
+                  title={`Admin role (platform permission, separate from plan). Click to flip ${u.adminRole} → ${u.adminRole === "ADMIN" ? "USER" : "ADMIN"}${u.id === currentUserId ? ". WARNING: this is YOUR account. Demoting locks you out of /admin." : ""}`}
                 >
                   {togglingAdminRoleId === u.id ? "..." : u.adminRole === "ADMIN" ? "★ ADMIN" : "user"}
                 </button>
@@ -220,7 +220,7 @@ export default function AdminManageTab({
                   className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
                     u.onboardingCompleted ? "bg-green-500/20 text-green-400" : "bg-orange-500/20 text-orange-400"
                   }`}
-                  title={`Onboarding ${u.onboardingCompleted ? "completed" : "not completed"} — click to ${u.onboardingCompleted ? "reset" : "mark complete"}`}
+                  title={`Onboarding ${u.onboardingCompleted ? "completed" : "not completed"}. Click to ${u.onboardingCompleted ? "reset" : "mark complete"}`}
                 >
                   {togglingOnboardingId === u.id ? "..." : u.onboardingCompleted ? "Onboarded" : "Not onboarded"}
                 </button>
@@ -238,7 +238,7 @@ export default function AdminManageTab({
                       ? "This is your own account"
                       : u.adminRole === "ADMIN"
                         ? "Admins cannot impersonate other admins"
-                        : "Log in as this creator (full impersonation — audited)"
+                        : "Log in as this creator (full impersonation, audited)"
                   }
                 >
                   {loginAsId === u.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <LogIn className="w-3 h-3" />}

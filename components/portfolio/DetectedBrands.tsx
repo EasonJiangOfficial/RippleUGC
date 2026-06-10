@@ -103,12 +103,12 @@ export function DetectedBrands({
         // Copy failed — still add the brand; the row prompts an upload.
         onAdd({ name: brand.name }, { missingLogo: true });
         setCopyError(
-          `Couldn't grab the ${brand.name} logo — upload one below.`,
+          `Couldn't grab the ${brand.name} logo. Upload one below.`,
         );
       }
     } catch {
       onAdd({ name: brand.name }, { missingLogo: true });
-      setCopyError(`Couldn't grab the ${brand.name} logo — upload one below.`);
+      setCopyError(`Couldn't grab the ${brand.name} logo. Upload one below.`);
     } finally {
       setCopying(null);
     }
@@ -120,7 +120,7 @@ export function DetectedBrands({
         <Sparkles className="h-3.5 w-3.5" /> Detected from your campaigns
       </p>
       <p className="mt-1 text-xs text-[var(--glass-text-muted)]">
-        Brands you work with on RippleUGC — tap to add. We&apos;ll use their
+        Brands you work with on RippleUGC. Tap to add. We&apos;ll use their
         logo when one is on file; otherwise we&apos;ll ask you to upload one.
       </p>
       <div className="mt-2 flex flex-wrap gap-2">

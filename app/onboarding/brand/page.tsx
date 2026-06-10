@@ -126,7 +126,7 @@ const DEMO_PENDING_POSTS: readonly DemoPendingPost[] = [
     creatorUsername: "@sarahm",
     campaignName: "Summer Launch 2026",
     campaignColor: "#3B82F6",
-    description: "Check out our new sunscreen line! Perfect for the beach days ahead — lightweight, reef-safe, and smells amazing.",
+    description: "Check out our new sunscreen line! Perfect for the beach days ahead: lightweight, reef-safe, and smells amazing.",
     scheduledAt: "2026-04-15T14:00:00Z",
     platform: "INSTAGRAM",
   },
@@ -254,7 +254,7 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
         {
           popover: {
             title: "Welcome to your Brand Dashboard!",
-            description: progressHtml("This is your command center — track creators, views, spending, and payments at a glance. We've populated it with demo data so you can see how everything works."),
+            description: progressHtml("This is your command center: track creators, views, spending, and payments at a glance. We've populated it with demo data so you can see how everything works."),
             side: "over",
             align: "center",
           },
@@ -263,7 +263,7 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
           element: '[data-tutorial="stat-cards"]',
           popover: {
             title: "Key Metrics",
-            description: progressHtml("Creator count, videos posted, views, spending, and pending payments — your headline KPIs at a glance."),
+            description: progressHtml("Creator count, videos posted, views, spending, and pending payments: your headline KPIs at a glance."),
             side: "bottom",
             align: "start",
           },
@@ -272,7 +272,7 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
           element: '[data-tutorial="dashboard-charts"]',
           popover: {
             title: "90-day Trends",
-            description: progressHtml("Views, videos posted, engagement, and payments sent — each plotted for the last 90 days so you can spot patterns fast."),
+            description: progressHtml("Views, videos posted, engagement, and payments sent, each plotted for the last 90 days so you can spot patterns fast."),
             side: "top",
             align: "start",
           },
@@ -281,7 +281,7 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
           element: '[data-tutorial="creator-performance"]',
           popover: {
             title: "Creator Performance",
-            description: progressHtml("Every creator's videos, views, earnings, and payment status — sortable by any column."),
+            description: progressHtml("Every creator's videos, views, earnings, and payment status, sortable by any column."),
             side: "top",
             align: "start",
           },
@@ -341,7 +341,7 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
         {
           popover: {
             title: "Deep-dive Creator Analytics",
-            description: progressHtml("The full creator profile — identity, payout method, 90-day view trend, platform split, monthly earnings, post frequency, and top videos."),
+            description: progressHtml("The full creator profile: identity, payout method, 90-day view trend, platform split, monthly earnings, post frequency, and top videos."),
             side: "over",
             align: "center",
           },
@@ -350,7 +350,7 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
           element: '[data-tutorial="creator-payout"]',
           popover: {
             title: "Payout Info",
-            description: progressHtml("See (with redacted details) how this creator receives payments — PayPal or Wise — so you know where their next payout will land."),
+            description: progressHtml("See (with redacted details) how this creator receives payments (PayPal or Wise) so you know where their next payout will land."),
             side: "bottom",
             align: "start",
           },
@@ -359,7 +359,7 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
           element: '[data-tutorial="creator-charts"]',
           popover: {
             title: "Performance Charts",
-            description: progressHtml("Everything you need to understand this creator at a glance — 90-day views, Instagram vs TikTok split, monthly earnings, and post frequency. Scroll through to spot breakout posts, which platform they dominate, and how consistently they post."),
+            description: progressHtml("Everything you need to understand this creator at a glance: 90-day views, Instagram vs TikTok split, monthly earnings, and post frequency. Scroll through to spot breakout posts, which platform they dominate, and how consistently they post."),
             side: "top",
             align: "center",
           },
@@ -380,7 +380,7 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
         {
           popover: {
             title: "Creator Payments",
-            description: progressHtml("Manage pay cycles and creator payouts from one dashboard — PayPal, Wise, wire, and manual. Everything your finance team needs in one spot."),
+            description: progressHtml("Manage pay cycles and creator payouts from one dashboard: PayPal, Wise, wire, and manual. Everything your finance team needs in one spot."),
             side: "over",
             align: "center",
           },
@@ -398,7 +398,7 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
           element: '[data-tutorial="payments-stats"]',
           popover: {
             title: "Payout Overview",
-            description: progressHtml("Total paid, pending, failed, and the number of open pay cycles — your payout state of play."),
+            description: progressHtml("Total paid, pending, failed, and the number of open pay cycles: your payout state of play."),
             side: "bottom",
             align: "start",
           },
@@ -455,7 +455,7 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
           element: '[data-tutorial="team-list"]',
           popover: {
             title: "Your Team",
-            description: progressHtml("Every teammate with their role — Owner or Manager. Owners can promote, demote, or remove anyone."),
+            description: progressHtml("Every teammate with their role: Owner or Manager. Owners can promote, demote, or remove anyone."),
             side: "top",
             align: "start",
           },
@@ -467,7 +467,7 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
         {
           popover: {
             title: "Brand Settings",
-            description: progressHtml("Final stop — this is where you fine-tune your brand identity: profile, logo, colors, and program defaults."),
+            description: progressHtml("Final stop. This is where you fine-tune your brand identity: profile, logo, colors, and program defaults."),
             side: "over",
             align: "center",
           },
@@ -485,7 +485,7 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
           element: '[data-tutorial="settings-colors"]',
           popover: {
             title: "Brand Colors",
-            description: progressHtml("Pick a primary and secondary color — they flow through the sidebar, buttons, and every creator-facing surface. Live preview updates as you change them."),
+            description: progressHtml("Pick a primary and secondary color. They flow through the sidebar, buttons, and every creator-facing surface. Live preview updates as you change them."),
             side: "top",
             align: "start",
           },
@@ -494,7 +494,7 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
           element: '[data-tutorial="settings-danger"]',
           popover: {
             title: "Danger Zone",
-            description: progressHtml("Permanently delete your brand and every creator relationship, campaign, and payment record. You're all set — let's finish the tour!"),
+            description: progressHtml("Permanently delete your brand and every creator relationship, campaign, and payment record. You're all set. Let's finish the tour!"),
             side: "top",
             align: "start",
           },
@@ -1064,7 +1064,7 @@ function BrandCreatorsView() {
                 /* Videos tab — top individual videos across creators */
                 <ul className="divide-y divide-themed">
                   {[
-                    { rank: 1, creator: DEMO_CREATORS[0], caption: "Unboxing the new summer drop — honest review", platform: "INSTAGRAM" as const, views: 185_400, date: "Apr 2" },
+                    { rank: 1, creator: DEMO_CREATORS[0], caption: "Unboxing the new summer drop: honest review", platform: "INSTAGRAM" as const, views: 185_400, date: "Apr 2" },
                     { rank: 2, creator: DEMO_CREATORS[1], caption: "3 ways to style this bag for under $50", platform: "TIKTOK" as const, views: 142_800, date: "Apr 5" },
                     { rank: 3, creator: DEMO_CREATORS[0], caption: "Morning routine using @acme skincare", platform: "INSTAGRAM" as const, views: 98_200, date: "Apr 1" },
                     { rank: 4, creator: DEMO_CREATORS[2], caption: "POV: you finally found the perfect match", platform: "TIKTOK" as const, views: 87_600, date: "Mar 30" },
@@ -1753,7 +1753,7 @@ function BrandPaymentsView() {
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-semibold text-themed">Wise</p>
                 <p className="text-xs text-themed-dim mt-0.5">
-                  Not connected — international payouts require Wise.
+                  Not connected. International payouts require Wise.
                 </p>
                 <Button variant="secondary" size="sm" className="mt-3">Connect Wise</Button>
               </div>
@@ -1945,7 +1945,7 @@ function BrandPaymentsView() {
                         {cycle.campaign}
                       </p>
                       <p className="text-xs text-themed-muted">
-                        {cycle.start} – {cycle.end}
+                        {cycle.start} to {cycle.end}
                       </p>
                     </div>
                   </div>
@@ -2191,7 +2191,7 @@ function BrandSettingsView() {
             <div>
               <label className="text-sm text-themed-muted mb-1.5 block">Description</label>
               <div className="glass-input w-full rounded-xl px-4 py-3 text-sm text-themed min-h-[80px]">
-                Acme Corp is building clean, reef-safe skincare for outdoor people. We want real creators making real reviews — no scripts, just your honest take.
+                Acme Corp is building clean, reef-safe skincare for outdoor people. We want real creators making real reviews: no scripts, just your honest take.
               </div>
             </div>
 

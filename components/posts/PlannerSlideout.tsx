@@ -288,7 +288,7 @@ function tiktokSummaryLine(t: {
   tiktokIsBrandOrganic: boolean;
   tiktokIsBrandedContent: boolean;
 }): string {
-  if (!t.tiktokPrivacyLevel) return "Not set — tap Edit to configure";
+  if (!t.tiktokPrivacyLevel) return "Not set, tap Edit to configure";
   const parts = [TIKTOK_PRIVACY_SHORT[t.tiktokPrivacyLevel] ?? t.tiktokPrivacyLevel];
   parts.push(t.tiktokAllowComment ? "comments on" : "comments off");
   if (t.tiktokIsBrandedContent) parts.push("Paid partnership");
@@ -1026,7 +1026,7 @@ export function PlannerSlideout({
           (x) => x.connectedAccount.id === accountId,
         );
         toast.error(
-          `Finish the TikTok settings for @${t?.connectedAccount.username ?? "account"} — pick who can view, and if disclosure is on choose at least one content type.`,
+          `Finish the TikTok settings for @${t?.connectedAccount.username ?? "account"}: pick who can view, and if disclosure is on choose at least one content type.`,
         );
         return;
       }
@@ -1340,7 +1340,7 @@ export function PlannerSlideout({
     // the POST path, creating a SECOND row for one user action. Block
     // submit until the draft finishes loading.
     if (existingPostId && !existingPost) {
-      toast.info("Loading the existing draft — try saving again in a second.");
+      toast.info("Loading the existing draft. Try saving again in a second.");
       return;
     }
 
@@ -1381,7 +1381,7 @@ export function PlannerSlideout({
       // max_video_post_duration_sec can't be posted to that TikTok account.
       if (tiktokTooLongByAccount[id]) {
         return toast.error(
-          `TikTok @${acc?.username ?? id}: this video is longer than the account allows — trim it or deselect this account.`,
+          `TikTok @${acc?.username ?? id}: this video is longer than the account allows. Trim it or deselect this account.`,
         );
       }
     }
@@ -1411,7 +1411,7 @@ export function PlannerSlideout({
       if (!isYouTubeSettingsValid(s)) {
         if (s.madeForKids === null) {
           return toast.error(
-            `YouTube @${acc?.username ?? id}: pick "Made for kids?" before scheduling — required by COPPA.`,
+            `YouTube @${acc?.username ?? id}: pick "Made for kids?" before scheduling. Required by COPPA.`,
           );
         }
         return toast.error(
@@ -1587,7 +1587,7 @@ export function PlannerSlideout({
         const SCHEDULE_MESSAGES = [
           "Locked in. Your post is ready to go live.",
           "Scheduled! One less thing to worry about.",
-          "All set \u2014 RippleUGC will handle the rest.",
+          "All set. RippleUGC will handle the rest.",
           "Done! Your content is queued up.",
           "Posted to the calendar. You\u2019re on a roll.",
         ];
@@ -2135,7 +2135,7 @@ export function PlannerSlideout({
                       {t.status === "PUBLISHING" && (
                         <p className="text-[10px] text-themed-dim mt-0.5">
                           {t.connectedAccount.platform === "TIKTOK"
-                            ? "Finalizing — TikTok can take a few minutes to process the upload"
+                            ? "Finalizing: TikTok can take a few minutes to process the upload"
                             : "Finalizing…"}
                         </p>
                       )}
@@ -2241,7 +2241,7 @@ export function PlannerSlideout({
                     >
                       <TikTokIcon className="w-3 h-3 shrink-0 text-themed-dim" />
                       <span className="truncate">
-                        @{t.connectedAccount.username} — {tiktokSummaryLine(t)}
+                        @{t.connectedAccount.username}: {tiktokSummaryLine(t)}
                       </span>
                     </div>
                   ))}
@@ -2340,7 +2340,7 @@ export function PlannerSlideout({
                     >
                       <Instagram className="w-3 h-3 shrink-0 text-themed-dim" />
                       <span className="truncate">
-                        @{t.connectedAccount.username} —{" "}
+                        @{t.connectedAccount.username}:{" "}
                         {instagramSummaryLine(t)}
                       </span>
                     </div>
@@ -2414,7 +2414,7 @@ export function PlannerSlideout({
                       method: "POST",
                     });
                     if (res.ok) {
-                      toast.success("Warmup cancelled — post will publish without pre-warming.");
+                      toast.success("Warmup cancelled. Post will publish without pre-warming.");
                       setWarmupCancelled(true);
                     } else {
                       const data = await res.json().catch(() => ({}));
@@ -2569,7 +2569,7 @@ export function PlannerSlideout({
             <AlertTriangle className="w-4 h-4 mt-0.5 text-amber-400 shrink-0" />
             <div className="flex-1 text-sm">
               <p className="text-themed font-medium">
-                Your video upload didn&apos;t finish — please re-attach.
+                Your video upload didn&apos;t finish. Please re-attach.
               </p>
               <p className="text-xs text-themed-dim mt-0.5">
                 We restored your caption and settings, but the file itself
@@ -2701,7 +2701,7 @@ export function PlannerSlideout({
             Script
           </label>
           <p className="text-[11px] text-themed-dim mb-2">
-            Personal notes only — not included when posting
+            Personal notes only, not included when posting
           </p>
           <textarea
             className="w-full min-h-[6rem] glass-input resize-y p-4 text-sm"
@@ -2916,7 +2916,7 @@ export function PlannerSlideout({
                       {persistedVideoFilename ?? "Uploaded video"}
                     </p>
                     <p className="text-xs text-themed-dim">
-                      Uploaded earlier — ready to schedule
+                      Uploaded earlier, ready to schedule
                     </p>
                   </div>
                   <button
@@ -3128,7 +3128,7 @@ export function PlannerSlideout({
                   Run warmup before posting
                 </p>
                 <p className="text-xs text-themed-dim mt-0.5">
-                  Warmup before posting is currently disabled — posts publish without a pre-warm step.
+                  Warmup before posting is currently disabled. Posts publish without a pre-warm step.
                 </p>
               </div>
               <Toggle
@@ -3202,7 +3202,7 @@ export function PlannerSlideout({
           ) && (
             <p className="mt-2 text-[11px] text-red-500/90 flex items-center gap-1.5">
               <Youtube className="w-3 h-3" />
-              YouTube Shorts only — video must be 60 seconds or less and vertical (9:16).
+              YouTube Shorts only: video must be 60 seconds or less and vertical (9:16).
             </p>
           )}
         </div>
@@ -3240,7 +3240,7 @@ export function PlannerSlideout({
           ))}
 
         {/* YouTube per-account settings (title + visibility + made-for-kids).
-            COPPA requires explicit madeForKids per video — no app defaults.
+            COPPA requires explicit madeForKids per video, no app defaults.
             Renders one section per selected YouTube account, same pattern as
             TikTok above. */}
         {Array.from(selectedAccounts)
@@ -3408,10 +3408,10 @@ export function PlannerSlideout({
               aria-disabled="true"
               title="Scheduling is coming soon"
             >
-              Schedule Post — Coming Soon
+              Schedule Post (Coming Soon)
             </Button>
             <p className="text-center text-xs text-themed-dim">
-              We&apos;re polishing the scheduling pipeline. You can still draft posts, set hashtags, script, and pull inspiration — they&apos;ll save as drafts.
+              We&apos;re polishing the scheduling pipeline. You can still draft posts, set hashtags, script, and pull inspiration. They&apos;ll save as drafts.
             </p>
           </div>
         ) : (

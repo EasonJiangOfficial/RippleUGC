@@ -168,7 +168,7 @@ async function loadWiseIntegration(
   try {
     token = decrypt(integration.wiseApiToken);
   } catch {
-    return { ok: false, error: "Wise credentials are corrupted — reconnect Wise" };
+    return { ok: false, error: "Wise credentials are corrupted. Reconnect Wise" };
   }
 
   return {

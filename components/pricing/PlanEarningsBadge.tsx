@@ -72,7 +72,7 @@ export function PlanEarningsBadge({
             className={`flex flex-col gap-1.5 text-xs leading-relaxed ${panelText}`}
           >
             <li>
-              RippleUGC automates upload &amp; cross-posting — about{" "}
+              RippleUGC automates upload &amp; cross-posting, about{" "}
               <span className={`font-semibold ${panelStrong}`}>
                 {a.minutesSavedPerVideo} min saved
               </span>{" "}
@@ -91,7 +91,7 @@ export function PlanEarningsBadge({
               <span className={`font-semibold ${panelStrong}`}>
                 {e.hoursSavedPerMonth} hrs
               </span>{" "}
-              back each month — enough to film{" "}
+              back each month, enough to film{" "}
               <span className={`font-semibold ${panelStrong}`}>
                 ~{e.extraVideosPerMonth} more videos
               </span>

@@ -328,7 +328,7 @@ describe("BrandCreatorsLeaderboard", () => {
     expect(within(carolRow).getByText("$900.00")).toBeTruthy();
   });
 
-  it("renders '—' for a creator with no views (no divide-by-zero)", () => {
+  it("renders '-' for a creator with no views (no divide-by-zero)", () => {
     render(
       <BrandCreatorsLeaderboard
         creators={[
@@ -339,7 +339,7 @@ describe("BrandCreatorsLeaderboard", () => {
       />,
     );
     const row = bodyRows()[0];
-    expect(within(row).getByText("—")).toBeTruthy();
+    expect(within(row).getByText("-")).toBeTruthy();
   });
 
   it("sorts by CPM with no-views rows sinking to the bottom (both directions)", () => {

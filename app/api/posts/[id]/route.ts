@@ -1296,7 +1296,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       if (!s) {
         return NextResponse.json(
           {
-            error: `TikTok account @${a.username} requires privacy + interaction settings — please review the TikTok section in the planner.`,
+            error: `TikTok account @${a.username} requires privacy + interaction settings. Please review the TikTok section in the planner.`,
           },
           { status: 400 },
         );

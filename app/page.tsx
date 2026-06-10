@@ -1190,7 +1190,7 @@ const smallFeatures = [
   {
     icon: LayoutGrid,
     title: "Visual Content Calendar",
-    desc: "See your entire content schedule at a glance. Month, week, or day view — drag and drop to reschedule.",
+    desc: "See your entire content schedule at a glance. Month, week, or day view. Drag and drop to reschedule.",
     image: "/features/content-calendar.webp",
     placeholder: "Visual content calendar with month view showing scheduled Instagram and TikTok posts",
     iconBg: "bg-blue-50",
@@ -1199,7 +1199,7 @@ const smallFeatures = [
   {
     icon: Sparkles,
     title: "Video Inspiration Scraper",
-    desc: "Scrape competitor accounts to see what's going viral. View counts, likes, engagement — find what works.",
+    desc: "Scrape competitor accounts to see what's going viral. View counts, likes, engagement. Find what works.",
     image: "/features/inspiration-scraper.webp",
     placeholder: "Video inspiration scraper showing competitor TikTok and Instagram videos with view counts and engagement",
     iconBg: "bg-amber-50",
@@ -1226,7 +1226,7 @@ const smallFeatures = [
   {
     icon: Library,
     title: "Inspiration Library & Research Agent",
-    desc: "Save trending videos to your library and ask the AI research agent what's working — winning formats, hooks, and niches pulled from real creators.",
+    desc: "Save trending videos to your library and ask the AI research agent what's working: winning formats, hooks, and niches pulled from real creators.",
     image: "/features/inspiration-scraper.webp",
     placeholder: "Inspiration library of saved trending videos with an AI research agent answering what's working",
     iconBg: "bg-fuchsia-50",
@@ -1260,12 +1260,12 @@ const whyCards = [
   {
     icon: LayoutGrid,
     title: "Real-time tracking, not static docs",
-    desc: "No more tracking posts in Google Sheets. See live status of every post — scheduled, published, or failed — with automatic failure alerts.",
+    desc: "No more tracking posts in Google Sheets. See live status of every post (scheduled, published, or failed) with automatic failure alerts.",
   },
   {
     icon: Rocket,
     title: "Start free in 60 seconds",
-    desc: "No sales calls, no complex setup. Connect your accounts, upload a video, and schedule your first post — all in under a minute.",
+    desc: "No sales calls, no complex setup. Connect your accounts, upload a video, and schedule your first post, all in under a minute.",
   },
 ];
 
@@ -1279,7 +1279,7 @@ const testimonials = [
   },
   {
     quote:
-      "The scheduling is dead simple. Upload, pick a time, done. I've tried Buffer and Later — nothing else is built for video-first creators like this.",
+      "The scheduling is dead simple. Upload, pick a time, done. I've tried Buffer and Later. Nothing else is built for video-first creators like this.",
     name: "Priya Sharma",
     role: "Content Creator",
   },
@@ -1563,7 +1563,7 @@ export default function LandingPage() {
             className="mt-4 text-sm md:text-base text-gray-500 max-w-2xl leading-relaxed"
           >
             Schedule videos to Instagram and TikTok across all your accounts. Upload once, set your
-            time, and let RippleUGC handle the rest — even while you sleep.
+            time, and let RippleUGC handle the rest, even while you sleep.
           </motion.p>
 
           {/* CTA with glow-follow */}
@@ -1619,7 +1619,7 @@ export default function LandingPage() {
               You create. We handle <span className="font-display italic text-shimmer text-[1.12em]">the rest.</span>
             </h2>
             <p className="text-gray-500 text-base md:text-lg max-w-2xl mx-auto leading-relaxed">
-              RippleUGC automates every step of your content workflow except the creative part — so you can focus on what matters.
+              RippleUGC automates every step of your content workflow except the creative part, so you can focus on what matters.
             </p>
           </motion.div>
 
@@ -1705,7 +1705,7 @@ export default function LandingPage() {
               </div>
             </div>
             <p className="text-center text-xs text-gray-400 mt-4 max-w-lg mx-auto">
-              Max earnings: {maxEarnings.brands} brands × {EARNINGS_ASSUMPTIONS.videosPerBrandPerDay} videos/day = {maxEarnings.videosPerDay}/day. Automating upload &amp; posting saves ~{EARNINGS_ASSUMPTIONS.minutesSavedPerVideo} min/video — reinvested into filming, that&apos;s ~{maxEarnings.extraVideosPerMonth.toLocaleString()} more videos/mo at ${EARNINGS_ASSUMPTIONS.payPerVideo} each. Not including view bonuses.
+              Max earnings: {maxEarnings.brands} brands × {EARNINGS_ASSUMPTIONS.videosPerBrandPerDay} videos/day = {maxEarnings.videosPerDay}/day. Automating upload &amp; posting saves ~{EARNINGS_ASSUMPTIONS.minutesSavedPerVideo} min/video. Reinvested into filming, that&apos;s ~{maxEarnings.extraVideosPerMonth.toLocaleString()} more videos/mo at ${EARNINGS_ASSUMPTIONS.payPerVideo} each. Not including view bonuses.
             </p>
           </motion.div>
         </motion.div>
@@ -1733,7 +1733,7 @@ export default function LandingPage() {
             </h2>
             <p className="text-gray-500 text-sm md:text-base leading-relaxed mb-8">
               Connect all your Instagram and TikTok accounts. Pick your video, write your caption,
-              choose the time — RippleUGC posts it automatically across every account you select. Drag
+              choose the time, and RippleUGC posts it automatically across every account you select. Drag
               and drop in the calendar to reschedule instantly. Posts publish through the platforms&apos;
               official APIs, so auto-posting <span className="font-medium text-gray-700">never affects your view count or reach</span>.
             </p>
@@ -1780,7 +1780,7 @@ export default function LandingPage() {
                 <label className="text-xs font-medium text-gray-500 flex items-center gap-1.5 mb-1.5">
                   <MessageSquare className="w-3 h-3" /> Script
                 </label>
-                <p className="text-[10px] text-gray-400 mb-1.5">Personal notes only — not included when posting</p>
+                <p className="text-[10px] text-gray-400 mb-1.5">Personal notes only, not included when posting</p>
                 <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
                   <p className="text-xs text-gray-400">Your talking points, script notes...</p>
                 </div>
@@ -1959,7 +1959,7 @@ export default function LandingPage() {
               Track <span className="font-display italic text-shimmer text-[1.12em]">every</span> dollar you earn
             </h2>
             <p className="text-gray-500 text-sm md:text-base leading-relaxed max-w-2xl mx-auto">
-              See exactly how much you&apos;ve made — per video, per campaign, per month. RippleUGC
+              See exactly how much you&apos;ve made: per video, per campaign, per month. RippleUGC
               automatically calculates base pay plus view-based bonuses, so you always know what
               you&apos;re owed.
             </p>
@@ -2076,8 +2076,8 @@ export default function LandingPage() {
               Your <span className="font-display italic text-shimmer text-[1.12em]">command center</span><br />at a glance
             </h2>
             <p className="text-gray-500 text-sm md:text-base leading-relaxed mb-8">
-              See exactly how many posts are scheduled, how many went live today, and flag any failures
-              — all from one dashboard. Real-time stats, recent activity, and actionable insights
+              See exactly how many posts are scheduled, how many went live today, and flag any failures,
+              all from one dashboard. Real-time stats, recent activity, and actionable insights
               without digging through menus.
             </p>
             <ul className="space-y-3">
@@ -2150,7 +2150,7 @@ export default function LandingPage() {
                       <div className="w-8 h-8 rounded-lg bg-blue-100 flex items-center justify-center text-xs font-bold text-blue-600">{i + 1}</div>
                       <div className="flex-1 min-w-0">
                         <p className="text-xs font-medium text-gray-900 truncate">{name}</p>
-                        <p className="text-[10px] text-gray-500">{["9:00 AM", "12:00 PM", "6:00 PM"][i]} — Auto-scheduled</p>
+                        <p className="text-[10px] text-gray-500">{["9:00 AM", "12:00 PM", "6:00 PM"][i]} · Auto-scheduled</p>
                       </div>
                       <Check className="w-4 h-4 text-emerald-500" />
                     </div>
@@ -2170,8 +2170,8 @@ export default function LandingPage() {
             </h2>
             <p className="text-gray-500 text-sm md:text-base leading-relaxed mb-8">
               Connect a Google Drive folder to any campaign. Every time you add a new video,
-              RippleUGC automatically detects it, uploads it, and schedules it across your accounts
-              — with smart time spacing based on your daily posting target.
+              RippleUGC automatically detects it, uploads it, and schedules it across your accounts,
+              with smart time spacing based on your daily posting target.
             </p>
             <ul className="space-y-3">
               {[
@@ -2554,7 +2554,7 @@ export default function LandingPage() {
             </span>
             <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-amber-50 border border-amber-200 text-amber-600 text-xs font-semibold">
               <Zap className="w-3 h-3" />
-              Early bird pricing — rates go up after launch
+              Early bird pricing: rates go up after launch
             </span>
             <EarlyBirdSpotsLeft variant="light" className="w-full" />
           </motion.div>
@@ -2629,7 +2629,7 @@ export default function LandingPage() {
                     </li>
                   ))}
                 </ul>
-                <p className="text-xs text-gray-400 mt-4 italic">Your plan when the trial ends — no action needed.</p>
+                <p className="text-xs text-gray-400 mt-4 italic">Your plan when the trial ends, no action needed.</p>
               </div>
             </div>
           </motion.div>
@@ -2773,7 +2773,7 @@ export default function LandingPage() {
                 <Building2 className="w-3 h-3" />
                 FOR BRANDS
               </div>
-              <h3 className="font-display text-3xl text-gray-900">Brand — Custom Pricing</h3>
+              <h3 className="font-display text-3xl text-gray-900">Brand: Custom Pricing</h3>
               <p className="text-sm text-gray-500 mt-1 max-w-2xl">
                 Per-seat pricing for your team: campaign management, creator payments, content
                 approval, analytics dashboard, pay cycles, team management, leaderboards &amp;

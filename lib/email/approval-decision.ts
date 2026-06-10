@@ -141,7 +141,7 @@ export function buildApprovalDecisionEmail(
 
   const lead = content.automatic
     ? `Your post${inCampaign} was automatically rejected after the review window. It will not be published.`
-    : `Your post${inCampaign} was rejected${byName}. It will not be published — review the feedback below, update your video or caption, and re-queue it.`;
+    : `Your post${inCampaign} was rejected${byName}. It will not be published. Review the feedback below, update your video or caption, and re-queue it.`;
   return {
     subject: "Your post needs changes",
     html: emailShell(

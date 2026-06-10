@@ -149,7 +149,7 @@ export function TrendingFormatsSection({
               Trending <em>formats</em>
             </>
           }
-          description="Content formats and hooks that are working right now — each with example videos to model."
+          description="Content formats and hooks that are working right now, each with example videos to model."
         />
         {/* Recency window filter — filters formats by how recently their
             example videos were posted. */}

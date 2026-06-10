@@ -21,7 +21,7 @@ function tierValue(f: PlanFeature, tier: "free" | "pro" | "max"): string | null 
   const v = f[tier];
   if (v === false) return null;
   if (v === true) return f.name;
-  return `${f.name} — ${v}`;
+  return `${f.name}: ${v}`;
 }
 
 export default function PricingPage() {
@@ -99,11 +99,11 @@ export default function PricingPage() {
           <div className="flex flex-wrap items-center justify-center gap-2 mb-4">
             <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-xs font-semibold">
               <Sparkles className="w-3 h-3" />
-              7-day free trial — full Max access, no card required
+              7-day free trial: full Max access, no card required
             </div>
             <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-amber-500/10 border border-amber-500/20 text-amber-600 dark:text-amber-400 text-xs font-semibold">
               <Zap className="w-3 h-3" />
-              Early bird pricing — lock in these rates before they go up
+              Early bird pricing: lock in these rates before they go up
             </div>
             <EarlyBirdSpotsLeft variant="themed" className="w-full" />
           </div>

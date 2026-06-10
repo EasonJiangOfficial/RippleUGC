@@ -83,7 +83,7 @@ export async function GET(req: NextRequest) {
     return redirectWithFlag(
       req,
       "error",
-      "OAuth state mismatch — please restart the PayPal connection from your brand account",
+      "OAuth state mismatch, please restart the PayPal connection from your brand account",
     );
   }
 

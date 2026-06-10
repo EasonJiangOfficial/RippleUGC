@@ -336,7 +336,7 @@ export function PostCalendar() {
     if (viewMode === "month") return format(currentDate, "MMMM yyyy");
     if (viewMode === "week") {
       const weekDays = getWeekDays(currentDate);
-      return `${format(weekDays[0], "MMM d")} – ${format(weekDays[6], "MMM d, yyyy")}`;
+      return `${format(weekDays[0], "MMM d")} to ${format(weekDays[6], "MMM d, yyyy")}`;
     }
     return format(currentDate, "EEEE, MMMM d, yyyy");
   };
@@ -577,7 +577,7 @@ export function PostCalendar() {
                                 e.stopPropagation();
                                 router.push(`/posts/${p.id}`);
                               }}
-                              title={`${p.status} · ${time} — ${label}`}
+                              title={`${p.status} · ${time} · ${label}`}
                               className={`group w-full rounded-md border px-1.5 py-0.5 text-[10px] leading-tight truncate text-left transition-all ${colorClass} ${
                                 p.status === "SCHEDULED"
                                   ? "cursor-grab active:cursor-grabbing hover:scale-[1.02]"

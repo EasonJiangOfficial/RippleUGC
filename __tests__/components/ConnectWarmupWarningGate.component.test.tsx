@@ -56,7 +56,7 @@ function Harness({
   );
 }
 
-const CONFIRM = "I understand — continue";
+const CONFIRM = "I understand, continue";
 
 describe("connect warmup warning gate", () => {
   beforeEach(() => {
@@ -143,7 +143,7 @@ describe("connect warmup warning gate", () => {
 
     const dialog = screen.getByRole("dialog");
     // Copy references the specific platform, not a generic fallback.
-    expect(within(dialog).getByText(/your YouTube/i)).toBeInTheDocument();
+    expect(within(dialog).getByText(/YouTube account/i)).toBeInTheDocument();
   });
 });
 

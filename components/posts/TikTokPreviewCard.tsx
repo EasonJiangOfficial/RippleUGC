@@ -52,7 +52,7 @@ function StyledCaption({ text }: { text: string }) {
   if (!text) {
     return (
       <span className="text-themed-dim italic">
-        (no caption — your video will publish without a description)
+        (no caption: your video will publish without a description)
       </span>
     );
   }

@@ -75,7 +75,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error:
-          "Downgrades aren't available via checkout — manage your plan in billing.",
+          "Downgrades aren't available via checkout. Manage your plan in billing.",
       },
       { status: 409 },
     );
@@ -98,7 +98,7 @@ export async function POST(req: NextRequest) {
       context: { tier: parsed.data.tier, interval: parsed.data.interval },
     });
     return NextResponse.json(
-      { error: "Billing isn't configured yet — please contact support." },
+      { error: "Billing isn't configured yet. Please contact support." },
       { status: 503 },
     );
   }

@@ -419,7 +419,7 @@ describe("BrandVideoMatchingSection — read-only impersonation", () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByText(/add youtube/i)).not.toBeInTheDocument();
     expect(
-      screen.getByText(/read-only — exit the view-as session/i),
+      screen.getByText(/read-only: exit the view-as session/i),
     ).toBeInTheDocument();
 
     // Unmatched tab: cards inert, no submit button.

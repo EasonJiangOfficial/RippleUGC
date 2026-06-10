@@ -78,7 +78,7 @@ export function EarlyBirdSpotsLeft({
   return (
     <p className={`text-xs font-medium ${tone} ${className}`}>
       {soldOut ? (
-        <>Early-bird spots are gone — current pricing still locked for existing users</>
+        <>Early-bird spots are gone. Current pricing still locked for existing users</>
       ) : (
         <>
           Only <span className="font-bold">{spots.remaining}</span> of{" "}

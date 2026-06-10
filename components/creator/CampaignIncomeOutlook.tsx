@@ -76,7 +76,7 @@ export function CampaignIncomeOutlook({ campaignId }: { campaignId: string }) {
     <div className="mt-6 bg-black/[0.03] dark:bg-white/[0.03] border border-themed rounded-xl p-4">
       <div className="flex items-center justify-between mb-3">
         <h3 className="text-xs text-themed-dim uppercase tracking-wider">
-          Income outlook — this month
+          Income outlook: this month
         </h3>
         <span className="text-[10px] uppercase tracking-wider text-themed-dim border border-themed rounded-md px-1.5 py-0.5">
           Display only
@@ -91,7 +91,7 @@ export function CampaignIncomeOutlook({ campaignId }: { campaignId: string }) {
           <div className="rounded-lg surface-secondary border border-themed p-3">
             <p className="text-xs text-themed-dim mb-1">Current</p>
             <p className="text-lg font-bold text-emerald-400 tabular-nums">
-              {data ? fmtMoney(data.current) : "—"}
+              {data ? fmtMoney(data.current) : "-"}
             </p>
             <p className="text-[11px] text-themed-dim mt-0.5">Earned so far</p>
           </div>
@@ -100,7 +100,7 @@ export function CampaignIncomeOutlook({ campaignId }: { campaignId: string }) {
           <div className="rounded-lg surface-secondary border border-themed p-3">
             <p className="text-xs text-themed-dim mb-1">Projected</p>
             <p className="text-lg font-bold text-blue-400 tabular-nums">
-              {line ? fmtMoney(line.projected) : "—"}
+              {line ? fmtMoney(line.projected) : "-"}
             </p>
             <p className="text-[11px] text-themed-dim mt-0.5">
               {line

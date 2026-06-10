@@ -209,7 +209,7 @@ export async function reconcileDowngrade(
     return {
       ok: false,
       error:
-        "You're within your plan's campaign limit — there's nothing to reconcile.",
+        "You're within your plan's campaign limit, so there's nothing to reconcile.",
     };
   }
 

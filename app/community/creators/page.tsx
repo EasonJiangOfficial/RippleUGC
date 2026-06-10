@@ -248,7 +248,7 @@ export default function CommunityCreatorsPage() {
             </h2>
             <p className="text-sm text-themed-muted max-w-md">
               Creators with a campaign under this community appear here
-              automatically — no approval needed.
+              automatically, no approval needed.
             </p>
           </div>
         ) : (
@@ -313,7 +313,7 @@ export default function CommunityCreatorsPage() {
                           ))}
                         </div>
                       ) : (
-                        <span className="text-themed-dim">—</span>
+                        <span className="text-themed-dim">-</span>
                       )}
                     </td>
                     <td className="px-4 py-3 text-sm text-themed-muted">

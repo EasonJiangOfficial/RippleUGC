@@ -20,7 +20,7 @@ export default function PortfolioMakerLanding() {
         <p className="mx-auto mt-5 max-w-xl text-lg text-[var(--glass-text-muted)]">
           Showcase your niches, handles, viral videos, metrics, and brand work
           on a bespoke website at your own subdomain. No design skills, no
-          login — just fill the form.
+          login. Just fill the form.
         </p>
         <div className="mt-8 flex flex-col items-center gap-3">
           <Link
@@ -39,7 +39,7 @@ export default function PortfolioMakerLanding() {
         <Feature
           icon={<Zap className="h-5 w-5" />}
           title="Generated for you"
-          body="An AI designer builds a custom site from your brief — your vibe, your colors, your story."
+          body="An AI designer builds a custom site from your brief: your vibe, your colors, your story."
         />
         <Feature
           icon={<Globe className="h-5 w-5" />}
@@ -49,7 +49,7 @@ export default function PortfolioMakerLanding() {
         <Feature
           icon={<Check className="h-5 w-5" />}
           title="Pay only if you love it"
-          body="Preview free for 3 days. One $50 payment keeps it online permanently — no subscription."
+          body="Preview free for 3 days. One $50 payment keeps it online permanently, no subscription."
         />
       </div>
 

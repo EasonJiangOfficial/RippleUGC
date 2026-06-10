@@ -147,12 +147,12 @@ function parseAsUrl(input: string): ParseResult | null {
     // Match the legacy post/reel detection first for a clearer message.
     if (first === "reel" || first === "p" || first === "tv" || first === "reels" || first === "stories") {
       return {
-        error: "Instagram post/reel URL doesn't include the creator's handle — paste the profile URL or the creator's @handle instead",
+        error: "Instagram post/reel URL doesn't include the creator's handle. Paste the profile URL or the creator's @handle instead",
       };
     }
     if (IG_RESERVED.has(first)) {
       return {
-        error: `Instagram URL points to "/${first}" — that's a reserved page, not a profile`,
+        error: `Instagram URL points to "/${first}": that's a reserved page, not a profile`,
       };
     }
     const handle = normalizeHandle(first);
@@ -177,7 +177,7 @@ function parseAsUrl(input: string): ParseResult | null {
       return { platform: "TIKTOK", handle };
     }
     return {
-      error: "TikTok URL doesn't include @handle — paste the profile URL (tiktok.com/@username) or the @handle directly",
+      error: "TikTok URL doesn't include @handle. Paste the profile URL (tiktok.com/@username) or the @handle directly",
     };
   }
 
@@ -211,17 +211,17 @@ function parseAsUrl(input: string): ParseResult | null {
     }
     if (firstLc === "channel") {
       return {
-        error: "YouTube /channel/UCxxx URLs are channel IDs — paste the @handle URL instead",
+        error: "YouTube /channel/UCxxx URLs are channel IDs. Paste the @handle URL instead",
       };
     }
     if (firstLc === "watch" || firstLc === "shorts" || firstLc === "v") {
       return {
-        error: "YouTube video URL doesn't include the channel handle — paste the channel @handle instead",
+        error: "YouTube video URL doesn't include the channel handle. Paste the channel @handle instead",
       };
     }
     if (YOUTUBE_RESERVED.has(firstLc)) {
       return {
-        error: `YouTube URL points to "/${first}" — that's a reserved page, not a channel`,
+        error: `YouTube URL points to "/${first}": that's a reserved page, not a channel`,
       };
     }
     return { error: `Unsupported YouTube URL shape: /${first}` };
@@ -231,11 +231,11 @@ function parseAsUrl(input: string): ParseResult | null {
   // handle (codex-review-P1).
   if (host === "youtu.be") {
     return {
-      error: "youtu.be links are video shortlinks — they don't include the channel handle. Paste the youtube.com/@handle URL instead.",
+      error: "youtu.be links are video shortlinks. They don't include the channel handle. Paste the youtube.com/@handle URL instead.",
     };
   }
 
-  return { error: `Unsupported host "${host}" — paste an instagram.com, tiktok.com, or youtube.com URL` };
+  return { error: `Unsupported host "${host}". Paste an instagram.com, tiktok.com, or youtube.com URL` };
 }
 
 /**

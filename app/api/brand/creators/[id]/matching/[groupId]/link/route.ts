@@ -150,7 +150,7 @@ export async function POST(req: NextRequest, { params }: Params) {
     return NextResponse.json(
       {
         error:
-          "One or more posts are marked irrelevant — undo the flag before matching",
+          "One or more posts are marked irrelevant. Undo the flag before matching",
       },
       { status: 400 },
     );
@@ -165,7 +165,7 @@ export async function POST(req: NextRequest, { params }: Params) {
     return NextResponse.json(
       {
         error:
-          "One or more posts are marked irrelevant — undo the flag before matching",
+          "One or more posts are marked irrelevant. Undo the flag before matching",
       },
       { status: 400 },
     );
@@ -189,7 +189,7 @@ export async function POST(req: NextRequest, { params }: Params) {
     return NextResponse.json(
       {
         error:
-          "This group already has a post from that platform — one post per platform",
+          "This group already has a post from that platform. One post per platform",
       },
       { status: 409 },
     );
@@ -244,7 +244,7 @@ export async function POST(req: NextRequest, { params }: Params) {
       });
       if (flagged.length > 0) {
         throw new FlaggedConflict(
-          "One or more posts are marked irrelevant — undo the flag before matching",
+          "One or more posts are marked irrelevant. Undo the flag before matching",
         );
       }
       // Re-check: post not claimed elsewhere since the snapshot.
@@ -262,7 +262,7 @@ export async function POST(req: NextRequest, { params }: Params) {
         )
       ) {
         throw new LinkConflict(
-          "This group already has a post from that platform — one post per platform",
+          "This group already has a post from that platform. One post per platform",
         );
       }
       if (currentLinks.length >= 4) {

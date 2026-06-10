@@ -50,7 +50,7 @@ export function ConnectWarmupWarningModal({
   onConfirm,
   platformLabel = "account",
 }: ConnectWarmupWarningModalProps) {
-  const label = platformLabel === "account" ? "this account" : `your ${platformLabel}`;
+  const label = platformLabel === "account" ? "account" : `${platformLabel} account`;
 
   return (
     <Modal isOpen={isOpen} onClose={onCancel} title="Connect a warmed-up account">
@@ -60,9 +60,10 @@ export function ConnectWarmupWarningModal({
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-400" />
           <p className="text-sm text-themed">
             Only connect a{" "}
-            <span className="font-semibold text-amber-300">warmed-up</span>{" "}
+            <span className="font-bold text-amber-800 dark:text-amber-300">warmed-up</span>{" "}
             account. Connecting a brand-new or inactive {label} to autoposting
-            risks a platform <span className="font-semibold text-red-300">suspension or ban</span>.
+            risks a platform{" "}
+            <span className="font-bold text-red-700 dark:text-red-300">suspension or ban</span>.
           </p>
         </div>
 
@@ -72,7 +73,7 @@ export function ConnectWarmupWarningModal({
             <Flame className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
             <span>
               Already has a few{" "}
-              <span className="font-medium text-themed">thousand views</span> —
+              <span className="font-medium text-themed">thousand views</span>, so
               the platform sees it as a real, active account.
             </span>
           </li>
@@ -81,7 +82,7 @@ export function ConnectWarmupWarningModal({
             <span>
               Already has{" "}
               <span className="font-medium text-themed">multiple videos</span>{" "}
-              posted by hand — not an empty or day-old profile.
+              posted by hand, not an empty or day-old profile.
             </span>
           </li>
           <li className="flex items-start gap-3">
@@ -105,7 +106,7 @@ export function ConnectWarmupWarningModal({
             className="w-full sm:w-auto"
             allowDuringImpersonation={false}
           >
-            I understand — continue
+            I understand, continue
           </Button>
         </div>
       </div>

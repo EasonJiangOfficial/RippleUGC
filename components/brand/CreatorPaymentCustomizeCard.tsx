@@ -66,7 +66,7 @@ interface OverrideResponse {
 }
 
 function fmtMoney(n: number | null): string {
-  if (n === null) return "—";
+  if (n === null) return "-";
   return n.toLocaleString("en-US", { style: "currency", currency: "USD" });
 }
 
@@ -365,7 +365,7 @@ export function CreatorPaymentCustomizeCard({
       seed(fresh);
       toast.success(
         fresh.override
-          ? "Custom payment saved — applies to videos synced from now on"
+          ? "Custom payment saved. Applies to videos synced from now on"
           : "Creator now uses the campaign defaults",
       );
     } catch (err) {
@@ -417,7 +417,7 @@ export function CreatorPaymentCustomizeCard({
         <Info className="h-3.5 w-3.5 mt-0.5 shrink-0" />
         <span>
           Customize what THIS creator earns without changing the campaign.
-          Changes apply to videos synced from now on — already-tracked videos
+          Changes apply to videos synced from now on. Already-tracked videos
           keep their locked rate.
         </span>
       </p>

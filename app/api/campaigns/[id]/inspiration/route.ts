@@ -96,7 +96,7 @@ export async function POST(req: NextRequest, { params }: Params) {
   });
   if (!rl.allowed) {
     return NextResponse.json(
-      { error: "Too many inspiration sources added recently — try again later." },
+      { error: "Too many inspiration sources added recently. Try again later." },
       { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } },
     );
   }

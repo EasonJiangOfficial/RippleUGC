@@ -318,7 +318,7 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
       return NextResponse.json(
         {
           error:
-            "Cannot delete campaign — a post is being published right now. Wait for it to finish, then try again.",
+            "Cannot delete campaign: a post is being published right now. Wait for it to finish, then try again.",
         },
         { status: 409 },
       );

@@ -271,7 +271,7 @@ export async function fetchSingleVideo(
   const parsed = parseVideoUrl(rawUrl);
   if (!parsed) {
     throw new Error(
-      "Unrecognized video URL — paste a TikTok, Instagram, or YouTube link",
+      "Unrecognized video URL. Paste a TikTok, Instagram, or YouTube link",
     );
   }
 

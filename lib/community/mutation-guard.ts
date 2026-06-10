@@ -46,7 +46,7 @@ export function assertNotImpersonatingMutation(
   }
 
   return NextResponse.json(
-    { error: "Read-only session — action blocked while viewing as a member" },
+    { error: "Read-only session: action blocked while viewing as a member" },
     { status: 403 },
   );
 }

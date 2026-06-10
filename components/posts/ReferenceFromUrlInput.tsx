@@ -88,7 +88,7 @@ export function ReferenceFromUrlInput({
           /* non-JSON body — keep default */
         }
         if (res.status === 403) {
-          msg = "Reference videos are a Pro feature — upgrade to enable.";
+          msg = "Reference videos are a Pro feature. Upgrade to enable.";
         }
         setError(msg);
         return;
@@ -99,7 +99,7 @@ export function ReferenceFromUrlInput({
         referenceVideoSnapshot?: unknown;
       };
       if (!body.referenceVideoType || !body.referenceVideoId) {
-        setError("Server returned an incomplete reference — try again.");
+        setError("Server returned an incomplete reference. Try again.");
         return;
       }
       onAttached({

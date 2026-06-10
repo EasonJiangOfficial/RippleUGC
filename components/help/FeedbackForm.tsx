@@ -199,7 +199,7 @@ export function FeedbackForm({ onSwitchToHelp }: FeedbackFormProps) {
         onChange={(e) => setMessage(e.target.value)}
         placeholder={
           category === "BUG"
-            ? "Describe the bug — what happened and what you expected..."
+            ? "Describe the bug: what happened and what you expected..."
             : category === "FEATURE_REQUEST"
               ? "What feature would you like to see?"
               : category === "USABILITY"

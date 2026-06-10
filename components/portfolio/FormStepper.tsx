@@ -62,7 +62,7 @@ const STEPS: {
     key: "viral",
     title: "Example UGC",
     subtitle:
-      "Screenshots of your best work — tag each one with the brand and view count.",
+      "Screenshots of your best work. Tag each one with the brand and view count.",
     Body: ViralStep,
   },
   {

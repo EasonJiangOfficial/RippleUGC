@@ -178,7 +178,7 @@ export function PostingCalendarSection({
               className="mb-3 flex flex-wrap items-center justify-center gap-2 rounded-lg border border-red-500/20 bg-red-500/5 px-3 py-2 text-center"
             >
               <span className="text-xs text-themed-muted">
-                Couldn&apos;t load {formatMonthHeading(navError.month)} —{" "}
+                Couldn&apos;t load {formatMonthHeading(navError.month)}:{" "}
                 {navError.message}
               </span>
               <button
