@@ -192,15 +192,27 @@ async function handleAccountEvent(
   // Pull the feed + run matching in the background so we ack PFM fast.
   after(async () => {
     try {
-      // Spend guardrail: PFM can redeliver account.updated repeatedly (token
-      // refresh, profile change), each previously force-draining the full
-      // feed. Share the 30-min per-account throttle with reconcile + drop
-      // `force` so redeliveries can't re-drain. Fails open if Redis is down.
-      const throttle = await checkRateLimit(`pfm-feed-sync:${account.id}`, {
-        maxRequests: 1,
-        windowSec: 30 * 60,
+      // Initial-sync guarantee: an account with ZERO synced posts always gets
+      // a sync attempt. This webhook commonly fires seconds after connect —
+      // before PFM has ingested the account's feed — so the first sync can
+      // legitimately land empty; it must not consume the throttle slot and
+      // starve the connect-callback/reconcile retries for 30 minutes.
+      const hasHistory = await prisma.platformPost.findFirst({
+        where: { connectedAccountId: account.id },
+        select: { id: true },
       });
-      if (throttle.allowed) {
+      // Spend guardrail (history-bearing accounts only): PFM can redeliver
+      // account.updated repeatedly (token refresh, profile change), each
+      // previously force-draining the full feed. Share the 30-min per-account
+      // throttle with reconcile + drop `force` so redeliveries can't
+      // re-drain. Fails open if Redis is down.
+      const throttle = hasHistory
+        ? await checkRateLimit(`pfm-feed-sync:${account.id}`, {
+            maxRequests: 1,
+            windowSec: 30 * 60,
+          })
+        : null;
+      if (!hasHistory || throttle?.allowed) {
         await postForMeProvider.syncPosts(account, {});
       }
     } catch (err) {

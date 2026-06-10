@@ -22,12 +22,16 @@ import { NextRequest } from "next/server";
 const mockUserFindUnique = vi.fn();
 const mockAccountUpsert = vi.fn();
 const mockAccountUpdateMany = vi.fn();
+const mockPlatformPostFindFirst = vi.fn();
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     user: { findUnique: (...a: unknown[]) => mockUserFindUnique(...a) },
     connectedAccount: {
       upsert: (...a: unknown[]) => mockAccountUpsert(...a),
       updateMany: (...a: unknown[]) => mockAccountUpdateMany(...a),
+    },
+    platformPost: {
+      findFirst: (...a: unknown[]) => mockPlatformPostFindFirst(...a),
     },
   },
 }));
@@ -47,8 +51,9 @@ vi.mock("@/lib/providers/post-for-me", () => ({
   postForMeProvider: { syncPosts: (...a: unknown[]) => mockSyncPosts(...a) },
 }));
 
+const mockCheckRateLimit = vi.fn();
 vi.mock("@/lib/rate-limit", () => ({
-  checkRateLimit: vi.fn(async () => ({ allowed: true })),
+  checkRateLimit: (...a: unknown[]) => mockCheckRateLimit(...a),
 }));
 
 // `after()` requires a Next.js request scope — run callbacks inline so the
@@ -92,6 +97,9 @@ beforeEach(() => {
     platform: "FACEBOOK",
   });
   mockAccountUpdateMany.mockResolvedValue({ count: 1 });
+  // Default: freshly-connected account with no synced history yet.
+  mockPlatformPostFindFirst.mockResolvedValue(null);
+  mockCheckRateLimit.mockResolvedValue({ allowed: true });
   mockSyncPosts.mockResolvedValue({ synced: 0, errors: 0 });
   mockMatchQueueAdd.mockResolvedValue(undefined);
 });
@@ -161,6 +169,71 @@ describe("PFM webhook — Facebook account created", () => {
       { userId: "user-1" },
       { jobId: "match-user-1" },
     );
+  });
+});
+
+describe("PFM webhook — initial-sync throttle bypass", () => {
+  const createdEvent = {
+    event_type: "social.account.created",
+    data: {
+      id: "sa_fb_123",
+      platform: "facebook",
+      username: "My Page",
+      user_id: "fbpage_999",
+      external_id: "user-1",
+      status: "connected" as const,
+    },
+  };
+
+  it("syncs a ZERO-history account even when the 30-min throttle is exhausted", async () => {
+    // The connect-time race: this webhook fires seconds after connect and
+    // another path already consumed the throttle slot. An account with no
+    // synced posts must still get its initial full-history sync.
+    mockPlatformPostFindFirst.mockResolvedValue(null);
+    mockCheckRateLimit.mockResolvedValue({ allowed: false });
+
+    await POST(makeRequest(createdEvent));
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(mockSyncPosts).toHaveBeenCalledTimes(1);
+    // Zero-history accounts skip the throttle check entirely, so the slot
+    // is not consumed by an attempt that may land before PFM has ingested
+    // the feed.
+    expect(mockCheckRateLimit).not.toHaveBeenCalled();
+  });
+
+  it("respects the throttle for an account that already has synced history", async () => {
+    mockPlatformPostFindFirst.mockResolvedValue({ id: "pp-1" });
+    mockCheckRateLimit.mockResolvedValue({ allowed: false });
+
+    await POST(makeRequest(createdEvent));
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(mockCheckRateLimit).toHaveBeenCalledTimes(1);
+    expect(mockSyncPosts).not.toHaveBeenCalled();
+    // The match enqueue still runs even when the sync is throttled.
+    expect(mockMatchQueueAdd).toHaveBeenCalledTimes(1);
+  });
+
+  it("syncs a history-bearing account when the throttle allows it", async () => {
+    mockPlatformPostFindFirst.mockResolvedValue({ id: "pp-1" });
+    mockCheckRateLimit.mockResolvedValue({ allowed: true });
+
+    await POST(makeRequest(createdEvent));
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(mockSyncPosts).toHaveBeenCalledTimes(1);
+  });
+
+  it("a sync failure neither breaks the webhook ack nor the match enqueue", async () => {
+    mockPlatformPostFindFirst.mockResolvedValue(null);
+    mockSyncPosts.mockRejectedValue(new Error("PFM feed 500"));
+
+    const res = await POST(makeRequest(createdEvent));
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(res.status).toBe(200);
+    expect(mockMatchQueueAdd).toHaveBeenCalledTimes(1);
   });
 });
 

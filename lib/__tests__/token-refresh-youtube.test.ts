@@ -34,6 +34,7 @@ vi.mock("@/lib/prisma", () => ({
     connectedAccount: {
       update: vi.fn(),
       findMany: vi.fn(),
+      findUnique: vi.fn(),
     },
     user: {
       findUnique: vi.fn(),
@@ -52,10 +53,15 @@ vi.mock("@/lib/notifications", () => ({
 
 import axios from "axios";
 import { prisma } from "@/lib/prisma";
-import { refreshYouTubeToken, refreshAccountToken } from "@/lib/token-refresh";
+import {
+  refreshYouTubeToken,
+  refreshAccountToken,
+  ensureFreshAccountToken,
+} from "@/lib/token-refresh";
 
 const mockPost = vi.mocked(axios.post);
 const mockUpdate = vi.mocked(prisma.connectedAccount.update);
+const mockFindUnique = vi.mocked(prisma.connectedAccount.findUnique);
 
 // ─── Factory helpers ──────────────────────────────────────────────────────────
 
@@ -242,5 +248,69 @@ describe("refreshAccountToken() — platform dispatcher", () => {
     expect(url).toContain("graph.instagram.com");
     expect(url).toContain("refresh_access_token");
     expect(opts.params.grant_type).toBe("ig_refresh_token");
+  });
+});
+
+// ─── ensureFreshAccountToken ──────────────────────────────────────────────────
+
+describe("ensureFreshAccountToken()", () => {
+  it("passes a POST_FOR_ME account straight through (PFM refreshes upstream)", async () => {
+    const account = makeAccount({
+      provider: "POST_FOR_ME",
+      tokenExpiresAt: null,
+    });
+
+    const out = await ensureFreshAccountToken(account);
+
+    expect(out).toBe(account);
+    expect(mockPost).not.toHaveBeenCalled();
+    expect(mockFindUnique).not.toHaveBeenCalled();
+  });
+
+  it("returns the account unchanged when the token is still fresh", async () => {
+    const account = makeAccount({
+      provider: "YOUTUBE_DIRECT",
+      tokenExpiresAt: new Date(Date.now() + 30 * 60 * 1000),
+    });
+
+    const out = await ensureFreshAccountToken(account);
+
+    expect(out).toBe(account);
+    expect(mockPost).not.toHaveBeenCalled();
+  });
+
+  it("refreshes an EXPIRED direct token and returns the re-read row", async () => {
+    const stale = makeAccount({
+      provider: "YOUTUBE_DIRECT",
+      tokenExpiresAt: new Date(Date.now() - 60 * 1000),
+    });
+    const reread = makeAccount({
+      provider: "YOUTUBE_DIRECT",
+      accessToken: "enc:brand-new",
+    });
+    mockPost.mockResolvedValueOnce({
+      data: { access_token: "brand-new", expires_in: 3600 },
+    });
+    mockUpdate.mockResolvedValueOnce({} as ConnectedAccount);
+    mockFindUnique.mockResolvedValueOnce(reread);
+
+    const out = await ensureFreshAccountToken(stale);
+
+    expect(mockPost).toHaveBeenCalledTimes(1); // Google token endpoint hit
+    expect(out).toBe(reread);
+    // The input row is never mutated.
+    expect(stale.accessToken).toBe("enc:old-access-token");
+  });
+
+  it("propagates a refresh failure so callers can surface reconnect", async () => {
+    const stale = makeAccount({
+      provider: "YOUTUBE_DIRECT",
+      tokenExpiresAt: new Date(Date.now() - 60 * 1000),
+    });
+    mockPost.mockRejectedValueOnce(new Error("invalid_grant"));
+
+    await expect(ensureFreshAccountToken(stale)).rejects.toThrow(
+      "invalid_grant",
+    );
   });
 });

@@ -7,6 +7,19 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { syncPostsForAccount } from "@/lib/providers";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { ensureFreshAccountToken } from "@/lib/token-refresh";
+
+// Every platform a ConnectedAccount can hold. This route used to 400 on
+// anything that wasn't INSTAGRAM/TIKTOK, which left YouTube + Facebook
+// accounts with NO manual re-sync path at all — a YouTube account whose
+// initial on-connect sync raced PFM's feed ingestion stayed at "0 posts"
+// forever because no surface could trigger a backfill.
+const SYNCABLE_PLATFORMS = [
+  "INSTAGRAM",
+  "TIKTOK",
+  "YOUTUBE",
+  "FACEBOOK",
+] as const;
 
 export async function POST(
   _req: NextRequest,
@@ -25,7 +38,9 @@ export async function POST(
     return NextResponse.json({ error: "Account not found" }, { status: 404 });
   }
 
-  if (account.platform !== "INSTAGRAM" && account.platform !== "TIKTOK") {
+  if (
+    !(SYNCABLE_PLATFORMS as readonly string[]).includes(account.platform)
+  ) {
     return NextResponse.json({ error: "Unsupported platform" }, { status: 400 });
   }
 
@@ -45,7 +60,11 @@ export async function POST(
   }
 
   try {
-    const result = await syncPostsForAccount(account);
+    // Direct-provider tokens can be stale (YouTube's expire after 1 hour) —
+    // refresh before syncing so a manual re-sync actually works. PFM
+    // accounts pass through unchanged.
+    const freshAccount = await ensureFreshAccountToken(account);
+    const result = await syncPostsForAccount(freshAccount);
     return NextResponse.json(result);
   } catch (err: unknown) {
     console.error(`[Sync API] Error syncing account ${id}:`, err);

@@ -292,18 +292,30 @@ export async function reconcilePfmAccounts(args: {
       await Promise.allSettled(
         accountsToSync.map(async (account) => {
           try {
-            // Spend guardrail: reconcile runs on EVERY /accounts + campaign
-            // page mount and used to force-drain every account's full PFM feed
-            // (up to ~40 paid GETs each) every time — cost scaled with page
-            // views. Throttle each account to at most one full sync per 30 min
-            // (fails open if Redis is down) and drop `force` so the sync uses
-            // the incremental path. Freshly-connected accounts have no prior
-            // throttle entry, so the first post-connect sync still runs.
-            const throttle = await checkRateLimit(
-              `pfm-feed-sync:${account.id}`,
-              { maxRequests: 1, windowSec: 30 * 60 },
-            );
-            if (!throttle.allowed) return;
+            // Initial-sync guarantee: an account with ZERO synced posts always
+            // gets a sync attempt, throttle or not. The PFM webhook fires
+            // seconds after connect — often BEFORE PFM has ingested the
+            // account's feed — and its (empty) sync used to consume the only
+            // throttle slot, starving the connect-callback + post-connect
+            // reconciles for 30 minutes. For platforms with no other refresh
+            // surface that froze the account at "0 posts" indefinitely.
+            const hasHistory = await prisma.platformPost.findFirst({
+              where: { connectedAccountId: account.id },
+              select: { id: true },
+            });
+            if (hasHistory) {
+              // Spend guardrail: reconcile runs on EVERY /accounts + campaign
+              // page mount and used to force-drain every account's full PFM
+              // feed (up to ~40 paid GETs each) every time — cost scaled with
+              // page views. Throttle each account to at most one full sync per
+              // 30 min (fails open if Redis is down) and drop `force` so the
+              // sync uses the incremental path.
+              const throttle = await checkRateLimit(
+                `pfm-feed-sync:${account.id}`,
+                { maxRequests: 1, windowSec: 30 * 60 },
+              );
+              if (!throttle.allowed) return;
+            }
             await postForMeProvider.syncPosts(account, {});
           } catch (err) {
             console.error(

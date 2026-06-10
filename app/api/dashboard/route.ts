@@ -18,6 +18,7 @@ import {
 import { sanitizeCpmTiers, type CpmTier } from "@/lib/pay-cpm";
 import { type ViewBonus } from "@/lib/pay-aggregate";
 import { syncPostsForAccount } from "@/lib/providers";
+import { ensureFreshAccountToken } from "@/lib/token-refresh";
 import { getSiteSettings } from "@/lib/site-settings";
 import { matchQueue } from "@/lib/queue";
 import { matchByCaption } from "@/lib/matching/caption-match";
@@ -477,12 +478,17 @@ export async function POST(_req: NextRequest) {
 
   for (const account of accounts) {
     try {
-      if (account.platform === "INSTAGRAM" || account.platform === "TIKTOK") {
-        const result = await syncPostsForAccount(account, {
-          viewFreezeDays: settings.viewFreezeDays,
-        });
-        totalSynced += result.synced;
-      }
+      // ALL platforms sync — the previous INSTAGRAM/TIKTOK filter meant the
+      // user-facing refresh never pulled YouTube or Facebook history, so
+      // those accounts' stats stayed frozen at whatever the one-shot
+      // on-connect sync landed (often zero). syncPostsForAccount routes by
+      // account.provider, so direct and POST_FOR_ME rows both work.
+      // Direct tokens are refreshed first (YouTube's expire after 1 hour).
+      const freshAccount = await ensureFreshAccountToken(account);
+      const result = await syncPostsForAccount(freshAccount, {
+        viewFreezeDays: settings.viewFreezeDays,
+      });
+      totalSynced += result.synced;
     } catch (err) {
       console.error(`[Dashboard Refresh] Error syncing account ${account.id}:`, err);
     }

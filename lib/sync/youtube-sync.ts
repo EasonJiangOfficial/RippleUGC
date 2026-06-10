@@ -15,6 +15,7 @@ import { differenceInDays } from "date-fns";
 
 const YT_SEARCH_URL = "https://www.googleapis.com/youtube/v3/search";
 const YT_VIDEOS_URL = "https://www.googleapis.com/youtube/v3/videos";
+const YT_CHANNELS_URL = "https://www.googleapis.com/youtube/v3/channels";
 const DEFAULT_VIEW_FREEZE_DAYS = 30;
 const MAX_RESULTS_PER_PAGE = 50;
 const VIDEOS_BATCH_SIZE = 50; // YouTube allows up to 50 ids per videos.list call
@@ -119,6 +120,53 @@ function pickThumbnailUrl(snippet: YouTubeSnippet | undefined): string | null {
 }
 
 /**
+ * Fetch the channel's public statistics and persist the platform-true total
+ * video count as ConnectedAccount.mediaCount.
+ *
+ * The accounts list shows `mediaCount ?? count(platformPosts)` as "N posts" —
+ * Instagram populates mediaCount via the profile sync and TikTok via its OAuth
+ * callback, but YouTube never set it, so a YouTube account showed the synced
+ * PlatformPost count (0 until the history sync lands) instead of the channel's
+ * real total. channels.list costs 1 quota unit, so this is cheap to run on
+ * every sync.
+ *
+ * Never throws — a stats failure must not fail the surrounding post sync.
+ */
+export async function syncYouTubeChannelStats(
+  connectedAccountId: string,
+  channelId: string,
+  accessToken: string,
+): Promise<void> {
+  try {
+    const res = await axios.get<{
+      items?: Array<{ statistics?: { videoCount?: string } }>;
+    }>(YT_CHANNELS_URL, {
+      params: { part: "statistics", id: channelId },
+      headers: { Authorization: `Bearer ${accessToken}` },
+      timeout: 15_000,
+    });
+
+    const videoCountRaw = res?.data?.items?.[0]?.statistics?.videoCount;
+    if (typeof videoCountRaw !== "string") return;
+    const videoCount = Number(videoCountRaw);
+    if (!Number.isFinite(videoCount) || videoCount < 0) return;
+
+    await prisma.connectedAccount.update({
+      where: { id: connectedAccountId },
+      data: { mediaCount: videoCount },
+    });
+    console.log(
+      `[YT Sync] Channel stats: mediaCount=${videoCount} for account ${connectedAccountId}`,
+    );
+  } catch (err) {
+    console.error(
+      `[YT Sync] Channel stats fetch failed for account ${connectedAccountId}:`,
+      err instanceof Error ? err.message : err,
+    );
+  }
+}
+
+/**
  * Full sync: fetch all videos, upsert into PlatformPost.
  */
 export async function syncYouTubePosts(
@@ -133,6 +181,9 @@ export async function syncYouTubePosts(
   console.log(`[YT Sync] Found ${videoIds.length} video ids on channel`);
 
   if (videoIds.length === 0) {
+    // Still record the platform-true video total (covers brand-new or
+    // fully-private channels showing an honest 0 rather than null).
+    await syncYouTubeChannelStats(connectedAccountId, channelId, accessToken);
     return { synced: 0, errors: 0 };
   }
 
@@ -187,6 +238,10 @@ export async function syncYouTubePosts(
       errors++;
     }
   }
+
+  // Keep the accounts-list "N posts" platform-true (1 quota unit; never
+  // throws, so a stats hiccup can't fail an otherwise-successful sync).
+  await syncYouTubeChannelStats(connectedAccountId, channelId, accessToken);
 
   console.log(`[YT Sync] Complete: ${synced} synced, ${errors} errors`);
   return { synced, errors };
