@@ -1,7 +1,11 @@
 "use client";
 
 import { Instagram, Eye, Heart, MessageCircle, Link2 } from "lucide-react";
-import { TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
+import {
+  FacebookIcon,
+  TikTokIcon,
+  YouTubeIcon,
+} from "@/components/ui/PlatformIcon";
 import { timeAgo } from "@/lib/relative-time";
 
 function formatCount(n: number): string {
@@ -10,12 +14,12 @@ function formatCount(n: number): string {
   return String(n);
 }
 
-/** A unified video can span Instagram, TikTok, and YouTube — all 3. */
-type MatchPlatform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+/** A unified video can span Instagram, TikTok, YouTube and Facebook — all 4. */
+type MatchPlatform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK";
 
 /**
- * Platform icon for a unified-video post. Handles all 3 platforms — a
- * YouTube post must NOT fall through to the TikTok icon.
+ * Platform icon for a unified-video post. Handles all 4 platforms — a
+ * YouTube or Facebook post must NOT fall through to the TikTok icon.
  */
 function PlatformBadgeIcon({
   platform,
@@ -28,6 +32,8 @@ function PlatformBadgeIcon({
     return <Instagram className={`${className} text-blue-400`} />;
   if (platform === "YOUTUBE")
     return <YouTubeIcon className={`${className} text-red-500`} />;
+  if (platform === "FACEBOOK")
+    return <FacebookIcon className={`${className} text-[#1877F2]`} />;
   return <TikTokIcon className={className} />;
 }
 

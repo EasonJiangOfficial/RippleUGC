@@ -1,11 +1,11 @@
 /**
  * The platforms unified-video matching operates on.
  *
- * The Platform enum is wider than the matching feature: FACEBOOK exists for
- * account connect + posting (PR #278) but is deliberately NOT matchable —
- * UnifiedVideo groups stay Instagram / TikTok / YouTube ("max 3 posts, one
- * per platform"). Extending groups to 4 platforms is a documented follow-up,
- * not an accident a wider enum should be able to trigger.
+ * As of the Facebook-matching extension, all four content platforms are
+ * matchable: UnifiedVideo groups span Instagram / TikTok / YouTube / Facebook
+ * ("max 4 posts, one per platform"). FACEBOOK was previously connect/post
+ * only (PR #278) and deliberately rejected here; that documented follow-up
+ * has now landed.
  *
  * Every surface that ACCEPTS posts into a group must check this allowlist:
  *  - manual create/add-link routes (creator + brand) → explicit 400;
@@ -21,11 +21,12 @@ export const MATCHABLE_PLATFORMS = [
   "INSTAGRAM",
   "TIKTOK",
   "YOUTUBE",
+  "FACEBOOK",
 ] as const satisfies readonly Platform[];
 
 export type MatchablePlatform = (typeof MATCHABLE_PLATFORMS)[number];
 
-/** Whether `platform` is one of the three matchable platforms. */
+/** Whether `platform` is one of the four matchable platforms. */
 export function isMatchablePlatform(
   platform: Platform,
 ): platform is MatchablePlatform {
@@ -34,9 +35,10 @@ export function isMatchablePlatform(
 
 /**
  * Standard 400 message for a manual-match request that includes a post on a
- * non-matchable platform (e.g. FACEBOOK). The UI only offers the three
- * matchable platforms, but the API is the contract — fail closed, loudly.
+ * non-matchable platform (a future Platform enum value outside the four
+ * matchable ones). The UI only offers the matchable platforms, but the API
+ * is the contract — fail closed, loudly.
  */
 export function unsupportedMatchPlatformMessage(platform: Platform): string {
-  return `${platform} posts are not supported for matching — a unified video can only group Instagram, TikTok, and YouTube posts.`;
+  return `${platform} posts are not supported for matching — a unified video can only group Instagram, TikTok, YouTube, and Facebook posts.`;
 }

@@ -11,7 +11,11 @@ import {
   X,
   Plus,
 } from "lucide-react";
-import { TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
+import {
+  FacebookIcon,
+  TikTokIcon,
+  YouTubeIcon,
+} from "@/components/ui/PlatformIcon";
 import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
 import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
@@ -160,11 +164,17 @@ interface ManualMatchPanelProps {
 
 // ─── Platform display ───────────────────────────────────────────────────────
 
-const PLATFORM_ORDER: MatchPlatform[] = ["INSTAGRAM", "TIKTOK", "YOUTUBE"];
+const PLATFORM_ORDER: MatchPlatform[] = [
+  "INSTAGRAM",
+  "TIKTOK",
+  "YOUTUBE",
+  "FACEBOOK",
+];
 const PLATFORM_LABEL: Record<MatchPlatform, string> = {
   INSTAGRAM: "Instagram",
   TIKTOK: "TikTok",
   YOUTUBE: "YouTube",
+  FACEBOOK: "Facebook",
 };
 
 function PlatformIcon({
@@ -179,6 +189,9 @@ function PlatformIcon({
     return <Instagram className={`${className} text-pink-500 shrink-0`} />;
   if (p === "YOUTUBE")
     return <YouTubeIcon className={`${className} text-red-500 shrink-0`} />;
+  if (p === "FACEBOOK")
+    // Facebook brand blue — matches the accounts page tint.
+    return <FacebookIcon className={`${className} text-[#1877F2] shrink-0`} />;
   return <TikTokIcon className={`${className} shrink-0`} />;
 }
 
@@ -257,7 +270,7 @@ export function ManualMatchPanel({
   const [unmatchedPosts, setUnmatchedPosts] = useState<UnmatchedPost[]>([]);
   // The whole manual-selection state machine lives in `selection` — a draft
   // (one post per platform) plus the matches committed so far. Each match
-  // becomes ONE UnifiedVideo group of 2 OR 3 posts (never pairwise links).
+  // becomes ONE UnifiedVideo group of 2 TO 4 posts (never pairwise links).
   const [selection, setSelection] = useState<MatchSelection>(emptySelection);
   const [matching, setMatching] = useState(false);
 
@@ -392,7 +405,7 @@ export function ManualMatchPanel({
   }
 
   // ── Match selection logic ──
-  // All the selection rules (empty-slot add, 2→3 completion, already-filled
+  // All the selection rules (empty-slot add, 2→3→4 completion, already-filled
   // platform → commit + new draft, one-per-platform) live in the pure
   // `selectPost` state machine — see lib/matching/match-draft.ts.
   const lockedIds = committedPostIds(selection.committed);
@@ -455,7 +468,7 @@ export function ManualMatchPanel({
         const res = await fetch(endpoints.createUrl, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          // Send ALL post ids for this match (2 or 3) so the backend
+          // Send ALL post ids for this match (2 to 4) so the backend
           // creates a single group — never separate pairwise links.
           body: JSON.stringify({ platformPostIds: match.postIds }),
         });
@@ -510,10 +523,14 @@ export function ManualMatchPanel({
     INSTAGRAM: unmatchedPosts.filter((p) => p.platform === "INSTAGRAM"),
     TIKTOK: unmatchedPosts.filter((p) => p.platform === "TIKTOK"),
     YOUTUBE: unmatchedPosts.filter((p) => p.platform === "YOUTUBE"),
+    FACEBOOK: unmatchedPosts.filter((p) => p.platform === "FACEBOOK"),
   };
 
+  // max-w-4xl (was 3xl): the unmatched tab now lays out FOUR platform
+  // columns — the extra width keeps each column as wide as the old
+  // 3-column layout.
   return (
-    <SlideoutPanel open={open} onClose={onClose} title="Match Videos" width="max-w-3xl">
+    <SlideoutPanel open={open} onClose={onClose} title="Match Videos" width="max-w-4xl">
       {/* Tabs */}
       <div className="flex border-b border-themed mb-4">
         <button
@@ -658,8 +675,9 @@ function MatchedTab({
       </div>
       {sortedGroups.map((group, i) => {
         const c = MATCH_COLORS[i % MATCH_COLORS.length];
-        // Render every post in the group (1 IG + 1 TikTok + 1 YouTube at
-        // most), ordered consistently. A 3-platform video shows 3 cards.
+        // Render every post in the group (1 IG + 1 TikTok + 1 YouTube +
+        // 1 Facebook at most), ordered consistently. A 4-platform video
+        // shows 4 cards.
         const posts = [...group.platformPosts].sort(
           (a, b) =>
             PLATFORM_ORDER.indexOf(a.platform.toUpperCase() as MatchPlatform) -
@@ -1015,7 +1033,7 @@ function UnmatchedTab({
       <p className="text-xs text-themed-dim mb-4">
         {readOnly
           ? "Read-only — exit the View-as session to build matches."
-          : "Click cards to build a match — one video per platform (2 or 3 platforms). Click another card on a platform you already picked to finish that match and start the next one."}
+          : "Click cards to build a match — one video per platform (2 to 4 platforms). Click another card on a platform you already picked to finish that match and start the next one."}
       </p>
 
       {/* Committed matches summary */}
@@ -1103,7 +1121,7 @@ function UnmatchedTab({
       )}
 
       {/* One column per platform */}
-      <div className="grid grid-cols-3 gap-3 flex-1 min-h-0">
+      <div className="grid grid-cols-4 gap-3 flex-1 min-h-0">
         {PLATFORM_ORDER.map((platform) => {
           const posts = unmatchedByPlatform[platform];
           return (

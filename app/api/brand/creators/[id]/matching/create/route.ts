@@ -1,6 +1,6 @@
 /**
- * POST /api/brand/creators/[id]/matching/create — brand manually groups 2 or
- * 3 of a creator's platform posts into one UnifiedVideo (one per platform).
+ * POST /api/brand/creators/[id]/matching/create — brand manually groups 2 to
+ * 4 of a creator's platform posts into one UnifiedVideo (one per platform).
  *
  * Brand-side mirror of POST /api/unified-videos/create with BRAND authz:
  *  - caller must be the brand owner or a team manager (requireBrandSession);
@@ -11,7 +11,7 @@
  *
  * Because every post is required to be on the brand's single campaign, the
  * same-campaign group invariant holds by construction (and null campaignIds
- * can never group). The remaining invariants mirror the creator route: 2-3
+ * can never group). The remaining invariants mirror the creator route: 2-4
  * posts, one per platform, none already linked, transactional re-claim check
  * (409 on concurrent claims, never an opaque 500).
  *
@@ -36,12 +36,12 @@ import {
 } from "@/lib/matching/platforms";
 
 const schema = z.object({
-  // 2 or 3 posts — one per platform (IG / TikTok / YouTube). Duplicate
-  // ids are rejected so a post can't be linked to itself.
+  // 2 to 4 posts — one per platform (IG / TikTok / YouTube / Facebook).
+  // Duplicate ids are rejected so a post can't be linked to itself.
   platformPostIds: z
     .array(z.string().min(1))
     .min(2)
-    .max(3)
+    .max(4)
     .refine((ids) => new Set(ids).size === ids.length, {
       message: "Duplicate platform post ids",
     }),
@@ -123,12 +123,12 @@ export async function POST(req: NextRequest, { params }: Params) {
     }
   }
 
-  // Matching is an Instagram/TikTok/YouTube feature ("max 3 posts, one per
-  // platform"). A post on any other Platform enum value (e.g. FACEBOOK,
-  // which exists for publishing) is rejected with an explicit 400 instead of
-  // silently widening the group invariant — the UI only offers the three
-  // platforms, but the API is the contract. Runs AFTER the ownership 404s so
-  // it never leaks a foreign post's existence.
+  // Matching spans the four matchable platforms ("max 4 posts, one per
+  // platform"). A post on any future non-matchable Platform enum value is
+  // rejected with an explicit 400 instead of silently widening the group
+  // invariant — the UI only offers the matchable platforms, but the API is
+  // the contract. Runs AFTER the ownership 404s so it never leaks a foreign
+  // post's existence.
   const unsupported = posts.find((p) => !isMatchablePlatform(p.platform));
   if (unsupported) {
     return NextResponse.json(
@@ -190,8 +190,8 @@ export async function POST(req: NextRequest, { params }: Params) {
   // above and the write surfaces as a 409, not an opaque unique-constraint 500.
   //
   // Race safety: unlike the add-link route there is no existing group row to
-  // SELECT ... FOR UPDATE — the group is born here, its 2-3 posts are
-  // validated upfront (one per platform, max 3 by schema), so the only
+  // SELECT ... FOR UPDATE — the group is born here, its 2-4 posts are
+  // validated upfront (one per platform, max 4 by schema), so the only
   // contended resource is the post claim itself. That race is settled by the
   // UnifiedVideoLink.platformPostId unique constraint: the in-tx re-check
   // catches stragglers that committed BEFORE this transaction started, and a

@@ -11,10 +11,10 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-// FACEBOOK: the caption matcher is platform-agnostic by design — an external
-// Facebook post can caption-join a group under the existing caps (≤3 links,
-// one per platform). The dedicated FACEBOOK test below pins PR #278's
-// documented decision (no crash, no silent drop).
+// FACEBOOK: the caption matcher is platform-agnostic by design — a Facebook
+// post caption-joins a group under the same caps as every platform (≤4
+// links, one per platform). The dedicated FACEBOOK test below pins that FB
+// is a full group member (no crash, no silent drop).
 type Platform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK";
 
 interface PostSeed {
@@ -194,10 +194,10 @@ describe("matchByCaption — 3-way cross-platform grouping", () => {
     expect(store.groups[0].postIds.sort()).toEqual(["ig", "tt"]);
   });
 
-  it("groups an IG + Facebook pair on caption signal (FACEBOOK pin, PR #278)", async () => {
-    // The manual-match APIs reject FACEBOOK; the AUTO caption matcher stays
-    // platform-agnostic — an external FB post is handled without crashing
-    // and may join a group under the same caps as any platform.
+  it("groups an IG + Facebook pair on caption signal (FACEBOOK pin)", async () => {
+    // FACEBOOK is a full matchable platform (the manual-match APIs accept it
+    // too) — the caption matcher groups an FB post under the same caps as
+    // any platform.
     const t = new Date("2026-01-01T12:00:00Z");
     store.posts = [
       { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption: "weekly recipe drop episode four", postedAt: t },
@@ -303,7 +303,7 @@ describe("matchByCaption — 3-way cross-platform grouping", () => {
     await matchByCaption(store.userId);
 
     for (const g of store.groups) {
-      expect(g.postIds.length).toBeLessThanOrEqual(3);
+      expect(g.postIds.length).toBeLessThanOrEqual(4);
       // No group may contain two posts of the same platform.
       const platforms = g.postIds.map(
         (id) => store.posts.find((p) => p.id === id)!.platform,
@@ -328,6 +328,25 @@ describe("matchByCaption — 3-way cross-platform grouping", () => {
     expect(result.groupsCreated).toBe(1);
     expect(result.linksCreated).toBe(3);
     expect(store.groups[0].postIds.sort()).toEqual(["ig", "tt", "yt"]);
+  });
+
+  it("phase-2 merges disjoint groups into ONE 4-platform group (IG+TT ∪ YT+FB)", async () => {
+    // All four share a caption — pairing forms partial groups, and the
+    // phase-2 cross-group merge (combined platform count ≤ 4, raised from
+    // ≤ 3 with Facebook matching) must collapse them into a single
+    // 4-platform UnifiedVideo instead of leaving two 2-platform groups.
+    store.posts = [
+      { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption: "same words everywhere always", postedAt: new Date("2026-01-01T12:00:00Z") },
+      { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption: "same words everywhere always", postedAt: new Date("2026-01-01T20:00:00Z") },
+      { id: "yt", platform: "YOUTUBE", accountId: "a-yt", caption: "same words everywhere always", postedAt: new Date("2026-01-02T09:00:00Z") },
+      { id: "fb", platform: "FACEBOOK", accountId: "a-fb", caption: "same words everywhere always", postedAt: new Date("2026-01-02T15:00:00Z") },
+    ];
+
+    const result = await matchByCaption(store.userId);
+
+    expect(result.groupsCreated).toBe(1);
+    expect(result.linksCreated).toBe(4);
+    expect(store.groups[0].postIds.sort()).toEqual(["fb", "ig", "tt", "yt"]);
   });
 
   it("treats the time window as an OR signal — pairs captioned-differently posts within 10 min", async () => {

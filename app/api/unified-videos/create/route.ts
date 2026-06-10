@@ -1,7 +1,7 @@
 /**
  * POST /api/unified-videos/create — manually create a unified video group
- * from 2 or 3 platform posts, one per platform (Instagram / TikTok /
- * YouTube). A unified group holds at most one post per platform.
+ * from 2 to 4 platform posts, one per platform (Instagram / TikTok /
+ * YouTube / Facebook). A unified group holds at most one post per platform.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -14,12 +14,12 @@ import {
 } from "@/lib/matching/platforms";
 
 const schema = z.object({
-  // 2 or 3 posts — one per platform (IG / TikTok / YouTube). Duplicate
-  // ids are rejected so a post can't be linked to itself.
+  // 2 to 4 posts — one per platform (IG / TikTok / YouTube / Facebook).
+  // Duplicate ids are rejected so a post can't be linked to itself.
   platformPostIds: z
     .array(z.string().min(1))
     .min(2)
-    .max(3)
+    .max(4)
     .refine((ids) => new Set(ids).size === ids.length, {
       message: "Duplicate platform post ids",
     }),
@@ -87,14 +87,13 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // Matching is an Instagram/TikTok/YouTube feature ("max 3 posts, one per
-  // platform"). The Platform enum is wider (FACEBOOK posts exist for
-  // publishing) but groups never include the other platforms — reject them
-  // with an explicit 400 instead of silently widening the group invariant.
-  // The UI only offers the three platforms; the API is the contract.
-  // Runs AFTER the ownership 404s so it never leaks a foreign post's
-  // existence, and BEFORE the shape checks so the error names the real
-  // problem (the platform), not a side effect of it.
+  // Matching spans the four matchable platforms ("max 4 posts, one per
+  // platform"). A post on any future non-matchable Platform enum value is
+  // rejected with an explicit 400 instead of silently widening the group
+  // invariant — the UI only offers the matchable platforms, but the API is
+  // the contract. Runs AFTER the ownership 404s so it never leaks a foreign
+  // post's existence, and BEFORE the shape checks so the error names the
+  // real problem (the platform), not a side effect of it.
   const unsupported = posts.find((p) => !isMatchablePlatform(p.platform));
   if (unsupported) {
     return NextResponse.json(
@@ -103,8 +102,8 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // A unified group holds at most one post per platform — every post in
-  // the request must be on a distinct platform (IG / TikTok / YouTube).
+  // A unified group holds at most one post per platform — every post in the
+  // request must be on a distinct platform (IG / TikTok / YouTube / FB).
   const platforms = new Set(posts.map((p) => p.platform));
   if (platforms.size !== posts.length) {
     return NextResponse.json(
@@ -176,6 +175,16 @@ export async function POST(req: NextRequest) {
   let group;
   try {
     group = await prisma.$transaction(async (tx) => {
+      // Lock the candidate rows (sorted — stable order avoids deadlocks with
+      // a concurrent create over an overlapping set) so the flag propagation
+      // below serializes with the brand mark-irrelevant route, whose
+      // updateMany takes these same row locks. Without the lock, a mark
+      // could commit between the flag read and the group insert, leaving a
+      // mixed group. Mirrors the brand create route's locked re-check.
+      await tx.$queryRaw`
+        SELECT "id" FROM "PlatformPost"
+        WHERE "id" = ANY(${[...body.platformPostIds].sort()}) ORDER BY "id" FOR UPDATE
+      `;
       const claimed = await tx.unifiedVideoLink.findMany({
         where: { platformPostId: { in: body.platformPostIds } },
         select: { id: true },
@@ -200,7 +209,7 @@ export async function POST(req: NextRequest) {
           },
         });
       }
-      return tx.unifiedVideo.create({
+      const created = await tx.unifiedVideo.create({
         data: {
           userId,
           links: {
@@ -212,6 +221,34 @@ export async function POST(req: NextRequest) {
         },
         include: { links: true },
       });
+      // "Mark Irrelevant" propagation (brand lens): the flag is group-wide —
+      // if ANY of the grouped posts is flagged, the whole new group must be
+      // flagged, or its unflagged platforms keep counting in brand-scoped
+      // stats (mixed group). Creators can't SEE the flag, so unlike the brand
+      // matching routes (which 400 — the brand can undo first) we never block
+      // here: the clean members inherit the flag. The ORIGINAL stamp
+      // (earliest at/by) is preserved as the audit source.
+      const earliestFlag = await tx.platformPost.findFirst({
+        where: {
+          id: { in: body.platformPostIds },
+          markedIrrelevantAt: { not: null },
+        },
+        select: { markedIrrelevantAt: true, markedIrrelevantBy: true },
+        orderBy: { markedIrrelevantAt: "asc" },
+      });
+      if (earliestFlag) {
+        await tx.platformPost.updateMany({
+          where: {
+            id: { in: body.platformPostIds },
+            markedIrrelevantAt: null,
+          },
+          data: {
+            markedIrrelevantAt: earliestFlag.markedIrrelevantAt,
+            markedIrrelevantBy: earliestFlag.markedIrrelevantBy,
+          },
+        });
+      }
+      return created;
     });
   } catch (err) {
     if (err instanceof ConflictError) {

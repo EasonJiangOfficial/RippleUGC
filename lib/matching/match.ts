@@ -84,7 +84,7 @@ export async function matchByHash(userId: string): Promise<MatchResult> {
         continue;
       }
 
-      // Skip same platform — groups must be 1 IG + 1 TT
+      // Skip same platform — groups hold at most one post per platform
       if (
         a.platformPost.connectedAccount.platform ===
         b.platformPost.connectedAccount.platform
@@ -125,14 +125,46 @@ export async function matchByHash(userId: string): Promise<MatchResult> {
         continue;
       }
 
-      // Both in different groups → skip (merging would create 3+ links)
+      // Both already in DIFFERENT persisted groups → attempt a cross-group
+      // MERGE (the persisted-group analogue of caption-match phase-2's
+      // in-memory merge). Without this, hash pairing can strand two
+      // 2-platform groups for the same video (e.g. IG+TikTok and
+      // YouTube+Facebook) forever: the worker runs the hash matcher BEFORE
+      // the caption matcher, and caption phase-2 only sees unlinked posts,
+      // so nothing downstream ever reunifies the two halves.
       if (linkA && linkB) {
+        const keepGroupId = linkA.unifiedVideoId;
+        const mergeGroupId = linkB.unifiedVideoId;
+        const merged = await mergeGroupsUnderLock({
+          userId,
+          keepGroupId,
+          mergeGroupId,
+          pairPostIdKeep: a.platformPostId,
+          pairPostIdMerge: b.platformPostId,
+          excludedPairs,
+        });
+        if (merged) {
+          // Repoint every in-memory link that referenced the absorbed group
+          // so later pairs in this O(n²) scan see the new membership and hit
+          // the "already in the same group" branch instead of re-attempting
+          // a merge against a group row that no longer exists.
+          for (const h of hashes) {
+            const link = h.platformPost.unifiedVideoLink;
+            if (link && link.unifiedVideoId === mergeGroupId) {
+              h.platformPost.unifiedVideoLink = {
+                ...link,
+                unifiedVideoId: keepGroupId,
+              };
+            }
+          }
+          groupsMerged++;
+        }
         continue;
       }
 
       // One in a group, the other free → add the free post to that group,
-      // but only if (a) the group isn't already full (max 3 — one post per
-      // IG / TikTok / YouTube), (b) the free post's platform isn't already
+      // but only if (a) the group isn't already full (max 4 — one post per
+      // IG / TikTok / YouTube / FB), (b) the free post's platform isn't already
       // represented, and (c) the free post has no manual-unmatch exclusion
       // against ANY current member. Without the platform check a free IG
       // post could be added to a group that already has an IG post (e.g.
@@ -223,26 +255,178 @@ function pairKey(idA: string, idB: string): string {
   return idA < idB ? `${idA}:${idB}` : `${idB}:${idA}`;
 }
 
-/** Move all links from groupB into groupA and delete groupB. */
-async function mergeGroups(
-  keepGroupId: string,
-  mergeGroupId: string
-): Promise<void> {
-  await prisma.$transaction([
-    prisma.unifiedVideoLink.updateMany({
+/**
+ * Merge two PERSISTED UnifiedVideo groups when a hash pair lands on posts in
+ * two different groups — the persisted-group analogue of caption-match
+ * phase-2's in-memory merge. Returns true when the merge committed, false
+ * when any invariant vetoed it (the caller then leaves both groups alone).
+ *
+ * The merge is only legal when ALL of these hold — the same rules every
+ * matcher enforces, re-verified UNDER the row locks because membership may
+ * have changed between the matcher's snapshot read and the lock:
+ *   - both groups still exist and belong to `userId`,
+ *   - the hash-matched pair still sits in its respective group (if either
+ *     post was unlinked/moved concurrently, the hash evidence no longer
+ *     connects these two groups),
+ *   - NO link in either group is manualOverride — auto-matchers never modify
+ *     a manually-curated link, and a merge rewrites every link row of the
+ *     absorbed group while restructuring the surviving one, so a curated
+ *     link on EITHER side vetoes the whole merge (also keeps the outcome
+ *     independent of which side happens to survive),
+ *   - platform sets are disjoint and the union stays ≤ 4 (one post per
+ *     IG / TikTok / YouTube / Facebook),
+ *   - every member of BOTH groups shares ONE non-null campaign (a null
+ *     campaignId never merges — same rule as every matcher),
+ *   - no manual-unmatch MatchExclusion exists between any cross-group pair
+ *     (a merge co-groups every cross pair, including pairs never directly
+ *     hash-compared — an unmatched pair must never silently reunite).
+ *
+ * Locking: both UnifiedVideo rows are taken with SELECT ... FOR UPDATE in
+ * STABLE sorted-id order — the same discipline as the manual add-link and
+ * mark-irrelevant routes (single-group locks) and the brand create route
+ * (sorted candidate locks) — so concurrent merges, links and flag sweeps
+ * serialize instead of deadlocking.
+ *
+ * "Mark Irrelevant" union semantics: the flag is group-wide. If EITHER group
+ * has a flagged member, the EARLIEST stamp (markedIrrelevantAt/By) is
+ * propagated to all still-unflagged members of the merged group — the same
+ * propagation the manual link route performs. Already-flagged members keep
+ * their original stamp (stable audit trail).
+ */
+async function mergeGroupsUnderLock(params: {
+  userId: string;
+  keepGroupId: string;
+  mergeGroupId: string;
+  /** The hash-matched post that lives in the surviving group. */
+  pairPostIdKeep: string;
+  /** The hash-matched post that lives in the absorbed group. */
+  pairPostIdMerge: string;
+  excludedPairs: Set<string>;
+}): Promise<boolean> {
+  const {
+    userId,
+    keepGroupId,
+    mergeGroupId,
+    pairPostIdKeep,
+    pairPostIdMerge,
+    excludedPairs,
+  } = params;
+
+  return prisma.$transaction(async (tx) => {
+    // Lock BOTH group rows in sorted-id order (deadlock-free against a
+    // concurrent merge locking the same two groups in the opposite roles,
+    // and against the single-group locks of the add-link / mark-irrelevant
+    // routes).
+    const lockIds = [keepGroupId, mergeGroupId].sort();
+    const lockedGroups = await tx.$queryRaw<{ id: string; userId: string }[]>`
+      SELECT "id", "userId" FROM "UnifiedVideo"
+      WHERE "id" = ANY(${lockIds}) ORDER BY "id" FOR UPDATE
+    `;
+    // One side dissolved while we waited (concurrent unmatch) → no merge.
+    if (lockedGroups.length !== 2) return false;
+    // Cross-user groups never merge. The scan is already user-scoped, but
+    // the locked group rows are the authority (defense-in-depth).
+    if (lockedGroups.some((g) => g.userId !== userId)) return false;
+
+    // Re-read membership UNDER the locks — the matcher's snapshot may be
+    // stale (concurrent link / unlink / merge committed since).
+    const links = await tx.unifiedVideoLink.findMany({
+      where: { unifiedVideoId: { in: [keepGroupId, mergeGroupId] } },
+      select: {
+        unifiedVideoId: true,
+        platformPostId: true,
+        manualOverride: true,
+        platformPost: {
+          select: {
+            platform: true,
+            markedIrrelevantAt: true,
+            markedIrrelevantBy: true,
+            connectedAccount: { select: { campaignId: true } },
+          },
+        },
+      },
+    });
+    const keepLinks = links.filter((l) => l.unifiedVideoId === keepGroupId);
+    const mergeLinks = links.filter((l) => l.unifiedVideoId === mergeGroupId);
+
+    // The matched pair must still be members of their respective groups.
+    if (!keepLinks.some((l) => l.platformPostId === pairPostIdKeep)) {
+      return false;
+    }
+    if (!mergeLinks.some((l) => l.platformPostId === pairPostIdMerge)) {
+      return false;
+    }
+
+    // A manually-curated link anywhere in either group vetoes the merge.
+    if (links.some((l) => l.manualOverride)) return false;
+
+    // Combined cap (≤ 4) and one-post-per-platform (disjoint platform sets —
+    // any duplicate platform across the union collapses the Set).
+    if (links.length > 4) return false;
+    const platforms = new Set(links.map((l) => l.platformPost.platform));
+    if (platforms.size !== links.length) return false;
+
+    // Same campaign across EVERY member of both groups; null never merges.
+    const campaignIds = new Set(
+      links.map((l) => l.platformPost.connectedAccount.campaignId)
+    );
+    if (campaignIds.size !== 1 || campaignIds.has(null)) return false;
+
+    // Manual-unmatch veto across every cross-group pair.
+    for (const keepLink of keepLinks) {
+      for (const mergeLink of mergeLinks) {
+        if (
+          excludedPairs.has(
+            pairKey(keepLink.platformPostId, mergeLink.platformPostId)
+          )
+        ) {
+          return false;
+        }
+      }
+    }
+
+    // Flag union BEFORE repointing: propagate the earliest irrelevant stamp
+    // to all still-unflagged members so the merged group is never mixed
+    // (a mixed group would let unflagged platforms keep counting in
+    // brand-scoped stats). Already-flagged members keep their own stamp.
+    let earliestAt: Date | null = null;
+    let earliestBy: string | null = null;
+    for (const l of links) {
+      const at = l.platformPost.markedIrrelevantAt;
+      if (at !== null && (earliestAt === null || at < earliestAt)) {
+        earliestAt = at;
+        earliestBy = l.platformPost.markedIrrelevantBy;
+      }
+    }
+    if (earliestAt !== null) {
+      await tx.platformPost.updateMany({
+        where: {
+          id: { in: links.map((l) => l.platformPostId) },
+          markedIrrelevantAt: null,
+        },
+        data: {
+          markedIrrelevantAt: earliestAt,
+          markedIrrelevantBy: earliestBy,
+        },
+      });
+    }
+
+    // Repoint the absorbed group's links, then delete its emptied row.
+    await tx.unifiedVideoLink.updateMany({
       where: { unifiedVideoId: mergeGroupId },
       data: { unifiedVideoId: keepGroupId },
-    }),
-    prisma.unifiedVideo.delete({ where: { id: mergeGroupId } }),
-  ]);
+    });
+    await tx.unifiedVideo.delete({ where: { id: mergeGroupId } });
+    return true;
+  });
 }
 
 /**
  * Whether a UnifiedVideo group can accept a new post of `platform`.
  *
- * A group holds at most 3 posts — one Instagram + one TikTok + one
- * YouTube. The group is full at 3 links, and a platform that is already
- * represented can never take a second post.
+ * A group holds at most 4 posts — one Instagram + one TikTok + one
+ * YouTube + one Facebook. The group is full at 4 links, and a platform
+ * that is already represented can never take a second post.
  */
 async function groupAcceptsPlatform(
   groupId: string,
@@ -252,7 +436,7 @@ async function groupAcceptsPlatform(
     where: { unifiedVideoId: groupId },
     select: { platformPost: { select: { platform: true } } },
   });
-  if (links.length >= 3) return false;
+  if (links.length >= 4) return false;
   return !links.some((l) => l.platformPost.platform === platform);
 }
 

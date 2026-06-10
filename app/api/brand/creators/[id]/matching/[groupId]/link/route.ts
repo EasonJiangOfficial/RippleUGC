@@ -15,13 +15,13 @@
  * Because both the group and the incoming post are pinned to the brand's
  * single campaign, the same-campaign invariant holds by construction. The
  * group-shape invariants mirror the creator route: one post per platform,
- * max 3, re-verified INSIDE the transaction (concurrent unmatch/link safe),
+ * max 4, re-verified INSIDE the transaction (concurrent unmatch/link safe),
  * 409 on conflicts. Exclusions between the incoming post and the group's
  * current members are deleted under the CREATOR's userId — a deliberate
  * manual add supersedes a prior unmatch. The link is manualOverride=true.
  *
  * Race safety: the in-tx re-checks alone are NOT serialized under READ
- * COMMITTED (two concurrent adds could both pass them and produce a 4-post
+ * COMMITTED (two concurrent adds could both pass them and produce a 5-post
  * or duplicate-platform group), so the transaction first takes a row-level
  * lock on the UnifiedVideo (SELECT ... FOR UPDATE). Concurrent adds to the
  * SAME group queue behind the lock and the loser's re-checks see the
@@ -128,8 +128,8 @@ export async function POST(req: NextRequest, { params }: Params) {
     );
   }
 
-  // Matching is an Instagram/TikTok/YouTube feature — a post on any other
-  // Platform enum value (e.g. FACEBOOK, which exists for publishing) is
+  // Matching spans the four matchable platforms (IG / TikTok / YouTube /
+  // Facebook) — a post on any future non-matchable Platform enum value is
   // rejected with an explicit 400 instead of silently joining a group. Runs
   // AFTER the ownership 404 so it never leaks a foreign post's existence.
   if (!isMatchablePlatform(platformPost.platform)) {
@@ -194,9 +194,9 @@ export async function POST(req: NextRequest, { params }: Params) {
       { status: 409 },
     );
   }
-  if (uv.links.length >= 3) {
+  if (uv.links.length >= 4) {
     return NextResponse.json(
-      { error: "A unified video can hold at most 3 posts" },
+      { error: "A unified video can hold at most 4 posts" },
       { status: 409 },
     );
   }
@@ -210,7 +210,7 @@ export async function POST(req: NextRequest, { params }: Params) {
       // Serialize concurrent adds to this group: take a row-level lock on
       // the UnifiedVideo BEFORE the invariant re-checks. Without it, two
       // concurrent adds under READ COMMITTED can both pass the re-checks and
-      // commit a >3 or duplicate-platform group. The second add blocks here
+      // commit a >4 or duplicate-platform group. The second add blocks here
       // until the first commits, then its re-checks see the new link → 409.
       const lockedGroup = await tx.$queryRaw<{ id: string }[]>`
         SELECT "id" FROM "UnifiedVideo" WHERE "id" = ${groupId} FOR UPDATE
@@ -255,7 +255,7 @@ export async function POST(req: NextRequest, { params }: Params) {
       if (claimed) {
         throw new LinkConflict("This post is already linked to a group");
       }
-      // Re-check one-per-platform + max-3.
+      // Re-check one-per-platform + max-4.
       if (
         currentLinks.some(
           (l) => l.platformPost.platform === platformPost.platform,
@@ -265,8 +265,8 @@ export async function POST(req: NextRequest, { params }: Params) {
           "This group already has a post from that platform — one post per platform",
         );
       }
-      if (currentLinks.length >= 3) {
-        throw new LinkConflict("A unified video can hold at most 3 posts");
+      if (currentLinks.length >= 4) {
+        throw new LinkConflict("A unified video can hold at most 4 posts");
       }
       // All invariants hold — clear any manual-unmatch exclusions between the
       // incoming post and the group's CURRENT members, under the CREATOR's

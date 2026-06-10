@@ -113,7 +113,9 @@ describe("GET .../matching/unmatched — authz", () => {
 
 describe("GET .../matching/unmatched — platform filter", () => {
   it("rejects an invalid platform with 400 (fails closed)", async () => {
-    const res = await GET(makeReq("?platform=FACEBOOK"), params());
+    // FACEBOOK used to be the invalid example here — it is now matchable,
+    // so the fail-closed pin uses a value outside the Platform enum.
+    const res = await GET(makeReq("?platform=MYSPACE"), params());
     expect(res.status).toBe(400);
     expect(mocks.prisma.platformPost.findMany).not.toHaveBeenCalled();
   });
@@ -123,6 +125,15 @@ describe("GET .../matching/unmatched — platform filter", () => {
     expect(res.status).toBe(200);
     const arg = mocks.prisma.platformPost.findMany.mock.calls[0][0];
     expect(arg.where.platform).toBe("YOUTUBE");
+  });
+
+  it("accepts platform=FACEBOOK (INVERTED PIN — FB is matchable now)", async () => {
+    // This exact query used to be the 400 fail-closed example; the Facebook
+    // placeholder picker now depends on it filtering like any platform.
+    const res = await GET(makeReq("?platform=FACEBOOK"), params());
+    expect(res.status).toBe(200);
+    const arg = mocks.prisma.platformPost.findMany.mock.calls[0][0];
+    expect(arg.where.platform).toBe("FACEBOOK");
   });
 
   it("omits the platform clause when no filter is given", async () => {

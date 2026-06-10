@@ -3,14 +3,14 @@
  *
  * matchByHash runs BEFORE matchByCaption in the worker. Both must agree
  * on the invariants: cross-platform only, one post per platform, groups
- * capped at 3 (IG + TikTok + YouTube).
+ * capped at 4 (IG + TikTok + YouTube + Facebook).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-// FACEBOOK: the hash matcher is platform-agnostic by design — an external
-// Facebook post can hash-join a group under the existing caps (≤3 links,
-// one per platform). The dedicated FACEBOOK tests below pin PR #278's
-// documented decision (no crash, no silent drop, caps still hold).
+// FACEBOOK: the hash matcher is platform-agnostic by design — a Facebook
+// post hash-joins a group under the same caps as every platform (≤4 links,
+// one per platform). The dedicated FACEBOOK tests below pin that FB is a
+// full group member (4-platform groups) and that the caps still hold.
 type Platform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK";
 
 interface LinkRow {
@@ -43,12 +43,58 @@ const store = vi.hoisted(() => ({
   hashes: [] as HashSeed[],
   exclusions: [] as { platformPostIdA: string; platformPostIdB: string }[],
   links: [] as LinkRow[],
+  /** Persisted UnifiedVideo rows — only needed by tests that hit the
+   * cross-group merge path (its SELECT ... FOR UPDATE reads these). */
+  groups: [] as { id: string; userId: string }[],
+  /** markedIrrelevantAt/By per PlatformPost (null/absent = relevant). */
+  postFlags: {} as Record<string, { at: Date | null; by: string | null }>,
+  /** Every id array passed to the FOR UPDATE lock query, in call order. */
+  lockCalls: [] as string[][],
+  /** Test hook fired when the lock is taken — simulates a concurrent
+   * writer committing while the merge waited on the row locks. */
+  onLock: null as ((ids: string[]) => void) | null,
   groupSeq: 0,
   linkSeq: 0,
 }));
 
 vi.mock("@/lib/prisma", () => {
-  const prisma = {
+  const prisma: Record<string, any> = {
+    // Interactive transaction — the merge helper re-verifies invariants and
+    // writes inside prisma.$transaction(async (tx) => ...). The mock just
+    // hands the same client back (no real isolation needed for these tests).
+    $transaction: async (arg: any) =>
+      typeof arg === "function" ? arg(prisma) : Promise.all(arg),
+    // The only raw query in match.ts is the two-group SELECT ... FOR UPDATE
+    // (sorted ids via = ANY($1)). values[0] is the sorted id array.
+    $queryRaw: async (_strings: TemplateStringsArray, ...values: unknown[]) => {
+      const ids = values[0] as string[];
+      store.lockCalls.push([...ids]);
+      store.onLock?.(ids);
+      return store.groups
+        .filter((g) => ids.includes(g.id))
+        .sort((a, b) => a.id.localeCompare(b.id))
+        .map((g) => ({ id: g.id, userId: g.userId }));
+    },
+    platformPost: {
+      // Flag-union propagation: stamps only rows still NULL (where
+      // markedIrrelevantAt: null) — flagged members keep their own stamp.
+      updateMany: async ({ where, data }: any) => {
+        const ids: string[] = where.id?.in ?? [];
+        let count = 0;
+        for (const id of ids) {
+          const current = store.postFlags[id] ?? { at: null, by: null };
+          if (where.markedIrrelevantAt === null && current.at !== null) {
+            continue;
+          }
+          store.postFlags[id] = {
+            at: data.markedIrrelevantAt ?? null,
+            by: data.markedIrrelevantBy ?? null,
+          };
+          count++;
+        }
+        return { count };
+      },
+    },
     platformPostHash: {
       findMany: async () =>
         store.hashes.map((h) => ({
@@ -75,22 +121,50 @@ vi.mock("@/lib/prisma", () => {
       count: async ({ where }: any) =>
         store.links.filter((l) => l.unifiedVideoId === where.unifiedVideoId)
           .length,
-      // Two callers query a group's links: groupAcceptsPlatform() selects
-      // each linked post's platform; groupHasExclusion() selects each
-      // link's platformPostId. Return both shapes — Prisma `select` would
-      // narrow, but a test double can safely over-return.
-      findMany: async ({ where }: any) =>
-        store.links
-          .filter((l) => l.unifiedVideoId === where.unifiedVideoId)
+      // Three callers query group links: groupAcceptsPlatform() selects each
+      // linked post's platform; groupHasExclusion() selects each link's
+      // platformPostId; mergeGroupsUnderLock() re-reads BOTH groups' links
+      // (where unifiedVideoId: { in }) with manualOverride + platform +
+      // campaign + irrelevant flags. Return the union shape — Prisma
+      // `select` would narrow, but a test double can safely over-return.
+      findMany: async ({ where }: any) => {
+        const uv = where.unifiedVideoId;
+        const groupIds: string[] = typeof uv === "string" ? [uv] : uv.in;
+        return store.links
+          .filter((l) => groupIds.includes(l.unifiedVideoId))
           .map((l) => {
             const seed = store.hashes.find(
               (h) => h.platformPostId === l.platformPostId,
             );
-            return {
-              platformPostId: l.platformPostId,
-              platformPost: { platform: seed?.platform ?? "INSTAGRAM" },
+            const flag = store.postFlags[l.platformPostId] ?? {
+              at: null,
+              by: null,
             };
-          }),
+            return {
+              unifiedVideoId: l.unifiedVideoId,
+              platformPostId: l.platformPostId,
+              manualOverride: l.manualOverride,
+              platformPost: {
+                platform: seed?.platform ?? "INSTAGRAM",
+                markedIrrelevantAt: flag.at,
+                markedIrrelevantBy: flag.by,
+                connectedAccount: {
+                  campaignId: seed ? campaignOf(seed) : "campaign-default",
+                },
+              },
+            };
+          });
+      },
+      // Merge repoint: moves every link of the absorbed group to the keeper.
+      updateMany: async ({ where, data }: any) => {
+        let count = 0;
+        store.links = store.links.map((l) => {
+          if (l.unifiedVideoId !== where.unifiedVideoId) return l;
+          count++;
+          return { ...l, unifiedVideoId: data.unifiedVideoId };
+        });
+        return { count };
+      },
       create: async ({ data }: any) => {
         const row: LinkRow = {
           id: `link-${++store.linkSeq}`,
@@ -105,6 +179,7 @@ vi.mock("@/lib/prisma", () => {
     unifiedVideo: {
       create: async ({ data }: any) => {
         const id = `uv-${++store.groupSeq}`;
+        store.groups.push({ id, userId: data.userId ?? store.userId });
         const created = data.links.create.map((l: any) => {
           const row: LinkRow = {
             id: `link-${++store.linkSeq}`,
@@ -116,6 +191,15 @@ vi.mock("@/lib/prisma", () => {
           return row;
         });
         return { id, links: created };
+      },
+      // Merge cleanup: drops the emptied group row (links were repointed
+      // first; any straggler link mirrors the schema's onDelete: Cascade).
+      delete: async ({ where }: any) => {
+        store.groups = store.groups.filter((g) => g.id !== where.id);
+        store.links = store.links.filter(
+          (l) => l.unifiedVideoId !== where.id,
+        );
+        return { id: where.id };
       },
     },
   };
@@ -131,6 +215,10 @@ function resetStore() {
   store.hashes = [];
   store.exclusions = [];
   store.links = [];
+  store.groups = [];
+  store.postFlags = {};
+  store.lockCalls = [];
+  store.onLock = null;
   store.groupSeq = 0;
   store.linkSeq = 0;
 }
@@ -183,11 +271,9 @@ describe("matchByHash", () => {
     expect(result.groupsCreated).toBe(0);
   });
 
-  // ── FACEBOOK (PR #278) — pins the documented decision ──
-  // The manual-match APIs reject FACEBOOK outright; the AUTO hash matcher
-  // stays platform-agnostic: an external FB post is handled without
-  // crashing and may hash-join a group, bounded by the same ≤3-links /
-  // one-per-platform caps as every other platform.
+  // ── FACEBOOK — a full matchable platform (4-platform groups) ──
+  // The hash matcher is platform-agnostic: a FB post hash-joins groups under
+  // the same caps as every other platform (≤4 links, one per platform).
 
   it("groups an IG + Facebook pair with matching hashes (no crash, no silent drop)", async () => {
     store.hashes = [
@@ -202,9 +288,9 @@ describe("matchByHash", () => {
     expect(store.links.map((l) => l.platformPostId).sort()).toEqual(["fb", "ig"]);
   });
 
-  it("does NOT add a Facebook post to a group that is already full (3 links)", async () => {
-    // ig/tt/yt are a full group; fb hash-matches ig but the ≤3-links cap
-    // holds for FACEBOOK exactly as it does for any platform.
+  it("ADDS a Facebook post to an IG+TT+YT group as the 4th platform (INVERTED PIN)", async () => {
+    // This used to pin "the ≤3-links cap blocks FB from a full group" —
+    // groups now cap at 4, so the same scenario must hash-join FB into g1.
     store.hashes = [
       { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig" },
       { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt" },
@@ -219,8 +305,54 @@ describe("matchByHash", () => {
 
     const result = await matchByHash(store.userId);
 
+    expect(result.linksCreated).toBe(1);
+    expect(
+      store.links.some(
+        (l) => l.unifiedVideoId === "g1" && l.platformPostId === "fb",
+      ),
+    ).toBe(true);
+  });
+
+  it("does NOT add a 2nd Facebook post to a group that already has one (one per platform)", async () => {
+    // g1 already holds an IG + FB pair; a second FB from another account
+    // hash-matches but the one-per-platform rule must keep it out.
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig" },
+      { platformPostId: "fb1", hashValue: SAME, platform: "FACEBOOK", accountId: "a-fb1" },
+      { platformPostId: "fb2", hashValue: SAME, platform: "FACEBOOK", accountId: "a-fb2" },
+    ];
+    store.links = [
+      { id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: false },
+      { id: "L1", unifiedVideoId: "g1", platformPostId: "fb1", manualOverride: false },
+    ];
+
+    const result = await matchByHash(store.userId);
+
     expect(result.linksCreated).toBe(0);
-    expect(store.links.some((l) => l.platformPostId === "fb")).toBe(false);
+    expect(store.links.some((l) => l.platformPostId === "fb2")).toBe(false);
+  });
+
+  it("does NOT add anything to a group that is already full (4 links)", async () => {
+    // ig/tt/yt/fb are a full 4-platform group; a same-hash IG post from a
+    // 2nd Instagram account stays out (cap + one-per-platform).
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig" },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt" },
+      { platformPostId: "yt", hashValue: SAME, platform: "YOUTUBE", accountId: "a-yt" },
+      { platformPostId: "fb", hashValue: SAME, platform: "FACEBOOK", accountId: "a-fb" },
+      { platformPostId: "ig2", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig2" },
+    ];
+    store.links = [
+      { id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: false },
+      { id: "L1", unifiedVideoId: "g1", platformPostId: "tt", manualOverride: false },
+      { id: "L2", unifiedVideoId: "g1", platformPostId: "yt", manualOverride: false },
+      { id: "L3", unifiedVideoId: "g1", platformPostId: "fb", manualOverride: false },
+    ];
+
+    const result = await matchByHash(store.userId);
+
+    expect(result.linksCreated).toBe(0);
+    expect(store.links).toHaveLength(4);
   });
 
   it("respects MatchExclusion", async () => {
@@ -405,5 +537,381 @@ describe("matchByHash — same-campaign constraint", () => {
     const result = await matchByHash(store.userId);
     expect(result.linksCreated).toBe(0);
     expect(store.links.some((l) => l.platformPostId === "tt")).toBe(false);
+  });
+});
+
+describe("matchByHash — cross-group merge", () => {
+  // After Facebook matching, hash pairing can persist two 2-platform groups
+  // for the SAME video (e.g. IG+TikTok and YouTube+Facebook). The worker
+  // runs the hash matcher before the caption matcher and both skip
+  // already-linked posts, so the hash matcher itself must merge disjoint
+  // persisted groups — under row locks, re-verifying every invariant.
+
+  it("merges two disjoint 2-platform groups into one 4-platform group", async () => {
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig" },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt" },
+      { platformPostId: "yt", hashValue: SAME, platform: "YOUTUBE", accountId: "a-yt" },
+      { platformPostId: "fb", hashValue: SAME, platform: "FACEBOOK", accountId: "a-fb" },
+    ];
+    store.links = [
+      { id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: false },
+      { id: "L1", unifiedVideoId: "g1", platformPostId: "tt", manualOverride: false },
+      { id: "L2", unifiedVideoId: "g2", platformPostId: "yt", manualOverride: false },
+      { id: "L3", unifiedVideoId: "g2", platformPostId: "fb", manualOverride: false },
+    ];
+    store.groups = [
+      { id: "g1", userId: "user-1" },
+      { id: "g2", userId: "user-1" },
+    ];
+
+    const result = await matchByHash(store.userId);
+
+    expect(result.groupsMerged).toBe(1);
+    expect(result.groupsCreated).toBe(0);
+    expect(result.linksCreated).toBe(0);
+    // All four links repointed into the surviving group ...
+    expect(store.links).toHaveLength(4);
+    expect(store.links.every((l) => l.unifiedVideoId === "g1")).toBe(true);
+    expect(store.links.map((l) => l.platformPostId).sort()).toEqual([
+      "fb", "ig", "tt", "yt",
+    ]);
+    // ... and the emptied g2 row is deleted.
+    expect(store.groups.map((g) => g.id)).toEqual(["g1"]);
+    // Exactly ONE merge transaction ran: the in-memory repoint makes every
+    // later pair (ig↔fb, tt↔yt, ...) hit the "already same group" branch.
+    expect(store.lockCalls).toHaveLength(1);
+  });
+
+  it("locks both group rows in sorted-id order regardless of which side survives", async () => {
+    // Survivor (linkA's group) has the LARGER id — the lock order must still
+    // be ascending by id, never keep-then-merge (deadlock discipline).
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig" },
+      { platformPostId: "yt", hashValue: SAME, platform: "YOUTUBE", accountId: "a-yt" },
+    ];
+    store.links = [
+      { id: "L0", unifiedVideoId: "g9", platformPostId: "ig", manualOverride: false },
+      { id: "L1", unifiedVideoId: "g2", platformPostId: "yt", manualOverride: false },
+    ];
+    store.groups = [
+      { id: "g9", userId: "user-1" },
+      { id: "g2", userId: "user-1" },
+    ];
+
+    const result = await matchByHash(store.userId);
+
+    expect(result.groupsMerged).toBe(1);
+    expect(store.lockCalls).toEqual([["g2", "g9"]]);
+    // g9 (the matched pair's `a` side) survives; g2 is absorbed + deleted.
+    expect(store.links.every((l) => l.unifiedVideoId === "g9")).toBe(true);
+    expect(store.groups.map((g) => g.id)).toEqual(["g9"]);
+  });
+
+  it("does NOT merge groups whose platform sets collide", async () => {
+    // g1 = IG+TikTok, g2 = YouTube+TikTok — the TikTok slot collides, so a
+    // merge would put two TikToks in one group. Every cross-group hash pair
+    // (ig↔yt, tt1↔yt, ig↔tt2) must leave both groups untouched.
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig" },
+      { platformPostId: "tt1", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt1" },
+      { platformPostId: "yt", hashValue: SAME, platform: "YOUTUBE", accountId: "a-yt" },
+      { platformPostId: "tt2", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt2" },
+    ];
+    store.links = [
+      { id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: false },
+      { id: "L1", unifiedVideoId: "g1", platformPostId: "tt1", manualOverride: false },
+      { id: "L2", unifiedVideoId: "g2", platformPostId: "yt", manualOverride: false },
+      { id: "L3", unifiedVideoId: "g2", platformPostId: "tt2", manualOverride: false },
+    ];
+    store.groups = [
+      { id: "g1", userId: "user-1" },
+      { id: "g2", userId: "user-1" },
+    ];
+
+    const result = await matchByHash(store.userId);
+
+    expect(result.groupsMerged).toBe(0);
+    expect(store.groups.map((g) => g.id).sort()).toEqual(["g1", "g2"]);
+    expect(
+      store.links.filter((l) => l.unifiedVideoId === "g1").map((l) => l.platformPostId).sort(),
+    ).toEqual(["ig", "tt1"]);
+    expect(
+      store.links.filter((l) => l.unifiedVideoId === "g2").map((l) => l.platformPostId).sort(),
+    ).toEqual(["tt2", "yt"]);
+  });
+
+  it("does NOT merge when the combined group would exceed 4 links", async () => {
+    // g1 = IG+TT+YT (3), g2 = FB+IG2 (2) → 5 combined. The ig↔fb pair
+    // hash-matches across the groups, but the union breaks the 4-cap.
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig" },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt" },
+      { platformPostId: "yt", hashValue: SAME, platform: "YOUTUBE", accountId: "a-yt" },
+      { platformPostId: "fb", hashValue: SAME, platform: "FACEBOOK", accountId: "a-fb" },
+      { platformPostId: "ig2", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig2" },
+    ];
+    store.links = [
+      { id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: false },
+      { id: "L1", unifiedVideoId: "g1", platformPostId: "tt", manualOverride: false },
+      { id: "L2", unifiedVideoId: "g1", platformPostId: "yt", manualOverride: false },
+      { id: "L3", unifiedVideoId: "g2", platformPostId: "fb", manualOverride: false },
+      { id: "L4", unifiedVideoId: "g2", platformPostId: "ig2", manualOverride: false },
+    ];
+    store.groups = [
+      { id: "g1", userId: "user-1" },
+      { id: "g2", userId: "user-1" },
+    ];
+
+    const result = await matchByHash(store.userId);
+
+    expect(result.groupsMerged).toBe(0);
+    expect(store.groups.map((g) => g.id).sort()).toEqual(["g1", "g2"]);
+    expect(store.links.filter((l) => l.unifiedVideoId === "g1")).toHaveLength(3);
+    expect(store.links.filter((l) => l.unifiedVideoId === "g2")).toHaveLength(2);
+  });
+
+  it("does NOT merge when any member of the other group is from a different campaign", async () => {
+    // The matched pair ig↔tt shares camp-x, but g2 also holds a (corrupt/
+    // legacy) YouTube member from camp-y. The same-campaign rule must hold
+    // for EVERY member of both groups, not just the matched pair.
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig", campaignId: "camp-x" },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt", campaignId: "camp-x" },
+      { platformPostId: "yt", hashValue: FAR, platform: "YOUTUBE", accountId: "a-yt", campaignId: "camp-y" },
+    ];
+    store.links = [
+      { id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: false },
+      { id: "L1", unifiedVideoId: "g2", platformPostId: "tt", manualOverride: false },
+      { id: "L2", unifiedVideoId: "g2", platformPostId: "yt", manualOverride: false },
+    ];
+    store.groups = [
+      { id: "g1", userId: "user-1" },
+      { id: "g2", userId: "user-1" },
+    ];
+
+    const result = await matchByHash(store.userId);
+
+    expect(result.groupsMerged).toBe(0);
+    expect(store.groups.map((g) => g.id).sort()).toEqual(["g1", "g2"]);
+    expect(store.links.filter((l) => l.unifiedVideoId === "g1")).toHaveLength(1);
+    expect(store.links.filter((l) => l.unifiedVideoId === "g2")).toHaveLength(2);
+  });
+
+  it("does NOT merge when any member has a NULL campaignId", async () => {
+    // Same shape as above, but the extra g2 member has NO campaign at all —
+    // a null campaignId never merges (same rule as every matcher).
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig", campaignId: "camp-x" },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt", campaignId: "camp-x" },
+      { platformPostId: "yt", hashValue: FAR, platform: "YOUTUBE", accountId: "a-yt", campaignId: null },
+    ];
+    store.links = [
+      { id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: false },
+      { id: "L1", unifiedVideoId: "g2", platformPostId: "tt", manualOverride: false },
+      { id: "L2", unifiedVideoId: "g2", platformPostId: "yt", manualOverride: false },
+    ];
+    store.groups = [
+      { id: "g1", userId: "user-1" },
+      { id: "g2", userId: "user-1" },
+    ];
+
+    const result = await matchByHash(store.userId);
+
+    expect(result.groupsMerged).toBe(0);
+    expect(store.groups.map((g) => g.id).sort()).toEqual(["g1", "g2"]);
+  });
+
+  it("does NOT merge when a manual-unmatch exclusion exists between ANY cross-group pair", async () => {
+    // ig↔yt is the hash-matched cross-group pair (no exclusion), but the
+    // user manually unmatched tt (g1) from fb (g2). Merging would silently
+    // reunite that unmatched pair inside one group — vetoed.
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig" },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt" },
+      { platformPostId: "yt", hashValue: SAME, platform: "YOUTUBE", accountId: "a-yt" },
+      { platformPostId: "fb", hashValue: SAME, platform: "FACEBOOK", accountId: "a-fb" },
+    ];
+    store.links = [
+      { id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: false },
+      { id: "L1", unifiedVideoId: "g1", platformPostId: "tt", manualOverride: false },
+      { id: "L2", unifiedVideoId: "g2", platformPostId: "yt", manualOverride: false },
+      { id: "L3", unifiedVideoId: "g2", platformPostId: "fb", manualOverride: false },
+    ];
+    store.groups = [
+      { id: "g1", userId: "user-1" },
+      { id: "g2", userId: "user-1" },
+    ];
+    store.exclusions = [{ platformPostIdA: "fb", platformPostIdB: "tt" }];
+
+    const result = await matchByHash(store.userId);
+
+    expect(result.groupsMerged).toBe(0);
+    expect(store.groups.map((g) => g.id).sort()).toEqual(["g1", "g2"]);
+    expect(store.links.filter((l) => l.unifiedVideoId === "g1")).toHaveLength(2);
+    expect(store.links.filter((l) => l.unifiedVideoId === "g2")).toHaveLength(2);
+  });
+
+  it("does NOT merge when either group contains a manualOverride link", async () => {
+    // The matched pair ig↔yt is auto on both sides, but g2's fb link was
+    // manually curated. A merge MOVES every link of the absorbed group —
+    // the auto-matcher must never touch a manually-curated link.
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig" },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt" },
+      { platformPostId: "yt", hashValue: SAME, platform: "YOUTUBE", accountId: "a-yt" },
+      { platformPostId: "fb", hashValue: SAME, platform: "FACEBOOK", accountId: "a-fb" },
+    ];
+    store.links = [
+      { id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: false },
+      { id: "L1", unifiedVideoId: "g1", platformPostId: "tt", manualOverride: false },
+      { id: "L2", unifiedVideoId: "g2", platformPostId: "yt", manualOverride: false },
+      { id: "L3", unifiedVideoId: "g2", platformPostId: "fb", manualOverride: true },
+    ];
+    store.groups = [
+      { id: "g1", userId: "user-1" },
+      { id: "g2", userId: "user-1" },
+    ];
+
+    const result = await matchByHash(store.userId);
+
+    expect(result.groupsMerged).toBe(0);
+    expect(store.groups.map((g) => g.id).sort()).toEqual(["g1", "g2"]);
+    expect(
+      store.links.find((l) => l.platformPostId === "fb")?.unifiedVideoId,
+    ).toBe("g2");
+  });
+
+  it("does NOT merge groups belonging to different users", async () => {
+    // Defense-in-depth: the locked group rows are the authority on
+    // ownership — a foreign-user group never merges.
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig" },
+      { platformPostId: "yt", hashValue: SAME, platform: "YOUTUBE", accountId: "a-yt" },
+    ];
+    store.links = [
+      { id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: false },
+      { id: "L1", unifiedVideoId: "g2", platformPostId: "yt", manualOverride: false },
+    ];
+    store.groups = [
+      { id: "g1", userId: "user-1" },
+      { id: "g2", userId: "user-2" },
+    ];
+
+    const result = await matchByHash(store.userId);
+
+    expect(result.groupsMerged).toBe(0);
+    expect(store.groups).toHaveLength(2);
+    expect(
+      store.links.find((l) => l.platformPostId === "yt")?.unifiedVideoId,
+    ).toBe("g2");
+  });
+
+  it("propagates the EARLIEST irrelevant stamp to all unflagged members on merge", async () => {
+    const t1 = new Date("2026-01-01T00:00:00Z");
+    const t2 = new Date("2026-02-01T00:00:00Z");
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig" },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt" },
+      { platformPostId: "yt", hashValue: SAME, platform: "YOUTUBE", accountId: "a-yt" },
+      { platformPostId: "fb", hashValue: SAME, platform: "FACEBOOK", accountId: "a-fb" },
+    ];
+    store.links = [
+      { id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: false },
+      { id: "L1", unifiedVideoId: "g1", platformPostId: "tt", manualOverride: false },
+      { id: "L2", unifiedVideoId: "g2", platformPostId: "yt", manualOverride: false },
+      { id: "L3", unifiedVideoId: "g2", platformPostId: "fb", manualOverride: false },
+    ];
+    store.groups = [
+      { id: "g1", userId: "user-1" },
+      { id: "g2", userId: "user-1" },
+    ];
+    // ig flagged first (t1) in g1; fb flagged later (t2) in g2.
+    store.postFlags = {
+      ig: { at: t1, by: "brand-1" },
+      fb: { at: t2, by: "brand-2" },
+    };
+
+    const result = await matchByHash(store.userId);
+
+    expect(result.groupsMerged).toBe(1);
+    // Unflagged members inherit the EARLIEST stamp ...
+    expect(store.postFlags["tt"]).toEqual({ at: t1, by: "brand-1" });
+    expect(store.postFlags["yt"]).toEqual({ at: t1, by: "brand-1" });
+    // ... while already-flagged members keep their ORIGINAL stamps.
+    expect(store.postFlags["ig"]).toEqual({ at: t1, by: "brand-1" });
+    expect(store.postFlags["fb"]).toEqual({ at: t2, by: "brand-2" });
+  });
+
+  it("aborts when membership changed at lock time (invariants re-verified under the lock)", async () => {
+    // The matcher's snapshot sees g1=IG+TT and g2=YT — mergeable. While the
+    // merge waits on the row locks, a concurrent writer commits a 2nd
+    // TikTok into g2. The under-lock re-read must see the collision and
+    // abort without moving anything.
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig" },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt" },
+      { platformPostId: "yt", hashValue: SAME, platform: "YOUTUBE", accountId: "a-yt" },
+      // tt2's link row is injected by onLock (concurrent commit); FAR hash
+      // keeps it out of the pairwise scan itself.
+      { platformPostId: "tt2", hashValue: FAR, platform: "TIKTOK", accountId: "a-tt2" },
+    ];
+    store.links = [
+      { id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: false },
+      { id: "L1", unifiedVideoId: "g1", platformPostId: "tt", manualOverride: false },
+      { id: "L2", unifiedVideoId: "g2", platformPostId: "yt", manualOverride: false },
+    ];
+    store.groups = [
+      { id: "g1", userId: "user-1" },
+      { id: "g2", userId: "user-1" },
+    ];
+    store.onLock = () => {
+      store.links.push({
+        id: "L9",
+        unifiedVideoId: "g2",
+        platformPostId: "tt2",
+        manualOverride: false,
+      });
+      store.onLock = null; // the concurrent writer commits exactly once
+    };
+
+    const result = await matchByHash(store.userId);
+
+    expect(result.groupsMerged).toBe(0);
+    // Both groups intact — g2 simply has its concurrently-added member.
+    expect(
+      store.links.filter((l) => l.unifiedVideoId === "g1").map((l) => l.platformPostId).sort(),
+    ).toEqual(["ig", "tt"]);
+    expect(
+      store.links.filter((l) => l.unifiedVideoId === "g2").map((l) => l.platformPostId).sort(),
+    ).toEqual(["tt2", "yt"]);
+    expect(store.groups.map((g) => g.id).sort()).toEqual(["g1", "g2"]);
+  });
+
+  it("aborts cleanly when the other group was dissolved at lock time", async () => {
+    // A concurrent unmatch dissolves g2 while the merge waits on the lock —
+    // the lock query returns one row and the merge must no-op.
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig" },
+      { platformPostId: "yt", hashValue: SAME, platform: "YOUTUBE", accountId: "a-yt" },
+    ];
+    store.links = [
+      { id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: false },
+      { id: "L1", unifiedVideoId: "g2", platformPostId: "yt", manualOverride: false },
+    ];
+    store.groups = [
+      { id: "g1", userId: "user-1" },
+      { id: "g2", userId: "user-1" },
+    ];
+    store.onLock = () => {
+      store.groups = store.groups.filter((g) => g.id !== "g2");
+      store.links = store.links.filter((l) => l.unifiedVideoId !== "g2");
+    };
+
+    const result = await matchByHash(store.userId);
+
+    expect(result.groupsMerged).toBe(0);
+    expect(store.groups.map((g) => g.id)).toEqual(["g1"]);
+    expect(store.links.map((l) => l.platformPostId)).toEqual(["ig"]);
   });
 });

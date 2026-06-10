@@ -409,8 +409,9 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
       }
     } else if (gA !== undefined && gB !== undefined && gA !== gB) {
       // Both grouped in different groups → merge only if platform sets
-      // are disjoint (no collision), the union stays within 3, and no
-      // cross-group pair carries a manual-unmatch exclusion.
+      // are disjoint (no collision), the union stays within 4 (one per
+      // matchable platform — e.g. IG+TikTok merging with YouTube+Facebook),
+      // and no cross-group pair carries a manual-unmatch exclusion.
       const groupA = groups.get(gA)!;
       const groupB = groups.get(gB)!;
       let disjoint = true;
@@ -422,7 +423,7 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
       }
       if (
         disjoint &&
-        groupA.platforms.size + groupB.platforms.size <= 3 &&
+        groupA.platforms.size + groupB.platforms.size <= 4 &&
         !groupsHaveExclusion(groupA, groupB)
       ) {
         for (const id of groupB.postIds) {
@@ -468,7 +469,7 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
   // creator who matched IG + TikTok long ago and only now connects YouTube.
   // Those linked posts are invisible to phase 1, so the new platform could
   // never join its own pair. Phase 3 closes that gap: every post still
-  // unlinked after phase 2 is offered to existing groups that (a) hold < 3
+  // unlinked after phase 2 is offered to existing groups that (a) hold < 4
   // links, (b) have no member on this post's platform, and (c) contain a
   // member it matches on any of the 3 OR-signals. Assigned strongest-first;
   // one post joins one group, one platform slot per group.
@@ -507,7 +508,7 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
     for (const post of ungrouped) {
       const postPlatform = post.connectedAccount.platform;
       for (const group of existingGroups) {
-        if (group.links.length >= 3) continue; // group already full
+        if (group.links.length >= 4) continue; // group already full
         const memberPlatforms = new Set(
           group.links.map((l) => l.platformPost.connectedAccount.platform),
         );

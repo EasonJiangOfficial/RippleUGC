@@ -4,7 +4,7 @@
  * REGRESSION: this route used to add a post with no platform check, so a
  * 2nd TikTok could be added to a group that already had one, breaking the
  * one-post-per-platform invariant. It must reject platform collisions and
- * never let a group exceed 3 posts.
+ * never let a group exceed 4 posts (IG / TikTok / YouTube / Facebook).
  *
  * A deliberate manual add is NOT blocked by a prior manual-unmatch
  * MatchExclusion — the user explicitly changed their mind. Instead, the
@@ -14,8 +14,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
-// FACEBOOK exists in the real Platform enum (posting) but is NOT matchable —
-// the route must reject it explicitly (see the dedicated test below).
+// All four Platform enum values are matchable — FACEBOOK joins groups like
+// any other platform (see the dedicated tests below pinning the acceptance).
 type Platform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK";
 
 interface UvRow {
@@ -31,6 +31,9 @@ interface PostRow {
   platform: Platform;
   userId: string;
   linked: boolean;
+  /** "Mark Irrelevant" stamp (brand lens) — drives group-wide propagation. */
+  markedIrrelevantAt?: Date | null;
+  markedIrrelevantBy?: string | null;
 }
 
 const store = vi.hoisted(() => ({
@@ -42,6 +45,10 @@ const store = vi.hoisted(() => ({
   // any of these between the added post and the group's members, instead of
   // being blocked by them.
   exclusions: [] as { a: string; b: string }[],
+  /** Captured irrelevant-flag propagation writes (tx platformPost.updateMany). */
+  flagWrites: [] as { where: unknown; data: unknown }[],
+  /** Simulates a concurrent unmatch dissolving the group before the lock. */
+  dissolveAtLock: false,
 }));
 
 function keyOf(a: string, b: string): string {
@@ -147,12 +154,44 @@ vi.mock("@/lib/prisma", () => {
   // callback transaction. tx exposes the same surface the route touches.
   (prisma as any).$transaction = async (fn: any) =>
     fn({
+      // The FOR UPDATE group lock — found unless the group vanished (or a
+      // test simulates a concurrent dissolve via dissolveAtLock).
+      $queryRaw: async (_s: TemplateStringsArray, gid: string) =>
+        !store.dissolveAtLock && store.uvs.some((u) => u.id === gid)
+          ? [{ id: gid }]
+          : [],
       unifiedVideoLink: {
         findMany: prisma.unifiedVideoLink.findMany,
         findUnique: prisma.unifiedVideoLink.findUnique,
         create: prisma.unifiedVideoLink.create,
       },
       matchExclusion: { deleteMany: prisma.matchExclusion.deleteMany },
+      // The irrelevant-flag propagation reads the earliest stamp among the
+      // group + newcomer, then stamps the still-clean rows.
+      platformPost: {
+        findFirst: async ({ where }: any) => {
+          const flagged = store.posts
+            .filter(
+              (x) =>
+                where.id.in.includes(x.id) && x.markedIrrelevantAt != null,
+            )
+            .sort(
+              (a, b) =>
+                a.markedIrrelevantAt!.getTime() -
+                b.markedIrrelevantAt!.getTime(),
+            );
+          return flagged.length > 0
+            ? {
+                markedIrrelevantAt: flagged[0].markedIrrelevantAt,
+                markedIrrelevantBy: flagged[0].markedIrrelevantBy ?? null,
+              }
+            : null;
+        },
+        updateMany: async ({ where, data }: any) => {
+          store.flagWrites.push({ where, data });
+          return { count: where.id.in.length };
+        },
+      },
     });
   return { prisma };
 });
@@ -176,6 +215,8 @@ function resetStore() {
   store.sessionUserId = "user-1";
   store.createdLinks = [];
   store.exclusions = [];
+  store.flagWrites = [];
+  store.dissolveAtLock = false;
 }
 
 beforeEach(resetStore);
@@ -216,29 +257,48 @@ describe("POST /api/unified-videos/[id]/link", () => {
     expect(store.createdLinks).toHaveLength(0);
   });
 
-  it("returns 409 when the group is already full (3 posts)", async () => {
+  it("returns 409 when the group is already full (4 posts)", async () => {
+    // A healthy full group spans all 4 matchable platforms, so any incoming
+    // post trips the one-per-platform 409 first. Isolate the max-4 gate with
+    // a (corrupt) duplicate-platform group whose 4 members leave YOUTUBE free.
     store.uvs = [
-      { id: "uv1", userId: "user-1", linkPlatforms: ["INSTAGRAM", "TIKTOK", "YOUTUBE"] },
+      { id: "uv1", userId: "user-1", linkPlatforms: ["INSTAGRAM", "INSTAGRAM", "TIKTOK", "FACEBOOK"] },
     ];
-    // A 4th post can never have a new platform, but assert the cap too.
-    store.posts = [{ id: "x", platform: "INSTAGRAM", userId: "user-1", linked: false }];
+    store.posts = [{ id: "x", platform: "YOUTUBE", userId: "user-1", linked: false }];
     const res = await POST(makeReq({ platformPostId: "x" }), ctx("uv1"));
     expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toBe("A unified video can hold at most 4 posts");
     expect(store.createdLinks).toHaveLength(0);
   });
 
-  it("returns 400 when the incoming post is FACEBOOK (not matchable)", async () => {
-    // FACEBOOK exists in the Platform enum (posting) but matching stays an
-    // IG/TikTok/YouTube feature — without the allowlist this add would have
-    // SUCCEEDED (FB is a "new platform" to an IG+TikTok group) and silently
-    // produced a Facebook-bearing group.
+  // INVERTED PIN: this used to assert "FACEBOOK → 400 not matchable".
+  // Facebook is now a full matchable platform — the same add must SUCCEED.
+  it("adds a FACEBOOK post to an existing IG+TikTok group (FB is matchable)", async () => {
     store.uvs = [{ id: "uv1", userId: "user-1", linkPlatforms: ["INSTAGRAM", "TIKTOK"] }];
     store.posts = [{ id: "fb", platform: "FACEBOOK", userId: "user-1", linked: false }];
     const res = await POST(makeReq({ platformPostId: "fb" }), ctx("uv1"));
-    expect(res.status).toBe(400);
-    const body = await res.json();
-    expect(body.error).toContain("FACEBOOK");
-    expect(body.error).toContain("not supported for matching");
+    expect(res.status).toBe(201);
+    expect(store.createdLinks).toEqual([{ unifiedVideoId: "uv1", platformPostId: "fb" }]);
+  });
+
+  it("adds a FACEBOOK post as the 4th platform of an IG+TikTok+YouTube group", async () => {
+    store.uvs = [
+      { id: "uv1", userId: "user-1", linkPlatforms: ["INSTAGRAM", "TIKTOK", "YOUTUBE"] },
+    ];
+    store.posts = [{ id: "fb", platform: "FACEBOOK", userId: "user-1", linked: false }];
+    const res = await POST(makeReq({ platformPostId: "fb" }), ctx("uv1"));
+    expect(res.status).toBe(201);
+    expect(store.createdLinks).toEqual([{ unifiedVideoId: "uv1", platformPostId: "fb" }]);
+  });
+
+  it("returns 409 for a 2nd FACEBOOK post (one per platform applies to FB too)", async () => {
+    store.uvs = [
+      { id: "uv1", userId: "user-1", linkPlatforms: ["INSTAGRAM", "FACEBOOK"] },
+    ];
+    store.posts = [{ id: "fb2", platform: "FACEBOOK", userId: "user-1", linked: false }];
+    const res = await POST(makeReq({ platformPostId: "fb2" }), ctx("uv1"));
+    expect(res.status).toBe(409);
     expect(store.createdLinks).toHaveLength(0);
   });
 
@@ -338,5 +398,105 @@ describe("POST /api/unified-videos/[id]/link", () => {
     ]);
     // other1↔other2 was untouched.
     expect(store.exclusions).toEqual([{ a: "other1", b: "other2" }]);
+  });
+});
+
+describe("POST /api/unified-videos/[id]/link — dissolved group under the lock", () => {
+  it("returns 404 (not 409) when the group vanished before the FOR UPDATE lock", async () => {
+    store.uvs = [
+      { id: "uv1", userId: "user-1", linkPlatforms: ["INSTAGRAM"], linkPostIds: ["ig1"] },
+    ];
+    store.posts = [
+      { id: "ig1", platform: "INSTAGRAM", userId: "user-1", linked: true },
+      { id: "tt1", platform: "TIKTOK", userId: "user-1", linked: false },
+    ];
+    // The pre-checks see the group; it dissolves before the in-tx lock.
+    store.dissolveAtLock = true;
+    const res = await POST(makeReq({ platformPostId: "tt1" }), ctx("uv1"));
+    expect(res.status).toBe(404);
+    expect(store.createdLinks).toHaveLength(0);
+  });
+});
+
+describe("POST /api/unified-videos/[id]/link — Mark Irrelevant propagation", () => {
+  // The flag is GROUP-WIDE (brand lens). Creators can't see it, so the
+  // creator route never blocks (unlike the brand matching routes' 400) —
+  // joining propagates the earliest stamp so brand-scoped stats can never
+  // see a mixed group.
+  it("a clean post joining a group with a FLAGGED member inherits the flag (201, no block)", async () => {
+    const at = new Date("2026-06-01T00:00:00Z");
+    store.uvs = [
+      {
+        id: "uv1",
+        userId: "user-1",
+        linkPlatforms: ["INSTAGRAM"],
+        linkPostIds: ["ig1"],
+      },
+    ];
+    store.posts = [
+      {
+        id: "ig1",
+        platform: "INSTAGRAM",
+        userId: "user-1",
+        linked: true,
+        markedIrrelevantAt: at,
+        markedIrrelevantBy: "brand-1",
+      },
+      { id: "tt1", platform: "TIKTOK", userId: "user-1", linked: false },
+    ];
+    const res = await POST(makeReq({ platformPostId: "tt1" }), ctx("uv1"));
+    expect(res.status).toBe(201);
+    expect(store.flagWrites).toHaveLength(1);
+    expect(store.flagWrites[0]).toMatchObject({
+      where: { id: { in: ["tt1", "ig1"] }, markedIrrelevantAt: null },
+      data: { markedIrrelevantAt: at, markedIrrelevantBy: "brand-1" },
+    });
+  });
+
+  it("a FLAGGED post joining a clean group spreads its flag to the members", async () => {
+    const at = new Date("2026-06-02T00:00:00Z");
+    store.uvs = [
+      {
+        id: "uv1",
+        userId: "user-1",
+        linkPlatforms: ["INSTAGRAM"],
+        linkPostIds: ["ig1"],
+      },
+    ];
+    store.posts = [
+      { id: "ig1", platform: "INSTAGRAM", userId: "user-1", linked: true },
+      {
+        id: "tt1",
+        platform: "TIKTOK",
+        userId: "user-1",
+        linked: false,
+        markedIrrelevantAt: at,
+        markedIrrelevantBy: "brand-1",
+      },
+    ];
+    const res = await POST(makeReq({ platformPostId: "tt1" }), ctx("uv1"));
+    expect(res.status).toBe(201);
+    expect(store.flagWrites).toHaveLength(1);
+    expect(store.flagWrites[0]).toMatchObject({
+      data: { markedIrrelevantAt: at, markedIrrelevantBy: "brand-1" },
+    });
+  });
+
+  it("clean + clean → no flag writes", async () => {
+    store.uvs = [
+      {
+        id: "uv1",
+        userId: "user-1",
+        linkPlatforms: ["INSTAGRAM"],
+        linkPostIds: ["ig1"],
+      },
+    ];
+    store.posts = [
+      { id: "ig1", platform: "INSTAGRAM", userId: "user-1", linked: true },
+      { id: "tt1", platform: "TIKTOK", userId: "user-1", linked: false },
+    ];
+    const res = await POST(makeReq({ platformPostId: "tt1" }), ctx("uv1"));
+    expect(res.status).toBe(201);
+    expect(store.flagWrites).toHaveLength(0);
   });
 });

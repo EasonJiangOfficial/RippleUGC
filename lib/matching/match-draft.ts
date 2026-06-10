@@ -2,9 +2,9 @@
  * Manual match selection state machine.
  *
  * The manual-matching panel lets a user build "matches" by clicking video
- * cards across three platform columns (Instagram / TikTok / YouTube). Each
- * match becomes ONE UnifiedVideo group holding 2 OR 3 posts — one per
- * platform — never a set of pairwise links.
+ * cards across four platform columns (Instagram / TikTok / YouTube /
+ * Facebook). Each match becomes ONE UnifiedVideo group holding 2 TO 4 posts
+ * — one per platform — never a set of pairwise links.
  *
  * This module is pure (no React, no DOM) so the selection rules can be unit
  * tested directly. The panel renders `MatchSelection` and dispatches clicks
@@ -16,13 +16,13 @@
  * • Clicking the post that is already in the draft removes it (toggle off).
  * • Clicking a post on a platform ALREADY FILLED in the draft (by a
  *   different post) commits the current draft as a match and starts a fresh
- *   draft with the just-clicked post. The 2→3 completion is just "the third
+ *   draft with the just-clicked post. The 2→3→4 completion is just "that
  *   platform slot was empty" — it stays in the SAME draft and never bounces.
  * • A draft with ≥2 posts is "complete" and can be committed to one group.
  */
 
-/** The three platforms a unified video can span. */
-export type MatchPlatform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+/** The four platforms a unified video can span. */
+export type MatchPlatform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK";
 
 /** Minimal shape the state machine needs from an unmatched post. */
 export interface DraftPost {
@@ -32,7 +32,7 @@ export interface DraftPost {
 
 /**
  * One committed match — the post ids that will become a single UnifiedVideo
- * group. Always 2 or 3 ids, each from a distinct platform.
+ * group. Always 2 to 4 ids, each from a distinct platform.
  */
 export interface CommittedMatch {
   postIds: string[];
@@ -59,6 +59,7 @@ const PLATFORM_ORDER: readonly MatchPlatform[] = [
   "INSTAGRAM",
   "TIKTOK",
   "YOUTUBE",
+  "FACEBOOK",
 ];
 
 /** Post ids in the draft (platform-ordered). */
@@ -85,7 +86,7 @@ export function committedPostIds(committed: CommittedMatch[]): Set<string> {
  * - Clicking a post already in a committed match is a no-op.
  * - Clicking the post already in the draft toggles it off.
  * - Clicking a post on an empty draft slot adds it (this is also the
- *   2→3 completion path — it never commits, never bounces).
+ *   2→3→4 completion path — it never commits, never bounces).
  * - Clicking a post on a filled draft slot commits the draft (if it has
  *   ≥2 posts) and starts a new draft with the clicked post.
  */
@@ -108,7 +109,7 @@ export function selectPost(
   }
 
   // The platform slot is empty — add the post to the current draft.
-  // Covers the first click, the second platform, AND the 2→3 completion:
+  // Covers the first click, the second platform, AND the 2→3→4 completion:
   // they all just fill an empty slot in the SAME draft.
   if (slot === undefined) {
     return {

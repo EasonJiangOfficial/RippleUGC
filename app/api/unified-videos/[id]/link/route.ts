@@ -17,6 +17,9 @@ const schema = z.object({
 /** Thrown inside the link transaction to surface a 409 to the caller. */
 class LinkConflict extends Error {}
 
+/** Thrown when the group vanished (dissolved) before the lock — a 404. */
+class GroupGone extends Error {}
+
 export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -79,8 +82,8 @@ export async function POST(
     );
   }
 
-  // Matching is an Instagram/TikTok/YouTube feature — a post on any other
-  // Platform enum value (e.g. FACEBOOK, which exists for publishing) is
+  // Matching spans the four matchable platforms (IG / TikTok / YouTube /
+  // Facebook) — a post on any future non-matchable Platform enum value is
   // rejected with an explicit 400 instead of silently joining a group. Runs
   // AFTER the ownership 404 so it never leaks a foreign post's existence.
   if (!isMatchablePlatform(platformPost.platform)) {
@@ -132,8 +135,8 @@ export async function POST(
   }
 
   // A unified group holds at most one post per platform — reject a post
-  // whose platform is already represented in the group, and reject a 4th
-  // post (only IG + TikTok + YouTube can ever co-exist).
+  // whose platform is already represented in the group, and reject a 5th
+  // post (only IG + TikTok + YouTube + Facebook can ever co-exist).
   const existingPlatforms = new Set(
     uv.links.map((l) => l.platformPost.platform)
   );
@@ -146,9 +149,9 @@ export async function POST(
       { status: 409 }
     );
   }
-  if (uv.links.length >= 3) {
+  if (uv.links.length >= 4) {
     return NextResponse.json(
-      { error: "A unified video can hold at most 3 posts" },
+      { error: "A unified video can hold at most 4 posts" },
       { status: 409 }
     );
   }
@@ -162,7 +165,18 @@ export async function POST(
   let link;
   try {
     link = await prisma.$transaction(async (tx) => {
-      // The group may have been dissolved by a concurrent unmatch.
+      // Serialize against concurrent adds AND the brand mark-irrelevant
+      // route (which takes this same lock before its flag sweep): without
+      // it, a mark could read the member list, then this link commits,
+      // leaving the new post unflagged inside a flagged group. Same
+      // SELECT ... FOR UPDATE the brand add-link route holds.
+      const lockedGroup = await tx.$queryRaw<{ id: string }[]>`
+        SELECT "id" FROM "UnifiedVideo" WHERE "id" = ${id} FOR UPDATE
+      `;
+      // Dissolved by a concurrent unmatch while we waited — gone is gone.
+      if (lockedGroup.length === 0) {
+        throw new GroupGone("Not found");
+      }
       const currentLinks = await tx.unifiedVideoLink.findMany({
         where: { unifiedVideoId: id },
         select: {
@@ -178,7 +192,7 @@ export async function POST(
       if (claimed) {
         throw new LinkConflict("This post is already linked to a group");
       }
-      // Re-check one-per-platform + max-3.
+      // Re-check one-per-platform + max-4.
       if (
         currentLinks.some(
           (l) => l.platformPost.platform === platformPost.platform,
@@ -188,8 +202,8 @@ export async function POST(
           "This group already has a post from that platform — one post per platform",
         );
       }
-      if (currentLinks.length >= 3) {
-        throw new LinkConflict("A unified video can hold at most 3 posts");
+      if (currentLinks.length >= 4) {
+        throw new LinkConflict("A unified video can hold at most 4 posts");
       }
       // All invariants hold — clear any manual-unmatch exclusions between the
       // incoming post and the group's CURRENT members. Adding the post
@@ -212,17 +226,47 @@ export async function POST(
           where: { userId: userId!, OR: pairs },
         });
       }
-      return tx.unifiedVideoLink.create({
+      const created = await tx.unifiedVideoLink.create({
         data: {
           unifiedVideoId: id,
           platformPostId: body.platformPostId,
           manualOverride: true,
         },
       });
+      // "Mark Irrelevant" propagation (brand lens): the flag is group-wide —
+      // if the incoming post OR any current member is flagged, the WHOLE
+      // resulting group must end up flagged, or its unflagged platforms keep
+      // counting in brand-scoped stats (mixed group). Creators can't SEE the
+      // flag, so unlike the brand matching routes (which 400 — the brand can
+      // undo first) we never block here: the newcomer inherits the group's
+      // state (or spreads its own). The ORIGINAL stamp (earliest at/by) is
+      // preserved as the audit source.
+      const groupIds = [
+        body.platformPostId,
+        ...currentLinks.map((l) => l.platformPostId),
+      ];
+      const earliestFlag = await tx.platformPost.findFirst({
+        where: { id: { in: groupIds }, markedIrrelevantAt: { not: null } },
+        select: { markedIrrelevantAt: true, markedIrrelevantBy: true },
+        orderBy: { markedIrrelevantAt: "asc" },
+      });
+      if (earliestFlag) {
+        await tx.platformPost.updateMany({
+          where: { id: { in: groupIds }, markedIrrelevantAt: null },
+          data: {
+            markedIrrelevantAt: earliestFlag.markedIrrelevantAt,
+            markedIrrelevantBy: earliestFlag.markedIrrelevantBy,
+          },
+        });
+      }
+      return created;
     });
   } catch (err) {
     if (err instanceof LinkConflict) {
       return NextResponse.json({ error: err.message }, { status: 409 });
+    }
+    if (err instanceof GroupGone) {
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
     }
     throw err;
   }
