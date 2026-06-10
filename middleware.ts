@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getToken } from "next-auth/jwt";
 import { assertNotImpersonatingMutation } from "@/lib/community/mutation-guard";
 import { IMPERSONATION_COOKIE } from "@/lib/community/cookie";
+import { ADMIN_IMPERSONATION_COOKIE } from "@/lib/admin/impersonation-cookie";
 
 /**
  * In-memory sliding window rate limiter for Edge runtime.
@@ -203,9 +204,16 @@ export async function middleware(req: NextRequest) {
     // resolveActingUserId; the non-GET block above already prevents writes.
     // Cookie presence is sufficient here (Edge-safe); the full signature/leader/
     // liveness checks run server-side on each read.
+    //
+    // Admin "Log in as" exemption (admin_impersonation cookie): a BRAND-role
+    // ADMIN acting as a creator must likewise not be bounced off creator
+    // pages. Edge runtime — NO Prisma here, so presence is the only check;
+    // the full trust chain (signature + live-session binding + DB admin
+    // re-check + live audit row) runs in the server guards on every request.
     if (
       (token.role as string | undefined) === "BRAND" &&
-      !req.cookies.has(IMPERSONATION_COOKIE)
+      !req.cookies.has(IMPERSONATION_COOKIE) &&
+      !req.cookies.has(ADMIN_IMPERSONATION_COOKIE)
     ) {
       return NextResponse.redirect(new URL("/brand/dashboard", req.url));
     }

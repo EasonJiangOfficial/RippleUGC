@@ -6,6 +6,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import { stripe, PLANS, planForPriceId } from "@/lib/stripe";
 import { isRealStripeSubscriptionId } from "@/lib/plan";
@@ -20,6 +21,11 @@ const schema = z.object({
 export async function POST(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
+
+  // GUARDRAIL: Stripe billing mutations are blocked while an admin is
+  // logged in as this account (admin act-as) — see lib/admin/impersonation.ts.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
 
   // A malformed JSON body throws inside req.json(). Treat an unparseable
   // body as a validation failure (400), not a Stripe failure.

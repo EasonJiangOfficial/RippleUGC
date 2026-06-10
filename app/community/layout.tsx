@@ -23,6 +23,7 @@ import { useSession } from "next-auth/react";
 import { usePathname, useRouter } from "next/navigation";
 import { Spinner } from "@/components/ui/Spinner";
 import { BrandThemeInjector } from "@/components/brand/BrandThemeInjector";
+import { useAdminImpersonationStatus } from "@/lib/admin/use-admin-impersonation";
 import {
   sessionHasCommunityAccess,
   type WorkspaceSessionUser,
@@ -43,25 +44,37 @@ export default function CommunityLayout({
   // null, making the branded community login page unreachable). Bugbot #211.
   const isPublicRoute = pathname === "/community/login";
 
+  // Admin "Log in as": the admin's OWN session carries no community claims,
+  // so this client guard would bounce them off /community/* while acting as a
+  // community. While a live act-as session is in effect, admit — the server
+  // guards (requireCommunityLeader) authorize the TARGET on every API call,
+  // so this gate stays UX-only defense in depth.
+  const { impersonating: adminActingAs, loading: adminActAsLoading } =
+    useAdminImpersonationStatus();
+
   useEffect(() => {
     if (isPublicRoute) return;
     if (status === "unauthenticated") {
       router.push("/login");
       return;
     }
+    if (adminActAsLoading || adminActingAs) return;
     if (status === "authenticated") {
       const user = session?.user as WorkspaceSessionUser | undefined;
       if (!sessionHasCommunityAccess(user)) {
         router.push("/dashboard");
       }
     }
-  }, [status, session, router, isPublicRoute]);
+  }, [status, session, router, isPublicRoute, adminActingAs, adminActAsLoading]);
 
   if (isPublicRoute) {
     return <>{children}</>;
   }
 
-  if (status === "loading") {
+  if (
+    status === "loading" ||
+    (status === "authenticated" && adminActAsLoading)
+  ) {
     return (
       <div className="flex min-h-screen items-center justify-center">
         <Spinner size="lg" />
@@ -70,7 +83,10 @@ export default function CommunityLayout({
   }
 
   const user = session?.user as WorkspaceSessionUser | undefined;
-  if (status === "unauthenticated" || !sessionHasCommunityAccess(user)) {
+  if (
+    status === "unauthenticated" ||
+    (!sessionHasCommunityAccess(user) && !adminActingAs)
+  ) {
     return null;
   }
 

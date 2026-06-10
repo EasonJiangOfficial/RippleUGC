@@ -12,6 +12,7 @@
  */
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import { needsTrialDecision } from "@/lib/trial-gate";
 import { cancelStripeSubscription, isRealStripeSubscriptionId } from "@/lib/plan";
@@ -19,6 +20,11 @@ import { cancelStripeSubscription, isRealStripeSubscriptionId } from "@/lib/plan
 export async function POST() {
   const { userId, error } = await requireSession();
   if (error) return error;
+
+  // GUARDRAIL: this cancels a Stripe subscription (billing mutation) — blocked
+  // while an admin is logged in as this account (admin act-as).
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
 
   const user = await prisma.user.findUnique({
     where: { id: userId! },

@@ -71,6 +71,9 @@ export default function AdminPage() {
   const [togglingPlanId, setTogglingPlanId] = useState<string | null>(null);
   const [togglingAdminRoleId, setTogglingAdminRoleId] = useState<string | null>(null);
 
+  // Admin "Log in as" (full act-as impersonation)
+  const [loginAsId, setLoginAsId] = useState<string | null>(null);
+
   // Creator list for management
   const [creatorList, setCreatorList] = useState<{ id: string; email: string; name: string | null; plan: string; onboardingCompleted: boolean; role: string; createdAt: string; postCount: number }[]>([]);
   const [togglingOnboardingId, setTogglingOnboardingId] = useState<string | null>(null);
@@ -600,6 +603,27 @@ export default function AdminPage() {
     }
   };
 
+  // ─── Log in as (full act-as impersonation) ───────────────────────────────
+
+  const handleLoginAs = async (id: string) => {
+    if (loginAsId) return;
+    setLoginAsId(id);
+    try {
+      const res = await fetch("/api/admin/impersonate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: id }),
+      });
+      const data = await readAdminApiResponse<{ redirect?: string }>(res);
+      // Full navigation so the freshly set httpOnly cookie is read by the
+      // server and the app renders as the target from the first paint.
+      window.location.assign(data?.redirect ?? "/dashboard");
+    } catch (err) {
+      alert(describeAdminApiError(err));
+      setLoginAsId(null);
+    }
+  };
+
   const handleDeleteUser = async (id: string) => {
     if (!confirm("Delete this user and all their data? This cannot be undone.")) return;
     setDeletingId(id);
@@ -780,6 +804,8 @@ export default function AdminPage() {
               togglingAdminRoleId={togglingAdminRoleId}
               togglingOnboardingId={togglingOnboardingId}
               currentUserId={currentUserId}
+              loginAsId={loginAsId}
+              onLoginAs={handleLoginAs}
               onDeleteBrand={handleDeleteBrand}
               onDeleteUser={handleDeleteUser}
               onTogglePlan={handleTogglePlan}

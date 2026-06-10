@@ -8,6 +8,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 
 const bodySchema = z.object({
@@ -17,6 +18,11 @@ const bodySchema = z.object({
 export async function DELETE(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
+
+  // GUARDRAIL: account deletion is blocked while an admin is logged in as
+  // this account (admin act-as) — see lib/admin/impersonation.ts.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
 
   const user = await prisma.user.findUnique({
     where: { id: userId! },

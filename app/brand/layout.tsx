@@ -24,6 +24,7 @@ import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { Spinner } from "@/components/ui/Spinner";
 import { BrandThemeInjector } from "@/components/brand/BrandThemeInjector";
+import { useAdminImpersonationStatus } from "@/lib/admin/use-admin-impersonation";
 import {
   sessionBelongsInCommunity,
   sessionHasBrandAccess,
@@ -38,11 +39,22 @@ export default function BrandLayout({
   const { data: session, status } = useSession();
   const router = useRouter();
 
+  // Admin "Log in as": the admin's OWN session carries no brand claims, so
+  // this client guard would bounce them off /brand/* while acting as a brand.
+  // While a live act-as session is in effect, admit and wait for the status
+  // to resolve before deciding (avoids a redirect flicker). The server guards
+  // (requireBrandSession) authorize the TARGET on every API call — this gate
+  // stays UX-only defense in depth.
+  const { impersonating: adminActingAs, loading: adminActAsLoading } =
+    useAdminImpersonationStatus();
+
   useEffect(() => {
     if (status === "unauthenticated") {
       router.push("/login");
       return;
     }
+
+    if (adminActAsLoading || adminActingAs) return;
 
     if (status === "authenticated") {
       const user = session?.user as WorkspaceSessionUser | undefined;
@@ -53,9 +65,12 @@ export default function BrandLayout({
         sessionBelongsInCommunity(user) ? "/community/dashboard" : "/dashboard",
       );
     }
-  }, [status, session, router]);
+  }, [status, session, router, adminActingAs, adminActAsLoading]);
 
-  if (status === "loading") {
+  if (
+    status === "loading" ||
+    (status === "authenticated" && adminActAsLoading)
+  ) {
     return (
       <div className="flex min-h-screen items-center justify-center">
         <Spinner size="lg" />
@@ -64,7 +79,10 @@ export default function BrandLayout({
   }
 
   const user = session?.user as WorkspaceSessionUser | undefined;
-  if (status === "unauthenticated" || !sessionHasBrandAccess(user)) {
+  if (
+    status === "unauthenticated" ||
+    (!sessionHasBrandAccess(user) && !adminActingAs)
+  ) {
     return null;
   }
 

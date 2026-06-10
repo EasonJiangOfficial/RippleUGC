@@ -14,6 +14,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import Link from "next/link";
 import { HelpWidget } from "@/components/help/HelpWidget";
 import { ImpersonationBanner } from "@/components/ImpersonationBanner";
+import { AdminImpersonationBanner } from "@/components/AdminImpersonationBanner";
 import { classifyRoute, isShellLessRoute } from "@/lib/route-classification";
 import { useImpersonationStatus } from "@/lib/community/use-impersonation";
 import {
@@ -161,6 +162,11 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
     return (
       <ToastProvider>
         <ToastWrapper />
+        {/* Admin "Log in as" must stay visible on authenticated shell-less
+            surfaces too (onboarding, /pricing, /admin) so the admin always
+            sees who they are acting as and can exit. Anonymous visitors never
+            mount it (no session → no act-as session possible). */}
+        {status === "authenticated" && <AdminImpersonationBanner />}
         <main className="min-h-screen w-full relative z-10">{children}</main>
       </ToastProvider>
     );
@@ -170,6 +176,7 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
   return (
     <ToastProvider>
       <ToastWrapper />
+      <AdminImpersonationBanner />
       <ImpersonationBanner>
       <div className="flex h-screen overflow-hidden flex-col">
         {/* Mobile top bar — visible below lg */}

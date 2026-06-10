@@ -4,7 +4,7 @@ import { motion } from "framer-motion";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Badge } from "@/components/ui/Badge";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
-import { Users, Building2, Users2, Trash2, Loader2 } from "lucide-react";
+import { Users, Building2, Users2, Trash2, Loader2, LogIn } from "lucide-react";
 import type { AdminStats } from "./AdminUI";
 import CreateOrgCard from "./CreateOrgCard";
 import type { CreateOrgForm } from "./createOrgForm";
@@ -18,6 +18,10 @@ interface AdminManageTabProps {
   togglingAdminRoleId: string | null;
   togglingOnboardingId: string | null;
   currentUserId: string | null;
+  /** Account currently being entered via "Log in as" (spinner state). */
+  loginAsId: string | null;
+  /** Start a full act-as impersonation session for this account. */
+  onLoginAs: (id: string) => void;
   onDeleteBrand: (id: string) => void;
   onDeleteUser: (id: string) => void;
   onTogglePlan: (userId: string, currentPlan: string) => void;
@@ -39,6 +43,8 @@ export default function AdminManageTab({
   togglingAdminRoleId,
   togglingOnboardingId,
   currentUserId,
+  loginAsId,
+  onLoginAs,
   onDeleteBrand,
   onDeleteUser,
   onTogglePlan,
@@ -87,6 +93,15 @@ export default function AdminManageTab({
                 <span className="text-xs text-themed-dim">{b.email}</span>
               </div>
               <div className="flex items-center gap-2">
+                <button
+                  onClick={() => onLoginAs(b.id)}
+                  disabled={loginAsId !== null}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-blue-400/80 hover:text-blue-400 hover:bg-blue-500/10 text-xs font-medium transition-colors disabled:opacity-50"
+                  title={`Log in as this ${community ? "community" : "brand"} (full impersonation — audited)`}
+                >
+                  {loginAsId === b.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <LogIn className="w-3.5 h-3.5" />}
+                  Log in as
+                </button>
                 <button
                   onClick={() => onToggleOnboarding(b.id, b.onboardingCompleted)}
                   disabled={togglingOnboardingId === b.id}
@@ -200,6 +215,25 @@ export default function AdminManageTab({
                   {togglingOnboardingId === u.id ? "..." : u.onboardingCompleted ? "Onboarded" : "Not onboarded"}
                 </button>
                 <span className="text-xs text-themed-muted tabular-nums">{u.postCount} posts</span>
+                <button
+                  onClick={() => onLoginAs(u.id)}
+                  disabled={
+                    loginAsId !== null ||
+                    u.adminRole === "ADMIN" ||
+                    u.id === currentUserId
+                  }
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-blue-400/80 hover:text-blue-400 hover:bg-blue-500/10 text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  title={
+                    u.id === currentUserId
+                      ? "This is your own account"
+                      : u.adminRole === "ADMIN"
+                        ? "Admins cannot impersonate other admins"
+                        : "Log in as this creator (full impersonation — audited)"
+                  }
+                >
+                  {loginAsId === u.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <LogIn className="w-3 h-3" />}
+                  Log in as
+                </button>
                 <button
                   onClick={() => onDeleteUser(u.id)}
                   disabled={deletingId === u.id}

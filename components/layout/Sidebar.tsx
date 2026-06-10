@@ -32,6 +32,7 @@ import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import { useTheme } from "@/lib/theme-context";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { useImpersonationStatus } from "@/lib/community/use-impersonation";
+import { useAdminImpersonationStatus } from "@/lib/admin/use-admin-impersonation";
 import {
   hasBrandMembership,
   hasCommunityMembership,
@@ -98,8 +99,19 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
   const [brandLogoUrl, setBrandLogoUrl] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
+  // Admin "Log in as" (full act-as): while a live session is in effect, the
+  // sidebar renders the TARGET account's chrome — its role/orgType pick the
+  // nav, its name/email/avatar fill the profile. The httpOnly cookie is
+  // unreadable client-side, so the status endpoint supplies the target. All
+  // data fetches below (/api/user/plan, /api/user/profile, /api/brand/
+  // settings) already resolve to the target server-side via the central
+  // session-guard swap.
+  const adminActAs = useAdminImpersonationStatus();
+  const actingTarget = adminActAs.impersonating ? adminActAs.target : null;
+
   // Fetch user plan + trial usage — skip for BRAND users (different account type, no plan/trial)
-  const sessionRole = (session?.user as { role?: string })?.role;
+  const sessionRole =
+    actingTarget?.role ?? (session?.user as { role?: string })?.role;
   useEffect(() => {
     if (sessionRole === "BRAND") return;
 
@@ -130,13 +142,17 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
       .catch(() => { });
   }, []);
 
-  const userRole = (session?.user as { role?: string })?.role ?? "CREATOR";
+  const userRole =
+    actingTarget?.role ??
+    (session?.user as { role?: string })?.role ??
+    "CREATOR";
   const isBrand = userRole === "BRAND";
   // COMMUNITY orgs are BRAND-role accounts with orgType === "COMMUNITY". The
   // orgType is propagated onto the session by the auth layer; until a session
   // refresh lands it, nav falls back to the standard brand layout (documented
   // acceptable lag, mirrors the existing role-refresh behavior in lib/auth.ts).
-  const orgType = (session?.user as { orgType?: string })?.orgType;
+  const orgType =
+    actingTarget?.orgType ?? (session?.user as { orgType?: string })?.orgType;
   const isCommunity = isBrand && orgType === COMMUNITY_ORG_TYPE;
 
   // Team memberships (coaching): non-BRAND sessions that belong to a brand /
@@ -144,12 +160,14 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
   // BY a team invite (no creator life of their own) — they live in the org
   // workspace. A creator who ALSO coaches gets a SECTIONED sidebar with BOTH
   // the creator tabs and every org workspace's tabs (see navSections).
-  const teamMemberships =
-    (session?.user as { teamMemberships?: { brandId: string; role: string; orgType?: string }[] })
-      ?.teamMemberships ?? [];
-  const isCoachingAccount =
-    (session?.user as { isCoachingAccount?: boolean })?.isCoachingAccount ??
-    false;
+  const teamMemberships = actingTarget
+    ? actingTarget.teamMemberships
+    : ((session?.user as { teamMemberships?: { brandId: string; role: string; orgType?: string }[] })
+        ?.teamMemberships ?? []);
+  const isCoachingAccount = actingTarget
+    ? actingTarget.isCoachingAccount
+    : ((session?.user as { isCoachingAccount?: boolean })?.isCoachingAccount ??
+      false);
 
   // Read-only "View as": while a community leader impersonates a creator, swap
   // the sidebar to the creator nav so they can browse the creator's pages. The
@@ -261,22 +279,35 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
 
   // While impersonating, the brand logo/name must NOT render (it would show the
   // leader's "Creator Catalyst" branding over the creator's app). Suppress it so
-  // the default RippleUGC logo shows instead.
+  // the default RippleUGC logo shows instead. While an admin is acting as a
+  // brand/community (act-as), show the TARGET org's name instead.
   const brandName = impersonating
     ? null
-    : (session?.user as { brandName?: string | null })?.brandName ?? null;
+    : actingTarget
+      ? actingTarget.brandName
+      : (session?.user as { brandName?: string | null })?.brandName ?? null;
 
   // Profile identity: while impersonating, the sidebar profile shows the
   // IMPERSONATED CREATOR (name + avatar from the status hook), not the leader.
   // The status route only returns name + image (no email — don't leak the
   // member's email into the leader's UI), so the email line is blank then.
+  // While an admin act-as session is live, the profile shows the TARGET
+  // (admins see every account's email in the admin panel anyway).
   const userName = impersonating
     ? impersonatedName || "Creator"
-    : (isBrand && brandName) || session?.user?.name || session?.user?.email || "User";
-  const userEmail = impersonating ? "" : session?.user?.email ?? "";
+    : actingTarget
+      ? (isBrand && brandName) || actingTarget.name || actingTarget.email
+      : (isBrand && brandName) || session?.user?.name || session?.user?.email || "User";
+  const userEmail = impersonating
+    ? ""
+    : actingTarget
+      ? actingTarget.email
+      : session?.user?.email ?? "";
   const userImage = impersonating
     ? impersonatedImage
-    : avatarUrl ?? session?.user?.image ?? null;
+    : actingTarget
+      ? avatarUrl ?? actingTarget.image
+      : avatarUrl ?? session?.user?.image ?? null;
   const initials = userName
     .split(" ")
     .map((w) => w[0])
