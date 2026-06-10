@@ -31,6 +31,7 @@ import { CreatorCadenceSection } from "@/components/charts/CreatorCadenceSection
 import { BrandVideoMatchingSection } from "@/components/brand/BrandVideoMatchingSection";
 import { CreatorVideoBreakdown } from "@/components/brand/CreatorVideoBreakdown";
 import { CreatorPayoutInfoCard } from "@/components/brand/CreatorPayoutInfoCard";
+import { CreatorPaymentCustomizeCard } from "@/components/brand/CreatorPaymentCustomizeCard";
 import { useToast } from "@/lib/toast-context";
 
 interface CreatorDetail {
@@ -252,6 +253,10 @@ export default function BrandCreatorDetailPage({
 
       {/* Payout Info */}
       <CreatorPayoutInfoCard creatorId={creatorId} />
+
+      {/* Customize payment — per-creator override of the campaign deal
+          (base pay / CPM / view bonuses, each independently inheritable). */}
+      <CreatorPaymentCustomizeCard creatorId={creatorId} />
 
       {/* Earnings by Video — breakdown + match/unmatch controls. Keyed on
           matchVersion so a grouping change in the Video Matching panel below

@@ -42,6 +42,7 @@ interface ResolvedBrandPost {
   ok: true;
   userId: string;
   groupPostIds: string[];
+  campaignId: string;
 }
 interface ResolvedBrandPostError {
   ok: false;
@@ -86,7 +87,12 @@ async function resolveBrandPost(
     };
   }
 
-  return { ok: true, userId: userId!, groupPostIds: guard.groupPostIds };
+  return {
+    ok: true,
+    userId: userId!,
+    groupPostIds: guard.groupPostIds,
+    campaignId: guard.campaignId,
+  };
 }
 
 /**
@@ -106,6 +112,7 @@ async function resolveBrandPost(
  */
 async function updateGroupUnderLock(
   postId: string,
+  campaignId: string,
   apply: (
     tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0],
     memberIds: string[],
@@ -124,8 +131,14 @@ async function updateGroupUnderLock(
       await tx.$queryRaw`
         SELECT "id" FROM "UnifiedVideo" WHERE "id" = ${link.unifiedVideoId} FOR UPDATE
       `;
+      // Scope the sweep to THIS brand's campaign: a (corrupt/legacy)
+      // cross-campaign group must never let one brand flag another brand's
+      // posts — same fail-closed posture as guardBrandPost's pre-read.
       const members = await tx.unifiedVideoLink.findMany({
-        where: { unifiedVideoId: link.unifiedVideoId },
+        where: {
+          unifiedVideoId: link.unifiedVideoId,
+          platformPost: { connectedAccount: { campaignId } },
+        },
         select: { platformPostId: true },
       });
       memberIds = members.map((m) => m.platformPostId);
@@ -143,14 +156,17 @@ export async function POST(_req: NextRequest, { params }: Params) {
   // ORIGINAL markedIrrelevantAt/By (idempotent re-POST, stable audit trail).
   // Membership is re-resolved UNDER LOCKS (see updateGroupUnderLock) so a
   // link committed after the guard's pre-read still gets flagged.
-  const result = await updateGroupUnderLock(postId, (tx, memberIds) =>
-    tx.platformPost.updateMany({
-      where: { id: { in: memberIds }, markedIrrelevantAt: null },
-      data: {
-        markedIrrelevantAt: new Date(),
-        markedIrrelevantBy: resolved.userId,
-      },
-    }),
+  const result = await updateGroupUnderLock(
+    postId,
+    resolved.campaignId,
+    (tx, memberIds) =>
+      tx.platformPost.updateMany({
+        where: { id: { in: memberIds }, markedIrrelevantAt: null },
+        data: {
+          markedIrrelevantAt: new Date(),
+          markedIrrelevantBy: resolved.userId,
+        },
+      }),
   );
 
   return NextResponse.json({
@@ -167,11 +183,14 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
 
   // Clearing an already-clear group is a no-op (idempotent undo). Same
   // locked membership re-resolution as POST, for the mirror-image race.
-  const result = await updateGroupUnderLock(postId, (tx, memberIds) =>
-    tx.platformPost.updateMany({
-      where: { id: { in: memberIds } },
-      data: { markedIrrelevantAt: null, markedIrrelevantBy: null },
-    }),
+  const result = await updateGroupUnderLock(
+    postId,
+    resolved.campaignId,
+    (tx, memberIds) =>
+      tx.platformPost.updateMany({
+        where: { id: { in: memberIds } },
+        data: { markedIrrelevantAt: null, markedIrrelevantBy: null },
+      }),
   );
 
   return NextResponse.json({
