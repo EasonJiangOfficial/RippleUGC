@@ -19,6 +19,7 @@ import { DocumentList } from "@/components/brand/DocumentList";
 import { BrandThemeStyle } from "@/components/brand/BrandThemeStyle";
 import { parseBrandThemeColors } from "@/lib/brand-theme";
 import { PayoutInfoCard } from "@/components/creator/PayoutInfoCard";
+import { CampaignIncomeOutlook } from "@/components/creator/CampaignIncomeOutlook";
 import { CampaignLeaderboard } from "@/components/campaigns/CampaignLeaderboard";
 import { CampaignCreatorLeaderboard } from "@/components/campaigns/CampaignCreatorLeaderboard";
 import { CampaignAnalyticsSection } from "@/components/campaigns/analytics/CampaignAnalyticsSection";
@@ -2260,6 +2261,10 @@ export default function CampaignDetailPage() {
             </div>
           </div>
         </div>
+
+        {/* Display-only Current / Projected / Realistic — same lib math as
+            the finances page, scoped to this campaign (never feeds payouts). */}
+        <CampaignIncomeOutlook campaignId={campaign.id} />
       </GlassCard>
 
       {/* Video Inspiration — Pro only */}
