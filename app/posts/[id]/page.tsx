@@ -13,6 +13,7 @@ import { motion } from "framer-motion";
 import { UnlinkButton } from "@/components/campaigns/UnlinkButton";
 import { PostCommentThread } from "@/components/posts/PostCommentThread";
 import { PostTranscriptCard } from "@/components/posts/PostTranscriptCard";
+import { BrandFeedbackCard } from "@/components/posts/BrandFeedbackCard";
 import { format } from "date-fns";
 import { timeAgo } from "@/lib/relative-time";
 import { getPlatformPostUrl } from "@/lib/platform-display";
@@ -106,6 +107,12 @@ interface PostData {
   readonly firstComment: string | null;
   readonly status: string;
   readonly rejectionReason: string | null;
+  /** Latest decided ApprovalRecord (who/when) — owner-only, from the GET. */
+  readonly approvalDecision?: {
+    readonly status: string;
+    readonly decidedByName: string | null;
+    readonly decidedAt: string | null;
+  } | null;
   readonly scheduledAt: string;
   readonly createdAt: string;
   readonly video: {
@@ -1282,16 +1289,12 @@ export default function PostDetailPage() {
         </GlassCard>
       )}
 
-      {/* ─── Rejection reason ─────────────────────────────────────────────── */}
-      {post.status === "REJECTED" && post.rejectionReason && (
-        <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4">
-          <div className="flex items-center gap-2 mb-1.5">
-            <XCircle className="w-4 h-4 text-red-400" />
-            <h3 className="text-sm font-semibold text-red-400">Rejection Reason</h3>
-          </div>
-          <p className="text-sm text-red-300 leading-relaxed">{post.rejectionReason}</p>
-        </div>
-      )}
+      {/* ─── Brand feedback (rejection) ───────────────────────────────────── */}
+      <BrandFeedbackCard
+        status={post.status}
+        rejectionReason={post.rejectionReason}
+        decision={post.approvalDecision}
+      />
 
       {/* ─── Comment thread ───────────────────────────────────────────────── */}
       <PostCommentThread scheduledPostId={post.id} />

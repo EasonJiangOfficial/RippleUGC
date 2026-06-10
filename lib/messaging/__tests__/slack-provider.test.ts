@@ -88,6 +88,38 @@ describe("slack provider (mocked fetch)", () => {
     expect(JSON.stringify(payload.blocks)).toContain("Brand Bee");
   });
 
+  it("updateApprovalMessage quotes a multi-line reject reason in the edited message", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }));
+
+    await updateApprovalMessage(
+      "xoxb-token",
+      "C123",
+      "1700.0001",
+      "REJECTED",
+      "Brand Bee",
+      "Too dark\nre-shoot please",
+    );
+
+    const payload = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    const text = payload.blocks[0].text.text as string;
+    expect(text).toContain("> Too dark");
+    expect(text).toContain("> re-shoot please");
+  });
+
+  it("updateApprovalMessage ignores a reason on APPROVED", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }));
+    await updateApprovalMessage(
+      "xoxb-token",
+      "C123",
+      "1700.0001",
+      "APPROVED",
+      "Brand Bee",
+      "should not render",
+    );
+    const payload = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(JSON.stringify(payload.blocks)).not.toContain("should not render");
+  });
+
   it("fetchChannels follows cursor pagination and skips archived", async () => {
     fetchMock
       .mockResolvedValueOnce(

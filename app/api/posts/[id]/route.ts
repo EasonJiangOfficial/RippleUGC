@@ -523,6 +523,17 @@ export async function GET(_req: NextRequest, { params }: Params) {
       targets: {
         include: { connectedAccount: true },
       },
+      // Latest decided approval record — feeds the creator's "Brand feedback"
+      // card (who/when rejected). Owner-only by construction: this whole query
+      // is scoped `where: { id, userId }`. The reject REASON itself lives on
+      // ScheduledPost.rejectionReason (single source of truth) and is already
+      // in the spread payload.
+      approvalRecords: {
+        where: { status: { in: ["APPROVED", "REJECTED"] } },
+        orderBy: { decidedAt: "desc" },
+        take: 1,
+        select: { status: true, decidedByName: true, decidedAt: true },
+      },
       logs: { orderBy: { createdAt: "desc" } },
       engagementSessions: {
         where: { recordingUrl: { not: null } },
@@ -656,6 +667,10 @@ export async function GET(_req: NextRequest, { params }: Params) {
 
   return NextResponse.json({
     ...post,
+    // Surface the latest decision (who/when) as a single object; drop the raw
+    // relation array from the payload (`undefined` is stripped by JSON).
+    approvalRecords: undefined,
+    approvalDecision: post.approvalRecords[0] ?? null,
     // post.campaign.paymentPerVideo is a Decimal money column — serialize
     // it so the client receives a plain number, not a quoted string (P1-8).
     campaign: post.campaign

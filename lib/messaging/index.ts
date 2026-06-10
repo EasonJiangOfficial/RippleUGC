@@ -30,8 +30,10 @@ import { decrypt } from "@/lib/encrypt";
 import { postQueue, type PublishJobData } from "@/lib/queue";
 import { publishPostEvent } from "@/lib/redis-pubsub";
 import { createSignedDownloadUrl } from "@/lib/storage";
+import { sendApprovalDecisionEmail } from "@/lib/email/approval-decision";
 import * as discord from "./discord";
 import * as slack from "./slack";
+import { normalizeRejectReason } from "./decision";
 import type { ApprovalPostInfo } from "./discord";
 
 /** Signed-URL TTL for the video link in a bot message (24h). */
@@ -339,9 +341,33 @@ async function verifyChannelBinding(
 }
 
 /**
+ * Per-decision options threaded by the deciding surface (Codex: keep the
+ * positional arg list stable — origin stays 6th, everything new rides here).
+ */
+export interface DecisionOptions {
+  /**
+   * The brand's reject feedback (REJECTED only; ignored on APPROVED). The
+   * winner's atomic claim persists it onto ScheduledPost.rejectionReason —
+   * the single source of truth the post GET payload + creator UI read — and
+   * it is quoted in the decision email + the edited platform messages.
+   * Normalized here (trim / empty→null / clamp) so every surface stores the
+   * same shape.
+   */
+  readonly reason?: string | null;
+  /**
+   * True when the decision came from the approval-timeout auto-action
+   * (CampaignMessaging.approvalTimeoutAction AUTO_APPROVE / AUTO_REJECT)
+   * rather than a human click — switches the creator email to the
+   * "automatically …" wording. No enforcement path exists yet; this is the
+   * hook for it.
+   */
+  readonly automatic?: boolean;
+}
+
+/**
  * Apply an approve/reject decision to a held post. The SINGLE core shared by
- * every decision surface (on-site approve/reject, and later the Discord/Slack
- * webhooks).
+ * every decision surface (on-site approve/reject, and the Discord/Slack
+ * webhooks — buttons and reject-reason modals alike).
  *
  * Concurrency: the PENDING_APPROVAL → SCHEDULED/REJECTED transition is an
  * atomic compare-and-set via `updateMany(where: { status: PENDING_APPROVAL })`.
@@ -349,13 +375,19 @@ async function verifyChannelBinding(
  * publishes the SSE event, and runs the rest of the side effects. All other
  * concurrent approvers/rejectors get `success: false` (the caller maps that to
  * a 409). This is the crux of the team-member / webhook-retry concurrency
- * safety — exactly one publish, exactly one notification.
+ * safety — exactly one publish, exactly one notification, exactly one
+ * decision email.
  *
  * On APPROVED → SCHEDULED + publishJobId, enqueue `publish-post` (5-min buffer
  * if the scheduled time already passed), flip PostTargets → SCHEDULED, SSE.
- * On REJECTED → REJECTED, flip PostTargets → REJECTED, SSE. (The reject reason
- * is persisted by the calling route AFTER this claim wins, so a loser never
- * overwrites the winner's reason.)
+ * On REJECTED → REJECTED (+ rejectionReason in the SAME atomic claim, so a
+ * losing concurrent rejecter can never overwrite the winner's reason), flip
+ * PostTargets → REJECTED, SSE.
+ *
+ * Winner-only side effects: stamp ApprovalRecords, enqueue the creator's
+ * decision email (best-effort — an email failure NEVER fails the decision;
+ * delivery itself is decoupled via the outbox worker), and edit every
+ * platform message.
  */
 export async function handleApprovalDecision(
   postId: string,
@@ -378,7 +410,15 @@ export async function handleApprovalDecision(
   // the approval was actually routed to (see verifyChannelBinding). A mismatch
   // (signed-but-wrong-channel) is refused BEFORE any state change.
   origin?: InteractionOrigin,
+  // Reject reason + automatic-decision flag (see DecisionOptions). OPTIONAL +
+  // back-compatible — existing callers/tests omit it and behave as before.
+  opts?: DecisionOptions,
 ): Promise<DecisionResult> {
+  // Normalize ONCE at the boundary; every persistence/render site below uses
+  // this value. REJECTED-only — an approve carries no reason.
+  const reason =
+    decision === "REJECTED" ? normalizeRejectReason(opts?.reason) : null;
+
   const post = await prisma.scheduledPost.findUnique({
     where: { id: postId },
     select: { id: true, status: true, scheduledAt: true },
@@ -420,11 +460,14 @@ export async function handleApprovalDecision(
       : null;
 
     // Atomic claim: only the winner transitions PENDING_APPROVAL → SCHEDULED.
+    // rejectionReason is cleared so feedback from a PREVIOUS reject → re-queue
+    // cycle can't linger on a now-approved post.
     const claim = await prisma.scheduledPost.updateMany({
       where: { id: postId, status: "PENDING_APPROVAL" },
       data: {
         status: "SCHEDULED",
         publishJobId: jobId,
+        rejectionReason: null,
         ...(newScheduledAt ? { scheduledAt: newScheduledAt } : {}),
       },
     });
@@ -487,9 +530,13 @@ export async function handleApprovalDecision(
 
     publishPostEvent(postId, { status: "SCHEDULED" });
   } else {
+    // Reason rides INSIDE the atomic claim: only the winner writes it, and a
+    // losing concurrent rejecter (claim count 0) can never overwrite it. A
+    // reasonless reject explicitly nulls it so a stale reason from a previous
+    // cycle never masquerades as this decision's feedback.
     const claim = await prisma.scheduledPost.updateMany({
       where: { id: postId, status: "PENDING_APPROVAL" },
-      data: { status: "REJECTED" },
+      data: { status: "REJECTED", rejectionReason: reason },
     });
 
     if (claim.count === 0) {
@@ -525,11 +572,12 @@ export async function handleApprovalDecision(
   // Platform-scoped (DISCORD/SLACK webhook): stamp only that platform's pending
   // record; the other platforms are independently updated by updateAllApproval-
   // Messages and their own webhook stamps if/when they fire.
+  const decidedAt = new Date();
   const decisionStamp = {
     status: decision,
     decidedBy,
     decidedByName,
-    decidedAt: new Date(),
+    decidedAt,
   };
   await prisma.approvalRecord.updateMany({
     where: {
@@ -540,8 +588,30 @@ export async function handleApprovalDecision(
     data: decisionStamp,
   });
 
-  // Edit every platform message for this post (clear buttons, append decision).
-  await updateAllApprovalMessages(postId, decision, decidedByName);
+  // Email the creator about the decision — winner-only, so exactly once per
+  // transition (a double click / replayed webhook loses the claim above and
+  // never reaches this). Best-effort: enqueueing into the outbox can fail
+  // (DB hiccup) but the DECISION itself already happened and must stand —
+  // log and continue. Actual delivery is the outbox worker's job.
+  try {
+    await sendApprovalDecisionEmail({
+      postId,
+      decision,
+      reason,
+      decidedByName,
+      automatic: opts?.automatic ?? false,
+      decidedAt,
+    });
+  } catch (err) {
+    console.error(
+      `[messaging] failed to enqueue ${decision} decision email for post ${postId} (decision still applied):`,
+      err,
+    );
+  }
+
+  // Edit every platform message for this post (clear buttons, append decision
+  // + the quoted reject reason when present).
+  await updateAllApprovalMessages(postId, decision, decidedByName, reason);
 
   return { success: true };
 }
@@ -555,6 +625,7 @@ async function updateAllApprovalMessages(
   postId: string,
   status: "APPROVED" | "REJECTED",
   decidedByName: string,
+  reason: string | null = null,
 ): Promise<void> {
   const records = await prisma.approvalRecord.findMany({
     where: { scheduledPostId: postId },
@@ -591,6 +662,7 @@ async function updateAllApprovalMessages(
             record.messageId,
             status,
             decidedByName,
+            reason,
           );
         }
       }
@@ -605,6 +677,7 @@ async function updateAllApprovalMessages(
             record.messageId,
             status,
             decidedByName,
+            reason,
           );
         }
       }
@@ -614,5 +687,80 @@ async function updateAllApprovalMessages(
         err,
       );
     }
+  }
+}
+
+// ─── Slack reject-reason modal ───────────────────────────────────────────────
+
+export interface OpenSlackRejectModalResult {
+  /** True when views.open succeeded — the modal is on screen. */
+  readonly opened: boolean;
+  /** Why it didn't open (already decided / not connected / API failure). */
+  readonly error?: string;
+}
+
+/**
+ * Open the Slack reject-reason modal for a held post. Resolves the brand's
+ * Slack bot token (AES-256-GCM — decrypted via lib/encrypt) off the post's
+ * messaging-source campaign and calls views.open with the button's trigger_id
+ * (Slack expires it 3 s after the click — call this FIRST, before anything
+ * slow).
+ *
+ * `originChannelId` (the channel the Reject button was clicked in) is stored
+ * in the modal's private_metadata so the view_submission — which carries no
+ * channel of its own — can still be channel-bound by handleApprovalDecision.
+ *
+ * NEVER throws. Any failure (post already decided, Slack not connected,
+ * undecryptable token, expired trigger_id, API error) returns
+ * `{ opened: false }` so the webhook route can FALL BACK to the pre-modal
+ * behavior — an immediate reasonless rejection — and a Reject click never
+ * silently does nothing.
+ */
+export async function openSlackRejectModal(
+  postId: string,
+  triggerId: string | undefined,
+  originChannelId: string | undefined,
+): Promise<OpenSlackRejectModalResult> {
+  try {
+    if (!triggerId) {
+      return { opened: false, error: "interaction carried no trigger_id" };
+    }
+
+    const post = await prisma.scheduledPost.findUnique({
+      where: { id: postId },
+      select: { id: true, status: true, campaignId: true },
+    });
+    if (!post) return { opened: false, error: "Post not found" };
+    if (post.status !== "PENDING_APPROVAL") {
+      return { opened: false, error: `Post is already ${post.status}` };
+    }
+    if (!post.campaignId) {
+      return { opened: false, error: "Post has no campaign" };
+    }
+
+    const sourceId =
+      (await resolveMessagingSourceCampaignId(post.campaignId)) ??
+      post.campaignId;
+    const integration = await prisma.campaignMessaging.findUnique({
+      where: {
+        campaignId_platform: { campaignId: sourceId, platform: "SLACK" },
+      },
+      select: { slackBotToken: true },
+    });
+    if (!integration?.slackBotToken) {
+      return { opened: false, error: "Slack is not connected for this campaign" };
+    }
+
+    const botToken = decrypt(integration.slackBotToken);
+    await slack.openRejectReasonModal(botToken, triggerId, {
+      postId,
+      ...(originChannelId ? { channelId: originChannelId } : {}),
+    });
+    return { opened: true };
+  } catch (err) {
+    return {
+      opened: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
   }
 }

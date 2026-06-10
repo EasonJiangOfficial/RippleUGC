@@ -72,12 +72,19 @@ export async function POST(
   // platform = null ⇒ ON-SITE decision: stamp EVERY pending ApprovalRecord for
   // this post (Discord AND Slack), so an in-app reject never strands a SLACK
   // record at PENDING. See the approve route for the rationale.
+  //
+  // The reason rides through the dispatcher (DecisionOptions) — the SAME
+  // persistence + creator-email path the Discord/Slack reject modals use:
+  // it is written inside the winner's atomic claim (a losing concurrent
+  // rejecter can never overwrite it) and quoted in the decision email.
   const result = await handleApprovalDecision(
     id,
     null,
     "REJECTED",
     userId,
     actor?.name ?? actor?.email ?? "Brand",
+    undefined,
+    { reason: reason ?? null },
   );
 
   if (!result.success) {
@@ -88,15 +95,6 @@ export async function POST(
       { error: result.error },
       { status: isConflict ? 409 : 400 },
     );
-  }
-
-  // Persist the reason AFTER the atomic claim won, so a losing concurrent
-  // rejecter never overwrites the winner's reason.
-  if (reason) {
-    await prisma.scheduledPost.update({
-      where: { id },
-      data: { rejectionReason: reason },
-    });
   }
 
   const reasonText = reason ? ` Reason: "${reason}"` : "";

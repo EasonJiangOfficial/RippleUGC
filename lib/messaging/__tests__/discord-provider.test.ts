@@ -92,6 +92,37 @@ describe("discord provider (mocked fetch)", () => {
     expect(JSON.stringify(payload.embeds)).toContain("Brand Bob");
   });
 
+  it("updateApprovalMessage block-quotes a multi-line reject reason in the embed", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ id: "msg-777" }));
+
+    await updateApprovalMessage(
+      "bot-token-123",
+      "chan-99",
+      "msg-777",
+      "REJECTED",
+      "Brand Bob",
+      "Too dark\nre-shoot please",
+    );
+
+    const payload = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(payload.embeds[0].description).toContain("> Too dark");
+    expect(payload.embeds[0].description).toContain("> re-shoot please");
+  });
+
+  it("updateApprovalMessage ignores a reason on APPROVED", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ id: "msg-777" }));
+    await updateApprovalMessage(
+      "bot-token-123",
+      "chan-99",
+      "msg-777",
+      "APPROVED",
+      "Brand Bob",
+      "should not render",
+    );
+    const payload = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(JSON.stringify(payload.embeds)).not.toContain("should not render");
+  });
+
   it("fetchChannels lists only postable text channels", async () => {
     fetchMock.mockResolvedValueOnce(
       jsonResponse([

@@ -23,6 +23,7 @@
  */
 import { webcrypto } from "crypto";
 import { httpRequest, MessagingApiError } from "./http";
+import { buildDiscordRejectModalId, MAX_REJECT_REASON_LENGTH } from "./decision";
 
 /** Discord HTTP API base (v10). */
 const DISCORD_API = "https://discord.com/api/v10";
@@ -31,17 +32,30 @@ const DISCORD_API = "https://discord.com/api/v10";
 export const DISCORD_INTERACTION_PING = 1;
 /** Discord interaction type: MESSAGE_COMPONENT (button / select click). */
 export const DISCORD_INTERACTION_MESSAGE_COMPONENT = 3;
+/** Discord interaction type: MODAL_SUBMIT (a modal's Submit was clicked). */
+export const DISCORD_INTERACTION_MODAL_SUBMIT = 5;
 /** Discord interaction response type: PONG (answer a PING). */
 export const DISCORD_RESPONSE_PONG = 1;
 /** Discord interaction response type: UPDATE_MESSAGE (edit the source message). */
 export const DISCORD_RESPONSE_UPDATE_MESSAGE = 7;
+/** Discord interaction response type: MODAL (open a modal dialog). */
+export const DISCORD_RESPONSE_MODAL = 9;
 /** Discord message component type: ACTION_ROW. */
 const COMPONENT_ACTION_ROW = 1;
 /** Discord message component type: BUTTON. */
 const COMPONENT_BUTTON = 2;
+/** Discord component type: TEXT_INPUT (modal-only). */
+const COMPONENT_TEXT_INPUT = 4;
+/** Discord component type: LABEL (modal-only wrapper for inputs — the
+ *  documented replacement for Action-Row-wrapped text inputs). */
+const COMPONENT_LABEL = 18;
+/** Text input styles. */
+const TEXT_INPUT_STYLE_PARAGRAPH = 2;
 /** Button styles. */
 const BUTTON_STYLE_SUCCESS = 3; // green
 const BUTTON_STYLE_DANGER = 4; // red
+/** custom_id of the reason text input inside the reject modal. */
+export const DISCORD_REJECT_REASON_INPUT_ID = "reason";
 
 /** Resolved (decrypted) Discord config the dispatcher passes to a send. */
 export interface DiscordSendConfig {
@@ -216,10 +230,20 @@ function decidedEmbedExtra(
   };
 }
 
+/** Render a reason as a Discord block-quote (every line `> `-prefixed). */
+export function quoteReason(reason: string): string {
+  return reason
+    .split("\n")
+    .map((line) => `> ${line}`)
+    .join("\n");
+}
+
 /**
  * Edit an existing approval message after a decision: append the decision and
- * CLEAR the buttons (components: []) so it can't be acted on twice. Best-effort
- * from the dispatcher's perspective — it try/catches around this.
+ * CLEAR the buttons (components: []) so it can't be acted on twice. A reject
+ * reason (when given) is quoted in the embed body so the channel sees the
+ * brand's feedback. Best-effort from the dispatcher's perspective — it
+ * try/catches around this.
  */
 export async function updateApprovalMessage(
   botToken: string,
@@ -227,6 +251,7 @@ export async function updateApprovalMessage(
   messageId: string,
   status: "APPROVED" | "REJECTED",
   decidedByName: string,
+  reason?: string | null,
 ): Promise<void> {
   const extra = decidedEmbedExtra(status, decidedByName);
   await httpRequest(
@@ -239,6 +264,9 @@ export async function updateApprovalMessage(
         embeds: [
           {
             title: status === "APPROVED" ? "Approved" : "Rejected",
+            ...(status === "REJECTED" && reason
+              ? { description: clamp(quoteReason(reason), 4096) }
+              : {}),
             color: extra.color,
             footer: extra.footer,
           },
@@ -246,6 +274,36 @@ export async function updateApprovalMessage(
       }),
     },
   );
+}
+
+/**
+ * Build the type-9 MODAL response `data` for the reject-reason dialog.
+ * Shown when the brand clicks Reject; the (optional) paragraph input's value
+ * comes back on the MODAL_SUBMIT (type 5) interaction. Field limits follow
+ * the current Discord docs: title ≤45, Label label ≤45, description ≤100,
+ * placeholder ≤100; the input is optional (required: false) with max_length
+ * matching MAX_REJECT_REASON_LENGTH so an empty submit rejects reasonless.
+ */
+export function buildRejectReasonModal(postId: string) {
+  return {
+    custom_id: buildDiscordRejectModalId(postId),
+    title: "Reject post",
+    components: [
+      {
+        type: COMPONENT_LABEL,
+        label: "Why is this being rejected?",
+        description: "Sent to the creator. Leave empty for no reason.",
+        component: {
+          type: COMPONENT_TEXT_INPUT,
+          custom_id: DISCORD_REJECT_REASON_INPUT_ID,
+          style: TEXT_INPUT_STYLE_PARAGRAPH,
+          required: false,
+          max_length: MAX_REJECT_REASON_LENGTH,
+          placeholder: "e.g. Please re-shoot in landscape and add the brand hashtag.",
+        },
+      },
+    ],
+  };
 }
 
 /** Channel descriptor returned by fetchChannels (text channels only). */
