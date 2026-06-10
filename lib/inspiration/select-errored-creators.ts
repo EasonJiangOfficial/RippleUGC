@@ -48,10 +48,15 @@ export interface SelectedCreator {
  * The narrow slice of PrismaClient this selector touches. Declaring it as an
  * interface (rather than importing the full PrismaClient type) keeps the unit
  * test's mock tiny and makes the exact queries explicit.
+ *
+ * METHOD syntax (not a property-typed arrow) is load-bearing: methods are
+ * exempt from strictFunctionTypes' contravariant parameter check, so the real
+ * PrismaClient — whose findMany takes a narrower generic args type than
+ * `unknown` — stays assignable. The arrow form broke `next build`.
  */
 export interface CreatorSelectorPrisma {
   publicCreator: {
-    findMany: (args: unknown) => Promise<
+    findMany(args: unknown): Promise<
       Array<{
         id: string;
         username: string;
