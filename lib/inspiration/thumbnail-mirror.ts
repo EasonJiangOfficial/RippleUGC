@@ -45,13 +45,29 @@ export async function mirrorThumbnailToStorage(
       headers: { "User-Agent": "Mozilla/5.0 (compatible; RippleUGC/1.0)" },
       signal: AbortSignal.timeout(20_000),
     });
-    if (!res.ok) return thumbnailUrl;
+    if (!res.ok) {
+      // WARN (not silent): mirror failures must be visible in ops logs so a
+      // systemic storage/CDN problem is noticed before thumbnails rot. The
+      // caller still persists the original URL — this is best-effort.
+      console.warn(
+        `[thumbnail-mirror] mirror skipped for ${key}: upstream responded ${res.status}`,
+      );
+      return thumbnailUrl;
+    }
     const contentType = res.headers.get("content-type") ?? "image/jpeg";
     // Defence-in-depth: only mirror actual images.
-    if (!contentType.toLowerCase().startsWith("image/")) return thumbnailUrl;
+    if (!contentType.toLowerCase().startsWith("image/")) {
+      console.warn(
+        `[thumbnail-mirror] mirror skipped for ${key}: non-image content-type ${contentType}`,
+      );
+      return thumbnailUrl;
+    }
     const ext = contentType.includes("png") ? "png" : "jpg";
     const buffer = Buffer.from(await res.arrayBuffer());
     if (buffer.length === 0 || buffer.length > MAX_THUMBNAIL_BYTES) {
+      console.warn(
+        `[thumbnail-mirror] mirror skipped for ${key}: body ${buffer.length} bytes (empty or over ${MAX_THUMBNAIL_BYTES})`,
+      );
       return thumbnailUrl;
     }
     const path = `inspiration/example-videos/${key}.${ext}`;

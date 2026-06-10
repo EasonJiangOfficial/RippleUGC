@@ -13,7 +13,10 @@ import {
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Badge } from "@/components/ui/Badge";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
-import { proxiedThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
+import {
+  loadedTerminalThumbPixel,
+  selfHealingThumbUrl,
+} from "@/lib/inspiration/thumbnail-proxy";
 import { formatCompact } from "./format";
 
 export interface TrendingFormatCardData {
@@ -139,14 +142,23 @@ export function TrendingFormatCard({
   );
 }
 
-/** Per-tile state container so each thumbnail can independently 410-swap. */
+/** Per-tile state container so each thumbnail can independently error-swap. */
 function ExampleVideoThumb({
   video,
 }: {
   video: TrendingFormatCardData["exampleVideos"][number];
 }) {
   const [broken, setBroken] = useState(false);
-  const proxied = proxiedThumbUrl(video.thumbnailUrl);
+  // Self-healing /api/thumbnail (NOT the byte-forwarding proxy): the stored
+  // IG/TikTok signed CDN URL expires within hours, and the proxy just 410s on
+  // an expired URL. The self-healing route re-fetches a fresh URL via free
+  // IG oEmbed and mirrors the bytes durably, so the tile recovers instead of
+  // rotting.
+  const proxied = selfHealingThumbUrl(
+    video.id,
+    "TRENDING_FORMAT_EXAMPLE",
+    video.thumbnailUrl,
+  );
   return (
     <a
       href={video.postUrl}
@@ -163,6 +175,12 @@ function ExampleVideoThumb({
           loading="lazy"
           decoding="async"
           onError={() => setBroken(true)}
+          // /api/thumbnail answers terminal failure with 200 + a 1×1 GIF
+          // (never a broken-image glyph), so onError can't catch it — detect
+          // the placeholder pixel and flip to the icon fallback.
+          onLoad={(e) => {
+            if (loadedTerminalThumbPixel(e.currentTarget)) setBroken(true);
+          }}
           className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.05]"
         />
       ) : (

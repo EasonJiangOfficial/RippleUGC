@@ -1,0 +1,162 @@
+// @vitest-environment jsdom
+/**
+ * PopularCreatorCard — top-video thumbnails are PublicCreatorVideo rows and
+ * must use the SELF-HEALING /api/thumbnail route (id +
+ * type=PUBLIC_CREATOR_VIDEO). The creator PROFILE pic stays on the
+ * byte-forwarding proxy (no self-healing row type for PublicCreator).
+ */
+import { describe, it, expect, vi } from "vitest";
+import { render, fireEvent } from "@testing-library/react";
+import {
+  PopularCreatorCard,
+  type PopularCreatorCardData,
+} from "@/components/inspiration/PopularCreatorCard";
+
+// framer-motion passthrough (GlassCard). Cached per tag — see the memory
+// note: an uncached Proxy mock remounts the subtree every render.
+vi.mock("framer-motion", () => {
+  const React = require("react");
+  const cache = new Map<string, unknown>();
+  const passthrough = (tag: string) => {
+    if (!cache.has(tag)) {
+      cache.set(
+        tag,
+        React.forwardRef((props: Record<string, unknown>, ref: unknown) => {
+          const { initial, animate, exit, transition, whileTap, whileHover, ...rest } = props;
+          return React.createElement(tag, { ...rest, ref });
+        }),
+      );
+    }
+    return cache.get(tag);
+  };
+  return {
+    AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
+    motion: new Proxy({}, { get: (_t, tag: string) => passthrough(tag) }),
+  };
+});
+
+// CopyLinkButton calls useToast(), which throws outside a ToastProvider.
+vi.mock("@/lib/toast-context", () => ({
+  useToast: () => ({ success: vi.fn(), error: vi.fn() }),
+}));
+
+const PROFILE_PIC = "https://scontent.cdninstagram.com/v/pic.jpg?sig=p";
+
+function makeCreator(
+  over: Partial<PopularCreatorCardData> = {},
+): PopularCreatorCardData {
+  return {
+    id: "c1",
+    platform: "INSTAGRAM",
+    username: "creator",
+    displayName: "Creator",
+    profilePicUrl: PROFILE_PIC,
+    followerCount: 10_000,
+    videoCount: 3,
+    topVideos: [
+      {
+        id: "v1",
+        thumbnailUrl: "https://scontent.cdninstagram.com/v/t1.jpg?sig=a",
+        postUrl: "https://www.instagram.com/p/v1/",
+        viewCount: 500,
+        likeCount: 50,
+      },
+      {
+        id: "v2",
+        thumbnailUrl: "https://scontent.cdninstagram.com/v/t2.jpg?sig=b",
+        postUrl: "https://www.instagram.com/p/v2/",
+        viewCount: 400,
+        likeCount: 40,
+      },
+    ],
+    ...over,
+  };
+}
+
+describe("PopularCreatorCard thumbnails", () => {
+  it("renders top-video thumbs via the self-healing /api/thumbnail route", () => {
+    const { container } = render(
+      <PopularCreatorCard creator={makeCreator()} />,
+    );
+    const srcs = Array.from(container.querySelectorAll("img")).map((i) =>
+      i.getAttribute("src"),
+    );
+    expect(srcs).toContain("/api/thumbnail?id=v1&type=PUBLIC_CREATOR_VIDEO");
+    expect(srcs).toContain("/api/thumbnail?id=v2&type=PUBLIC_CREATOR_VIDEO");
+  });
+
+  it("keeps the profile pic on the byte-forwarding proxy", () => {
+    const { container } = render(
+      <PopularCreatorCard creator={makeCreator()} />,
+    );
+    const srcs = Array.from(container.querySelectorAll("img")).map((i) =>
+      i.getAttribute("src"),
+    );
+    expect(srcs).toContain(
+      `/api/proxy/thumbnail?url=${encodeURIComponent(PROFILE_PIC)}`,
+    );
+  });
+
+  it("swaps a video thumb to the placeholder when /api/thumbnail serves its terminal 1x1 GIF", () => {
+    // Total recovery failure answers HTTP 200 + a transparent 1x1 GIF, so
+    // onError never fires — the onLoad pixel check must catch it instead.
+    const { container } = render(
+      <PopularCreatorCard creator={makeCreator()} />,
+    );
+    const img = Array.from(container.querySelectorAll("img")).find((i) =>
+      i.getAttribute("src")?.startsWith("/api/thumbnail?id=v1"),
+    )!;
+    Object.defineProperty(img, "naturalWidth", { value: 1, configurable: true });
+    Object.defineProperty(img, "naturalHeight", { value: 1, configurable: true });
+    fireEvent.load(img);
+    const srcs = Array.from(container.querySelectorAll("img")).map((i) =>
+      i.getAttribute("src"),
+    );
+    expect(srcs).not.toContain("/api/thumbnail?id=v1&type=PUBLIC_CREATOR_VIDEO");
+    expect(srcs).toContain("/api/thumbnail?id=v2&type=PUBLIC_CREATOR_VIDEO");
+  });
+
+  it("swaps a broken video thumb to the placeholder without touching its siblings", () => {
+    const { container } = render(
+      <PopularCreatorCard creator={makeCreator()} />,
+    );
+    const v1 = Array.from(container.querySelectorAll("img")).find(
+      (i) => i.getAttribute("src") === "/api/thumbnail?id=v1&type=PUBLIC_CREATOR_VIDEO",
+    );
+    expect(v1).toBeDefined();
+    fireEvent.error(v1!);
+
+    const srcsAfter = Array.from(container.querySelectorAll("img")).map((i) =>
+      i.getAttribute("src"),
+    );
+    expect(srcsAfter).not.toContain(
+      "/api/thumbnail?id=v1&type=PUBLIC_CREATOR_VIDEO",
+    );
+    // Sibling video thumb + profile pic survive.
+    expect(srcsAfter).toContain(
+      "/api/thumbnail?id=v2&type=PUBLIC_CREATOR_VIDEO",
+    );
+    expect(srcsAfter).toContain(
+      `/api/proxy/thumbnail?url=${encodeURIComponent(PROFILE_PIC)}`,
+    );
+  });
+
+  it("renders the placeholder (no video <img>) when a top video has no thumbnail", () => {
+    const creator = makeCreator({
+      topVideos: [
+        {
+          id: "v1",
+          thumbnailUrl: null,
+          postUrl: "https://www.instagram.com/p/v1/",
+          viewCount: 500,
+          likeCount: 50,
+        },
+      ],
+    });
+    const { container } = render(<PopularCreatorCard creator={creator} />);
+    const srcs = Array.from(container.querySelectorAll("img")).map((i) =>
+      i.getAttribute("src"),
+    );
+    expect(srcs.some((s) => s?.startsWith("/api/thumbnail"))).toBe(false);
+  });
+});

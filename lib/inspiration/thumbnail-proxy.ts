@@ -76,10 +76,17 @@ export function isAllowlistedThumbnailHost(urlHost: string): boolean {
 /**
  * Source model an inspiration thumbnail id belongs to. Kept here (rather than
  * importing from videos-list) so this server-safe, dependency-free helper file
- * has no Prisma/import side effects. Must stay in lockstep with
- * `InspirationVideoType` in lib/inspiration/videos-list.ts.
+ * has no Prisma/import side effects. Must stay in lockstep with THREE peers:
+ *   - `InspirationVideoType` in lib/inspiration/videos-list.ts (picker wire
+ *     shape — TREND_VIDEO / PUBLIC_CREATOR_VIDEO only),
+ *   - `AskCitationSource` in lib/inspiration/ask.ts (citation DTO — all three),
+ *   - `ThumbnailSource` in app/api/thumbnail/route.ts (the route that resolves
+ *     each value to its Prisma model — all three).
  */
-export type SelfHealingThumbSource = "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO";
+export type SelfHealingThumbSource =
+  | "TREND_VIDEO"
+  | "PUBLIC_CREATOR_VIDEO"
+  | "TRENDING_FORMAT_EXAMPLE";
 
 /**
  * Build the SELF-HEALING thumbnail URL for an inspiration row:
@@ -105,6 +112,17 @@ export function selfHealingThumbUrl(
   if (!rawThumbnailUrl) return null;
   if (!rawThumbnailUrl.trim()) return null;
   return `/api/thumbnail?id=${encodeURIComponent(id)}&type=${type}`;
+}
+
+/**
+ * True when an <img> pointed at /api/thumbnail actually loaded the route's
+ * TERMINAL placeholder: total recovery failure answers HTTP 200 with a
+ * transparent 1×1 GIF (so feeds never show the browser's broken-image
+ * glyph). A successful 200 means onError never fires — callers must check
+ * this in onLoad and flip to their own placeholder when it returns true.
+ */
+export function loadedTerminalThumbPixel(img: HTMLImageElement): boolean {
+  return img.naturalWidth <= 1 && img.naturalHeight <= 1;
 }
 
 export function proxiedThumbUrl(url: string | null | undefined): string | null {

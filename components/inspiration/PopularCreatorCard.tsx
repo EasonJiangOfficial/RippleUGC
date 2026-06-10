@@ -4,7 +4,11 @@ import { useState } from "react";
 import { Instagram, Users, Eye, Play, ArrowUpRight } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
-import { proxiedThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
+import {
+  loadedTerminalThumbPixel,
+  proxiedThumbUrl,
+  selfHealingThumbUrl,
+} from "@/lib/inspiration/thumbnail-proxy";
 import { CopyLinkButton } from "./CopyLinkButton";
 import { formatCompact } from "./format";
 
@@ -41,8 +45,9 @@ export function PopularCreatorCard({
   creator: PopularCreatorCardData;
 }) {
   const [profileBroken, setProfileBroken] = useState(false);
-  // Route the Instagram-signed CDN URL through our proxy so it doesn't 404
-  // when the signature expires.
+  // Profile pics stay on the byte-forwarding proxy: /api/thumbnail self-heals
+  // VIDEO rows only (no PublicCreator source type), and the platform-glyph
+  // fallback below is an acceptable render when a pic eventually expires.
   const proxiedProfilePic = proxiedThumbUrl(creator.profilePicUrl);
   return (
     <GlassCard className="flex flex-col gap-3.5 !p-4 transition-colors hover:bg-themed-hover">
@@ -122,9 +127,10 @@ export function PopularCreatorCard({
 }
 
 /**
- * One 9:16 video thumbnail tile. Routes the upstream CDN URL through
- * `/api/proxy/thumbnail` so expired Instagram signed URLs still resolve, and
- * swaps to a generic icon when the proxy returns 410 (Gone).
+ * One 9:16 video thumbnail tile. Routes through the SELF-HEALING
+ * `/api/thumbnail` route (these are PublicCreatorVideo rows): an expired
+ * Instagram/TikTok signed URL is recovered via free IG oEmbed and mirrored to
+ * durable storage instead of 410ing. Swaps to a generic icon on hard failure.
  */
 function VideoThumb({
   video,
@@ -134,7 +140,11 @@ function VideoThumb({
   platform: PopularCreatorCardData["platform"];
 }) {
   const [broken, setBroken] = useState(false);
-  const proxied = proxiedThumbUrl(video.thumbnailUrl);
+  const proxied = selfHealingThumbUrl(
+    video.id,
+    "PUBLIC_CREATOR_VIDEO",
+    video.thumbnailUrl,
+  );
   // The copy-link button lives OUTSIDE the anchor (a <button> can't nest in an
   // <a>), so wrap the tile in a relative container and overlay the button.
   return (
@@ -161,6 +171,12 @@ function VideoThumb({
             loading="lazy"
             decoding="async"
             onError={() => setBroken(true)}
+            // /api/thumbnail answers terminal failure with 200 + a 1×1 GIF
+            // (never a broken-image glyph), so onError can't catch it — detect
+            // the placeholder pixel and flip to the icon fallback.
+            onLoad={(e) => {
+              if (loadedTerminalThumbPixel(e.currentTarget)) setBroken(true);
+            }}
             className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.05]"
           />
         ) : (
