@@ -79,8 +79,8 @@ export async function POST(
     );
   }
 
-  // Matching is an Instagram/TikTok/YouTube feature — a post on any other
-  // Platform enum value (e.g. FACEBOOK, which exists for publishing) is
+  // Matching spans the four matchable platforms (IG / TikTok / YouTube /
+  // Facebook) — a post on any future non-matchable Platform enum value is
   // rejected with an explicit 400 instead of silently joining a group. Runs
   // AFTER the ownership 404 so it never leaks a foreign post's existence.
   if (!isMatchablePlatform(platformPost.platform)) {
@@ -132,8 +132,8 @@ export async function POST(
   }
 
   // A unified group holds at most one post per platform — reject a post
-  // whose platform is already represented in the group, and reject a 4th
-  // post (only IG + TikTok + YouTube can ever co-exist).
+  // whose platform is already represented in the group, and reject a 5th
+  // post (only IG + TikTok + YouTube + Facebook can ever co-exist).
   const existingPlatforms = new Set(
     uv.links.map((l) => l.platformPost.platform)
   );
@@ -146,9 +146,9 @@ export async function POST(
       { status: 409 }
     );
   }
-  if (uv.links.length >= 3) {
+  if (uv.links.length >= 4) {
     return NextResponse.json(
-      { error: "A unified video can hold at most 3 posts" },
+      { error: "A unified video can hold at most 4 posts" },
       { status: 409 }
     );
   }
@@ -178,7 +178,7 @@ export async function POST(
       if (claimed) {
         throw new LinkConflict("This post is already linked to a group");
       }
-      // Re-check one-per-platform + max-3.
+      // Re-check one-per-platform + max-4.
       if (
         currentLinks.some(
           (l) => l.platformPost.platform === platformPost.platform,
@@ -188,8 +188,8 @@ export async function POST(
           "This group already has a post from that platform — one post per platform",
         );
       }
-      if (currentLinks.length >= 3) {
-        throw new LinkConflict("A unified video can hold at most 3 posts");
+      if (currentLinks.length >= 4) {
+        throw new LinkConflict("A unified video can hold at most 4 posts");
       }
       // All invariants hold — clear any manual-unmatch exclusions between the
       // incoming post and the group's CURRENT members. Adding the post

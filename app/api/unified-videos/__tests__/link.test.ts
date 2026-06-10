@@ -4,7 +4,7 @@
  * REGRESSION: this route used to add a post with no platform check, so a
  * 2nd TikTok could be added to a group that already had one, breaking the
  * one-post-per-platform invariant. It must reject platform collisions and
- * never let a group exceed 3 posts.
+ * never let a group exceed 4 posts (IG / TikTok / YouTube / Facebook).
  *
  * A deliberate manual add is NOT blocked by a prior manual-unmatch
  * MatchExclusion — the user explicitly changed their mind. Instead, the
@@ -14,8 +14,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
-// FACEBOOK exists in the real Platform enum (posting) but is NOT matchable —
-// the route must reject it explicitly (see the dedicated test below).
+// All four Platform enum values are matchable — FACEBOOK joins groups like
+// any other platform (see the dedicated tests below pinning the acceptance).
 type Platform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK";
 
 interface UvRow {
@@ -216,29 +216,48 @@ describe("POST /api/unified-videos/[id]/link", () => {
     expect(store.createdLinks).toHaveLength(0);
   });
 
-  it("returns 409 when the group is already full (3 posts)", async () => {
+  it("returns 409 when the group is already full (4 posts)", async () => {
+    // A healthy full group spans all 4 matchable platforms, so any incoming
+    // post trips the one-per-platform 409 first. Isolate the max-4 gate with
+    // a (corrupt) duplicate-platform group whose 4 members leave YOUTUBE free.
     store.uvs = [
-      { id: "uv1", userId: "user-1", linkPlatforms: ["INSTAGRAM", "TIKTOK", "YOUTUBE"] },
+      { id: "uv1", userId: "user-1", linkPlatforms: ["INSTAGRAM", "INSTAGRAM", "TIKTOK", "FACEBOOK"] },
     ];
-    // A 4th post can never have a new platform, but assert the cap too.
-    store.posts = [{ id: "x", platform: "INSTAGRAM", userId: "user-1", linked: false }];
+    store.posts = [{ id: "x", platform: "YOUTUBE", userId: "user-1", linked: false }];
     const res = await POST(makeReq({ platformPostId: "x" }), ctx("uv1"));
     expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toBe("A unified video can hold at most 4 posts");
     expect(store.createdLinks).toHaveLength(0);
   });
 
-  it("returns 400 when the incoming post is FACEBOOK (not matchable)", async () => {
-    // FACEBOOK exists in the Platform enum (posting) but matching stays an
-    // IG/TikTok/YouTube feature — without the allowlist this add would have
-    // SUCCEEDED (FB is a "new platform" to an IG+TikTok group) and silently
-    // produced a Facebook-bearing group.
+  // INVERTED PIN: this used to assert "FACEBOOK → 400 not matchable".
+  // Facebook is now a full matchable platform — the same add must SUCCEED.
+  it("adds a FACEBOOK post to an existing IG+TikTok group (FB is matchable)", async () => {
     store.uvs = [{ id: "uv1", userId: "user-1", linkPlatforms: ["INSTAGRAM", "TIKTOK"] }];
     store.posts = [{ id: "fb", platform: "FACEBOOK", userId: "user-1", linked: false }];
     const res = await POST(makeReq({ platformPostId: "fb" }), ctx("uv1"));
-    expect(res.status).toBe(400);
-    const body = await res.json();
-    expect(body.error).toContain("FACEBOOK");
-    expect(body.error).toContain("not supported for matching");
+    expect(res.status).toBe(201);
+    expect(store.createdLinks).toEqual([{ unifiedVideoId: "uv1", platformPostId: "fb" }]);
+  });
+
+  it("adds a FACEBOOK post as the 4th platform of an IG+TikTok+YouTube group", async () => {
+    store.uvs = [
+      { id: "uv1", userId: "user-1", linkPlatforms: ["INSTAGRAM", "TIKTOK", "YOUTUBE"] },
+    ];
+    store.posts = [{ id: "fb", platform: "FACEBOOK", userId: "user-1", linked: false }];
+    const res = await POST(makeReq({ platformPostId: "fb" }), ctx("uv1"));
+    expect(res.status).toBe(201);
+    expect(store.createdLinks).toEqual([{ unifiedVideoId: "uv1", platformPostId: "fb" }]);
+  });
+
+  it("returns 409 for a 2nd FACEBOOK post (one per platform applies to FB too)", async () => {
+    store.uvs = [
+      { id: "uv1", userId: "user-1", linkPlatforms: ["INSTAGRAM", "FACEBOOK"] },
+    ];
+    store.posts = [{ id: "fb2", platform: "FACEBOOK", userId: "user-1", linked: false }];
+    const res = await POST(makeReq({ platformPostId: "fb2" }), ctx("uv1"));
+    expect(res.status).toBe(409);
     expect(store.createdLinks).toHaveLength(0);
   });
 

@@ -29,7 +29,7 @@ import {
   Unlink,
   Video,
 } from "lucide-react";
-import { TikTokIcon } from "@/components/ui/PlatformIcon";
+import { FacebookIcon, TikTokIcon } from "@/components/ui/PlatformIcon";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
@@ -96,6 +96,10 @@ function PlatformGlyph({ platform }: { platform: string }) {
   if (platform === "INSTAGRAM")
     return <Instagram className="h-4 w-4 text-[var(--color-instagram)]" />;
   if (platform === "TIKTOK") return <TikTokIcon className="h-4 w-4 text-themed" />;
+  if (platform === "FACEBOOK")
+    // Facebook posts join cross-platform groups too — brand-blue glyph,
+    // matching the accounts page tint.
+    return <FacebookIcon className="h-4 w-4 text-[#1877F2]" />;
   return <Video className="h-4 w-4 text-themed-dim" />;
 }
 

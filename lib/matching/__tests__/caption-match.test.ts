@@ -11,10 +11,10 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-// FACEBOOK: the caption matcher is platform-agnostic by design — an external
-// Facebook post can caption-join a group under the existing caps (≤3 links,
-// one per platform). The dedicated FACEBOOK test below pins PR #278's
-// documented decision (no crash, no silent drop).
+// FACEBOOK: the caption matcher is platform-agnostic by design — a Facebook
+// post caption-joins a group under the same caps as every platform (≤4
+// links, one per platform). The dedicated FACEBOOK test below pins that FB
+// is a full group member (no crash, no silent drop).
 type Platform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK";
 
 interface PostSeed {
@@ -194,10 +194,10 @@ describe("matchByCaption — 3-way cross-platform grouping", () => {
     expect(store.groups[0].postIds.sort()).toEqual(["ig", "tt"]);
   });
 
-  it("groups an IG + Facebook pair on caption signal (FACEBOOK pin, PR #278)", async () => {
-    // The manual-match APIs reject FACEBOOK; the AUTO caption matcher stays
-    // platform-agnostic — an external FB post is handled without crashing
-    // and may join a group under the same caps as any platform.
+  it("groups an IG + Facebook pair on caption signal (FACEBOOK pin)", async () => {
+    // FACEBOOK is a full matchable platform (the manual-match APIs accept it
+    // too) — the caption matcher groups an FB post under the same caps as
+    // any platform.
     const t = new Date("2026-01-01T12:00:00Z");
     store.posts = [
       { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption: "weekly recipe drop episode four", postedAt: t },

@@ -10,8 +10,9 @@
  *    campaign that isn't the brand's (creator-only campaign rejected).
  *
  * Invariant focus (mirror of the creator route):
- *  - one post per platform / max 3 — both pre-checked AND re-checked inside
- *    the transaction (409, never an opaque 500);
+ *  - one post per platform / max 4 (IG / TikTok / YouTube / Facebook) —
+ *    both pre-checked AND re-checked inside the transaction (409, never an
+ *    opaque 500);
  *  - the transaction takes a SELECT ... FOR UPDATE row lock on the group
  *    BEFORE the re-checks (serializes concurrent adds; asserted by call
  *    shape), 404s when the group dissolved while waiting, and maps a lost
@@ -259,11 +260,10 @@ describe("POST .../matching/[groupId]/link — invariants", () => {
     expect(res.status).toBe(409);
   });
 
-  it("returns 409 when the group is already full (3 posts)", async () => {
-    // A healthy full group spans all 3 matchable platforms, so any matchable
-    // incoming post trips the one-per-platform 409 first and a FACEBOOK
-    // incoming now trips the unsupported-platform 400. Isolate the max-3
-    // gate with a (corrupt) duplicate-platform group whose 3 members leave
+  it("returns 409 when the group is already full (4 posts)", async () => {
+    // A healthy full group spans all 4 matchable platforms, so any matchable
+    // incoming post trips the one-per-platform 409 first. Isolate the max-4
+    // gate with a (corrupt) duplicate-platform group whose 4 members leave
     // YOUTUBE free.
     mocks.prisma.unifiedVideo.findUnique.mockResolvedValue(
       groupRow({
@@ -271,6 +271,7 @@ describe("POST .../matching/[groupId]/link — invariants", () => {
           { linkId: "l1", postId: "p1", platform: "INSTAGRAM", campaignId: BRAND_CAMPAIGN_ID },
           { linkId: "l2", postId: "p2", platform: "INSTAGRAM", campaignId: BRAND_CAMPAIGN_ID },
           { linkId: "l3", postId: "p3", platform: "TIKTOK", campaignId: BRAND_CAMPAIGN_ID },
+          { linkId: "l4", postId: "p4", platform: "FACEBOOK", campaignId: BRAND_CAMPAIGN_ID },
         ],
       }),
     );
@@ -279,21 +280,42 @@ describe("POST .../matching/[groupId]/link — invariants", () => {
     );
     const res = await POST(makeReq({ platformPostId: "pp-yt" }), params());
     expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toBe("A unified video can hold at most 4 posts");
   });
 
-  it("returns 400 when the incoming post is FACEBOOK (not matchable)", async () => {
-    // FACEBOOK exists in the Platform enum (posting) but matching stays an
-    // IG/TikTok/YouTube feature — the API must fail closed, not silently
-    // grow a group beyond the three matchable platforms.
+  // INVERTED PIN: this used to assert "FACEBOOK → 400 not matchable".
+  // Facebook is now a full matchable platform — the same add must SUCCEED.
+  it("adds a FACEBOOK post to an existing IG+TikTok group (FB is matchable)", async () => {
     mocks.prisma.platformPost.findUnique.mockResolvedValue(
       incomingPost({ platform: "FACEBOOK" }),
     );
     const res = await POST(makeReq({ platformPostId: "pp-fb" }), params());
-    expect(res.status).toBe(400);
-    const body = await res.json();
-    expect(body.error).toContain("FACEBOOK");
-    expect(body.error).toContain("not supported for matching");
-    expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
+    expect(res.status).toBe(201);
+    expect(mocks.txClient.unifiedVideoLink.create).toHaveBeenCalledWith({
+      data: {
+        unifiedVideoId: GROUP_ID,
+        platformPostId: "pp-fb",
+        manualOverride: true,
+      },
+    });
+  });
+
+  it("returns 409 for a 2nd FACEBOOK post (one per platform applies to FB too)", async () => {
+    mocks.prisma.unifiedVideo.findUnique.mockResolvedValue(
+      groupRow({
+        members: [
+          { linkId: "lk-ig", postId: "pp-ig", platform: "INSTAGRAM", campaignId: BRAND_CAMPAIGN_ID },
+          { linkId: "lk-fb", postId: "pp-fb", platform: "FACEBOOK", campaignId: BRAND_CAMPAIGN_ID },
+        ],
+      }),
+    );
+    mocks.prisma.platformPost.findUnique.mockResolvedValue(
+      incomingPost({ platform: "FACEBOOK" }),
+    );
+    const res = await POST(makeReq({ platformPostId: "pp-fb2" }), params());
+    expect(res.status).toBe(409);
+    expect(mocks.txClient.unifiedVideoLink.create).not.toHaveBeenCalled();
   });
 
   it("returns 400 when the incoming post is marked irrelevant (flag ≠ unmatch)", async () => {
@@ -359,6 +381,60 @@ describe("POST .../matching/[groupId]/link — invariants", () => {
     // committed — the add must abort instead of building a mixed group.
     mocks.txClient.platformPost.findMany.mockResolvedValue([{ id: "pp-ig" }]);
     const res = await POST(makeReq({ platformPostId: "pp-yt" }), params());
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toContain("irrelevant");
+    expect(mocks.txClient.unifiedVideoLink.create).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 when the incoming FACEBOOK post is marked irrelevant (gating covers FB)", async () => {
+    // Facebook is matchable now, so the irrelevant gate must hold for FB
+    // posts exactly like the other platforms.
+    mocks.prisma.platformPost.findUnique.mockResolvedValue(
+      incomingPost({
+        platform: "FACEBOOK",
+        markedIrrelevantAt: new Date("2026-06-01T00:00:00Z"),
+      }),
+    );
+    const res = await POST(makeReq({ platformPostId: "pp-fb" }), params());
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toContain("irrelevant");
+    expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 when the group's FACEBOOK member is flagged (no mixed groups)", async () => {
+    // A clean YouTube post may not join a group whose FACEBOOK member was
+    // marked irrelevant — same mixed-group guard, FB member edition.
+    mocks.prisma.unifiedVideo.findUnique.mockResolvedValue(
+      groupRow({
+        members: [
+          { linkId: "lk-ig", postId: "pp-ig", platform: "INSTAGRAM", campaignId: BRAND_CAMPAIGN_ID },
+          {
+            linkId: "lk-fb",
+            postId: "pp-fb",
+            platform: "FACEBOOK",
+            campaignId: BRAND_CAMPAIGN_ID,
+            markedIrrelevantAt: new Date("2026-06-01T00:00:00Z"),
+          },
+        ],
+      }),
+    );
+    const res = await POST(makeReq({ platformPostId: "pp-yt" }), params());
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toContain("irrelevant");
+    expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 when a FACEBOOK flag lands UNDER the group lock (in-tx re-check covers FB)", async () => {
+    // The incoming FACEBOOK post is clean at pre-check time; a concurrent
+    // mark-irrelevant commits before the in-tx re-read — the add must abort.
+    mocks.prisma.platformPost.findUnique.mockResolvedValue(
+      incomingPost({ platform: "FACEBOOK" }),
+    );
+    mocks.txClient.platformPost.findMany.mockResolvedValue([{ id: "pp-fb" }]);
+    const res = await POST(makeReq({ platformPostId: "pp-fb" }), params());
     expect(res.status).toBe(400);
     const body = await res.json();
     expect(body.error).toContain("irrelevant");

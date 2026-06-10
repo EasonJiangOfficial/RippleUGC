@@ -24,6 +24,7 @@ import {
 const ig = (id: string): DraftPost => ({ id, platform: "INSTAGRAM" });
 const tt = (id: string): DraftPost => ({ id, platform: "TIKTOK" });
 const yt = (id: string): DraftPost => ({ id, platform: "YOUTUBE" });
+const fb = (id: string): DraftPost => ({ id, platform: "FACEBOOK" });
 
 describe("emptySelection", () => {
   it("starts with an empty draft and no committed matches", () => {
@@ -98,6 +99,66 @@ describe("selectPost — 2→3 completion (the bounce bug)", () => {
       INSTAGRAM: "ig1",
       TIKTOK: "tt1",
     });
+    expect(s.committed).toEqual([]);
+  });
+});
+
+describe("selectPost — FACEBOOK joins the draft (4-platform groups)", () => {
+  it("completes a FACEBOOK-only pair (FB + IG) as ONE ready match", () => {
+    let s = selectPost(emptySelection(), fb("fb1"));
+    s = selectPost(s, ig("ig1"));
+    expect(s.draft).toEqual({ FACEBOOK: "fb1", INSTAGRAM: "ig1" });
+    expect(isDraftComplete(s.draft)).toBe(true);
+    const matches = finalizeMatches(s);
+    expect(matches).toHaveLength(1);
+    expect([...matches[0].postIds].sort()).toEqual(["fb1", "ig1"]);
+  });
+
+  it("clicking the 4th platform (FACEBOOK) stays in the SAME draft — no bounce", () => {
+    let s = selectPost(emptySelection(), ig("ig1"));
+    s = selectPost(s, tt("tt1"));
+    s = selectPost(s, yt("yt1"));
+    s = selectPost(s, fb("fb1"));
+    expect(s.draft).toEqual({
+      INSTAGRAM: "ig1",
+      TIKTOK: "tt1",
+      YOUTUBE: "yt1",
+      FACEBOOK: "fb1",
+    });
+    expect(s.committed).toEqual([]);
+  });
+
+  it("a completed 4-platform draft finalizes to ONE group with 4 members", () => {
+    let s = selectPost(emptySelection(), ig("ig1"));
+    s = selectPost(s, tt("tt1"));
+    s = selectPost(s, yt("yt1"));
+    s = selectPost(s, fb("fb1"));
+    const matches = finalizeMatches(s);
+    expect(matches).toHaveLength(1);
+    expect([...matches[0].postIds].sort()).toEqual(["fb1", "ig1", "tt1", "yt1"]);
+  });
+
+  it("a second FACEBOOK click commits the 4-post draft and starts a new one", () => {
+    let s = selectPost(emptySelection(), ig("ig1"));
+    s = selectPost(s, tt("tt1"));
+    s = selectPost(s, yt("yt1"));
+    s = selectPost(s, fb("fb1"));
+    s = selectPost(s, fb("fb2"));
+    expect(s.committed).toHaveLength(1);
+    expect([...s.committed[0].postIds].sort()).toEqual([
+      "fb1",
+      "ig1",
+      "tt1",
+      "yt1",
+    ]);
+    expect(s.draft).toEqual({ FACEBOOK: "fb2" });
+  });
+
+  it("a draft never holds two FACEBOOK posts (one per platform applies to FB)", () => {
+    let s = selectPost(emptySelection(), fb("fb1"));
+    s = selectPost(s, fb("fb2"));
+    // fb1 alone wasn't a complete match — it is discarded, fb2 starts fresh.
+    expect(s.draft).toEqual({ FACEBOOK: "fb2" });
     expect(s.committed).toEqual([]);
   });
 });

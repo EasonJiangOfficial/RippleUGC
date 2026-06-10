@@ -7,7 +7,7 @@
  * Gives a brand the SAME cross-platform matching surface creators have on
  * their campaign page: review the creator's UnifiedVideo groups (auto +
  * manual), unmatch a single platform out of a group, fill a group's missing
- * platform, and build new manual matches across the three platform columns.
+ * platform, and build new manual matches across the four platform columns.
  * It reuses the shared ManualMatchPanel (components/campaigns) verbatim —
  * only the API endpoints differ, pointed at the brand-scoped
  * /api/brand/creators/[id]/matching family which enforces brand authz
@@ -122,7 +122,7 @@ export function BrandVideoMatchingSection({
         <div>
           <p className="text-sm text-themed-muted">
             Review how this creator&apos;s videos are linked across Instagram,
-            TikTok and YouTube — a linked group counts once, on its
+            TikTok, YouTube and Facebook — a linked group counts once, on its
             best-performing platform.
           </p>
           <p className="mt-1 text-xs text-themed-dim">

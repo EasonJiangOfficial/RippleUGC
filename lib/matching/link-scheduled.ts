@@ -36,7 +36,7 @@ function subsetIsExclusionFree<T extends { id: string }>(
 /**
  * The largest subset of `posts` with no manually-unmatched pair inside it.
  *
- * A UnifiedVideo holds at most 3 posts, so `posts` is tiny (2–3). We
+ * A UnifiedVideo holds at most 4 posts, so `posts` is tiny (2–4). We
  * enumerate every subset and return the biggest exclusion-free one — this
  * is optimal, unlike a greedy pass which could drop a valid {A,C} given
  * exclusions {A,B},{B,C}.
@@ -160,9 +160,9 @@ export async function linkFromScheduledPosts(
     }
 
     // Take at most one post per platform — a UnifiedVideo holds one
-    // Instagram + one TikTok + one YouTube post (max 3). A video the
-    // user published to ANY 2+ platforms (IG+TikTok, IG+YouTube,
-    // TikTok+YouTube, or all three) should be grouped.
+    // Instagram + one TikTok + one YouTube + one Facebook post (max 4).
+    // A video the user published to ANY 2+ platforms (IG+TikTok, IG+FB,
+    // TikTok+YouTube, … or all four) should be grouped.
     const byPlatform = new Map<string, (typeof allPlatformPosts)[number]>();
     for (const p of sameCampaignPosts) {
       const platform = p.connectedAccount.platform;
@@ -222,9 +222,9 @@ export async function linkFromScheduledPosts(
       // Create a new group — but never co-group a pair the user manually
       // unmatched, even when both posts came from the same ScheduledPost.
       //
-      // A group holds at most 3 posts (one IG + one TikTok + one YouTube),
-      // so `platformPosts` has 2 or 3 entries. Pick the LARGEST subset with
-      // no excluded pair — exhaustively, so the result is deterministic and
+      // A group holds at most 4 posts (one IG + one TikTok + one YouTube +
+      // one Facebook), so `platformPosts` has 2-4 entries. Pick the LARGEST
+      // subset with no excluded pair — exhaustively, so the result is deterministic and
       // doesn't depend on DB row order (a plain greedy pass could discard a
       // valid {A,C} when exclusions are {A,B} and {B,C}).
       const groupPosts =

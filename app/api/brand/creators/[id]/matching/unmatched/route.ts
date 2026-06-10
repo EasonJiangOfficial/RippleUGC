@@ -19,6 +19,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { Platform } from "@prisma/client";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
+import { isMatchablePlatform } from "@/lib/matching/platforms";
 import { guardBrandMatchingCreator } from "../_guard";
 
 const VIDEO_TYPES = ["VIDEO", "REELS", "REEL"];
@@ -45,11 +46,9 @@ export async function GET(req: NextRequest, { params }: Params) {
   const rawPlatform = searchParams.get("platform")?.toUpperCase();
   let platform: Platform | undefined;
   if (rawPlatform !== undefined) {
-    if (
-      rawPlatform === "INSTAGRAM" ||
-      rawPlatform === "TIKTOK" ||
-      rawPlatform === "YOUTUBE"
-    ) {
+    // The matching allowlist (IG / TikTok / YouTube / Facebook) is the
+    // contract — a value outside it fails closed (mirrors the creator route).
+    if (isMatchablePlatform(rawPlatform as Platform)) {
       platform = rawPlatform as Platform;
     } else {
       return NextResponse.json(

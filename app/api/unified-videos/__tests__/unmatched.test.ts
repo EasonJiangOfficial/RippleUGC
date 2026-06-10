@@ -8,7 +8,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
-type Platform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+type Platform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK";
 
 interface PostRow {
   id: string;
@@ -204,6 +204,29 @@ describe("GET /api/unified-videos/unmatched", () => {
     const res = await GET(makeReq("?campaignId=c1&platform=tiktok"));
     const body = await res.json();
     expect(body.items.map((i: any) => i.id)).toEqual(["tt"]);
+  });
+
+  it("accepts platform=FACEBOOK and filters to Facebook posts (FB is matchable)", async () => {
+    // The Facebook column / placeholder picker requests ?platform=FACEBOOK —
+    // it must filter, not 400 (FACEBOOK used to be rejected here).
+    store.posts = [
+      { id: "ig", platform: "INSTAGRAM", mediaType: "VIDEO", userId: "user-1", campaignId: "c1", linked: false, username: "a" },
+      { id: "fb", platform: "FACEBOOK", mediaType: "REEL", userId: "user-1", campaignId: "c1", linked: false, username: "b" },
+    ];
+    const res = await GET(makeReq("?campaignId=c1&platform=FACEBOOK"));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.items.map((i: any) => i.id)).toEqual(["fb"]);
+  });
+
+  it("returns unmatched FACEBOOK posts in the unfiltered list", async () => {
+    store.posts = [
+      { id: "ig", platform: "INSTAGRAM", mediaType: "VIDEO", userId: "user-1", campaignId: "c1", linked: false, username: "a" },
+      { id: "fb", platform: "FACEBOOK", mediaType: "REEL", userId: "user-1", campaignId: "c1", linked: false, username: "b" },
+    ];
+    const res = await GET(makeReq("?campaignId=c1"));
+    const body = await res.json();
+    expect(body.items.map((i: any) => i.id).sort()).toEqual(["fb", "ig"]);
   });
 
   it("rejects an invalid platform query param with 400 (fails closed, not open)", async () => {

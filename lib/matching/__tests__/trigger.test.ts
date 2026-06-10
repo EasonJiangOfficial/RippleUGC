@@ -2,12 +2,12 @@
  * Tests for triggerMatchIfCampaignCrossPlatform.
  *
  * The matcher should be enqueued whenever a campaign spans 2+ distinct
- * platforms (any mix of IG / TikTok / YouTube) and stay quiet otherwise.
- * Disconnected accounts must not count.
+ * platforms (any mix of IG / TikTok / YouTube / Facebook) and stay quiet
+ * otherwise. Disconnected accounts must not count.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-type Platform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+type Platform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK";
 
 interface AccountRow {
   campaignId: string;
@@ -108,6 +108,28 @@ describe("triggerMatchIfCampaignCrossPlatform", () => {
       { campaignId: "c1", platform: "INSTAGRAM", disconnectedAt: null },
       { campaignId: "c1", platform: "TIKTOK", disconnectedAt: null },
       { campaignId: "c1", platform: "YOUTUBE", disconnectedAt: null },
+    ];
+    await triggerMatchIfCampaignCrossPlatform("u1", "c1");
+    expect(store.added).toHaveLength(1);
+  });
+
+  it("fires at 2 platforms when the pair includes Facebook (IG + FB)", async () => {
+    // FACEBOOK is matchable now — a Facebook account counts toward the
+    // 2-platform threshold like any other platform.
+    store.accounts = [
+      { campaignId: "c1", platform: "INSTAGRAM", disconnectedAt: null },
+      { campaignId: "c1", platform: "FACEBOOK", disconnectedAt: null },
+    ];
+    await triggerMatchIfCampaignCrossPlatform("u1", "c1");
+    expect(store.added).toHaveLength(1);
+  });
+
+  it("fires at all 4 platforms (IG + TikTok + YouTube + FB)", async () => {
+    store.accounts = [
+      { campaignId: "c1", platform: "INSTAGRAM", disconnectedAt: null },
+      { campaignId: "c1", platform: "TIKTOK", disconnectedAt: null },
+      { campaignId: "c1", platform: "YOUTUBE", disconnectedAt: null },
+      { campaignId: "c1", platform: "FACEBOOK", disconnectedAt: null },
     ];
     await triggerMatchIfCampaignCrossPlatform("u1", "c1");
     expect(store.added).toHaveLength(1);

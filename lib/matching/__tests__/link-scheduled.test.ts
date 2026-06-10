@@ -243,12 +243,12 @@ describe("linkFromScheduledPosts", () => {
     ]);
   });
 
-  // ── FACEBOOK (PR #278) — pins the documented decision ──
-  // The manual-match APIs reject FACEBOOK (matching is an IG/TT/YT feature),
-  // but the scheduled-post linker is the one deliberate exception: legs of
-  // the SAME Ripple publish are provably the same video, so Facebook legs
-  // group too (one UnifiedVideo, views sum). These tests pin that the linker
-  // neither crashes on nor silently drops FACEBOOK posts.
+  // ── FACEBOOK — a full matchable platform ──
+  // Legs of the SAME Ripple publish are provably the same video, so Facebook
+  // legs group like any platform (one UnifiedVideo, views sum) — and FB is
+  // now ALSO accepted by the manual-match APIs (4-platform groups). These
+  // tests pin that the linker neither crashes on nor silently drops FACEBOOK
+  // posts.
 
   it("groups an IG + Facebook cross-post from one scheduled post", async () => {
     store.scheduled = [
@@ -275,9 +275,8 @@ describe("linkFromScheduledPosts", () => {
   it("groups all 4 legs of a 4-platform publish into ONE group (FB included)", async () => {
     // A single Ripple publish to IG+TT+YT+FB produces one 4-link group —
     // the linker's one-per-platform dedupe bounds the group at one post per
-    // DISTINCT platform, and with FACEBOOK in the enum that is 4. This is
-    // the documented same-video grouping (views sum), distinct from the
-    // manual-match max-3 invariant which stays IG/TT/YT only.
+    // DISTINCT platform, and with FACEBOOK in the enum that is 4. This now
+    // matches the manual-match invariant too (max 4, one per platform).
     store.scheduled = [
       {
         id: "sp1",

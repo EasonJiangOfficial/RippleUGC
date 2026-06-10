@@ -112,41 +112,80 @@ function matchedPayload(opts: { flagIg?: boolean } = {}) {
   };
 }
 
-/** Two unmatched posts (one IG, one TikTok) for the builder columns. */
-function unmatchedPayload(opts: { flagTikTok?: boolean } = {}) {
+/** Two unmatched posts (one IG, one TikTok) for the builder columns —
+ *  `addFacebook` appends an unmatched FACEBOOK post (the 4th column). */
+function unmatchedPayload(
+  opts: { flagTikTok?: boolean; addFacebook?: boolean } = {},
+) {
+  const items = [
+    {
+      id: "up-ig",
+      platform: "INSTAGRAM",
+      username: "ig_user",
+      caption: "solo ig",
+      mediaUrl: null,
+      viewCount: 11,
+      likeCount: 0,
+      commentCount: 0,
+      postedAt: "2026-01-03T00:00:00.000Z",
+      hashStatus: "hashed",
+    },
+    {
+      id: "up-tt",
+      platform: "TIKTOK",
+      username: "tt_user",
+      caption: "solo tt",
+      mediaUrl: null,
+      viewCount: 22,
+      likeCount: 0,
+      commentCount: 0,
+      postedAt: "2026-01-03T00:01:00.000Z",
+      hashStatus: "pending",
+      // "Mark Irrelevant": flagged posts stay listed (muted + badge + Undo)
+      // but can't be selected into a NEW manual match.
+      markedIrrelevant: opts.flagTikTok === true,
+    },
+    ...(opts.addFacebook
+      ? [
+          {
+            id: "up-fb",
+            platform: "FACEBOOK",
+            username: "fb_user",
+            caption: "solo fb",
+            mediaUrl: null,
+            viewCount: 33,
+            likeCount: 0,
+            commentCount: 0,
+            postedAt: "2026-01-03T00:02:00.000Z",
+            hashStatus: "hashed",
+          },
+        ]
+      : []),
+  ];
+  return { items, total: items.length, page: 1, limit: 50 };
+}
+
+/** One clean unmatched FACEBOOK post for the matched-tab placeholder picker. */
+function facebookPickerPayload() {
   return {
     items: [
       {
-        id: "up-ig",
-        platform: "INSTAGRAM",
-        username: "ig_user",
-        caption: "solo ig",
+        id: "up-fb-ok",
+        platform: "FACEBOOK",
+        username: "fb_ok",
+        caption: "clean fb",
         mediaUrl: null,
-        viewCount: 11,
+        viewCount: 55,
         likeCount: 0,
         commentCount: 0,
-        postedAt: "2026-01-03T00:00:00.000Z",
+        postedAt: "2026-01-04T00:02:00.000Z",
         hashStatus: "hashed",
-      },
-      {
-        id: "up-tt",
-        platform: "TIKTOK",
-        username: "tt_user",
-        caption: "solo tt",
-        mediaUrl: null,
-        viewCount: 22,
-        likeCount: 0,
-        commentCount: 0,
-        postedAt: "2026-01-03T00:01:00.000Z",
-        hashStatus: "pending",
-        // "Mark Irrelevant": flagged posts stay listed (muted + badge + Undo)
-        // but can't be selected into a NEW manual match.
-        markedIrrelevant: opts.flagTikTok === true,
+        markedIrrelevant: false,
       },
     ],
-    total: 2,
+    total: 1,
     page: 1,
-    limit: 50,
+    limit: 100,
   };
 }
 
@@ -192,7 +231,11 @@ function youtubePickerPayload() {
 
 /** URL-routed fetch mock covering the whole brand matching family. */
 function installFetch(
-  opts: { flagTikTokUnmatched?: boolean; flagIgMatched?: boolean } = {},
+  opts: {
+    flagTikTokUnmatched?: boolean;
+    flagIgMatched?: boolean;
+    addFacebookUnmatched?: boolean;
+  } = {},
 ) {
   const calls: { url: string; method: string; body: unknown }[] = [];
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -207,7 +250,7 @@ function installFetch(
     if (method === "GET" && url.startsWith(`${BASE}?`)) {
       return ok(matchedPayload({ flagIg: opts.flagIgMatched }));
     }
-    // The placeholder picker's platform-filtered unmatched list — must be
+    // The placeholder pickers' platform-filtered unmatched lists — must be
     // routed BEFORE the generic unmatched URL (same path, extra param).
     if (
       method === "GET" &&
@@ -216,8 +259,20 @@ function installFetch(
     ) {
       return ok(youtubePickerPayload());
     }
+    if (
+      method === "GET" &&
+      url.startsWith(`${BASE}/unmatched`) &&
+      url.includes("platform=FACEBOOK")
+    ) {
+      return ok(facebookPickerPayload());
+    }
     if (method === "GET" && url.startsWith(`${BASE}/unmatched`)) {
-      return ok(unmatchedPayload({ flagTikTok: opts.flagTikTokUnmatched }));
+      return ok(
+        unmatchedPayload({
+          flagTikTok: opts.flagTikTokUnmatched,
+          addFacebook: opts.addFacebookUnmatched,
+        }),
+      );
     }
     if (method === "POST" && url === `${BASE}/create`) {
       return ok({ id: "uv-new" }, 201);
@@ -489,8 +544,99 @@ describe("BrandVideoMatchingSection — Mark Irrelevant (panel cards)", () => {
     render(<BrandVideoMatchingSection creatorId={CREATOR_ID} />);
     await openPanel(/manage matching/i);
 
-    // The IG+TikTok group is missing YouTube, but its IG member is flagged —
-    // the "Add YouTube" placeholder slot must NOT render.
+    // The IG+TikTok group is missing YouTube AND Facebook, but its IG member
+    // is flagged — neither placeholder slot may render.
     expect(screen.queryByText(/add youtube/i)).toBeNull();
+    expect(screen.queryByText(/add facebook/i)).toBeNull();
+  });
+});
+
+describe("BrandVideoMatchingSection — Facebook (4-platform matching)", () => {
+  it("the Unmatched tab renders a 4th Facebook column with its posts", async () => {
+    installFetch({ addFacebookUnmatched: true });
+    render(<BrandVideoMatchingSection creatorId={CREATOR_ID} />);
+    await openPanel(/manage matching/i);
+
+    fireEvent.click(screen.getByRole("button", { name: /unmatched \(3\)/i }));
+    await waitFor(() => {
+      expect(screen.getByText("solo fb")).toBeInTheDocument();
+    });
+    // All four platform column headers render, Facebook included.
+    expect(screen.getByText("Instagram")).toBeInTheDocument();
+    expect(screen.getByText("TikTok")).toBeInTheDocument();
+    expect(screen.getByText("YouTube")).toBeInTheDocument();
+    expect(screen.getByText("Facebook")).toBeInTheDocument();
+    // The FB card lives in the Facebook column and is selectable.
+    const fbCard = screen.getByText("solo fb").closest("button");
+    expect(fbCard).toBeEnabled();
+  });
+
+  it("builds an IG + FACEBOOK manual match and POSTs both ids to create", async () => {
+    const { calls } = installFetch({ addFacebookUnmatched: true });
+    render(<BrandVideoMatchingSection creatorId={CREATOR_ID} />);
+    await openPanel(/manage matching/i);
+
+    fireEvent.click(screen.getByRole("button", { name: /unmatched \(3\)/i }));
+    await waitFor(() => {
+      expect(screen.getByText("solo fb")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByText("solo ig"));
+    fireEvent.click(screen.getByText("solo fb"));
+
+    const submit = screen.getByRole("button", { name: /match 1 group/i });
+    expect(submit).toBeEnabled();
+    fireEvent.click(submit);
+
+    await waitFor(() => {
+      const create = calls.find(
+        (c) => c.method === "POST" && c.url === `${BASE}/create`,
+      );
+      expect(create).toBeDefined();
+      expect(
+        (create!.body as { platformPostIds: string[] }).platformPostIds.sort(),
+      ).toEqual(["up-fb", "up-ig"]);
+    });
+  });
+
+  it("matched groups missing Facebook expose an Add Facebook placeholder slot", async () => {
+    const { calls } = installFetch();
+    render(<BrandVideoMatchingSection creatorId={CREATOR_ID} />);
+    await openPanel(/manage matching/i);
+
+    // The IG+TikTok group is missing BOTH YouTube and Facebook — one slot each.
+    expect(screen.getByText(/add youtube/i)).toBeInTheDocument();
+    expect(screen.getByText(/add facebook/i)).toBeInTheDocument();
+
+    // Opening the Facebook slot fetches the FACEBOOK-filtered unmatched list…
+    fireEvent.click(screen.getByText(/add facebook/i));
+    await waitFor(() => {
+      expect(screen.getByText("@fb_ok")).toBeInTheDocument();
+    });
+    expect(
+      calls.some(
+        (c) =>
+          c.method === "GET" &&
+          c.url.startsWith(`${BASE}/unmatched`) &&
+          c.url.includes("platform=FACEBOOK"),
+      ),
+    ).toBe(true);
+
+    // …and picking the clean FB post POSTs to the brand add-link URL.
+    fireEvent.click(screen.getByText("@fb_ok").closest("button")!);
+    await waitFor(() => {
+      const link = calls.find(
+        (c) => c.method === "POST" && c.url === `${BASE}/uv-1/link`,
+      );
+      expect(link).toBeDefined();
+      expect(link!.body).toEqual({ platformPostId: "up-fb-ok" });
+    });
+  });
+
+  it("read-only mode hides the Add Facebook placeholder slot too", async () => {
+    state.readOnly = true;
+    installFetch();
+    render(<BrandVideoMatchingSection creatorId={CREATOR_ID} />);
+    await openPanel(/view matches/i);
+    expect(screen.queryByText(/add facebook/i)).toBeNull();
   });
 });

@@ -3,14 +3,14 @@
  *
  * matchByHash runs BEFORE matchByCaption in the worker. Both must agree
  * on the invariants: cross-platform only, one post per platform, groups
- * capped at 3 (IG + TikTok + YouTube).
+ * capped at 4 (IG + TikTok + YouTube + Facebook).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-// FACEBOOK: the hash matcher is platform-agnostic by design — an external
-// Facebook post can hash-join a group under the existing caps (≤3 links,
-// one per platform). The dedicated FACEBOOK tests below pin PR #278's
-// documented decision (no crash, no silent drop, caps still hold).
+// FACEBOOK: the hash matcher is platform-agnostic by design — a Facebook
+// post hash-joins a group under the same caps as every platform (≤4 links,
+// one per platform). The dedicated FACEBOOK tests below pin that FB is a
+// full group member (4-platform groups) and that the caps still hold.
 type Platform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK";
 
 interface LinkRow {
@@ -183,11 +183,9 @@ describe("matchByHash", () => {
     expect(result.groupsCreated).toBe(0);
   });
 
-  // ── FACEBOOK (PR #278) — pins the documented decision ──
-  // The manual-match APIs reject FACEBOOK outright; the AUTO hash matcher
-  // stays platform-agnostic: an external FB post is handled without
-  // crashing and may hash-join a group, bounded by the same ≤3-links /
-  // one-per-platform caps as every other platform.
+  // ── FACEBOOK — a full matchable platform (4-platform groups) ──
+  // The hash matcher is platform-agnostic: a FB post hash-joins groups under
+  // the same caps as every other platform (≤4 links, one per platform).
 
   it("groups an IG + Facebook pair with matching hashes (no crash, no silent drop)", async () => {
     store.hashes = [
@@ -202,9 +200,9 @@ describe("matchByHash", () => {
     expect(store.links.map((l) => l.platformPostId).sort()).toEqual(["fb", "ig"]);
   });
 
-  it("does NOT add a Facebook post to a group that is already full (3 links)", async () => {
-    // ig/tt/yt are a full group; fb hash-matches ig but the ≤3-links cap
-    // holds for FACEBOOK exactly as it does for any platform.
+  it("ADDS a Facebook post to an IG+TT+YT group as the 4th platform (INVERTED PIN)", async () => {
+    // This used to pin "the ≤3-links cap blocks FB from a full group" —
+    // groups now cap at 4, so the same scenario must hash-join FB into g1.
     store.hashes = [
       { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig" },
       { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt" },
@@ -219,8 +217,54 @@ describe("matchByHash", () => {
 
     const result = await matchByHash(store.userId);
 
+    expect(result.linksCreated).toBe(1);
+    expect(
+      store.links.some(
+        (l) => l.unifiedVideoId === "g1" && l.platformPostId === "fb",
+      ),
+    ).toBe(true);
+  });
+
+  it("does NOT add a 2nd Facebook post to a group that already has one (one per platform)", async () => {
+    // g1 already holds an IG + FB pair; a second FB from another account
+    // hash-matches but the one-per-platform rule must keep it out.
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig" },
+      { platformPostId: "fb1", hashValue: SAME, platform: "FACEBOOK", accountId: "a-fb1" },
+      { platformPostId: "fb2", hashValue: SAME, platform: "FACEBOOK", accountId: "a-fb2" },
+    ];
+    store.links = [
+      { id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: false },
+      { id: "L1", unifiedVideoId: "g1", platformPostId: "fb1", manualOverride: false },
+    ];
+
+    const result = await matchByHash(store.userId);
+
     expect(result.linksCreated).toBe(0);
-    expect(store.links.some((l) => l.platformPostId === "fb")).toBe(false);
+    expect(store.links.some((l) => l.platformPostId === "fb2")).toBe(false);
+  });
+
+  it("does NOT add anything to a group that is already full (4 links)", async () => {
+    // ig/tt/yt/fb are a full 4-platform group; a same-hash IG post from a
+    // 2nd Instagram account stays out (cap + one-per-platform).
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig" },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt" },
+      { platformPostId: "yt", hashValue: SAME, platform: "YOUTUBE", accountId: "a-yt" },
+      { platformPostId: "fb", hashValue: SAME, platform: "FACEBOOK", accountId: "a-fb" },
+      { platformPostId: "ig2", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig2" },
+    ];
+    store.links = [
+      { id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: false },
+      { id: "L1", unifiedVideoId: "g1", platformPostId: "tt", manualOverride: false },
+      { id: "L2", unifiedVideoId: "g1", platformPostId: "yt", manualOverride: false },
+      { id: "L3", unifiedVideoId: "g1", platformPostId: "fb", manualOverride: false },
+    ];
+
+    const result = await matchByHash(store.userId);
+
+    expect(result.linksCreated).toBe(0);
+    expect(store.links).toHaveLength(4);
   });
 
   it("respects MatchExclusion", async () => {

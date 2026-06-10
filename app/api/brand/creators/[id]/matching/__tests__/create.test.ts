@@ -12,8 +12,9 @@
  *    campaign) — rejected exactly like a nonexistent post (no existence leak).
  *
  * Behaviour focus (must mirror the creator route):
- *  - 2-3 posts, one per platform, none already linked, 409 on concurrent
- *    claims caught by the in-transaction re-check;
+ *  - 2-4 posts, one per platform (IG / TikTok / YouTube / Facebook), none
+ *    already linked, 409 on concurrent claims caught by the in-transaction
+ *    re-check;
  *  - the created UnifiedVideo is owned by the CREATOR (userId = creator id),
  *    links are manualOverride=true;
  *  - MatchExclusion rows between the grouped posts are DELETED under the
@@ -23,8 +24,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
-// FACEBOOK exists in the real Platform enum (posting) but is NOT matchable —
-// the route must reject it explicitly (see the dedicated test below).
+// All four Platform enum values are matchable — FACEBOOK joins groups like
+// any other platform (see the dedicated tests below pinning the acceptance).
 type Platform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK";
 
 interface PostRow {
@@ -310,9 +311,9 @@ describe("POST /api/brand/creators/[id]/matching/create — validation", () => {
     expect(res.status).toBe(400);
   });
 
-  it("rejects 4 posts (max 3 — one per platform)", async () => {
+  it("rejects 5 posts (max 4 — one per platform)", async () => {
     const res = await POST(
-      makeReq({ platformPostIds: ["a", "b", "c", "d"] }),
+      makeReq({ platformPostIds: ["a", "b", "c", "d", "e"] }),
       params(),
     );
     expect(res.status).toBe(400);
@@ -345,20 +346,47 @@ describe("POST /api/brand/creators/[id]/matching/create — validation", () => {
     expect(store.createdGroups).toHaveLength(0);
   });
 
-  it("returns 400 when a requested post is FACEBOOK (not matchable)", async () => {
-    // FACEBOOK exists in the Platform enum (posting) but matching stays an
-    // IG/TikTok/YouTube feature — all-distinct platforms would otherwise
-    // have passed every shape check and silently created a Facebook-bearing
-    // group. The API must fail closed with an explicit 400.
+  // INVERTED PIN: this used to assert "FACEBOOK → 400 not matchable".
+  // Facebook is now a full matchable platform — the same request SUCCEEDS.
+  it("accepts a FACEBOOK post in a brand-created group (FB is matchable)", async () => {
     store.posts = [
       brandPost("ig", "INSTAGRAM"),
       brandPost("fb", "FACEBOOK"),
     ];
     const res = await POST(makeReq({ platformPostIds: ["ig", "fb"] }), params());
+    expect(res.status).toBe(201);
+    expect(store.createdGroups).toHaveLength(1);
+    expect(store.createdGroups[0].postIds.sort()).toEqual(["fb", "ig"]);
+  });
+
+  it("creates a 4-post group spanning all four platforms", async () => {
+    store.posts = [
+      brandPost("ig", "INSTAGRAM"),
+      brandPost("tt", "TIKTOK"),
+      brandPost("yt", "YOUTUBE"),
+      brandPost("fb", "FACEBOOK"),
+    ];
+    const res = await POST(
+      makeReq({ platformPostIds: ["ig", "tt", "yt", "fb"] }),
+      params(),
+    );
+    expect(res.status).toBe(201);
+    expect(store.createdGroups).toHaveLength(1);
+    expect(store.createdGroups[0].userId).toBe(CREATOR_ID);
+    expect(store.createdGroups[0].postIds.sort()).toEqual(["fb", "ig", "tt", "yt"]);
+    expect(store.createdGroups[0].manualOverride).toEqual([true, true, true, true]);
+  });
+
+  it("returns 400 when a request holds two FACEBOOK posts (one per platform)", async () => {
+    store.posts = [
+      brandPost("fb1", "FACEBOOK"),
+      brandPost("fb2", "FACEBOOK"),
+    ];
+    const res = await POST(
+      makeReq({ platformPostIds: ["fb1", "fb2"] }),
+      params(),
+    );
     expect(res.status).toBe(400);
-    const body = await res.json();
-    expect(body.error).toContain("FACEBOOK");
-    expect(body.error).toContain("not supported for matching");
     expect(store.createdGroups).toHaveLength(0);
   });
 
@@ -394,6 +422,32 @@ describe("POST /api/brand/creators/[id]/matching/create — validation", () => {
     store.posts = [brandPost("ig", "INSTAGRAM"), brandPost("tt", "TIKTOK")];
     store.flagAtTxIds = ["tt"];
     const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }), params());
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toContain("irrelevant");
+    expect(store.createdGroups).toHaveLength(0);
+  });
+
+  it("returns 400 when a FACEBOOK post is marked irrelevant (gating covers FB)", async () => {
+    // Facebook is matchable now, so the irrelevant gate must hold for FB
+    // members exactly like the other platforms.
+    store.posts = [
+      brandPost("ig", "INSTAGRAM"),
+      brandPost("fb", "FACEBOOK", {
+        markedIrrelevantAt: new Date("2026-06-01T00:00:00Z"),
+      }),
+    ];
+    const res = await POST(makeReq({ platformPostIds: ["ig", "fb"] }), params());
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toContain("irrelevant");
+    expect(store.createdGroups).toHaveLength(0);
+  });
+
+  it("returns 400 when a FACEBOOK flag lands UNDER the lock (in-tx re-check covers FB)", async () => {
+    store.posts = [brandPost("ig", "INSTAGRAM"), brandPost("fb", "FACEBOOK")];
+    store.flagAtTxIds = ["fb"];
+    const res = await POST(makeReq({ platformPostIds: ["ig", "fb"] }), params());
     expect(res.status).toBe(400);
     const body = await res.json();
     expect(body.error).toContain("irrelevant");

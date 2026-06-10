@@ -2,10 +2,10 @@
  * Cross-platform matching trigger.
  *
  * Matching produces useful results when a campaign has accounts on 2+
- * platforms — that's when the same video posted to several platforms can
- * be grouped into one UnifiedVideo (Instagram + TikTok + YouTube). So when
- * an account is attached to a campaign, we check whether the campaign now
- * spans 2+ platforms and, if so, enqueue a match job.
+ * platforms — that's when the same video posted to several platforms can be
+ * grouped into one UnifiedVideo (Instagram + TikTok + YouTube + Facebook).
+ * So when an account is attached to a campaign, we check whether the
+ * campaign now spans 2+ platforms and, if so, enqueue a match job.
  *
  * The match worker (worker/index.ts) runs user-wide — it takes only a
  * userId — so the enqueued job re-matches every campaign the user owns.
@@ -17,9 +17,9 @@ import { MATCHABLE_PLATFORMS } from "./platforms";
 
 /**
  * If `campaignId` now has active accounts on 2 or more distinct platforms
- * (any mix of Instagram / TikTok / YouTube), enqueue a match job for the
- * user. No-ops with fewer than 2 platforms. Never throws — matching is
- * best-effort and must not block the caller.
+ * (any mix of Instagram / TikTok / YouTube / Facebook), enqueue a match job
+ * for the user. No-ops with fewer than 2 platforms. Never throws — matching
+ * is best-effort and must not block the caller.
  */
 export async function triggerMatchIfCampaignCrossPlatform(
   userId: string,

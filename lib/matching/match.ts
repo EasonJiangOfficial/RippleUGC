@@ -84,7 +84,7 @@ export async function matchByHash(userId: string): Promise<MatchResult> {
         continue;
       }
 
-      // Skip same platform — groups must be 1 IG + 1 TT
+      // Skip same platform — groups hold at most one post per platform
       if (
         a.platformPost.connectedAccount.platform ===
         b.platformPost.connectedAccount.platform
@@ -131,8 +131,8 @@ export async function matchByHash(userId: string): Promise<MatchResult> {
       }
 
       // One in a group, the other free → add the free post to that group,
-      // but only if (a) the group isn't already full (max 3 — one post per
-      // IG / TikTok / YouTube), (b) the free post's platform isn't already
+      // but only if (a) the group isn't already full (max 4 — one post per
+      // IG / TikTok / YouTube / FB), (b) the free post's platform isn't already
       // represented, and (c) the free post has no manual-unmatch exclusion
       // against ANY current member. Without the platform check a free IG
       // post could be added to a group that already has an IG post (e.g.
@@ -240,9 +240,9 @@ async function mergeGroups(
 /**
  * Whether a UnifiedVideo group can accept a new post of `platform`.
  *
- * A group holds at most 3 posts — one Instagram + one TikTok + one
- * YouTube. The group is full at 3 links, and a platform that is already
- * represented can never take a second post.
+ * A group holds at most 4 posts — one Instagram + one TikTok + one
+ * YouTube + one Facebook. The group is full at 4 links, and a platform
+ * that is already represented can never take a second post.
  */
 async function groupAcceptsPlatform(
   groupId: string,
@@ -252,7 +252,7 @@ async function groupAcceptsPlatform(
     where: { unifiedVideoId: groupId },
     select: { platformPost: { select: { platform: true } } },
   });
-  if (links.length >= 3) return false;
+  if (links.length >= 4) return false;
   return !links.some((l) => l.platformPost.platform === platform);
 }
 

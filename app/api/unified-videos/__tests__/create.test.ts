@@ -1,9 +1,10 @@
 /**
  * Tests for POST /api/unified-videos/create — manual group creation.
  *
- * A unified group holds 2 or 3 posts, one per platform (IG / TikTok /
- * YouTube). REGRESSION: this route used to be hardcoded to exactly 2
- * posts and could not build a 3-platform group.
+ * A unified group holds 2 to 4 posts, one per platform (IG / TikTok /
+ * YouTube / Facebook). REGRESSION: this route used to be hardcoded to
+ * exactly 2 posts and could not build a 3-platform group; FACEBOOK was
+ * later promoted from "rejected with a 400" to a full matchable platform.
  *
  * The route also enforces, in this order:
  *  - every requested post exists and belongs to the session user;
@@ -21,8 +22,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
-// FACEBOOK exists in the real Platform enum (posting) but is NOT matchable —
-// the route must reject it explicitly (see the dedicated tests below).
+// All four Platform enum values are matchable — FACEBOOK joins groups like
+// any other platform (see the dedicated tests below pinning the acceptance).
 type Platform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK";
 
 interface PostRow {
@@ -203,16 +204,31 @@ describe("POST /api/unified-videos/create", () => {
     expect(store.createdGroups[0].postIds.sort()).toEqual(["ig", "tt", "yt"]);
   });
 
+  it("creates a 4-post group from IG + TikTok + YouTube + Facebook", async () => {
+    store.posts = [
+      { id: "ig", platform: "INSTAGRAM", userId: "user-1", campaignId: "c1", linked: false },
+      { id: "tt", platform: "TIKTOK", userId: "user-1", campaignId: "c1", linked: false },
+      { id: "yt", platform: "YOUTUBE", userId: "user-1", campaignId: "c1", linked: false },
+      { id: "fb", platform: "FACEBOOK", userId: "user-1", campaignId: "c1", linked: false },
+    ];
+    const res = await POST(makeReq({ platformPostIds: ["ig", "tt", "yt", "fb"] }));
+    expect(res.status).toBe(201);
+    expect(store.createdGroups).toHaveLength(1);
+    expect(store.createdGroups[0].postIds.sort()).toEqual(["fb", "ig", "tt", "yt"]);
+    expect(store.createdGroups[0].manualOverride).toEqual([true, true, true, true]);
+  });
+
   it("rejects a single post (min 2 required)", async () => {
     const res = await POST(makeReq({ platformPostIds: ["ig"] }));
     expect(res.status).not.toBe(201);
   });
 
-  it("rejects 4 posts (max 3 — one per platform)", async () => {
+  it("rejects 5 posts (max 4 — one per platform)", async () => {
     const res = await POST(
-      makeReq({ platformPostIds: ["a", "b", "c", "d"] }),
+      makeReq({ platformPostIds: ["a", "b", "c", "d", "e"] }),
     );
     expect(res.status).not.toBe(201);
+    expect(store.createdGroups).toHaveLength(0);
   });
 
   it("rejects duplicate post ids", async () => {
@@ -261,33 +277,40 @@ describe("POST /api/unified-videos/create", () => {
     expect(res.status).toBe(400);
   });
 
-  // ── FACEBOOK (non-matchable platform) guard ──
-  // The UI only offers IG/TikTok/YouTube, but the API is the contract:
-  // FACEBOOK posts exist (publishing) and must be rejected explicitly —
-  // never silently grouped.
+  // ── FACEBOOK is a full matchable platform ──
+  // INVERTED PINS: these two tests used to assert "FACEBOOK → 400 not
+  // matchable". Facebook now joins cross-platform groups exactly like
+  // IG/TikTok/YouTube — the same scenarios must SUCCEED.
 
-  it("returns 400 when a requested post is FACEBOOK (not matchable)", async () => {
+  it("accepts a FACEBOOK post in a 2-post group (FB is matchable)", async () => {
     store.posts = [
       { id: "ig", platform: "INSTAGRAM", userId: "user-1", campaignId: "c1", linked: false },
       { id: "fb", platform: "FACEBOOK", userId: "user-1", campaignId: "c1", linked: false },
     ];
     const res = await POST(makeReq({ platformPostIds: ["ig", "fb"] }));
-    expect(res.status).toBe(400);
-    const body = await res.json();
-    expect(body.error).toContain("FACEBOOK");
-    expect(body.error).toContain("not supported for matching");
-    expect(store.createdGroups).toHaveLength(0);
+    expect(res.status).toBe(201);
+    expect(store.createdGroups).toHaveLength(1);
+    expect(store.createdGroups[0].postIds.sort()).toEqual(["fb", "ig"]);
   });
 
-  it("returns 400 for an all-distinct IG + TikTok + FACEBOOK request (no FB in groups)", async () => {
-    // All three posts ARE on distinct platforms — without the allowlist this
-    // request would have created a Facebook-bearing group silently.
+  it("creates an all-distinct IG + TikTok + FACEBOOK group", async () => {
     store.posts = [
       { id: "ig", platform: "INSTAGRAM", userId: "user-1", campaignId: "c1", linked: false },
       { id: "tt", platform: "TIKTOK", userId: "user-1", campaignId: "c1", linked: false },
       { id: "fb", platform: "FACEBOOK", userId: "user-1", campaignId: "c1", linked: false },
     ];
     const res = await POST(makeReq({ platformPostIds: ["ig", "tt", "fb"] }));
+    expect(res.status).toBe(201);
+    expect(store.createdGroups).toHaveLength(1);
+    expect(store.createdGroups[0].postIds.sort()).toEqual(["fb", "ig", "tt"]);
+  });
+
+  it("returns 400 when a request holds two FACEBOOK posts (one per platform)", async () => {
+    store.posts = [
+      { id: "fb1", platform: "FACEBOOK", userId: "user-1", campaignId: "c1", linked: false },
+      { id: "fb2", platform: "FACEBOOK", userId: "user-1", campaignId: "c1", linked: false },
+    ];
+    const res = await POST(makeReq({ platformPostIds: ["fb1", "fb2"] }));
     expect(res.status).toBe(400);
     expect(store.createdGroups).toHaveLength(0);
   });
