@@ -1,0 +1,93 @@
+/**
+ * Low-level Groq speech-to-text caller — the single place that talks to
+ * Groq's OpenAI-compatible transcriptions endpoint.
+ *
+ * Two call shapes share this code:
+ *   - file upload (`file`) — the worker's heavy path (lib/transcription.ts)
+ *     posts downloaded media bytes as multipart form-data.
+ *   - remote URL (`url`) — the serverless-safe path
+ *     (lib/inspiration/transcribe.ts): Groq fetches the media itself, so no
+ *     local download is needed. Also the only option for payloads above the
+ *     direct-upload size cap (25 MB free tier).
+ *
+ * REST shape (verified against console.groq.com/docs/speech-to-text):
+ *   POST https://api.groq.com/openai/v1/audio/transcriptions
+ *   Authorization: Bearer <GROQ_API_KEY>
+ *   multipart/form-data: file=<blob> OR url=<https url>; model; response_format
+ *   transcript at: response.text
+ *
+ * Implemented with plain `fetch` against the REST API rather than adding the
+ * `groq-sdk` dependency — keeps the dependency surface small (the project
+ * already does this for OpenAI and other vendors).
+ *
+ * Throws on a missing key / non-ok response / empty transcript — each caller
+ * decides whether that's fatal (worker file path → BullMQ retry + alert) or
+ * recoverable (URL path catches and returns null). Error messages carry the
+ * HTTP status + response body only — NEVER the API key.
+ */
+
+/** Groq Whisper model used for transcription (fast tier, $0.04/audio-hour). */
+export const GROQ_WHISPER_MODEL = "whisper-large-v3-turbo";
+
+/** Groq's OpenAI-compatible transcriptions endpoint. */
+export const GROQ_TRANSCRIPTIONS_URL =
+  "https://api.groq.com/openai/v1/audio/transcriptions";
+
+/** True when a Groq API key is configured. */
+export function hasGroqKey(): boolean {
+  return Boolean(process.env.GROQ_API_KEY?.trim());
+}
+
+/** Either uploaded bytes or a remote URL Groq fetches itself. */
+export type GroqTranscriptionSource =
+  | { file: Blob; filename: string }
+  | { url: string };
+
+/**
+ * POST one transcription request to Groq and return the transcript text.
+ *
+ * Throws on a missing API key, a non-ok response, or an empty transcript so
+ * callers can surface a clear failure (route → 5xx/422, worker → retry +
+ * alert, URL helper → catch + null).
+ */
+export async function requestGroqTranscription(
+  source: GroqTranscriptionSource,
+  opts: { signal?: AbortSignal } = {},
+): Promise<string> {
+  const apiKey = process.env.GROQ_API_KEY;
+  if (!apiKey) {
+    throw new Error("GROQ_API_KEY is not configured");
+  }
+
+  const formData = new FormData();
+  if ("url" in source) {
+    formData.append("url", source.url);
+  } else {
+    formData.append("file", source.file, source.filename);
+  }
+  formData.append("model", GROQ_WHISPER_MODEL);
+  formData.append("response_format", "verbose_json");
+
+  const groqResponse = await fetch(GROQ_TRANSCRIPTIONS_URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}` },
+    body: formData,
+    signal: opts.signal,
+  });
+
+  if (!groqResponse.ok) {
+    const errText = await groqResponse.text().catch(() => "");
+    throw new Error(
+      `Transcription service error (${groqResponse.status})${
+        errText ? `: ${errText}` : ""
+      }`,
+    );
+  }
+
+  const groqData = (await groqResponse.json()) as { text?: string };
+  const transcript: string = groqData?.text ?? "";
+  if (!transcript) {
+    throw new Error("No transcript could be extracted from the audio");
+  }
+  return transcript;
+}

@@ -5,12 +5,12 @@
  *   - authz: 401 unauthenticated; 404 for a foreign user's post (ownership in
  *     the WHERE clause — the mock honors it like the DB would);
  *   - idempotency: a stored transcript returns cached WITHOUT calling
- *     Deepgram or consuming the rate limit; `force: true` re-runs;
+ *     the ASR provider or consuming the rate limit; `force: true` re-runs;
  *   - guards: 429 on the per-user rate limit, 429 on the daily ASR budget
- *     (called with the video's durationSec), 503 when no Deepgram key,
+ *     (called with the video's durationSec), 503 when no ASR key,
  *     422 when the post has no uploaded video;
  *   - success: transcript persisted on the ScheduledPost and returned;
- *   - failure: Deepgram returning null → 502, nothing persisted.
+ *   - failure: transcription returning null → 502, nothing persisted.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -19,7 +19,7 @@ const {
   requireSessionMock,
   prismaMock,
   createSignedDownloadUrlMock,
-  hasDeepgramKeyMock,
+  hasAsrKeyMock,
   transcribeFromUrlMock,
   reserveDailyAsrBudgetMock,
   releaseMock,
@@ -33,7 +33,7 @@ const {
     },
   },
   createSignedDownloadUrlMock: vi.fn(),
-  hasDeepgramKeyMock: vi.fn(),
+  hasAsrKeyMock: vi.fn(),
   transcribeFromUrlMock: vi.fn(),
   reserveDailyAsrBudgetMock: vi.fn(),
   releaseMock: vi.fn(),
@@ -45,8 +45,8 @@ vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 vi.mock("@/lib/storage", () => ({
   createSignedDownloadUrl: createSignedDownloadUrlMock,
 }));
-vi.mock("@/lib/inspiration/deepgram", () => ({
-  hasDeepgramKey: hasDeepgramKeyMock,
+vi.mock("@/lib/inspiration/transcribe", () => ({
+  hasAsrKey: hasAsrKeyMock,
   transcribeFromUrl: transcribeFromUrlMock,
 }));
 vi.mock("@/lib/inspiration/asr-budget", () => ({
@@ -124,7 +124,7 @@ beforeEach(() => {
   createSignedDownloadUrlMock.mockResolvedValue(
     "https://bucket.s3.amazonaws.com/videos/u1/clip.mp4?X-Amz-Signature=sig",
   );
-  hasDeepgramKeyMock.mockReturnValue(true);
+  hasAsrKeyMock.mockReturnValue(true);
   transcribeFromUrlMock.mockResolvedValue("hello world transcript");
   releaseMock.mockResolvedValue(undefined);
   reserveDailyAsrBudgetMock.mockResolvedValue({ allowed: true, release: releaseMock });
@@ -186,7 +186,7 @@ describe("POST /api/posts/[id]/transcribe — idempotency", () => {
     expect(prismaMock.scheduledPost.update).not.toHaveBeenCalled();
   });
 
-  it("force: true re-runs Deepgram and overwrites the stored transcript", async () => {
+  it("force: true re-runs transcription and overwrites the stored transcript", async () => {
     seedPost({
       transcript: "stale transcript",
       transcribedAt: new Date("2026-06-01T10:00:00Z"),
@@ -220,9 +220,9 @@ describe("POST /api/posts/[id]/transcribe — guards", () => {
     expect(transcribeFromUrlMock).not.toHaveBeenCalled();
   });
 
-  it("returns 503 when Deepgram is not configured", async () => {
+  it("returns 503 when no ASR key is configured", async () => {
     seedPost();
-    hasDeepgramKeyMock.mockReturnValue(false);
+    hasAsrKeyMock.mockReturnValue(false);
     const res = await POST(makeReq(), { params });
     expect(res.status).toBe(503);
     expect(transcribeFromUrlMock).not.toHaveBeenCalled();
@@ -269,7 +269,7 @@ describe("POST /api/posts/[id]/transcribe — transcription", () => {
     expect(json.cached).toBe(false);
     expect(typeof json.transcribedAt).toBe("string");
 
-    // Deepgram got the PRESIGNED url for the post's own video object.
+    // The transcriber got the PRESIGNED url for the post's own video object.
     expect(createSignedDownloadUrlMock).toHaveBeenCalledWith(
       "videos/u1/clip.mp4",
     );
@@ -295,7 +295,7 @@ describe("POST /api/posts/[id]/transcribe — transcription", () => {
     expect(reserveDailyAsrBudgetMock).not.toHaveBeenCalled();
   });
 
-  it("a Deepgram failure RELEASES the budget reservation (rate slot stays spent)", async () => {
+  it("a transcription failure RELEASES the budget reservation (rate slot stays spent)", async () => {
     seedPost();
     transcribeFromUrlMock.mockResolvedValue(null);
     const res = await POST(makeReq(), { params });
@@ -307,7 +307,7 @@ describe("POST /api/posts/[id]/transcribe — transcription", () => {
     expect(checkRateLimitMock).toHaveBeenCalledTimes(1);
   });
 
-  it("returns 502 and persists nothing when Deepgram yields no transcript", async () => {
+  it("returns 502 and persists nothing when transcription yields no transcript", async () => {
     seedPost();
     transcribeFromUrlMock.mockResolvedValue(null);
     const res = await POST(makeReq(), { params });

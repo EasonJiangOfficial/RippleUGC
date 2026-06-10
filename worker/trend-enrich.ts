@@ -5,7 +5,7 @@
  * NULL) and runs each through the transcribe → hook → classify → embed
  * pipeline in `lib/inspiration/enrich.ts`.
  *
- * Enrichment is best-effort and degrades gracefully: missing DEEPGRAM_API_KEY
+ * Enrichment is best-effort and degrades gracefully: missing GROQ_API_KEY
  * skips transcription, missing OPENAI_API_KEY skips embeddings, and format
  * classification is a pure keyword heuristic (always available, no key). If no
  * keys are configured at all the worker still runs (caption-only hook +
@@ -41,8 +41,8 @@ const trendEnrichWorker = new Worker<TrendEnrichJobData>(
       buildContext: (job) => ({ batchSize: job.data.batchSize }),
       mapError: (err) => {
         const msg = err instanceof Error ? err.message : String(err);
-        if (/deepgram/i.test(msg)) {
-          return { code: ALERT_CODES.DEEPGRAM_FAILED };
+        if (/groq|transcription/i.test(msg)) {
+          return { code: ALERT_CODES.ASR_FAILED };
         }
         if (/openai|embedding/i.test(msg)) {
           return { code: ALERT_CODES.OPENAI_FAILED };

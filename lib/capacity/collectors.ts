@@ -16,7 +16,7 @@
  *   - S3 storage    — SUM(Video.sizeBytes)                  [our DB]
  *   - Redis memory  — INFO memory used_memory               [live]
  *   - Resend emails — EmailOutbox SENT count this month     [our DB]
- *   - Deepgram      — asr-budget ZSET today                 [our Redis]
+ *   - Groq ASR      — asr-budget ZSET today                 [our Redis]
  *   - RapidAPI ×2   — max(current-month rate-limit header, our monthly counter)
  *   - Post-for-Me   — our counter
  *   - OpenAI embed  — our counter (approx tokens)
@@ -138,18 +138,19 @@ function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-// ─── Deepgram (our ZSET, today) ─────────────────────────────────────────────
+// ─── Groq ASR (our ZSET, today) ─────────────────────────────────────────────
 
 /**
- * Deepgram minutes used TODAY (the asr-budget ZSET is per-UTC-day). Deepgram's
+ * Groq ASR minutes used TODAY (the asr-budget ZSET is per-UTC-day — the SAME
+ * counter the Deepgram-era metric read, so the swap loses no data). The
  * configured limit is per-day (minutes/day), so today's bucket is the right
  * comparison window. Authoritative (we own the ZSET) but throws-on-Redis so an
  * unreadable counter degrades to unknown.
  */
-export async function collectDeepgram(
+export async function collectGroqAsr(
   now: Date = new Date(),
 ): Promise<CollectedMetric> {
-  return safe("deepgram", false, async () => {
+  return safe("groq:asr", false, async () => {
     const redis = getPublisher();
     const totals = await redis.zrange(asrBudgetKey(now), 0, -1, "WITHSCORES");
     let minutes = 0;
@@ -323,7 +324,7 @@ export async function collectAll(
     collectS3Storage(),
     collectResend(now),
     collectRedisMemory(),
-    collectDeepgram(now),
+    collectGroqAsr(now),
     collectRapidApi(
       "rapidapi:instagram-looter2",
       "instagram-looter2.p.rapidapi.com",

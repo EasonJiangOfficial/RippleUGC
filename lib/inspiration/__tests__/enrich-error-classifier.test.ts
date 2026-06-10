@@ -21,7 +21,7 @@ describe("classifyEnrichError — terminal verdicts", () => {
   });
 
   it("flags 422 unprocessable entities as terminal", () => {
-    const v = classifyEnrichError(new Error("Deepgram returned 422 unprocessable"));
+    const v = classifyEnrichError(new Error("Groq returned 422 unprocessable"));
     expect(v.terminal).toBe(true);
     if (v.terminal) expect(v.reason).toBe("unprocessable_entity");
   });

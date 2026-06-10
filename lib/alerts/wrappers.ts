@@ -47,7 +47,7 @@ export interface WithWorkerAlertsOptions<TData> {
    * sensitive data (the redactor will scrub anyway, but be principled).
    */
   buildContext?: (job: Job<TData>) => Record<string, unknown>;
-  /** Map an Error to a more specific code (e.g. detect Deepgram vs OpenAI). */
+  /** Map an Error to a more specific code (e.g. detect ASR vs OpenAI). */
   mapError?: (err: unknown, job: Job<TData>) => { code?: AlertCode; severity?: AlertSeverity } | void;
 }
 

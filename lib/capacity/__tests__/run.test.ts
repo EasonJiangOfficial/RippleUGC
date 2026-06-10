@@ -39,7 +39,7 @@ function fullCollect(
     "s3:storage": 1_000_000,
     resend: 10,
     "redis:memory": 1000,
-    deepgram: 1,
+    "groq:asr": 1,
     "rapidapi:instagram-looter2": 10,
     "rapidapi:tiktok-api23": 10,
     "post-for-me": 10,

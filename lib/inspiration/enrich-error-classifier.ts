@@ -10,7 +10,7 @@
  *   - TERMINAL: the input itself is broken — content-policy refusal, an
  *     unsupported media format, a permanently 4xx provider response, a
  *     deleted post that the scraper hasn't culled yet. Retrying forever
- *     burns Deepgram + OpenAI budget on a hopeless row → flip
+ *     burns ASR + OpenAI budget on a hopeless row → flip
  *     `unEnrichable = true` so the worker stops re-pulling it.
  *
  * Classification is pattern-match-based against the error message because
@@ -34,7 +34,7 @@ const TERMINAL_PATTERNS: Array<{ re: RegExp; reason: string }> = [
   // re-asking.
   { re: /\b40[0134]\b.*(bad request|invalid|unauthorized|forbidden|not found)/i, reason: "provider_4xx" },
   { re: /\b422\b/i, reason: "unprocessable_entity" },
-  // Unsupported media formats — Deepgram and OpenAI both surface these.
+  // Unsupported media formats — ASR and OpenAI providers both surface these.
   { re: /unsupported (media |file )?format/i, reason: "unsupported_format" },
   { re: /(invalid|corrupt)(ed)? (media|file|video|audio)/i, reason: "corrupt_media" },
   // Deleted / private posts surfaced after a 404 on the media URL.

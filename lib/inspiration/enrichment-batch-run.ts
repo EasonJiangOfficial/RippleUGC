@@ -136,7 +136,7 @@ export async function markVideoCompleted(
 
 /**
  * Append a terminally-failed video ID (un-enrichable, OpenAI quota
- * exhausted, persistent Deepgram failure, etc.) to today's batch's
+ * exhausted, persistent ASR failure, etc.) to today's batch's
  * `terminalVideoIds`. Counted as "resolved" for the trigger purpose.
  */
 export async function markVideoTerminal(

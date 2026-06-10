@@ -264,7 +264,12 @@ describe("redactForAlert — banned values", () => {
     expect(asRecord(value).note).toBe(REDACTED);
   });
 
-  it("redacts a 40-char hex string (Deepgram key)", () => {
+  it("redacts a Groq key `gsk_...`", () => {
+    const { value } = redactForAlert({ note: "gsk_abcdefghijklmnopqrstuvwxyz123456" });
+    expect(asRecord(value).note).toBe(REDACTED);
+  });
+
+  it("redacts a 40-char hex string (hex-format API key)", () => {
     const { value } = redactForAlert({ note: "abcdef0123456789abcdef0123456789abcdef01" });
     expect(asRecord(value).note).toBe(REDACTED);
   });

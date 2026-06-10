@@ -120,12 +120,12 @@ describe("withWorkerAlerts", () => {
         code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
         severity: "ERROR",
         mapError: () => ({
-          code: ALERT_CODES.DEEPGRAM_FAILED,
+          code: ALERT_CODES.ASR_FAILED,
           severity: "CRITICAL",
         }),
       },
       async () => {
-        throw new Error("deepgram exploded");
+        throw new Error("groq exploded");
       },
     );
 
@@ -133,7 +133,7 @@ describe("withWorkerAlerts", () => {
     await expect(wrapped(makeJob() as any)).rejects.toThrow();
 
     const args = recordAlertMock.mock.calls[0][0];
-    expect(args.code).toBe(ALERT_CODES.DEEPGRAM_FAILED);
+    expect(args.code).toBe(ALERT_CODES.ASR_FAILED);
     expect(args.severity).toBe("CRITICAL");
   });
 

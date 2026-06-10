@@ -2,7 +2,7 @@
  * OpenAI helper for the Inspiration Creators v2 pipeline — embeddings only
  * (text-embedding-3-small, 1536-dim).
  *
- * Transcription has moved to Deepgram (`lib/inspiration/deepgram.ts`); this
+ * Transcription lives in `lib/inspiration/transcribe.ts` (Groq ASR); this
  * file is now purely the embedding provider for semantic search + RAG
  * retrieval.
  *

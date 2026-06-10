@@ -13,6 +13,8 @@ const TOUCHED = [
   "CAPACITY_RAPIDAPI_TIKTOK_API23_WARN_PCT",
   "RESEND_MONTHLY_LIMIT",
   "SUPABASE_DB_BYTES_LIMIT",
+  "ASR_DAILY_MINUTES_LIMIT",
+  "DEEPGRAM_DAILY_MINUTES_LIMIT",
 ];
 
 function clear() {
@@ -55,9 +57,9 @@ describe("limits — env overrides", () => {
     process.env.CAPACITY_WARN_PCT = "0.5";
     process.env.CAPACITY_RESEND_WARN_PCT = "0.6";
     const resend = providerLimit("resend")!;
-    const deepgram = providerLimit("deepgram")!;
+    const groqAsr = providerLimit("groq:asr")!;
     expect(resend.warnPct).toBe(0.6); // per-provider wins
-    expect(deepgram.warnPct).toBe(0.5); // global still applies elsewhere
+    expect(groqAsr.warnPct).toBe(0.5); // global still applies elsewhere
   });
 
   it("id with colon/dash maps to an underscored env key", () => {
@@ -68,6 +70,30 @@ describe("limits — env overrides", () => {
   it("numeric limit override is honoured", () => {
     process.env.RESEND_MONTHLY_LIMIT = "50000";
     expect(providerLimit("resend")!.limit).toBe(50000);
+  });
+});
+
+describe("limits — groq:asr legacy env back-compat", () => {
+  it("defaults to 500 minutes/day when neither env is set", () => {
+    expect(providerLimit("groq:asr")!.limit).toBe(500);
+  });
+
+  it("prefers ASR_DAILY_MINUTES_LIMIT when both envs are set", () => {
+    process.env.ASR_DAILY_MINUTES_LIMIT = "750";
+    process.env.DEEPGRAM_DAILY_MINUTES_LIMIT = "1500";
+    expect(providerLimit("groq:asr")!.limit).toBe(750);
+  });
+
+  it("still honors the legacy DEEPGRAM_DAILY_MINUTES_LIMIT when the new env is unset", () => {
+    process.env.DEEPGRAM_DAILY_MINUTES_LIMIT = "1500";
+    expect(providerLimit("groq:asr")!.limit).toBe(1500);
+  });
+
+  it("keeps the Groq ASR label + per-day window", () => {
+    const groqAsr = providerLimit("groq:asr")!;
+    expect(groqAsr.label).toBe("Groq ASR (minutes / day)");
+    expect(groqAsr.period).toBe("day");
+    expect(groqAsr.unit).toBe("minutes");
   });
 });
 

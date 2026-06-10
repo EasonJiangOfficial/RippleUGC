@@ -553,7 +553,7 @@ model ScheduledPost {
   referenceVideoSnapshot Json?
 
   // ─── Transcript ("Transcribe my video" on the post detail page) ──────────
-  // Deepgram transcript of the post's OWN uploaded video, produced on demand
+  // ASR (Groq) transcript of the post's OWN uploaded video, produced on demand
   // via POST /api/posts/[id]/transcribe and returned on the page GET via the
   // `...post` spread. Nullable/additive; transcribedAt records when it was
   // produced (shown next to the UI's "Re-transcribe" affordance).
@@ -1804,7 +1804,7 @@ model EnrichmentBatchRun {
   /// Successfully enriched IDs as the batch progresses. JSON `string[]`.
   completedVideoIds        Json      @default("[]")
   /// Failed/terminal IDs (unEnrichable, OpenAI quota exhausted, persistent
-  /// Deepgram failure, etc.) — counted as "resolved" for trigger purposes
+  /// ASR failure, etc.) — counted as "resolved" for trigger purposes
   /// since further retries are pointless. JSON `string[]`.
   terminalVideoIds         Json      @default("[]")
   /// Whether format-discover has been enqueued for this batch. Single atomic

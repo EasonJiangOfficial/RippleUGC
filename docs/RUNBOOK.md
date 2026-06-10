@@ -56,11 +56,13 @@ If you're stuck mid-deploy with a partially-applied migration, see `prisma migra
 
 ---
 
-## Deepgram budget
+## ASR (Groq) budget
 
-`DEEPGRAM_DAILY_MINUTES_LIMIT` controls how many minutes/day the enrich
-worker will pay Deepgram for ASR. At $0.0043/min standard rate, 1500
-min/day caps daily spend at ~$6.45/day or ~$200/month worst case. The
+`ASR_DAILY_MINUTES_LIMIT` controls how many minutes/day the enrich
+worker will pay for ASR (Groq Whisper, `whisper-large-v3-turbo`). At
+Groq's $0.04/audio-hour rate (~$0.00067/min), 1500 min/day caps daily
+spend at ~$1/day. The legacy `DEEPGRAM_DAILY_MINUTES_LIMIT` name is
+still honored when the new one is unset. The
 2,183-video backfill takes ~24 h to drain at 500 min/day; bump
 temporarily to 1500 to accelerate the backlog, then return to 500
 once steady-state.

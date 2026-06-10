@@ -103,7 +103,7 @@ hard requirements — each step degrades gracefully when its key is absent:
 
 | Env var | Powers | If missing |
 |---------|--------|-----------|
-| `DEEPGRAM_API_KEY` | Trend-video transcription (Deepgram `nova-3`) | Enrichment skips transcription — caption-only enrichment |
+| `GROQ_API_KEY` | Trend-video transcription (Groq `whisper-large-v3-turbo`, URL mode) | Enrichment skips transcription — caption-only enrichment |
 | `OPENAI_API_KEY` | `text-embedding-3-small` embeddings ONLY (semantic search + RAG retrieval) | Enrichment skips embeddings; `/api/inspiration/search` + `/ask` return 503 |
 | `CLAUDE_CODE_OAUTH_TOKEN` | Ask RAG chat — `worker/inspiration-ask.ts` shells out to the `claude` CLI headlessly (subscription auth, no metered spend) | Ask jobs fail; the `TrendAskQuery` row flips to `failed` and the UI shows an error |
 

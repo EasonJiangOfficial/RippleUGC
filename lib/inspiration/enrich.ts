@@ -2,7 +2,7 @@
  * Enrichment — layer 3 of the LightReel-style pipeline.
  *
  * For each un-enriched video:
- *   1. Transcribe the media via Deepgram (skipped gracefully if no media/key).
+ *   1. Transcribe the media via Groq ASR (skipped gracefully if no media/key).
  *   2. Extract the `hook` — the opening line (first sentence of the
  *      transcript, falling back to the first line of the caption).
  *   3. Classify a short `format` label via a keyword heuristic.
@@ -20,7 +20,7 @@
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
 import { embedText, hasOpenAIKey } from "./openai";
-import { transcribeFromUrl } from "./deepgram";
+import { transcribeFromUrl } from "./transcribe";
 import { classifyFormat } from "./classify";
 import { lookupCachedEnrichment } from "./transcript-cache";
 
@@ -113,7 +113,7 @@ export interface EnrichableVideo {
    * Platform + platformVideoId enable the cross-table cached-transcript
    * lookup at the top of `enrichVideo` — when the same real-world video
    * already has a transcript in another enrichment-bearing table (e.g.
-   * `PublicCreatorVideo`), we copy it instead of paying Deepgram again.
+   * `PublicCreatorVideo`), we copy it instead of paying for ASR again.
    * Optional for backwards compat; cache-lookup is skipped when missing.
    */
   platform?: string | null;
@@ -149,7 +149,7 @@ export interface EnrichPersist {
 /**
  * Run the enrichment pipeline against any `EnrichableVideo`. Each step
  * degrades gracefully:
- *  - no media / no Deepgram key → transcript stays null, hook from caption.
+ *  - no media / no ASR key → transcript stays null, hook from caption.
  *  - format classification is a pure heuristic — never fails.
  *  - no OpenAI key → embedding skipped (search just won't find this video).
  *
@@ -185,7 +185,7 @@ export async function enrichVideo(
     );
     if (cached) {
       // Reuse: write transcript/hook/format + embedding (if available) and
-      // mark the row as enriched. Skip Deepgram + OpenAI classify entirely.
+      // mark the row as enriched. Skip ASR + OpenAI classify entirely.
       await persist.persistScalars({
         transcript: cached.transcript,
         hook: cached.hook,
@@ -248,8 +248,8 @@ export async function enrichVideo(
     };
   }
 
-  // 1. Transcribe via Deepgram (reuse an existing transcript if a prior run
-  //    got one). Skipped gracefully when DEEPGRAM_API_KEY is absent, when no
+  // 1. Transcribe via Groq ASR (reuse an existing transcript if a prior run
+  //    got one). Skipped gracefully when GROQ_API_KEY is absent, when no
   //    media URL is present, or when the caller asked us to skip (cost
   //    guard — e.g., popular-creator videos > 180s).
   let transcript: string | null = video.transcript ?? null;
