@@ -26,10 +26,14 @@ import {
   buildEarningsCsv,
   monthSummaryLabel,
 } from "@/lib/finances/earnings-report";
+import { buildProjectionConeData } from "@/lib/finances/projection-cone";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   AreaChart,
   Area,
+  ComposedChart,
+  Line,
+  ReferenceLine,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -186,6 +190,49 @@ const CustomTooltip = ({ active, payload, label }: any) => {
         <div key={entry.name} className="flex items-center gap-2">
           <div className="w-2 h-2 rounded-full" style={{ backgroundColor: entry.color }} />
           <span className="text-themed capitalize">{entry.name}</span>
+          <span className="text-themed font-bold ml-1">${entry.value.toFixed(2)}</span>
+        </div>
+      ))}
+    </div>
+  );
+};
+
+/**
+ * Projection-cone series colors — actual stays the page's emerald; the
+ * trajectories use violet/amber so the estimates can never be mistaken for
+ * real earnings. Fixed hexes (like the existing chart) read on both themes.
+ */
+const CONE_COLORS = {
+  actual: "#34d399", // emerald-400 — matches the Current-lens chart
+  projected: "#a78bfa", // violet-400
+  realistic: "#fbbf24", // amber-400
+} as const;
+
+/**
+ * Tooltip for the projection-cone chart: exact $ for each series present at
+ * the hovered day. Skips the band series (its value is a [low, high] pair the
+ * lines already show) and null gaps; the label is the hovered day's epoch ts.
+ */
+const ConeTooltip = ({ active, payload, label }: any) => {
+  if (!active || !payload?.length) return null;
+  const entries = payload.filter(
+    (entry: any) => entry.dataKey !== "cone" && typeof entry.value === "number",
+  );
+  if (!entries.length) return null;
+  // Guard before format(): date-fns throws on invalid dates and the label
+  // can transiently be undefined while recharts mounts.
+  const dayTs = typeof label === "number" && Number.isFinite(label) ? label : null;
+  return (
+    <div className="bg-white/95 dark:bg-[var(--background)] border border-themed rounded-xl p-3 text-sm shadow-xl">
+      {dayTs !== null && (
+        <p className="text-themed-muted mb-2 text-xs">
+          {format(new Date(dayTs), "MMM d, yyyy")}
+        </p>
+      )}
+      {entries.map((entry: any) => (
+        <div key={entry.name} className="flex items-center gap-2">
+          <div className="w-2 h-2 rounded-full" style={{ backgroundColor: entry.color }} />
+          <span className="text-themed">{entry.name}</span>
           <span className="text-themed font-bold ml-1">${entry.value.toFixed(2)}</span>
         </div>
       ))}
@@ -669,6 +716,44 @@ export default function FinancesPage() {
     [chartData],
   );
 
+  // Projection-cone chart data (Projected/Realistic lenses only) — ONE merged
+  // daily array: cumulative actuals up to today, then dashed trajectories
+  // anchored at today's actual total ramping LINEARLY over the remaining days
+  // to the period-end Projected/Realistic totals (the projection math is
+  // linear in days — lib/finances/projection-cone.ts documents the ramp
+  // assumption and boundary behavior). "All Time" has no period end to ramp
+  // to (an unbounded ramp is meaningless) and the one-day "Today" window
+  // yields a single degenerate point — both keep the cards-only layout via
+  // the ≥ 2 points render gate below.
+  const conePoints = useMemo(() => {
+    if (incomeView === "current" || !data?.projection) return [];
+    const bounds = projectionBounds(timePeriod, customStart, customEnd);
+    if (!bounds) return []; // "all" or an incomplete custom range
+    return buildProjectionConeData({
+      rows: data.earnings ?? [],
+      lines: data.campaignEarnings ?? [],
+      period: bounds,
+      projectedTotal: data.projection.totals.projected,
+      realisticTotal: data.projection.totals.realistic,
+    });
+  }, [incomeView, timePeriod, customStart, customEnd, data]);
+  const coneTodayTs = useMemo(
+    () => conePoints.find((p) => p.isToday)?.ts ?? null,
+    [conePoints],
+  );
+  // Realistic series present? (False when attainment is null — the line and
+  // band are omitted and the "not enough history" note shows instead.)
+  const coneHasRealistic = useMemo(
+    () => conePoints.some((p) => p.realistic !== null),
+    [conePoints],
+  );
+  // Projected series present? (False for a range entirely in the past —
+  // nothing is left to project, so only the actual line renders.)
+  const coneHasProjection = useMemo(
+    () => conePoints.some((p) => p.projected !== null),
+    [conePoints],
+  );
+
   const exportCSV = () => {
     if (!filteredEarnings.length) return;
     // Per-video rows in the user's sort order + one aggregate-bonus row per
@@ -814,6 +899,15 @@ export default function FinancesPage() {
           {projectionUnavailableHint && (
             <span className="block mt-1 text-amber-500">{projectionUnavailableHint}</span>
           )}
+          {/* "All Time" stays cards-only: with no period end there is no
+              date to ramp the trajectory to — an unbounded ramp would be
+              meaningless. Point users at the bounded ranges instead. */}
+          {timePeriod === "all" && projection && (
+            <span className="block mt-1">
+              The trajectory chart needs a bounded period — pick a week,
+              month, year, or custom range to see the projection cone.
+            </span>
+          )}
         </div>
       )}
 
@@ -844,9 +938,8 @@ export default function FinancesPage() {
         ))}
       </div>
 
-      {/* Earnings Chart — Current data only. Hidden on the projection lenses:
-          we don't have an honest time-series forecast, and charting current
-          rows under a "Projected" headline would mislead. */}
+      {/* Earnings Chart — Current lens only (kept byte-identical). The
+          projection lenses get their own cumulative cone chart below. */}
       {incomeView === "current" && chartData.length > 0 && (
         <GlassCard className="p-6">
           <h2 className="text-lg font-semibold text-themed mb-4">Earnings Over Time</h2>
@@ -888,6 +981,172 @@ export default function FinancesPage() {
               </AreaChart>
             </ResponsiveContainer>
           </div>
+        </GlassCard>
+      )}
+
+      {/* Projection cone — Projected/Realistic lenses. ONE merged daily
+          array (lib/finances/projection-cone.ts): solid emerald = actual
+          cumulative earnings up to today; dashed violet/amber = Projected /
+          Realistic trajectories anchored at today's actual total, ramping
+          linearly over the remaining days; the shaded band between them is
+          the projection cone. BOTH trajectories render on either lens — the
+          cone is unreadable with one edge missing — and the badge labels the
+          active lens. Display only, like every projection number. */}
+      {incomeView !== "current" && projection && conePoints.length >= 2 && (
+        <GlassCard className="p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+            <h2 className="text-lg font-semibold text-themed flex items-center gap-2">
+              <TrendingUp className="w-5 h-5 text-blue-400" />
+              Earnings Trajectory
+            </h2>
+            <Badge variant="default">
+              {incomeView === "projected" ? "Projected lens" : "Realistic lens"}
+            </Badge>
+          </div>
+          <p className="text-xs text-themed-dim mb-3">
+            {coneHasProjection
+              ? "Solid line — actual cumulative earnings this period. Dashed lines ramp evenly from today's total to the period-end projections. Display only."
+              : "This range is entirely in the past — showing actual cumulative earnings only; there are no remaining days to project."}
+          </p>
+          {/* Legend — custom markers so the dashed trajectories and the
+              gradient band read exactly like their chart counterparts. */}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mb-3 text-xs text-themed-muted">
+            <span className="flex items-center gap-1.5">
+              <span
+                className="inline-block w-4 border-t-2"
+                style={{ borderColor: CONE_COLORS.actual }}
+              />
+              Actual
+            </span>
+            {coneHasProjection && (
+              <span className="flex items-center gap-1.5">
+                <span
+                  className="inline-block w-4 border-t-2 border-dashed"
+                  style={{ borderColor: CONE_COLORS.projected }}
+                />
+                Projected
+              </span>
+            )}
+            {coneHasRealistic && (
+              <>
+                <span className="flex items-center gap-1.5">
+                  <span
+                    className="inline-block w-4 border-t-2 border-dashed"
+                    style={{ borderColor: CONE_COLORS.realistic }}
+                  />
+                  Realistic
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="inline-block w-3 h-3 rounded-[3px] bg-gradient-to-b from-violet-400/40 to-amber-400/25" />
+                  Projection range
+                </span>
+              </>
+            )}
+          </div>
+          <div className="h-60">
+            <ResponsiveContainer width="100%" height="100%">
+              <ComposedChart
+                data={conePoints}
+                margin={{ top: 12, right: 8, left: -12, bottom: 0 }}
+              >
+                <defs>
+                  <linearGradient id="coneActualGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor={CONE_COLORS.actual} stopOpacity={0.35} />
+                    <stop offset="95%" stopColor={CONE_COLORS.actual} stopOpacity={0} />
+                  </linearGradient>
+                  {/* Cone band: violet (projected, top edge) fading into
+                      amber (realistic, bottom edge) — soft on both themes. */}
+                  <linearGradient id="coneBandGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor={CONE_COLORS.projected} stopOpacity={0.28} />
+                    <stop offset="100%" stopColor={CONE_COLORS.realistic} stopOpacity={0.12} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
+                <XAxis
+                  dataKey="ts"
+                  type="number"
+                  scale="time"
+                  domain={["dataMin", "dataMax"]}
+                  tickFormatter={(ts: number) => format(new Date(ts), "MMM d")}
+                  tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }}
+                  axisLine={false}
+                  tickLine={false}
+                  minTickGap={32}
+                />
+                <YAxis
+                  tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }}
+                  axisLine={false}
+                  tickLine={false}
+                  tickFormatter={(v) => `$${v}`}
+                />
+                <Tooltip content={<ConeTooltip />} />
+                {/* The cone itself: a [realistic, projected] range area. */}
+                {coneHasRealistic && (
+                  <Area
+                    type="linear"
+                    dataKey="cone"
+                    name="Range"
+                    stroke="none"
+                    fill="url(#coneBandGrad)"
+                    activeDot={false}
+                    dot={false}
+                  />
+                )}
+                <Area
+                  type="monotone"
+                  dataKey="actual"
+                  name="Actual"
+                  stroke={CONE_COLORS.actual}
+                  strokeWidth={2}
+                  fill="url(#coneActualGrad)"
+                  dot={false}
+                />
+                {coneHasProjection && (
+                  <Line
+                    type="linear"
+                    dataKey="projected"
+                    name="Projected"
+                    stroke={CONE_COLORS.projected}
+                    strokeWidth={2}
+                    strokeDasharray="6 4"
+                    dot={false}
+                  />
+                )}
+                {coneHasRealistic && (
+                  <Line
+                    type="linear"
+                    dataKey="realistic"
+                    name="Realistic"
+                    stroke={CONE_COLORS.realistic}
+                    strokeWidth={2}
+                    strokeDasharray="6 4"
+                    dot={false}
+                  />
+                )}
+                {coneTodayTs !== null && (
+                  <ReferenceLine
+                    x={coneTodayTs}
+                    stroke="var(--glass-text-muted)"
+                    strokeDasharray="2 4"
+                    label={{
+                      value: "Today",
+                      position: "insideTopLeft",
+                      fill: "var(--glass-text-muted)",
+                      fontSize: 10,
+                    }}
+                  />
+                )}
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div>
+          {/* Honest-null note: attainment unavailable → no Realistic edge,
+              and we say so instead of faking one. */}
+          {!coneHasRealistic && coneHasProjection && (
+            <p className="text-xs text-amber-500 mt-2">
+              Realistic line omitted — not enough history yet to compute
+              attainment.
+            </p>
+          )}
         </GlassCard>
       )}
 
