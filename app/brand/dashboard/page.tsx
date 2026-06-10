@@ -8,6 +8,7 @@
  *   Header (brand name · creators · 30d/90d window · refresh · Payouts link)
  *   → Hero KPI row (Creators · Videos · Views · Spent — visual 16, eager)
  *   → Trends · Creators · Campaigns · Content (the 16 visuals, lazy recharts)
+ *   → top-5 all-time card leaderboard (shared TopFiveLeaderboard, metric-only)
  *   → Creators table (videos · views · campaigns · earnings)
  *
  * The chart sections are the SAME data-driven components the community dashboard
@@ -33,7 +34,14 @@ import {
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import type { CommunityMemberRowWithEarnings } from "@/lib/community/types";
+import {
+  TopFiveLeaderboard,
+  TOP_FIVE_SOURCE_ROWS,
+} from "@/components/leaderboard/TopFiveLeaderboard";
+import type {
+  CommunityLeaderboardEntry,
+  CommunityMemberRowWithEarnings,
+} from "@/lib/community/types";
 import type {
   HeroKpis,
   TrendsData,
@@ -44,12 +52,13 @@ import type {
   TopVideosPage,
   TopCreatorsPage,
 } from "@/lib/community/dashboard-types";
-import { HeroKpiRow } from "@/app/community/dashboard/charts/HeroKpiRow";
+import { BrandOverviewSection } from "./BrandOverviewSection";
 import { BrandTopVideos } from "./BrandTopVideosSection";
 import type { FetchTopVideos } from "./BrandTopVideosSection";
 import { CostPerDownloadTile } from "./CostPerDownloadTile";
 import { TopCreatorsSection } from "./TopCreatorsSection";
 import type { FetchTopCreators } from "./TopCreatorsSection";
+import { LatestPostsSection } from "./LatestPostsSection";
 
 /** Full brand dashboard payload (same shape as the community dashboard). */
 interface DashboardData {
@@ -61,6 +70,8 @@ interface DashboardData {
   campaigns: CampaignsData;
   content: ContentData;
   members: CommunityMemberRowWithEarnings[]; // the brand's creators
+  /** All-time views ranking (money-free); top rows carry @handles. */
+  leaderboard: CommunityLeaderboardEntry[];
 }
 
 const DashboardCharts = dynamic(
@@ -163,6 +174,7 @@ export default function BrandDashboardPage() {
     const params = new URLSearchParams({
       range: args.range,
       offset: String(args.offset),
+      sort: args.sort,
     });
     if (args.range === "custom") {
       if (args.start) params.set("start", args.start);
@@ -300,13 +312,14 @@ export default function BrandDashboardPage() {
         </div>
       </div>
 
-      {/* Hero KPI row (visual 16) — eager, recharts-free. `hideEarnings`
-          drops the shared "Earnings" tile: on a brand dashboard that number is
-          the brand's SPEND (owner: "it doesn't make sense for this to be
-          here") — it lives as Total Paid on the creators table + payments
-          page instead. `showCpm` appends the brand-only CPM tile (Total Paid
-          ÷ Views × 1000) — the community dashboard omits both flags. */}
-      <HeroKpiRow hero={data.hero} showCpm hideEarnings />
+      {/* Range-filterable OVERVIEW band (replaces the fixed all-time
+          HeroKpiRow on the BRAND page only — community hero untouched).
+          Owns its own /api/brand/overview fetch + the "All time · Day · Week ·
+          Month · Cycle ▾ · Custom" selector; tiles (Videos · Views · Audience ·
+          Payouts · CPM) carry per-platform IG/TT/YT chips and the CPM
+          recomputes from the RANGED paid ÷ views (owner: "make them ALL
+          changeable by time: days, weeks, months, custom, CYCLES"). */}
+      <BrandOverviewSection />
 
       {/* Cost-per-download tile — Total Paid ÷ downloads for the period being
           viewed. BOTH sides are summed over the SAME calendar months the active
@@ -336,6 +349,16 @@ export default function BrandDashboardPage() {
           server-side. */}
       <CreatorShareSection />
 
+      {/* All-time top-5 creator CARD leaderboard — the brand's leaderboard
+          visual, shared with the community surfaces. Metric-only (views /
+          videos, client-side re-sort): the reference shows no money here —
+          spend lives in the creators table + /brand/payments. Cards open the
+          creator's detail page. */}
+      <TopFiveLeaderboard
+        entries={data.leaderboard.slice(0, TOP_FIVE_SOURCE_ROWS)}
+        onSelect={(creatorId) => router.push(`/brand/creators/${creatorId}`)}
+      />
+
       {/* Top Videos + Top Creators — SIDE-BY-SIDE at half width with compact
           rows (owner request). Both own their Day/Week/Month/Custom range tabs
           + "Show more" pagination; they stack on smaller screens. items-start
@@ -347,6 +370,11 @@ export default function BrandDashboardPage() {
         />
         <TopCreatorsSection fetchTopCreators={fetchTopCreators} />
       </div>
+
+      {/* Latest Posts — the brand's newest posts (postedAt desc), NOT de-duped:
+          IG + TikTok copies are separate rows by design. Self-contained — owns
+          its own /api/brand/latest-posts fetch + "View All"/Show-more cursor. */}
+      <LatestPostsSection />
 
       {/* Creators table (videos · views · campaigns · earnings). The community
           dashboard adds a "Brands" column, but a brand dashboard is scoped to

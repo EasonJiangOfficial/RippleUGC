@@ -1,0 +1,307 @@
+// @vitest-environment jsdom
+/**
+ * Brand dashboard — LATEST POSTS section (app/brand/dashboard/
+ * LatestPostsSection): newest-first post rows with a caption "more" expander,
+ * platform-colored @handles, a "(N total)" header, and "View All"/"Show more"
+ * cursor pagination.
+ *
+ * Pinned:
+ *  - Mounts with ONE page-0 fetch (offset 0, limit 10) and renders the row
+ *    fields: caption, @handle, platform color chip, age, views + likes.
+ *  - Cross-platform copies are SEPARATE rows (no client-side dedup) — the
+ *    no-dedup contract is by design, end-to-end.
+ *  - Long captions truncate with an inline "more" → full caption + "less".
+ *  - "View All N Posts" appends the next batch via the server cursor (then
+ *    "Show more" for any remainder; gone when exhausted).
+ *  - Error split: INITIAL failure → full-card error + Retry; APPEND failure →
+ *    inline alert that KEEPS the loaded rows (TopCreatorsSection pattern).
+ *  - Empty state renders when the brand has no posts.
+ *
+ * recharts + framer-motion are stubbed to inert passthroughs (jsdom has no
+ * SVG/animation); we assert on the plain DOM + the fetcher interactions.
+ */
+import React from "react";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  within,
+} from "@testing-library/react";
+
+vi.mock("recharts", () => {
+  const Passthrough = ({ children }: { children?: React.ReactNode }) =>
+    React.createElement("div", null, children);
+  const names = [
+    "ResponsiveContainer",
+    "BarChart",
+    "Bar",
+    "XAxis",
+    "YAxis",
+    "CartesianGrid",
+    "Tooltip",
+    "Cell",
+    "PieChart",
+    "Pie",
+    "AreaChart",
+    "Area",
+    "LineChart",
+    "Line",
+    "Legend",
+  ];
+  return Object.fromEntries(names.map((n) => [n, Passthrough]));
+});
+
+vi.mock("framer-motion", () => ({
+  motion: new Proxy(
+    {},
+    {
+      get:
+        (_t, tag: string) =>
+        ({
+          children,
+          ...rest
+        }: {
+          children?: React.ReactNode;
+          [k: string]: unknown;
+        }) => {
+          const {
+            initial: _i,
+            animate: _a,
+            transition: _tr,
+            whileHover: _wh,
+            whileTap: _wt,
+            exit: _e,
+            ...dom
+          } = rest as Record<string, unknown>;
+          return React.createElement(tag, dom, children);
+        },
+    },
+  ),
+}));
+
+import { LatestPostsSection } from "@/app/brand/dashboard/LatestPostsSection";
+import type { FetchLatestPosts } from "@/app/brand/dashboard/LatestPostsSection";
+import type {
+  LatestPost,
+  LatestPostsPage,
+} from "@/lib/community/dashboard-types";
+
+function post(id: string, over: Partial<LatestPost> = {}): LatestPost {
+  return {
+    platformPostId: id,
+    platform: "INSTAGRAM",
+    username: "alice_ig",
+    caption: id,
+    thumbnailUrl: `https://thumb/${id}.jpg`,
+    views: 192,
+    likes: 6,
+    postedAt: "2026-06-08T18:00:00.000Z",
+    ...over,
+  };
+}
+
+function page(
+  posts: LatestPost[],
+  nextOffset: number | null,
+  total: number,
+): LatestPostsPage {
+  return { posts, nextOffset, total };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
+describe("LatestPostsSection · rows + header", () => {
+  it("fetches ONE page-0 batch on mount (offset 0, limit 10) and shows the (N total) header", async () => {
+    const fetcher = vi.fn<FetchLatestPosts>(async () =>
+      page([post("p1")], null, 1),
+    );
+    render(<LatestPostsSection fetchLatestPosts={fetcher} />);
+    expect(await screen.findByText("p1")).toBeInTheDocument();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(fetcher).toHaveBeenCalledWith({ offset: 0, limit: 10 });
+    expect(screen.getByText("(1 total)")).toBeInTheDocument();
+  });
+
+  it("renders the row fields: caption, colored @handle, age, bold views + muted likes", async () => {
+    const fetcher = vi.fn<FetchLatestPosts>(async () =>
+      page([post("my caption", { views: 12_500, likes: 6 })], null, 1),
+    );
+    render(<LatestPostsSection fetchLatestPosts={fetcher} />);
+    const caption = await screen.findByText("my caption");
+    const row = within(caption.closest("li")!);
+    expect(row.getByText("@alice_ig")).toBeInTheDocument();
+    expect(row.getByText(/ago/)).toBeInTheDocument();
+    expect(row.getByText("12.5K")).toBeInTheDocument();
+    expect(row.getByText("views")).toBeInTheDocument();
+    expect(row.getByText("6 likes")).toBeInTheDocument();
+  });
+
+  it("renders cross-platform copies as SEPARATE rows (no client dedup, by design)", async () => {
+    const fetcher = vi.fn<FetchLatestPosts>(async () =>
+      page(
+        [
+          post("ig-copy", { caption: "same video" }),
+          post("tt-copy", {
+            caption: "same video",
+            platform: "TIKTOK",
+            username: "alice_tt",
+          }),
+        ],
+        null,
+        2,
+      ),
+    );
+    render(<LatestPostsSection fetchLatestPosts={fetcher} />);
+    expect(await screen.findAllByText("same video")).toHaveLength(2);
+    expect(screen.getByText("@alice_ig")).toBeInTheDocument();
+    expect(screen.getByText("@alice_tt")).toBeInTheDocument();
+  });
+
+  it("suppresses the age for an epoch postedAt (missing date) instead of '56 years ago'", async () => {
+    const fetcher = vi.fn<FetchLatestPosts>(async () =>
+      page([post("no-date", { postedAt: "1970-01-01T00:00:00.000Z" })], null, 1),
+    );
+    render(<LatestPostsSection fetchLatestPosts={fetcher} />);
+    const row = within((await screen.findByText("no-date")).closest("li")!);
+    expect(row.queryByText(/years ago/)).toBeNull();
+    expect(row.getByText("@alice_ig")).toBeInTheDocument();
+  });
+
+  it("falls back to the platform name when the row has no handle, and 'No caption' when empty", async () => {
+    const fetcher = vi.fn<FetchLatestPosts>(async () =>
+      page([post("p1", { username: null, caption: null })], null, 1),
+    );
+    render(<LatestPostsSection fetchLatestPosts={fetcher} />);
+    expect(await screen.findByText("No caption")).toBeInTheDocument();
+    expect(screen.getByText("Instagram")).toBeInTheDocument();
+  });
+});
+
+describe("LatestPostsSection · caption 'more' expander", () => {
+  const LONG =
+    "This is a deliberately long caption that keeps going well past the ninety-character preview threshold to force the inline expander.";
+
+  it("truncates a long caption and expands to the FULL text via 'more' (then collapses via 'less')", async () => {
+    const fetcher = vi.fn<FetchLatestPosts>(async () =>
+      page([post("p1", { caption: LONG })], null, 1),
+    );
+    render(<LatestPostsSection fetchLatestPosts={fetcher} />);
+    const more = await screen.findByRole("button", { name: "more" });
+    // Preview only — the full text is NOT in the document yet.
+    expect(screen.queryByText(LONG, { exact: false })).toBeNull();
+    expect(screen.getByText(/…/)).toBeInTheDocument();
+
+    fireEvent.click(more);
+    expect(screen.getByText(LONG, { exact: false })).toBeInTheDocument();
+
+    // Collapses back via "less".
+    fireEvent.click(screen.getByRole("button", { name: "less" }));
+    expect(screen.queryByText(LONG, { exact: false })).toBeNull();
+    expect(screen.getByRole("button", { name: "more" })).toBeInTheDocument();
+  });
+
+  it("a short caption renders whole with NO expander", async () => {
+    const fetcher = vi.fn<FetchLatestPosts>(async () =>
+      page([post("p1", { caption: "short and sweet" })], null, 1),
+    );
+    render(<LatestPostsSection fetchLatestPosts={fetcher} />);
+    expect(await screen.findByText("short and sweet")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "more" })).toBeNull();
+  });
+});
+
+describe("LatestPostsSection · View All / Show more pagination", () => {
+  it('"View All N Posts" appends the next batch via the server cursor, then exhausts', async () => {
+    const fetcher = vi.fn<FetchLatestPosts>(async ({ offset }) =>
+      offset === 0
+        ? page([post("p0")], 1, 2)
+        : page([post("p1")], null, 2),
+    );
+    render(<LatestPostsSection fetchLatestPosts={fetcher} />);
+    const viewAll = await screen.findByText("View All 2 Posts");
+    fireEvent.click(viewAll);
+    await waitFor(() =>
+      expect(fetcher).toHaveBeenLastCalledWith(
+        expect.objectContaining({ offset: 1 }),
+      ),
+    );
+    expect(await screen.findByText("p1")).toBeInTheDocument();
+    // Appended, not replaced; cursor exhausted → button gone.
+    expect(screen.getByText("p0")).toBeInTheDocument();
+    expect(screen.queryByText(/View All/)).toBeNull();
+    expect(screen.queryByText("Show more")).toBeNull();
+  });
+
+  it('a remainder past the first expansion keeps paginating via "Show more"', async () => {
+    // 60 total: page 0 (10) → expand 48 → 2 left → "Show more".
+    const fetcher = vi.fn<FetchLatestPosts>(async ({ offset, limit }) => {
+      const n = Math.min(limit, 60 - offset);
+      const posts = Array.from({ length: n }, (_, i) => post(`p${offset + i}`));
+      const next = offset + n < 60 ? offset + n : null;
+      return page(posts, next, 60);
+    });
+    render(<LatestPostsSection fetchLatestPosts={fetcher} />);
+    fireEvent.click(await screen.findByText("View All 60 Posts"));
+    expect(await screen.findByText("p57")).toBeInTheDocument();
+    // Past the initial page now → the familiar "Show more" wording.
+    const showMore = screen.getByText("Show more");
+    fireEvent.click(showMore);
+    expect(await screen.findByText("p59")).toBeInTheDocument();
+    expect(screen.queryByText("Show more")).toBeNull();
+  });
+
+  it("no footer button at all when the first page already holds everything", async () => {
+    const fetcher = vi.fn<FetchLatestPosts>(async () =>
+      page([post("p0")], null, 1),
+    );
+    render(<LatestPostsSection fetchLatestPosts={fetcher} />);
+    expect(await screen.findByText("p0")).toBeInTheDocument();
+    expect(screen.queryByText(/View All/)).toBeNull();
+    expect(screen.queryByText("Show more")).toBeNull();
+  });
+});
+
+describe("LatestPostsSection · empty + error states", () => {
+  it("renders the empty state when the brand has no posts", async () => {
+    const fetcher = vi.fn<FetchLatestPosts>(async () => page([], null, 0));
+    render(<LatestPostsSection fetchLatestPosts={fetcher} />);
+    expect(await screen.findByText(/No posts yet/)).toBeInTheDocument();
+    expect(screen.queryByText(/View All/)).toBeNull();
+  });
+
+  it("an INITIAL-load failure shows the full-card error and Retry recovers", async () => {
+    const fetcher = vi
+      .fn<FetchLatestPosts>()
+      .mockRejectedValueOnce(new Error("boom"))
+      .mockResolvedValueOnce(page([post("recovered")], null, 1));
+    render(<LatestPostsSection fetchLatestPosts={fetcher} />);
+    expect(await screen.findByText("boom")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Retry"));
+    expect(await screen.findByText("recovered")).toBeInTheDocument();
+  });
+
+  it("a failed append KEEPS the loaded rows and surfaces an INLINE alert with retry", async () => {
+    const fetcher = vi
+      .fn<FetchLatestPosts>()
+      .mockResolvedValueOnce(page([post("p0")], 1, 3))
+      .mockRejectedValueOnce(new Error("append-failed"))
+      .mockResolvedValueOnce(page([post("p1")], null, 3));
+    render(<LatestPostsSection fetchLatestPosts={fetcher} />);
+    fireEvent.click(await screen.findByText("View All 3 Posts"));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("append-failed");
+    // Loaded rows survive the append failure.
+    expect(screen.getByText("p0")).toBeInTheDocument();
+
+    // Inline retry appends and clears the alert.
+    fireEvent.click(within(alert).getByText("Retry"));
+    expect(await screen.findByText("p1")).toBeInTheDocument();
+    expect(screen.getByText("p0")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});

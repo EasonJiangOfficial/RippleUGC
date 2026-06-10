@@ -85,11 +85,14 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  // Parse + clamp pagination (NaN → defaults; out-of-range → bounds).
+  // Parse + clamp pagination (missing/NaN → defaults; out-of-range → bounds).
+  // A MISSING/empty `limit` must coerce to NaN (→ the default page size), not
+  // through `Number(null) === 0` (→ clamped to 1) — the dashboard fetcher
+  // omits `limit` and expects the documented default pages.
   const rawOffset = Number(params.get("offset"));
   const offset =
     Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0;
-  const rawLimit = Number(params.get("limit"));
+  const rawLimit = Number(params.get("limit") || NaN);
   const limit = Number.isFinite(rawLimit)
     ? Math.min(TOP_CREATORS_MAX_LIMIT, Math.max(1, Math.floor(rawLimit)))
     : TOP_CREATORS_DEFAULT_LIMIT;

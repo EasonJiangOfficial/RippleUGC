@@ -246,6 +246,47 @@ describe("GET /api/brand/top-videos · custom range validation", () => {
   });
 });
 
+describe("GET /api/brand/top-videos · sort param", () => {
+  // Views ascending while dates descend, so the two sorts produce REVERSED
+  // orders — any mix-up is loud.
+  function contraryPosts() {
+    return [
+      makePost({ id: "old-high", userId: "creator-a", views: 9000, postedAt: new Date("2026-01-01T00:00:00Z") }),
+      makePost({ id: "new-low", userId: "creator-a", views: 100, postedAt: new Date("2026-06-01T00:00:00Z") }),
+    ];
+  }
+
+  it("defaults to the views ranking when `sort` is omitted (original behavior)", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue(contraryPosts());
+    const res = await GET(req("?range=all"));
+    const body = await res.json();
+    expect(body.videos.map((v: { platformPostId: string }) => v.platformPostId)).toEqual(
+      ["old-high", "new-low"],
+    );
+  });
+
+  it("?sort=recent orders the same de-duped list by postedAt desc", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue(contraryPosts());
+    const res = await GET(req("?range=all&sort=recent"));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.videos.map((v: { platformPostId: string }) => v.platformPostId)).toEqual(
+      ["new-low", "old-high"],
+    );
+    expect(body.total).toBe(2);
+  });
+
+  it("an unknown sort falls back to views (no 500), same as the range fallback", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue(contraryPosts());
+    const res = await GET(req("?range=all&sort=garbage"));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.videos.map((v: { platformPostId: string }) => v.platformPostId)).toEqual(
+      ["old-high", "new-low"],
+    );
+  });
+});
+
 describe("GET /api/brand/top-videos · pagination param", () => {
   function manyPosts(n: number) {
     return Array.from({ length: n }, (_, i) =>
@@ -270,6 +311,16 @@ describe("GET /api/brand/top-videos · pagination param", () => {
     const body = await res.json();
     expect(body.videos[0].platformPostId).toBe("v0"); // offset clamped to 0
     expect(body.videos).toHaveLength(12); // default page size
+    expect(body.nextOffset).toBe(12);
+  });
+
+  it("a MISSING limit uses the default page size, not 1 (Number(null)===0 regression)", async () => {
+    // The dashboard fetchers omit `limit` entirely; `Number(null)` is 0 (finite),
+    // which used to clamp the page to a single row instead of the documented 12.
+    mockPrisma.platformPost.findMany.mockResolvedValue(manyPosts(25));
+    const res = await GET(req("?range=all"));
+    const body = await res.json();
+    expect(body.videos).toHaveLength(12);
     expect(body.nextOffset).toBe(12);
   });
 });

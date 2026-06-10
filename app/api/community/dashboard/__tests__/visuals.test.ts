@@ -40,6 +40,8 @@ const mockPrisma = vi.hoisted(() => ({
   payment: { groupBy: vi.fn() },
   platformPost: { findMany: vi.fn() },
   postTarget: { findMany: vi.fn() },
+  // @handle decoration for the TOP leaderboard rows (attachLeaderboardAccounts).
+  connectedAccount: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
@@ -135,6 +137,7 @@ beforeEach(() => {
   mockPrisma.payment.groupBy.mockResolvedValue([]);
   mockPrisma.platformPost.findMany.mockResolvedValue([]);
   mockPrisma.postTarget.findMany.mockResolvedValue([]);
+  mockPrisma.connectedAccount.findMany.mockResolvedValue([]);
 });
 
 // ───────────────────────────────── auth ───────────────────────────────────

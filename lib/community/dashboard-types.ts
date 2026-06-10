@@ -100,6 +100,20 @@ export interface EarningsPoint {
 }
 
 /**
+ * (3b — BRAND variant) Engagement rate over time — per-UTC-day
+ * (likes + comments) ÷ views across the posts POSTED that day (zero-seeded).
+ * `rate` is a fraction (multiply by 100 for %), 0 when the day's `views` is 0
+ * (never NaN/Infinity). Rendered by the brand Trends band only; the community
+ * dashboard ignores the series (its per-creator engagement visual stands).
+ */
+export interface EngagementRatePoint {
+  date: string; // YYYY-MM-DD (UTC)
+  views: number;
+  interactions: number; // likes + comments
+  rate: number; // interactions / views, 0 when views === 0
+}
+
+/**
  * (4) New members over time — BrandMembership.joinedAt bucketed per UTC day.
  * `cumulative` is the running member total for an area/line growth view.
  */
@@ -109,12 +123,18 @@ export interface NewMembersPoint {
   cumulative: number;
 }
 
-/** Bundle of the four trend series returned by `aggregateTrends`. */
+/** Bundle of the trend series returned by `aggregateTrends`. */
 export interface TrendsData {
   window: DashboardWindow;
   viewsByPlatform: ViewsByPlatformPoint[];
   cadence: CadencePoint[];
   earnings: EarningsPoint[];
+  /**
+   * Per-day engagement rate (brand Trends band). Optional so pre-existing
+   * payload fixtures/clients without the series stay valid; `aggregateTrends`
+   * always populates it.
+   */
+  engagementRate?: EngagementRatePoint[];
   newMembers: NewMembersPoint[];
 }
 
@@ -371,6 +391,15 @@ export interface ContentData {
 export type TopVideosRange = "day" | "week" | "month" | "all" | "custom";
 
 /**
+ * Sort order for the brand Top-Videos control. `views` is the default ranked
+ * order (views desc — the original behavior, byte-identical when the param is
+ * omitted); `recent` re-orders the SAME de-duped list by the representative's
+ * `postedAt` desc. De-dup and representative selection are identical under
+ * both sorts — only the ORDER of the list changes.
+ */
+export type TopVideosSort = "views" | "recent";
+
+/**
  * A paginated, range-filtered slice of the brand's top videos (by views, de-duped
  * per UnifiedVideo). Returned by `GET /api/brand/top-videos`. `nextOffset` is the
  * cursor for the next "Show more" batch (null when the range is exhausted); `total`
@@ -488,6 +517,43 @@ export interface CreatorShareRollup {
 export interface CreatorSharesData {
   creators: CreatorShareRollup[];
   postsByPlatform: Record<CreatorSharePlatform, number>;
+}
+
+// ───────────────────────── LATEST POSTS · pagination ───────────────────────
+
+/**
+ * One row in the brand dashboard's LATEST POSTS section — a single
+ * PlatformPost, newest first. NOT de-duped per UnifiedVideo, by design: a
+ * video cross-posted to IG + TikTok appears as TWO rows (one per platform
+ * copy) — this feed shows posting ACTIVITY, while the Top-Videos card owns
+ * the de-duped per-video ranking.
+ */
+export interface LatestPost {
+  platformPostId: string;
+  platform: DashboardPlatform;
+  /** Handle of the connected account the post went out on (no "@"). Null for
+   *  legacy rows with no stored username. */
+  username: string | null;
+  caption: string | null;
+  thumbnailUrl: string | null; // proxied; null → placeholder
+  views: number;
+  likes: number;
+  postedAt: string; // ISO
+}
+
+/**
+ * A paginated slice of the brand's latest posts (postedAt desc). Returned by
+ * `GET /api/brand/latest-posts`. Mirrors {@link TopVideosPage}: `nextOffset`
+ * is the "View All"/"Show more" cursor (null when exhausted); `total` is the
+ * RAW (non-de-duped) brand-scoped post count across all pages — it feeds the
+ * "(N total)" card header.
+ */
+export interface LatestPostsPage {
+  posts: LatestPost[];
+  /** Offset to pass back as `?offset=` for the next batch; null when exhausted. */
+  nextOffset: number | null;
+  /** Total brand-scoped posts (raw rows, not de-duped) across all pages. */
+  total: number;
 }
 
 // ─────────────────────────── FULL API RESPONSE ────────────────────────────

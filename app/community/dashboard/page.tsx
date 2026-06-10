@@ -8,7 +8,7 @@
  *   Header (name · members · 30d/90d window · refresh)
  *   → Hero KPI row (visual 16, eager, recharts-free)
  *   → Trends · Creators · Campaigns · Content (the 16 visuals, lazy recharts)
- *   → existing CommunityLeaderboard
+ *   → top-5 all-time card leaderboard (shared TopFiveLeaderboard, payload-fed)
  *   → members table (now with a Campaigns column — FIX 2)
  *
  * Earnings shown here are read-only METRICS (leader path only). The 16-visual
@@ -32,8 +32,14 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
-import { CommunityLeaderboard } from "../CommunityLeaderboard";
-import type { CommunityMemberRowWithEarnings } from "@/lib/community/types";
+import {
+  TopFiveLeaderboard,
+  TOP_FIVE_SOURCE_ROWS,
+} from "@/components/leaderboard/TopFiveLeaderboard";
+import type {
+  CommunityLeaderboardEntry,
+  CommunityMemberRowWithEarnings,
+} from "@/lib/community/types";
 import type {
   HeroKpis,
   TrendsData,
@@ -54,6 +60,8 @@ interface DashboardData {
   campaigns: CampaignsData;
   content: ContentData;
   members: CommunityMemberRowWithEarnings[];
+  /** All-time views ranking (money-free); top rows carry @handles. */
+  leaderboard: CommunityLeaderboardEntry[];
 }
 
 const DashboardCharts = dynamic(() => import("./charts/DashboardCharts"), {
@@ -272,9 +280,11 @@ export default function CommunityDashboardPage() {
         isRefreshing={isLoading}
       />
 
-      {/* Existing leaderboard with its own window toggle. */}
-      <CommunityLeaderboard
-        apiPath="/api/community/leaderboard"
+      {/* Top-5 all-time card leaderboard (shared with the brand dashboard) —
+          fed from the payload (no extra fetch); Most Views / Most Videos is a
+          client-side re-sort over the top ~10 rows. Cards start "View as". */}
+      <TopFiveLeaderboard
+        entries={data.leaderboard.slice(0, TOP_FIVE_SOURCE_ROWS)}
         onSelect={viewAs}
       />
 
