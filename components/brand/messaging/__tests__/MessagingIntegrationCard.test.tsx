@@ -71,6 +71,13 @@ function mockBackend() {
     if (url.endsWith("/available-channels")) {
       return jsonRes({ connected: connectedState, channels: [] });
     }
+    if (url.endsWith("/feedback-channel")) {
+      return jsonRes({
+        connected: connectedState,
+        feedbackChannelId: null,
+        feedbackChannelName: null,
+      });
+    }
     throw new Error(`unexpected fetch: ${url}`);
   });
 }

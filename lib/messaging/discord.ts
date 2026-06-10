@@ -276,6 +276,66 @@ export async function updateApprovalMessage(
   );
 }
 
+// ─── Shared community feedback (campaign-wide learning channel) ──────────────
+
+/**
+ * The payload a shared-feedback send renders. Provider-agnostic — the Slack
+ * provider imports this same shape (mirroring ApprovalPostInfo).
+ */
+export interface SharedFeedbackInfo {
+  /** The creator's display name (never their email). */
+  readonly creatorName: string;
+  /** The rejected post's caption (may be empty). */
+  readonly caption: string;
+  /** The brand's (already normalized) reject reason. */
+  readonly reason: string;
+  readonly campaignName: string;
+  /** Public thumbnail URL of the submitted video, when one exists. */
+  readonly thumbnailUrl: string | null;
+}
+
+/**
+ * Post the brand's rejection feedback to the SHARED feedback channel (no
+ * buttons — purely informational), framed as a learning resource for the whole
+ * campaign community. Returns the Discord message id. The dispatcher treats
+ * this as best-effort: any throw is caught + logged there and never blocks the
+ * decision.
+ */
+export async function sendFeedbackMessage(
+  botToken: string,
+  channelId: string,
+  info: SharedFeedbackInfo,
+): Promise<string> {
+  const embed = {
+    title: "Brand feedback on a recent submission",
+    description: clamp(quoteReason(info.reason), 4096),
+    color: 0xf59e0b, // amber: a learning resource, not an alert
+    fields: [
+      { name: "Creator", value: clamp(info.creatorName, 1024), inline: true },
+      { name: "Campaign", value: clamp(info.campaignName, 1024), inline: true },
+      ...(info.caption
+        ? [{ name: "Caption", value: clamp(info.caption, 1024), inline: false }]
+        : []),
+    ],
+    ...(info.thumbnailUrl ? { thumbnail: { url: info.thumbnailUrl } } : {}),
+    footer: {
+      text: "Shared with everyone on this campaign so the whole team can learn from it",
+    },
+  };
+  const res = await httpRequest<{ id: string }>(
+    `${DISCORD_API}/channels/${channelId}/messages`,
+    {
+      method: "POST",
+      headers: { ...botAuth(botToken), "Content-Type": "application/json" },
+      body: JSON.stringify({ embeds: [embed] }),
+    },
+  );
+  if (!res?.id) {
+    throw new MessagingApiError("Discord create-message returned no message id");
+  }
+  return res.id;
+}
+
 /**
  * Build the type-9 MODAL response `data` for the reject-reason dialog.
  * Shown when the brand clicks Reject; the (optional) paragraph input's value

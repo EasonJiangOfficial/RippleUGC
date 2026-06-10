@@ -1,0 +1,119 @@
+/**
+ * Shared community feedback poster (campaign-wide learning channel).
+ *
+ * When a brand rejects a held post WITH a reason, the decision dispatcher
+ * (lib/messaging/index.ts, winner-only) calls postSharedRejectionFeedback to
+ * ALSO mirror that feedback into the brand's optional shared feedback channel
+ * (CampaignMessaging.feedbackChannelId — Discord and Slack rows alike), framed
+ * as a learning resource for every creator on the campaign.
+ *
+ * Contract:
+ *   - NEVER throws. Every failure (post gone, no campaign, undecryptable
+ *     token, provider error) is logged and swallowed — the rejection decision
+ *     already happened and must stand regardless of this send.
+ *   - Posts ONLY when a connection has a non-null feedbackChannelId (the
+ *     feature is off by default) — the per-creator approval channels are
+ *     never used for this.
+ *   - PRIVACY: the message carries the creator's display NAME (never their
+ *     email), the caption, a PUBLIC thumbnail URL when one exists, and the
+ *     quoted reason. No money, no approval-status internals.
+ *
+ * Bot tokens are AES-256-GCM ciphertext — decrypted via lib/encrypt.ts only.
+ */
+import { prisma } from "@/lib/prisma";
+import { decrypt } from "@/lib/encrypt";
+import { getPublicUrl } from "@/lib/storage";
+import * as discord from "./discord";
+import * as slack from "./slack";
+import { resolveMessagingSourceCampaignId } from "./source-campaign";
+import type { SharedFeedbackInfo } from "./discord";
+
+/** Caption snippet length in the shared message (keeps embeds scannable). */
+const FEEDBACK_CAPTION_MAX = 300;
+
+/** Clamp the caption to a snippet without throwing on odd input. */
+function captionSnippet(description: string | null | undefined): string {
+  if (typeof description !== "string") return "";
+  const trimmed = description.trim();
+  if (trimmed.length <= FEEDBACK_CAPTION_MAX) return trimmed;
+  return `${trimmed.slice(0, FEEDBACK_CAPTION_MAX - 1)}…`;
+}
+
+/**
+ * Mirror a reasoned rejection into the campaign's shared feedback channel(s),
+ * when configured. Best-effort: never throws, never blocks the decision.
+ */
+export async function postSharedRejectionFeedback(
+  postId: string,
+  reason: string,
+): Promise<void> {
+  try {
+    const post = await prisma.scheduledPost.findUnique({
+      where: { id: postId },
+      select: {
+        id: true,
+        description: true,
+        campaignId: true,
+        user: { select: { name: true } },
+        campaign: { select: { name: true } },
+        video: { select: { thumbnailPath: true } },
+      },
+    });
+    if (!post?.campaignId) return;
+
+    const sourceId =
+      (await resolveMessagingSourceCampaignId(post.campaignId)) ??
+      post.campaignId;
+    const integrations = await prisma.campaignMessaging.findMany({
+      where: { campaignId: sourceId, feedbackChannelId: { not: null } },
+    });
+    if (integrations.length === 0) return;
+
+    let thumbnailUrl: string | null = null;
+    if (post.video?.thumbnailPath) {
+      try {
+        thumbnailUrl = getPublicUrl(post.video.thumbnailPath);
+      } catch {
+        thumbnailUrl = null;
+      }
+    }
+
+    const info: SharedFeedbackInfo = {
+      creatorName: post.user?.name || "A creator",
+      caption: captionSnippet(post.description),
+      reason,
+      campaignName: post.campaign?.name ?? "Campaign",
+      thumbnailUrl,
+    };
+
+    for (const integration of integrations) {
+      if (!integration.feedbackChannelId) continue;
+      try {
+        if (integration.platform === "DISCORD" && integration.botAccessToken) {
+          await discord.sendFeedbackMessage(
+            decrypt(integration.botAccessToken),
+            integration.feedbackChannelId,
+            info,
+          );
+        }
+        if (integration.platform === "SLACK" && integration.slackBotToken) {
+          await slack.sendFeedbackMessage(
+            decrypt(integration.slackBotToken),
+            integration.feedbackChannelId,
+            info,
+          );
+        }
+      } catch (err) {
+        console.error(
+          `[messaging/feedback] failed to post shared feedback for post ${postId} via ${integration.platform} (decision unaffected):`,
+          err,
+        );
+      }
+    }
+  } catch (err) {
+    console.error(
+      `[messaging/feedback] failed to post shared feedback for post ${postId} (decision unaffected):`,
+      err,
+    );
+  }
+}

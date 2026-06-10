@@ -16,7 +16,7 @@
  *     attacker input.
  */
 import { createHmac, timingSafeEqual } from "crypto";
-import type { ApprovalPostInfo } from "./discord";
+import type { ApprovalPostInfo, SharedFeedbackInfo } from "./discord";
 import { slackApiRequest } from "./http";
 import {
   buildSlackRejectModalMetadata,
@@ -27,7 +27,7 @@ import {
   type SlackRejectModalMeta,
 } from "./decision";
 
-export type { ApprovalPostInfo };
+export type { ApprovalPostInfo, SharedFeedbackInfo };
 
 /** Slack Web API base. */
 const SLACK_API = "https://slack.com/api";
@@ -211,6 +211,82 @@ export async function updateApprovalMessage(
       }),
     },
   );
+}
+
+/**
+ * Post the brand's rejection feedback to the SHARED feedback channel (no
+ * buttons — purely informational), framed as a learning resource for the whole
+ * campaign community. Returns the message ts. The dispatcher treats this as
+ * best-effort: any throw is caught + logged there and never blocks the
+ * decision. Mirror of lib/messaging/discord.sendFeedbackMessage.
+ */
+export async function sendFeedbackMessage(
+  botToken: string,
+  channelId: string,
+  info: SharedFeedbackInfo,
+): Promise<string> {
+  const quoted = info.reason
+    .split("\n")
+    .map((line) => `> ${line}`)
+    .join("\n");
+  const blocks = [
+    {
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: clamp(`*Brand feedback on a recent submission*\n${quoted}`, 3000),
+      },
+    },
+    {
+      type: "section",
+      fields: [
+        { type: "mrkdwn", text: clamp(`*Creator:*\n${info.creatorName}`, 1000) },
+        { type: "mrkdwn", text: clamp(`*Campaign:*\n${info.campaignName}`, 1000) },
+      ],
+    },
+    ...(info.caption
+      ? [
+          {
+            type: "section",
+            text: { type: "mrkdwn", text: clamp(`*Caption:*\n${info.caption}`, 3000) },
+          },
+        ]
+      : []),
+    ...(info.thumbnailUrl
+      ? [
+          {
+            type: "section",
+            text: {
+              type: "mrkdwn",
+              text: `<${info.thumbnailUrl}|View the submission's thumbnail>`,
+            },
+          },
+        ]
+      : []),
+    {
+      type: "context",
+      elements: [
+        {
+          type: "mrkdwn",
+          text: "Shared with everyone on this campaign so the whole team can learn from it",
+        },
+      ],
+    },
+  ];
+  const res = await slackApiRequest<{ ok: boolean; ts?: string; error?: string }>(
+    `${SLACK_API}/chat.postMessage`,
+    {
+      method: "POST",
+      headers: { ...botAuth(botToken), "Content-Type": "application/json; charset=utf-8" },
+      body: JSON.stringify({
+        channel: channelId,
+        text: "Brand feedback on a recent submission",
+        blocks,
+      }),
+    },
+  );
+  if (!res.ts) throw new SlackConfigError("chat.postMessage returned no message ts");
+  return res.ts;
 }
 
 /**

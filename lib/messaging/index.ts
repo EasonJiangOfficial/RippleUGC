@@ -34,40 +34,18 @@ import { sendApprovalDecisionEmail } from "@/lib/email/approval-decision";
 import * as discord from "./discord";
 import * as slack from "./slack";
 import { normalizeRejectReason } from "./decision";
+import { resolveMessagingSourceCampaignId } from "./source-campaign";
+import { postSharedRejectionFeedback } from "./feedback";
 import type { ApprovalPostInfo } from "./discord";
+
+// Re-export for the existing import sites (the resolver moved to its own
+// module so ./feedback.ts can use it without importing this barrel back).
+export { resolveMessagingSourceCampaignId } from "./source-campaign";
 
 /** Signed-URL TTL for the video link in a bot message (24h). */
 const VIDEO_URL_TTL_SECONDS = 24 * 60 * 60;
 /** Buffer applied when an approval lands after the post's scheduled time. */
 const APPROVAL_PUBLISH_BUFFER_MS = 5 * 60 * 1000;
-
-/**
- * Resolve the ID of the campaign that holds messaging configuration for this
- * post's campaign.
- *
- * For brand campaigns (`brandId != null`), the BRAND's master campaign
- * (`userId == brandId`) is the single source of truth — every creator copy
- * routes approval to the brand's connected workspace. For personal (non-brand)
- * campaigns, the creator's own campaign holds the config. If a brand campaign
- * has no master row, we fall back to the campaign itself so test/legacy setups
- * still work.
- */
-export async function resolveMessagingSourceCampaignId(
-  campaignId: string,
-): Promise<string | null> {
-  const campaign = await prisma.campaign.findUnique({
-    where: { id: campaignId },
-    select: { id: true, brandId: true },
-  });
-  if (!campaign) return null;
-  if (!campaign.brandId) return campaign.id;
-
-  const master = await prisma.campaign.findFirst({
-    where: { brandId: campaign.brandId, userId: campaign.brandId },
-    select: { id: true },
-  });
-  return master?.id ?? campaign.id;
-}
 
 /** Minimal post shape `notifyApprovalRequest` needs. */
 export interface PostForNotification {
@@ -612,6 +590,16 @@ export async function handleApprovalDecision(
   // Edit every platform message for this post (clear buttons, append decision
   // + the quoted reject reason when present).
   await updateAllApprovalMessages(postId, decision, decidedByName, reason);
+
+  // Shared community feedback (winner-only, REASONED rejects only). When the
+  // brand configured a shared feedback channel on its messaging connection,
+  // mirror the feedback there as a learning resource for every creator on the
+  // campaign. Best-effort by contract: postSharedRejectionFeedback NEVER
+  // throws — a send failure is logged inside it and can never affect the
+  // decision that already happened. A reasonless reject posts nothing.
+  if (decision === "REJECTED" && reason) {
+    await postSharedRejectionFeedback(postId, reason);
+  }
 
   return { success: true };
 }

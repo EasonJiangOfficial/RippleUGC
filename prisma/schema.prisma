@@ -1364,6 +1364,15 @@ model CampaignMessaging {
   slackChannelName String?
   slackBotToken    String? @db.Text // AES-256-GCM encrypted
 
+  // Shared feedback channel (optional, OFF by default — null = no community
+  // posting). When set, every rejection WITH a reason ALSO posts a bot message
+  // (no buttons) to this channel, framed as a learning resource for every
+  // creator on the campaign. Platform-appropriate: on a DISCORD row this is a
+  // guild channel id; on a SLACK row a Slack channel id. The per-creator
+  // approval routing (CreatorApprovalChannel) is untouched by this.
+  feedbackChannelId   String?
+  feedbackChannelName String?
+
   // Shared config
   approvalRequired      Boolean  @default(false)
   approvalTimeoutAction String   @default("AUTO_APPROVE") // AUTO_APPROVE | AUTO_REJECT
