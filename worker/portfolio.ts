@@ -64,6 +64,8 @@ import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { prisma } from "@/lib/prisma";
 import { buildBrief } from "@/lib/portfolio/brief";
+import { getLiveExamplesForPortfolio } from "@/lib/portfolio/live-examples-db";
+import type { LiveExamplePick } from "@/lib/portfolio/live-examples";
 import {
   PORTFOLIO_QUEUE_NAME,
   type PortfolioJobData,
@@ -1113,6 +1115,35 @@ async function generatePortfolio(
         })
       : [];
 
+    // Live example videos — resolve the CURRENT top picks for the saved
+    // connected-account selection. Resolved FRESH on every build (the
+    // selection persists, the videos never freeze): the brief gets a
+    // build-time snapshot for correct static HTML, and the deployed site
+    // re-hydrates from the public live endpoint between builds. Best-effort:
+    // a pick failure degrades to a manual-style build (WARN, never fail the
+    // job over a showcase nicety).
+    let livePicks: LiveExamplePick[] | null = null;
+    if (portfolio.liveExamplesEnabled) {
+      if (!portfolio.publicId) {
+        logger.warn(
+          "live examples enabled but publicId missing — building without live examples",
+        );
+      } else {
+        logger.phase("picking live example videos from connected accounts");
+        livePicks = await getLiveExamplesForPortfolio(portfolio).catch((e) => {
+          logger.warn(
+            `live example pick failed (continuing without): ${(e as Error).message ?? String(e)}`,
+          );
+          return null;
+        });
+        logger.info(
+          `live examples: ${livePicks?.length ?? 0} video(s) picked across ${
+            new Set((livePicks ?? []).map((p) => p.brand ?? "organic")).size
+          } brand bucket(s) from ${portfolio.liveExampleAccountIds.length} account(s)`,
+        );
+      }
+    }
+
     logger.phase("writing brief + signing assets");
     let brief;
     try {
@@ -1121,6 +1152,7 @@ async function generatePortfolio(
         assets: portfolio.assets,
         adminBrands,
         feedback: jobRow.feedback,
+        liveExamples: livePicks,
       });
     } catch (e) {
       // S3 presign failure is the typical culprit here ("Resolved credential

@@ -62,13 +62,21 @@ A **complete, buildable Astro project** written to `./out/`. It MUST:
 - Be a full copy of the scaffold with your customizations applied.
 - `npm install && npm run build` cleanly to `./out/dist/` (the worker runs
   exactly this; a non-zero exit or empty `dist/` fails the job).
-- Be **100% static** — `output: "static"`, no SSR, no server runtime, no
-  runtime data fetching. The brief is baked in at build time.
+- Be **100% static** — `output: "static"`, no SSR, no server runtime. The
+  brief is baked in at build time. ONE narrow exception exists and is
+  already built into the scaffold: when `brief.liveExamples` is present,
+  `ExampleUGC.astro` re-hydrates its live tiles client-side from the
+  brief's tokenized endpoint (see "Live example videos" below). Never add
+  any OTHER runtime data fetching.
 
 ## Hard constraints (non-negotiable)
 
 1. **Static only.** Never add SSR, API routes, server endpoints, or
    environment-variable reads. The site is uploaded to Vercel as static files.
+   The ONLY sanctioned runtime fetch is the live-examples hydration already
+   built into `ExampleUGC.astro` (driven by `brief.liveExamples.endpoint` —
+   see "Live example videos" below); never add another, never strip it, and
+   never re-implement it.
 2. **Fixed component contracts.** Do NOT edit files in `src/components/**`,
    `src/lib/types.ts`, `src/lib/assets.ts`, `src/lib/brands.ts`, or
    `src/lib/brief.ts`. Each component documents its
@@ -384,6 +392,46 @@ them and re-adding their concepts is a layout regression):
     back into a social-media embed endpoint for any reason. Self-hosted
     `<video>` files (the `EXAMPLE_VIDEO` assets in `./assets/`) are the ONLY
     way video appears.
+
+## Live example videos (`brief.liveExamples`) — account-driven Example UGC
+
+`brief.liveExamples` is present ONLY when the creator opted into
+connected-account example videos (their top-viewed Instagram/TikTok posts,
+picked server-side with brand spread + dedup). When the key is ABSENT do
+nothing different — the manual flow is unchanged and a manual brief's output
+must stay byte-identical to a pre-live-examples generation.
+
+When `brief.liveExamples` IS present:
+
+1. **Snapshot tiles.** Every `liveExamples.items[]` entry has a matching
+   `LIVE_EXAMPLE` asset in `brief.assets[]` (`localFile` is the downloaded
+   thumbnail inside `./assets/`). Copy used thumbnails into `public/assets/`
+   exactly like other assets. Compose the ExampleUGC `items` list with the
+   live items FIRST — each as
+   `{ type: "image", src, caption, brand, viewCount, liveId: item.id }` —
+   then EXAMPLE_VIDEO clips, then VIRAL_SCREENSHOTs. The reference
+   composition in `src/pages/index.astro` already implements this wiring;
+   keep it. A live item whose thumbnail asset is missing on disk self-hides
+   (the reference composition's filter handles it — keep that too).
+2. **Live endpoint prop.** Pass `liveEndpoint={brief.liveExamples.endpoint}`
+   to `ExampleUGC`. The component then renders the SAME strict-col capped
+   grid as a plain (non-React) grid and re-hydrates the live tiles
+   client-side from the endpoint, falling back to the baked snapshot on ANY
+   failure — never a blank section. This hydration is built into
+   `ExampleUGC.astro`; your job is ONLY to pass the prop. Do not edit the
+   component, do not inline your own fetch, do not bake the endpoint
+   anywhere else.
+3. **Brand breakdown.** Include the `LIVE_EXAMPLE` assets in the
+   `deriveBrandBreakdown(...)` input alongside viral screenshots and example
+   videos — they carry per-asset `brand` + `viewCount` like the manual
+   kinds, so live work rolls into the per-brand result rows automatically.
+4. **No Magic `BentoGrid` swap for live portfolios.** The swap would drop
+   the hydration contract. When `brief.liveExamples` is present, ALWAYS use
+   the scaffold `ExampleUGC.astro` for the Example UGC section.
+5. If after the missing-thumbnail filter there is no renderable tile at all
+   (live items unrenderable AND no manual work assets), let the section
+   self-hide and emit `[skill:NOTE] live examples present but no renderable
+   tile` so the operator sees why.
 
 ## Section layout contract (MANDATORY)
 
@@ -891,6 +939,11 @@ specific changes to a previously generated site.
       branded, view-counted screenshots AND videos (NOT `form.featuredVideos`,
       which does not exist). Section self-hides when no brand row carries real
       detail — no invented stats.
+- [ ] When `brief.liveExamples` is present: live tiles composed FIRST (each
+      with `liveId`), `liveEndpoint={brief.liveExamples.endpoint}` passed to
+      `ExampleUGC`, LIVE_EXAMPLE assets copied into `public/assets/` and
+      included in the `deriveBrandBreakdown` input, and NO Magic `BentoGrid`
+      swap for the Example UGC section. When absent: nothing different.
 - [ ] `Testimonials` fed `form.testimonials`; section dropped when empty.
 - [ ] On-brand `eyebrow` / `heading` / `lead` copy passed to every section.
 - [ ] `tokens.css` values rewritten per the brief (palette, fonts, type scale,

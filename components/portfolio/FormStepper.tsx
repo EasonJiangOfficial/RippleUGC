@@ -157,6 +157,11 @@ export function FormStepper() {
       testimonials: (draft.testimonials ?? []).filter(
         (t) => t.quote.trim() && t.name.trim(),
       ),
+      // Connected-account selection: omit entirely when no account is
+      // picked — the schema treats an empty selection as "feature unused".
+      liveExamples: draft.liveExamples?.accountIds?.length
+        ? { accountIds: draft.liveExamples.accountIds }
+        : undefined,
     };
 
     const parsed = PortfolioFormSchema.safeParse(cleaned);

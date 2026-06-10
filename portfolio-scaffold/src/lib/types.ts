@@ -20,7 +20,11 @@ export type AssetKind =
   | "VIRAL_SCREENSHOT"
   | "EXAMPLE_VIDEO"
   | "BRAND_LOGO"
-  | "HERO_BG";
+  | "HERO_BG"
+  // Build-time snapshot thumbnail of a top connected-account video (live
+  // Example UGC). Brief-only kind — carries `brand` + `viewCount` like the
+  // other showcase kinds so deriveBrandBreakdown can include live work.
+  | "LIVE_EXAMPLE";
 
 export interface BriefAsset {
   id: string;
@@ -131,6 +135,32 @@ export interface TrialInfo {
   upgradeUrl?: string | null;
 }
 
+/** One live example tile snapshot baked into the brief at build time. */
+export interface LiveExampleItem {
+  /** PlatformPost id — the hydration key the live endpoint also serves. */
+  id: string;
+  platform: "INSTAGRAM" | "TIKTOK";
+  /** Brand the post was made for, or null for organic posts. */
+  brand: string | null;
+  /** Compact view-count display string, e.g. "1.2M". */
+  viewCount: string;
+  caption: string | null;
+  /** Snapshot thumbnail filename inside `assets/` (a LIVE_EXAMPLE asset). */
+  localFile: string;
+}
+
+/**
+ * Account-driven live example videos. Present ONLY when the creator opted
+ * into connected-account examples — manual briefs omit the key entirely.
+ * `items` is the build-time snapshot; `endpoint` is the public tokenized
+ * live-data URL `ExampleUGC.astro` re-hydrates from client-side (falling
+ * back to the baked snapshot when the fetch fails).
+ */
+export interface LiveExamplesInfo {
+  endpoint: string;
+  items: LiveExampleItem[];
+}
+
 export interface PortfolioBrief {
   schemaVersion: 1;
   portfolioId: string;
@@ -140,5 +170,7 @@ export interface PortfolioBrief {
   feedback: string | null;
   form: PortfolioForm;
   assets: BriefAsset[];
+  /** Present ONLY for live-example portfolios. See {@link LiveExamplesInfo}. */
+  liveExamples?: LiveExamplesInfo;
   trial: TrialInfo;
 }

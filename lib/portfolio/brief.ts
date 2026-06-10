@@ -12,6 +12,10 @@ import {
   PortfolioFormSchema,
   type PortfolioFormValues,
 } from "@/lib/portfolio/schema";
+import {
+  buildLiveExamplesUrl,
+  type LiveExamplePick,
+} from "@/lib/portfolio/live-examples";
 
 /** Signed-URL lifetime for assets the worker downloads (2 hours). */
 const ASSET_URL_TTL_SEC = 2 * 60 * 60;
@@ -38,9 +42,18 @@ export function buildKeepLiveUrl(
   return `${base}/portfolio/${encodeURIComponent(portfolioId)}/keep`;
 }
 
+/**
+ * Brief-side asset kind. Extends the DB enum with `LIVE_EXAMPLE` — the
+ * build-time snapshot thumbnails of the creator's top connected-account
+ * videos. These are BRIEF-only assets (downloaded from the platform CDN by
+ * the worker, baked into the static site's `public/assets/`); they are never
+ * persisted as `PortfolioAsset` rows, so the DB enum stays untouched.
+ */
+export type BriefAssetKind = PortfolioAsset["kind"] | "LIVE_EXAMPLE";
+
 export interface BriefAsset {
   id: string;
-  kind: PortfolioAsset["kind"];
+  kind: BriefAssetKind;
   /** Local filename the worker writes the download to (inside `assets/`). */
   localFile: string;
   signedUrl: string;
@@ -63,6 +76,37 @@ export interface BriefAsset {
   sortOrder: number;
 }
 
+/** One live example tile baked into the brief at build time. */
+export interface LiveExampleBriefItem {
+  /** PlatformPost row id — the hydration key the live endpoint also serves. */
+  id: string;
+  platform: "INSTAGRAM" | "TIKTOK";
+  /** Brand the post was made for, or null for organic posts. */
+  brand: string | null;
+  /** Compact view-count display string, e.g. "1.2M". */
+  viewCount: string;
+  caption: string | null;
+  /** Snapshot thumbnail inside `assets/` (a LIVE_EXAMPLE brief asset). */
+  localFile: string;
+}
+
+/**
+ * Account-driven live example videos. Present ONLY when the creator opted
+ * into connected-account examples — manual portfolios omit the key entirely
+ * so their brief JSON (and brief hash) is byte-identical to the
+ * pre-live-examples shape.
+ *
+ * `items` is the BUILD-TIME snapshot (correct static HTML at deploy + for
+ * crawlers); `endpoint` is the public tokenized live-data URL the deployed
+ * ExampleUGC section re-hydrates from so refreshed view counts show up
+ * WITHOUT a rebuild. No timestamp is carried here on purpose — it would
+ * change the brief hash on every run even when the pick itself is stable.
+ */
+export interface LiveExamplesBrief {
+  endpoint: string;
+  items: LiveExampleBriefItem[];
+}
+
 export interface PortfolioBrief {
   schemaVersion: 1;
   portfolioId: string;
@@ -72,6 +116,11 @@ export interface PortfolioBrief {
   feedback: string | null;
   form: PortfolioFormValues;
   assets: BriefAsset[];
+  /**
+   * Present ONLY for portfolios with a saved connected-account selection.
+   * Omitted (never null) on manual portfolios — see {@link LiveExamplesBrief}.
+   */
+  liveExamples?: LiveExamplesBrief;
   /** Trial banner data baked into the static site. */
   trial: {
     trialEndsAt: string | null;
@@ -113,6 +162,14 @@ export async function buildBrief(params: {
   /** Resolved admin brand-logo paths, keyed by brand id. */
   adminBrands: Pick<PortfolioBrand, "id" | "name" | "logoPath">[];
   feedback?: string | null;
+  /**
+   * CURRENT top connected-account videos (already picked by
+   * `getLiveExamplesForPortfolio`). The worker resolves these fresh on every
+   * build so the snapshot is never stale. Omit / null / empty for manual
+   * portfolios — the brief then carries NO live-examples key and stays
+   * byte-identical to the legacy shape.
+   */
+  liveExamples?: LiveExamplePick[] | null;
 }): Promise<PortfolioBrief> {
   const { portfolio, assets, feedback } = params;
 
@@ -172,6 +229,49 @@ export async function buildBrief(params: {
     }),
   );
 
+  // Live example videos — snapshot the CURRENT top picks into the brief.
+  //
+  // Thumbnails ride in as LIVE_EXAMPLE brief assets whose `signedUrl` is the
+  // platform CDN URL (the worker's downloadTo fetches any https URL); the
+  // skill copies the downloaded file into `public/assets/` like every other
+  // asset, so the deployed static site serves its OWN copy — platform CDN
+  // URLs expire, baked copies don't. `brand`/`viewCount` are populated so
+  // the scaffold's deriveBrandBreakdown can roll live work into the
+  // per-brand result rows alongside manual viral assets.
+  //
+  // Gated on the portfolio's saved selection (enabled + publicId) AND a
+  // non-empty pick: a manual portfolio emits NEITHER the key nor any
+  // LIVE_EXAMPLE asset, keeping its brief JSON byte-identical.
+  const livePicks =
+    portfolio.liveExamplesEnabled && portfolio.publicId
+      ? params.liveExamples ?? []
+      : [];
+  const liveAssets: BriefAsset[] = livePicks.map((pick, idx) => ({
+    id: `live-${pick.postId}`,
+    kind: "LIVE_EXAMPLE" as const,
+    localFile: `live_example-${pick.postId}.jpg`,
+    signedUrl: pick.thumbnailUrl,
+    mimeType: "image/jpeg",
+    caption: pick.caption,
+    brand: pick.brand,
+    viewCount: pick.viewsDisplay,
+    sortOrder: 2000 + idx,
+  }));
+  const liveExamplesBrief: LiveExamplesBrief | undefined =
+    livePicks.length > 0 && portfolio.publicId
+      ? {
+          endpoint: buildLiveExamplesUrl(portfolio.publicId),
+          items: livePicks.map((pick) => ({
+            id: pick.postId,
+            platform: pick.platform,
+            brand: pick.brand,
+            viewCount: pick.viewsDisplay,
+            caption: pick.caption,
+            localFile: `live_example-${pick.postId}.jpg`,
+          })),
+        }
+      : undefined;
+
   // Derive paid-ness from the persistent `paidAt`, NOT the transient status:
   // the worker flips status to GENERATING before this runs, so a PAID
   // portfolio being regenerated would otherwise read as unpaid and bake the
@@ -185,7 +285,11 @@ export async function buildBrief(params: {
     briefVersion: portfolio.briefVersion,
     feedback: feedback ?? null,
     form,
-    assets: [...briefAssets, ...adminBrandAssets],
+    assets: [...briefAssets, ...adminBrandAssets, ...liveAssets],
+    // Conditional spread — a manual portfolio's brief must not carry the key
+    // at all (JSON.stringify byte-identity → stable brief hash → cache hits
+    // → byte-identical rebuilds for existing portfolios).
+    ...(liveExamplesBrief ? { liveExamples: liveExamplesBrief } : {}),
     trial: {
       trialEndsAt: portfolio.trialEndsAt?.toISOString() ?? null,
       isPaid,

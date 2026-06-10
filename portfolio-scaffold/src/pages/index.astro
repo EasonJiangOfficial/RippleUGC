@@ -52,10 +52,32 @@ const lifestylePhotos = assetsByKind(assets, "LIFESTYLE").map(publicAssetPath);
 
 const viralAssets = assetsByKind(assets, "VIRAL_SCREENSHOT");
 const videoAssets = assetsByKind(assets, "EXAMPLE_VIDEO");
-// One unified "best work" showcase: videos first (more engaging proof), then
-// screenshots. Each item carries a `type` so ExampleUGC renders a native
-// <video> (self-hosted clip) or an <img>.
+// Live example videos — the build-time snapshot of the creator's top
+// connected-account posts (brief.liveExamples). Present ONLY when the
+// creator opted in; manual portfolios have neither the key nor any
+// LIVE_EXAMPLE asset, so this maps to [] and nothing changes.
+const liveAssetByFile = new Map(
+  assetsByKind(assets, "LIVE_EXAMPLE").map((a) => [a.localFile, a]),
+);
+const liveExampleItems = (brief.liveExamples?.items ?? [])
+  // An item whose thumbnail failed to download has no on-disk asset —
+  // self-hide it rather than referencing a missing file.
+  .filter((item) => liveAssetByFile.has(item.localFile))
+  .map((item) => ({
+    type: "image" as const,
+    src: publicAssetPath(liveAssetByFile.get(item.localFile)!),
+    caption: item.caption,
+    brand: item.brand,
+    viewCount: item.viewCount,
+    liveId: item.id,
+  }));
+// One unified "best work" showcase: live top-performers first (they carry
+// real synced view counts), then uploaded videos, then screenshots. Each
+// item carries a `type` so ExampleUGC renders a native <video>
+// (self-hosted clip) or an <img>; live items also carry `liveId` so the
+// section's client-side hydration can refresh them from the live endpoint.
 const exampleItems = [
+  ...liveExampleItems,
   ...videoAssets.map((a) => ({
     type: "video" as const,
     src: publicAssetPath(a),
@@ -72,8 +94,13 @@ const exampleItems = [
   })),
 ];
 // Brand breakdown derives per-brand result rows from every branded,
-// view-counted work asset — screenshots AND videos.
-const workAssets = [...viralAssets, ...videoAssets];
+// view-counted work asset — screenshots, videos AND live examples (the
+// LIVE_EXAMPLE brief assets carry brand + viewCount like the manual kinds).
+const workAssets = [
+  ...viralAssets,
+  ...videoAssets,
+  ...assetsByKind(assets, "LIVE_EXAMPLE"),
+];
 
 const brandLogos = new Map(
   assetsByKind(assets, "BRAND_LOGO").map((a) => [a.caption ?? a.id, a]),
@@ -141,7 +168,10 @@ const navLinks = [
 
   <MetricsBand metrics={form.metrics} />
 
-  <ExampleUGC items={exampleItems} />
+  <ExampleUGC
+    items={exampleItems}
+    liveEndpoint={brief.liveExamples?.endpoint ?? null}
+  />
 
   <BrandBreakdown items={brandBreakdown} />
 
