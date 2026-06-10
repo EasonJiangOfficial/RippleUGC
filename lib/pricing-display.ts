@@ -28,6 +28,21 @@ export const PRICING: Record<"pro" | "max", TierDisplayPrice> = {
 };
 
 /**
+ * Post-launch "anchor" prices, shown struck-through next to the live
+ * early-bird prices on every pricing surface (landing #pricing, /pricing,
+ * /pricing/decide). Display-only — nothing ever bills these numbers.
+ *
+ * Confirmed by product: Pro goes to $49/mo, Max to $79/mo after launch.
+ * The yearly presentation mirrors how the live prices are presented:
+ * yearly billing takes $10 off the per-month rate (29→19, 49→39), so the
+ * anchors do the same (49→39, 79→69) and yearlyTotal = yearlyMonthly × 12.
+ */
+export const ANCHOR_PRICING: Record<"pro" | "max", TierDisplayPrice> = {
+  pro: { monthly: 49, yearlyMonthly: 39, yearlyTotal: 468 },
+  max: { monthly: 79, yearlyMonthly: 69, yearlyTotal: 828 },
+};
+
+/**
  * Earning-potential estimate shown on the pricing cards + landing page.
  *
  * Model (confirmed by product — "reinvest saved time"):

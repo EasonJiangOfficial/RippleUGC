@@ -38,8 +38,10 @@ import {
   formatUSD,
   EARNINGS_ASSUMPTIONS,
   PRICING,
+  ANCHOR_PRICING,
 } from "@/lib/pricing-display";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
+import { EarlyBirdSpotsLeft } from "@/components/pricing/EarlyBirdSpotsLeft";
 
 /* ─── Animation helpers ─────────────────────────────────────────── */
 const fadeUp = {
@@ -2554,6 +2556,7 @@ export default function LandingPage() {
               <Zap className="w-3 h-3" />
               Early bird pricing — rates go up after launch
             </span>
+            <EarlyBirdSpotsLeft variant="light" className="w-full" />
           </motion.div>
           <motion.h2 variants={fadeUp} className="text-4xl md:text-6xl font-bold text-gray-900 tracking-tight mb-4">
             Pricing, <span className="font-display italic font-normal text-shimmer">made simple</span>
@@ -2650,6 +2653,9 @@ export default function LandingPage() {
             <h3 className="font-display text-3xl text-blue-700 leading-none">Creator Pro</h3>
             <p className="text-sm text-gray-400 mt-2 mb-6">For creators scaling real output</p>
             <div className="flex items-baseline">
+              <s className="text-2xl font-bold text-gray-400 line-through decoration-gray-400/70 mr-2">
+                ${yearly ? ANCHOR_PRICING.pro.yearlyMonthly : ANCHOR_PRICING.pro.monthly}
+              </s>
               <span className="text-7xl font-extrabold text-gray-900 leading-none tracking-tight">
                 ${yearly ? PRICING.pro.yearlyMonthly : PRICING.pro.monthly}
               </span>
@@ -2703,6 +2709,9 @@ export default function LandingPage() {
             <h3 className="font-display text-3xl text-violet-700 leading-none">Ripple Max</h3>
             <p className="text-sm text-gray-400 mt-2 mb-6">Maximum reach &amp; the AI research agent</p>
             <div className="flex items-baseline">
+              <s className="text-2xl font-bold text-gray-400 line-through decoration-gray-400/70 mr-2">
+                ${yearly ? ANCHOR_PRICING.max.yearlyMonthly : ANCHOR_PRICING.max.monthly}
+              </s>
               <span className="text-7xl font-extrabold text-gray-900 leading-none tracking-tight">
                 ${yearly ? PRICING.max.yearlyMonthly : PRICING.max.monthly}
               </span>

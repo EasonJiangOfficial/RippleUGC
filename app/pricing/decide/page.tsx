@@ -8,7 +8,8 @@ import { Spinner } from "@/components/ui/Spinner";
 import { Toggle } from "@/components/ui/Toggle";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
 import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
-import { PRICING } from "@/lib/pricing-display";
+import { PRICING, ANCHOR_PRICING } from "@/lib/pricing-display";
+import { EarlyBirdSpotsLeft } from "@/components/pricing/EarlyBirdSpotsLeft";
 import { Check, X, Crown, Rocket, Timer , Zap } from "lucide-react";
 
 type Interval = "monthly" | "yearly";
@@ -204,6 +205,7 @@ export default function PricingDecidePage() {
             <Zap className="w-3 h-3" />
             Early bird pricing — lock in today&apos;s rates before they go up.
           </p>
+          <EarlyBirdSpotsLeft variant="themed" className="mt-1.5" />
         </motion.div>
 
         {/* ── Error banner ───────────────────────────────────────── */}
@@ -281,6 +283,14 @@ export default function PricingDecidePage() {
 
                   {/* Price — sans */}
                   <div className="flex items-baseline">
+                    {c.key !== "free" && (
+                      <s className="text-2xl font-bold text-themed-dim line-through decoration-themed-dim/60 mr-2">
+                        $
+                        {interval === "yearly"
+                          ? ANCHOR_PRICING[c.key].yearlyMonthly
+                          : ANCHOR_PRICING[c.key].monthly}
+                      </s>
+                    )}
                     <span className="text-6xl font-extrabold text-themed leading-none tracking-tight">
                       $
                       {c.price
