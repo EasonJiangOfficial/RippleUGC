@@ -11,7 +11,6 @@ import { VideoLinks } from "@/components/ui/VideoLinks";
 import { PostCard } from "@/components/posts/PostCard";
 import { InspirationSection } from "@/components/campaigns/InspirationSection";
 import { CampaignStatsCard } from "@/components/campaigns/CampaignStatsCard";
-import { BatchLinkCookiesModal } from "@/components/engagement/BatchLinkCookiesModal";
 import {
   ManualMatchPanel,
   creatorMatchPanelEndpoints,
@@ -21,6 +20,7 @@ import { PayoutInfoCard } from "@/components/creator/PayoutInfoCard";
 import { CampaignLeaderboard } from "@/components/campaigns/CampaignLeaderboard";
 import { CampaignCreatorLeaderboard } from "@/components/campaigns/CampaignCreatorLeaderboard";
 
+import { FacebookIcon } from "@/components/ui/PlatformIcon";
 import { useToast } from "@/lib/toast-context";
 import { startOAuthFlow } from "@/lib/oauth-popup";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
@@ -369,7 +369,6 @@ export default function CampaignDetailPage() {
   const [chartPlatform, setChartPlatform] = useState<PlatformFilter>("ALL");
   const [graphEntries, setGraphEntries] = useState<GraphEntry[]>([]);
   const [disconnecting, setDisconnecting] = useState<string | null>(null);
-  const [showBatchLink, setShowBatchLink] = useState(false);
 
 
   // Default hashtags
@@ -1333,6 +1332,7 @@ export default function CampaignDetailPage() {
   const instagramAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "instagram");
   const tiktokAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "tiktok");
   const youtubeAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "youtube");
+  const facebookAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "facebook");
 
   // "Finished" posts leave the Scheduled Posts list once they're done —
   // published content shows in the per-platform sections below; cancelled /
@@ -2079,16 +2079,9 @@ export default function CampaignDetailPage() {
       </div>
 
       {/* Connected Accounts */}
-      {campaign.connectedAccounts.length > 0 && (
-        <div className="flex justify-end">
-          <button
-            onClick={() => setShowBatchLink(true)}
-            className="text-xs text-blue-400 hover:text-blue-300 transition-colors"
-          >
-            Link All Sessions
-          </button>
-        </div>
-      )}
+      {/* (removed: the "Link All Sessions" trigger + its BatchLinkCookiesModal —
+          engagement-bot cookie linking existed only for auto-warmup, which is
+          disabled. The accounts page dropped its equivalent CTA the same way.) */}
       {/* Cross-platform matching banner — shown live while the matcher
           groups the freshly-synced posts after a connect. */}
       {matchingActive && (
@@ -2099,14 +2092,7 @@ export default function CampaignDetailPage() {
           </span>
         </div>
       )}
-      {/* Heads-up about the #1 wrong-account cause: the hosted connect reuses
-          whatever account is already signed into this browser. */}
-      <div className="rounded-xl surface-secondary border border-themed px-3.5 py-2.5 text-xs text-themed-dim">
-        Connecting opens each platform&apos;s login using whatever account you&apos;re
-        already signed into in this browser. If the wrong account links, sign out
-        of that platform (or use a private/incognito window) and connect again.
-      </div>
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4" data-tutorial="campaign-accounts">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4" data-tutorial="campaign-accounts">
         {/* Instagram */}
         <GlassCard className="p-5">
           <div className="flex items-center justify-between mb-4">
@@ -2292,6 +2278,66 @@ export default function CampaignDetailPage() {
             count={campaignVideos.flatMap((v) => v.posts).filter((p) => p.platform.toUpperCase() === "YOUTUBE").length}
             platformLabel="YouTube"
             syncing={syncingPlatform === "YOUTUBE"}
+          />
+        </GlassCard>
+
+        {/* Facebook — PFM-managed like Instagram (token lifecycle handled by
+            Post-for-Me; no Auto Warmup, same as YouTube). */}
+        <GlassCard className="p-5">
+          <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center gap-3">
+              <div className="p-2 rounded-xl bg-blue-600/15 border border-themed">
+                <FacebookIcon className="w-5 h-5 text-[#1877F2]" />
+              </div>
+              <h3 className="font-semibold text-themed">Facebook</h3>
+            </div>
+            <button onClick={() => startConnect("facebook")} className="flex items-center gap-1.5 text-xs text-blue-400 hover:text-blue-300 transition-colors border border-blue-500/20 hover:border-blue-500/40 rounded-lg px-2.5 py-1.5">
+              <Plus className="w-3.5 h-3.5" />
+              Connect
+            </button>
+          </div>
+          {connectingPlatform === "FACEBOOK" && <ConnectingRow />}
+          {facebookAccounts.length === 0 && connectingPlatform !== "FACEBOOK" ? (
+            <div className="py-5 text-center border border-dashed border-themed rounded-xl">
+              <p className="text-sm text-themed-dim">No Facebook pages linked</p>
+              <button onClick={() => startConnect("facebook")} className="mt-2 text-xs text-blue-400 hover:text-blue-300 transition-colors">Connect Facebook →</button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {facebookAccounts.map((a) => {
+                const expired = a.tokenExpired || (a.tokenExpiresAt ? isBefore(new Date(a.tokenExpiresAt), new Date()) : false);
+                return (
+                  <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <div className={`w-1.5 h-1.5 rounded-full ${expired ? "bg-red-400" : "bg-emerald-400"}`} />
+                        <span className="text-sm text-themed-muted">{a.username}</span>
+                        {expired && <div className="flex items-center gap-1 text-xs text-red-400"><ShieldAlert className="w-3 h-3" />Expired</div>}
+                      </div>
+                      {expired ? (
+                        <button
+                          onClick={() => startConnect("facebook")}
+                          className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-blue-400 hover:text-blue-300 hover:bg-black/5 dark:hover:bg-white/5 transition-colors touch-manipulation"
+                          aria-label="Reconnect account"
+                          title="Reconnect account"
+                        >
+                          <RefreshCw className="w-4 h-4" />
+                        </button>
+                      ) : (
+                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-red-400 hover:bg-black/5 dark:hover:bg-white/5 transition-colors disabled:opacity-50 touch-manipulation">
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <PlatformPostCount
+            count={campaignVideos.flatMap((v) => v.posts).filter((p) => p.platform.toUpperCase() === "FACEBOOK").length}
+            platformLabel="Facebook"
+            syncing={syncingPlatform === "FACEBOOK"}
           />
         </GlassCard>
       </div>
@@ -2563,21 +2609,6 @@ export default function CampaignDetailPage() {
         </div>
       )}
 
-      {showBatchLink && (
-        <BatchLinkCookiesModal
-          accounts={campaign.connectedAccounts.map((a) => ({
-            id: a.id,
-            platform: a.platform,
-            platformUserId: a.platformUserId,
-            username: a.username,
-            cookieLinked: a.cookieLinked,
-            cookieExpired: a.cookieExpired,
-            cookieExpiresInDays: a.cookieExpiresInDays,
-          }))}
-          onClose={() => setShowBatchLink(false)}
-          onSuccess={() => fetchCampaign()}
-        />
-      )}
 
       <ManualMatchPanel
         open={matchPanelOpen}
