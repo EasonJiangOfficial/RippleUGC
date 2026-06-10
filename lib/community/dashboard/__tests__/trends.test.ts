@@ -128,7 +128,7 @@ describe("aggregateTrends · empty community (no members)", () => {
     // Every seeded point is a real zero, not NaN/undefined.
     for (const p of trends.viewsByPlatform) {
       expect(p.total).toBe(0);
-      expect(p.INSTAGRAM + p.TIKTOK + p.YOUTUBE).toBe(0);
+      expect(p.INSTAGRAM + p.TIKTOK + p.YOUTUBE + p.FACEBOOK).toBe(0);
     }
     expectNoNaN(trends.cadence.map((c) => c.posts));
     expectNoNaN(trends.earnings.map((e) => e.earnings));
@@ -212,6 +212,33 @@ describe("aggregateTrends · single member, real data", () => {
     expect(where.connectedAccount.userId.in).toEqual(["solo"]);
     expect(where.connectedAccount.disconnectedAt).toBeNull();
     expect(where).not.toHaveProperty("campaignId");
+  });
+});
+
+describe("aggregateTrends · FACEBOOK is a first-class platform", () => {
+  it("lands a Facebook post's views in the FACEBOOK series (hand-checked)", async () => {
+    const d3 = daysAgo(3);
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({ viewCount: 800, postedAt: d3, platform: "FACEBOOK", userId: "solo" }),
+      post({ viewCount: 200, postedAt: d3, platform: "INSTAGRAM", userId: "solo" }),
+    ]);
+
+    const trends = await aggregateTrends(["solo"], "30d", "community-1");
+
+    const day3 = trends.viewsByPlatform.find((p) => p.date === dayKey(d3))!;
+    // 800 FB + 200 IG, FB in its own stack key — never NaN, never dropped.
+    expect(day3.FACEBOOK).toBe(800);
+    expect(day3.INSTAGRAM).toBe(200);
+    expect(day3.TIKTOK).toBe(0);
+    expect(day3.YOUTUBE).toBe(0);
+    expect(day3.total).toBe(1000);
+    // Cadence counts the FB post like any other.
+    expect(trends.cadence.find((c) => c.date === dayKey(d3))!.posts).toBe(2);
+    // Every other day's FACEBOOK key is a seeded 0 (continuous stack).
+    for (const p of trends.viewsByPlatform) {
+      expect(Number.isNaN(p.FACEBOOK)).toBe(false);
+      if (p.date !== dayKey(d3)) expect(p.FACEBOOK).toBe(0);
+    }
   });
 });
 

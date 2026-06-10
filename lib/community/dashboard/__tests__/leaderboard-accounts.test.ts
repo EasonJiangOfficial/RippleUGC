@@ -148,6 +148,19 @@ describe("attachLeaderboardAccounts · top-N decoration", () => {
     ]);
   });
 
+  it("carries a FACEBOOK handle through with its own platform discriminator", async () => {
+    mockPrisma.connectedAccount.findMany.mockResolvedValue([
+      { userId: "c1", platform: "FACEBOOK", username: "alice.fb" },
+      { userId: "c1", platform: "INSTAGRAM", username: "alice.ig" },
+    ]);
+    const out = await attachLeaderboardAccounts(entries(1));
+    // The FB account renders an FB chip — never the old YouTube fall-through.
+    expect(out[0].accounts).toEqual([
+      { platform: "FACEBOOK", username: "alice.fb" },
+      { platform: "INSTAGRAM", username: "alice.ig" },
+    ]);
+  });
+
   it("never mutates the input entries (new rows out)", async () => {
     const input = entries(2);
     const snapshot = JSON.parse(JSON.stringify(input));

@@ -55,7 +55,7 @@ export interface CommunityMemberRowWithEarnings extends CommunityMemberRow {
  * on any leaderboard payload.
  */
 export interface LeaderboardAccount {
-  platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+  platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK";
   username: string;
 }
 

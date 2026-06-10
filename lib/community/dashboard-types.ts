@@ -30,7 +30,11 @@ import type {
 } from "./types";
 
 /** Platform discriminator used across every platform-split visual. */
-export type DashboardPlatform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+export type DashboardPlatform =
+  | "INSTAGRAM"
+  | "TIKTOK"
+  | "YOUTUBE"
+  | "FACEBOOK";
 
 /** Trends window for the time-series visuals (hero deltas use a fixed 30d). */
 export type DashboardWindow = "30d" | "90d";
@@ -81,6 +85,7 @@ export interface ViewsByPlatformPoint {
   INSTAGRAM: number;
   TIKTOK: number;
   YOUTUBE: number;
+  FACEBOOK: number;
   total: number;
 }
 
@@ -468,17 +473,12 @@ export interface TopCreatorsPage {
 // ──────────────────── CREATOR-SHARE DONUTS (brand band) ────────────────────
 
 /**
- * Platform discriminator for the creator-share band. Unlike
- * {@link DashboardPlatform} it INCLUDES Facebook — the band renders one
- * views-by-creator donut per platform the brand has posts on, and Facebook
- * posts exist in `PlatformPost` even though the older platform-split visuals
- * ignore them.
+ * Platform discriminator for the creator-share band. Historically this was
+ * the only platform union that included Facebook; {@link DashboardPlatform}
+ * now carries all four platforms too, so this is an alias kept for the
+ * band's existing imports.
  */
-export type CreatorSharePlatform =
-  | "INSTAGRAM"
-  | "TIKTOK"
-  | "YOUTUBE"
-  | "FACEBOOK";
+export type CreatorSharePlatform = DashboardPlatform;
 
 /** Stable render/aggregation order for the per-platform views cards. */
 export const CREATOR_SHARE_PLATFORMS: readonly CreatorSharePlatform[] = [

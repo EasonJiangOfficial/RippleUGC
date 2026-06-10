@@ -38,6 +38,7 @@ const PLATFORMS: readonly DashboardPlatform[] = [
   "INSTAGRAM",
   "TIKTOK",
   "YOUTUBE",
+  "FACEBOOK",
 ];
 
 interface PostStub {
@@ -77,7 +78,7 @@ describe("aggregateContent · empty / zeroed shape", () => {
   it("no members → empty topVideos, every platform slice + bucket present at 0", async () => {
     const out = await aggregateContent([], []);
     expect(out.topVideos).toEqual([]);
-    // All three platform slices present (donut renders an empty state, not gaps).
+    // All four platform slices present (donut renders an empty state, not gaps).
     expect(out.platformViews.map((s) => s.platform)).toEqual([...PLATFORMS]);
     for (const s of out.platformViews) {
       expect(s.views).toBe(0);

@@ -132,7 +132,7 @@ describe("GET /api/brand/overview · empty brand", () => {
     expect(res.status).toBe(200);
     expect(body.videos).toEqual({
       total: 0,
-      byPlatform: { INSTAGRAM: 0, TIKTOK: 0, YOUTUBE: 0 },
+      byPlatform: { INSTAGRAM: 0, TIKTOK: 0, YOUTUBE: 0, FACEBOOK: 0 },
     });
     expect(body.views.total).toBe(0);
     expect(body.audience.total).toBe(0);
@@ -340,6 +340,7 @@ describe("GET /api/brand/overview · dedup + platform splits", () => {
       INSTAGRAM: 1,
       TIKTOK: 2,
       YOUTUBE: 0,
+      FACEBOOK: 0,
     });
     // Views are TOTAL REACH — every platform copy counts.
     expect(body.views.total).toBe(450);
@@ -347,6 +348,31 @@ describe("GET /api/brand/overview · dedup + platform splits", () => {
       INSTAGRAM: 100,
       TIKTOK: 350,
       YOUTUBE: 0,
+      FACEBOOK: 0,
+    });
+  });
+
+  it("lands a FACEBOOK post's views + video in the FB chip split (hand-checked)", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePost({ views: 700, platform: "FACEBOOK", uv: null }),
+      makePost({ views: 300, platform: "INSTAGRAM", uv: null }),
+    ]);
+    const res = await GET(req("?range=all"));
+    const body = await res.json();
+    // 700 FB + 300 IG = 1000 total reach; FB carries its own chip value.
+    expect(body.views.total).toBe(1000);
+    expect(body.views.byPlatform).toEqual({
+      INSTAGRAM: 300,
+      TIKTOK: 0,
+      YOUTUBE: 0,
+      FACEBOOK: 700,
+    });
+    expect(body.videos.total).toBe(2);
+    expect(body.videos.byPlatform).toEqual({
+      INSTAGRAM: 1,
+      TIKTOK: 0,
+      YOUTUBE: 0,
+      FACEBOOK: 1,
     });
   });
 
@@ -409,13 +435,13 @@ describe("GET /api/brand/overview · payouts math", () => {
 });
 
 describe("GET /api/brand/overview · audience", () => {
-  it("sums CURRENT followersCount per platform (null → 0; non-split platforms ignored)", async () => {
+  it("sums CURRENT followersCount per platform (null → 0; FACEBOOK is a split platform)", async () => {
     mockPrisma.connectedAccount.findMany.mockResolvedValue([
       { platform: "INSTAGRAM", followersCount: 1_000 },
       { platform: "INSTAGRAM", followersCount: 250 },
       { platform: "TIKTOK", followersCount: null },
       { platform: "YOUTUBE", followersCount: 75 },
-      { platform: "FACEBOOK", followersCount: 9_999 }, // outside the IG/TT/YT split
+      { platform: "FACEBOOK", followersCount: 9_999 }, // first-class since the FB pass
     ]);
     const res = await GET(req("?range=all"));
     const body = await res.json();
@@ -423,9 +449,10 @@ describe("GET /api/brand/overview · audience", () => {
       INSTAGRAM: 1_250,
       TIKTOK: 0,
       YOUTUBE: 75,
+      FACEBOOK: 9_999,
     });
-    // Headline always equals the sum of its chips.
-    expect(body.audience.total).toBe(1_325);
+    // Headline always equals the sum of its chips: 1250 + 0 + 75 + 9999.
+    expect(body.audience.total).toBe(11_324);
   });
 
   it("audience is a snapshot — the same read regardless of range", async () => {

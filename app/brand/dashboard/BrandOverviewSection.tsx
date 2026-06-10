@@ -8,15 +8,14 @@
  *
  *   Heading ("Overview") · [All time · Day · Week · Month · Cycle ▾ · Custom]
  *   → Videos · Views · Audience · Payouts tiles, each with per-platform
- *     IG/TT/YT chips under the number (reference design).
+ *     IG/TT/YT (and, when non-zero, FB) chips under the number.
  *
- * Data comes from `GET /api/brand/overview` (brand-scoped server-side). The
- * No CPM tile by owner decision — CPM lives inside the payout CALCULATIONS
- * (the CPM payment component), not as a headline stat.
- * so it always reconciles with the Payouts + Views tiles beside it. Deltas
- * (▲/▼ vs the prior equal window) render ONLY for the trailing day/week/month
- * ranges — all-time/custom/cycle have no meaningful prior period, so those
- * show a static caption instead.
+ * Data comes from `GET /api/brand/overview` (brand-scoped server-side). No
+ * CPM tile by owner decision — CPM lives inside the payout CALCULATIONS (the
+ * CPM payment component), not as a headline stat. Deltas (▲/▼ vs the prior
+ * equal window) render ONLY for the trailing day/week/month ranges —
+ * all-time/custom/cycle have no meaningful prior period, so those show a
+ * static caption instead.
  *
  * "Cycle ▾" lists the brand's pay cycles (current OPEN first, then recent past
  * ones, labeled by date range) and scopes every ranged number to the selected
@@ -39,6 +38,7 @@ import {
   TikTokIcon,
   InstagramIcon,
   YouTubeIcon,
+  FacebookIcon,
 } from "@/components/ui/PlatformIcon";
 import {
   ACCENT,
@@ -268,7 +268,9 @@ function CustomRangePicker({
 
 // ─────────────────────────────── tiles ────────────────────────────────────
 
-/** One IG/TT/YT chip row under a tile's headline number. */
+/** One IG/TT/YT(/FB) chip row under a tile's headline number. The Facebook
+ *  chip appears only when its value is non-zero (an older payload may omit
+ *  the key entirely), so FB-less brands see the exact pre-FB chip row. */
 function PlatformChips({
   split,
   format = fmtCompact,
@@ -279,6 +281,7 @@ function PlatformChips({
   const chipCls =
     "inline-flex items-center gap-1 rounded-full surface-secondary px-2 py-0.5 text-[11px] font-medium text-themed-muted nums";
   const iconCls = "h-3 w-3";
+  const facebook = split.FACEBOOK ?? 0;
   return (
     <div className="mt-3 flex flex-wrap items-center gap-1.5">
       <span className={chipCls} aria-label={`Instagram ${format(split.INSTAGRAM)}`}>
@@ -295,6 +298,14 @@ function PlatformChips({
         <YouTubeIcon className={`${iconCls} text-red-600 dark:text-red-400`} />
         {format(split.YOUTUBE)}
       </span>
+      {facebook > 0 && (
+        <span className={chipCls} aria-label={`Facebook ${format(facebook)}`}>
+          <FacebookIcon
+            className={`${iconCls} text-[var(--chart-facebook)]`}
+          />
+          {format(facebook)}
+        </span>
+      )}
     </div>
   );
 }
@@ -530,7 +541,9 @@ export function BrandOverviewSection() {
           aria-label="Loading overview"
           className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
         >
-          {Array.from({ length: 5 }).map((_, i) => (
+          {/* Four skeleton tiles — one per real tile (a 5th would orphan on
+              the xl 4-column row; the CPM tile it mirrored is gone). */}
+          {Array.from({ length: 4 }).map((_, i) => (
             <div key={i} className="chart-card skeleton-shimmer h-[172px]" />
           ))}
         </div>

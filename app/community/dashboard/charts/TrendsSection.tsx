@@ -2,7 +2,8 @@
 
 /**
  * Trends — visuals 1–4. Lead chart is the full-width stacked
- * views-by-platform area (Instagram / TikTok / YouTube), then a 3-up row of
+ * views-by-platform area (Instagram / TikTok / YouTube, plus Facebook
+ * whenever the window has FB views), then a 3-up row of
  * posting cadence (bars), earnings over time (area), and new-members growth
  * (area + cumulative line).
  *
@@ -144,6 +145,12 @@ export function TrendsSection({
   }));
 
   const viewsEmpty = allZero(viewsData.map((p) => p.total));
+  // FACEBOOK joins the stack/legend ONLY when the window actually has FB
+  // views (older payloads may omit the key entirely) — a zero-FB dataset
+  // renders exactly as before: three areas, three legend entries.
+  const stackedPlatforms = PLATFORM_ORDER.filter(
+    (p) => p !== "FACEBOOK" || viewsData.some((d) => (d.FACEBOOK ?? 0) > 0),
+  );
   const cadenceEmpty = allZero(cadenceData.map((p) => p.posts));
   const earningsEmpty = allZero(earningsData.map((p) => p.earnings));
   // Empty when the window saw NO reach and NO interactions — a flat 0% line
@@ -189,7 +196,7 @@ export function TrendsSection({
               margin={{ top: 8, right: 12, bottom: 0, left: 0 }}
             >
               <defs>
-                {PLATFORM_ORDER.map((p) => (
+                {stackedPlatforms.map((p) => (
                   <linearGradient
                     key={p}
                     id={`fill-${p}`}
@@ -256,7 +263,7 @@ export function TrendsSection({
                   </span>
                 )}
               />
-              {PLATFORM_ORDER.map((p) => (
+              {stackedPlatforms.map((p) => (
                 <Area
                   key={p}
                   type="monotone"

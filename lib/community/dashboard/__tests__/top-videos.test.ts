@@ -222,6 +222,18 @@ describe("aggregateTopVideos · ranking + dedup", () => {
     expect(page.total).toBe(2);
   });
 
+  it("ranks a FACEBOOK post with its own platform discriminator (icon source)", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({ id: "fb", platform: "FACEBOOK", viewCount: 5000, userId: "solo" }),
+      post({ id: "ig", platform: "INSTAGRAM", viewCount: 1000, userId: "solo" }),
+    ]);
+    const page = await aggregateTopVideos(["solo"], IDENTS, { range: "all" }, "brand-z");
+    // The FB post ranks first AND keeps platform: "FACEBOOK" — the ranked-row
+    // PlatformInline keys its icon/label off this value (no YT fall-through).
+    expect(page.videos.map((v) => v.platformPostId)).toEqual(["fb", "ig"]);
+    expect(page.videos[0].platform).toBe("FACEBOOK");
+  });
+
   it("breaks view ties stably by postedAt desc then id (deterministic for pagination)", async () => {
     mockPrisma.platformPost.findMany.mockResolvedValue([
       post({ id: "a", viewCount: 100, postedAt: new Date("2026-01-01T00:00:00Z"), userId: "solo" }),

@@ -29,6 +29,7 @@ import {
   TikTokIcon,
   InstagramIcon,
   YouTubeIcon,
+  FacebookIcon,
 } from "@/components/ui/PlatformIcon";
 import type {
   DashboardPlatform,
@@ -246,7 +247,8 @@ export function LatestPostsSection({
 /**
  * Platform icon + colored @handle, inline — the same platform-color pattern as
  * the ranked-row PlatformInline / AccountHandle chips (IG pink, TikTok cyan,
- * YT red). Falls back to the platform NAME for legacy rows with no handle.
+ * YT red, FB brand blue). Falls back to the platform NAME for legacy rows
+ * with no handle.
  */
 function PlatformHandle({
   platform,
@@ -262,7 +264,9 @@ function PlatformHandle({
       ? "TikTok"
       : platform === "INSTAGRAM"
         ? "Instagram"
-        : "YouTube";
+        : platform === "FACEBOOK"
+          ? "Facebook"
+          : "YouTube";
   if (platform === "TIKTOK") {
     return (
       <span className="inline-flex min-w-0 items-center gap-1 font-medium text-cyan-600 dark:text-cyan-400">
@@ -275,6 +279,14 @@ function PlatformHandle({
     return (
       <span className="inline-flex min-w-0 items-center gap-1 font-medium text-pink-600 dark:text-pink-400">
         <InstagramIcon className={cls} />
+        <span className="truncate">{text}</span>
+      </span>
+    );
+  }
+  if (platform === "FACEBOOK") {
+    return (
+      <span className="inline-flex min-w-0 items-center gap-1 font-medium text-[var(--chart-facebook)]">
+        <FacebookIcon className={cls} />
         <span className="truncate">{text}</span>
       </span>
     );

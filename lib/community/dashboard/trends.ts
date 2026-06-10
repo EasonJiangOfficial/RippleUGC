@@ -346,6 +346,7 @@ export function buildViewsByPlatform(
       INSTAGRAM: 0,
       TIKTOK: 0,
       YOUTUBE: 0,
+      FACEBOOK: 0,
       total: 0,
     });
   }

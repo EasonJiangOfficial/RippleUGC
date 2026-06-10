@@ -81,7 +81,7 @@ interface OverviewPostRow {
 
 /** Zeroed per-platform split (every key present so chips render 0, not gaps). */
 function emptySplit(): OverviewPlatformSplit {
-  return { INSTAGRAM: 0, TIKTOK: 0, YOUTUBE: 0 };
+  return { INSTAGRAM: 0, TIKTOK: 0, YOUTUBE: 0, FACEBOOK: 0 };
 }
 
 /** Zeroed metric for the no-members / empty-range paths. */
@@ -92,9 +92,9 @@ function emptyMetric(): OverviewMetric {
 /**
  * Roll a row set up into the videos + views metrics via the SHARED content.ts
  * builders (de-duped videos per UnifiedVideo; views = total reach). The views
- * total sums EVERY row — including platforms outside the IG/TT/YT split (e.g.
- * FACEBOOK) — matching the dashboard's total-reach convention; the chips show
- * the three split platforms.
+ * total sums EVERY row, matching the dashboard's total-reach convention; the
+ * per-platform chips now carry all four split platforms (IG/TT/YT/FB), so the
+ * headline equals the sum of its chips.
  */
 function rollupPosts(rows: readonly OverviewPostRow[]): {
   videos: OverviewMetric;
@@ -164,7 +164,7 @@ async function fetchOverviewPosts(
  * Sum CURRENT follower counts across the brand's live connected accounts —
  * a point-in-time snapshot (follower history isn't stored), so it does NOT
  * vary with the selected range. Null `followersCount` coalesces to 0; only
- * the three split platforms count toward the total so the headline always
+ * the four split platforms count toward the total so the headline always
  * equals the sum of its chips.
  */
 async function aggregateAudience(
@@ -190,7 +190,7 @@ async function aggregateAudience(
     }
   }
   return {
-    total: split.INSTAGRAM + split.TIKTOK + split.YOUTUBE,
+    total: split.INSTAGRAM + split.TIKTOK + split.YOUTUBE + split.FACEBOOK,
     byPlatform: split,
   };
 }

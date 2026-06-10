@@ -388,7 +388,7 @@ describe("GET /api/brand/dashboard · brand single-campaign band (PlatformPost-b
     const res = await GET(req());
     const body = await res.json();
     expect(body.content.platformVideos).toBeDefined();
-    expect(body.content.platformVideos).toHaveLength(3); // IG/TikTok/YouTube
+    expect(body.content.platformVideos).toHaveLength(4); // IG/TikTok/YouTube/Facebook
     expect(typeof body.content.totalVideosDeduped).toBe("number");
   });
 

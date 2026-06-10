@@ -202,6 +202,20 @@ describe("CreatorLeaderboard · handles + money-freedom + selection", () => {
     expect(cards()).toHaveLength(1);
   });
 
+  it("renders a FACEBOOK handle chip in FB blue (no YouTube fall-through)", () => {
+    const rows = [
+      entry(1, {
+        accounts: [{ platform: "FACEBOOK", username: "alice.fb" }],
+      }),
+    ];
+    render(<CreatorLeaderboard entries={rows} />);
+    const handle = screen.getByText("@alice.fb");
+    // The chip wrapper carries the FB brand-blue token, not the YT red the
+    // old 3-way switch fell through to.
+    expect(handle.parentElement?.className).toContain("chart-facebook");
+    expect(handle.parentElement?.className).not.toContain("text-red");
+  });
+
   it("renders NO money anywhere on the cards", () => {
     const { container } = render(<CreatorLeaderboard entries={TEN} />);
     expect(container.textContent).not.toContain("$");
