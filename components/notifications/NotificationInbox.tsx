@@ -231,7 +231,13 @@ export function NotificationInbox() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -8, scale: 0.96 }}
             transition={{ type: "spring", stiffness: 400, damping: 30 }}
-            className="absolute right-0 top-12 z-50 w-[380px] max-h-[480px] bg-[var(--surface)] rounded-xl border border-themed shadow-2xl overflow-hidden flex flex-col"
+            // MOBILE: the bell can sit anywhere in the header, and a 380px
+            // panel anchored to its right edge hangs off-screen (it barely
+            // fits a 375px viewport even when centered). On small screens the
+            // panel is FIXED and spans the viewport width with side margins —
+            // always fully visible regardless of the anchor — and becomes the
+            // right-anchored dropdown from sm: up.
+            className="fixed inset-x-3 top-16 z-50 max-h-[70vh] sm:absolute sm:inset-x-auto sm:right-0 sm:top-12 sm:w-[380px] sm:max-h-[480px] bg-[var(--surface)] rounded-xl border border-themed shadow-2xl overflow-hidden flex flex-col"
           >
             {/* Header */}
             <div className="flex items-center justify-between px-4 py-3 border-b border-themed">
