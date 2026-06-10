@@ -181,22 +181,40 @@ describe("approve/reject — auth + state", () => {
 });
 
 describe("reject — reason persistence", () => {
-  it("persists a trimmed reason AFTER a winning claim", async () => {
+  it("threads the trimmed reason through the dispatcher (single persistence + email path)", async () => {
     store.posts.set("p8", heldPost("p8", "brand-1"));
     const res = await reject(req({ reason: "  off-brand  " }), ctx("p8"));
     expect(res.status).toBe(200);
-    expect(rejReasonUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ rejectionReason: "off-brand" }),
+    // The reason rides INSIDE handleApprovalDecision's atomic claim now — the
+    // route never writes rejectionReason itself (no winner/loser race).
+    expect(decisionSpy).toHaveBeenCalledWith(
+      "p8",
+      null,
+      "REJECTED",
+      "brand-1",
+      expect.any(String),
+      undefined,
+      { reason: "off-brand" },
     );
+    expect(rejReasonUpdate).not.toHaveBeenCalled();
     expect(notifySpy).toHaveBeenCalledWith(
       expect.objectContaining({ type: "BRAND_REJECTED" }),
     );
   });
 
-  it("EDGE-13: empty reason ⇒ allowed, no rejectionReason write", async () => {
+  it("EDGE-13: empty reason ⇒ allowed, dispatcher receives reason: null", async () => {
     store.posts.set("p9", heldPost("p9", "brand-1"));
     const res = await reject(req({ reason: "   " }), ctx("p9"));
     expect(res.status).toBe(200);
+    expect(decisionSpy).toHaveBeenCalledWith(
+      "p9",
+      null,
+      "REJECTED",
+      "brand-1",
+      expect.any(String),
+      undefined,
+      { reason: null },
+    );
     expect(rejReasonUpdate).not.toHaveBeenCalled();
   });
 });

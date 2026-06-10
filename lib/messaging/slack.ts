@@ -18,6 +18,14 @@
 import { createHmac, timingSafeEqual } from "crypto";
 import type { ApprovalPostInfo } from "./discord";
 import { slackApiRequest } from "./http";
+import {
+  buildSlackRejectModalMetadata,
+  MAX_REJECT_REASON_LENGTH,
+  SLACK_REJECT_MODAL_CALLBACK_ID,
+  SLACK_REJECT_REASON_ACTION_ID,
+  SLACK_REJECT_REASON_BLOCK_ID,
+  type SlackRejectModalMeta,
+} from "./decision";
 
 export type { ApprovalPostInfo };
 
@@ -175,8 +183,13 @@ export async function updateApprovalMessage(
   messageTs: string,
   status: "APPROVED" | "REJECTED",
   decidedByName: string,
+  reason?: string | null,
 ): Promise<void> {
   const label = status === "APPROVED" ? "✅ *Approved*" : "🛑 *Rejected*";
+  const reasonQuote =
+    status === "REJECTED" && reason
+      ? `\n${reason.split("\n").map((line) => `> ${line}`).join("\n")}`
+      : "";
   await slackApiRequest<{ ok: boolean; error?: string }>(
     `${SLACK_API}/chat.update`,
     {
@@ -191,10 +204,72 @@ export async function updateApprovalMessage(
             type: "section",
             text: {
               type: "mrkdwn",
-              text: clamp(`${label} by ${decidedByName}`, 3000),
+              text: clamp(`${label} by ${decidedByName}${reasonQuote}`, 3000),
             },
           },
         ],
+      }),
+    },
+  );
+}
+
+/**
+ * Open the reject-reason modal (views.open) in response to a Reject button
+ * click. Must run within ~3 s of the interaction — Slack expires the
+ * trigger_id after 3 seconds. The view round-trips `{ postId, channelId }`
+ * through `private_metadata` (the channel-binding key — view_submission
+ * payloads carry no channel), and the (optional) reason comes back under
+ * `view.state.values[REJECT_REASON_BLOCK][reason].value`.
+ *
+ * Throws (SlackConfigError / MessagingApiError) on any failure — the caller
+ * falls back to an immediate reasonless rejection so a Reject click never
+ * silently does nothing.
+ */
+export async function openRejectReasonModal(
+  botToken: string,
+  triggerId: string,
+  metadata: SlackRejectModalMeta,
+): Promise<void> {
+  if (typeof triggerId !== "string" || triggerId.trim().length === 0) {
+    throw new SlackConfigError("views.open requires a trigger_id");
+  }
+  await slackApiRequest<{ ok: boolean; error?: string }>(
+    `${SLACK_API}/views.open`,
+    {
+      method: "POST",
+      headers: { ...botAuth(botToken), "Content-Type": "application/json; charset=utf-8" },
+      body: JSON.stringify({
+        trigger_id: triggerId,
+        view: {
+          type: "modal",
+          callback_id: SLACK_REJECT_MODAL_CALLBACK_ID,
+          private_metadata: buildSlackRejectModalMetadata(metadata),
+          // Slack limits: title/submit/close ≤ 24 chars.
+          title: { type: "plain_text", text: "Reject post" },
+          submit: { type: "plain_text", text: "Reject" },
+          close: { type: "plain_text", text: "Cancel" },
+          blocks: [
+            {
+              type: "input",
+              block_id: SLACK_REJECT_REASON_BLOCK_ID,
+              optional: true,
+              label: {
+                type: "plain_text",
+                text: "Why is this being rejected? (sent to the creator)",
+              },
+              element: {
+                type: "plain_text_input",
+                action_id: SLACK_REJECT_REASON_ACTION_ID,
+                multiline: true,
+                max_length: MAX_REJECT_REASON_LENGTH,
+                placeholder: {
+                  type: "plain_text",
+                  text: "e.g. Please re-shoot in landscape and add the brand hashtag.",
+                },
+              },
+            },
+          ],
+        },
       }),
     },
   );

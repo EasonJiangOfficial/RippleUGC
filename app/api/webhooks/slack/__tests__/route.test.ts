@@ -2,16 +2,21 @@
  * Slack webhook route tests.
  *
  * Uses the REAL HMAC verifier (computing a genuine v0= signature) so a tampered
- * signature genuinely 401s. handleApprovalDecision is mocked to assert it's
- * called with (postId, "SLACK", decision, decidedBy, decidedByName).
+ * signature genuinely 401s — on block_actions AND view_submission payloads
+ * alike. handleApprovalDecision + openSlackRejectModal are mocked to assert
+ * the reject-button → modal flow, the views.open-failure fallback (reasonless
+ * rejection), and the view_submission decision (reason + private_metadata
+ * channel binding).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createHmac } from "crypto";
 import { NextRequest } from "next/server";
 
 const handleApprovalDecision = vi.fn();
+const openSlackRejectModal = vi.fn();
 vi.mock("@/lib/messaging", () => ({
   handleApprovalDecision: (...args: unknown[]) => handleApprovalDecision(...args),
+  openSlackRejectModal: (...args: unknown[]) => openSlackRejectModal(...args),
 }));
 
 import { POST } from "../route";
@@ -51,12 +56,51 @@ function blockActionsBody(
     channel: { id: "C-CREATOR-A" },
     team: { id: "T-WS-1" },
   },
+  triggerId = "trig-123",
 ): string {
   const payload = {
     type: "block_actions",
     user,
+    trigger_id: triggerId,
     actions: [{ action_id: actionId, value: actionId.split(":")[1] }],
     ...origin,
+  };
+  return new URLSearchParams({ payload: JSON.stringify(payload) }).toString();
+}
+
+/** A view_submission payload for the reject-reason modal. */
+function viewSubmissionBody(opts: {
+  postId?: string;
+  channelId?: string;
+  reason?: string;
+  callbackId?: string;
+  privateMetadata?: string;
+  user?: { id: string; name?: string; username?: string };
+}): string {
+  const metadata =
+    opts.privateMetadata ??
+    JSON.stringify({
+      postId: opts.postId ?? "post-8",
+      ...(opts.channelId ? { channelId: opts.channelId } : {}),
+    });
+  const payload = {
+    type: "view_submission",
+    user: opts.user ?? { id: "U2", name: "bob" },
+    team: { id: "T-WS-1" },
+    view: {
+      callback_id: opts.callbackId ?? "reject_post_modal",
+      private_metadata: metadata,
+      state: {
+        values: {
+          reject_reason_block: {
+            reason: {
+              type: "plain_text_input",
+              value: opts.reason ?? null,
+            },
+          },
+        },
+      },
+    },
   };
   return new URLSearchParams({ payload: JSON.stringify(payload) }).toString();
 }
@@ -65,6 +109,7 @@ describe("POST /api/webhooks/slack", () => {
   beforeEach(() => {
     process.env.SLACK_SIGNING_SECRET = SIGNING_SECRET;
     handleApprovalDecision.mockReset();
+    openSlackRejectModal.mockReset();
   });
   afterEach(() => {
     delete process.env.SLACK_SIGNING_SECRET;
@@ -84,6 +129,8 @@ describe("POST /api/webhooks/slack", () => {
       "alice",
       { channelId: "C-CREATOR-A", teamId: "T-WS-1" },
     );
+    // Approve NEVER opens a modal — one-click stays one-click.
+    expect(openSlackRejectModal).not.toHaveBeenCalled();
   });
 
   it("forwards the action's channel/workspace even when it is the WRONG channel (dispatcher enforces)", async () => {
@@ -107,19 +154,6 @@ describe("POST /api/webhooks/slack", () => {
       "U9",
       "mallory",
       { channelId: "C-WRONG", teamId: "T-OTHER" },
-    );
-  });
-
-  it("reject button → REJECTED decision is forwarded", async () => {
-    handleApprovalDecision.mockResolvedValueOnce({ success: true });
-    await POST(slackRequest(blockActionsBody("reject_post:post-8", { id: "U2", name: "bob" })));
-    expect(handleApprovalDecision).toHaveBeenCalledWith(
-      "post-8",
-      "SLACK",
-      "REJECTED",
-      "U2",
-      "bob",
-      { channelId: "C-CREATOR-A", teamId: "T-WS-1" },
     );
   });
 
@@ -169,5 +203,147 @@ describe("POST /api/webhooks/slack", () => {
     });
     const res = await POST(slackRequest(blockActionsBody("approve_post:post-7")));
     expect(res.status).toBe(200);
+  });
+
+  // ─── Reject button → reason modal ─────────────────────────────────────────
+
+  describe("reject button → views.open modal", () => {
+    it("opens the modal with the button's trigger_id + origin channel; NO immediate decision", async () => {
+      openSlackRejectModal.mockResolvedValueOnce({ opened: true });
+      const res = await POST(
+        slackRequest(blockActionsBody("reject_post:post-8", { id: "U2", name: "bob" })),
+      );
+      expect(res.status).toBe(200);
+      expect(openSlackRejectModal).toHaveBeenCalledTimes(1);
+      expect(openSlackRejectModal).toHaveBeenCalledWith(
+        "post-8",
+        "trig-123",
+        "C-CREATOR-A",
+      );
+      // Decision deferred to the view_submission.
+      expect(handleApprovalDecision).not.toHaveBeenCalled();
+    });
+
+    it("FALLBACK: views.open failure → immediate reasonless rejection (a click never silently does nothing)", async () => {
+      openSlackRejectModal.mockResolvedValueOnce({
+        opened: false,
+        error: "trigger_id expired",
+      });
+      handleApprovalDecision.mockResolvedValueOnce({ success: true });
+      const res = await POST(
+        slackRequest(blockActionsBody("reject_post:post-8", { id: "U2", name: "bob" })),
+      );
+      expect(res.status).toBe(200);
+      // The pre-modal behavior, verbatim: REJECTED with the origin binding and
+      // NO reason opts (reasonless).
+      expect(handleApprovalDecision).toHaveBeenCalledWith(
+        "post-8",
+        "SLACK",
+        "REJECTED",
+        "U2",
+        "bob",
+        { channelId: "C-CREATOR-A", teamId: "T-WS-1" },
+      );
+    });
+  });
+
+  // ─── view_submission (modal submit) ───────────────────────────────────────
+
+  describe("reject-modal view_submission", () => {
+    it("records the decision WITH reason; binding channel comes from private_metadata; closes the modal with an EMPTY 200", async () => {
+      handleApprovalDecision.mockResolvedValueOnce({ success: true });
+      const res = await POST(
+        slackRequest(
+          viewSubmissionBody({
+            postId: "post-8",
+            channelId: "C-CREATOR-A",
+            reason: "  Wrong aspect ratio  ",
+          }),
+        ),
+      );
+      expect(res.status).toBe(200);
+      // Empty body ⇒ Slack closes the submitted view.
+      expect(await res.text()).toBe("");
+
+      expect(handleApprovalDecision).toHaveBeenCalledTimes(1);
+      expect(handleApprovalDecision).toHaveBeenCalledWith(
+        "post-8",
+        "SLACK",
+        "REJECTED",
+        "U2",
+        "bob",
+        { channelId: "C-CREATOR-A", teamId: "T-WS-1" },
+        { reason: "Wrong aspect ratio" },
+      );
+    });
+
+    it("empty reason → decision proceeds with reason null", async () => {
+      handleApprovalDecision.mockResolvedValueOnce({ success: true });
+      const res = await POST(
+        slackRequest(viewSubmissionBody({ postId: "post-8", channelId: "C-CREATOR-A" })),
+      );
+      expect(res.status).toBe(200);
+      expect(handleApprovalDecision).toHaveBeenCalledWith(
+        "post-8",
+        "SLACK",
+        "REJECTED",
+        "U2",
+        "bob",
+        { channelId: "C-CREATOR-A", teamId: "T-WS-1" },
+        { reason: null },
+      );
+    });
+
+    it("401s a tampered signature on view_submission (never decides)", async () => {
+      const res = await POST(
+        slackRequest(viewSubmissionBody({ postId: "post-8", reason: "evil" }), {
+          badSig: true,
+        }),
+      );
+      expect(res.status).toBe(401);
+      expect(handleApprovalDecision).not.toHaveBeenCalled();
+    });
+
+    it("invalid private_metadata → ignored (200, no decision)", async () => {
+      const res = await POST(
+        slackRequest(viewSubmissionBody({ privateMetadata: "not-json" })),
+      );
+      expect(res.status).toBe(200);
+      expect(handleApprovalDecision).not.toHaveBeenCalled();
+    });
+
+    it("foreign callback_id → plain ack, no decision", async () => {
+      const res = await POST(
+        slackRequest(viewSubmissionBody({ callbackId: "some_other_modal" })),
+      );
+      expect(res.status).toBe(200);
+      expect(handleApprovalDecision).not.toHaveBeenCalled();
+    });
+
+    it("already-decided post → still 200 (modal closes), refusal logged, exactly one attempt", async () => {
+      handleApprovalDecision.mockResolvedValueOnce({
+        success: false,
+        error: "Post is already REJECTED",
+      });
+      const res = await POST(
+        slackRequest(viewSubmissionBody({ postId: "post-8", channelId: "C-CREATOR-A", reason: "late" })),
+      );
+      expect(res.status).toBe(200);
+      expect(handleApprovalDecision).toHaveBeenCalledTimes(1);
+    });
+
+    it("metadata WITHOUT a channel → binding channel undefined (not channel-bound, matching the button parity)", async () => {
+      handleApprovalDecision.mockResolvedValueOnce({ success: true });
+      await POST(slackRequest(viewSubmissionBody({ postId: "post-8", reason: "r" })));
+      expect(handleApprovalDecision).toHaveBeenCalledWith(
+        "post-8",
+        "SLACK",
+        "REJECTED",
+        "U2",
+        "bob",
+        { channelId: undefined, teamId: "T-WS-1" },
+        { reason: "r" },
+      );
+    });
   });
 });

@@ -2,9 +2,11 @@
  * Discord webhook route tests.
  *
  * Uses the REAL Ed25519 verifier (minting a keypair) so a tampered signature
- * genuinely 401s. handleApprovalDecision is mocked to assert it's called with
- * (postId, "DISCORD", decision, decidedBy, decidedByName) and to drive the
- * approve / already-decided branches.
+ * genuinely 401s — on BUTTON (type 3) and MODAL_SUBMIT (type 5) interactions
+ * alike. handleApprovalDecision is mocked to assert it's called with
+ * (postId, "DISCORD", decision, decidedBy, decidedByName, origin, opts) and to
+ * drive the approve / already-decided / channel-mismatch branches. prisma is
+ * mocked for the reject-button status pre-check (modal vs "already decided").
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { generateKeyPairSync, sign } from "crypto";
@@ -13,6 +15,15 @@ import { NextRequest } from "next/server";
 const handleApprovalDecision = vi.fn();
 vi.mock("@/lib/messaging", () => ({
   handleApprovalDecision: (...args: unknown[]) => handleApprovalDecision(...args),
+}));
+
+const postFindUnique = vi.fn();
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    scheduledPost: {
+      findUnique: (...args: unknown[]) => postFindUnique(...args),
+    },
+  },
 }));
 
 import { POST } from "../route";
@@ -39,10 +50,31 @@ function signedRequest(body: string, opts?: { badSig?: boolean }): NextRequest {
   });
 }
 
+/** A MODAL_SUBMIT (type 5) body with a Label-wrapped reason input. */
+function modalSubmitBody(
+  postId: string,
+  reason: string | undefined,
+  opts?: { layout?: "label" | "actionRow"; channelId?: string },
+): string {
+  const input = { type: 4, custom_id: "reason", ...(reason !== undefined ? { value: reason } : {}) };
+  const components =
+    opts?.layout === "actionRow"
+      ? [{ type: 1, components: [input] }]
+      : [{ type: 18, component: input }];
+  return JSON.stringify({
+    type: 5,
+    data: { custom_id: `reject_modal:${postId}`, components },
+    member: { user: { id: "u-2", username: "bob" } },
+    channel_id: opts?.channelId ?? "chan-A",
+    guild_id: "guild-1",
+  });
+}
+
 describe("POST /api/webhooks/discord", () => {
   beforeEach(() => {
     process.env.DISCORD_PUBLIC_KEY = PUBLIC_KEY_HEX;
     handleApprovalDecision.mockReset();
+    postFindUnique.mockReset();
   });
   afterEach(() => {
     delete process.env.DISCORD_PUBLIC_KEY;
@@ -126,28 +158,6 @@ describe("POST /api/webhooks/discord", () => {
     expect(json.data.content).toMatch(/mismatch/i);
   });
 
-  it("reject button → REJECTED decision is forwarded", async () => {
-    handleApprovalDecision.mockResolvedValueOnce({ success: true });
-    const body = JSON.stringify({
-      type: 3,
-      data: { custom_id: "reject:post-99" },
-      member: { user: { id: "u-2", username: "bob" } },
-      channel_id: "chan-A",
-      guild_id: "guild-1",
-    });
-    const res = await POST(signedRequest(body));
-    expect(handleApprovalDecision).toHaveBeenCalledWith(
-      "post-99",
-      "DISCORD",
-      "REJECTED",
-      "u-2",
-      "bob",
-      { channelId: "chan-A", guildId: "guild-1" },
-    );
-    const json = await res.json();
-    expect(json.type).toBe(7);
-  });
-
   it("already-decided → ephemeral notice (flag 64), not an UPDATE_MESSAGE", async () => {
     handleApprovalDecision.mockResolvedValueOnce({
       success: false,
@@ -170,5 +180,221 @@ describe("POST /api/webhooks/discord", () => {
     const res = await POST(signedRequest(body));
     expect(res.status).toBe(200);
     expect(handleApprovalDecision).not.toHaveBeenCalled();
+  });
+
+  // ─── Reject button → reason modal ─────────────────────────────────────────
+
+  describe("reject button (type 3) → reason modal (type 9)", () => {
+    it("responds with the full MODAL payload and records NO decision", async () => {
+      postFindUnique.mockResolvedValueOnce({ status: "PENDING_APPROVAL" });
+      const body = JSON.stringify({
+        type: 3,
+        data: { custom_id: "reject:post-99" },
+        member: { user: { id: "u-2", username: "bob" } },
+        channel_id: "chan-A",
+        guild_id: "guild-1",
+      });
+      const res = await POST(signedRequest(body));
+      expect(res.status).toBe(200);
+
+      const json = await res.json();
+      // Response type 9 = MODAL (verified against current Discord docs).
+      expect(json.type).toBe(9);
+      expect(json.data.custom_id).toBe("reject_modal:post-99");
+      expect(json.data.title).toBe("Reject post");
+      // One Label-wrapped (type 18) optional paragraph text input (type 4,
+      // style 2) with custom_id `reason`, max 1000 chars.
+      expect(json.data.components).toHaveLength(1);
+      const label = json.data.components[0];
+      expect(label.type).toBe(18);
+      expect(label.label).toBeTruthy();
+      expect(label.label.length).toBeLessThanOrEqual(45);
+      const input = label.component;
+      expect(input).toMatchObject({
+        type: 4,
+        custom_id: "reason",
+        style: 2,
+        required: false,
+        max_length: 1000,
+      });
+
+      // The decision happens on MODAL_SUBMIT, never on the button click.
+      expect(handleApprovalDecision).not.toHaveBeenCalled();
+    });
+
+    it("already-decided post → ephemeral 'already' notice, NO modal, NO decision", async () => {
+      postFindUnique.mockResolvedValueOnce({ status: "REJECTED" });
+      const body = JSON.stringify({
+        type: 3,
+        data: { custom_id: "reject:post-99" },
+        member: { user: { id: "u-2", username: "bob" } },
+        channel_id: "chan-A",
+      });
+      const res = await POST(signedRequest(body));
+      const json = await res.json();
+      expect(json.type).toBe(4);
+      expect(json.data.flags).toBe(64);
+      expect(json.data.content).toMatch(/already REJECTED/);
+      expect(handleApprovalDecision).not.toHaveBeenCalled();
+    });
+
+    it("missing post → ephemeral notice, NO modal", async () => {
+      postFindUnique.mockResolvedValueOnce(null);
+      const body = JSON.stringify({
+        type: 3,
+        data: { custom_id: "reject:ghost" },
+        member: { user: { id: "u-2", username: "bob" } },
+      });
+      const res = await POST(signedRequest(body));
+      const json = await res.json();
+      expect(json.type).toBe(4);
+      expect(json.data.flags).toBe(64);
+      expect(handleApprovalDecision).not.toHaveBeenCalled();
+    });
+  });
+
+  // ─── Modal submit (type 5) ────────────────────────────────────────────────
+
+  describe("reject-reason modal submit (type 5)", () => {
+    it("records the REJECTED decision WITH the reason + origin, responds UPDATE_MESSAGE quoting the reason", async () => {
+      handleApprovalDecision.mockResolvedValueOnce({ success: true });
+      const res = await POST(signedRequest(modalSubmitBody("post-99", "Too dark,\nplease re-shoot")));
+      expect(res.status).toBe(200);
+
+      expect(handleApprovalDecision).toHaveBeenCalledTimes(1);
+      expect(handleApprovalDecision).toHaveBeenCalledWith(
+        "post-99",
+        "DISCORD",
+        "REJECTED",
+        "u-2",
+        "bob",
+        { channelId: "chan-A", guildId: "guild-1" },
+        { reason: "Too dark,\nplease re-shoot" },
+      );
+
+      const json = await res.json();
+      expect(json.type).toBe(7); // UPDATE_MESSAGE — buttons cleared in place
+      expect(json.data.components).toEqual([]);
+      const embed = json.data.embeds[0];
+      expect(embed.title).toBe("Rejected");
+      // The reason is block-quoted (every line `> `-prefixed) in the embed.
+      expect(embed.description).toContain("> Too dark,");
+      expect(embed.description).toContain("> please re-shoot");
+      expect(embed.description).toContain("bob");
+    });
+
+    it("supports the legacy Action-Row component layout too", async () => {
+      handleApprovalDecision.mockResolvedValueOnce({ success: true });
+      await POST(
+        signedRequest(modalSubmitBody("post-7", "old layout", { layout: "actionRow" })),
+      );
+      expect(handleApprovalDecision).toHaveBeenCalledWith(
+        "post-7",
+        "DISCORD",
+        "REJECTED",
+        "u-2",
+        "bob",
+        expect.anything(),
+        { reason: "old layout" },
+      );
+    });
+
+    it("empty reason → decision proceeds with reason null", async () => {
+      handleApprovalDecision.mockResolvedValueOnce({ success: true });
+      const res = await POST(signedRequest(modalSubmitBody("post-99", "   ")));
+      expect(res.status).toBe(200);
+      expect(handleApprovalDecision).toHaveBeenCalledWith(
+        "post-99",
+        "DISCORD",
+        "REJECTED",
+        "u-2",
+        "bob",
+        { channelId: "chan-A", guildId: "guild-1" },
+        { reason: null },
+      );
+      const json = await res.json();
+      expect(json.type).toBe(7);
+      expect(json.data.embeds[0].description).not.toContain(">");
+    });
+
+    it("missing input entirely → reason null (no crash on a sparse payload)", async () => {
+      handleApprovalDecision.mockResolvedValueOnce({ success: true });
+      const body = JSON.stringify({
+        type: 5,
+        data: { custom_id: "reject_modal:post-99" },
+        member: { user: { id: "u-2", username: "bob" } },
+        channel_id: "chan-A",
+      });
+      const res = await POST(signedRequest(body));
+      expect(res.status).toBe(200);
+      expect(handleApprovalDecision).toHaveBeenCalledWith(
+        "post-99",
+        "DISCORD",
+        "REJECTED",
+        "u-2",
+        "bob",
+        { channelId: "chan-A", guildId: undefined },
+        { reason: null },
+      );
+    });
+
+    it("401s a tampered signature on type 5 exactly like type 3 (never decides)", async () => {
+      const res = await POST(
+        signedRequest(modalSubmitBody("post-99", "evil"), { badSig: true }),
+      );
+      expect(res.status).toBe(401);
+      expect(handleApprovalDecision).not.toHaveBeenCalled();
+    });
+
+    it("channel-binding enforced on the modal-submit path: wrong channel → ephemeral refusal, post untouched", async () => {
+      // The dispatcher (real implementation, covered by its own suite) refuses
+      // a wrong-channel origin; here we assert the route THREADS the modal's
+      // channel and surfaces the refusal without an UPDATE_MESSAGE.
+      handleApprovalDecision.mockResolvedValueOnce({
+        success: false,
+        error: "Approval channel mismatch — this decision is not authorized for this post.",
+      });
+      const res = await POST(
+        signedRequest(modalSubmitBody("post-99", "nope", { channelId: "wrong-chan" })),
+      );
+      const json = await res.json();
+      expect(handleApprovalDecision).toHaveBeenCalledWith(
+        "post-99",
+        "DISCORD",
+        "REJECTED",
+        "u-2",
+        "bob",
+        { channelId: "wrong-chan", guildId: "guild-1" },
+        { reason: "nope" },
+      );
+      expect(json.type).toBe(4); // ephemeral, NOT an UPDATE_MESSAGE
+      expect(json.data.flags).toBe(64);
+      expect(json.data.content).toMatch(/mismatch/i);
+    });
+
+    it("modal submit for an already-decided post → graceful ephemeral notice", async () => {
+      handleApprovalDecision.mockResolvedValueOnce({
+        success: false,
+        error: "Post is already REJECTED",
+      });
+      const res = await POST(signedRequest(modalSubmitBody("post-99", "late")));
+      const json = await res.json();
+      expect(json.type).toBe(4);
+      expect(json.data.flags).toBe(64);
+      expect(json.data.content).toContain("already");
+      // Exactly one (refused) attempt — no double decision, no second email
+      // (emails are enqueued by the dispatcher's atomic-claim WINNER only).
+      expect(handleApprovalDecision).toHaveBeenCalledTimes(1);
+    });
+
+    it("unrecognized modal custom_id → ephemeral ack, no decision", async () => {
+      const body = JSON.stringify({
+        type: 5,
+        data: { custom_id: "other_modal:post-1", components: [] },
+      });
+      const res = await POST(signedRequest(body));
+      expect(res.status).toBe(200);
+      expect(handleApprovalDecision).not.toHaveBeenCalled();
+    });
   });
 });
