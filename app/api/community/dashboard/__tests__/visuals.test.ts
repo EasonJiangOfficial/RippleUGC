@@ -433,15 +433,17 @@ describe("GET /api/community/dashboard · 16 visuals (populated)", () => {
     expect(res.status).toBe(200);
 
     // All-time, de-duped: Alice uv1 (one video) + her 2k YT standalone + Bob's
-    // 500 IG = 3 videos. Earnings now use the CURRENT campaign rate across ALL
-    // posts (no snapshot): Alice 2 videos × $200 = $400; Bob 1 video × $50 = $50
-    // → $450 total. (Same headline, but now counts every synced post.)
+    // 500 IG = 3 videos. Earnings are SNAPSHOT-FIRST (canonical pay path, PR
+    // #280): Alice uv1 pays its $300 snapshot once (IG winner) + her YT pays
+    // its $150 snapshot; Bob's row has NO snapshot so it falls back to his
+    // CURRENT $50 campaign rate
+    // → $500 total — the same number the creators' own dashboards show.
     expect(body.hero.totalMembers).toBe(2);
     expect(body.hero.totalVideos).toBe(3);
     // Total cross-platform reach (sum of every post): 10k IG + 4k TT (uv1) +
     // 2k YT + 500 Bob = 16,500. De-duped video COUNT stays 3; pay stays once.
     expect(body.hero.totalViews).toBe(16_500);
-    expect(body.hero.totalEarnings).toBe(450);
+    expect(body.hero.totalEarnings).toBe(500);
 
     // Members delta: Alice joined in the last 30d, Bob long ago.
     expect(body.hero.deltas.members).toMatchObject({

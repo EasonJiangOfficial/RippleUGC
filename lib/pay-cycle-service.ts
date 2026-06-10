@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { Prisma, type PayCycle } from "@prisma/client";
 import { addWeeks } from "date-fns";
-import { toNum } from "@/lib/money";
+import { toNum, toNumOrNull } from "@/lib/money";
 import {
   resolveRowRate,
   computeAggregatePay,
@@ -9,6 +9,7 @@ import {
   type FallbackRate,
   type AggregateVideoInput,
 } from "@/lib/pay-aggregate";
+import { sanitizeCpmTiers, type CpmTier } from "@/lib/pay-cpm";
 
 export async function createPayCycle(params: {
   campaignId: string;
@@ -39,6 +40,10 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
           basePayMinViews: true,
           viewBonuses: true,
           viewBonusMode: true,
+          cpmRate: true,
+          cpmViewUnit: true,
+          cpmCapViews: true,
+          cpmTiers: true,
         },
       },
     },
@@ -48,15 +53,23 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
 
   // Campaign is used as a FALLBACK only — for legacy ScheduledPosts whose
   // PostTargets have no linked PlatformPost (and thus no snapshot). Each
-  // post / target normally carries its own snapshot from sync time.
+  // post / target normally carries its own snapshot from sync time —
+  // including the override-resolved values for creators with a
+  // CreatorPaymentOverride (resolved at SNAPSHOT time, never here).
   const { campaign } = payCycle;
-  // campaign.paymentPerVideo is a Decimal column — collapse to a plain number
-  // for the per-video rate (a single rate; accumulation below uses Decimal).
+  // campaign.paymentPerVideo / cpmRate are Decimal columns — collapse to
+  // plain numbers for the per-video rate (a single rate; accumulation below
+  // uses Decimal). Defensive ?? on the cpm fields keeps legacy/partial
+  // campaign shapes (tests, old fixtures) at "no CPM" instead of NaN.
   const fallbackRate: FallbackRate = {
     paymentPerVideo: toNum(campaign.paymentPerVideo),
     basePayMinViews: campaign.basePayMinViews,
     viewBonuses: (campaign.viewBonuses as ViewBonus[] | null) ?? [],
     viewBonusMode: campaign.viewBonusMode,
+    cpmRatePerUnit: toNumOrNull(campaign.cpmRate ?? null),
+    cpmViewUnit: campaign.cpmViewUnit ?? 1000,
+    cpmCapViews: campaign.cpmCapViews ?? null,
+    cpmTiers: sanitizeCpmTiers((campaign.cpmTiers as CpmTier[] | null) ?? null),
   };
 
   const posts = await prisma.scheduledPost.findMany({
@@ -130,6 +143,10 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
           basePayMinViewsSnapshot: true,
           viewBonusesSnapshot: true,
           viewBonusModeSnapshot: true,
+          cpmRateSnapshot: true,
+          cpmViewUnitSnapshot: true,
+          cpmCapViewsSnapshot: true,
+          cpmTiersSnapshot: true,
           manualEarningsOverride: true,
           // The cross-platform matcher links the same video's platform posts
           // under one unifiedVideoId. We group by it below so a video posted
@@ -250,6 +267,10 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
     const { videoCount, totalViews } = agg;
     const basePay = agg.basePay;
     const bonusPay = agg.bonusPay;
+    // CPM earnings are their own entry line (never folded into basePay /
+    // bonusPay); totalPay = base/bonus combination + cpmPay + overrides —
+    // see lib/pay-aggregate.ts for the REPLACE/ADD interaction.
+    const cpmPay = agg.cpmPay;
     const totalPay = agg.totalPay;
 
     await prisma.payCycleEntry.upsert({
@@ -259,6 +280,7 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
         totalViews,
         basePay,
         bonusPay,
+        cpmPay,
         totalPay,
       },
       create: {
@@ -268,6 +290,7 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
         totalViews,
         basePay,
         bonusPay,
+        cpmPay,
         totalPay,
       },
     });

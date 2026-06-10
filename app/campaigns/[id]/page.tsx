@@ -42,6 +42,7 @@ import {
   calcPay,
   viewsByPlatform,
   type ViewBonusTier,
+  type CpmTier,
 } from "@/lib/campaign-earnings";
 import {
   sortVideosByMostRecentMatch,
@@ -131,6 +132,11 @@ interface Campaign {
   basePayMinViews: number;
   viewBonuses: ViewBonusTier[] | null;
   viewBonusMode: string;
+  // CPM component — composable with base pay + bonuses (lib/pay-cpm.ts).
+  cpmRate: number | null;
+  cpmViewUnit: number;
+  cpmCapViews: number | null;
+  cpmTiers: CpmTier[] | null;
   defaultHashtags: string | null;
   notes: string | null;
   dailyVideos: number;
@@ -424,6 +430,10 @@ export default function CampaignDetailPage() {
   const [draftMinViews, setDraftMinViews] = useState("");
   const [draftTiers, setDraftTiers] = useState<ViewBonusTier[]>([]);
   const [draftBonusMode, setDraftBonusMode] = useState("REPLACE");
+  const [draftCpmRate, setDraftCpmRate] = useState("");
+  const [draftCpmViewUnit, setDraftCpmViewUnit] = useState("1000");
+  const [draftCpmCap, setDraftCpmCap] = useState("");
+  const [draftCpmTiers, setDraftCpmTiers] = useState<CpmTier[]>([]);
   const [savingRevenue, setSavingRevenue] = useState(false);
 
   // Plan status — used to gate Pro-only features
@@ -917,6 +927,10 @@ export default function CampaignDetailPage() {
         setDraftMinViews(String(data.basePayMinViews || ""));
         setDraftTiers(data.viewBonuses ?? []);
         setDraftBonusMode(data.viewBonusMode ?? "REPLACE");
+        setDraftCpmRate(String(data.cpmRate ?? ""));
+        setDraftCpmViewUnit(String(data.cpmViewUnit ?? 1000));
+        setDraftCpmCap(String(data.cpmCapViews ?? ""));
+        setDraftCpmTiers(data.cpmTiers ?? []);
         setDraftHashtags(data.defaultHashtags ?? "");
         setDraftDailyVideos(data.dailyVideos ?? 1);
       } else {
@@ -1175,11 +1189,19 @@ export default function CampaignDetailPage() {
     try {
       const payment = parseFloat(draftPayment);
       const minViews = parseInt(draftMinViews, 10);
+      const cpmRate = parseFloat(draftCpmRate);
+      const cpmViewUnit = parseInt(draftCpmViewUnit, 10);
+      const cpmCap = parseInt(draftCpmCap, 10);
       const body: Record<string, any> = {
         paymentPerVideo: isNaN(payment) ? null : payment,
         basePayMinViews: isNaN(minViews) ? 0 : minViews,
         viewBonuses: draftTiers.filter((t) => t.views > 0 || t.bonus > 0),
         viewBonusMode: draftBonusMode,
+        cpmRate: isNaN(cpmRate) ? null : cpmRate,
+        cpmViewUnit: isNaN(cpmViewUnit) || cpmViewUnit < 1 ? 1000 : cpmViewUnit,
+        cpmCapViews: isNaN(cpmCap) ? null : cpmCap,
+        // A threshold of 0 is not a valid tier — drop unfinished rows.
+        cpmTiers: draftCpmTiers.filter((t) => t.views > 0),
       };
       const res = await fetch(`/api/campaigns/${id}`, {
         method: "PATCH",
@@ -1188,7 +1210,7 @@ export default function CampaignDetailPage() {
       });
       if (res.ok) {
         const updated = await res.json();
-        setCampaign((prev) => prev ? { ...prev, paymentPerVideo: updated.paymentPerVideo, basePayMinViews: updated.basePayMinViews, viewBonuses: updated.viewBonuses, viewBonusMode: updated.viewBonusMode } : prev);
+        setCampaign((prev) => prev ? { ...prev, paymentPerVideo: updated.paymentPerVideo, basePayMinViews: updated.basePayMinViews, viewBonuses: updated.viewBonuses, viewBonusMode: updated.viewBonusMode, cpmRate: updated.cpmRate, cpmViewUnit: updated.cpmViewUnit, cpmCapViews: updated.cpmCapViews, cpmTiers: updated.cpmTiers } : prev);
         setEditingRevenue(false);
         toast.success("Revenue settings saved");
       } else {
@@ -1248,18 +1270,39 @@ export default function CampaignDetailPage() {
   const payPerVideo = campaign?.paymentPerVideo ?? 0;
   const bonusTiers = (campaign?.viewBonuses ?? []) as ViewBonusTier[];
   const bonusMode = campaign?.viewBonusMode === "ADD" ? "ADD" : "REPLACE";
+  const cpmRateVal = campaign?.cpmRate ?? null;
+  const cpmViewUnitVal = campaign?.cpmViewUnit ?? 1000;
+  const cpmCapViewsVal = campaign?.cpmCapViews ?? null;
+  const cpmTiersVal = useMemo(
+    () => (campaign?.cpmTiers ?? []) as CpmTier[],
+    [campaign?.cpmTiers],
+  );
+  const hasCpm =
+    (cpmRateVal !== null && cpmRateVal > 0) || cpmTiersVal.length > 0;
   const revenueByVideo = useMemo(() => {
     return campaignVideos.map((video) => {
       // Sum views per platform across all members (Instagram / TikTok /
       // YouTube). calcPay tier-matches on the best single-platform total,
       // so every connected platform must be represented here.
       const perPlatformViews = Object.values(viewsByPlatform(video.posts));
-      const { pay, tier } = calcPay(perPlatformViews, payPerVideo, bonusTiers, bonusMode, campaign?.basePayMinViews ?? 0);
-      return { video, perPlatformViews, totalViews: video.totalViews, pay, total: pay, tier };
+      const { pay, tier, cpmPay } = calcPay(
+        perPlatformViews,
+        payPerVideo,
+        bonusTiers,
+        bonusMode,
+        campaign?.basePayMinViews ?? 0,
+        {
+          cpmRate: cpmRateVal,
+          cpmViewUnit: cpmViewUnitVal,
+          cpmCapViews: cpmCapViewsVal,
+          cpmTiers: cpmTiersVal,
+        },
+      );
+      return { video, perPlatformViews, totalViews: video.totalViews, pay, total: pay, tier, cpmPay };
     });
     // basePayMinViews must be a dependency — calcPay gates base pay on it, so
     // a campaign rate edit that changes the view minimum has to recompute.
-  }, [campaignVideos, payPerVideo, bonusTiers, bonusMode, campaign?.basePayMinViews]);
+  }, [campaignVideos, payPerVideo, bonusTiers, bonusMode, campaign?.basePayMinViews, cpmRateVal, cpmViewUnitVal, cpmCapViewsVal, cpmTiersVal]);
   const grandTotal = revenueByVideo.reduce((s, r) => s + r.total, 0);
 
   // Earnings scope toggle on the Total Earnings card. Defaults to
@@ -1298,17 +1341,20 @@ export default function CampaignDetailPage() {
         ? grandTotalThisMonth
         : grandTotal;
 
-  // Group videos by tier for the earnings breakdown summary
+  // Group videos by tier for the earnings breakdown summary. The CPM
+  // component is its OWN line (cpmTotal) — tier/base subtotals show only the
+  // base/bonus contribution (pay − cpmPay) so the rows still sum to the total.
   const tierSummary = useMemo(() => {
     const baseTierVideos = revenueByVideo.filter((r) => !r.tier);
     const sortedTiers = [...bonusTiers].sort((a, b) => a.views - b.views);
     const tiers = sortedTiers.map((t) => {
       const videos = revenueByVideo.filter((r) => r.tier && r.tier.views === t.views);
-      return { tier: t, count: videos.length, subtotal: videos.reduce((s, v) => s + v.pay, 0) };
+      return { tier: t, count: videos.length, subtotal: videos.reduce((s, v) => s + (v.pay - v.cpmPay), 0) };
     });
     return {
-      base: { count: baseTierVideos.length, subtotal: baseTierVideos.reduce((s, v) => s + v.pay, 0) },
+      base: { count: baseTierVideos.length, subtotal: baseTierVideos.reduce((s, v) => s + (v.pay - v.cpmPay), 0) },
       tiers,
+      cpmTotal: revenueByVideo.reduce((s, v) => s + v.cpmPay, 0),
     };
   }, [revenueByVideo, bonusTiers]);
 
@@ -1860,7 +1906,7 @@ export default function CampaignDetailPage() {
             </button>
           ) : (
             <div className="flex gap-2">
-              <button onClick={() => { setEditingRevenue(false); setDraftPayment(String(campaign.paymentPerVideo ?? "")); setDraftMinViews(String(campaign.basePayMinViews || "")); setDraftTiers(campaign.viewBonuses ?? []); setDraftBonusMode(campaign.viewBonusMode ?? "REPLACE"); }} className="text-xs text-themed-dim hover:text-themed-muted border border-themed rounded-lg px-3 py-1.5 transition-colors">
+              <button onClick={() => { setEditingRevenue(false); setDraftPayment(String(campaign.paymentPerVideo ?? "")); setDraftMinViews(String(campaign.basePayMinViews || "")); setDraftTiers(campaign.viewBonuses ?? []); setDraftBonusMode(campaign.viewBonusMode ?? "REPLACE"); setDraftCpmRate(String(campaign.cpmRate ?? "")); setDraftCpmViewUnit(String(campaign.cpmViewUnit ?? 1000)); setDraftCpmCap(String(campaign.cpmCapViews ?? "")); setDraftCpmTiers(campaign.cpmTiers ?? []); }} className="text-xs text-themed-dim hover:text-themed-muted border border-themed rounded-lg px-3 py-1.5 transition-colors">
                 Cancel
               </button>
               <button onClick={handleSaveRevenue} disabled={savingRevenue} className="flex items-center gap-1.5 text-xs text-emerald-400 hover:text-emerald-300 border border-emerald-500/30 hover:border-emerald-500/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50">
@@ -1912,6 +1958,127 @@ export default function CampaignDetailPage() {
                     ? `${fmtViews(campaign!.basePayMinViews)} views required`
                     : "No minimum"}
                 </p>
+              )}
+            </div>
+
+            {/* CPM component — mix-and-match with base pay + view bonuses */}
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <div>
+                  <label className="text-xs text-themed-dim">CPM pay (per views)</label>
+                  <p className="text-xs text-themed-dim mt-0.5">
+                    Pays per view block on top of base pay and bonuses — e.g. $2 per 1,000 views
+                  </p>
+                </div>
+                {editingRevenue && (
+                  <button
+                    type="button"
+                    onClick={() => setDraftCpmTiers((t) => [...t, { views: 0, ratePerUnit: 0 }])}
+                    className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add CPM tier
+                  </button>
+                )}
+              </div>
+              {editingRevenue ? (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2">
+                    <div className="relative flex-1">
+                      <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-themed-dim text-xs">$</span>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        placeholder="Rate"
+                        aria-label="CPM rate in dollars"
+                        value={draftCpmRate}
+                        onChange={(e) => setDraftCpmRate(e.target.value)}
+                        className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl pl-7 pr-3 py-2 text-themed text-xs focus:outline-none transition-all"
+                      />
+                    </div>
+                    <span className="text-themed-dim text-xs shrink-0">per</span>
+                    <input
+                      type="number"
+                      min="1"
+                      placeholder="1000"
+                      aria-label="CPM view unit"
+                      value={draftCpmViewUnit}
+                      onChange={(e) => setDraftCpmViewUnit(e.target.value)}
+                      className="flex-1 bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl px-3 py-2 text-themed text-xs focus:outline-none transition-all"
+                    />
+                    <span className="text-themed-dim text-xs shrink-0">views</span>
+                  </div>
+                  <div className="relative">
+                    <Eye className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-themed-dim" />
+                    <input
+                      type="number"
+                      min="0"
+                      placeholder="View cap — flat rate stops here (optional)"
+                      aria-label="CPM view cap"
+                      value={draftCpmCap}
+                      onChange={(e) => setDraftCpmCap(e.target.value)}
+                      className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl pl-8 pr-3 py-2 text-themed text-xs focus:outline-none transition-all"
+                    />
+                  </div>
+                  {draftCpmTiers.map((tier, i) => (
+                    <div key={i} className="flex items-center gap-2">
+                      <div className="relative flex-1">
+                        <Eye className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-themed-dim" />
+                        <input
+                          type="number"
+                          min="0"
+                          placeholder="Above views"
+                          aria-label="CPM tier views threshold"
+                          value={tier.views || ""}
+                          onChange={(e) => setDraftCpmTiers((ts) => ts.map((t, j) => j === i ? { ...t, views: parseInt(e.target.value) || 0 } : t))}
+                          className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl pl-8 pr-3 py-2 text-themed text-xs focus:outline-none transition-all"
+                        />
+                      </div>
+                      <span className="text-themed-dim text-xs shrink-0">→</span>
+                      <div className="relative flex-1">
+                        <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-themed-dim text-xs">$</span>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          placeholder="Rate"
+                          aria-label="CPM tier rate per unit"
+                          value={tier.ratePerUnit || ""}
+                          onChange={(e) => setDraftCpmTiers((ts) => ts.map((t, j) => j === i ? { ...t, ratePerUnit: parseFloat(e.target.value) || 0 } : t))}
+                          className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl pl-7 pr-3 py-2 text-themed text-xs focus:outline-none transition-all"
+                        />
+                      </div>
+                      <button onClick={() => setDraftCpmTiers((ts) => ts.filter((_, j) => j !== i))} className="text-themed-dim hover:text-red-400 transition-colors shrink-0" aria-label="Remove CPM tier">
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : hasCpm ? (
+                <div className="space-y-1.5">
+                  {cpmRateVal !== null && cpmRateVal > 0 && (
+                    <p className="text-sm text-themed-muted">
+                      <span className="text-sky-400 font-medium">${fmt(cpmRateVal)}</span>
+                      {" "}per {fmtViews(cpmViewUnitVal)} views
+                      {cpmCapViewsVal && cpmCapViewsVal > 0
+                        ? ` up to ${fmtViews(cpmCapViewsVal)} views`
+                        : ""}
+                    </p>
+                  )}
+                  {cpmTiersVal.map((tier, i) => (
+                    <div key={i} className="flex items-center gap-3 text-sm">
+                      <div className="flex items-center gap-1.5 text-themed-muted">
+                        <Eye className="w-3.5 h-3.5 text-sky-500" />
+                        <span>Above {fmtViews(tier.views)} views</span>
+                      </div>
+                      <span className="text-themed-dim">→</span>
+                      <span className="text-sky-400 font-medium">${fmt(tier.ratePerUnit)} / {fmtViews(cpmViewUnitVal)}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-sm text-themed-dim italic">No CPM pay set</p>
               )}
             </div>
 
@@ -2053,6 +2220,20 @@ export default function CampaignDetailPage() {
                     </div>
                   )
                 ))}
+                {/* CPM earnings — its own line so rows still sum to the total */}
+                {tierSummary.cpmTotal > 0 && (
+                  <div className="flex justify-between items-center text-sm">
+                    <div className="flex items-center gap-2 text-themed-muted">
+                      <span className="text-xs px-2 py-0.5 rounded-md bg-sky-500/10 border border-sky-500/20 text-sky-400 font-medium">CPM</span>
+                      <span>
+                        {cpmRateVal !== null && cpmRateVal > 0
+                          ? `$${fmt(cpmRateVal)} / ${fmtViews(cpmViewUnitVal)} views`
+                          : "tiered rate"}
+                      </span>
+                    </div>
+                    <span className="text-sky-400 font-medium">${fmt(tierSummary.cpmTotal)}</span>
+                  </div>
+                )}
               </div>
             )}
 

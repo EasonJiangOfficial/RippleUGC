@@ -20,6 +20,7 @@
  *  - empty member list short-circuits (no query).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { Prisma } from "@prisma/client";
 
 const mocks = vi.hoisted(() => ({
   prisma: {
@@ -81,20 +82,29 @@ function campaign(opts: {
  * config + the connected accounts it owns. Earnings now apply the current
  * campaign rate to ALL posts on those accounts (no snapshot).
  */
+let earnCampaignSeq = 0;
 function earnCampaign(opts: {
+  id?: string;
   userId: string;
   accountIds: string[];
-  pay: number;
+  pay: number | null;
   minViews?: number;
   bonuses?: { views: number; bonus: number }[] | null;
   mode?: string;
+  cpmRate?: number | null;
+  cpmTiers?: { views: number; ratePerUnit: number }[] | null;
 }) {
   return {
+    id: opts.id ?? `camp-${++earnCampaignSeq}`,
     userId: opts.userId,
     paymentPerVideo: opts.pay,
     basePayMinViews: opts.minViews ?? 0,
     viewBonuses: opts.bonuses ?? null,
     viewBonusMode: opts.mode ?? "MAX",
+    cpmRate: opts.cpmRate ?? null,
+    cpmViewUnit: 1000,
+    cpmCapViews: null,
+    cpmTiers: opts.cpmTiers ?? null,
     connectedAccounts: opts.accountIds.map((id) => ({ id })),
   };
 }
@@ -353,7 +363,33 @@ describe("aggregateMemberEarnings · all-posts, current campaign rate", () => {
     await aggregateMemberEarnings(["A", "B"]);
     const where = mocks.prisma.campaign.findMany.mock.calls[0][0].where;
     expect(where.userId.in).toEqual(["A", "B"]);
-    expect(where.paymentPerVideo).toEqual({ not: null });
+    // "Paying campaign" = ANY pay component: base pay, flat CPM rate,
+    // marginal CPM tiers, or view bonuses (Bugbot, PR #280).
+    expect(where.OR).toEqual([
+      { paymentPerVideo: { not: null } },
+      { cpmRate: { not: null } },
+      { cpmTiers: { not: Prisma.AnyNull } },
+      { viewBonuses: { not: Prisma.AnyNull } },
+    ]);
+  });
+
+  it("a TIERS-ONLY CPM campaign (null flat rate) still produces earnings (Bugbot, PR #280)", async () => {
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      earnCampaign({
+        userId: "A",
+        accountIds: ["a1"],
+        pay: null,
+        cpmRate: null,
+        cpmTiers: [{ views: 1000, ratePerUnit: 2 }],
+      }),
+    ]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      earnPost({ accountId: "a1", views: 3000 }),
+    ]);
+    const out = await aggregateMemberEarnings(["A"]);
+    // Marginal tier: (3000 − 1000) views × $2 / 1000 = $4 — was $0 before the
+    // paying-campaign filter learned about cpmTiers/viewBonuses.
+    expect(out.get("A")).toBe(4);
   });
 
   it("short-circuits (no PlatformPost query) when the members have no paying campaigns", async () => {
@@ -430,10 +466,13 @@ describe("aggregateMemberEarnings · all-posts, current campaign rate", () => {
     expect(out.get("A")).toBe(100);
   });
 
-  it("stacks an ADD bonus on top of base pay; takes MAX otherwise", async () => {
+  it("stacks an ADD bonus on top of base pay; REPLACE takes max(base, bonus)", async () => {
+    // The schema's only modes are REPLACE | ADD (zod-enforced). The canonical
+    // aggregate path (PR #280) branches on mode === "REPLACE" → max; the old
+    // fixture's fake "MAX" label would silently hit the ADD branch.
     mocks.prisma.campaign.findMany.mockResolvedValue([
       earnCampaign({ userId: "A", accountIds: ["a1"], pay: 50, bonuses: [{ views: 1000, bonus: 30 }], mode: "ADD" }),
-      earnCampaign({ userId: "B", accountIds: ["b1"], pay: 50, bonuses: [{ views: 1000, bonus: 30 }], mode: "MAX" }),
+      earnCampaign({ userId: "B", accountIds: ["b1"], pay: 50, bonuses: [{ views: 1000, bonus: 30 }], mode: "REPLACE" }),
     ]);
     mocks.prisma.platformPost.findMany.mockResolvedValue([
       earnPost({ accountId: "a1", views: 2000 }), // 50 + 30 = 80

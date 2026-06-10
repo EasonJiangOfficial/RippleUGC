@@ -8,10 +8,24 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { getOrCreateBrandCampaign } from "@/lib/brand-campaign";
 import { toNum, toNumOrNull } from "@/lib/money";
+import {
+  hasUniqueViewThresholds,
+  DUPLICATE_VIEWS_MESSAGE,
+  MAX_PAY_RATE,
+  MAX_PAY_VIEWS,
+} from "@/lib/pay-validation";
 
+// .finite()/.max() + the unique-thresholds refine: see lib/pay-validation.ts
+// (Infinity/1e300 500s at the Decimal write; duplicate thresholds pay
+// order-dependently — adversarial review findings 4 + 5, PR #280).
 const viewBonusSchema = z.object({
-  views: z.number().min(0),
-  bonus: z.number().min(0),
+  views: z.number().min(0).finite().max(MAX_PAY_VIEWS),
+  bonus: z.number().min(0).finite().max(MAX_PAY_RATE),
+});
+
+const cpmTierSchema = z.object({
+  views: z.number().int().positive().max(MAX_PAY_VIEWS),
+  ratePerUnit: z.number().min(0).finite().max(MAX_PAY_RATE),
 });
 
 const patchSchema = z.object({
@@ -21,10 +35,22 @@ const patchSchema = z.object({
     .string()
     .regex(/^#[0-9a-fA-F]{6}$/, "Must be a valid hex color")
     .optional(),
-  paymentPerVideo: z.number().min(0).nullable().optional(),
-  basePayMinViews: z.number().int().min(0).optional(),
-  viewBonuses: z.array(viewBonusSchema).optional(),
+  paymentPerVideo: z.number().min(0).finite().max(MAX_PAY_RATE).nullable().optional(),
+  basePayMinViews: z.number().int().min(0).max(MAX_PAY_VIEWS).optional(),
+  viewBonuses: z
+    .array(viewBonusSchema)
+    .refine(hasUniqueViewThresholds, DUPLICATE_VIEWS_MESSAGE)
+    .optional(),
   viewBonusMode: z.enum(["REPLACE", "ADD"]).optional(),
+  // CPM component — rate per cpmViewUnit views, optional cap + marginal
+  // tiers; composable with base pay + bonuses (lib/pay-cpm.ts).
+  cpmRate: z.number().min(0).finite().max(MAX_PAY_RATE).nullable().optional(),
+  cpmViewUnit: z.number().int().positive().max(MAX_PAY_VIEWS).optional(),
+  cpmCapViews: z.number().int().min(0).max(MAX_PAY_VIEWS).nullable().optional(),
+  cpmTiers: z
+    .array(cpmTierSchema)
+    .refine(hasUniqueViewThresholds, DUPLICATE_VIEWS_MESSAGE)
+    .optional(),
   payCycleFrequency: z
     .enum(["NONE", "WEEKLY", "BIWEEKLY", "MONTHLY"])
     .nullable()
@@ -88,6 +114,7 @@ async function buildCampaignResponse(campaignId: string, brandId: string) {
   return {
     ...campaign,
     paymentPerVideo: toNumOrNull(campaign.paymentPerVideo),
+    cpmRate: toNumOrNull(campaign.cpmRate),
     creatorCount,
     publishedPostCount,
     totalViews: viewAgg._sum.viewCount ?? 0,
@@ -149,6 +176,11 @@ export async function PATCH(req: NextRequest) {
     );
   if (data.viewBonusMode !== undefined)
     updateData.viewBonusMode = data.viewBonusMode;
+  if (data.cpmRate !== undefined) updateData.cpmRate = data.cpmRate;
+  if (data.cpmViewUnit !== undefined) updateData.cpmViewUnit = data.cpmViewUnit;
+  if (data.cpmCapViews !== undefined) updateData.cpmCapViews = data.cpmCapViews;
+  if (data.cpmTiers !== undefined)
+    updateData.cpmTiers = [...data.cpmTiers].sort((a, b) => a.views - b.views);
   if (data.payCycleFrequency !== undefined) {
     updateData.payCycleFrequency =
       data.payCycleFrequency === "NONE" ? null : data.payCycleFrequency;
@@ -220,6 +252,10 @@ export async function PATCH(req: NextRequest) {
     "basePayMinViews",
     "viewBonuses",
     "viewBonusMode",
+    "cpmRate",
+    "cpmViewUnit",
+    "cpmCapViews",
+    "cpmTiers",
     "payCycleFrequency",
     "defaultHashtags",
     "dailyVideos",

@@ -833,4 +833,144 @@ describe("calculatePayCycleEntries", () => {
     expect(upsertCall.create.totalViews).toBe(1234); // from PostTarget
     expect(money(upsertCall.create.totalPay)).toBe(7);
   });
+
+  // ── CPM component in pay-cycle entries ─────────────────────────────────
+
+  it("writes cpmPay as its own entry line and includes it in totalPay (campaign fallback rate)", async () => {
+    const campaign = makeCampaign({
+      paymentPerVideo: 25,
+      cpmRate: 2,
+      cpmViewUnit: 1000,
+      cpmCapViews: null,
+      cpmTiers: null,
+    });
+    mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      makePost("creator-1", [50_000]),
+    ]);
+
+    await calculatePayCycleEntries("pc-1");
+
+    const upsertCall = mockPrisma.payCycleEntry.upsert.mock.calls[0][0];
+    expect(money(upsertCall.create.basePay)).toBe(25);
+    expect(money(upsertCall.create.cpmPay)).toBe(100); // 50k × $2/1k
+    expect(money(upsertCall.create.totalPay)).toBe(125);
+    // The update branch mirrors create.
+    expect(money(upsertCall.update.cpmPay)).toBe(100);
+  });
+
+  it("pays CPM from the per-post SNAPSHOT, ignoring the campaign's current rate", async () => {
+    // Campaign now says $9/1k — but the post was synced at $2/1k with a 10k
+    // cap. The snapshot wins: history never reprices.
+    const campaign = makeCampaign({
+      paymentPerVideo: null,
+      cpmRate: 9,
+      cpmViewUnit: 1000,
+    });
+    mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      makePostWithPlatform("creator-1", [50_000], "acct-snap", "pp", "sp-cpm"),
+    ]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      {
+        connectedAccountId: "acct-snap",
+        platformPostId: "pp-0",
+        viewCount: 50_000,
+        postedAt: new Date("2026-01-02"),
+        excludeFromEarnings: false,
+        paymentPerVideoSnapshot: null,
+        basePayMinViewsSnapshot: 0,
+        viewBonusesSnapshot: null,
+        viewBonusModeSnapshot: "REPLACE",
+        cpmRateSnapshot: 2,
+        cpmViewUnitSnapshot: 1000,
+        cpmCapViewsSnapshot: 10_000,
+        cpmTiersSnapshot: null,
+        manualEarningsOverride: null,
+        unifiedVideoLink: null,
+      },
+    ]);
+
+    await calculatePayCycleEntries("pc-1");
+
+    const upsertCall = mockPrisma.payCycleEntry.upsert.mock.calls[0][0];
+    // Snapshot: $2/1k capped at 10k views → $20. NOT 50k × $9/1k = $450.
+    expect(money(upsertCall.create.cpmPay)).toBe(20);
+    expect(money(upsertCall.create.totalPay)).toBe(20);
+  });
+
+  it("mixed components across creators: totalAmount sums base + cpm + bonus entries", async () => {
+    const campaign = makeCampaign({
+      paymentPerVideo: 10,
+      cpmRate: 1,
+      cpmViewUnit: 1000,
+      viewBonuses: [{ views: 100_000, bonus: 100 }],
+      viewBonusMode: "ADD",
+    });
+    mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      makePost("creator-a", [120_000]), // base 10 + cpm 120 + bonus 100 = 230
+      makePost("creator-b", [10_000]), // base 10 + cpm 10 = 20
+    ]);
+
+    await calculatePayCycleEntries("pc-1");
+
+    expect(mockPrisma.payCycleEntry.upsert).toHaveBeenCalledTimes(2);
+    const totals = mockPrisma.payCycleEntry.upsert.mock.calls.map((call) => {
+      const create = call[0].create as {
+        creatorId: string;
+        totalPay: unknown;
+        cpmPay: unknown;
+      };
+      return {
+        creatorId: create.creatorId,
+        totalPay: money(create.totalPay),
+        cpmPay: money(create.cpmPay),
+      };
+    });
+    expect(totals).toContainEqual({ creatorId: "creator-a", totalPay: 230, cpmPay: 120 });
+    expect(totals).toContainEqual({ creatorId: "creator-b", totalPay: 20, cpmPay: 10 });
+    // totalAmount = sum of persisted totalPay (P1-9 recompute path).
+    const totalAmountWrite = mockPrisma.payCycle.update.mock.calls[0][0];
+    expect(money(totalAmountWrite.data.totalAmount)).toBe(250);
+  });
+
+  it("REPLACE bonus never erases CPM in the cycle totals", async () => {
+    const campaign = makeCampaign({
+      paymentPerVideo: 5,
+      cpmRate: 2,
+      cpmViewUnit: 1000,
+      viewBonuses: [{ views: 1000, bonus: 1000 }],
+      viewBonusMode: "REPLACE",
+    });
+    mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      makePost("creator-1", [5000]),
+    ]);
+
+    await calculatePayCycleEntries("pc-1");
+
+    const upsertCall = mockPrisma.payCycleEntry.upsert.mock.calls[0][0];
+    // max(base 5, bonus 1000) + cpm 10 = 1010 — never max(15, 1000) = 1000.
+    expect(money(upsertCall.create.cpmPay)).toBe(10);
+    expect(money(upsertCall.create.totalPay)).toBe(1010);
+  });
+
+  it("Decimal precision survives the cycle write ($2 CPM × 333,333 views)", async () => {
+    const campaign = makeCampaign({
+      paymentPerVideo: null,
+      cpmRate: 2,
+      cpmViewUnit: 1000,
+    });
+    mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      makePost("creator-1", [333_333]),
+    ]);
+
+    await calculatePayCycleEntries("pc-1");
+
+    const upsertCall = mockPrisma.payCycleEntry.upsert.mock.calls[0][0];
+    expect((upsertCall.create.cpmPay as Prisma.Decimal).toString()).toBe("666.67");
+    expect((upsertCall.create.totalPay as Prisma.Decimal).toString()).toBe("666.67");
+  });
 });

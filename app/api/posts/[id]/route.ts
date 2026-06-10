@@ -18,7 +18,16 @@ import {
 } from "@/lib/queue";
 import { publishPostEvent } from "@/lib/redis-pubsub";
 import { createSignedDownloadUrl, deleteStorageObject, getPublicUrl } from "@/lib/storage";
-import { toNumOrNull } from "@/lib/money";
+import { toNum, toNumOrNull, roundCents } from "@/lib/money";
+import { computeCpmPay, sanitizeCpmTiers, type CpmTier } from "@/lib/pay-cpm";
+import {
+  computeAggregatePay,
+  cpmPayForRate,
+  resolveRowRate,
+  type AggregateVideoInput,
+  type FallbackRate,
+  type RateSnapshotRow,
+} from "@/lib/pay-aggregate";
 import {
   isValidStatusTransition,
   explainBlockedTransition,
@@ -161,6 +170,10 @@ interface PostPaySnapshot {
   readonly basePayMinViewsSnapshot: number;
   readonly viewBonusesSnapshot: unknown;
   readonly viewBonusModeSnapshot: string;
+  readonly cpmRateSnapshot: Prisma.Decimal | null;
+  readonly cpmViewUnitSnapshot: number;
+  readonly cpmCapViewsSnapshot: number | null;
+  readonly cpmTiersSnapshot: unknown;
   readonly manualEarningsOverride: Prisma.Decimal | null;
 }
 
@@ -169,32 +182,66 @@ interface CampaignPayFallback {
   readonly basePayMinViews: number;
   readonly viewBonuses: unknown;
   readonly viewBonusMode: string;
+  readonly cpmRate: Prisma.Decimal | null;
+  readonly cpmViewUnit: number;
+  readonly cpmCapViews: number | null;
+  readonly cpmTiers: unknown;
+}
+
+interface ResolvedPostRate {
+  paymentPerVideo: number | null;
+  basePayMinViews: number;
+  viewBonuses: ViewBonus[] | null;
+  viewBonusMode: string;
+  cpmRate: number | null;
+  cpmViewUnit: number;
+  cpmCapViews: number | null;
+  cpmTiers: CpmTier[];
 }
 
 /**
  * Pick the rate to use for revenue calc — prefer the per-post snapshot
  * (locked in at sync time) and fall back to the campaign's current values
- * for legacy posts that have no snapshot recorded.
+ * for legacy posts that have no snapshot recorded. "Has a snapshot" = ANY
+ * pay component captured (base pay, bonuses, OR CPM).
+ *
+ * Exported for unit tests only (see __tests__/api/posts-id-route.test.ts) —
+ * mirrors the buildConsistencyResponse precedent in
+ * app/api/dashboard/posting-consistency/route.ts.
  */
-function resolveRate(
+export function resolveRate(
   snapshots: readonly PostPaySnapshot[],
   campaign: CampaignPayFallback | null
-): {
-  paymentPerVideo: number | null;
-  basePayMinViews: number;
-  viewBonuses: ViewBonus[] | null;
-  viewBonusMode: string;
-} {
+): ResolvedPostRate {
   // Prefer the first post that has a real snapshot. Decimal money columns
   // are converted to plain numbers here at the boundary (audit P1-8).
   for (const s of snapshots) {
     const bonuses = (s.viewBonusesSnapshot as ViewBonus[] | null) ?? null;
-    if (s.paymentPerVideoSnapshot !== null || bonuses !== null) {
+    const cpmTiers = (s.cpmTiersSnapshot as CpmTier[] | null) ?? null;
+    // `?? null` everywhere — INCLUDING the base-pay column: row shapes
+    // minted before the CPM columns (or a narrower select) read missing
+    // columns as undefined, and undefined must mean "no snapshot", never
+    // "has a snapshot". Without the base-pay guard an undefined
+    // paymentPerVideoSnapshot passed `!== null` and registered as a $0-base
+    // snapshot (adversarial review finding 3, PR #280 — mirrors
+    // lib/pay-aggregate.ts resolveRowRate).
+    const cpmRateSnap = s.cpmRateSnapshot ?? null;
+    const paySnap = s.paymentPerVideoSnapshot ?? null;
+    if (
+      paySnap !== null ||
+      bonuses !== null ||
+      cpmRateSnap !== null ||
+      cpmTiers !== null
+    ) {
       return {
-        paymentPerVideo: toNumOrNull(s.paymentPerVideoSnapshot),
+        paymentPerVideo: toNumOrNull(paySnap),
         basePayMinViews: s.basePayMinViewsSnapshot,
         viewBonuses: bonuses,
         viewBonusMode: s.viewBonusModeSnapshot,
+        cpmRate: toNumOrNull(cpmRateSnap),
+        cpmViewUnit: s.cpmViewUnitSnapshot ?? 1000,
+        cpmCapViews: s.cpmCapViewsSnapshot ?? null,
+        cpmTiers: cpmTiers ?? [],
       };
     }
   }
@@ -205,6 +252,10 @@ function resolveRate(
       basePayMinViews: 0,
       viewBonuses: null,
       viewBonusMode: "REPLACE",
+      cpmRate: null,
+      cpmViewUnit: 1000,
+      cpmCapViews: null,
+      cpmTiers: [],
     };
   }
   return {
@@ -212,6 +263,10 @@ function resolveRate(
     basePayMinViews: campaign.basePayMinViews,
     viewBonuses: (campaign.viewBonuses as ViewBonus[] | null) ?? null,
     viewBonusMode: campaign.viewBonusMode,
+    cpmRate: toNumOrNull(campaign.cpmRate ?? null),
+    cpmViewUnit: campaign.cpmViewUnit ?? 1000,
+    cpmCapViews: campaign.cpmCapViews ?? null,
+    cpmTiers: (campaign.cpmTiers as CpmTier[] | null) ?? [],
   };
 }
 
@@ -226,47 +281,216 @@ function pickOverride(snapshots: readonly PostPaySnapshot[]): number | null {
 
 function calcRevenue(
   totalViews: number,
-  paymentPerVideo: number | null,
-  basePayMinViews: number,
-  viewBonuses: ViewBonus[] | null,
-  bonusMode: string = "REPLACE"
-): { readonly base: number; readonly bonus: number; readonly total: number } {
+  rate: ResolvedPostRate
+): { readonly base: number; readonly bonus: number; readonly cpm: number; readonly total: number } {
   // Base pay only applies once the post clears the campaign's view minimum.
   // A just-published post with ~0 views earns $0 base until it reaches
   // basePayMinViews (0 = no minimum). Without this gate a brand-new post
   // showed full base pay (e.g. $35) the instant it went live.
-  const rawBase = paymentPerVideo ?? 0;
+  const rawBase = rate.paymentPerVideo ?? 0;
   const base =
-    basePayMinViews > 0 && totalViews < basePayMinViews ? 0 : rawBase;
+    rate.basePayMinViews > 0 && totalViews < rate.basePayMinViews ? 0 : rawBase;
   let bonus = 0;
-  if (viewBonuses && viewBonuses.length > 0) {
+  if (rate.viewBonuses && rate.viewBonuses.length > 0) {
     // viewBonuses sorted by views asc — pick the highest tier the post qualifies for
-    for (const vb of viewBonuses) {
+    for (const vb of rate.viewBonuses) {
       if (totalViews >= vb.views) bonus = vb.bonus;
     }
   }
-  const total = bonusMode === "ADD" ? base + bonus : (bonus > 0 ? Math.max(base, bonus) : base);
-  return { base, bonus, total };
+  // CPM component (lib/pay-cpm.ts) — per-video on the qualifying views, NOT
+  // gated by min-views, and never part of the REPLACE max() comparison.
+  const cpm = toNum(
+    computeCpmPay(totalViews, {
+      ratePerUnit: rate.cpmRate,
+      viewUnit: rate.cpmViewUnit,
+      capViews: rate.cpmCapViews,
+      tiers: rate.cpmTiers,
+    })
+  );
+  const baseAndBonus =
+    rate.viewBonusMode === "ADD"
+      ? base + bonus
+      : bonus > 0
+        ? Math.max(base, bonus)
+        : base;
+  return { base, bonus, cpm, total: roundCents(baseAndBonus + cpm) };
 }
 
 function computePayout(
   totalViews: number,
   snapshots: readonly PostPaySnapshot[],
   campaign: CampaignPayFallback | null
-): { readonly base: number; readonly bonus: number; readonly total: number; readonly isManualOverride: boolean } {
+): { readonly base: number; readonly bonus: number; readonly cpm: number; readonly total: number; readonly isManualOverride: boolean } {
   const override = pickOverride(snapshots);
   if (override !== null) {
-    return { base: override, bonus: 0, total: override, isManualOverride: true };
+    return { base: override, bonus: 0, cpm: 0, total: override, isManualOverride: true };
   }
   const rate = resolveRate(snapshots, campaign);
-  const { base, bonus, total } = calcRevenue(
-    totalViews,
-    rate.paymentPerVideo,
-    rate.basePayMinViews,
-    rate.viewBonuses,
-    rate.viewBonusMode
+  const { base, bonus, cpm, total } = calcRevenue(totalViews, rate);
+  return { base, bonus, cpm, total, isManualOverride: false };
+}
+
+type PayoutBreakdown = ReturnType<typeof computePayout>;
+
+/** A campaign PlatformPost row as the marginal-revenue alignment selects it. */
+type CampaignPayRow = RateSnapshotRow & {
+  id: string;
+  viewCount: number | null;
+  postedAt: Date | null;
+  excludeFromEarnings: boolean;
+  manualEarningsOverride: Prisma.Decimal | null;
+  unifiedVideoLink: { unifiedVideoId: string } | null;
+};
+
+/**
+ * Align a per-post payout with the CANONICAL campaign-level model
+ * (lib/pay-aggregate computeAggregatePay): the view bonus pays ONCE per
+ * campaign on SUMMED best-platform views — never per post.
+ *
+ * Attribution rule (proportional — per-post displays sum EXACTLY to the
+ * canonical campaign total in every mode):
+ *   - base + CPM are per-video in the canonical model → this post keeps its
+ *     own gated base and CPM exactly.
+ *   - the ONE campaign bonus distributes across non-excluded, non-override
+ *     videos by best-platform view share (the bonus is matched on summed
+ *     views, so views are the natural attribution key).
+ *   - REPLACE where the bonus subsumes base pay (bonus > baseSum): the whole
+ *     pool is the bonus — the post's total is its CPM + its view-share of
+ *     the bonus, and the base line caps at what that leaves (canonical: the
+ *     bonus replaced base pay).
+ *   - lines ALWAYS sum to the displayed total; a single-video campaign
+ *     reduces exactly to the canonical single-video numbers.
+ *
+ * Exported for unit tests only (same precedent as resolveRate above).
+ */
+export function alignRevenueWithAggregate(
+  rows: readonly CampaignPayRow[],
+  thisGroupRowIds: ReadonlySet<string>,
+  campaign: CampaignPayFallback,
+  perPost: PayoutBreakdown,
+): PayoutBreakdown {
+  // The override IS the post's pay — campaign-independent.
+  if (perPost.isManualOverride || rows.length === 0) return perPost;
+
+  const fallback: FallbackRate = {
+    paymentPerVideo: toNum(campaign.paymentPerVideo),
+    basePayMinViews: campaign.basePayMinViews,
+    viewBonuses: (campaign.viewBonuses as ViewBonus[] | null) ?? [],
+    viewBonusMode: campaign.viewBonusMode,
+    cpmRatePerUnit: toNumOrNull(campaign.cpmRate ?? null),
+    cpmViewUnit: campaign.cpmViewUnit ?? 1000,
+    cpmCapViews: campaign.cpmCapViews ?? null,
+    cpmTiers: sanitizeCpmTiers((campaign.cpmTiers as CpmTier[] | null) ?? null),
+  };
+
+  // Collapse cross-platform copies: unified groups together, loners alone
+  // (same grouping as lib/dashboard-earnings calcSnapshotDashboardEarnings).
+  const groups = new Map<string, CampaignPayRow[]>();
+  rows.forEach((row, i) => {
+    const uvId = row.unifiedVideoLink?.unifiedVideoId;
+    const key = uvId ? `u:${uvId}` : `s:${i}`;
+    const list = groups.get(key) ?? [];
+    list.push(row);
+    groups.set(key, list);
+  });
+
+  const all: AggregateVideoInput[] = [];
+  let thisInput: AggregateVideoInput | null = null;
+  for (const group of groups.values()) {
+    const best = group.reduce((a, b) =>
+      (b.viewCount ?? 0) > (a.viewCount ?? 0) ? b : a,
+    );
+    const input: AggregateVideoInput = {
+      bestViews: best.viewCount ?? 0,
+      rate: resolveRowRate(best, fallback),
+      override:
+        group.find((r) => r.manualEarningsOverride !== null)
+          ?.manualEarningsOverride ?? null,
+      excluded: group.some((r) => r.excludeFromEarnings),
+      postedAt: best.postedAt ?? null,
+    };
+    all.push(input);
+    if (group.some((r) => thisGroupRowIds.has(r.id))) thisInput = input;
+  }
+  // The post's rows aren't in the campaign-wide set (e.g. not yet synced) —
+  // nothing to attribute against; the per-post numbers stand.
+  if (!thisInput) return perPost;
+  // Excluded videos pay $0 (and don't feed the aggregate).
+  if (thisInput.excluded) {
+    return { base: 0, bonus: 0, cpm: 0, total: 0, isManualOverride: false };
+  }
+  if (thisInput.override !== null) return perPost;
+
+  const agg = computeAggregatePay(all);
+
+  // This post's own per-video components under the lib-resolved rate.
+  const ownBase =
+    thisInput.bestViews >= thisInput.rate.basePayMinViews
+      ? new Prisma.Decimal(thisInput.rate.paymentPerVideo)
+      : new Prisma.Decimal(0);
+  const ownCpm = cpmPayForRate(thisInput.bestViews, thisInput.rate);
+
+  // View share over the videos that actually compete for the bonus pool.
+  const sharers = all.filter((v) => !v.excluded && v.override === null);
+  const sharedViews = sharers.reduce((sum, v) => sum + v.bestViews, 0);
+  const share =
+    sharedViews > 0
+      ? thisInput.bestViews / sharedViews
+      : 1 / Math.max(1, sharers.length);
+
+  const replaceDominated =
+    agg.bonusMode === "REPLACE" && agg.bonusPay.gt(agg.basePaySum);
+  const totalDec = replaceDominated
+    ? agg.bonusPay.times(share).plus(ownCpm)
+    : agg.bonusMode === "REPLACE"
+      ? ownBase.plus(ownCpm)
+      : ownBase.plus(ownCpm).plus(agg.bonusPay.times(share));
+
+  const total = Math.max(0, roundCents(toNum(totalDec)));
+  const cpm = Math.min(roundCents(toNum(ownCpm)), total);
+  const base = Math.min(
+    roundCents(toNum(ownBase)),
+    Math.max(0, roundCents(total - cpm)),
   );
-  return { base, bonus, total, isManualOverride: false };
+  const bonus = Math.max(0, roundCents(total - base - cpm));
+  return { base, bonus, cpm, total, isManualOverride: false };
+}
+
+/**
+ * Fetch the creator's full video set for `campaignId` and run the marginal
+ * alignment above. One indexed query per post-detail GET; skipped entirely
+ * for overridden posts.
+ */
+async function alignWithCampaignAggregate(
+  campaignId: string,
+  campaign: CampaignPayFallback,
+  thisGroupRowIds: ReadonlySet<string>,
+  perPost: PayoutBreakdown,
+): Promise<PayoutBreakdown> {
+  if (perPost.isManualOverride) return perPost;
+  const rows = await prisma.platformPost.findMany({
+    // disconnectedAt: null — the dashboard/finances/pay-cycle aggregates only
+    // count posts on currently-connected accounts; a disconnected account's
+    // old videos must not skew this post's bonus attribution either.
+    where: { connectedAccount: { campaignId, disconnectedAt: null } },
+    select: {
+      id: true,
+      viewCount: true,
+      postedAt: true,
+      excludeFromEarnings: true,
+      manualEarningsOverride: true,
+      paymentPerVideoSnapshot: true,
+      basePayMinViewsSnapshot: true,
+      viewBonusesSnapshot: true,
+      viewBonusModeSnapshot: true,
+      cpmRateSnapshot: true,
+      cpmViewUnitSnapshot: true,
+      cpmCapViewsSnapshot: true,
+      cpmTiersSnapshot: true,
+      unifiedVideoLink: { select: { unifiedVideoId: true } },
+    },
+  });
+  return alignRevenueWithAggregate(rows, thisGroupRowIds, campaign, perPost);
 }
 
 // ─── GET ──────────────────────────────────────────────────────────────────────
@@ -290,6 +514,10 @@ export async function GET(_req: NextRequest, { params }: Params) {
           basePayMinViews: true,
           viewBonuses: true,
           viewBonusMode: true,
+          cpmRate: true,
+          cpmViewUnit: true,
+          cpmCapViews: true,
+          cpmTiers: true,
         },
       },
       targets: {
@@ -337,6 +565,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
           })),
         },
         select: {
+          id: true,
           connectedAccountId: true,
           platformPostId: true,
           viewCount: true,
@@ -347,6 +576,10 @@ export async function GET(_req: NextRequest, { params }: Params) {
           basePayMinViewsSnapshot: true,
           viewBonusesSnapshot: true,
           viewBonusModeSnapshot: true,
+          cpmRateSnapshot: true,
+          cpmViewUnitSnapshot: true,
+          cpmCapViewsSnapshot: true,
+          cpmTiersSnapshot: true,
           manualEarningsOverride: true,
         },
       })
@@ -395,8 +628,15 @@ export async function GET(_req: NextRequest, { params }: Params) {
 
   // Revenue: prefer per-post snapshot (locked at sync time), fall back to
   // campaign current values for legacy posts. Manual override wins outright.
+  // Then align with the canonical campaign-level bonus aggregate — the view
+  // bonus pays ONCE per campaign on summed views, never per post.
   const revenue = post.campaign
-    ? computePayout(bestPlatformViews, platformPosts, post.campaign)
+    ? await alignWithCampaignAggregate(
+        post.campaign.id,
+        post.campaign,
+        new Set(platformPosts.map((p) => p.id)),
+        computePayout(bestPlatformViews, platformPosts, post.campaign),
+      )
     : null;
 
   // Use public S3 URL for video preview (no presigning overhead)
@@ -422,6 +662,9 @@ export async function GET(_req: NextRequest, { params }: Params) {
       ? {
           ...post.campaign,
           paymentPerVideo: toNumOrNull(post.campaign.paymentPerVideo),
+          // cpmRate is the only other Decimal in the cpm field set — raw
+          // Decimals stringify wrong in JSON (Bugbot).
+          cpmRate: toNumOrNull(post.campaign.cpmRate ?? null),
         }
       : post.campaign,
     video: safeVideo,
@@ -459,6 +702,10 @@ async function handlePlatformPostFallback(id: string, userId: string) {
               basePayMinViewsSnapshot: true,
               viewBonusesSnapshot: true,
               viewBonusModeSnapshot: true,
+              cpmRateSnapshot: true,
+              cpmViewUnitSnapshot: true,
+              cpmCapViewsSnapshot: true,
+              cpmTiersSnapshot: true,
               manualEarningsOverride: true,
               connectedAccount: {
                 select: {
@@ -474,6 +721,10 @@ async function handlePlatformPostFallback(id: string, userId: string) {
                       basePayMinViews: true,
                       viewBonuses: true,
                       viewBonusMode: true,
+                      cpmRate: true,
+                      cpmViewUnit: true,
+                      cpmCapViews: true,
+                      cpmTiers: true,
                     },
                   },
                 },
@@ -513,7 +764,12 @@ async function handlePlatformPostFallback(id: string, userId: string) {
     const posts = unified.links.map((l) => l.platformPost);
     const totalViews = Math.max(...posts.map((p) => p.viewCount));
     const revenue = campaign
-      ? computePayout(totalViews, allLinkedPosts, campaign)
+      ? await alignWithCampaignAggregate(
+          campaign.id,
+          campaign,
+          new Set(allLinkedPosts.map((p) => p.id)),
+          computePayout(totalViews, allLinkedPosts, campaign),
+        )
       : null;
 
     return NextResponse.json({
@@ -525,7 +781,7 @@ async function handlePlatformPostFallback(id: string, userId: string) {
       scheduledAt: firstPost.postedAt.toISOString(),
       createdAt: firstPost.postedAt.toISOString(),
       video: null,
-      campaign: campaign ? { id: campaign.id, name: campaign.name, color: campaign.color, paymentPerVideo: toNumOrNull(campaign.paymentPerVideo), viewBonuses: campaign.viewBonuses } : null,
+      campaign: campaign ? { id: campaign.id, name: campaign.name, color: campaign.color, paymentPerVideo: toNumOrNull(campaign.paymentPerVideo), viewBonuses: campaign.viewBonuses, cpmRate: toNumOrNull(campaign.cpmRate ?? null), cpmViewUnit: campaign.cpmViewUnit ?? 1000, cpmCapViews: campaign.cpmCapViews ?? null, cpmTiers: campaign.cpmTiers ?? null } : null,
       targets,
       logs: [],
       totalViews,
@@ -558,6 +814,10 @@ async function handlePlatformPostFallback(id: string, userId: string) {
       basePayMinViewsSnapshot: true,
       viewBonusesSnapshot: true,
       viewBonusModeSnapshot: true,
+      cpmRateSnapshot: true,
+      cpmViewUnitSnapshot: true,
+      cpmCapViewsSnapshot: true,
+      cpmTiersSnapshot: true,
       manualEarningsOverride: true,
       connectedAccount: {
         select: {
@@ -574,6 +834,10 @@ async function handlePlatformPostFallback(id: string, userId: string) {
               basePayMinViews: true,
               viewBonuses: true,
               viewBonusMode: true,
+              cpmRate: true,
+              cpmViewUnit: true,
+              cpmCapViews: true,
+              cpmTiers: true,
             },
           },
         },
@@ -603,7 +867,12 @@ async function handlePlatformPostFallback(id: string, userId: string) {
     }];
 
     const revenue = campaign
-      ? computePayout(platformPost.viewCount, [platformPost], campaign)
+      ? await alignWithCampaignAggregate(
+          campaign.id,
+          campaign,
+          new Set([platformPost.id]),
+          computePayout(platformPost.viewCount, [platformPost], campaign),
+        )
       : null;
 
     return NextResponse.json({
@@ -615,7 +884,7 @@ async function handlePlatformPostFallback(id: string, userId: string) {
       scheduledAt: platformPost.postedAt.toISOString(),
       createdAt: platformPost.postedAt.toISOString(),
       video: null,
-      campaign: campaign ? { id: campaign.id, name: campaign.name, color: campaign.color, paymentPerVideo: toNumOrNull(campaign.paymentPerVideo), viewBonuses: campaign.viewBonuses } : null,
+      campaign: campaign ? { id: campaign.id, name: campaign.name, color: campaign.color, paymentPerVideo: toNumOrNull(campaign.paymentPerVideo), viewBonuses: campaign.viewBonuses, cpmRate: toNumOrNull(campaign.cpmRate ?? null), cpmViewUnit: campaign.cpmViewUnit ?? 1000, cpmCapViews: campaign.cpmCapViews ?? null, cpmTiers: campaign.cpmTiers ?? null } : null,
       targets,
       logs: [],
       totalViews: platformPost.viewCount,

@@ -205,10 +205,9 @@ export async function syncInstagramPosts(
           postedAt,
           viewsFrozen: isFrozen,
           // Snapshot pay fields ONLY on initial create — never on update.
-          paymentPerVideoSnapshot: paySnapshot.paymentPerVideoSnapshot,
-          basePayMinViewsSnapshot: paySnapshot.basePayMinViewsSnapshot,
-          viewBonusesSnapshot: paySnapshot.viewBonusesSnapshot,
-          viewBonusModeSnapshot: paySnapshot.viewBonusModeSnapshot,
+          // Spread covers ALL snapshot columns (base pay, bonuses, CPM) so a
+          // newly-added component can't silently miss one writer.
+          ...paySnapshot,
         },
         update: {
           caption: item.caption ?? null,

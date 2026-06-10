@@ -32,6 +32,8 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { CreatorCadenceSection } from "@/components/charts/CreatorCadenceSection";
+import { CreatorPaymentCustomizeCard } from "@/components/brand/CreatorPaymentCustomizeCard";
+import { CreatorPayoutInfoCard } from "@/components/brand/CreatorPayoutInfoCard";
 import { BrandVideoMatchingSection } from "@/components/brand/BrandVideoMatchingSection";
 import { useToast } from "@/lib/toast-context";
 
@@ -236,7 +238,11 @@ export default function BrandCreatorDetailPage({
       </GlassCard>
 
       {/* Payout Info */}
-      <CreatorPayoutInfoBrandView creatorId={creatorId} />
+      <CreatorPayoutInfoCard creatorId={creatorId} />
+
+      {/* Customize payment — per-creator override of the campaign deal
+          (base pay / CPM / view bonuses, each independently inheritable). */}
+      <CreatorPaymentCustomizeCard creatorId={creatorId} />
 
       {/* Earnings by Video — breakdown + match/unmatch controls. Keyed on
           matchVersion so a grouping change in the Video Matching panel below
@@ -461,57 +467,8 @@ export default function BrandCreatorDetailPage({
   );
 }
 
-// ─── Brand-side view of creator's payout info (redacted) ────────────────────
-
-function CreatorPayoutInfoBrandView({ creatorId }: { creatorId: string }) {
-  const [info, setInfo] = useState<{
-    method: string | null;
-    paypalEmailMasked?: string;
-    wiseEmailMasked?: string;
-    hasPaymentLink?: boolean;
-  } | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    fetch(`/api/brand/creators/${creatorId}/payout-info`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => setInfo(data))
-      .catch(() => setInfo(null))
-      .finally(() => setLoading(false));
-  }, [creatorId]);
-
-  if (loading) return null;
-
-  return (
-    <GlassCard>
-      <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-        <DollarSign className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
-        <h2 className="text-base font-semibold text-themed">Payout Info</h2>
-      </div>
-      {info?.method ? (
-        <div className="space-y-2">
-          <div className="flex items-center gap-2">
-            <span className="inline-flex items-center rounded-full bg-[var(--surface-secondary)] px-2.5 py-0.5 text-xs font-medium text-themed">
-              {info.method === "PAYPAL" ? "PayPal" : "Wise"}
-            </span>
-          </div>
-          <p className="text-sm text-themed-muted">
-            {info.method === "PAYPAL"
-              ? info.paypalEmailMasked
-              : info.wiseEmailMasked}
-          </p>
-          {info.method === "WISE" && info.hasPaymentLink && (
-            <p className="text-xs text-themed-dim">Wise payment link on file</p>
-          )}
-        </div>
-      ) : (
-        <p className="text-sm text-themed-dim">
-          Creator hasn&apos;t set up payout info yet.
-        </p>
-      )}
-    </GlassCard>
-  );
-}
+// CreatorPayoutInfoBrandView moved to components/brand/CreatorPayoutInfoCard
+// (file-size cap) — same redacted brand-side payout view.
 
 // ─── Earnings-by-video breakdown + match/unmatch controls ───────────────────
 
@@ -533,6 +490,8 @@ interface BreakdownVideo {
   hasOverride: boolean;
   basePay: number;
   bonusPay: number;
+  /** Per-video CPM earnings — already included in `totalPay`. */
+  cpmPay: number;
   totalPay: number;
 }
 interface BreakdownResponse {
@@ -547,10 +506,16 @@ interface BreakdownResponse {
     basePay: number;
     totalViews: number;
   };
+  /** Creator-level CPM total (sum of the per-video cpmPay lines). */
+  cpm: { amount: number };
   rate: {
     paymentPerVideo: number;
     basePayMinViews: number;
     viewBonusMode: string;
+    cpmRate: number | null;
+    cpmViewUnit: number;
+    cpmCapViews: number | null;
+    cpmTiers: { views: number; ratePerUnit: number }[];
     currency: string;
   };
 }

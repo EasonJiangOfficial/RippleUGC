@@ -21,6 +21,7 @@
  * member-facing path receives them.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { Prisma } from "@prisma/client";
 
 // ── Mock Prisma — the real trends helpers read through this. ─────────────────
 const mockPrisma = vi.hoisted(() => ({
@@ -302,7 +303,14 @@ describe("aggregateTrends · earnings use the CURRENT campaign rate (not snapsho
     // The campaign query is scoped to the members (paying campaigns).
     const where = mockPrisma.campaign.findMany.mock.calls[0][0].where;
     expect(where.userId.in).toEqual(["creator-a"]);
-    expect(where.paymentPerVideo).toEqual({ not: null });
+    // "Paying campaign" = ANY pay component: base pay, flat CPM rate,
+    // marginal CPM tiers, or view bonuses (Bugbot, PR #280).
+    expect(where.OR).toEqual([
+      { paymentPerVideo: { not: null } },
+      { cpmRate: { not: null } },
+      { cpmTiers: { not: Prisma.AnyNull } },
+      { viewBonuses: { not: Prisma.AnyNull } },
+    ]);
   });
 
   it("applies a manual override OVERRIDE-FIRST (bypassing base/bonus)", async () => {

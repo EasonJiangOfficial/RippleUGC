@@ -1,0 +1,167 @@
+/**
+ * CPM payment component — piecewise per-view-unit rate math.
+ *
+ * RippleUGC deals can pay a creator per view block ("$2 per 1,000 views"),
+ * optionally capped, optionally with a marginal tier schedule above
+ * thresholds ("$2 CPM up to 500k views, then tiers"). This module is the
+ * SINGLE source of truth for that math — the pay-cycle calc, the brand
+ * per-creator breakdown, the creator finances/dashboard readers and the
+ * campaign revenue panel all call {@link computeCpmPay} so the numbers can
+ * never diverge.
+ *
+ * ── Exact semantics (pinned by lib/__tests__/pay-cpm.test.ts) ──────────────
+ *
+ * A schedule is { ratePerUnit, viewUnit, capViews, tiers } where tiers is an
+ * ascending [{views, ratePerUnit}] list. Earnings are MARGINAL (piecewise):
+ * each view falls into exactly one segment and pays that segment's rate.
+ *
+ *   - Base segment [0, B) pays `ratePerUnit` per `viewUnit` views, where
+ *     B = min(capViews, firstTier.views) when both exist, else whichever is
+ *     set, else unbounded.
+ *   - Tier i covers [tier_i.views, tier_{i+1}.views) (last tier unbounded)
+ *     and pays tier_i.ratePerUnit per viewUnit views. Tiers pay ABOVE the
+ *     cap by design — the cap only bounds the base-rate segment when tiers
+ *     are present.
+ *   - With a cap and NO tiers, views beyond the cap pay nothing.
+ *   - A gap between the cap and the first tier threshold pays nothing.
+ *   - capViews <= 0 (or null) = uncapped. An override row uses capViews = 0
+ *     to mean "explicitly uncapped" (distinct from null = inherit).
+ *
+ * Example — $2/1000 up to 500k, then $1.50/1000 to 1M, then $1/1000:
+ *   750,000 views → 500k×$2/1k + 250k×$1.50/1k = $1,000 + $375 = $1,375.
+ *
+ * ── Money correctness ───────────────────────────────────────────────────────
+ *
+ * All arithmetic is Prisma.Decimal (audit P1-8) — `views × rate ÷ unit`
+ * in binary floats drifts (e.g. $2 × 333,333 / 1000). Segments accumulate at
+ * full Decimal precision; the FINAL per-video amount is rounded to whole
+ * cents (2dp, half-up) so a payable amount always fits the Decimal(12,2)
+ * money columns.
+ *
+ * Inputs are defensive: a non-finite/zero/negative viewUnit falls back to
+ * 1000, malformed tiers are dropped, and negative views pay $0 — this module
+ * must never throw or return NaN for data that slipped past API validation
+ * (e.g. legacy JSON snapshots).
+ */
+import { Prisma } from "@prisma/client";
+
+/** One marginal tier: views at/above `views` pay `ratePerUnit` per unit. */
+export interface CpmTier {
+  views: number;
+  ratePerUnit: number;
+}
+
+/** A fully-resolved CPM schedule (plain numbers, post-Decimal-collapse). */
+export interface CpmSchedule {
+  /** $ per `viewUnit` views for the base segment. null/0 = no flat rate. */
+  ratePerUnit: number | null;
+  /** The view block one ratePerUnit buys (default 1000 = "per mille"). */
+  viewUnit: number;
+  /** Base-segment cap — see module docstring. null / <= 0 = uncapped. */
+  capViews: number | null;
+  /** Ascending marginal tiers above their thresholds. null/[] = none. */
+  tiers: CpmTier[] | null;
+}
+
+const DEFAULT_VIEW_UNIT = 1000;
+
+/** True when the schedule has any paying component (flat rate or tiers). */
+export function hasCpmComponent(schedule: {
+  ratePerUnit: number | null;
+  tiers: CpmTier[] | null;
+}): boolean {
+  if (schedule.ratePerUnit !== null && schedule.ratePerUnit > 0) return true;
+  return sanitizeCpmTiers(schedule.tiers).length > 0;
+}
+
+/**
+ * Drop malformed tiers (non-finite, threshold <= 0, negative rate) and sort
+ * ascending by threshold so the piecewise walk below is well-defined even
+ * when a legacy JSON snapshot stored tiers out of order.
+ */
+export function sanitizeCpmTiers(tiers: CpmTier[] | null | undefined): CpmTier[] {
+  if (!Array.isArray(tiers)) return [];
+  return tiers
+    .filter(
+      (t) =>
+        t !== null &&
+        typeof t === "object" &&
+        Number.isFinite(t.views) &&
+        t.views > 0 &&
+        Number.isFinite(t.ratePerUnit) &&
+        t.ratePerUnit >= 0,
+    )
+    .map((t) => ({ views: Math.floor(t.views), ratePerUnit: t.ratePerUnit }))
+    .sort((a, b) => a.views - b.views);
+}
+
+/**
+ * Compute the CPM earnings for ONE video's views against a schedule.
+ *
+ * Returns a Prisma.Decimal rounded to whole cents (never NaN/negative).
+ * See the module docstring for the exact piecewise semantics.
+ */
+export function computeCpmPay(
+  views: number,
+  schedule: CpmSchedule,
+): Prisma.Decimal {
+  const zero = new Prisma.Decimal(0);
+  if (!Number.isFinite(views) || views <= 0) return zero;
+
+  const unit =
+    Number.isFinite(schedule.viewUnit) && schedule.viewUnit > 0
+      ? schedule.viewUnit
+      : DEFAULT_VIEW_UNIT;
+  const baseRate =
+    schedule.ratePerUnit !== null &&
+    Number.isFinite(schedule.ratePerUnit) &&
+    schedule.ratePerUnit > 0
+      ? schedule.ratePerUnit
+      : 0;
+  const tiers = sanitizeCpmTiers(schedule.tiers);
+  const cap =
+    schedule.capViews !== null &&
+    Number.isFinite(schedule.capViews) &&
+    schedule.capViews! > 0
+      ? Math.floor(schedule.capViews!)
+      : null;
+
+  if (baseRate <= 0 && tiers.length === 0) return zero;
+
+  // Base segment [0, B): the flat rate runs until the cap or the first tier
+  // threshold, whichever comes first (tiers take over at their threshold
+  // even if the cap is higher — the cap can only SHORTEN the base segment).
+  const firstTierAt = tiers.length > 0 ? tiers[0].views : null;
+  let baseEnd = Number.POSITIVE_INFINITY;
+  if (cap !== null) baseEnd = cap;
+  if (firstTierAt !== null) baseEnd = Math.min(baseEnd, firstTierAt);
+
+  let total = zero;
+
+  // new Prisma.Decimal(number) parses the number's shortest decimal
+  // representation ("0.1" stays exactly 0.1) — no binary-float drift.
+  const baseViews = Math.min(views, baseEnd);
+  if (baseRate > 0 && baseViews > 0) {
+    total = total.plus(
+      new Prisma.Decimal(baseRate).times(baseViews).div(unit),
+    );
+  }
+
+  // Marginal tier segments: [tier_i.views, tier_{i+1}.views) — the last tier
+  // is unbounded. Views between the cap and the first tier threshold (when
+  // cap < firstTierAt) fall in NO segment and pay nothing.
+  for (let i = 0; i < tiers.length; i++) {
+    const segStart = tiers[i].views;
+    const segEnd = i + 1 < tiers.length ? tiers[i + 1].views : Number.POSITIVE_INFINITY;
+    const segViews = Math.min(views, segEnd) - segStart;
+    if (segViews <= 0) continue;
+    if (tiers[i].ratePerUnit <= 0) continue;
+    total = total.plus(
+      new Prisma.Decimal(tiers[i].ratePerUnit).times(segViews).div(unit),
+    );
+  }
+
+  // Payable amounts are whole cents (Decimal(12,2) money columns) — round
+  // ONCE per video, half-up, after full-precision accumulation.
+  return total.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+}

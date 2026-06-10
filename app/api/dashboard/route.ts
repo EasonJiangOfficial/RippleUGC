@@ -10,8 +10,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { resolveActingUserId } from "@/lib/community";
-import { toNum } from "@/lib/money";
-import { calcDashboardEarnings } from "@/lib/dashboard-earnings";
+import { toNum, toNumOrNull } from "@/lib/money";
+import {
+  calcSnapshotDashboardEarnings,
+  type CampaignRateScope,
+} from "@/lib/dashboard-earnings";
+import { sanitizeCpmTiers, type CpmTier } from "@/lib/pay-cpm";
+import { type ViewBonus } from "@/lib/pay-aggregate";
 import { syncPostsForAccount } from "@/lib/providers";
 import { getSiteSettings } from "@/lib/site-settings";
 import { matchQueue } from "@/lib/queue";
@@ -203,14 +208,19 @@ export async function GET(_req: NextRequest) {
       _sum: { viewCount: true },
     }),
 
-    // Revenue: campaigns with payment config + their connected account IDs.
-    // Archived campaigns are excluded from the active dashboard's revenue view.
+    // Revenue: ALL of the user's campaigns + their connected account IDs —
+    // the same scope the finances route uses. The earnings total must NOT be
+    // gated on the campaign's CURRENT pay config or archive state: a post
+    // that carries a pay-rate SNAPSHOT earned under the deal active at sync
+    // time, and finances / the pay cycle still pay it, so zeroing out a deal
+    // or archiving the campaign must not vanish those dollars from the
+    // dashboard (adversarial review finding 2, PR #280). Legacy posts with
+    // NO snapshot keep the one rule that matters: they price at the
+    // campaign's CURRENT config via the fallback below — an unconfigured
+    // campaign falls back to a $0/no-bonus/no-CPM rate, so its legacy posts
+    // contribute nothing (self-gating; no explicit config filter needed).
     prisma.campaign.findMany({
-      where: {
-        userId: userId!,
-        paymentPerVideo: { not: null },
-        archivedAt: null,
-      },
+      where: { userId: userId! },
       select: {
         id: true,
         name: true,
@@ -218,6 +228,10 @@ export async function GET(_req: NextRequest) {
         basePayMinViews: true,
         viewBonuses: true,
         viewBonusMode: true,
+        cpmRate: true,
+        cpmViewUnit: true,
+        cpmCapViews: true,
+        cpmTiers: true,
         connectedAccounts: { select: { id: true } },
       },
     }),
@@ -243,29 +257,34 @@ export async function GET(_req: NextRequest) {
     isSameUtcDay(user.dashboardRefreshDate, new Date());
   const refreshCount = isToday ? (user?.dashboardRefreshCount ?? 0) : 0;
 
-  // Calculate total earnings using PlatformPost (same as finances page)
-  // Build accountId → campaign payment config map
-  const accountToCampaign = new Map<string, {
-    paymentPerVideo: number;
-    basePayMinViews: number;
-    viewBonuses: { views: number; bonus: number }[];
-    viewBonusMode: string;
-  }>();
+  // Calculate total earnings using PlatformPost through the SHARED
+  // snapshot-aware pay path (lib/pay-aggregate.ts via
+  // calcSnapshotDashboardEarnings) — per-post rate snapshots, manual
+  // overrides and the per-campaign aggregate bonus, the same math the pay
+  // cycle and finances use. The campaign's CURRENT rate is only a fallback
+  // for legacy rows with no snapshot, so a rate edit can never reprice
+  // historical dashboard totals (Codex MEDIUM, PR #280).
+  const accountScopes = new Map<string, CampaignRateScope>();
   for (const campaign of revenueData) {
-    const bonuses = (campaign.viewBonuses as { views: number; bonus: number }[] | null) ?? [];
+    const fallback = {
+      // paymentPerVideo / cpmRate are Decimal money columns — collapse at
+      // the boundary.
+      paymentPerVideo: toNum(campaign.paymentPerVideo),
+      basePayMinViews: campaign.basePayMinViews,
+      viewBonuses: (campaign.viewBonuses as ViewBonus[] | null) ?? [],
+      viewBonusMode: (campaign.viewBonusMode as string) ?? "REPLACE",
+      cpmRatePerUnit: toNumOrNull(campaign.cpmRate),
+      cpmViewUnit: campaign.cpmViewUnit ?? 1000,
+      cpmCapViews: campaign.cpmCapViews ?? null,
+      cpmTiers: sanitizeCpmTiers((campaign.cpmTiers as CpmTier[] | null) ?? null),
+    };
     for (const acc of campaign.connectedAccounts) {
-      accountToCampaign.set(acc.id, {
-        // paymentPerVideo is a Decimal money column — collapse at the boundary.
-        paymentPerVideo: toNum(campaign.paymentPerVideo),
-        basePayMinViews: campaign.basePayMinViews,
-        viewBonuses: bonuses,
-        viewBonusMode: (campaign.viewBonusMode as string) ?? "REPLACE",
-      });
+      accountScopes.set(acc.id, { campaignId: campaign.id, fallback });
     }
   }
 
   let totalEarnings = 0;
-  const earningsAccountIds = [...accountToCampaign.keys()];
+  const earningsAccountIds = [...accountScopes.keys()];
   if (earningsAccountIds.length > 0) {
     // Query actual synced PlatformPosts (real posted videos with real view counts).
     // Also filter out posts from disconnected accounts so they don't inflate
@@ -280,13 +299,22 @@ export async function GET(_req: NextRequest) {
       select: {
         viewCount: true,
         connectedAccountId: true,
+        postedAt: true,
+        excludeFromEarnings: true,
+        paymentPerVideoSnapshot: true,
+        basePayMinViewsSnapshot: true,
+        viewBonusesSnapshot: true,
+        viewBonusModeSnapshot: true,
+        cpmRateSnapshot: true,
+        cpmViewUnitSnapshot: true,
+        cpmCapViewsSnapshot: true,
+        cpmTiersSnapshot: true,
+        manualEarningsOverride: true,
         unifiedVideoLink: { select: { unifiedVideoId: true } },
       },
     });
 
-    // Grouping + earnings: O(n) — see lib/dashboard-earnings.ts for the
-    // fixed algorithm (replaces the old O(groups × posts) quadratic loop).
-    totalEarnings = calcDashboardEarnings(platformPosts, accountToCampaign);
+    totalEarnings = calcSnapshotDashboardEarnings(platformPosts, accountScopes);
   }
 
   // Views by platform
