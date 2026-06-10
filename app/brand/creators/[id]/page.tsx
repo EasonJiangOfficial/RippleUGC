@@ -192,10 +192,11 @@ export default function BrandCreatorDetailPage({
   const [data, setData] = useState<CreatorResponse | null>(null);
   const [loading, setLoading] = useState(true);
   // Bumped after every match/unmatch in the Video Matching panel AND every
-  // Mark Irrelevant / Undo (panel cards or the Earnings-by-Video table) —
-  // remounts the grouping-dependent sections (earnings breakdown, cadence
-  // dedup) so they refetch, and silently refetches the page's own GET (hero
-  // totals + charts) below, which excludes flagged posts server-side.
+  // Mark Irrelevant / Undo (panel cards or the Video Ledger table) —
+  // remounts the keyed cadence section, silently refreshes the ledger (via
+  // its refreshToken prop, preserving optimistic state), and silently
+  // refetches the page's own GET (hero totals + charts) below, which
+  // excludes flagged posts server-side.
   const [matchVersion, setMatchVersion] = useState(0);
 
   // `silent` skips the loading flip so a refetch never collapses the mounted
@@ -329,15 +330,18 @@ export default function BrandCreatorDetailPage({
           (base pay / CPM / view bonuses, each independently inheritable). */}
       <CreatorPaymentCustomizeCard creatorId={creatorId} />
 
-      {/* Earnings by Video — breakdown + match/unmatch controls. Keyed on
-          matchVersion so a grouping change in the Video Matching panel below
-          refetches the breakdown (group membership drives best-platform pay).
-          Its own Mark Irrelevant / Undo bumps the SAME matchVersion so the
-          hero totals, charts and cadence refetch too — the flag drops the
-          post from every brand statistic, not just this table. */}
+      {/* Video Ledger — every synced video on the creator's program accounts
+          with canonical per-video pay + match/unmatch/irrelevant controls.
+          refreshToken (NOT a remount key — a remount would wipe its
+          optimistic irrelevant state) makes it silently refetch when the
+          Video Matching panel below changes grouping (group membership
+          drives best-platform pay). Its own Mark Irrelevant / Undo bumps the
+          SAME matchVersion so the hero totals, charts and cadence refetch
+          too — the flag drops the post from every brand statistic, not just
+          this table. */}
       <CreatorVideoBreakdown
-        key={`breakdown-${matchVersion}`}
         creatorId={creatorId}
+        refreshToken={matchVersion}
         onChanged={() => setMatchVersion((v) => v + 1)}
       />
 

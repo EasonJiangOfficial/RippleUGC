@@ -95,13 +95,20 @@ describe("GET /api/brand/creators/[id]/videos — auth", () => {
     expect(mocks.prisma.platformPost.findMany).not.toHaveBeenCalled();
   });
 
-  it("scopes the platformPost query to this brand's campaign + creator", async () => {
+  it("scopes the platformPost query to this brand's campaign + creator + connected accounts", async () => {
     mocks.prisma.platformPost.findMany.mockResolvedValue([]);
     await GET(req(), params());
     expect(mocks.prisma.platformPost.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
-          connectedAccount: { userId: CREATOR_ID, campaignId: "camp-1" },
+          connectedAccount: {
+            userId: CREATOR_ID,
+            campaignId: "camp-1",
+            // The canonical brand lens — a disconnected account's old videos
+            // must not count or pay (cross-brand isolation rides on
+            // campaignId: another brand's campaign accounts never match).
+            disconnectedAt: null,
+          },
         },
       }),
     );
@@ -366,6 +373,153 @@ describe("GET /api/brand/creators/[id]/videos — CPM component", () => {
     expect(body.rate.cpmViewUnit).toBe(1000);
     expect(body.rate.cpmCapViews).toBe(500000);
     expect(body.rate.cpmTiers).toEqual([{ views: 500000, ratePerUnit: 1.5 }]);
+  });
+});
+
+describe("GET /api/brand/creators/[id]/videos — canonical per-video attribution", () => {
+  // Hand-computed STACK fixture (the spec's 2-platform group + ungrouped
+  // post): rate $25/video over 1k views, ONE $100 bonus at 100k aggregate
+  // views.
+  //   group uv-1: IG 30k + TT 90k → best TT 90k
+  //   standalone: TT 30k
+  //   aggregate views = 90k + 30k = 120k ≥ 100k → bonus $100
+  //   STACK total = 25 + 25 + 100 = $150
+  //   attribution by view share: group 90/120 = 0.75 → $75; solo 0.25 → $25
+  //   → attributedTotals $100 + $50 = $150 = totalEarnings exactly.
+  function stackFixture() {
+    mocks.getOrCreateBrandCampaign.mockResolvedValue({
+      id: "camp-1",
+      paymentPerVideo: 25,
+      basePayMinViews: 1000,
+      viewBonuses: [{ views: 100000, bonus: 100 }],
+      viewBonusMode: "STACK",
+    });
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      pp({
+        id: "pp-ig",
+        platform: "INSTAGRAM",
+        viewCount: 30000,
+        unifiedVideoLink: { unifiedVideoId: "uv-1" },
+      }),
+      pp({
+        id: "pp-tt",
+        platform: "TIKTOK",
+        viewCount: 90000,
+        unifiedVideoLink: { unifiedVideoId: "uv-1" },
+      }),
+      pp({ id: "pp-solo", platform: "TIKTOK", viewCount: 30000 }),
+    ]);
+  }
+
+  it("STACK: distributes the ONE bonus by best-platform view share; rows sum to the total", async () => {
+    stackFixture();
+    const res = await GET(req(), params());
+    const body = await res.json();
+
+    expect(body.totalEarnings).toBe(150);
+    const group = body.videos.find(
+      (v: { earningId: string }) => v.earningId === "uv-1",
+    );
+    const solo = body.videos.find(
+      (v: { earningId: string }) => v.earningId === "pp-solo",
+    );
+    // Group: own base $25 + 0.75 × $100 bonus = $100.
+    expect(group.attributedBonus).toBe(75);
+    expect(group.attributedTotal).toBe(100);
+    // Standalone: own base $25 + 0.25 × $100 bonus = $50.
+    expect(solo.attributedBonus).toBe(25);
+    expect(solo.attributedTotal).toBe(50);
+    // Per-video display amounts reconcile with the canonical total.
+    expect(group.attributedTotal + solo.attributedTotal).toBe(
+      body.totalEarnings,
+    );
+  });
+
+  it("REPLACE-dominated: the bonus pool IS the pay; shares still sum to the total", async () => {
+    stackFixture();
+    mocks.getOrCreateBrandCampaign.mockResolvedValue({
+      id: "camp-1",
+      paymentPerVideo: 25,
+      basePayMinViews: 1000,
+      viewBonuses: [{ views: 100000, bonus: 100 }],
+      viewBonusMode: "REPLACE",
+    });
+    const res = await GET(req(), params());
+    const body = await res.json();
+
+    // REPLACE: max(baseSum 50, bonus 100) = 100.
+    expect(body.totalEarnings).toBe(100);
+    const group = body.videos.find(
+      (v: { earningId: string }) => v.earningId === "uv-1",
+    );
+    const solo = body.videos.find(
+      (v: { earningId: string }) => v.earningId === "pp-solo",
+    );
+    // The whole pool is the bonus: group 0.75 × $100 = $75, solo $25.
+    expect(group.attributedTotal).toBe(75);
+    expect(solo.attributedTotal).toBe(25);
+    expect(group.attributedTotal + solo.attributedTotal).toBe(
+      body.totalEarnings,
+    );
+  });
+
+  it("an irrelevant video attributes $0 and the survivor absorbs the whole bonus", async () => {
+    mocks.getOrCreateBrandCampaign.mockResolvedValue({
+      id: "camp-1",
+      paymentPerVideo: 25,
+      basePayMinViews: 1000,
+      viewBonuses: [{ views: 100000, bonus: 100 }],
+      viewBonusMode: "STACK",
+    });
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      pp({ id: "pp-keep", viewCount: 120000 }),
+      pp({
+        id: "pp-irr",
+        viewCount: 60000,
+        markedIrrelevantAt: new Date("2026-05-02T00:00:00Z"),
+      }),
+    ]);
+    const res = await GET(req(), params());
+    const body = await res.json();
+
+    const keep = body.videos.find(
+      (v: { earningId: string }) => v.earningId === "pp-keep",
+    );
+    const irr = body.videos.find(
+      (v: { earningId: string }) => v.earningId === "pp-irr",
+    );
+    expect(irr.attributedTotal).toBe(0);
+    expect(irr.attributedBonus).toBe(0);
+    // Sole survivor: base $25 + the whole $100 bonus.
+    expect(keep.attributedBonus).toBe(100);
+    expect(keep.attributedTotal).toBe(125);
+    expect(body.totalEarnings).toBe(125);
+  });
+
+  it("an overridden video that is marked irrelevant attributes $0 (not its override)", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      pp({
+        id: "pp-ov-irr",
+        viewCount: 5000,
+        manualEarningsOverride: 99,
+        markedIrrelevantAt: new Date("2026-05-02T00:00:00Z"),
+      }),
+    ]);
+    const res = await GET(req(), params());
+    const body = await res.json();
+    expect(body.videos[0].attributedTotal).toBe(0);
+    expect(body.totalEarnings).toBe(0);
+  });
+
+  it("an overridden (relevant) video attributes exactly its override amount", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      pp({ id: "pp-ov", viewCount: 5000, manualEarningsOverride: 99 }),
+    ]);
+    const res = await GET(req(), params());
+    const body = await res.json();
+    expect(body.videos[0].attributedBonus).toBe(0);
+    expect(body.videos[0].attributedTotal).toBe(99);
+    expect(body.totalEarnings).toBe(99);
   });
 });
 

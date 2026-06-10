@@ -1,6 +1,13 @@
 /**
  * GET    /api/brand/creators/[id] — per-creator metrics for the brand UI
  * DELETE /api/brand/creators/[id] — remove a creator from THIS brand's roster
+ *
+ * GET stats use the CANONICAL brand lens (the repo standard, shared with
+ * worker/creator-trend-alerts.ts and lib/brand/overview.ts): every
+ * PlatformPost on the creator's currently-connected accounts that are
+ * attached to THIS brand's campaign (`connectedAccount.campaignId`,
+ * `disconnectedAt: null`), excluding `markedIrrelevantAt` posts. ALL synced
+ * posts count — not just videos published through Ripple.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
@@ -12,6 +19,8 @@ import { getOrCreateBrandCampaign } from "@/lib/brand-campaign";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { removeCreatorFromOrg } from "@/lib/remove-creator";
+import { buildPlatformVideos } from "@/lib/community/dashboard/content";
+import type { DashboardPlatform } from "@/lib/community/dashboard-types";
 
 interface ViewsOverTimeEntry {
   date: string; // YYYY-MM-DD
@@ -95,7 +104,6 @@ export async function GET(
 
   const [
     connectedAccounts,
-    publishedPosts,
     platformPosts,
     payments,
   ] = await Promise.all([
@@ -103,45 +111,26 @@ export async function GET(
       where: { userId: creatorId, disconnectedAt: null },
       select: { id: true, platform: true, username: true },
     }),
-    prisma.scheduledPost.findMany({
-      where: {
-        userId: creatorId,
-        campaignId: campaign.id,
-        status: "PUBLISHED",
-        // "Mark Irrelevant" (brand lens): a disowned video drops out of the
-        // brand's per-creator videoCount/views. The flag propagates to every
-        // linked PlatformPost of the video, so "no target carries a flagged
-        // platform post" excludes the whole video.
-        targets: {
-          none: { platformPost: { markedIrrelevantAt: { not: null } } },
-        },
-      },
-      orderBy: { updatedAt: "desc" },
-      select: {
-        id: true,
-        updatedAt: true,
-        video: { select: { thumbnailPath: true } },
-        targets: {
-          select: {
-            viewCount: true,
-            publishedAt: true,
-            connectedAccount: {
-              select: { platform: true },
-            },
-          },
-        },
-      },
-    }),
-    // PlatformPost data for richer views-over-time (published dates come from here)
+    // The CANONICAL brand lens (repo standard — worker/creator-trend-alerts.ts,
+    // lib/brand/overview.ts): EVERY synced PlatformPost on the creator's
+    // currently-connected accounts attached to THIS brand's campaign, minus
+    // marked-irrelevant posts. ALL-TIME, not 90-day-windowed.
+    //
+    // This route previously derived videoCount/totalViews from PUBLISHED
+    // ScheduledPosts (Ripple-published only) and summed the vestigial
+    // PostTarget.viewCount — so a creator whose posts were feed-synced from
+    // their connected accounts (the normal case since full-history sync,
+    // PR #329) showed 0 videos / 0 views, and Top Videos went empty as soon
+    // as their posts aged past the old 90-day window.
     prisma.platformPost.findMany({
       where: {
         connectedAccount: {
           userId: creatorId,
           campaignId: campaign.id,
+          disconnectedAt: null,
         },
-        postedAt: { gte: ninetyDaysAgo },
         // "Mark Irrelevant" (brand lens): disowned posts vanish from the
-        // brand's views-over-time / per-platform / top-videos stats.
+        // brand's totals / views-over-time / per-platform / top-videos stats.
         markedIrrelevantAt: null,
       },
       select: {
@@ -150,6 +139,7 @@ export async function GET(
         viewCount: true,
         mediaUrl: true,
         postedAt: true,
+        unifiedVideoLink: { select: { unifiedVideoId: true } },
       },
     }),
     prisma.payment.findMany({
@@ -164,13 +154,16 @@ export async function GET(
     }),
   ]);
 
-  // Base stats
-  const totalViews = publishedPosts.reduce(
-    (sum, p) =>
-      sum + p.targets.reduce((s, t) => s + (t.viewCount ?? 0), 0),
-    0,
-  );
-  const videoCount = publishedPosts.length;
+  // Base stats — total reach (every platform copy counts) + de-duped video
+  // count (a cross-platform UnifiedVideo group counts ONCE), matching the
+  // brand overview conventions (lib/brand/overview.ts rollupPosts).
+  const totalViews = platformPosts.reduce((sum, p) => sum + p.viewCount, 0);
+  const videoCount = buildPlatformVideos(
+    platformPosts.map((p) => ({
+      platform: p.platform as DashboardPlatform,
+      unifiedVideoId: p.unifiedVideoLink?.unifiedVideoId ?? null,
+    })),
+  ).totalVideosDeduped;
 
   const allPaymentsAgg = await prisma.payment.aggregate({
     where: {
@@ -185,9 +178,13 @@ export async function GET(
 
   const platformSet = new Set(connectedAccounts.map((a) => a.platform));
 
-  // Views over time (last 90 days) — bucket platformPosts by postedAt date
+  // Views over time (last 90 days) — bucket the windowed slice of the
+  // all-time post set by postedAt date.
+  const recentPosts = platformPosts.filter(
+    (pp) => pp.postedAt.getTime() >= ninetyDaysAgo.getTime(),
+  );
   const viewsByDate = new Map<string, number>();
-  for (const pp of platformPosts) {
+  for (const pp of recentPosts) {
     const key = toDateKey(pp.postedAt);
     viewsByDate.set(key, (viewsByDate.get(key) ?? 0) + pp.viewCount);
   }
@@ -203,9 +200,10 @@ export async function GET(
     cursor.setUTCDate(cursor.getUTCDate() + 1);
   }
 
-  // Views per platform — exhaustive over the Platform enum. The old
-  // IG/TikTok-only accumulator silently dropped YouTube and Facebook views
-  // from the per-platform chart even though the posts were fetched.
+  // Views per platform — ALL-TIME (consistent with the hero Total Views),
+  // exhaustive over the Platform enum. The old IG/TikTok-only accumulator
+  // silently dropped YouTube and Facebook views from the per-platform chart
+  // even though the posts were fetched.
   const viewsPerPlatform = { instagram: 0, tiktok: 0, youtube: 0, facebook: 0 };
   for (const pp of platformPosts) {
     if (pp.platform === "INSTAGRAM") viewsPerPlatform.instagram += pp.viewCount;
@@ -239,12 +237,25 @@ export async function GET(
     monthCursor.setUTCMonth(monthCursor.getUTCMonth() + 1);
   }
 
-  // Post frequency (last 90 days) — by scheduledPost.updatedAt (proxy for publishedAt)
+  // Post frequency (last 90 days) — one count per VIDEO (cross-platform
+  // groups de-duped, dated by the group's earliest platform postedAt), from
+  // the same PlatformPost lens as everything above. Previously counted only
+  // Ripple-published ScheduledPosts by their updatedAt.
+  const groupFirstPosted = new Map<string, Date>();
+  for (const pp of platformPosts) {
+    const groupKey = pp.unifiedVideoLink?.unifiedVideoId
+      ? `u:${pp.unifiedVideoLink.unifiedVideoId}`
+      : `s:${pp.id}`;
+    const prev = groupFirstPosted.get(groupKey);
+    if (!prev || pp.postedAt.getTime() < prev.getTime()) {
+      groupFirstPosted.set(groupKey, pp.postedAt);
+    }
+  }
   const postsByDate = new Map<string, number>();
   const ninetyBound = ninetyDaysAgo.getTime();
-  for (const post of publishedPosts) {
-    if (post.updatedAt.getTime() < ninetyBound) continue;
-    const key = toDateKey(post.updatedAt);
+  for (const firstPosted of groupFirstPosted.values()) {
+    if (firstPosted.getTime() < ninetyBound) continue;
+    const key = toDateKey(firstPosted);
     postsByDate.set(key, (postsByDate.get(key) ?? 0) + 1);
   }
   const postFrequency: PostFrequencyEntry[] = [];
@@ -256,8 +267,10 @@ export async function GET(
     pfCursor.setUTCDate(pfCursor.getUTCDate() + 1);
   }
 
-  // Top 10 videos — prefer PlatformPost (has real mediaUrl/views), fallback to ScheduledPost aggregation
-  const topFromPlatform: TopVideo[] = platformPosts
+  // Top 10 videos — ALL-TIME PlatformPosts by views. The old 90-day window
+  // (plus a Ripple-only ScheduledPost fallback) made this table go empty for
+  // creators whose synced posts were older than 90 days.
+  const topVideos: TopVideo[] = platformPosts
     .slice()
     .sort((a, b) => b.viewCount - a.viewCount)
     .slice(0, 10)
@@ -268,29 +281,6 @@ export async function GET(
       platform: pp.platform,
       publishedAt: pp.postedAt.toISOString(),
     }));
-
-  let topVideos: TopVideo[] = topFromPlatform;
-  if (topVideos.length === 0) {
-    topVideos = publishedPosts
-      .map((post) => {
-        const views = post.targets.reduce(
-          (s, t) => s + (t.viewCount ?? 0),
-          0,
-        );
-        const primaryTarget = post.targets[0];
-        return {
-          postId: post.id,
-          thumbnail: post.video?.thumbnailPath ?? null,
-          views,
-          platform: primaryTarget?.connectedAccount?.platform ?? "INSTAGRAM",
-          publishedAt: (
-            primaryTarget?.publishedAt ?? post.updatedAt
-          ).toISOString(),
-        };
-      })
-      .sort((a, b) => b.views - a.views)
-      .slice(0, 10);
-  }
 
   const resolvedImage = await resolveDisplayImage(membership.creator.image);
 

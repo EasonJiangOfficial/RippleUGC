@@ -1,24 +1,32 @@
 "use client";
 
 /**
- * "Earnings by Video" — the brand creator-detail page's per-video payout
- * breakdown table (extracted from app/brand/creators/[id]/page.tsx so it can
- * be unit-tested; the page renders it keyed on matchVersion).
+ * "Video Ledger" — the brand creator-detail page's per-video table
+ * (extracted from app/brand/creators/[id]/page.tsx so it can be unit-tested).
  *
- * Reads GET /api/brand/creators/[id]/videos (one row per cross-platform video
- * group, best-platform pay, one aggregate bonus line) and drives THREE
- * per-video verbs:
+ * Lists EVERY video on the creator's connected accounts attached to this
+ * brand's campaign (the canonical brand lens — all synced posts, not just
+ * Ripple-published ones), newest first with show-more paging. Cross-platform
+ * matched posts collapse into ONE row whose platform chips carry per-platform
+ * views; marked-irrelevant rows stay listed, dimmed, with Undo.
+ *
+ * Money is CANONICAL: each row shows its attributedTotal from
+ * GET /api/brand/creators/[id]/videos (base + CPM + its view-share of the ONE
+ * aggregate bonus, via the shared alignRevenueWithAggregate helper), and the
+ * footer total is the same number the pay cycle pays.
+ *
+ * Per-video verbs:
  *  - Match / Unmatch   → PATCH /api/brand/posts/[id]/match — payout INCLUSION
  *    only (PlatformPost.excludeFromEarnings).
  *  - Split (per post)  → PATCH /api/brand/posts/[id]/unmatch — cross-platform
  *    group membership.
  *  - Mark Irrelevant / Undo → POST/DELETE /api/brand/posts/[id]/irrelevant —
  *    the STRONGEST verb: the brand disowns the video, dropping it from
- *    payouts AND every brand statistic. The row does NOT vanish — it renders
- *    muted with a red 🚫 "Irrelevant" badge and an Undo action so the brand
- *    can always see and reverse the call.
+ *    payouts AND every brand statistic. OPTIMISTIC: the row dims and its
+ *    money leaves the total immediately; a silent refetch reconciles the
+ *    canonical numbers, and a failed request reverts the row + toasts.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Ban,
   DollarSign,
@@ -61,13 +69,17 @@ interface BreakdownVideo {
   basePay: number;
   bonusPay: number;
   totalPay: number;
+  // Canonical per-video display money: this video's view-share of the ONE
+  // aggregate bonus, and its display total (own pay + that share).
+  attributedBonus: number;
+  attributedTotal: number;
 }
 interface BreakdownResponse {
   videos: BreakdownVideo[];
   totalEarnings: number;
   // The view bonus is ONE aggregate line (matched on the creator's summed
-  // non-excluded views), not a per-video amount — so the per-video `totalPay`
-  // column plus this bonus reconciles to `totalEarnings`.
+  // non-excluded views). Each row's attributedTotal already folds in its
+  // share, so rows reconcile to totalEarnings.
   bonus: {
     amount: number;
     mode: string;
@@ -82,6 +94,9 @@ interface BreakdownResponse {
   };
 }
 
+/** Rows shown before the first "Show more". */
+const PAGE_SIZE = 10;
+
 function formatNumber(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
@@ -94,6 +109,11 @@ function formatMoney(n: number): string {
 
 function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString();
+}
+
+/** Display-only cent rounding for the optimistic total adjustments. */
+function roundDisplayCents(n: number): number {
+  return Math.round(n * 100) / 100;
 }
 
 function PlatformGlyph({ platform }: { platform: string }) {
@@ -111,20 +131,27 @@ function PlatformGlyph({ platform }: { platform: string }) {
   return <Video className="h-4 w-4 text-themed-dim" />;
 }
 
-function BreakdownHeader() {
+function LedgerHeader() {
   return (
     <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
       <DollarSign className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
-      <h2 className="text-base font-semibold text-themed">Earnings by Video</h2>
+      <h2 className="text-base font-semibold text-themed">Video Ledger</h2>
     </div>
   );
 }
 
 export function CreatorVideoBreakdown({
   creatorId,
+  refreshToken,
   onChanged,
 }: {
   creatorId: string;
+  /**
+   * Bumped by the page when grouping-relevant data changed elsewhere (the
+   * Video Matching panel, panel-side irrelevant toggles) — triggers a SILENT
+   * reload so in-table optimistic state is never wiped by a remount.
+   */
+  refreshToken?: number;
   /**
    * Fired after a successful Mark Irrelevant / Undo — the flag changes
    * page-LEVEL data (hero totals, charts, cadence all exclude flagged posts
@@ -138,23 +165,39 @@ export function CreatorVideoBreakdown({
   const [data, setData] = useState<BreakdownResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await fetch(`/api/brand/creators/${creatorId}/videos`);
-      if (!res.ok) throw new Error("load-failed");
-      setData(await res.json());
-    } catch {
-      setData(null);
-    } finally {
-      setLoading(false);
-    }
-  }, [creatorId]);
+  // `silent` keeps the mounted table on screen during reconcile refetches —
+  // flipping `loading` would collapse it into the spinner and lose the
+  // optimistic state mid-flight.
+  const load = useCallback(
+    async ({ silent = false }: { silent?: boolean } = {}) => {
+      if (!silent) setLoading(true);
+      try {
+        const res = await fetch(`/api/brand/creators/${creatorId}/videos`);
+        if (!res.ok) throw new Error("load-failed");
+        setData(await res.json());
+      } catch {
+        if (!silent) setData(null);
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [creatorId],
+  );
 
   useEffect(() => {
     load();
   }, [load]);
+
+  // External grouping changes (matching panel) — reload silently, never
+  // remount. Skipped on first render: the mount effect above already loads.
+  const lastToken = useRef(refreshToken);
+  useEffect(() => {
+    if (lastToken.current === refreshToken) return;
+    lastToken.current = refreshToken;
+    load({ silent: true });
+  }, [refreshToken, load]);
 
   // Match / unmatch this video TO the brand's campaign for payout. A matched
   // video counts toward the creator's payout; an unmatched one pays $0 and drops
@@ -181,7 +224,7 @@ export function CreatorVideoBreakdown({
             ? "Video matched. It now counts toward this campaign"
             : "Video unmatched. It no longer counts toward this campaign",
         );
-        await load();
+        await load({ silent: true });
       } catch {
         toast.error("Couldn't update video");
       } finally {
@@ -202,7 +245,7 @@ export function CreatorVideoBreakdown({
         });
         if (!res.ok) throw new Error("failed");
         toast.success("Split from group. This platform now pays on its own");
-        await load();
+        await load({ silent: true });
       } catch {
         toast.error("Couldn't split video");
       } finally {
@@ -216,11 +259,34 @@ export function CreatorVideoBreakdown({
   // dropped from every brand statistic (stronger than Unmatch, which is
   // pay-only). POST flags / DELETE undoes via /api/brand/posts/[id]/irrelevant;
   // the endpoint propagates to the whole cross-platform group.
+  //
+  // OPTIMISTIC: the row flips and its attributed money leaves the visible
+  // total immediately (marking direction; an Undo's restored amount depends on
+  // the server's bonus re-attribution, so it lands with the reconcile fetch).
+  // A failed request restores the pre-toggle snapshot.
   const toggleIrrelevant = useCallback(
     async (video: BreakdownVideo) => {
       const postId = video.platforms[0]?.postId;
-      if (!postId) return;
+      if (!postId || !data) return;
       const next = !video.markedIrrelevant;
+      const snapshot = data;
+      setData((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          totalEarnings: next
+            ? Math.max(
+                0,
+                roundDisplayCents(prev.totalEarnings - video.attributedTotal),
+              )
+            : prev.totalEarnings,
+          videos: prev.videos.map((v) =>
+            v.earningId === video.earningId
+              ? { ...v, markedIrrelevant: next }
+              : v,
+          ),
+        };
+      });
       setBusyId(video.earningId);
       try {
         const res = await fetch(`/api/brand/posts/${postId}/irrelevant`, {
@@ -232,23 +298,25 @@ export function CreatorVideoBreakdown({
             ? "Marked irrelevant. It no longer counts in payouts or stats"
             : "Restored. It counts in payouts and stats again",
         );
-        await load();
+        // Reconcile with the canonical server numbers (bonus re-attribution).
+        await load({ silent: true });
         // The flag is page-wide (hero totals, charts, cadence) — tell the
         // page so it refetches everything, not just this table.
         onChanged?.();
       } catch {
+        setData(snapshot);
         toast.error("Couldn't update video");
       } finally {
         setBusyId(null);
       }
     },
-    [load, toast, onChanged],
+    [data, load, toast, onChanged],
   );
 
   if (loading) {
     return (
       <GlassCard>
-        <BreakdownHeader />
+        <LedgerHeader />
         <div className="flex items-center justify-center py-8">
           <Spinner size="md" />
         </div>
@@ -259,22 +327,29 @@ export function CreatorVideoBreakdown({
   if (!data || data.videos.length === 0) {
     return (
       <GlassCard>
-        <BreakdownHeader />
+        <LedgerHeader />
         <div className="flex flex-col items-center justify-center py-10 text-center">
           <Video className="h-10 w-10 text-themed-dim mb-3" />
-          <p className="text-sm text-themed-muted">No videos in your program yet.</p>
+          <p className="text-sm text-themed-muted">
+            No videos on this creator&apos;s connected accounts yet.
+          </p>
         </div>
       </GlassCard>
     );
   }
 
+  const visibleVideos = data.videos.slice(0, visibleCount);
+  const hiddenCount = data.videos.length - visibleVideos.length;
+
   return (
     <GlassCard>
-      <BreakdownHeader />
+      <LedgerHeader />
       <p className="-mt-3 mb-4 text-xs text-themed-dim">
-        Match or unmatch each video to this campaign. Only matched videos count
-        toward the creator&apos;s payout. Pay computed at the campaign&apos;s
-        current rate
+        Every video on this creator&apos;s connected accounts in your program,
+        including posts not published through Ripple. Cross-platform matches
+        collapse into one row paid on the best platform; each amount includes
+        that video&apos;s share of any view bonus. Pay computed at the
+        campaign&apos;s current rate
         {data.rate.paymentPerVideo > 0
           ? ` (${formatMoney(data.rate.paymentPerVideo)}/video over ${formatNumber(
               data.rate.basePayMinViews,
@@ -295,7 +370,7 @@ export function CreatorVideoBreakdown({
             </tr>
           </thead>
           <tbody>
-            {data.videos.map((video) => {
+            {visibleVideos.map((video) => {
               const busy = busyId === video.earningId;
               const isGroup = video.platforms.length > 1;
               return (
@@ -310,10 +385,20 @@ export function CreatorVideoBreakdown({
                   }`}
                 >
                   <td className="px-4 py-3">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {/* One chip per platform copy: brand glyph + that
+                          platform's own views, so a cross-platform group
+                          shows its full footprint on a single row. */}
                       {video.platforms.map((p) => (
-                        <span key={p.postId} title={p.platform}>
+                        <span
+                          key={p.postId}
+                          title={p.platform}
+                          className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface-secondary)] px-2 py-0.5"
+                        >
                           <PlatformGlyph platform={p.platform} />
+                          <span className="text-[11px] font-medium text-themed-muted tabular-nums">
+                            {formatNumber(p.views)}
+                          </span>
                         </span>
                       ))}
                       {isGroup && (
@@ -355,7 +440,12 @@ export function CreatorVideoBreakdown({
                       <span className="text-themed-dim">{formatMoney(0)}</span>
                     ) : (
                       <span className="font-medium text-themed">
-                        {formatMoney(video.totalPay)}
+                        {formatMoney(video.attributedTotal)}
+                        {video.attributedBonus > 0 && (
+                          <span className="block text-[10px] font-normal text-emerald-500">
+                            incl. {formatMoney(video.attributedBonus)} bonus
+                          </span>
+                        )}
                       </span>
                     )}
                   </td>
@@ -422,31 +512,43 @@ export function CreatorVideoBreakdown({
               );
             })}
           </tbody>
-          {data.bonus.amount > 0 && (
-            <tfoot>
-              <tr className="border-t border-themed">
-                <td
-                  colSpan={3}
-                  className="px-4 py-3 text-left text-sm text-themed"
-                >
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-500">
-                    Bonus
-                  </span>{" "}
-                  <span className="text-themed-dim">
-                    {data.bonus.mode === "REPLACE" ? "replaces base if higher" : "added on top"}{" "}
-                    · {formatNumber(data.bonus.totalViews)} total views
+          <tfoot>
+            <tr className="border-t border-themed">
+              <td colSpan={3} className="px-4 py-3 text-left text-sm text-themed">
+                <span className="font-medium">Total</span>
+                {data.bonus.amount > 0 && (
+                  <span className="ml-2 text-xs text-themed-dim">
+                    includes a {formatMoney(data.bonus.amount)} view bonus
+                    {data.bonus.mode === "REPLACE"
+                      ? " (replaces base pay if higher)"
+                      : ""}{" "}
+                    split across videos by view share ·{" "}
+                    {formatNumber(data.bonus.totalViews)} total views
                   </span>
-                </td>
-                <td className="px-4 py-3 text-right text-sm font-medium text-emerald-500 tabular-nums">
-                  {data.bonus.mode === "REPLACE" ? "" : "+"}
-                  {formatMoney(data.bonus.amount)}
-                </td>
-                <td />
-              </tr>
-            </tfoot>
-          )}
+                )}
+              </td>
+              <td className="px-4 py-3 text-right text-sm font-semibold text-themed tabular-nums">
+                {formatMoney(data.totalEarnings)}
+              </td>
+              <td />
+            </tr>
+          </tfoot>
         </table>
       </div>
+      {hiddenCount > 0 && (
+        <div className="mt-4 flex items-center justify-center gap-3">
+          <span className="text-xs text-themed-dim">
+            Showing {visibleVideos.length} of {data.videos.length} videos
+          </span>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => setVisibleCount((c) => c + PAGE_SIZE)}
+          >
+            Show more
+          </Button>
+        </div>
+      )}
     </GlassCard>
   );
 }

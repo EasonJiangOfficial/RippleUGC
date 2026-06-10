@@ -16,9 +16,16 @@
  * alone. This keeps the brand-facing breakdown consistent with what the
  * pay-cycle calc will actually pay.
  *
+ * Each row also carries the canonical per-video DISPLAY money
+ * (attributedBonus / attributedTotal): the ONE aggregate view bonus split
+ * across videos by best-platform view share via alignRevenueWithAggregate
+ * (app/api/posts/[id]/route.ts — the shared attribution helper), so the
+ * ledger's per-video amounts reconcile with totalEarnings.
+ *
  * Auth: requireBrandSession + the creator must be a BrandMembership member of
  * the caller's brand. We further scope to PlatformPost rows on accounts in the
- * brand's single campaign (no cross-brand leakage / IDOR).
+ * brand's single campaign with `disconnectedAt: null` (no cross-brand
+ * leakage / IDOR; the canonical brand lens).
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
@@ -35,6 +42,11 @@ import {
   type AggregateVideoInput,
 } from "@/lib/pay-aggregate";
 import { sanitizeCpmTiers, type CpmTier } from "@/lib/pay-cpm";
+// The canonical per-post attribution helper — distributes the ONE aggregate
+// view bonus across videos by best-platform view share so per-video display
+// amounts reconcile with the canonical total (same cross-route import
+// precedent as paypal/oauth/callback ← start). NEVER re-implement this math.
+import { alignRevenueWithAggregate } from "@/app/api/posts/[id]/route";
 
 interface VideoBreakdownRow {
   // For a cross-platform group this is the UnifiedVideo id; for a standalone
@@ -75,6 +87,15 @@ interface VideoBreakdownRow {
   // This video's own contribution: the override amount, or gated base pay +
   // CPM. Does NOT include the shared aggregate bonus.
   totalPay: number;
+  // This video's share of the ONE aggregate view bonus, attributed
+  // proportionally by best-platform view share via the CANONICAL helper
+  // (alignRevenueWithAggregate, app/api/posts/[id]/route.ts). 0 for
+  // excluded / irrelevant / overridden videos.
+  attributedBonus: number;
+  // The canonical per-video DISPLAY amount: totalPay + attributedBonus
+  // (override amount for overridden videos; $0 for excluded / irrelevant).
+  // Per-video rows sum to totalEarnings up to cent rounding on the shares.
+  attributedTotal: number;
 }
 
 type Params = { params: Promise<{ id: string }> };
@@ -115,12 +136,15 @@ export async function GET(_req: NextRequest, { params }: Params) {
   };
 
   // Only posts on accounts that belong to THIS creator AND THIS brand's
-  // campaign — the no-IDOR scope.
+  // campaign — the no-IDOR scope. `disconnectedAt: null` matches the
+  // canonical brand lens (lib/brand/overview.ts, worker/creator-trend-alerts
+  // .ts): a disconnected account's old videos no longer count or pay.
   const platformPosts = await prisma.platformPost.findMany({
     where: {
       connectedAccount: {
         userId: creatorId,
         campaignId: campaign.id,
+        disconnectedAt: null,
       },
     },
     select: {
@@ -146,6 +170,40 @@ export async function GET(_req: NextRequest, { params }: Params) {
   });
 
   type Row = (typeof platformPosts)[number];
+
+  // Inputs for the CANONICAL per-video attribution helper. Marked-irrelevant
+  // rows are mapped to excluded (new objects — rows are never mutated): the
+  // helper predates the irrelevant flag, and for pay both flags mean the same
+  // thing — $0 and out of the bonus aggregate.
+  const attributionRows = platformPosts.map((r) => ({
+    id: r.id,
+    viewCount: r.viewCount,
+    postedAt: r.postedAt,
+    excludeFromEarnings: r.excludeFromEarnings || r.markedIrrelevantAt != null,
+    manualEarningsOverride: r.manualEarningsOverride,
+    paymentPerVideoSnapshot: r.paymentPerVideoSnapshot,
+    basePayMinViewsSnapshot: r.basePayMinViewsSnapshot,
+    viewBonusesSnapshot: r.viewBonusesSnapshot,
+    viewBonusModeSnapshot: r.viewBonusModeSnapshot,
+    cpmRateSnapshot: r.cpmRateSnapshot,
+    cpmViewUnitSnapshot: r.cpmViewUnitSnapshot,
+    cpmCapViewsSnapshot: r.cpmCapViewsSnapshot,
+    cpmTiersSnapshot: r.cpmTiersSnapshot,
+    unifiedVideoLink: r.unifiedVideoLink,
+  }));
+
+  // The campaign's current rate in the helper's fallback shape (Decimal
+  // columns stay Decimal; the helper converts at its own boundary).
+  const attributionFallback = {
+    paymentPerVideo: campaign.paymentPerVideo,
+    basePayMinViews: campaign.basePayMinViews,
+    viewBonuses: campaign.viewBonuses,
+    viewBonusMode: campaign.viewBonusMode,
+    cpmRate: campaign.cpmRate ?? null,
+    cpmViewUnit: campaign.cpmViewUnit ?? 1000,
+    cpmCapViews: campaign.cpmCapViews ?? null,
+    cpmTiers: campaign.cpmTiers ?? null,
+  };
 
   // Group rows by unifiedVideoId (cross-platform), falling back to the post id
   // for unmatched rows — exactly like the pay-cycle grouping.
@@ -209,6 +267,28 @@ export async function GET(_req: NextRequest, { params }: Params) {
       }
     }
 
+    // Canonical per-video DISPLAY amount: this video's own contribution plus
+    // its proportional share of the ONE aggregate view bonus, via the SHARED
+    // helper (never re-implemented here). Excluded / irrelevant videos are
+    // short-circuited to $0 BEFORE the helper: its manual-override early
+    // return runs ahead of its excluded check, so an overridden-but-disowned
+    // video would otherwise leak its override amount back into the display.
+    const attributed =
+      payExcluded
+        ? { base: 0, bonus: 0, cpm: 0, total: 0, isManualOverride: false }
+        : alignRevenueWithAggregate(
+            attributionRows,
+            new Set(rows.map((r) => r.id)),
+            attributionFallback,
+            {
+              base: roundCents(toNum(basePay)),
+              bonus: 0,
+              cpm: roundCents(toNum(cpmPay)),
+              total: roundCents(toNum(videoTotal)),
+              isManualOverride: override !== null,
+            },
+          );
+
     const uvid = best.unifiedVideoLink?.unifiedVideoId ?? null;
     const sortedRows = [...rows].sort((a, b) => b.viewCount - a.viewCount);
 
@@ -233,6 +313,8 @@ export async function GET(_req: NextRequest, { params }: Params) {
       bonusPay: 0,
       cpmPay: roundCents(toNum(cpmPay)),
       totalPay: roundCents(toNum(videoTotal)),
+      attributedBonus: attributed.bonus,
+      attributedTotal: attributed.total,
     });
   }
 
