@@ -33,6 +33,7 @@ import {
   UserPlus,
   Grid3x3,
   BarChart3,
+  Heart,
 } from "lucide-react";
 import { PostingCadenceCalendar } from "@/components/charts/PostingCadenceCalendar";
 import { PostingCalendarSection } from "@/app/brand/dashboard/PostingCalendarSection";
@@ -54,6 +55,7 @@ import {
   fmtCurrency,
   fmtCurrencyCompact,
   fmtDayShort,
+  fmtRatePct,
   GRID_STROKE,
 } from "./chart-kit";
 
@@ -79,6 +81,14 @@ interface TrendsSectionProps {
    * existing heatmap untouched. The Bars view is identical on both variants.
    */
   variant?: DashboardVariant;
+  /**
+   * BRAND-only: render the "Engagement rate" over-time card (owner: "make
+   * sure there's engagement rate over time as a graph on the brand side") in
+   * the 3-up grid slot the removed Earnings card freed. The community
+   * dashboard never sets this — its Trends band is byte-for-byte unchanged
+   * (its per-creator engagement visual lives in CreatorsSection).
+   */
+  showEngagementRate?: boolean;
 }
 
 function windowLabel(window: TrendsData["window"]): string {
@@ -95,8 +105,12 @@ export function TrendsSection({
   windowControl,
   hideEarnings = false,
   variant = "community",
+  showEngagementRate = false,
 }: TrendsSectionProps) {
   const { window, viewsByPlatform, cadence, earnings, newMembers } = trends;
+  // Optional series (older payload fixtures may omit it) — coalesce so the
+  // brand card renders an empty state, never crashes.
+  const engagementRate = trends.engagementRate ?? [];
   const span = windowLabel(window);
   // Cadence card view — GitHub-style calendar heatmap (default; reads cadence
   // at a glance) ↔ the original posts-per-day bars. Same toggle as the brand
@@ -124,10 +138,19 @@ export function TrendsSection({
     ...p,
     label: fmtDayShort(p.date),
   }));
+  const engagementData = engagementRate.map((p) => ({
+    ...p,
+    label: fmtDayShort(p.date),
+  }));
 
   const viewsEmpty = allZero(viewsData.map((p) => p.total));
   const cadenceEmpty = allZero(cadenceData.map((p) => p.posts));
   const earningsEmpty = allZero(earningsData.map((p) => p.earnings));
+  // Empty when the window saw NO reach and NO interactions — a flat 0% line
+  // over real posts with views is meaningful and still renders.
+  const engagementEmpty =
+    allZero(engagementData.map((p) => p.views)) &&
+    allZero(engagementData.map((p) => p.interactions));
   // Empty ONLY when there are no joins AND no standing roster. An established
   // community with no joins in the window still has a meaningful flat cumulative
   // line (seeded from members who joined before the window) — show it, don't
@@ -249,12 +272,16 @@ export function TrendsSection({
         )}
       </ChartCard>
 
-      {/* 3-up: cadence · earnings · new members. Brand hides the earnings
-          card (its own spend isn't a trend it tracks here) → 2-up so the row
-          stays balanced. */}
+      {/* 3-up: cadence · earnings (community) / engagement rate (brand) ·
+          new members. Brand hides the earnings card (its own spend isn't a
+          trend it tracks here) and the engagement-rate card takes its slot;
+          a brand-less, engagement-less combination falls back to 2-up so the
+          row stays balanced. */}
       <div
         className={`grid grid-cols-1 gap-4 ${
-          hideEarnings ? "lg:grid-cols-2" : "lg:grid-cols-3"
+          2 + (hideEarnings ? 0 : 1) + (showEngagementRate ? 1 : 0) >= 3
+            ? "lg:grid-cols-3"
+            : "lg:grid-cols-2"
         }`}
       >
         {/* (2) Posting cadence — calendar (default) ↔ bars toggle. COMMUNITY
@@ -467,6 +494,90 @@ export function TrendsSection({
             </ResponsiveContainer>
           )}
         </ChartCard>
+        )}
+
+        {/* (3b) Engagement rate over time (brand variant only — takes the grid
+            slot the removed Earnings card freed; community untouched). */}
+        {showEngagementRate && (
+          <ChartCard
+            title="Engagement rate"
+            subtitle={`(Likes + comments) ÷ views, per day · ${span}`}
+            icon={Heart}
+            accent="var(--chart-6)"
+            height={220}
+            delay={0.15}
+          >
+            {engagementEmpty ? (
+              <ChartEmpty
+                icon={Heart}
+                message="No engagement in this window"
+              />
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart
+                  data={engagementData}
+                  margin={{ top: 8, right: 12, bottom: 0, left: 0 }}
+                >
+                  <defs>
+                    <linearGradient
+                      id="fill-engagement"
+                      x1="0"
+                      y1="0"
+                      x2="0"
+                      y2="1"
+                    >
+                      <stop
+                        offset="5%"
+                        stopColor="var(--chart-6)"
+                        stopOpacity={0.4}
+                      />
+                      <stop
+                        offset="95%"
+                        stopColor="var(--chart-6)"
+                        stopOpacity={0}
+                      />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid
+                    stroke={GRID_STROKE}
+                    strokeDasharray="3 3"
+                    vertical={false}
+                  />
+                  <XAxis
+                    dataKey="label"
+                    tick={axisTick}
+                    axisLine={false}
+                    tickLine={false}
+                    interval={axisInterval(engagementData.length)}
+                    minTickGap={16}
+                  />
+                  <YAxis
+                    tick={axisTick}
+                    axisLine={false}
+                    tickLine={false}
+                    tickFormatter={fmtRatePct}
+                    width={48}
+                  />
+                  <Tooltip
+                    contentStyle={chartTooltipStyle}
+                    itemStyle={chartTooltipItemStyle}
+                    labelStyle={chartTooltipLabelStyle}
+                    formatter={(v) => [
+                      fmtRatePct(Number(v ?? 0)),
+                      "Engagement rate",
+                    ]}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="rate"
+                    stroke="var(--chart-6)"
+                    strokeWidth={2}
+                    fill="url(#fill-engagement)"
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            )}
+          </ChartCard>
         )}
 
         {/* (4) New members over time. */}

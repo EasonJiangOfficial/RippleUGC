@@ -44,12 +44,13 @@ import type {
   TopVideosPage,
   TopCreatorsPage,
 } from "@/lib/community/dashboard-types";
-import { HeroKpiRow } from "@/app/community/dashboard/charts/HeroKpiRow";
+import { BrandOverviewSection } from "./BrandOverviewSection";
 import { BrandTopVideos } from "./BrandTopVideosSection";
 import type { FetchTopVideos } from "./BrandTopVideosSection";
 import { CostPerDownloadTile } from "./CostPerDownloadTile";
 import { TopCreatorsSection } from "./TopCreatorsSection";
 import type { FetchTopCreators } from "./TopCreatorsSection";
+import { LatestPostsSection } from "./LatestPostsSection";
 
 /** Full brand dashboard payload (same shape as the community dashboard). */
 interface DashboardData {
@@ -149,6 +150,7 @@ export default function BrandDashboardPage() {
     const params = new URLSearchParams({
       range: args.range,
       offset: String(args.offset),
+      sort: args.sort,
     });
     if (args.range === "custom") {
       if (args.start) params.set("start", args.start);
@@ -286,13 +288,14 @@ export default function BrandDashboardPage() {
         </div>
       </div>
 
-      {/* Hero KPI row (visual 16) — eager, recharts-free. `hideEarnings`
-          drops the shared "Earnings" tile: on a brand dashboard that number is
-          the brand's SPEND (owner: "it doesn't make sense for this to be
-          here") — it lives as Total Paid on the creators table + payments
-          page instead. `showCpm` appends the brand-only CPM tile (Total Paid
-          ÷ Views × 1000) — the community dashboard omits both flags. */}
-      <HeroKpiRow hero={data.hero} showCpm hideEarnings />
+      {/* Range-filterable OVERVIEW band (replaces the fixed all-time
+          HeroKpiRow on the BRAND page only — community hero untouched).
+          Owns its own /api/brand/overview fetch + the "All time · Day · Week ·
+          Month · Cycle ▾ · Custom" selector; tiles (Videos · Views · Audience ·
+          Payouts · CPM) carry per-platform IG/TT/YT chips and the CPM
+          recomputes from the RANGED paid ÷ views (owner: "make them ALL
+          changeable by time: days, weeks, months, custom, CYCLES"). */}
+      <BrandOverviewSection />
 
       {/* Cost-per-download tile — Total Paid ÷ downloads for the period being
           viewed. BOTH sides are summed over the SAME calendar months the active
@@ -327,6 +330,11 @@ export default function BrandDashboardPage() {
         />
         <TopCreatorsSection fetchTopCreators={fetchTopCreators} />
       </div>
+
+      {/* Latest Posts — the brand's newest posts (postedAt desc), NOT de-duped:
+          IG + TikTok copies are separate rows by design. Self-contained — owns
+          its own /api/brand/latest-posts fetch + "View All"/Show-more cursor. */}
+      <LatestPostsSection />
 
       {/* Creators table (videos · views · campaigns · earnings). The community
           dashboard adds a "Brands" column, but a brand dashboard is scoped to

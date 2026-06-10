@@ -66,6 +66,9 @@ export default function DashboardCharts({
         // The brand variant swaps the cadence card's Calendar view to the
         // month-grid history browser; community keeps the 53-week heatmap.
         variant={variant}
+        // …and the brand-only "Engagement rate" over-time card takes the
+        // freed slot (owner request). Community never renders it.
+        showEngagementRate={variant === "brand"}
         windowControl={
           <WindowToggle
             value={window}

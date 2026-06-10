@@ -1,0 +1,343 @@
+// @vitest-environment jsdom
+/**
+ * Component tests for BrandOverviewSection — the range-filterable brand
+ * Overview band (selector mechanics + tile rendering).
+ *
+ * Pinned:
+ *  - Mounts with an all-time fetch and renders the five tiles (Videos · Views ·
+ *    Audience · Payouts) with per-platform IG/TT/YT chips; no CPM tile (owner:
+ *    recomputes from the RANGED paid ÷ views.
+ *  - Deltas render ONLY when the server returns them (trailing ranges); the
+ *    all-time response shows static captions instead.
+ *  - "Cycle ▾" lists the brand's pay cycles (current first, labeled by date
+ *    range); picking one refetches with `range=cycle&cycleId=…`.
+ *  - Custom needs BOTH dates — no fetch fires until start AND end are set.
+ *  - Captions/pills describe the payload ON SCREEN (the range it was fetched
+ *    for), never the freshly clicked tab; stale tiles read busy + dimmed while
+ *    a new range loads or its inputs (custom dates) are incomplete.
+ *  - A failed fetch shows the error + Retry, and Retry refetches.
+ *
+ * `fetch` is mocked per-test; framer-motion is mocked to plain elements so the
+ * real component logic runs.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { BrandOverviewSection } from "@/app/brand/dashboard/BrandOverviewSection";
+import type { BrandOverviewData } from "@/lib/brand/overview-types";
+
+vi.mock("framer-motion", () => {
+  const React = require("react");
+  const passthrough = (tag: string) =>
+    React.forwardRef((props: Record<string, unknown>, ref: unknown) => {
+      const { initial, animate, exit, transition, whileTap, ...rest } = props;
+      return React.createElement(tag, { ...rest, ref });
+    });
+  return {
+    AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
+    motion: new Proxy({}, { get: (_t, tag: string) => passthrough(tag) }),
+  };
+});
+
+const CYCLES: BrandOverviewData["cycles"] = [
+  {
+    id: "cycle-open",
+    campaignName: "Launch",
+    periodStart: "2026-06-01T00:00:00.000Z",
+    periodEnd: "2026-06-14T00:00:00.000Z",
+    status: "OPEN",
+  },
+  {
+    id: "cycle-past",
+    campaignName: "Launch",
+    periodStart: "2026-05-15T00:00:00.000Z",
+    periodEnd: "2026-05-31T00:00:00.000Z",
+    status: "CLOSED",
+  },
+];
+
+function overview(over: Partial<BrandOverviewData> = {}): BrandOverviewData {
+  return {
+    range: "all",
+    start: null,
+    end: null,
+    cycleId: null,
+    videos: { total: 12, byPlatform: { INSTAGRAM: 5, TIKTOK: 4, YOUTUBE: 3 } },
+    views: {
+      total: 100_000,
+      byPlatform: { INSTAGRAM: 60_000, TIKTOK: 30_000, YOUTUBE: 10_000 },
+    },
+    audience: {
+      total: 4_200,
+      byPlatform: { INSTAGRAM: 3_000, TIKTOK: 1_000, YOUTUBE: 200 },
+    },
+    payouts: { total: 750, paid: 500, pending: 250 },
+    deltas: null,
+    cycles: CYCLES,
+    ...over,
+  };
+}
+
+/** Install a fetch mock that resolves every call with `data` (200). */
+function mockFetchOk(data: BrandOverviewData): ReturnType<typeof vi.fn> {
+  const fn = vi.fn().mockResolvedValue({
+    ok: true,
+    json: async () => data,
+  });
+  vi.stubGlobal("fetch", fn);
+  return fn;
+}
+
+/** The URL string of the `n`-th fetch call. */
+function fetchUrl(fn: ReturnType<typeof vi.fn>, n: number): string {
+  return String(fn.mock.calls[n][0]);
+}
+
+beforeEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("BrandOverviewSection · mount + tiles", () => {
+  it("fetches all-time on mount and renders the four tiles with platform chips", async () => {
+    const fetchMock = mockFetchOk(overview());
+    render(<BrandOverviewSection />);
+
+    await waitFor(() => expect(screen.getByText("Videos")).toBeInTheDocument());
+    expect(fetchUrl(fetchMock, 0)).toBe("/api/brand/overview?range=all");
+
+    for (const label of ["Videos", "Views", "Audience", "Payouts"]) {
+      expect(screen.getByText(label)).toBeInTheDocument();
+    }
+    // Headline numbers.
+    expect(screen.getByText("12")).toBeInTheDocument(); // videos
+    expect(screen.getByText("100.0K")).toBeInTheDocument(); // views
+    expect(screen.getByText("4.2K")).toBeInTheDocument(); // audience
+    expect(screen.getByText("$750")).toBeInTheDocument(); // payouts total
+    // Per-platform chips (views tile).
+    expect(screen.getByLabelText("Instagram 60.0K")).toBeInTheDocument();
+    expect(screen.getByLabelText("TikTok 30.0K")).toBeInTheDocument();
+    expect(screen.getByLabelText("YouTube 10.0K")).toBeInTheDocument();
+    // Payouts split chips.
+    expect(screen.getByText("Paid $500")).toBeInTheDocument();
+    expect(screen.getByText("Pending $250")).toBeInTheDocument();
+  });
+
+  it("renders NO CPM tile — CPM lives in the payout calculations (owner)", async () => {
+    mockFetchOk(overview());
+    render(<BrandOverviewSection />);
+    await waitFor(() => expect(screen.getByText("Videos")).toBeInTheDocument());
+    expect(screen.queryByText("CPM")).toBeNull();
+  });
+});
+
+describe("BrandOverviewSection · deltas", () => {
+  it("all-time response (deltas null) shows static captions, no ▲/▼ pill", async () => {
+    mockFetchOk(overview());
+    render(<BrandOverviewSection />);
+    await waitFor(() => expect(screen.getByText("Videos")).toBeInTheDocument());
+    expect(screen.getByText("posted in range")).toBeInTheDocument();
+    expect(screen.getByText("total reach in range")).toBeInTheDocument();
+    expect(screen.queryByText(/vs\. prior/)).toBeNull();
+  });
+
+  it("a trailing-range response renders the delta pills + comparison caption", async () => {
+    const fetchMock = mockFetchOk(
+      overview({
+        range: "week",
+        deltas: {
+          videos: { current: 2, previous: 1, deltaPct: 100, direction: "up" },
+          views: {
+            current: 1000,
+            previous: 500,
+            deltaPct: 100,
+            direction: "up",
+          },
+        },
+      }),
+    );
+    render(<BrandOverviewSection />);
+    await waitFor(() => expect(screen.getByText("Videos")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: "Week" }));
+    await waitFor(() =>
+      expect(screen.getAllByText("vs. prior 7 days").length).toBe(2),
+    );
+    expect(fetchUrl(fetchMock, fetchMock.mock.calls.length - 1)).toBe(
+      "/api/brand/overview?range=week",
+    );
+    // ▲ 100% pill (videos + views).
+    expect(screen.getAllByText("100%").length).toBe(2);
+  });
+});
+
+describe("BrandOverviewSection · cycle selector", () => {
+  it("lists the brand's pay cycles (current first) and refetches scoped to the pick", async () => {
+    const fetchMock = mockFetchOk(overview());
+    render(<BrandOverviewSection />);
+    await waitFor(() => expect(screen.getByText("Videos")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: /cycle/i }));
+    const menu = await screen.findByRole("menu", { name: "Pay cycles" });
+    expect(menu).toBeInTheDocument();
+
+    const items = screen.getAllByRole("menuitem");
+    expect(items).toHaveLength(2);
+    // Current (OPEN) cycle first, labeled by its date range + Current badge.
+    expect(items[0]).toHaveTextContent("Jun 1 – Jun 14, 2026");
+    expect(items[0]).toHaveTextContent("Current");
+    expect(items[1]).toHaveTextContent("May 15 – May 31, 2026");
+
+    fireEvent.click(items[0]);
+    await waitFor(() =>
+      expect(fetchUrl(fetchMock, fetchMock.mock.calls.length - 1)).toBe(
+        "/api/brand/overview?range=cycle&cycleId=cycle-open",
+      ),
+    );
+    // The menu closed on selection.
+    expect(screen.queryByRole("menu", { name: "Pay cycles" })).toBeNull();
+  });
+
+  it("shows an empty notice when the brand has no pay cycles yet", async () => {
+    mockFetchOk(overview({ cycles: [] }));
+    render(<BrandOverviewSection />);
+    await waitFor(() => expect(screen.getByText("Videos")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /cycle/i }));
+    expect(await screen.findByText("No pay cycles yet")).toBeInTheDocument();
+    expect(screen.queryAllByRole("menuitem")).toHaveLength(0);
+  });
+});
+
+describe("BrandOverviewSection · custom range", () => {
+  it("needs BOTH dates — no fetch until start and end are set", async () => {
+    const fetchMock = mockFetchOk(overview());
+    render(<BrandOverviewSection />);
+    await waitFor(() => expect(screen.getByText("Videos")).toBeInTheDocument());
+    const mountCalls = fetchMock.mock.calls.length;
+
+    fireEvent.click(screen.getByRole("button", { name: "Custom" }));
+    expect(
+      screen.getByText(/Pick a start and end date/),
+    ).toBeInTheDocument();
+    // Switching to custom alone fires nothing.
+    expect(fetchMock.mock.calls.length).toBe(mountCalls);
+
+    fireEvent.change(screen.getByLabelText("Overview custom range start"), {
+      target: { value: "2026-01-01" },
+    });
+    // Still only one bound — still no fetch.
+    expect(fetchMock.mock.calls.length).toBe(mountCalls);
+
+    fireEvent.change(screen.getByLabelText("Overview custom range end"), {
+      target: { value: "2026-01-31" },
+    });
+    await waitFor(() =>
+      expect(fetchUrl(fetchMock, fetchMock.mock.calls.length - 1)).toBe(
+        "/api/brand/overview?range=custom&start=2026-01-01&end=2026-01-31",
+      ),
+    );
+  });
+});
+
+/** The tiles grid (the [aria-busy] ancestor of the Videos tile). */
+function tilesGrid(): HTMLElement {
+  const grid = screen.getByText("Videos").closest("[aria-busy]");
+  if (!(grid instanceof HTMLElement)) throw new Error("tiles grid not found");
+  return grid;
+}
+
+describe("BrandOverviewSection · stale-range guard", () => {
+  it("keeps captions on the DISPLAYED payload while a new range's fetch is in flight", async () => {
+    let resolveWeek: (v: unknown) => void = () => {};
+    const fn = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => overview() })
+      .mockImplementationOnce(
+        () =>
+          new Promise((res) => {
+            resolveWeek = res;
+          }),
+      );
+    vi.stubGlobal("fetch", fn);
+
+    render(<BrandOverviewSection />);
+    await waitFor(() => expect(screen.getByText("Videos")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: "Week" }));
+    // In flight: the all-time payload is still on screen — its static captions
+    // must stay (no premature "vs. prior 7 days") and the grid reads busy.
+    expect(screen.getByText("posted in range")).toBeInTheDocument();
+    expect(screen.queryByText(/vs\. prior/)).toBeNull();
+    expect(tilesGrid()).toHaveAttribute("aria-busy", "true");
+
+    resolveWeek({
+      ok: true,
+      json: async () =>
+        overview({
+          range: "week",
+          deltas: {
+            videos: { current: 2, previous: 1, deltaPct: 100, direction: "up" },
+            views: {
+              current: 1000,
+              previous: 500,
+              deltaPct: 100,
+              direction: "up",
+            },
+          },
+        }),
+    });
+    await waitFor(() =>
+      expect(screen.getAllByText("vs. prior 7 days").length).toBe(2),
+    );
+    expect(tilesGrid()).toHaveAttribute("aria-busy", "false");
+  });
+
+  it("custom with incomplete dates dims the stale tiles until both dates are set", async () => {
+    const fetchMock = mockFetchOk(overview());
+    render(<BrandOverviewSection />);
+    await waitFor(() => expect(screen.getByText("Videos")).toBeInTheDocument());
+    expect(tilesGrid()).toHaveAttribute("aria-busy", "false");
+
+    // Custom tab without dates: no fetch fires, so the prior range's tiles
+    // stay — they must read busy/dimmed beside the "pick dates" hint.
+    fireEvent.click(screen.getByRole("button", { name: "Custom" }));
+    expect(screen.getByText(/Pick a start and end date/)).toBeInTheDocument();
+    expect(tilesGrid()).toHaveAttribute("aria-busy", "true");
+
+    fireEvent.change(screen.getByLabelText("Overview custom range start"), {
+      target: { value: "2026-01-01" },
+    });
+    expect(tilesGrid()).toHaveAttribute("aria-busy", "true");
+
+    fireEvent.change(screen.getByLabelText("Overview custom range end"), {
+      target: { value: "2026-01-31" },
+    });
+    await waitFor(() =>
+      expect(fetchUrl(fetchMock, fetchMock.mock.calls.length - 1)).toContain(
+        "range=custom",
+      ),
+    );
+    await waitFor(() =>
+      expect(tilesGrid()).toHaveAttribute("aria-busy", "false"),
+    );
+  });
+});
+
+describe("BrandOverviewSection · errors", () => {
+  it("surfaces a failed fetch with Retry, and Retry refetches", async () => {
+    const fn = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 500,
+        json: async () => ({ error: "Server exploded" }),
+      })
+      .mockResolvedValue({ ok: true, json: async () => overview() });
+    vi.stubGlobal("fetch", fn);
+
+    render(<BrandOverviewSection />);
+    expect(await screen.findByText("Server exploded")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /retry/i }));
+    await waitFor(() => expect(screen.getByText("Videos")).toBeInTheDocument());
+    expect(screen.queryByText("Server exploded")).toBeNull();
+  });
+});

@@ -188,9 +188,13 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
   }, [isBrand]);
   // Pro-only nav links. Free creators get them filtered out — the pages
   // also enforce server-side so a direct URL hit redirects to /billing.
-  // Trial users count as Pro for this gate (matches lib/plan.ts).
+  // MUST mirror lib/plan.ts `isPro` (PRO | MAX | ADMIN; trial counts): this
+  // list once missed MAX, so a creator who UPGRADED to Max lost the
+  // Inspiration/Tools links while the server gates (requireProUser) would
+  // have admitted them fine (live user report).
   const hasProAccess =
     planData.plan === "PRO" ||
+    planData.plan === "MAX" ||
     planData.plan === "ADMIN" ||
     Boolean(planData.trial?.isTrialing);
   const PRO_ONLY_HREFS = new Set(["/inspiration", "/tools"]);

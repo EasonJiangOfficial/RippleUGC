@@ -14,6 +14,11 @@
  *   - `end`    : ISO date — only read when range==="custom" (inclusive of its day)
  *   - `offset` : 0-based cursor into the ranked, de-duped list (default 0)
  *   - `limit`  : page size, clamped to [1, TOP_VIDEOS_MAX_LIMIT] (default 12)
+ *   - `sort`   : "views" | "recent" (default "views" — original behavior
+ *                byte-identical). "recent" re-orders the SAME de-duped list by
+ *                representative postedAt desc; the best-views representative
+ *                still wins each UnifiedVideo group under either sort. Unknown
+ *                values fall back to "views" (same resilience as `range`).
  *
  * Brand scope (#244 leak guard): identical to the dashboard route — every post is
  * sourced ONLY from accounts on THIS brand's campaigns
@@ -41,6 +46,9 @@ const rangeSchema = z
   .enum(["day", "week", "month", "all", "custom"])
   .catch("all");
 
+/** Sort order; unknown values fall back to the views default (no 500). */
+const sortSchema = z.enum(["views", "recent"]).catch("views");
+
 /** The serialized paginated top-videos response. */
 export type BrandTopVideosApiResponse = TopVideosPage;
 
@@ -63,6 +71,7 @@ export async function GET(req: NextRequest) {
 
   const params = req.nextUrl.searchParams;
   const range = rangeSchema.parse(params.get("range") ?? "all");
+  const sort = sortSchema.parse(params.get("sort") ?? "views");
   const start = params.get("start");
   const end = params.get("end");
 
@@ -87,10 +96,13 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  // Parse + clamp pagination (NaN → defaults; out-of-range → bounds).
+  // Parse + clamp pagination (missing/NaN → defaults; out-of-range → bounds).
+  // A MISSING/empty `limit` must coerce to NaN (→ the default page size), not
+  // through `Number(null) === 0` (→ clamped to 1) — the dashboard fetchers
+  // omit `limit` and expect the documented default-12 pages.
   const rawOffset = Number(params.get("offset"));
   const offset = Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0;
-  const rawLimit = Number(params.get("limit"));
+  const rawLimit = Number(params.get("limit") || NaN);
   const limit = Number.isFinite(rawLimit)
     ? Math.min(TOP_VIDEOS_MAX_LIMIT, Math.max(1, Math.floor(rawLimit)))
     : TOP_VIDEOS_DEFAULT_LIMIT;
@@ -122,7 +134,7 @@ export async function GET(req: NextRequest) {
   const page = await aggregateTopVideos(
     memberIds,
     members,
-    { range, start, end, offset, limit },
+    { range, start, end, offset, limit, sort },
     // BRAND scope: pin every post to THIS brand's campaign accounts (#244).
     brand.brandId,
   );
