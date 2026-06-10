@@ -108,6 +108,13 @@ function backgroundCss(bg: string): string {
       --input-placeholder: ${inputPlaceholder};
     }
     body { background-color: ${bg}; color: ${fg}; }
+    /* The Ripple logo follows the THEMED background, not the light/dark mode
+       toggle: a dark brand background in light mode must show the light
+       wordmark (and vice versa) — Tailwind's dark: variant can't see brand
+       themes (owner report: black "Ripple" wordmark on a dark community
+       background). */
+    img[data-logo-variant="dark"] { display: ${dark ? "none" : "block"} !important; }
+    img[data-logo-variant="light"] { display: ${dark ? "block" : "none"} !important; }
   `;
 }
 
