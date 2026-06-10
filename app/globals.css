@@ -64,6 +64,7 @@
     --chart-instagram: #e1306c;
     --chart-tiktok: #0ea5b7;
     --chart-youtube: #ef4444;
+    --chart-facebook: #1877f2;
 
     /* Chart chrome — subtle, theme-driven. */
     --chart-grid: rgba(0, 0, 0, 0.06);
@@ -137,6 +138,7 @@
     --chart-instagram: #f0588f;
     --chart-tiktok: #22d3ee;
     --chart-youtube: #f87171;
+    --chart-facebook: #5e9bf7;
 
     --chart-grid: rgba(255, 255, 255, 0.06);
     --chart-axis: #71717a;

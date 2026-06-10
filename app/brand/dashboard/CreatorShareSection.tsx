@@ -1,0 +1,208 @@
+"use client";
+
+/**
+ * Creator-share donut band for the brand analytics dashboard — the owner's
+ * reference design: "Top 10 Creators + Others" donuts that split each metric
+ * BY CREATOR (the Content band's donuts split by platform).
+ *
+ * Cards, in order:
+ *   1. Videos all time           — de-duped video counts by creator.
+ *   2–5. <Platform> views all time — RAW per-platform views by creator, one
+ *        card per platform the brand has posts on (Instagram, TikTok,
+ *        YouTube AND Facebook); a platform with ZERO posts renders no card.
+ *   6. Total views all time      — de-duped all-platform views by creator.
+ *   7. Engagement all time       — likes + comments by creator.
+ *
+ * Self-contained: fetches `/api/brand/creator-shares` itself (all-time,
+ * brand-scoped server-side) so the hot dashboard payload stays untouched.
+ * One shared creatorId → color map keeps every creator the same hue across
+ * all cards. The whole band hides when the brand has no posts at all (no
+ * grid of empty donuts).
+ *
+ * Client-safe: chart-kit + dashboard-types + the pure model module only —
+ * never the `@/lib/community` server barrel.
+ */
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { ComponentType } from "react";
+import { Clapperboard, Eye, Heart, RefreshCw } from "lucide-react";
+import {
+  InstagramIcon,
+  TikTokIcon,
+  YouTubeIcon,
+  FacebookIcon,
+} from "@/components/ui/PlatformIcon";
+import { SectionHeading } from "@/app/community/dashboard/charts/TrendsSection";
+import {
+  CREATOR_SHARE_PLATFORMS,
+  type CreatorSharePlatform,
+  type CreatorSharesData,
+} from "@/lib/community/dashboard-types";
+import { buildCreatorColorMap, type ShareEntry } from "./creator-share-model";
+import { CreatorShareCard } from "./CreatorShareCard";
+
+/** Per-platform card chrome (label + icon + accent tint). */
+const PLATFORM_CARDS: Record<
+  CreatorSharePlatform,
+  {
+    label: string;
+    icon: ComponentType<{ className?: string }>;
+    accent: string;
+  }
+> = {
+  INSTAGRAM: {
+    label: "Instagram views all time",
+    icon: InstagramIcon,
+    accent: "var(--chart-instagram)",
+  },
+  TIKTOK: {
+    label: "TikTok views all time",
+    icon: TikTokIcon,
+    accent: "var(--chart-tiktok)",
+  },
+  YOUTUBE: {
+    label: "YouTube views all time",
+    icon: YouTubeIcon,
+    accent: "var(--chart-youtube)",
+  },
+  FACEBOOK: {
+    label: "Facebook views all time",
+    icon: FacebookIcon,
+    accent: "var(--chart-facebook)",
+  },
+};
+
+export default function CreatorShareSection() {
+  const [data, setData] = useState<CreatorSharesData | null>(null);
+  const [error, setError] = useState("");
+  const [isLoading, setIsLoading] = useState(true);
+
+  const fetchShares = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const res = await fetch("/api/brand/creator-shares");
+      if (!res.ok) {
+        const body = await res
+          .json()
+          .catch(() => ({ error: "Request failed" }));
+        throw new Error(body.error ?? `HTTP ${res.status}`);
+      }
+      const json: CreatorSharesData = await res.json();
+      setData(json);
+      setError("");
+    } catch (err: unknown) {
+      setError(
+        err instanceof Error ? err.message : "Failed to load creator shares",
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchShares();
+  }, [fetchShares]);
+
+  // ONE color map for the whole band — same creator, same hue on every card.
+  const colorById = useMemo(
+    () => buildCreatorColorMap(data?.creators ?? []),
+    [data],
+  );
+
+  if (isLoading && !data) {
+    return (
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <div key={i} className="chart-card skeleton-shimmer h-[320px]" />
+        ))}
+      </div>
+    );
+  }
+
+  if (error && !data) {
+    return (
+      <div className="chart-card flex flex-col items-center justify-center gap-3 p-8 text-center">
+        <p className="text-sm text-themed-muted">
+          Could not load creator shares: {error}
+        </p>
+        <button
+          type="button"
+          onClick={() => void fetchShares()}
+          className="inline-flex items-center gap-2 rounded-lg border border-themed px-3 py-1.5 text-sm font-medium text-themed transition-colors hover:bg-[var(--surface-hover)]"
+        >
+          <RefreshCw className="h-4 w-4" />
+          Retry
+        </button>
+      </div>
+    );
+  }
+
+  // No posts at all → no rollups → hide the band entirely (no empty donuts).
+  if (!data || data.creators.length === 0) return null;
+
+  const toEntries = (value: (c: CreatorSharesData["creators"][number]) => number): ShareEntry[] =>
+    data.creators.map((c) => ({
+      creatorId: c.creatorId,
+      name: c.name,
+      value: value(c),
+    }));
+
+  // Per-platform views cards — ONLY for platforms with ≥1 post (#zero-hide).
+  const platformCards = CREATOR_SHARE_PLATFORMS.filter(
+    (p) => (data.postsByPlatform[p] ?? 0) > 0,
+  );
+
+  return (
+    <section className="space-y-5">
+      <SectionHeading
+        eyebrow="Creator share"
+        title="Who drives your numbers"
+      />
+      <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <CreatorShareCard
+          title="Videos all time"
+          icon={Clapperboard}
+          accent="var(--chart-videos)"
+          entries={toEntries((c) => c.videos)}
+          colorById={colorById}
+          centerLabel="total videos"
+          emptyMessage="No videos to split yet"
+          valueFormatter={(n) => String(Math.round(n))}
+          delay={0.05}
+        />
+        {platformCards.map((p, i) => (
+          <CreatorShareCard
+            key={p}
+            title={PLATFORM_CARDS[p].label}
+            icon={PLATFORM_CARDS[p].icon}
+            accent={PLATFORM_CARDS[p].accent}
+            entries={toEntries((c) => c.viewsByPlatform[p] ?? 0)}
+            colorById={colorById}
+            centerLabel="total views"
+            emptyMessage="No views on this platform yet"
+            delay={0.08 + i * 0.03}
+          />
+        ))}
+        <CreatorShareCard
+          title="Total views all time"
+          icon={Eye}
+          accent="var(--chart-views)"
+          entries={toEntries((c) => c.totalViews)}
+          colorById={colorById}
+          centerLabel="total views"
+          emptyMessage="No views to split yet"
+          delay={0.2}
+        />
+        <CreatorShareCard
+          title="Engagement all time"
+          icon={Heart}
+          accent="var(--chart-6)"
+          entries={toEntries((c) => c.engagement)}
+          colorById={colorById}
+          centerLabel="likes + comments"
+          emptyMessage="No engagement to split yet"
+          delay={0.23}
+        />
+      </div>
+    </section>
+  );
+}

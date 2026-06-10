@@ -80,6 +80,20 @@ const DashboardCharts = dynamic(
   },
 );
 
+// Creator-share donut band (Top 10 + Others by creator) — lazy like the other
+// recharts bundles. Self-contained: it fetches /api/brand/creator-shares
+// itself, so the page passes no props and the dashboard payload is untouched.
+const CreatorShareSection = dynamic(() => import("./CreatorShareSection"), {
+  ssr: false,
+  loading: () => (
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      {Array.from({ length: 4 }).map((_, i) => (
+        <div key={i} className="chart-card skeleton-shimmer h-[320px]" />
+      ))}
+    </div>
+  ),
+});
+
 type SortKey =
   | "name"
   | "videoCount"
@@ -315,6 +329,12 @@ export default function BrandDashboardPage() {
         isRefreshing={isLoading}
         variant="brand"
       />
+
+      {/* Creator-share donuts — who drives videos / per-platform views /
+          engagement (Top 10 creators + Others), directly below the Content
+          band. All-time by design (matches the reference); brand-scoped
+          server-side. */}
+      <CreatorShareSection />
 
       {/* Top Videos + Top Creators — SIDE-BY-SIDE at half width with compact
           rows (owner request). Both own their Day/Week/Month/Custom range tabs

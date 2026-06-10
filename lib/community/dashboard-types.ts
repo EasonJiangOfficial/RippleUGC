@@ -433,6 +433,63 @@ export interface TopCreatorsPage {
   range: TopVideosRange;
 }
 
+// ──────────────────── CREATOR-SHARE DONUTS (brand band) ────────────────────
+
+/**
+ * Platform discriminator for the creator-share band. Unlike
+ * {@link DashboardPlatform} it INCLUDES Facebook — the band renders one
+ * views-by-creator donut per platform the brand has posts on, and Facebook
+ * posts exist in `PlatformPost` even though the older platform-split visuals
+ * ignore them.
+ */
+export type CreatorSharePlatform =
+  | "INSTAGRAM"
+  | "TIKTOK"
+  | "YOUTUBE"
+  | "FACEBOOK";
+
+/** Stable render/aggregation order for the per-platform views cards. */
+export const CREATOR_SHARE_PLATFORMS: readonly CreatorSharePlatform[] = [
+  "INSTAGRAM",
+  "TIKTOK",
+  "YOUTUBE",
+  "FACEBOOK",
+];
+
+/**
+ * One creator's ALL-TIME rollup for the creator-share donuts. Mixed dedup by
+ * design (mirrors the dashboard-wide conventions):
+ *  - `videos` + `totalViews` are DE-DUPED per UnifiedVideo (a cross-posted
+ *    video is ONE video, its reach counted once on its best-viewed copy) —
+ *    same rule as the hero totals and Top Creators.
+ *  - `viewsByPlatform` is the RAW per-platform sum — a platform's donut counts
+ *    that platform's posts, so a cross-post contributes to EVERY platform it
+ *    was posted on (the per-platform numbers intentionally exceed
+ *    `totalViews` when creators cross-post).
+ *  - `engagement` is raw likes + comments across every copy (each platform's
+ *    interactions are distinct events — same rule as creators-health).
+ */
+export interface CreatorShareRollup {
+  creatorId: string;
+  name: string | null;
+  videos: number;
+  totalViews: number;
+  engagement: number;
+  viewsByPlatform: Record<CreatorSharePlatform, number>;
+}
+
+/**
+ * Payload of `GET /api/brand/creator-shares` — every creator with ≥1
+ * brand-scoped post (the client ranks Top 10 + Others per metric).
+ * `postsByPlatform` carries brand-wide POST counts so the client hides a
+ * platform's card when that platform has zero posts (a platform with posts
+ * but zero views still shows, as an empty state).
+ */
+export interface CreatorSharesData {
+  creators: CreatorShareRollup[];
+  postsByPlatform: Record<CreatorSharePlatform, number>;
+}
+
 // ─────────────────────────── FULL API RESPONSE ────────────────────────────
 
 /**
