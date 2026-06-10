@@ -19,7 +19,11 @@ import {
   TriangleAlert,
   Link2,
 } from "lucide-react";
-import { TikTokIcon } from "@/components/ui/PlatformIcon";
+import {
+  FacebookIcon,
+  TikTokIcon,
+  YouTubeIcon,
+} from "@/components/ui/PlatformIcon";
 import {
   AreaChart,
   Area,
@@ -242,14 +246,21 @@ function CampaignCard({
           {(campaign.connectedAccounts?.length ?? 0) > 0 ? (
             <div className="flex flex-wrap gap-2">
               {campaign.connectedAccounts!.map((account) => {
-                const isIG = account.platform === "instagram" || account.platform === "INSTAGRAM";
+                // Exhaustive per-platform glyphs. The old IG-else-TikTok
+                // ternary rendered YouTube/Facebook accounts with a TikTok
+                // icon, which read as "connected the wrong platform".
+                const platform = account.platform.toUpperCase();
                 return (
                   <div
                     key={account.id}
                     className="flex items-center gap-1.5 surface-secondary rounded-full px-2.5 py-1 text-xs text-themed-muted"
                   >
-                    {isIG ? (
+                    {platform === "INSTAGRAM" ? (
                       <Instagram className="w-3 h-3 text-[var(--color-instagram)]" />
+                    ) : platform === "YOUTUBE" ? (
+                      <YouTubeIcon className="w-3 h-3 text-red-500" />
+                    ) : platform === "FACEBOOK" ? (
+                      <FacebookIcon className="w-3 h-3 text-blue-500" />
                     ) : (
                       <TikTokIcon className="w-3 h-3 text-themed" />
                     )}
