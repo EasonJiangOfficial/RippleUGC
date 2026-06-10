@@ -10,11 +10,16 @@ import {
   type AggregateVideoInput,
 } from "@/lib/pay-aggregate";
 import { sanitizeCpmTiers, type CpmTier } from "@/lib/pay-cpm";
+import type { PayCycleCreateFrequency } from "@/lib/pay-cycle-dates";
 
+// CUSTOM = one-off, brand-picked window. It is a per-cycle value only:
+// Campaign.payCycleFrequency (the auto-rollover cadence consumed by
+// autoCreatePayCycles below) stays preset-only, so custom cycles never
+// auto-roll over — the brand creates the next one when this one closes.
 export async function createPayCycle(params: {
   campaignId: string;
   brandId: string;
-  frequency: "WEEKLY" | "BIWEEKLY" | "MONTHLY";
+  frequency: PayCycleCreateFrequency;
   periodStart: Date;
   periodEnd: Date;
 }): Promise<PayCycle> {

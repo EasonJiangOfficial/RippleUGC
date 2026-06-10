@@ -31,6 +31,13 @@ import {
   Info,
 } from "lucide-react";
 import { format } from "date-fns";
+import {
+  CUSTOM_CYCLE_MAX_DAYS,
+  customCycleTooLong,
+  isPresetFrequency,
+  presetCycleEndYmd,
+  type PayCycleCreateFrequency,
+} from "@/lib/pay-cycle-dates";
 import { useToast } from "@/lib/toast-context";
 import { PayNowModal, type PayNowPaymentRecord } from "@/components/brand/PayNowModal";
 import { PaymentIntegrationsCard } from "@/components/brand/PaymentIntegrationsCard";
@@ -245,9 +252,8 @@ export default function BrandCreatorPaymentsPage() {
   const [closingId, setClosingId] = useState<string | null>(null);
 
   const [newCampaignId, setNewCampaignId] = useState("");
-  const [newFrequency, setNewFrequency] = useState<
-    "WEEKLY" | "BIWEEKLY" | "MONTHLY"
-  >("MONTHLY");
+  const [newFrequency, setNewFrequency] =
+    useState<PayCycleCreateFrequency>("MONTHLY");
   const [newStart, setNewStart] = useState("");
   const [newEnd, setNewEnd] = useState("");
   const [isCreating, setIsCreating] = useState(false);
@@ -497,9 +503,42 @@ export default function BrandCreatorPaymentsPage() {
 
   // ── Pay cycle actions ───────────────────────────────────────────────────
 
+  // Preset cadences PREFILL the end date from the start date (still
+  // editable, exactly as before). Custom never prefills: the brand picks
+  // both dates explicitly.
+  const handleNewFrequencyChange = (value: PayCycleCreateFrequency) => {
+    setNewFrequency(value);
+    if (isPresetFrequency(value) && newStart) {
+      const end = presetCycleEndYmd(newStart, value);
+      if (end) setNewEnd(end);
+    }
+  };
+
+  const handleNewStartChange = (value: string) => {
+    setNewStart(value);
+    if (isPresetFrequency(newFrequency) && value) {
+      const end = presetCycleEndYmd(value, newFrequency);
+      if (end) setNewEnd(end);
+    }
+  };
+
   const handleCreateCycle = async () => {
     if (!newCampaignId || !newStart || !newEnd) {
       toast.error("Fill in all fields");
+      return;
+    }
+    // yyyy-MM-dd strings compare correctly lexicographically.
+    if (newEnd <= newStart) {
+      toast.error("End date must be after the start date");
+      return;
+    }
+    if (
+      newFrequency === "CUSTOM" &&
+      customCycleTooLong(new Date(newStart), new Date(newEnd))
+    ) {
+      toast.error(
+        `Custom cycles can span at most ${CUSTOM_CYCLE_MAX_DAYS} days`,
+      );
       return;
     }
     setIsCreating(true);
@@ -1449,8 +1488,8 @@ export default function BrandCreatorPaymentsPage() {
             <select
               value={newFrequency}
               onChange={(e) =>
-                setNewFrequency(
-                  e.target.value as "WEEKLY" | "BIWEEKLY" | "MONTHLY",
+                handleNewFrequencyChange(
+                  e.target.value as PayCycleCreateFrequency,
                 )
               }
               className="glass-input w-full px-4 py-2.5 text-sm rounded-xl"
@@ -1458,6 +1497,7 @@ export default function BrandCreatorPaymentsPage() {
               <option value="WEEKLY">Weekly</option>
               <option value="BIWEEKLY">Bi-weekly</option>
               <option value="MONTHLY">Monthly</option>
+              <option value="CUSTOM">Custom</option>
             </select>
           </div>
 
@@ -1469,7 +1509,7 @@ export default function BrandCreatorPaymentsPage() {
               <Input
                 type="date"
                 value={newStart}
-                onChange={(e) => setNewStart(e.target.value)}
+                onChange={(e) => handleNewStartChange(e.target.value)}
               />
             </div>
             <div>
@@ -1483,6 +1523,14 @@ export default function BrandCreatorPaymentsPage() {
               />
             </div>
           </div>
+
+          {newFrequency === "CUSTOM" && (
+            <p className="text-xs text-themed-dim">
+              Pick the exact start and end dates, up to{" "}
+              {CUSTOM_CYCLE_MAX_DAYS} days. A custom cycle runs once and does
+              not repeat: create the next one whenever you need it.
+            </p>
+          )}
 
           <Button
             className="w-full"

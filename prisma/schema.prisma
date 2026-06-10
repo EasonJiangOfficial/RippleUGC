@@ -1646,7 +1646,7 @@ model PayCycle {
   id          String         @id @default(cuid())
   campaignId  String
   brandId     String
-  frequency   String // WEEKLY | BIWEEKLY | MONTHLY
+  frequency   String // WEEKLY | BIWEEKLY | MONTHLY | CUSTOM (custom = one-off brand-picked window, no auto-rollover)
   periodStart DateTime
   periodEnd   DateTime
   status      PayCycleStatus @default(OPEN)

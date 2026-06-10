@@ -3,6 +3,10 @@ import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { createPayCycle } from "@/lib/pay-cycle-service";
+import {
+  CUSTOM_CYCLE_MAX_DAYS,
+  customCycleTooLong,
+} from "@/lib/pay-cycle-dates";
 import { toNum } from "@/lib/money";
 import { blockIfCommunityOrg } from "@/lib/community";
 
@@ -87,11 +91,21 @@ function serializePayCycle<
   };
 }
 
+// Reject strings that don't parse to a real date — an Invalid Date sneaking
+// past zod used to surface as a Prisma 500 instead of a clean 400.
+const dateString = z
+  .string()
+  .transform((s) => new Date(s))
+  .refine((d) => !Number.isNaN(d.getTime()), { message: "Invalid date" });
+
 const createSchema = z.object({
   campaignId: z.string().min(1),
-  frequency: z.enum(["WEEKLY", "BIWEEKLY", "MONTHLY"]),
-  periodStart: z.string().transform((s) => new Date(s)),
-  periodEnd: z.string().transform((s) => new Date(s)),
+  // CUSTOM = a one-off cycle with an explicit brand-picked window. It never
+  // auto-rolls over (Campaign.payCycleFrequency stays preset-only); when it
+  // closes, the brand creates the next cycle by hand.
+  frequency: z.enum(["WEEKLY", "BIWEEKLY", "MONTHLY", "CUSTOM"]),
+  periodStart: dateString,
+  periodEnd: dateString,
 });
 
 async function requireBrandAccess(userId: string) {
@@ -186,6 +200,17 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Period end must be after period start" }, { status: 400 });
   }
 
+  // Length cap applies to CUSTOM only — preset creation behavior is unchanged
+  // (a preset cycle could always be created with any explicit window).
+  if (frequency === "CUSTOM" && customCycleTooLong(periodStart, periodEnd)) {
+    return NextResponse.json(
+      {
+        error: `Custom cycles can span at most ${CUSTOM_CYCLE_MAX_DAYS} days`,
+      },
+      { status: 400 },
+    );
+  }
+
   const campaign = await prisma.campaign.findUnique({
     where: { id: campaignId },
     select: { brandId: true },
@@ -195,6 +220,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Campaign not found or access denied" }, { status: 404 });
   }
 
+  // Existing invariant, applied to every frequency including CUSTOM: a new
+  // cycle must not overlap an OPEN cycle of the same campaign. Overlap with
+  // CLOSED/PAID cycles is (and stays) allowed.
   const overlapping = await prisma.payCycle.findFirst({
     where: {
       campaignId,
