@@ -15,17 +15,32 @@
 import type { Portfolio } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
+  LIVE_EXAMPLES_MAX,
   pickTopLiveExamples,
   type LiveExampleCandidate,
   type LiveExamplePick,
 } from "@/lib/portfolio/live-examples";
 
 /**
- * Bound the candidate query. The picker needs at most 8 winners; 300
- * top-viewed rows is far more than enough headroom for dedup + brand
- * spread while keeping the endpoint cheap under CDN-cache misses.
+ * Bound the candidate query PER BRAND BUCKET, not globally. A single
+ * globally-capped top-N query lets one viral brand fill the whole pool:
+ * a smaller brand whose best video ranks below the cutoff never reaches
+ * the picker, so the round-robin brand spread silently fails. Querying
+ * each bucket (every campaign brand + the organic/unbranded bucket)
+ * independently guarantees every brand's best videos enter the pool no
+ * matter how viral the others are.
+ *
+ * The picker never takes more than LIVE_EXAMPLES_MAX tiles from one
+ * bucket; the 4× headroom absorbs UnifiedVideo dedup collapsing
+ * cross-posted rows (the same clip on a brand's IG + TikTok accounts is
+ * two rows but one tile) so a deep bucket still yields a full grid.
+ * Creators work with a handful of brands, so a few tiny indexed queries
+ * stay cheap under CDN-cache misses.
  */
-const CANDIDATE_QUERY_CAP = 300;
+const PER_BUCKET_QUERY_CAP = LIVE_EXAMPLES_MAX * 4;
+
+/** Bucket key for accounts with no brand-attributed campaign. */
+const ORGANIC_BUCKET = "__organic__";
 
 /**
  * Load brand-attributed candidates for a creator's selected accounts.
@@ -76,27 +91,51 @@ export async function fetchLiveExampleCandidates(params: {
     }),
   );
 
-  const posts = await prisma.platformPost.findMany({
-    where: {
-      connectedAccountId: { in: accounts.map((a) => a.id) },
-      platform: { in: ["INSTAGRAM", "TIKTOK"] },
-      viewCount: { gt: 0 },
-      mediaUrl: { not: null },
-      markedIrrelevantAt: null,
-    },
-    orderBy: { viewCount: "desc" },
-    take: CANDIDATE_QUERY_CAP,
-    select: {
-      id: true,
-      platform: true,
-      viewCount: true,
-      mediaUrl: true,
-      caption: true,
-      postedAt: true,
-      connectedAccountId: true,
-      unifiedVideoLink: { select: { unifiedVideoId: true } },
-    },
-  });
+  // Group accounts into brand buckets (organic accounts share one bucket)
+  // and fetch each bucket's top posts independently — see the cap comment
+  // for why a single globally-capped query is wrong here.
+  const accountIdsByBucket = new Map<string, string[]>();
+  for (const a of accounts) {
+    const key = brandByAccount.get(a.id)?.key ?? ORGANIC_BUCKET;
+    accountIdsByBucket.set(key, [
+      ...(accountIdsByBucket.get(key) ?? []),
+      a.id,
+    ]);
+  }
+
+  const postBatches = await Promise.all(
+    [...accountIdsByBucket.values()].map((bucketAccountIds) =>
+      prisma.platformPost.findMany({
+        where: {
+          connectedAccountId: { in: bucketAccountIds },
+          platform: { in: ["INSTAGRAM", "TIKTOK"] },
+          viewCount: { gt: 0 },
+          mediaUrl: { not: null },
+          markedIrrelevantAt: null,
+        },
+        orderBy: { viewCount: "desc" },
+        take: PER_BUCKET_QUERY_CAP,
+        select: {
+          id: true,
+          platform: true,
+          viewCount: true,
+          mediaUrl: true,
+          caption: true,
+          postedAt: true,
+          connectedAccountId: true,
+          unifiedVideoLink: { select: { unifiedVideoId: true } },
+        },
+      }),
+    ),
+  );
+
+  // Union of all buckets. Each post belongs to exactly one account and
+  // therefore one bucket, so post ids never repeat — but the same
+  // UnifiedVideo group CAN appear in several buckets (cross-brand
+  // cross-posting). `pickTopLiveExamples` dedups the union by unified
+  // group id BEFORE the brand spread, so a cross-bucket group still
+  // renders as one tile.
+  const posts = postBatches.flat();
 
   return posts.map((p) => {
     const brand = brandByAccount.get(p.connectedAccountId) ?? null;

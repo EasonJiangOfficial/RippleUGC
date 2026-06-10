@@ -114,6 +114,44 @@ describe("pickTopLiveExamples — UnifiedVideo dedup", () => {
     expect(picks.map((p) => p.postId)).toEqual(["new"]);
   });
 
+  it("dedups a unified group SPANNING brand buckets before the spread (hand-checked)", () => {
+    // The candidate pool is now built per brand bucket, so a clip cross-
+    // posted across two brands' accounts arrives in the union TWICE — once
+    // per bucket. Dedup keys on the unified group id alone (not the brand),
+    // so the group collapses to its best post, attributed to THAT post's
+    // brand, and never renders two tiles.
+    //
+    // Candidates: uv1 on brand A (100k) and brand B (120k); plus a2 (80k).
+    // Dedup → reps: uv1→bB(120k, brand B), a2(80k, brand A).
+    // Buckets: B(120k) → A(80k). Round 0: bB, a2. Display: bB, a2.
+    const picks = pickTopLiveExamples([
+      candidate({
+        postId: "aA",
+        viewCount: 100_000,
+        unifiedVideoId: "uv1",
+        brandKey: "A",
+        brandName: "Acme",
+      }),
+      candidate({
+        postId: "bB",
+        platform: "TIKTOK",
+        viewCount: 120_000,
+        unifiedVideoId: "uv1",
+        brandKey: "B",
+        brandName: "Beta",
+      }),
+      candidate({
+        postId: "a2",
+        viewCount: 80_000,
+        brandKey: "A",
+        brandName: "Acme",
+      }),
+    ]);
+    expect(picks.map((p) => p.postId)).toEqual(["bB", "a2"]);
+    expect(picks[0].brand).toBe("Beta");
+    expect(picks[0].views).toBe(120_000);
+  });
+
   it("treats ungrouped posts as their own singletons", () => {
     const picks = pickTopLiveExamples([
       candidate({ postId: "a", viewCount: 10 }),
