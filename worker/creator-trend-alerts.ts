@@ -31,7 +31,7 @@
 import { prisma } from "@/lib/prisma";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
-import { enqueueEmail } from "@/lib/email/outbox";
+import { enqueueEmail, normaliseEmail } from "@/lib/email/outbox";
 import { buildCreatorTrendDigestEmail } from "@/lib/email/creator-trend-digest";
 import {
   computeCreatorAggregates,
@@ -69,21 +69,53 @@ interface OrgRow {
   orgType: string;
   email: string | null;
   name: string | null;
+  emailOnCreatorAlerts: boolean;
 }
 
 /**
- * Digest the run's FIRED alerts to the org account email (the brand manager
- * / community leader). Fail-soft by contract: an email problem must never
- * block the evaluation run — callers fire-and-forget with a logged error.
- * Once per org per UTC day via the outbox messageKey (re-runs fire nothing
- * anyway — cooldown-skip — so the key is belt-and-braces).
+ * Digest the run's FIRED alerts to the WHOLE org team, with per-recipient
+ * opt-outs:
+ *   - the org account email itself, when `User.emailOnCreatorAlerts` is on;
+ *   - every BrandTeamMember's user email whose MEMBERSHIP row has
+ *     `emailOnCreatorAlerts` on (per-org: the same user can opt in on one
+ *     org and out on another). Covers brands AND communities — the model is
+ *     keyed on brandId, which is the community id for COMMUNITY orgs.
+ *
+ * One outbox enqueue per recipient with messageKey
+ * `creator-trend-digest:{orgId}:{date}:{normalised email}` so each recipient
+ * dedupes independently per UTC day. Recipients are deduped on the
+ * normalised email (a team member sharing the org address gets one copy).
+ *
+ * Fail-soft at TWO levels: callers fire-and-forget the whole digest with a
+ * logged error, and one recipient's enqueue failure never blocks the
+ * remaining recipients.
  */
 async function sendOrgDigest(
   org: OrgRow,
   fired: Awaited<ReturnType<typeof executeTrendWritePlan>>["fired"],
   now: Date,
 ): Promise<void> {
-  if (fired.length === 0 || !org.email) return;
+  if (fired.length === 0) return;
+
+  // Recipient fan-out — org account first, then opted-in team members.
+  // The where clause pins BOTH the org (no cross-org leakage) and the
+  // per-membership toggle, so opted-out members never load at all.
+  const teamMembers = await prisma.brandTeamMember.findMany({
+    where: { brandId: org.id, emailOnCreatorAlerts: true },
+    select: { user: { select: { email: true } } },
+  });
+  const recipients: string[] = [];
+  const seen = new Set<string>();
+  const addRecipient = (email: string | null) => {
+    if (!email) return;
+    const key = normaliseEmail(email);
+    if (seen.has(key)) return;
+    seen.add(key);
+    recipients.push(email);
+  };
+  if (org.emailOnCreatorAlerts) addRecipient(org.email);
+  for (const member of teamMembers) addRecipient(member.user.email);
+  if (recipients.length === 0) return;
 
   const creatorIds = [...new Set(fired.map((c) => c.creatorId))];
   const creators = await prisma.user.findMany({
@@ -94,6 +126,7 @@ async function sendOrgDigest(
     creators.map((u) => [u.id, u.name ?? u.email ?? "Unknown creator"]),
   );
 
+  // Same fired-alerts content for every recipient — built ONCE.
   const { subject, html } = buildCreatorTrendDigestEmail({
     orgName: org.name ?? "your workspace",
     orgType: org.orgType,
@@ -104,12 +137,23 @@ async function sendOrgDigest(
     })),
   });
 
-  await enqueueEmail({
-    messageKey: `creator-trend-digest:${org.id}:${now.toISOString().slice(0, 10)}`,
-    to: org.email,
-    subject,
-    html,
-  });
+  const day = now.toISOString().slice(0, 10);
+  for (const to of recipients) {
+    try {
+      await enqueueEmail({
+        messageKey: `creator-trend-digest:${org.id}:${day}:${normaliseEmail(to)}`,
+        to,
+        subject,
+        html,
+      });
+    } catch (err) {
+      // Per-recipient fail-soft: one bad email never blocks the rest.
+      console.error(
+        `[creator-trend-alerts] digest enqueue failed for org ${org.id} recipient ${normaliseEmail(to)}:`,
+        err,
+      );
+    }
+  }
 }
 
 /** Evaluate + persist one org. Throws only on org-level query failure. */
@@ -259,7 +303,7 @@ async function evaluateOrg(
     now,
   );
 
-  // Digest email to the org account — fail-soft, never blocks the run.
+  // Digest email to the org team — fail-soft, never blocks the run.
   try {
     await sendOrgDigest(org, fired, now);
   } catch (err) {
@@ -288,7 +332,13 @@ export async function evaluateAllCreatorTrends(
 ): Promise<TrendRunSummary> {
   const orgs: OrgRow[] = await prisma.user.findMany({
     where: { role: "BRAND" },
-    select: { id: true, orgType: true, email: true, name: true },
+    select: {
+      id: true,
+      orgType: true,
+      email: true,
+      name: true,
+      emailOnCreatorAlerts: true,
+    },
   });
 
   const summary: TrendRunSummary = {

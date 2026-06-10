@@ -16,13 +16,15 @@ const updateSchema = z
     emailOnPostSuccess: z.boolean().optional(),
     emailOnPostFailure: z.boolean().optional(),
     emailOnPostReminder: z.boolean().optional(),
+    emailOnCreatorAlerts: z.boolean().optional(),
   })
   .refine(
     (v) =>
       v.name !== undefined ||
       v.emailOnPostSuccess !== undefined ||
       v.emailOnPostFailure !== undefined ||
-      v.emailOnPostReminder !== undefined,
+      v.emailOnPostReminder !== undefined ||
+      v.emailOnCreatorAlerts !== undefined,
     { message: "No fields to update" },
   );
 
@@ -53,6 +55,7 @@ export async function PATCH(req: NextRequest) {
     emailOnPostSuccess?: boolean;
     emailOnPostFailure?: boolean;
     emailOnPostReminder?: boolean;
+    emailOnCreatorAlerts?: boolean;
   } = {};
   if (parsed.data.name !== undefined) data.name = parsed.data.name;
   if (parsed.data.emailOnPostSuccess !== undefined)
@@ -61,6 +64,8 @@ export async function PATCH(req: NextRequest) {
     data.emailOnPostFailure = parsed.data.emailOnPostFailure;
   if (parsed.data.emailOnPostReminder !== undefined)
     data.emailOnPostReminder = parsed.data.emailOnPostReminder;
+  if (parsed.data.emailOnCreatorAlerts !== undefined)
+    data.emailOnCreatorAlerts = parsed.data.emailOnCreatorAlerts;
 
   const user = await prisma.user.update({
     where: { id: userId! },
@@ -73,6 +78,7 @@ export async function PATCH(req: NextRequest) {
       emailOnPostSuccess: true,
       emailOnPostFailure: true,
       emailOnPostReminder: true,
+      emailOnCreatorAlerts: true,
     },
   });
 
@@ -101,6 +107,7 @@ export async function GET() {
       emailOnPostSuccess: true,
       emailOnPostFailure: true,
       emailOnPostReminder: true,
+      emailOnCreatorAlerts: true,
       _count: {
         select: {
           connectedAccounts: true,

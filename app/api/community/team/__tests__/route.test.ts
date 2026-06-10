@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   listTeam: vi.fn(),
   changeTeamRole: vi.fn(),
   removeTeamMember: vi.fn(),
+  setTeamMemberAlertEmailPref: vi.fn(),
 }));
 
 vi.mock("@/lib/community/auth", () => ({
@@ -29,6 +30,7 @@ vi.mock("@/lib/team/manage", () => ({
   listTeam: mocks.listTeam,
   changeTeamRole: mocks.changeTeamRole,
   removeTeamMember: mocks.removeTeamMember,
+  setTeamMemberAlertEmailPref: mocks.setTeamMemberAlertEmailPref,
 }));
 
 import { GET, POST } from "@/app/api/community/team/route";
@@ -252,6 +254,71 @@ describe("PATCH /api/community/team/[id]", () => {
   it("400s an invalid role", async () => {
     const res = await PATCH(patchReq({ role: "SUPREME" }), params());
     expect(res.status).toBe(400);
+  });
+
+  it("400s an empty body (no fields to update)", async () => {
+    const res = await PATCH(patchReq({}), params());
+    expect(res.status).toBe(400);
+    expect(mocks.changeTeamRole).not.toHaveBeenCalled();
+    expect(mocks.setTeamMemberAlertEmailPref).not.toHaveBeenCalled();
+  });
+
+  it("lets a MANAGER leader flip their OWN creator-alert toggle (role change stays owner-only)", async () => {
+    leader("MANAGER");
+    mocks.setTeamMemberAlertEmailPref.mockResolvedValue({
+      status: "updated",
+      member: { id: "m-1", userId: "u-1", emailOnCreatorAlerts: false },
+    });
+    const res = await PATCH(
+      patchReq({ emailOnCreatorAlerts: false }),
+      params(),
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.setTeamMemberAlertEmailPref).toHaveBeenCalledWith(
+      COMMUNITY_ID,
+      "m-1",
+      { userId: "leader-1", teamRole: "MANAGER" },
+      false,
+    );
+    expect((await res.json()).emailOnCreatorAlerts).toBe(false);
+  });
+
+  it("maps the helper's `forbidden` (manager flipping someone else) to 403", async () => {
+    leader("MANAGER");
+    mocks.setTeamMemberAlertEmailPref.mockResolvedValue({
+      status: "forbidden",
+    });
+    const res = await PATCH(
+      patchReq({ emailOnCreatorAlerts: true }),
+      params("m-other"),
+    );
+    expect(res.status).toBe(403);
+  });
+
+  it("403s a MANAGER bundling a role change with a pref flip, before any helper runs", async () => {
+    leader("MANAGER");
+    const res = await PATCH(
+      patchReq({ role: "OWNER", emailOnCreatorAlerts: false }),
+      params(),
+    );
+    expect(res.status).toBe(403);
+    expect(mocks.changeTeamRole).not.toHaveBeenCalled();
+    expect(mocks.setTeamMemberAlertEmailPref).not.toHaveBeenCalled();
+  });
+
+  it("lets the OWNER flip any member's toggle", async () => {
+    mocks.setTeamMemberAlertEmailPref.mockResolvedValue({
+      status: "updated",
+      member: { id: "m-1", userId: "u-1", emailOnCreatorAlerts: true },
+    });
+    const res = await PATCH(patchReq({ emailOnCreatorAlerts: true }), params());
+    expect(res.status).toBe(200);
+    expect(mocks.setTeamMemberAlertEmailPref).toHaveBeenCalledWith(
+      COMMUNITY_ID,
+      "m-1",
+      { userId: "leader-1", teamRole: "OWNER" },
+      true,
+    );
   });
 });
 

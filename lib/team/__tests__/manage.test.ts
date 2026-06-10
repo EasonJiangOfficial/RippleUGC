@@ -26,6 +26,7 @@ import {
   listTeam,
   changeTeamRole,
   removeTeamMember,
+  setTeamMemberAlertEmailPref,
 } from "@/lib/team/manage";
 
 const ORG_ID = "org-1";
@@ -41,12 +42,14 @@ describe("listTeam", () => {
       name: "Acme",
       email: "acme@example.com",
       image: null,
+      emailOnCreatorAlerts: true,
     });
     mocks.prisma.brandTeamMember.findMany.mockResolvedValue([
       {
         id: "m-1",
         userId: "u-1",
         role: "MANAGER",
+        emailOnCreatorAlerts: false,
         user: { id: "u-1", name: "Coach", email: "coach@example.com", image: null },
       },
     ]);
@@ -66,6 +69,30 @@ describe("listTeam", () => {
       role: "MANAGER",
       isOwner: false,
     });
+  });
+
+  it("carries each row's creator-alert toggle (owner = User flag, member = membership flag)", async () => {
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      id: ORG_ID,
+      name: "Acme",
+      email: "acme@example.com",
+      image: null,
+      emailOnCreatorAlerts: false,
+    });
+    mocks.prisma.brandTeamMember.findMany.mockResolvedValue([
+      {
+        id: "m-1",
+        userId: "u-1",
+        role: "MANAGER",
+        emailOnCreatorAlerts: true,
+        user: { id: "u-1", name: "Coach", email: "coach@example.com", image: null },
+      },
+    ]);
+
+    const team = await listTeam(ORG_ID);
+
+    expect(team[0].emailOnCreatorAlerts).toBe(false);
+    expect(team[1].emailOnCreatorAlerts).toBe(true);
   });
 
   it("omits the owner row when the org user is missing", async () => {
@@ -140,6 +167,91 @@ describe("changeTeamRole", () => {
     expect(result.status).toBe("updated");
     expect(mocks.prisma.brandTeamMember.findFirst).not.toHaveBeenCalled();
     expect(mocks.prisma.brandTeamMember.update).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("setTeamMemberAlertEmailPref", () => {
+  const OWNER = { userId: "owner-user", teamRole: "OWNER" as const };
+  const MANAGER = { userId: "mgr-user", teamRole: "MANAGER" as const };
+
+  function stubUpdate(enabled: boolean) {
+    mocks.prisma.brandTeamMember.update.mockResolvedValue({
+      id: "m-1",
+      userId: "mgr-user",
+      role: "MANAGER",
+      emailOnCreatorAlerts: enabled,
+      user: { name: "Coach", email: "coach@example.com", image: null },
+    });
+  }
+
+  it("404s a membership id that belongs to ANOTHER org (IDOR guard)", async () => {
+    mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
+      brandId: "other-org",
+      userId: "u-1",
+    });
+
+    expect(
+      await setTeamMemberAlertEmailPref(ORG_ID, "m-foreign", OWNER, false),
+    ).toEqual({ status: "not-found" });
+    expect(mocks.prisma.brandTeamMember.update).not.toHaveBeenCalled();
+  });
+
+  it("forbids a MANAGER flipping someone ELSE's toggle", async () => {
+    mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
+      brandId: ORG_ID,
+      userId: "someone-else",
+    });
+
+    expect(
+      await setTeamMemberAlertEmailPref(ORG_ID, "m-1", MANAGER, false),
+    ).toEqual({ status: "forbidden" });
+    expect(mocks.prisma.brandTeamMember.update).not.toHaveBeenCalled();
+  });
+
+  it("lets a MANAGER flip their OWN toggle (persists the new value)", async () => {
+    mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
+      brandId: ORG_ID,
+      userId: "mgr-user",
+    });
+    stubUpdate(false);
+
+    const result = await setTeamMemberAlertEmailPref(
+      ORG_ID,
+      "m-1",
+      MANAGER,
+      false,
+    );
+
+    expect(result.status).toBe("updated");
+    expect(mocks.prisma.brandTeamMember.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "m-1" },
+        data: { emailOnCreatorAlerts: false },
+      }),
+    );
+    if (result.status === "updated") {
+      expect(result.member.emailOnCreatorAlerts).toBe(false);
+    }
+  });
+
+  it("lets the OWNER flip ANY member's toggle", async () => {
+    mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
+      brandId: ORG_ID,
+      userId: "someone-else",
+    });
+    stubUpdate(true);
+
+    const result = await setTeamMemberAlertEmailPref(
+      ORG_ID,
+      "m-1",
+      OWNER,
+      true,
+    );
+
+    expect(result.status).toBe("updated");
+    expect(mocks.prisma.brandTeamMember.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { emailOnCreatorAlerts: true } }),
+    );
   });
 });
 

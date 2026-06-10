@@ -1,7 +1,10 @@
 /**
- * Community LEADERSHIP team member routes — role changes and removal.
+ * Community LEADERSHIP team member routes — role changes, email preference,
+ * removal.
  *
- * PATCH  /api/community/team/[id] — change a leader's role (owner only).
+ * PATCH  /api/community/team/[id] — change a leader's role (owner only)
+ *        and/or flip their "Creator alert emails" digest toggle (owner may
+ *        flip anyone's; a MANAGER leader may flip only their OWN row).
  * DELETE /api/community/team/[id] — remove a leader (owner only).
  *
  * Thin HTTP shims over lib/team/manage.ts (shared with /api/brand/team/[id]);
@@ -10,7 +13,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireCommunityLeader } from "@/lib/community/auth";
-import { changeTeamRole, removeTeamMember } from "@/lib/team/manage";
+import {
+  changeTeamRole,
+  removeTeamMember,
+  setTeamMemberAlertEmailPref,
+} from "@/lib/team/manage";
 
 interface OwnerCheck {
   userId: string | null;
@@ -37,20 +44,34 @@ async function requireCommunityOwner(): Promise<OwnerCheck> {
   return { userId: leader.userId, communityId: leader.communityId, error: null };
 }
 
-const patchSchema = z.object({
-  role: z.enum(["OWNER", "MANAGER"]),
-});
+const patchSchema = z
+  .object({
+    role: z.enum(["OWNER", "MANAGER"]).optional(),
+    emailOnCreatorAlerts: z.boolean().optional(),
+  })
+  .refine(
+    (v) => v.role !== undefined || v.emailOnCreatorAlerts !== undefined,
+    { message: "No fields to update" },
+  );
 
 /**
- * PATCH /api/community/team/[id] — change a leader's role. Promoting to
- * OWNER demotes the current membership-row owner (ownership transfer).
+ * PATCH /api/community/team/[id] — change a leader's role and/or their
+ * creator-alert email toggle.
+ *
+ * Permission rules (per field, mirroring /api/brand/team/[id]):
+ *  - `role`: OWNER only, same as before. Promoting to OWNER demotes the
+ *    current membership-row owner (ownership transfer).
+ *  - `emailOnCreatorAlerts`: OWNER may flip ANY leader's toggle; a MANAGER
+ *    leader may flip only their OWN row (enforced in
+ *    lib/team/manage.setTeamMemberAlertEmailPref).
  */
 export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { communityId, error } = await requireCommunityOwner();
-  if (error) return error;
+  // Any leader may reach this far; the per-field rules above decide.
+  const leader = await requireCommunityLeader();
+  if (leader.error) return leader.error;
 
   const { id: memberId } = await params;
 
@@ -69,15 +90,54 @@ export async function PATCH(
     );
   }
 
-  const result = await changeTeamRole(communityId!, memberId, parsed.data.role);
-  if (result.status === "not-found") {
+  // Role changes keep the original owner-only rule.
+  if (parsed.data.role !== undefined && leader.teamRole !== "OWNER") {
     return NextResponse.json(
-      { error: "Team member not found" },
-      { status: 404 },
+      { error: "Only the owner can manage team members" },
+      { status: 403 },
     );
   }
 
-  return NextResponse.json(result.member);
+  let member: unknown;
+
+  if (parsed.data.role !== undefined) {
+    const result = await changeTeamRole(
+      leader.communityId!,
+      memberId,
+      parsed.data.role,
+    );
+    if (result.status === "not-found") {
+      return NextResponse.json(
+        { error: "Team member not found" },
+        { status: 404 },
+      );
+    }
+    member = result.member;
+  }
+
+  if (parsed.data.emailOnCreatorAlerts !== undefined) {
+    const result = await setTeamMemberAlertEmailPref(
+      leader.communityId!,
+      memberId,
+      { userId: leader.userId!, teamRole: leader.teamRole! },
+      parsed.data.emailOnCreatorAlerts,
+    );
+    if (result.status === "not-found") {
+      return NextResponse.json(
+        { error: "Team member not found" },
+        { status: 404 },
+      );
+    }
+    if (result.status === "forbidden") {
+      return NextResponse.json(
+        { error: "You can only change your own email preference" },
+        { status: 403 },
+      );
+    }
+    member = result.member;
+  }
+
+  return NextResponse.json(member);
 }
 
 /**

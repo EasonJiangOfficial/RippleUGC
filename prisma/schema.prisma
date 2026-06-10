@@ -102,6 +102,12 @@ model User {
   /// telling the user to warm up the accounts the post will publish to.
   /// Defaults ON; users can disable it in Settings.
   emailOnPostReminder Boolean @default(true)
+  /// Nightly creator-trend digest opt-out for the ORG ACCOUNT email itself
+  /// (role BRAND — brands AND communities). Team members opt out per org via
+  /// BrandTeamMember.emailOnCreatorAlerts instead; this flag is only honored
+  /// for the org account's own email in the digest fan-out
+  /// (worker/creator-trend-alerts.ts). Defaults ON.
+  emailOnCreatorAlerts Boolean @default(true)
 
   /// Delivery status from Resend / SES bounce + complaint webhooks.
   /// "ok"         — no delivery problems recorded
@@ -1594,6 +1600,11 @@ model BrandTeamMember {
   userId    String
   role      String   @default("MANAGER") // OWNER | MANAGER
   invitedAt DateTime @default(now())
+  /// Per-MEMBERSHIP opt-out for the nightly creator-trend digest email
+  /// (worker/creator-trend-alerts.ts) — the same user can opt in on one org
+  /// and out on another. The org account's own toggle is
+  /// User.emailOnCreatorAlerts. Defaults ON.
+  emailOnCreatorAlerts Boolean @default(true)
 
   brand User @relation("BrandTeam", fields: [brandId], references: [id], onDelete: Cascade)
   user  User @relation("TeamMemberships", fields: [userId], references: [id], onDelete: Cascade)

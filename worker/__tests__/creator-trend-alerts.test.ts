@@ -17,6 +17,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const mockPrisma = vi.hoisted(() => ({
   user: { findMany: vi.fn() },
   brandMembership: { findMany: vi.fn() },
+  brandTeamMember: { findMany: vi.fn() },
   connectedAccount: { findMany: vi.fn() },
   platformPost: { findMany: vi.fn(), groupBy: vi.fn() },
   creatorTrendAlert: {
@@ -33,7 +34,12 @@ vi.mock("@/lib/alerts/record", () => ({ recordAlert: mockRecordAlert }));
 const mockEnqueueEmail = vi.hoisted(() =>
   vi.fn().mockResolvedValue({ outboxId: "ob-1", deduped: false }),
 );
-vi.mock("@/lib/email/outbox", () => ({ enqueueEmail: mockEnqueueEmail }));
+vi.mock("@/lib/email/outbox", () => ({
+  enqueueEmail: mockEnqueueEmail,
+  // Real implementation (trim + lowercase) — the fan-out keys its
+  // per-recipient messageKeys and its dedupe set on it.
+  normaliseEmail: (email: string) => email.trim().toLowerCase(),
+}));
 
 import { evaluateAllCreatorTrends } from "@/worker/creator-trend-alerts";
 import { utcDaysAgo } from "@/lib/alerts/creator-trends/evaluate";
@@ -91,6 +97,8 @@ beforeEach(() => {
   // The executor's guarded update matches nothing on a fresh store, so the
   // first run falls through to create per candidate.
   mockPrisma.creatorTrendAlert.updateMany.mockResolvedValue({ count: 0 });
+  // Digest team fan-out: default to no team members (org-account-only).
+  mockPrisma.brandTeamMember.findMany.mockResolvedValue([]);
 });
 
 describe("evaluateAllCreatorTrends · fixture evaluation", () => {
@@ -188,6 +196,7 @@ describe("evaluateAllCreatorTrends · lens scoping", () => {
       vi.clearAllMocks();
       mockPrisma.creatorTrendAlert.create.mockResolvedValue({});
       mockPrisma.creatorTrendAlert.updateMany.mockResolvedValue({ count: 0 });
+      mockPrisma.brandTeamMember.findMany.mockResolvedValue([]);
       stubOrg(lens);
       await evaluateAllCreatorTrends(NOW);
 
@@ -272,20 +281,34 @@ describe("evaluateAllCreatorTrends · fail-soft", () => {
 });
 
 describe("evaluateAllCreatorTrends · org digest email", () => {
-  /** stubOrg + an org row WITH email/name, and a creator-names lookup. */
-  function stubOrgWithEmail(orgType: "BRAND" | "COMMUNITY") {
+  /**
+   * stubOrg + an org row WITH email/name (digest opt-in by default), and a
+   * creator-names lookup.
+   */
+  function stubOrgWithEmail(
+    orgType: "BRAND" | "COMMUNITY",
+    emailOnCreatorAlerts = true,
+  ) {
     stubOrg(orgType);
+    // FULL reset of SHARED mocks before queuing: vi.clearAllMocks() does NOT
+    // drain once-value queues, so an unconsumed Once from a prior test (a
+    // digest that never ran) would leak into this test's orgs query as
+    // phantom orgs.
+    mockEnqueueEmail.mockReset();
     mockEnqueueEmail.mockResolvedValue({ outboxId: "ob-1", deduped: false });
-    // FULL reset before queuing: vi.clearAllMocks() does NOT drain once-value
-    // queues, so an unconsumed Once from a prior test (a digest that never
-    // ran) would leak into this test's orgs query as phantom orgs.
     mockPrisma.user.findMany.mockReset();
     // user.findMany is called twice: (1) the orgs query, (2) the digest's
     // creator-name lookup.
     mockPrisma.user.findMany
       .mockResolvedValue([])
       .mockResolvedValueOnce([
-        { id: "org-1", orgType, email: "owner@acme.com", name: "Acme" },
+        {
+          id: "org-1",
+          orgType,
+          email: "owner@acme.com",
+          name: "Acme",
+          emailOnCreatorAlerts,
+        },
       ])
       .mockResolvedValueOnce([
         { id: "creator-a", name: "Alice", email: "a@x.com" },
@@ -300,7 +323,9 @@ describe("evaluateAllCreatorTrends · org digest email", () => {
     expect(mockEnqueueEmail).toHaveBeenCalledTimes(1);
     const arg = mockEnqueueEmail.mock.calls[0][0];
     expect(arg.to).toBe("owner@acme.com");
-    expect(arg.messageKey).toBe("creator-trend-digest:org-1:2026-06-10");
+    expect(arg.messageKey).toBe(
+      "creator-trend-digest:org-1:2026-06-10:owner@acme.com",
+    );
     expect(arg.subject).toContain("2 creator alerts");
     // Surge (Alice) is a win; dormant (creator-b, name-falls-back-to-email)
     // needs attention; the CTA links to the BRAND alerts page.
@@ -352,5 +377,130 @@ describe("evaluateAllCreatorTrends · org digest email", () => {
     const summary = await evaluateAllCreatorTrends(NOW);
     expect(summary.upserted).toBe(2); // both alerts landed despite the email
     expect(summary.errors).toBe(0); // email is best-effort, not an eval error
+  });
+});
+
+describe("evaluateAllCreatorTrends · digest TEAM fan-out", () => {
+  /** Same fixture as the digest block, factored for the fan-out cases. */
+  function stubFanout(
+    orgType: "BRAND" | "COMMUNITY",
+    {
+      orgOptedIn = true,
+      teamEmails = [] as string[],
+    }: { orgOptedIn?: boolean; teamEmails?: string[] } = {},
+  ) {
+    stubOrg(orgType);
+    mockEnqueueEmail.mockReset();
+    mockEnqueueEmail.mockResolvedValue({ outboxId: "ob-1", deduped: false });
+    mockPrisma.user.findMany.mockReset();
+    mockPrisma.user.findMany
+      .mockResolvedValue([])
+      .mockResolvedValueOnce([
+        {
+          id: "org-1",
+          orgType,
+          email: "owner@acme.com",
+          name: "Acme",
+          emailOnCreatorAlerts: orgOptedIn,
+        },
+      ])
+      .mockResolvedValueOnce([
+        { id: "creator-a", name: "Alice", email: "a@x.com" },
+        { id: "creator-b", name: null, email: "b@x.com" },
+      ]);
+    // The DB applies { emailOnCreatorAlerts: true } in the where clause, so
+    // the mock returns only the OPTED-IN members (the toggled-off one never
+    // loads). The where-clause pin is asserted separately below.
+    mockPrisma.brandTeamMember.findMany.mockResolvedValue(
+      teamEmails.map((email) => ({ user: { email } })),
+    );
+  }
+
+  it("fans out to the org account + every OPTED-IN member with per-recipient keys (owner + 2 members, one toggled off → exactly 2 enqueues)", async () => {
+    // Two members exist; one has emailOnCreatorAlerts=false, so the filtered
+    // query returns only coach-1. Owner is opted in → 2 recipients total.
+    stubFanout("BRAND", { teamEmails: ["Coach-1@Team.com"] });
+    await evaluateAllCreatorTrends(NOW);
+
+    expect(mockEnqueueEmail).toHaveBeenCalledTimes(2);
+    const args = mockEnqueueEmail.mock.calls.map((c) => c[0]);
+    expect(args.map((a) => a.to)).toEqual([
+      "owner@acme.com",
+      "Coach-1@Team.com",
+    ]);
+    // Per-recipient messageKeys on the NORMALISED email — each recipient
+    // dedupes independently per UTC day.
+    expect(args.map((a) => a.messageKey)).toEqual([
+      "creator-trend-digest:org-1:2026-06-10:owner@acme.com",
+      "creator-trend-digest:org-1:2026-06-10:coach-1@team.com",
+    ]);
+    // Same fired-alerts content for every recipient.
+    expect(args[1].subject).toBe(args[0].subject);
+    expect(args[1].html).toBe(args[0].html);
+  });
+
+  it("pins the member query to THIS org and the opt-in toggle (a member of another org can never be included)", async () => {
+    stubFanout("BRAND", { teamEmails: ["coach@team.com"] });
+    await evaluateAllCreatorTrends(NOW);
+
+    expect(mockPrisma.brandTeamMember.findMany).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.brandTeamMember.findMany.mock.calls[0][0]).toEqual({
+      where: { brandId: "org-1", emailOnCreatorAlerts: true },
+      select: { user: { select: { email: true } } },
+    });
+  });
+
+  it("skips the org account email when User.emailOnCreatorAlerts is off (members still get theirs)", async () => {
+    stubFanout("BRAND", { orgOptedIn: false, teamEmails: ["coach@team.com"] });
+    await evaluateAllCreatorTrends(NOW);
+
+    expect(mockEnqueueEmail).toHaveBeenCalledTimes(1);
+    expect(mockEnqueueEmail.mock.calls[0][0].to).toBe("coach@team.com");
+    expect(mockEnqueueEmail.mock.calls[0][0].messageKey).toBe(
+      "creator-trend-digest:org-1:2026-06-10:coach@team.com",
+    );
+  });
+
+  it("fans out for orgType COMMUNITY too (BrandTeamMember is keyed on the community id)", async () => {
+    stubFanout("COMMUNITY", { teamEmails: ["leader@club.com"] });
+    await evaluateAllCreatorTrends(NOW);
+
+    expect(mockEnqueueEmail).toHaveBeenCalledTimes(2);
+    const args = mockEnqueueEmail.mock.calls.map((c) => c[0]);
+    expect(args.map((a) => a.to)).toEqual(["owner@acme.com", "leader@club.com"]);
+    for (const a of args) expect(a.html).toContain("/community/alerts");
+  });
+
+  it("dedupes a member who shares the org email (case-insensitive)", async () => {
+    stubFanout("BRAND", { teamEmails: ["Owner@Acme.com"] });
+    await evaluateAllCreatorTrends(NOW);
+
+    expect(mockEnqueueEmail).toHaveBeenCalledTimes(1);
+    expect(mockEnqueueEmail.mock.calls[0][0].to).toBe("owner@acme.com");
+  });
+
+  it("one rejecting recipient never blocks the others (per-recipient fail-soft) nor the cron", async () => {
+    stubFanout("BRAND", { teamEmails: ["coach@team.com"] });
+    mockEnqueueEmail
+      .mockRejectedValueOnce(new Error("outbox insert exploded"))
+      .mockResolvedValueOnce({ outboxId: "ob-2", deduped: false });
+
+    const summary = await evaluateAllCreatorTrends(NOW);
+
+    // Both recipients were ATTEMPTED — the second still landed.
+    expect(mockEnqueueEmail).toHaveBeenCalledTimes(2);
+    expect(mockEnqueueEmail.mock.calls[1][0].to).toBe("coach@team.com");
+    // And the run itself is untouched: alerts persisted, no eval errors.
+    expect(summary.upserted).toBe(2);
+    expect(summary.errors).toBe(0);
+  });
+
+  it("skips ALL digest work (creator-name lookup included) when every recipient is opted out", async () => {
+    stubFanout("BRAND", { orgOptedIn: false, teamEmails: [] });
+    await evaluateAllCreatorTrends(NOW);
+
+    expect(mockEnqueueEmail).not.toHaveBeenCalled();
+    // user.findMany ran ONCE (the orgs query) — no creator-name lookup.
+    expect(mockPrisma.user.findMany).toHaveBeenCalledTimes(1);
   });
 });

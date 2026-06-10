@@ -37,10 +37,12 @@ interface UserProfile {
   email: string;
   image: string | null;
   plan: string;
+  role: string;
   createdAt: string;
   emailOnPostSuccess: boolean;
   emailOnPostFailure: boolean;
   emailOnPostReminder: boolean;
+  emailOnCreatorAlerts: boolean;
   _count: {
     connectedAccounts: number;
     scheduledPosts: number;
@@ -84,7 +86,11 @@ export default function SettingsPage() {
   // being persisted so the user gets immediate visual feedback without
   // disabling both toggles at once.
   const [savingPref, setSavingPref] = useState<
-    "emailOnPostSuccess" | "emailOnPostFailure" | "emailOnPostReminder" | null
+    | "emailOnPostSuccess"
+    | "emailOnPostFailure"
+    | "emailOnPostReminder"
+    | "emailOnCreatorAlerts"
+    | null
   >(null);
 
   useEffect(() => {
@@ -151,7 +157,11 @@ export default function SettingsPage() {
   };
 
   const handleToggleEmailPref = async (
-    key: "emailOnPostSuccess" | "emailOnPostFailure" | "emailOnPostReminder",
+    key:
+      | "emailOnPostSuccess"
+      | "emailOnPostFailure"
+      | "emailOnPostReminder"
+      | "emailOnCreatorAlerts",
     next: boolean,
   ) => {
     if (!profile) return;
@@ -537,6 +547,34 @@ export default function SettingsPage() {
               className="h-5 w-5 shrink-0 cursor-pointer accent-purple-500 disabled:opacity-50"
             />
           </div>
+
+          {/* Org accounts only: the creator-alert digest goes to the org
+              account email plus its team. A creator never receives it, so
+              the toggle would be a confusing no-op for them. */}
+          {profile?.role === "BRAND" && (
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <p className="text-sm font-medium text-themed">
+                  Creator alert emails
+                </p>
+                <p className="text-xs text-themed-muted mt-0.5">
+                  A daily digest when performance alerts fire for creators in
+                  your workspace. Team members control their own copy on the
+                  team page.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={profile?.emailOnCreatorAlerts ?? true}
+                disabled={savingPref === "emailOnCreatorAlerts"}
+                onChange={(e) =>
+                  handleToggleEmailPref("emailOnCreatorAlerts", e.target.checked)
+                }
+                aria-label="Creator alert emails"
+                className="h-5 w-5 shrink-0 cursor-pointer accent-purple-500 disabled:opacity-50"
+              />
+            </div>
+          )}
         </div>
       </GlassCard>
 
