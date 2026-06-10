@@ -12,8 +12,10 @@ import { useToast } from "@/lib/toast-context";
 import { motion } from "framer-motion";
 import { UnlinkButton } from "@/components/campaigns/UnlinkButton";
 import { PostCommentThread } from "@/components/posts/PostCommentThread";
+import { PostTranscriptCard } from "@/components/posts/PostTranscriptCard";
 import { format } from "date-fns";
 import { timeAgo } from "@/lib/relative-time";
+import { getPlatformPostUrl } from "@/lib/platform-display";
 import {
   ArrowLeft,
   Eye,
@@ -24,6 +26,7 @@ import {
   CalendarDays,
   Upload,
   Link2,
+  ExternalLink,
   Video,
   CheckCircle2,
   XCircle,
@@ -132,6 +135,11 @@ interface PostData {
     readonly total: number;
   } | null;
   readonly videoUrl: string | null;
+  // Deepgram transcript of the post's own video (POST /api/posts/[id]/
+  // transcribe). Optional so synced-fallback payloads (which omit the
+  // ScheduledPost columns) still typecheck.
+  readonly transcript?: string | null;
+  readonly transcribedAt?: string | null;
 }
 
 // ─── Icons ──────────────────────────────────────────────────────────────────
@@ -934,6 +942,14 @@ export default function PostDetailPage() {
         </div>
       </div>
 
+      {/* ─── Transcript (Transcribe my video) ─────────────────────────────── */}
+      <PostTranscriptCard
+        postId={post.id}
+        hasVideo={!!post.videoUrl}
+        initialTranscript={post.transcript ?? null}
+        initialTranscribedAt={post.transcribedAt ?? null}
+      />
+
       {/* ─── Video replacement panel ──────────────────────────────────────── */}
       {showReplace && canEdit && (
         <motion.div
@@ -1132,9 +1148,17 @@ export default function PostDetailPage() {
                         : platform === "YOUTUBE"
                           ? "text-red-500"
                           : "text-themed-muted";
+                    // Click-through to the live post — shared URL builder
+                    // (lib/platform-display) covers IG / TikTok / YT / FB.
+                    // Only PUBLISHED targets with a platformPostId link out;
+                    // unpublished/failed targets stay plain text.
                     const postUrl =
-                      target.status === "PUBLISHED" && target.platformPostId && platform === "YOUTUBE"
-                        ? `https://youtu.be/${target.platformPostId}`
+                      target.status === "PUBLISHED" && target.platformPostId
+                        ? getPlatformPostUrl(
+                            platform,
+                            target.platformPostId,
+                            target.connectedAccount.username,
+                          )
                         : null;
                     return (
                       <>
@@ -1153,7 +1177,7 @@ export default function PostDetailPage() {
                               className="text-sm font-medium text-themed hover:text-blue-500 transition-colors inline-flex items-center gap-1"
                             >
                               @{target.connectedAccount.username}
-                              <Link2 className="w-3 h-3 opacity-70" />
+                              <ExternalLink className="w-3 h-3 opacity-70" />
                             </a>
                           ) : (
                             <p className="text-sm font-medium text-themed">

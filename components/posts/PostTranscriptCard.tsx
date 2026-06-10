@@ -1,0 +1,167 @@
+"use client";
+
+/**
+ * Transcript card for the creator post detail page.
+ *
+ * Drives POST /api/posts/[id]/transcribe:
+ *   - no stored transcript yet → "Transcribe" button (loading state while the
+ *     sync Deepgram call runs — seconds-fast).
+ *   - stored transcript (seeded from the page GET payload or a fresh run) →
+ *     transcript body + Copy + "Re-transcribe" (`force: true`).
+ *   - errors render inline with the button doubling as the retry affordance;
+ *     failures never crash the page.
+ *
+ * Renders nothing when the post has no playable uploaded video AND no stored
+ * transcript (synced fallback posts, drafts without a video).
+ */
+import { useEffect, useState } from "react";
+import { format } from "date-fns";
+import { AlertTriangle, Captions, Copy, RefreshCw } from "lucide-react";
+import { GlassCard } from "@/components/ui/GlassCard";
+import { Button } from "@/components/ui/Button";
+import { useToast } from "@/lib/toast-context";
+
+interface PostTranscriptCardProps {
+  readonly postId: string;
+  /** True when the post has its own uploaded video (page's `videoUrl`). */
+  readonly hasVideo: boolean;
+  readonly initialTranscript: string | null;
+  readonly initialTranscribedAt: string | null;
+}
+
+interface TranscribeResponse {
+  readonly transcript?: string;
+  readonly transcribedAt?: string | null;
+  readonly error?: string;
+}
+
+export function PostTranscriptCard({
+  postId,
+  hasVideo,
+  initialTranscript,
+  initialTranscribedAt,
+}: PostTranscriptCardProps) {
+  const toast = useToast();
+  const [transcript, setTranscript] = useState<string | null>(initialTranscript);
+  const [transcribedAt, setTranscribedAt] = useState<string | null>(
+    initialTranscribedAt,
+  );
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  // Adopt a transcript arriving via a later page poll (the parent re-renders
+  // with fresh props) — but never clobber a fresher local result with null.
+  useEffect(() => {
+    if (initialTranscript) {
+      setTranscript(initialTranscript);
+      setTranscribedAt(initialTranscribedAt);
+    }
+  }, [initialTranscript, initialTranscribedAt]);
+
+  if (!hasVideo && !transcript) return null;
+
+  const handleTranscribe = async (force: boolean) => {
+    setIsTranscribing(true);
+    setErrorMessage(null);
+    try {
+      const res = await fetch(`/api/posts/${postId}/transcribe`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ force }),
+      });
+      const data = (await res.json().catch(() => null)) as TranscribeResponse | null;
+      if (!res.ok || !data?.transcript) {
+        setErrorMessage(data?.error ?? "Transcription failed — please try again.");
+        return;
+      }
+      setTranscript(data.transcript);
+      setTranscribedAt(data.transcribedAt ?? null);
+      toast.success(force ? "Video re-transcribed" : "Video transcribed");
+    } catch {
+      setErrorMessage("Transcription failed — check your connection and try again.");
+    } finally {
+      setIsTranscribing(false);
+    }
+  };
+
+  const handleCopy = async () => {
+    if (!transcript) return;
+    try {
+      await navigator.clipboard.writeText(transcript);
+      toast.success("Transcript copied");
+    } catch {
+      toast.error("Couldn't copy — select the text manually");
+    }
+  };
+
+  return (
+    <GlassCard className="!p-5">
+      <div className="flex items-center justify-between gap-3 mb-1">
+        <div className="flex items-center gap-2">
+          <Captions className="w-4 h-4 text-blue-500" />
+          <h3 className="text-sm font-semibold text-themed">Transcript</h3>
+        </div>
+        {transcript ? (
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handleCopy}
+              className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-themed-muted hover:text-themed surface-secondary border border-themed rounded-lg transition-colors"
+            >
+              <Copy className="w-3 h-3" />
+              Copy
+            </button>
+            {hasVideo && (
+              <button
+                onClick={() => handleTranscribe(true)}
+                disabled={isTranscribing}
+                className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-blue-500 hover:text-blue-400 bg-blue-500/10 border border-blue-500/20 rounded-lg transition-colors disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`w-3 h-3 ${isTranscribing ? "animate-spin" : ""}`}
+                />
+                {isTranscribing ? "Transcribing..." : "Re-transcribe"}
+              </button>
+            )}
+          </div>
+        ) : (
+          <Button
+            size="sm"
+            variant="primary"
+            onClick={() => handleTranscribe(false)}
+            isLoading={isTranscribing}
+          >
+            <Captions className="w-3.5 h-3.5 mr-1.5" />
+            Transcribe
+          </Button>
+        )}
+      </div>
+
+      {errorMessage && (
+        <div className="flex items-start gap-2 mt-3 p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/20">
+          <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+          <p className="text-xs text-amber-400 leading-relaxed">{errorMessage}</p>
+        </div>
+      )}
+
+      {transcript ? (
+        <>
+          <p className="mt-3 text-sm text-themed leading-relaxed whitespace-pre-wrap">
+            {transcript}
+          </p>
+          {transcribedAt && (
+            <p className="mt-3 text-[10px] text-themed-dim">
+              Transcribed {format(new Date(transcribedAt), "MMM d, yyyy · h:mm a")}
+            </p>
+          )}
+        </>
+      ) : (
+        !errorMessage && (
+          <p className="mt-2 text-xs text-themed-muted">
+            Generate a text transcript of this video&apos;s audio — handy for
+            captions, scripts, and repurposing.
+          </p>
+        )
+      )}
+    </GlassCard>
+  );
+}

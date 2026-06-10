@@ -546,6 +546,14 @@ model ScheduledPost {
   referenceVideoId       String?
   referenceVideoSnapshot Json?
 
+  // ─── Transcript ("Transcribe my video" on the post detail page) ──────────
+  // Deepgram transcript of the post's OWN uploaded video, produced on demand
+  // via POST /api/posts/[id]/transcribe and returned on the page GET via the
+  // `...post` spread. Nullable/additive; transcribedAt records when it was
+  // produced (shown next to the UI's "Re-transcribe" affordance).
+  transcript    String?   @db.Text
+  transcribedAt DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
