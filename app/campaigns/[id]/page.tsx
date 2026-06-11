@@ -1262,8 +1262,11 @@ export default function CampaignDetailPage() {
         // A threshold of 0 is not a valid tier — drop unfinished rows.
         cpmTiers: cpmSelected ? draftCpmTiers.filter((t) => t.views > 0) : [],
         cpmMode: draftCpmMode === "REPLACE" ? "REPLACE" : "ADD",
+        // An explicit 0 is a deliberate "counts from the first view" and must
+        // persist as 0, not null — matching the brand editor and the override
+        // API (Bugbot, PR #341). Only an empty/invalid input clears to null.
         cpmMinViews:
-          cpmSelected && !isNaN(cpmMinViews) && cpmMinViews > 0
+          cpmSelected && !isNaN(cpmMinViews) && cpmMinViews >= 0
             ? cpmMinViews
             : null,
       };
