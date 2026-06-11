@@ -43,6 +43,7 @@ import {
   Bookmark,
   Share2,
   Timer,
+  RefreshCw,
 } from "lucide-react";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
@@ -374,6 +375,7 @@ export default function PostDetailPage() {
   const toast = useToast();
 
   const [post, setPost] = useState<PostData | null>(null);
+  const [retryingTargetId, setRetryingTargetId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   // Video replacement state
@@ -508,6 +510,35 @@ export default function PostDetailPage() {
   }, [post?.status, toast]);
 
   const canEdit = post?.status === "SCHEDULED";
+  // Retry one failed platform target via the same endpoint the planner
+  // slideout uses; the route atomically re-claims FAILED targets so a
+  // double-click or concurrent worker run can never double-post.
+  const handleRetryTarget = useCallback(
+    async (targetId: string) => {
+      if (!post) return;
+      setRetryingTargetId(targetId);
+      try {
+        const res = await fetch(`/api/posts/${post.id}/retry-target`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ targetId }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.error ?? "Retry failed");
+        }
+        toast.success("Published successfully!");
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Retry failed");
+      } finally {
+        setRetryingTargetId(null);
+        // Refresh either way: success flips the badge, failure updates logs.
+        void fetchPost();
+      }
+    },
+    [post, toast, fetchPost],
+  );
+
   const canReschedule = post?.status === "FAILED" || canEdit;
 
   // ─── Video replacement via file upload ──────────────────────────────────
@@ -1205,6 +1236,21 @@ export default function PostDetailPage() {
 
                 {/* Per-target status badge */}
                 <Badge variant={getStatusBadgeVariant(target.status)}>{target.status}</Badge>
+
+                {/* Retry a failed publish (same endpoint as the planner slideout) */}
+                {target.status === "FAILED" && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={retryingTargetId !== null}
+                    onClick={() => handleRetryTarget(target.id)}
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 mr-1.5 ${retryingTargetId === target.id ? "animate-spin" : ""}`}
+                    />
+                    {retryingTargetId === target.id ? "Retrying..." : "Retry"}
+                  </Button>
+                )}
 
                 {/* Metrics */}
                 <div className="flex items-center gap-5 ml-auto">
