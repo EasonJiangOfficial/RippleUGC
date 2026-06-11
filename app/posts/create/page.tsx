@@ -28,6 +28,7 @@ import {
 import { PostPlannerTable } from "@/components/posts/PostPlannerTable";
 import { PlannerSlideout } from "@/components/posts/PlannerSlideout";
 import { BatchDriveModal } from "@/components/posts/BatchDriveModal";
+import { DriveUploaderInstructions } from "@/components/posts/DriveUploaderInstructions";
 import { PerformanceGraph } from "@/components/posts/PerformanceGraph";
 import { PostCalendar } from "@/components/posts/PostCalendar";
 import {
@@ -1145,6 +1146,11 @@ export default function CreatePostPage() {
                       )}
                     </div>
                   )}
+
+                  {/* Setup instructions: caption matching + Google consent note */}
+                  <div className="mt-3">
+                    <DriveUploaderInstructions />
+                  </div>
                 </div>
 
                 {/* Schedule Settings */}
@@ -1533,7 +1539,7 @@ export default function CreatePostPage() {
                   <span className="flex-shrink-0 w-6 h-6 rounded-full bg-blue-600/20 text-blue-400 text-xs font-bold flex items-center justify-center">6</span>
                   <div>
                     <span className="font-medium text-themed">Drop videos in the folder</span>
-                    {" -- whenever you add a new video, RippleUGC automatically detects it, downloads it, and schedules it at the next available time slot. Name each file what you want the caption to say: the filename becomes the post caption"}
+                    {" -- whenever you add a new video, RippleUGC automatically detects it and downloads it. If the file name matches the caption of a planned post in the Post Planner, the video fills that post. Otherwise it is scheduled as a new post at the next available time slot, with the file name as the caption"}
                   </div>
                 </li>
                 <li className="flex gap-3">
@@ -1545,8 +1551,12 @@ export default function CreatePostPage() {
                 </li>
               </ol>
 
-              <div className="mt-5 p-3 rounded-xl bg-blue-600/5 border border-blue-600/10 text-xs text-themed-dim">
-                The caption is automatically set to the file&apos;s name from Google Drive (so name each file what you want the caption to read) along with your campaign&apos;s default hashtags.
+              <div className="mt-5">
+                <DriveUploaderInstructions />
+              </div>
+
+              <div className="mt-2 p-3 rounded-xl bg-blue-600/5 border border-blue-600/10 text-xs text-themed-dim">
+                New posts get the file&apos;s name as the caption along with your campaign&apos;s default hashtags.
                 You can edit any scheduled post before it publishes.
               </div>
 

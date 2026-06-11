@@ -1,12 +1,22 @@
 /**
- * "Drive fills your plan" — slot-filling decisions for the Drive watch-folder
+ * "Drive fills your plan" — slot-fill decisions for the Drive watch-folder
  * ingest (worker/index.ts, processDriveWatchFolder).
  *
  * When a new video lands in a watched Drive folder, the worker first tries to
- * FILL the earliest open planned slot — a real, videoless ScheduledPost the
- * creator made in the planner (+ New / placeholder click) — instead of always
- * creating a brand-new row. Only when no open slot exists does the ingest fall
- * back to creating a new row exactly as before.
+ * FILL the open planned slot whose CAPTION MATCHES the file's title — a real,
+ * videoless ScheduledPost the creator made in the planner (+ New / placeholder
+ * click) — instead of always creating a brand-new row. Matching (owner rule):
+ *
+ *   - Normalize both sides: strip the file extension, trim, collapse
+ *     whitespace, compare case-insensitively.
+ *   - Fill when the normalized filename EQUALS a slot's normalized caption;
+ *     else when EXACTLY ONE open slot's caption STARTS WITH the normalized
+ *     filename (covers long captions with hashtags).
+ *   - Ambiguous (multiple prefix candidates) or no match: do NOT fill — the
+ *     ingest creates a new row exactly as before. Never guess.
+ *
+ * Only when no slot matches does the ingest fall back to creating a new row
+ * exactly as before.
  *
  * Everything here is pure (no prisma import, no queue, no Redis) so the worker
  * can import it AND it can be unit-tested directly — same pattern as
@@ -24,6 +34,8 @@
  *     REJECTED/PENDING_APPROVAL) implies the row was decided or already has a
  *     video — never a fill target.
  */
+
+import { VIDEO_EXTENSIONS } from "./video-file";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -81,7 +93,8 @@ export interface OpenSlotQueryArgs {
  * findMany args for "the open planned slots of this campaign+user", earliest
  * scheduledFor first (createdAt breaks ties deterministically). Scope is
  * always same-campaign AND same-user; videoId null + plannable status are the
- * "open" definition; the gte floor implements the grace window.
+ * "open" definition; the gte floor implements the grace window. The matcher
+ * then picks the slot whose caption matches the Drive file's title.
  */
 export function openSlotQueryArgs(input: OpenSlotQueryInput): OpenSlotQueryArgs {
   const graceMs = input.graceMs ?? FILL_GRACE_MS;
@@ -128,7 +141,7 @@ export interface ClaimSlotArgs {
  * updateMany args that CLAIM one open slot atomically. The `videoId: null` +
  * plannable-status guards in the where clause make two concurrent ingest ticks
  * race-safe: exactly one updateMany returns count 1; the loser sees count 0
- * and moves on to the next candidate. The claim writes videoId AND the
+ * and falls back per the matching rules. The claim writes videoId AND the
  * filledFromDriveAt provenance marker in the same atomic statement.
  */
 export function claimSlotUpdateArgs(input: ClaimSlotInput): ClaimSlotArgs {
@@ -145,7 +158,27 @@ export function claimSlotUpdateArgs(input: ClaimSlotInput): ClaimSlotArgs {
   };
 }
 
-// ─── Claim orchestration ─────────────────────────────────────────────────────
+// ─── Title-to-caption matching ───────────────────────────────────────────────
+
+/**
+ * Normalization shared by BOTH sides of the match (the Drive file's title and
+ * a slot's caption): strip one trailing video-file extension, trim, collapse
+ * whitespace runs to single spaces, lowercase.
+ *
+ * The extension strip uses the known video-extension list
+ * (lib/drive/video-file.ts) rather than "anything after the last dot" so a
+ * dotted caption like "Launching 6.10" is never corrupted into "Launching 6",
+ * while a caption that literally pasted a filename ("demo.mp4") still matches
+ * its file. Exactly one trailing extension is stripped.
+ */
+export function normalizeForSlotMatch(value: string): string {
+  return value
+    .trim()
+    .replace(VIDEO_EXTENSIONS, "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+}
 
 export interface SlotCandidate {
   readonly id: string;
@@ -154,6 +187,54 @@ export interface SlotCandidate {
   readonly scheduledAt: Date;
   readonly targets: ReadonlyArray<{ readonly id: string }>;
 }
+
+/**
+ * The matching decision for one Drive file against the open slots:
+ *   - "exact"     — one or more slots whose normalized caption EQUALS the
+ *                   normalized file title. Duplicate captions are
+ *                   interchangeable content-wise, so the claim walks them in
+ *                   chronological order (the candidates' query order).
+ *   - "prefix"    — no exact match, and EXACTLY ONE slot's caption starts
+ *                   with the file title (long captions with hashtags).
+ *   - "ambiguous" — no exact match and MULTIPLE prefix candidates: never
+ *                   guess; the ingest creates a new row.
+ *   - "none"      — nothing matches (or the normalized title is empty).
+ */
+export type SlotMatch =
+  | { readonly kind: "exact"; readonly slots: ReadonlyArray<SlotCandidate> }
+  | { readonly kind: "prefix"; readonly slot: SlotCandidate }
+  | { readonly kind: "ambiguous"; readonly prefixCount: number }
+  | { readonly kind: "none" };
+
+/**
+ * Pure matching: pick which open slot(s) a Drive file may fill, by
+ * TITLE-to-CAPTION. `candidates` must be the openSlotQueryArgs result
+ * (chronological order), so exact duplicates keep earliest-first semantics.
+ */
+export function matchSlotsToFileTitle(
+  candidates: ReadonlyArray<SlotCandidate>,
+  fileName: string,
+): SlotMatch {
+  const title = normalizeForSlotMatch(fileName);
+  if (title.length === 0) return { kind: "none" };
+
+  const exact = candidates.filter(
+    (c) => normalizeForSlotMatch(c.description) === title,
+  );
+  if (exact.length > 0) return { kind: "exact", slots: exact };
+
+  const prefixed = candidates.filter((c) => {
+    const caption = normalizeForSlotMatch(c.description);
+    return caption.length > 0 && caption.startsWith(title);
+  });
+  if (prefixed.length === 1) return { kind: "prefix", slot: prefixed[0] };
+  if (prefixed.length > 1) {
+    return { kind: "ambiguous", prefixCount: prefixed.length };
+  }
+  return { kind: "none" };
+}
+
+// ─── Claim orchestration ─────────────────────────────────────────────────────
 
 /**
  * The two DB operations the claim needs. The worker backs these with
@@ -165,25 +246,34 @@ export interface SlotFillStore {
   claimSlot(args: ClaimSlotArgs): Promise<{ count: number }>;
 }
 
-export interface ClaimEarliestOpenSlotInput {
+export interface ClaimMatchingOpenSlotInput {
   readonly campaignId: string;
   readonly userId: string;
   readonly videoId: string;
+  /** Raw Drive file name (extension included; normalization strips it). */
+  readonly fileName: string;
   readonly now: Date;
   readonly graceMs?: number;
 }
 
 /**
- * Find and atomically claim the earliest open planned slot for this
- * campaign+user. Walks candidates in chronological scheduledFor order and
- * returns the first one whose atomic claim succeeded, or null when no open
- * slot exists (caller then creates a new row exactly as before). A candidate
- * lost to a concurrent tick is simply skipped — each Drive file claims at
- * most one slot and each slot is claimed by at most one file.
+ * Find and atomically claim the open planned slot whose caption matches the
+ * Drive file's title for this campaign+user. Returns the claimed slot, or
+ * null when no slot matches, the match is ambiguous, or a concurrent tick won
+ * the race (caller then creates a new row exactly as before).
+ *
+ *   - Exact matches: duplicate captions are interchangeable, so the claim
+ *     walks them in chronological order; a candidate lost to a concurrent
+ *     tick falls to the next exact duplicate.
+ *   - Prefix match: there is exactly ONE candidate by definition. If the
+ *     race is lost, do NOT fall back to a different slot — never guess.
+ *
+ * Each Drive file claims at most one slot and each slot is claimed by at most
+ * one file (the updateMany videoId:null guard).
  */
-export async function claimEarliestOpenSlot(
+export async function claimMatchingOpenSlot(
   store: SlotFillStore,
-  input: ClaimEarliestOpenSlotInput,
+  input: ClaimMatchingOpenSlotInput,
 ): Promise<SlotCandidate | null> {
   const candidates = await store.findOpenSlots(
     openSlotQueryArgs({
@@ -193,17 +283,35 @@ export async function claimEarliestOpenSlot(
       graceMs: input.graceMs,
     }),
   );
-  for (const candidate of candidates) {
+  const match = matchSlotsToFileTitle(candidates, input.fileName);
+
+  if (match.kind === "exact") {
+    for (const slot of match.slots) {
+      const { count } = await store.claimSlot(
+        claimSlotUpdateArgs({
+          slotId: slot.id,
+          videoId: input.videoId,
+          claimedAt: input.now,
+        }),
+      );
+      if (count === 1) return slot;
+      // Lost the race for this duplicate — try the next exact match.
+    }
+    return null;
+  }
+
+  if (match.kind === "prefix") {
     const { count } = await store.claimSlot(
       claimSlotUpdateArgs({
-        slotId: candidate.id,
+        slotId: match.slot.id,
         videoId: input.videoId,
         claimedAt: input.now,
       }),
     );
-    if (count === 1) return candidate;
-    // Lost the race for this slot — try the next-earliest one.
+    return count === 1 ? match.slot : null;
   }
+
+  // Ambiguous or no match: never guess — the ingest creates a new row.
   return null;
 }
 
@@ -212,8 +320,9 @@ export async function claimEarliestOpenSlot(
 /**
  * Caption precedence: the planned row's own caption wins when present; the
  * Drive filename (without extension) is only the fallback for rows that have
- * no caption yet. Whitespace-only counts as "no caption" — drafts are created
- * with description "".
+ * no caption yet. Whitespace-only counts as "no caption". Under title
+ * matching a matched slot always has a caption, so this keeps the row's
+ * caption verbatim (original casing/spacing); the fallback arm is defensive.
  */
 export function resolveFillCaption(
   rowDescription: string | null | undefined,

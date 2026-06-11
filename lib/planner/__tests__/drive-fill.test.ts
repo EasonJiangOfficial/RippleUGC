@@ -58,9 +58,12 @@ describe("isAwaitingVideo", () => {
 describe("awaitingVideoHint", () => {
   it("explains the Drive auto-fill when the campaign has an active folder", () => {
     expect(awaitingVideoHint(true)).toBe(DRIVE_FILL_HINT);
+    // TITLE-to-CAPTION matching: the hint tells the creator HOW the slot
+    // fills (a Drive file named to match this caption), no em/en dashes.
     expect(awaitingVideoHint(true)).toBe(
-      "Fills automatically from your Drive folder",
+      "Fills automatically when a video in your Drive folder matches this caption",
     );
+    expect(awaitingVideoHint(true)).not.toMatch(/[–—]/);
   });
 
   it("falls back to the manual hint without an active folder", () => {

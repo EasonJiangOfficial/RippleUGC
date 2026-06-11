@@ -4,16 +4,19 @@
  *
  * Mirrors the worker's fill flow against an in-memory DB (the established
  * drive-watch test pattern), driving the REAL decision functions:
- *   - lib/drive/slot-fill.ts (claim orchestration + caption/hashtags/schedule)
+ *   - lib/drive/slot-fill.ts (TITLE-to-CAPTION matching + atomic claim +
+ *     caption/hashtags/schedule decisions)
  *   - lib/drive/schedule-time.ts (getNextScheduleTime for moved slots)
  *
- * Covers: caption/targets precedence, approval-path parity with the new-row
- * ingest, the just-passed-time move, the released claim when nothing is
- * publishable, and the no-slot → new-row fallback.
+ * Covers: the matching matrix at the flow level (exact, single prefix,
+ * ambiguity → new row, no match → new row), caption/targets precedence,
+ * approval-path parity with the new-row ingest, the just-passed-time move,
+ * the released claim when nothing is publishable, and the no-slot → new-row
+ * fallback.
  */
 import { describe, it, expect } from "vitest";
 import {
-  claimEarliestOpenSlot,
+  claimMatchingOpenSlot,
   resolveFillCaption,
   resolveFillHashtags,
   resolveFillSchedule,
@@ -65,7 +68,7 @@ function addPlannedRow(db: Db, overrides: Partial<DbPost> = {}): DbPost {
     userId: "user-1",
     videoId: null,
     status: "SCHEDULED",
-    description: "",
+    description: "Planned post",
     hashtags: null,
     scheduledAt: new Date(NOW.getTime() + 2 * HOUR),
     createdAt: new Date(NOW.getTime() - 24 * HOUR),
@@ -197,19 +200,26 @@ async function dispatch(
   }
 }
 
+/** The worker derives the fallback caption from the file name (no extension). */
+function captionFromFileName(fileName: string): string {
+  return fileName.replace(/\.[^/.]+$/, "");
+}
+
 /** Mirror of worker/index.ts fillPlannedSlot (same op order + decisions). */
 async function fillPlannedSlot(
   ctx: FillContext,
   videoId: string,
-  filenameCaption: string,
+  fileName: string,
 ): Promise<{ postId: string; scheduledAt: Date; moved: boolean } | null> {
   const store = storeFor(ctx.db);
   const status = ctx.needsApproval ? "PENDING_APPROVAL" : "SCHEDULED";
+  const filenameCaption = captionFromFileName(fileName);
 
-  const claimed = await claimEarliestOpenSlot(store, {
+  const claimed = await claimMatchingOpenSlot(store, {
     campaignId: ctx.folder.campaignId,
     userId: ctx.folder.userId,
     videoId,
+    fileName,
     now: NOW,
   });
   if (!claimed) return null;
@@ -277,7 +287,7 @@ async function fillPlannedSlot(
 async function createNewRow(
   ctx: FillContext,
   videoId: string,
-  filenameCaption: string,
+  fileName: string,
 ): Promise<DbPost> {
   const status = ctx.needsApproval ? "PENDING_APPROVAL" : "SCHEDULED";
   const scheduleTime = getNextScheduleTime(
@@ -297,7 +307,7 @@ async function createNewRow(
     userId: ctx.folder.userId,
     videoId,
     status,
-    description: filenameCaption,
+    description: captionFromFileName(fileName),
     hashtags: ctx.folder.campaign.defaultHashtags,
     scheduledAt: scheduleTime,
     createdAt: NOW,
@@ -321,44 +331,116 @@ async function createNewRow(
 async function ingestFile(
   ctx: FillContext,
   videoId: string,
-  filenameCaption: string,
+  fileName: string,
 ): Promise<{ kind: "filled" | "new-row"; postId: string }> {
-  const filled = await fillPlannedSlot(ctx, videoId, filenameCaption);
+  const filled = await fillPlannedSlot(ctx, videoId, fileName);
   if (filled) return { kind: "filled", postId: filled.postId };
-  const post = await createNewRow(ctx, videoId, filenameCaption);
+  const post = await createNewRow(ctx, videoId, fileName);
   return { kind: "new-row", postId: post.id };
 }
+
+// ─── Matching matrix at the flow level ───────────────────────────────────────
+
+describe("title-to-caption matching drives the fill", () => {
+  it("a file fills the slot whose caption it matches, not the earliest slot", async () => {
+    const ctx = makeContext();
+    const earlier = addPlannedRow(ctx.db, {
+      description: "Different post",
+      scheduledAt: new Date(NOW.getTime() + 1 * HOUR),
+    });
+    const matching = addPlannedRow(ctx.db, {
+      description: "Launch day vibes",
+      scheduledAt: new Date(NOW.getTime() + 6 * HOUR),
+    });
+    const result = await ingestFile(ctx, "vid-1", "Launch day vibes.mp4");
+    expect(result).toEqual({ kind: "filled", postId: matching.id });
+    expect(matching.videoId).toBe("vid-1");
+    expect(earlier.videoId).toBeNull();
+  });
+
+  it("matching is extension/case/whitespace insensitive", async () => {
+    const ctx = makeContext();
+    const row = addPlannedRow(ctx.db, { description: "  Launch   DAY vibes " });
+    const result = await ingestFile(ctx, "vid-1", "launch day VIBES.MOV");
+    expect(result).toEqual({ kind: "filled", postId: row.id });
+  });
+
+  it("a single prefix match fills (caption carries hashtags)", async () => {
+    const ctx = makeContext();
+    const row = addPlannedRow(ctx.db, {
+      description: "Launch day vibes #fyp #ugc #ad",
+    });
+    const result = await ingestFile(ctx, "vid-1", "Launch day vibes.mp4");
+    expect(result).toEqual({ kind: "filled", postId: row.id });
+  });
+
+  it("ambiguous prefix candidates: NO fill, a new row is created, slots untouched", async () => {
+    const ctx = makeContext();
+    const a = addPlannedRow(ctx.db, { description: "Launch day vibes #fyp" });
+    const b = addPlannedRow(ctx.db, {
+      description: "Launch day vibes part two",
+      scheduledAt: new Date(NOW.getTime() + 3 * HOUR),
+    });
+    const result = await ingestFile(ctx, "vid-1", "Launch day vibes.mp4");
+    expect(result.kind).toBe("new-row");
+    expect(a.videoId).toBeNull();
+    expect(b.videoId).toBeNull();
+    expect(a.status).toBe("SCHEDULED");
+    expect(b.status).toBe("SCHEDULED");
+  });
+
+  it("no caption matches: new row exactly as today", async () => {
+    const ctx = makeContext();
+    const open = addPlannedRow(ctx.db, { description: "Unrelated caption" });
+    const result = await ingestFile(ctx, "vid-1", "Launch day vibes.mp4");
+    expect(result.kind).toBe("new-row");
+    expect(open.videoId).toBeNull();
+  });
+
+  it("an empty-caption planned row is never filled (no match target)", async () => {
+    const ctx = makeContext();
+    const empty = addPlannedRow(ctx.db, { description: "" });
+    const result = await ingestFile(ctx, "vid-1", "Launch day vibes.mp4");
+    expect(result.kind).toBe("new-row");
+    expect(empty.videoId).toBeNull();
+    expect(empty.description).toBe("");
+  });
+});
 
 // ─── Caption / hashtags precedence ───────────────────────────────────────────
 
 describe("fill precedence — caption and hashtags", () => {
-  it("keeps the planned row's caption; Drive filename is ignored", async () => {
+  it("keeps the planned row's caption VERBATIM (original casing/spacing)", async () => {
     const ctx = makeContext();
-    const row = addPlannedRow(ctx.db, { description: "Planned hook line" });
-    const result = await fillPlannedSlot(ctx, "vid-1", "drive-filename");
+    const row = addPlannedRow(ctx.db, { description: "Planned Hook Line" });
+    const result = await fillPlannedSlot(ctx, "vid-1", "planned hook line.mp4");
     expect(result?.postId).toBe(row.id);
-    expect(row.description).toBe("Planned hook line");
+    expect(row.description).toBe("Planned Hook Line");
   });
 
-  it("uses the Drive filename caption only when the row has none", async () => {
+  it("keeps a long caption with hashtags verbatim on a prefix fill", async () => {
     const ctx = makeContext();
-    const row = addPlannedRow(ctx.db, { description: "" });
-    await fillPlannedSlot(ctx, "vid-1", "drive-filename");
-    expect(row.description).toBe("drive-filename");
+    const row = addPlannedRow(ctx.db, {
+      description: "Planned hook line #fyp #ugc",
+    });
+    await fillPlannedSlot(ctx, "vid-1", "Planned hook line.mp4");
+    expect(row.description).toBe("Planned hook line #fyp #ugc");
   });
 
   it("keeps row hashtags; falls back to campaign defaults when empty", async () => {
     const ctx = makeContext();
     const withTags = addPlannedRow(ctx.db, {
+      description: "Video A",
       hashtags: "#mine",
       scheduledAt: new Date(NOW.getTime() + 1 * HOUR),
     });
     const withoutTags = addPlannedRow(ctx.db, {
+      description: "Video B",
       hashtags: null,
       scheduledAt: new Date(NOW.getTime() + 2 * HOUR),
     });
-    await fillPlannedSlot(ctx, "vid-1", "f1");
-    await fillPlannedSlot(ctx, "vid-2", "f2");
+    await fillPlannedSlot(ctx, "vid-1", "Video A.mp4");
+    await fillPlannedSlot(ctx, "vid-2", "Video B.mp4");
     expect(withTags.hashtags).toBe("#mine");
     expect(withoutTags.hashtags).toBe("#default");
   });
@@ -369,14 +451,14 @@ describe("fill precedence — caption and hashtags", () => {
 describe("fill precedence — targets", () => {
   it("keeps the row's own targets (status aligned), folder accounts ignored", async () => {
     const ctx = makeContext();
-    const row = addPlannedRow(ctx.db);
+    const row = addPlannedRow(ctx.db, { description: "Video A" });
     ctx.db.targets.push({
       id: "t-own",
       scheduledPostId: row.id,
       connectedAccountId: "acc-row",
       status: "SCHEDULED",
     });
-    await fillPlannedSlot(ctx, "vid-1", "f");
+    await fillPlannedSlot(ctx, "vid-1", "Video A.mp4");
     const targets = ctx.db.targets.filter((t) => t.scheduledPostId === row.id);
     expect(targets).toHaveLength(1);
     expect(targets[0].connectedAccountId).toBe("acc-row");
@@ -389,8 +471,8 @@ describe("fill precedence — targets", () => {
         { connectedAccountId: "acc-f2", status: "SCHEDULED" },
       ],
     });
-    const row = addPlannedRow(ctx.db);
-    await fillPlannedSlot(ctx, "vid-1", "f");
+    const row = addPlannedRow(ctx.db, { description: "Video A" });
+    await fillPlannedSlot(ctx, "vid-1", "Video A.mp4");
     const targets = ctx.db.targets.filter((t) => t.scheduledPostId === row.id);
     expect(targets.map((t) => t.connectedAccountId).sort()).toEqual([
       "acc-f1",
@@ -400,14 +482,14 @@ describe("fill precedence — targets", () => {
 
   it("releases the claim when neither row nor folder yields a target (new-row cleanup path)", async () => {
     const ctx = makeContext({ targetSeeds: [] });
-    const row = addPlannedRow(ctx.db);
-    const result = await fillPlannedSlot(ctx, "vid-1", "f");
+    const row = addPlannedRow(ctx.db, { description: "Video A" });
+    const result = await fillPlannedSlot(ctx, "vid-1", "Video A.mp4");
     expect(result).toBeNull();
     // Claim fully reverted: the planned row is untouched and still open.
     expect(row.videoId).toBeNull();
     expect(row.filledFromDriveAt).toBeNull();
     expect(row.status).toBe("SCHEDULED");
-    expect(row.description).toBe("");
+    expect(row.description).toBe("Video A");
   });
 });
 
@@ -416,8 +498,8 @@ describe("fill precedence — targets", () => {
 describe("approval path parity with the new-row ingest", () => {
   it("auto-approve: filled row goes SCHEDULED, publish job + reminder enqueued", async () => {
     const ctx = makeContext({ needsApproval: false });
-    const row = addPlannedRow(ctx.db);
-    await fillPlannedSlot(ctx, "vid-1", "f");
+    const row = addPlannedRow(ctx.db, { description: "Video A" });
+    await fillPlannedSlot(ctx, "vid-1", "Video A.mp4");
     expect(row.status).toBe("SCHEDULED");
     expect(row.publishJobId).not.toBeNull();
     expect(ctx.publishEnqueued).toHaveLength(1);
@@ -431,8 +513,8 @@ describe("approval path parity with the new-row ingest", () => {
 
   it("held: filled row goes PENDING_APPROVAL, NO publish job, brand notified", async () => {
     const ctx = makeContext({ needsApproval: true });
-    const row = addPlannedRow(ctx.db);
-    await fillPlannedSlot(ctx, "vid-1", "f");
+    const row = addPlannedRow(ctx.db, { description: "Video A" });
+    await fillPlannedSlot(ctx, "vid-1", "Video A.mp4");
     expect(row.status).toBe("PENDING_APPROVAL");
     expect(row.publishJobId).toBeNull();
     expect(ctx.publishEnqueued).toHaveLength(0);
@@ -442,21 +524,21 @@ describe("approval path parity with the new-row ingest", () => {
 
   it("held: the row's targets are aligned to PENDING_APPROVAL too", async () => {
     const ctx = makeContext({ needsApproval: true });
-    const row = addPlannedRow(ctx.db);
+    const row = addPlannedRow(ctx.db, { description: "Video A" });
     ctx.db.targets.push({
       id: "t-own",
       scheduledPostId: row.id,
       connectedAccountId: "acc-row",
       status: "SCHEDULED",
     });
-    await fillPlannedSlot(ctx, "vid-1", "f");
+    await fillPlannedSlot(ctx, "vid-1", "Video A.mp4");
     expect(ctx.db.targets[0].status).toBe("PENDING_APPROVAL");
   });
 
   it("held + ON_SITE mode: no bot notify (surfaces in the on-site queue), still held", async () => {
     const ctx = makeContext({ needsApproval: true, approvalMode: "ON_SITE" });
-    const row = addPlannedRow(ctx.db);
-    await fillPlannedSlot(ctx, "vid-1", "f");
+    const row = addPlannedRow(ctx.db, { description: "Video A" });
+    await fillPlannedSlot(ctx, "vid-1", "Video A.mp4");
     expect(row.status).toBe("PENDING_APPROVAL");
     expect(ctx.approvalNotified).toHaveLength(0);
     expect(ctx.publishEnqueued).toHaveLength(0);
@@ -464,7 +546,7 @@ describe("approval path parity with the new-row ingest", () => {
 
   it("new-row fallback behaves identically (parity pin): held row gets no publish job", async () => {
     const ctx = makeContext({ needsApproval: true });
-    const result = await ingestFile(ctx, "vid-1", "f");
+    const result = await ingestFile(ctx, "vid-1", "f.mp4");
     expect(result.kind).toBe("new-row");
     const post = ctx.db.posts.find((p) => p.id === result.postId)!;
     expect(post.status).toBe("PENDING_APPROVAL");
@@ -479,8 +561,8 @@ describe("scheduledFor keep/move", () => {
   it("keeps the row's future time (publish delay matches it)", async () => {
     const ctx = makeContext();
     const at = new Date(NOW.getTime() + 3 * HOUR);
-    const row = addPlannedRow(ctx.db, { scheduledAt: at });
-    const result = await fillPlannedSlot(ctx, "vid-1", "f");
+    const row = addPlannedRow(ctx.db, { description: "Video A", scheduledAt: at });
+    const result = await fillPlannedSlot(ctx, "vid-1", "Video A.mp4");
     expect(result?.moved).toBe(false);
     expect(row.scheduledAt).toEqual(at);
     expect(ctx.publishEnqueued[0].delayMs).toBe(3 * HOUR);
@@ -501,9 +583,10 @@ describe("scheduledFor keep/move", () => {
       },
     });
     const row = addPlannedRow(ctx.db, {
+      description: "Video A",
       scheduledAt: new Date(NOW.getTime() - 2 * HOUR), // passed, inside grace
     });
-    const result = await fillPlannedSlot(ctx, "vid-1", "f");
+    const result = await fillPlannedSlot(ctx, "vid-1", "Video A.mp4");
     expect(result?.moved).toBe(true);
     expect(row.scheduledAt.toISOString()).toBe("2026-06-14T14:00:00.000Z");
     expect(result?.scheduledAt.toISOString()).toBe("2026-06-14T14:00:00.000Z");
@@ -526,20 +609,21 @@ describe("scheduledFor keep/move", () => {
       },
     });
     const row = addPlannedRow(ctx.db, {
+      description: "Video A",
       scheduledAt: new Date(NOW.getTime() - 1 * HOUR),
     });
-    const result = await fillPlannedSlot(ctx, "vid-1", "f");
+    const result = await fillPlannedSlot(ctx, "vid-1", "Video A.mp4");
     expect(result?.moved).toBe(true);
     expect(row.scheduledAt.toISOString()).toBe("2026-06-14T18:00:00.000Z");
   });
 });
 
-// ─── No-slot fallback + batch behavior ───────────────────────────────────────
+// ─── No-match fallback + batch behavior ──────────────────────────────────────
 
-describe("no open slot → new row (existing behavior preserved)", () => {
+describe("no matching slot → new row (existing behavior preserved)", () => {
   it("creates a new row with filename caption + folder targets + campaign hashtags", async () => {
     const ctx = makeContext();
-    const result = await ingestFile(ctx, "vid-1", "my-drive-video");
+    const result = await ingestFile(ctx, "vid-1", "my-drive-video.mp4");
     expect(result.kind).toBe("new-row");
     const post = ctx.db.posts.find((p) => p.id === result.postId)!;
     expect(post.description).toBe("my-drive-video");
@@ -551,35 +635,56 @@ describe("no open slot → new row (existing behavior preserved)", () => {
     expect(ctx.publishEnqueued).toHaveLength(1);
   });
 
-  it("a batch fills open slots first, then overflows into new rows", async () => {
+  it("a batch fills matched slots and overflows unmatched files into new rows", async () => {
     const ctx = makeContext();
-    const slot1 = addPlannedRow(ctx.db, {
+    const slotA = addPlannedRow(ctx.db, {
+      description: "Video A",
       scheduledAt: new Date(NOW.getTime() + 1 * HOUR),
     });
-    const slot2 = addPlannedRow(ctx.db, {
+    const slotB = addPlannedRow(ctx.db, {
+      description: "Video B",
       scheduledAt: new Date(NOW.getTime() + 2 * HOUR),
     });
 
-    const r1 = await ingestFile(ctx, "vid-1", "f1");
-    const r2 = await ingestFile(ctx, "vid-2", "f2");
-    const r3 = await ingestFile(ctx, "vid-3", "f3");
+    const r1 = await ingestFile(ctx, "vid-1", "Video B.mp4"); // matches slotB
+    const r2 = await ingestFile(ctx, "vid-2", "Video A.mp4"); // matches slotA
+    const r3 = await ingestFile(ctx, "vid-3", "Video C.mp4"); // matches nothing
 
-    expect(r1).toEqual({ kind: "filled", postId: slot1.id });
-    expect(r2).toEqual({ kind: "filled", postId: slot2.id });
+    expect(r1).toEqual({ kind: "filled", postId: slotB.id });
+    expect(r2).toEqual({ kind: "filled", postId: slotA.id });
     expect(r3.kind).toBe("new-row");
-    expect(slot1.videoId).toBe("vid-1");
-    expect(slot2.videoId).toBe("vid-2");
+    expect(slotB.videoId).toBe("vid-1");
+    expect(slotA.videoId).toBe("vid-2");
     // Every dispatched post got exactly one publish job.
     expect(ctx.publishEnqueued.map((p) => p.postId).sort()).toEqual(
-      [slot1.id, slot2.id, r3.postId].sort(),
+      [slotA.id, slotB.id, r3.postId].sort(),
     );
+  });
+
+  it("duplicate planned captions: same-named files fill them chronologically", async () => {
+    const ctx = makeContext();
+    const late = addPlannedRow(ctx.db, {
+      description: "Video A",
+      scheduledAt: new Date(NOW.getTime() + 4 * HOUR),
+    });
+    const early = addPlannedRow(ctx.db, {
+      description: "Video A",
+      scheduledAt: new Date(NOW.getTime() + 1 * HOUR),
+    });
+    const r1 = await ingestFile(ctx, "vid-1", "Video A.mp4");
+    const r2 = await ingestFile(ctx, "vid-2", "Video A.mp4");
+    expect(r1).toEqual({ kind: "filled", postId: early.id });
+    expect(r2).toEqual({ kind: "filled", postId: late.id });
   });
 
   it("campaigns without planned rows are untouched: fill is a no-op, new row created", async () => {
     const ctx = makeContext();
-    // A planned row in ANOTHER campaign must not be touched.
-    const foreign = addPlannedRow(ctx.db, { campaignId: "camp-other" });
-    const result = await ingestFile(ctx, "vid-1", "f");
+    // A matching planned row in ANOTHER campaign must not be touched.
+    const foreign = addPlannedRow(ctx.db, {
+      campaignId: "camp-other",
+      description: "Video A",
+    });
+    const result = await ingestFile(ctx, "vid-1", "Video A.mp4");
     expect(result.kind).toBe("new-row");
     expect(foreign.videoId).toBeNull();
     expect(foreign.status).toBe("SCHEDULED");
@@ -587,8 +692,8 @@ describe("no open slot → new row (existing behavior preserved)", () => {
 
   it("filled rows carry the filledFromDriveAt provenance marker", async () => {
     const ctx = makeContext();
-    const row = addPlannedRow(ctx.db);
-    await ingestFile(ctx, "vid-1", "f");
+    const row = addPlannedRow(ctx.db, { description: "Video A" });
+    await ingestFile(ctx, "vid-1", "Video A.mp4");
     expect(row.filledFromDriveAt).toEqual(NOW);
   });
 });

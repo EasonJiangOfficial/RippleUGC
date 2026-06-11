@@ -18,9 +18,18 @@ export const ATTACH_VIDEO_LABEL = "Attach video";
 export const FILLED_FROM_DRIVE_LABEL = "Filled from Drive";
 
 /** Tooltip when the campaign has an active Drive watch folder. */
-export const DRIVE_FILL_HINT = "Fills automatically from your Drive folder";
+export const DRIVE_FILL_HINT =
+  "Fills automatically when a video in your Drive folder matches this caption";
 /** Tooltip when there is no active Drive watch folder on the campaign. */
 export const MANUAL_FILL_HINT = "Attach a video so this post can publish";
+
+/**
+ * Info tooltip on the planner slideout's caption field: tells Drive
+ * auto-uploader users how a planned post gets filled (TITLE-to-CAPTION
+ * matching in the Drive ingest, lib/drive/slot-fill.ts).
+ */
+export const CAPTION_DRIVE_MATCH_HINT =
+  "Using the Google Drive auto uploader? Name your video file to match this caption so it fills this planned post.";
 
 /** Minimal post shape the helpers need (subset of the planner's ApiPost). */
 export interface DriveFillPostLike {

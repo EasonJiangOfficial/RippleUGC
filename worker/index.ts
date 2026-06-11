@@ -23,7 +23,7 @@ import {
   slotKey,
 } from "@/lib/drive/schedule-time";
 import {
-  claimEarliestOpenSlot,
+  claimMatchingOpenSlot,
   resolveFillCaption,
   resolveFillHashtags,
   resolveFillSchedule,
@@ -2766,14 +2766,16 @@ async function processDriveWatchFolder(
       );
 
       // ── Drive fills your plan ──────────────────────────────────────────
-      // BEFORE creating a new row, try to attach this video to the earliest
-      // OPEN planned slot — a real videoless ScheduledPost the creator made
-      // in the planner — for this campaign + user. Falls through to the
-      // unchanged new-row path when no open slot exists (or the claim was
-      // released because nothing is publishable).
+      // BEFORE creating a new row, try to attach this video to the OPEN
+      // planned slot whose caption MATCHES this file's title — a real
+      // videoless ScheduledPost the creator made in the planner — for this
+      // campaign + user. Falls through to the unchanged new-row path when no
+      // slot matches, the match is ambiguous, or the claim was released
+      // because nothing is publishable.
       const filled = await fillPlannedSlot({
         folder,
         videoId: video.id,
+        fileName: file.name,
         filenameCaption: filenameWithoutExt,
         needsApproval,
         status,
@@ -3031,9 +3033,12 @@ const driveSlotFillStore: SlotFillStore = {
 };
 
 /**
- * "Drive fills your plan": atomically claim the earliest open planned slot
- * (videoless SCHEDULED row, same campaign + user, today-or-future with a
- * small grace window) and attach the freshly ingested video to it.
+ * "Drive fills your plan": atomically claim the open planned slot whose
+ * caption MATCHES the Drive file's title (videoless SCHEDULED row, same
+ * campaign + user, today-or-future with a small grace window) and attach the
+ * freshly ingested video to it. Matching: normalized exact caption equality
+ * first, else a single normalized prefix match; ambiguous or no match means
+ * no fill (lib/drive/slot-fill.ts).
  *
  *   - The row's own caption/scheduledFor/targets win when present; the Drive
  *     filename caption and the folder's accounts are fallbacks only.
@@ -3042,13 +3047,15 @@ const driveSlotFillStore: SlotFillStore = {
  *   - Approval/auto-approve flows through the SAME dispatch as the new-row
  *     ingest (dispatchDriveImportedPost).
  *
- * Returns null when no open slot exists (caller creates a new row exactly as
+ * Returns null when no slot matches (caller creates a new row exactly as
  * before) or when the claim had to be released because neither the row nor
  * the folder produced a publishable target.
  */
 async function fillPlannedSlot(args: {
   folder: DriveWatchFolderWithRelations;
   videoId: string;
+  /** Raw Drive file name (with extension) — the matching key. */
+  fileName: string;
   filenameCaption: string;
   needsApproval: boolean;
   status: "PENDING_APPROVAL" | "SCHEDULED";
@@ -3066,10 +3073,11 @@ async function fillPlannedSlot(args: {
 } | null> {
   const { folder, label } = args;
 
-  const claimed = await claimEarliestOpenSlot(driveSlotFillStore, {
+  const claimed = await claimMatchingOpenSlot(driveSlotFillStore, {
     campaignId: folder.campaignId,
     userId: folder.userId,
     videoId: args.videoId,
+    fileName: args.fileName,
     now: args.now,
   });
   if (!claimed) return null;
