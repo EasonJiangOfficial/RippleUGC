@@ -78,6 +78,21 @@ describe("GET /api/brand/pay-cycles enrichment", () => {
     ).toBeLessThan(mocks.prisma.payCycle.findMany.mock.invocationCallOrder[0]);
   });
 
+  it("a COMMUNITY org never mints cycles from GET (metrics-only guard)", async () => {
+    seedBrand("brand-1");
+    const { blockIfCommunityOrg } = await import("@/lib/community");
+    vi.mocked(blockIfCommunityOrg).mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: "Community accounts are metrics-only" }), {
+        status: 403,
+      }) as never,
+    );
+    mocks.prisma.payCycle.findMany.mockResolvedValue([]);
+    const res = await GET(req());
+    // The list itself still responds; only the mint is gated.
+    expect(res.status).toBe(200);
+    expect(mocks.ensureBrandPayCycles).not.toHaveBeenCalled();
+  });
+
   it("is fail-soft: a minting error never blanks the payments page", async () => {
     seedBrand("brand-1");
     mocks.ensureBrandPayCycles.mockRejectedValueOnce(new Error("db hiccup"));

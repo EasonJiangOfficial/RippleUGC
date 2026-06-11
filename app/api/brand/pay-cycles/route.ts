@@ -115,14 +115,20 @@ export async function GET(req: NextRequest) {
   // the brand's program campaign to MONTHLY anchored on the 1st and mint
   // the cycle covering "now" before listing, so the payments page (and the
   // per-creator video gallery the roster scopes to a cycle) always has one.
+  // COMMUNITY orgs are metrics-only: the same guard the POST applies must
+  // gate the mint here, or a community's GET would write cadence defaults
+  // and create cycles (Bugbot, PR #342). They still get the (empty) list.
   // Fail-soft: a minting hiccup must not blank the whole payments page.
-  try {
-    await ensureBrandPayCycles(userId!);
-  } catch (err) {
-    console.error(
-      `[pay-cycles] ensureBrandPayCycles failed for brand ${userId}:`,
-      err,
-    );
+  const communityBlocked = await blockIfCommunityOrg(userId!);
+  if (!communityBlocked) {
+    try {
+      await ensureBrandPayCycles(userId!);
+    } catch (err) {
+      console.error(
+        `[pay-cycles] ensureBrandPayCycles failed for brand ${userId}:`,
+        err,
+      );
+    }
   }
 
   const payCycles = await prisma.payCycle.findMany({
