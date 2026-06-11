@@ -14,11 +14,17 @@
  *   1. settings fetch FAILS  -> form renders with REPLACE selected (not ADD).
  *   2. settings fetch OK but omits viewBonusMode -> fallback is REPLACE.
  *
+ * Since the bonus-type exclusivity work (view bonuses XOR CPM), the View
+ * Bonus Mode radios only render once the "View bonuses" lane is selected —
+ * each test clicks that lane button first. The pinned property is unchanged:
+ * the UNDERLYING viewBonusMode state must seed as REPLACE (the save body
+ * always sends it, whatever lane is chosen).
+ *
  * They are deterministic: all network access is stubbed, no DB/Redis.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { ToastProvider } from '@/lib/toast-context';
 import BrandPaymentsPage from '@/app/brand/payments/page';
 
@@ -55,6 +61,25 @@ function renderPage() {
       <BrandPaymentsPage />
     </ToastProvider>,
   );
+}
+
+/**
+ * The View Bonus Mode radios are hidden until the "View bonuses" bonus-type
+ * lane is selected (exclusivity UI). Wait for the settings form, select the
+ * lane, and return the two radios.
+ */
+async function openViewBonusLane() {
+  const laneButton = await screen.findByRole('button', {
+    name: /^view bonuses$/i,
+  });
+  fireEvent.click(laneButton);
+  const replaceRadio = (await screen.findByRole('radio', {
+    name: /replace base pay/i,
+  })) as HTMLInputElement;
+  const addRadio = screen.getByRole('radio', {
+    name: /add onto base pay/i,
+  }) as HTMLInputElement;
+  return { replaceRadio, addRadio };
 }
 
 /**
@@ -108,13 +133,9 @@ describe('BrandPaymentsPage — viewBonusMode default', () => {
     renderPage();
 
     // The settings form renders even after a failed load (gated on
-    // !settingsLoading). Wait for the "View Bonus Mode" control to appear.
-    const replaceRadio = (await screen.findByRole('radio', {
-      name: /replace base pay/i,
-    })) as HTMLInputElement;
-    const addRadio = screen.getByRole('radio', {
-      name: /add onto base pay/i,
-    }) as HTMLInputElement;
+    // !settingsLoading). Select the lane to reveal the View Bonus Mode
+    // control.
+    const { replaceRadio, addRadio } = await openViewBonusLane();
 
     // REPLACE must be selected — never ADD — on a failed load, otherwise a
     // subsequent save would inflate creator pay.
@@ -131,12 +152,7 @@ describe('BrandPaymentsPage — viewBonusMode default', () => {
     );
     renderPage();
 
-    const replaceRadio = (await screen.findByRole('radio', {
-      name: /replace base pay/i,
-    })) as HTMLInputElement;
-    const addRadio = screen.getByRole('radio', {
-      name: /add onto base pay/i,
-    }) as HTMLInputElement;
+    const { replaceRadio, addRadio } = await openViewBonusLane();
 
     expect(replaceRadio.checked).toBe(true);
     expect(addRadio.checked).toBe(false);
@@ -150,14 +166,8 @@ describe('BrandPaymentsPage — viewBonusMode default', () => {
     );
     renderPage();
 
-    const addRadio = (await screen.findByRole('radio', {
-      name: /add onto base pay/i,
-    })) as HTMLInputElement;
+    const { replaceRadio, addRadio } = await openViewBonusLane();
     await waitFor(() => expect(addRadio.checked).toBe(true));
-
-    const replaceRadio = screen.getByRole('radio', {
-      name: /replace base pay/i,
-    }) as HTMLInputElement;
     expect(replaceRadio.checked).toBe(false);
   });
 });
