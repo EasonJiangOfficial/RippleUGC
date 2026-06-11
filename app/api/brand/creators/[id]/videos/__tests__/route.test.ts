@@ -9,8 +9,12 @@
  *  - excludeFromEarnings → $0 / excluded
  *  - cross-platform group (unifiedVideoId) collapses to ONE video paid on the
  *    best (most-viewed) platform
- *  - campaignAccountCount: the combined Videos card's empty-state signal,
- *    counted strictly on THIS campaign's connected accounts (privacy guard)
+ *  - MEMBER VISIBILITY: the member's personal-campaign / no-campaign posts
+ *    are appended as zero-pay display rows (onCampaign: false) that NEVER
+ *    touch totalEarnings or the bonus aggregate; another brand's campaign
+ *    accounts can never match the widened scope (the privacy guard);
+ *  - campaignAccountCount + visibleAccountCount: the combined Videos card's
+ *    empty-state signals
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -72,11 +76,37 @@ function pp(over: Partial<Record<string, unknown>> = {}) {
   };
 }
 
+/** A personal-campaign post as the DISPLAY-ONLY lens selects it (narrow). */
+function ppPersonal(over: Partial<Record<string, unknown>> = {}) {
+  return {
+    id: "pp-personal-1",
+    platform: "TIKTOK",
+    viewCount: 0,
+    mediaUrl: null,
+    postedAt: new Date("2026-05-01T00:00:00Z"),
+    unifiedVideoLink: null,
+    ...over,
+  };
+}
+
+/**
+ * Route the ONE platformPost.findMany mock by lens: the payable query pins
+ * `campaignId` on the account scope; the display-only personal query carries
+ * an OR scope instead (no campaignId key).
+ */
+function setPosts(brand: unknown[], personal: unknown[] = []) {
+  mocks.prisma.platformPost.findMany.mockImplementation(
+    async (args: { where: { connectedAccount: Record<string, unknown> } }) =>
+      args.where.connectedAccount.campaignId !== undefined ? brand : personal,
+  );
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   authedBrand();
   mocks.prisma.brandMembership.findUnique.mockResolvedValue({ id: "m-1" });
   mocks.prisma.connectedAccount.count.mockResolvedValue(1);
+  setPosts([]);
   mocks.getOrCreateBrandCampaign.mockResolvedValue({
     id: "camp-1",
     paymentPerVideo: 25,
@@ -102,7 +132,7 @@ describe("GET /api/brand/creators/[id]/videos — auth", () => {
   });
 
   it("scopes the platformPost query to this brand's campaign + creator + connected accounts", async () => {
-    mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+    setPosts([]);
     await GET(req(), params());
     expect(mocks.prisma.platformPost.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -123,7 +153,7 @@ describe("GET /api/brand/creators/[id]/videos — auth", () => {
 
 describe("GET /api/brand/creators/[id]/videos — computed pay", () => {
   it("pays base when views clear the min-views gate", async () => {
-    mocks.prisma.platformPost.findMany.mockResolvedValue([
+    setPosts([
       pp({ id: "pp-base", viewCount: 5000 }),
     ]);
     const res = await GET(req(), params());
@@ -136,7 +166,7 @@ describe("GET /api/brand/creators/[id]/videos — computed pay", () => {
   });
 
   it("pays $0 base when views are under the min-views gate", async () => {
-    mocks.prisma.platformPost.findMany.mockResolvedValue([
+    setPosts([
       pp({ id: "pp-low", viewCount: 500 }),
     ]);
     const res = await GET(req(), params());
@@ -146,7 +176,7 @@ describe("GET /api/brand/creators/[id]/videos — computed pay", () => {
   });
 
   it("manualEarningsOverride wins over computed pay", async () => {
-    mocks.prisma.platformPost.findMany.mockResolvedValue([
+    setPosts([
       pp({ id: "pp-ov", viewCount: 5000, manualEarningsOverride: 99 }),
     ]);
     const res = await GET(req(), params());
@@ -158,7 +188,7 @@ describe("GET /api/brand/creators/[id]/videos — computed pay", () => {
   });
 
   it("excludeFromEarnings → $0 and flagged excluded", async () => {
-    mocks.prisma.platformPost.findMany.mockResolvedValue([
+    setPosts([
       pp({ id: "pp-x", viewCount: 5000, excludeFromEarnings: true }),
     ]);
     const res = await GET(req(), params());
@@ -169,7 +199,7 @@ describe("GET /api/brand/creators/[id]/videos — computed pay", () => {
   });
 
   it("collapses a cross-platform group into ONE video paid on the best platform", async () => {
-    mocks.prisma.platformPost.findMany.mockResolvedValue([
+    setPosts([
       pp({
         id: "pp-ig",
         platform: "INSTAGRAM",
@@ -203,7 +233,7 @@ describe("GET /api/brand/creators/[id]/videos — aggregate bonus (Codex #221)",
     // Each video INDIVIDUALLY clears the 100k tier; the old per-video code
     // would have paid the $100 bonus TWICE. The bonus must be ONE aggregate
     // line, and per-video rows carry bonusPay: 0.
-    mocks.prisma.platformPost.findMany.mockResolvedValue([
+    setPosts([
       pp({ id: "pp-a", viewCount: 120000 }),
       pp({ id: "pp-b", viewCount: 150000 }),
     ]);
@@ -226,7 +256,7 @@ describe("GET /api/brand/creators/[id]/videos — aggregate bonus (Codex #221)",
   it("aggregates views so a tier is reached only across videos, never per-video", async () => {
     // Neither video reaches 100k alone (old per-video bonus = 0), but summed
     // they cross the tier → the aggregate bonus pays $100.
-    mocks.prisma.platformPost.findMany.mockResolvedValue([
+    setPosts([
       pp({ id: "pp-a", viewCount: 60000 }),
       pp({ id: "pp-b", viewCount: 60000 }),
     ]);
@@ -247,7 +277,7 @@ describe("GET /api/brand/creators/[id]/videos — aggregate bonus (Codex #221)",
       viewBonuses: [{ views: 100000, bonus: 100 }],
       viewBonusMode: "STACK",
     });
-    mocks.prisma.platformPost.findMany.mockResolvedValue([
+    setPosts([
       pp({ id: "pp-a", viewCount: 120000 }),
       pp({ id: "pp-b", viewCount: 150000 }),
     ]);
@@ -262,7 +292,7 @@ describe("GET /api/brand/creators/[id]/videos — aggregate bonus (Codex #221)",
   });
 
   it("excluded video's views do NOT count toward the aggregate bonus", async () => {
-    mocks.prisma.platformPost.findMany.mockResolvedValue([
+    setPosts([
       pp({ id: "pp-keep", viewCount: 60000 }),
       // Excluded — its 60k views must not push the aggregate over the tier.
       pp({ id: "pp-x", viewCount: 60000, excludeFromEarnings: true }),
@@ -277,7 +307,7 @@ describe("GET /api/brand/creators/[id]/videos — aggregate bonus (Codex #221)",
   });
 
   it("override video pays its override but its views still feed the aggregate bonus", async () => {
-    mocks.prisma.platformPost.findMany.mockResolvedValue([
+    setPosts([
       pp({ id: "pp-ov", viewCount: 60000, manualEarningsOverride: 40 }),
       pp({ id: "pp-base", viewCount: 60000 }),
     ]);
@@ -299,7 +329,7 @@ describe("GET /api/brand/creators/[id]/videos — CPM component", () => {
   it("per-video CPM from the snapshot shows on the row and in totalEarnings", async () => {
     // CPM-only snapshot deal: paymentPerVideoSnapshot null = no base pay on
     // that deal (the snapshot IS the deal — no fallback to current rate).
-    mocks.prisma.platformPost.findMany.mockResolvedValue([
+    setPosts([
       pp({
         id: "pp-cpm",
         viewCount: 50000,
@@ -319,7 +349,7 @@ describe("GET /api/brand/creators/[id]/videos — CPM component", () => {
   });
 
   it("base + CPM + bonus: REPLACE replaces BASE only — CPM never erased", async () => {
-    mocks.prisma.platformPost.findMany.mockResolvedValue([
+    setPosts([
       pp({
         id: "pp-1",
         viewCount: 120000,
@@ -344,7 +374,7 @@ describe("GET /api/brand/creators/[id]/videos — CPM component", () => {
   });
 
   it("manually-overridden video earns NO CPM", async () => {
-    mocks.prisma.platformPost.findMany.mockResolvedValue([
+    setPosts([
       pp({
         id: "pp-ov-cpm",
         viewCount: 50000,
@@ -372,7 +402,7 @@ describe("GET /api/brand/creators/[id]/videos — CPM component", () => {
       cpmCapViews: 500000,
       cpmTiers: [{ views: 500000, ratePerUnit: 1.5 }],
     });
-    mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+    setPosts([]);
     const res = await GET(req(), params());
     const body = await res.json();
     expect(body.rate.cpmRate).toBe(2);
@@ -400,7 +430,7 @@ describe("GET /api/brand/creators/[id]/videos — canonical per-video attributio
       viewBonuses: [{ views: 100000, bonus: 100 }],
       viewBonusMode: "STACK",
     });
-    mocks.prisma.platformPost.findMany.mockResolvedValue([
+    setPosts([
       pp({
         id: "pp-ig",
         platform: "INSTAGRAM",
@@ -477,7 +507,7 @@ describe("GET /api/brand/creators/[id]/videos — canonical per-video attributio
       viewBonuses: [{ views: 100000, bonus: 100 }],
       viewBonusMode: "STACK",
     });
-    mocks.prisma.platformPost.findMany.mockResolvedValue([
+    setPosts([
       pp({ id: "pp-keep", viewCount: 120000 }),
       pp({
         id: "pp-irr",
@@ -503,7 +533,7 @@ describe("GET /api/brand/creators/[id]/videos — canonical per-video attributio
   });
 
   it("an overridden video that is marked irrelevant attributes $0 (not its override)", async () => {
-    mocks.prisma.platformPost.findMany.mockResolvedValue([
+    setPosts([
       pp({
         id: "pp-ov-irr",
         viewCount: 5000,
@@ -518,7 +548,7 @@ describe("GET /api/brand/creators/[id]/videos — canonical per-video attributio
   });
 
   it("an overridden (relevant) video attributes exactly its override amount", async () => {
-    mocks.prisma.platformPost.findMany.mockResolvedValue([
+    setPosts([
       pp({ id: "pp-ov", viewCount: 5000, manualEarningsOverride: 99 }),
     ]);
     const res = await GET(req(), params());
@@ -531,7 +561,7 @@ describe("GET /api/brand/creators/[id]/videos — canonical per-video attributio
 
 describe("GET /api/brand/creators/[id]/videos — Mark Irrelevant", () => {
   it("a marked-irrelevant video STAYS listed but pays $0 (composes with excluded)", async () => {
-    mocks.prisma.platformPost.findMany.mockResolvedValue([
+    setPosts([
       pp({
         id: "pp-irr",
         viewCount: 5000,
@@ -551,7 +581,7 @@ describe("GET /api/brand/creators/[id]/videos — Mark Irrelevant", () => {
   });
 
   it("a marked-irrelevant video's views do NOT count toward the aggregate bonus", async () => {
-    mocks.prisma.platformPost.findMany.mockResolvedValue([
+    setPosts([
       pp({ id: "pp-keep", viewCount: 60000 }),
       // Irrelevant — its 60k views must not push the aggregate over the tier.
       pp({
@@ -570,7 +600,7 @@ describe("GET /api/brand/creators/[id]/videos — Mark Irrelevant", () => {
   });
 
   it("ANY flagged platform row marks the whole cross-platform group irrelevant", async () => {
-    mocks.prisma.platformPost.findMany.mockResolvedValue([
+    setPosts([
       pp({
         id: "pp-ig",
         platform: "INSTAGRAM",
@@ -599,7 +629,7 @@ describe("GET /api/brand/creators/[id]/videos — pay-cycle window (?start/&end)
   const END = "2026-06-01T00:00:00.000Z";
 
   it("windows the query on postedAt: gte start (inclusive), lt end (EXCLUSIVE)", async () => {
-    mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+    setPosts([]);
     const res = await GET(req(`?start=${START}&end=${END}`), params());
     expect(res.status).toBe(200);
     // The boundary contract mirrors lib/pay-cycle-service.ts: a post at
@@ -620,14 +650,14 @@ describe("GET /api/brand/creators/[id]/videos — pay-cycle window (?start/&end)
   });
 
   it("supports an open-ended window (start only → gte only)", async () => {
-    mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+    setPosts([]);
     await GET(req(`?start=${START}`), params());
     const arg = mocks.prisma.platformPost.findMany.mock.calls[0][0];
     expect(arg.where.postedAt).toEqual({ gte: new Date(START) });
   });
 
   it("omits the postedAt clause entirely when no window is given (back-compat)", async () => {
-    mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+    setPosts([]);
     await GET(req(), params());
     const arg = mocks.prisma.platformPost.findMany.mock.calls[0][0];
     expect(arg.where.postedAt).toBeUndefined();
@@ -657,7 +687,7 @@ describe("GET /api/brand/creators/[id]/videos — pay-cycle window (?start/&end)
     // the window keeping only ONE of them, the aggregate is 60k → NO bonus,
     // and the total is that video's $25 base — exactly how one pay cycle
     // would pay this window via computeAggregatePay.
-    mocks.prisma.platformPost.findMany.mockResolvedValue([
+    setPosts([
       pp({
         id: "pp-in",
         viewCount: 60000,
@@ -676,7 +706,7 @@ describe("GET /api/brand/creators/[id]/videos — pay-cycle window (?start/&end)
 
 describe("GET /api/brand/creators/[id]/videos — campaignAccountCount (empty-state signal)", () => {
   it("counts ONLY accounts attached to THIS brand's campaign (privacy guard)", async () => {
-    mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+    setPosts([]);
     mocks.prisma.connectedAccount.count.mockResolvedValue(0);
     const res = await GET(req(), params());
     const body = await res.json();
@@ -694,7 +724,7 @@ describe("GET /api/brand/creators/[id]/videos — campaignAccountCount (empty-st
   });
 
   it("reports the attached-account count alongside the breakdown payload", async () => {
-    mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+    setPosts([]);
     mocks.prisma.connectedAccount.count.mockResolvedValue(2);
     const res = await GET(req(), params());
     const body = await res.json();
@@ -704,5 +734,290 @@ describe("GET /api/brand/creators/[id]/videos — campaignAccountCount (empty-st
     // The breakdown shape is untouched (additive field only).
     expect(body).toHaveProperty("totalEarnings");
     expect(body).toHaveProperty("rate");
+  });
+});
+
+describe("GET /api/brand/creators/[id]/videos — member visibility (lens matrix)", () => {
+  it("pins the display-only personal lens: personal campaigns + no campaign, NEVER another brand", async () => {
+    setPosts([]);
+    await GET(req(), params());
+    // The second findMany is the display-only personal lens. Its account
+    // scope is structural: a campaign with ANY non-null brandId (this brand's
+    // campaign included — those posts ride the payable lens) can never match.
+    const personalArg = mocks.prisma.platformPost.findMany.mock.calls.find(
+      (c) => c[0].where.connectedAccount.campaignId === undefined,
+    )![0];
+    expect(personalArg.where).toEqual({
+      connectedAccount: {
+        userId: CREATOR_ID,
+        disconnectedAt: null,
+        OR: [{ campaignId: null }, { campaign: { brandId: null } }],
+      },
+    });
+    // Narrow select — NO pay columns may ever feed the display rows.
+    expect(personalArg.select).toEqual({
+      id: true,
+      platform: true,
+      viewCount: true,
+      mediaUrl: true,
+      postedAt: true,
+      unifiedVideoLink: { select: { unifiedVideoId: true } },
+    });
+  });
+
+  it("(a) brand-campaign accounts only — unchanged payable rows, onCampaign: true", async () => {
+    setPosts([pp({ id: "pp-brand", viewCount: 5000 })]);
+    const res = await GET(req(), params());
+    const body = await res.json();
+    expect(body.videos).toHaveLength(1);
+    expect(body.videos[0].onCampaign).toBe(true);
+    expect(body.videos[0].attributedTotal).toBe(25);
+    expect(body.totalEarnings).toBe(25);
+  });
+
+  it("(b) personal accounts only — display rows render with $0 and pay totals stay 0", async () => {
+    setPosts([], [ppPersonal({ id: "pp-p", viewCount: 250000 })]);
+    const res = await GET(req(), params());
+    const body = await res.json();
+    expect(body.videos).toHaveLength(1);
+    expect(body.videos[0]).toMatchObject({
+      earningId: "pp-p",
+      onCampaign: false,
+      excluded: false,
+      markedIrrelevant: false,
+      hasOverride: false,
+      basePay: 0,
+      cpmPay: 0,
+      totalPay: 0,
+      attributedBonus: 0,
+      attributedTotal: 0,
+    });
+    // 250k personal views: NO base, NO bonus tier, nothing in any total.
+    expect(body.totalEarnings).toBe(0);
+    expect(body.bonus.amount).toBe(0);
+    expect(body.bonus.totalViews).toBe(0);
+  });
+
+  it("(c) both — merged ledger, newest first, totals equal the brand-only computation", async () => {
+    // Hand-computed: brand 60k + 60k = 120k aggregate ≥ 100k tier → REPLACE
+    // max(baseSum 50, bonus 100) = $100. The personal 999k-view post would
+    // have blown past every tier if it leaked into the aggregate.
+    setPosts(
+      [
+        pp({
+          id: "pp-b1",
+          viewCount: 60000,
+          postedAt: new Date("2026-05-03T00:00:00Z"),
+        }),
+        pp({
+          id: "pp-b2",
+          viewCount: 60000,
+          postedAt: new Date("2026-05-01T00:00:00Z"),
+        }),
+      ],
+      [
+        ppPersonal({
+          id: "pp-p1",
+          viewCount: 999000,
+          postedAt: new Date("2026-05-02T00:00:00Z"),
+        }),
+      ],
+    );
+    const res = await GET(req(), params());
+    const body = await res.json();
+
+    // Identical money to the brand-only run (the aggregate-bonus suite).
+    expect(body.totalEarnings).toBe(100);
+    expect(body.bonus.amount).toBe(100);
+    expect(body.bonus.totalViews).toBe(120000);
+
+    // Merged, newest first, the personal row interleaved by postedAt.
+    expect(body.videos.map((v: { earningId: string }) => v.earningId)).toEqual(
+      ["pp-b1", "pp-p1", "pp-b2"],
+    );
+    expect(
+      body.videos.map((v: { onCampaign: boolean }) => v.onCampaign),
+    ).toEqual([true, false, true]);
+    // The per-row display money still reconciles to the total over the
+    // PAYABLE rows only.
+    const payableSum = body.videos
+      .filter((v: { onCampaign: boolean }) => v.onCampaign)
+      .reduce(
+        (sum: number, v: { attributedTotal: number }) =>
+          sum + v.attributedTotal,
+        0,
+      );
+    expect(payableSum).toBe(body.totalEarnings);
+  });
+
+  it("(c) money: totals are byte-identical with and without personal posts present", async () => {
+    const brandRows = () => [
+      pp({ id: "pp-b1", viewCount: 60000 }),
+      pp({ id: "pp-b2", viewCount: 60000, manualEarningsOverride: 40 }),
+    ];
+    setPosts(brandRows());
+    const baseline = await (await GET(req(), params())).json();
+
+    vi.clearAllMocks();
+    authedBrand();
+    mocks.prisma.brandMembership.findUnique.mockResolvedValue({ id: "m-1" });
+    mocks.prisma.connectedAccount.count.mockResolvedValue(1);
+    mocks.getOrCreateBrandCampaign.mockResolvedValue({
+      id: "camp-1",
+      paymentPerVideo: 25,
+      basePayMinViews: 1000,
+      viewBonuses: [{ views: 100000, bonus: 100 }],
+      viewBonusMode: "REPLACE",
+    });
+    setPosts(brandRows(), [
+      ppPersonal({ id: "pp-p1", viewCount: 500000 }),
+      ppPersonal({ id: "pp-p2", viewCount: 1 }),
+    ]);
+    const withPersonal = await (await GET(req(), params())).json();
+
+    expect(withPersonal.totalEarnings).toBe(baseline.totalEarnings);
+    expect(withPersonal.bonus).toEqual(baseline.bonus);
+    expect(withPersonal.cpm).toEqual(baseline.cpm);
+    // Only the display rows were appended.
+    expect(withPersonal.videos).toHaveLength(baseline.videos.length + 2);
+  });
+
+  it("(d) another brand's accounts can NEVER render: neither lens matches them", async () => {
+    // Structural pin: the payable lens requires campaignId = THIS campaign;
+    // the personal lens requires campaignId null OR campaign.brandId null.
+    // An account on another brand's campaign (campaignId "other-camp",
+    // brandId "brand-2") satisfies neither — there is no third query.
+    setPosts([]);
+    await GET(req(), params());
+    expect(mocks.prisma.platformPost.findMany).toHaveBeenCalledTimes(2);
+    const wheres = mocks.prisma.platformPost.findMany.mock.calls.map(
+      (c) => c[0].where.connectedAccount,
+    );
+    const payable = wheres.find((w) => w.campaignId !== undefined)!;
+    const personal = wheres.find((w) => w.campaignId === undefined)!;
+    expect(payable.campaignId).toBe("camp-1");
+    expect(personal.OR).toEqual([
+      { campaignId: null },
+      { campaign: { brandId: null } },
+    ]);
+  });
+
+  it("(e) disconnected accounts are excluded from BOTH lenses", async () => {
+    setPosts([]);
+    await GET(req(), params());
+    for (const call of mocks.prisma.platformPost.findMany.mock.calls) {
+      expect(call[0].where.connectedAccount.disconnectedAt).toBeNull();
+    }
+  });
+
+  it("groups a cross-platform personal video into ONE $0 display row", async () => {
+    setPosts(
+      [],
+      [
+        ppPersonal({
+          id: "pp-p-ig",
+          platform: "INSTAGRAM",
+          viewCount: 2000,
+          unifiedVideoLink: { unifiedVideoId: "uv-p" },
+        }),
+        ppPersonal({
+          id: "pp-p-tt",
+          platform: "TIKTOK",
+          viewCount: 8000,
+          unifiedVideoLink: { unifiedVideoId: "uv-p" },
+        }),
+      ],
+    );
+    const res = await GET(req(), params());
+    const body = await res.json();
+    expect(body.videos).toHaveLength(1);
+    expect(body.videos[0].earningId).toBe("uv-p");
+    expect(body.videos[0].bestPlatform).toBe("TIKTOK");
+    expect(body.videos[0].views).toBe(8000);
+    expect(body.videos[0].platforms).toHaveLength(2);
+    expect(body.videos[0].onCampaign).toBe(false);
+    expect(body.totalEarnings).toBe(0);
+  });
+
+  it("SKIPS a personal post whose group already holds a brand-campaign post (no duplicate row)", async () => {
+    // A mixed group violates the same-campaign invariant; fail safe — the
+    // paid group row already represents the video, and earningIds must stay
+    // unique across the merged ledger.
+    setPosts(
+      [
+        pp({
+          id: "pp-b",
+          viewCount: 5000,
+          unifiedVideoLink: { unifiedVideoId: "uv-mixed" },
+        }),
+      ],
+      [
+        ppPersonal({
+          id: "pp-p",
+          viewCount: 9000,
+          unifiedVideoLink: { unifiedVideoId: "uv-mixed" },
+        }),
+        ppPersonal({ id: "pp-p-solo", viewCount: 100 }),
+      ],
+    );
+    const res = await GET(req(), params());
+    const body = await res.json();
+    expect(body.videos).toHaveLength(2);
+    const ids = body.videos.map((v: { earningId: string }) => v.earningId);
+    expect(ids).toContain("uv-mixed");
+    expect(ids).toContain("pp-p-solo");
+    // The paid group row is untouched by the personal copy.
+    const group = body.videos.find(
+      (v: { earningId: string }) => v.earningId === "uv-mixed",
+    );
+    expect(group.onCampaign).toBe(true);
+    expect(group.platforms).toHaveLength(1);
+    expect(group.attributedTotal).toBe(25);
+    expect(body.totalEarnings).toBe(25);
+  });
+
+  it("windows the personal lens to the same postedAt window", async () => {
+    const START = "2026-05-01T00:00:00.000Z";
+    const END = "2026-06-01T00:00:00.000Z";
+    setPosts([]);
+    await GET(req(`?start=${START}&end=${END}`), params());
+    for (const call of mocks.prisma.platformPost.findMany.mock.calls) {
+      expect(call[0].where.postedAt).toEqual({
+        gte: new Date(START),
+        lt: new Date(END),
+      });
+    }
+  });
+});
+
+describe("GET /api/brand/creators/[id]/videos — visibleAccountCount (empty-state signal)", () => {
+  it("counts campaign + personal + no-campaign accounts, never another brand's", async () => {
+    setPosts([]);
+    await GET(req(), params());
+    expect(mocks.prisma.connectedAccount.count).toHaveBeenCalledWith({
+      where: {
+        userId: CREATOR_ID,
+        disconnectedAt: null,
+        OR: [
+          { campaignId: "camp-1" },
+          { campaignId: null },
+          { campaign: { brandId: null } },
+        ],
+      },
+    });
+  });
+
+  it("reports both counts so the card can build the empty-state matrix", async () => {
+    setPosts([]);
+    mocks.prisma.connectedAccount.count.mockImplementation(
+      async (args: { where: Record<string, unknown> }) =>
+        args.where.OR ? 3 : 0,
+    );
+    const res = await GET(req(), params());
+    const body = await res.json();
+    // 0 campaign accounts but 3 visible (personal) ones — the "showing
+    // public content" case, NOT the "has not connected anything" case.
+    expect(body.campaignAccountCount).toBe(0);
+    expect(body.visibleAccountCount).toBe(3);
   });
 });

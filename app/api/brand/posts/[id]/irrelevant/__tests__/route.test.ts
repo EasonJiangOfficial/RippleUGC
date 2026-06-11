@@ -172,6 +172,20 @@ describe("POST/DELETE /api/brand/posts/[id]/irrelevant — auth + IDOR", () => {
     expect(mocks.prisma.platformPost.updateMany).not.toHaveBeenCalled();
   });
 
+  it("returns 404 for a post on the member's PERSONAL campaign (visible on the widened ledger, never flaggable)", async () => {
+    // Member visibility DISPLAYS personal-campaign rows, but Mark Irrelevant
+    // applies only to this-brand-campaign content: a null campaignId can
+    // never equal the brand's campaign id, so the guard 404s it.
+    mocks.prisma.platformPost.findUnique.mockResolvedValue({
+      id: "pp-1",
+      connectedAccount: { userId: CREATOR_ID, campaignId: null },
+      unifiedVideoLink: null,
+    });
+    const res = await POST(req("POST"), params());
+    expect(res.status).toBe(404);
+    expect(mocks.prisma.platformPost.updateMany).not.toHaveBeenCalled();
+  });
+
   it("scopes the membership check to THIS brand + the post's creator", async () => {
     await POST(req("POST"), params());
     expect(mocks.prisma.brandMembership.findUnique).toHaveBeenCalledWith({

@@ -242,3 +242,22 @@ describe("GET /api/campaigns/[id]/videos/earnings — brand flags reflected", ()
     expect(body.totalEarnings).toBe(0);
   });
 });
+
+describe("GET /api/campaigns/[id]/videos/earnings — brand pay override parity", () => {
+  it("a brand-set manualEarningsOverride shows the SAME number on the creator lens", async () => {
+    // The brand's click-to-edit override (PATCH /api/brand/posts/[id]/
+    // override) writes PlatformPost.manualEarningsOverride; both lenses run
+    // the shared builder, so the creator panel must show the override
+    // amount with hasOverride: true — no display-only math anywhere.
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      pp({ id: "pp-ov", viewCount: 5000, manualEarningsOverride: 42.5 }),
+    ]);
+    const res = await GET(req(), params);
+    const body = await res.json();
+    expect(body.videos).toHaveLength(1);
+    expect(body.videos[0].hasOverride).toBe(true);
+    expect(body.videos[0].totalPay).toBe(42.5);
+    expect(body.videos[0].attributedTotal).toBe(42.5);
+    expect(body.totalEarnings).toBe(42.5);
+  });
+});

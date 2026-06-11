@@ -1,6 +1,6 @@
 /**
  * GET /api/brand/creators/[id]/matching — a creator's UnifiedVideo groups,
- * scoped to THIS brand's campaign.
+ * under the brand MEMBER-VISIBILITY lens.
  *
  * Brand-side mirror of GET /api/unified-videos (the creator match-panel's
  * "Matched" tab data source). Same response shape — `items` of groups with
@@ -12,14 +12,20 @@
  * Auth: requireBrandSession + guardBrandMatchingCreator (creator must be a
  * member of the caller's brand; 404 on foreign creators — no existence leak;
  * COMMUNITY orgs rejected with 403).
- * Scope: groups owned by the creator where EVERY member post is on the
- * brand's campaign. The same-campaign invariant says a mixed group can never
- * exist, but this route FAILS CLOSED anyway: a group containing ANY
- * out-of-scope link (another campaign, a null campaign) is skipped entirely
- * rather than serialized — the same fail-closed philosophy the mutation
- * routes apply (they 404 a cross-campaign group instead of widening it).
- * Filtering only the offending links would still reveal the group's shape,
- * so the whole group is withheld.
+ *
+ * Scope (MEMBER VISIBILITY, owner-approved): groups owned by the creator
+ * where EVERY member post is on a VISIBLE account —
+ *  - THIS brand's campaign (today's behavior), or
+ *  - one of the member's PERSONAL campaigns (campaign.brandId IS NULL), or
+ *  - no campaign at all.
+ * The hard privacy line (#244) stands: a group containing ANY post on
+ * ANOTHER brand's campaign is skipped entirely rather than serialized — the
+ * same fail-closed philosophy the mutation routes apply. Filtering only the
+ * offending links would still reveal the group's shape, so the whole group
+ * is withheld. Personal-campaign posts are READ-ONLY on the brand side: each
+ * serialized post carries `onCampaign` so the shared panel renders
+ * off-campaign versions without mutation controls (the mutation routes stay
+ * strictly campaign-scoped and fail closed regardless).
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
@@ -55,34 +61,45 @@ export async function GET(req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: windowResult.error }, { status: 400 });
   }
 
-  // Groups are creator-owned; the campaign scope keeps another campaign's
-  // groups (e.g. the creator's own non-brand campaign) out of the brand panel.
-  // `some` requires at least one member on the brand's campaign; `every`
-  // FAILS CLOSED on mixed groups — a group with ANY out-of-scope member
-  // (another campaign, or a null campaign, which `every` also rejects) is
-  // excluded entirely, so a corrupted cross-campaign group can never leak
-  // another campaign's or creator's posts through this read.
-  const onBrandCampaign = {
+  // The member-visibility account scope: this brand's campaign, a personal
+  // campaign (brandId null), or no campaign. Both null-side clauses are
+  // needed — a null campaignId does not match the relation filter. An
+  // account on ANOTHER brand's campaign (brandId set, not this brand) can
+  // never match any clause.
+  const onVisibleAccount = {
     platformPost: {
-      connectedAccount: { campaignId: guard.campaignId },
+      connectedAccount: {
+        OR: [
+          { campaignId: guard.campaignId },
+          { campaignId: null },
+          { campaign: { brandId: null } },
+        ],
+      },
     },
   };
   // With a window, `some` additionally requires an in-window member post;
-  // `every` stays the UNWINDOWED campaign scope (fail-closed on mixed groups,
-  // but a group may legitimately have members outside the window).
+  // `every` stays the UNWINDOWED visibility scope (fail-closed on groups
+  // touching another brand, but a group may legitimately have members
+  // outside the window).
   const someScope = windowResult.window
     ? {
         platformPost: {
-          connectedAccount: { campaignId: guard.campaignId },
+          connectedAccount: {
+            OR: [
+              { campaignId: guard.campaignId },
+              { campaignId: null },
+              { campaign: { brandId: null } },
+            ],
+          },
           postedAt: windowResult.window,
         },
       }
-    : onBrandCampaign;
+    : onVisibleAccount;
   const where = {
     userId: creatorId,
     links: {
       some: someScope,
-      every: onBrandCampaign,
+      every: onVisibleAccount,
     },
   };
 
@@ -96,9 +113,15 @@ export async function GET(req: NextRequest, { params }: Params) {
             platformPost: {
               include: {
                 connectedAccount: {
-                  // campaignId is NOT serialized — it feeds the fail-closed
-                  // mixed-group skip below.
-                  select: { username: true, platform: true, campaignId: true },
+                  // campaignId + campaign.brandId are NOT serialized — they
+                  // feed the fail-closed foreign-brand skip below and the
+                  // per-post onCampaign flag.
+                  select: {
+                    username: true,
+                    platform: true,
+                    campaignId: true,
+                    campaign: { select: { brandId: true } },
+                  },
                 },
               },
             },
@@ -112,15 +135,18 @@ export async function GET(req: NextRequest, { params }: Params) {
   ]);
 
   // Defense in depth on top of the where-clause: re-verify in application
-  // code that EVERY serialized link is on the brand's campaign and SKIP any
-  // group that isn't (fail closed — never serialize a foreign post, even if
-  // the DB filter is ever loosened). Mixed groups violate the same-campaign
-  // invariant, so in practice this drops nothing.
+  // code that EVERY serialized link is on a VISIBLE account and SKIP any
+  // group that isn't (fail closed — never serialize another brand's post,
+  // even if the DB filter is ever loosened).
   const inScopeVideos = unifiedVideos.filter((uv) =>
-    uv.links.every(
-      (link) =>
-        link.platformPost.connectedAccount.campaignId === guard.campaignId,
-    ),
+    uv.links.every((link) => {
+      const account = link.platformPost.connectedAccount;
+      return (
+        account.campaignId === guard.campaignId ||
+        account.campaignId === null ||
+        account.campaign?.brandId === null
+      );
+    }),
   );
 
   // Identical item mapping to GET /api/unified-videos — the shared panel
@@ -142,6 +168,11 @@ export async function GET(req: NextRequest, { params }: Params) {
       // unmatch) but the panel card renders the flagged state with an Undo.
       // Absent on the creator-side family — the shared panel defaults false.
       markedIrrelevant: link.platformPost.markedIrrelevantAt != null,
+      // Member visibility: false for a personal-campaign / no-campaign post.
+      // The shared panel renders those versions WITHOUT mutation controls
+      // (unmatch / irrelevant / picker) — they are display-only here.
+      onCampaign:
+        link.platformPost.connectedAccount.campaignId === guard.campaignId,
     }));
 
     return {
