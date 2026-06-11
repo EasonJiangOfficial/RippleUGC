@@ -170,17 +170,34 @@ export function CreatorVideoBreakdown({
   // `silent` keeps the mounted table on screen during reconcile refetches —
   // flipping `loading` would collapse it into the spinner and lose the
   // optimistic state mid-flight.
+  //
+  // Two race guards:
+  //  - While an optimistic mutation's request is in flight, a silent reload
+  //    (e.g. the matching panel bumping refreshToken) would replace state
+  //    with PRE-mutation server rows. Defer it; it runs once the mutation
+  //    settles.
+  //  - `loadSeq` drops out-of-order responses so a slow earlier fetch can
+  //    never overwrite a newer one.
+  const inFlightMutation = useRef(0);
+  const reloadDeferred = useRef(false);
+  const loadSeq = useRef(0);
   const load = useCallback(
     async ({ silent = false }: { silent?: boolean } = {}) => {
+      if (silent && inFlightMutation.current > 0) {
+        reloadDeferred.current = true;
+        return;
+      }
+      const seq = ++loadSeq.current;
       if (!silent) setLoading(true);
       try {
         const res = await fetch(`/api/brand/creators/${creatorId}/videos`);
         if (!res.ok) throw new Error("load-failed");
-        setData(await res.json());
+        const json = await res.json();
+        if (seq === loadSeq.current) setData(json);
       } catch {
-        if (!silent) setData(null);
+        if (!silent && seq === loadSeq.current) setData(null);
       } finally {
-        if (!silent) setLoading(false);
+        if (!silent && seq === loadSeq.current) setLoading(false);
       }
     },
     [creatorId],
@@ -288,10 +305,20 @@ export function CreatorVideoBreakdown({
         };
       });
       setBusyId(video.earningId);
+      inFlightMutation.current += 1;
       try {
-        const res = await fetch(`/api/brand/posts/${postId}/irrelevant`, {
-          method: next ? "POST" : "DELETE",
-        });
+        let res: Response;
+        try {
+          res = await fetch(`/api/brand/posts/${postId}/irrelevant`, {
+            method: next ? "POST" : "DELETE",
+          });
+        } finally {
+          inFlightMutation.current -= 1;
+          if (inFlightMutation.current === 0 && reloadDeferred.current) {
+            reloadDeferred.current = false;
+            void load({ silent: true });
+          }
+        }
         if (!res.ok) throw new Error("failed");
         toast.success(
           next

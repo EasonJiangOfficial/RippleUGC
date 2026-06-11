@@ -189,6 +189,64 @@ describe("CreatorVideoBreakdown — Mark Irrelevant", () => {
   });
 });
 
+describe("CreatorVideoBreakdown — reload race guard", () => {
+  it("defers a refreshToken reload while an irrelevant request is in flight", async () => {
+    // Regression (Bugbot): a matching-panel refreshToken reload landing while
+    // the irrelevant POST is pending used to replace the optimistic state
+    // with PRE-flag server rows. The reload must be deferred until the
+    // mutation settles, then run once.
+    let resolvePost: ((r: Response) => void) | undefined;
+    let flagged = false;
+    const calls: { url: string; method: string }[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      calls.push({ url, method });
+      if (method === "GET" && url === VIDEOS_URL) {
+        return new Response(
+          JSON.stringify(
+            breakdownPayload(
+              [video({ markedIrrelevant: flagged })],
+              flagged ? 0 : 25,
+            ),
+          ),
+          { status: 200 },
+        );
+      }
+      if (method === "POST" && /\/irrelevant$/.test(url)) {
+        return new Promise<Response>((res) => {
+          resolvePost = res;
+        });
+      }
+      return new Response("{}", { status: 500 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { rerender } = render(
+      <CreatorVideoBreakdown creatorId={CREATOR_ID} refreshToken={0} />,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: /mark irrelevant/i }),
+    );
+
+    const getsBefore = calls.filter((c) => c.method === "GET").length;
+    rerender(<CreatorVideoBreakdown creatorId={CREATOR_ID} refreshToken={1} />);
+    // Deferred: no new GET while the POST is pending, optimistic dim stands.
+    expect(calls.filter((c) => c.method === "GET").length).toBe(getsBefore);
+
+    flagged = true;
+    resolvePost!(new Response(JSON.stringify({ success: true }), { status: 200 }));
+    // Both the deferred reload and the reconcile fetch may run; what matters
+    // is that fetching RESUMES and the row ends (and stays) flagged.
+    await waitFor(() =>
+      expect(calls.filter((c) => c.method === "GET").length).toBeGreaterThan(
+        getsBefore,
+      ),
+    );
+    await screen.findByRole("button", { name: /undo/i });
+  });
+});
+
 describe("CreatorVideoBreakdown — platform glyphs", () => {
   it("renders the YouTube brand mark for a YOUTUBE row (not the generic video glyph)", async () => {
     installFetch([
