@@ -33,25 +33,49 @@ import {
 } from "@/components/campaigns/ManualMatchPanel";
 
 /**
+ * An optional postedAt window for the brand matching family — scopes the
+ * panel's lists AND its canonical money to one pay cycle. ISO strings;
+ * start is inclusive, end exclusive (the pay-cycle boundary contract —
+ * see lib/posted-window.ts).
+ */
+export interface MatchPanelWindow {
+  start: string;
+  end: string;
+}
+
+/**
  * The brand-scoped matching API family for one creator. Response shapes are
  * identical to the creator-side /api/unified-videos family, so the shared
- * ManualMatchPanel consumes either without change.
+ * ManualMatchPanel consumes either without change. Pass `window` to scope
+ * every list + the earnings breakdown to one pay cycle's postedAt window
+ * (the payments-page roster); omit it for the full-history panel (the
+ * creator detail page — byte-identical URLs to before).
  */
 export function brandMatchPanelEndpoints(
   creatorId: string,
+  window?: MatchPanelWindow,
 ): MatchPanelEndpoints {
   const base = `/api/brand/creators/${encodeURIComponent(creatorId)}/matching`;
+  const w = window
+    ? `start=${encodeURIComponent(window.start)}&end=${encodeURIComponent(window.end)}&`
+    : "";
   return {
-    matchedUrl: `${base}?limit=50`,
+    matchedUrl: `${base}?${w}limit=50`,
     unmatchedUrl: (platform) =>
-      `${base}/unmatched?${platform ? `platform=${platform}&` : ""}limit=100`,
+      `${base}/unmatched?${w}${platform ? `platform=${platform}&` : ""}limit=100`,
     createUrl: `${base}/create`,
     addLinkUrl: (groupId) => `${base}/${groupId}/link`,
     removeLinkUrl: (groupId, linkId) => `${base}/${groupId}/link/${linkId}`,
     // Canonical per-video money for the panel's payout chips + total — the
     // SAME breakdown the Video Ledger reads (shared pay math; the creator
-    // sees identical numbers on their own campaign page).
-    earningsUrl: `/api/brand/creators/${encodeURIComponent(creatorId)}/videos`,
+    // sees identical numbers on their own campaign page). Windowed, the
+    // aggregate bonus + attribution run over the cycle's posts only, so the
+    // panel total agrees with the roster row's live cycle total.
+    earningsUrl: `/api/brand/creators/${encodeURIComponent(creatorId)}/videos${
+      window
+        ? `?start=${encodeURIComponent(window.start)}&end=${encodeURIComponent(window.end)}`
+        : ""
+    }`,
   };
 }
 

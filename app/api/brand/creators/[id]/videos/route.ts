@@ -20,18 +20,33 @@
  * the caller's brand. We further scope to PlatformPost rows on accounts in the
  * brand's single campaign with `disconnectedAt: null` (no cross-brand
  * leakage / IDOR; the canonical brand lens).
+ *
+ * Optional `?start=ISO&end=ISO` bounds the breakdown to one postedAt window
+ * (inclusive start, EXCLUSIVE end — the pay-cycle boundary contract; see
+ * lib/posted-window.ts). The aggregate view bonus and the per-video
+ * attribution are then computed over the WINDOWED set only, exactly how
+ * lib/pay-cycle-service.ts pays one cycle — this is what lets the payments
+ * roster show cycle-scoped per-video money that agrees with the cycle math.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { getOrCreateBrandCampaign } from "@/lib/brand-campaign";
 import { buildVideoEarningsBreakdown } from "@/lib/video-earnings";
+import { parsePostedWindow } from "@/lib/posted-window";
 
 type Params = { params: Promise<{ id: string }> };
 
-export async function GET(_req: NextRequest, { params }: Params) {
+export async function GET(req: NextRequest, { params }: Params) {
   const { brandId, error } = await requireBrandSession();
   if (error) return error;
+
+  // Strict window parse BEFORE any data access — a bad date is a clean 400,
+  // never a silently unwindowed (full-history) breakdown.
+  const windowResult = parsePostedWindow(req.nextUrl.searchParams);
+  if (!windowResult.ok) {
+    return NextResponse.json({ error: windowResult.error }, { status: 400 });
+  }
 
   const { id: creatorId } = await params;
 
@@ -60,6 +75,9 @@ export async function GET(_req: NextRequest, { params }: Params) {
         campaignId: campaign.id,
         disconnectedAt: null,
       },
+      // Optional cycle window (gte start / lt end) — absent params leave the
+      // full-history behavior byte-identical.
+      ...(windowResult.window ? { postedAt: windowResult.window } : {}),
     },
     select: {
       id: true,

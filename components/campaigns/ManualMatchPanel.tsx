@@ -179,6 +179,15 @@ interface ManualMatchPanelProps {
    */
   endpoints: MatchPanelEndpoints;
   /**
+   * Where the panel renders. The default "slideout" wraps the content in the
+   * shared SlideoutPanel (portal + backdrop). "inline" renders the SAME
+   * content in place with no chrome, so a host surface can embed the panel
+   * directly — e.g. the payments roster's expanded creator row, which scopes
+   * the endpoints to one pay cycle. State, data flow, and every control are
+   * identical in both variants; inline simply ignores onClose.
+   */
+  variant?: "slideout" | "inline";
+  /**
    * Hide every mutating control (unmatch, add-to-group, the match builder's
    * submit). Used while a read-only "View as" impersonation session is live —
    * the middleware already rejects non-GET requests, this keeps the UI honest.
@@ -293,6 +302,7 @@ type Tab = "matched" | "unmatched";
 export function ManualMatchPanel({
   open,
   endpoints,
+  variant = "slideout",
   readOnly = false,
   irrelevantUrl,
   onClose,
@@ -615,11 +625,9 @@ export function ManualMatchPanel({
     return (key: string) => byKey.get(key) ?? null;
   })();
 
-  // max-w-4xl (was 3xl): the unmatched tab now lays out FOUR platform
-  // columns — the extra width keeps each column as wide as the old
-  // 3-column layout.
-  return (
-    <SlideoutPanel open={open} onClose={onClose} title="Match Videos" width="max-w-4xl">
+  // The panel body is identical for both variants — only the wrapper differs.
+  const panelBody = (
+    <>
       {/* Payout summary — the creator's canonical total for this scope, the
           same number on the brand and creator lenses (and the same number the
           pay cycle pays). Rendered only when the earnings endpoint loaded. */}
@@ -710,6 +718,27 @@ export function ManualMatchPanel({
           }
         />
       )}
+    </>
+  );
+
+  // Inline hosts mount the panel only while their row is expanded — render
+  // nothing when closed (the slideout variant leaves open/close transitions
+  // to SlideoutPanel's AnimatePresence).
+  if (variant === "inline") {
+    return open ? <div>{panelBody}</div> : null;
+  }
+
+  // max-w-4xl (was 3xl): the unmatched tab now lays out FOUR platform
+  // columns — the extra width keeps each column as wide as the old
+  // 3-column layout.
+  return (
+    <SlideoutPanel
+      open={open}
+      onClose={onClose}
+      title="Match Videos"
+      width="max-w-4xl"
+    >
+      {panelBody}
     </SlideoutPanel>
   );
 }

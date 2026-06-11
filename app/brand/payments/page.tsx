@@ -41,6 +41,7 @@ import {
 import { useToast } from "@/lib/toast-context";
 import { PayNowModal, type PayNowPaymentRecord } from "@/components/brand/PayNowModal";
 import { PaymentIntegrationsCard } from "@/components/brand/PaymentIntegrationsCard";
+import { PaymentsCreatorRoster } from "@/components/brand/PaymentsCreatorRoster";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -1293,6 +1294,13 @@ export default function BrandCreatorPaymentsPage() {
                 </GlassCard>
               ))}
             </div>
+          )}
+
+          {/* Creator roster — every program creator with their payout for one
+              selected cycle; expanding a row shows that cycle's videos with
+              the shared matching panel (see PaymentsCreatorRoster). */}
+          {!cyclesLoading && payCycles.length > 0 && (
+            <PaymentsCreatorRoster cycles={payCycles} />
           )}
         </motion.div>
       ) : (

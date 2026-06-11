@@ -20,6 +20,7 @@ import { Platform } from "@prisma/client";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { isMatchablePlatform } from "@/lib/matching/platforms";
+import { parsePostedWindow } from "@/lib/posted-window";
 import { guardBrandMatchingCreator } from "../_guard";
 
 const VIDEO_TYPES = ["VIDEO", "REELS", "REEL"];
@@ -42,6 +43,13 @@ export async function GET(req: NextRequest, { params }: Params) {
     50,
     Math.max(1, Number(searchParams.get("limit") ?? "20")),
   );
+
+  // Optional pay-cycle window (?start/&end) — strict like the platform
+  // filter below: a bad date is a 400, never a silently widened list.
+  const windowResult = parsePostedWindow(searchParams);
+  if (!windowResult.ok) {
+    return NextResponse.json({ error: windowResult.error }, { status: 400 });
+  }
 
   const rawPlatform = searchParams.get("platform")?.toUpperCase();
   let platform: Platform | undefined;
@@ -69,6 +77,7 @@ export async function GET(req: NextRequest, { params }: Params) {
     mediaType: { in: VIDEO_TYPES },
     unifiedVideoLink: null,
     ...(platform ? { platform } : {}),
+    ...(windowResult.window ? { postedAt: windowResult.window } : {}),
   };
 
   const [total, posts] = await Promise.all([

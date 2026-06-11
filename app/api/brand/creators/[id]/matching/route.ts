@@ -24,6 +24,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
+import { parsePostedWindow } from "@/lib/posted-window";
 import { guardBrandMatchingCreator } from "./_guard";
 
 type Params = { params: Promise<{ id: string }> };
@@ -45,6 +46,15 @@ export async function GET(req: NextRequest, { params }: Params) {
     Math.max(1, Number(searchParams.get("limit") ?? "20")),
   );
 
+  // Optional pay-cycle window (?start/&end — strict, 400 on a bad date): a
+  // group is IN the window when AT LEAST ONE of its platform posts was posted
+  // inside it (the group still renders whole — all member posts — so a
+  // boundary-straddling video keeps its full cross-platform context).
+  const windowResult = parsePostedWindow(searchParams);
+  if (!windowResult.ok) {
+    return NextResponse.json({ error: windowResult.error }, { status: 400 });
+  }
+
   // Groups are creator-owned; the campaign scope keeps another campaign's
   // groups (e.g. the creator's own non-brand campaign) out of the brand panel.
   // `some` requires at least one member on the brand's campaign; `every`
@@ -57,10 +67,21 @@ export async function GET(req: NextRequest, { params }: Params) {
       connectedAccount: { campaignId: guard.campaignId },
     },
   };
+  // With a window, `some` additionally requires an in-window member post;
+  // `every` stays the UNWINDOWED campaign scope (fail-closed on mixed groups,
+  // but a group may legitimately have members outside the window).
+  const someScope = windowResult.window
+    ? {
+        platformPost: {
+          connectedAccount: { campaignId: guard.campaignId },
+          postedAt: windowResult.window,
+        },
+      }
+    : onBrandCampaign;
   const where = {
     userId: creatorId,
     links: {
-      some: onBrandCampaign,
+      some: someScope,
       every: onBrandCampaign,
     },
   };

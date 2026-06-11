@@ -37,8 +37,10 @@ const CREATOR_ID = "creator-1";
 function params(id = CREATOR_ID) {
   return { params: Promise.resolve({ id }) };
 }
-function req() {
-  return new NextRequest("http://localhost/api/brand/creators/x/videos");
+function req(query = "") {
+  return new NextRequest(
+    `http://localhost/api/brand/creators/x/videos${query}`,
+  );
 }
 
 function authedBrand() {
@@ -585,5 +587,85 @@ describe("GET /api/brand/creators/[id]/videos — Mark Irrelevant", () => {
     expect(body.videos[0].markedIrrelevant).toBe(true);
     expect(body.videos[0].totalPay).toBe(0);
     expect(body.totalEarnings).toBe(0);
+  });
+});
+
+describe("GET /api/brand/creators/[id]/videos — pay-cycle window (?start/&end)", () => {
+  const START = "2026-05-01T00:00:00.000Z";
+  const END = "2026-06-01T00:00:00.000Z";
+
+  it("windows the query on postedAt: gte start (inclusive), lt end (EXCLUSIVE)", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+    const res = await GET(req(`?start=${START}&end=${END}`), params());
+    expect(res.status).toBe(200);
+    // The boundary contract mirrors lib/pay-cycle-service.ts: a post at
+    // exactly periodStart is IN, a post at exactly periodEnd is OUT (it
+    // belongs to the next cycle only — never paid twice).
+    expect(mocks.prisma.platformPost.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          connectedAccount: {
+            userId: CREATOR_ID,
+            campaignId: "camp-1",
+            disconnectedAt: null,
+          },
+          postedAt: { gte: new Date(START), lt: new Date(END) },
+        },
+      }),
+    );
+  });
+
+  it("supports an open-ended window (start only → gte only)", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+    await GET(req(`?start=${START}`), params());
+    const arg = mocks.prisma.platformPost.findMany.mock.calls[0][0];
+    expect(arg.where.postedAt).toEqual({ gte: new Date(START) });
+  });
+
+  it("omits the postedAt clause entirely when no window is given (back-compat)", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+    await GET(req(), params());
+    const arg = mocks.prisma.platformPost.findMany.mock.calls[0][0];
+    expect(arg.where.postedAt).toBeUndefined();
+  });
+
+  it("rejects an unparseable start date with 400 before any data access", async () => {
+    const res = await GET(req("?start=not-a-date"), params());
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.platformPost.findMany).not.toHaveBeenCalled();
+  });
+
+  it("rejects an unparseable end date with 400 before any data access", async () => {
+    const res = await GET(req(`?start=${START}&end=garbage`), params());
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.platformPost.findMany).not.toHaveBeenCalled();
+  });
+
+  it("rejects end <= start with 400", async () => {
+    const res = await GET(req(`?start=${END}&end=${START}`), params());
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.platformPost.findMany).not.toHaveBeenCalled();
+  });
+
+  it("computes the aggregate bonus over the WINDOWED set only (cycle parity)", async () => {
+    // Full history: two 60k videos would aggregate 120k views and clear the
+    // 100k tier (REPLACE → $100; see the aggregate-bonus suite above). With
+    // the window keeping only ONE of them, the aggregate is 60k → NO bonus,
+    // and the total is that video's $25 base — exactly how one pay cycle
+    // would pay this window via computeAggregatePay.
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      pp({
+        id: "pp-in",
+        viewCount: 60000,
+        postedAt: new Date("2026-05-10T00:00:00Z"),
+      }),
+    ]);
+    const res = await GET(req(`?start=${START}&end=${END}`), params());
+    const body = await res.json();
+    expect(body.bonus.totalViews).toBe(60000);
+    expect(body.bonus.amount).toBe(0);
+    expect(body.videos).toHaveLength(1);
+    expect(body.videos[0].attributedTotal).toBe(25);
+    expect(body.totalEarnings).toBe(25);
   });
 });

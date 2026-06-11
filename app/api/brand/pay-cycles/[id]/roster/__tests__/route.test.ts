@@ -1,0 +1,368 @@
+/**
+ * Tests for GET /api/brand/pay-cycles/[id]/roster — the payments-page
+ * creator roster: every BrandMembership creator with their payout for ONE
+ * pay cycle.
+ *
+ * Covers:
+ *  - 401 unauthenticated; 404 unknown cycle; 404 foreign brand's cycle (no
+ *    existence leak, no membership probe);
+ *  - membership scoping (the roster is the brand's program, account chips
+ *    scoped to the cycle's campaign — cross-brand isolation);
+ *  - OPEN cycle → mode "live": hand-computed canonical totals over the
+ *    cycle's postedAt window via the SHARED breakdown builder (windowed
+ *    aggregate bonus, REPLACE semantics), persisted entries ignored;
+ *  - CLOSED cycle → mode "frozen": totals are the persisted PayCycleEntry
+ *    amounts, NO live platform-post scan, members without entries show $0;
+ *  - payoutStatus mapping from Payment rows (SENT→PAID etc.);
+ *  - sort order: cycle payout desc, then name asc.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  getServerSession: vi.fn(),
+  prisma: {
+    payCycle: { findUnique: vi.fn() },
+    brandMembership: { findMany: vi.fn() },
+    connectedAccount: { findMany: vi.fn() },
+    payCycleEntry: { findMany: vi.fn() },
+    payment: { findMany: vi.fn() },
+    platformPost: { findMany: vi.fn() },
+  },
+}));
+
+vi.mock("next-auth", () => ({ getServerSession: mocks.getServerSession }));
+vi.mock("@/lib/auth", () => ({ authOptions: { providers: [] } }));
+vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
+// Identity passthrough — image signing is not under test.
+vi.mock("@/lib/resolve-image", () => ({
+  resolveDisplayImage: async (v: string | null) => v ?? null,
+}));
+
+import { GET } from "@/app/api/brand/pay-cycles/[id]/roster/route";
+import { NextRequest } from "next/server";
+
+const BRAND_ID = "brand-1";
+const CYCLE_ID = "cycle-1";
+const CAMPAIGN_ID = "camp-1";
+const PERIOD_START = new Date("2026-05-01T00:00:00.000Z");
+const PERIOD_END = new Date("2026-06-01T00:00:00.000Z");
+
+function req() {
+  return new NextRequest(
+    `http://localhost/api/brand/pay-cycles/${CYCLE_ID}/roster`,
+  );
+}
+function params(id = CYCLE_ID) {
+  return { params: Promise.resolve({ id }) };
+}
+
+/** The cycle row as the route's findUnique (with campaign rate) returns it. */
+function cycleRow(over: Partial<Record<string, unknown>> = {}) {
+  return {
+    id: CYCLE_ID,
+    brandId: BRAND_ID,
+    campaignId: CAMPAIGN_ID,
+    status: "OPEN",
+    frequency: "MONTHLY",
+    periodStart: PERIOD_START,
+    periodEnd: PERIOD_END,
+    campaign: {
+      id: CAMPAIGN_ID,
+      paymentPerVideo: 25,
+      basePayMinViews: 1000,
+      viewBonuses: [{ views: 100000, bonus: 100 }],
+      viewBonusMode: "REPLACE",
+      cpmRate: null,
+      cpmViewUnit: 1000,
+      cpmCapViews: null,
+      cpmTiers: null,
+    },
+    ...over,
+  };
+}
+
+function membership(creatorId: string, name: string | null) {
+  return {
+    creatorId,
+    creator: { id: creatorId, name, image: null },
+  };
+}
+
+/** A windowed PlatformPost row as the live recompute selects it. */
+function post(userId: string, over: Partial<Record<string, unknown>> = {}) {
+  return {
+    id: `pp-${Math.random().toString(36).slice(2, 8)}`,
+    platform: "TIKTOK",
+    viewCount: 0,
+    mediaUrl: null,
+    postedAt: new Date("2026-05-10T00:00:00Z"),
+    excludeFromEarnings: false,
+    markedIrrelevantAt: null,
+    paymentPerVideoSnapshot: null,
+    basePayMinViewsSnapshot: 0,
+    viewBonusesSnapshot: null,
+    viewBonusModeSnapshot: "REPLACE",
+    cpmRateSnapshot: null,
+    cpmViewUnitSnapshot: 1000,
+    cpmCapViewsSnapshot: null,
+    cpmTiersSnapshot: null,
+    manualEarningsOverride: null,
+    unifiedVideoLink: null,
+    connectedAccount: { userId },
+    ...over,
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.getServerSession.mockResolvedValue({
+    user: { id: BRAND_ID, role: "BRAND" },
+  });
+  mocks.prisma.payCycle.findUnique.mockResolvedValue(cycleRow());
+  mocks.prisma.brandMembership.findMany.mockResolvedValue([
+    membership("creator-a", "Alice"),
+    membership("creator-b", "Bob"),
+    membership("creator-c", "Cara"),
+  ]);
+  mocks.prisma.connectedAccount.findMany.mockResolvedValue([
+    { userId: "creator-a", platform: "INSTAGRAM", username: "alice_ig" },
+    { userId: "creator-a", platform: "TIKTOK", username: "alice_tt" },
+    { userId: "creator-b", platform: "TIKTOK", username: "bob_tt" },
+  ]);
+  mocks.prisma.payCycleEntry.findMany.mockResolvedValue([]);
+  mocks.prisma.payment.findMany.mockResolvedValue([]);
+  mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+});
+
+describe("GET /api/brand/pay-cycles/[id]/roster — authz", () => {
+  it("returns 401 when not authenticated", async () => {
+    mocks.getServerSession.mockResolvedValue(null);
+    const res = await GET(req(), params());
+    expect(res.status).toBe(401);
+  });
+
+  it("returns 404 for an unknown cycle (no roster leak)", async () => {
+    mocks.prisma.payCycle.findUnique.mockResolvedValue(null);
+    const res = await GET(req(), params());
+    expect(res.status).toBe(404);
+    expect(mocks.prisma.brandMembership.findMany).not.toHaveBeenCalled();
+  });
+
+  it("returns 404 for ANOTHER brand's cycle — indistinguishable from absent", async () => {
+    mocks.prisma.payCycle.findUnique.mockResolvedValue(
+      cycleRow({ brandId: "brand-2" }),
+    );
+    const res = await GET(req(), params());
+    expect(res.status).toBe(404);
+    // Nothing else is queried — no membership/entry probing signal.
+    expect(mocks.prisma.brandMembership.findMany).not.toHaveBeenCalled();
+    expect(mocks.prisma.payCycleEntry.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET /api/brand/pay-cycles/[id]/roster — scoping", () => {
+  it("lists the CALLER's program members and scopes chips to the cycle's campaign", async () => {
+    const res = await GET(req(), params());
+    expect(res.status).toBe(200);
+
+    expect(mocks.prisma.brandMembership.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { brandId: BRAND_ID } }),
+    );
+    // Handle chips: live accounts of the members on THIS cycle's campaign
+    // only — another brand's campaign accounts can never appear.
+    expect(mocks.prisma.connectedAccount.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          userId: { in: ["creator-a", "creator-b", "creator-c"] },
+          campaignId: CAMPAIGN_ID,
+          disconnectedAt: null,
+        },
+      }),
+    );
+
+    const body = await res.json();
+    expect(body.creators).toHaveLength(3);
+    const alice = body.creators.find(
+      (c: { id: string }) => c.id === "creator-a",
+    );
+    expect(alice.accounts).toEqual([
+      { platform: "INSTAGRAM", username: "alice_ig" },
+      { platform: "TIKTOK", username: "alice_tt" },
+    ]);
+  });
+
+  it("live mode scopes the post scan to members + campaign + the cycle window", async () => {
+    await GET(req(), params());
+    expect(mocks.prisma.platformPost.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          connectedAccount: {
+            userId: { in: ["creator-a", "creator-b", "creator-c"] },
+            campaignId: CAMPAIGN_ID,
+            disconnectedAt: null,
+          },
+          // gte start / lt end — the pay-cycle boundary contract.
+          postedAt: { gte: PERIOD_START, lt: PERIOD_END },
+        },
+      }),
+    );
+  });
+});
+
+describe("GET /api/brand/pay-cycles/[id]/roster — OPEN cycle (live)", () => {
+  it("hand-computed canonical totals over the window, sorted payout desc then name", async () => {
+    // Alice: two 60k videos → windowed aggregate 120k clears the 100k tier;
+    // REPLACE → max(base 50, bonus 100) = $100.
+    // Bob: one 5k video → base $25, no bonus.
+    // Cara: no posts in the window → $0 (still listed — program roster).
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      post("creator-a", { id: "pp-a1", viewCount: 60000 }),
+      post("creator-a", { id: "pp-a2", viewCount: 60000 }),
+      post("creator-b", { id: "pp-b1", viewCount: 5000 }),
+    ]);
+
+    const res = await GET(req(), params());
+    const body = await res.json();
+
+    expect(body.mode).toBe("live");
+    expect(body.cycle).toEqual(
+      expect.objectContaining({
+        id: CYCLE_ID,
+        status: "OPEN",
+        periodStart: PERIOD_START.toISOString(),
+        periodEnd: PERIOD_END.toISOString(),
+      }),
+    );
+
+    expect(
+      body.creators.map((c: { id: string; totalPay: number }) => [
+        c.id,
+        c.totalPay,
+      ]),
+    ).toEqual([
+      ["creator-a", 100],
+      ["creator-b", 25],
+      ["creator-c", 0],
+    ]);
+
+    const alice = body.creators[0];
+    expect(alice.videoCount).toBe(2);
+    expect(alice.totalViews).toBe(120000);
+    expect(alice.basePay).toBe(50);
+    expect(alice.bonusPay).toBe(100);
+    expect(alice.cpmPay).toBe(0);
+
+    const bob = body.creators[1];
+    expect(bob.videoCount).toBe(1);
+    expect(bob.totalViews).toBe(5000);
+    expect(bob.basePay).toBe(25);
+    expect(bob.bonusPay).toBe(0);
+  });
+
+  it("ignores persisted entries on an OPEN cycle — live numbers win", async () => {
+    // A stale entry (from an earlier recalc) says Bob earned $999; the live
+    // window recompute says $25. OPEN cycles show live canonical numbers.
+    mocks.prisma.payCycleEntry.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-b",
+        videoCount: 9,
+        totalViews: 999999,
+        basePay: 999,
+        bonusPay: 0,
+        cpmPay: 0,
+        totalPay: 999,
+      },
+    ]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      post("creator-b", { id: "pp-b1", viewCount: 5000 }),
+    ]);
+
+    const res = await GET(req(), params());
+    const body = await res.json();
+    const bob = body.creators.find(
+      (c: { id: string }) => c.id === "creator-b",
+    );
+    expect(bob.totalPay).toBe(25);
+    expect(bob.hasEntry).toBe(true);
+  });
+});
+
+describe("GET /api/brand/pay-cycles/[id]/roster — CLOSED cycle (frozen)", () => {
+  beforeEach(() => {
+    mocks.prisma.payCycle.findUnique.mockResolvedValue(
+      cycleRow({ status: "CLOSED" }),
+    );
+    mocks.prisma.payCycleEntry.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-a",
+        videoCount: 2,
+        totalViews: 90000,
+        basePay: 50,
+        bonusPay: 30,
+        cpmPay: 0,
+        totalPay: 80,
+      },
+    ]);
+  });
+
+  it("frozen entry totals win and NO live post scan runs", async () => {
+    const res = await GET(req(), params());
+    const body = await res.json();
+
+    expect(body.mode).toBe("frozen");
+    // The frozen lens never recomputes — the entry IS the payout.
+    expect(mocks.prisma.platformPost.findMany).not.toHaveBeenCalled();
+
+    const alice = body.creators.find(
+      (c: { id: string }) => c.id === "creator-a",
+    );
+    expect(alice.totalPay).toBe(80);
+    expect(alice.basePay).toBe(50);
+    expect(alice.bonusPay).toBe(30);
+    expect(alice.videoCount).toBe(2);
+    expect(alice.totalViews).toBe(90000);
+    expect(alice.hasEntry).toBe(true);
+
+    // Members with no entry at close time show $0 — still on the roster.
+    const bob = body.creators.find(
+      (c: { id: string }) => c.id === "creator-b",
+    );
+    expect(bob.totalPay).toBe(0);
+    expect(bob.hasEntry).toBe(false);
+  });
+
+  it("maps Payment rows to payoutStatus (SENT→PAID, PENDING→PENDING, none→UNPAID)", async () => {
+    mocks.prisma.payment.findMany.mockResolvedValue([
+      { creatorId: "creator-a", status: "SENT" },
+      { creatorId: "creator-b", status: "PENDING" },
+    ]);
+    const res = await GET(req(), params());
+    const body = await res.json();
+    const byId = Object.fromEntries(
+      body.creators.map((c: { id: string; payoutStatus: string }) => [
+        c.id,
+        c.payoutStatus,
+      ]),
+    );
+    expect(byId["creator-a"]).toBe("PAID");
+    expect(byId["creator-b"]).toBe("PENDING");
+    expect(byId["creator-c"]).toBe("UNPAID");
+    expect(mocks.prisma.payment.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { payCycleId: CYCLE_ID, brandId: BRAND_ID },
+      }),
+    );
+  });
+
+  it("breaks payout ties by name ascending", async () => {
+    mocks.prisma.payCycleEntry.findMany.mockResolvedValue([]);
+    const res = await GET(req(), params());
+    const body = await res.json();
+    // All three at $0 — alphabetical by name.
+    expect(body.creators.map((c: { name: string }) => c.name)).toEqual([
+      "Alice",
+      "Bob",
+      "Cara",
+    ]);
+  });
+});
