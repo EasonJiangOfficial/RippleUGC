@@ -161,15 +161,24 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Verify the creator exists
-  const creator = await prisma.user.findUnique({
-    where: { id: creatorId },
-    select: { id: true },
-  });
+  // Verify the creator has a relationship with THIS brand: a current
+  // membership, or a prior payment from this brand (covers creators who
+  // left while still being owed). Blocks recording payments against
+  // arbitrary unrelated users (Codex review).
+  const [membership, priorPayment] = await Promise.all([
+    prisma.brandMembership.findFirst({
+      where: { brandId: userId!, creatorId },
+      select: { id: true },
+    }),
+    prisma.payment.findFirst({
+      where: { brandId: userId!, creatorId },
+      select: { id: true },
+    }),
+  ]);
 
-  if (!creator) {
+  if (!membership && !priorPayment) {
     return NextResponse.json(
-      { error: "Creator not found." },
+      { error: "Creator not found in your program." },
       { status: 404 }
     );
   }

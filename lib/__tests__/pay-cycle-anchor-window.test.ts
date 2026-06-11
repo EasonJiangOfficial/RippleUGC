@@ -144,7 +144,11 @@ describe("nextAutoCycleWindow — MONTHLY legacy (anchor null)", () => {
     expect(w.periodEnd.toISOString()).toBe("2026-02-28T12:00:00.000Z");
   });
 
-  it("with no cycles at all, starts at now (legacy first-cycle behavior)", () => {
+  it("with no cycles at all, starts at the UTC day boundary (deterministic first cycle)", () => {
+    // Race-idempotency (Codex review): a first-ever cycle must not derive
+    // periodStart from now's exact time, or two concurrent runs insert two
+    // different overlapping cycles. Day-truncation makes both runs compute
+    // the SAME periodStart so the unique constraint catches the loser.
     const now = d("2026-06-10T09:00:00.000Z");
     const w = nextAutoCycleWindow({
       frequency: "MONTHLY",
@@ -153,8 +157,27 @@ describe("nextAutoCycleWindow — MONTHLY legacy (anchor null)", () => {
       anchorDay: null,
       anchorWeekday: null,
     });
-    expect(w.periodStart.toISOString()).toBe(now.toISOString());
-    expect(w.periodEnd.toISOString()).toBe("2026-07-10T09:00:00.000Z");
+    expect(w.periodStart.toISOString()).toBe("2026-06-10T00:00:00.000Z");
+    expect(w.periodEnd.toISOString()).toBe("2026-07-10T00:00:00.000Z");
+  });
+
+  it("two concurrent first runs compute identical windows (race fixture)", () => {
+    const a = nextAutoCycleWindow({
+      frequency: "WEEKLY",
+      lastEnd: null,
+      now: d("2026-06-10T09:00:00.123Z"),
+      anchorDay: null,
+      anchorWeekday: null,
+    });
+    const b = nextAutoCycleWindow({
+      frequency: "WEEKLY",
+      lastEnd: null,
+      now: d("2026-06-10T17:42:51.987Z"),
+      anchorDay: null,
+      anchorWeekday: null,
+    });
+    expect(a.periodStart.toISOString()).toBe(b.periodStart.toISOString());
+    expect(a.periodEnd.toISOString()).toBe(b.periodEnd.toISOString());
   });
 });
 

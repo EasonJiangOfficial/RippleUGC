@@ -367,3 +367,17 @@ describe("autoCreatePayCycles — race safety and money safety", () => {
     expect(mockPrisma.payment.create).not.toHaveBeenCalled();
   });
 });
+
+describe("autoCreatePayCycles — archived-campaign exclusion (Codex review)", () => {
+  it("the campaign query pins archivedAt: null so soft-archived campaigns never mint cycles", async () => {
+    state.campaigns = [];
+    await autoCreatePayCycles();
+    expect(mockPrisma.campaign.findMany).toHaveBeenCalledTimes(1);
+    const calls = mockPrisma.campaign.findMany.mock.calls as unknown as Array<
+      [{ where: { archivedAt: unknown; payCycleFrequency: unknown } }]
+    >;
+    expect(calls[0][0].where.archivedAt).toBeNull();
+    expect(calls[0][0].where.payCycleFrequency).toEqual({ not: null });
+  });
+});
+

@@ -467,6 +467,8 @@ export async function autoCreatePayCycles(): Promise<void> {
   const campaigns = await prisma.campaign.findMany({
     where: {
       payCycleFrequency: { not: null },
+      // Soft-archived campaigns must never mint new cycles (Codex review).
+      archivedAt: null,
       brandId: { not: null },
     },
     select: {

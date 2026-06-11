@@ -18,7 +18,8 @@ const mocks = vi.hoisted(() => ({
   prisma: {
     user: { findUnique: vi.fn() },
     campaign: { findFirst: vi.fn() },
-    payment: { create: vi.fn(), findMany: vi.fn() },
+    brandMembership: { findFirst: vi.fn() },
+    payment: { create: vi.fn(), findMany: vi.fn(), findFirst: vi.fn() },
   },
 }));
 
@@ -60,6 +61,9 @@ beforeEach(() => {
     role: "BRAND",
   });
   mocks.prisma.campaign.findFirst.mockResolvedValue({ id: "camp-1" });
+  // Creator-relationship gate: default to a current membership (happy path).
+  mocks.prisma.brandMembership.findFirst.mockResolvedValue({ id: "bm-1" });
+  mocks.prisma.payment.findFirst.mockResolvedValue(null);
   mocks.prisma.payment.create.mockImplementation(async ({ data }) => ({
     id: "pay-1",
     ...data,
@@ -67,6 +71,34 @@ beforeEach(() => {
     creator: { id: data.creatorId, name: "Alice", email: "a@x.com" },
     campaign: { id: data.campaignId, name: "UGC Program" },
   }));
+});
+
+describe("POST /api/brand/payments — creator relationship gate", () => {
+  it("404s when the creator has no relationship with this brand (Codex review)", async () => {
+    mocks.prisma.brandMembership.findFirst.mockResolvedValue(null);
+    mocks.prisma.payment.findFirst.mockResolvedValue(null);
+    const res = await POST(postReq(VALID_BODY));
+    expect(res.status).toBe(404);
+    expect((await res.json()).error).toMatch(/not found in your program/i);
+    expect(mocks.prisma.payment.create).not.toHaveBeenCalled();
+    // Both relationship checks are pinned to THIS brand.
+    expect(mocks.prisma.brandMembership.findFirst).toHaveBeenCalledWith({
+      where: { brandId: BRAND_ID, creatorId: "creator-1" },
+      select: { id: true },
+    });
+    expect(mocks.prisma.payment.findFirst).toHaveBeenCalledWith({
+      where: { brandId: BRAND_ID, creatorId: "creator-1" },
+      select: { id: true },
+    });
+  });
+
+  it("allows a creator who LEFT but has a prior payment from this brand", async () => {
+    mocks.prisma.brandMembership.findFirst.mockResolvedValue(null);
+    mocks.prisma.payment.findFirst.mockResolvedValue({ id: "pay-old" });
+    const res = await POST(postReq(VALID_BODY));
+    expect(res.status).toBe(201);
+    expect(mocks.prisma.payment.create).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("POST /api/brand/payments — manual payment creation", () => {

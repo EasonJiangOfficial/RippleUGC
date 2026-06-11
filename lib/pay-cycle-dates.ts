@@ -194,6 +194,17 @@ export interface AutoCycleWindow {
 }
 
 /**
+ * UTC start-of-day. First auto cycles with NO prior cycle and NO anchor must
+ * derive periodStart deterministically from the calendar (not from `now`'s
+ * exact millisecond): two concurrent executors then compute an IDENTICAL
+ * periodStart, so the [campaignId, periodStart] unique constraint turns the
+ * race into a P2002 skip instead of two overlapping open cycles.
+ */
+export function utcDayStart(d: Date): Date {
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+}
+
+/**
  * Compute the window for the next auto-created pay cycle. Pure UTC math —
  * fully unit-testable, no I/O.
  *
@@ -235,7 +246,10 @@ export function nextAutoCycleWindow(params: {
 
   if (frequency === "MONTHLY") {
     if (params.anchorDay == null) {
-      const periodStart = lastEnd ?? now;
+      // lastEnd is deterministic; a first-ever cycle truncates to the UTC
+      // day boundary so concurrent runs agree on periodStart (see
+      // utcDayStart) while preserving legacy rolling behavior thereafter.
+      const periodStart = lastEnd ?? utcDayStart(now);
       return { periodStart, periodEnd: addUtcMonth(periodStart) };
     }
     const day = clampMonthlyAnchorDay(params.anchorDay);
@@ -246,7 +260,8 @@ export function nextAutoCycleWindow(params: {
 
   const weeks = frequency === "BIWEEKLY" ? 2 : 1;
   if (params.anchorWeekday == null) {
-    const periodStart = lastEnd ?? now;
+    // Same determinism rule as the monthly null-anchor first run.
+    const periodStart = lastEnd ?? utcDayStart(now);
     return { periodStart, periodEnd: addWeeks(periodStart, weeks) };
   }
   const weekday = clampAnchorWeekday(params.anchorWeekday);
