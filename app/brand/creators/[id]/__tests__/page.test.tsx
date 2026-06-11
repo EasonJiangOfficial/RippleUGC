@@ -256,28 +256,27 @@ beforeEach(() => {
 });
 
 describe("BrandCreatorDetailPage — connected accounts block", () => {
-  it("renders a YouTube glyph for a connected YouTube account and for YouTube top videos", async () => {
+  it("renders a YouTube glyph for a connected YouTube account", async () => {
     installFetch({
       platforms: ["INSTAGRAM", "TIKTOK", "YOUTUBE"],
-      topVideos: [
-        {
-          postId: "pp-yt",
-          thumbnail: null,
-          views: 999,
-          platform: "YOUTUBE",
-          publishedAt: "2026-05-01T00:00:00.000Z",
-        },
-      ],
     });
     renderPage();
 
     expect(await screen.findByText("12.0K")).toBeInTheDocument();
-    // One glyph in the header accounts block + one in the Top Videos table —
-    // the old header rendered ONLY IG/TikTok, leaving a connected YouTube
-    // account invisible to the brand.
-    expect(screen.getAllByLabelText("YouTube")).toHaveLength(2);
+    // One glyph in the header accounts block; the old header rendered ONLY
+    // IG/TikTok, leaving a connected YouTube account invisible to the brand.
+    // (The standalone Top Videos table was absorbed into the Video Ledger,
+    // which is mocked out on this page test.)
+    expect(screen.getAllByLabelText("YouTube")).toHaveLength(1);
     expect(screen.getAllByLabelText("Instagram")).toHaveLength(1);
     expect(screen.getAllByLabelText("TikTok")).toHaveLength(1);
+  });
+
+  it("does NOT render the old standalone Top Videos section (absorbed by the ledger)", async () => {
+    installFetch({ platforms: ["INSTAGRAM"] });
+    renderPage();
+    expect(await screen.findByText("12.0K")).toBeInTheDocument();
+    expect(screen.queryByText("Top Videos")).not.toBeInTheDocument();
   });
 
   it("renders a Facebook glyph when a Facebook account is connected", async () => {

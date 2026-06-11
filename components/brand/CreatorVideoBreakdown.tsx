@@ -166,6 +166,10 @@ export function CreatorVideoBreakdown({
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  // "Top earning" keeps the server's canonical order (attributed pay desc);
+  // "Most viewed" re-sorts client-side, replacing the old standalone
+  // Top Videos table this ledger absorbed.
+  const [sortBy, setSortBy] = useState<"earnings" | "views">("earnings");
 
   // `silent` keeps the mounted table on screen during reconcile refetches —
   // flipping `loading` would collapse it into the spinner and lose the
@@ -365,8 +369,12 @@ export function CreatorVideoBreakdown({
     );
   }
 
-  const visibleVideos = data.videos.slice(0, visibleCount);
-  const hiddenCount = data.videos.length - visibleVideos.length;
+  const orderedVideos =
+    sortBy === "views"
+      ? [...data.videos].sort((a, b) => b.views - a.views)
+      : data.videos;
+  const visibleVideos = orderedVideos.slice(0, visibleCount);
+  const hiddenCount = orderedVideos.length - visibleVideos.length;
 
   return (
     <GlassCard>
@@ -385,6 +393,32 @@ export function CreatorVideoBreakdown({
         . Manual overrides are respected. Total:{" "}
         <span className="font-semibold text-themed">{formatMoney(data.totalEarnings)}</span>
       </p>
+      <div
+        role="group"
+        aria-label="Sort videos"
+        className="mb-3 inline-flex items-center gap-0.5 rounded-lg border border-themed p-0.5"
+      >
+        {(
+          [
+            { value: "earnings", label: "Top earning" },
+            { value: "views", label: "Most viewed" },
+          ] as const
+        ).map((o) => (
+          <button
+            key={o.value}
+            type="button"
+            aria-pressed={sortBy === o.value}
+            onClick={() => setSortBy(o.value)}
+            className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500/20 ${
+              sortBy === o.value
+                ? "bg-[var(--surface-secondary)] text-themed"
+                : "text-themed-muted hover:text-themed"
+            }`}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
       <div className="overflow-x-auto -mx-6">
         <table className="w-full">
           <thead>

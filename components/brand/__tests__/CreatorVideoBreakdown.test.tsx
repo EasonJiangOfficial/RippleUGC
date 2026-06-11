@@ -189,6 +189,35 @@ describe("CreatorVideoBreakdown — Mark Irrelevant", () => {
   });
 });
 
+describe("CreatorVideoBreakdown — sort toggle", () => {
+  it("Most viewed re-sorts by views; Top earning restores the canonical order", async () => {
+    // Earnings order (server): high-pay/low-views first. Views order flips it.
+    installFetch([
+      video({ earningId: "e-pay", views: 100, attributedTotal: 50 }),
+      video({ earningId: "e-views", views: 9000, attributedTotal: 5 }),
+    ]);
+    render(<CreatorVideoBreakdown creatorId={CREATOR_ID} />);
+    await screen.findByRole("group", { name: /sort videos/i });
+
+    // Identify the two data rows by their distinct attributed money.
+    const rowOrder = () =>
+      screen
+        .getAllByRole("row")
+        .filter(
+          (r) =>
+            r.textContent?.includes("$50.00") ||
+            r.textContent?.includes("$5.00"),
+        )
+        .map((r) => (r.textContent?.includes("$50.00") ? "pay" : "views"));
+
+    expect(rowOrder()).toEqual(["pay", "views"]);
+    fireEvent.click(screen.getByRole("button", { name: /most viewed/i }));
+    expect(rowOrder()).toEqual(["views", "pay"]);
+    fireEvent.click(screen.getByRole("button", { name: /top earning/i }));
+    expect(rowOrder()).toEqual(["pay", "views"]);
+  });
+});
+
 describe("CreatorVideoBreakdown — reload race guard", () => {
   it("defers a refreshToken reload while an irrelevant request is in flight", async () => {
     // Regression (Bugbot): a matching-panel refreshToken reload landing while
