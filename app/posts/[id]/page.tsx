@@ -531,9 +531,11 @@ export default function PostDetailPage() {
       } catch (err) {
         toast.error(err instanceof Error ? err.message : "Retry failed");
       } finally {
+        // Refresh BEFORE re-enabling the button: until the refetch lands the
+        // row still says FAILED, and a quick second click would hit the
+        // endpoint with an already-published target.
+        await fetchPost().catch(() => {});
         setRetryingTargetId(null);
-        // Refresh either way: success flips the badge, failure updates logs.
-        void fetchPost();
       }
     },
     [post, toast, fetchPost],
@@ -1242,7 +1244,7 @@ export default function PostDetailPage() {
                   <Button
                     variant="secondary"
                     size="sm"
-                    disabled={retryingTargetId !== null}
+                    disabled={retryingTargetId === target.id}
                     onClick={() => handleRetryTarget(target.id)}
                   >
                     <RefreshCw
