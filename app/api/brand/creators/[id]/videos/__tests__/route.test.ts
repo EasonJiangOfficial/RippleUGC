@@ -92,12 +92,42 @@ function ppPersonal(over: Partial<Record<string, unknown>> = {}) {
 /**
  * Route the ONE platformPost.findMany mock by lens: the payable query pins
  * `campaignId` on the account scope; the display-only personal query carries
- * an OR scope instead (no campaignId key).
+ * an OR scope instead (no campaignId key); the UNWINDOWED group-id query is
+ * the only one filtering on `unifiedVideoLink` in its where.
+ *
+ * `brandGroupIds` (optional) stages the unwindowed group-id query directly —
+ * for the windowed dedupe-skip regression where the payable copy sits
+ * OUTSIDE the requested window. Default derives the groups from `brand`,
+ * which matches the unwindowed behavior for every test with no window.
  */
-function setPosts(brand: unknown[], personal: unknown[] = []) {
+function setPosts(
+  brand: unknown[],
+  personal: unknown[] = [],
+  brandGroupIds?: string[],
+) {
   mocks.prisma.platformPost.findMany.mockImplementation(
-    async (args: { where: { connectedAccount: Record<string, unknown> } }) =>
-      args.where.connectedAccount.campaignId !== undefined ? brand : personal,
+    async (args: {
+      where: {
+        connectedAccount: Record<string, unknown>;
+        unifiedVideoLink?: unknown;
+      };
+    }) => {
+      if (args.where.unifiedVideoLink !== undefined) {
+        if (brandGroupIds) {
+          return brandGroupIds.map((id) => ({
+            unifiedVideoLink: { unifiedVideoId: id },
+          }));
+        }
+        return (
+          brand as Array<{
+            unifiedVideoLink?: { unifiedVideoId: string } | null;
+          }>
+        ).filter((p) => p.unifiedVideoLink != null);
+      }
+      return args.where.connectedAccount.campaignId !== undefined
+        ? brand
+        : personal;
+    },
   );
 }
 
@@ -882,20 +912,23 @@ describe("GET /api/brand/creators/[id]/videos — member visibility (lens matrix
     expect(withPersonal.videos).toHaveLength(baseline.videos.length + 2);
   });
 
-  it("(d) another brand's accounts can NEVER render: neither lens matches them", async () => {
-    // Structural pin: the payable lens requires campaignId = THIS campaign;
-    // the personal lens requires campaignId null OR campaign.brandId null.
-    // An account on another brand's campaign (campaignId "other-camp",
-    // brandId "brand-2") satisfies neither — there is no third query.
+  it("(d) another brand's accounts can NEVER render: no lens matches them", async () => {
+    // Structural pin: the payable lens AND the group-id dedupe query require
+    // campaignId = THIS campaign; the personal lens requires campaignId null
+    // OR campaign.brandId null. An account on another brand's campaign
+    // (campaignId "other-camp", brandId "brand-2") satisfies none of the
+    // three queries.
     setPosts([]);
     await GET(req(), params());
-    expect(mocks.prisma.platformPost.findMany).toHaveBeenCalledTimes(2);
+    expect(mocks.prisma.platformPost.findMany).toHaveBeenCalledTimes(3);
     const wheres = mocks.prisma.platformPost.findMany.mock.calls.map(
       (c) => c[0].where.connectedAccount,
     );
-    const payable = wheres.find((w) => w.campaignId !== undefined)!;
+    const campaignScoped = wheres.filter((w) => w.campaignId !== undefined);
     const personal = wheres.find((w) => w.campaignId === undefined)!;
-    expect(payable.campaignId).toBe("camp-1");
+    // Payable lens + group-id dedupe query: both pinned to THIS campaign.
+    expect(campaignScoped).toHaveLength(2);
+    for (const w of campaignScoped) expect(w.campaignId).toBe("camp-1");
     expect(personal.OR).toEqual([
       { campaignId: null },
       { campaign: { brandId: null } },
@@ -976,17 +1009,71 @@ describe("GET /api/brand/creators/[id]/videos — member visibility (lens matrix
     expect(body.totalEarnings).toBe(25);
   });
 
-  it("windows the personal lens to the same postedAt window", async () => {
+  it("windows BOTH lenses but NEVER the group-id dedupe query", async () => {
     const START = "2026-05-01T00:00:00.000Z";
     const END = "2026-06-01T00:00:00.000Z";
     setPosts([]);
     await GET(req(`?start=${START}&end=${END}`), params());
-    for (const call of mocks.prisma.platformPost.findMany.mock.calls) {
-      expect(call[0].where.postedAt).toEqual({
-        gte: new Date(START),
-        lt: new Date(END),
-      });
+    const calls = mocks.prisma.platformPost.findMany.mock.calls as Array<
+      [{ where: { postedAt?: unknown; unifiedVideoLink?: unknown } }]
+    >;
+    expect(calls).toHaveLength(3);
+    for (const call of calls) {
+      if (call[0].where.unifiedVideoLink !== undefined) {
+        // The dedupe-skip set must see ALL cycles — campaign membership is
+        // a property of the video, not of the window being viewed (Bugbot).
+        expect(call[0].where.postedAt).toBeUndefined();
+      } else {
+        expect(call[0].where.postedAt).toEqual({
+          gte: new Date(START),
+          lt: new Date(END),
+        });
+      }
     }
+  });
+
+  it("windowed view SKIPS a personal copy whose campaign twin sits OUTSIDE the window (Bugbot)", async () => {
+    // The brand-campaign copy of group uv-x was posted in a PREVIOUS cycle:
+    // the windowed payable lens returns nothing, but the unwindowed group
+    // query still reports uv-x. The personal copy posted INSIDE this cycle
+    // must NOT surface as a "Not on your campaign" row — the video IS on
+    // the campaign, just paid in a different cycle.
+    const START = "2026-06-01T00:00:00.000Z";
+    const END = "2026-07-01T00:00:00.000Z";
+    setPosts(
+      [],
+      [
+        ppPersonal({
+          id: "pp-p-window",
+          postedAt: new Date("2026-06-05T00:00:00Z"),
+          unifiedVideoLink: { unifiedVideoId: "uv-x" },
+        }),
+      ],
+      ["uv-x"],
+    );
+    const res = await GET(req(`?start=${START}&end=${END}`), params());
+    const body = await res.json();
+    expect(body.videos).toHaveLength(0);
+  });
+
+  it("windowed view still shows a personal post whose group has NO campaign twin", async () => {
+    const START = "2026-06-01T00:00:00.000Z";
+    const END = "2026-07-01T00:00:00.000Z";
+    setPosts(
+      [],
+      [
+        ppPersonal({
+          id: "pp-p-free",
+          postedAt: new Date("2026-06-05T00:00:00Z"),
+          unifiedVideoLink: { unifiedVideoId: "uv-personal-only" },
+        }),
+      ],
+      [], // no brand-campaign groups at all
+    );
+    const res = await GET(req(`?start=${START}&end=${END}`), params());
+    const body = await res.json();
+    expect(body.videos).toHaveLength(1);
+    expect(body.videos[0].onCampaign).toBe(false);
   });
 });
 

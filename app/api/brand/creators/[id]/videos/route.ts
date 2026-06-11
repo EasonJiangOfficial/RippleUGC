@@ -104,8 +104,13 @@ export async function GET(req: NextRequest, { params }: Params) {
     ? { postedAt: windowResult.window }
     : {};
 
-  const [platformPosts, personalPosts, campaignAccountCount, visibleAccountCount] =
-    await Promise.all([
+  const [
+    platformPosts,
+    personalPosts,
+    campaignGroupLinks,
+    campaignAccountCount,
+    visibleAccountCount,
+  ] = await Promise.all([
       // PAYABLE lens: only posts on accounts that belong to THIS creator AND
       // THIS brand's campaign — the no-IDOR scope. `disconnectedAt: null`
       // matches the canonical brand lens (lib/brand/overview.ts,
@@ -163,6 +168,23 @@ export async function GET(req: NextRequest, { params }: Params) {
         },
         orderBy: { postedAt: "desc" },
       }),
+      // UNWINDOWED group ids of every brand-campaign post by this creator —
+      // the personal-copy dedupe-skip below must know campaign membership
+      // across ALL cycles. Building the skip set from the WINDOWED payable
+      // posts mislabels a campaign video's personal copy as "Not on your
+      // campaign" whenever the payable copy was posted in a different cycle
+      // (Bugbot, this PR). Lean select: group ids only, never pay data.
+      prisma.platformPost.findMany({
+        where: {
+          connectedAccount: {
+            userId: creatorId,
+            campaignId: campaign.id,
+            disconnectedAt: null,
+          },
+          unifiedVideoLink: { isNot: null },
+        },
+        select: { unifiedVideoLink: { select: { unifiedVideoId: true } } },
+      }),
       // Empty-state discriminator: connected accounts on THIS campaign.
       prisma.connectedAccount.count({
         where: {
@@ -193,8 +215,11 @@ export async function GET(req: NextRequest, { params }: Params) {
   // Append personal posts as zero-pay display rows. A personal post whose
   // unified group already holds a brand-campaign post is skipped — the paid
   // group row already represents that video (and earningIds stay unique).
+  // The skip set comes from the UNWINDOWED group query, not the windowed
+  // payable posts: campaign membership is a property of the video, not of
+  // the cycle being viewed.
   const brandGroupIds = new Set(
-    platformPosts
+    campaignGroupLinks
       .map((p) => p.unifiedVideoLink?.unifiedVideoId)
       .filter((id): id is string => id != null),
   );
