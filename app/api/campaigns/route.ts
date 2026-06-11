@@ -58,6 +58,13 @@ export async function GET(_req: NextRequest) {
           orgType: true,
         },
       },
+      // Drive watch-folder flag ("Drive fills your plan"): the planner's
+      // "Awaiting video" chip says the slot fills automatically from Drive
+      // when the campaign has an ACTIVE watch folder. Boolean only — no
+      // tokens or folder config ever leave the server through this route.
+      driveWatchFolder: {
+        select: { isActive: true },
+      },
       _count: {
         select: {
           scheduledPosts: { where: { status: "SCHEDULED" } },

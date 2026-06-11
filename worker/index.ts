@@ -22,6 +22,15 @@ import {
   startOfDayInstant,
   slotKey,
 } from "@/lib/drive/schedule-time";
+import {
+  claimMatchingOpenSlot,
+  resolveFillCaption,
+  resolveFillHashtags,
+  resolveFillSchedule,
+  rollbackSlotClaimArgs,
+  type SlotCandidate,
+  type SlotFillStore,
+} from "@/lib/drive/slot-fill";
 import { isVideoFile } from "@/lib/drive/video-file";
 import {
   getValidDriveAccessToken,
@@ -2769,6 +2778,100 @@ async function processDriveWatchFolder(
         },
       });
 
+      // Build caption from filename (without extension)
+      const filenameWithoutExt = file.name.replace(/\.[^/.]+$/, "");
+
+      // Auto Feedback: an auto-imported drive-watch post into a brand-managed
+      // campaign whose brand force-enabled approval is HELD at PENDING_APPROVAL
+      // instead of SCHEDULED — it doesn't publish until the brand approves.
+      // Brand-managed ONLY (postNeedsApproval → isBrandSponsoredCampaign,
+      // tightened vs. the old bare brandId check so community orgs are excluded
+      // and the gate fails closed if brand.orgType is missing).
+      const needsApproval = postNeedsApproval(folder.campaign);
+      const status = needsApproval ? "PENDING_APPROVAL" : "SCHEDULED";
+
+      // Resolve full account records so we can inspect platform and apply
+      // per-platform defaults from the folder config to each PostTarget.
+      // Shared by BOTH the slot-fill path (planned row without its own
+      // targets) and the new-row path below.
+      const postToAccounts = await prisma.connectedAccount.findMany({
+        where: { id: { in: folder.postToAccountIds }, disconnectedAt: null },
+        select: { id: true, platform: true, username: true },
+      });
+
+      // YouTube titles are capped at 100 chars by the Data API (and by the
+      // normal POST /api/posts schema). The watch folder has no per-folder
+      // title default, so mirror the normal path by deriving the title from
+      // the video's filename (without extension), truncated to 100 chars.
+      const youtubeTitle = filenameWithoutExt.slice(0, 100);
+      const targetSeeds = buildDriveTargetSeeds(
+        folder,
+        postToAccounts,
+        status,
+        youtubeTitle,
+        label,
+      );
+
+      // ── Drive fills your plan ──────────────────────────────────────────
+      // BEFORE creating a new row, try to attach this video to the OPEN
+      // planned slot whose caption MATCHES this file's title — a real
+      // videoless ScheduledPost the creator made in the planner — for this
+      // campaign + user. Falls through to the unchanged new-row path when no
+      // slot matches, the match is ambiguous, or the claim was released
+      // because nothing is publishable.
+      const filled = await fillPlannedSlot({
+        folder,
+        videoId: video.id,
+        storagePath,
+        fileName: file.name,
+        filenameCaption: filenameWithoutExt,
+        needsApproval,
+        status,
+        targetSeeds,
+        now,
+        lastScheduledAt,
+        scheduledTodayCount,
+        occupiedSlotKeys,
+        label,
+      });
+      if (filled) {
+        console.log(
+          `${label} Filled planned slot ${filled.postId} with "${file.name}" → ${filled.scheduledAt.toISOString()} (${status})`,
+        );
+        // Batch bookkeeping for BOTH kept and moved fills (Bugbot, PR #338
+        // round 3): interval-mode allocation chains off lastScheduledAt, so
+        // a filled slot the chain hasn't passed yet must advance it or a
+        // later NEW-ROW file in this same tick computes the SAME
+        // scheduledAt as the just-filled row. Monotonic max — a moved time
+        // can land before rows allocated later in the chain, and rewinding
+        // would re-issue their slots.
+        if (filled.scheduledAt.getTime() > lastScheduledAt.getTime()) {
+          lastScheduledAt = filled.scheduledAt;
+        }
+        // Custom-times mode collides via slot keys, not the chain: the
+        // filled row's slot is taken either way. The vacated previous slot is
+        // deliberately NOT released — the occupied set was seeded from EVERY
+        // post on that minute, so deleting the key could double-book another
+        // post still sitting there (Bugbot, PR #338 round 4). Cost: a truly
+        // vacated minute stays unavailable for the rest of this tick only.
+        occupiedSlotKeys.add(slotKey(filled.scheduledAt));
+        if (filled.moved) {
+          if (
+            startOfDayInstant(filled.scheduledAt, tz).getTime() ===
+              todayStart.getTime() &&
+            filled.previousScheduledAt.getTime() < todayStart.getTime()
+          ) {
+            // Moved from before today into today — it now counts against
+            // the interval-mode daily cap. A row that KEPT its time (or
+            // already sat inside today) was counted by the
+            // scheduledTodayCount query at the top of this poll.
+            scheduledTodayCount++;
+          }
+        }
+        continue;
+      }
+
+      // No open planned slot — create a new row exactly as before.
       // Calculate schedule time
       const scheduleTime = getNextScheduleTime(
         folder.customTimes,
@@ -2787,17 +2890,6 @@ async function processDriveWatchFolder(
         continue;
       }
 
-      // Build caption from filename (without extension)
-      const filenameWithoutExt = file.name.replace(/\.[^/.]+$/, "");
-
-      // Auto Feedback: an auto-imported drive-watch post into a brand-managed
-      // campaign whose brand force-enabled approval is HELD at PENDING_APPROVAL
-      // instead of SCHEDULED — it doesn't publish until the brand approves.
-      // Brand-managed ONLY (postNeedsApproval → isBrandSponsoredCampaign,
-      // tightened vs. the old bare brandId check so community orgs are excluded
-      // and the gate fails closed if brand.orgType is missing).
-      const needsApproval = postNeedsApproval(folder.campaign);
-      const status = needsApproval ? "PENDING_APPROVAL" : "SCHEDULED";
       const post = await prisma.scheduledPost.create({
         data: {
           userId: folder.userId,
@@ -2810,102 +2902,12 @@ async function processDriveWatchFolder(
         },
       });
 
-      // Resolve full account records so we can inspect platform and apply
-      // per-platform defaults from the folder config to each PostTarget.
-      const postToAccounts = await prisma.connectedAccount.findMany({
-        where: { id: { in: folder.postToAccountIds }, disconnectedAt: null },
-        select: { id: true, platform: true, username: true },
-      });
-
-      // Build PostTarget rows with the per-platform settings stored on the
-      // folder. The publish worker guards (lines ~640-657 in this file) throw
-      // for YouTube targets with null youtubePrivacy/youtubeMadeForKids, and
-      // for TikTok targets with null tiktokPrivacyLevel. Skip accounts whose
-      // platform requires settings that haven't been configured yet — better
-      // to log a clear warning than silently create a post that fails to
-      // publish.
-      const postTargetData: Array<{
-        scheduledPostId: string;
-        connectedAccountId: string;
-        status: typeof status;
-        tiktokPrivacyLevel?: string;
-        tiktokAllowComment?: boolean;
-        tiktokAllowDuet?: boolean;
-        tiktokAllowStitch?: boolean;
-        tiktokIsBrandOrganic?: boolean;
-        tiktokIsBrandedContent?: boolean;
-        youtubeTitle?: string;
-        youtubePrivacy?: string;
-        youtubeCategoryId?: string;
-        youtubeMadeForKids?: boolean;
-        igTrialReelType?: string;
-      }> = [];
-
-      // YouTube titles are capped at 100 chars by the Data API (and by the
-      // normal POST /api/posts schema). The watch folder has no per-folder
-      // title default, so mirror the normal path by deriving the title from
-      // the video's filename (without extension), truncated to 100 chars.
-      const youtubeTitle = filenameWithoutExt.slice(0, 100);
-
-      for (const account of postToAccounts) {
-        if (account.platform === "YOUTUBE") {
-          if (!folder.youtubePrivacy || folder.youtubeMadeForKids === null || folder.youtubeMadeForKids === undefined) {
-            console.warn(
-              `${label} Skipping YouTube @${account.username}: folder has no YouTube defaults configured (privacy + made-for-kids required). Configure them in the Drive watch folder settings.`,
-            );
-            continue;
-          }
-          postTargetData.push({
-            scheduledPostId: post.id,
-            connectedAccountId: account.id,
-            status,
-            youtubeTitle,
-            youtubePrivacy: folder.youtubePrivacy,
-            youtubeCategoryId: folder.youtubeCategoryId ?? "24",
-            youtubeMadeForKids: folder.youtubeMadeForKids,
-          });
-        } else if (account.platform === "TIKTOK") {
-          if (!folder.tiktokPrivacyLevel) {
-            console.warn(
-              `${label} Skipping TikTok @${account.username}: folder has no TikTok privacy level configured. Configure it in the Drive watch folder settings.`,
-            );
-            continue;
-          }
-          postTargetData.push({
-            scheduledPostId: post.id,
-            connectedAccountId: account.id,
-            status,
-            tiktokPrivacyLevel: folder.tiktokPrivacyLevel,
-            tiktokAllowComment: folder.tiktokAllowComment,
-            tiktokAllowDuet: folder.tiktokAllowDuet,
-            tiktokAllowStitch: folder.tiktokAllowStitch,
-            tiktokIsBrandOrganic: folder.tiktokIsBrandOrganic,
-            tiktokIsBrandedContent: folder.tiktokIsBrandedContent,
-          });
-        } else if (account.platform === "INSTAGRAM") {
-          // Instagram never blocks publishing (no required settings), but
-          // the folder can carry a Trial Reel default — stamp it onto the
-          // target so the publish dispatch (the `target.igTrialReelType`
-          // read in the publish worker above) sends PFM the
-          // trial_reel_type. Null folder default = normal reel,
-          // byte-identical to the pre-feature target.
-          postTargetData.push({
-            scheduledPostId: post.id,
-            connectedAccountId: account.id,
-            status,
-            ...(folder.igTrialReelType
-              ? { igTrialReelType: folder.igTrialReelType }
-              : {}),
-          });
-        } else {
-          // Facebook and other platforms need no extra fields
-          postTargetData.push({
-            scheduledPostId: post.id,
-            connectedAccountId: account.id,
-            status,
-          });
-        }
-      }
+      // PostTarget rows from the shared per-platform seed builder (the same
+      // seeds the fill path uses), bound to the freshly created post.
+      const postTargetData = targetSeeds.map((seed) => ({
+        ...seed,
+        scheduledPostId: post.id,
+      }));
 
       if (postTargetData.length === 0) {
         // All accounts were skipped (missing platform settings). Deleting the
@@ -2937,48 +2939,15 @@ async function processDriveWatchFolder(
         `${label} Scheduled "${file.name}" → ${scheduleTime.toISOString()} (${status})`
       );
 
-      if (needsApproval) {
-        // Held post: do NOT enqueue a publish job (the brand's approve action
-        // mints the publishJobId + enqueues later). Notify the brand for
-        // DISCORD/SLACK modes (per-creator channel — R1); ON_SITE surfaces in
-        // the on-site queue. notifyApprovalRequest never throws — a held post
-        // stays decidable on-site even if the bot send fails.
-        if (
-          folder.campaign.approvalMode === "DISCORD" ||
-          folder.campaign.approvalMode === "SLACK"
-        ) {
-          const { notifyApprovalRequest } = await import("@/lib/messaging");
-          await notifyApprovalRequest({
-            id: post.id,
-            userId: post.userId,
-            description: post.description,
-            scheduledAt: post.scheduledAt,
-            videoId: post.videoId,
-            status: post.status,
-            campaign: { id: folder.campaign.id, name: folder.campaign.name },
-            user: null,
-          }).catch((err) => {
-            console.error(`${label} notifyApprovalRequest failed (post still held):`, err);
-          });
-        }
-      } else {
-        // Enqueue the publish job directly.
-        const jobId = `post-${post.id}-${Date.now()}`;
-        await prisma.scheduledPost.update({
-          where: { id: post.id },
-          data: { publishJobId: jobId },
-        });
-        const delayMs = Math.max(0, scheduleTime.getTime() - Date.now());
-        await postQueue.add(
-          "publish-post",
-          { scheduledPostId: post.id } satisfies PublishJobData,
-          { delay: delayMs, jobId }
-        );
-        // Parity with the manual / planner / drive-batch scheduling paths: queue
-        // the ~5-min-before warm-up reminder so Drive auto-scheduled posts get
-        // the same nudge instead of silently skipping it.
-        await enqueuePostReminder(post.id, scheduleTime);
-      }
+      // Approval hold vs direct publish enqueue — the SAME dispatch the
+      // slot-fill path uses (extracted so the two ingest paths can't drift).
+      await dispatchDriveImportedPost({
+        post,
+        folder,
+        needsApproval,
+        scheduleTime,
+        label,
+      });
 
       // Track for the next file in this batch.
       lastScheduledAt = scheduleTime;
@@ -3001,6 +2970,459 @@ async function processDriveWatchFolder(
     where: { id: folder.id },
     data: { lastCheckedAt: new Date() },
   });
+}
+
+// ─── Drive ingest helpers (slot fill + shared target/dispatch logic) ─────────
+
+/** PostTarget create data minus the post binding (added at insert time). */
+type DriveTargetSeed = {
+  connectedAccountId: string;
+  status: "PENDING_APPROVAL" | "SCHEDULED";
+  tiktokPrivacyLevel?: string;
+  tiktokAllowComment?: boolean;
+  tiktokAllowDuet?: boolean;
+  tiktokAllowStitch?: boolean;
+  tiktokIsBrandOrganic?: boolean;
+  tiktokIsBrandedContent?: boolean;
+  youtubeTitle?: string;
+  youtubePrivacy?: string;
+  youtubeCategoryId?: string;
+  youtubeMadeForKids?: boolean;
+  igTrialReelType?: string;
+};
+
+/**
+ * Build PostTarget seeds with the per-platform settings stored on the watch
+ * folder. The publish worker guards throw for YouTube targets with null
+ * youtubePrivacy/youtubeMadeForKids, and for TikTok targets with null
+ * tiktokPrivacyLevel — skip accounts whose platform requires settings that
+ * haven't been configured yet (clear warning beats a post that fails to
+ * publish). Shared by the slot-fill and new-row ingest paths.
+ */
+function buildDriveTargetSeeds(
+  folder: DriveWatchFolderWithRelations,
+  accounts: Array<{ id: string; platform: string; username: string }>,
+  status: "PENDING_APPROVAL" | "SCHEDULED",
+  youtubeTitle: string,
+  label: string,
+): DriveTargetSeed[] {
+  const seeds: DriveTargetSeed[] = [];
+  for (const account of accounts) {
+    if (account.platform === "YOUTUBE") {
+      if (!folder.youtubePrivacy || folder.youtubeMadeForKids === null || folder.youtubeMadeForKids === undefined) {
+        console.warn(
+          `${label} Skipping YouTube @${account.username}: folder has no YouTube defaults configured (privacy + made-for-kids required). Configure them in the Drive watch folder settings.`,
+        );
+        continue;
+      }
+      seeds.push({
+        connectedAccountId: account.id,
+        status,
+        youtubeTitle,
+        youtubePrivacy: folder.youtubePrivacy,
+        youtubeCategoryId: folder.youtubeCategoryId ?? "24",
+        youtubeMadeForKids: folder.youtubeMadeForKids,
+      });
+    } else if (account.platform === "TIKTOK") {
+      if (!folder.tiktokPrivacyLevel) {
+        console.warn(
+          `${label} Skipping TikTok @${account.username}: folder has no TikTok privacy level configured. Configure it in the Drive watch folder settings.`,
+        );
+        continue;
+      }
+      seeds.push({
+        connectedAccountId: account.id,
+        status,
+        tiktokPrivacyLevel: folder.tiktokPrivacyLevel,
+        tiktokAllowComment: folder.tiktokAllowComment,
+        tiktokAllowDuet: folder.tiktokAllowDuet,
+        tiktokAllowStitch: folder.tiktokAllowStitch,
+        tiktokIsBrandOrganic: folder.tiktokIsBrandOrganic,
+        tiktokIsBrandedContent: folder.tiktokIsBrandedContent,
+      });
+    } else if (account.platform === "INSTAGRAM") {
+      // Instagram never blocks publishing (no required settings), but
+      // the folder can carry a Trial Reel default — stamp it onto the
+      // target so the publish dispatch (the `target.igTrialReelType`
+      // read in the publish worker above) sends PFM the
+      // trial_reel_type. Null folder default = normal reel,
+      // byte-identical to the pre-feature target.
+      seeds.push({
+        connectedAccountId: account.id,
+        status,
+        ...(folder.igTrialReelType
+          ? { igTrialReelType: folder.igTrialReelType }
+          : {}),
+      });
+    } else {
+      // Facebook and other platforms need no extra fields
+      seeds.push({
+        connectedAccountId: account.id,
+        status,
+      });
+    }
+  }
+  return seeds;
+}
+
+/**
+ * Prisma-backed store for the slot-fill claim. The arg shapes are built (and
+ * unit-tested) in lib/drive/slot-fill.ts; the updateMany `videoId: null`
+ * guard is what makes two concurrent ingest ticks unable to double-fill one
+ * slot — the loser sees count 0 and moves on.
+ */
+const driveSlotFillStore: SlotFillStore = {
+  // The select literal is restated inline (instead of `args.select`) so
+  // Prisma's generic inference narrows the payload to the candidate shape;
+  // it is the same shape openSlotQueryArgs pins (and tests assert).
+  findOpenSlots: (args) =>
+    prisma.scheduledPost.findMany({
+      where: args.where,
+      orderBy: args.orderBy,
+      select: {
+        id: true,
+        description: true,
+        hashtags: true,
+        scheduledAt: true,
+        targets: { select: { id: true } },
+      },
+      take: args.take,
+      skip: args.skip,
+    }),
+  claimSlot: (args) => prisma.scheduledPost.updateMany(args),
+};
+
+/**
+ * "Drive fills your plan": atomically claim the open planned slot whose
+ * caption MATCHES the Drive file's title (videoless SCHEDULED row, same
+ * campaign + user, today-or-future with a small grace window) and attach the
+ * freshly ingested video to it. Matching: normalized exact caption equality
+ * first, else a single normalized prefix match; ambiguous or no match means
+ * no fill (lib/drive/slot-fill.ts).
+ *
+ *   - The row's own caption/scheduledFor/targets win when present; the Drive
+ *     filename caption and the folder's accounts are fallbacks only.
+ *   - A just-passed time (inside the grace window) moves to the Drive
+ *     scheduler's next slot time.
+ *   - Approval/auto-approve flows through the SAME dispatch as the new-row
+ *     ingest (dispatchDriveImportedPost).
+ *
+ * Returns null when no slot matches (caller creates a new row exactly as
+ * before) or when the claim had to be released because neither the row nor
+ * the folder produced a publishable target.
+ */
+async function fillPlannedSlot(args: {
+  folder: DriveWatchFolderWithRelations;
+  videoId: string;
+  /** Storage path of the just-uploaded video (freed if the fill rolls back). */
+  storagePath: string;
+  /** Raw Drive file name (with extension) — the matching key. */
+  fileName: string;
+  filenameCaption: string;
+  needsApproval: boolean;
+  status: "PENDING_APPROVAL" | "SCHEDULED";
+  targetSeeds: DriveTargetSeed[];
+  now: Date;
+  lastScheduledAt: Date;
+  scheduledTodayCount: number;
+  occupiedSlotKeys: ReadonlySet<number>;
+  label: string;
+}): Promise<{
+  postId: string;
+  scheduledAt: Date;
+  moved: boolean;
+  previousScheduledAt: Date;
+} | null> {
+  const { folder, label } = args;
+
+  const claimed = await claimMatchingOpenSlot(driveSlotFillStore, {
+    campaignId: folder.campaignId,
+    userId: folder.userId,
+    videoId: args.videoId,
+    fileName: args.fileName,
+    now: args.now,
+  });
+  if (!claimed) return null;
+
+  const hasOwnTargets = claimed.targets.length > 0;
+
+  // EVERYTHING after the claim is compensated: the claim already persisted
+  // videoId + filledFromDriveAt, and the video row carries the driveFileId
+  // import marker — if any later step throws and we just bailed, the row
+  // would sit filled-but-undispatched forever while the Drive file is
+  // treated as imported and never retried. On ANY post-claim failure, roll
+  // back to the pre-claim state and rethrow (the per-file catch in
+  // processDriveWatchFolder keeps the sweep fail-soft).
+  try {
+    if (!hasOwnTargets && args.targetSeeds.length === 0) {
+      // Neither the row nor the folder config yields a publishable target.
+      // Release the claim untouched so the new-row path runs and its existing
+      // empty-targets cleanup deletes the Video (clearing the dedup marker for
+      // a retry once the folder's platform defaults are configured).
+      const released = await prisma.scheduledPost.updateMany({
+        where: { id: claimed.id, videoId: args.videoId },
+        data: { videoId: null, filledFromDriveAt: null },
+      });
+      if (released.count !== 1) {
+        // The row no longer holds our video (external mutation mid-flight) —
+        // the video's linkage is unknown, so the new-row fallback must NOT
+        // run: its empty-target cleanup deletes the Video, and the
+        // post→video cascade would take down whichever planned row still
+        // references it (Bugbot, PR #338). Throw instead: the rollback below
+        // no-ops on the same count-0 guard and the per-file catch skips the
+        // file, leaving the import marker for the next sweep to re-evaluate.
+        throw new Error(
+          `release of planned row ${claimed.id} matched ${released.count} row(s) — skipping the new-row fallback to protect the video linkage`,
+        );
+      }
+      return null;
+    }
+
+    // Keep the row's planned time when still in the future; a just-passed time
+    // (inside the grace window) moves to the Drive scheduler's next slot.
+    let scheduledAt = claimed.scheduledAt;
+    let moved = false;
+    if (resolveFillSchedule(claimed.scheduledAt, args.now) === "move") {
+      const next = getNextScheduleTime(
+        folder.customTimes,
+        folder.scheduleInterval,
+        folder.scheduleStartTime,
+        args.lastScheduledAt,
+        folder.campaign.dailyVideos,
+        args.scheduledTodayCount,
+        folder.timezone,
+        args.now,
+        args.occupiedSlotKeys,
+      );
+      if (next) {
+        scheduledAt = next;
+        moved = true;
+      } else {
+        // Effectively unreachable (see getNextScheduleTime); keep the row's
+        // own time rather than dropping the fill — the publish job then runs
+        // as soon as the queue picks it up.
+        console.warn(
+          `${label} Could not compute a new slot time for just-passed planned slot ${claimed.id} — keeping its original time`,
+        );
+      }
+    }
+
+    // Guarded write — id alone is NOT enough: the creator can cancel the
+    // planned row between our atomic claim and this update, and an
+    // unguarded write would resurrect the cancelled row and publish it
+    // (Bugbot, PR #338 round 4). Only a row still in the claim-time status
+    // and still holding our video may proceed; anything else throws into
+    // the rollback (whose own status guard refuses to resurrect a cancel).
+    const rowWrite = await prisma.scheduledPost.updateMany({
+      where: { id: claimed.id, videoId: args.videoId, status: "SCHEDULED" },
+      data: {
+        // Row caption wins; Drive filename only fills an empty caption.
+        description: resolveFillCaption(claimed.description, args.filenameCaption),
+        // Row hashtags win; campaign defaults are the fallback (new-row parity).
+        hashtags: resolveFillHashtags(
+          claimed.hashtags,
+          folder.campaign.defaultHashtags,
+        ),
+        status: args.status,
+        ...(moved ? { scheduledAt } : {}),
+      },
+    });
+    if (rowWrite.count !== 1) {
+      throw new Error(
+        `planned row ${claimed.id} changed under the fill (cancelled or re-pointed) — aborting before dispatch`,
+      );
+    }
+    const updated = await prisma.scheduledPost.findUnique({
+      where: { id: claimed.id },
+    });
+    if (!updated) {
+      throw new Error(
+        `planned row ${claimed.id} disappeared after the fill write`,
+      );
+    }
+
+    if (hasOwnTargets) {
+      // The row's own targets win — just align their status with the fill so
+      // the publish worker's per-target claim sees a consistent state.
+      await prisma.postTarget.updateMany({
+        where: { scheduledPostId: claimed.id },
+        data: { status: args.status },
+      });
+    } else {
+      await prisma.postTarget.createMany({
+        data: args.targetSeeds.map((seed) => ({
+          ...seed,
+          scheduledPostId: claimed.id,
+        })),
+      });
+    }
+
+    await dispatchDriveImportedPost({
+      post: updated,
+      folder,
+      needsApproval: args.needsApproval,
+      scheduleTime: scheduledAt,
+      label,
+    });
+
+    return {
+      postId: claimed.id,
+      scheduledAt,
+      moved,
+      previousScheduledAt: claimed.scheduledAt,
+    };
+  } catch (err) {
+    console.error(
+      `${label} Slot fill for planned row ${claimed.id} failed AFTER the claim (file "${args.fileName}") — rolling back so the row stays claimable and the Drive file is retried:`,
+      err,
+    );
+    await rollbackDriveSlotFill({
+      claimed,
+      videoId: args.videoId,
+      storagePath: args.storagePath,
+      hasOwnTargets,
+      label,
+    });
+    // Rethrow (NOT return null): the video row is gone after the rollback,
+    // so falling through to the new-row path would create a post pointing at
+    // a deleted video. The per-file catch logs and moves on to the next file.
+    throw err;
+  }
+}
+
+/**
+ * Compensating rollback for a slot fill that failed after the atomic claim.
+ *
+ *   1. Atomically restore the planned row to its pre-claim snapshot
+ *      (rollbackSlotClaimArgs), guarded on `videoId = ours` so a row that was
+ *      legitimately mutated underneath us is NEVER clobbered (count 0 → leave
+ *      everything alone and log).
+ *   2. Put the row's targets back: seeds we created are deleted; the row's
+ *      own targets return to SCHEDULED (the only status an open planned row's
+ *      targets can hold — user writes are restricted to SCHEDULED, and the
+ *      fill is what moved them).
+ *   3. Clear the import marker so the next 2-min sweep retries the file:
+ *      free the just-uploaded storage object, then delete the Video row
+ *      (which carries the driveFileId dedup marker). This runs ONLY after the
+ *      row release succeeded — Video deletion cascades onto ScheduledPost
+ *      rows that still reference it, so deleting first could destroy the
+ *      planner row.
+ *
+ * Never throws: a rollback failure is logged loudly (the row/file then need
+ * manual attention) but must not mask the original error or kill the sweep.
+ */
+async function rollbackDriveSlotFill(args: {
+  claimed: SlotCandidate;
+  videoId: string;
+  storagePath: string;
+  hasOwnTargets: boolean;
+  label: string;
+}): Promise<void> {
+  const { claimed, label } = args;
+  try {
+    const released = await prisma.scheduledPost.updateMany(
+      rollbackSlotClaimArgs({ slot: claimed, videoId: args.videoId }),
+    );
+    if (released.count !== 1) {
+      console.error(
+        `${label} Slot-fill rollback for planned row ${claimed.id} matched no row — it no longer holds video ${args.videoId} (concurrent mutation). Leaving the row, targets and import marker untouched.`,
+      );
+      return;
+    }
+
+    if (args.hasOwnTargets) {
+      await prisma.postTarget.updateMany({
+        where: { scheduledPostId: claimed.id },
+        data: { status: "SCHEDULED" },
+      });
+    } else {
+      await prisma.postTarget.deleteMany({
+        where: { scheduledPostId: claimed.id },
+      });
+    }
+
+    // Marker clear AFTER the row release (cascade safety — see doc above).
+    await deleteStorageObject(args.storagePath).catch((e) =>
+      console.warn(
+        `${label} Rollback could not delete storage object ${args.storagePath} (continuing):`,
+        e,
+      ),
+    );
+    await prisma.video.delete({ where: { id: args.videoId } });
+
+    console.warn(
+      `${label} ROLLED BACK slot fill on planned row ${claimed.id}: row is claimable again and the Drive file's import marker was cleared — it will be retried next sweep.`,
+    );
+  } catch (rollbackErr) {
+    console.error(
+      `${label} Slot-fill ROLLBACK FAILED for planned row ${claimed.id} / video ${args.videoId} — the row or import marker may need manual attention (the Drive file will NOT retry automatically):`,
+      rollbackErr,
+    );
+  }
+}
+
+/**
+ * Shared tail of the Drive ingest (both the slot-fill and new-row paths):
+ * a held post notifies the brand (DISCORD/SLACK modes) and gets NO publish
+ * job — the brand's approve action mints the publishJobId + enqueues later;
+ * ON_SITE surfaces in the on-site queue. An auto-approved post gets the
+ * publish job + the ~5-min-before warm-up reminder, matching the manual /
+ * planner / drive-batch scheduling paths.
+ */
+async function dispatchDriveImportedPost(args: {
+  post: {
+    id: string;
+    userId: string;
+    description: string;
+    scheduledAt: Date;
+    videoId: string | null;
+    status: string;
+  };
+  folder: DriveWatchFolderWithRelations;
+  needsApproval: boolean;
+  scheduleTime: Date;
+  label: string;
+}): Promise<void> {
+  const { post, folder, needsApproval, scheduleTime, label } = args;
+  if (needsApproval) {
+    // notifyApprovalRequest never throws — a held post stays decidable
+    // on-site even if the bot send fails.
+    if (
+      folder.campaign.approvalMode === "DISCORD" ||
+      folder.campaign.approvalMode === "SLACK"
+    ) {
+      const { notifyApprovalRequest } = await import("@/lib/messaging");
+      await notifyApprovalRequest({
+        id: post.id,
+        userId: post.userId,
+        description: post.description,
+        scheduledAt: post.scheduledAt,
+        videoId: post.videoId,
+        status: post.status,
+        campaign: { id: folder.campaign.id, name: folder.campaign.name },
+        user: null,
+      }).catch((err) => {
+        console.error(`${label} notifyApprovalRequest failed (post still held):`, err);
+      });
+    }
+  } else {
+    // Enqueue the publish job directly.
+    const jobId = `post-${post.id}-${Date.now()}`;
+    await prisma.scheduledPost.update({
+      where: { id: post.id },
+      data: { publishJobId: jobId },
+    });
+    const delayMs = Math.max(0, scheduleTime.getTime() - Date.now());
+    await postQueue.add(
+      "publish-post",
+      { scheduledPostId: post.id } satisfies PublishJobData,
+      { delay: delayMs, jobId }
+    );
+    // Parity with the manual / planner / drive-batch scheduling paths: queue
+    // the ~5-min-before warm-up reminder so Drive auto-scheduled posts get
+    // the same nudge instead of silently skipping it.
+    await enqueuePostReminder(post.id, scheduleTime);
+  }
 }
 
 driveWatchWorker.on("completed", (job) => {

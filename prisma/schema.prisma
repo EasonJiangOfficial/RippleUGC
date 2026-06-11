@@ -595,6 +595,14 @@ model ScheduledPost {
   transcript    String?   @db.Text
   transcribedAt DateTime?
 
+  // ─── Drive fills your plan ────────────────────────────────────────────────
+  // Set when the Drive watch-folder ingest attached its video to an existing
+  // planned (videoless) row instead of creating a new one. Drives the
+  // planner's "Filled from Drive" marker. Null = not Drive-filled (manual
+  // upload, or a Drive import that created its own row). The fill claim
+  // (worker) writes it atomically together with videoId.
+  filledFromDriveAt DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

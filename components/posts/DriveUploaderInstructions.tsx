@@ -1,0 +1,31 @@
+import { Info, ShieldAlert } from "lucide-react";
+
+/**
+ * Setup copy for the Google Drive auto uploader (watch folder). Rendered in
+ * the Drive Auto-Post setup card and the "How it works" modal on
+ * app/posts/create. Owner-mandated copy — keep verbatim, and keep it free of
+ * em/en dashes (user-facing copy rule).
+ */
+
+/** How a Drive file gets matched to a planned post (lib/drive/slot-fill.ts). */
+export const DRIVE_MATCH_RULE_COPY =
+  "Name your video file to match the caption of the planned post you want it to fill. Files that do not match a planned post are scheduled as new posts.";
+
+/** The Google OAuth consent screen warning for unverified apps. */
+export const DRIVE_CONSENT_NOTE_COPY =
+  "If Google shows a screen saying the app is not verified or approved, click Advanced, then Continue to proceed. This is expected.";
+
+export function DriveUploaderInstructions() {
+  return (
+    <div className="space-y-2" data-testid="drive-uploader-instructions">
+      <div className="flex items-start gap-2 p-3 rounded-xl bg-blue-600/5 border border-blue-600/10 text-xs text-themed-dim leading-relaxed">
+        <Info className="w-3.5 h-3.5 mt-0.5 flex-shrink-0 text-blue-400" />
+        <p>{DRIVE_MATCH_RULE_COPY}</p>
+      </div>
+      <div className="flex items-start gap-2 p-3 rounded-xl bg-amber-500/5 border border-amber-500/10 text-xs text-themed-dim leading-relaxed">
+        <ShieldAlert className="w-3.5 h-3.5 mt-0.5 flex-shrink-0 text-amber-400" />
+        <p>{DRIVE_CONSENT_NOTE_COPY}</p>
+      </div>
+    </div>
+  );
+}

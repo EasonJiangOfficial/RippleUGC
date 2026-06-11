@@ -40,7 +40,9 @@ import {
   ExternalLink,
   RotateCcw,
   Plus,
+  Info,
 } from "lucide-react";
+import { CAPTION_DRIVE_MATCH_HINT } from "@/lib/planner/drive-fill";
 import { useRouter } from "next/navigation";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import {
@@ -113,6 +115,29 @@ interface CampaignOption {
    * brand campaign (both postable).
    */
   brand?: { orgType?: "BRAND" | "COMMUNITY" | null } | null;
+}
+
+/**
+ * Small info icon next to the Caption label: tells Drive auto-uploader users
+ * that naming a video file to match this caption fills this planned post
+ * (TITLE-to-CAPTION matching in the Drive ingest). Tooltip shows on hover AND
+ * keyboard focus; the title/aria-label cover assistive tech.
+ */
+function CaptionDriveHint() {
+  return (
+    <span
+      tabIndex={0}
+      data-testid="caption-drive-hint"
+      className="relative group inline-flex items-center text-themed-dim hover:text-themed focus:text-themed outline-none cursor-help"
+      title={CAPTION_DRIVE_MATCH_HINT}
+      aria-label={CAPTION_DRIVE_MATCH_HINT}
+    >
+      <Info className="w-3 h-3" />
+      <span className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-64 p-2.5 rounded-lg bg-gray-900 text-white text-[11px] leading-relaxed opacity-0 group-hover:opacity-100 group-focus:opacity-100 pointer-events-none transition-opacity z-30 shadow-lg">
+        {CAPTION_DRIVE_MATCH_HINT}
+      </span>
+    </span>
+  );
 }
 
 // The reference-video picker (inspiration grid + paste-a-link) is heavy and
@@ -1835,7 +1860,10 @@ export function PlannerSlideout({
         {/* Caption */}
         <div>
           <div className="flex items-center justify-between mb-1.5">
-            <label className="text-xs font-medium text-themed-dim">Caption</label>
+            <label className="flex items-center gap-1.5 text-xs font-medium text-themed-dim">
+              Caption
+              <CaptionDriveHint />
+            </label>
             {canEdit && !isEditingCaption && (
               <button
                 onClick={() => {
@@ -2647,8 +2675,9 @@ export function PlannerSlideout({
 
         {/* Caption — posted to platforms */}
         <div>
-          <label className="block text-sm font-medium text-themed-muted mb-2">
+          <label className="flex items-center gap-1.5 text-sm font-medium text-themed-muted mb-2">
             Caption
+            <CaptionDriveHint />
           </label>
           <p className="text-[11px] text-themed-dim mb-2">
             This will be posted as the caption on Instagram, TikTok &amp; YouTube

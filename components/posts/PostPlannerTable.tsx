@@ -55,6 +55,7 @@ import {
   X,
   GripVertical,
   Clock,
+  HardDriveDownload,
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import { GlassCard } from "@/components/ui/GlassCard";
@@ -139,6 +140,15 @@ import {
   placeholderScheduledAt,
 } from "@/lib/planner/placeholder-rows";
 import { deleteActionFor } from "@/lib/planner/delete-decision";
+import {
+  AWAITING_VIDEO_LABEL,
+  ATTACH_VIDEO_LABEL,
+  FILLED_FROM_DRIVE_LABEL,
+  awaitingVideoHint,
+  campaignIdsWithActiveDriveFolder,
+  isAwaitingVideo,
+  isFilledFromDrive,
+} from "@/lib/planner/drive-fill";
 import { VideoThumbnail } from "./VideoThumbnail";
 
 export interface PostPlannerTableProps {
@@ -165,6 +175,12 @@ interface ApiCampaign {
    * data always carries the value.
    */
   dailyVideos?: number;
+  /**
+   * "Drive fills your plan": GET /api/campaigns returns the campaign's
+   * watch-folder flag (boolean only). An ACTIVE folder switches the
+   * "Awaiting video" chip's tooltip to the auto-fill hint.
+   */
+  driveWatchFolder?: { isActive: boolean } | null;
 }
 
 interface ApiTarget {
@@ -191,6 +207,12 @@ interface ApiPost {
    * fractional-indexing midpoint between adjacent rows.
    */
   sortOrder?: number;
+  /**
+   * "Drive fills your plan": set when the Drive watch-folder ingest attached
+   * its video to this previously videoless planned row. Drives the small
+   * "Filled from Drive" marker.
+   */
+  filledFromDriveAt?: string | null;
 }
 
 function PlatformGlyph({ platform }: { platform: string }) {
@@ -493,6 +515,16 @@ export function PostPlannerTable({
   const sections = useMemo(
     () => buildSections(filtered, query),
     [filtered, query],
+  );
+
+  /**
+   * "Drive fills your plan": campaign ids with an ACTIVE Drive watch folder.
+   * Rows in these campaigns get the auto-fill hint on their "Awaiting video"
+   * chip (the worker fills their open slots from new Drive uploads).
+   */
+  const driveFolderCampaignIds = useMemo(
+    () => campaignIdsWithActiveDriveFolder(campaigns),
+    [campaigns],
   );
 
   const handleTogglePhase = useCallback((phase: CreativePhase) => {
@@ -1670,6 +1702,7 @@ export function PostPlannerTable({
                     onToggleShowAll={() =>
                       handleToggleShowAll(phaseGroup.phase, brand.key)
                     }
+                    driveFolderCampaignIds={driveFolderCampaignIds}
                   />
                 ))}
                 <EmptyStatusRow
@@ -1891,6 +1924,8 @@ interface BrandTableProps {
   isShowAll: boolean;
   /** FIX 3 — toggle the "Show all" expansion for this brand. */
   onToggleShowAll: () => void;
+  /** Campaign ids with an ACTIVE Drive watch folder (auto-fill hint). */
+  driveFolderCampaignIds: ReadonlySet<string>;
 }
 
 function BrandTable({
@@ -1907,6 +1942,7 @@ function BrandTable({
   onDeleteRequest,
   isShowAll: isShowAllProp,
   onToggleShowAll,
+  driveFolderCampaignIds,
 }: BrandTableProps) {
   // `phase` is now forwarded into onNewInBrand so + Add inside a non-default
   // section creates the draft directly under that phase.
@@ -2015,6 +2051,10 @@ function BrandTable({
                     brandColor={brand.color}
                     isPlaceholder={isPlaceholderRow(post.id)}
                     onDeleteRequest={() => onDeleteRequest(post as ApiPost)}
+                    hasActiveDriveFolder={Boolean(
+                      post.campaignId &&
+                        driveFolderCampaignIds.has(post.campaignId),
+                    )}
                   />
                 ));
               })()}
@@ -2087,6 +2127,12 @@ interface RowProps {
   readonly isPlaceholder?: boolean;
   /** FIX 2 — request delete via the row-level X icon. */
   readonly onDeleteRequest: () => void;
+  /**
+   * "Drive fills your plan": true when the row's campaign has an ACTIVE
+   * Drive watch folder, so the "Awaiting video" chip can explain that the
+   * slot fills automatically from Drive.
+   */
+  readonly hasActiveDriveFolder: boolean;
 }
 
 /**
@@ -2152,6 +2198,7 @@ function Row({
   brandColor,
   isPlaceholder,
   onDeleteRequest,
+  hasActiveDriveFolder,
   dragAttrs,
   dragListeners,
   isDragging,
@@ -2163,6 +2210,10 @@ function Row({
   const views = totalViewsForPost(post as PlannerPost);
   const thumb = post.video?.thumbnailUrl ?? null;
   const isPublished = status === "PUBLISHED" || status === "PARTIALLY_PUBLISHED";
+  // "Drive fills your plan" row states. Placeholders are synthetic (not
+  // ScheduledPost rows) so they never show the chip/marker.
+  const awaitingVideo = !isPlaceholder && isAwaitingVideo(post);
+  const filledFromDrive = !isPlaceholder && isFilledFromDrive(post);
   // FIX 2 — X icon visibility delegated to the pure decision helper so
   // the rule stays consistent with handleRowDeleteRequest's branching.
   const showDelete =
@@ -2275,6 +2326,36 @@ function Row({
         >
           {isPlaceholder ? "Click to fill slot" : firstLine(post.description)}
         </button>
+        {/* Manual attach for an awaiting row — opens the existing slideout
+            upload flow for this post (no new uploader). */}
+        {awaitingVideo && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onClick();
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") e.stopPropagation();
+            }}
+            className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-blue-600 dark:text-blue-400 hover:underline focus:outline-none focus-visible:underline"
+          >
+            <Plus className="w-3 h-3" aria-hidden="true" />
+            {ATTACH_VIDEO_LABEL}
+          </button>
+        )}
+        {/* Provenance marker: this row's video came from the Drive ingest
+            filling a planned slot. */}
+        {filledFromDrive && (
+          <span
+            className="mt-0.5 inline-flex items-center gap-1 text-[10px] text-themed-dim"
+            title="This video was added automatically from your Drive folder"
+            data-testid="filled-from-drive-marker"
+          >
+            <HardDriveDownload className="w-3 h-3" aria-hidden="true" />
+            {FILLED_FROM_DRIVE_LABEL}
+          </span>
+        )}
       </div>
 
       <div
@@ -2313,6 +2394,18 @@ function Row({
         >
           <Clock className="w-3 h-3" aria-hidden="true" />
           {PENDING_APPROVAL_LABEL}
+        </div>
+      ) : awaitingVideo ? (
+        // "Drive fills your plan": a real planned row with no video yet. The
+        // tooltip explains how it fills (auto from Drive when the campaign
+        // has an active watch folder, else manual attach).
+        <div
+          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium bg-sky-500/10 text-sky-700 dark:text-sky-300 w-fit"
+          title={awaitingVideoHint(hasActiveDriveFolder)}
+          data-testid="awaiting-video-chip"
+        >
+          <VideoIcon className="w-3 h-3" aria-hidden="true" />
+          {AWAITING_VIDEO_LABEL}
         </div>
       ) : (
         <div />
