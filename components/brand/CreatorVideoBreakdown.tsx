@@ -425,30 +425,35 @@ export function CreatorVideoBreakdown({
       const postId = video.platforms[0]?.postId;
       if (!postId || !data) return;
       const snapshot = data;
-      const nextAmount = override ?? video.attributedTotal;
-      setData((prev) => {
-        if (!prev) return prev;
-        const delta =
-          override === null ? 0 : override - video.attributedTotal;
-        return {
-          ...prev,
-          totalEarnings: Math.max(
-            0,
-            roundDisplayCents(prev.totalEarnings + delta),
-          ),
-          videos: prev.videos.map((v) =>
-            v.earningId === video.earningId
-              ? {
-                  ...v,
-                  hasOverride: override !== null,
-                  totalPay: nextAmount,
-                  attributedTotal: nextAmount,
-                  attributedBonus: override === null ? v.attributedBonus : 0,
-                }
-              : v,
-          ),
-        };
-      });
+      // SET is optimistic (the target amount is known). CLEAR is NOT: the
+      // standard rate is only known server-side (bonus re-attribution), so
+      // pretending the old override is the new value showed "standard rate"
+      // with custom money (Bugbot). On clear the row just goes busy until
+      // the reconcile reload lands the canonical numbers.
+      if (override !== null) {
+        setData((prev) => {
+          if (!prev) return prev;
+          const delta = override - video.attributedTotal;
+          return {
+            ...prev,
+            totalEarnings: Math.max(
+              0,
+              roundDisplayCents(prev.totalEarnings + delta),
+            ),
+            videos: prev.videos.map((v) =>
+              v.earningId === video.earningId
+                ? {
+                    ...v,
+                    hasOverride: true,
+                    totalPay: override,
+                    attributedTotal: override,
+                    attributedBonus: 0,
+                  }
+                : v,
+            ),
+          };
+        });
+      }
       setBusyId(video.earningId);
       inFlightMutation.current += 1;
       try {
@@ -589,10 +594,12 @@ export function CreatorVideoBreakdown({
     );
   }
 
+  // Server order is postedAt desc; BOTH toggle modes sort explicitly so the
+  // labels never lie (Bugbot: "Top earning" used to keep the API order).
   const orderedVideos =
     sortBy === "views"
       ? [...data.videos].sort((a, b) => b.views - a.views)
-      : data.videos;
+      : [...data.videos].sort((a, b) => b.attributedTotal - a.attributedTotal);
   const visibleVideos = orderedVideos.slice(0, visibleCount);
   const hiddenCount = orderedVideos.length - visibleVideos.length;
   // Member visibility: rows exist but NONE on the brand campaign yet — the

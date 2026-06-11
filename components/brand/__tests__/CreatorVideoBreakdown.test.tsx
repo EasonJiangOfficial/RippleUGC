@@ -267,6 +267,92 @@ describe("CreatorVideoBreakdown — sort toggle", () => {
   });
 });
 
+describe("CreatorVideoBreakdown — finding regressions", () => {
+  it("Top earning sorts by attributed pay, not the API order", async () => {
+    // API order is postedAt desc: low-pay row first. "Top earning" must
+    // re-rank by pay.
+    installFetch([
+      video({ earningId: "e-low", views: 50, attributedTotal: 5 }),
+      video({ earningId: "e-high", views: 10, attributedTotal: 80 }),
+    ]);
+    render(<CreatorVideoBreakdown creatorId={CREATOR_ID} />);
+    await screen.findByRole("group", { name: /sort videos/i });
+    const moneyRows = () =>
+      screen
+        .getAllByRole("row")
+        .filter(
+          (r) =>
+            r.textContent?.includes("$80.00") ||
+            r.textContent?.includes("$5.00"),
+        )
+        .map((r) => (r.textContent?.includes("$80.00") ? "high" : "low"));
+    expect(moneyRows()).toEqual(["high", "low"]);
+  });
+
+  it("clearing an override never shows standard-rate with custom money", async () => {
+    // The standard amount is unknown client-side; on clear the row must keep
+    // its current (override) money + busy state until the reconcile reload,
+    // never an optimistic hasOverride=false with the stale custom amount.
+    let resolveReload: ((r: Response) => void) | undefined;
+    let patched = false;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (method === "GET" && url === VIDEOS_URL) {
+        if (!patched) {
+          return new Response(
+            JSON.stringify(
+              breakdownPayload(
+                [video({ hasOverride: true, attributedTotal: 99, totalPay: 99 })],
+                99,
+              ),
+            ),
+            { status: 200 },
+          );
+        }
+        // Post-clear canonical numbers arrive only when we release them.
+        return new Promise<Response>((res) => {
+          resolveReload = res;
+        });
+      }
+      if (method === "PATCH" && /\/override$/.test(url)) {
+        patched = true;
+        return new Response(JSON.stringify({ success: true }), { status: 200 });
+      }
+      return new Response("{}", { status: 500 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<CreatorVideoBreakdown creatorId={CREATOR_ID} />);
+    const reset = await screen.findByRole("button", {
+      name: /reset to standard/i,
+    });
+    fireEvent.click(reset);
+
+    // Mid-flight: the custom badge has NOT optimistically vanished while the
+    // money still shows the override.
+    await waitFor(() => expect(patched).toBe(true));
+    expect(screen.getAllByText("$99.00").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Custom").length).toBeGreaterThan(0);
+
+    resolveReload!(
+      new Response(
+        JSON.stringify(
+          breakdownPayload(
+            [video({ hasOverride: false, attributedTotal: 25, totalPay: 25 })],
+            25,
+          ),
+        ),
+        { status: 200 },
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByText("$25.00").length).toBeGreaterThan(0),
+    );
+    expect(screen.queryByText("Custom")).not.toBeInTheDocument();
+  });
+});
+
 describe("CreatorVideoBreakdown — reload race guard", () => {
   it("defers a refreshToken reload while an irrelevant request is in flight", async () => {
     // Regression (Bugbot): a matching-panel refreshToken reload landing while
