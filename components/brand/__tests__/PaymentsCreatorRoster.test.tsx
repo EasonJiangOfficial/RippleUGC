@@ -1,0 +1,559 @@
+// @vitest-environment jsdom
+/**
+ * Component tests for PaymentsCreatorRoster — the payments-page creator
+ * roster: every program creator as a collapsible row scoped to one selected
+ * pay cycle, expanding into the SHARED ManualMatchPanel (inline variant)
+ * with the cycle's postedAt window.
+ *
+ * Covers:
+ *  - one row per creator from GET /api/brand/pay-cycles/[id]/roster with the
+ *    cycle payout total, handle chips, and payout status badge;
+ *  - LAZY loading: no matching/videos fetch happens until a row is expanded;
+ *    expanding fetches the brand matching family WINDOWED to the selected
+ *    cycle (start/end on every list + the earnings URL);
+ *  - cycle switching: refetches the roster AND refreshes the expanded row's
+ *    panel to the NEW cycle window; frozen cycles show the locked copy and
+ *    the frozen entry totals;
+ *  - the #333 wiring stays intact inside the embedded panel: per-post
+ *    unmatch DELETEs to the brand removeLink URL, Mark Irrelevant POSTs to
+ *    the brand irrelevant URL (and the roster silently refetches after);
+ *  - empty states: no cycles → renders nothing; no creators → empty copy.
+ *
+ * framer-motion is mocked to CACHED plain elements (a fresh component
+ * identity per render would remount the subtree); useImpersonation and
+ * useToast are mocked module-level (the real ones need app-shell providers).
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+
+const state = vi.hoisted(() => ({
+  readOnly: false,
+  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
+}));
+
+vi.mock("framer-motion", () => {
+  const React = require("react");
+  const cache = new Map<string, unknown>();
+  const passthrough = (tag: string) => {
+    if (!cache.has(tag)) {
+      cache.set(
+        tag,
+        React.forwardRef((props: Record<string, unknown>, ref: unknown) => {
+          const {
+            initial,
+            animate,
+            exit,
+            transition,
+            whileTap,
+            whileHover,
+            layout,
+            ...rest
+          } = props;
+          return React.createElement(tag, { ...rest, ref });
+        }),
+      );
+    }
+    return cache.get(tag);
+  };
+  return {
+    AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
+    motion: new Proxy({}, { get: (_t, tag: string) => passthrough(String(tag)) }),
+  };
+});
+
+vi.mock("@/components/ImpersonationBanner", () => ({
+  useImpersonation: () => ({ readOnly: state.readOnly, viewingName: null }),
+}));
+
+vi.mock("@/lib/toast-context", () => ({
+  useToast: () => state.toast,
+}));
+
+import { PaymentsCreatorRoster } from "@/components/brand/PaymentsCreatorRoster";
+
+const OPEN_START = "2026-05-01T00:00:00.000Z";
+const OPEN_END = "2026-06-01T00:00:00.000Z";
+const CLOSED_START = "2026-04-01T00:00:00.000Z";
+const CLOSED_END = "2026-05-01T00:00:00.000Z";
+
+const CYCLES = [
+  {
+    id: "cycle-open",
+    status: "OPEN",
+    periodStart: OPEN_START,
+    periodEnd: OPEN_END,
+    campaign: { name: "Summer" },
+  },
+  {
+    id: "cycle-closed",
+    status: "CLOSED",
+    periodStart: CLOSED_START,
+    periodEnd: CLOSED_END,
+    campaign: { name: "Summer" },
+  },
+];
+
+const MATCH_BASE = "/api/brand/creators/creator-a/matching";
+
+function rosterCreator(over: Partial<Record<string, unknown>> = {}) {
+  return {
+    id: "creator-a",
+    name: "Alice",
+    image: null,
+    accounts: [
+      { platform: "INSTAGRAM", username: "alice_ig" },
+      { platform: "TIKTOK", username: "alice_tt" },
+    ],
+    videoCount: 2,
+    totalViews: 120000,
+    basePay: 50,
+    bonusPay: 100,
+    cpmPay: 0,
+    totalPay: 100,
+    payoutStatus: "UNPAID",
+    hasEntry: false,
+    ...over,
+  };
+}
+
+function liveRoster() {
+  return {
+    cycle: { id: "cycle-open" },
+    mode: "live",
+    creators: [
+      rosterCreator(),
+      rosterCreator({
+        id: "creator-b",
+        name: "Bob",
+        accounts: [{ platform: "TIKTOK", username: "bob_tt" }],
+        videoCount: 1,
+        totalViews: 5000,
+        basePay: 25,
+        bonusPay: 0,
+        totalPay: 25,
+      }),
+    ],
+  };
+}
+
+function frozenRoster() {
+  return {
+    cycle: { id: "cycle-closed" },
+    mode: "frozen",
+    creators: [
+      rosterCreator({
+        totalViews: 90000,
+        basePay: 50,
+        bonusPay: 30,
+        totalPay: 80,
+        payoutStatus: "PAID",
+        hasEntry: true,
+      }),
+    ],
+  };
+}
+
+/** One matched IG+TikTok group (the shared panel's Matched tab). */
+function matchedPayload() {
+  return {
+    items: [
+      {
+        id: "uv-1",
+        label: null,
+        videoId: null,
+        createdAt: "2026-05-02T00:00:00.000Z",
+        platformPosts: [
+          {
+            linkId: "lk-ig",
+            platformPostId: "pp-ig",
+            platform: "INSTAGRAM",
+            username: "ig_user",
+            caption: "hello",
+            mediaUrl: null,
+            viewCount: 100,
+            likeCount: 5,
+            commentCount: 1,
+            postedAt: "2026-05-02T00:00:00.000Z",
+            manualOverride: false,
+            markedIrrelevant: false,
+          },
+          {
+            linkId: "lk-tt",
+            platformPostId: "pp-tt",
+            platform: "TIKTOK",
+            username: "tt_user",
+            caption: "hello",
+            mediaUrl: null,
+            viewCount: 250,
+            likeCount: 9,
+            commentCount: 2,
+            postedAt: "2026-05-02T00:05:00.000Z",
+            manualOverride: false,
+            markedIrrelevant: false,
+          },
+        ],
+        aggregated: {
+          totalViews: 350,
+          totalLikes: 14,
+          totalComments: 3,
+          platformCount: 2,
+          postCount: 2,
+        },
+      },
+    ],
+    total: 1,
+    page: 1,
+    limit: 50,
+  };
+}
+
+function unmatchedPayload() {
+  return {
+    items: [
+      {
+        id: "up-ig",
+        platform: "INSTAGRAM",
+        username: "ig_user",
+        caption: "solo ig",
+        mediaUrl: null,
+        viewCount: 11,
+        likeCount: 0,
+        commentCount: 0,
+        postedAt: "2026-05-03T00:00:00.000Z",
+        hashStatus: "hashed",
+        markedIrrelevant: false,
+      },
+    ],
+    total: 1,
+    page: 1,
+    limit: 100,
+  };
+}
+
+/** The windowed canonical earnings the panel's money UI consumes. */
+function earningsPayload() {
+  return {
+    videos: [
+      {
+        earningId: "uv-1",
+        unifiedVideoId: "uv-1",
+        platforms: [{ postId: "pp-tt" }, { postId: "pp-ig" }],
+        excluded: false,
+        markedIrrelevant: false,
+        attributedBonus: 15,
+        attributedTotal: 40,
+      },
+      {
+        earningId: "up-ig",
+        unifiedVideoId: null,
+        platforms: [{ postId: "up-ig" }],
+        excluded: false,
+        markedIrrelevant: false,
+        attributedBonus: 0,
+        attributedTotal: 35,
+      },
+    ],
+    totalEarnings: 75,
+  };
+}
+
+function installFetch() {
+  const calls: { url: string; method: string; body: unknown }[] = [];
+  const fetchMock = vi.fn(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      calls.push({
+        url,
+        method,
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+      });
+      const u = new URL(url, "http://localhost");
+      const ok = (payload: unknown, status = 200) =>
+        new Response(JSON.stringify(payload), { status });
+
+      if (u.pathname === "/api/brand/pay-cycles/cycle-open/roster") {
+        return ok(liveRoster());
+      }
+      if (u.pathname === "/api/brand/pay-cycles/cycle-closed/roster") {
+        return ok(frozenRoster());
+      }
+      if (u.pathname === MATCH_BASE) return ok(matchedPayload());
+      if (u.pathname === `${MATCH_BASE}/unmatched`) return ok(unmatchedPayload());
+      if (u.pathname === "/api/brand/creators/creator-a/videos") {
+        return ok(earningsPayload());
+      }
+      if (method === "DELETE" && u.pathname.startsWith(`${MATCH_BASE}/uv-1/link/`)) {
+        return ok({ deleted: true, groupRemoved: true });
+      }
+      if (
+        (method === "POST" || method === "DELETE") &&
+        /\/api\/brand\/posts\/[^/]+\/irrelevant$/.test(u.pathname)
+      ) {
+        return ok({ success: true });
+      }
+      return ok({ error: "unexpected" }, 500);
+    },
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  return { fetchMock, calls };
+}
+
+/** The window params actually sent on a recorded call. */
+function windowOf(url: string): { start: string | null; end: string | null } {
+  const u = new URL(url, "http://localhost");
+  return {
+    start: u.searchParams.get("start"),
+    end: u.searchParams.get("end"),
+  };
+}
+
+async function renderAndExpandAlice() {
+  render(<PaymentsCreatorRoster cycles={CYCLES} />);
+  const aliceRow = await screen.findByRole("button", { name: /alice/i });
+  fireEvent.click(aliceRow);
+  // The embedded shared panel's Matched tab renders once its lists load.
+  await waitFor(() => {
+    expect(screen.getByText("@ig_user")).toBeInTheDocument();
+  });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  state.readOnly = false;
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+});
+
+describe("PaymentsCreatorRoster — rows", () => {
+  it("renders one collapsible row per creator with total, chips, and status", async () => {
+    installFetch();
+    render(<PaymentsCreatorRoster cycles={CYCLES} />);
+
+    expect(await screen.findByText("Alice")).toBeInTheDocument();
+    expect(screen.getByText("Bob")).toBeInTheDocument();
+    expect(screen.getByText("$100.00")).toBeInTheDocument();
+    expect(screen.getByText("$25.00")).toBeInTheDocument();
+    expect(screen.getByText("@alice_ig")).toBeInTheDocument();
+    expect(screen.getByText("@alice_tt")).toBeInTheDocument();
+    expect(screen.getAllByText("Unpaid").length).toBe(2);
+    // Live-cycle framing for an OPEN cycle.
+    expect(
+      screen.getByText(/live totals for this open cycle/i),
+    ).toBeInTheDocument();
+  });
+
+  it("renders nothing without cycles and an empty state without creators", async () => {
+    const { fetchMock } = installFetch();
+    const { container, unmount } = render(
+      <PaymentsCreatorRoster cycles={[]} />,
+    );
+    expect(container.firstChild).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+    unmount();
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              cycle: { id: "cycle-open" },
+              mode: "live",
+              creators: [],
+            }),
+            { status: 200 },
+          ),
+      ),
+    );
+    render(<PaymentsCreatorRoster cycles={CYCLES} />);
+    expect(
+      await screen.findByText(/no creators in your program yet/i),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("PaymentsCreatorRoster — lazy windowed expansion", () => {
+  it("fetches NOTHING for a row until expanded, then loads the cycle-windowed panel", async () => {
+    const { calls } = installFetch();
+    render(<PaymentsCreatorRoster cycles={CYCLES} />);
+    await screen.findByText("Alice");
+
+    // Collapsed roster = roster fetch ONLY — no matching/videos calls yet.
+    expect(calls.every((c) => c.url.includes("/roster"))).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: /alice/i }));
+    await waitFor(() => {
+      expect(screen.getByText("@ig_user")).toBeInTheDocument();
+    });
+
+    // Every panel list call is WINDOWED to the selected (open) cycle.
+    const matched = calls.find((c) => new URL(c.url, "http://x").pathname === MATCH_BASE);
+    const unmatched = calls.find((c) =>
+      new URL(c.url, "http://x").pathname === `${MATCH_BASE}/unmatched`,
+    );
+    const earnings = calls.find((c) =>
+      c.url.startsWith("/api/brand/creators/creator-a/videos"),
+    );
+    expect(matched).toBeDefined();
+    expect(unmatched).toBeDefined();
+    expect(earnings).toBeDefined();
+    expect(windowOf(matched!.url)).toEqual({ start: OPEN_START, end: OPEN_END });
+    expect(windowOf(unmatched!.url)).toEqual({ start: OPEN_START, end: OPEN_END });
+    expect(windowOf(earnings!.url)).toEqual({ start: OPEN_START, end: OPEN_END });
+
+    // The windowed canonical money renders: panel total + per-group chip.
+    expect(screen.getByText("Total payout")).toBeInTheDocument();
+    expect(screen.getByText("$75.00")).toBeInTheDocument();
+    expect(screen.getByText("$40.00")).toBeInTheDocument();
+
+    // The per-cycle payout breakdown strip for the creator.
+    expect(screen.getByText("Videos")).toBeInTheDocument();
+    expect(screen.getByText("120.0K")).toBeInTheDocument();
+  });
+
+  it("switching the cycle refetches the roster and refreshes the expanded panel to the new window", async () => {
+    const { calls } = installFetch();
+    await renderAndExpandAlice();
+
+    fireEvent.change(screen.getByRole("combobox", { name: /select pay cycle/i }), {
+      target: { value: "cycle-closed" },
+    });
+
+    // Roster refetch for the newly selected cycle + frozen framing copy.
+    await waitFor(() => {
+      expect(
+        calls.some((c) =>
+          c.url.includes("/api/brand/pay-cycles/cycle-closed/roster"),
+        ),
+      ).toBe(true);
+    });
+    expect(
+      await screen.findByText(/amounts are locked from when this cycle closed/i),
+    ).toBeInTheDocument();
+
+    // Frozen entry totals + settled status on the collapsed row.
+    expect(screen.getByText("$80.00")).toBeInTheDocument();
+    expect(screen.getByText("Paid")).toBeInTheDocument();
+
+    // The still-expanded row reloaded its panel with the NEW (closed) window.
+    await waitFor(() => {
+      const windowedMatched = calls.filter(
+        (c) => new URL(c.url, "http://x").pathname === MATCH_BASE,
+      );
+      const last = windowedMatched[windowedMatched.length - 1];
+      expect(last).toBeDefined();
+      expect(windowOf(last.url)).toEqual({
+        start: CLOSED_START,
+        end: CLOSED_END,
+      });
+    });
+  });
+});
+
+describe("PaymentsCreatorRoster — out-of-order fetch guard", () => {
+  it("a slow earlier roster response never overwrites a newer cycle's data", async () => {
+    // Regression (Bugbot): rapid cycle switching fires overlapping roster
+    // fetches; the OPEN cycle's slow response resolving AFTER the switch to
+    // the CLOSED cycle must be discarded, not rendered.
+    let resolveOpen: ((r: Response) => void) | undefined;
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const u = new URL(url, "http://localhost");
+        const ok = (payload: unknown) =>
+          new Response(JSON.stringify(payload), { status: 200 });
+        if (u.pathname === "/api/brand/pay-cycles/cycle-open/roster") {
+          // Hang the FIRST cycle's response until we release it manually.
+          return new Promise<Response>((res) => {
+            resolveOpen = res;
+          });
+        }
+        if (u.pathname === "/api/brand/pay-cycles/cycle-closed/roster") {
+          return ok(frozenRoster());
+        }
+        return ok({ error: "unexpected" });
+      },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<PaymentsCreatorRoster cycles={CYCLES} />);
+    // Switch to the closed cycle while the open cycle's roster is in flight.
+    fireEvent.change(
+      screen.getByRole("combobox", { name: /select pay cycle/i }),
+      { target: { value: "cycle-closed" } },
+    );
+    // The closed cycle's (frozen) roster renders.
+    expect(await screen.findByText("$80.00")).toBeInTheDocument();
+
+    // NOW the stale open-cycle response lands; it must be discarded.
+    resolveOpen!(
+      new Response(JSON.stringify(liveRoster()), { status: 200 }),
+    );
+    await waitFor(() => {
+      expect(screen.getByText("$80.00")).toBeInTheDocument();
+    });
+    expect(
+      screen.getByText(/amounts are locked from when this cycle closed/i),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("PaymentsCreatorRoster — #333 wiring inside the embedded panel", () => {
+  it("per-post unmatch DELETEs to the brand removeLink URL", async () => {
+    const { calls } = installFetch();
+    await renderAndExpandAlice();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /remove INSTAGRAM post from match/i }),
+    );
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (c) =>
+            c.method === "DELETE" &&
+            c.url.startsWith(`${MATCH_BASE}/uv-1/link/lk-ig`),
+        ),
+      ).toBe(true);
+    });
+  });
+
+  it("Mark Irrelevant POSTs to the brand irrelevant URL and silently refreshes the roster", async () => {
+    const { calls } = installFetch();
+    await renderAndExpandAlice();
+    const rosterCallsBefore = calls.filter((c) =>
+      c.url.includes("/roster"),
+    ).length;
+
+    const toggles = screen.getAllByRole("button", { name: /mark irrelevant/i });
+    fireEvent.click(toggles[0]);
+
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (c) =>
+            c.method === "POST" &&
+            c.url === "/api/brand/posts/pp-ig/irrelevant",
+        ),
+      ).toBe(true);
+    });
+    // The roster totals refresh after the panel mutation (silent refetch).
+    await waitFor(() => {
+      expect(
+        calls.filter((c) => c.url.includes("/roster")).length,
+      ).toBeGreaterThan(rosterCallsBefore);
+    });
+  });
+
+  it("read-only impersonation hides every mutating control in the embedded panel", async () => {
+    state.readOnly = true;
+    installFetch();
+    await renderAndExpandAlice();
+
+    expect(
+      screen.queryByRole("button", { name: /remove .* post from match/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /mark irrelevant/i }),
+    ).not.toBeInTheDocument();
+  });
+});

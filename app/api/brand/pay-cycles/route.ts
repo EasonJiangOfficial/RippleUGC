@@ -9,29 +9,9 @@ import {
 } from "@/lib/pay-cycle-dates";
 import { toNum } from "@/lib/money";
 import { blockIfCommunityOrg } from "@/lib/community";
-
-/**
- * A creator's payout state for a given cycle, derived from the matching
- * Payment row (joined on payCycleId + creatorId). "PAID" means money has
- * actually left (SENT or CONFIRMED) — those entries are NOT counted in the
- * cycle's "total owed". Everything else is still owed.
- */
-type PayoutStatus = "PAID" | "PENDING" | "APPROVED" | "FAILED" | "UNPAID";
-
-/** A payout counts as settled (not owed) once it is SENT or CONFIRMED. */
-function isSettled(status: string): boolean {
-  return status === "SENT" || status === "CONFIRMED";
-}
-
-/** Map a raw Payment.status to the creator-facing payout status. */
-function toPayoutStatus(paymentStatus: string | undefined): PayoutStatus {
-  if (!paymentStatus) return "UNPAID";
-  if (isSettled(paymentStatus)) return "PAID";
-  if (paymentStatus === "PENDING") return "PENDING";
-  if (paymentStatus === "APPROVED") return "APPROVED";
-  if (paymentStatus === "FAILED") return "FAILED";
-  return "UNPAID";
-}
+// Status mapping shared with GET /api/brand/pay-cycles/[id]/roster — the
+// cycle list and the payments-page creator roster must agree on "paid".
+import { toPayoutStatus } from "@/lib/payout-status";
 
 /**
  * Serialize a PayCycle (optionally with entries) — Decimal money columns

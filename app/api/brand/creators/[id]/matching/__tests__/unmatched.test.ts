@@ -189,3 +189,48 @@ describe("GET .../matching/unmatched — scope + payload", () => {
     expect(body.total).toBe(1);
   });
 });
+
+describe("GET .../matching/unmatched — pay-cycle window", () => {
+  const START = "2026-05-01T00:00:00.000Z";
+  const END = "2026-06-01T00:00:00.000Z";
+
+  it("windows the list to postedAt (gte start, lt end) alongside the scope", async () => {
+    await GET(makeReq(`?start=${START}&end=${END}&limit=100`), params());
+    const arg = mocks.prisma.platformPost.findMany.mock.calls[0][0];
+    expect(arg.where).toEqual({
+      connectedAccount: {
+        userId: CREATOR_ID,
+        campaignId: BRAND_CAMPAIGN_ID,
+      },
+      mediaType: { in: ["VIDEO", "REELS", "REEL"] },
+      unifiedVideoLink: null,
+      // Inclusive start, EXCLUSIVE end — the pay-cycle boundary contract.
+      postedAt: { gte: new Date(START), lt: new Date(END) },
+    });
+  });
+
+  it("composes with the platform filter (the windowed placeholder picker)", async () => {
+    await GET(
+      makeReq(`?start=${START}&end=${END}&platform=FACEBOOK&limit=100`),
+      params(),
+    );
+    const arg = mocks.prisma.platformPost.findMany.mock.calls[0][0];
+    expect(arg.where.platform).toBe("FACEBOOK");
+    expect(arg.where.postedAt).toEqual({
+      gte: new Date(START),
+      lt: new Date(END),
+    });
+  });
+
+  it("rejects an unparseable end date with 400 (never fails open)", async () => {
+    const res = await GET(makeReq("?end=garbage"), params());
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.platformPost.findMany).not.toHaveBeenCalled();
+  });
+
+  it("omits the postedAt clause entirely when no window is given", async () => {
+    await GET(makeReq(), params());
+    const arg = mocks.prisma.platformPost.findMany.mock.calls[0][0];
+    expect(arg.where.postedAt).toBeUndefined();
+  });
+});

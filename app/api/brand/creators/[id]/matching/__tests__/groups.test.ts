@@ -257,3 +257,47 @@ describe("GET /api/brand/creators/[id]/matching — scope + payload", () => {
     expect(arg.skip).toBe(0);
   });
 });
+
+describe("GET /api/brand/creators/[id]/matching — pay-cycle window", () => {
+  const START = "2026-05-01T00:00:00.000Z";
+  const END = "2026-06-01T00:00:00.000Z";
+
+  it("windows the `some` scope to postedAt while `every` stays unwindowed", async () => {
+    await GET(makeReq(`?start=${START}&end=${END}&limit=50`), params());
+    const arg = mocks.prisma.unifiedVideo.findMany.mock.calls[0][0];
+    expect(arg.where).toEqual({
+      userId: CREATOR_ID,
+      links: {
+        // In the window: at least one member posted inside [start, end) ON
+        // the brand campaign — gte start (inclusive), lt end (EXCLUSIVE,
+        // the pay-cycle boundary contract).
+        some: {
+          platformPost: {
+            connectedAccount: { campaignId: BRAND_CAMPAIGN_ID },
+            postedAt: { gte: new Date(START), lt: new Date(END) },
+          },
+        },
+        // Fail-closed campaign scope is NOT windowed — a group may
+        // legitimately carry members outside the window (it still renders
+        // whole), but never members off the brand campaign.
+        every: {
+          platformPost: {
+            connectedAccount: { campaignId: BRAND_CAMPAIGN_ID },
+          },
+        },
+      },
+    });
+  });
+
+  it("rejects an unparseable start date with 400 (never fails open)", async () => {
+    const res = await GET(makeReq("?start=not-a-date"), params());
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.unifiedVideo.findMany).not.toHaveBeenCalled();
+  });
+
+  it("rejects end <= start with 400", async () => {
+    const res = await GET(makeReq(`?start=${END}&end=${START}`), params());
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.unifiedVideo.findMany).not.toHaveBeenCalled();
+  });
+});
