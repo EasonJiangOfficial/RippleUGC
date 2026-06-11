@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
     payment: { findMany: vi.fn() },
   },
   getServerSession: vi.fn(),
+  ensureBrandPayCycles: vi.fn(async () => undefined),
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
@@ -23,6 +24,12 @@ vi.mock("next-auth", () => ({ getServerSession: mocks.getServerSession }));
 vi.mock("@/lib/auth", () => ({ authOptions: { providers: [] } }));
 vi.mock("@/lib/community", () => ({
   blockIfCommunityOrg: vi.fn(async () => null),
+}));
+// Keep the rest of the service real (POST uses createPayCycle); only the
+// automatic-by-default ensure is stubbed so GET tests stay hermetic.
+vi.mock("@/lib/pay-cycle-service", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  ensureBrandPayCycles: mocks.ensureBrandPayCycles,
 }));
 
 import { GET } from "@/app/api/brand/pay-cycles/route";
@@ -53,6 +60,31 @@ describe("GET /api/brand/pay-cycles enrichment", () => {
     mocks.prisma.user.findUnique.mockResolvedValue({ role: "CREATOR" });
     const res = await GET(req());
     expect(res.status).toBe(403);
+    // The automatic-by-default mint never runs for non-brand callers.
+    expect(mocks.ensureBrandPayCycles).not.toHaveBeenCalled();
+  });
+
+  it("ensures automatic cycles for the brand BEFORE listing (default-on)", async () => {
+    seedBrand("brand-1");
+    mocks.prisma.payCycle.findMany.mockResolvedValue([]);
+    const res = await GET(req());
+    expect(res.status).toBe(200);
+    expect(mocks.ensureBrandPayCycles).toHaveBeenCalledTimes(1);
+    expect(mocks.ensureBrandPayCycles).toHaveBeenCalledWith("brand-1");
+    // The mint happens before the list query so a just-minted cycle is
+    // included in this same response.
+    expect(
+      mocks.ensureBrandPayCycles.mock.invocationCallOrder[0],
+    ).toBeLessThan(mocks.prisma.payCycle.findMany.mock.invocationCallOrder[0]);
+  });
+
+  it("is fail-soft: a minting error never blanks the payments page", async () => {
+    seedBrand("brand-1");
+    mocks.ensureBrandPayCycles.mockRejectedValueOnce(new Error("db hiccup"));
+    mocks.prisma.payCycle.findMany.mockResolvedValue([]);
+    const res = await GET(req());
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual([]);
   });
 
   it("attaches payoutStatus per entry and computes totalOwed excluding settled payouts", async () => {

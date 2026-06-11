@@ -2,7 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { createPayCycle } from "@/lib/pay-cycle-service";
+import {
+  createPayCycle,
+  ensureBrandPayCycles,
+} from "@/lib/pay-cycle-service";
 import {
   CUSTOM_CYCLE_MAX_DAYS,
   customCycleTooLong,
@@ -107,6 +110,20 @@ export async function GET(req: NextRequest) {
   }
 
   const campaignId = req.nextUrl.searchParams.get("campaignId");
+
+  // Pay cycles are AUTOMATIC by default (owner directive): lazily default
+  // the brand's program campaign to MONTHLY anchored on the 1st and mint
+  // the cycle covering "now" before listing, so the payments page (and the
+  // per-creator video gallery the roster scopes to a cycle) always has one.
+  // Fail-soft: a minting hiccup must not blank the whole payments page.
+  try {
+    await ensureBrandPayCycles(userId!);
+  } catch (err) {
+    console.error(
+      `[pay-cycles] ensureBrandPayCycles failed for brand ${userId}:`,
+      err,
+    );
+  }
 
   const payCycles = await prisma.payCycle.findMany({
     where: {

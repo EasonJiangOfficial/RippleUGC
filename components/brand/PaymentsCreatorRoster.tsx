@@ -214,10 +214,11 @@ export function PaymentsCreatorRoster({ cycles }: PaymentsCreatorRosterProps) {
         <div className="flex flex-col items-center justify-center py-8 text-center">
           <Users className="h-8 w-8 text-themed-dim mb-2" />
           <p className="text-sm text-themed-muted max-w-md">
-            No pay cycles yet. Create one above, or set a pay frequency on
-            your campaign and cycles will be created automatically. Each
-            cycle unlocks this roster: every creator&apos;s videos for that
-            period, the matching controls, and their payout breakdown.
+            No pay cycles yet. Cycles are created automatically (monthly from
+            the 1st by default; change the cadence in Cycle settings), so
+            refresh in a moment, or create one manually above. Each cycle
+            unlocks this roster: every creator&apos;s videos for that period,
+            the matching controls, and their payout breakdown.
           </p>
           <p className="text-xs text-themed-dim mt-2 max-w-md">
             You can already see any creator&apos;s full video gallery and
