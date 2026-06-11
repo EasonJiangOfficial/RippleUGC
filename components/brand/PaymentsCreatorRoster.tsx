@@ -194,7 +194,39 @@ export function PaymentsCreatorRoster({ cycles }: PaymentsCreatorRosterProps) {
     void fetchRoster(true);
   }, [fetchRoster]);
 
-  if (cycles.length === 0) return null;
+  // No pay cycles yet: the roster is cycle-scoped, but vanishing entirely
+  // hides the whole per-creator videos/matching surface with no explanation
+  // (user report: "I don't see the video gallery and matching system").
+  // Render the card with a pointer to what unlocks it instead.
+  if (cycles.length === 0) {
+    return (
+      <GlassCard>
+        <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+          <Users className="h-5 w-5 text-blue-500 dark:text-blue-400 shrink-0" />
+          <div className="min-w-0">
+            <h2 className="text-base font-semibold text-themed">Creators</h2>
+            <p className="text-xs text-themed-dim truncate">
+              Per creator payouts for the selected pay cycle. Expand a row for
+              that creator&apos;s videos, matching, and payout details.
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-col items-center justify-center py-8 text-center">
+          <Users className="h-8 w-8 text-themed-dim mb-2" />
+          <p className="text-sm text-themed-muted max-w-md">
+            No pay cycles yet. Create one above, or set a pay frequency on
+            your campaign and cycles will be created automatically. Each
+            cycle unlocks this roster: every creator&apos;s videos for that
+            period, the matching controls, and their payout breakdown.
+          </p>
+          <p className="text-xs text-themed-dim mt-2 max-w-md">
+            You can already see any creator&apos;s full video gallery and
+            matching on their page under Creators.
+          </p>
+        </div>
+      </GlassCard>
+    );
+  }
 
   const selectedCycle =
     cycles.find((c) => c.id === selectedCycleId) ?? null;
