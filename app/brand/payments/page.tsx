@@ -165,19 +165,28 @@ interface CpmTier {
 
 type PayCycleFrequency = "NONE" | "WEEKLY" | "BIWEEKLY" | "MONTHLY";
 type ViewBonusMode = "REPLACE" | "ADD";
+type CpmMode = "ADD" | "REPLACE";
+/** The (at most ONE) bonus lane on top of base pay: view bonuses XOR CPM. */
+type BonusType = "NONE" | "VIEW_BONUSES" | "CPM";
 
 interface PaymentSettings {
   paymentPerVideo: number | null;
   basePayMinViews: number;
   viewBonuses: ViewBonus[];
   viewBonusMode: ViewBonusMode;
-  // CPM component — composable with base pay + bonuses (any subset may be
-  // active on one deal). cpmRate is $ per cpmViewUnit views; cpmCapViews
-  // bounds the flat-rate segment; cpmTiers pay marginally above thresholds.
+  // CPM component. cpmRate is $ per cpmViewUnit views; cpmCapViews bounds
+  // the flat-rate segment; cpmTiers pay marginally above thresholds.
+  // A deal may have base pay plus AT MOST ONE of {view bonuses, CPM} — the
+  // API rejects a save that activates both (one bonus type per campaign).
   cpmRate: number | null;
   cpmViewUnit: number;
   cpmCapViews: number | null;
   cpmTiers: CpmTier[];
+  // ADD = CPM pays on top of base pay; REPLACE = the creator earns the
+  // higher of base pay or CPM.
+  cpmMode: CpmMode;
+  // CPM starts counting after this many views (null/0 = from the first view).
+  cpmMinViews: number | null;
   payCycleFrequency: PayCycleFrequency;
   // Auto-cycle anchors. null = never configured (legacy rolling cycles).
   // MONTHLY uses the day-of-month (1-28); WEEKLY/BIWEEKLY use the weekday
@@ -312,12 +321,19 @@ export default function BrandCreatorPaymentsPage() {
     cpmViewUnit: 1000,
     cpmCapViews: null,
     cpmTiers: [],
+    cpmMode: "ADD",
+    cpmMinViews: null,
     payCycleFrequency: "NONE",
     payCycleAnchorDay: null,
     payCycleAnchorWeekday: null,
   });
   const [settingsLoading, setSettingsLoading] = useState(true);
   const [savingSettings, setSavingSettings] = useState(false);
+  // Bonus-type choice (one per campaign): None | View bonuses | CPM. Seeded
+  // from the loaded settings; switching lanes clears the other lane's inputs
+  // on save. A LEGACY campaign with BOTH active loads as "BOTH" and must
+  // pick one before the next save (the API rejects both).
+  const [bonusType, setBonusType] = useState<BonusType | "BOTH">("NONE");
   const [showAddPaymentModal, setShowAddPaymentModal] = useState(false);
 
   // ── Fetchers ────────────────────────────────────────────────────────────
@@ -367,21 +383,43 @@ export default function BrandCreatorPaymentsPage() {
       const res = await fetch("/api/brand/campaign");
       if (!res.ok) throw new Error("Failed to load payment settings");
       const data = await res.json();
+      const loadedBonuses = Array.isArray(data.viewBonuses)
+        ? data.viewBonuses
+        : [];
+      const loadedCpmTiers = Array.isArray(data.cpmTiers) ? data.cpmTiers : [];
+      const loadedCpmRate = data.cpmRate ?? null;
       setPaymentSettings({
         paymentPerVideo: data.paymentPerVideo ?? null,
         basePayMinViews: data.basePayMinViews ?? 0,
-        viewBonuses: Array.isArray(data.viewBonuses) ? data.viewBonuses : [],
+        viewBonuses: loadedBonuses,
         // Fall back to the schema/live DB default (REPLACE), never "ADD", so a
         // response missing viewBonusMode cannot silently inflate creator pay.
         viewBonusMode: (data.viewBonusMode ?? "REPLACE") as ViewBonusMode,
-        cpmRate: data.cpmRate ?? null,
+        cpmRate: loadedCpmRate,
         cpmViewUnit: data.cpmViewUnit ?? 1000,
         cpmCapViews: data.cpmCapViews ?? null,
-        cpmTiers: Array.isArray(data.cpmTiers) ? data.cpmTiers : [],
+        cpmTiers: loadedCpmTiers,
+        // Default must match the schema default (ADD = today's behavior).
+        cpmMode: (data.cpmMode ?? "ADD") as CpmMode,
+        cpmMinViews: data.cpmMinViews ?? null,
         payCycleFrequency: (data.payCycleFrequency ?? "NONE") as PayCycleFrequency,
         payCycleAnchorDay: data.payCycleAnchorDay ?? null,
         payCycleAnchorWeekday: data.payCycleAnchorWeekday ?? null,
       });
+      // Seed the bonus-type choice from what's actually active.
+      const bonusesActive = loadedBonuses.length > 0;
+      const cpmActive =
+        (loadedCpmRate !== null && loadedCpmRate > 0) ||
+        loadedCpmTiers.length > 0;
+      setBonusType(
+        bonusesActive && cpmActive
+          ? "BOTH"
+          : bonusesActive
+            ? "VIEW_BONUSES"
+            : cpmActive
+              ? "CPM"
+              : "NONE",
+      );
     } catch {
       toast.error("Failed to load payment settings");
     } finally {
@@ -465,20 +503,38 @@ export default function BrandCreatorPaymentsPage() {
   };
 
   const savePaymentSettings = async () => {
+    // One bonus type per campaign: a legacy both-active deal must pick a
+    // lane before saving (the API rejects a payload activating both).
+    if (bonusType === "BOTH") {
+      toast.error(
+        "Choose either view bonuses or CPM pay before saving. One bonus type per campaign for now.",
+      );
+      return;
+    }
     setSavingSettings(true);
     try {
+      // The non-selected lane saves EMPTY so switching lanes cleanly clears
+      // the old one (the inputs for it are hidden in the editor anyway).
+      const bonusesSelected = bonusType === "VIEW_BONUSES";
+      const cpmSelected = bonusType === "CPM";
       const body = {
         paymentPerVideo: paymentSettings.paymentPerVideo ?? null,
         basePayMinViews: paymentSettings.basePayMinViews ?? 0,
-        viewBonuses: paymentSettings.viewBonuses.filter(
-          (vb) => vb.views > 0 || vb.bonus > 0,
-        ),
+        viewBonuses: bonusesSelected
+          ? paymentSettings.viewBonuses.filter(
+              (vb) => vb.views > 0 || vb.bonus > 0,
+            )
+          : [],
         viewBonusMode: paymentSettings.viewBonusMode,
-        cpmRate: paymentSettings.cpmRate ?? null,
+        cpmRate: cpmSelected ? (paymentSettings.cpmRate ?? null) : null,
         cpmViewUnit: paymentSettings.cpmViewUnit || 1000,
-        cpmCapViews: paymentSettings.cpmCapViews ?? null,
+        cpmCapViews: cpmSelected ? (paymentSettings.cpmCapViews ?? null) : null,
         // Drop unfinished tier rows (a threshold of 0 is not a valid tier).
-        cpmTiers: paymentSettings.cpmTiers.filter((t) => t.views > 0),
+        cpmTiers: cpmSelected
+          ? paymentSettings.cpmTiers.filter((t) => t.views > 0)
+          : [],
+        cpmMode: paymentSettings.cpmMode,
+        cpmMinViews: cpmSelected ? (paymentSettings.cpmMinViews ?? null) : null,
         payCycleFrequency: paymentSettings.payCycleFrequency,
         // Persist exactly what the anchor selector shows: when the brand has
         // never set an anchor the selector displays the default (1st of the
@@ -959,15 +1015,55 @@ export default function BrandCreatorPaymentsPage() {
                   </div>
                 </div>
 
-                {/* CPM component — mix-and-match with base pay + bonuses */}
+                {/* Bonus type — at most ONE of view bonuses / CPM per deal */}
+                <div className="border-t border-themed pt-4">
+                  <label className="block text-sm font-medium text-themed-muted mb-1.5">
+                    Bonus Type
+                  </label>
+                  <p className="text-xs text-themed-dim mb-3">
+                    One bonus type per campaign for now. Pick view bonuses or
+                    CPM pay on top of base pay, or neither.
+                  </p>
+                  {bonusType === "BOTH" && (
+                    <div className="mb-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-600 dark:text-amber-300">
+                      This campaign currently has both view bonuses and CPM
+                      pay from before. Existing videos keep paying both, but
+                      saving these settings requires choosing one.
+                    </div>
+                  )}
+                  <div className="flex flex-wrap gap-2" role="group" aria-label="Bonus type">
+                    {(
+                      [
+                        ["NONE", "None"],
+                        ["VIEW_BONUSES", "View bonuses"],
+                        ["CPM", "CPM pay"],
+                      ] as const
+                    ).map(([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        onClick={() => setBonusType(value)}
+                        aria-pressed={bonusType === value}
+                        className={`text-xs px-3 py-1.5 rounded-lg border transition-colors ${
+                          bonusType === value
+                            ? "border-blue-500/60 bg-blue-500/15 text-blue-600 dark:text-blue-300 font-medium"
+                            : "border-themed text-themed-muted hover:text-themed"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* CPM component — exclusive with view bonuses (Bonus Type) */}
+                {(bonusType === "CPM" || bonusType === "BOTH") && (
                 <div className="border-t border-themed pt-4">
                   <label className="block text-sm font-medium text-themed-muted mb-1.5">
                     CPM Pay (per views)
                   </label>
                   <p className="text-xs text-themed-dim mb-3">
-                    Pays per view block on top of base pay and bonuses, e.g.
-                    $2 per 1,000 views. Combine any of base pay, CPM, and view
-                    bonuses on one deal.
+                    Pays per view block, e.g. $2 per 1,000 views.
                   </p>
                   <div className="grid gap-4 md:grid-cols-3">
                     <div>
@@ -1094,9 +1190,68 @@ export default function BrandCreatorPaymentsPage() {
                       </Button>
                     </div>
                   </div>
-                </div>
 
-                <div>
+                  {/* CPM mode: add on top of base pay vs replace it */}
+                  <div className="mt-4">
+                    <label className="block text-xs text-themed-dim mb-1.5">
+                      How CPM combines with base pay
+                    </label>
+                    <div
+                      className="flex flex-wrap gap-2"
+                      role="group"
+                      aria-label="CPM mode"
+                    >
+                      {(
+                        [
+                          ["ADD", "Adds to base pay"],
+                          ["REPLACE", "Replaces base pay, creator gets the higher"],
+                        ] as const
+                      ).map(([value, label]) => (
+                        <button
+                          key={value}
+                          type="button"
+                          onClick={() => updateSettingsField("cpmMode", value)}
+                          aria-pressed={paymentSettings.cpmMode === value}
+                          className={`text-xs px-3 py-1.5 rounded-lg border transition-colors ${
+                            paymentSettings.cpmMode === value
+                              ? "border-sky-500/60 bg-sky-500/15 text-sky-600 dark:text-sky-300 font-medium"
+                              : "border-themed text-themed-muted hover:text-themed"
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* CPM starting floor */}
+                  <div className="mt-3">
+                    <label className="block text-xs text-themed-dim mb-1.5">
+                      CPM starts counting after this many views (0 or empty =
+                      from the first view)
+                    </label>
+                    <Input
+                      type="number"
+                      min={0}
+                      value={paymentSettings.cpmMinViews ?? ""}
+                      placeholder="e.g. 10000"
+                      aria-label="CPM starts counting after views"
+                      onChange={(e) =>
+                        updateSettingsField(
+                          "cpmMinViews",
+                          e.target.value === ""
+                            ? null
+                            : Math.max(0, parseInt(e.target.value, 10) || 0),
+                        )
+                      }
+                    />
+                  </div>
+                </div>
+                )}
+
+                {(bonusType === "VIEW_BONUSES" || bonusType === "BOTH") && (
+                <>
+                <div className="border-t border-themed pt-4">
                   <label className="block text-sm font-medium text-themed-muted mb-2">
                     View Bonus Mode
                   </label>
@@ -1185,6 +1340,8 @@ export default function BrandCreatorPaymentsPage() {
                     </Button>
                   </div>
                 </div>
+                </>
+                )}
               </div>
             </GlassCard>
           </div>

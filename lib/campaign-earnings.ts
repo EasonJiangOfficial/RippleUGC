@@ -22,6 +22,13 @@ export interface CpmConfig {
   cpmViewUnit: number;
   cpmCapViews: number | null;
   cpmTiers: CpmTier[];
+  /**
+   * ADD (default) = CPM rides on top of base+bonus; REPLACE = the video pays
+   * the better of the two lanes. Optional so legacy callers keep compiling.
+   */
+  cpmMode?: string | null;
+  /** CPM starting floor — absent/null/0 = counts from the first view. */
+  cpmMinViews?: number | null;
 }
 
 /** How a matched bonus tier combines with base pay. */
@@ -60,9 +67,11 @@ export function viewsByPlatform(
  * `Object.values(viewsByPlatform(posts))`.
  *
  * The optional CPM component (lib/pay-cpm.ts) is computed on the same best
- * single-platform views and rides ON TOP of the base/bonus combination in
- * both modes — REPLACE only ever compares the bonus against BASE pay, so a
- * bonus never erases CPM earnings.
+ * single-platform views. With cpmMode ADD (default) it rides ON TOP of the
+ * base/bonus combination — bonus REPLACE only ever compares the bonus
+ * against BASE pay, so a bonus never erases CPM earnings. With cpmMode
+ * REPLACE the video pays the BETTER of (base/bonus combo) or CPM, mirroring
+ * lib/pay-aggregate computeAggregatePay.
  */
 export function calcPay(
   perPlatformViews: ReadonlyArray<number>,
@@ -71,7 +80,18 @@ export function calcPay(
   bonusMode: BonusMode = "REPLACE",
   basePayMinViews: number = 0,
   cpm?: CpmConfig,
-): { pay: number; tier: ViewBonusTier | null; cpmPay: number } {
+): {
+  pay: number;
+  tier: ViewBonusTier | null;
+  cpmPay: number;
+  /**
+   * The RAW, uncomposed lanes — what `composeCampaignTotal` sums before
+   * applying the cpmMode composition ONCE across all videos. Under REPLACE
+   * the per-video `pay` is only a row-level estimate; summing it inflates
+   * campaign totals (sum of maxes >= max of sums — Bugbot, PR #341).
+   */
+  lanes: { baseBonus: number; cpm: number };
+} {
   const bestViews = Math.max(0, ...perPlatformViews);
   // Base pay requires minimum views (0 = no minimum).
   const basePay =
@@ -83,8 +103,9 @@ export function calcPay(
       matchedTier = tier;
     }
   }
-  // CPM is NOT gated by min-views (it already scales with views). Decimal
-  // math inside computeCpmPay; collapsed at this display boundary.
+  // CPM is NOT gated by the base-pay min-views (it already scales with
+  // views; the schedule applies its own cpmMinViews floor). Decimal math
+  // inside computeCpmPay; collapsed at this display boundary.
   const cpmPay = cpm
     ? toNum(
         computeCpmPay(bestViews, {
@@ -92,6 +113,7 @@ export function calcPay(
           viewUnit: cpm.cpmViewUnit,
           capViews: cpm.cpmCapViews,
           tiers: cpm.cpmTiers,
+          minViews: cpm.cpmMinViews ?? null,
         }),
       )
     : 0;
@@ -100,5 +122,45 @@ export function calcPay(
       ? basePay + matchedTier.bonus
       : Math.max(basePay, matchedTier.bonus)
     : basePay;
-  return { pay: baseAndBonus + cpmPay, tier: matchedTier, cpmPay };
+  // cpmMode composition (mirrors lib/pay-aggregate computeAggregatePay):
+  // ADD = CPM on top; REPLACE = the better of the two lanes. The returned
+  // cpmPay is the CPM lane's CONTRIBUTION to `pay` (so callers' line items
+  // still sum: under REPLACE the losing lane contributes $0), not the raw
+  // lane value.
+  const lanes = { baseBonus: baseAndBonus, cpm: cpmPay };
+  if (cpm?.cpmMode === "REPLACE") {
+    const cpmWins = cpmPay > baseAndBonus;
+    return {
+      pay: cpmWins ? cpmPay : baseAndBonus,
+      tier: matchedTier,
+      cpmPay: cpmWins ? cpmPay : 0,
+      lanes,
+    };
+  }
+  return { pay: baseAndBonus + cpmPay, tier: matchedTier, cpmPay, lanes };
+}
+
+/**
+ * Campaign-level total across videos, composing the cpmMode ONCE on the lane
+ * SUMS — mirroring lib/pay-aggregate computeAggregatePay. REPLACE is
+ * non-additive (max), so summing per-video composed pay overstates the total
+ * whenever some videos are base-dominant and others CPM-dominant (Bugbot,
+ * PR #341). ADD reduces to the plain sum.
+ */
+export function composeCampaignTotal(
+  rows: ReadonlyArray<{ lanes: { baseBonus: number; cpm: number } }>,
+  cpmMode?: string | null,
+): number {
+  if (cpmMode === "REPLACE") {
+    let baseBonus = 0;
+    let cpm = 0;
+    for (const r of rows) {
+      baseBonus += r.lanes.baseBonus;
+      cpm += r.lanes.cpm;
+    }
+    return Math.max(baseBonus, cpm);
+  }
+  let total = 0;
+  for (const r of rows) total += r.lanes.baseBonus + r.lanes.cpm;
+  return total;
 }

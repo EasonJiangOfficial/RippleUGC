@@ -13,6 +13,8 @@ import {
   DUPLICATE_VIEWS_MESSAGE,
   MAX_PAY_RATE,
   MAX_PAY_VIEWS,
+  violatesBonusExclusivity,
+  BONUS_EXCLUSIVITY_MESSAGE,
 } from "@/lib/pay-validation";
 
 // .finite()/.max() + the unique-thresholds refine: see lib/pay-validation.ts
@@ -51,6 +53,11 @@ const patchSchema = z.object({
     .array(cpmTierSchema)
     .refine(hasUniqueViewThresholds, DUPLICATE_VIEWS_MESSAGE)
     .optional(),
+  // ADD = CPM rides on top of base pay (default, today's behavior);
+  // REPLACE = the creator earns the better of base+bonus or CPM.
+  cpmMode: z.enum(["ADD", "REPLACE"]).optional(),
+  // The floor where CPM starts counting. null/0 = from the first view.
+  cpmMinViews: z.number().int().min(0).max(MAX_PAY_VIEWS).nullable().optional(),
   payCycleFrequency: z
     .enum(["NONE", "WEEKLY", "BIWEEKLY", "MONTHLY"])
     .nullable()
@@ -188,6 +195,37 @@ export async function PATCH(req: NextRequest) {
   if (data.cpmCapViews !== undefined) updateData.cpmCapViews = data.cpmCapViews;
   if (data.cpmTiers !== undefined)
     updateData.cpmTiers = [...data.cpmTiers].sort((a, b) => a.views - b.views);
+  if (data.cpmMode !== undefined) updateData.cpmMode = data.cpmMode;
+  if (data.cpmMinViews !== undefined) updateData.cpmMinViews = data.cpmMinViews;
+
+  // Bonus-type exclusivity (view bonuses XOR CPM), enforced at the EDIT
+  // boundary: when this payload touches the bonus/CPM lanes, the RESULTING
+  // pay structure (payload merged over the current row) may activate at most
+  // one of them. Untouched legacy rows that already carry both keep paying
+  // both — only a pay-structure save forces the choice.
+  if (
+    data.viewBonuses !== undefined ||
+    data.cpmRate !== undefined ||
+    data.cpmTiers !== undefined
+  ) {
+    const resulting = {
+      viewBonuses:
+        data.viewBonuses !== undefined
+          ? data.viewBonuses
+          : ((campaign.viewBonuses as ReadonlyArray<unknown> | null) ?? null),
+      cpmRate: data.cpmRate !== undefined ? data.cpmRate : campaign.cpmRate,
+      cpmTiers:
+        data.cpmTiers !== undefined
+          ? data.cpmTiers
+          : ((campaign.cpmTiers as ReadonlyArray<unknown> | null) ?? null),
+    };
+    if (violatesBonusExclusivity(resulting)) {
+      return NextResponse.json(
+        { error: BONUS_EXCLUSIVITY_MESSAGE },
+        { status: 400 },
+      );
+    }
+  }
   if (data.payCycleFrequency !== undefined) {
     updateData.payCycleFrequency =
       data.payCycleFrequency === "NONE" ? null : data.payCycleFrequency;
@@ -270,6 +308,8 @@ export async function PATCH(req: NextRequest) {
     "cpmViewUnit",
     "cpmCapViews",
     "cpmTiers",
+    "cpmMode",
+    "cpmMinViews",
     "payCycleFrequency",
     "defaultHashtags",
     "dailyVideos",

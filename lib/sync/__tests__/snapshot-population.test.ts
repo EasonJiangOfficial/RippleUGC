@@ -61,6 +61,8 @@ interface CampaignPayRateOptions {
   cpmViewUnit?: number;
   cpmCapViews?: number | null;
   cpmTiers?: { views: number; ratePerUnit: number }[] | null;
+  cpmMode?: string;
+  cpmMinViews?: number | null;
   brandId?: string | null;
 }
 
@@ -79,6 +81,8 @@ function makeCampaignAccount(opts: CampaignPayRateOptions = {}) {
       cpmViewUnit: opts.cpmViewUnit ?? 1000,
       cpmCapViews: opts.cpmCapViews ?? null,
       cpmTiers: opts.cpmTiers ?? null,
+      cpmMode: opts.cpmMode ?? "ADD",
+      cpmMinViews: opts.cpmMinViews ?? null,
     },
   };
 }
@@ -663,5 +667,122 @@ describe("milestone marker seeding — CREATE only, never UPDATE", () => {
 
     const upsertArg = mockPlatformPostUpsert.mock.calls[0][0];
     expect(upsertArg.create.milestoneEmailedViews).toBe(5_000);
+  });
+});
+
+// ── cpmMode + cpmMinViews snapshot round-trip ──────────────────────────────
+
+describe("cpmMode + cpmMinViews snapshot population (CREATE only)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockPlatformPostUpsert.mockResolvedValue({});
+    mockOverrideFindFirst.mockResolvedValue(null);
+  });
+
+  it("IG sync writes cpmModeSnapshot + cpmMinViewsSnapshot on CREATE, never on UPDATE", async () => {
+    mockConnectedAccountFindUnique.mockResolvedValueOnce(
+      makeCampaignAccount({
+        cpmRate: 2,
+        cpmMode: "REPLACE",
+        cpmMinViews: 10_000,
+      })
+    );
+    mockAxiosGet.mockResolvedValueOnce(
+      makeIGMediaResponse([{ id: "ig-mode-1", media_type: "IMAGE" }])
+    );
+
+    await syncInstagramPosts("acct-1", "ig-user-1", "token-abc");
+
+    const upsertArg = mockPlatformPostUpsert.mock.calls[0][0];
+    expect(upsertArg.create.cpmModeSnapshot).toBe("REPLACE");
+    expect(upsertArg.create.cpmMinViewsSnapshot).toBe(10_000);
+    expect(upsertArg.update).not.toHaveProperty("cpmModeSnapshot");
+    expect(upsertArg.update).not.toHaveProperty("cpmMinViewsSnapshot");
+  });
+
+  it("defaults snapshot as ADD + null floor (today's behavior)", async () => {
+    mockConnectedAccountFindUnique.mockResolvedValueOnce(
+      makeCampaignAccount({ cpmRate: 2 })
+    );
+    const snap = await loadCampaignPaySnapshot("acct-1");
+    expect(snap.cpmModeSnapshot).toBe("ADD");
+    expect(snap.cpmMinViewsSnapshot).toBeNull();
+  });
+
+  it("a LEGACY campaign shape without the new columns snapshots ADD + null", async () => {
+    const account = makeCampaignAccount({ cpmRate: 2 }) as {
+      userId: string;
+      campaign: Record<string, unknown>;
+    };
+    delete account.campaign.cpmMode;
+    delete account.campaign.cpmMinViews;
+    mockConnectedAccountFindUnique.mockResolvedValueOnce(account);
+    const snap = await loadCampaignPaySnapshot("acct-1");
+    expect(snap.cpmModeSnapshot).toBe("ADD");
+    expect(snap.cpmMinViewsSnapshot).toBeNull();
+  });
+
+  it("no campaign at all → ADD + null floor in the empty snapshot", async () => {
+    mockConnectedAccountFindUnique.mockResolvedValueOnce({
+      userId: "creator-1",
+      campaign: null,
+    });
+    const snap = await loadCampaignPaySnapshot("acct-1");
+    expect(snap.cpmModeSnapshot).toBe("ADD");
+    expect(snap.cpmMinViewsSnapshot).toBeNull();
+  });
+
+  it("override cpmMode/cpmMinViews slots resolve per field (null = inherit, 0 = explicit)", async () => {
+    mockConnectedAccountFindUnique.mockResolvedValueOnce(
+      makeCampaignAccount({
+        brandId: "brand-1",
+        cpmRate: 2,
+        cpmMode: "ADD",
+        cpmMinViews: 10_000,
+      })
+    );
+    // Alice's deal: REPLACE composition, floor explicitly removed (0).
+    mockOverrideFindFirst.mockResolvedValueOnce({
+      paymentPerVideo: null,
+      basePayMinViews: null,
+      viewBonuses: null,
+      viewBonusMode: null,
+      cpmRate: null,
+      cpmViewUnit: null,
+      cpmCapViews: null,
+      cpmTiers: null,
+      cpmMode: "REPLACE",
+      cpmMinViews: 0,
+    });
+    const snap = await loadCampaignPaySnapshot("acct-1");
+    expect(snap.cpmModeSnapshot).toBe("REPLACE"); // overridden
+    expect(snap.cpmMinViewsSnapshot).toBe(0); // explicit zero, NOT inherit
+    expect(snap.cpmRateSnapshot).toBe(2); // inherited
+  });
+
+  it("an all-null override inherits the campaign's mode + floor", async () => {
+    mockConnectedAccountFindUnique.mockResolvedValueOnce(
+      makeCampaignAccount({
+        brandId: "brand-1",
+        cpmRate: 2,
+        cpmMode: "REPLACE",
+        cpmMinViews: 25_000,
+      })
+    );
+    mockOverrideFindFirst.mockResolvedValueOnce({
+      paymentPerVideo: null,
+      basePayMinViews: null,
+      viewBonuses: null,
+      viewBonusMode: null,
+      cpmRate: null,
+      cpmViewUnit: null,
+      cpmCapViews: null,
+      cpmTiers: null,
+      cpmMode: null,
+      cpmMinViews: null,
+    });
+    const snap = await loadCampaignPaySnapshot("acct-1");
+    expect(snap.cpmModeSnapshot).toBe("REPLACE");
+    expect(snap.cpmMinViewsSnapshot).toBe(25_000);
   });
 });

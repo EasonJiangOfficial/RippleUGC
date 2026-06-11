@@ -122,21 +122,110 @@ describe("PATCH /api/brand/campaign — duplicate views thresholds (finding 4)",
     expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
   });
 
-  it("accepts DISTINCT thresholds (control)", async () => {
-    const res = await PATCH(
+  it("accepts DISTINCT thresholds (control) — one bonus type per save", async () => {
+    // Sent as TWO saves: view bonuses and CPM are exclusive now (one bonus
+    // type per campaign), so a single payload carrying both would 400.
+    const cpmRes = await PATCH(
       patchReq({
         cpmTiers: [
           { views: 500_000, ratePerUnit: 1.5 },
           { views: 1_000_000, ratePerUnit: 1 },
         ],
+        viewBonuses: [],
+      }),
+    );
+    expect(cpmRes.status).toBe(200);
+    const bonusRes = await PATCH(
+      patchReq({
         viewBonuses: [
           { views: 100_000, bonus: 100 },
           { views: 250_000, bonus: 250 },
         ],
+        cpmRate: null,
+        cpmTiers: [],
       }),
     );
+    expect(bonusRes.status).toBe(200);
+    expect(mocks.prisma.campaign.update).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("PATCH /api/brand/campaign — bonus-type exclusivity (view bonuses XOR CPM)", () => {
+  it("rejects a payload activating BOTH view bonuses and CPM tiers", async () => {
+    const res = await PATCH(
+      patchReq({
+        cpmTiers: [{ views: 500_000, ratePerUnit: 1.5 }],
+        viewBonuses: [{ views: 100_000, bonus: 100 }],
+      }),
+    );
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toMatch(/either view bonuses or CPM/i);
+    expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects a payload activating BOTH view bonuses and a flat CPM rate", async () => {
+    const res = await PATCH(
+      patchReq({
+        cpmRate: 2,
+        viewBonuses: [{ views: 100_000, bonus: 100 }],
+      }),
+    );
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects activating CPM when the CURRENT row already has view bonuses (merge check)", async () => {
+    mocks.getOrCreateBrandCampaign.mockResolvedValue({
+      ...CAMPAIGN,
+      viewBonuses: [{ views: 100_000, bonus: 100 }],
+    });
+    const res = await PATCH(patchReq({ cpmRate: 2 }));
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
+  });
+
+  it("accepts switching lanes in one save (clears bonuses, activates CPM)", async () => {
+    mocks.getOrCreateBrandCampaign.mockResolvedValue({
+      ...CAMPAIGN,
+      viewBonuses: [{ views: 100_000, bonus: 100 }],
+    });
+    const res = await PATCH(patchReq({ cpmRate: 2, viewBonuses: [] }));
     expect(res.status).toBe(200);
     expect(mocks.prisma.campaign.update).toHaveBeenCalled();
+  });
+
+  it("LEGACY both-active row: a save NOT touching the pay lanes still goes through", async () => {
+    mocks.getOrCreateBrandCampaign.mockResolvedValue({
+      ...CAMPAIGN,
+      viewBonuses: [{ views: 100_000, bonus: 100 }],
+      cpmRate: new Prisma.Decimal(2),
+    });
+    const res = await PATCH(patchReq({ name: "Renamed Program" }));
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.campaign.update).toHaveBeenCalled();
+  });
+
+  it("accepts the new cpmMode + cpmMinViews fields and persists them", async () => {
+    const res = await PATCH(
+      patchReq({ cpmMode: "REPLACE", cpmMinViews: 10_000 }),
+    );
+    expect(res.status).toBe(200);
+    const call = mocks.prisma.campaign.update.mock.calls[0][0];
+    expect(call.data.cpmMode).toBe("REPLACE");
+    expect(call.data.cpmMinViews).toBe(10_000);
+  });
+
+  it("rejects an invalid cpmMode and a negative / non-integer cpmMinViews", async () => {
+    for (const bad of [
+      { cpmMode: "MAYBE" },
+      { cpmMinViews: -1 },
+      { cpmMinViews: 10.5 },
+    ]) {
+      const res = await PATCH(patchReq(bad));
+      expect(res.status).toBe(400);
+    }
+    expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
   });
 });
 

@@ -108,22 +108,123 @@ describe("PATCH /api/campaigns/[id] — duplicate views thresholds (finding 4)",
     expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
   });
 
-  it("accepts DISTINCT thresholds (control)", async () => {
-    const res = await PATCH(
+  it("accepts DISTINCT thresholds (control) — one bonus type per save", async () => {
+    // Sent as TWO saves: view bonuses and CPM are exclusive now (one bonus
+    // type per campaign), so a single payload carrying both would 400.
+    const cpmRes = await PATCH(
       patchReq({
         cpmTiers: [
           { views: 500_000, ratePerUnit: 1.5 },
           { views: 1_000_000, ratePerUnit: 1 },
         ],
+        viewBonuses: [],
+      }),
+      params(),
+    );
+    expect(cpmRes.status).toBe(200);
+    const bonusRes = await PATCH(
+      patchReq({
         viewBonuses: [
           { views: 100_000, bonus: 100 },
           { views: 250_000, bonus: 250 },
         ],
+        cpmRate: null,
+        cpmTiers: [],
+      }),
+      params(),
+    );
+    expect(bonusRes.status).toBe(200);
+    expect(mocks.prisma.campaign.update).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("PATCH /api/campaigns/[id] — bonus-type exclusivity (view bonuses XOR CPM)", () => {
+  it("rejects a payload activating BOTH view bonuses and CPM", async () => {
+    const res = await PATCH(
+      patchReq({
+        cpmRate: 2,
+        viewBonuses: [{ views: 100_000, bonus: 100 }],
+      }),
+      params(),
+    );
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toMatch(/either view bonuses or CPM/i);
+    expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects activating bonuses when the CURRENT row already has CPM (merge check)", async () => {
+    mocks.prisma.campaign.findFirst.mockResolvedValue({
+      ...CAMPAIGN,
+      cpmRate: new Prisma.Decimal(2),
+    });
+    const res = await PATCH(
+      patchReq({ viewBonuses: [{ views: 100_000, bonus: 100 }] }),
+      params(),
+    );
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
+  });
+
+  it("accepts switching lanes in one save (clears CPM, activates bonuses)", async () => {
+    mocks.prisma.campaign.findFirst.mockResolvedValue({
+      ...CAMPAIGN,
+      cpmRate: new Prisma.Decimal(2),
+    });
+    const res = await PATCH(
+      patchReq({
+        viewBonuses: [{ views: 100_000, bonus: 100 }],
+        cpmRate: null,
+        cpmTiers: [],
       }),
       params(),
     );
     expect(res.status).toBe(200);
     expect(mocks.prisma.campaign.update).toHaveBeenCalled();
+  });
+
+  it("LEGACY both-active row: a notes-only save still goes through", async () => {
+    mocks.prisma.campaign.findFirst.mockResolvedValue({
+      ...CAMPAIGN,
+      cpmRate: new Prisma.Decimal(2),
+      viewBonuses: [{ views: 100_000, bonus: 100 }],
+    });
+    const res = await PATCH(patchReq({ notes: "hello" }), params());
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.campaign.update).toHaveBeenCalled();
+  });
+
+  it("BRAND campaign: pay fields are stripped, so a both-lanes payload is a no-op (no 400)", async () => {
+    mocks.prisma.campaign.findFirst.mockResolvedValue({
+      ...CAMPAIGN,
+      brandId: "brand-1",
+    });
+    const res = await PATCH(
+      patchReq({
+        cpmRate: 2,
+        viewBonuses: [{ views: 100_000, bonus: 100 }],
+      }),
+      params(),
+    );
+    expect(res.status).toBe(200);
+    const call = mocks.prisma.campaign.update.mock.calls[0][0];
+    expect(call.data.cpmRate).toBeUndefined();
+    expect(call.data.viewBonuses).toBeUndefined();
+  });
+
+  it("accepts the new cpmMode + cpmMinViews fields; rejects junk values", async () => {
+    const ok = await PATCH(
+      patchReq({ cpmMode: "REPLACE", cpmMinViews: 10_000 }),
+      params(),
+    );
+    expect(ok.status).toBe(200);
+    const call = mocks.prisma.campaign.update.mock.calls[0][0];
+    expect(call.data.cpmMode).toBe("REPLACE");
+    expect(call.data.cpmMinViews).toBe(10_000);
+    for (const bad of [{ cpmMode: "NOPE" }, { cpmMinViews: -10 }]) {
+      const res = await PATCH(patchReq(bad), params());
+      expect(res.status).toBe(400);
+    }
   });
 });
 

@@ -53,6 +53,8 @@ export interface VideoEarningsCampaign {
   cpmViewUnit?: number | null;
   cpmCapViews?: number | null;
   cpmTiers?: Prisma.JsonValue | null;
+  cpmMode?: string | null;
+  cpmMinViews?: number | null;
 }
 
 /** A PlatformPost row exactly as the consuming routes select it. */
@@ -148,6 +150,10 @@ export interface VideoEarningsBreakdown {
     cpmViewUnit: number;
     cpmCapViews: number | null;
     cpmTiers: CpmTier[] | null;
+    /** ADD (CPM on top of base pay) | REPLACE (better of the two lanes). */
+    cpmMode: string;
+    /** CPM starting floor. null/0 = counts from the first view. */
+    cpmMinViews: number | null;
     currency: string;
   };
 }
@@ -173,6 +179,8 @@ export function buildVideoEarningsBreakdown(
     cpmViewUnit: campaign.cpmViewUnit ?? 1000,
     cpmCapViews: campaign.cpmCapViews ?? null,
     cpmTiers: sanitizeCpmTiers((campaign.cpmTiers as CpmTier[] | null) ?? null),
+    cpmMode: campaign.cpmMode ?? "ADD",
+    cpmMinViews: campaign.cpmMinViews ?? null,
   };
 
   // Inputs for the CANONICAL per-video attribution helper. Marked-irrelevant
@@ -193,6 +201,8 @@ export function buildVideoEarningsBreakdown(
     cpmViewUnitSnapshot: r.cpmViewUnitSnapshot,
     cpmCapViewsSnapshot: r.cpmCapViewsSnapshot,
     cpmTiersSnapshot: r.cpmTiersSnapshot,
+    cpmModeSnapshot: r.cpmModeSnapshot,
+    cpmMinViewsSnapshot: r.cpmMinViewsSnapshot,
     unifiedVideoLink: r.unifiedVideoLink,
   }));
 
@@ -207,6 +217,8 @@ export function buildVideoEarningsBreakdown(
     cpmViewUnit: campaign.cpmViewUnit ?? 1000,
     cpmCapViews: campaign.cpmCapViews ?? null,
     cpmTiers: campaign.cpmTiers ?? null,
+    cpmMode: campaign.cpmMode ?? "ADD",
+    cpmMinViews: campaign.cpmMinViews ?? null,
   };
 
   // Group rows by unifiedVideoId (cross-platform), falling back to the post id
@@ -349,6 +361,8 @@ export function buildVideoEarningsBreakdown(
       cpmViewUnit: campaign.cpmViewUnit ?? 1000,
       cpmCapViews: campaign.cpmCapViews ?? null,
       cpmTiers: sanitizeCpmTiers((campaign.cpmTiers as CpmTier[] | null) ?? null),
+      cpmMode: campaign.cpmMode ?? "ADD",
+      cpmMinViews: campaign.cpmMinViews ?? null,
       currency: "USD",
     },
   };

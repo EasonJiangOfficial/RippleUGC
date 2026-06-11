@@ -16,12 +16,14 @@ import {
 /** No-CPM defaults so the pre-CPM cases keep their exact numbers. */
 const noCpm: Pick<
   ResolvedRate,
-  "cpmRatePerUnit" | "cpmViewUnit" | "cpmCapViews" | "cpmTiers"
+  "cpmRatePerUnit" | "cpmViewUnit" | "cpmCapViews" | "cpmTiers" | "cpmMode" | "cpmMinViews"
 > = {
   cpmRatePerUnit: null,
   cpmViewUnit: 1000,
   cpmCapViews: null,
   cpmTiers: [],
+  cpmMode: "ADD",
+  cpmMinViews: null,
 };
 
 const fallback: FallbackRate = {
@@ -46,6 +48,8 @@ const noCpmSnapshot = {
   cpmViewUnitSnapshot: 1000,
   cpmCapViewsSnapshot: null,
   cpmTiersSnapshot: null,
+  cpmModeSnapshot: "ADD",
+  cpmMinViewsSnapshot: null,
 } as const;
 
 function video(over: Partial<AggregateVideoInput> = {}): AggregateVideoInput {
@@ -109,6 +113,8 @@ describe("resolveRowRate", () => {
         cpmViewUnitSnapshot: 1000,
         cpmCapViewsSnapshot: 500_000,
         cpmTiersSnapshot: null,
+        cpmModeSnapshot: "ADD",
+        cpmMinViewsSnapshot: null,
       },
       fallback,
     );
@@ -131,6 +137,8 @@ describe("resolveRowRate", () => {
         cpmTiersSnapshot: [
           { views: 100000, ratePerUnit: 1.5 },
         ] as unknown as Prisma.JsonValue,
+        cpmModeSnapshot: "ADD",
+        cpmMinViewsSnapshot: null,
       },
       fallback,
     );
@@ -171,6 +179,8 @@ describe("resolveRowRate", () => {
         cpmViewUnitSnapshot: 1000,
         cpmCapViewsSnapshot: null,
         cpmTiersSnapshot: [] as unknown as Prisma.JsonValue,
+        cpmModeSnapshot: "ADD",
+        cpmMinViewsSnapshot: null,
       },
       fallback,
     );
@@ -230,6 +240,8 @@ describe("resolveRowRate", () => {
       cpmViewUnitSnapshot: 1000,
       cpmCapViewsSnapshot: 500_000,
       cpmTiersSnapshot: null,
+      cpmModeSnapshot: "ADD",
+      cpmMinViewsSnapshot: null,
     };
     // The campaign was then edited to a wildly different deal:
     const editedCampaign: FallbackRate = {
@@ -241,6 +253,8 @@ describe("resolveRowRate", () => {
       cpmViewUnit: 10,
       cpmCapViews: null,
       cpmTiers: [{ views: 1, ratePerUnit: 99 }],
+      cpmMode: "REPLACE",
+      cpmMinViews: 5,
     };
     const r = resolveRowRate(snapshotRow, editedCampaign);
     expect(r.paymentPerVideo).toBe(25);
@@ -613,5 +627,217 @@ describe("computeAggregatePay — CPM composition matrix", () => {
     // ONE aggregate bonus on 150k views (latest deal = ADD, table 100k→$100)
     expect(agg.bonusPay.toNumber()).toBe(100);
     expect(agg.totalPay.toNumber()).toBe(50 + 280 + 100);
+  });
+});
+
+// ─── cpmMode: ADD vs REPLACE composition + cpmMinViews floor ────────────────
+//
+// cpmMode ADD (default) is byte-identical to the pre-mode behavior (every
+// case above runs with cpmMode "ADD"). cpmMode REPLACE pays the BETTER of
+// the bonus lane (REPLACE: max(baseSum, bonus) | STACK: baseSum + bonus) or
+// the CPM lane: totalPay = max(bonusLane, cpmSum) + overrideSum. All
+// fixtures hand-computed.
+
+describe("computeAggregatePay — cpmMode REPLACE composition", () => {
+  const NO_BONUS = { viewBonuses: [] as { views: number; bonus: number }[] };
+
+  it("REPLACE bonus mode + CPM lane WINS: total = cpmSum (+ nothing else)", () => {
+    // 2 videos, $25 base each (baseSum 50); bonus table 100k → $100 matched
+    // on 270k summed views; bonusLane = max(50, 100) = 100.
+    // CPM $2/1k per video: 240 + 300 = 540. REPLACE: max(100, 540) = 540.
+    const r = rateOf({ ...flatCpm, cpmMode: "REPLACE" });
+    const agg = computeAggregatePay([
+      video({ bestViews: 120_000, rate: r }),
+      video({ bestViews: 150_000, rate: r }),
+    ]);
+    expect(agg.cpmMode).toBe("REPLACE");
+    expect(agg.cpmPay.toNumber()).toBe(540);
+    expect(agg.bonusPay.toNumber()).toBe(100);
+    expect(agg.totalPay.toNumber()).toBe(540);
+  });
+
+  it("REPLACE bonus mode + bonus lane WINS: total = bonusLane (CPM subsumed)", () => {
+    // Same shape but a tiny CPM rate ($0.10/1k): cpm = 12 + 15 = 27.
+    // bonusLane = max(50, 100) = 100 > 27 → total 100.
+    const r = rateOf({ ...flatCpm, cpmRatePerUnit: 0.1, cpmMode: "REPLACE" });
+    const agg = computeAggregatePay([
+      video({ bestViews: 120_000, rate: r }),
+      video({ bestViews: 150_000, rate: r }),
+    ]);
+    expect(agg.cpmPay.toNumber()).toBe(27);
+    expect(agg.totalPay.toNumber()).toBe(100);
+  });
+
+  it("STACK bonus mode + cpmMode REPLACE: lane = baseSum + bonus, then max()", () => {
+    const r = rateOf({
+      ...flatCpm,
+      viewBonusMode: "STACK",
+      cpmMode: "REPLACE",
+    });
+    // bonusLane = 50 + 100 = 150; cpm = 540 → total 540 (cpm wins).
+    const cpmWins = computeAggregatePay([
+      video({ bestViews: 120_000, rate: r }),
+      video({ bestViews: 150_000, rate: r }),
+    ]);
+    expect(cpmWins.totalPay.toNumber()).toBe(540);
+    // Tiny CPM: lane 150 vs cpm 27 → 150.
+    const tiny = rateOf({ ...r, cpmRatePerUnit: 0.1 });
+    const laneWins = computeAggregatePay([
+      video({ bestViews: 120_000, rate: tiny }),
+      video({ bestViews: 150_000, rate: tiny }),
+    ]);
+    expect(laneWins.totalPay.toNumber()).toBe(150);
+  });
+
+  it("overrides ride ON TOP of the max() in REPLACE mode", () => {
+    const r = rateOf({ ...flatCpm, cpmMode: "REPLACE" });
+    const agg = computeAggregatePay([
+      video({ bestViews: 120_000, rate: r }),
+      video({ bestViews: 150_000, rate: r }),
+      video({ bestViews: 60_000, rate: r, override: new Prisma.Decimal(30) }),
+    ]);
+    // Overridden video: no base, no CPM — but its 60k views still aggregate
+    // (totalViews 330k; the 100k tier was already matched).
+    // max(bonusLane=100, cpmSum=540) + override 30 = 570.
+    expect(agg.overrideSum.toNumber()).toBe(30);
+    expect(agg.totalPay.toNumber()).toBe(570);
+  });
+
+  it("zero-CPM campaign with cpmMode REPLACE = existing behavior exactly", () => {
+    // No CPM configured → cpmSum 0 → max(bonusLane, 0) = bonusLane. A
+    // REPLACE mode on a no-CPM deal can never change the payout.
+    const r = rateOf({ cpmMode: "REPLACE" });
+    const agg = computeAggregatePay([
+      video({ bestViews: 120_000, rate: r }),
+      video({ bestViews: 150_000, rate: r }),
+    ]);
+    expect(agg.totalPay.toNumber()).toBe(100); // max(50, 100) — unchanged
+  });
+
+  it("cpmMode REPLACE can never pay LESS than the lane alone (monotone max)", () => {
+    // base only vs base + REPLACE-CPM: total never drops below the lane.
+    const noCpm = rateOf({ ...NO_BONUS });
+    const withCpm = rateOf({ ...NO_BONUS, ...flatCpm, cpmMode: "REPLACE" });
+    const laneOnly = computeAggregatePay([video({ bestViews: 5_000, rate: noCpm })]);
+    const composed = computeAggregatePay([video({ bestViews: 5_000, rate: withCpm })]);
+    // lane = $25 base; cpm = $10 → max = 25 (the creator keeps the better).
+    expect(laneOnly.totalPay.toNumber()).toBe(25);
+    expect(composed.totalPay.toNumber()).toBe(25);
+  });
+
+  it("cpmMode rides the SAME latest-deal vote as the bonus table", () => {
+    const oldDeal = rateOf({ ...flatCpm, cpmMode: "REPLACE" });
+    const newDeal = rateOf({ ...flatCpm, cpmMode: "ADD" });
+    const agg = computeAggregatePay([
+      video({
+        bestViews: 120_000,
+        rate: oldDeal,
+        postedAt: new Date("2026-05-01T00:00:00Z"),
+      }),
+      video({
+        bestViews: 150_000,
+        rate: newDeal,
+        postedAt: new Date("2026-05-10T00:00:00Z"),
+      }),
+    ]);
+    // Latest deal says ADD → bonusLane max(50,100)=100 PLUS cpm 540 = 640.
+    expect(agg.cpmMode).toBe("ADD");
+    expect(agg.totalPay.toNumber()).toBe(640);
+  });
+
+  it("legacy rate shape without cpmMode behaves as ADD", () => {
+    const r = rateOf({ ...flatCpm });
+    const legacy = { ...r } as Record<string, unknown>;
+    delete legacy.cpmMode;
+    const agg = computeAggregatePay([
+      video({ bestViews: 120_000, rate: legacy as unknown as ResolvedRate }),
+    ]);
+    expect(agg.cpmMode).toBe("ADD");
+    expect(agg.totalPay.toNumber()).toBe(100 + 240);
+  });
+});
+
+describe("computeAggregatePay — cpmMinViews floor flows through the schedule", () => {
+  const NO_BONUS = { viewBonuses: [] as { views: number; bonus: number }[] };
+
+  it("the floor clips each video's own CPM (per-video, marginal)", () => {
+    // $2/1k starting after 10k views: 50k views → 40k paid = $80.
+    const r = rateOf({ ...NO_BONUS, ...flatCpm, cpmMinViews: 10_000 });
+    const agg = computeAggregatePay([video({ bestViews: 50_000, rate: r })]);
+    expect(agg.cpmPay.toNumber()).toBe(80);
+    expect(agg.totalPay.toNumber()).toBe(25 + 80);
+  });
+
+  it("views below the floor pay $0 CPM (base pay unaffected)", () => {
+    const r = rateOf({ ...NO_BONUS, ...flatCpm, cpmMinViews: 100_000 });
+    const agg = computeAggregatePay([video({ bestViews: 50_000, rate: r })]);
+    expect(agg.cpmPay.toNumber()).toBe(0);
+    expect(agg.totalPay.toNumber()).toBe(25);
+  });
+
+  it("floor + cpmMode REPLACE combined: the floored CPM is what competes", () => {
+    // Lane: base 25 (no bonuses). CPM $2/1k floor 10k on 50k views = $80.
+    // REPLACE: max(25, 80) = 80.
+    const r = rateOf({
+      ...NO_BONUS,
+      ...flatCpm,
+      cpmMinViews: 10_000,
+      cpmMode: "REPLACE",
+    });
+    const agg = computeAggregatePay([video({ bestViews: 50_000, rate: r })]);
+    expect(agg.totalPay.toNumber()).toBe(80);
+    // A higher floor flips the winner: floor 40k → cpm (50k−40k)×$2/1k = $20
+    // → max(25, 20) = 25 (the creator keeps the better lane).
+    const highFloor = rateOf({ ...r, cpmMinViews: 40_000 });
+    const flipped = computeAggregatePay([
+      video({ bestViews: 50_000, rate: highFloor }),
+    ]);
+    expect(flipped.cpmPay.toNumber()).toBe(20);
+    expect(flipped.totalPay.toNumber()).toBe(25);
+  });
+
+  it("resolveRowRate: snapshot-first for cpmModeSnapshot + cpmMinViewsSnapshot", () => {
+    const r = resolveRowRate(
+      {
+        paymentPerVideoSnapshot: new Prisma.Decimal(25),
+        basePayMinViewsSnapshot: 0,
+        viewBonusesSnapshot: null,
+        viewBonusModeSnapshot: "REPLACE",
+        cpmRateSnapshot: new Prisma.Decimal(2),
+        cpmViewUnitSnapshot: 1000,
+        cpmCapViewsSnapshot: null,
+        cpmTiersSnapshot: null,
+        cpmModeSnapshot: "REPLACE",
+        cpmMinViewsSnapshot: 10_000,
+      },
+      // Campaign has since been flipped back to ADD / no floor — the
+      // snapshot must win (history never reprices).
+      { ...fallback, viewBonuses: [], cpmMode: "ADD", cpmMinViews: null },
+    );
+    expect(r.cpmMode).toBe("REPLACE");
+    expect(r.cpmMinViews).toBe(10_000);
+    const agg = computeAggregatePay([video({ bestViews: 50_000, rate: r })]);
+    // CPM (50k−10k)×$2/1k = 80 vs lane base 25 → 80.
+    expect(agg.totalPay.toNumber()).toBe(80);
+  });
+
+  it("resolveRowRate: a pre-mode row shape (undefined columns) reads as ADD + no floor", () => {
+    const r = resolveRowRate(
+      {
+        paymentPerVideoSnapshot: new Prisma.Decimal(25),
+        basePayMinViewsSnapshot: 0,
+        viewBonusesSnapshot: null,
+        viewBonusModeSnapshot: "REPLACE",
+        cpmRateSnapshot: new Prisma.Decimal(2),
+        cpmViewUnitSnapshot: 1000,
+        cpmCapViewsSnapshot: null,
+        cpmTiersSnapshot: null,
+      } as unknown as Parameters<typeof resolveRowRate>[0],
+      fallback,
+    );
+    expect(r.cpmMode).toBe("ADD");
+    expect(r.cpmMinViews).toBeNull();
+    const agg = computeAggregatePay([video({ bestViews: 50_000, rate: r })]);
+    expect(agg.totalPay.toNumber()).toBe(25 + 100); // exactly the old number
   });
 });

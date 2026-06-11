@@ -9,6 +9,7 @@
 import { describe, it, expect } from "vitest";
 import {
   calcPay,
+  composeCampaignTotal,
   viewsByPlatform,
   type ViewBonusTier,
 } from "@/lib/campaign-earnings";
@@ -107,5 +108,63 @@ describe("calcPay", () => {
     const { pay, tier } = calcPay([], 25, tiers);
     expect(pay).toBe(25);
     expect(tier).toBeNull();
+  });
+});
+
+// ── Campaign-total composition (Bugbot, PR #341) ────────────────────────────
+//
+// REPLACE is non-additive: summing per-video composed pay overstates the
+// campaign total whenever some videos are base-dominant and others
+// CPM-dominant. composeCampaignTotal sums the RAW lanes (exposed on calcPay's
+// return) and composes the cpmMode ONCE — matching computeAggregatePay.
+
+describe("calcPay · raw lanes + composeCampaignTotal", () => {
+  const cpm = {
+    cpmRate: 10,
+    cpmViewUnit: 1000,
+    cpmCapViews: null,
+    cpmTiers: [],
+    cpmMode: "REPLACE",
+    cpmMinViews: null,
+  };
+
+  it("exposes the RAW lanes even when REPLACE zeroes the losing lane's contribution", () => {
+    const r = calcPay([10_000], 25, [], "REPLACE", 0, cpm);
+    // Composed: cpm wins (100 > 25) → pay 100, cpmPay contribution 100.
+    expect(r.pay).toBe(100);
+    expect(r.cpmPay).toBe(100);
+    // Raw lanes keep BOTH values uncomposed.
+    expect(r.lanes).toEqual({ baseBonus: 25, cpm: 100 });
+  });
+
+  it("REPLACE total is max(baseSum, cpmSum), not the sum of per-video maxes", () => {
+    // video A: 100 views → base 25, cpm 1 (base-dominant)
+    // video B: 10k views → base 25, cpm 100 (cpm-dominant)
+    const rows = [
+      calcPay([100], 25, [], "REPLACE", 0, cpm),
+      calcPay([10_000], 25, [], "REPLACE", 0, cpm),
+    ];
+    // Per-video composed sum would be 25 + 100 = 125; canonical is
+    // max(50, 101) = 101.
+    expect(rows.reduce((s, r) => s + r.pay, 0)).toBe(125);
+    expect(composeCampaignTotal(rows, "REPLACE")).toBe(101);
+  });
+
+  it("ADD mode reduces to the plain sum (composition-order invariant)", () => {
+    const addCpm = { ...cpm, cpmMode: "ADD" };
+    const rows = [
+      calcPay([100], 25, [], "REPLACE", 0, addCpm),
+      calcPay([10_000], 25, [], "REPLACE", 0, addCpm),
+    ];
+    expect(composeCampaignTotal(rows, "ADD")).toBe(151);
+    expect(composeCampaignTotal(rows, "ADD")).toBe(
+      rows.reduce((s, r) => s + r.pay, 0),
+    );
+  });
+
+  it("no cpm config → lanes carry base+bonus only and the total is the sum", () => {
+    const rows = [calcPay([15_000], 25, tiers, "ADD"), calcPay([100], 25, tiers)];
+    expect(rows[0].lanes).toEqual({ baseBonus: 75, cpm: 0 });
+    expect(composeCampaignTotal(rows, null)).toBe(75 + 25);
   });
 });

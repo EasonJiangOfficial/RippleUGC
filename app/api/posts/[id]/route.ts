@@ -174,6 +174,8 @@ interface PostPaySnapshot {
   readonly cpmViewUnitSnapshot: number;
   readonly cpmCapViewsSnapshot: number | null;
   readonly cpmTiersSnapshot: unknown;
+  readonly cpmModeSnapshot: string;
+  readonly cpmMinViewsSnapshot: number | null;
   readonly manualEarningsOverride: Prisma.Decimal | null;
 }
 
@@ -186,6 +188,8 @@ interface CampaignPayFallback {
   readonly cpmViewUnit: number;
   readonly cpmCapViews: number | null;
   readonly cpmTiers: unknown;
+  readonly cpmMode: string;
+  readonly cpmMinViews: number | null;
 }
 
 interface ResolvedPostRate {
@@ -197,6 +201,8 @@ interface ResolvedPostRate {
   cpmViewUnit: number;
   cpmCapViews: number | null;
   cpmTiers: CpmTier[];
+  cpmMode: string;
+  cpmMinViews: number | null;
 }
 
 /**
@@ -242,6 +248,8 @@ export function resolveRate(
         cpmViewUnit: s.cpmViewUnitSnapshot ?? 1000,
         cpmCapViews: s.cpmCapViewsSnapshot ?? null,
         cpmTiers: cpmTiers ?? [],
+        cpmMode: s.cpmModeSnapshot ?? "ADD",
+        cpmMinViews: s.cpmMinViewsSnapshot ?? null,
       };
     }
   }
@@ -256,6 +264,8 @@ export function resolveRate(
       cpmViewUnit: 1000,
       cpmCapViews: null,
       cpmTiers: [],
+      cpmMode: "ADD",
+      cpmMinViews: null,
     };
   }
   return {
@@ -267,6 +277,8 @@ export function resolveRate(
     cpmViewUnit: campaign.cpmViewUnit ?? 1000,
     cpmCapViews: campaign.cpmCapViews ?? null,
     cpmTiers: (campaign.cpmTiers as CpmTier[] | null) ?? [],
+    cpmMode: campaign.cpmMode ?? "ADD",
+    cpmMinViews: campaign.cpmMinViews ?? null,
   };
 }
 
@@ -298,13 +310,15 @@ function calcRevenue(
     }
   }
   // CPM component (lib/pay-cpm.ts) — per-video on the qualifying views, NOT
-  // gated by min-views, and never part of the REPLACE max() comparison.
+  // gated by the base-pay min-views (the schedule applies its own cpmMinViews
+  // floor), and never part of the bonus REPLACE max() comparison.
   const cpm = toNum(
     computeCpmPay(totalViews, {
       ratePerUnit: rate.cpmRate,
       viewUnit: rate.cpmViewUnit,
       capViews: rate.cpmCapViews,
       tiers: rate.cpmTiers,
+      minViews: rate.cpmMinViews,
     })
   );
   const baseAndBonus =
@@ -313,7 +327,13 @@ function calcRevenue(
       : bonus > 0
         ? Math.max(base, bonus)
         : base;
-  return { base, bonus, cpm, total: roundCents(baseAndBonus + cpm) };
+  // cpmMode composition (mirrors lib/pay-aggregate computeAggregatePay):
+  // ADD = CPM rides on top; REPLACE = the better of the two lanes.
+  const total =
+    rate.cpmMode === "REPLACE"
+      ? Math.max(baseAndBonus, cpm)
+      : baseAndBonus + cpm;
+  return { base, bonus, cpm, total: roundCents(total) };
 }
 
 function computePayout(
@@ -381,6 +401,8 @@ export function alignRevenueWithAggregate(
     cpmViewUnit: campaign.cpmViewUnit ?? 1000,
     cpmCapViews: campaign.cpmCapViews ?? null,
     cpmTiers: sanitizeCpmTiers((campaign.cpmTiers as CpmTier[] | null) ?? null),
+    cpmMode: campaign.cpmMode ?? "ADD",
+    cpmMinViews: campaign.cpmMinViews ?? null,
   };
 
   // Collapse cross-platform copies: unified groups together, loners alone
@@ -438,16 +460,39 @@ export function alignRevenueWithAggregate(
       ? thisInput.bestViews / sharedViews
       : 1 / Math.max(1, sharers.length);
 
+  // cpmMode REPLACE composition (canonical: max(bonusLane, cpmSum)):
+  //   - CPM lane wins → every video's display IS its own CPM (per-video CPM
+  //     sums exactly to the canonical cpmSum; base/bonus are subsumed).
+  //   - bonus lane wins → the CPM lane contributes nothing; the base/bonus
+  //     attribution below runs with a zero CPM line.
+  // cpmMode ADD keeps today's behavior: own CPM rides on top.
+  const bonusLane =
+    agg.bonusMode === "REPLACE"
+      ? Prisma.Decimal.max(agg.basePaySum, agg.bonusPay)
+      : agg.basePaySum.plus(agg.bonusPay);
+  if (agg.cpmMode === "REPLACE" && agg.cpmPay.gt(bonusLane)) {
+    const cpmTotal = Math.max(0, roundCents(toNum(ownCpm)));
+    return {
+      base: 0,
+      bonus: 0,
+      cpm: cpmTotal,
+      total: cpmTotal,
+      isManualOverride: false,
+    };
+  }
+  const cpmContrib =
+    agg.cpmMode === "REPLACE" ? new Prisma.Decimal(0) : ownCpm;
+
   const replaceDominated =
     agg.bonusMode === "REPLACE" && agg.bonusPay.gt(agg.basePaySum);
   const totalDec = replaceDominated
-    ? agg.bonusPay.times(share).plus(ownCpm)
+    ? agg.bonusPay.times(share).plus(cpmContrib)
     : agg.bonusMode === "REPLACE"
-      ? ownBase.plus(ownCpm)
-      : ownBase.plus(ownCpm).plus(agg.bonusPay.times(share));
+      ? ownBase.plus(cpmContrib)
+      : ownBase.plus(cpmContrib).plus(agg.bonusPay.times(share));
 
   const total = Math.max(0, roundCents(toNum(totalDec)));
-  const cpm = Math.min(roundCents(toNum(ownCpm)), total);
+  const cpm = Math.min(roundCents(toNum(cpmContrib)), total);
   const base = Math.min(
     roundCents(toNum(ownBase)),
     Math.max(0, roundCents(total - cpm)),
@@ -487,6 +532,8 @@ async function alignWithCampaignAggregate(
       cpmViewUnitSnapshot: true,
       cpmCapViewsSnapshot: true,
       cpmTiersSnapshot: true,
+      cpmModeSnapshot: true,
+      cpmMinViewsSnapshot: true,
       unifiedVideoLink: { select: { unifiedVideoId: true } },
     },
   });
@@ -518,6 +565,8 @@ export async function GET(_req: NextRequest, { params }: Params) {
           cpmViewUnit: true,
           cpmCapViews: true,
           cpmTiers: true,
+          cpmMode: true,
+          cpmMinViews: true,
         },
       },
       targets: {
@@ -591,6 +640,8 @@ export async function GET(_req: NextRequest, { params }: Params) {
           cpmViewUnitSnapshot: true,
           cpmCapViewsSnapshot: true,
           cpmTiersSnapshot: true,
+          cpmModeSnapshot: true,
+          cpmMinViewsSnapshot: true,
           manualEarningsOverride: true,
         },
       })
@@ -721,6 +772,8 @@ async function handlePlatformPostFallback(id: string, userId: string) {
               cpmViewUnitSnapshot: true,
               cpmCapViewsSnapshot: true,
               cpmTiersSnapshot: true,
+              cpmModeSnapshot: true,
+              cpmMinViewsSnapshot: true,
               manualEarningsOverride: true,
               connectedAccount: {
                 select: {
@@ -740,6 +793,8 @@ async function handlePlatformPostFallback(id: string, userId: string) {
                       cpmViewUnit: true,
                       cpmCapViews: true,
                       cpmTiers: true,
+                      cpmMode: true,
+                      cpmMinViews: true,
                     },
                   },
                 },
@@ -833,6 +888,8 @@ async function handlePlatformPostFallback(id: string, userId: string) {
       cpmViewUnitSnapshot: true,
       cpmCapViewsSnapshot: true,
       cpmTiersSnapshot: true,
+      cpmModeSnapshot: true,
+      cpmMinViewsSnapshot: true,
       manualEarningsOverride: true,
       connectedAccount: {
         select: {
@@ -853,6 +910,8 @@ async function handlePlatformPostFallback(id: string, userId: string) {
               cpmViewUnit: true,
               cpmCapViews: true,
               cpmTiers: true,
+              cpmMode: true,
+              cpmMinViews: true,
             },
           },
         },

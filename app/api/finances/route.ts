@@ -205,6 +205,8 @@ interface ProjectionCampaignSource {
   cpmViewUnit: number;
   cpmCapViews: number | null;
   cpmTiers: Prisma.JsonValue | null;
+  cpmMode: string;
+  cpmMinViews: number | null;
 }
 
 /**
@@ -274,6 +276,8 @@ async function buildProjection(opts: {
         cpmViewUnit: c.cpmViewUnit ?? 1000,
         cpmCapViews: c.cpmCapViews ?? null,
         cpmTiers: c.cpmTiers ?? null,
+        cpmMode: c.cpmMode ?? "ADD",
+        cpmMinViews: c.cpmMinViews ?? null,
       },
       c.brandId ? overrideByBrand.get(c.brandId) : null,
     );
@@ -409,6 +413,8 @@ export async function GET(req: NextRequest) {
       cpmViewUnit: true,
       cpmCapViews: true,
       cpmTiers: true,
+      cpmMode: true,
+      cpmMinViews: true,
       // Projection-only fields (additive — unused by the earnings calc).
       brandId: true,
       createdAt: true,
@@ -438,6 +444,8 @@ export async function GET(req: NextRequest) {
       cpmViewUnit: c.cpmViewUnit ?? 1000,
       cpmCapViews: c.cpmCapViews ?? null,
       cpmTiers: sanitizeCpmTiers((c.cpmTiers as CpmTier[] | null) ?? null),
+      cpmMode: c.cpmMode ?? "ADD",
+      cpmMinViews: c.cpmMinViews ?? null,
     };
     for (const acc of c.connectedAccounts) {
       accountToCampaign.set(acc.id, { id: c.id, name: c.name, fallback });
@@ -510,6 +518,8 @@ export async function GET(req: NextRequest) {
       cpmViewUnitSnapshot: true,
       cpmCapViewsSnapshot: true,
       cpmTiersSnapshot: true,
+      cpmModeSnapshot: true,
+      cpmMinViewsSnapshot: true,
       manualEarningsOverride: true,
       connectedAccount: {
         select: { platform: true, username: true },

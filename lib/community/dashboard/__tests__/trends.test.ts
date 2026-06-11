@@ -535,3 +535,127 @@ describe("aggregateHeroKpis · creator on multiple platforms (dedup videos)", ()
     expect(hero.deltas.videos.current).toBe(1);
   });
 });
+
+// ── cpmMode REPLACE lane composition (Bugbot, PR #341) ──────────────────────
+//
+// REPLACE is non-additive: composing max(base, cpm) PER VIDEO then summing
+// inflates totals (sum of maxes >= max of sums) and disagrees with the
+// canonical computeAggregatePay member rollups. Deal lane SUMS compose once.
+// Fixture: $25 base/video, CPM $10 per 1k views, REPLACE.
+//   video A: 100 views    → base 25, cpm 1    (base-dominant)
+//   video B: 10,000 views → base 25, cpm 100  (cpm-dominant)
+// Lane sums: base 50, cpm 101 → max = 101 (the per-video bug paid 125).
+
+function cpmCampaign(opts: {
+  accountIds: string[];
+  pay: number;
+  cpmRate: number;
+  cpmMode: string;
+}) {
+  return {
+    paymentPerVideo: opts.pay,
+    basePayMinViews: 0,
+    viewBonuses: null,
+    viewBonusMode: "MAX",
+    cpmRate: opts.cpmRate,
+    cpmViewUnit: 1000,
+    cpmCapViews: null,
+    cpmTiers: null,
+    cpmMode: opts.cpmMode,
+    cpmMinViews: null,
+    connectedAccounts: opts.accountIds.map((id) => ({ id })),
+  };
+}
+
+describe("aggregateHeroKpis · cpmMode REPLACE composes on lane SUMS", () => {
+  it("a two-video REPLACE deal totals max(baseSum, cpmSum), not the sum of per-video maxes", async () => {
+    mockPrisma.brandMembership.findMany.mockResolvedValue([
+      { joinedAt: daysAgo(10) },
+    ]);
+    mockPrisma.campaign.findMany.mockResolvedValue([
+      cpmCampaign({
+        accountIds: ["acc-solo"],
+        pay: 25,
+        cpmRate: 10,
+        cpmMode: "REPLACE",
+      }),
+    ]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({ viewCount: 100, postedAt: daysAgo(5), userId: "solo", accountId: "acc-solo" }),
+      post({ viewCount: 10_000, postedAt: daysAgo(6), userId: "solo", accountId: "acc-solo" }),
+    ]);
+
+    const hero = await aggregateHeroKpis(["solo"], "community-1");
+
+    expect(hero.totalEarnings).toBe(101);
+    expect(hero.deltas.earnings.current).toBe(101);
+  });
+
+  it("ADD mode is composition-order invariant (lanes simply sum)", async () => {
+    mockPrisma.brandMembership.findMany.mockResolvedValue([
+      { joinedAt: daysAgo(10) },
+    ]);
+    mockPrisma.campaign.findMany.mockResolvedValue([
+      cpmCampaign({
+        accountIds: ["acc-solo"],
+        pay: 25,
+        cpmRate: 10,
+        cpmMode: "ADD",
+      }),
+    ]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({ viewCount: 100, postedAt: daysAgo(5), userId: "solo", accountId: "acc-solo" }),
+      post({ viewCount: 10_000, postedAt: daysAgo(6), userId: "solo", accountId: "acc-solo" }),
+    ]);
+
+    const hero = await aggregateHeroKpis(["solo"], "community-1");
+    expect(hero.totalEarnings).toBe(151);
+  });
+
+  it("two members on one campaign compose per member deal, never jointly", async () => {
+    mockPrisma.brandMembership.findMany.mockResolvedValue([
+      { joinedAt: daysAgo(10) },
+      { joinedAt: daysAgo(10) },
+    ]);
+    mockPrisma.campaign.findMany.mockResolvedValue([
+      cpmCampaign({
+        accountIds: ["acc-a", "acc-b"],
+        pay: 25,
+        cpmRate: 10,
+        cpmMode: "REPLACE",
+      }),
+    ]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      // a: base 25 vs cpm 1 → 25; b: base 25 vs cpm 100 → 100.
+      post({ viewCount: 100, postedAt: daysAgo(5), userId: "a", accountId: "acc-a" }),
+      post({ viewCount: 10_000, postedAt: daysAgo(6), userId: "b", accountId: "acc-b" }),
+    ]);
+
+    const hero = await aggregateHeroKpis(["a", "b"], "community-1");
+    // Joint composition would be max(50, 101) = 101; per-member is 125.
+    expect(hero.totalEarnings).toBe(125);
+  });
+
+  it("the earnings day-series composes per (deal × day)", async () => {
+    mockPrisma.campaign.findMany.mockResolvedValue([
+      cpmCampaign({
+        accountIds: ["acc-solo"],
+        pay: 25,
+        cpmRate: 10,
+        cpmMode: "REPLACE",
+      }),
+    ]);
+    const day = daysAgo(5);
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      // Same day: lanes sum first (base 50, cpm 101) then compose → 101,
+      // never max(25,1) + max(25,100) = 125.
+      post({ viewCount: 100, postedAt: day, userId: "solo", accountId: "acc-solo" }),
+      post({ viewCount: 10_000, postedAt: day, userId: "solo", accountId: "acc-solo" }),
+    ]);
+
+    const trends = await aggregateTrends(["solo"], "30d", "community-1");
+    expect(
+      trends.earnings.find((e) => e.date === dayKey(day))!.earnings,
+    ).toBe(101);
+  });
+});
