@@ -42,6 +42,30 @@ import { useToast } from "@/lib/toast-context";
 import { PayNowModal, type PayNowPaymentRecord } from "@/components/brand/PayNowModal";
 import { PaymentIntegrationsCard } from "@/components/brand/PaymentIntegrationsCard";
 import { PaymentsCreatorRoster } from "@/components/brand/PaymentsCreatorRoster";
+import { AddPaymentModal } from "@/components/brand/AddPaymentModal";
+
+// Weekday labels indexed by the JS getUTCDay convention (0=Sunday). The
+// anchor selectors list Monday first because cycles default to Monday starts.
+const WEEKDAY_LABELS = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+] as const;
+const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0] as const;
+
+/** Ordinal day-of-month label, e.g. 1 -> "1st", 22 -> "22nd". */
+function ordinalDay(day: number): string {
+  const mod10 = day % 10;
+  const mod100 = day % 100;
+  if (mod10 === 1 && mod100 !== 11) return `${day}st`;
+  if (mod10 === 2 && mod100 !== 12) return `${day}nd`;
+  if (mod10 === 3 && mod100 !== 13) return `${day}rd`;
+  return `${day}th`;
+}
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -59,6 +83,8 @@ interface PaymentRecord {
   approvedAt: string | null;
   sentAt: string | null;
   confirmedAt: string | null;
+  /** Free-form note on manually recorded payments (display-only). */
+  note: string | null;
   createdAt: string;
   creator: { id: string; name: string | null; email: string };
   campaign: { id: string; name: string };
@@ -116,6 +142,14 @@ interface CampaignOption {
   id: string;
   name: string;
   color: string;
+  /** WEEKLY | BIWEEKLY | MONTHLY when auto pay cycles are on, else null. */
+  payCycleFrequency?: string | null;
+  /**
+   * True for the brand's own program campaign (userId === brandId). Creator
+   * copies inherit payCycleFrequency for display, but auto cycles only mint
+   * on the program campaign — gate auto-cycle UI on this flag.
+   */
+  isProgramCampaign?: boolean;
 }
 
 interface ViewBonus {
@@ -145,6 +179,11 @@ interface PaymentSettings {
   cpmCapViews: number | null;
   cpmTiers: CpmTier[];
   payCycleFrequency: PayCycleFrequency;
+  // Auto-cycle anchors. null = never configured (legacy rolling cycles).
+  // MONTHLY uses the day-of-month (1-28); WEEKLY/BIWEEKLY use the weekday
+  // (getUTCDay 0-6). Saving the settings persists the displayed default.
+  payCycleAnchorDay: number | null;
+  payCycleAnchorWeekday: number | null;
 }
 
 type ActiveTab = "cycles" | "payments";
@@ -274,9 +313,12 @@ export default function BrandCreatorPaymentsPage() {
     cpmCapViews: null,
     cpmTiers: [],
     payCycleFrequency: "NONE",
+    payCycleAnchorDay: null,
+    payCycleAnchorWeekday: null,
   });
   const [settingsLoading, setSettingsLoading] = useState(true);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [showAddPaymentModal, setShowAddPaymentModal] = useState(false);
 
   // ── Fetchers ────────────────────────────────────────────────────────────
 
@@ -337,6 +379,8 @@ export default function BrandCreatorPaymentsPage() {
         cpmCapViews: data.cpmCapViews ?? null,
         cpmTiers: Array.isArray(data.cpmTiers) ? data.cpmTiers : [],
         payCycleFrequency: (data.payCycleFrequency ?? "NONE") as PayCycleFrequency,
+        payCycleAnchorDay: data.payCycleAnchorDay ?? null,
+        payCycleAnchorWeekday: data.payCycleAnchorWeekday ?? null,
       });
     } catch {
       toast.error("Failed to load payment settings");
@@ -436,6 +480,18 @@ export default function BrandCreatorPaymentsPage() {
         // Drop unfinished tier rows (a threshold of 0 is not a valid tier).
         cpmTiers: paymentSettings.cpmTiers.filter((t) => t.views > 0),
         payCycleFrequency: paymentSettings.payCycleFrequency,
+        // Persist exactly what the anchor selector shows: when the brand has
+        // never set an anchor the selector displays the default (1st of the
+        // month / Monday), so saving with that frequency stores the default.
+        payCycleAnchorDay:
+          paymentSettings.payCycleFrequency === "MONTHLY"
+            ? (paymentSettings.payCycleAnchorDay ?? 1)
+            : paymentSettings.payCycleAnchorDay,
+        payCycleAnchorWeekday:
+          paymentSettings.payCycleFrequency === "WEEKLY" ||
+          paymentSettings.payCycleFrequency === "BIWEEKLY"
+            ? (paymentSettings.payCycleAnchorWeekday ?? 1)
+            : paymentSettings.payCycleAnchorWeekday,
       };
       const res = await fetch("/api/brand/campaign", {
         method: "PATCH",
@@ -449,6 +505,10 @@ export default function BrandCreatorPaymentsPage() {
         );
       }
       toast.success("Payment settings saved");
+      // The save may have changed payCycleFrequency on the program campaign;
+      // refresh the campaigns list so the New Pay Cycle modal's auto-cycle
+      // helper reflects the new cadence in the same session.
+      fetchCampaigns();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to save");
     } finally {
@@ -646,6 +706,14 @@ export default function BrandCreatorPaymentsPage() {
     },
   ];
 
+  // New Pay Cycle modal: the auto-cycles helper only applies to the brand's
+  // program campaign — creator copies inherit payCycleFrequency for display
+  // but never mint automatic cycles.
+  const newCycleCampaign = campaigns.find((c) => c.id === newCampaignId);
+  const showAutoCycleHelper =
+    newCycleCampaign?.isProgramCampaign === true &&
+    newCycleCampaign.payCycleFrequency != null;
+
   // ── Render ──────────────────────────────────────────────────────────────
 
   return (
@@ -668,6 +736,12 @@ export default function BrandCreatorPaymentsPage() {
             <Button size="sm" onClick={() => setShowCreateModal(true)}>
               <Plus className="w-4 h-4 mr-2" />
               New Pay Cycle
+            </Button>
+          )}
+          {activeTab === "payments" && (
+            <Button size="sm" onClick={() => setShowAddPaymentModal(true)}>
+              <Plus className="w-4 h-4 mr-2" />
+              Add Payment
             </Button>
           )}
           <Button
@@ -752,9 +826,73 @@ export default function BrandCreatorPaymentsPage() {
                     <option value="MONTHLY">Monthly</option>
                   </select>
                 </div>
+                {paymentSettings.payCycleFrequency === "MONTHLY" && (
+                  <div>
+                    <label className="block text-sm font-medium text-themed-muted mb-1.5">
+                      Cycle starts on
+                    </label>
+                    <select
+                      value={paymentSettings.payCycleAnchorDay ?? 1}
+                      onChange={(e) =>
+                        updateSettingsField(
+                          "payCycleAnchorDay",
+                          parseInt(e.target.value, 10),
+                        )
+                      }
+                      className="glass-input w-full px-4 py-2.5 text-sm rounded-xl"
+                      aria-label="Monthly cycle start day"
+                    >
+                      {Array.from({ length: 28 }, (_, i) => i + 1).map(
+                        (day) => (
+                          <option key={day} value={day}>
+                            The {ordinalDay(day)} of each month
+                          </option>
+                        ),
+                      )}
+                    </select>
+                    <p className="mt-1.5 text-xs text-themed-dim">
+                      Each cycle starts on this day and ends the day before
+                      the next one begins. Changing it only affects future
+                      cycles.
+                    </p>
+                  </div>
+                )}
+                {(paymentSettings.payCycleFrequency === "WEEKLY" ||
+                  paymentSettings.payCycleFrequency === "BIWEEKLY") && (
+                  <div>
+                    <label className="block text-sm font-medium text-themed-muted mb-1.5">
+                      Cycle starts on
+                    </label>
+                    <select
+                      value={paymentSettings.payCycleAnchorWeekday ?? 1}
+                      onChange={(e) =>
+                        updateSettingsField(
+                          "payCycleAnchorWeekday",
+                          parseInt(e.target.value, 10),
+                        )
+                      }
+                      className="glass-input w-full px-4 py-2.5 text-sm rounded-xl"
+                      aria-label="Weekly cycle start day"
+                    >
+                      {WEEKDAY_ORDER.map((weekday) => (
+                        <option key={weekday} value={weekday}>
+                          {WEEKDAY_LABELS[weekday]}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="mt-1.5 text-xs text-themed-dim">
+                      Cycles start on this weekday and run{" "}
+                      {paymentSettings.payCycleFrequency === "BIWEEKLY"
+                        ? "two weeks"
+                        : "one week"}
+                      . Changing it only affects future cycles.
+                    </p>
+                  </div>
+                )}
                 <p className="text-xs text-themed-dim">
-                  Auto pay cycles aggregate each creator&apos;s earnings into
-                  periodic payouts.
+                  Pay cycles are created automatically on this schedule and
+                  aggregate each creator&apos;s earnings into periodic payouts.
+                  Closing a cycle and paying out stays in your hands.
                 </p>
               </div>
             </GlassCard>
@@ -1337,9 +1475,19 @@ export default function BrandCreatorPaymentsPage() {
               {payments.length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-10 text-center">
                   <DollarSign className="h-10 w-10 text-themed-dim mb-3" />
-                  <p className="text-sm text-themed-muted">
+                  <p className="text-sm text-themed-muted mb-1">
                     No payments yet. Close a pay cycle to generate payments.
                   </p>
+                  <p className="text-xs text-themed-dim mb-4">
+                    You can also record a one-off payment manually.
+                  </p>
+                  <Button
+                    size="sm"
+                    onClick={() => setShowAddPaymentModal(true)}
+                  >
+                    <Plus className="w-4 h-4 mr-2" />
+                    Add Payment
+                  </Button>
                 </div>
               ) : (
                 <div className="overflow-x-auto -mx-6">
@@ -1383,6 +1531,14 @@ export default function BrandCreatorPaymentsPage() {
                               <span className="font-medium text-themed">
                                 {payment.creator.name ?? payment.creator.email}
                               </span>
+                              {payment.note && (
+                                <p
+                                  className="text-xs text-themed-dim truncate max-w-[220px]"
+                                  title={payment.note}
+                                >
+                                  {payment.note}
+                                </p>
+                              )}
                             </td>
                             <td className="px-4 py-3 text-sm text-themed-muted">
                               {payment.campaign.name}
@@ -1491,6 +1647,12 @@ export default function BrandCreatorPaymentsPage() {
                 </option>
               ))}
             </select>
+            {showAutoCycleHelper && (
+              <p className="mt-1.5 text-xs text-themed-dim">
+                Cycles are created automatically for this campaign; manual
+                cycles are for one-off windows.
+              </p>
+            )}
           </div>
 
           <div>
@@ -1554,6 +1716,14 @@ export default function BrandCreatorPaymentsPage() {
           </Button>
         </div>
       </Modal>
+
+      {/* Add Payment Modal — records a manual (out-of-band) payment. */}
+      <AddPaymentModal
+        isOpen={showAddPaymentModal}
+        onClose={() => setShowAddPaymentModal(false)}
+        campaigns={campaigns}
+        onCreated={fetchPayments}
+      />
 
       {/* Pay Now Modal */}
       <PayNowModal

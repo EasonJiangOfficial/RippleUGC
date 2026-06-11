@@ -10,6 +10,7 @@
 import axios from "axios";
 import { prisma } from "@/lib/prisma";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
+import { highestTierReached } from "@/lib/milestones/select";
 import { differenceInDays } from "date-fns";
 
 const GRAPH = "https://graph.instagram.com/v25.0";
@@ -204,6 +205,11 @@ export async function syncInstagramPosts(
           savedCount,
           postedAt,
           viewsFrozen: isFrozen,
+          // A post FIRST SEEN at high views is history, not a fresh milestone
+          // crossing — seed the marker at its current tier (null below 5k) so
+          // the congrats cron only emails FUTURE growth. CREATE only: the
+          // update branch never touches the marker (markTierEmailed owns it).
+          milestoneEmailedViews: highestTierReached(viewCount),
           // Snapshot pay fields ONLY on initial create — never on update.
           // Spread covers ALL snapshot columns (base pay, bonuses, CPM) so a
           // newly-added component can't silently miss one writer.

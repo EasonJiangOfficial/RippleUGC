@@ -12,6 +12,11 @@
  *    (a 1M congrats is never dropped in favor of a 5k one) and the overflow
  *    is reported so the cron can log it. Uncapped posts are picked up on the
  *    next run because the column only advances after a successful enqueue.
+ *  - A per-creator per-run cap (2026-06-11 incident) keeps one prolific
+ *    creator from eating the whole run: at most
+ *    MILESTONE_EMAILS_PER_CREATOR_CAP sends per creator per run, highest
+ *    tiers first. Drops count toward the reported overflow and defer to
+ *    later runs exactly like run-cap drops.
  */
 
 /** Milestone tiers, ascending. */
@@ -48,11 +53,20 @@ export function newlyCrossedTier(
   return reached;
 }
 
+/**
+ * Per-creator per-run send cap. The 2026-06-11 incident showed a single
+ * sync backlog can flood one creator's inbox AND starve everyone else's
+ * slot under the run cap; 3 keeps a great morning exciting, not spammy.
+ */
+export const MILESTONE_EMAILS_PER_CREATOR_CAP = 3;
+
 /** Lean post projection the selector consumes. */
 export interface MilestonePostRow {
   id: string;
   viewCount: number;
   milestoneEmailedViews: number | null;
+  /** Owning creator (ConnectedAccount.userId) — groups the per-creator cap. */
+  userId: string;
 }
 
 export interface MilestoneSend {
@@ -69,19 +83,40 @@ export interface MilestoneSelection {
 
 /**
  * Pick the capped set of milestone emails for one run. Deterministic:
- * qualifying posts sort by tier descending, then by input order.
+ * qualifying posts sort by tier descending, then by input order. Two caps
+ * apply: the run-wide `cap` and a per-creator `perCreatorCap` (a creator's
+ * 4th+ qualifying post this run is dropped — highest tiers win). Both kinds
+ * of drop count toward `overflow` and defer safely to later runs because
+ * the marker column only advances for selected sends.
  */
 export function selectMilestoneSends(
   posts: readonly MilestonePostRow[],
   cap: number,
+  perCreatorCap: number = MILESTONE_EMAILS_PER_CREATOR_CAP,
 ): MilestoneSelection {
-  const qualifying: MilestoneSend[] = [];
+  const qualifying: Array<MilestoneSend & { userId: string }> = [];
   for (const post of posts) {
     const tier = newlyCrossedTier(post.viewCount, post.milestoneEmailedViews);
-    if (tier !== null) qualifying.push({ id: post.id, tier });
+    if (tier !== null) {
+      qualifying.push({ id: post.id, tier, userId: post.userId });
+    }
   }
   // Stable sort: bigger milestones first; ties keep scan order.
   const ordered = [...qualifying].sort((a, b) => b.tier - a.tier);
-  const selected = ordered.slice(0, Math.max(0, cap));
+
+  const runCap = Math.max(0, cap);
+  const creatorCap = Math.max(0, perCreatorCap);
+  const selected: MilestoneSend[] = [];
+  const perCreatorCount = new Map<string, number>();
+  for (const send of ordered) {
+    if (selected.length >= runCap) break;
+    const used = perCreatorCount.get(send.userId) ?? 0;
+    // A capped creator's drop frees the slot for the next creator in line.
+    if (used >= creatorCap) continue;
+    perCreatorCount.set(send.userId, used + 1);
+    selected.push({ id: send.id, tier: send.tier });
+  }
+  // Overflow = every qualifying send NOT selected (run-cap drops AND
+  // per-creator drops) so the cron log stays honest about deferrals.
   return { selected, overflow: ordered.length - selected.length };
 }

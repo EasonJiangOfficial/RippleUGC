@@ -1,6 +1,7 @@
 /**
  * Tests for GET /api/brand/creators/[id]/matching — a creator's UnifiedVideo
- * groups scoped to the brand's campaign (mirror of GET /api/unified-videos).
+ * groups under the brand MEMBER-VISIBILITY lens (mirror of
+ * GET /api/unified-videos).
  *
  * Covers:
  *  - 401 unauthenticated / 403 no brand affiliation / 403 COMMUNITY org
@@ -8,9 +9,12 @@
  *    creator (a brand can never read another brand's creator — no
  *    existence leak);
  *  - the Prisma where-scope: groups OWNED by the creator where EVERY post is
- *    on THIS brand's campaign (`some` + `every` — fail closed on mixed
- *    groups), plus the serialization-time skip of any group that still
- *    carries an out-of-scope link;
+ *    on a VISIBLE account — this brand's campaign, a personal campaign
+ *    (brandId null), or no campaign (`some` + `every` — fail closed on any
+ *    group touching ANOTHER brand), plus the serialization-time skip of any
+ *    group that still carries a foreign-brand link;
+ *  - per-post `onCampaign` (false for personal/no-campaign posts — the
+ *    shared panel renders those display-only);
  *  - the response shape the shared ManualMatchPanel consumes: items with
  *    platformPosts (linkId, platform, username, views, postedAt) + aggregates;
  *  - pagination clamping (limit is capped at 50).
@@ -52,18 +56,32 @@ function params(id = CREATOR_ID) {
   return { params: Promise.resolve({ id }) };
 }
 
+/**
+ * A campaign's brandId as the serializer's account select would return it.
+ * The brand campaign belongs to BRAND_ID; any other non-null campaign is a
+ * FOREIGN brand's by default (override with `personal` semantics below).
+ */
+function campaignFor(campaignId: string | null, personal = false) {
+  if (campaignId === null) return null;
+  if (campaignId === BRAND_CAMPAIGN_ID) return { brandId: BRAND_ID };
+  return { brandId: personal ? null : "brand-2" };
+}
+
 /** One full UnifiedVideo row as Prisma would return it (2-post group). */
 function uvRow(
   over: Partial<{
     id: string;
     /** Per-link campaignId override: [igCampaignId, ttCampaignId]. */
     campaignIds: (string | null)[];
+    /** Non-brand campaigns are PERSONAL (brandId null) instead of foreign. */
+    personal: boolean;
   }> = {},
 ) {
   const [igCampaign, ttCampaign] = over.campaignIds ?? [
     BRAND_CAMPAIGN_ID,
     BRAND_CAMPAIGN_ID,
   ];
+  const personal = over.personal ?? false;
   return {
     id: over.id ?? "uv-1",
     label: null,
@@ -86,6 +104,7 @@ function uvRow(
             username: "ig_user",
             platform: "INSTAGRAM",
             campaignId: igCampaign,
+            campaign: campaignFor(igCampaign, personal),
           },
         },
       },
@@ -105,12 +124,20 @@ function uvRow(
             username: "tt_user",
             platform: "TIKTOK",
             campaignId: ttCampaign,
+            campaign: campaignFor(ttCampaign, personal),
           },
         },
       },
     ],
   };
 }
+
+/** The widened member-visibility account scope the where-clause must pin. */
+const VISIBLE_ACCOUNT_OR = [
+  { campaignId: BRAND_CAMPAIGN_ID },
+  { campaignId: null },
+  { campaign: { brandId: null } },
+];
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -169,28 +196,29 @@ describe("GET /api/brand/creators/[id]/matching — authz", () => {
 });
 
 describe("GET /api/brand/creators/[id]/matching — scope + payload", () => {
-  it("scopes groups to the creator AND requires EVERY link on the brand's campaign", async () => {
+  it("scopes groups to the creator AND requires EVERY link on a VISIBLE account", async () => {
     await GET(makeReq(), params());
-    const onBrandCampaign = {
+    const onVisibleAccount = {
       platformPost: {
-        connectedAccount: { campaignId: BRAND_CAMPAIGN_ID },
+        connectedAccount: { OR: VISIBLE_ACCOUNT_OR },
       },
     };
     const arg = mocks.prisma.unifiedVideo.findMany.mock.calls[0][0];
     expect(arg.where).toEqual({
       userId: CREATOR_ID,
       links: {
-        // `some`: at least one member on the brand campaign; `every`: fail
-        // closed — a mixed group (any foreign/null campaign link) is excluded.
-        some: onBrandCampaign,
-        every: onBrandCampaign,
+        // `some`: at least one member on a visible account; `every`: fail
+        // closed — a group touching ANOTHER brand's campaign is excluded
+        // (no clause of the OR can match a non-null foreign brandId).
+        some: onVisibleAccount,
+        every: onVisibleAccount,
       },
     });
   });
 
-  it("SKIPS a mixed group whose links span another campaign (fail closed)", async () => {
+  it("SKIPS a group whose links span ANOTHER BRAND's campaign (fail closed)", async () => {
     // Even if the DB filter were bypassed (e.g. a stale mock of reality),
-    // the serializer must never emit a group carrying an out-of-scope link.
+    // the serializer must never emit a group carrying a foreign-brand link.
     mocks.prisma.unifiedVideo.findMany.mockResolvedValue([
       uvRow({
         id: "uv-mixed",
@@ -206,13 +234,78 @@ describe("GET /api/brand/creators/[id]/matching — scope + payload", () => {
     expect(JSON.stringify(body)).not.toContain("uv-mixed");
   });
 
-  it("SKIPS a group with a NULL-campaign link (fail closed on unattached accounts)", async () => {
+  it("RENDERS a group with a NULL-campaign link (member visibility — INVERTED PIN)", async () => {
+    // This exact fixture used to be the fail-closed example; unattached
+    // accounts are now part of the member-visibility scope, display-only.
     mocks.prisma.unifiedVideo.findMany.mockResolvedValue([
       uvRow({ id: "uv-null", campaignIds: [BRAND_CAMPAIGN_ID, null] }),
     ]);
     const res = await GET(makeReq(), params());
     const body = await res.json();
+    expect(body.items).toHaveLength(1);
+    expect(
+      body.items[0].platformPosts.map((p: { onCampaign: boolean }) => p.onCampaign),
+    ).toEqual([true, false]);
+  });
+
+  it("RENDERS a fully PERSONAL-campaign group with every post onCampaign: false", async () => {
+    mocks.prisma.unifiedVideo.findMany.mockResolvedValue([
+      uvRow({
+        id: "uv-personal",
+        campaignIds: ["personal-camp", "personal-camp"],
+        personal: true,
+      }),
+    ]);
+    const res = await GET(makeReq(), params());
+    const body = await res.json();
+    expect(body.items).toHaveLength(1);
+    expect(body.items[0].platformPosts).toHaveLength(2);
+    expect(
+      body.items[0].platformPosts.every(
+        (p: { onCampaign: boolean }) => p.onCampaign === false,
+      ),
+    ).toBe(true);
+  });
+
+  it("RENDERS a group spanning brand-campaign + personal accounts COMPLETELY", async () => {
+    // The member-visibility headline case: the same video on the member's
+    // brand-campaign IG and personal-campaign TikTok renders ALL versions.
+    mocks.prisma.unifiedVideo.findMany.mockResolvedValue([
+      uvRow({
+        id: "uv-span",
+        campaignIds: [BRAND_CAMPAIGN_ID, "personal-camp"],
+        personal: true,
+      }),
+    ]);
+    const res = await GET(makeReq(), params());
+    const body = await res.json();
+    expect(body.items).toHaveLength(1);
+    expect(body.items[0].platformPosts).toHaveLength(2);
+    expect(
+      body.items[0].platformPosts.map(
+        (p: { platformPostId: string; onCampaign: boolean }) => [
+          p.platformPostId,
+          p.onCampaign,
+        ],
+      ),
+    ).toEqual([
+      ["pp-ig", true],
+      ["pp-tt", false],
+    ]);
+  });
+
+  it("SKIPS a group spanning brand-campaign + ANOTHER brand's accounts (privacy)", async () => {
+    mocks.prisma.unifiedVideo.findMany.mockResolvedValue([
+      uvRow({
+        id: "uv-foreign",
+        campaignIds: [BRAND_CAMPAIGN_ID, "other-brand-camp"],
+        personal: false,
+      }),
+    ]);
+    const res = await GET(makeReq(), params());
+    const body = await res.json();
     expect(body.items).toHaveLength(0);
+    expect(JSON.stringify(body)).not.toContain("uv-foreign");
   });
 
   it("returns the match-panel item shape with per-post stats and aggregates", async () => {
@@ -231,6 +324,7 @@ describe("GET /api/brand/creators/[id]/matching — scope + payload", () => {
         username: "ig_user",
         viewCount: 100,
         manualOverride: false,
+        onCampaign: true,
       }),
       expect.objectContaining({
         linkId: "lk-tt",
@@ -239,6 +333,7 @@ describe("GET /api/brand/creators/[id]/matching — scope + payload", () => {
         username: "tt_user",
         viewCount: 250,
         manualOverride: true,
+        onCampaign: true,
       }),
     ]);
     expect(item.aggregated).toEqual({
@@ -268,21 +363,21 @@ describe("GET /api/brand/creators/[id]/matching — pay-cycle window", () => {
     expect(arg.where).toEqual({
       userId: CREATOR_ID,
       links: {
-        // In the window: at least one member posted inside [start, end) ON
-        // the brand campaign — gte start (inclusive), lt end (EXCLUSIVE,
+        // In the window: at least one member posted inside [start, end) on
+        // a VISIBLE account — gte start (inclusive), lt end (EXCLUSIVE,
         // the pay-cycle boundary contract).
         some: {
           platformPost: {
-            connectedAccount: { campaignId: BRAND_CAMPAIGN_ID },
+            connectedAccount: { OR: VISIBLE_ACCOUNT_OR },
             postedAt: { gte: new Date(START), lt: new Date(END) },
           },
         },
-        // Fail-closed campaign scope is NOT windowed — a group may
+        // The fail-closed visibility scope is NOT windowed — a group may
         // legitimately carry members outside the window (it still renders
-        // whole), but never members off the brand campaign.
+        // whole), but never members on another brand's campaign.
         every: {
           platformPost: {
-            connectedAccount: { campaignId: BRAND_CAMPAIGN_ID },
+            connectedAccount: { OR: VISIBLE_ACCOUNT_OR },
           },
         },
       },

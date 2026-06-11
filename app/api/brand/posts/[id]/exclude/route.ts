@@ -18,8 +18,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireBrandSession } from "@/lib/brand-auth";
-import { prisma } from "@/lib/prisma";
 import { guardBrandPost } from "../../_guard";
+import { updateGroupUnderLock } from "../../_group-lock";
 
 const schema = z.object({ exclude: z.boolean() });
 
@@ -51,10 +51,19 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: guard.message }, { status: guard.status });
   }
 
-  const result = await prisma.platformPost.updateMany({
-    where: { id: { in: guard.groupPostIds } },
-    data: { excludeFromEarnings: parsed.data.exclude },
-  });
+  // Group-wide flag write under the shared locks, CAMPAIGN-SCOPED (see
+  // _group-lock.ts): a mixed group must never let the brand flip the
+  // member's read-only personal post, and the guard's pre-read can't race
+  // a concurrent add-link.
+  const result = await updateGroupUnderLock(
+    guard.postId,
+    guard.campaignId,
+    (tx, memberIds) =>
+      tx.platformPost.updateMany({
+        where: { id: { in: memberIds } },
+        data: { excludeFromEarnings: parsed.data.exclude },
+      }),
+  );
 
   return NextResponse.json({
     success: true,

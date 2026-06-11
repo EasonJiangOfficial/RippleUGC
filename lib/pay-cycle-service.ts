@@ -1,6 +1,5 @@
 import { prisma } from "@/lib/prisma";
 import { Prisma, type PayCycle } from "@prisma/client";
-import { addWeeks } from "date-fns";
 import { toNum, toNumOrNull } from "@/lib/money";
 import {
   resolveRowRate,
@@ -10,7 +9,10 @@ import {
   type AggregateVideoInput,
 } from "@/lib/pay-aggregate";
 import { sanitizeCpmTiers, type CpmTier } from "@/lib/pay-cpm";
-import type { PayCycleCreateFrequency } from "@/lib/pay-cycle-dates";
+import {
+  nextAutoCycleWindow,
+  type PayCycleCreateFrequency,
+} from "@/lib/pay-cycle-dates";
 
 // CUSTOM = one-off, brand-picked window. It is a per-cycle value only:
 // Campaign.payCycleFrequency (the auto-rollover cadence consumed by
@@ -441,57 +443,41 @@ export async function closePayCycle(
 }
 
 /**
- * Add exactly one calendar month to `from`, entirely in UTC, with end-of-month
- * clamping. The previous implementation used the LOCAL-time `Date(y, m, d)`
- * constructor with LOCAL getters, which (1) shifted the cycle boundary by the
- * server's TZ offset away from the UTC `publishedAt` comparison in
- * `calculatePayCycleEntries`, and (2) overflowed on long months — e.g. Jan 31
- * + 1 month rolled forward to Mar 3, skipping February entirely.
+ * Daily auto-creation sweep (registered as the `auto-pay-cycles` worker cron).
+ * For every brand program campaign with `payCycleFrequency` set, ensure an
+ * OPEN pay cycle covering "now" exists. The NEXT cycle is created by the
+ * first run on or after the previous cycle's periodEnd (creation does not
+ * depend on the previous cycle being closed).
  *
- * Using `Date.UTC` keeps the boundary UTC-derived (matching `periodStart` and
- * the `addWeeks` used by WEEKLY/BIWEEKLY), and clamping the day to the target
- * month's length maps Jan 31 → Feb 28/29 instead of overflowing. The original
- * time-of-day (hours/min/sec/ms) is preserved so the exclusive-upper-bound
- * boundary contract is unchanged.
+ * Guarantees:
+ *  - CREATION ONLY — never closes a cycle, never creates or sends a Payment.
+ *    Closing stays a manual brand action (closePayCycle), so this sweep can
+ *    never pay anyone.
+ *  - Never overlaps ANY existing cycle of the campaign (manual and CUSTOM
+ *    cycles win): the window starts at or after the MAX periodEnd across all
+ *    cycles, and a future-dated manual cycle pauses auto-creation entirely
+ *    until it ends (the next auto cycle then starts at its periodEnd).
+ *  - Idempotent per day: the created window always covers now, so a re-run
+ *    finds `lastEnd > now` and creates nothing.
+ *  - Campaigns with payCycleFrequency null are untouched.
+ *  - Window math (anchor alignment + legacy rolling behavior) lives in
+ *    nextAutoCycleWindow (lib/pay-cycle-dates.ts).
  */
-function addUtcMonth(from: Date): Date {
-  const year = from.getUTCFullYear();
-  const month = from.getUTCMonth();
-  const day = from.getUTCDate();
-
-  const targetYear = month === 11 ? year + 1 : year;
-  const targetMonth = (month + 1) % 12;
-
-  // Day 0 of (targetMonth + 1) is the last day of targetMonth — its UTC date
-  // gives the number of days in the target month, so we never overflow.
-  const daysInTargetMonth = new Date(
-    Date.UTC(targetYear, targetMonth + 1, 0),
-  ).getUTCDate();
-  const clampedDay = Math.min(day, daysInTargetMonth);
-
-  return new Date(
-    Date.UTC(
-      targetYear,
-      targetMonth,
-      clampedDay,
-      from.getUTCHours(),
-      from.getUTCMinutes(),
-      from.getUTCSeconds(),
-      from.getUTCMilliseconds(),
-    ),
-  );
-}
-
 export async function autoCreatePayCycles(): Promise<void> {
   const campaigns = await prisma.campaign.findMany({
     where: {
       payCycleFrequency: { not: null },
+      // Soft-archived campaigns must never mint new cycles (Codex review).
+      archivedAt: null,
       brandId: { not: null },
     },
     select: {
       id: true,
+      userId: true,
       brandId: true,
       payCycleFrequency: true,
+      payCycleAnchorDay: true,
+      payCycleAnchorWeekday: true,
       payCycles: {
         orderBy: { periodEnd: "desc" },
         take: 1,
@@ -505,35 +491,43 @@ export async function autoCreatePayCycles(): Promise<void> {
   for (const campaign of campaigns) {
     if (!campaign.brandId || !campaign.payCycleFrequency) continue;
 
-    const lastEnd = campaign.payCycles[0]?.periodEnd;
+    // Auto-cycles exist ONCE per brand, on the brand's own program campaign
+    // (userId === brandId). payCycleFrequency is propagated to creator-side
+    // campaign copies for display (BRAND_CONTROLLED_KEYS in
+    // app/api/brand/campaign), so without this guard every creator copy
+    // would mint a duplicate cycle per period.
+    if (campaign.userId !== campaign.brandId) continue;
+
+    const frequency = campaign.payCycleFrequency;
+    // CUSTOM (or any unknown value) never auto-rolls — custom cycles are
+    // one-off windows created by hand (see lib/pay-cycle-dates.ts).
+    if (
+      frequency !== "WEEKLY" &&
+      frequency !== "BIWEEKLY" &&
+      frequency !== "MONTHLY"
+    ) {
+      continue;
+    }
+
+    const lastEnd = campaign.payCycles[0]?.periodEnd ?? null;
     if (lastEnd && lastEnd > now) continue;
 
-    // Next cycle starts exactly at the previous cycle's periodEnd. Because
-    // calculatePayCycleEntries uses `lt: periodEnd` (exclusive upper bound),
-    // the boundary millisecond belongs only to the NEW cycle — no overlap
-    // and no gap.
-    const periodStart = lastEnd ?? now;
-    let periodEnd: Date;
-
-    switch (campaign.payCycleFrequency) {
-      case "WEEKLY":
-        periodEnd = addWeeks(periodStart, 1);
-        break;
-      case "BIWEEKLY":
-        periodEnd = addWeeks(periodStart, 2);
-        break;
-      case "MONTHLY":
-        periodEnd = addUtcMonth(periodStart);
-        break;
-      default:
-        continue;
-    }
+    // Because calculatePayCycleEntries uses `lt: periodEnd` (exclusive upper
+    // bound), a window starting exactly at the previous periodEnd has no
+    // overlap and no gap — the boundary millisecond belongs to the NEW cycle.
+    const { periodStart, periodEnd } = nextAutoCycleWindow({
+      frequency,
+      lastEnd,
+      now,
+      anchorDay: campaign.payCycleAnchorDay ?? null,
+      anchorWeekday: campaign.payCycleAnchorWeekday ?? null,
+    });
 
     try {
       await createPayCycle({
         campaignId: campaign.id,
         brandId: campaign.brandId,
-        frequency: campaign.payCycleFrequency as "WEEKLY" | "BIWEEKLY" | "MONTHLY",
+        frequency,
         periodStart,
         periodEnd,
       });

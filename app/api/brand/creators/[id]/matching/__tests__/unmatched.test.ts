@@ -1,6 +1,6 @@
 /**
  * Tests for GET /api/brand/creators/[id]/matching/unmatched — a creator's
- * orphan video posts scoped to the brand's campaign (mirror of
+ * orphan video posts under the brand MEMBER-VISIBILITY lens (mirror of
  * GET /api/unified-videos/unmatched).
  *
  * Covers:
@@ -9,8 +9,11 @@
  *  - the STRICT platform filter: an invalid value is a 400, never silently
  *    ignored (ignoring would widen one platform to ALL platforms — the
  *    missing-platform picker would fail open);
- *  - the Prisma where-scope: creator's accounts on THIS brand's campaign,
- *    video media types only, unlinked posts only;
+ *  - the Prisma where-scope: creator's accounts on THIS brand's campaign
+ *    PLUS personal-campaign (brandId null) and no-campaign accounts; an
+ *    account on ANOTHER brand's campaign can never match (privacy guard);
+ *  - per-post `onCampaign` (false on personal posts — display-only in the
+ *    shared panel);
  *  - hashStatus mapping (pending / hashed / failed) the panel displays.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -53,6 +56,7 @@ function params(id = CREATOR_ID) {
 function postRow(
   id: string,
   hash: { hashValue: string; hashFailed: boolean } | null,
+  campaignId: string | null = BRAND_CAMPAIGN_ID,
 ) {
   return {
     id,
@@ -63,10 +67,17 @@ function postRow(
     likeCount: 1,
     commentCount: 0,
     postedAt: new Date("2026-01-01T00:00:00Z"),
-    connectedAccount: { username: "ig_user", platform: "INSTAGRAM" },
+    connectedAccount: { username: "ig_user", platform: "INSTAGRAM", campaignId },
     hash,
   };
 }
+
+/** The widened member-visibility account scope the where-clause must pin. */
+const VISIBLE_ACCOUNT_OR = [
+  { campaignId: BRAND_CAMPAIGN_ID },
+  { campaignId: null },
+  { campaign: { brandId: null } },
+];
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -144,17 +155,38 @@ describe("GET .../matching/unmatched — platform filter", () => {
 });
 
 describe("GET .../matching/unmatched — scope + payload", () => {
-  it("scopes to the creator's accounts on the brand's campaign, video types, unlinked", async () => {
+  it("scopes to the creator's VISIBLE accounts (campaign + personal), video types, unlinked", async () => {
     await GET(makeReq(), params());
     const arg = mocks.prisma.platformPost.findMany.mock.calls[0][0];
     expect(arg.where).toEqual({
       connectedAccount: {
         userId: CREATOR_ID,
-        campaignId: BRAND_CAMPAIGN_ID,
+        // No clause can match an account on ANOTHER brand's campaign
+        // (non-null foreign brandId) — the privacy guard is structural.
+        OR: VISIBLE_ACCOUNT_OR,
       },
       mediaType: { in: ["VIDEO", "REELS", "REEL"] },
       unifiedVideoLink: null,
     });
+  });
+
+  it("flags onCampaign per post: true on the brand campaign, false on personal", async () => {
+    mocks.prisma.platformPost.count.mockResolvedValue(2);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      postRow("p-brand", null),
+      postRow("p-personal", null, null),
+    ]);
+    const res = await GET(makeReq(), params());
+    const body = await res.json();
+    expect(
+      body.items.map((i: { id: string; onCampaign: boolean }) => [
+        i.id,
+        i.onCampaign,
+      ]),
+    ).toEqual([
+      ["p-brand", true],
+      ["p-personal", false],
+    ]);
   });
 
   it("maps hashStatus: no hash row → pending, hashFailed → failed, else hashed", async () => {
@@ -200,7 +232,7 @@ describe("GET .../matching/unmatched — pay-cycle window", () => {
     expect(arg.where).toEqual({
       connectedAccount: {
         userId: CREATOR_ID,
-        campaignId: BRAND_CAMPAIGN_ID,
+        OR: VISIBLE_ACCOUNT_OR,
       },
       mediaType: { in: ["VIDEO", "REELS", "REEL"] },
       unifiedVideoLink: null,

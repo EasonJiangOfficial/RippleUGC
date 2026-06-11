@@ -22,6 +22,7 @@
 import { Prisma, type Platform } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
+import { highestTierReached } from "@/lib/milestones/select";
 
 interface TrackPublishedPostInput {
   /** The PostTarget that was just published. */
@@ -141,6 +142,10 @@ export async function trackPublishedPost(
         savedCount: 0,
         postedAt: postedAt ?? new Date(),
         scheduledPostTargetId: postTargetId,
+        // Milestone marker seeding — CREATE only, like every PlatformPost
+        // producer. A just-published post starts at 0 views so this is null,
+        // which keeps the post eligible for genuine future crossings.
+        milestoneEmailedViews: highestTierReached(0),
         // Pay-rate snapshot — CREATE only, locked at publish time.
         ...snapshotFields,
       },

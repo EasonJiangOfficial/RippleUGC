@@ -23,6 +23,9 @@ process.env.TZ = "America/New_York";
 
 type Campaign = {
   id: string;
+  // Auto-creation only runs for the brand's OWN program campaign
+  // (userId === brandId) — creator-side copies are skipped.
+  userId: string;
   brandId: string | null;
   payCycleFrequency: "WEEKLY" | "BIWEEKLY" | "MONTHLY" | null;
   payCycles: Array<{ periodEnd: Date }>;
@@ -78,6 +81,7 @@ describe("autoCreatePayCycles MONTHLY boundary (UTC, no overflow)", () => {
   it("Jan 31 + 1 month clamps to Feb 28 in UTC — does NOT overflow to March", async () => {
     seedCampaign({
       id: "camp-1",
+      userId: "brand-1",
       brandId: "brand-1",
       payCycleFrequency: "MONTHLY",
       payCycles: [{ periodEnd: new Date("2026-01-31T12:00:00.000Z") }],
@@ -95,6 +99,7 @@ describe("autoCreatePayCycles MONTHLY boundary (UTC, no overflow)", () => {
   it("Jan 31 in a leap year clamps to Feb 29", async () => {
     seedCampaign({
       id: "camp-leap",
+      userId: "brand-1",
       brandId: "brand-1",
       payCycleFrequency: "MONTHLY",
       payCycles: [{ periodEnd: new Date("2024-01-31T00:00:00.000Z") }],
@@ -108,6 +113,7 @@ describe("autoCreatePayCycles MONTHLY boundary (UTC, no overflow)", () => {
   it("mid-month MONTHLY boundary is exactly +1 month in UTC (no TZ shift)", async () => {
     seedCampaign({
       id: "camp-mid",
+      userId: "brand-1",
       brandId: "brand-1",
       payCycleFrequency: "MONTHLY",
       payCycles: [{ periodEnd: new Date("2026-03-15T00:00:00.000Z") }],
@@ -123,6 +129,7 @@ describe("autoCreatePayCycles MONTHLY boundary (UTC, no overflow)", () => {
     // Use a past December (the `lastEnd > now` guard skips future cycles).
     seedCampaign({
       id: "camp-dec",
+      userId: "brand-1",
       brandId: "brand-1",
       payCycleFrequency: "MONTHLY",
       payCycles: [{ periodEnd: new Date("2025-12-05T08:30:00.000Z") }],
@@ -136,6 +143,7 @@ describe("autoCreatePayCycles MONTHLY boundary (UTC, no overflow)", () => {
   it("midnight-UTC boundary stays at midnight UTC (boundary-millisecond contract)", async () => {
     seedCampaign({
       id: "camp-midnight",
+      userId: "brand-1",
       brandId: "brand-1",
       payCycleFrequency: "MONTHLY",
       payCycles: [{ periodEnd: new Date("2026-01-01T00:00:00.000Z") }],
@@ -149,12 +157,14 @@ describe("autoCreatePayCycles MONTHLY boundary (UTC, no overflow)", () => {
   it("WEEKLY/BIWEEKLY remain UTC-safe via addWeeks (regression guard)", async () => {
     seedCampaign({
       id: "camp-w",
+      userId: "brand-1",
       brandId: "brand-1",
       payCycleFrequency: "WEEKLY",
       payCycles: [{ periodEnd: new Date("2026-01-31T12:00:00.000Z") }],
     });
     seedCampaign({
       id: "camp-bw",
+      userId: "brand-1",
       brandId: "brand-1",
       payCycleFrequency: "BIWEEKLY",
       payCycles: [{ periodEnd: new Date("2026-01-31T12:00:00.000Z") }],

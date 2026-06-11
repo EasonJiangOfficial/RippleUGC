@@ -19,7 +19,7 @@
  * recurrence behavior untouched (autoCreatePayCycles also `continue`s on any
  * unknown frequency, so a stray CUSTOM value can never roll over).
  */
-import { addDays, addMonths, format, isValid, parseISO } from "date-fns";
+import { addDays, addMonths, addWeeks, format, isValid, parseISO } from "date-fns";
 
 /** Frequency values accepted when creating a PayCycle row. */
 export type PayCycleCreateFrequency =
@@ -80,4 +80,201 @@ export function presetCycleEndYmd(
 export function customCycleTooLong(start: Date, end: Date): boolean {
   const lengthMs = end.getTime() - start.getTime();
   return lengthMs > CUSTOM_CYCLE_MAX_DAYS * 24 * 60 * 60 * 1000;
+}
+
+// ─── Auto-cycle anchor math (autoCreatePayCycles) ────────────────────────────
+//
+// Anchors pin auto-created cycles to calendar boundaries (all UTC):
+//   MONTHLY          → payCycleAnchorDay, day-of-month 1-28 the cycle starts.
+//   WEEKLY/BIWEEKLY  → payCycleAnchorWeekday, getUTCDay 0-6 the cycle starts.
+// A null anchor keeps the legacy rolling behavior: the next cycle starts
+// exactly at the previous cycle's periodEnd and runs one full period.
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Valid MONTHLY anchor range. 28 is the cap so the day exists in EVERY month
+ *  (February included) — no end-of-month clamping ambiguity can arise. */
+export const MONTHLY_ANCHOR_MIN_DAY = 1;
+export const MONTHLY_ANCHOR_MAX_DAY = 28;
+
+/** Default anchors shown by the settings UI: 1st of the month / Monday. */
+export const DEFAULT_MONTHLY_ANCHOR_DAY = 1;
+export const DEFAULT_ANCHOR_WEEKDAY = 1; // getUTCDay 1 = Monday
+
+/** Clamp a monthly anchor to 1-28 (defensive — the API validates too). */
+export function clampMonthlyAnchorDay(day: number): number {
+  if (!Number.isFinite(day)) return DEFAULT_MONTHLY_ANCHOR_DAY;
+  return Math.min(
+    MONTHLY_ANCHOR_MAX_DAY,
+    Math.max(MONTHLY_ANCHOR_MIN_DAY, Math.trunc(day)),
+  );
+}
+
+/** Clamp a weekday anchor to 0-6 (defensive — the API validates too). */
+export function clampAnchorWeekday(weekday: number): number {
+  if (!Number.isFinite(weekday)) return DEFAULT_ANCHOR_WEEKDAY;
+  const w = Math.trunc(weekday);
+  return w >= 0 && w <= 6 ? w : DEFAULT_ANCHOR_WEEKDAY;
+}
+
+/**
+ * Add exactly one calendar month to `from`, entirely in UTC, with end-of-month
+ * clamping (Jan 31 + 1 month = Feb 28/29, never Mar 2/3). Preserves the
+ * original time-of-day so the exclusive-upper-bound boundary contract of
+ * calculatePayCycleEntries is unchanged. Used by the legacy (null-anchor)
+ * MONTHLY rollover; anchored cycles use day-1-to-28 boundaries that exist in
+ * every month and never need clamping.
+ */
+export function addUtcMonth(from: Date): Date {
+  const year = from.getUTCFullYear();
+  const month = from.getUTCMonth();
+  const day = from.getUTCDate();
+
+  const targetYear = month === 11 ? year + 1 : year;
+  const targetMonth = (month + 1) % 12;
+
+  // Day 0 of (targetMonth + 1) is the last day of targetMonth — its UTC date
+  // gives the number of days in the target month, so we never overflow.
+  const daysInTargetMonth = new Date(
+    Date.UTC(targetYear, targetMonth + 1, 0),
+  ).getUTCDate();
+  const clampedDay = Math.min(day, daysInTargetMonth);
+
+  return new Date(
+    Date.UTC(
+      targetYear,
+      targetMonth,
+      clampedDay,
+      from.getUTCHours(),
+      from.getUTCMinutes(),
+      from.getUTCSeconds(),
+      from.getUTCMilliseconds(),
+    ),
+  );
+}
+
+/** Latest UTC midnight on `day`-of-month at or before `at` (day must be 1-28). */
+function monthlyBoundaryAtOrBefore(at: Date, day: number): Date {
+  const sameMonth = new Date(
+    Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), day),
+  );
+  if (sameMonth <= at) return sameMonth;
+  // Date.UTC handles month -1 (rolls into December of the previous year).
+  return new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth() - 1, day));
+}
+
+/** Earliest UTC midnight on `day`-of-month strictly after `at` (day 1-28). */
+function monthlyBoundaryAfter(at: Date, day: number): Date {
+  const sameMonth = new Date(
+    Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), day),
+  );
+  if (sameMonth > at) return sameMonth;
+  return new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, day));
+}
+
+/** Latest UTC midnight falling on `weekday` (getUTCDay 0-6) at or before `at`. */
+function weekdayBoundaryAtOrBefore(at: Date, weekday: number): Date {
+  const midnight = new Date(
+    Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate()),
+  );
+  const diff = (midnight.getUTCDay() - weekday + 7) % 7;
+  return new Date(midnight.getTime() - diff * DAY_MS);
+}
+
+/** Earliest UTC midnight falling on `weekday` strictly after `at`. */
+function weekdayBoundaryAfter(at: Date, weekday: number): Date {
+  return new Date(
+    weekdayBoundaryAtOrBefore(at, weekday).getTime() + 7 * DAY_MS,
+  );
+}
+
+export interface AutoCycleWindow {
+  periodStart: Date;
+  periodEnd: Date;
+}
+
+/**
+ * UTC start-of-day. First auto cycles with NO prior cycle and NO anchor must
+ * derive periodStart deterministically from the calendar (not from `now`'s
+ * exact millisecond): two concurrent executors then compute an IDENTICAL
+ * periodStart, so the [campaignId, periodStart] unique constraint turns the
+ * race into a P2002 skip instead of two overlapping open cycles.
+ */
+export function utcDayStart(d: Date): Date {
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+}
+
+/**
+ * Compute the window for the next auto-created pay cycle. Pure UTC math —
+ * fully unit-testable, no I/O.
+ *
+ * Caller contract: only call when no existing cycle extends past `now`
+ * (i.e. `lastEnd` is the campaign's MAX periodEnd across ALL cycles, manual
+ * and CUSTOM included, and `lastEnd <= now`). Under that contract the
+ * returned window can never overlap an existing cycle: periodStart is always
+ * >= lastEnd, and the exclusive upper bound (`lt: periodEnd` in
+ * calculatePayCycleEntries) makes touching boundaries overlap-free.
+ *
+ * Anchor semantics (anchor set):
+ *  - periodStart = max(lastEnd, latest anchor boundary at or before now).
+ *    Steady state (lastEnd lands exactly on a boundary) is gapless; a manual
+ *    cycle that ended mid-period produces a SHORT alignment stub that ends at
+ *    the next anchor boundary; if the campaign had no cycle covering the
+ *    current anchor period (frequency just enabled, or the worker was down
+ *    for over a period), coverage starts at the CURRENT anchor boundary —
+ *    auto-creation never backfills older periods.
+ *  - periodEnd = the next anchor boundary after periodStart (BIWEEKLY: a full
+ *    14 days when periodStart is anchor-aligned, otherwise the stub aligns to
+ *    the next anchor weekday and 14-day blocks run from there).
+ *  - The returned window always covers `now` (periodStart <= now < periodEnd),
+ *    so a same-day re-run finds lastEnd > now and creates nothing: idempotent.
+ *
+ * Legacy semantics (anchor null): periodStart = lastEnd ?? now, periodEnd =
+ * periodStart + one period — byte-for-byte the pre-anchor behavior.
+ */
+export function nextAutoCycleWindow(params: {
+  frequency: PresetPayCycleFrequency;
+  /** MAX periodEnd across ALL of the campaign's cycles; null = no cycles. */
+  lastEnd: Date | null;
+  now: Date;
+  /** MONTHLY anchor day-of-month (1-28); ignored for WEEKLY/BIWEEKLY. */
+  anchorDay: number | null;
+  /** WEEKLY/BIWEEKLY anchor weekday (getUTCDay 0-6); ignored for MONTHLY. */
+  anchorWeekday: number | null;
+}): AutoCycleWindow {
+  const { frequency, lastEnd, now } = params;
+
+  if (frequency === "MONTHLY") {
+    if (params.anchorDay == null) {
+      // lastEnd is deterministic; a first-ever cycle truncates to the UTC
+      // day boundary so concurrent runs agree on periodStart (see
+      // utcDayStart) while preserving legacy rolling behavior thereafter.
+      const periodStart = lastEnd ?? utcDayStart(now);
+      return { periodStart, periodEnd: addUtcMonth(periodStart) };
+    }
+    const day = clampMonthlyAnchorDay(params.anchorDay);
+    const boundary = monthlyBoundaryAtOrBefore(now, day);
+    const periodStart = lastEnd && lastEnd > boundary ? lastEnd : boundary;
+    return { periodStart, periodEnd: monthlyBoundaryAfter(periodStart, day) };
+  }
+
+  const weeks = frequency === "BIWEEKLY" ? 2 : 1;
+  if (params.anchorWeekday == null) {
+    // Same determinism rule as the monthly null-anchor first run.
+    const periodStart = lastEnd ?? utcDayStart(now);
+    return { periodStart, periodEnd: addWeeks(periodStart, weeks) };
+  }
+  const weekday = clampAnchorWeekday(params.anchorWeekday);
+  const boundary = weekdayBoundaryAtOrBefore(now, weekday);
+  const periodStart = lastEnd && lastEnd > boundary ? lastEnd : boundary;
+  // An anchor-aligned start (an anchor-weekday UTC midnight) runs the full
+  // 7/14 days; a misaligned start (stub after a manual cycle) ends at the
+  // next anchor weekday so subsequent cycles are aligned.
+  const aligned =
+    periodStart.getTime() ===
+    weekdayBoundaryAtOrBefore(periodStart, weekday).getTime();
+  const periodEnd = aligned
+    ? new Date(periodStart.getTime() + weeks * 7 * DAY_MS)
+    : weekdayBoundaryAfter(periodStart, weekday);
+  return { periodStart, periodEnd };
 }

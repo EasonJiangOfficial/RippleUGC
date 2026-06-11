@@ -126,6 +126,13 @@ interface UnmatchedPost {
    * it stays listed so the brand can undo the flag right on the card.
    */
   markedIrrelevant?: boolean;
+  /**
+   * Member visibility (BRAND family only — absent on the creator side,
+   * treated as true). false = the post lives on the member's PERSONAL
+   * campaign: visible but DISPLAY-ONLY — it can't join matches and carries
+   * no mutation controls (the brand mutation routes 404 it anyway).
+   */
+  onCampaign?: boolean;
 }
 
 interface MatchedPairPost {
@@ -139,6 +146,8 @@ interface MatchedPairPost {
   postedAt: string;
   /** See {@link UnmatchedPost.markedIrrelevant} — brand family only. */
   markedIrrelevant?: boolean;
+  /** See {@link UnmatchedPost.onCampaign} — brand family only. */
+  onCampaign?: boolean;
 }
 
 interface MatchedGroup {
@@ -500,8 +509,11 @@ export function ManualMatchPanel({
     if (!post) return;
     // A marked-irrelevant post can't join a NEW manual match (the brand just
     // disowned it; the create route rejects it server-side too). The card is
-    // already disabled — this is the state-machine-level guard.
+    // already disabled — this is the state-machine-level guard. An
+    // off-campaign (personal-account) post is display-only the same way —
+    // the brand create route 404s it.
     if (post.markedIrrelevant) return;
+    if (post.onCampaign === false) return;
     setSelection((prev) => selectPost(prev, post));
   }
 
@@ -842,6 +854,10 @@ function MatchedTab({
         // The whole group is flagged when any member carries the brand's
         // irrelevant mark (the endpoint propagates the flag group-wide).
         const groupIrrelevant = posts.some((p) => p.markedIrrelevant);
+        // A group touching the member's personal accounts is DISPLAY-ONLY
+        // on the brand side: the brand link/unlink routes fail closed on it,
+        // so no mutation controls (remove / placeholders) are offered.
+        const groupOffCampaign = posts.some((p) => p.onCampaign === false);
         const payout = getPayout ? getPayout(group.id) : null;
 
         return (
@@ -866,6 +882,7 @@ function MatchedTab({
                 </span>
               ))}
               {groupIrrelevant && <IrrelevantBadge />}
+              {groupOffCampaign && <OffCampaignBadge />}
               {payout && (
                 <span className="ml-auto shrink-0">
                   <PayoutChip payout={payout} />
@@ -879,10 +896,13 @@ function MatchedTab({
                   post={post}
                   removing={unlinkingLinkId === post.linkId}
                   disabled={groupBusy}
-                  hideRemove={readOnly}
+                  // Unmatch is hidden in read-only mode AND for any group
+                  // touching an off-campaign post — the brand unlink route
+                  // fails closed on such groups (404), so never offer it.
+                  hideRemove={readOnly || groupOffCampaign}
                   onRemove={() => onRemovePost(group, post)}
                   onToggleIrrelevant={
-                    onToggleIrrelevant
+                    onToggleIrrelevant && post.onCampaign !== false
                       ? () =>
                           onToggleIrrelevant(
                             post.platformPostId,
@@ -895,10 +915,13 @@ function MatchedTab({
               {/* A group with flagged members can't take new posts —
                   the server 400s the link (a clean post joining a
                   disowned group would make a MIXED group whose unflagged
-                  platforms still count in brand stats). Hide the
-                  placeholder slots instead of offering a doomed pick. */}
+                  platforms still count in brand stats). Same for a group
+                  touching the member's personal accounts — the brand link
+                  route fails closed on it. Hide the placeholder slots
+                  instead of offering a doomed pick. */}
               {!readOnly &&
                 !groupIrrelevant &&
+                !groupOffCampaign &&
                 missingPlatforms.map((platform) => {
                   const slotKey = `${group.id}:${platform}`;
                   return (
@@ -942,6 +965,7 @@ function MatchedPostCard({
   onToggleIrrelevant?: () => void;
 }) {
   const irrelevant = post.markedIrrelevant === true;
+  const offCampaign = post.onCampaign === false;
   return (
     <div
       className={`flex items-start gap-2.5 min-w-[170px] flex-1 rounded-lg border border-themed bg-white/60 dark:bg-white/5 p-2.5 ${
@@ -956,6 +980,7 @@ function MatchedPostCard({
             @{post.username}
           </span>
           {irrelevant && <IrrelevantBadge />}
+          {offCampaign && <OffCampaignBadge />}
         </div>
         {post.caption && (
           <p className="text-[10px] text-themed/50 truncate">
@@ -1095,17 +1120,21 @@ function PlaceholderSlot({
             options.map((opt) => {
               // A marked-irrelevant post can't join an EXISTING group either
               // (the add-link route 400s it) — mirror the Unmatched-tab cards:
-              // muted, badged, unselectable.
+              // muted, badged, unselectable. Same for an off-campaign
+              // (personal-account) post — the brand link route 404s it.
               const irrelevant = opt.markedIrrelevant === true;
+              const offCampaign = opt.onCampaign === false;
               return (
                 <button
                   key={opt.id}
                   type="button"
-                  disabled={adding !== null || irrelevant}
+                  disabled={adding !== null || irrelevant || offCampaign}
                   title={
                     irrelevant
                       ? "Marked irrelevant. Undo the flag before matching"
-                      : undefined
+                      : offCampaign
+                        ? "Not on your campaign, so it can't join your matches"
+                        : undefined
                   }
                   onClick={async () => {
                     setAdding(opt.id);
@@ -1119,7 +1148,7 @@ function PlaceholderSlot({
                     }
                   }}
                   className={`w-full flex items-center gap-2 rounded-md border border-themed p-1.5 text-left hover:border-blue-500/40 hover:bg-blue-500/5 disabled:opacity-50 transition-colors ${
-                    irrelevant ? "opacity-50 cursor-not-allowed" : ""
+                    irrelevant || offCampaign ? "opacity-50 cursor-not-allowed" : ""
                   }`}
                 >
                   <Thumbnail url={opt.mediaUrl} size={36} />
@@ -1129,6 +1158,7 @@ function PlaceholderSlot({
                         @{opt.username}
                       </span>
                       {irrelevant && <IrrelevantBadge />}
+                      {offCampaign && <OffCampaignBadge />}
                     </span>
                     {opt.caption && (
                       <p className="text-[10px] text-themed/50 truncate">
@@ -1322,15 +1352,17 @@ function UnmatchedTab({
                       // Only committed posts are locked; draft posts stay
                       // clickable so the user can toggle them off. In
                       // read-only mode every card is inert. A marked-
-                      // irrelevant post can't join a new match.
+                      // irrelevant post can't join a new match; neither can
+                      // an off-campaign (personal-account) post.
                       disabled={
                         readOnly ||
                         lockedIds.has(post.id) ||
-                        post.markedIrrelevant === true
+                        post.markedIrrelevant === true ||
+                        post.onCampaign === false
                       }
                       onSelect={() => onSelect(post.id)}
                       onToggleIrrelevant={
-                        onToggleIrrelevant
+                        onToggleIrrelevant && post.onCampaign !== false
                           ? () =>
                               onToggleIrrelevant(
                                 post.id,
@@ -1436,6 +1468,18 @@ function IrrelevantBadge() {
 }
 
 /**
+ * Neutral "Not on your campaign" pill (brand member-visibility lens): the
+ * post lives on the member's personal account — visible, but display-only.
+ */
+function OffCampaignBadge() {
+  return (
+    <span className="inline-flex items-center rounded-full bg-[var(--surface-secondary)] px-1.5 py-0.5 text-[9px] font-medium text-themed-dim shrink-0">
+      Not on your campaign
+    </span>
+  );
+}
+
+/**
  * Red 🚫 "Mark Irrelevant" / "Undo" text control (brand panels only). Rendered
  * OUTSIDE any selectable button so the action never collides with card
  * selection (nested buttons are invalid HTML).
@@ -1487,6 +1531,7 @@ function PostCard({
   onToggleIrrelevant,
 }: PostCardProps) {
   const irrelevant = post.markedIrrelevant === true;
+  const offCampaign = post.onCampaign === false;
   return (
     // A wrapper div (not the select button itself) hosts the Mark Irrelevant
     // control — nested buttons are invalid HTML and would fire selection.
@@ -1515,6 +1560,7 @@ function PostCard({
               <PlatformIcon platform={post.platform} />
               <span className="text-xs font-medium text-themed truncate">@{post.username}</span>
               {irrelevant && <IrrelevantBadge />}
+              {offCampaign && <OffCampaignBadge />}
               {style && <span className="text-[9px] font-semibold text-themed-dim ml-auto">{style.label}</span>}
             </div>
             {post.caption && (
