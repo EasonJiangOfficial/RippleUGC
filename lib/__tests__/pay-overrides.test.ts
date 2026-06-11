@@ -22,6 +22,8 @@ const campaign: CampaignPayFields = {
   cpmViewUnit: 1000,
   cpmCapViews: 500_000,
   cpmTiers: [{ views: 500_000, ratePerUnit: 1.5 }] as unknown as Prisma.JsonValue,
+  cpmMode: "ADD",
+  cpmMinViews: null,
 };
 
 const emptyOverride: CreatorPayOverrideFields = {
@@ -33,6 +35,8 @@ const emptyOverride: CreatorPayOverrideFields = {
   cpmViewUnit: null,
   cpmCapViews: null,
   cpmTiers: null,
+  cpmMode: null,
+  cpmMinViews: null,
 };
 
 describe("resolveEffectivePayFields — per-field inheritance", () => {
@@ -71,6 +75,8 @@ describe("resolveEffectivePayFields — per-field inheritance", () => {
       cpmViewUnit: 100,
       cpmCapViews: 9999,
       cpmTiers: [{ views: 2, ratePerUnit: 2 }] as unknown as Prisma.JsonValue,
+      cpmMode: "REPLACE",
+      cpmMinViews: 10_000,
     };
     // Flip exactly ONE field at a time and assert only it changes.
     for (const key of Object.keys(full) as (keyof CreatorPayOverrideFields)[]) {
@@ -148,5 +154,50 @@ describe("overrideHasAnyField", () => {
     expect(
       overrideHasAnyField({ ...emptyOverride, viewBonusMode: "ADD" }),
     ).toBe(true);
+    expect(overrideHasAnyField({ ...emptyOverride, cpmMode: "REPLACE" })).toBe(
+      true,
+    );
+    expect(overrideHasAnyField({ ...emptyOverride, cpmMinViews: 0 })).toBe(
+      true,
+    );
+  });
+
+  it("a LEGACY row shape missing the new columns (undefined) reads as not-set", () => {
+    const legacy = { ...emptyOverride } as Record<string, unknown>;
+    delete legacy.cpmMode;
+    delete legacy.cpmMinViews;
+    expect(
+      overrideHasAnyField(legacy as unknown as CreatorPayOverrideFields),
+    ).toBe(false);
+  });
+});
+
+describe("cpmMode + cpmMinViews override slots", () => {
+  it("inherit when null; override when set; 0 floor is explicit", () => {
+    const inherited = resolveEffectivePayFields(campaign, emptyOverride);
+    expect(inherited.cpmMode).toBe("ADD");
+    expect(inherited.cpmMinViews).toBeNull();
+
+    const overridden = resolveEffectivePayFields(campaign, {
+      ...emptyOverride,
+      cpmMode: "REPLACE",
+      cpmMinViews: 10_000,
+    });
+    expect(overridden.cpmMode).toBe("REPLACE");
+    expect(overridden.cpmMinViews).toBe(10_000);
+
+    // Campaign has a floor; the override explicitly REMOVES it with 0.
+    const flooredCampaign: CampaignPayFields = {
+      ...campaign,
+      cpmMinViews: 50_000,
+    };
+    const cleared = resolveEffectivePayFields(flooredCampaign, {
+      ...emptyOverride,
+      cpmMinViews: 0,
+    });
+    expect(cleared.cpmMinViews).toBe(0);
+    // And a null override INHERITS the campaign floor.
+    const kept = resolveEffectivePayFields(flooredCampaign, emptyOverride);
+    expect(kept.cpmMinViews).toBe(50_000);
   });
 });

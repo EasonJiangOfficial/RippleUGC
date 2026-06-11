@@ -212,6 +212,7 @@ describe("payment-override — PUT", () => {
           { views: 100, ratePerUnit: 2 },
           { views: 200, ratePerUnit: 1 },
         ],
+        viewBonuses: [],
       }),
     );
     await PUT(
@@ -223,6 +224,9 @@ describe("payment-override — PUT", () => {
           { views: 200, ratePerUnit: 1 },
           { views: 100, ratePerUnit: 2 },
         ],
+        // Bonus-type exclusivity: activating CPM for this creator requires
+        // explicitly disabling the campaign's view bonuses in the same save.
+        viewBonuses: [],
       }),
       params(),
     );
@@ -232,6 +236,62 @@ describe("payment-override — PUT", () => {
       { views: 200, ratePerUnit: 1 },
     ]);
     expect(call.update.cpmCapViews).toBe(0); // explicit "uncapped"
+  });
+
+  it("writes the new cpmMode + cpmMinViews override slots", async () => {
+    mocks.prisma.creatorPaymentOverride.upsert.mockResolvedValue(
+      overrideRow({ cpmMode: "REPLACE", cpmMinViews: 10_000 }),
+    );
+    const res = await PUT(
+      putReq({ cpmMode: "REPLACE", cpmMinViews: 10_000 }),
+      params(),
+    );
+    expect(res.status).toBe(200);
+    const call = mocks.prisma.creatorPaymentOverride.upsert.mock.calls[0][0];
+    expect(call.update.cpmMode).toBe("REPLACE");
+    expect(call.update.cpmMinViews).toBe(10_000);
+    const body = await res.json();
+    expect(body.effective.cpmMode).toBe("REPLACE");
+    expect(body.effective.cpmMinViews).toBe(10_000);
+  });
+
+  it("cpmMinViews = 0 is an explicit 'from the first view', not inherit", async () => {
+    mocks.prisma.creatorPaymentOverride.upsert.mockResolvedValue(
+      overrideRow({ cpmMinViews: 0 }),
+    );
+    const res = await PUT(putReq({ cpmMinViews: 0 }), params());
+    expect(res.status).toBe(200);
+    const call = mocks.prisma.creatorPaymentOverride.upsert.mock.calls[0][0];
+    expect(call.update.cpmMinViews).toBe(0);
+  });
+
+  it("rejects an invalid cpmMode / negative cpmMinViews", async () => {
+    for (const bad of [{ cpmMode: "SOMETIMES" }, { cpmMinViews: -1 }]) {
+      const res = await PUT(putReq(bad), params());
+      expect(res.status).toBe(400);
+    }
+    expect(mocks.prisma.creatorPaymentOverride.upsert).not.toHaveBeenCalled();
+  });
+
+  it("rejects an override that ACTIVATES CPM while the campaign's view bonuses stay effective", async () => {
+    // campaign() has viewBonuses — overriding cpmRate without disabling them
+    // would leave the effective deal with BOTH bonus types.
+    const res = await PUT(putReq({ cpmRate: 3 }), params());
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toMatch(/either view bonuses or CPM/i);
+    expect(mocks.prisma.creatorPaymentOverride.upsert).not.toHaveBeenCalled();
+  });
+
+  it("LEGACY both-active campaign: a base-pay-only override still saves (no lane touched)", async () => {
+    mocks.getOrCreateBrandCampaign.mockResolvedValue(
+      campaign({ cpmRate: new Prisma.Decimal(2) }),
+    );
+    mocks.prisma.creatorPaymentOverride.upsert.mockResolvedValue(
+      overrideRow({ paymentPerVideo: new Prisma.Decimal(40) }),
+    );
+    const res = await PUT(putReq({ paymentPerVideo: 40 }), params());
+    expect(res.status).toBe(200);
   });
 
   it("explicit null resets a field to inherit; JSON columns use DbNull", async () => {

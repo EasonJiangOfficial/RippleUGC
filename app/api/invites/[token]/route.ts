@@ -42,6 +42,8 @@ export async function GET(
           cpmViewUnit: true,
           cpmCapViews: true,
           cpmTiers: true,
+          cpmMode: true,
+          cpmMinViews: true,
           inviteCode: true,
         },
       },
@@ -89,6 +91,8 @@ export async function GET(
             cpmViewUnit: invite.campaign.cpmViewUnit,
             cpmCapViews: invite.campaign.cpmCapViews,
             cpmTiers: invite.campaign.cpmTiers,
+            cpmMode: invite.campaign.cpmMode,
+            cpmMinViews: invite.campaign.cpmMinViews,
             inviteCode: invite.campaign.inviteCode,
           }
         : null,

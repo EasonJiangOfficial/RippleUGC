@@ -49,6 +49,8 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
           cpmViewUnit: true,
           cpmCapViews: true,
           cpmTiers: true,
+          cpmMode: true,
+          cpmMinViews: true,
         },
       },
     },
@@ -75,6 +77,8 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
     cpmViewUnit: campaign.cpmViewUnit ?? 1000,
     cpmCapViews: campaign.cpmCapViews ?? null,
     cpmTiers: sanitizeCpmTiers((campaign.cpmTiers as CpmTier[] | null) ?? null),
+    cpmMode: campaign.cpmMode ?? "ADD",
+    cpmMinViews: campaign.cpmMinViews ?? null,
   };
 
   const posts = await prisma.scheduledPost.findMany({
@@ -156,6 +160,8 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
           cpmViewUnitSnapshot: true,
           cpmCapViewsSnapshot: true,
           cpmTiersSnapshot: true,
+          cpmModeSnapshot: true,
+          cpmMinViewsSnapshot: true,
           manualEarningsOverride: true,
           // The cross-platform matcher links the same video's platform posts
           // under one unifiedVideoId. We group by it below so a video posted

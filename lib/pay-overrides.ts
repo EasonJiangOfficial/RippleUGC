@@ -22,7 +22,8 @@
  *   paymentPerVideo = 0 → no base pay; cpmRate = 0 → no flat CPM rate;
  *   viewBonuses = [] / cpmTiers = [] → no tiers; cpmCapViews = 0 →
  *   explicitly UNCAPPED (lib/pay-cpm.ts treats <= 0 as no cap);
- *   basePayMinViews = 0 → no minimum (existing campaign convention).
+ *   basePayMinViews = 0 → no minimum (existing campaign convention);
+ *   cpmMinViews = 0 → explicitly "CPM counts from the first view".
  *
  * Pure module — no Prisma client, no Next imports — so it unit-tests
  * standalone. Decimal columns arrive as Prisma.Decimal via the type-only
@@ -50,6 +51,10 @@ export interface CampaignPayFields {
   cpmViewUnit: number;
   cpmCapViews: number | null;
   cpmTiers: Prisma.JsonValue | null;
+  /** ADD (CPM rides on top) | REPLACE (better of the two lanes). */
+  cpmMode: string;
+  /** CPM starting floor — null/0 = counts from the first view. */
+  cpmMinViews: number | null;
 }
 
 /**
@@ -65,6 +70,8 @@ export interface CreatorPayOverrideFields {
   cpmViewUnit: number | null;
   cpmCapViews: number | null;
   cpmTiers: Prisma.JsonValue | null;
+  cpmMode: string | null;
+  cpmMinViews: number | null;
 }
 
 /**
@@ -86,6 +93,8 @@ export function resolveEffectivePayFields(
     cpmViewUnit: override.cpmViewUnit ?? campaign.cpmViewUnit,
     cpmCapViews: override.cpmCapViews ?? campaign.cpmCapViews,
     cpmTiers: override.cpmTiers ?? campaign.cpmTiers,
+    cpmMode: override.cpmMode ?? campaign.cpmMode,
+    cpmMinViews: override.cpmMinViews ?? campaign.cpmMinViews,
   };
 }
 
@@ -93,19 +102,26 @@ export function resolveEffectivePayFields(
  * True when at least one field on the override row is set (non-null) — an
  * all-null row is indistinguishable from "no override" and callers may
  * delete it instead of keeping a no-op row around.
+ *
+ * `?? null` per field: a row shape minted before a column existed (narrow
+ * select / legacy fixture) reads it as undefined, and undefined must mean
+ * "not overridden", never "has an override" (same convention as
+ * lib/pay-aggregate.ts resolveRowRate).
  */
 export function overrideHasAnyField(
   override: CreatorPayOverrideFields,
 ): boolean {
   return (
-    override.paymentPerVideo !== null ||
-    override.basePayMinViews !== null ||
-    override.viewBonuses !== null ||
-    override.viewBonusMode !== null ||
-    override.cpmRate !== null ||
-    override.cpmViewUnit !== null ||
-    override.cpmCapViews !== null ||
-    override.cpmTiers !== null
+    (override.paymentPerVideo ?? null) !== null ||
+    (override.basePayMinViews ?? null) !== null ||
+    (override.viewBonuses ?? null) !== null ||
+    (override.viewBonusMode ?? null) !== null ||
+    (override.cpmRate ?? null) !== null ||
+    (override.cpmViewUnit ?? null) !== null ||
+    (override.cpmCapViews ?? null) !== null ||
+    (override.cpmTiers ?? null) !== null ||
+    (override.cpmMode ?? null) !== null ||
+    (override.cpmMinViews ?? null) !== null
   );
 }
 

@@ -17,6 +17,8 @@ import {
   DUPLICATE_VIEWS_MESSAGE,
   MAX_PAY_RATE,
   MAX_PAY_VIEWS,
+  violatesBonusExclusivity,
+  BONUS_EXCLUSIVITY_MESSAGE,
 } from "@/lib/pay-validation";
 
 // .finite()/.max() + the unique-thresholds refine: see lib/pay-validation.ts
@@ -60,6 +62,11 @@ const patchSchema = z.object({
     .array(cpmTierSchema)
     .refine(hasUniqueViewThresholds, DUPLICATE_VIEWS_MESSAGE)
     .optional(),
+  // ADD = CPM rides on top of base pay (default, today's behavior);
+  // REPLACE = the creator earns the better of base+bonus or CPM.
+  cpmMode: z.enum(["ADD", "REPLACE"]).optional(),
+  // The floor where CPM starts counting. null/0 = from the first view.
+  cpmMinViews: z.number().int().nonnegative().max(MAX_PAY_VIEWS).nullable().optional(),
   dailyVideos: z.number().int().min(1).optional(),
   defaultHashtags: z.string().max(2200).nullable().optional().refine(
     (val) => val === null || val === undefined || (val.match(/#\S+/g) ?? []).length <= 5,
@@ -215,12 +222,44 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     delete updateData.cpmViewUnit;
     delete updateData.cpmCapViews;
     delete updateData.cpmTiers;
+    delete (updateData as { cpmMode?: unknown }).cpmMode;
+    delete updateData.cpmMinViews;
     delete updateData.description;
     delete updateData.defaultHashtags;
     delete updateData.dailyVideos;
     delete updateData.color;
     // payCycleFrequency isn't in patchSchema today but if it's added, it
     // belongs in this strip list too.
+  }
+
+  // Bonus-type exclusivity (view bonuses XOR CPM), enforced at the EDIT
+  // boundary (post-strip, so brand campaigns where the creator can't edit
+  // pay fields are unaffected): when this payload touches the bonus/CPM
+  // lanes, the RESULTING pay structure may activate at most one. Untouched
+  // legacy rows that already carry both keep paying both.
+  if (
+    updateData.viewBonuses !== undefined ||
+    updateData.cpmRate !== undefined ||
+    updateData.cpmTiers !== undefined
+  ) {
+    const resulting = {
+      viewBonuses:
+        updateData.viewBonuses !== undefined
+          ? updateData.viewBonuses
+          : ((campaign.viewBonuses as ReadonlyArray<unknown> | null) ?? null),
+      cpmRate:
+        updateData.cpmRate !== undefined ? updateData.cpmRate : campaign.cpmRate,
+      cpmTiers:
+        updateData.cpmTiers !== undefined
+          ? updateData.cpmTiers
+          : ((campaign.cpmTiers as ReadonlyArray<unknown> | null) ?? null),
+    };
+    if (violatesBonusExclusivity(resulting)) {
+      return NextResponse.json(
+        { error: BONUS_EXCLUSIVITY_MESSAGE },
+        { status: 400 },
+      );
+    }
   }
 
   try {

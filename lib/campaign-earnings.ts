@@ -22,6 +22,13 @@ export interface CpmConfig {
   cpmViewUnit: number;
   cpmCapViews: number | null;
   cpmTiers: CpmTier[];
+  /**
+   * ADD (default) = CPM rides on top of base+bonus; REPLACE = the video pays
+   * the better of the two lanes. Optional so legacy callers keep compiling.
+   */
+  cpmMode?: string | null;
+  /** CPM starting floor — absent/null/0 = counts from the first view. */
+  cpmMinViews?: number | null;
 }
 
 /** How a matched bonus tier combines with base pay. */
@@ -60,9 +67,11 @@ export function viewsByPlatform(
  * `Object.values(viewsByPlatform(posts))`.
  *
  * The optional CPM component (lib/pay-cpm.ts) is computed on the same best
- * single-platform views and rides ON TOP of the base/bonus combination in
- * both modes — REPLACE only ever compares the bonus against BASE pay, so a
- * bonus never erases CPM earnings.
+ * single-platform views. With cpmMode ADD (default) it rides ON TOP of the
+ * base/bonus combination — bonus REPLACE only ever compares the bonus
+ * against BASE pay, so a bonus never erases CPM earnings. With cpmMode
+ * REPLACE the video pays the BETTER of (base/bonus combo) or CPM, mirroring
+ * lib/pay-aggregate computeAggregatePay.
  */
 export function calcPay(
   perPlatformViews: ReadonlyArray<number>,
@@ -83,8 +92,9 @@ export function calcPay(
       matchedTier = tier;
     }
   }
-  // CPM is NOT gated by min-views (it already scales with views). Decimal
-  // math inside computeCpmPay; collapsed at this display boundary.
+  // CPM is NOT gated by the base-pay min-views (it already scales with
+  // views; the schedule applies its own cpmMinViews floor). Decimal math
+  // inside computeCpmPay; collapsed at this display boundary.
   const cpmPay = cpm
     ? toNum(
         computeCpmPay(bestViews, {
@@ -92,6 +102,7 @@ export function calcPay(
           viewUnit: cpm.cpmViewUnit,
           capViews: cpm.cpmCapViews,
           tiers: cpm.cpmTiers,
+          minViews: cpm.cpmMinViews ?? null,
         }),
       )
     : 0;
@@ -100,5 +111,18 @@ export function calcPay(
       ? basePay + matchedTier.bonus
       : Math.max(basePay, matchedTier.bonus)
     : basePay;
+  // cpmMode composition (mirrors lib/pay-aggregate computeAggregatePay):
+  // ADD = CPM on top; REPLACE = the better of the two lanes. The returned
+  // cpmPay is the CPM lane's CONTRIBUTION to `pay` (so callers' line items
+  // still sum: under REPLACE the losing lane contributes $0), not the raw
+  // lane value.
+  if (cpm?.cpmMode === "REPLACE") {
+    const cpmWins = cpmPay > baseAndBonus;
+    return {
+      pay: cpmWins ? cpmPay : baseAndBonus,
+      tier: matchedTier,
+      cpmPay: cpmWins ? cpmPay : 0,
+    };
+  }
   return { pay: baseAndBonus + cpmPay, tier: matchedTier, cpmPay };
 }

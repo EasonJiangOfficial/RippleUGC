@@ -40,6 +40,8 @@ import {
   DUPLICATE_VIEWS_MESSAGE,
   MAX_PAY_RATE,
   MAX_PAY_VIEWS,
+  violatesBonusExclusivity,
+  BONUS_EXCLUSIVITY_MESSAGE,
 } from "@/lib/pay-validation";
 
 // ── Validation ──────────────────────────────────────────────────────────────
@@ -86,6 +88,10 @@ const putSchema = z
       .refine(hasUniqueViewThresholds, DUPLICATE_VIEWS_MESSAGE)
       .nullable()
       .optional(),
+    // ADD = CPM rides on top of base pay; REPLACE = better of the two lanes.
+    cpmMode: z.enum(["ADD", "REPLACE"]).nullable().optional(),
+    // CPM starting floor — 0 = explicitly "from the first view".
+    cpmMinViews: z.number().int().min(0).max(MAX_PAY_VIEWS).nullable().optional(),
   })
   .strict();
 
@@ -104,6 +110,8 @@ function serializePayFields(fields: CampaignPayFields) {
     cpmViewUnit: fields.cpmViewUnit,
     cpmCapViews: fields.cpmCapViews,
     cpmTiers: fields.cpmTiers ?? [],
+    cpmMode: fields.cpmMode,
+    cpmMinViews: fields.cpmMinViews,
   };
 }
 
@@ -118,6 +126,8 @@ function serializeOverride(o: CreatorPayOverrideFields) {
     cpmViewUnit: o.cpmViewUnit,
     cpmCapViews: o.cpmCapViews,
     cpmTiers: o.cpmTiers,
+    cpmMode: o.cpmMode,
+    cpmMinViews: o.cpmMinViews,
   };
 }
 
@@ -130,6 +140,8 @@ function campaignPayFields(campaign: {
   cpmViewUnit: number;
   cpmCapViews: number | null;
   cpmTiers: Prisma.JsonValue | null;
+  cpmMode: string;
+  cpmMinViews: number | null;
 }): CampaignPayFields {
   return {
     paymentPerVideo: campaign.paymentPerVideo,
@@ -140,6 +152,8 @@ function campaignPayFields(campaign: {
     cpmViewUnit: campaign.cpmViewUnit,
     cpmCapViews: campaign.cpmCapViews,
     cpmTiers: campaign.cpmTiers,
+    cpmMode: campaign.cpmMode,
+    cpmMinViews: campaign.cpmMinViews,
   };
 }
 
@@ -237,12 +251,92 @@ export async function PUT(req: NextRequest, { params }: Params) {
       data.cpmTiers === null
         ? Prisma.DbNull
         : [...data.cpmTiers].sort((a, b) => a.views - b.views);
+  if (data.cpmMode !== undefined) fieldData.cpmMode = data.cpmMode;
+  if (data.cpmMinViews !== undefined) fieldData.cpmMinViews = data.cpmMinViews;
 
   if (Object.keys(fieldData).length === 0) {
     return NextResponse.json(
       { error: "No fields provided" },
       { status: 400 },
     );
+  }
+
+  // Bonus-type exclusivity (view bonuses XOR CPM) at the edit boundary: when
+  // THIS payload explicitly activates a lane and the resulting EFFECTIVE deal
+  // (campaign × merged override) would have both lanes active, reject. A
+  // violation inherited purely from a legacy both-active campaign (payload
+  // touches neither activator) is allowed — legacy rows keep computing both.
+  const payloadActivatesBonuses =
+    Array.isArray(data.viewBonuses) && data.viewBonuses.length > 0;
+  const payloadActivatesCpm =
+    (typeof data.cpmRate === "number" && data.cpmRate > 0) ||
+    (Array.isArray(data.cpmTiers) && data.cpmTiers.length > 0);
+  if (payloadActivatesBonuses || payloadActivatesCpm) {
+    const existing = await prisma.creatorPaymentOverride.findUnique({
+      where: {
+        campaignId_creatorId: { campaignId: campaign.id, creatorId },
+      },
+    });
+    const merged: CreatorPayOverrideFields = {
+      paymentPerVideo:
+        data.paymentPerVideo !== undefined
+          ? data.paymentPerVideo === null
+            ? null
+            : new Prisma.Decimal(data.paymentPerVideo)
+          : (existing?.paymentPerVideo ?? null),
+      basePayMinViews:
+        data.basePayMinViews !== undefined
+          ? data.basePayMinViews
+          : (existing?.basePayMinViews ?? null),
+      viewBonuses:
+        data.viewBonuses !== undefined
+          ? (data.viewBonuses as Prisma.JsonValue | null)
+          : (existing?.viewBonuses ?? null),
+      viewBonusMode:
+        data.viewBonusMode !== undefined
+          ? data.viewBonusMode
+          : (existing?.viewBonusMode ?? null),
+      cpmRate:
+        data.cpmRate !== undefined
+          ? data.cpmRate === null
+            ? null
+            : new Prisma.Decimal(data.cpmRate)
+          : (existing?.cpmRate ?? null),
+      cpmViewUnit:
+        data.cpmViewUnit !== undefined
+          ? data.cpmViewUnit
+          : (existing?.cpmViewUnit ?? null),
+      cpmCapViews:
+        data.cpmCapViews !== undefined
+          ? data.cpmCapViews
+          : (existing?.cpmCapViews ?? null),
+      cpmTiers:
+        data.cpmTiers !== undefined
+          ? (data.cpmTiers as Prisma.JsonValue | null)
+          : (existing?.cpmTiers ?? null),
+      cpmMode:
+        data.cpmMode !== undefined ? data.cpmMode : (existing?.cpmMode ?? null),
+      cpmMinViews:
+        data.cpmMinViews !== undefined
+          ? data.cpmMinViews
+          : (existing?.cpmMinViews ?? null),
+    };
+    const effective = resolveEffectivePayFields(
+      campaignPayFields(campaign),
+      merged,
+    );
+    if (
+      violatesBonusExclusivity({
+        viewBonuses: effective.viewBonuses as ReadonlyArray<unknown> | null,
+        cpmRate: effective.cpmRate,
+        cpmTiers: effective.cpmTiers as ReadonlyArray<unknown> | null,
+      })
+    ) {
+      return NextResponse.json(
+        { error: BONUS_EXCLUSIVITY_MESSAGE },
+        { status: 400 },
+      );
+    }
   }
 
   const saved = await prisma.creatorPaymentOverride.upsert({

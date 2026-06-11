@@ -1314,6 +1314,8 @@ function alignRow(
     cpmViewUnitSnapshot: 1000,
     cpmCapViewsSnapshot: null,
     cpmTiersSnapshot: null,
+    cpmModeSnapshot: "ADD",
+    cpmMinViewsSnapshot: null,
     unifiedVideoLink: null,
     ...over,
   };

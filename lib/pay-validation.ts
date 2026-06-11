@@ -38,3 +38,55 @@ export function hasUniqueViewThresholds(
 ): boolean {
   return new Set(rows.map((r) => r.views)).size === rows.length;
 }
+
+// ─── Bonus-type exclusivity (view bonuses XOR CPM) ───────────────────────────
+//
+// A pay structure may have base pay plus AT MOST ONE of {view bonuses, CPM}
+// going forward. Enforced at the EDIT boundary only (every route that writes
+// pay structure): legacy rows that already carry both keep computing both —
+// no math change, no data migration — but the next pay-structure save must
+// choose one. Shared by:
+//
+//   - PATCH /api/brand/campaign
+//   - PATCH /api/campaigns/[id]
+//   - PUT   /api/brand/creators/[id]/payment-override (effective result)
+
+/** 400 message returned when a payload would leave BOTH bonus types active. */
+export const BONUS_EXCLUSIVITY_MESSAGE =
+  "Choose either view bonuses or CPM pay, not both. One bonus type per campaign for now.";
+
+/** True when a viewBonuses table has at least one tier (the lane is active). */
+export function hasActiveViewBonuses(
+  viewBonuses: ReadonlyArray<unknown> | null | undefined,
+): boolean {
+  return Array.isArray(viewBonuses) && viewBonuses.length > 0;
+}
+
+/**
+ * True when the CPM lane is active: a positive flat rate OR at least one
+ * tier. Mirrors lib/pay-cpm hasCpmComponent's "any paying component" idea,
+ * shape-loose so it accepts plain numbers, Decimals or zod outputs.
+ */
+export function hasActiveCpm(fields: {
+  cpmRate: number | { toNumber(): number } | null | undefined;
+  cpmTiers: ReadonlyArray<unknown> | null | undefined;
+}): boolean {
+  const rate =
+    typeof fields.cpmRate === "object" && fields.cpmRate !== null
+      ? fields.cpmRate.toNumber()
+      : (fields.cpmRate ?? null);
+  if (rate !== null && Number.isFinite(rate) && rate > 0) return true;
+  return Array.isArray(fields.cpmTiers) && fields.cpmTiers.length > 0;
+}
+
+/**
+ * The exclusivity gate: given the pay-structure fields a save would RESULT
+ * in (payload merged over the current row), is it invalid (both active)?
+ */
+export function violatesBonusExclusivity(fields: {
+  viewBonuses: ReadonlyArray<unknown> | null | undefined;
+  cpmRate: number | { toNumber(): number } | null | undefined;
+  cpmTiers: ReadonlyArray<unknown> | null | undefined;
+}): boolean {
+  return hasActiveViewBonuses(fields.viewBonuses) && hasActiveCpm(fields);
+}

@@ -208,6 +208,102 @@ describe("computeCpmPay — money precision (Decimal, no float drift)", () => {
   });
 });
 
+describe("computeCpmPay — starting floor (minViews)", () => {
+  // $2 per 1,000 views, CPM starts counting after 10,000 views.
+  const floored = flat({ minViews: 10_000 });
+
+  it("views BELOW the floor pay $0", () => {
+    expect(computeCpmPay(8_000, floored).toNumber()).toBe(0);
+  });
+
+  it("views EXACTLY at the floor pay $0 (the floor is where counting STARTS)", () => {
+    expect(computeCpmPay(10_000, floored).toNumber()).toBe(0);
+  });
+
+  it("views above the floor pay marginally from the floor", () => {
+    // 15,000 views → only the 5,000 above the floor pay: 5k × $2/1k = $10.
+    expect(computeCpmPay(15_000, floored).toString()).toBe("10");
+    // 50,000 views → 40k × $2/1k = $80 (NOT the unfloored $100).
+    expect(computeCpmPay(50_000, floored).toString()).toBe("80");
+  });
+
+  it("absent / null / zero / negative floor = today's counts-from-zero behavior", () => {
+    expect(computeCpmPay(50_000, flat()).toString()).toBe("100");
+    expect(computeCpmPay(50_000, flat({ minViews: null })).toString()).toBe("100");
+    expect(computeCpmPay(50_000, flat({ minViews: 0 })).toString()).toBe("100");
+    expect(computeCpmPay(50_000, flat({ minViews: -500 })).toString()).toBe("100");
+    expect(computeCpmPay(50_000, flat({ minViews: Number.NaN })).toString()).toBe(
+      "100",
+    );
+  });
+
+  it("floor ABOVE the cap (no tiers) pays $0 — never negative", () => {
+    const s = flat({ capViews: 500_000, minViews: 600_000 });
+    expect(computeCpmPay(400_000, s).toNumber()).toBe(0);
+    expect(computeCpmPay(600_000, s).toNumber()).toBe(0);
+    expect(computeCpmPay(10_000_000, s).toNumber()).toBe(0);
+  });
+
+  it("floor inside a capped base segment clips it from below: [floor, cap)", () => {
+    // $2/1k, cap 500k, floor 100k → 750k views pay (500k − 100k) × $2/1k.
+    const s = flat({ capViews: 500_000, minViews: 100_000 });
+    expect(computeCpmPay(750_000, s).toString()).toBe("800");
+  });
+
+  it("floor BETWEEN tiers: thresholds keep their absolute meaning", () => {
+    // $2/1k to 500k, then $1.50/1k to 1M, then $1/1k — floor at 600k.
+    const s = flat({
+      capViews: 500_000,
+      minViews: 600_000,
+      tiers: [
+        { views: 500_000, ratePerUnit: 1.5 },
+        { views: 1_000_000, ratePerUnit: 1 },
+      ],
+    });
+    // 750k views: base [0,500k) fully under the floor → $0; tier 1 pays only
+    // [600k, 750k) = 150k × $1.50/1k = $225; tier 2 not reached.
+    expect(computeCpmPay(750_000, s).toString()).toBe("225");
+    // 1.2M views: tier 1 pays [600k, 1M) = 400k × $1.50/1k = $600;
+    // tier 2 pays [1M, 1.2M) = 200k × $1/1k = $200. Total $800.
+    expect(computeCpmPay(1_200_000, s).toString()).toBe("800");
+    // Exactly at the floor still $0.
+    expect(computeCpmPay(600_000, s).toNumber()).toBe(0);
+  });
+
+  it("floor below the first tier leaves tier money untouched", () => {
+    // Floor 100k with tiers from 500k: base pays [100k, 500k), tiers as ever.
+    const s = flat({
+      capViews: 500_000,
+      minViews: 100_000,
+      tiers: [{ views: 500_000, ratePerUnit: 1.5 }],
+    });
+    // 750k: (500k−100k)×$2/1k + 250k×$1.50/1k = 800 + 375 = 1175.
+    expect(computeCpmPay(750_000, s).toString()).toBe("1175");
+  });
+
+  it("Decimal precision at the floor boundary (no float drift, half-up cents)", () => {
+    // $0.10 per 1k, floor 333: 666 views pay (666−333) × 0.1 / 1000 =
+    // 0.0333 → $0.03 exactly (Decimal, half-up).
+    expect(
+      computeCpmPay(666, flat({ ratePerUnit: 0.1, minViews: 333 })).toString(),
+    ).toBe("0.03");
+    // Classic float trap: $0.1 per view, floor 3 → 6 views pay 3 × 0.1 = $0.30.
+    expect(
+      computeCpmPay(
+        6,
+        flat({ ratePerUnit: 0.1, viewUnit: 1, minViews: 3 }),
+      ).toString(),
+    ).toBe("0.3");
+  });
+
+  it("fractional floor is floored to an integer view count", () => {
+    // floor 999.7 → 999: 1,999 views pay 1,000 × $2/1k = $2.
+    expect(
+      computeCpmPay(1_999, flat({ minViews: 999.7 })).toString(),
+    ).toBe("2");
+  });
+});
+
 describe("sanitizeCpmTiers / hasCpmComponent", () => {
   it("drops malformed tiers and sorts ascending", () => {
     expect(

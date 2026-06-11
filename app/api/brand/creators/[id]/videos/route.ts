@@ -95,6 +95,8 @@ export async function GET(req: NextRequest, { params }: Params) {
       cpmViewUnitSnapshot: true,
       cpmCapViewsSnapshot: true,
       cpmTiersSnapshot: true,
+      cpmModeSnapshot: true,
+      cpmMinViewsSnapshot: true,
       manualEarningsOverride: true,
       unifiedVideoLink: { select: { unifiedVideoId: true } },
     },

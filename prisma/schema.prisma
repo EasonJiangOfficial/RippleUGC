@@ -321,6 +321,15 @@ model Campaign {
   // [{views: number, ratePerUnit: number}] asc — marginal rate ABOVE each
   // threshold ("$2 CPM up to 500k, then tiers"). null/[] = flat rate only.
   cpmTiers    Json?
+  // How the CPM lane composes with base pay + bonuses (lib/pay-aggregate.ts):
+  // ADD (default, today's behavior) = CPM rides on top; REPLACE = the creator
+  // earns the BETTER of the base+bonus lane or the CPM lane (max(), mirroring
+  // viewBonusMode REPLACE's convention — a mode can never pay LESS).
+  cpmMode     String   @default("ADD")
+  // The floor where CPM STARTS counting: views below it pay nothing in the
+  // CPM lane and the base segment becomes [floor, B); cap/tier thresholds
+  // keep their ABSOLUTE meaning. null/0 = counts from the first view.
+  cpmMinViews Int?
 
   // View count refresh rate-limiting (3 per day per campaign)
   viewsRefreshCount Int       @default(0)
@@ -819,6 +828,10 @@ model PlatformPost {
   cpmViewUnitSnapshot Int      @default(1000)
   cpmCapViewsSnapshot Int?
   cpmTiersSnapshot    Json? // [{views: number, ratePerUnit: number}] asc
+  // ADD | REPLACE — how the CPM lane composes (Campaign.cpmMode semantics).
+  cpmModeSnapshot     String   @default("ADD")
+  // CPM starting floor at sync time. null/0 = counts from the first view.
+  cpmMinViewsSnapshot Int?
 
   // Manual creator override — when non-null, this is the truth for finances.
   // Bypasses all base pay / bonus calc. Money column — Decimal(12,2) (audit P1-8).
@@ -1716,11 +1729,15 @@ model CreatorPaymentOverride {
   // View-bonus component — same JSON shape as Campaign.viewBonuses.
   viewBonuses     Json?
   viewBonusMode   String? // REPLACE | ADD | null = inherit
-  // CPM component — same semantics as the Campaign cpm* fields.
+  // CPM component — same semantics as the Campaign cpm* fields. As with every
+  // override column, NULL = inherit; note cpmCapViews = 0 means explicitly
+  // UNCAPPED and cpmMinViews = 0 means explicitly "counts from the first view".
   cpmRate         Decimal? @db.Decimal(12, 4)
   cpmViewUnit     Int?
   cpmCapViews     Int?
   cpmTiers        Json?
+  cpmMode         String? // ADD | REPLACE | null = inherit
+  cpmMinViews     Int?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

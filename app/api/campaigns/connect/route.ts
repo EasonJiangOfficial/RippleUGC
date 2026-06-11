@@ -101,6 +101,8 @@ export async function POST(req: NextRequest) {
         cpmViewUnit: campaign.cpmViewUnit,
         cpmCapViews: campaign.cpmCapViews,
         cpmTiers: campaign.cpmTiers ?? Prisma.JsonNull,
+        cpmMode: campaign.cpmMode,
+        cpmMinViews: campaign.cpmMinViews,
       },
     });
 
@@ -161,6 +163,8 @@ export async function POST(req: NextRequest) {
       cpmViewUnit: campaign.cpmViewUnit,
       cpmCapViews: campaign.cpmCapViews,
       cpmTiers: campaign.cpmTiers ?? Prisma.JsonNull,
+      cpmMode: campaign.cpmMode,
+      cpmMinViews: campaign.cpmMinViews,
     },
   });
 

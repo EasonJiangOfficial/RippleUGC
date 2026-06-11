@@ -43,6 +43,8 @@ export interface CampaignPaySnapshot {
   cpmViewUnitSnapshot: number;
   cpmCapViewsSnapshot: number | null;
   cpmTiersSnapshot: Prisma.InputJsonValue | typeof Prisma.JsonNull;
+  cpmModeSnapshot: string;
+  cpmMinViewsSnapshot: number | null;
 }
 
 const EMPTY_SNAPSHOT: CampaignPaySnapshot = {
@@ -54,6 +56,8 @@ const EMPTY_SNAPSHOT: CampaignPaySnapshot = {
   cpmViewUnitSnapshot: 1000,
   cpmCapViewsSnapshot: null,
   cpmTiersSnapshot: Prisma.JsonNull,
+  cpmModeSnapshot: "ADD",
+  cpmMinViewsSnapshot: null,
 };
 
 /** JSON column → InputJsonValue/JsonNull for writing back into a snapshot. */
@@ -93,6 +97,8 @@ export async function loadCampaignPaySnapshot(
           cpmViewUnit: true,
           cpmCapViews: true,
           cpmTiers: true,
+          cpmMode: true,
+          cpmMinViews: true,
         },
       },
     },
@@ -127,6 +133,8 @@ export async function loadCampaignPaySnapshot(
       cpmViewUnit: campaign.cpmViewUnit ?? 1000,
       cpmCapViews: campaign.cpmCapViews ?? null,
       cpmTiers: campaign.cpmTiers ?? null,
+      cpmMode: campaign.cpmMode ?? "ADD",
+      cpmMinViews: campaign.cpmMinViews ?? null,
     },
     override,
   );
@@ -140,5 +148,7 @@ export async function loadCampaignPaySnapshot(
     cpmViewUnitSnapshot: effective.cpmViewUnit,
     cpmCapViewsSnapshot: effective.cpmCapViews,
     cpmTiersSnapshot: toJsonSnapshot(effective.cpmTiers),
+    cpmModeSnapshot: effective.cpmMode ?? "ADD",
+    cpmMinViewsSnapshot: effective.cpmMinViews ?? null,
   };
 }

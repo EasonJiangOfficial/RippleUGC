@@ -39,6 +39,10 @@ export interface CampaignConfig {
   cpmViewUnit?: number;
   cpmCapViews?: number | null;
   cpmTiers?: CpmTier[];
+  /** ADD (default) = CPM on top; REPLACE = better of the two lanes. */
+  cpmMode?: string | null;
+  /** CPM starting floor — absent/null/0 = counts from the first view. */
+  cpmMinViews?: number | null;
 }
 
 export interface PlatformPostSlim {
@@ -265,14 +269,16 @@ function _applyConfig(bestViews: number, config: CampaignConfig): number {
     }
   }
   // Per-video CPM component (Decimal math in lib/pay-cpm, collapsed at this
-  // display boundary). NOT gated by min-views; rides ON TOP of the bonus
-  // combination in both modes — REPLACE only compares bonus against BASE.
+  // display boundary). NOT gated by the base-pay min-views (the schedule
+  // applies its own cpmMinViews floor); bonus REPLACE only compares the
+  // bonus against BASE.
   const cpm = toNum(
     computeCpmPay(bestViews, {
       ratePerUnit: config.cpmRate ?? null,
       viewUnit: config.cpmViewUnit ?? 1000,
       capViews: config.cpmCapViews ?? null,
       tiers: config.cpmTiers ?? [],
+      minViews: config.cpmMinViews ?? null,
     }),
   );
   const baseAndBonus =
@@ -281,5 +287,9 @@ function _applyConfig(bestViews: number, config: CampaignConfig): number {
         ? basePay + bonus
         : Math.max(basePay, bonus)
       : basePay;
-  return baseAndBonus + cpm;
+  // cpmMode composition (mirrors lib/pay-aggregate computeAggregatePay):
+  // ADD = CPM on top; REPLACE = the better of the two lanes.
+  return config.cpmMode === "REPLACE"
+    ? Math.max(baseAndBonus, cpm)
+    : baseAndBonus + cpm;
 }

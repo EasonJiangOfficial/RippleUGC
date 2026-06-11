@@ -11,9 +11,10 @@
  *
  * ── Exact semantics (pinned by lib/__tests__/pay-cpm.test.ts) ──────────────
  *
- * A schedule is { ratePerUnit, viewUnit, capViews, tiers } where tiers is an
- * ascending [{views, ratePerUnit}] list. Earnings are MARGINAL (piecewise):
- * each view falls into exactly one segment and pays that segment's rate.
+ * A schedule is { ratePerUnit, viewUnit, capViews, tiers, minViews } where
+ * tiers is an ascending [{views, ratePerUnit}] list. Earnings are MARGINAL
+ * (piecewise): each view falls into exactly one segment and pays that
+ * segment's rate.
  *
  *   - Base segment [0, B) pays `ratePerUnit` per `viewUnit` views, where
  *     B = min(capViews, firstTier.views) when both exist, else whichever is
@@ -26,6 +27,16 @@
  *   - A gap between the cap and the first tier threshold pays nothing.
  *   - capViews <= 0 (or null) = uncapped. An override row uses capViews = 0
  *     to mean "explicitly uncapped" (distinct from null = inherit).
+ *   - minViews is the FLOOR where CPM starts counting: views below it pay
+ *     nothing in any segment, so the base segment effectively becomes
+ *     [floor, B). Cap and tier THRESHOLDS keep their absolute meaning (a
+ *     tier at 500k is still at 500k views — the floor only removes the paid
+ *     views below it). A floor at/above a segment's end simply zeroes that
+ *     segment (never negative); null/undefined/<= 0 = today's behavior
+ *     (counts from view zero).
+ *
+ * Floor example — $2/1000 starting after 10,000 views:
+ *   8,000 views → $0; 10,000 views → $0; 15,000 views → 5,000×$2/1k = $10.
  *
  * Example — $2/1000 up to 500k, then $1.50/1000 to 1M, then $1/1000:
  *   750,000 views → 500k×$2/1k + 250k×$1.50/1k = $1,000 + $375 = $1,375.
@@ -61,6 +72,13 @@ export interface CpmSchedule {
   capViews: number | null;
   /** Ascending marginal tiers above their thresholds. null/[] = none. */
   tiers: CpmTier[] | null;
+  /**
+   * Floor where CPM starts counting — views below it pay nothing in the CPM
+   * lane (see module docstring). OPTIONAL so legacy schedule shapes (old JSON
+   * snapshots, pre-floor callers) keep compiling and behave exactly as
+   * before: absent/null/<= 0 = counts from view zero.
+   */
+  minViews?: number | null;
 }
 
 const DEFAULT_VIEW_UNIT = 1000;
@@ -128,6 +146,17 @@ export function computeCpmPay(
 
   if (baseRate <= 0 && tiers.length === 0) return zero;
 
+  // Starting floor: views below it pay nothing in ANY segment. Defensive —
+  // a negative / non-finite / absent floor is treated as 0 (today's
+  // counts-from-zero behavior; this function never throws on legacy data).
+  const floor =
+    schedule.minViews !== null &&
+    schedule.minViews !== undefined &&
+    Number.isFinite(schedule.minViews) &&
+    schedule.minViews > 0
+      ? Math.floor(schedule.minViews)
+      : 0;
+
   // Base segment [0, B): the flat rate runs until the cap or the first tier
   // threshold, whichever comes first (tiers take over at their threshold
   // even if the cap is higher — the cap can only SHORTEN the base segment).
@@ -140,7 +169,10 @@ export function computeCpmPay(
 
   // new Prisma.Decimal(number) parses the number's shortest decimal
   // representation ("0.1" stays exactly 0.1) — no binary-float drift.
-  const baseViews = Math.min(views, baseEnd);
+  // The floor clips the segment from BELOW (the paid range is
+  // [floor, min(views, baseEnd))) — a floor at/above baseEnd zeroes the
+  // segment, never goes negative.
+  const baseViews = Math.min(views, baseEnd) - floor;
   if (baseRate > 0 && baseViews > 0) {
     total = total.plus(
       new Prisma.Decimal(baseRate).times(baseViews).div(unit),
@@ -149,9 +181,11 @@ export function computeCpmPay(
 
   // Marginal tier segments: [tier_i.views, tier_{i+1}.views) — the last tier
   // is unbounded. Views between the cap and the first tier threshold (when
-  // cap < firstTierAt) fall in NO segment and pay nothing.
+  // cap < firstTierAt) fall in NO segment and pay nothing. The floor clips
+  // each segment from below too (thresholds stay ABSOLUTE — a floor between
+  // tiers only removes the paid views under it).
   for (let i = 0; i < tiers.length; i++) {
-    const segStart = tiers[i].views;
+    const segStart = Math.max(tiers[i].views, floor);
     const segEnd = i + 1 < tiers.length ? tiers[i + 1].views : Number.POSITIVE_INFINITY;
     const segViews = Math.min(views, segEnd) - segStart;
     if (segViews <= 0) continue;

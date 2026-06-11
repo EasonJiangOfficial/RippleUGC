@@ -142,11 +142,16 @@ interface Campaign {
   basePayMinViews: number;
   viewBonuses: ViewBonusTier[] | null;
   viewBonusMode: string;
-  // CPM component — composable with base pay + bonuses (lib/pay-cpm.ts).
+  // CPM component (lib/pay-cpm.ts). A deal may have base pay plus AT MOST
+  // ONE of {view bonuses, CPM} — the API rejects activating both.
   cpmRate: number | null;
   cpmViewUnit: number;
   cpmCapViews: number | null;
   cpmTiers: CpmTier[] | null;
+  // ADD = CPM pays on top of base pay; REPLACE = the higher of the two.
+  cpmMode: string;
+  // CPM starts counting after this many views (null/0 = first view).
+  cpmMinViews: number | null;
   defaultHashtags: string | null;
   notes: string | null;
   dailyVideos: number;
@@ -374,6 +379,23 @@ function PlatformPostCount({
   );
 }
 
+
+/** Derive the bonus-type choice from what's actually active on the deal. */
+function deriveBonusType(d: {
+  viewBonuses?: ViewBonusTier[] | null;
+  cpmRate?: number | null;
+  cpmTiers?: CpmTier[] | null;
+}): "NONE" | "VIEW_BONUSES" | "CPM" | "BOTH" {
+  const bonusesActive = (d.viewBonuses ?? []).length > 0;
+  const cpmActive =
+    (d.cpmRate !== null && d.cpmRate !== undefined && d.cpmRate > 0) ||
+    (d.cpmTiers ?? []).length > 0;
+  if (bonusesActive && cpmActive) return "BOTH";
+  if (bonusesActive) return "VIEW_BONUSES";
+  if (cpmActive) return "CPM";
+  return "NONE";
+}
+
 export default function CampaignDetailPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
@@ -444,6 +466,14 @@ export default function CampaignDetailPage() {
   const [draftCpmViewUnit, setDraftCpmViewUnit] = useState("1000");
   const [draftCpmCap, setDraftCpmCap] = useState("");
   const [draftCpmTiers, setDraftCpmTiers] = useState<CpmTier[]>([]);
+  const [draftCpmMode, setDraftCpmMode] = useState("ADD");
+  const [draftCpmMinViews, setDraftCpmMinViews] = useState("");
+  // Bonus-type choice (one per campaign): None | View bonuses | CPM. A
+  // LEGACY campaign with BOTH active loads as "BOTH" and must pick one
+  // before the next save (the API rejects a payload activating both).
+  const [draftBonusType, setDraftBonusType] = useState<
+    "NONE" | "VIEW_BONUSES" | "CPM" | "BOTH"
+  >("NONE");
   const [savingRevenue, setSavingRevenue] = useState(false);
 
   // Plan status — used to gate Pro-only features
@@ -941,6 +971,9 @@ export default function CampaignDetailPage() {
         setDraftCpmViewUnit(String(data.cpmViewUnit ?? 1000));
         setDraftCpmCap(String(data.cpmCapViews ?? ""));
         setDraftCpmTiers(data.cpmTiers ?? []);
+        setDraftCpmMode(data.cpmMode ?? "ADD");
+        setDraftCpmMinViews(data.cpmMinViews ? String(data.cpmMinViews) : "");
+        setDraftBonusType(deriveBonusType(data));
         setDraftHashtags(data.defaultHashtags ?? "");
         setDraftDailyVideos(data.dailyVideos ?? 1);
       } else {
@@ -1195,6 +1228,14 @@ export default function CampaignDetailPage() {
 
   const handleSaveRevenue = async () => {
     if (!campaign) return;
+    // One bonus type per campaign: a legacy both-active deal must pick a
+    // lane before saving (the API rejects a payload activating both).
+    if (draftBonusType === "BOTH") {
+      toast.error(
+        "Choose either view bonuses or CPM pay before saving. One bonus type per campaign for now.",
+      );
+      return;
+    }
     setSavingRevenue(true);
     try {
       const payment = parseFloat(draftPayment);
@@ -1202,16 +1243,28 @@ export default function CampaignDetailPage() {
       const cpmRate = parseFloat(draftCpmRate);
       const cpmViewUnit = parseInt(draftCpmViewUnit, 10);
       const cpmCap = parseInt(draftCpmCap, 10);
+      const cpmMinViews = parseInt(draftCpmMinViews, 10);
+      // The non-selected lane saves EMPTY so switching lanes cleanly clears
+      // the old one (its inputs are hidden in the editor anyway).
+      const bonusesSelected = draftBonusType === "VIEW_BONUSES";
+      const cpmSelected = draftBonusType === "CPM";
       const body: Record<string, any> = {
         paymentPerVideo: isNaN(payment) ? null : payment,
         basePayMinViews: isNaN(minViews) ? 0 : minViews,
-        viewBonuses: draftTiers.filter((t) => t.views > 0 || t.bonus > 0),
+        viewBonuses: bonusesSelected
+          ? draftTiers.filter((t) => t.views > 0 || t.bonus > 0)
+          : [],
         viewBonusMode: draftBonusMode,
-        cpmRate: isNaN(cpmRate) ? null : cpmRate,
+        cpmRate: cpmSelected && !isNaN(cpmRate) ? cpmRate : null,
         cpmViewUnit: isNaN(cpmViewUnit) || cpmViewUnit < 1 ? 1000 : cpmViewUnit,
-        cpmCapViews: isNaN(cpmCap) ? null : cpmCap,
+        cpmCapViews: cpmSelected && !isNaN(cpmCap) ? cpmCap : null,
         // A threshold of 0 is not a valid tier — drop unfinished rows.
-        cpmTiers: draftCpmTiers.filter((t) => t.views > 0),
+        cpmTiers: cpmSelected ? draftCpmTiers.filter((t) => t.views > 0) : [],
+        cpmMode: draftCpmMode === "REPLACE" ? "REPLACE" : "ADD",
+        cpmMinViews:
+          cpmSelected && !isNaN(cpmMinViews) && cpmMinViews > 0
+            ? cpmMinViews
+            : null,
       };
       const res = await fetch(`/api/campaigns/${id}`, {
         method: "PATCH",
@@ -1220,7 +1273,8 @@ export default function CampaignDetailPage() {
       });
       if (res.ok) {
         const updated = await res.json();
-        setCampaign((prev) => prev ? { ...prev, paymentPerVideo: updated.paymentPerVideo, basePayMinViews: updated.basePayMinViews, viewBonuses: updated.viewBonuses, viewBonusMode: updated.viewBonusMode, cpmRate: updated.cpmRate, cpmViewUnit: updated.cpmViewUnit, cpmCapViews: updated.cpmCapViews, cpmTiers: updated.cpmTiers } : prev);
+        setCampaign((prev) => prev ? { ...prev, paymentPerVideo: updated.paymentPerVideo, basePayMinViews: updated.basePayMinViews, viewBonuses: updated.viewBonuses, viewBonusMode: updated.viewBonusMode, cpmRate: updated.cpmRate, cpmViewUnit: updated.cpmViewUnit, cpmCapViews: updated.cpmCapViews, cpmTiers: updated.cpmTiers, cpmMode: updated.cpmMode, cpmMinViews: updated.cpmMinViews } : prev);
+        setDraftBonusType(deriveBonusType(updated));
         setEditingRevenue(false);
         toast.success("Revenue settings saved");
       } else {
@@ -1287,6 +1341,8 @@ export default function CampaignDetailPage() {
     () => (campaign?.cpmTiers ?? []) as CpmTier[],
     [campaign?.cpmTiers],
   );
+  const cpmModeVal = campaign?.cpmMode === "REPLACE" ? "REPLACE" : "ADD";
+  const cpmMinViewsVal = campaign?.cpmMinViews ?? null;
   const hasCpm =
     (cpmRateVal !== null && cpmRateVal > 0) || cpmTiersVal.length > 0;
   const revenueByVideo = useMemo(() => {
@@ -1306,13 +1362,15 @@ export default function CampaignDetailPage() {
           cpmViewUnit: cpmViewUnitVal,
           cpmCapViews: cpmCapViewsVal,
           cpmTiers: cpmTiersVal,
+          cpmMode: cpmModeVal,
+          cpmMinViews: cpmMinViewsVal,
         },
       );
       return { video, perPlatformViews, totalViews: video.totalViews, pay, total: pay, tier, cpmPay };
     });
     // basePayMinViews must be a dependency — calcPay gates base pay on it, so
     // a campaign rate edit that changes the view minimum has to recompute.
-  }, [campaignVideos, payPerVideo, bonusTiers, bonusMode, campaign?.basePayMinViews, cpmRateVal, cpmViewUnitVal, cpmCapViewsVal, cpmTiersVal]);
+  }, [campaignVideos, payPerVideo, bonusTiers, bonusMode, campaign?.basePayMinViews, cpmRateVal, cpmViewUnitVal, cpmCapViewsVal, cpmTiersVal, cpmModeVal, cpmMinViewsVal]);
   const grandTotal = revenueByVideo.reduce((s, r) => s + r.total, 0);
 
   // Earnings scope toggle on the Total Earnings card. Defaults to
@@ -1925,7 +1983,7 @@ export default function CampaignDetailPage() {
             </button>
           ) : (
             <div className="flex gap-2">
-              <button onClick={() => { setEditingRevenue(false); setDraftPayment(String(campaign.paymentPerVideo ?? "")); setDraftMinViews(String(campaign.basePayMinViews || "")); setDraftTiers(campaign.viewBonuses ?? []); setDraftBonusMode(campaign.viewBonusMode ?? "REPLACE"); setDraftCpmRate(String(campaign.cpmRate ?? "")); setDraftCpmViewUnit(String(campaign.cpmViewUnit ?? 1000)); setDraftCpmCap(String(campaign.cpmCapViews ?? "")); setDraftCpmTiers(campaign.cpmTiers ?? []); }} className="text-xs text-themed-dim hover:text-themed-muted border border-themed rounded-lg px-3 py-1.5 transition-colors">
+              <button onClick={() => { setEditingRevenue(false); setDraftPayment(String(campaign.paymentPerVideo ?? "")); setDraftMinViews(String(campaign.basePayMinViews || "")); setDraftTiers(campaign.viewBonuses ?? []); setDraftBonusMode(campaign.viewBonusMode ?? "REPLACE"); setDraftCpmRate(String(campaign.cpmRate ?? "")); setDraftCpmViewUnit(String(campaign.cpmViewUnit ?? 1000)); setDraftCpmCap(String(campaign.cpmCapViews ?? "")); setDraftCpmTiers(campaign.cpmTiers ?? []); setDraftCpmMode(campaign.cpmMode ?? "ADD"); setDraftCpmMinViews(campaign.cpmMinViews ? String(campaign.cpmMinViews) : ""); setDraftBonusType(deriveBonusType(campaign)); }} className="text-xs text-themed-dim hover:text-themed-muted border border-themed rounded-lg px-3 py-1.5 transition-colors">
                 Cancel
               </button>
               <button onClick={handleSaveRevenue} disabled={savingRevenue} className="flex items-center gap-1.5 text-xs text-emerald-400 hover:text-emerald-300 border border-emerald-500/30 hover:border-emerald-500/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50">
@@ -1980,13 +2038,51 @@ export default function CampaignDetailPage() {
               )}
             </div>
 
-            {/* CPM component — mix-and-match with base pay + view bonuses */}
+            {/* Bonus type — at most ONE of view bonuses / CPM per campaign */}
+            {editingRevenue && (
+              <div>
+                <label className="text-xs text-themed-dim mb-1.5 block">Bonus type</label>
+                <p className="text-xs text-themed-dim mb-2">
+                  One bonus type per campaign for now. Pick view bonuses or CPM
+                  pay on top of base pay, or neither.
+                </p>
+                {draftBonusType === "BOTH" && (
+                  <div className="mb-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-600 dark:text-amber-300">
+                    This campaign currently has both view bonuses and CPM pay
+                    from before. Existing videos keep paying both, but saving
+                    these settings requires choosing one.
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2" role="group" aria-label="Bonus type">
+                  {(
+                    [
+                      ["NONE", "None"],
+                      ["VIEW_BONUSES", "View bonuses"],
+                      ["CPM", "CPM pay"],
+                    ] as const
+                  ).map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => setDraftBonusType(value)}
+                      aria-pressed={draftBonusType === value}
+                      className={`text-xs px-2.5 py-1 rounded-md transition-colors ${draftBonusType === value ? "bg-blue-600 text-white" : "text-themed-muted hover:text-themed border border-themed"}`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* CPM component — exclusive with view bonuses (bonus type) */}
+            {(!editingRevenue || draftBonusType === "CPM" || draftBonusType === "BOTH") && (
             <div>
               <div className="flex items-center justify-between mb-2">
                 <div>
                   <label className="text-xs text-themed-dim">CPM pay (per views)</label>
                   <p className="text-xs text-themed-dim mt-0.5">
-                    Pays per view block on top of base pay and bonuses, e.g. $2 per 1,000 views
+                    Pays per view block, e.g. $2 per 1,000 views
                   </p>
                 </div>
                 {editingRevenue && (
@@ -2073,9 +2169,57 @@ export default function CampaignDetailPage() {
                       </button>
                     </div>
                   ))}
+                  {/* CPM mode: add on top of base pay vs replace it */}
+                  <div className="flex items-center gap-2 flex-wrap p-2.5 rounded-lg surface-secondary border border-themed">
+                    <span className="text-xs text-themed-dim shrink-0">CPM mode:</span>
+                    <button
+                      type="button"
+                      onClick={() => setDraftCpmMode("ADD")}
+                      aria-pressed={draftCpmMode === "ADD"}
+                      className={`text-xs px-2.5 py-1 rounded-md transition-colors ${draftCpmMode === "ADD" ? "bg-blue-600 text-white" : "text-themed-muted hover:text-themed border border-themed"}`}
+                    >
+                      Adds to base pay
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDraftCpmMode("REPLACE")}
+                      aria-pressed={draftCpmMode === "REPLACE"}
+                      className={`text-xs px-2.5 py-1 rounded-md transition-colors ${draftCpmMode === "REPLACE" ? "bg-blue-600 text-white" : "text-themed-muted hover:text-themed border border-themed"}`}
+                    >
+                      Replaces base pay, creator gets the higher
+                    </button>
+                  </div>
+                  {/* CPM starting floor */}
+                  <div>
+                    <label className="text-xs text-themed-dim mb-1 block">
+                      CPM starts counting after this many views (0 or empty = from the first view)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      placeholder="e.g. 10000"
+                      aria-label="CPM starts counting after views"
+                      value={draftCpmMinViews}
+                      onChange={(e) => setDraftCpmMinViews(e.target.value)}
+                      className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl px-3 py-2 text-themed text-xs focus:outline-none transition-all"
+                    />
+                  </div>
                 </div>
               ) : hasCpm ? (
                 <div className="space-y-1.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-sky-600/10 text-sky-400 border border-sky-600/20">
+                      {cpmModeVal === "REPLACE"
+                        ? "Replaces base pay, creator gets the higher"
+                        : "Adds to base pay"}
+                    </span>
+                    {cpmMinViewsVal !== null && cpmMinViewsVal > 0 && (
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-sky-600/10 text-sky-400 border border-sky-600/20">
+                        Starts counting after {fmtViews(cpmMinViewsVal)} views
+                      </span>
+                    )}
+                  </div>
                   {cpmRateVal !== null && cpmRateVal > 0 && (
                     <p className="text-sm text-themed-muted">
                       <span className="text-sky-400 font-medium">${fmt(cpmRateVal)}</span>
@@ -2100,7 +2244,10 @@ export default function CampaignDetailPage() {
                 <p className="text-sm text-themed-dim italic">No CPM pay set</p>
               )}
             </div>
+            )}
 
+            {/* View pay tiers — exclusive with CPM (bonus type) */}
+            {(!editingRevenue || draftBonusType === "VIEW_BONUSES" || draftBonusType === "BOTH") && (
             <div>
               <div className="flex items-center justify-between mb-2">
                 <div>
@@ -2207,6 +2354,7 @@ export default function CampaignDetailPage() {
                 </div>
               )}
             </div>
+            )}
           </div>
 
           {/* Earnings breakdown — grouped by tier */}

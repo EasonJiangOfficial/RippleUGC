@@ -350,6 +350,8 @@ describe("calcSnapshotDashboardEarnings", () => {
         cpmViewUnit: 1000,
         cpmCapViews: null,
         cpmTiers: [],
+        cpmMode: "ADD",
+        cpmMinViews: null,
         ...fallback,
       },
     };
@@ -373,6 +375,8 @@ describe("calcSnapshotDashboardEarnings", () => {
       cpmViewUnitSnapshot: 1000,
       cpmCapViewsSnapshot: null,
       cpmTiersSnapshot: null,
+      cpmModeSnapshot: "ADD",
+      cpmMinViewsSnapshot: null,
       ...over,
     };
   }

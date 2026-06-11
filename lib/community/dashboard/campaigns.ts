@@ -88,6 +88,7 @@ function payForVideo(views: number, config: CampaignConfig): number {
       viewUnit: config.cpmViewUnit ?? 1000,
       capViews: config.cpmCapViews ?? null,
       tiers: config.cpmTiers ?? [],
+      minViews: config.cpmMinViews ?? null,
     }),
   );
   const baseAndBonus =
@@ -96,7 +97,11 @@ function payForVideo(views: number, config: CampaignConfig): number {
         ? basePay + bonus
         : Math.max(basePay, bonus)
       : basePay;
-  return baseAndBonus + cpm;
+  // cpmMode composition (mirrors lib/pay-aggregate computeAggregatePay):
+  // ADD = CPM on top; REPLACE = the better of the two lanes.
+  return config.cpmMode === "REPLACE"
+    ? Math.max(baseAndBonus, cpm)
+    : baseAndBonus + cpm;
 }
 
 /** One attributed video resolved from a published target's PlatformPost. */
@@ -238,6 +243,8 @@ export async function aggregateCampaigns(
           cpmViewUnit: true,
           cpmCapViews: true,
           cpmTiers: true,
+          cpmMode: true,
+          cpmMinViews: true,
         },
       },
       targets: {
@@ -279,6 +286,8 @@ export async function aggregateCampaigns(
       cpmViewUnit: post.campaign?.cpmViewUnit ?? 1000,
       cpmCapViews: post.campaign?.cpmCapViews ?? null,
       cpmTiers: (post.campaign?.cpmTiers as CpmTier[] | null) ?? [],
+      cpmMode: post.campaign?.cpmMode ?? "ADD",
+      cpmMinViews: post.campaign?.cpmMinViews ?? null,
     };
 
     const campaignGroup = byCampaign.get(campaignName) ?? newGroup();

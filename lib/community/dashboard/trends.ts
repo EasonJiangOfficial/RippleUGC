@@ -136,6 +136,7 @@ function payForVideo(views: number, config: CampaignConfig): number {
       viewUnit: config.cpmViewUnit ?? 1000,
       capViews: config.cpmCapViews ?? null,
       tiers: config.cpmTiers ?? [],
+      minViews: config.cpmMinViews ?? null,
     }),
   );
   const baseAndBonus =
@@ -144,7 +145,11 @@ function payForVideo(views: number, config: CampaignConfig): number {
         ? basePay + bonus
         : Math.max(basePay, bonus)
       : basePay;
-  return baseAndBonus + cpm;
+  // cpmMode composition (mirrors lib/pay-aggregate computeAggregatePay):
+  // ADD = CPM on top; REPLACE = the better of the two lanes.
+  return config.cpmMode === "REPLACE"
+    ? Math.max(baseAndBonus, cpm)
+    : baseAndBonus + cpm;
 }
 
 /**
@@ -183,6 +188,8 @@ async function buildAccountToCampaign(
       cpmViewUnit: true,
       cpmCapViews: true,
       cpmTiers: true,
+      cpmMode: true,
+      cpmMinViews: true,
       connectedAccounts: { select: { id: true } },
     },
   });
@@ -196,6 +203,8 @@ async function buildAccountToCampaign(
       cpmViewUnit: c.cpmViewUnit ?? 1000,
       cpmCapViews: c.cpmCapViews ?? null,
       cpmTiers: (c.cpmTiers as CpmTier[] | null) ?? [],
+      cpmMode: c.cpmMode ?? "ADD",
+      cpmMinViews: c.cpmMinViews ?? null,
     };
     for (const acc of c.connectedAccounts ?? []) map.set(acc.id, config);
   }

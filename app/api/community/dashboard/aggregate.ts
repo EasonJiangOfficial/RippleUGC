@@ -273,6 +273,8 @@ export async function aggregateMemberEarnings(
       cpmViewUnit: true,
       cpmCapViews: true,
       cpmTiers: true,
+      cpmMode: true,
+      cpmMinViews: true,
       connectedAccounts: { select: { id: true } },
     },
   });
@@ -295,6 +297,8 @@ export async function aggregateMemberEarnings(
       cpmViewUnit: c.cpmViewUnit ?? 1000,
       cpmCapViews: c.cpmCapViews ?? null,
       cpmTiers: sanitizeCpmTiers((c.cpmTiers as CpmTier[] | null) ?? null),
+      cpmMode: c.cpmMode ?? "ADD",
+      cpmMinViews: c.cpmMinViews ?? null,
     };
     for (const acc of c.connectedAccounts ?? []) {
       accountScopes.set(acc.id, { campaignId: c.id, fallback });
@@ -331,6 +335,8 @@ export async function aggregateMemberEarnings(
       cpmViewUnitSnapshot: true,
       cpmCapViewsSnapshot: true,
       cpmTiersSnapshot: true,
+      cpmModeSnapshot: true,
+      cpmMinViewsSnapshot: true,
       manualEarningsOverride: true,
       unifiedVideoLink: { select: { unifiedVideoId: true } },
     },
