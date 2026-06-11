@@ -68,38 +68,57 @@ export async function GET(req: NextRequest, { params }: Params) {
   // campaign — the no-IDOR scope. `disconnectedAt: null` matches the
   // canonical brand lens (lib/brand/overview.ts, worker/creator-trend-alerts
   // .ts): a disconnected account's old videos no longer count or pay.
-  const platformPosts = await prisma.platformPost.findMany({
-    where: {
-      connectedAccount: {
+  const [platformPosts, campaignAccountCount] = await Promise.all([
+    prisma.platformPost.findMany({
+      where: {
+        connectedAccount: {
+          userId: creatorId,
+          campaignId: campaign.id,
+          disconnectedAt: null,
+        },
+        // Optional cycle window (gte start / lt end) — absent params leave
+        // the full-history behavior byte-identical.
+        ...(windowResult.window ? { postedAt: windowResult.window } : {}),
+      },
+      select: {
+        id: true,
+        platform: true,
+        viewCount: true,
+        mediaUrl: true,
+        postedAt: true,
+        excludeFromEarnings: true,
+        markedIrrelevantAt: true,
+        paymentPerVideoSnapshot: true,
+        basePayMinViewsSnapshot: true,
+        viewBonusesSnapshot: true,
+        viewBonusModeSnapshot: true,
+        cpmRateSnapshot: true,
+        cpmViewUnitSnapshot: true,
+        cpmCapViewsSnapshot: true,
+        cpmTiersSnapshot: true,
+        manualEarningsOverride: true,
+        unifiedVideoLink: { select: { unifiedVideoId: true } },
+      },
+      orderBy: { postedAt: "desc" },
+    }),
+    // Empty-state discriminator for the combined Videos card: how many of
+    // the creator's currently-connected accounts are attached to THIS
+    // brand's campaign. 0 → "has not connected any accounts to your
+    // campaign"; >0 with zero posts → "history sync pending". Deliberately
+    // the SAME scope as the post lens above (campaignId + disconnectedAt:
+    // null) so accounts on the creator's personal or other-brand campaigns
+    // never leak into the signal — the cross-brand privacy guard stands.
+    prisma.connectedAccount.count({
+      where: {
         userId: creatorId,
         campaignId: campaign.id,
         disconnectedAt: null,
       },
-      // Optional cycle window (gte start / lt end) — absent params leave the
-      // full-history behavior byte-identical.
-      ...(windowResult.window ? { postedAt: windowResult.window } : {}),
-    },
-    select: {
-      id: true,
-      platform: true,
-      viewCount: true,
-      mediaUrl: true,
-      postedAt: true,
-      excludeFromEarnings: true,
-      markedIrrelevantAt: true,
-      paymentPerVideoSnapshot: true,
-      basePayMinViewsSnapshot: true,
-      viewBonusesSnapshot: true,
-      viewBonusModeSnapshot: true,
-      cpmRateSnapshot: true,
-      cpmViewUnitSnapshot: true,
-      cpmCapViewsSnapshot: true,
-      cpmTiersSnapshot: true,
-      manualEarningsOverride: true,
-      unifiedVideoLink: { select: { unifiedVideoId: true } },
-    },
-    orderBy: { postedAt: "desc" },
-  });
+    }),
+  ]);
 
-  return NextResponse.json(buildVideoEarningsBreakdown(campaign, platformPosts));
+  return NextResponse.json({
+    ...buildVideoEarningsBreakdown(campaign, platformPosts),
+    campaignAccountCount,
+  });
 }

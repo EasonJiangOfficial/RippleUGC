@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
 /**
  * Component tests for BrandVideoMatchingSection — the brand creator-detail
- * page's "Video Matching" card that reuses the shared ManualMatchPanel
- * against the brand-scoped /api/brand/creators/[id]/matching family.
+ * page's "Video Matching" segment (embedded inside the combined Videos card
+ * via CreatorVideoBreakdown's matchingSlot) that reuses the shared
+ * ManualMatchPanel against the brand-scoped /api/brand/creators/[id]/matching
+ * family.
  *
  * Covers:
+ *  - embedded rendering: NO card shell of its own (the combined Videos card
+ *    provides the one and only shell);
  *  - the summary line (matched-group / unmatched-video counts) fetched from
  *    the BRAND endpoints (never the creator-side /api/unified-videos);
  *  - opening the panel loads + renders the creator's groups and unmatched
@@ -356,6 +360,24 @@ beforeEach(() => {
   vi.clearAllMocks();
   state.readOnly = false;
   vi.spyOn(window, "confirm").mockReturnValue(true);
+});
+
+describe("BrandVideoMatchingSection — embedded segment", () => {
+  it("renders WITHOUT its own card shell (the combined Videos card is the shell)", async () => {
+    installFetch();
+    const { container } = render(
+      <BrandVideoMatchingSection creatorId={CREATOR_ID} />,
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByText("1 matched group · 2 unmatched videos"),
+      ).toBeInTheDocument();
+    });
+    // No GlassCard of its own — it sits inside CreatorVideoBreakdown's card.
+    expect(container.querySelector(".surface-card")).toBeNull();
+    // The segment keeps its own heading so the combined card stays scannable.
+    expect(screen.getByText("Video Matching")).toBeInTheDocument();
+  });
 });
 
 describe("BrandVideoMatchingSection — summary", () => {

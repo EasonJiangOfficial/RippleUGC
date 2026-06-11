@@ -9,6 +9,8 @@
  *  - excludeFromEarnings → $0 / excluded
  *  - cross-platform group (unifiedVideoId) collapses to ONE video paid on the
  *    best (most-viewed) platform
+ *  - campaignAccountCount: the combined Videos card's empty-state signal,
+ *    counted strictly on THIS campaign's connected accounts (privacy guard)
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -17,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   prisma: {
     brandMembership: { findUnique: vi.fn() },
     platformPost: { findMany: vi.fn() },
+    connectedAccount: { count: vi.fn() },
   },
   getOrCreateBrandCampaign: vi.fn(),
 }));
@@ -73,6 +76,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   authedBrand();
   mocks.prisma.brandMembership.findUnique.mockResolvedValue({ id: "m-1" });
+  mocks.prisma.connectedAccount.count.mockResolvedValue(1);
   mocks.getOrCreateBrandCampaign.mockResolvedValue({
     id: "camp-1",
     paymentPerVideo: 25,
@@ -667,5 +671,38 @@ describe("GET /api/brand/creators/[id]/videos — pay-cycle window (?start/&end)
     expect(body.videos).toHaveLength(1);
     expect(body.videos[0].attributedTotal).toBe(25);
     expect(body.totalEarnings).toBe(25);
+  });
+});
+
+describe("GET /api/brand/creators/[id]/videos — campaignAccountCount (empty-state signal)", () => {
+  it("counts ONLY accounts attached to THIS brand's campaign (privacy guard)", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+    mocks.prisma.connectedAccount.count.mockResolvedValue(0);
+    const res = await GET(req(), params());
+    const body = await res.json();
+    // 0 even if the creator has accounts on their OWN personal campaigns —
+    // the count's where clause must carry the same lens as the post query
+    // (campaignId + disconnectedAt: null), never a bare userId filter.
+    expect(body.campaignAccountCount).toBe(0);
+    expect(mocks.prisma.connectedAccount.count).toHaveBeenCalledWith({
+      where: {
+        userId: CREATOR_ID,
+        campaignId: "camp-1",
+        disconnectedAt: null,
+      },
+    });
+  });
+
+  it("reports the attached-account count alongside the breakdown payload", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+    mocks.prisma.connectedAccount.count.mockResolvedValue(2);
+    const res = await GET(req(), params());
+    const body = await res.json();
+    // Accounts attached, zero synced posts → the UI's "sync pending" state.
+    expect(body.campaignAccountCount).toBe(2);
+    expect(body.videos).toEqual([]);
+    // The breakdown shape is untouched (additive field only).
+    expect(body).toHaveProperty("totalEarnings");
+    expect(body).toHaveProperty("rate");
   });
 });

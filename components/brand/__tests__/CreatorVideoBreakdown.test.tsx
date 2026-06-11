@@ -1,9 +1,15 @@
 // @vitest-environment jsdom
 /**
  * Component tests for CreatorVideoBreakdown — the brand creator-detail page's
- * "Video Ledger" table (extracted from app/brand/creators/[id]/page.tsx).
+ * combined "Videos" card (ledger table + the Video Matching segment passed
+ * in via `matchingSlot`).
  *
  * Covers:
+ *  - the combined card: the matching slot renders inside the SAME card as
+ *    the ledger (one .surface-card), in loaded AND empty states;
+ *  - informative empty states: campaignAccountCount 0 → "has not connected
+ *    any accounts to your campaign"; >0 with zero videos → "No videos synced
+ *    yet"; a failed load → an explicit error line;
  *  - the "Mark Irrelevant" surface on top of the Match/Unmatch controls:
  *    a normal row shows the red 🚫 action (POSTs to
  *    /api/brand/posts/[id]/irrelevant); a flagged row STAYS listed (muted,
@@ -20,7 +26,13 @@
  * useImpersonation are mocked module-level (they need app-shell providers).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  within,
+} from "@testing-library/react";
 
 const state = vi.hoisted(() => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
@@ -84,7 +96,11 @@ function video(over: Partial<Record<string, unknown>> = {}) {
   };
 }
 
-function breakdownPayload(videos: unknown[], totalEarnings = 25) {
+function breakdownPayload(
+  videos: unknown[],
+  totalEarnings = 25,
+  campaignAccountCount = 1,
+) {
   return {
     videos,
     totalEarnings,
@@ -95,6 +111,7 @@ function breakdownPayload(videos: unknown[], totalEarnings = 25) {
       viewBonusMode: "REPLACE",
       currency: "USD",
     },
+    campaignAccountCount,
   };
 }
 
@@ -488,6 +505,121 @@ describe("CreatorVideoBreakdown — optimistic irrelevant toggling", () => {
     // The row's $25 is back in the description total.
     expect(
       screen.getByText("$25.00", { selector: "p span" }),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("CreatorVideoBreakdown — informative empty states", () => {
+  /** Fetch stub returning an EMPTY ledger with a chosen account count. */
+  function installEmptyFetch(campaignAccountCount: number) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify(breakdownPayload([], 0, campaignAccountCount)),
+            { status: 200 },
+          ),
+      ),
+    );
+  }
+
+  it("0 campaign accounts → explains the creator has not connected to THIS campaign", async () => {
+    // The cross-brand privacy guard working as designed: accounts on the
+    // creator's own personal campaigns are invisible here, so the card must
+    // explain the zero instead of a bare "No videos".
+    installEmptyFetch(0);
+    render(
+      <CreatorVideoBreakdown creatorId={CREATOR_ID} creatorName="Casey Creator" />,
+    );
+    expect(
+      await screen.findByText(
+        "Casey Creator has not connected any accounts to your campaign yet. Videos appear once they connect an account on your campaign.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("falls back to a neutral subject when no creator name is passed", async () => {
+    installEmptyFetch(0);
+    render(<CreatorVideoBreakdown creatorId={CREATOR_ID} />);
+    expect(
+      await screen.findByText(/^This creator has not connected any accounts/),
+    ).toBeInTheDocument();
+  });
+
+  it("accounts attached but zero synced posts → sync-pending copy", async () => {
+    installEmptyFetch(2);
+    render(
+      <CreatorVideoBreakdown creatorId={CREATOR_ID} creatorName="Casey Creator" />,
+    );
+    expect(
+      await screen.findByText(
+        "No videos synced yet. New accounts sync their history automatically; check back shortly.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/has not connected any accounts/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("a failed load shows an explicit error line, never a misleading empty state", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("{}", { status: 500 })),
+    );
+    render(<CreatorVideoBreakdown creatorId={CREATOR_ID} />);
+    expect(
+      await screen.findByText(/Could not load this creator's videos/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/No videos synced/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/has not connected any accounts/),
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe("CreatorVideoBreakdown — combined card (matchingSlot)", () => {
+  it("renders the matching slot inside the SAME card as the ledger table", async () => {
+    installFetch([video()]);
+    const { container } = render(
+      <CreatorVideoBreakdown
+        creatorId={CREATOR_ID}
+        matchingSlot={<div data-testid="matching-slot">slot</div>}
+      />,
+    );
+    await screen.findByRole("button", { name: /mark irrelevant/i });
+
+    // ONE card shell housing BOTH the table and the matching segment — the
+    // two stacked cards are gone.
+    const cards = container.querySelectorAll(".surface-card");
+    expect(cards).toHaveLength(1);
+    const card = cards[0] as HTMLElement;
+    expect(within(card).getByText("Videos")).toBeInTheDocument();
+    expect(within(card).getByRole("table")).toBeInTheDocument();
+    expect(within(card).getByTestId("matching-slot")).toBeInTheDocument();
+  });
+
+  it("keeps the matching slot reachable in the empty state too", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify(breakdownPayload([], 0, 0)), {
+            status: 200,
+          }),
+      ),
+    );
+    const { container } = render(
+      <CreatorVideoBreakdown
+        creatorId={CREATOR_ID}
+        matchingSlot={<div data-testid="matching-slot">slot</div>}
+      />,
+    );
+    await screen.findByText(/has not connected any accounts/);
+    const cards = container.querySelectorAll(".surface-card");
+    expect(cards).toHaveLength(1);
+    expect(
+      within(cards[0] as HTMLElement).getByTestId("matching-slot"),
     ).toBeInTheDocument();
   });
 });

@@ -191,12 +191,12 @@ export default function BrandCreatorDetailPage({
   const toast = useToast();
   const [data, setData] = useState<CreatorResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  // Bumped after every match/unmatch in the Video Matching panel AND every
-  // Mark Irrelevant / Undo (panel cards or the Video Ledger table) —
-  // remounts the keyed cadence section, silently refreshes the ledger (via
-  // its refreshToken prop, preserving optimistic state), and silently
-  // refetches the page's own GET (hero totals + charts) below, which
-  // excludes flagged posts server-side.
+  // Bumped after every match/unmatch in the Video Matching segment AND every
+  // Mark Irrelevant / Undo (panel cards or the ledger table — both live in
+  // the combined Videos card) — remounts the keyed cadence section, silently
+  // refreshes the ledger (via its refreshToken prop, preserving optimistic
+  // state), and silently refetches the page's own GET (hero totals + charts)
+  // below, which excludes flagged posts server-side.
   const [matchVersion, setMatchVersion] = useState(0);
 
   // `silent` skips the loading flip so a refetch never collapses the mounted
@@ -330,27 +330,27 @@ export default function BrandCreatorDetailPage({
           (base pay / CPM / view bonuses, each independently inheritable). */}
       <CreatorPaymentCustomizeCard creatorId={creatorId} />
 
-      {/* Video Ledger — every synced video on the creator's program accounts
-          with canonical per-video pay + match/unmatch/irrelevant controls.
-          refreshToken (NOT a remount key — a remount would wipe its
-          optimistic irrelevant state) makes it silently refetch when the
-          Video Matching panel below changes grouping (group membership
-          drives best-platform pay). Its own Mark Irrelevant / Undo bumps the
-          SAME matchVersion so the hero totals, charts and cadence refetch
-          too — the flag drops the post from every brand statistic, not just
-          this table. */}
+      {/* Videos — ONE combined card: the per-video ledger (canonical pay +
+          match/unmatch/irrelevant controls) with the cross-platform Video
+          Matching segment rendered inside it as `matchingSlot` (the owner
+          asked for the two stacked cards to be the same thing).
+          refreshToken (NOT a remount key — a remount would wipe the table's
+          optimistic irrelevant state) makes the ledger silently refetch when
+          the matching panel changes grouping (group membership drives
+          best-platform pay). Both sides bump the SAME matchVersion so the
+          hero totals, charts and cadence refetch too — the irrelevant flag
+          drops the post from every brand statistic, not just the table. */}
       <CreatorVideoBreakdown
         creatorId={creatorId}
+        creatorName={creator.name ?? creator.email}
         refreshToken={matchVersion}
         onChanged={() => setMatchVersion((v) => v + 1)}
-      />
-
-      {/* Video Matching — the creator-grade cross-platform match panel,
-          scoped to this brand's campaign + this creator. Orthogonal to the
-          payout Match/Unmatch toggle above (excludeFromEarnings). */}
-      <BrandVideoMatchingSection
-        creatorId={creatorId}
-        onChanged={() => setMatchVersion((v) => v + 1)}
+        matchingSlot={
+          <BrandVideoMatchingSection
+            creatorId={creatorId}
+            onChanged={() => setMatchVersion((v) => v + 1)}
+          />
+        }
       />
 
       {/* Compact Stat Strip */}

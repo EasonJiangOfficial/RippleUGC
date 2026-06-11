@@ -1,8 +1,10 @@
 "use client";
 
 /**
- * Brand-side "Video Matching" section for the creator-detail page
- * (app/brand/creators/[id]/page.tsx).
+ * Brand-side "Video Matching" segment for the creator-detail page's combined
+ * Videos card (rendered INSIDE CreatorVideoBreakdown via its `matchingSlot`
+ * prop — it deliberately has NO card shell of its own; the owner asked for
+ * the ledger and matching to be ONE card).
  *
  * Gives a brand the SAME cross-platform matching surface creators have on
  * their campaign page: review the creator's UnifiedVideo groups (auto +
@@ -14,8 +16,8 @@
  * server-side (brand membership + brand-campaign scope).
  *
  * This is about CROSS-PLATFORM GROUPING (which posts are the same video).
- * It is deliberately separate from the "Earnings by Video" Match/Unmatch
- * toggle on the same page, which controls payout INCLUSION
+ * It is deliberately separate from the ledger table's Match/Unmatch toggle
+ * in the same card, which controls payout INCLUSION
  * (PlatformPost.excludeFromEarnings) — two orthogonal concepts.
  *
  * Read-only impersonation: while a "View as" session is live the middleware
@@ -24,7 +26,6 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { Layers } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { useImpersonation } from "@/components/ImpersonationBanner";
 import {
@@ -141,27 +142,29 @@ export function BrandVideoMatchingSection({
   }, [loadCounts, onChanged]);
 
   return (
-    <GlassCard>
-      <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-        <Layers className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-        <h2 className="text-base font-semibold text-themed">Video Matching</h2>
-      </div>
+    <div>
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <p className="text-sm text-themed-muted">
-            Review how this creator&apos;s videos are linked across Instagram,
-            TikTok, YouTube and Facebook. A linked group counts once, on its
-            best-performing platform.
-          </p>
-          <p className="mt-1 text-xs text-themed-dim">
-            {counts
-              ? `${counts.matched} matched group${
-                  counts.matched !== 1 ? "s" : ""
-                } · ${counts.unmatched} unmatched video${
-                  counts.unmatched !== 1 ? "s" : ""
-                }`
-              : "Match status unavailable"}
-          </p>
+        <div className="flex min-w-0 items-start gap-3">
+          <Layers className="mt-0.5 h-4 w-4 shrink-0 text-blue-500 dark:text-blue-400" />
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold text-themed">
+              Video Matching
+            </h3>
+            <p className="mt-1 text-xs text-themed-muted">
+              Review how this creator&apos;s videos are linked across
+              Instagram, TikTok, YouTube and Facebook. A linked group counts
+              once, on its best-performing platform.
+            </p>
+            <p className="mt-1 text-xs text-themed-dim">
+              {counts
+                ? `${counts.matched} matched group${
+                    counts.matched !== 1 ? "s" : ""
+                  } · ${counts.unmatched} unmatched video${
+                    counts.unmatched !== 1 ? "s" : ""
+                  }`
+                : "Match status unavailable"}
+            </p>
+          </div>
         </div>
         <Button
           variant="secondary"
@@ -199,6 +202,6 @@ export function BrandVideoMatchingSection({
         }}
         onChanged={handleChanged}
       />
-    </GlassCard>
+    </div>
   );
 }

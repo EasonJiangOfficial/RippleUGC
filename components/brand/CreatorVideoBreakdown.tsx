@@ -1,14 +1,24 @@
 "use client";
 
 /**
- * "Video Ledger" — the brand creator-detail page's per-video table
- * (extracted from app/brand/creators/[id]/page.tsx so it can be unit-tested).
+ * "Videos" — the brand creator-detail page's combined video card: the
+ * per-video ledger table (primary view) plus the cross-platform Video
+ * Matching segment, passed in by the page as `matchingSlot` and rendered
+ * inside the SAME card (the owner asked for the two stacked cards to be one).
  *
  * Lists EVERY video on the creator's connected accounts attached to this
  * brand's campaign (the canonical brand lens — all synced posts, not just
  * Ripple-published ones), newest first with show-more paging. Cross-platform
  * matched posts collapse into ONE row whose platform chips carry per-platform
  * views; marked-irrelevant rows stay listed, dimmed, with Undo.
+ *
+ * Empty states are INFORMATIVE (the lens itself is working as designed when
+ * a creator's accounts sit on their own personal campaigns — those must stay
+ * invisible to the brand):
+ *  - campaignAccountCount === 0 → the creator has not attached any account
+ *    to THIS brand's campaign yet; say so instead of a bare "No videos".
+ *  - accounts attached but zero synced posts → history sync is pending.
+ *  - a failed load → an explicit error line, never a misleading empty state.
  *
  * Money is CANONICAL: each row shows its attributedTotal from
  * GET /api/brand/creators/[id]/videos (base + CPM + its view-share of the ONE
@@ -27,9 +37,9 @@
  *    canonical numbers, and a failed request reverts the row + toasts.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import {
   Ban,
-  DollarSign,
   Eye,
   EyeOff,
   Instagram,
@@ -92,6 +102,12 @@ interface BreakdownResponse {
     viewBonusMode: string;
     currency: string;
   };
+  // Number of the creator's currently-connected accounts attached to THIS
+  // brand's campaign — the empty-state discriminator. 0 means they have not
+  // connected anything to this campaign (accounts on their personal or
+  // other-brand campaigns are invisible by design: the cross-brand privacy
+  // guard); >0 with zero videos means the history sync just hasn't landed.
+  campaignAccountCount?: number;
 }
 
 /** Rows shown before the first "Show more". */
@@ -131,21 +147,35 @@ function PlatformGlyph({ platform }: { platform: string }) {
   return <Video className="h-4 w-4 text-themed-dim" />;
 }
 
-function LedgerHeader() {
+function VideosCardHeader() {
   return (
     <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-      <DollarSign className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
-      <h2 className="text-base font-semibold text-themed">Video Ledger</h2>
+      <Video className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
+      <h2 className="text-base font-semibold text-themed">Videos</h2>
     </div>
   );
 }
 
+/**
+ * The Video Matching segment's seat inside the combined card: a top-bordered
+ * footer strip under whatever the body renders (table, empty state, even the
+ * loading spinner) so matching stays reachable in every state.
+ */
+function MatchingFooter({ slot }: { slot?: ReactNode }) {
+  if (!slot) return null;
+  return <div className="mt-6 border-t border-themed pt-5">{slot}</div>;
+}
+
 export function CreatorVideoBreakdown({
   creatorId,
+  creatorName,
   refreshToken,
   onChanged,
+  matchingSlot,
 }: {
   creatorId: string;
+  /** Display name for the informative empty states ("[Name] has not…"). */
+  creatorName?: string | null;
   /**
    * Bumped by the page when grouping-relevant data changed elsewhere (the
    * Video Matching panel, panel-side irrelevant toggles) — triggers a SILENT
@@ -160,6 +190,13 @@ export function CreatorVideoBreakdown({
    * uses. Optional — the table still reloads itself either way.
    */
   onChanged?: () => void;
+  /**
+   * The Video Matching segment (BrandVideoMatchingSection), rendered inside
+   * THIS card as a footer strip — one combined "Videos" card instead of two
+   * stacked ones. The page keeps wiring both sides to the same matchVersion,
+   * so the table ↔ panel cross-refresh contract is unchanged.
+   */
+  matchingSlot?: ReactNode;
 }) {
   const toast = useToast();
   const [data, setData] = useState<BreakdownResponse | null>(null);
@@ -347,24 +384,52 @@ export function CreatorVideoBreakdown({
   if (loading) {
     return (
       <GlassCard>
-        <LedgerHeader />
+        <VideosCardHeader />
         <div className="flex items-center justify-center py-8">
           <Spinner size="md" />
         </div>
+        <MatchingFooter slot={matchingSlot} />
       </GlassCard>
     );
   }
 
-  if (!data || data.videos.length === 0) {
+  if (!data) {
+    // A failed load is NOT an empty ledger — say so instead of implying the
+    // creator has no videos.
     return (
       <GlassCard>
-        <LedgerHeader />
+        <VideosCardHeader />
         <div className="flex flex-col items-center justify-center py-10 text-center">
           <Video className="h-10 w-10 text-themed-dim mb-3" />
           <p className="text-sm text-themed-muted">
-            No videos on this creator&apos;s connected accounts yet.
+            Could not load this creator&apos;s videos. Refresh the page to try
+            again.
           </p>
         </div>
+        <MatchingFooter slot={matchingSlot} />
+      </GlassCard>
+    );
+  }
+
+  if (data.videos.length === 0) {
+    // Informative empty states — the cross-brand privacy guard is working as
+    // designed when a creator's accounts live on their own personal (or
+    // another brand's) campaigns: those are invisible here, so the brand
+    // sees zero videos. Explain WHY instead of a bare "No videos".
+    const displayName = creatorName?.trim() ? creatorName.trim() : "This creator";
+    const hasCampaignAccounts = (data.campaignAccountCount ?? 0) > 0;
+    return (
+      <GlassCard>
+        <VideosCardHeader />
+        <div className="flex flex-col items-center justify-center py-10 text-center">
+          <Video className="h-10 w-10 text-themed-dim mb-3" />
+          <p className="max-w-md text-sm text-themed-muted">
+            {hasCampaignAccounts
+              ? "No videos synced yet. New accounts sync their history automatically; check back shortly."
+              : `${displayName} has not connected any accounts to your campaign yet. Videos appear once they connect an account on your campaign.`}
+          </p>
+        </div>
+        <MatchingFooter slot={matchingSlot} />
       </GlassCard>
     );
   }
@@ -378,7 +443,7 @@ export function CreatorVideoBreakdown({
 
   return (
     <GlassCard>
-      <LedgerHeader />
+      <VideosCardHeader />
       <p className="-mt-3 mb-4 text-xs text-themed-dim">
         Every video on this creator&apos;s connected accounts in your program,
         including posts not published through Ripple. Cross-platform matches
@@ -610,6 +675,7 @@ export function CreatorVideoBreakdown({
           </Button>
         </div>
       )}
+      <MatchingFooter slot={matchingSlot} />
     </GlassCard>
   );
 }

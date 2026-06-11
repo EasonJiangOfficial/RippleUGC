@@ -20,7 +20,13 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Suspense } from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  within,
+} from "@testing-library/react";
 
 const state = vi.hoisted(() => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
@@ -286,6 +292,24 @@ describe("BrandCreatorDetailPage — connected accounts block", () => {
     expect(await screen.findByText("12.0K")).toBeInTheDocument();
     expect(screen.getAllByLabelText("Facebook")).toHaveLength(1);
     expect(screen.queryByLabelText("YouTube")).not.toBeInTheDocument();
+  });
+});
+
+describe("BrandCreatorDetailPage — combined Videos card", () => {
+  it("mounts the matching section INSIDE the ledger's card (one card, not two stacked)", async () => {
+    installFetch();
+    renderPage();
+    expect(await screen.findByText("12.0K")).toBeInTheDocument();
+    // The REAL ledger table is up (the stubbed matching section rides inside
+    // it via the page's matchingSlot wiring).
+    await screen.findByRole("button", { name: /mark irrelevant/i });
+
+    const stub = screen.getByText("stub-matching-changed");
+    const card = stub.closest(".surface-card");
+    expect(card).not.toBeNull();
+    // The SAME card carries the Videos header and the ledger table.
+    expect(within(card as HTMLElement).getByText("Videos")).toBeInTheDocument();
+    expect(within(card as HTMLElement).getByRole("table")).toBeInTheDocument();
   });
 });
 
