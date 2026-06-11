@@ -377,11 +377,20 @@ export interface ClaimMatchingOpenSlotInput {
 async function collectOpenSlotCandidates(
   store: SlotFillStore,
   input: ClaimMatchingOpenSlotInput,
-): Promise<ReadonlyArray<SlotCandidate>> {
+): Promise<{
+  readonly candidates: ReadonlyArray<SlotCandidate>;
+  /**
+   * True when the scan stopped at `maxCandidates` with more rows unseen —
+   * the prefix tier's global-uniqueness rule cannot be trusted on a partial
+   * view (Bugbot, PR #338 round 5).
+   */
+  readonly truncated: boolean;
+}> {
   const batchSize = Math.max(1, input.batchSize ?? FILL_CANDIDATE_TAKE);
   const maxCandidates = Math.max(1, input.maxCandidates ?? FILL_CANDIDATE_MAX);
   const collected = new Map<string, SlotCandidate>();
   let skip = 0;
+  let truncated = false;
 
   for (;;) {
     const page = await store.findOpenSlots(
@@ -399,8 +408,9 @@ async function collectOpenSlotCandidates(
     }
     if (page.length < batchSize) break; // candidates exhausted
     if (collected.size >= maxCandidates) {
+      truncated = true;
       console.warn(
-        `[slot-fill] Open-slot scan hit the ${maxCandidates}-candidate bound for campaign ${input.campaignId} / user ${input.userId} — open slots scheduled beyond the bound are not considered for "${input.fileName}" (it falls through to a new row if nothing in-bound matches).`,
+        `[slot-fill] Open-slot scan hit the ${maxCandidates}-candidate bound for campaign ${input.campaignId} / user ${input.userId} — open slots scheduled beyond the bound are not considered for "${input.fileName}" (exact matches still fill; prefix matching is disabled on the partial view).`,
       );
       break;
     }
@@ -409,7 +419,7 @@ async function collectOpenSlotCandidates(
 
   // Map preserves page (= chronological) order, so the exact tier's
   // earliest-first claim walk is unchanged.
-  return [...collected.values()];
+  return { candidates: [...collected.values()], truncated };
 }
 
 /**
@@ -436,8 +446,24 @@ export async function claimMatchingOpenSlot(
   store: SlotFillStore,
   input: ClaimMatchingOpenSlotInput,
 ): Promise<SlotCandidate | null> {
-  const candidates = await collectOpenSlotCandidates(store, input);
+  const { candidates, truncated } = await collectOpenSlotCandidates(
+    store,
+    input,
+  );
   const match = matchSlotsToFileTitle(candidates, input.fileName);
+
+  if (truncated && match.kind === "prefix") {
+    // A truncated scan cannot prove the prefix candidate is globally unique
+    // (its twin may sit beyond the bound) — never guess on a partial view;
+    // the ingest falls through to a new row. Exact matches stay valid:
+    // duplicate captions are interchangeable by definition, so an unseen
+    // exact twin cannot make an in-bound exact claim wrong (Bugbot, PR #338
+    // round 5).
+    console.warn(
+      `[slot-fill] Prefix match for "${input.fileName}" ignored — the candidate scan was truncated, so uniqueness cannot be verified.`,
+    );
+    return null;
+  }
 
   if (match.kind === "exact") {
     for (const slot of match.slots) {

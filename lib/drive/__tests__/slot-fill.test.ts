@@ -1067,3 +1067,72 @@ describe("resolveFillSchedule (keep future times; move just-passed ones)", () =>
     expect(resolveFillSchedule(new Date(NOW.getTime()), NOW)).toBe("move");
   });
 });
+
+// ─── Truncated scan disables the prefix tier (Bugbot, PR #338 round 5) ──────
+
+describe("claimMatchingOpenSlot · truncated scan never trusts prefix uniqueness", () => {
+  const at = (h: number) => new Date(NOW.getTime() + h * HOUR);
+
+  it("a prefix match on a truncated candidate set is ignored (falls through to a new row)", async () => {
+    // Cap 3 with 4 open rows: the scan truncates with row 4 unseen. The
+    // in-bound prefix candidate (s3) might have a twin beyond the bound
+    // (s4 IS one) — never guess on a partial view.
+    const store = makeStore([
+      makePost({ id: "s1", description: "Alpha", scheduledAt: at(1) }),
+      makePost({ id: "s2", description: "Beta", scheduledAt: at(2) }),
+      makePost({
+        id: "s3",
+        description: "Launch day vibes #fyp",
+        scheduledAt: at(3),
+      }),
+      makePost({
+        id: "s4",
+        description: "Launch day vibes part two",
+        scheduledAt: at(4),
+      }),
+    ]);
+    const claimed = await claimMatchingOpenSlot(store, {
+      ...claimInput("Launch day vibes.mp4"),
+      batchSize: 3,
+      maxCandidates: 3,
+    });
+    expect(claimed).toBeNull();
+    expect(store.posts.every((p) => p.videoId === null)).toBe(true);
+  });
+
+  it("an EXACT match still fills on a truncated scan (duplicates are interchangeable)", async () => {
+    const store = makeStore([
+      makePost({ id: "s1", description: "Alpha", scheduledAt: at(1) }),
+      makePost({ id: "s2", description: "Beta", scheduledAt: at(2) }),
+      makePost({
+        id: "s3",
+        description: "Launch day vibes",
+        scheduledAt: at(3),
+      }),
+      makePost({ id: "s4", description: "Gamma", scheduledAt: at(4) }),
+    ]);
+    const claimed = await claimMatchingOpenSlot(store, {
+      ...claimInput("Launch day vibes.mp4"),
+      batchSize: 3,
+      maxCandidates: 3,
+    });
+    expect(claimed?.id).toBe("s3");
+  });
+
+  it("an untruncated scan keeps normal prefix behavior", async () => {
+    const store = makeStore([
+      makePost({ id: "s1", description: "Alpha", scheduledAt: at(1) }),
+      makePost({
+        id: "s2",
+        description: "Launch day vibes #fyp",
+        scheduledAt: at(2),
+      }),
+    ]);
+    const claimed = await claimMatchingOpenSlot(store, {
+      ...claimInput("Launch day vibes.mp4"),
+      batchSize: 3,
+      maxCandidates: 1000,
+    });
+    expect(claimed?.id).toBe("s2");
+  });
+});
