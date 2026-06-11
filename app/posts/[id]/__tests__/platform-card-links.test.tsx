@@ -12,7 +12,7 @@
  *   - a PUBLISHED target WITHOUT a platformPostId (legacy row) stays plain.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import PostDetailPage from "@/app/posts/[id]/page";
 
 const { toastMock, routerMock } = vi.hoisted(() => ({
@@ -207,6 +207,29 @@ describe("post detail page — platform card click-through", () => {
     const failed = await screen.findByText("@faily");
     expect(failed.closest("a")).toBeNull();
     expect(screen.queryByRole("link", { name: /@faily/ })).toBeNull();
+  });
+
+  it("shows Retry on a FAILED target and POSTs to the retry endpoint", async () => {
+    render(<PostDetailPage />);
+    await screen.findByText("@faily");
+
+    const retry = screen.getByRole("button", { name: /retry/i });
+    fireEvent.click(retry);
+
+    await waitFor(() => {
+      const calls = (global.fetch as ReturnType<typeof vi.fn>).mock.calls;
+      const posted = calls.find(
+        (c) =>
+          String(c[0]) === "/api/posts/post-1/retry-target" &&
+          c[1]?.method === "POST",
+      );
+      expect(posted).toBeTruthy();
+      expect(JSON.parse(String(posted![1]!.body))).toEqual({
+        targetId: "t-failed",
+      });
+    });
+    // No Retry on the published rows: exactly one button existed.
+    expect(screen.getAllByRole("button", { name: /retry/i })).toHaveLength(1);
   });
 
   it("does NOT link a PUBLISHED target that has no platformPostId", async () => {
