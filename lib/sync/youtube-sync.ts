@@ -11,6 +11,7 @@
  */
 import axios from "axios";
 import { prisma } from "@/lib/prisma";
+import { highestTierReached } from "@/lib/milestones/select";
 import { differenceInDays } from "date-fns";
 
 const YT_SEARCH_URL = "https://www.googleapis.com/youtube/v3/search";
@@ -260,6 +261,11 @@ export async function syncYouTubePosts(
           commentCount,
           postedAt: publishedAt,
           viewsFrozen: isFrozen,
+          // A post FIRST SEEN at high views is history, not a fresh milestone
+          // crossing — seed the marker at its current tier (null below 5k) so
+          // the congrats cron only emails FUTURE growth. CREATE only: the
+          // update branch never touches the marker (markTierEmailed owns it).
+          milestoneEmailedViews: highestTierReached(viewCount),
         },
         update: {
           caption: video.snippet?.title ?? video.snippet?.description ?? null,

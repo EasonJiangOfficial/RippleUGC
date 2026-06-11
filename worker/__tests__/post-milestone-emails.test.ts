@@ -24,7 +24,10 @@ vi.mock("@/lib/alerts/record", () => ({ recordAlert: mockRecordAlert }));
 const mockEnqueueEmail = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/email/outbox", () => ({ enqueueEmail: mockEnqueueEmail }));
 
-import { runPostMilestoneEmails } from "@/worker/post-milestone-emails";
+import {
+  MILESTONE_EMAILS_PER_RUN_CAP,
+  runPostMilestoneEmails,
+} from "@/worker/post-milestone-emails";
 
 interface PostFixture {
   id: string;
@@ -33,6 +36,8 @@ interface PostFixture {
   platform?: string;
   email?: string | null;
   emailOnPerformance?: boolean;
+  /** Creator owning the post — defaults to a per-post unique creator. */
+  userId?: string;
 }
 
 /** FULL reset + queue the lean scan and the detail load for `posts`. */
@@ -53,6 +58,8 @@ function stubPosts(posts: PostFixture[]) {
         id: p.id,
         viewCount: p.viewCount,
         milestoneEmailedViews: p.milestoneEmailedViews ?? null,
+        // The lean scan now carries the creator for the per-creator cap.
+        connectedAccount: { userId: p.userId ?? `user-${p.id}` },
       })),
     )
     .mockResolvedValueOnce(
@@ -129,10 +136,14 @@ describe("runPostMilestoneEmails · happy path", () => {
       { milestoneEmailedViews: null },
       { milestoneEmailedViews: { lt: 1_000_000 } },
     ]);
-    // Lean scan only — no detail columns, no money.
+    // Lean scan only — no detail columns, no money. The creator id rides
+    // along (per-creator cap grouping), nothing else from the account.
     expect(Object.keys(arg.select).sort()).toEqual(
-      ["id", "milestoneEmailedViews", "viewCount"].sort(),
+      ["connectedAccount", "id", "milestoneEmailedViews", "viewCount"].sort(),
     );
+    expect(arg.select.connectedAccount).toEqual({
+      select: { userId: true },
+    });
   });
 });
 
@@ -200,6 +211,10 @@ describe("runPostMilestoneEmails · fail-soft + ordering", () => {
 });
 
 describe("runPostMilestoneEmails · per-run cap", () => {
+  it("the default cap is 50 (the 2026-06-11 incident proved 200 starves the quota)", () => {
+    expect(MILESTONE_EMAILS_PER_RUN_CAP).toBe(50);
+  });
+
   it("defers overflow beyond the cap, prioritizing the highest tiers", async () => {
     stubPosts([
       { id: "p-small", viewCount: 5_500 },
@@ -218,6 +233,55 @@ describe("runPostMilestoneEmails · per-run cap", () => {
     expect(keys).toEqual([
       "post-milestone:p-big:1000000",
       "post-milestone:p-mid:100000",
+    ]);
+  });
+
+  it("regression: >50 qualifying posts select exactly 50 by default", async () => {
+    // 60 distinct creators so the per-creator cap never interferes — this
+    // isolates the run cap that flooded the Resend quota in the incident.
+    stubPosts(
+      Array.from({ length: 60 }, (_, i) => ({
+        id: `p-${i}`,
+        viewCount: 60_000,
+      })),
+    );
+    const summary = await runPostMilestoneEmails();
+
+    expect(summary).toMatchObject({
+      scanned: 60,
+      selected: 50,
+      emailed: 50,
+      overflow: 10,
+      errors: 0,
+    });
+    expect(mockEnqueueEmail).toHaveBeenCalledTimes(50);
+  });
+});
+
+describe("runPostMilestoneEmails · per-creator cap", () => {
+  it("one creator with 4 qualifying posts gets 3 emails; the 4th defers", async () => {
+    stubPosts([
+      { id: "p-1", viewCount: 1_200_000, userId: "creator-1" },
+      { id: "p-2", viewCount: 550_000, userId: "creator-1" },
+      { id: "p-3", viewCount: 120_000, userId: "creator-1" },
+      { id: "p-4", viewCount: 60_000, userId: "creator-1" },
+      { id: "q-1", viewCount: 5_500, userId: "creator-2" },
+    ]);
+    const summary = await runPostMilestoneEmails();
+
+    expect(summary).toMatchObject({
+      scanned: 5,
+      selected: 4,
+      emailed: 4,
+      overflow: 1,
+      errors: 0,
+    });
+    const keys = mockEnqueueEmail.mock.calls.map((c) => c[0].messageKey);
+    expect(keys).toEqual([
+      "post-milestone:p-1:1000000",
+      "post-milestone:p-2:500000",
+      "post-milestone:p-3:100000",
+      "post-milestone:q-1:5000",
     ]);
   });
 });
