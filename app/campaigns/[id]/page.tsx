@@ -44,6 +44,7 @@ import {
 } from "@/lib/oauth-connect-helpers";
 import {
   calcPay,
+  composeCampaignTotal,
   viewsByPlatform,
   type ViewBonusTier,
   type CpmTier,
@@ -1351,7 +1352,7 @@ export default function CampaignDetailPage() {
       // YouTube). calcPay tier-matches on the best single-platform total,
       // so every connected platform must be represented here.
       const perPlatformViews = Object.values(viewsByPlatform(video.posts));
-      const { pay, tier, cpmPay } = calcPay(
+      const { pay, tier, cpmPay, lanes } = calcPay(
         perPlatformViews,
         payPerVideo,
         bonusTiers,
@@ -1366,12 +1367,16 @@ export default function CampaignDetailPage() {
           cpmMinViews: cpmMinViewsVal,
         },
       );
-      return { video, perPlatformViews, totalViews: video.totalViews, pay, total: pay, tier, cpmPay };
+      return { video, perPlatformViews, totalViews: video.totalViews, pay, total: pay, tier, cpmPay, lanes };
     });
     // basePayMinViews must be a dependency — calcPay gates base pay on it, so
     // a campaign rate edit that changes the view minimum has to recompute.
   }, [campaignVideos, payPerVideo, bonusTiers, bonusMode, campaign?.basePayMinViews, cpmRateVal, cpmViewUnitVal, cpmCapViewsVal, cpmTiersVal, cpmModeVal, cpmMinViewsVal]);
-  const grandTotal = revenueByVideo.reduce((s, r) => s + r.total, 0);
+  // Campaign totals compose the cpmMode ONCE on lane sums — summing the
+  // per-video composed `total` would overstate REPLACE deals (sum of maxes
+  // >= max of sums; Bugbot, PR #341). Row-level `total` stays a per-video
+  // estimate, so under REPLACE the rows intentionally don't sum to this.
+  const grandTotal = composeCampaignTotal(revenueByVideo, cpmModeVal);
 
   // Earnings scope toggle on the Total Earnings card. Defaults to
   // "month" — matches the finance page's default and what most users
@@ -1385,14 +1390,16 @@ export default function CampaignDetailPage() {
   const monthCutoff = useMemo(() => startOfMonth(new Date()).getTime(), []);
   const totalForCutoff = useCallback(
     (cutoff: number): number =>
-      revenueByVideo.reduce((sum, r) => {
-        const inRange = r.video.posts.some((p) => {
-          const t = new Date(p.postedAt).getTime();
-          return !isNaN(t) && t >= cutoff;
-        });
-        return inRange ? sum + r.total : sum;
-      }, 0),
-    [revenueByVideo],
+      composeCampaignTotal(
+        revenueByVideo.filter((r) =>
+          r.video.posts.some((p) => {
+            const t = new Date(p.postedAt).getTime();
+            return !isNaN(t) && t >= cutoff;
+          }),
+        ),
+        cpmModeVal,
+      ),
+    [revenueByVideo, cpmModeVal],
   );
   const grandTotalThisMonth = useMemo(
     () => totalForCutoff(monthCutoff),
