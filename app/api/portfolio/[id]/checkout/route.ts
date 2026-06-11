@@ -76,6 +76,7 @@ export async function POST(
   try {
     const session = await getStripe().checkout.sessions.create({
       mode: "payment",
+      allow_promotion_codes: true,
       customer_email: portfolio.email,
       line_items: [{ price: priceId, quantity: 1 }],
       // portfolioId is the webhook's only trusted linkage. client_reference_id
