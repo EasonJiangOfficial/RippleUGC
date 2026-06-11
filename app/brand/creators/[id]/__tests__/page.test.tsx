@@ -177,6 +177,8 @@ function breakdownPayload() {
         basePay: 25,
         bonusPay: 0,
         totalPay: 25,
+        attributedBonus: 0,
+        attributedTotal: 25,
       },
     ],
     totalEarnings: 25,

@@ -229,6 +229,46 @@ function youtubePickerPayload() {
   };
 }
 
+/**
+ * Canonical earnings breakdown for the fixtures (the same payload the brand
+ * Video Ledger reads from GET /api/brand/creators/[id]/videos): the IG+TT
+ * group pays $40, the standalone posts $25 and $10. Total $75.
+ */
+function brandEarningsPayload() {
+  return {
+    videos: [
+      {
+        earningId: "uv-1",
+        unifiedVideoId: "uv-1",
+        platforms: [{ postId: "pp-tt" }, { postId: "pp-ig" }],
+        excluded: false,
+        markedIrrelevant: false,
+        attributedBonus: 15,
+        attributedTotal: 40,
+      },
+      {
+        earningId: "up-ig",
+        unifiedVideoId: null,
+        platforms: [{ postId: "up-ig" }],
+        excluded: false,
+        markedIrrelevant: false,
+        attributedBonus: 0,
+        attributedTotal: 25,
+      },
+      {
+        earningId: "up-tt",
+        unifiedVideoId: null,
+        platforms: [{ postId: "up-tt" }],
+        excluded: false,
+        markedIrrelevant: false,
+        attributedBonus: 0,
+        attributedTotal: 10,
+      },
+    ],
+    totalEarnings: 75,
+  };
+}
+
 /** URL-routed fetch mock covering the whole brand matching family. */
 function installFetch(
   opts: {
@@ -249,6 +289,14 @@ function installFetch(
 
     if (method === "GET" && url.startsWith(`${BASE}?`)) {
       return ok(matchedPayload({ flagIg: opts.flagIgMatched }));
+    }
+    // The panel's canonical earnings source on the brand side — the SAME
+    // breakdown route the Video Ledger consumes.
+    if (
+      method === "GET" &&
+      url === `/api/brand/creators/${CREATOR_ID}/videos`
+    ) {
+      return ok(brandEarningsPayload());
     }
     // The placeholder pickers' platform-filtered unmatched lists — must be
     // routed BEFORE the generic unmatched URL (same path, extra param).
@@ -373,6 +421,33 @@ describe("BrandVideoMatchingSection — panel (manage mode)", () => {
     await waitFor(() => {
       expect(onChanged).toHaveBeenCalled();
     });
+  });
+
+  it("shows the creator total and per-card payout chips from the brand earnings route", async () => {
+    const { calls } = installFetch();
+    render(<BrandVideoMatchingSection creatorId={CREATOR_ID} />);
+    await openPanel(/manage matching/i);
+
+    // Header total + the group's payout chip, fed by the SAME canonical
+    // breakdown route the Video Ledger reads (never re-computed client-side).
+    expect(screen.getByText("Total payout")).toBeInTheDocument();
+    expect(screen.getByText("$75.00")).toBeInTheDocument();
+    expect(screen.getByText("$40.00")).toBeInTheDocument();
+    expect(
+      calls.some(
+        (c) =>
+          c.method === "GET" &&
+          c.url === `/api/brand/creators/${CREATOR_ID}/videos`,
+      ),
+    ).toBe(true);
+
+    // Unmatched tab: each standalone post carries its own canonical amount.
+    fireEvent.click(screen.getByRole("button", { name: /unmatched \(2\)/i }));
+    await waitFor(() => {
+      expect(screen.getByText("solo ig")).toBeInTheDocument();
+    });
+    expect(screen.getByText("$25.00")).toBeInTheDocument();
+    expect(screen.getByText("$10.00")).toBeInTheDocument();
   });
 
   it("builds a manual match and POSTs BOTH post ids to the brand create URL", async () => {

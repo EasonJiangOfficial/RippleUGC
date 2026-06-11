@@ -1,15 +1,20 @@
 // @vitest-environment jsdom
 /**
  * Component tests for CreatorVideoBreakdown — the brand creator-detail page's
- * "Earnings by Video" table (extracted from app/brand/creators/[id]/page.tsx).
+ * "Video Ledger" table (extracted from app/brand/creators/[id]/page.tsx).
  *
- * Focus is the "Mark Irrelevant" surface added on top of the existing
- * Match/Unmatch controls:
- *  - a normal row shows the red 🚫 "Mark Irrelevant" action, which POSTs to
- *    /api/brand/posts/[id]/irrelevant and reloads the breakdown;
- *  - a flagged row STAYS listed: muted, red "Irrelevant" badge, $0 pay, and
- *    Undo is the ONLY action (Match/Unmatch + split are hidden);
- *  - Undo sends DELETE to the same endpoint.
+ * Covers:
+ *  - the "Mark Irrelevant" surface on top of the Match/Unmatch controls:
+ *    a normal row shows the red 🚫 action (POSTs to
+ *    /api/brand/posts/[id]/irrelevant); a flagged row STAYS listed (muted,
+ *    red "Irrelevant" badge, $0 pay, Undo-only); Undo sends DELETE;
+ *  - OPTIMISTIC irrelevant toggling: the row dims and its attributed money
+ *    leaves the visible total BEFORE the request resolves; a failed request
+ *    reverts the snapshot;
+ *  - per-platform chips with per-platform view counts on group rows;
+ *  - the Pay column showing the canonical attributedTotal (incl. the
+ *    video's bonus share) and the footer total;
+ *  - show-more paging (PAGE_SIZE rows first, then more).
  *
  * framer-motion (via Button) is exercised for real in jsdom; useToast and
  * useImpersonation are mocked module-level (they need app-shell providers).
@@ -73,14 +78,16 @@ function video(over: Partial<Record<string, unknown>> = {}) {
     basePay: 25,
     bonusPay: 0,
     totalPay: 25,
+    attributedBonus: 0,
+    attributedTotal: 25,
     ...over,
   };
 }
 
-function breakdownPayload(videos: unknown[]) {
+function breakdownPayload(videos: unknown[], totalEarnings = 25) {
   return {
     videos,
-    totalEarnings: 25,
+    totalEarnings,
     bonus: { amount: 0, mode: "REPLACE", basePay: 25, totalViews: 5000 },
     rate: {
       paymentPerVideo: 25,
@@ -182,6 +189,64 @@ describe("CreatorVideoBreakdown — Mark Irrelevant", () => {
   });
 });
 
+describe("CreatorVideoBreakdown — reload race guard", () => {
+  it("defers a refreshToken reload while an irrelevant request is in flight", async () => {
+    // Regression (Bugbot): a matching-panel refreshToken reload landing while
+    // the irrelevant POST is pending used to replace the optimistic state
+    // with PRE-flag server rows. The reload must be deferred until the
+    // mutation settles, then run once.
+    let resolvePost: ((r: Response) => void) | undefined;
+    let flagged = false;
+    const calls: { url: string; method: string }[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      calls.push({ url, method });
+      if (method === "GET" && url === VIDEOS_URL) {
+        return new Response(
+          JSON.stringify(
+            breakdownPayload(
+              [video({ markedIrrelevant: flagged })],
+              flagged ? 0 : 25,
+            ),
+          ),
+          { status: 200 },
+        );
+      }
+      if (method === "POST" && /\/irrelevant$/.test(url)) {
+        return new Promise<Response>((res) => {
+          resolvePost = res;
+        });
+      }
+      return new Response("{}", { status: 500 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { rerender } = render(
+      <CreatorVideoBreakdown creatorId={CREATOR_ID} refreshToken={0} />,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: /mark irrelevant/i }),
+    );
+
+    const getsBefore = calls.filter((c) => c.method === "GET").length;
+    rerender(<CreatorVideoBreakdown creatorId={CREATOR_ID} refreshToken={1} />);
+    // Deferred: no new GET while the POST is pending, optimistic dim stands.
+    expect(calls.filter((c) => c.method === "GET").length).toBe(getsBefore);
+
+    flagged = true;
+    resolvePost!(new Response(JSON.stringify({ success: true }), { status: 200 }));
+    // Both the deferred reload and the reconcile fetch may run; what matters
+    // is that fetching RESUMES and the row ends (and stays) flagged.
+    await waitFor(() =>
+      expect(calls.filter((c) => c.method === "GET").length).toBeGreaterThan(
+        getsBefore,
+      ),
+    );
+    await screen.findByRole("button", { name: /undo/i });
+  });
+});
+
 describe("CreatorVideoBreakdown — platform glyphs", () => {
   it("renders the YouTube brand mark for a YOUTUBE row (not the generic video glyph)", async () => {
     installFetch([
@@ -210,6 +275,191 @@ describe("CreatorVideoBreakdown — platform glyphs", () => {
     expect(wrap!.querySelector('path[fill="#FF0000"]')).not.toBeNull();
     // …NOT the generic lucide Video fallback the old switch fell through to.
     expect(wrap!.querySelector("svg.lucide-video")).toBeNull();
+  });
+});
+
+describe("CreatorVideoBreakdown — platform chips + canonical pay display", () => {
+  it("renders one chip per platform copy carrying THAT platform's views", async () => {
+    installFetch([
+      video({
+        earningId: "uv-1",
+        unifiedVideoId: "uv-1",
+        platforms: [
+          {
+            postId: "pp-tt",
+            platform: "TIKTOK",
+            views: 8000,
+            postedAt: "2026-05-01T00:00:00.000Z",
+            thumbnail: null,
+          },
+          {
+            postId: "pp-ig",
+            platform: "INSTAGRAM",
+            views: 2000,
+            postedAt: "2026-05-01T00:00:00.000Z",
+            thumbnail: null,
+          },
+        ],
+        views: 8000,
+      }),
+    ]);
+    const { container } = render(
+      <CreatorVideoBreakdown creatorId={CREATOR_ID} />,
+    );
+    await screen.findByRole("button", { name: /mark irrelevant/i });
+
+    const tt = container.querySelector('span[title="TIKTOK"]');
+    const ig = container.querySelector('span[title="INSTAGRAM"]');
+    expect(tt?.textContent).toContain("8.0K");
+    expect(ig?.textContent).toContain("2.0K");
+  });
+
+  it("Pay shows the attributedTotal (incl. the video's bonus share), not the raw own pay", async () => {
+    installFetch([
+      video({ attributedBonus: 75, attributedTotal: 100, totalPay: 25 }),
+    ]);
+    render(<CreatorVideoBreakdown creatorId={CREATOR_ID} />);
+    await screen.findByRole("button", { name: /mark irrelevant/i });
+
+    expect(screen.getByText("$100.00")).toBeInTheDocument();
+    expect(screen.getByText(/incl\. \$75\.00 bonus/)).toBeInTheDocument();
+  });
+});
+
+describe("CreatorVideoBreakdown — show more", () => {
+  function manyVideos(n: number) {
+    return Array.from({ length: n }, (_, i) =>
+      video({
+        earningId: `pp-${i}`,
+        platforms: [
+          {
+            postId: `pp-${i}`,
+            platform: "TIKTOK",
+            views: 5000,
+            postedAt: "2026-05-01T00:00:00.000Z",
+            thumbnail: null,
+          },
+        ],
+      }),
+    );
+  }
+
+  it("renders the first 10 rows, then reveals more on Show more", async () => {
+    installFetch(manyVideos(12));
+    render(<CreatorVideoBreakdown creatorId={CREATOR_ID} />);
+    await screen.findByText("Showing 10 of 12 videos");
+
+    expect(
+      screen.getAllByRole("button", { name: /mark irrelevant/i }),
+    ).toHaveLength(10);
+
+    fireEvent.click(screen.getByRole("button", { name: /show more/i }));
+    expect(
+      screen.getAllByRole("button", { name: /mark irrelevant/i }),
+    ).toHaveLength(12);
+    expect(screen.queryByText(/Showing \d+ of/)).not.toBeInTheDocument();
+  });
+});
+
+describe("CreatorVideoBreakdown — optimistic irrelevant toggling", () => {
+  it("dims the row and drops its money from the total BEFORE the request resolves", async () => {
+    let resolvePost: ((r: Response) => void) | null = null;
+    const okJson = (payload: unknown) =>
+      new Response(JSON.stringify(payload), { status: 200 });
+    let flagged = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (method === "GET" && url === VIDEOS_URL) {
+          // After the flag lands the server zeroes the money.
+          return okJson(
+            flagged
+              ? breakdownPayload(
+                  [
+                    video({
+                      markedIrrelevant: true,
+                      attributedTotal: 0,
+                      totalPay: 0,
+                    }),
+                  ],
+                  0,
+                )
+              : breakdownPayload([video()]),
+          );
+        }
+        if (method === "POST" && /irrelevant$/.test(url)) {
+          return new Promise<Response>((res) => {
+            resolvePost = res;
+          });
+        }
+        return okJson({ error: "unexpected" });
+      }),
+    );
+
+    render(<CreatorVideoBreakdown creatorId={CREATOR_ID} />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /mark irrelevant/i }),
+    );
+
+    // The POST is still pending — the UI must already show the flagged state
+    // and the description total must already exclude the row's $25.
+    expect(await screen.findByText("Irrelevant")).toBeInTheDocument();
+    expect(screen.getByText("$0.00", { selector: "p span" })).toBeInTheDocument();
+    expect(resolvePost).not.toBeNull();
+
+    // Resolve; the silent reconcile fetch lands the canonical numbers.
+    flagged = true;
+    resolvePost!(okJson({ success: true, markedIrrelevant: true }));
+    await waitFor(() => {
+      expect(state.toast.success).toHaveBeenCalled();
+    });
+    expect(screen.getByText("Irrelevant")).toBeInTheDocument();
+  });
+
+  it("reverts the optimistic state when the request fails", async () => {
+    let failPost: ((r: Response) => void) | null = null;
+    const okJson = (payload: unknown) =>
+      new Response(JSON.stringify(payload), { status: 200 });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (method === "GET" && url === VIDEOS_URL) {
+          return okJson(breakdownPayload([video()]));
+        }
+        if (method === "POST" && /irrelevant$/.test(url)) {
+          return new Promise<Response>((res) => {
+            failPost = res;
+          });
+        }
+        return okJson({ error: "unexpected" });
+      }),
+    );
+
+    render(<CreatorVideoBreakdown creatorId={CREATOR_ID} />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /mark irrelevant/i }),
+    );
+
+    // Optimistic flag lands while the POST is still pending.
+    expect(await screen.findByText("Irrelevant")).toBeInTheDocument();
+    expect(
+      screen.getByText("$0.00", { selector: "p span" }),
+    ).toBeInTheDocument();
+
+    // The request fails — the snapshot is restored and the brand is told.
+    failPost!(new Response(JSON.stringify({ error: "nope" }), { status: 500 }));
+    await waitFor(() => {
+      expect(state.toast.error).toHaveBeenCalled();
+    });
+    expect(screen.queryByText("Irrelevant")).not.toBeInTheDocument();
+    // The row's $25 is back in the description total.
+    expect(
+      screen.getByText("$25.00", { selector: "p span" }),
+    ).toBeInTheDocument();
   });
 });
 

@@ -48,6 +48,10 @@ export function brandMatchPanelEndpoints(
     createUrl: `${base}/create`,
     addLinkUrl: (groupId) => `${base}/${groupId}/link`,
     removeLinkUrl: (groupId, linkId) => `${base}/${groupId}/link/${linkId}`,
+    // Canonical per-video money for the panel's payout chips + total — the
+    // SAME breakdown the Video Ledger reads (shared pay math; the creator
+    // sees identical numbers on their own campaign page).
+    earningsUrl: `/api/brand/creators/${encodeURIComponent(creatorId)}/videos`,
   };
 }
 

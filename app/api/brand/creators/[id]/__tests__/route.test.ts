@@ -1,7 +1,10 @@
 /**
  * Tests for GET /api/brand/creators/[id].
- * Validates membership gating, time-series shape (90 days / 12 months),
- * platform totals, and topVideos sort order.
+ * Validates membership gating, the canonical brand lens (ALL synced
+ * PlatformPosts on connected campaign accounts — not just Ripple-published
+ * ScheduledPosts — with marked-irrelevant excluded), cross-platform video
+ * de-dup, time-series shape (90 days / 12 months), platform totals, and
+ * topVideos sort order.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -186,6 +189,128 @@ describe("GET /api/brand/creators/[id]", () => {
     expect(body.topVideos.map((v: { views: number }) => v.views)).toEqual([
       5000, 500, 100,
     ]);
+  });
+
+  it("counts ALL synced PlatformPosts — a post NOT published through Ripple appears", async () => {
+    seedBrand();
+    mocks.prisma.brandMembership.findUnique.mockResolvedValue({
+      brandId: "brand-1",
+      creatorId: "creator-A",
+      joinedAt: new Date(),
+      creator: { id: "creator-A", name: "A", email: "a@x", image: null },
+    });
+    seedBaseline();
+    // Two feed-synced posts with NO Ripple linkage; one is older than 90
+    // days — the old route windowed PlatformPosts to 90 days and fell back
+    // to Ripple-only ScheduledPosts, so this creator showed 0 videos.
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      {
+        id: "pp-recent",
+        platform: "TIKTOK",
+        viewCount: 7000,
+        mediaUrl: "m1",
+        postedAt: new Date(),
+        unifiedVideoLink: null,
+      },
+      {
+        id: "pp-old",
+        platform: "INSTAGRAM",
+        viewCount: 3000,
+        mediaUrl: "m2",
+        postedAt: new Date("2024-01-15T00:00:00Z"),
+        unifiedVideoLink: null,
+      },
+    ]);
+
+    const res = await GET(req(), params("creator-A"));
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    // Hero stats come from the PlatformPost lens, not Ripple publishes.
+    expect(body.creator.videoCount).toBe(2);
+    expect(body.creator.totalViews).toBe(10000);
+    // Top Videos is ALL-TIME — the 2024 post still lists.
+    expect(body.topVideos.map((v: { postId: string }) => v.postId)).toEqual([
+      "pp-recent",
+      "pp-old",
+    ]);
+    // The Ripple-publish table is no longer consulted at all.
+    expect(mocks.prisma.scheduledPost.findMany).not.toHaveBeenCalled();
+  });
+
+  it("pins the canonical brand lens: campaign scope + connected accounts + irrelevant excluded", async () => {
+    seedBrand();
+    mocks.prisma.brandMembership.findUnique.mockResolvedValue({
+      brandId: "brand-1",
+      creatorId: "creator-A",
+      joinedAt: new Date(),
+      creator: { id: "creator-A", name: "A", email: "a@x", image: null },
+    });
+    seedBaseline();
+
+    await GET(req(), params("creator-A"));
+
+    // Cross-brand isolation rides on campaignId (another brand's accounts
+    // live on a different campaign); marked-irrelevant posts drop out of
+    // every stat; disconnected accounts stop counting.
+    expect(mocks.prisma.platformPost.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          connectedAccount: {
+            userId: "creator-A",
+            campaignId: "camp-1",
+            disconnectedAt: null,
+          },
+          markedIrrelevantAt: null,
+        },
+      }),
+    );
+  });
+
+  it("de-dupes a cross-platform group to ONE video while views stay total reach", async () => {
+    seedBrand();
+    mocks.prisma.brandMembership.findUnique.mockResolvedValue({
+      brandId: "brand-1",
+      creatorId: "creator-A",
+      joinedAt: new Date(),
+      creator: { id: "creator-A", name: "A", email: "a@x", image: null },
+    });
+    seedBaseline();
+    const now = new Date();
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      {
+        id: "pp-ig",
+        platform: "INSTAGRAM",
+        viewCount: 2000,
+        mediaUrl: null,
+        postedAt: now,
+        unifiedVideoLink: { unifiedVideoId: "uv-1" },
+      },
+      {
+        id: "pp-tt",
+        platform: "TIKTOK",
+        viewCount: 8000,
+        mediaUrl: null,
+        postedAt: now,
+        unifiedVideoLink: { unifiedVideoId: "uv-1" },
+      },
+      {
+        id: "pp-solo",
+        platform: "TIKTOK",
+        viewCount: 500,
+        mediaUrl: null,
+        postedAt: now,
+        unifiedVideoLink: null,
+      },
+    ]);
+
+    const res = await GET(req(), params("creator-A"));
+    const body = await res.json();
+
+    // The IG+TT group counts ONCE; the standalone post counts once.
+    expect(body.creator.videoCount).toBe(2);
+    // Views are TOTAL REACH — every platform copy counts.
+    expect(body.creator.totalViews).toBe(10500);
   });
 
   it("includes YOUTUBE in creator.platforms when a YouTube account is connected", async () => {

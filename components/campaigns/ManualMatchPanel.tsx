@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import {
   Ban,
+  DollarSign,
   Instagram,
   Eye,
   Loader2,
@@ -16,6 +17,7 @@ import {
   TikTokIcon,
   YouTubeIcon,
 } from "@/components/ui/PlatformIcon";
+import { GlassCard } from "@/components/ui/GlassCard";
 import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
 import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
@@ -64,6 +66,17 @@ export interface MatchPanelEndpoints {
   addLinkUrl: (groupId: string) => string;
   /** DELETE — remove one post (link) from a group. */
   removeLinkUrl: (groupId: string, linkId: string) => string;
+  /**
+   * GET — the canonical per-video earnings breakdown for this scope
+   * (lib/video-earnings buildVideoEarningsBreakdown payload: { videos,
+   * totalEarnings, ... }). Drives the payout chip on every group/video card
+   * and the total in the panel header. The numbers are IDENTICAL on both
+   * sides (creator: /api/campaigns/[id]/videos/earnings, brand:
+   * /api/brand/creators/[id]/videos) — same shared pay math, different authz
+   * lens. Optional: when absent (or the fetch fails) the panel simply shows
+   * no money, never an error — matching always works without it.
+   */
+  earningsUrl?: string;
 }
 
 /**
@@ -85,6 +98,11 @@ export function creatorMatchPanelEndpoints(
     addLinkUrl: (groupId) => `/api/unified-videos/${groupId}/link`,
     removeLinkUrl: (groupId, linkId) =>
       `/api/unified-videos/${groupId}/link/${linkId}`,
+    // The creator's OWN canonical payout numbers for this campaign — the same
+    // figures the brand sees for them (shared pay math, creator authz).
+    earningsUrl: `/api/campaigns/${encodeURIComponent(
+      campaignId,
+    )}/videos/earnings`,
   };
 }
 
@@ -127,6 +145,30 @@ interface MatchedGroup {
   id: string;
   platformPosts: MatchedPairPost[];
 }
+
+/**
+ * One video's canonical payout row from the earnings endpoint (the subset of
+ * lib/video-earnings VideoBreakdownRow the panel renders). `earningId` is the
+ * UnifiedVideo id for a group / the PlatformPost id for a standalone post, so
+ * both tabs can look their money up by the ids they already hold.
+ */
+interface PanelPayoutVideo {
+  earningId: string;
+  unifiedVideoId: string | null;
+  platforms: Array<{ postId: string }>;
+  excluded: boolean;
+  markedIrrelevant: boolean;
+  attributedBonus: number;
+  attributedTotal: number;
+}
+
+interface PanelEarnings {
+  videos: PanelPayoutVideo[];
+  totalEarnings: number;
+}
+
+/** Look up a payout row by group id, post id, or earning id. */
+type PayoutLookup = (key: string) => PanelPayoutVideo | null;
 
 interface ManualMatchPanelProps {
   open: boolean;
@@ -216,6 +258,10 @@ function fmtCount(n: number): string {
   return String(n);
 }
 
+function fmtMoney(n: number): string {
+  return n.toLocaleString("en-US", { style: "currency", currency: "USD" });
+}
+
 function truncate(text: string, maxLen: number): string {
   return text.length <= maxLen ? text : text.slice(0, maxLen) + "...";
 }
@@ -274,6 +320,13 @@ export function ManualMatchPanel({
   const [selection, setSelection] = useState<MatchSelection>(emptySelection);
   const [matching, setMatching] = useState(false);
 
+  // ── Earnings state (payout chips + header total) ──
+  // The canonical per-video money for this scope, refetched together with the
+  // matched/unmatched lists so payout attribution always reflects the latest
+  // grouping. null = endpoint absent, failed, or unexpected shape → the panel
+  // renders no money at all (matching never depends on it).
+  const [earnings, setEarnings] = useState<PanelEarnings | null>(null);
+
   // ── Fetch data ──
   // Returns the freshly-fetched unmatched posts (or null on failure) so a
   // caller can reconcile selection state against server truth without
@@ -284,12 +337,16 @@ export function ManualMatchPanel({
   // strings stay stable and keep the open-effect from refetch-looping.
   const matchedUrl = endpoints.matchedUrl;
   const unmatchedAllUrl = endpoints.unmatchedUrl();
+  const earningsUrl = endpoints.earningsUrl;
   const fetchAll = useCallback(async (): Promise<UnmatchedPost[] | null> => {
     setLoading(true);
     try {
-      const [matchedRes, unmatchedRes] = await Promise.all([
+      const [matchedRes, unmatchedRes, earningsRes] = await Promise.all([
         fetch(matchedUrl),
         fetch(unmatchedAllUrl),
+        // Money is an enhancement: a failed earnings fetch must never break
+        // matching, so its rejection is swallowed to null right here.
+        earningsUrl ? fetch(earningsUrl).catch(() => null) : null,
       ]);
       if (matchedRes.ok) {
         const data = await matchedRes.json();
@@ -301,6 +358,23 @@ export function ManualMatchPanel({
         freshUnmatched = (data.items ?? []) as UnmatchedPost[];
         setUnmatchedPosts(freshUnmatched);
       }
+      // Validate the earnings shape before trusting it — an error body or a
+      // non-canonical payload silently hides the money UI instead of crashing.
+      let freshEarnings: PanelEarnings | null = null;
+      if (earningsRes?.ok) {
+        const data = await earningsRes.json().catch(() => null);
+        if (
+          data &&
+          Array.isArray(data.videos) &&
+          typeof data.totalEarnings === "number"
+        ) {
+          freshEarnings = {
+            videos: data.videos as PanelPayoutVideo[],
+            totalEarnings: data.totalEarnings as number,
+          };
+        }
+      }
+      setEarnings(freshEarnings);
       return freshUnmatched;
     } catch {
       toast.error("Failed to load videos");
@@ -308,7 +382,7 @@ export function ManualMatchPanel({
     } finally {
       setLoading(false);
     }
-  }, [toast, matchedUrl, unmatchedAllUrl]);
+  }, [toast, matchedUrl, unmatchedAllUrl, earningsUrl]);
 
   useEffect(() => {
     if (open) {
@@ -526,11 +600,47 @@ export function ManualMatchPanel({
     FACEBOOK: unmatchedPosts.filter((p) => p.platform === "FACEBOOK"),
   };
 
+  // Payout lookup for the chips: a group finds its money by UnifiedVideo id,
+  // a standalone unmatched post by its own post id (the breakdown's earningId
+  // for loners), and any member post by its post id. null when no earnings
+  // loaded → no money UI anywhere.
+  const getPayout: PayoutLookup | null = (() => {
+    if (!earnings) return null;
+    const byKey = new Map<string, PanelPayoutVideo>();
+    for (const v of earnings.videos) {
+      byKey.set(v.earningId, v);
+      if (v.unifiedVideoId) byKey.set(v.unifiedVideoId, v);
+      for (const p of v.platforms) byKey.set(p.postId, v);
+    }
+    return (key: string) => byKey.get(key) ?? null;
+  })();
+
   // max-w-4xl (was 3xl): the unmatched tab now lays out FOUR platform
   // columns — the extra width keeps each column as wide as the old
   // 3-column layout.
   return (
     <SlideoutPanel open={open} onClose={onClose} title="Match Videos" width="max-w-4xl">
+      {/* Payout summary — the creator's canonical total for this scope, the
+          same number on the brand and creator lenses (and the same number the
+          pay cycle pays). Rendered only when the earnings endpoint loaded. */}
+      {earnings && (
+        <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-4 py-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <DollarSign className="w-4 h-4 text-emerald-500 shrink-0" />
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-themed">Total payout</p>
+              <p className="text-[11px] text-themed-dim truncate">
+                Each video pays once on its best platform, including its share
+                of any view bonus
+              </p>
+            </div>
+          </div>
+          <span className="text-base font-bold text-emerald-500 tabular-nums shrink-0">
+            {fmtMoney(earnings.totalEarnings)}
+          </span>
+        </div>
+      )}
+
       {/* Tabs */}
       <div className="flex border-b border-themed mb-4">
         <button
@@ -572,6 +682,7 @@ export function ManualMatchPanel({
           pickerSlot={pickerSlot}
           sortOption={matchedSort}
           onSortChange={setMatchedSort}
+          getPayout={getPayout}
           onRemovePost={handleRemovePost}
           onOpenPicker={setPickerSlot}
           onAddToGroup={handleAddToGroup}
@@ -589,6 +700,7 @@ export function ManualMatchPanel({
           readOnly={readOnly}
           unmatchedPosts={unmatchedPosts}
           getPostStyle={getPostStyle}
+          getPayout={getPayout}
           onSelect={handleSelect}
           onRemoveCommitted={(i) => setSelection((p) => removeCommitted(p, i))}
           onRemoveDraftSlot={(pl) => setSelection((p) => removeFromDraft(p, pl))}
@@ -612,6 +724,7 @@ function MatchedTab({
   pickerSlot,
   sortOption,
   onSortChange,
+  getPayout,
   onRemovePost,
   onOpenPicker,
   onAddToGroup,
@@ -624,6 +737,8 @@ function MatchedTab({
   pickerSlot: string | null;
   sortOption: MatchedSortOption;
   onSortChange: (opt: MatchedSortOption) => void;
+  /** Canonical payout lookup (group id → money); null hides all money UI. */
+  getPayout: PayoutLookup | null;
   onRemovePost: (group: MatchedGroup, post: MatchedPairPost) => void;
   onOpenPicker: (slot: string | null) => void;
   onAddToGroup: (groupId: string, platformPostId: string) => Promise<void>;
@@ -691,66 +806,86 @@ function MatchedTab({
         const missingPlatforms = PLATFORM_ORDER.filter(
           (pl) => !presentPlatforms.has(pl),
         );
+        // While ANY post in this group is being removed, lock every
+        // remove control in the group — concurrent DELETEs in one
+        // group could race the exclusion writes / group dissolution.
+        const groupBusy = posts.some((p) => unlinkingLinkId === p.linkId);
+        // The whole group is flagged when any member carries the brand's
+        // irrelevant mark (the endpoint propagates the flag group-wide).
+        const groupIrrelevant = posts.some((p) => p.markedIrrelevant);
+        const payout = getPayout ? getPayout(group.id) : null;
 
         return (
-          <div
-            key={group.id}
-            className={`w-full rounded-xl border-2 ${c.border} ${c.bg} p-3`}
-          >
-            {(() => {
-              // While ANY post in this group is being removed, lock every
-              // remove control in the group — concurrent DELETEs in one
-              // group could race the exclusion writes / group dissolution.
-              const groupBusy = posts.some(
-                (p) => unlinkingLinkId === p.linkId,
-              );
-              return (
-                <div className="flex items-center gap-2 flex-wrap">
-                  <div className={`w-3 h-3 rounded-full ${c.dot} shrink-0`} />
-                  {posts.map((post) => (
-                    <MatchedPostCard
-                      key={post.linkId}
-                      post={post}
-                      removing={unlinkingLinkId === post.linkId}
-                      disabled={groupBusy}
-                      hideRemove={readOnly}
-                      onRemove={() => onRemovePost(group, post)}
-                      onToggleIrrelevant={
-                        onToggleIrrelevant
-                          ? () =>
-                              onToggleIrrelevant(
-                                post.platformPostId,
-                                !post.markedIrrelevant,
-                              )
-                          : undefined
-                      }
+          <GlassCard key={group.id} className="p-3 sm:p-4">
+            {/* Group header: color identity dot, per-platform version chips
+                with each platform's own views, and the canonical payout chip
+                for the whole group (paid once, on its best platform). */}
+            <div className="flex items-center gap-2 flex-wrap mb-2.5">
+              <div className={`w-2.5 h-2.5 rounded-full ${c.dot} shrink-0`} />
+              <span className="text-xs font-semibold text-themed">
+                Matched on {posts.length} platform
+                {posts.length !== 1 ? "s" : ""}
+              </span>
+              {posts.map((post) => (
+                <span
+                  key={post.linkId}
+                  title={`${post.viewCount.toLocaleString("en-US")} views on ${post.platform}`}
+                  className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-secondary)] px-2 py-0.5 text-[10px] font-medium text-themed-muted tabular-nums"
+                >
+                  <PlatformIcon platform={post.platform} className="w-2.5 h-2.5" />
+                  {fmtCount(post.viewCount)}
+                </span>
+              ))}
+              {groupIrrelevant && <IrrelevantBadge />}
+              {payout && (
+                <span className="ml-auto shrink-0">
+                  <PayoutChip payout={payout} />
+                </span>
+              )}
+            </div>
+            <div className="flex items-stretch gap-2 flex-wrap">
+              {posts.map((post) => (
+                <MatchedPostCard
+                  key={post.linkId}
+                  post={post}
+                  removing={unlinkingLinkId === post.linkId}
+                  disabled={groupBusy}
+                  hideRemove={readOnly}
+                  onRemove={() => onRemovePost(group, post)}
+                  onToggleIrrelevant={
+                    onToggleIrrelevant
+                      ? () =>
+                          onToggleIrrelevant(
+                            post.platformPostId,
+                            !post.markedIrrelevant,
+                          )
+                      : undefined
+                  }
+                />
+              ))}
+              {/* A group with flagged members can't take new posts —
+                  the server 400s the link (a clean post joining a
+                  disowned group would make a MIXED group whose unflagged
+                  platforms still count in brand stats). Hide the
+                  placeholder slots instead of offering a doomed pick. */}
+              {!readOnly &&
+                !groupIrrelevant &&
+                missingPlatforms.map((platform) => {
+                  const slotKey = `${group.id}:${platform}`;
+                  return (
+                    <PlaceholderSlot
+                      key={slotKey}
+                      platform={platform}
+                      open={pickerSlot === slotKey}
+                      optionsUrl={endpoints.unmatchedUrl(platform)}
+                      onOpen={() => onOpenPicker(slotKey)}
+                      onClose={() => onOpenPicker(null)}
+                      onPick={(postId) => onAddToGroup(group.id, postId)}
                     />
-                  ))}
-                  {/* A group with flagged members can't take new posts —
-                      the server 400s the link (a clean post joining a
-                      disowned group would make a MIXED group whose unflagged
-                      platforms still count in brand stats). Hide the
-                      placeholder slots instead of offering a doomed pick. */}
-                  {!readOnly &&
-                    !posts.some((p) => p.markedIrrelevant) &&
-                    missingPlatforms.map((platform) => {
-                      const slotKey = `${group.id}:${platform}`;
-                      return (
-                        <PlaceholderSlot
-                          key={slotKey}
-                          platform={platform}
-                          open={pickerSlot === slotKey}
-                          optionsUrl={endpoints.unmatchedUrl(platform)}
-                          onOpen={() => onOpenPicker(slotKey)}
-                          onClose={() => onOpenPicker(null)}
-                          onPick={(postId) => onAddToGroup(group.id, postId)}
-                        />
-                      );
-                    })}
-                </div>
-              );
-            })()}
-          </div>
+                  );
+                })}
+            </div>
+          </GlassCard>
         );
       })}
     </div>
@@ -780,12 +915,12 @@ function MatchedPostCard({
   const irrelevant = post.markedIrrelevant === true;
   return (
     <div
-      className={`relative flex items-center gap-2 min-w-[160px] flex-1 rounded-lg border border-themed bg-white/60 dark:bg-white/5 p-2 ${
-        hideRemove ? "" : "pr-7"
-      } ${irrelevant ? "opacity-50" : ""}`}
+      className={`flex items-start gap-2.5 min-w-[170px] flex-1 rounded-lg border border-themed bg-white/60 dark:bg-white/5 p-2.5 ${
+        irrelevant ? "opacity-50" : ""
+      }`}
     >
-      <Thumbnail url={post.mediaUrl} size={40} />
-      <div className="min-w-0">
+      <Thumbnail url={post.mediaUrl} size={44} />
+      <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1">
           <PlatformIcon platform={post.platform} />
           <span className="text-xs font-medium text-themed truncate">
@@ -798,32 +933,39 @@ function MatchedPostCard({
             {truncate(post.caption, 32)}
           </p>
         )}
-        <span className="text-[10px] text-themed/40">
-          {fmtCount(post.viewCount)} views
+        <span className="flex items-center gap-0.5 text-[10px] text-themed/40 tabular-nums">
+          <Eye className="w-2.5 h-2.5" /> {fmtCount(post.viewCount)} views
         </span>
-        {onToggleIrrelevant && (
-          <IrrelevantToggle
-            irrelevant={irrelevant}
-            onToggle={onToggleIrrelevant}
-          />
+        {/* Per-version actions: a clearly-labeled Unmatch (replaces the old
+            corner X) and the brand-only irrelevant toggle. */}
+        {(!hideRemove || onToggleIrrelevant) && (
+          <div className="flex items-center gap-3 mt-1.5">
+            {!hideRemove && (
+              <button
+                type="button"
+                disabled={removing || disabled}
+                onClick={onRemove}
+                title="Remove this post from the match"
+                aria-label={`Remove ${post.platform} post from match`}
+                className="inline-flex items-center gap-1 text-[10px] font-medium text-themed-dim hover:text-red-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              >
+                {removing ? (
+                  <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                ) : (
+                  <Link2Off className="w-2.5 h-2.5" />
+                )}
+                Unmatch
+              </button>
+            )}
+            {onToggleIrrelevant && (
+              <IrrelevantToggle
+                irrelevant={irrelevant}
+                onToggle={onToggleIrrelevant}
+              />
+            )}
+          </div>
         )}
       </div>
-      {!hideRemove && (
-        <button
-          type="button"
-          disabled={removing || disabled}
-          onClick={onRemove}
-          title="Remove this post from the match"
-          aria-label={`Remove ${post.platform} post from match`}
-          className="absolute top-1 right-1 inline-flex items-center justify-center w-5 h-5 rounded-md text-themed/40 hover:text-red-500 hover:bg-red-500/10 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-        >
-          {removing ? (
-            <Loader2 className="w-3 h-3 animate-spin" />
-          ) : (
-            <X className="w-3 h-3" />
-          )}
-        </button>
-      )}
     </div>
   );
 }
@@ -989,6 +1131,7 @@ function UnmatchedTab({
   readOnly,
   unmatchedPosts,
   getPostStyle,
+  getPayout,
   onSelect,
   onRemoveCommitted,
   onRemoveDraftSlot,
@@ -1003,6 +1146,8 @@ function UnmatchedTab({
   readOnly: boolean;
   unmatchedPosts: UnmatchedPost[];
   getPostStyle: (id: string) => PostStyle | null;
+  /** Canonical payout lookup (post id → money); null hides all money UI. */
+  getPayout: PayoutLookup | null;
   onSelect: (id: string) => void;
   onRemoveCommitted: (index: number) => void;
   onRemoveDraftSlot: (platform: MatchPlatform) => void;
@@ -1144,6 +1289,7 @@ function UnmatchedTab({
                       key={post.id}
                       post={post}
                       style={getPostStyle(post.id)}
+                      payout={getPayout ? getPayout(post.id) : null}
                       // Only committed posts are locked; draft posts stay
                       // clickable so the user can toggle them off. In
                       // read-only mode every card is inert. A marked-
@@ -1219,6 +1365,36 @@ function Thumbnail({ url, size = 48 }: { url: string | null; size?: number }) {
   );
 }
 
+// ─── Payout chip (canonical per-video money) ────────────────────────────────
+
+/**
+ * The canonical payout for ONE video group / standalone post: its own pay
+ * plus its proportional share of the one aggregate view bonus (the numbers
+ * come straight from lib/video-earnings — never computed client-side). A
+ * disowned video (excluded or marked irrelevant) shows a dimmed $0.00.
+ */
+function PayoutChip({ payout }: { payout: PanelPayoutVideo }) {
+  const zeroed = payout.excluded || payout.markedIrrelevant;
+  return (
+    <span
+      title={
+        zeroed
+          ? "Pays $0 while excluded from payouts"
+          : payout.attributedBonus > 0
+            ? `Payout including its ${fmtMoney(payout.attributedBonus)} view bonus share`
+            : "This video's payout"
+      }
+      className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
+        zeroed
+          ? "bg-[var(--surface-secondary)] text-themed-dim"
+          : "bg-emerald-500/15 text-emerald-500"
+      }`}
+    >
+      {fmtMoney(zeroed ? 0 : payout.attributedTotal)}
+    </span>
+  );
+}
+
 // ─── "Mark Irrelevant" (brand-side) badge + toggle ──────────────────────────
 
 /** Red "Irrelevant" pill — a flagged card stays visible but clearly disowned. */
@@ -1254,7 +1430,7 @@ function IrrelevantToggle({
           ? "Undo: count this post in payouts and stats again"
           : "Mark irrelevant: exclude this post from payouts and every brand statistic"
       }
-      className="mt-1 inline-flex items-center gap-1 text-[10px] font-medium text-red-500 hover:text-red-600 transition-colors"
+      className="inline-flex items-center gap-1 text-[10px] font-medium text-red-500 hover:text-red-600 transition-colors"
     >
       <Ban className="w-2.5 h-2.5" />
       {irrelevant ? "Undo irrelevant" : "Mark Irrelevant"}
@@ -1265,6 +1441,8 @@ function IrrelevantToggle({
 interface PostCardProps {
   post: UnmatchedPost;
   style: PostStyle | null;
+  /** Canonical payout for this standalone post; null hides the chip. */
+  payout: PanelPayoutVideo | null;
   disabled: boolean;
   onSelect: () => void;
   /** Brand-side Mark Irrelevant / Undo for this post; absent on creator side. */
@@ -1274,6 +1452,7 @@ interface PostCardProps {
 function PostCard({
   post,
   style,
+  payout,
   disabled,
   onSelect,
   onToggleIrrelevant,
@@ -1318,6 +1497,7 @@ function PostCard({
                   <Eye className="w-2.5 h-2.5" /> {fmtCount(post.viewCount)}
                 </span>
               )}
+              {payout && <PayoutChip payout={payout} />}
             </div>
           </div>
         </div>

@@ -125,6 +125,28 @@ describe("POST/DELETE /api/brand/posts/[id]/irrelevant — auth + IDOR", () => {
     expect(mocks.prisma.platformPost.updateMany).not.toHaveBeenCalled();
   });
 
+  it("returns 403 for a CREATOR session (POST) — Mark Irrelevant is brand-only", async () => {
+    // A creator (no BrandTeamMember rows) must never flag posts — even their
+    // own. The flag is the BRAND's lens; creators keep matching, not this.
+    mocks.getServerSession.mockResolvedValue({
+      user: { id: CREATOR_ID, role: "CREATOR" },
+    });
+    mocks.prisma.brandTeamMember.findMany.mockResolvedValue([]);
+    const res = await POST(req("POST"), params());
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.platformPost.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("returns 403 for a CREATOR session (DELETE) — undo is brand-only too", async () => {
+    mocks.getServerSession.mockResolvedValue({
+      user: { id: CREATOR_ID, role: "CREATOR" },
+    });
+    mocks.prisma.brandTeamMember.findMany.mockResolvedValue([]);
+    const res = await DELETE(req("DELETE"), params());
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.platformPost.updateMany).not.toHaveBeenCalled();
+  });
+
   it("returns 404 when the post is not found", async () => {
     mocks.prisma.platformPost.findUnique.mockResolvedValue(null);
     const res = await POST(req("POST"), params());
