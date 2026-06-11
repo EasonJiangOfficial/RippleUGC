@@ -90,6 +90,23 @@ describe("trackPublishedPost", () => {
     expect(create.platform).toBe("INSTAGRAM");
   });
 
+  it("seeds a null milestone marker on CREATE (0 views = eligible for future crossings)", async () => {
+    await trackPublishedPost({
+      postTargetId: "tgt-1",
+      connectedAccountId: "acc-1",
+      platform: "TIKTOK",
+      platformPostId: "tt-123",
+      caption: "x",
+    });
+
+    const { create, update } = mockPlatformPostUpsert.mock.calls[0][0];
+    // A Ripple-published post starts at ~0 views, so the seed is null — the
+    // post must still get congrats emails when it genuinely crosses 5k+.
+    expect(create).toHaveProperty("milestoneEmailedViews", null);
+    // The UPDATE branch never touches the marker (markTierEmailed owns it).
+    expect(update).not.toHaveProperty("milestoneEmailedViews");
+  });
+
   it("writes the campaign pay-rate snapshot on CREATE", async () => {
     await trackPublishedPost({
       postTargetId: "tgt-1",
@@ -307,5 +324,44 @@ describe("trackPublishedPost", () => {
       }),
     ).rejects.toThrow("connection lost");
     expect(mockPlatformPostUpdate).not.toHaveBeenCalled();
+  });
+});
+
+// ── Milestone marker seeding (incident 2026-06-11) ──────────────────────────
+
+describe("trackPublishedPost — milestone marker seeding", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockPlatformPostUpsert.mockResolvedValue({ id: "pp-1" });
+    mockPlatformPostFindUnique.mockResolvedValue(null);
+    mockConnectedAccountFindUnique.mockResolvedValue({ campaign: null });
+  });
+
+  it("a Ripple-published post (0 views) seeds a null marker so future crossings email", async () => {
+    await trackPublishedPost({
+      postTargetId: "tgt-1",
+      connectedAccountId: "acc-1",
+      platform: "TIKTOK",
+      platformPostId: "tt-1",
+      caption: "fresh",
+    });
+
+    const arg = mockPlatformPostUpsert.mock.calls[0][0];
+    // Explicit null (not absent): uniform with the sync paths, and pinned so
+    // a future refactor can't accidentally seed a fake "already emailed" tier.
+    expect(arg.create.milestoneEmailedViews).toBeNull();
+  });
+
+  it("the UPDATE branch never touches the marker", async () => {
+    await trackPublishedPost({
+      postTargetId: "tgt-1",
+      connectedAccountId: "acc-1",
+      platform: "TIKTOK",
+      platformPostId: "tt-1",
+      caption: "fresh",
+    });
+
+    const arg = mockPlatformPostUpsert.mock.calls[0][0];
+    expect(arg.update).not.toHaveProperty("milestoneEmailedViews");
   });
 });

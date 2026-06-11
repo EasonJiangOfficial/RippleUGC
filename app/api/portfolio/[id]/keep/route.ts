@@ -169,6 +169,7 @@ export async function POST(
 
     const session = await getStripe().checkout.sessions.create({
       mode: "payment",
+      allow_promotion_codes: true,
       customer_email: stored,
       line_items: [{ price: priceId, quantity: 1 }],
       client_reference_id: portfolio.id,

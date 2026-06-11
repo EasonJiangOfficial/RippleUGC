@@ -23,7 +23,15 @@ export interface GuardOk {
   creatorId: string;
   /** This post's UnifiedVideo group id, if matched. */
   unifiedVideoId: string | null;
-  /** All PlatformPost ids in the group (incl. this one). */
+  /**
+   * All PlatformPost ids in the group (incl. this one) — UNSCOPED: a mixed
+   * group (a member moved an account to a personal campaign after matching)
+   * can include posts OUTSIDE this brand's campaign. NEVER drive a
+   * PlatformPost-mutating sweep off this list — use updateGroupUnderLock
+   * (campaign-scoped + race-safe) instead. Legitimate use: /unmatch's
+   * MatchExclusion pairing, which must cover the WHOLE group so the
+   * auto-matcher can't silently re-link the severed pair.
+   */
   groupPostIds: string[];
   /** The brand's campaign the post was verified against. */
   campaignId: string;

@@ -335,3 +335,72 @@ describe("POST_FOR_ME syncPosts — incremental cutoff", () => {
     logSpy.mockRestore();
   });
 });
+
+// ── Milestone marker seeding (incident 2026-06-11) ──────────────────────────
+//
+// The PFM feed walker imports an account's FULL history on connect (#329) —
+// every historical viral post arrives with big view counts. The CREATE branch
+// must seed milestoneEmailedViews at the current tier (null below 5k) so the
+// congrats cron only emails FUTURE growth; the UPDATE branch never touches it.
+
+describe("POST_FOR_ME syncPosts — milestone marker seeding", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.resetModules();
+    vi.setSystemTime(NOW);
+    process.env = { ...ORIGINAL_ENV };
+    process.env.POST_FOR_ME_API_KEY = "pfm_test_key";
+    process.env.NEXTAUTH_URL = "https://app.example.com";
+    mockPlatformPostFindMany.mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    process.env = ORIGINAL_ENV;
+  });
+
+  function feedItemWithViews(id: string, views: number) {
+    return {
+      ...feedItem(id, 1),
+      metrics: { likes: 1, comments: 0, views, shares: 0, saved: 0 },
+    };
+  }
+
+  it("a historical post first seen at 60k views seeds the 50k marker on CREATE", async () => {
+    mockAxiosGet.mockResolvedValueOnce({
+      data: {
+        data: [feedItemWithViews("pfm-historical", 60_000)],
+        meta: { cursor: null, has_more: false },
+      },
+    });
+    mockPlatformPostUpsert.mockResolvedValue({});
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(makeAccount());
+
+    const arg = mockPlatformPostUpsert.mock.calls[0][0] as {
+      create: { milestoneEmailedViews: number | null };
+      update: Record<string, unknown>;
+    };
+    expect(arg.create.milestoneEmailedViews).toBe(50_000);
+    expect(arg.update).not.toHaveProperty("milestoneEmailedViews");
+  });
+
+  it("a sub-5k post seeds null (eligible for future crossings)", async () => {
+    mockAxiosGet.mockResolvedValueOnce({
+      data: {
+        data: [feedItemWithViews("pfm-fresh", 10)],
+        meta: { cursor: null, has_more: false },
+      },
+    });
+    mockPlatformPostUpsert.mockResolvedValue({});
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(makeAccount());
+
+    const arg = mockPlatformPostUpsert.mock.calls[0][0] as {
+      create: { milestoneEmailedViews: number | null };
+    };
+    expect(arg.create.milestoneEmailedViews).toBeNull();
+  });
+});

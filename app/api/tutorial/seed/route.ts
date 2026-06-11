@@ -13,6 +13,7 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encrypt";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { highestTierReached } from "@/lib/milestones/select";
 
 const TUTORIAL_PREFIX = "[Tutorial] ";
 
@@ -216,6 +217,8 @@ export async function POST(req: Request) {
   });
 
   // ── 4. Platform posts (for views/finances) ─────────────────────────────
+  // Tutorial/demo posts must NEVER trigger milestone congrats emails — seed
+  // the marker at the fake view count's tier so the cron sees no crossing.
   await prisma.platformPost.createMany({
     data: [
       {
@@ -228,6 +231,7 @@ export async function POST(req: Request) {
         likeCount: 890,
         commentCount: 45,
         postedAt: yesterday,
+        milestoneEmailedViews: highestTierReached(12500),
       },
       {
         connectedAccountId: tkAccount.id,
@@ -239,6 +243,7 @@ export async function POST(req: Request) {
         likeCount: 2100,
         commentCount: 156,
         postedAt: yesterday,
+        milestoneEmailedViews: highestTierReached(34200),
       },
     ],
   });

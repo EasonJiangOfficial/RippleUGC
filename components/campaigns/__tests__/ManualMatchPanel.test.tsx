@@ -362,3 +362,107 @@ describe("ManualMatchPanel — canonical payout display", () => {
     expect(screen.queryByText(/\$\d/)).not.toBeInTheDocument();
   });
 });
+
+describe("ManualMatchPanel — member visibility (onCampaign: false posts)", () => {
+  /** Brand-family payloads with one personal (off-campaign) version/post. */
+  function installOffCampaignFetch() {
+    const matched = matchedPayload();
+    // The TikTok version of the group lives on the member's personal
+    // campaign — visible, display-only.
+    matched.items[0].platformPosts = matched.items[0].platformPosts.map((p) =>
+      p.platformPostId === "pp-tt" ? { ...p, onCampaign: false } : { ...p, onCampaign: true },
+    );
+    const unmatched = unmatchedPayload();
+    unmatched.items = unmatched.items.map((p) =>
+      p.id === "up-tt" ? { ...p, onCampaign: false } : { ...p, onCampaign: true },
+    );
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const ok = (payload: unknown) =>
+        new Response(JSON.stringify(payload), { status: 200 });
+      if (url.startsWith("/api/unified-videos/unmatched")) return ok(unmatched);
+      if (url.startsWith("/api/unified-videos?")) return ok(matched);
+      return ok({ error: "unexpected" });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  it("renders ALL versions of a group spanning brand + personal accounts, with the badge", async () => {
+    installOffCampaignFetch();
+    render(
+      <ManualMatchPanel
+        open
+        endpoints={creatorMatchPanelEndpoints(CAMPAIGN_ID)}
+        irrelevantUrl={(postId) => `/api/brand/posts/${postId}/irrelevant`}
+        onClose={noop}
+        onMatched={noop}
+      />,
+    );
+
+    // Both versions render — the personal copy is not withheld.
+    await waitFor(() => {
+      expect(screen.getByText("@ig_user")).toBeInTheDocument();
+    });
+    expect(screen.getByText("@tt_user")).toBeInTheDocument();
+    expect(screen.getAllByText("Not on your campaign").length).toBeGreaterThan(0);
+  });
+
+  it("hides EVERY mutation control on a group touching a personal account", async () => {
+    installOffCampaignFetch();
+    render(
+      <ManualMatchPanel
+        open
+        endpoints={creatorMatchPanelEndpoints(CAMPAIGN_ID)}
+        irrelevantUrl={(postId) => `/api/brand/posts/${postId}/irrelevant`}
+        onClose={noop}
+        onMatched={noop}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByText("@ig_user")).toBeInTheDocument();
+    });
+    // No per-version Unmatch anywhere in the group — the brand unlink route
+    // fails closed (404) on a group with an off-campaign member, so the
+    // control is never offered (not even on the on-campaign version).
+    expect(screen.queryByText("Unmatch")).not.toBeInTheDocument();
+    // No placeholder slots either — add-link would fail the same way.
+    expect(screen.queryByText(/^Add /)).not.toBeInTheDocument();
+    // The irrelevant toggle renders ONLY on the on-campaign version.
+    expect(screen.getAllByText(/mark irrelevant/i)).toHaveLength(1);
+  });
+
+  it("an off-campaign unmatched post is unselectable and carries no irrelevant control", async () => {
+    installOffCampaignFetch();
+    render(
+      <ManualMatchPanel
+        open
+        endpoints={creatorMatchPanelEndpoints(CAMPAIGN_ID)}
+        irrelevantUrl={(postId) => `/api/brand/posts/${postId}/irrelevant`}
+        onClose={noop}
+        onMatched={noop}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByText("@ig_user")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("button", { name: /unmatched \(2\)/i }));
+    await waitFor(() => {
+      expect(screen.getByText("@tt_solo")).toBeInTheDocument();
+    });
+
+    // The personal post's select card is disabled; the badge explains why.
+    const personalCard = screen
+      .getByText("@tt_solo")
+      .closest("button") as HTMLButtonElement;
+    expect(personalCard.disabled).toBe(true);
+    expect(screen.getByText("Not on your campaign")).toBeInTheDocument();
+    // The on-campaign post stays selectable.
+    const brandCard = screen
+      .getByText("@ig_solo")
+      .closest("button") as HTMLButtonElement;
+    expect(brandCard.disabled).toBe(false);
+    // Exactly ONE irrelevant control: the on-campaign card's.
+    expect(screen.getAllByText(/mark irrelevant/i)).toHaveLength(1);
+  });
+});

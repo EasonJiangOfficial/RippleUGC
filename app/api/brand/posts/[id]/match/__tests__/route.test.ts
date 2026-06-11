@@ -24,7 +24,12 @@ const mocks = vi.hoisted(() => ({
   prisma: {
     platformPost: { findUnique: vi.fn(), updateMany: vi.fn() },
     brandMembership: { findUnique: vi.fn() },
-    unifiedVideoLink: { findMany: vi.fn() },
+    unifiedVideoLink: { findMany: vi.fn(), findUnique: vi.fn() },
+    // The campaign-scoped group sweep runs through updateGroupUnderLock's
+    // transaction; the $transaction impl below passes THIS same mock as the
+    // tx client so the updateMany assertions see the in-tx writes.
+    $transaction: vi.fn(),
+    $queryRaw: vi.fn(),
     // Used by requireBrandSession to resolve a MANAGER's brandId
     // (deterministic findMany — see lib/brand-auth.ts requireOrgSession).
     brandTeamMember: { findMany: vi.fn() },
@@ -86,6 +91,13 @@ beforeEach(() => {
   mocks.getOrCreateBrandCampaign.mockResolvedValue({ id: CAMPAIGN_ID });
   mocks.prisma.platformPost.updateMany.mockResolvedValue({ count: 1 });
   mocks.prisma.brandTeamMember.findMany.mockResolvedValue([]);
+  // Locked group re-resolution (updateGroupUnderLock): pass-through tx,
+  // row locks resolve, default standalone (no in-tx link).
+  mocks.prisma.$transaction.mockImplementation(
+    async (fn: (tx: unknown) => Promise<unknown>) => fn(mocks.prisma),
+  );
+  mocks.prisma.$queryRaw.mockResolvedValue([]);
+  mocks.prisma.unifiedVideoLink.findUnique.mockResolvedValue(null);
 });
 
 describe("PATCH /api/brand/posts/[id]/match — auth + IDOR", () => {
@@ -202,10 +214,14 @@ describe("PATCH /api/brand/posts/[id]/match — mutation honors the payout field
       connectedAccount: { userId: CREATOR_ID, campaignId: CAMPAIGN_ID },
       unifiedVideoLink: { unifiedVideoId: "uv-1" },
     });
+    // Guard pre-read AND the in-tx locked re-read see the same 2-member group.
     mocks.prisma.unifiedVideoLink.findMany.mockResolvedValue([
       { platformPostId: "pp-1" },
       { platformPostId: "pp-2" },
     ]);
+    mocks.prisma.unifiedVideoLink.findUnique.mockResolvedValue({
+      unifiedVideoId: "uv-1",
+    });
     mocks.prisma.platformPost.updateMany.mockResolvedValue({ count: 2 });
 
     const res = await PATCH(patchReq({ matched: false }), params());
@@ -228,6 +244,9 @@ describe("PATCH /api/brand/posts/[id]/match — mutation honors the payout field
       { platformPostId: "pp-1" },
       { platformPostId: "pp-2" },
     ]);
+    mocks.prisma.unifiedVideoLink.findUnique.mockResolvedValue({
+      unifiedVideoId: "uv-1",
+    });
     mocks.prisma.platformPost.updateMany.mockResolvedValue({ count: 2 });
 
     const res = await PATCH(patchReq({ matched: true }), params());
@@ -236,5 +255,53 @@ describe("PATCH /api/brand/posts/[id]/match — mutation honors the payout field
       where: { id: { in: ["pp-1", "pp-2"] } },
       data: { excludeFromEarnings: false },
     });
+  });
+
+  it("the group sweep is CAMPAIGN-SCOPED: a member's personal post in a mixed group is never flipped", async () => {
+    // Privacy regression (Gemini review, re-found lost Codex finding): the
+    // creator moved one account to a personal campaign AFTER the matcher
+    // grouped it with the campaign post. The brand's unmatch must flip ONLY
+    // the campaign member — the in-tx locked re-read filters by campaignId,
+    // so the personal sibling (pp-personal) never enters the sweep.
+    mocks.prisma.platformPost.findUnique.mockResolvedValue({
+      id: "pp-1",
+      connectedAccount: { userId: CREATOR_ID, campaignId: CAMPAIGN_ID },
+      unifiedVideoLink: { unifiedVideoId: "uv-mixed" },
+    });
+    // Guard pre-read (unscoped) sees BOTH; the in-tx campaign-scoped re-read
+    // returns only the campaign member.
+    mocks.prisma.unifiedVideoLink.findMany
+      .mockResolvedValueOnce([
+        { platformPostId: "pp-1" },
+        { platformPostId: "pp-personal" },
+      ])
+      .mockResolvedValueOnce([{ platformPostId: "pp-1" }]);
+    mocks.prisma.unifiedVideoLink.findUnique.mockResolvedValue({
+      unifiedVideoId: "uv-mixed",
+    });
+    mocks.prisma.platformPost.updateMany.mockResolvedValue({ count: 1 });
+
+    const res = await PATCH(patchReq({ matched: false }), params());
+    expect(res.status).toBe(200);
+
+    // The write touched ONLY the campaign post.
+    expect(mocks.prisma.platformPost.updateMany).toHaveBeenCalledTimes(1);
+    expect(mocks.prisma.platformPost.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["pp-1"] } },
+      data: { excludeFromEarnings: true },
+    });
+
+    // And the in-tx member re-read carried the campaign scope.
+    const inTxRead = mocks.prisma.unifiedVideoLink.findMany.mock.calls.at(-1);
+    expect(inTxRead?.[0].where).toEqual({
+      unifiedVideoId: "uv-mixed",
+      platformPost: { connectedAccount: { campaignId: CAMPAIGN_ID } },
+    });
+  });
+
+  it("runs the group write inside the locked transaction (race guard)", async () => {
+    const res = await PATCH(patchReq({ matched: false }), params());
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.$transaction).toHaveBeenCalledTimes(1);
   });
 });

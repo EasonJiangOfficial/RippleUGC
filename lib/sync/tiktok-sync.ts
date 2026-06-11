@@ -9,6 +9,7 @@
 import axios from "axios";
 import { prisma } from "@/lib/prisma";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
+import { highestTierReached } from "@/lib/milestones/select";
 import { differenceInDays } from "date-fns";
 
 const TIKTOK_API = "https://open.tiktokapis.com/v2";
@@ -154,6 +155,11 @@ export async function syncTikTokPosts(
           // endpoint — leave as 0 (matches the schema default).
           postedAt,
           viewsFrozen: isFrozen,
+          // A post FIRST SEEN at high views is history, not a fresh milestone
+          // crossing — seed the marker at its current tier (null below 5k) so
+          // the congrats cron only emails FUTURE growth. CREATE only: the
+          // update branch never touches the marker (markTierEmailed owns it).
+          milestoneEmailedViews: highestTierReached(video.view_count ?? 0),
           // Snapshot pay fields ONLY on initial create — never on update.
           // Spread covers ALL snapshot columns (base pay, bonuses, CPM) so a
           // newly-added component can't silently miss one writer.

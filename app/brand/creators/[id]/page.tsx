@@ -191,12 +191,12 @@ export default function BrandCreatorDetailPage({
   const toast = useToast();
   const [data, setData] = useState<CreatorResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  // Bumped after every match/unmatch in the Video Matching panel AND every
-  // Mark Irrelevant / Undo (panel cards or the Video Ledger table) —
-  // remounts the keyed cadence section, silently refreshes the ledger (via
-  // its refreshToken prop, preserving optimistic state), and silently
-  // refetches the page's own GET (hero totals + charts) below, which
-  // excludes flagged posts server-side.
+  // Bumped after every match/unmatch in the Video Matching segment AND every
+  // Mark Irrelevant / Undo (panel cards or the ledger table — both live in
+  // the combined Videos card) — remounts the keyed cadence section, silently
+  // refreshes the ledger (via its refreshToken prop, preserving optimistic
+  // state), and silently refetches the page's own GET (hero totals + charts)
+  // below, which excludes flagged posts server-side.
   const [matchVersion, setMatchVersion] = useState(0);
 
   // `silent` skips the loading flip so a refetch never collapses the mounted
@@ -330,27 +330,27 @@ export default function BrandCreatorDetailPage({
           (base pay / CPM / view bonuses, each independently inheritable). */}
       <CreatorPaymentCustomizeCard creatorId={creatorId} />
 
-      {/* Video Ledger — every synced video on the creator's program accounts
-          with canonical per-video pay + match/unmatch/irrelevant controls.
-          refreshToken (NOT a remount key — a remount would wipe its
-          optimistic irrelevant state) makes it silently refetch when the
-          Video Matching panel below changes grouping (group membership
-          drives best-platform pay). Its own Mark Irrelevant / Undo bumps the
-          SAME matchVersion so the hero totals, charts and cadence refetch
-          too — the flag drops the post from every brand statistic, not just
-          this table. */}
+      {/* Videos — ONE combined card: the per-video ledger (canonical pay +
+          match/unmatch/irrelevant controls) with the cross-platform Video
+          Matching segment rendered inside it as `matchingSlot` (the owner
+          asked for the two stacked cards to be the same thing).
+          refreshToken (NOT a remount key — a remount would wipe the table's
+          optimistic irrelevant state) makes the ledger silently refetch when
+          the matching panel changes grouping (group membership drives
+          best-platform pay). Both sides bump the SAME matchVersion so the
+          hero totals, charts and cadence refetch too — the irrelevant flag
+          drops the post from every brand statistic, not just the table. */}
       <CreatorVideoBreakdown
         creatorId={creatorId}
+        creatorName={creator.name ?? creator.email}
         refreshToken={matchVersion}
         onChanged={() => setMatchVersion((v) => v + 1)}
-      />
-
-      {/* Video Matching — the creator-grade cross-platform match panel,
-          scoped to this brand's campaign + this creator. Orthogonal to the
-          payout Match/Unmatch toggle above (excludeFromEarnings). */}
-      <BrandVideoMatchingSection
-        creatorId={creatorId}
-        onChanged={() => setMatchVersion((v) => v + 1)}
+        matchingSlot={
+          <BrandVideoMatchingSection
+            creatorId={creatorId}
+            onChanged={() => setMatchVersion((v) => v + 1)}
+          />
+        }
       />
 
       {/* Compact Stat Strip */}
@@ -483,78 +483,6 @@ export default function BrandCreatorDetailPage({
           Keyed on matchVersion — the video list dedups by UnifiedVideo group. */}
       <CreatorCadenceSection key={`cadence-${matchVersion}`} creatorId={creatorId} />
 
-      {/* Top Videos */}
-      <GlassCard>
-        <SectionHeader
-          icon={Video}
-          title="Top Videos"
-          iconColor="text-emerald-500 dark:text-emerald-400"
-        />
-        {data.topVideos.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-10 text-center">
-            <Video className="h-10 w-10 text-themed-dim mb-3" />
-            <p className="text-sm text-themed-muted">No published videos yet.</p>
-          </div>
-        ) : (
-          <div className="overflow-x-auto -mx-6">
-            <table className="w-full">
-              <thead>
-                <tr className="border-b border-themed">
-                  <th className="px-4 py-3 text-left text-xs font-medium text-themed-dim uppercase tracking-wide">
-                    Video
-                  </th>
-                  <th className="px-4 py-3 text-left text-xs font-medium text-themed-dim uppercase tracking-wide">
-                    Platform
-                  </th>
-                  <th className="px-4 py-3 text-right text-xs font-medium text-themed-dim uppercase tracking-wide">
-                    Views
-                  </th>
-                  <th className="px-4 py-3 text-right text-xs font-medium text-themed-dim uppercase tracking-wide">
-                    Published
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.topVideos.map((video, i) => (
-                  <tr
-                    key={video.postId}
-                    className="border-b border-themed last:border-b-0 hover:bg-[var(--surface-hover)] transition-colors"
-                  >
-                    <td className="px-4 py-3">
-                      <div className="flex items-center gap-3">
-                        <span className="text-xs text-themed-dim w-6 text-right font-mono">
-                          #{i + 1}
-                        </span>
-                        <div className="w-10 h-10 rounded-lg surface-secondary flex items-center justify-center overflow-hidden shrink-0">
-                          {video.thumbnail ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              src={video.thumbnail}
-                              alt=""
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <Video className="w-4 h-4 text-themed-dim" />
-                          )}
-                        </div>
-                      </div>
-                    </td>
-                    <td className="px-4 py-3">
-                      <PlatformGlyph platform={video.platform} />
-                    </td>
-                    <td className="px-4 py-3 text-right text-sm text-themed tabular-nums">
-                      {formatNumber(video.views)}
-                    </td>
-                    <td className="px-4 py-3 text-right text-xs text-themed-dim tabular-nums">
-                      {formatDate(video.publishedAt)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </GlassCard>
     </div>
   );
 }

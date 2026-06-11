@@ -10,9 +10,10 @@
  * run re-selects the post and the outbox messageKey
  * (`post-milestone:{platformPostId}:{tier}`) dedupes the send.
  *
- * Defensive cap: at most MILESTONE_EMAILS_PER_RUN_CAP emails per run
- * (highest tiers win; overflow is logged and picked up next run) so a
- * backfilled view-sync can't blast thousands at once.
+ * Defensive caps: at most MILESTONE_EMAILS_PER_RUN_CAP emails per run AND
+ * at most MILESTONE_EMAILS_PER_CREATOR_CAP per creator per run (highest
+ * tiers win; overflow is logged and picked up next run) so a backfilled
+ * view-sync can't blast thousands at once or flood one creator's inbox.
  *
  * Opt-out: `User.emailOnPerformance` skips the email but STILL advances the
  * column, so opting back in never unleashes a backlog of stale congrats.
@@ -31,8 +32,12 @@ import {
   type MilestoneTier,
 } from "@/lib/milestones/select";
 
-/** Defensive per-run email cap — overflow is deferred to the next run. */
-export const MILESTONE_EMAILS_PER_RUN_CAP = 200;
+/**
+ * Defensive per-run email cap — overflow is deferred to the next run.
+ * 50, not 200: the 2026-06-11 incident proved a 200-email run can eat the
+ * entire Resend daily quota and starve transactional email.
+ */
+export const MILESTONE_EMAILS_PER_RUN_CAP = 50;
 
 const FIRST_TIER = MILESTONE_TIERS[0];
 const TOP_TIER = MILESTONE_TIERS[MILESTONE_TIERS.length - 1];
@@ -76,6 +81,8 @@ export async function runPostMilestoneEmails(
   // congratulated at the top tier. Tier arithmetic happens in the pure
   // selector — Prisma can't express "viewCount >= next tier above the
   // emailed one" without raw SQL, and this candidate set stays small.
+  // connectedAccount.userId rides along so the selector can group the
+  // per-creator cap without a second query.
   const candidates = await prisma.platformPost.findMany({
     where: {
       viewCount: { gte: FIRST_TIER },
@@ -85,10 +92,21 @@ export async function runPostMilestoneEmails(
         { milestoneEmailedViews: { lt: TOP_TIER } },
       ],
     },
-    select: { id: true, viewCount: true, milestoneEmailedViews: true },
+    select: {
+      id: true,
+      viewCount: true,
+      milestoneEmailedViews: true,
+      connectedAccount: { select: { userId: true } },
+    },
   });
 
-  const { selected, overflow } = selectMilestoneSends(candidates, cap);
+  const candidateRows = candidates.map((c) => ({
+    id: c.id,
+    viewCount: c.viewCount,
+    milestoneEmailedViews: c.milestoneEmailedViews,
+    userId: c.connectedAccount.userId,
+  }));
+  const { selected, overflow } = selectMilestoneSends(candidateRows, cap);
   const summary: MilestoneRunSummary = {
     scanned: candidates.length,
     selected: selected.length,

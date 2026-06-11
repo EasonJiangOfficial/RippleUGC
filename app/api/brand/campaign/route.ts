@@ -62,6 +62,13 @@ const patchSchema = z.object({
     .enum(["NONE", "WEEKLY", "BIWEEKLY", "MONTHLY"])
     .nullable()
     .optional(),
+  // Auto pay-cycle anchors (consumed by autoCreatePayCycles). Day-of-month is
+  // capped at 28 so the anchor exists in every month (February included).
+  // Weekday uses the JS getUTCDay convention (0=Sunday .. 6=Saturday).
+  // null = legacy rolling cycles with no calendar alignment. Changing an
+  // anchor affects FUTURE auto cycles only.
+  payCycleAnchorDay: z.number().int().min(1).max(28).nullable().optional(),
+  payCycleAnchorWeekday: z.number().int().min(0).max(6).nullable().optional(),
   defaultHashtags: z.string().max(1000).nullable().optional(),
   dailyVideos: z.number().int().min(0).max(50).optional(),
   // Auto Feedback (brand-managed campaigns only — a COMMUNITY org is rejected
@@ -223,6 +230,13 @@ export async function PATCH(req: NextRequest) {
     updateData.payCycleFrequency =
       data.payCycleFrequency === "NONE" ? null : data.payCycleFrequency;
   }
+  // Anchors are NOT propagated to creator-side campaign copies: auto-creation
+  // only ever reads the brand's own program campaign (userId === brandId in
+  // autoCreatePayCycles), and creators have no anchor-facing UI.
+  if (data.payCycleAnchorDay !== undefined)
+    updateData.payCycleAnchorDay = data.payCycleAnchorDay;
+  if (data.payCycleAnchorWeekday !== undefined)
+    updateData.payCycleAnchorWeekday = data.payCycleAnchorWeekday;
   if (data.defaultHashtags !== undefined) {
     // Enforce a max of 5 tags server-side regardless of client payload.
     if (data.defaultHashtags === null) {

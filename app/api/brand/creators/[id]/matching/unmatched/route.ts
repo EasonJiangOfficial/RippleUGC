@@ -1,6 +1,12 @@
 /**
  * GET /api/brand/creators/[id]/matching/unmatched — a creator's video posts
- * that aren't in any UnifiedVideo group, scoped to THIS brand's campaign.
+ * that aren't in any UnifiedVideo group, under the brand MEMBER-VISIBILITY
+ * lens: posts on THIS brand's campaign accounts PLUS the member's
+ * personal-campaign (campaign.brandId IS NULL) and no-campaign accounts.
+ * The hard privacy line (#244) stands: posts on ANOTHER brand's campaign can
+ * never match the scope. Off-campaign posts carry `onCampaign: false` and
+ * are display-only in the shared panel (unselectable — the create/link
+ * mutation routes stay strictly campaign-scoped and fail closed regardless).
  *
  * Brand-side mirror of GET /api/unified-videos/unmatched (the creator
  * match-panel's "Unmatched" tab + missing-platform picker data source). Same
@@ -66,13 +72,19 @@ export async function GET(req: NextRequest, { params }: Params) {
     }
   }
 
-  // Only THIS creator's posts on THIS brand's campaign — posts on the
-  // creator's other (non-brand) campaigns or unattached accounts never leak
-  // into the brand's panel.
+  // THIS creator's posts on a VISIBLE account: the brand's campaign, one of
+  // the member's personal campaigns (brandId null), or no campaign. Both
+  // null-side clauses are needed — a null campaignId does not match the
+  // relation filter. Posts on ANOTHER brand's campaign (brandId set, not
+  // this brand) can never match any clause — the privacy guard.
   const where = {
     connectedAccount: {
       userId: creatorId,
-      campaignId: guard.campaignId,
+      OR: [
+        { campaignId: guard.campaignId },
+        { campaignId: null },
+        { campaign: { brandId: null } },
+      ],
     },
     mediaType: { in: VIDEO_TYPES },
     unifiedVideoLink: null,
@@ -86,7 +98,8 @@ export async function GET(req: NextRequest, { params }: Params) {
       where,
       include: {
         connectedAccount: {
-          select: { username: true, platform: true },
+          // campaignId is NOT serialized — it derives the onCampaign flag.
+          select: { username: true, platform: true, campaignId: true },
         },
         hash: {
           select: { hashValue: true, hashFailed: true },
@@ -119,6 +132,10 @@ export async function GET(req: NextRequest, { params }: Params) {
     // rejects them server-side). The creator-side /api/unified-videos family
     // doesn't carry this field — the shared panel treats absent as false.
     markedIrrelevant: p.markedIrrelevantAt != null,
+    // Member visibility: false for a personal-campaign / no-campaign post.
+    // Display-only in the shared panel — unselectable for new matches and
+    // without the irrelevant control (the mutation routes 404 them anyway).
+    onCampaign: p.connectedAccount.campaignId === guard.campaignId,
   }));
 
   return NextResponse.json({ items, total, page, limit });

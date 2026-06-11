@@ -95,6 +95,12 @@ export interface VideoBreakdownRow {
   // can reverse it; it composes with `excluded` for the pay math below.
   markedIrrelevant: boolean;
   hasOverride: boolean;
+  // Whether this row's posts live on the campaign this breakdown is scoped
+  // to. Rows built by buildVideoEarningsBreakdown are always true; the brand
+  // lens APPENDS a member's personal-campaign posts as zero-pay DISPLAY rows
+  // (buildOffCampaignDisplayRows) with onCampaign: false — visible, never
+  // payable, never part of any total or the bonus aggregate.
+  onCampaign: boolean;
   // Per-video base pay (the gated per-video rate, or the override amount when
   // this video has a manual override). The view bonus is NOT per-video — it is
   // a single aggregate line on the response (`bonus`), matching how
@@ -318,6 +324,7 @@ export function buildVideoEarningsBreakdown(
       excluded,
       markedIrrelevant,
       hasOverride: override !== null,
+      onCampaign: true,
       basePay: roundCents(toNum(basePay)),
       // The view bonus is aggregate, never per-video — see `bonus` below.
       bonusPay: 0,
@@ -359,4 +366,79 @@ export function buildVideoEarningsBreakdown(
       currency: "USD",
     },
   };
+}
+
+/** The narrow PlatformPost shape the zero-pay display rows need — no pay
+ *  snapshot columns, because NO pay math ever runs on these rows. */
+export interface OffCampaignPostRow {
+  id: string;
+  platform: string;
+  viewCount: number;
+  mediaUrl: string | null;
+  postedAt: Date;
+  unifiedVideoLink: { unifiedVideoId: string } | null;
+}
+
+/**
+ * Build zero-pay DISPLAY rows for posts that are VISIBLE to a lens but not on
+ * its campaign (the brand creator-detail page showing a member's
+ * personal-campaign content). Groups collapse by unifiedVideoId exactly like
+ * the paid breakdown so a cross-platform personal video is still one row.
+ *
+ * Deliberately NO pay math here — these rows are $0 by definition (PAY stays
+ * campaign-scoped) and are NEVER fed into computeAggregatePay or
+ * alignRevenueWithAggregate, so they cannot touch totalEarnings, the bonus
+ * aggregate, or cycle math. The brand verbs (match/unmatch/irrelevant/
+ * override) do not apply off-campaign, so `excluded`/`markedIrrelevant`/
+ * `hasOverride` are reported false regardless of the creator's own flags —
+ * the consuming UI hides every control on onCampaign: false rows.
+ */
+export function buildOffCampaignDisplayRows(
+  posts: OffCampaignPostRow[],
+): VideoBreakdownRow[] {
+  const groups = new Map<string, OffCampaignPostRow[]>();
+  for (const row of posts) {
+    const uvid = row.unifiedVideoLink?.unifiedVideoId ?? null;
+    const key = uvid ? `u:${uvid}` : `s:${row.id}`;
+    const list = groups.get(key) ?? [];
+    list.push(row);
+    groups.set(key, list);
+  }
+
+  const rows: VideoBreakdownRow[] = [];
+  for (const [, groupRows] of groups) {
+    const best = groupRows.reduce((a, b) => (b.viewCount > a.viewCount ? b : a));
+    const uvid = best.unifiedVideoLink?.unifiedVideoId ?? null;
+    const sortedRows = [...groupRows].sort((a, b) => b.viewCount - a.viewCount);
+    rows.push({
+      earningId: uvid ?? best.id,
+      unifiedVideoId: uvid,
+      platforms: sortedRows.map((r) => ({
+        postId: r.id,
+        platform: r.platform,
+        views: r.viewCount,
+        postedAt: r.postedAt.toISOString(),
+        thumbnail: r.mediaUrl ?? null,
+      })),
+      bestPlatform: best.platform,
+      views: best.viewCount,
+      postedAt: best.postedAt.toISOString(),
+      excluded: false,
+      markedIrrelevant: false,
+      hasOverride: false,
+      onCampaign: false,
+      basePay: 0,
+      bonusPay: 0,
+      cpmPay: 0,
+      totalPay: 0,
+      attributedBonus: 0,
+      attributedTotal: 0,
+    });
+  }
+
+  // Newest first — same ordering contract as the paid rows.
+  rows.sort(
+    (a, b) => new Date(b.postedAt).getTime() - new Date(a.postedAt).getTime(),
+  );
+  return rows;
 }

@@ -12,12 +12,36 @@ import { blockIfCommunityOrg } from "@/lib/community";
 
 const PAYMENT_METHODS = ["PAYPAL", "WISE", "GUSTO", "WIRE"] as const;
 
+// Hard cap so a fat-fingered amount cannot create an absurd Decimal(12,2) row.
+const MAX_PAYMENT_AMOUNT = 1_000_000;
+
+// Manually recorded payments can be backdated (the brand records something
+// paid out-of-band last week). Allow up to 24h into the future to absorb the
+// client/server timezone difference of a date-only string, no further.
+const MAX_FUTURE_DATE_MS = 24 * 60 * 60 * 1000;
+
 const createPaymentSchema = z.object({
   creatorId: z.string().min(1, "creatorId is required"),
   campaignId: z.string().min(1, "campaignId is required"),
-  amount: z.number().positive("Amount must be positive"),
+  amount: z
+    .number()
+    .positive("Amount must be positive")
+    .finite()
+    .max(MAX_PAYMENT_AMOUNT, "Amount is too large"),
   currency: z.string().min(1).max(10).default("USD"),
   method: z.enum(PAYMENT_METHODS),
+  // Optional free-form note for out-of-band payments. Display-only.
+  note: z.string().trim().max(500, "Note must be 500 characters or fewer").optional(),
+  // Optional payment date (yyyy-MM-dd or ISO). Stored as the record's
+  // createdAt so backdated out-of-band payments sort under their real date.
+  date: z
+    .string()
+    .transform((s) => new Date(s))
+    .refine((d) => !Number.isNaN(d.getTime()), { message: "Invalid date" })
+    .refine((d) => d.getTime() <= Date.now() + MAX_FUTURE_DATE_MS, {
+      message: "Date cannot be in the future",
+    })
+    .optional(),
 });
 
 // ─── GET ─────────────────────────────────────────────────────────────────────
@@ -121,7 +145,8 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const { creatorId, campaignId, amount, currency, method } = parsed.data;
+  const { creatorId, campaignId, amount, currency, method, note, date } =
+    parsed.data;
 
   // Verify the campaign belongs to this brand
   const campaign = await prisma.campaign.findFirst({
@@ -136,19 +161,31 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Verify the creator exists
-  const creator = await prisma.user.findUnique({
-    where: { id: creatorId },
-    select: { id: true },
-  });
+  // Verify the creator has a relationship with THIS brand: a current
+  // membership, or a prior payment from this brand (covers creators who
+  // left while still being owed). Blocks recording payments against
+  // arbitrary unrelated users (Codex review).
+  const [membership, priorPayment] = await Promise.all([
+    prisma.brandMembership.findFirst({
+      where: { brandId: userId!, creatorId },
+      select: { id: true },
+    }),
+    prisma.payment.findFirst({
+      where: { brandId: userId!, creatorId },
+      select: { id: true },
+    }),
+  ]);
 
-  if (!creator) {
+  if (!membership && !priorPayment) {
     return NextResponse.json(
-      { error: "Creator not found." },
+      { error: "Creator not found in your program." },
       { status: 404 }
     );
   }
 
+  // Records a payment obligation only — money NEVER moves here. The brand
+  // reviews PENDING payments and triggers payouts (or marks them sent for
+  // out-of-band transfers) from the Payments tab.
   const payment = await prisma.payment.create({
     data: {
       brandId: userId!,
@@ -158,6 +195,8 @@ export async function POST(req: NextRequest) {
       currency,
       method,
       status: "PENDING",
+      ...(note ? { note } : {}),
+      ...(date ? { createdAt: date } : {}),
     },
     include: {
       creator: { select: { id: true, name: true, email: true } },

@@ -90,7 +90,12 @@ function makeCampaignAccount(opts: CampaignPayRateOptions = {}) {
 // ── Instagram media API response helpers ───────────────────────────────────
 
 function makeIGMediaResponse(
-  items: { id: string; media_type?: string; timestamp?: string }[]
+  items: {
+    id: string;
+    media_type?: string;
+    timestamp?: string;
+    view_count?: number;
+  }[]
 ) {
   return {
     data: {
@@ -101,7 +106,7 @@ function makeIGMediaResponse(
         caption: null,
         like_count: 0,
         comments_count: 0,
-        view_count: 0,
+        view_count: item.view_count ?? 0,
       })),
       paging: {},
     },
@@ -111,7 +116,7 @@ function makeIGMediaResponse(
 // ── TikTok API response helpers ────────────────────────────────────────────
 
 function makeTikTokVideoResponse(
-  videos: { id: string; create_time?: number }[]
+  videos: { id: string; create_time?: number; view_count?: number }[]
 ) {
   return {
     data: {
@@ -121,7 +126,7 @@ function makeTikTokVideoResponse(
           title: "test-video",
           cover_image_url: null,
           create_time: v.create_time ?? Math.floor(Date.now() / 1000),
-          view_count: 100,
+          view_count: v.view_count ?? 100,
           like_count: 10,
           comment_count: 2,
         })),
@@ -567,6 +572,101 @@ describe("loadCampaignPaySnapshot — CreatorPaymentOverride resolution", () => 
     // And, as always, the UPDATE branch carries no snapshot fields — posts
     // synced BEFORE the override keep their original rate (never reprice).
     expect(upsertArg.update).not.toHaveProperty("paymentPerVideoSnapshot");
+  });
+});
+
+// ── Milestone marker seeding (incident 2026-06-11) ─────────────────────────
+//
+// A post FIRST SEEN by a sync at high views is history, not a fresh milestone
+// crossing. The CREATE branch must seed milestoneEmailedViews at the post's
+// current tier (null below 5k) so the congrats cron only emails FUTURE
+// growth; the UPDATE branch must never touch the marker (markTierEmailed
+// owns advancement after a send — growth on existing rows is exactly what
+// the cron emails).
+
+describe("milestone marker seeding — CREATE only, never UPDATE", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockPlatformPostUpsert.mockResolvedValue({});
+  });
+
+  it("IG: a reel first seen at 60k views seeds the 50k marker on CREATE", async () => {
+    mockConnectedAccountFindUnique.mockResolvedValueOnce(makeCampaignAccount());
+    mockAxiosGet.mockResolvedValueOnce(
+      makeIGMediaResponse([
+        { id: "ig-historical", media_type: "VIDEO", view_count: 60_000 },
+      ])
+    );
+
+    await syncInstagramPosts("acct-1", "ig-user-1", "token-abc");
+
+    const upsertArg = mockPlatformPostUpsert.mock.calls[0][0];
+    expect(upsertArg.create.milestoneEmailedViews).toBe(50_000);
+  });
+
+  it("IG: a sub-5k post seeds null (eligible for future crossings)", async () => {
+    mockConnectedAccountFindUnique.mockResolvedValueOnce(makeCampaignAccount());
+    mockAxiosGet.mockResolvedValueOnce(
+      makeIGMediaResponse([
+        { id: "ig-fresh", media_type: "VIDEO", view_count: 4_999 },
+      ])
+    );
+
+    await syncInstagramPosts("acct-1", "ig-user-1", "token-abc");
+
+    const upsertArg = mockPlatformPostUpsert.mock.calls[0][0];
+    expect(upsertArg.create.milestoneEmailedViews).toBeNull();
+  });
+
+  it("IG: the UPDATE branch never sets the marker", async () => {
+    mockConnectedAccountFindUnique.mockResolvedValueOnce(makeCampaignAccount());
+    mockAxiosGet.mockResolvedValueOnce(
+      makeIGMediaResponse([
+        { id: "ig-growth", media_type: "VIDEO", view_count: 1_200_000 },
+      ])
+    );
+
+    await syncInstagramPosts("acct-1", "ig-user-1", "token-abc");
+
+    const upsertArg = mockPlatformPostUpsert.mock.calls[0][0];
+    expect(upsertArg.update).not.toHaveProperty("milestoneEmailedViews");
+  });
+
+  it("TikTok: a video first seen at 60k views seeds the 50k marker on CREATE", async () => {
+    mockConnectedAccountFindUnique.mockResolvedValueOnce(makeCampaignAccount());
+    mockAxiosPost.mockResolvedValueOnce(
+      makeTikTokVideoResponse([{ id: "tt-historical", view_count: 60_000 }])
+    );
+
+    await syncTikTokPosts("acct-tt-1", "token-tt-abc");
+
+    const upsertArg = mockPlatformPostUpsert.mock.calls[0][0];
+    expect(upsertArg.create.milestoneEmailedViews).toBe(50_000);
+  });
+
+  it("TikTok: a sub-5k video seeds null and the UPDATE branch never sets the marker", async () => {
+    mockConnectedAccountFindUnique.mockResolvedValueOnce(makeCampaignAccount());
+    mockAxiosPost.mockResolvedValueOnce(
+      makeTikTokVideoResponse([{ id: "tt-fresh", view_count: 100 }])
+    );
+
+    await syncTikTokPosts("acct-tt-1", "token-tt-abc");
+
+    const upsertArg = mockPlatformPostUpsert.mock.calls[0][0];
+    expect(upsertArg.create.milestoneEmailedViews).toBeNull();
+    expect(upsertArg.update).not.toHaveProperty("milestoneEmailedViews");
+  });
+
+  it("seeds exact tier boundaries (5,000 counts as crossed)", async () => {
+    mockConnectedAccountFindUnique.mockResolvedValueOnce(makeCampaignAccount());
+    mockAxiosPost.mockResolvedValueOnce(
+      makeTikTokVideoResponse([{ id: "tt-boundary", view_count: 5_000 }])
+    );
+
+    await syncTikTokPosts("acct-tt-1", "token-tt-abc");
+
+    const upsertArg = mockPlatformPostUpsert.mock.calls[0][0];
+    expect(upsertArg.create.milestoneEmailedViews).toBe(5_000);
   });
 });
 

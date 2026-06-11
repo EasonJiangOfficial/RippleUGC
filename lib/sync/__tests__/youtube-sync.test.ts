@@ -606,6 +606,47 @@ describe("syncYouTubeChannelStats — platform-true mediaCount", () => {
   });
 });
 
+describe("syncYouTubePosts — milestone marker seeding (CREATE only)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("a video first seen at 60k views seeds the 50k marker on CREATE only", async () => {
+    // A historical post discovered by the first sync is NOT a fresh
+    // milestone crossing — without the seed, the congrats cron would email
+    // it (the 2026-06-11 incident).
+    vi.mocked(axios.get)
+      .mockResolvedValueOnce(mockSearchResponse(["vid-historical"]))
+      .mockResolvedValueOnce(
+        mockVideosResponse([{ id: "vid-historical", viewCount: "60000" }]),
+      );
+    vi.mocked(prisma.platformPost.upsert).mockResolvedValueOnce({} as never);
+
+    await syncYouTubePosts(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN);
+
+    const upsertCall = vi.mocked(prisma.platformPost.upsert).mock.calls[0]![0];
+    expect(upsertCall.create.milestoneEmailedViews).toBe(50_000);
+    // The UPDATE branch must never touch the marker — growth crossings on
+    // existing rows are exactly what the cron emails.
+    expect(upsertCall.update).not.toHaveProperty("milestoneEmailedViews");
+  });
+
+  it("a sub-5k video seeds null (stays eligible for future crossings)", async () => {
+    vi.mocked(axios.get)
+      .mockResolvedValueOnce(mockSearchResponse(["vid-fresh"]))
+      .mockResolvedValueOnce(
+        mockVideosResponse([{ id: "vid-fresh", viewCount: "4999" }]),
+      );
+    vi.mocked(prisma.platformPost.upsert).mockResolvedValueOnce({} as never);
+
+    await syncYouTubePosts(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN);
+
+    const upsertCall = vi.mocked(prisma.platformPost.upsert).mock.calls[0]![0];
+    expect(upsertCall.create.milestoneEmailedViews).toBeNull();
+    expect(upsertCall.update).not.toHaveProperty("milestoneEmailedViews");
+  });
+});
+
 describe("syncYouTubePosts — mediaCount population during sync", () => {
   beforeEach(() => {
     vi.clearAllMocks();
