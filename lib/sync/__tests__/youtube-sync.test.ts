@@ -606,6 +606,47 @@ describe("syncYouTubeChannelStats — platform-true mediaCount", () => {
   });
 });
 
+describe("syncYouTubePosts — milestone marker seeding (CREATE only)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("a video first seen at 60k views seeds the 50k marker on CREATE only", async () => {
+    // A historical post discovered by the first sync is NOT a fresh
+    // milestone crossing — without the seed, the congrats cron would email
+    // it (the 2026-06-11 incident).
+    vi.mocked(axios.get)
+      .mockResolvedValueOnce(mockSearchResponse(["vid-historical"]))
+      .mockResolvedValueOnce(
+        mockVideosResponse([{ id: "vid-historical", viewCount: "60000" }]),
+      );
+    vi.mocked(prisma.platformPost.upsert).mockResolvedValueOnce({} as never);
+
+    await syncYouTubePosts(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN);
+
+    const upsertCall = vi.mocked(prisma.platformPost.upsert).mock.calls[0]![0];
+    expect(upsertCall.create.milestoneEmailedViews).toBe(50_000);
+    // The UPDATE branch must never touch the marker — growth crossings on
+    // existing rows are exactly what the cron emails.
+    expect(upsertCall.update).not.toHaveProperty("milestoneEmailedViews");
+  });
+
+  it("a sub-5k video seeds null (stays eligible for future crossings)", async () => {
+    vi.mocked(axios.get)
+      .mockResolvedValueOnce(mockSearchResponse(["vid-fresh"]))
+      .mockResolvedValueOnce(
+        mockVideosResponse([{ id: "vid-fresh", viewCount: "4999" }]),
+      );
+    vi.mocked(prisma.platformPost.upsert).mockResolvedValueOnce({} as never);
+
+    await syncYouTubePosts(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN);
+
+    const upsertCall = vi.mocked(prisma.platformPost.upsert).mock.calls[0]![0];
+    expect(upsertCall.create.milestoneEmailedViews).toBeNull();
+    expect(upsertCall.update).not.toHaveProperty("milestoneEmailedViews");
+  });
+});
+
 describe("syncYouTubePosts — mediaCount population during sync", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -656,5 +697,60 @@ describe("syncYouTubePosts — mediaCount population during sync", () => {
 
     expect(result.synced).toBe(1);
     expect(result.errors).toBe(0);
+  });
+});
+
+// ── Milestone marker seeding (incident 2026-06-11) ──────────────────────────
+//
+// A video FIRST SEEN by a sync at high views is history, not a fresh milestone
+// crossing — the CREATE branch seeds milestoneEmailedViews at the current tier
+// (null below 5k) so the congrats cron only emails FUTURE growth. The UPDATE
+// branch must never touch the marker (markTierEmailed owns advancement).
+
+describe("syncYouTubePosts — milestone marker seeding", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("a video first seen at 60k views seeds the 50k marker on CREATE", async () => {
+    vi.mocked(axios.get)
+      .mockResolvedValueOnce(mockSearchResponse(["vid-historical"]))
+      .mockResolvedValueOnce(
+        mockVideosResponse([{ id: "vid-historical", viewCount: "60000" }]),
+      );
+    vi.mocked(prisma.platformPost.upsert).mockResolvedValueOnce({} as never);
+
+    await syncYouTubePosts(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN);
+
+    const upsertCall = vi.mocked(prisma.platformPost.upsert).mock.calls[0]![0];
+    expect(upsertCall.create.milestoneEmailedViews).toBe(50_000);
+  });
+
+  it("a sub-5k video seeds null (eligible for future crossings)", async () => {
+    vi.mocked(axios.get)
+      .mockResolvedValueOnce(mockSearchResponse(["vid-fresh"]))
+      .mockResolvedValueOnce(
+        mockVideosResponse([{ id: "vid-fresh", viewCount: "4999" }]),
+      );
+    vi.mocked(prisma.platformPost.upsert).mockResolvedValueOnce({} as never);
+
+    await syncYouTubePosts(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN);
+
+    const upsertCall = vi.mocked(prisma.platformPost.upsert).mock.calls[0]![0];
+    expect(upsertCall.create.milestoneEmailedViews).toBeNull();
+  });
+
+  it("the UPDATE branch never sets the marker", async () => {
+    vi.mocked(axios.get)
+      .mockResolvedValueOnce(mockSearchResponse(["vid-growth"]))
+      .mockResolvedValueOnce(
+        mockVideosResponse([{ id: "vid-growth", viewCount: "1200000" }]),
+      );
+    vi.mocked(prisma.platformPost.upsert).mockResolvedValueOnce({} as never);
+
+    await syncYouTubePosts(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN);
+
+    const upsertCall = vi.mocked(prisma.platformPost.upsert).mock.calls[0]![0];
+    expect(upsertCall.update).not.toHaveProperty("milestoneEmailedViews");
   });
 });

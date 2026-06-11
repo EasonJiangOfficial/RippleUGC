@@ -54,3 +54,56 @@ describe.each(MIGRATIONS)("migration $name", ({ name, table, column, mustNotCont
     }
   });
 });
+
+// ── Backfill migration (incident 2026-06-11) ────────────────────────────────
+//
+// The column-add above shipped WITHOUT a backfill, so the congrats cron saw
+// the platform's entire history as "newly crossed" and flooded 200 emails,
+// exhausting the Resend daily quota. This data-only migration marks every
+// existing post as already congratulated at its current tier. These tests pin
+// the safety properties, not the formatting.
+
+describe("migration 20260614000000_backfill_milestone_emailed_views", () => {
+  const sql = readMigration("20260614000000_backfill_milestone_emailed_views");
+  const upper = sql.toUpperCase();
+
+  it("is guarded on column existence so an out-of-order or fresh-DB apply cannot explode", () => {
+    expect(sql).toContain("information_schema.columns");
+    expect(sql).toContain("milestoneEmailedViews");
+    expect(sql).toContain("RETURN;");
+  });
+
+  it("only ever RAISES the marker (idempotent, re-run safe)", () => {
+    expect(sql).toContain('"milestoneEmailedViews" IS NULL');
+    expect(sql).toMatch(/"milestoneEmailedViews"\s*<\s*sub\.tier/);
+  });
+
+  it("scopes to posts at/above the first tier", () => {
+    expect(sql).toMatch(/"viewCount"\s*>=\s*5000/);
+  });
+
+  it("CASE tiers mirror the canonical MILESTONE_TIERS (drift pin)", () => {
+    // Inlined canonical values — if lib/milestones/select.ts tiers ever
+    // change, this migration is already applied history and must NOT change
+    // with them; the pin documents that coupling decision explicitly.
+    // Word-boundary regex: a bare substring check would let "THEN 50000"
+    // satisfy the 5000 assertion. The first tier is the CASE's ELSE branch.
+    for (const tier of [10000, 50000, 100000, 500000, 1000000]) {
+      expect(sql).toMatch(new RegExp(`THEN ${tier}\\b`));
+    }
+    expect(sql).toMatch(/ELSE 5000\b/);
+  });
+
+  it("touches nothing destructive (UPDATE-only data migration)", () => {
+    for (const keyword of [
+      "DROP ",
+      "DELETE ",
+      "TRUNCATE",
+      "ALTER COLUMN",
+      "RENAME ",
+      "INSERT ",
+    ]) {
+      expect(upper).not.toContain(keyword);
+    }
+  });
+});

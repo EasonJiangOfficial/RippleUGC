@@ -41,6 +41,7 @@ import { Prisma, type ConnectedAccount, type Platform } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { meterPostForMePublish } from "@/lib/capacity/instrument";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
+import { highestTierReached } from "@/lib/milestones/select";
 import {
   cutoffDateFor,
   DEFAULT_CUTOFF_DAYS,
@@ -634,6 +635,11 @@ export const postForMeProvider: PostingProvider = {
             shareCount: metrics.shareCount,
             savedCount: metrics.savedCount,
             postedAt,
+            // A post FIRST SEEN at high views is history, not a fresh
+            // milestone crossing — seed the marker at its current tier (null
+            // below 5k) so the congrats cron only emails FUTURE growth.
+            // CREATE only: the update branch never touches the marker.
+            milestoneEmailedViews: highestTierReached(metrics.viewCount),
             // Pay-rate snapshot — CREATE only (cross-feature P0-1). Spread
             // covers ALL snapshot columns (base pay, bonuses, CPM).
             ...paySnapshot,

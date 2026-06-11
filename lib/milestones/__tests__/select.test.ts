@@ -1,11 +1,13 @@
 /**
  * Pure milestone-selection tests: highest-tier pick, already-emailed skip,
- * exact tier boundaries (4,999 vs 5,000), multi-tier jumps, and the
- * defensive per-run cap (highest tiers win; overflow reported).
+ * exact tier boundaries (4,999 vs 5,000), multi-tier jumps, the defensive
+ * per-run cap (highest tiers win; overflow reported), and the per-creator
+ * per-run cap (2026-06-11 incident).
  */
 import { describe, it, expect } from "vitest";
 import {
   MILESTONE_TIERS,
+  MILESTONE_EMAILS_PER_CREATOR_CAP,
   highestTierReached,
   newlyCrossedTier,
   selectMilestoneSends,
@@ -16,8 +18,11 @@ function post(
   id: string,
   viewCount: number,
   milestoneEmailedViews: number | null = null,
+  // Each post defaults to its OWN creator so run-cap tests stay isolated
+  // from the per-creator cap; per-creator tests pass an explicit userId.
+  userId: string = `creator-of-${id}`,
 ): MilestonePostRow {
-  return { id, viewCount, milestoneEmailedViews };
+  return { id, viewCount, milestoneEmailedViews, userId };
 }
 
 describe("MILESTONE_TIERS", () => {
@@ -124,5 +129,121 @@ describe("selectMilestoneSends", () => {
       selected: [],
       overflow: 1,
     });
+  });
+});
+
+describe("selectMilestoneSends · per-creator cap", () => {
+  it("pins the default per-creator cap at 3", () => {
+    expect(MILESTONE_EMAILS_PER_CREATOR_CAP).toBe(3);
+  });
+
+  it("caps one creator at 3 sends, highest tiers first, overflow 1", () => {
+    const { selected, overflow } = selectMilestoneSends(
+      [
+        post("a", 5_500, null, "alice"),
+        post("b", 1_200_000, null, "alice"),
+        post("c", 120_000, null, "alice"),
+        post("d", 12_000, null, "alice"),
+      ],
+      50,
+    );
+    // 4 qualifying posts → the 3 HIGHEST tiers win; the 5k drop defers.
+    expect(selected).toEqual([
+      { id: "b", tier: 1_000_000 },
+      { id: "c", tier: 100_000 },
+      { id: "d", tier: 10_000 },
+    ]);
+    expect(overflow).toBe(1);
+  });
+
+  it("caps each creator independently", () => {
+    const { selected, overflow } = selectMilestoneSends(
+      [
+        post("a1", 1_100_000, null, "alice"),
+        post("a2", 550_000, null, "alice"),
+        post("a3", 120_000, null, "alice"),
+        post("a4", 60_000, null, "alice"), // alice's 4th — dropped
+        post("b1", 12_000, null, "bob"),
+        post("b2", 5_500, null, "bob"),
+      ],
+      50,
+    );
+    expect(selected).toEqual([
+      { id: "a1", tier: 1_000_000 },
+      { id: "a2", tier: 500_000 },
+      { id: "a3", tier: 100_000 },
+      { id: "b1", tier: 10_000 },
+      { id: "b2", tier: 5_000 },
+    ]);
+    expect(overflow).toBe(1);
+  });
+
+  it("a capped creator's drop frees the run-cap slot for the next creator", () => {
+    const { selected, overflow } = selectMilestoneSends(
+      [
+        post("a1", 1_100_000, null, "alice"),
+        post("a2", 550_000, null, "alice"),
+        post("a3", 120_000, null, "alice"),
+        post("a4", 60_000, null, "alice"), // per-creator drop
+        post("b1", 5_500, null, "bob"), // lower tier, still selected
+      ],
+      4, // run cap of 4 — alice's drop must not waste the 4th slot
+    );
+    expect(selected).toEqual([
+      { id: "a1", tier: 1_000_000 },
+      { id: "a2", tier: 500_000 },
+      { id: "a3", tier: 100_000 },
+      { id: "b1", tier: 5_000 },
+    ]);
+    expect(overflow).toBe(1);
+  });
+
+  it("per-creator drops count toward overflow even under the run cap", () => {
+    const { selected, overflow } = selectMilestoneSends(
+      [
+        post("a1", 60_000, null, "alice"),
+        post("a2", 60_001, null, "alice"),
+        post("a3", 60_002, null, "alice"),
+        post("a4", 60_003, null, "alice"),
+        post("a5", 60_004, null, "alice"),
+      ],
+      50, // run cap nowhere near reached
+    );
+    expect(selected).toHaveLength(3);
+    expect(overflow).toBe(2);
+  });
+
+  it("respects an explicit perCreatorCap argument", () => {
+    const { selected, overflow } = selectMilestoneSends(
+      [
+        post("a1", 1_100_000, null, "alice"),
+        post("a2", 550_000, null, "alice"),
+        post("a3", 120_000, null, "alice"),
+      ],
+      50,
+      1,
+    );
+    expect(selected).toEqual([{ id: "a1", tier: 1_000_000 }]);
+    expect(overflow).toBe(2);
+  });
+
+  it("is deterministic: same input always yields the same selection", () => {
+    const posts = [
+      post("a1", 60_000, null, "alice"),
+      post("a2", 60_000, null, "alice"),
+      post("a3", 60_000, null, "alice"),
+      post("a4", 60_000, null, "alice"),
+      post("b1", 60_000, null, "bob"),
+    ];
+    const first = selectMilestoneSends(posts, 50);
+    const second = selectMilestoneSends(posts, 50);
+    expect(second).toEqual(first);
+    // Tier ties keep scan order, so alice's first three posts win her slots.
+    expect(first.selected.map((s) => s.id)).toEqual([
+      "a1",
+      "a2",
+      "a3",
+      "b1",
+    ]);
   });
 });
