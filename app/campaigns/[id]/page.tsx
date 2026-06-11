@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState, useMemo, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { GlassCard } from "@/components/ui/GlassCard";
-import { Badge } from "@/components/ui/Badge";
 import { Spinner } from "@/components/ui/Spinner";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { VideoLinks } from "@/components/ui/VideoLinks";
@@ -49,10 +48,6 @@ import {
   type ViewBonusTier,
   type CpmTier,
 } from "@/lib/campaign-earnings";
-import {
-  sortVideosByMostRecentMatch,
-  sortVideosByOldestMatch,
-} from "@/lib/matching/sort";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   ChevronLeft,
@@ -68,12 +63,10 @@ import {
   ShieldAlert,
   DollarSign,
   Eye,
-  TrendingUp,
   Pencil,
   Check,
   X,
   RefreshCw,
-  Link2,
   Loader2,
   Hash,
   StickyNote,
@@ -190,31 +183,6 @@ const TikTokIcon = ({ className }: { className?: string }) => (
     <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" />
   </svg>
 );
-
-/**
- * Platform icon for a synced/matched video post. Handles all 3 platforms —
- * a YouTube post must NOT fall through to the TikTok icon.
- */
-function VideoPostPlatformIcon({
-  platform,
-  className,
-}: {
-  platform: string;
-  className?: string;
-}) {
-  const p = platform.toUpperCase();
-  if (p === "INSTAGRAM")
-    return <Instagram className={`${className ?? ""} text-blue-400`} />;
-  if (p === "YOUTUBE")
-    return <Youtube className={`${className ?? ""} text-red-500`} />;
-  return <TikTokIcon className={className} />;
-}
-
-function formatCount(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return String(n);
-}
 
 interface GraphEntry {
   date: string;
@@ -434,18 +402,11 @@ export default function CampaignDetailPage() {
   // Section collapse
   const [postsOpen, setPostsOpen] = useState(true);
   const [videosOpen, setVideosOpen] = useState(true);
-  const [videosPage, setVideosPage] = useState(1);
-  const [videosSortBy, setVideosSortBy] = useState<"views" | "likes" | "comments" | "newest" | "oldest">("views");
-  const [videosSortDir, setVideosSortDir] = useState<"desc" | "asc">("desc");
 
   // Reschedule failed posts
   const [reschedulePostId, setReschedulePostId] = useState<string | null>(null);
   const [rescheduleDate, setRescheduleDate] = useState("");
   const [rescheduling, setRescheduling] = useState(false);
-
-
-  // Manual match panel
-  const [matchPanelOpen, setMatchPanelOpen] = useState(false);
 
   // View refresh
   const [refreshingViews, setRefreshingViews] = useState(false);
@@ -1315,24 +1276,6 @@ export default function CampaignDetailPage() {
       });
     }
   };
-
-  const sortedVideos = useMemo(() => {
-    // "Newest" / "Oldest" use MAX(posts[].postedAt) so a matched group whose
-    // latest cross-platform appearance is more recent ranks higher — see
-    // lib/matching/sort.ts for the full sort-key rationale and tiebreaker.
-    if (videosSortBy === "newest") {
-      return sortVideosByMostRecentMatch(campaignVideos);
-    }
-    if (videosSortBy === "oldest") {
-      // Explicit ascending sort — NOT `...newest().reverse()` because reverse
-      // flips the id tiebreaker direction, which makes cards with identical
-      // postedAt swap places when toggling Newest ↔ Oldest.
-      return sortVideosByOldestMatch(campaignVideos);
-    }
-    const key = videosSortBy === "views" ? "totalViews" : videosSortBy === "likes" ? "totalLikes" : "totalComments";
-    const sorted = [...campaignVideos].sort((a, b) => a[key] - b[key]);
-    return videosSortDir === "desc" ? sorted.reverse() : sorted;
-  }, [campaignVideos, videosSortBy, videosSortDir]);
 
   // Revenue calculations — must be before early returns to satisfy Rules of Hooks
   const payPerVideo = campaign?.paymentPerVideo ?? 0;
@@ -2745,7 +2688,12 @@ export default function CampaignDetailPage() {
         />
       )}
 
-      {/* Posted Videos */}
+      {/* Posted Videos — the section IS the video gallery + matching library
+          now: the shared ManualMatchPanel mounted INLINE against the creator
+          endpoint family. Matched groups and unmatched posts render with
+          per-platform views, canonical payout chips (click-to-edit custom
+          pay), Mark Irrelevant, and a views/recency sort — no more separate
+          card list + "Match Videos" slideout. */}
       <div>
         <button
           onClick={() => setVideosOpen(!videosOpen)}
@@ -2754,13 +2702,6 @@ export default function CampaignDetailPage() {
           <ChevronDown className={`w-5 h-5 text-themed-dim transition-transform ${videosOpen ? "" : "-rotate-90"}`} />
           <h2 className="text-xl font-bold text-themed flex-1 text-left">Posted Videos</h2>
           <span className="text-xs text-themed-dim">{campaignVideos.length} video{campaignVideos.length !== 1 ? "s" : ""}</span>
-        </button>
-        <button
-          onClick={(e) => { e.stopPropagation(); setMatchPanelOpen(true); }}
-          className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-white/10 text-themed-dim hover:text-themed hover:border-white/20 transition-colors mb-5"
-        >
-          <Link2 className="w-3.5 h-3.5" />
-          Match Videos
         </button>
 
         <AnimatePresence initial={false}>
@@ -2771,20 +2712,7 @@ export default function CampaignDetailPage() {
               exit={{ opacity: 0, height: 0 }}
               className="overflow-hidden"
             >
-              <div className="flex items-center justify-between gap-3 mb-4 flex-wrap">
-                <div className="flex items-center gap-2">
-                  <select
-                    value={videosSortBy}
-                    onChange={(e) => { setVideosSortBy(e.target.value as "views" | "likes" | "comments" | "newest" | "oldest"); setVideosPage(1); }}
-                    className="text-xs bg-white dark:bg-white/10 border border-themed rounded-lg px-3 py-2 text-themed font-medium focus:outline-none focus:border-blue-500/50 cursor-pointer"
-                  >
-                    <option value="newest">Newest First</option>
-                    <option value="oldest">Oldest First</option>
-                    <option value="views">Most Views</option>
-                    <option value="likes">Most Likes</option>
-                    <option value="comments">Most Comments</option>
-                  </select>
-                </div>
+              <div className="flex items-center justify-end gap-3 mb-4 flex-wrap">
                 <button
                   onClick={handleRefreshViews}
                   disabled={refreshingViews || (!refreshIsAdmin && refreshesRemaining <= 0)}
@@ -2805,150 +2733,20 @@ export default function CampaignDetailPage() {
                 </button>
               </div>
 
-              <div className="space-y-3">
-                {campaignVideos.length === 0 ? (
-                  <div className="py-16 text-center text-themed-dim border border-dashed border-themed rounded-2xl glass-panel">
-                    <VideoIcon className="w-10 h-10 mx-auto mb-3 text-themed-dim" />
-                    <p>No posted videos yet.</p>
-                    <p className="text-xs text-themed-dim mt-1">
-                      Click &quot;Sync &amp; Refresh&quot; to pull videos from your connected accounts.
-                    </p>
-                  </div>
-                ) : (
-                  sortedVideos
-                    .slice((videosPage - 1) * 5, videosPage * 5)
-                    .map((video, i) => {
-                    return (
-                      <motion.div
-                        key={video.id}
-                        initial={{ opacity: 0, x: -10 }}
-                        animate={{ opacity: 1, x: 0 }}
-                        transition={{ delay: i * 0.04 }}
-                      >
-                        <div
-                          onClick={() => router.push(`/campaigns/${id}/videos/${video.id}`)}
-                          className="flex gap-4 p-4 rounded-xl bg-black/5 dark:bg-white/5 border border-black/8 dark:border-white/8 hover:border-blue-600/30 dark:hover:border-blue-600/30 transition-colors cursor-pointer"
-                        >
-                          {video.mediaUrl ? (
-                            <div className="shrink-0 w-16 h-28 rounded-lg overflow-hidden bg-black/10 dark:bg-white/5">
-                              <img
-                                src={video.mediaUrl}
-                                alt={video.caption || "Video"}
-                                className="w-full h-full object-cover"
-                              />
-                            </div>
-                          ) : (
-                            <div className="shrink-0 w-16 h-28 rounded-lg surface-secondary border border-themed flex items-center justify-center">
-                              <VideoIcon className="w-5 h-5 text-blue-500/70" />
-                            </div>
-                          )}
-
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-start justify-between gap-3 mb-3">
-                              <p className="text-themed text-sm leading-relaxed line-clamp-2">
-                                {video.caption || <span className="text-themed-dim italic">No caption</span>}
-                              </p>
-                              {video.posts.length > 1 && (
-                                <Badge variant="default">
-                                  <Link2 className="w-3 h-3 mr-1" />
-                                  Matched
-                                </Badge>
-                              )}
-                            </div>
-
-                            <div className="flex items-center gap-4 flex-wrap">
-                              {/* Per-platform stats — driven by the video's
-                                  actual members (Instagram / TikTok / YouTube),
-                                  never a hardcoded 2-platform list. */}
-                              {video.posts.map((post) => (
-                                <div
-                                  key={post.id}
-                                  className="flex items-center gap-1 text-xs text-themed-muted"
-                                >
-                                  <VideoPostPlatformIcon
-                                    platform={post.platform}
-                                    className="w-3.5 h-3.5"
-                                  />
-                                  <span>@{post.username}</span>
-                                  <span className="text-themed-dim ml-1 flex items-center gap-0.5">
-                                    <Eye className="w-3 h-3" />{formatCount(post.viewCount)}
-                                  </span>
-                                </div>
-                              ))}
-                              {video.totalViews > 0 && (
-                                <div className="flex items-center gap-1 text-xs text-emerald-400/80 ml-auto">
-                                  <TrendingUp className="w-3.5 h-3.5" />
-                                  <span>{formatCount(video.totalViews)} total views</span>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      </motion.div>
-                    );
-                  })
-                )}
-              </div>
-
-              {/* Page selector */}
-              {campaignVideos.length > 5 && (
-                <div className="flex items-center justify-center gap-2 mt-4">
-                  <button
-                    onClick={() => setVideosPage((p) => Math.max(1, p - 1))}
-                    disabled={videosPage === 1}
-                    className="px-2.5 py-1 text-xs rounded-lg border border-themed text-themed-muted hover:text-themed disabled:opacity-30 disabled:pointer-events-none transition-colors"
-                  >
-                    Prev
-                  </button>
-                  {(() => {
-                    const totalPages = Math.ceil(campaignVideos.length / 5);
-                    const MAX_VISIBLE = 10;
-                    let start = Math.max(1, videosPage - Math.floor(MAX_VISIBLE / 2));
-                    let end = start + MAX_VISIBLE - 1;
-                    if (end > totalPages) {
-                      end = totalPages;
-                      start = Math.max(1, end - MAX_VISIBLE + 1);
-                    }
-                    const pages = Array.from({ length: end - start + 1 }, (_, i) => start + i);
-                    return (
-                      <>
-                        {start > 1 && (
-                          <>
-                            <button onClick={() => setVideosPage(1)} className="w-7 h-7 text-xs rounded-lg border border-themed text-themed-muted hover:text-themed transition-colors">1</button>
-                            {start > 2 && <span className="text-xs text-themed-dim px-0.5">…</span>}
-                          </>
-                        )}
-                        {pages.map((page) => (
-                          <button
-                            key={page}
-                            onClick={() => setVideosPage(page)}
-                            className={`w-7 h-7 text-xs rounded-lg border transition-colors ${
-                              videosPage === page
-                                ? "border-blue-500 bg-blue-500/20 text-blue-400 font-medium"
-                                : "border-themed text-themed-muted hover:text-themed"
-                            }`}
-                          >
-                            {page}
-                          </button>
-                        ))}
-                        {end < totalPages && (
-                          <>
-                            {end < totalPages - 1 && <span className="text-xs text-themed-dim px-0.5">…</span>}
-                            <button onClick={() => setVideosPage(totalPages)} className="w-7 h-7 text-xs rounded-lg border border-themed text-themed-muted hover:text-themed transition-colors">{totalPages}</button>
-                          </>
-                        )}
-                      </>
-                    );
-                  })()}
-                  <button
-                    onClick={() => setVideosPage((p) => Math.min(Math.ceil(campaignVideos.length / 5), p + 1))}
-                    disabled={videosPage === Math.ceil(campaignVideos.length / 5)}
-                    className="px-2.5 py-1 text-xs rounded-lg border border-themed text-themed-muted hover:text-themed disabled:opacity-30 disabled:pointer-events-none transition-colors"
-                  >
-                    Next
-                  </button>
-                </div>
-              )}
+              {/* The inline gallery + matching library. `open` stays true —
+                  the section's chevron collapse unmounts this whole block,
+                  and a remount refetches (same as reopening the old panel). */}
+              <ManualMatchPanel
+                open
+                variant="inline"
+                endpoints={creatorMatchPanelEndpoints(id)}
+                creatorIrrelevantUrl={(postId) =>
+                  `/api/posts/${encodeURIComponent(postId)}/irrelevant`
+                }
+                onClose={() => {}}
+                onMatched={() => fetchCampaign()}
+                onChanged={() => fetchCampaign()}
+              />
             </motion.div>
           )}
         </AnimatePresence>
@@ -2989,21 +2787,6 @@ export default function CampaignDetailPage() {
         </div>
       )}
 
-
-      <ManualMatchPanel
-        open={matchPanelOpen}
-        endpoints={creatorMatchPanelEndpoints(id)}
-        onClose={() => setMatchPanelOpen(false)}
-        onMatched={() => {
-          setMatchPanelOpen(false);
-          fetchCampaign();
-        }}
-        onChanged={() => {
-          // Unmatch — refresh campaign data but keep the panel open so the
-          // user can unmatch several groups in one session.
-          fetchCampaign();
-        }}
-      />
 
       {/* Warmed-up-account warning — shown before every IG/TikTok/YouTube
           connect-initiation (per-platform Connect + per-account Reconnect). */}

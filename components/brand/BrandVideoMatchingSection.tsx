@@ -77,6 +77,16 @@ export function brandMatchPanelEndpoints(
         ? `?start=${encodeURIComponent(window.start)}&end=${encodeURIComponent(window.end)}`
         : ""
     }`,
+    // Click-to-edit pay pill — the SAME override route the Video Ledger's
+    // click-to-edit uses (guarded brand authz, group-propagated server-side;
+    // any member post id addresses the whole group).
+    overrideRequest: ({ postId }, override) =>
+      postId
+        ? {
+            url: `/api/brand/posts/${encodeURIComponent(postId)}/override`,
+            body: { override },
+          }
+        : null,
   };
 }
 
