@@ -3148,10 +3148,22 @@ async function fillPlannedSlot(args: {
       // Release the claim untouched so the new-row path runs and its existing
       // empty-targets cleanup deletes the Video (clearing the dedup marker for
       // a retry once the folder's platform defaults are configured).
-      await prisma.scheduledPost.updateMany({
+      const released = await prisma.scheduledPost.updateMany({
         where: { id: claimed.id, videoId: args.videoId },
         data: { videoId: null, filledFromDriveAt: null },
       });
+      if (released.count !== 1) {
+        // The row no longer holds our video (external mutation mid-flight) —
+        // the video's linkage is unknown, so the new-row fallback must NOT
+        // run: its empty-target cleanup deletes the Video, and the
+        // post→video cascade would take down whichever planned row still
+        // references it (Bugbot, PR #338). Throw instead: the rollback below
+        // no-ops on the same count-0 guard and the per-file catch skips the
+        // file, leaving the import marker for the next sweep to re-evaluate.
+        throw new Error(
+          `release of planned row ${claimed.id} matched ${released.count} row(s) — skipping the new-row fallback to protect the video linkage`,
+        );
+      }
       return null;
     }
 

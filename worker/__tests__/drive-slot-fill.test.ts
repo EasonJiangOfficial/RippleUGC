@@ -160,6 +160,8 @@ interface TargetSeed {
  * may also mutate the db first to simulate a concurrent writer.
  */
 interface FillFaults {
+  /** Before the no-publishable-targets claim RELEASE (abandon path). */
+  release?: (ctx: FillContext) => void;
   /** Before the planned-row update (caption/status/schedule write). */
   rowUpdate?: (ctx: FillContext) => void;
   /** Before the target align/create step. */
@@ -302,11 +304,20 @@ async function fillPlannedSlot(
   try {
     if (!hasOwnTargets && ctx.targetSeeds.length === 0) {
       // Release the claim so the new-row path handles cleanup.
+      ctx.faults.release?.(ctx);
       const row = ctx.db.posts.find((p) => p.id === claimed.id)!;
-      if (row.videoId === videoId) {
-        row.videoId = null;
-        row.filledFromDriveAt = null;
+      if (row.videoId !== videoId) {
+        // Mirror worker/index.ts: a zero-count release means the row no
+        // longer holds our video — the new-row fallback (whose empty-target
+        // cleanup deletes the Video, cascading onto whichever row now
+        // references it) must NOT run. Throw → rollback no-ops on the same
+        // guard → the per-file catch skips the file (Bugbot, PR #338).
+        throw new Error(
+          "release matched no row — skipping the new-row fallback",
+        );
       }
+      row.videoId = null;
+      row.filledFromDriveAt = null;
       return null;
     }
 
@@ -1029,5 +1040,48 @@ describe("post-claim failure rolls the fill back (row claimable, file retried)",
     expect((await sweepFile(ctx, "drive-B", "Video B.mp4")).kind).toBe("filled");
     expect(rowA.videoId).toBeNull();
     expect(rowB.videoId).not.toBeNull();
+  });
+});
+
+// ─── Zero-count release on the abandon path (Bugbot, PR #338 round 2) ───────
+
+describe("abandon-path release is count-guarded", () => {
+  it("a zero-count release throws instead of falling through to the new-row fallback", async () => {
+    const ctx = makeContext({ targetSeeds: [] });
+    const row = addPlannedRow(ctx.db, { description: "Video A" });
+    ctx.db.videos.push({
+      id: "vid-1",
+      driveFileId: "drive-file-1",
+      storagePath: "videos/vid-1.mp4",
+    });
+    ctx.db.storageObjects.add("videos/vid-1.mp4");
+    // External writer re-points the row's video between our claim and the
+    // release — the release's count-0 must abort the flow, because the
+    // new-row fallback's empty-target cleanup would delete the Video and
+    // cascade onto whichever planned row now references it.
+    ctx.faults.release = (c) => {
+      const r = c.db.posts.find((p) => p.id === row.id)!;
+      r.videoId = "vid-external";
+    };
+
+    await expect(
+      fillPlannedSlot(ctx, "vid-1", "Video A.mp4"),
+    ).rejects.toThrow(/release matched no row/);
+
+    // The video + import marker + storage survive for the next sweep, the
+    // planned row still exists, and the external state was never clobbered.
+    expect(ctx.db.videos.some((v) => v.id === "vid-1")).toBe(true);
+    expect(ctx.db.storageObjects.has("videos/vid-1.mp4")).toBe(true);
+    expect(ctx.db.posts.some((p) => p.id === row.id)).toBe(true);
+    expect(row.videoId).toBe("vid-external");
+  });
+
+  it("a clean release (count 1) still returns null for the new-row fallback", async () => {
+    const ctx = makeContext({ targetSeeds: [] });
+    const row = addPlannedRow(ctx.db, { description: "Video A" });
+    const result = await fillPlannedSlot(ctx, "vid-1", "Video A.mp4");
+    expect(result).toBeNull();
+    expect(row.videoId).toBeNull();
+    expect(row.filledFromDriveAt).toBeNull();
   });
 });
