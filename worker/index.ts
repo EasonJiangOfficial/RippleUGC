@@ -27,6 +27,8 @@ import {
   resolveFillCaption,
   resolveFillHashtags,
   resolveFillSchedule,
+  rollbackSlotClaimArgs,
+  type SlotCandidate,
   type SlotFillStore,
 } from "@/lib/drive/slot-fill";
 import { isVideoFile } from "@/lib/drive/video-file";
@@ -2820,6 +2822,7 @@ async function processDriveWatchFolder(
       const filled = await fillPlannedSlot({
         folder,
         videoId: video.id,
+        storagePath,
         fileName: file.name,
         filenameCaption: filenameWithoutExt,
         needsApproval,
@@ -3073,6 +3076,7 @@ const driveSlotFillStore: SlotFillStore = {
         targets: { select: { id: true } },
       },
       take: args.take,
+      skip: args.skip,
     }),
   claimSlot: (args) => prisma.scheduledPost.updateMany(args),
 };
@@ -3099,6 +3103,8 @@ const driveSlotFillStore: SlotFillStore = {
 async function fillPlannedSlot(args: {
   folder: DriveWatchFolderWithRelations;
   videoId: string;
+  /** Storage path of the just-uploaded video (freed if the fill rolls back). */
+  storagePath: string;
   /** Raw Drive file name (with extension) — the matching key. */
   fileName: string;
   filenameCaption: string;
@@ -3128,92 +3134,189 @@ async function fillPlannedSlot(args: {
   if (!claimed) return null;
 
   const hasOwnTargets = claimed.targets.length > 0;
-  if (!hasOwnTargets && args.targetSeeds.length === 0) {
-    // Neither the row nor the folder config yields a publishable target.
-    // Release the claim untouched so the new-row path runs and its existing
-    // empty-targets cleanup deletes the Video (clearing the dedup marker for
-    // a retry once the folder's platform defaults are configured).
-    await prisma.scheduledPost.updateMany({
-      where: { id: claimed.id, videoId: args.videoId },
-      data: { videoId: null, filledFromDriveAt: null },
-    });
-    return null;
-  }
 
-  // Keep the row's planned time when still in the future; a just-passed time
-  // (inside the grace window) moves to the Drive scheduler's next slot.
-  let scheduledAt = claimed.scheduledAt;
-  let moved = false;
-  if (resolveFillSchedule(claimed.scheduledAt, args.now) === "move") {
-    const next = getNextScheduleTime(
-      folder.customTimes,
-      folder.scheduleInterval,
-      folder.scheduleStartTime,
-      args.lastScheduledAt,
-      folder.campaign.dailyVideos,
-      args.scheduledTodayCount,
-      folder.timezone,
-      args.now,
-      args.occupiedSlotKeys,
-    );
-    if (next) {
-      scheduledAt = next;
-      moved = true;
-    } else {
-      // Effectively unreachable (see getNextScheduleTime); keep the row's
-      // own time rather than dropping the fill — the publish job then runs
-      // as soon as the queue picks it up.
-      console.warn(
-        `${label} Could not compute a new slot time for just-passed planned slot ${claimed.id} — keeping its original time`,
-      );
+  // EVERYTHING after the claim is compensated: the claim already persisted
+  // videoId + filledFromDriveAt, and the video row carries the driveFileId
+  // import marker — if any later step throws and we just bailed, the row
+  // would sit filled-but-undispatched forever while the Drive file is
+  // treated as imported and never retried. On ANY post-claim failure, roll
+  // back to the pre-claim state and rethrow (the per-file catch in
+  // processDriveWatchFolder keeps the sweep fail-soft).
+  try {
+    if (!hasOwnTargets && args.targetSeeds.length === 0) {
+      // Neither the row nor the folder config yields a publishable target.
+      // Release the claim untouched so the new-row path runs and its existing
+      // empty-targets cleanup deletes the Video (clearing the dedup marker for
+      // a retry once the folder's platform defaults are configured).
+      await prisma.scheduledPost.updateMany({
+        where: { id: claimed.id, videoId: args.videoId },
+        data: { videoId: null, filledFromDriveAt: null },
+      });
+      return null;
     }
-  }
 
-  const updated = await prisma.scheduledPost.update({
-    where: { id: claimed.id },
-    data: {
-      // Row caption wins; Drive filename only fills an empty caption.
-      description: resolveFillCaption(claimed.description, args.filenameCaption),
-      // Row hashtags win; campaign defaults are the fallback (new-row parity).
-      hashtags: resolveFillHashtags(
-        claimed.hashtags,
-        folder.campaign.defaultHashtags,
+    // Keep the row's planned time when still in the future; a just-passed time
+    // (inside the grace window) moves to the Drive scheduler's next slot.
+    let scheduledAt = claimed.scheduledAt;
+    let moved = false;
+    if (resolveFillSchedule(claimed.scheduledAt, args.now) === "move") {
+      const next = getNextScheduleTime(
+        folder.customTimes,
+        folder.scheduleInterval,
+        folder.scheduleStartTime,
+        args.lastScheduledAt,
+        folder.campaign.dailyVideos,
+        args.scheduledTodayCount,
+        folder.timezone,
+        args.now,
+        args.occupiedSlotKeys,
+      );
+      if (next) {
+        scheduledAt = next;
+        moved = true;
+      } else {
+        // Effectively unreachable (see getNextScheduleTime); keep the row's
+        // own time rather than dropping the fill — the publish job then runs
+        // as soon as the queue picks it up.
+        console.warn(
+          `${label} Could not compute a new slot time for just-passed planned slot ${claimed.id} — keeping its original time`,
+        );
+      }
+    }
+
+    const updated = await prisma.scheduledPost.update({
+      where: { id: claimed.id },
+      data: {
+        // Row caption wins; Drive filename only fills an empty caption.
+        description: resolveFillCaption(claimed.description, args.filenameCaption),
+        // Row hashtags win; campaign defaults are the fallback (new-row parity).
+        hashtags: resolveFillHashtags(
+          claimed.hashtags,
+          folder.campaign.defaultHashtags,
+        ),
+        status: args.status,
+        ...(moved ? { scheduledAt } : {}),
+      },
+    });
+
+    if (hasOwnTargets) {
+      // The row's own targets win — just align their status with the fill so
+      // the publish worker's per-target claim sees a consistent state.
+      await prisma.postTarget.updateMany({
+        where: { scheduledPostId: claimed.id },
+        data: { status: args.status },
+      });
+    } else {
+      await prisma.postTarget.createMany({
+        data: args.targetSeeds.map((seed) => ({
+          ...seed,
+          scheduledPostId: claimed.id,
+        })),
+      });
+    }
+
+    await dispatchDriveImportedPost({
+      post: updated,
+      folder,
+      needsApproval: args.needsApproval,
+      scheduleTime: scheduledAt,
+      label,
+    });
+
+    return {
+      postId: claimed.id,
+      scheduledAt,
+      moved,
+      previousScheduledAt: claimed.scheduledAt,
+    };
+  } catch (err) {
+    console.error(
+      `${label} Slot fill for planned row ${claimed.id} failed AFTER the claim (file "${args.fileName}") — rolling back so the row stays claimable and the Drive file is retried:`,
+      err,
+    );
+    await rollbackDriveSlotFill({
+      claimed,
+      videoId: args.videoId,
+      storagePath: args.storagePath,
+      hasOwnTargets,
+      label,
+    });
+    // Rethrow (NOT return null): the video row is gone after the rollback,
+    // so falling through to the new-row path would create a post pointing at
+    // a deleted video. The per-file catch logs and moves on to the next file.
+    throw err;
+  }
+}
+
+/**
+ * Compensating rollback for a slot fill that failed after the atomic claim.
+ *
+ *   1. Atomically restore the planned row to its pre-claim snapshot
+ *      (rollbackSlotClaimArgs), guarded on `videoId = ours` so a row that was
+ *      legitimately mutated underneath us is NEVER clobbered (count 0 → leave
+ *      everything alone and log).
+ *   2. Put the row's targets back: seeds we created are deleted; the row's
+ *      own targets return to SCHEDULED (the only status an open planned row's
+ *      targets can hold — user writes are restricted to SCHEDULED, and the
+ *      fill is what moved them).
+ *   3. Clear the import marker so the next 2-min sweep retries the file:
+ *      free the just-uploaded storage object, then delete the Video row
+ *      (which carries the driveFileId dedup marker). This runs ONLY after the
+ *      row release succeeded — Video deletion cascades onto ScheduledPost
+ *      rows that still reference it, so deleting first could destroy the
+ *      planner row.
+ *
+ * Never throws: a rollback failure is logged loudly (the row/file then need
+ * manual attention) but must not mask the original error or kill the sweep.
+ */
+async function rollbackDriveSlotFill(args: {
+  claimed: SlotCandidate;
+  videoId: string;
+  storagePath: string;
+  hasOwnTargets: boolean;
+  label: string;
+}): Promise<void> {
+  const { claimed, label } = args;
+  try {
+    const released = await prisma.scheduledPost.updateMany(
+      rollbackSlotClaimArgs({ slot: claimed, videoId: args.videoId }),
+    );
+    if (released.count !== 1) {
+      console.error(
+        `${label} Slot-fill rollback for planned row ${claimed.id} matched no row — it no longer holds video ${args.videoId} (concurrent mutation). Leaving the row, targets and import marker untouched.`,
+      );
+      return;
+    }
+
+    if (args.hasOwnTargets) {
+      await prisma.postTarget.updateMany({
+        where: { scheduledPostId: claimed.id },
+        data: { status: "SCHEDULED" },
+      });
+    } else {
+      await prisma.postTarget.deleteMany({
+        where: { scheduledPostId: claimed.id },
+      });
+    }
+
+    // Marker clear AFTER the row release (cascade safety — see doc above).
+    await deleteStorageObject(args.storagePath).catch((e) =>
+      console.warn(
+        `${label} Rollback could not delete storage object ${args.storagePath} (continuing):`,
+        e,
       ),
-      status: args.status,
-      ...(moved ? { scheduledAt } : {}),
-    },
-  });
+    );
+    await prisma.video.delete({ where: { id: args.videoId } });
 
-  if (hasOwnTargets) {
-    // The row's own targets win — just align their status with the fill so
-    // the publish worker's per-target claim sees a consistent state.
-    await prisma.postTarget.updateMany({
-      where: { scheduledPostId: claimed.id },
-      data: { status: args.status },
-    });
-  } else {
-    await prisma.postTarget.createMany({
-      data: args.targetSeeds.map((seed) => ({
-        ...seed,
-        scheduledPostId: claimed.id,
-      })),
-    });
+    console.warn(
+      `${label} ROLLED BACK slot fill on planned row ${claimed.id}: row is claimable again and the Drive file's import marker was cleared — it will be retried next sweep.`,
+    );
+  } catch (rollbackErr) {
+    console.error(
+      `${label} Slot-fill ROLLBACK FAILED for planned row ${claimed.id} / video ${args.videoId} — the row or import marker may need manual attention (the Drive file will NOT retry automatically):`,
+      rollbackErr,
+    );
   }
-
-  await dispatchDriveImportedPost({
-    post: updated,
-    folder,
-    needsApproval: args.needsApproval,
-    scheduleTime: scheduledAt,
-    label,
-  });
-
-  return {
-    postId: claimed.id,
-    scheduledAt,
-    moved,
-    previousScheduledAt: claimed.scheduledAt,
-  };
 }
 
 /**

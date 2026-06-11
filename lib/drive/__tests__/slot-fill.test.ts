@@ -9,13 +9,15 @@
  * atomic videoId:null claim guard are all exercised by the same code paths
  * the worker runs against prisma.
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import {
   FILL_GRACE_MS,
   FILL_CANDIDATE_TAKE,
+  FILL_CANDIDATE_MAX,
   PLANNABLE_FILL_STATUSES,
   openSlotQueryArgs,
   claimSlotUpdateArgs,
+  rollbackSlotClaimArgs,
   normalizeForSlotMatch,
   matchSlotsToFileTitle,
   claimMatchingOpenSlot,
@@ -88,7 +90,7 @@ function makeStore(posts: FakePost[]): SlotFillStore & { posts: FakePost[] } {
             a.scheduledAt.getTime() - b.scheduledAt.getTime() ||
             a.createdAt.getTime() - b.createdAt.getTime(),
         )
-        .slice(0, args.take)
+        .slice(args.skip, args.skip + args.take)
         .map((p) => ({
           id: p.id,
           description: p.description,
@@ -176,6 +178,15 @@ describe("openSlotQueryArgs", () => {
     ).toBe(3);
   });
 
+  it("pages via skip (default 0)", () => {
+    const args = openSlotQueryArgs({ campaignId: "c", userId: "u", now: NOW });
+    expect(args.skip).toBe(0);
+    expect(
+      openSlotQueryArgs({ campaignId: "c", userId: "u", now: NOW, skip: 100 })
+        .skip,
+    ).toBe(100);
+  });
+
   it("selects the fields the fill needs (caption/hashtags/time/targets)", () => {
     const args = openSlotQueryArgs({ campaignId: "c", userId: "u", now: NOW });
     expect(args.select).toEqual({
@@ -211,6 +222,43 @@ describe("claimSlotUpdateArgs", () => {
       claimedAt: NOW,
     });
     expect(args.data).toEqual({ videoId: "v1", filledFromDriveAt: NOW });
+  });
+});
+
+// ─── Rollback arg builder ────────────────────────────────────────────────────
+
+describe("rollbackSlotClaimArgs (compensate a failed fill)", () => {
+  const snapshot = candidate({
+    id: "p1",
+    description: "Planned Hook",
+    hashtags: "#mine",
+    scheduledAt: new Date(NOW.getTime() + 3 * HOUR),
+  });
+
+  it("guards on the row still holding OUR video (never clobbers a concurrent mutation)", () => {
+    const args = rollbackSlotClaimArgs({ slot: snapshot, videoId: "vid-9" });
+    expect(args.where).toEqual({ id: "p1", videoId: "vid-9" });
+  });
+
+  it("restores the full pre-claim snapshot and re-opens the row", () => {
+    const args = rollbackSlotClaimArgs({ slot: snapshot, videoId: "vid-9" });
+    expect(args.data).toEqual({
+      videoId: null,
+      filledFromDriveAt: null,
+      description: "Planned Hook",
+      hashtags: "#mine",
+      status: "SCHEDULED",
+      scheduledAt: snapshot.scheduledAt,
+      publishJobId: null,
+    });
+  });
+
+  it("restores null hashtags as null (not the campaign fallback the fill wrote)", () => {
+    const args = rollbackSlotClaimArgs({
+      slot: candidate({ hashtags: null }),
+      videoId: "vid-9",
+    });
+    expect(args.data.hashtags).toBeNull();
   });
 });
 
@@ -601,6 +649,178 @@ describe("claimMatchingOpenSlot — batch behavior", () => {
     );
     expect(first?.id).toBe("dup-early");
     expect(second?.id).toBe("dup-late");
+  });
+});
+
+// ─── Pagination (the scan covers ALL open slots, not just the first page) ────
+
+describe("claimMatchingOpenSlot — pagination across the full candidate set", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** n filler rows with unrelated captions, earliest-first. */
+  function fillers(n: number): ReturnType<typeof makePost>[] {
+    return Array.from({ length: n }, (_, i) =>
+      makePost({
+        id: `filler-${i}`,
+        description: `Unrelated filler caption ${i}`,
+        scheduledAt: new Date(NOW.getTime() + (i + 1) * 60_000),
+      }),
+    );
+  }
+
+  it(`finds and claims an exact match BEYOND the first page (position > ${FILL_CANDIDATE_TAKE})`, async () => {
+    const beyond = makePost({
+      id: "beyond-page-one",
+      description: "Launch day vibes",
+      // Later than every filler → sorts past the first 50-row page.
+      scheduledAt: new Date(NOW.getTime() + 10 * 24 * HOUR),
+    });
+    const store = makeStore([...fillers(FILL_CANDIDATE_TAKE + 4), beyond]);
+    const claimed = await claimMatchingOpenSlot(
+      store,
+      claimInput("Launch day vibes.mp4"),
+    );
+    expect(claimed?.id).toBe("beyond-page-one");
+    expect(
+      store.posts.find((p) => p.id === "beyond-page-one")?.videoId,
+    ).toBe("vid-1");
+  });
+
+  it("finds a single PREFIX match beyond the first page", async () => {
+    const beyond = makePost({
+      id: "prefix-beyond",
+      description: "Launch day vibes #fyp #ugc",
+      scheduledAt: new Date(NOW.getTime() + 10 * 24 * HOUR),
+    });
+    const store = makeStore([...fillers(FILL_CANDIDATE_TAKE + 4), beyond]);
+    const claimed = await claimMatchingOpenSlot(
+      store,
+      claimInput("Launch day vibes.mp4"),
+    );
+    expect(claimed?.id).toBe("prefix-beyond");
+  });
+
+  it("prefix candidates split ACROSS page boundaries are ambiguous together (no fill)", async () => {
+    // One prefix candidate inside page one, the other past it. Per-page
+    // matching would see each page's candidate as "exactly one" and guess;
+    // the global pass must call it ambiguous and fill nothing.
+    const inPageOne = makePost({
+      id: "prefix-in-page-one",
+      description: "Launch day vibes #fyp",
+      scheduledAt: new Date(NOW.getTime() + 30_000),
+    });
+    const beyond = makePost({
+      id: "prefix-beyond",
+      description: "Launch day vibes part two",
+      scheduledAt: new Date(NOW.getTime() + 10 * 24 * HOUR),
+    });
+    const store = makeStore([
+      inPageOne,
+      ...fillers(FILL_CANDIDATE_TAKE + 4),
+      beyond,
+    ]);
+    expect(
+      await claimMatchingOpenSlot(store, claimInput("Launch day vibes.mp4")),
+    ).toBeNull();
+    expect(store.posts.every((p) => p.videoId === null)).toBe(true);
+  });
+
+  it("a race loser walks exact duplicates ACROSS pages", async () => {
+    const posts = [
+      makePost({
+        id: "dup-page-one",
+        description: "Launch day vibes",
+        scheduledAt: new Date(NOW.getTime() + 30_000),
+      }),
+      ...fillers(FILL_CANDIDATE_TAKE + 4),
+      makePost({
+        id: "dup-beyond",
+        description: "Launch day vibes",
+        scheduledAt: new Date(NOW.getTime() + 10 * 24 * HOUR),
+      }),
+    ];
+    const live = makeStore(posts);
+    // Tick B pages off a STALE snapshot taken before tick A claimed — the
+    // worst-case interleave (same pattern as the single-page race tests).
+    const snapshot = makeStore(posts.map((p) => ({ ...p })));
+    await live.claimSlot(
+      claimSlotUpdateArgs({
+        slotId: "dup-page-one",
+        videoId: "vid-A",
+        claimedAt: NOW,
+      }),
+    );
+    const tickB: SlotFillStore = {
+      findOpenSlots: (args) => snapshot.findOpenSlots(args),
+      claimSlot: live.claimSlot,
+    };
+    // Both duplicates are collected (pages 1 and 2); the page-one claim
+    // loses (count 0) and the exact tier falls to the beyond-page duplicate.
+    const claimed = await claimMatchingOpenSlot(
+      tickB,
+      claimInput("Launch day vibes.mp4", "vid-B"),
+    );
+    expect(claimed?.id).toBe("dup-beyond");
+    expect(posts.find((p) => p.id === "dup-page-one")?.videoId).toBe("vid-A");
+    expect(posts.find((p) => p.id === "dup-beyond")?.videoId).toBe("vid-B");
+  });
+
+  it("honors the hard candidate bound: slots beyond it are not considered (logged)", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const beyondCap = makePost({
+      id: "beyond-cap",
+      description: "Launch day vibes",
+      scheduledAt: new Date(NOW.getTime() + 10 * 24 * HOUR),
+    });
+    const store = makeStore([...fillers(6), beyondCap]);
+    const claimed = await claimMatchingOpenSlot(store, {
+      ...claimInput("Launch day vibes.mp4"),
+      batchSize: 2,
+      maxCandidates: 4,
+    });
+    // Truncated before reaching the match → falls through to the new-row
+    // path (pre-pagination behavior), and the truncation is logged.
+    expect(claimed).toBeNull();
+    expect(beyondCap.videoId).toBeNull();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("candidate bound"),
+    );
+  });
+
+  it("still fills an in-bound match when the scan truncates", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const inBound = makePost({
+      id: "in-bound",
+      description: "Launch day vibes",
+      scheduledAt: new Date(NOW.getTime() + 1_000),
+    });
+    const store = makeStore([inBound, ...fillers(8)]);
+    const claimed = await claimMatchingOpenSlot(store, {
+      ...claimInput("Launch day vibes.mp4"),
+      batchSize: 2,
+      maxCandidates: 4,
+    });
+    expect(claimed?.id).toBe("in-bound");
+    expect(warn).toHaveBeenCalled();
+  });
+
+  it("no log and full scan when the candidates fit inside the bound", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const store = makeStore(fillers(5));
+    expect(
+      await claimMatchingOpenSlot(store, {
+        ...claimInput("Launch day vibes.mp4"),
+        batchSize: 2,
+      }),
+    ).toBeNull();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("the default bound is 1000 candidates in pages of 50", () => {
+    expect(FILL_CANDIDATE_MAX).toBe(1000);
+    expect(FILL_CANDIDATE_TAKE).toBe(50);
   });
 });
 

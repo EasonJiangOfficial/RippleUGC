@@ -52,8 +52,17 @@ export type PlannableFillStatus = (typeof PLANNABLE_FILL_STATUSES)[number];
  */
 export const FILL_GRACE_MS = 6 * 60 * 60 * 1000;
 
-/** Upper bound on open-slot candidates fetched per claim attempt. */
+/** Open-slot candidates fetched PER PAGE of the claim scan. */
 export const FILL_CANDIDATE_TAKE = 50;
+
+/**
+ * Hard upper bound on TOTAL open-slot candidates considered per claim
+ * attempt (pages of {@link FILL_CANDIDATE_TAKE} until exhausted or this cap).
+ * Keeps a pathological backlog of open planned rows from unbounding the
+ * 2-minute sweep; hitting the cap is logged and slots scheduled beyond it
+ * simply fall through to the new-row path (the pre-pagination behavior).
+ */
+export const FILL_CANDIDATE_MAX = 1000;
 
 // ─── Query / claim argument builders (pure, shape-pinned by tests) ──────────
 
@@ -64,6 +73,8 @@ export interface OpenSlotQueryInput {
   readonly now: Date;
   readonly graceMs?: number;
   readonly take?: number;
+  /** Offset for paging through the open-slot candidates (default 0). */
+  readonly skip?: number;
 }
 
 export interface OpenSlotWhere {
@@ -87,6 +98,7 @@ export interface OpenSlotQueryArgs {
     readonly targets: { readonly select: { readonly id: true } };
   };
   readonly take: number;
+  readonly skip: number;
 }
 
 /**
@@ -115,6 +127,7 @@ export function openSlotQueryArgs(input: OpenSlotQueryInput): OpenSlotQueryArgs 
       targets: { select: { id: true } },
     },
     take: input.take ?? FILL_CANDIDATE_TAKE,
+    skip: input.skip ?? 0,
   };
 }
 
@@ -154,6 +167,70 @@ export function claimSlotUpdateArgs(input: ClaimSlotInput): ClaimSlotArgs {
     data: {
       videoId: input.videoId,
       filledFromDriveAt: input.claimedAt,
+    },
+  };
+}
+
+export interface RollbackSlotClaimInput {
+  /** The claimed candidate, AS READ BEFORE the fill mutated anything. */
+  readonly slot: SlotCandidate;
+  /** The video the failed fill attached — the rollback's ownership guard. */
+  readonly videoId: string;
+}
+
+export interface RollbackSlotClaimArgs {
+  readonly where: {
+    readonly id: string;
+    /**
+     * Ownership guard: only the claim that attached THIS video may be rolled
+     * back. If the row was mutated underneath us (it no longer holds our
+     * video), updateMany matches nothing (count 0) and the caller must leave
+     * the row alone — a rollback never clobbers someone else's state.
+     */
+    readonly videoId: string;
+  };
+  readonly data: {
+    readonly videoId: null;
+    readonly filledFromDriveAt: null;
+    readonly description: string;
+    readonly hashtags: string | null;
+    readonly status: PlannableFillStatus;
+    readonly scheduledAt: Date;
+    readonly publishJobId: null;
+  };
+}
+
+/**
+ * updateMany args that COMPENSATE a failed fill: restore the planned row to
+ * its pre-claim, claimable state (videoId/filledFromDriveAt cleared; caption,
+ * hashtags, status and scheduledFor put back to the candidate snapshot).
+ *
+ *   - status is always restored to SCHEDULED — the claim guard only ever
+ *     admits SCHEDULED rows, so that IS the pre-claim status.
+ *   - publishJobId is nulled: a videoless row cannot publish, and nulling it
+ *     turns any publish job the failed dispatch may have enqueued into a
+ *     no-op (the publish worker refuses rows whose publishJobId does not
+ *     match the job — see the stale-job guard in worker/index.ts).
+ *   - Writing snapshot values for fields a partial failure never reached is
+ *     a harmless idempotent write — one atomic statement beats reconstructing
+ *     which step failed.
+ */
+export function rollbackSlotClaimArgs(
+  input: RollbackSlotClaimInput,
+): RollbackSlotClaimArgs {
+  return {
+    where: {
+      id: input.slot.id,
+      videoId: input.videoId,
+    },
+    data: {
+      videoId: null,
+      filledFromDriveAt: null,
+      description: input.slot.description,
+      hashtags: input.slot.hashtags,
+      status: "SCHEDULED",
+      scheduledAt: input.slot.scheduledAt,
+      publishJobId: null,
     },
   };
 }
@@ -254,6 +331,65 @@ export interface ClaimMatchingOpenSlotInput {
   readonly fileName: string;
   readonly now: Date;
   readonly graceMs?: number;
+  /** Page size for the candidate scan (default {@link FILL_CANDIDATE_TAKE}). */
+  readonly batchSize?: number;
+  /** Total candidate cap (default {@link FILL_CANDIDATE_MAX}). */
+  readonly maxCandidates?: number;
+}
+
+/**
+ * Page through ALL open candidate rows (scheduledAt order) and collect them
+ * into one list, bounded by `maxCandidates`.
+ *
+ * Collect-then-match (rather than match-per-page) is load-bearing for the
+ * ambiguity semantics: the prefix tier of {@link matchSlotsToFileTitle}
+ * requires EXACTLY ONE candidate across ALL open slots. Matching page by page
+ * would see "exactly one prefix candidate" inside an early page and wrongly
+ * fill it even though a second candidate exists in a later page — the
+ * documented behavior (never guess) demands uniqueness be evaluated over the
+ * full candidate set, so we gather every page first and run the matcher once.
+ *
+ * Pages are deduplicated by id: rows claimed by a concurrent tick mid-scan
+ * can shift the offset window, and a double-counted slot would fake an
+ * "ambiguous" verdict against itself. (The claim itself stays race-safe
+ * regardless — the atomic videoId:null guard decides the winner.)
+ */
+async function collectOpenSlotCandidates(
+  store: SlotFillStore,
+  input: ClaimMatchingOpenSlotInput,
+): Promise<ReadonlyArray<SlotCandidate>> {
+  const batchSize = Math.max(1, input.batchSize ?? FILL_CANDIDATE_TAKE);
+  const maxCandidates = Math.max(1, input.maxCandidates ?? FILL_CANDIDATE_MAX);
+  const collected = new Map<string, SlotCandidate>();
+  let skip = 0;
+
+  for (;;) {
+    const page = await store.findOpenSlots(
+      openSlotQueryArgs({
+        campaignId: input.campaignId,
+        userId: input.userId,
+        now: input.now,
+        graceMs: input.graceMs,
+        take: batchSize,
+        skip,
+      }),
+    );
+    for (const slot of page) {
+      if (!collected.has(slot.id)) collected.set(slot.id, slot);
+    }
+    if (page.length < batchSize) break; // candidates exhausted
+    if (collected.size >= maxCandidates) {
+      console.warn(
+        `[slot-fill] Open-slot scan hit the ${maxCandidates}-candidate bound for campaign ${input.campaignId} / user ${input.userId} — open slots scheduled beyond the bound are not considered for "${input.fileName}" (it falls through to a new row if nothing in-bound matches).`,
+      );
+      break;
+    }
+    skip += batchSize;
+  }
+
+  // Map preserves page (= chronological) order, so the exact tier's
+  // earliest-first claim walk is unchanged.
+  return [...collected.values()];
 }
 
 /**
@@ -270,19 +406,17 @@ export interface ClaimMatchingOpenSlotInput {
  *
  * Each Drive file claims at most one slot and each slot is claimed by at most
  * one file (the updateMany videoId:null guard).
+ *
+ * Candidates are paged in scheduledAt order until exhausted (bounded by
+ * `maxCandidates`, default {@link FILL_CANDIDATE_MAX}) and matched in ONE
+ * pass — see {@link collectOpenSlotCandidates} for why per-page matching
+ * would corrupt the prefix tier's global-uniqueness rule.
  */
 export async function claimMatchingOpenSlot(
   store: SlotFillStore,
   input: ClaimMatchingOpenSlotInput,
 ): Promise<SlotCandidate | null> {
-  const candidates = await store.findOpenSlots(
-    openSlotQueryArgs({
-      campaignId: input.campaignId,
-      userId: input.userId,
-      now: input.now,
-      graceMs: input.graceMs,
-    }),
-  );
+  const candidates = await collectOpenSlotCandidates(store, input);
   const match = matchSlotsToFileTitle(candidates, input.fileName);
 
   if (match.kind === "exact") {

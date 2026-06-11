@@ -11,15 +11,19 @@
  * Covers: the matching matrix at the flow level (exact, single prefix,
  * ambiguity → new row, no match → new row), caption/targets precedence,
  * approval-path parity with the new-row ingest, the just-passed-time move,
- * the released claim when nothing is publishable, and the no-slot → new-row
- * fallback.
+ * the released claim when nothing is publishable, the no-slot → new-row
+ * fallback, and the post-claim failure ROLLBACK (row restored to claimable,
+ * import marker cleared so the file retries, concurrent mutations never
+ * clobbered).
  */
 import { describe, it, expect } from "vitest";
 import {
   claimMatchingOpenSlot,
+  rollbackSlotClaimArgs,
   resolveFillCaption,
   resolveFillHashtags,
   resolveFillSchedule,
+  type SlotCandidate,
   type SlotFillStore,
   type OpenSlotQueryArgs,
   type ClaimSlotArgs,
@@ -52,13 +56,23 @@ interface DbTarget {
   status: string;
 }
 
+interface DbVideo {
+  id: string;
+  driveFileId: string;
+  storagePath: string;
+}
+
 interface Db {
   posts: DbPost[];
   targets: DbTarget[];
+  /** Video rows — `driveFileId` is the per-file import/dedup marker. */
+  videos: DbVideo[];
+  /** Uploaded storage objects (freed again when a rollback deletes a video). */
+  storageObjects: Set<string>;
 }
 
 function makeDb(): Db {
-  return { posts: [], targets: [] };
+  return { posts: [], targets: [], videos: [], storageObjects: new Set() };
 }
 
 function addPlannedRow(db: Db, overrides: Partial<DbPost> = {}): DbPost {
@@ -98,7 +112,7 @@ function storeFor(db: Db): SlotFillStore {
             a.scheduledAt.getTime() - b.scheduledAt.getTime() ||
             a.createdAt.getTime() - b.createdAt.getTime(),
         )
-        .slice(0, args.take)
+        .slice(args.skip, args.skip + args.take)
         .map((p) => ({
           id: p.id,
           description: p.description,
@@ -140,6 +154,22 @@ interface TargetSeed {
   status: "PENDING_APPROVAL" | "SCHEDULED";
 }
 
+/**
+ * Fault injection for the rollback tests: each hook runs just BEFORE its
+ * step in the fill flow (mirroring "this step threw" in the worker). A hook
+ * may also mutate the db first to simulate a concurrent writer.
+ */
+interface FillFaults {
+  /** Before the planned-row update (caption/status/schedule write). */
+  rowUpdate?: (ctx: FillContext) => void;
+  /** Before the target align/create step. */
+  targets?: (ctx: FillContext) => void;
+  /** Before the dispatch (approval notify / publish enqueue). */
+  dispatch?: (ctx: FillContext) => void;
+  /** Inside dispatch, AFTER the publish job is enqueued (reminder step). */
+  reminder?: (ctx: FillContext) => void;
+}
+
 interface FillContext {
   db: Db;
   folder: FolderConfig;
@@ -152,6 +182,7 @@ interface FillContext {
   remindersEnqueued: string[];
   approvalNotified: string[];
   approvalMode: "DISCORD" | "SLACK" | "ON_SITE";
+  faults: FillFaults;
 }
 
 function makeContext(over: Partial<FillContext> = {}): FillContext {
@@ -175,6 +206,7 @@ function makeContext(over: Partial<FillContext> = {}): FillContext {
     remindersEnqueued: [],
     approvalNotified: [],
     approvalMode: "DISCORD",
+    faults: {},
     ...over,
   };
 }
@@ -196,6 +228,7 @@ async function dispatch(
       postId: post.id,
       delayMs: Math.max(0, scheduleTime.getTime() - NOW.getTime()),
     });
+    ctx.faults.reminder?.(ctx); // enqueuePostReminder can throw (Redis)
     ctx.remindersEnqueued.push(post.id);
   }
 }
@@ -203,6 +236,47 @@ async function dispatch(
 /** The worker derives the fallback caption from the file name (no extension). */
 function captionFromFileName(fileName: string): string {
   return fileName.replace(/\.[^/.]+$/, "");
+}
+
+/**
+ * Mirror of worker/index.ts rollbackDriveSlotFill, applying the REAL
+ * rollbackSlotClaimArgs with prisma updateMany semantics (the where guard
+ * decides count 1 vs 0; count 0 → leave EVERYTHING alone).
+ */
+function rollbackFill(
+  ctx: FillContext,
+  claimed: SlotCandidate,
+  videoId: string,
+  hasOwnTargets: boolean,
+): void {
+  const args = rollbackSlotClaimArgs({ slot: claimed, videoId });
+  const row = ctx.db.posts.find((p) => p.id === args.where.id);
+  const count = row && row.videoId === args.where.videoId ? 1 : 0;
+  if (count !== 1) return; // concurrent mutation — never clobber
+
+  row!.videoId = args.data.videoId;
+  row!.filledFromDriveAt = args.data.filledFromDriveAt;
+  row!.description = args.data.description;
+  row!.hashtags = args.data.hashtags;
+  row!.status = args.data.status;
+  row!.scheduledAt = args.data.scheduledAt;
+  row!.publishJobId = args.data.publishJobId;
+
+  if (hasOwnTargets) {
+    for (const t of ctx.db.targets) {
+      if (t.scheduledPostId === claimed.id) t.status = "SCHEDULED";
+    }
+  } else {
+    ctx.db.targets = ctx.db.targets.filter(
+      (t) => t.scheduledPostId !== claimed.id,
+    );
+  }
+
+  // Clear the import marker (storage object + Video row) so the next sweep
+  // retries the Drive file. Runs only after the row release succeeded.
+  const video = ctx.db.videos.find((v) => v.id === videoId);
+  if (video) ctx.db.storageObjects.delete(video.storagePath);
+  ctx.db.videos = ctx.db.videos.filter((v) => v.id !== videoId);
 }
 
 /** Mirror of worker/index.ts fillPlannedSlot (same op order + decisions). */
@@ -225,62 +299,73 @@ async function fillPlannedSlot(
   if (!claimed) return null;
 
   const hasOwnTargets = claimed.targets.length > 0;
-  if (!hasOwnTargets && ctx.targetSeeds.length === 0) {
-    // Release the claim so the new-row path handles cleanup.
+  try {
+    if (!hasOwnTargets && ctx.targetSeeds.length === 0) {
+      // Release the claim so the new-row path handles cleanup.
+      const row = ctx.db.posts.find((p) => p.id === claimed.id)!;
+      if (row.videoId === videoId) {
+        row.videoId = null;
+        row.filledFromDriveAt = null;
+      }
+      return null;
+    }
+
+    let scheduledAt = claimed.scheduledAt;
+    let moved = false;
+    if (resolveFillSchedule(claimed.scheduledAt, NOW) === "move") {
+      const next = getNextScheduleTime(
+        ctx.folder.customTimes,
+        ctx.folder.scheduleInterval,
+        ctx.folder.scheduleStartTime,
+        ctx.lastScheduledAt,
+        ctx.folder.campaign.dailyVideos,
+        ctx.scheduledTodayCount,
+        ctx.folder.timezone,
+        NOW,
+        ctx.occupiedSlotKeys,
+      );
+      if (next) {
+        scheduledAt = next;
+        moved = true;
+      }
+    }
+
+    ctx.faults.rowUpdate?.(ctx);
     const row = ctx.db.posts.find((p) => p.id === claimed.id)!;
-    if (row.videoId === videoId) {
-      row.videoId = null;
-      row.filledFromDriveAt = null;
-    }
-    return null;
-  }
-
-  let scheduledAt = claimed.scheduledAt;
-  let moved = false;
-  if (resolveFillSchedule(claimed.scheduledAt, NOW) === "move") {
-    const next = getNextScheduleTime(
-      ctx.folder.customTimes,
-      ctx.folder.scheduleInterval,
-      ctx.folder.scheduleStartTime,
-      ctx.lastScheduledAt,
-      ctx.folder.campaign.dailyVideos,
-      ctx.scheduledTodayCount,
-      ctx.folder.timezone,
-      NOW,
-      ctx.occupiedSlotKeys,
+    row.description = resolveFillCaption(claimed.description, filenameCaption);
+    row.hashtags = resolveFillHashtags(
+      claimed.hashtags,
+      ctx.folder.campaign.defaultHashtags,
     );
-    if (next) {
-      scheduledAt = next;
-      moved = true;
+    row.status = status;
+    if (moved) row.scheduledAt = scheduledAt;
+
+    ctx.faults.targets?.(ctx);
+    if (hasOwnTargets) {
+      for (const t of ctx.db.targets) {
+        if (t.scheduledPostId === claimed.id) t.status = status;
+      }
+    } else {
+      for (const seed of ctx.targetSeeds) {
+        ctx.db.targets.push({
+          id: `t-${ctx.db.targets.length + 1}`,
+          scheduledPostId: claimed.id,
+          connectedAccountId: seed.connectedAccountId,
+          status,
+        });
+      }
     }
+
+    ctx.faults.dispatch?.(ctx);
+    await dispatch(ctx, row, scheduledAt);
+    return { postId: claimed.id, scheduledAt, moved };
+  } catch (err) {
+    // Compensating rollback, then rethrow — the per-file catch in the sweep
+    // logs and moves on (the video row is gone, so falling through to the
+    // new-row path would point a post at a deleted video).
+    rollbackFill(ctx, claimed, videoId, hasOwnTargets);
+    throw err;
   }
-
-  const row = ctx.db.posts.find((p) => p.id === claimed.id)!;
-  row.description = resolveFillCaption(claimed.description, filenameCaption);
-  row.hashtags = resolveFillHashtags(
-    claimed.hashtags,
-    ctx.folder.campaign.defaultHashtags,
-  );
-  row.status = status;
-  if (moved) row.scheduledAt = scheduledAt;
-
-  if (hasOwnTargets) {
-    for (const t of ctx.db.targets) {
-      if (t.scheduledPostId === claimed.id) t.status = status;
-    }
-  } else {
-    for (const seed of ctx.targetSeeds) {
-      ctx.db.targets.push({
-        id: `t-${ctx.db.targets.length + 1}`,
-        scheduledPostId: claimed.id,
-        connectedAccountId: seed.connectedAccountId,
-        status,
-      });
-    }
-  }
-
-  await dispatch(ctx, row, scheduledAt);
-  return { postId: claimed.id, scheduledAt, moved };
 }
 
 /** Mirror of the new-row fallback (relevant fields only). */
@@ -337,6 +422,34 @@ async function ingestFile(
   if (filled) return { kind: "filled", postId: filled.postId };
   const post = await createNewRow(ctx, videoId, fileName);
   return { kind: "new-row", postId: post.id };
+}
+
+/**
+ * Mirror of one Drive file passing through a full sweep: the driveFileId
+ * dedup check, the upload + Video-row create (the import marker), then the
+ * fill/new-row branch inside the per-file try/catch (a throw is logged and
+ * the sweep continues — here surfaced as "failed").
+ */
+async function sweepFile(
+  ctx: FillContext,
+  driveFileId: string,
+  fileName: string,
+): Promise<{ kind: "deduped" | "filled" | "new-row" | "failed"; postId?: string }> {
+  if (ctx.db.videos.some((v) => v.driveFileId === driveFileId)) {
+    return { kind: "deduped" };
+  }
+  const video: DbVideo = {
+    id: `vid-${ctx.db.videos.length + 1}-${driveFileId}`,
+    driveFileId,
+    storagePath: `user-1/${fileName}`,
+  };
+  ctx.db.storageObjects.add(video.storagePath);
+  ctx.db.videos.push(video);
+  try {
+    return await ingestFile(ctx, video.id, fileName);
+  } catch {
+    return { kind: "failed" }; // per-file catch: log + continue
+  }
 }
 
 // ─── Matching matrix at the flow level ───────────────────────────────────────
@@ -695,5 +808,226 @@ describe("no matching slot → new row (existing behavior preserved)", () => {
     const row = addPlannedRow(ctx.db, { description: "Video A" });
     await ingestFile(ctx, "vid-1", "Video A.mp4");
     expect(row.filledFromDriveAt).toEqual(NOW);
+  });
+});
+
+// ─── Post-claim failure rollback ─────────────────────────────────────────────
+
+describe("post-claim failure rolls the fill back (row claimable, file retried)", () => {
+  it("dispatch failure: the row returns to its pre-claim snapshot and the import marker clears", async () => {
+    const ctx = makeContext({
+      faults: {
+        dispatch: () => {
+          throw new Error("redis down");
+        },
+      },
+    });
+    const row = addPlannedRow(ctx.db, {
+      description: "Video A",
+      hashtags: null, // fill writes "#default" — rollback must restore null
+    });
+    const result = await sweepFile(ctx, "drive-X", "Video A.mp4");
+    expect(result.kind).toBe("failed"); // sweep stays fail-soft per file
+
+    // The row is fully claimable again — the exact pre-claim snapshot.
+    expect(row.videoId).toBeNull();
+    expect(row.filledFromDriveAt).toBeNull();
+    expect(row.status).toBe("SCHEDULED");
+    expect(row.description).toBe("Video A");
+    expect(row.hashtags).toBeNull();
+    expect(row.publishJobId).toBeNull();
+    // Seed-created targets were removed (the row had none pre-claim).
+    expect(ctx.db.targets).toHaveLength(0);
+    // Import marker cleared: video row AND storage object are gone.
+    expect(ctx.db.videos).toHaveLength(0);
+    expect(ctx.db.storageObjects.size).toBe(0);
+  });
+
+  it("the failed file is RETRIED next sweep and fills the row", async () => {
+    const ctx = makeContext({
+      faults: {
+        dispatch: () => {
+          throw new Error("transient");
+        },
+      },
+    });
+    const row = addPlannedRow(ctx.db, { description: "Video A" });
+    expect((await sweepFile(ctx, "drive-X", "Video A.mp4")).kind).toBe("failed");
+
+    ctx.faults = {}; // the outage clears before the next 2-min sweep
+    const retry = await sweepFile(ctx, "drive-X", "Video A.mp4");
+    expect(retry).toEqual({ kind: "filled", postId: row.id });
+    expect(row.videoId).not.toBeNull();
+    expect(ctx.db.videos).toHaveLength(1);
+    expect(ctx.publishEnqueued).toHaveLength(1);
+  });
+
+  it("WITHOUT a rollback the file would dedupe forever — pin that rollback prevents it", async () => {
+    const ctx = makeContext({
+      faults: {
+        dispatch: () => {
+          throw new Error("boom");
+        },
+      },
+    });
+    addPlannedRow(ctx.db, { description: "Video A" });
+    await sweepFile(ctx, "drive-X", "Video A.mp4");
+    // The marker is gone, so the next sweep does NOT short-circuit to
+    // "deduped" (which was the HIGH-severity bug: imported-but-broken).
+    ctx.faults = {};
+    expect((await sweepFile(ctx, "drive-X", "Video A.mp4")).kind).not.toBe(
+      "deduped",
+    );
+  });
+
+  it("row-update failure (earliest compensated step) also rolls back cleanly", async () => {
+    const ctx = makeContext({
+      faults: {
+        rowUpdate: () => {
+          throw new Error("db hiccup");
+        },
+      },
+    });
+    const row = addPlannedRow(ctx.db, { description: "Video A" });
+    expect((await sweepFile(ctx, "drive-X", "Video A.mp4")).kind).toBe("failed");
+    expect(row.videoId).toBeNull();
+    expect(row.status).toBe("SCHEDULED");
+    expect(ctx.db.videos).toHaveLength(0);
+  });
+
+  it("target-create failure: no seed targets are left behind", async () => {
+    const ctx = makeContext({
+      targetSeeds: [
+        { connectedAccountId: "acc-f1", status: "SCHEDULED" },
+        { connectedAccountId: "acc-f2", status: "SCHEDULED" },
+      ],
+      faults: {
+        targets: () => {
+          throw new Error("createMany failed");
+        },
+      },
+    });
+    const row = addPlannedRow(ctx.db, { description: "Video A" });
+    expect((await sweepFile(ctx, "drive-X", "Video A.mp4")).kind).toBe("failed");
+    expect(ctx.db.targets).toHaveLength(0);
+    expect(row.videoId).toBeNull();
+  });
+
+  it("a row with OWN targets gets them restored to SCHEDULED (not deleted)", async () => {
+    const ctx = makeContext({
+      needsApproval: true, // fill moves row + targets to PENDING_APPROVAL
+      faults: {
+        dispatch: () => {
+          throw new Error("notify exploded");
+        },
+      },
+    });
+    const row = addPlannedRow(ctx.db, { description: "Video A" });
+    ctx.db.targets.push({
+      id: "t-own",
+      scheduledPostId: row.id,
+      connectedAccountId: "acc-row",
+      status: "SCHEDULED",
+    });
+    expect((await sweepFile(ctx, "drive-X", "Video A.mp4")).kind).toBe("failed");
+    expect(row.status).toBe("SCHEDULED");
+    expect(ctx.db.targets).toHaveLength(1); // own target survives…
+    expect(ctx.db.targets[0].status).toBe("SCHEDULED"); // …and is re-opened
+  });
+
+  it("a moved scheduledFor is restored to the row's own planned time", async () => {
+    const plannedAt = new Date(NOW.getTime() - 2 * HOUR); // passed, in grace
+    const ctx = makeContext({
+      folder: {
+        campaignId: "camp-1",
+        userId: "user-1",
+        customTimes: JSON.stringify(["14:00", "18:00"]),
+        scheduleInterval: null,
+        scheduleStartTime: null,
+        timezone: "UTC",
+        campaign: { dailyVideos: 2, defaultHashtags: null },
+      },
+      faults: {
+        dispatch: () => {
+          throw new Error("boom");
+        },
+      },
+    });
+    const row = addPlannedRow(ctx.db, {
+      description: "Video A",
+      scheduledAt: plannedAt,
+    });
+    expect((await sweepFile(ctx, "drive-X", "Video A.mp4")).kind).toBe("failed");
+    expect(row.scheduledAt).toEqual(plannedAt); // the 14:00 move was reverted
+    expect(row.videoId).toBeNull();
+  });
+
+  it("a publish job enqueued before the failure goes stale: publishJobId is nulled", async () => {
+    const ctx = makeContext({
+      faults: {
+        reminder: () => {
+          throw new Error("reminder enqueue failed");
+        },
+      },
+    });
+    const row = addPlannedRow(ctx.db, { description: "Video A" });
+    expect((await sweepFile(ctx, "drive-X", "Video A.mp4")).kind).toBe("failed");
+    // The job reached the queue, but the rolled-back row no longer claims it
+    // — the publish worker's stale-job guard (publishJobId mismatch) makes
+    // the orphaned job a no-op when it fires.
+    expect(ctx.publishEnqueued).toHaveLength(1);
+    expect(row.publishJobId).toBeNull();
+    expect(row.videoId).toBeNull();
+  });
+
+  it("NEVER clobbers a concurrent mutation: count-0 rollback leaves everything alone", async () => {
+    const ctx = makeContext({
+      needsApproval: true, // fill status PENDING_APPROVAL ≠ restored SCHEDULED
+      faults: {
+        dispatch: (c) => {
+          // Simulate an external writer swapping the row's video between the
+          // fill's update and the failure (the ownership guard's worst case).
+          const row = c.db.posts[0];
+          row.videoId = "vid-external";
+          row.filledFromDriveAt = new Date(NOW.getTime() + 1);
+          throw new Error("boom");
+        },
+      },
+    });
+    const row = addPlannedRow(ctx.db, { description: "Video A" });
+    expect((await sweepFile(ctx, "drive-X", "Video A.mp4")).kind).toBe("failed");
+
+    // The rollback matched nothing (row no longer holds OUR video) and must
+    // not touch the row, its targets, or the import marker.
+    expect(row.videoId).toBe("vid-external");
+    expect(row.status).toBe("PENDING_APPROVAL"); // fill's write NOT reverted
+    expect(ctx.db.targets).toHaveLength(1); // seed target left in place
+    expect(ctx.db.videos).toHaveLength(1); // marker kept — no blind retry
+    expect((await sweepFile(ctx, "drive-X", "Video A.mp4")).kind).toBe(
+      "deduped",
+    );
+  });
+
+  it("one failing file never kills the sweep: later files still process", async () => {
+    let failures = 0;
+    const ctx = makeContext({
+      faults: {
+        dispatch: () => {
+          if (failures++ === 0) throw new Error("only the first file fails");
+        },
+      },
+    });
+    const rowA = addPlannedRow(ctx.db, {
+      description: "Video A",
+      scheduledAt: new Date(NOW.getTime() + 1 * HOUR),
+    });
+    const rowB = addPlannedRow(ctx.db, {
+      description: "Video B",
+      scheduledAt: new Date(NOW.getTime() + 2 * HOUR),
+    });
+    expect((await sweepFile(ctx, "drive-A", "Video A.mp4")).kind).toBe("failed");
+    expect((await sweepFile(ctx, "drive-B", "Video B.mp4")).kind).toBe("filled");
+    expect(rowA.videoId).toBeNull();
+    expect(rowB.videoId).not.toBeNull();
   });
 });
