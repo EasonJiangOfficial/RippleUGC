@@ -420,6 +420,9 @@ async function createNewRow(
     });
   }
   await dispatch(ctx, post, scheduleTime);
+  // Mirror the worker's new-row batch bookkeeping.
+  ctx.lastScheduledAt = scheduleTime;
+  ctx.occupiedSlotKeys.add(slotKey(scheduleTime));
   return post;
 }
 
@@ -430,7 +433,17 @@ async function ingestFile(
   fileName: string,
 ): Promise<{ kind: "filled" | "new-row"; postId: string }> {
   const filled = await fillPlannedSlot(ctx, videoId, fileName);
-  if (filled) return { kind: "filled", postId: filled.postId };
+  if (filled) {
+    // Mirror worker/index.ts fill bookkeeping (Bugbot, PR #338 round 3):
+    // monotonically advance the interval chain past the filled slot and
+    // mark its slot key occupied so a later file in this tick can never
+    // allocate the same time.
+    if (filled.scheduledAt.getTime() > ctx.lastScheduledAt.getTime()) {
+      ctx.lastScheduledAt = filled.scheduledAt;
+    }
+    ctx.occupiedSlotKeys.add(slotKey(filled.scheduledAt));
+    return { kind: "filled", postId: filled.postId };
+  }
   const post = await createNewRow(ctx, videoId, fileName);
   return { kind: "new-row", postId: post.id };
 }
@@ -1083,5 +1096,97 @@ describe("abandon-path release is count-guarded", () => {
     expect(result).toBeNull();
     expect(row.videoId).toBeNull();
     expect(row.filledFromDriveAt).toBeNull();
+  });
+});
+
+// ─── Same-tick schedule collisions after a fill (Bugbot, PR #338 round 3) ────
+
+describe("fill advances the interval chain for later files in the same tick", () => {
+  function intervalCtx() {
+    return makeContext({
+      folder: {
+        campaignId: "camp-1",
+        userId: "user-1",
+        customTimes: null,
+        scheduleInterval: 60, // interval mode: chain off lastScheduledAt
+        scheduleStartTime: "09:00",
+        timezone: "UTC",
+        campaign: { dailyVideos: 10, defaultHashtags: null },
+      },
+    });
+  }
+
+  it("a KEPT fill advances lastScheduledAt so the next new row never collides", async () => {
+    const ctx = intervalCtx();
+    // Tick-start state consistent with the worker's queries: the planned row
+    // (today, +2h) is included in scheduledTodayCount.
+    ctx.scheduledTodayCount = 1;
+    const keptTime = new Date(NOW.getTime() + 2 * HOUR);
+    addPlannedRow(ctx.db, { description: "Video A", scheduledAt: keptTime });
+
+    const r1 = await ingestFile(ctx, "vid-1", "Video A.mp4"); // fills, keeps time
+    const r2 = await ingestFile(ctx, "vid-2", "Unmatched.mp4"); // new row
+
+    expect(r1.kind).toBe("filled");
+    // The fill advanced the chain to the kept slot...
+    expect(ctx.lastScheduledAt.getTime()).toBeGreaterThanOrEqual(
+      keptTime.getTime(),
+    );
+    expect(r2.kind).toBe("new-row");
+    const newRow = ctx.db.posts.find((p) => p.id === r2.postId)!;
+    // ...so the new row chains AFTER it, never onto the same time.
+    expect(newRow.scheduledAt.getTime()).toBeGreaterThan(keptTime.getTime());
+  });
+
+  it("a MOVED fill never rewinds the chain below later-allocated slots", async () => {
+    const ctx = intervalCtx();
+    // Chain already advanced to NOW+5h by earlier files this tick; count 0
+    // deterministically forces the scheduler's first-post-of-day branch,
+    // which computes the moved time from NOW (not the chain) — the rewind
+    // path the monotonic guard exists for.
+    ctx.lastScheduledAt = new Date(NOW.getTime() + 5 * HOUR);
+    ctx.scheduledTodayCount = 0;
+    addPlannedRow(ctx.db, {
+      description: "Video A",
+      scheduledAt: new Date(NOW.getTime() - 1 * HOUR),
+    });
+
+    const r1 = await ingestFile(ctx, "vid-1", "Video A.mp4");
+    expect(r1.kind).toBe("filled");
+    const moved = ctx.db.posts.find((p) => p.id === r1.postId)!;
+    // The moved row landed BEFORE the chain (first-of-day branch)...
+    expect(moved.scheduledAt.getTime()).toBeLessThan(
+      NOW.getTime() + 5 * HOUR,
+    );
+    // ...but the chain never rewound (the old code set it to the moved time,
+    // re-issuing already-allocated slots to later files this tick).
+    expect(ctx.lastScheduledAt.getTime()).toBe(NOW.getTime() + 5 * HOUR);
+    // And the moved slot is marked occupied for custom-times allocation.
+    expect(ctx.occupiedSlotKeys.has(slotKey(moved.scheduledAt))).toBe(true);
+  });
+
+  it("a KEPT fill marks its slot key occupied (custom-times mode)", async () => {
+    const ctx = makeContext({
+      folder: {
+        campaignId: "camp-1",
+        userId: "user-1",
+        customTimes: JSON.stringify(["14:00", "18:00"]),
+        scheduleInterval: null,
+        scheduleStartTime: null,
+        timezone: "UTC",
+        campaign: { dailyVideos: 2, defaultHashtags: null },
+      },
+    });
+    const keptTime = new Date("2026-06-14T14:00:00.000Z");
+    addPlannedRow(ctx.db, { description: "Video A", scheduledAt: keptTime });
+
+    const r1 = await ingestFile(ctx, "vid-1", "Video A.mp4");
+    expect(r1.kind).toBe("filled");
+    expect(ctx.occupiedSlotKeys.has(slotKey(keptTime))).toBe(true);
+
+    // The next new row must take the OTHER custom slot.
+    const r2 = await ingestFile(ctx, "vid-2", "Unmatched.mp4");
+    const newRow = ctx.db.posts.find((p) => p.id === r2.postId)!;
+    expect(newRow.scheduledAt.toISOString()).toBe("2026-06-14T18:00:00.000Z");
   });
 });

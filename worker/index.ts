@@ -2838,13 +2838,21 @@ async function processDriveWatchFolder(
         console.log(
           `${label} Filled planned slot ${filled.postId} with "${file.name}" → ${filled.scheduledAt.toISOString()} (${status})`,
         );
-        if (filled.moved) {
-          // The row's just-passed time moved to the Drive scheduler's next
-          // slot — keep the batch bookkeeping consistent with the new-row
-          // path so the NEXT file in this tick allocates correctly.
+        // Batch bookkeeping for BOTH kept and moved fills (Bugbot, PR #338
+        // round 3): interval-mode allocation chains off lastScheduledAt, so
+        // a filled slot the chain hasn't passed yet must advance it or a
+        // later NEW-ROW file in this same tick computes the SAME
+        // scheduledAt as the just-filled row. Monotonic max — a moved time
+        // can land before rows allocated later in the chain, and rewinding
+        // would re-issue their slots.
+        if (filled.scheduledAt.getTime() > lastScheduledAt.getTime()) {
           lastScheduledAt = filled.scheduledAt;
+        }
+        // Custom-times mode collides via slot keys, not the chain: the
+        // filled row's slot is taken either way.
+        occupiedSlotKeys.add(slotKey(filled.scheduledAt));
+        if (filled.moved) {
           occupiedSlotKeys.delete(slotKey(filled.previousScheduledAt));
-          occupiedSlotKeys.add(slotKey(filled.scheduledAt));
           if (
             startOfDayInstant(filled.scheduledAt, tz).getTime() ===
               todayStart.getTime() &&
