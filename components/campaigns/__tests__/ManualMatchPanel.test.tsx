@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * Component tests for the shared ManualMatchPanel — pinning the brand/creator
- * "Mark Irrelevant" split:
+ * "Mark Irrelevant" split and the canonical payout display:
  *
  *  - CREATOR side (no `irrelevantUrl` prop — exactly how
  *    app/campaigns/[id]/page.tsx mounts the panel): NO Mark Irrelevant / Undo
@@ -9,6 +9,12 @@
  *    the irrelevant flag is the BRAND's lens only (the API rejects creator
  *    sessions too — see app/api/brand/posts/[id]/irrelevant tests).
  *  - BRAND side (`irrelevantUrl` provided): the control renders.
+ *  - MONEY (both sides — it is the creator's own pay): when
+ *    `endpoints.earningsUrl` loads the canonical breakdown, the panel header
+ *    shows the total payout and every group / standalone card gets a payout
+ *    chip (flagged or excluded videos show a dimmed $0.00). When the
+ *    endpoint is absent or fails, NO money UI renders and matching still
+ *    works.
  *
  * framer-motion is mocked to plain elements; useToast is mocked module-level
  * (the real one needs the app-shell provider).
@@ -152,7 +158,48 @@ function unmatchedPayload() {
   };
 }
 
-function installFetch() {
+/**
+ * The canonical earnings breakdown (lib/video-earnings payload shape) for the
+ * fixtures above: the IG+TikTok group pays $100 (incl. a $75 bonus share),
+ * the standalone IG post pays $25, and the standalone TikTok post is flagged
+ * irrelevant by the brand → $0. Total $125.
+ */
+function earningsPayload() {
+  return {
+    videos: [
+      {
+        earningId: "uv-1",
+        unifiedVideoId: "uv-1",
+        platforms: [{ postId: "pp-tt" }, { postId: "pp-ig" }],
+        excluded: false,
+        markedIrrelevant: false,
+        attributedBonus: 75,
+        attributedTotal: 100,
+      },
+      {
+        earningId: "up-ig",
+        unifiedVideoId: null,
+        platforms: [{ postId: "up-ig" }],
+        excluded: false,
+        markedIrrelevant: false,
+        attributedBonus: 0,
+        attributedTotal: 25,
+      },
+      {
+        earningId: "up-tt",
+        unifiedVideoId: null,
+        platforms: [{ postId: "up-tt" }],
+        excluded: false,
+        markedIrrelevant: true,
+        attributedBonus: 0,
+        attributedTotal: 0,
+      },
+    ],
+    totalEarnings: 125,
+  };
+}
+
+function installFetch(opts: { withEarnings?: boolean } = {}) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     const ok = (payload: unknown) =>
@@ -162,6 +209,12 @@ function installFetch() {
     }
     if (url.startsWith("/api/unified-videos?")) {
       return ok(matchedPayload());
+    }
+    if (url === `/api/campaigns/${CAMPAIGN_ID}/videos/earnings`) {
+      // Without earnings the endpoint answers like a failure (the default
+      // garbage body below also exercises the shape validation).
+      if (opts.withEarnings) return ok(earningsPayload());
+      return new Response(JSON.stringify({ error: "boom" }), { status: 500 });
     }
     return ok({ error: "unexpected" });
   });
@@ -219,5 +272,93 @@ describe("ManualMatchPanel — creator side has NO Mark Irrelevant", () => {
       expect(screen.getByText("@ig_user")).toBeInTheDocument();
     });
     expect(screen.getAllByText(/mark irrelevant/i).length).toBeGreaterThan(0);
+  });
+});
+
+describe("ManualMatchPanel — canonical payout display", () => {
+  it("shows the total in the header and a payout chip per group + standalone video", async () => {
+    installFetch({ withEarnings: true });
+    render(
+      <ManualMatchPanel
+        open
+        endpoints={creatorMatchPanelEndpoints(CAMPAIGN_ID)}
+        onClose={noop}
+        onMatched={noop}
+      />,
+    );
+
+    // Header total — the creator's canonical total for this campaign scope.
+    await waitFor(() => {
+      expect(screen.getByText("Total payout")).toBeInTheDocument();
+    });
+    expect(screen.getByText("$125.00")).toBeInTheDocument();
+
+    // Matched tab: the group card carries ITS canonical amount (own pay +
+    // bonus share), looked up by the UnifiedVideo id.
+    expect(screen.getByText("$100.00")).toBeInTheDocument();
+
+    // Unmatched tab: each standalone post carries its own amount; the
+    // brand-flagged post shows a dimmed $0.00 instead of its raw pay.
+    fireEvent.click(screen.getByRole("button", { name: /unmatched \(2\)/i }));
+    await waitFor(() => {
+      expect(screen.getByText("@ig_solo")).toBeInTheDocument();
+    });
+    expect(screen.getByText("$25.00")).toBeInTheDocument();
+    expect(screen.getByText("$0.00")).toBeInTheDocument();
+    // The header total stays visible on the Unmatched tab too.
+    expect(screen.getByText("$125.00")).toBeInTheDocument();
+  });
+
+  it("renders NO money UI when the earnings endpoint fails, and matching still works", async () => {
+    installFetch(); // earnings endpoint answers 500
+    render(
+      <ManualMatchPanel
+        open
+        endpoints={creatorMatchPanelEndpoints(CAMPAIGN_ID)}
+        onClose={noop}
+        onMatched={noop}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("@ig_user")).toBeInTheDocument();
+    });
+    // No header total, no chips — and no error toast for money alone.
+    expect(screen.queryByText("Total payout")).not.toBeInTheDocument();
+    expect(screen.queryByText(/\$\d/)).not.toBeInTheDocument();
+    expect(state.toast.error).not.toHaveBeenCalled();
+  });
+
+  it("renders NO money UI when the earnings endpoint returns a non-canonical shape", async () => {
+    // The default fallthrough mock answers 200 with { error: "unexpected" } —
+    // the panel must reject the shape silently rather than render NaN money.
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const ok = (payload: unknown) =>
+        new Response(JSON.stringify(payload), { status: 200 });
+      if (url.startsWith("/api/unified-videos/unmatched")) {
+        return ok(unmatchedPayload());
+      }
+      if (url.startsWith("/api/unified-videos?")) {
+        return ok(matchedPayload());
+      }
+      return ok({ error: "unexpected" });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <ManualMatchPanel
+        open
+        endpoints={creatorMatchPanelEndpoints(CAMPAIGN_ID)}
+        onClose={noop}
+        onMatched={noop}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("@ig_user")).toBeInTheDocument();
+    });
+    expect(screen.queryByText("Total payout")).not.toBeInTheDocument();
+    expect(screen.queryByText(/\$\d/)).not.toBeInTheDocument();
   });
 });
