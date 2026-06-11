@@ -45,6 +45,16 @@ export const PLANNABLE_FILL_STATUSES = ["SCHEDULED"] as const;
 export type PlannableFillStatus = (typeof PLANNABLE_FILL_STATUSES)[number];
 
 /**
+ * Statuses the FILL machinery itself sets on a claimed row (SCHEDULED before
+ * the row write, the fill's target status after) — the only statuses a
+ * rollback may restore. A creator's mid-fill CANCEL is outside this set, so
+ * the rollback's where-guard leaves it standing (Bugbot, PR #338 round 4).
+ */
+export const FILL_OWNED_STATUSES = ["SCHEDULED", "PENDING_APPROVAL"] as const;
+
+export type FillOwnedStatus = (typeof FILL_OWNED_STATUSES)[number];
+
+/**
  * Grace window for "just passed" slots: a planned row whose scheduledFor is up
  * to 6 hours in the past is still fillable (its time is then moved forward to
  * the Drive scheduler's next slot). Anything older is stale planning debris
@@ -188,6 +198,15 @@ export interface RollbackSlotClaimArgs {
      * the row alone — a rollback never clobbers someone else's state.
      */
     readonly videoId: string;
+    /**
+     * Status guard: only a row still in a status the FILL machinery itself
+     * set (SCHEDULED pre-write, or the fill's target status post-write) may
+     * be restored. A creator who CANCELLED the row mid-fill keeps their
+     * cancel — restoring it to SCHEDULED would resurrect it (Bugbot,
+     * PR #338 round 4) — and the count-0 path also skips the video
+     * deletion, so the cascade can never take the cancelled row down.
+     */
+    readonly status: { readonly in: FillOwnedStatus[] };
   };
   readonly data: {
     readonly videoId: null;
@@ -222,6 +241,7 @@ export function rollbackSlotClaimArgs(
     where: {
       id: input.slot.id,
       videoId: input.videoId,
+      status: { in: [...FILL_OWNED_STATUSES] },
     },
     data: {
       videoId: null,

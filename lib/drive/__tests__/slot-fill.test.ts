@@ -235,9 +235,16 @@ describe("rollbackSlotClaimArgs (compensate a failed fill)", () => {
     scheduledAt: new Date(NOW.getTime() + 3 * HOUR),
   });
 
-  it("guards on the row still holding OUR video (never clobbers a concurrent mutation)", () => {
+  it("guards on the row still holding OUR video in a FILL-OWNED status (never clobbers a concurrent mutation or a user cancel)", () => {
     const args = rollbackSlotClaimArgs({ slot: snapshot, videoId: "vid-9" });
-    expect(args.where).toEqual({ id: "p1", videoId: "vid-9" });
+    // The status guard refuses to restore a row the creator CANCELLED
+    // mid-fill (Bugbot, PR #338 round 4) — only statuses the fill machinery
+    // itself sets are restorable.
+    expect(args.where).toEqual({
+      id: "p1",
+      videoId: "vid-9",
+      status: { in: ["SCHEDULED", "PENDING_APPROVAL"] },
+    });
   });
 
   it("restores the full pre-claim snapshot and re-opens the row", () => {

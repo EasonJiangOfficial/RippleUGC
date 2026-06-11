@@ -253,8 +253,13 @@ function rollbackFill(
 ): void {
   const args = rollbackSlotClaimArgs({ slot: claimed, videoId });
   const row = ctx.db.posts.find((p) => p.id === args.where.id);
-  const count = row && row.videoId === args.where.videoId ? 1 : 0;
-  if (count !== 1) return; // concurrent mutation — never clobber
+  const count =
+    row &&
+    row.videoId === args.where.videoId &&
+    (args.where.status.in as readonly string[]).includes(row.status)
+      ? 1
+      : 0;
+  if (count !== 1) return; // concurrent mutation / user cancel — never clobber
 
   row!.videoId = args.data.videoId;
   row!.filledFromDriveAt = args.data.filledFromDriveAt;
@@ -342,7 +347,15 @@ async function fillPlannedSlot(
     }
 
     ctx.faults.rowUpdate?.(ctx);
+    // Mirror worker/index.ts: the row write is guarded on (id, videoId,
+    // SCHEDULED) — a creator cancel between claim and write must abort the
+    // fill, never resurrect the cancelled row (Bugbot, PR #338 round 4).
     const row = ctx.db.posts.find((p) => p.id === claimed.id)!;
+    if (row.videoId !== videoId || row.status !== "SCHEDULED") {
+      throw new Error(
+        `planned row ${claimed.id} changed under the fill (cancelled or re-pointed) — aborting before dispatch`,
+      );
+    }
     row.description = resolveFillCaption(claimed.description, filenameCaption);
     row.hashtags = resolveFillHashtags(
       claimed.hashtags,
@@ -1188,5 +1201,61 @@ describe("fill advances the interval chain for later files in the same tick", ()
     const r2 = await ingestFile(ctx, "vid-2", "Unmatched.mp4");
     const newRow = ctx.db.posts.find((p) => p.id === r2.postId)!;
     expect(newRow.scheduledAt.toISOString()).toBe("2026-06-14T18:00:00.000Z");
+  });
+});
+
+// ─── User cancel between claim and write (Bugbot, PR #338 round 4) ──────────
+
+describe("a creator cancel mid-fill is never resurrected", () => {
+  it("aborts before dispatch and leaves the cancelled row CANCELLED", async () => {
+    const ctx = makeContext();
+    const row = addPlannedRow(ctx.db, { description: "Video A" });
+    ctx.db.videos.push({
+      id: "vid-1",
+      driveFileId: "drive-file-1",
+      storagePath: "videos/vid-1.mp4",
+    });
+    ctx.db.storageObjects.add("videos/vid-1.mp4");
+    // The creator cancels AFTER the atomic claim, BEFORE the row write.
+    ctx.faults.rowUpdate = (c) => {
+      const r = c.db.posts.find((p) => p.id === row.id)!;
+      r.status = "CANCELLED";
+    };
+
+    await expect(
+      fillPlannedSlot(ctx, "vid-1", "Video A.mp4"),
+    ).rejects.toThrow(/cancelled or re-pointed/);
+
+    // The cancel sticks: the rollback's status guard refuses to restore the
+    // row to SCHEDULED, leaves the video + import marker alone (so the
+    // cascade can never delete the cancelled row), and nothing dispatched.
+    expect(row.status).toBe("CANCELLED");
+    expect(ctx.db.videos.some((v) => v.id === "vid-1")).toBe(true);
+    expect(ctx.db.posts.some((p) => p.id === row.id)).toBe(true);
+    expect(ctx.publishEnqueued).toHaveLength(0);
+  });
+
+  it("a moved fill keeps the vacated minute occupied (another post may share it)", async () => {
+    // Seeded occupied set: the planned row's minute is ALSO held by another
+    // post. After the fill moves the row, the key must remain occupied.
+    const sharedTime = new Date(NOW.getTime() - 1 * HOUR);
+    const ctx = makeContext({
+      occupiedSlotKeys: new Set<number>([slotKey(sharedTime)]),
+      folder: {
+        campaignId: "camp-1",
+        userId: "user-1",
+        customTimes: JSON.stringify(["14:00", "18:00"]),
+        scheduleInterval: null,
+        scheduleStartTime: null,
+        timezone: "UTC",
+        campaign: { dailyVideos: 2, defaultHashtags: null },
+      },
+    });
+    addPlannedRow(ctx.db, { description: "Video A", scheduledAt: sharedTime });
+
+    const r1 = await ingestFile(ctx, "vid-1", "Video A.mp4");
+    expect(r1.kind).toBe("filled");
+    // The vacated minute is NOT released — another post may still hold it.
+    expect(ctx.occupiedSlotKeys.has(slotKey(sharedTime))).toBe(true);
   });
 });

@@ -2849,10 +2849,13 @@ async function processDriveWatchFolder(
           lastScheduledAt = filled.scheduledAt;
         }
         // Custom-times mode collides via slot keys, not the chain: the
-        // filled row's slot is taken either way.
+        // filled row's slot is taken either way. The vacated previous slot is
+        // deliberately NOT released — the occupied set was seeded from EVERY
+        // post on that minute, so deleting the key could double-book another
+        // post still sitting there (Bugbot, PR #338 round 4). Cost: a truly
+        // vacated minute stays unavailable for the rest of this tick only.
         occupiedSlotKeys.add(slotKey(filled.scheduledAt));
         if (filled.moved) {
-          occupiedSlotKeys.delete(slotKey(filled.previousScheduledAt));
           if (
             startOfDayInstant(filled.scheduledAt, tz).getTime() ===
               todayStart.getTime() &&
@@ -3204,8 +3207,14 @@ async function fillPlannedSlot(args: {
       }
     }
 
-    const updated = await prisma.scheduledPost.update({
-      where: { id: claimed.id },
+    // Guarded write — id alone is NOT enough: the creator can cancel the
+    // planned row between our atomic claim and this update, and an
+    // unguarded write would resurrect the cancelled row and publish it
+    // (Bugbot, PR #338 round 4). Only a row still in the claim-time status
+    // and still holding our video may proceed; anything else throws into
+    // the rollback (whose own status guard refuses to resurrect a cancel).
+    const rowWrite = await prisma.scheduledPost.updateMany({
+      where: { id: claimed.id, videoId: args.videoId, status: "SCHEDULED" },
       data: {
         // Row caption wins; Drive filename only fills an empty caption.
         description: resolveFillCaption(claimed.description, args.filenameCaption),
@@ -3218,6 +3227,19 @@ async function fillPlannedSlot(args: {
         ...(moved ? { scheduledAt } : {}),
       },
     });
+    if (rowWrite.count !== 1) {
+      throw new Error(
+        `planned row ${claimed.id} changed under the fill (cancelled or re-pointed) — aborting before dispatch`,
+      );
+    }
+    const updated = await prisma.scheduledPost.findUnique({
+      where: { id: claimed.id },
+    });
+    if (!updated) {
+      throw new Error(
+        `planned row ${claimed.id} disappeared after the fill write`,
+      );
+    }
 
     if (hasOwnTargets) {
       // The row's own targets win — just align their status with the fill so
