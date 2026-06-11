@@ -208,6 +208,57 @@ describe("CreatorShareSection · legend + center totals", () => {
   });
 });
 
+describe("CreatorShareSection · legend readability", () => {
+  it("renders full ~16-char names in single-column full-width rows (no 2-col grid)", async () => {
+    stubFetch(
+      payload({
+        creators: [
+          rollup({
+            creatorId: "long",
+            // 16 chars — the old two-column grid clipped names like this to
+            // "Alex L..." at half the card width.
+            name: "Alexandra Lopezz",
+            totalViews: 900,
+            viewsByPlatform: {
+              INSTAGRAM: 900,
+              TIKTOK: 0,
+              YOUTUBE: 0,
+              FACEBOOK: 0,
+            },
+          }),
+          rollup({
+            creatorId: "bob",
+            name: "Bob",
+            totalViews: 100,
+            viewsByPlatform: {
+              INSTAGRAM: 100,
+              TIKTOK: 0,
+              YOUTUBE: 0,
+              FACEBOOK: 0,
+            },
+          }),
+        ],
+        postsByPlatform: { INSTAGRAM: 5, TIKTOK: 0, YOUTUBE: 0, FACEBOOK: 0 },
+      }),
+    );
+    render(<CreatorShareSection />);
+    const card = await findCard("Total views all time");
+
+    // The full name renders intact in ONE row that also carries its value
+    // (right-aligned via the flex spread).
+    const row = within(card).getByText("Alexandra Lopezz").closest("li");
+    expect(row).not.toBeNull();
+    expect(row).toHaveTextContent("900");
+
+    // Single-column legend: full card width per creator, consistent rhythm —
+    // the cramped two-column grid is gone.
+    const list = (row as HTMLElement).closest("ul");
+    expect(list).not.toBeNull();
+    expect(list!.className).not.toMatch(/grid-cols-2/);
+    expect(list!.className).toMatch(/flex-col/);
+  });
+});
+
 describe("CreatorShareSection · stable colors across cards", () => {
   it("the same creator keeps the same dot color on every card; top creator = first hue", async () => {
     stubFetch(payload());

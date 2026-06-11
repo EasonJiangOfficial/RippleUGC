@@ -31,8 +31,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireBrandSession } from "@/lib/brand-auth";
-import { prisma } from "@/lib/prisma";
 import { guardBrandPost } from "../../_guard";
+import { updateGroupUnderLock } from "../../_group-lock";
 
 const schema = z.object({ matched: z.boolean() });
 
@@ -66,12 +66,21 @@ export async function PATCH(req: NextRequest, { params }: Params) {
 
   // matched → counts toward payout → excludeFromEarnings=false (and vice versa).
   // Applied to EVERY PlatformPost in the cross-platform group so a matched
-  // IG+TikTok video is consistently in/out together.
+  // IG+TikTok video is consistently in/out together. The membership is
+  // re-resolved UNDER LOCKS and CAMPAIGN-SCOPED (see _group-lock.ts) — a
+  // mixed group (a member moved an account to a personal campaign after
+  // matching) must never let the brand flip the member's read-only personal
+  // post, and the pre-read can't race a concurrent add-link.
   const exclude = !parsed.data.matched;
-  const result = await prisma.platformPost.updateMany({
-    where: { id: { in: guard.groupPostIds } },
-    data: { excludeFromEarnings: exclude },
-  });
+  const result = await updateGroupUnderLock(
+    guard.postId,
+    guard.campaignId,
+    (tx, memberIds) =>
+      tx.platformPost.updateMany({
+        where: { id: { in: memberIds } },
+        data: { excludeFromEarnings: exclude },
+      }),
+  );
 
   return NextResponse.json({
     success: true,

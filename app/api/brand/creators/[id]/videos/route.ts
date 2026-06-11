@@ -1,25 +1,47 @@
 /**
  * GET /api/brand/creators/[id]/videos — per-creator earnings-by-video breakdown
  *
- * Returns one row per VIDEO GROUP for a creator in THIS brand's campaign,
- * with the computed pay from each post's pay-rate SNAPSHOT (locked at sync
- * time; the campaign's CURRENT rate is only the fallback for legacy posts
- * with no snapshot — see resolveRowRate), respecting manualEarningsOverride
+ * MEMBER VISIBILITY RULE (owner-approved): for a creator who is a CURRENT
+ * BrandMembership member, the brand creator detail page sees
+ *  - posts on accounts attached to THIS brand's campaign (payable — the
+ *    canonical lens, unchanged), PLUS
+ *  - posts on accounts attached to the member's PERSONAL campaigns
+ *    (campaign.brandId IS NULL) and accounts with no campaign at all —
+ *    DISPLAY-ONLY rows: $0 pay, onCampaign: false, never in any total.
+ *  - EXCLUDED, hard privacy line (#244): accounts attached to ANOTHER brand's
+ *    campaign (campaign.brandId set and not this brand) are NEVER visible.
+ *
+ * PAY stays campaign-scoped. ALL of the math lives in the SHARED builder
+ * (lib/video-earnings.ts buildVideoEarningsBreakdown — computeAggregatePay +
+ * the canonical alignRevenueWithAggregate attribution), which also feeds the
+ * creator's own lens of the SAME numbers (GET /api/campaigns/[id]/videos/
+ * earnings). Composition (documented decision): the builder is fed ONLY the
+ * campaign-scoped posts — pay math byte-identical to before — and the
+ * personal-campaign posts are APPENDED afterwards as zero-pay display rows
+ * (buildOffCampaignDisplayRows; no pay math runs on them, so they cannot
+ * count toward totalEarnings, the bonus aggregate, or cycle math). A personal
+ * post whose UnifiedVideo group already contains a brand-campaign post is
+ * SKIPPED (the paid group row already represents that video; the same-
+ * campaign invariant means such mixed groups should not exist anyway) — this
+ * also keeps earningIds unique across the merged list.
+ *
+ * Rows from each post's pay-rate SNAPSHOT (locked at sync time; the
+ * campaign's CURRENT rate is only the fallback for legacy posts with no
+ * snapshot — see resolveRowRate), respecting manualEarningsOverride
  * (override wins), excludeFromEarnings (shown as $0 / excluded) and
  * markedIrrelevantAt ("Mark Irrelevant" — composes with excludeFromEarnings:
  * $0 + dropped from the bonus aggregate, but the row stays visible so the
- * brand can undo it).
- *
- * ALL of the math lives in the SHARED builder (lib/video-earnings.ts
- * buildVideoEarningsBreakdown — computeAggregatePay + the canonical
- * alignRevenueWithAggregate attribution), which also feeds the creator's own
- * lens of the SAME numbers (GET /api/campaigns/[id]/videos/earnings). This
- * route owns only the brand authz + the brand-lens Prisma scope.
+ * brand can undo it). Those verbs apply to THIS-brand-campaign rows only.
  *
  * Auth: requireBrandSession + the creator must be a BrandMembership member of
- * the caller's brand. We further scope to PlatformPost rows on accounts in the
- * brand's single campaign with `disconnectedAt: null` (no cross-brand
- * leakage / IDOR; the canonical brand lens).
+ * the caller's brand. `disconnectedAt: null` on every account lens (a
+ * disconnected account's old videos neither count nor display).
+ *
+ * Empty-state signals for the combined Videos card:
+ *  - campaignAccountCount — connected accounts on THIS brand's campaign;
+ *  - visibleAccountCount — campaign accounts PLUS personal/no-campaign
+ *    accounts (other brands' accounts deliberately NOT counted — the privacy
+ *    guard would otherwise leak their existence).
  *
  * Optional `?start=ISO&end=ISO` bounds the breakdown to one postedAt window
  * (inclusive start, EXCLUSIVE end — the pay-cycle boundary contract; see
@@ -32,7 +54,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { getOrCreateBrandCampaign } from "@/lib/brand-campaign";
-import { buildVideoEarningsBreakdown } from "@/lib/video-earnings";
+import {
+  buildVideoEarningsBreakdown,
+  buildOffCampaignDisplayRows,
+} from "@/lib/video-earnings";
 import { parsePostedWindow } from "@/lib/posted-window";
 
 type Params = { params: Promise<{ id: string }> };
@@ -64,42 +89,157 @@ export async function GET(req: NextRequest, { params }: Params) {
 
   const campaign = await getOrCreateBrandCampaign(brandId!);
 
-  // Only posts on accounts that belong to THIS creator AND THIS brand's
-  // campaign — the no-IDOR scope. `disconnectedAt: null` matches the
-  // canonical brand lens (lib/brand/overview.ts, worker/creator-trend-alerts
-  // .ts): a disconnected account's old videos no longer count or pay.
-  const platformPosts = await prisma.platformPost.findMany({
-    where: {
-      connectedAccount: {
-        userId: creatorId,
-        campaignId: campaign.id,
-        disconnectedAt: null,
-      },
-      // Optional cycle window (gte start / lt end) — absent params leave the
-      // full-history behavior byte-identical.
-      ...(windowResult.window ? { postedAt: windowResult.window } : {}),
-    },
-    select: {
-      id: true,
-      platform: true,
-      viewCount: true,
-      mediaUrl: true,
-      postedAt: true,
-      excludeFromEarnings: true,
-      markedIrrelevantAt: true,
-      paymentPerVideoSnapshot: true,
-      basePayMinViewsSnapshot: true,
-      viewBonusesSnapshot: true,
-      viewBonusModeSnapshot: true,
-      cpmRateSnapshot: true,
-      cpmViewUnitSnapshot: true,
-      cpmCapViewsSnapshot: true,
-      cpmTiersSnapshot: true,
-      manualEarningsOverride: true,
-      unifiedVideoLink: { select: { unifiedVideoId: true } },
-    },
-    orderBy: { postedAt: "desc" },
-  });
+  // The member's VISIBLE off-campaign accounts: personal campaigns
+  // (campaign.brandId IS NULL) or no campaign at all. Both clauses are
+  // needed — a null campaignId does not match the relation filter. This
+  // scope can NEVER match an account on any brand's campaign (brandId set),
+  // so another brand's content is excluded structurally, not by filtering.
+  const personalAccountScope = {
+    OR: [{ campaignId: null }, { campaign: { brandId: null } }],
+  };
 
-  return NextResponse.json(buildVideoEarningsBreakdown(campaign, platformPosts));
+  // Optional cycle window (gte start / lt end) — absent params leave the
+  // full-history behavior byte-identical.
+  const postedAtWindow = windowResult.window
+    ? { postedAt: windowResult.window }
+    : {};
+
+  const [
+    platformPosts,
+    personalPosts,
+    campaignGroupLinks,
+    campaignAccountCount,
+    visibleAccountCount,
+  ] = await Promise.all([
+      // PAYABLE lens: only posts on accounts that belong to THIS creator AND
+      // THIS brand's campaign — the no-IDOR scope. `disconnectedAt: null`
+      // matches the canonical brand lens (lib/brand/overview.ts,
+      // worker/creator-trend-alerts.ts).
+      prisma.platformPost.findMany({
+        where: {
+          connectedAccount: {
+            userId: creatorId,
+            campaignId: campaign.id,
+            disconnectedAt: null,
+          },
+          ...postedAtWindow,
+        },
+        select: {
+          id: true,
+          platform: true,
+          viewCount: true,
+          mediaUrl: true,
+          postedAt: true,
+          excludeFromEarnings: true,
+          markedIrrelevantAt: true,
+          paymentPerVideoSnapshot: true,
+          basePayMinViewsSnapshot: true,
+          viewBonusesSnapshot: true,
+          viewBonusModeSnapshot: true,
+          cpmRateSnapshot: true,
+          cpmViewUnitSnapshot: true,
+          cpmCapViewsSnapshot: true,
+          cpmTiersSnapshot: true,
+          manualEarningsOverride: true,
+          unifiedVideoLink: { select: { unifiedVideoId: true } },
+        },
+        orderBy: { postedAt: "desc" },
+      }),
+      // DISPLAY-ONLY lens: the member's personal-campaign / no-campaign
+      // posts. Narrow select — no pay columns, because no pay math may ever
+      // run on these rows. Another brand's campaign accounts can never match
+      // this scope (their campaign.brandId is non-null).
+      prisma.platformPost.findMany({
+        where: {
+          connectedAccount: {
+            userId: creatorId,
+            disconnectedAt: null,
+            ...personalAccountScope,
+          },
+          ...postedAtWindow,
+        },
+        select: {
+          id: true,
+          platform: true,
+          viewCount: true,
+          mediaUrl: true,
+          postedAt: true,
+          unifiedVideoLink: { select: { unifiedVideoId: true } },
+        },
+        orderBy: { postedAt: "desc" },
+      }),
+      // UNWINDOWED group ids of every brand-campaign post by this creator —
+      // the personal-copy dedupe-skip below must know campaign membership
+      // across ALL cycles. Building the skip set from the WINDOWED payable
+      // posts mislabels a campaign video's personal copy as "Not on your
+      // campaign" whenever the payable copy was posted in a different cycle
+      // (Bugbot, this PR). Lean select: group ids only, never pay data.
+      prisma.platformPost.findMany({
+        where: {
+          connectedAccount: {
+            userId: creatorId,
+            campaignId: campaign.id,
+            disconnectedAt: null,
+          },
+          unifiedVideoLink: { isNot: null },
+        },
+        select: { unifiedVideoLink: { select: { unifiedVideoId: true } } },
+      }),
+      // Empty-state discriminator: connected accounts on THIS campaign.
+      prisma.connectedAccount.count({
+        where: {
+          userId: creatorId,
+          campaignId: campaign.id,
+          disconnectedAt: null,
+        },
+      }),
+      // Empty-state discriminator: ALL accounts visible under the member
+      // rule (this campaign + personal + no campaign). Other brands'
+      // accounts are NOT counted — counting them would leak their existence.
+      prisma.connectedAccount.count({
+        where: {
+          userId: creatorId,
+          disconnectedAt: null,
+          OR: [
+            { campaignId: campaign.id },
+            { campaignId: null },
+            { campaign: { brandId: null } },
+          ],
+        },
+      }),
+    ]);
+
+  // Pay math UNTOUCHED: the builder sees ONLY the campaign-scoped posts.
+  const breakdown = buildVideoEarningsBreakdown(campaign, platformPosts);
+
+  // Append personal posts as zero-pay display rows. A personal post whose
+  // unified group already holds a brand-campaign post is skipped — the paid
+  // group row already represents that video (and earningIds stay unique).
+  // The skip set comes from the UNWINDOWED group query, not the windowed
+  // payable posts: campaign membership is a property of the video, not of
+  // the cycle being viewed.
+  const brandGroupIds = new Set(
+    campaignGroupLinks
+      .map((p) => p.unifiedVideoLink?.unifiedVideoId)
+      .filter((id): id is string => id != null),
+  );
+  const offCampaignRows = buildOffCampaignDisplayRows(
+    personalPosts.filter(
+      (p) =>
+        p.unifiedVideoLink == null ||
+        !brandGroupIds.has(p.unifiedVideoLink.unifiedVideoId),
+    ),
+  );
+
+  // Merged ledger, newest first (the same ordering contract as before).
+  const videos = [...breakdown.videos, ...offCampaignRows].sort(
+    (a, b) => new Date(b.postedAt).getTime() - new Date(a.postedAt).getTime(),
+  );
+
+  return NextResponse.json({
+    ...breakdown,
+    videos,
+    campaignAccountCount,
+    visibleAccountCount,
+  });
 }

@@ -2,10 +2,11 @@
 
 /**
  * One creator-share donut card: icon + title, "Top 10 creators + others"
- * subtitle, the chart-kit Donut with a center total, then a TWO-COLUMN dot
- * legend ("Name … value", last row "Others") — the reference layout. Slices
- * split BY CREATOR (unlike the Content band's platform donuts); slice
- * tooltips read "name · exact value · % share".
+ * subtitle, the chart-kit Donut with a center total, then a SINGLE-COLUMN
+ * dot legend (one full-width "Name … value" row per creator, last row
+ * "Others") so names render untruncated; the card grows vertically with its
+ * rows. Slices split BY CREATOR (unlike the Content band's platform donuts);
+ * slice tooltips read "name · exact value · % share".
  *
  * Colors come from the caller's shared `colorById` map so the same creator
  * keeps the same hue on EVERY card in the band; the Others bucket is always
@@ -94,11 +95,18 @@ export function CreatorShareCard({
               hideLegend
             />
           </div>
-          <ul className="grid grid-cols-2 gap-x-4 gap-y-2">
+          {/* Single-column legend: one FULL-WIDTH row per creator so names
+              get the whole card width (the old two-column grid clipped
+              typical names to "Alex L..."). Value right-aligned by the flex
+              spread; the name's `truncate` is a last resort that only kicks
+              in for very long names at this much larger width. py-1.5 keeps
+              a consistent vertical rhythm, and the card (height="auto")
+              simply grows taller with its rows. */}
+          <ul className="flex flex-col">
             {donutSlices.map((s) => (
               <li
                 key={s.id}
-                className="flex min-w-0 items-center gap-2 text-xs"
+                className="flex min-w-0 items-center gap-2.5 py-1.5 text-xs"
               >
                 <span
                   aria-hidden
@@ -112,7 +120,7 @@ export function CreatorShareCard({
                 >
                   {s.label}
                 </span>
-                <span className="nums shrink-0 font-semibold text-themed">
+                <span className="nums shrink-0 pl-3 text-right font-semibold text-themed">
                   {valueFormatter(s.value)}
                 </span>
               </li>
