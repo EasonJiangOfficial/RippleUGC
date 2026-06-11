@@ -79,7 +79,9 @@ describe("migration 20260614000000_backfill_milestone_emailed_views", () => {
   });
 
   it("scopes to posts at/above the first tier", () => {
-    expect(sql).toMatch(/"viewCount"\s*>=\s*5000/);
+    // WHERE prefix + word boundary: the CASE arm `>= 500000` would satisfy
+    // a bare `>= 5000` prefix match even with the WHERE clause deleted.
+    expect(sql).toMatch(/WHERE "viewCount"\s*>=\s*5000\b/);
   });
 
   it("CASE tiers mirror the canonical MILESTONE_TIERS (drift pin)", () => {
