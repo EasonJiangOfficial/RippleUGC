@@ -50,6 +50,9 @@ export async function GET(_req: NextRequest) {
       viewBonuses: true,
       inviteCode: true,
       createdAt: true,
+      // Auto pay-cycle cadence — lets the payments page flag campaigns whose
+      // cycles are created automatically (manual cycles stay for one-offs).
+      payCycleFrequency: true,
       scheduledPosts: {
         where: { status: "PUBLISHED" },
         select: {

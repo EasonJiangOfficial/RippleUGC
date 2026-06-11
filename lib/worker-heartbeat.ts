@@ -27,7 +27,8 @@ export type ServiceName =
   | "capacity-check"
   | "creator-trend-alerts"
   | "creator-performance-emails"
-  | "post-milestone-emails";
+  | "post-milestone-emails"
+  | "auto-pay-cycles";
 
 export interface ServiceHeartbeat {
   service: ServiceName;
@@ -68,6 +69,8 @@ const STALE_THRESHOLDS: Record<ServiceName, number> = {
   "creator-performance-emails": 25 * 60 * 60 * 1000,
   // Post view-milestone congrats emails — runs daily at 06:45 UTC.
   "post-milestone-emails": 25 * 60 * 60 * 1000,
+  // Auto pay-cycle creation — runs daily at 05:15 UTC.
+  "auto-pay-cycles":       25 * 60 * 60 * 1000,
 };
 
 let redisClient: IORedis | null = null;

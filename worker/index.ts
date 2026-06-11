@@ -1978,6 +1978,51 @@ cron.schedule("0 5 * * *", () => {
   });
 });
 
+// ─── Auto pay-cycle creation cron — runs daily at 05:15 UTC ─────────────────
+// Ensures every brand program campaign with payCycleFrequency set has an OPEN
+// pay cycle covering "now", aligned to the campaign's anchor
+// (payCycleAnchorDay / payCycleAnchorWeekday) when one is set. The next cycle
+// is created by the first run on or after the previous cycle's periodEnd.
+// CREATION ONLY: this cron never closes cycles and never creates or sends
+// Payments — closing stays a manual brand action, so no money can ever move
+// because of this job. 05:15 sits between stripe-reconciliation (05:00) and
+// creator-trend-alerts (05:30). Idempotent within a day (the created window
+// always covers now) plus a (campaignId, periodStart) unique index, so the
+// lock TTL is a safety net, not a correctness requirement.
+
+cron.schedule("15 5 * * *", () => {
+  // 10 min TTL — a single sweep over campaigns with auto cycles enabled.
+  void safeWithCronLock("auto-pay-cycles", 10 * 60 * 1000, async () => {
+    console.log("[cron] Running auto pay-cycle creation...");
+    const start = Date.now();
+    try {
+      const { autoCreatePayCycles } = await import("@/lib/pay-cycle-service");
+      await autoCreatePayCycles();
+      await heartbeat(
+        "auto-pay-cycles",
+        "ok",
+        "Auto pay-cycle sweep complete",
+        Date.now() - start,
+      );
+    } catch (err) {
+      console.error("[cron] Auto pay-cycle creation error:", err);
+      await heartbeat(
+        "auto-pay-cycles",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_AUTO_PAY_CYCLES,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+});
+
 // ─── Creator trend alerts — runs daily at 05:30 UTC ─────────────────────────
 // Evaluates the 9-type creator trend catalog (lib/alerts/creator-trends) for
 // every BRAND-role org (brands AND communities) and upserts CreatorTrendAlert
