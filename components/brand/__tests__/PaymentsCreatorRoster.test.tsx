@@ -450,6 +450,54 @@ describe("PaymentsCreatorRoster — lazy windowed expansion", () => {
   });
 });
 
+describe("PaymentsCreatorRoster — out-of-order fetch guard", () => {
+  it("a slow earlier roster response never overwrites a newer cycle's data", async () => {
+    // Regression (Bugbot): rapid cycle switching fires overlapping roster
+    // fetches; the OPEN cycle's slow response resolving AFTER the switch to
+    // the CLOSED cycle must be discarded, not rendered.
+    let resolveOpen: ((r: Response) => void) | undefined;
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const u = new URL(url, "http://localhost");
+        const ok = (payload: unknown) =>
+          new Response(JSON.stringify(payload), { status: 200 });
+        if (u.pathname === "/api/brand/pay-cycles/cycle-open/roster") {
+          // Hang the FIRST cycle's response until we release it manually.
+          return new Promise<Response>((res) => {
+            resolveOpen = res;
+          });
+        }
+        if (u.pathname === "/api/brand/pay-cycles/cycle-closed/roster") {
+          return ok(frozenRoster());
+        }
+        return ok({ error: "unexpected" });
+      },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<PaymentsCreatorRoster cycles={CYCLES} />);
+    // Switch to the closed cycle while the open cycle's roster is in flight.
+    fireEvent.change(
+      screen.getByRole("combobox", { name: /select pay cycle/i }),
+      { target: { value: "cycle-closed" } },
+    );
+    // The closed cycle's (frozen) roster renders.
+    expect(await screen.findByText("$80.00")).toBeInTheDocument();
+
+    // NOW the stale open-cycle response lands; it must be discarded.
+    resolveOpen!(
+      new Response(JSON.stringify(liveRoster()), { status: 200 }),
+    );
+    await waitFor(() => {
+      expect(screen.getByText("$80.00")).toBeInTheDocument();
+    });
+    expect(
+      screen.getByText(/amounts are locked from when this cycle closed/i),
+    ).toBeInTheDocument();
+  });
+});
+
 describe("PaymentsCreatorRoster — #333 wiring inside the embedded panel", () => {
   it("per-post unmatch DELETEs to the brand removeLink URL", async () => {
     const { calls } = installFetch();

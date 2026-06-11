@@ -24,7 +24,7 @@
  * Switching the cycle refreshes the roster AND any expanded row to the new
  * window (the panel refetches automatically when its endpoint URLs change).
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { format } from "date-fns";
 import {
   ChevronDown,
@@ -149,9 +149,13 @@ export function PaymentsCreatorRoster({ cycles }: PaymentsCreatorRosterProps) {
     }
   }, [cycles, selectedCycleId]);
 
+  // Monotonic request id: rapid cycle switches fire overlapping fetches, and
+  // a slower EARLIER response must never overwrite the newer cycle's roster.
+  const fetchSeq = useRef(0);
   const fetchRoster = useCallback(
     async (silent = false) => {
       if (!selectedCycleId) return;
+      const seq = ++fetchSeq.current;
       if (!silent) setLoading(true);
       try {
         const res = await fetch(
@@ -164,14 +168,16 @@ export function PaymentsCreatorRoster({ cycles }: PaymentsCreatorRosterProps) {
           );
         }
         const data: RosterResponse = await res.json();
+        if (seq !== fetchSeq.current) return; // a newer fetch superseded this one
         setRoster(data);
         setError("");
       } catch (err) {
+        if (seq !== fetchSeq.current) return;
         setError(
           err instanceof Error ? err.message : "Failed to load creators",
         );
       } finally {
-        if (!silent) setLoading(false);
+        if (!silent && seq === fetchSeq.current) setLoading(false);
       }
     },
     [selectedCycleId],
