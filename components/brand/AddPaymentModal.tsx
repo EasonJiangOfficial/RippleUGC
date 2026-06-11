@@ -27,6 +27,12 @@ interface CreatorOption {
 interface CampaignOption {
   id: string;
   name: string;
+  /**
+   * True for the brand's own program campaign (userId === brandId). The
+   * campaigns list is newest-first and includes creator-side copies, so the
+   * default selection prefers the program campaign over campaigns[0].
+   */
+  isProgramCampaign?: boolean;
 }
 
 export interface AddPaymentModalProps {
@@ -88,7 +94,9 @@ export function AddPaymentModal({
   }, [toast]);
 
   // Load the creator roster when the modal opens; default the campaign to the
-  // brand's first (usually only) program campaign.
+  // brand's program campaign (the list is newest-first and can lead with
+  // creator-side copies), falling back to the first entry. The selector
+  // stays fully editable either way.
   useEffect(() => {
     if (!isOpen) return;
     fetchCreators();
@@ -96,7 +104,8 @@ export function AddPaymentModal({
 
   useEffect(() => {
     if (isOpen && !campaignId && campaigns.length > 0) {
-      setCampaignId(campaigns[0].id);
+      const programCampaign = campaigns.find((c) => c.isProgramCampaign);
+      setCampaignId((programCampaign ?? campaigns[0]).id);
     }
   }, [isOpen, campaignId, campaigns]);
 

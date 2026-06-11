@@ -144,6 +144,12 @@ interface CampaignOption {
   color: string;
   /** WEEKLY | BIWEEKLY | MONTHLY when auto pay cycles are on, else null. */
   payCycleFrequency?: string | null;
+  /**
+   * True for the brand's own program campaign (userId === brandId). Creator
+   * copies inherit payCycleFrequency for display, but auto cycles only mint
+   * on the program campaign — gate auto-cycle UI on this flag.
+   */
+  isProgramCampaign?: boolean;
 }
 
 interface ViewBonus {
@@ -499,6 +505,10 @@ export default function BrandCreatorPaymentsPage() {
         );
       }
       toast.success("Payment settings saved");
+      // The save may have changed payCycleFrequency on the program campaign;
+      // refresh the campaigns list so the New Pay Cycle modal's auto-cycle
+      // helper reflects the new cadence in the same session.
+      fetchCampaigns();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to save");
     } finally {
@@ -695,6 +705,14 @@ export default function BrandCreatorPaymentsPage() {
       color: openCyclesCount > 0 ? "text-blue-500" : "text-themed-dim",
     },
   ];
+
+  // New Pay Cycle modal: the auto-cycles helper only applies to the brand's
+  // program campaign — creator copies inherit payCycleFrequency for display
+  // but never mint automatic cycles.
+  const newCycleCampaign = campaigns.find((c) => c.id === newCampaignId);
+  const showAutoCycleHelper =
+    newCycleCampaign?.isProgramCampaign === true &&
+    newCycleCampaign.payCycleFrequency != null;
 
   // ── Render ──────────────────────────────────────────────────────────────
 
@@ -1629,8 +1647,7 @@ export default function BrandCreatorPaymentsPage() {
                 </option>
               ))}
             </select>
-            {campaigns.find((c) => c.id === newCampaignId)
-              ?.payCycleFrequency != null && (
+            {showAutoCycleHelper && (
               <p className="mt-1.5 text-xs text-themed-dim">
                 Cycles are created automatically for this campaign; manual
                 cycles are for one-off windows.

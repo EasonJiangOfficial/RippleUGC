@@ -10,6 +10,9 @@
  *  4. Client-side validation blocks a non-positive amount BEFORE any POST.
  *  5. Surfaces the API error message on a failed POST and keeps the modal
  *     open (no refresh).
+ *  6. Defaults the campaign picker to the brand's program campaign
+ *     (isProgramCampaign) even when a newer creator copy leads the list;
+ *     falls back to the first entry when no program flag is present.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
@@ -94,14 +97,22 @@ function stubFetch() {
 
 const CAMPAIGNS = [{ id: "camp-1", name: "UGC Program" }];
 
-function renderModal(onCreated = vi.fn(), onClose = vi.fn()) {
+function renderModal(
+  onCreated = vi.fn(),
+  onClose = vi.fn(),
+  campaigns: Array<{
+    id: string;
+    name: string;
+    isProgramCampaign?: boolean;
+  }> = CAMPAIGNS,
+) {
   render(
     <ToastProvider>
       <ToastWrapper />
       <AddPaymentModal
         isOpen
         onClose={onClose}
-        campaigns={CAMPAIGNS}
+        campaigns={campaigns}
         onCreated={onCreated}
       />
     </ToastProvider>,
@@ -205,6 +216,35 @@ describe("AddPaymentModal", () => {
       await screen.findByText(/amount greater than zero/i),
     ).toBeTruthy();
     expect(fetchCalls.filter((c) => c.method === "POST")).toHaveLength(0);
+  });
+
+  it("defaults the campaign to the program campaign, not the newest copy", async () => {
+    // Newest-first list: a creator copy leads, the program campaign follows.
+    renderModal(vi.fn(), vi.fn(), [
+      { id: "camp-copy", name: "UGC Program (Alice)", isProgramCampaign: false },
+      { id: "camp-program", name: "UGC Program", isProgramCampaign: true },
+    ]);
+
+    const campaignSelect = (await screen.findByLabelText(
+      "Campaign",
+    )) as HTMLSelectElement;
+    await waitFor(() => expect(campaignSelect.value).toBe("camp-program"));
+
+    // The selector stays fully usable: the copy can still be picked.
+    fireEvent.change(campaignSelect, { target: { value: "camp-copy" } });
+    expect(campaignSelect.value).toBe("camp-copy");
+  });
+
+  it("falls back to the first campaign when none is flagged as the program", async () => {
+    renderModal(vi.fn(), vi.fn(), [
+      { id: "camp-a", name: "Campaign A" },
+      { id: "camp-b", name: "Campaign B" },
+    ]);
+
+    const campaignSelect = (await screen.findByLabelText(
+      "Campaign",
+    )) as HTMLSelectElement;
+    await waitFor(() => expect(campaignSelect.value).toBe("camp-a"));
   });
 
   it("surfaces the API error and does not refresh on a failed POST", async () => {

@@ -53,6 +53,8 @@ export async function GET(_req: NextRequest) {
       // Auto pay-cycle cadence — lets the payments page flag campaigns whose
       // cycles are created automatically (manual cycles stay for one-offs).
       payCycleFrequency: true,
+      // Owner id, only used server-side to derive isProgramCampaign below.
+      userId: true,
       scheduledPosts: {
         where: { status: "PUBLISHED" },
         select: {
@@ -75,12 +77,21 @@ export async function GET(_req: NextRequest) {
       0
     );
 
-    const { scheduledPosts: _, ...campaignFields } = campaign;
+    const {
+      scheduledPosts: _,
+      userId: ownerId,
+      ...campaignFields
+    } = campaign;
 
     return {
       ...campaignFields,
       // paymentPerVideo is a Decimal money column — serialize (audit P1-8).
       paymentPerVideo: toNumOrNull(campaignFields.paymentPerVideo),
+      // True only for the brand's own program campaign (userId === brandId).
+      // Creator-side copies inherit payCycleFrequency for display, but auto
+      // cycles only ever mint on the program campaign — the payments page
+      // uses this flag to gate auto-cycle UI to the right row.
+      isProgramCampaign: ownerId === userId,
       creatorCount: distinctCreatorIds.size,
       publishedPostCount: campaign.scheduledPosts.length,
       totalViews,
