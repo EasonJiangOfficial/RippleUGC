@@ -520,3 +520,57 @@ describe("calcSnapshotDashboardEarnings", () => {
     expect(calcSnapshotDashboardEarnings(posts, scopes)).toBe(0);
   });
 });
+
+// ── cpmMode REPLACE lane composition (Bugbot, PR #341) ──────────────────────
+//
+// REPLACE is non-additive: composing max(base, cpm) PER VIDEO then summing
+// inflates the total (sum of maxes >= max of sums) and disagrees with
+// computeAggregatePay. calcDashboardEarnings composes each (config × account)
+// deal's lane SUMS once. Fixture: $25 base/video, CPM $10 per 1k, REPLACE —
+// 100-view video (base-dominant) + 10k-view video (cpm-dominant):
+// lane sums base 50 / cpm 101 → max = 101 (the per-video bug paid 125).
+
+describe("calcDashboardEarnings · cpmMode REPLACE composes on lane SUMS", () => {
+  const replaceConfig = makeConfig({
+    cpmRate: 10,
+    cpmViewUnit: 1000,
+    cpmMode: "REPLACE",
+  });
+
+  it("a two-video REPLACE deal pays max(baseSum, cpmSum), not the sum of per-video maxes", () => {
+    const posts = [makePost("acct1", 100), makePost("acct1", 10_000)];
+    const map = new Map([["acct1", replaceConfig]]);
+    expect(calcDashboardEarnings(posts, map)).toBe(101);
+  });
+
+  it("ADD mode is composition-order invariant (lanes simply sum)", () => {
+    const addConfig = makeConfig({
+      cpmRate: 10,
+      cpmViewUnit: 1000,
+      cpmMode: "ADD",
+    });
+    const posts = [makePost("acct1", 100), makePost("acct1", 10_000)];
+    const map = new Map([["acct1", addConfig]]);
+    expect(calcDashboardEarnings(posts, map)).toBe(151);
+  });
+
+  it("deals on different accounts compose independently", () => {
+    // acct1: base 25 vs cpm 1 → 25; acct2: base 25 vs cpm 100 → 100.
+    const posts = [makePost("acct1", 100), makePost("acct2", 10_000)];
+    const map = new Map([
+      ["acct1", replaceConfig],
+      ["acct2", replaceConfig],
+    ]);
+    expect(calcDashboardEarnings(posts, map)).toBe(125);
+  });
+
+  it("override-first still bypasses the lanes entirely", () => {
+    const posts: PlatformPostSlimWithOverride[] = [
+      { ...makePost("acct1", 100), manualEarningsOverride: 7 },
+      { ...makePost("acct1", 10_000), manualEarningsOverride: null },
+    ];
+    const map = new Map([["acct1", replaceConfig]]);
+    // 7 (override) + max(base 25, cpm 100) = 107.
+    expect(calcDashboardEarningsWithOverrides(posts, map)).toBe(107);
+  });
+});

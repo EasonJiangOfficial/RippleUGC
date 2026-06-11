@@ -61,6 +61,10 @@ interface PostStub {
   minViews?: number;
   bonuses?: { views: number; bonus: number }[] | null;
   mode?: string;
+  /** CPM lane (flat $ per 1000 views) + its composition mode. */
+  cpmRate?: number | null;
+  cpmMode?: string;
+  cpmMinViews?: number | null;
   targets?: ReturnType<typeof target>[];
 }
 function post(stub: PostStub) {
@@ -79,6 +83,12 @@ function post(stub: PostStub) {
             basePayMinViews: stub.minViews ?? 0,
             viewBonuses: stub.bonuses ?? null,
             viewBonusMode: stub.mode ?? "MAX",
+            cpmRate: stub.cpmRate ?? null,
+            cpmViewUnit: 1000,
+            cpmCapViews: null,
+            cpmTiers: null,
+            cpmMode: stub.cpmMode ?? "ADD",
+            cpmMinViews: stub.cpmMinViews ?? null,
           },
     targets: stub.targets ?? [],
   };
@@ -375,5 +385,95 @@ describe("aggregateCampaigns · current campaign rate + overrides", () => {
     ]);
     const data = await aggregateCampaigns(["a"]);
     expect(data.performance[0].earnings).toBe(0);
+  });
+});
+
+// ── cpmMode REPLACE lane composition (Bugbot, PR #341) ──────────────────────
+//
+// REPLACE is non-additive: composing max(base, cpm) PER VIDEO then summing
+// inflates the total (sum of maxes >= max of sums) and disagrees with the
+// canonical computeAggregatePay member rollup. The deal's lane SUMS must be
+// composed once. Fixture: $25 base/video, CPM $10 per 1k views, REPLACE.
+// video A: 100 views   → base 25, cpm 1    (base-dominant)
+// video B: 10,000 views → base 25, cpm 100 (cpm-dominant)
+// Lane sums: base 50, cpm 101 → max = 101. The per-video bug paid
+// max(25,1) + max(25,100) = 125.
+
+describe("aggregateCampaigns · cpmMode REPLACE composes on lane SUMS", () => {
+  it("a two-video REPLACE deal pays max(baseSum, cpmSum), not the sum of per-video maxes", async () => {
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      post({
+        userId: "a",
+        campaignName: "CPM Deal",
+        pay: 25,
+        cpmRate: 10,
+        cpmMode: "REPLACE",
+        targets: [target({ viewCount: 100 }), target({ viewCount: 10_000 })],
+      }),
+    ]);
+    const data = await aggregateCampaigns(["a"]);
+    expect(data.performance[0].earnings).toBe(101);
+  });
+
+  it("ADD mode is composition-order invariant (lanes simply sum)", async () => {
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      post({
+        userId: "a",
+        campaignName: "CPM Deal",
+        pay: 25,
+        cpmRate: 10,
+        cpmMode: "ADD",
+        targets: [target({ viewCount: 100 }), target({ viewCount: 10_000 })],
+      }),
+    ]);
+    const data = await aggregateCampaigns(["a"]);
+    expect(data.performance[0].earnings).toBe(151);
+  });
+
+  it("composition is per MEMBER deal: two members on one campaign never cross-compose", async () => {
+    // Each member has one base-dominant and one cpm-dominant video.
+    // Per-member: max(50, 101) = 101 → campaign total 202. A group-wide
+    // composition would compute max(100, 202) = 202 too — so pin the split
+    // with asymmetric members instead: member b is cpm-only-dominant.
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      post({
+        userId: "a",
+        campaignName: "CPM Deal",
+        pay: 25,
+        cpmRate: 10,
+        cpmMode: "REPLACE",
+        targets: [target({ viewCount: 100 })], // a: base 25 vs cpm 1 → 25
+      }),
+      post({
+        userId: "b",
+        campaignName: "CPM Deal",
+        pay: 25,
+        cpmRate: 10,
+        cpmMode: "REPLACE",
+        targets: [target({ viewCount: 10_000 })], // b: base 25 vs cpm 100 → 100
+      }),
+    ]);
+    const data = await aggregateCampaigns(["a", "b"]);
+    // Campaign-wide composition would give max(50, 101) = 101; the canonical
+    // per-member deal composition gives 25 + 100 = 125.
+    expect(data.performance[0].earnings).toBe(125);
+  });
+
+  it("an overridden video bypasses the lanes (override outside the REPLACE max)", async () => {
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      post({
+        userId: "a",
+        campaignName: "CPM Deal",
+        pay: 25,
+        cpmRate: 10,
+        cpmMode: "REPLACE",
+        targets: [
+          target({ viewCount: 100, override: 7 }), // pays exactly 7, no lanes
+          target({ viewCount: 10_000 }), // lanes: base 25, cpm 100 → max 100
+        ],
+      }),
+    ]);
+    const data = await aggregateCampaigns(["a"]);
+    expect(data.performance[0].earnings).toBe(107);
   });
 });

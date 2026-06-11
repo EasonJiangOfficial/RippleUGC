@@ -99,24 +99,53 @@ export function calcDashboardEarnings(
     }
   }
 
-  let totalEarnings = 0;
+  // Lane sums per (config × account). cpmMode REPLACE is non-additive (max),
+  // so composing per video then summing inflates the total (sum of maxes >=
+  // max of sums) and disagrees with computeAggregatePay (Bugbot, PR #341).
+  // Account granularity is the closest this slim row shape (no userId)
+  // allows to the canonical per-creator deal; exact for single-account
+  // creators, and the sole live consumer (creator-analytics) configures no
+  // CPM on this path, so the gap is unreachable today.
+  const configIds = new Map<CampaignConfig, number>();
+  const deals = new Map<
+    string,
+    { config: CampaignConfig; baseBonus: number; cpm: number }
+  >();
+  const fold = (views: number, accountId: string) => {
+    const config = accountToCampaign.get(accountId);
+    if (!config) return;
+    let id = configIds.get(config);
+    if (id === undefined) {
+      id = configIds.size;
+      configIds.set(config, id);
+    }
+    const key = `${id}::${accountId}`;
+    const lanes = _applyConfigLanes(views, config);
+    const prev = deals.get(key) ?? { config, baseBonus: 0, cpm: 0 };
+    deals.set(key, {
+      config,
+      baseBonus: prev.baseBonus + lanes.baseBonus,
+      cpm: prev.cpm + lanes.cpm,
+    });
+  };
 
-  // Earnings for grouped videos (O(groups))
+  // Grouped videos pay once on the best platform (O(groups)).
   for (const [uvId, views] of groupedByUnified) {
     const firstAccountId = groupedFirstAccountId.get(uvId);
     if (!firstAccountId) continue;
-    const config = accountToCampaign.get(firstAccountId);
-    if (!config) continue;
-    totalEarnings += _applyConfig(Math.max(0, ...views), config);
+    fold(Math.max(0, ...views), firstAccountId);
   }
+  // Standalone videos pay each (O(standalone)).
+  for (const post of standalone) fold(post.viewCount, post.accountId);
 
-  // Earnings for standalone videos (O(standalone))
-  for (const post of standalone) {
-    const config = accountToCampaign.get(post.accountId);
-    if (!config) continue;
-    totalEarnings += _applyConfig(post.viewCount, config);
+  // Compose each deal ONCE (mirrors computeAggregatePay's cpmMode rule).
+  let totalEarnings = 0;
+  for (const deal of deals.values()) {
+    totalEarnings +=
+      deal.config.cpmMode === "REPLACE"
+        ? Math.max(deal.baseBonus, deal.cpm)
+        : deal.baseBonus + deal.cpm;
   }
-
   return totalEarnings;
 }
 
@@ -256,7 +285,15 @@ export function calcSnapshotDashboardEarnings(
   return toNum(total);
 }
 
-function _applyConfig(bestViews: number, config: CampaignConfig): number {
+/**
+ * One video's UNCOMPOSED pay lanes: base+bonus, and the CPM component.
+ * Composition (cpmMode ADD/REPLACE) happens once per deal in the caller —
+ * never per video (Bugbot, PR #341).
+ */
+function _applyConfigLanes(
+  bestViews: number,
+  config: CampaignConfig,
+): { baseBonus: number; cpm: number } {
   const basePay =
     config.basePayMinViews > 0 && bestViews < config.basePayMinViews
       ? 0
@@ -281,15 +318,11 @@ function _applyConfig(bestViews: number, config: CampaignConfig): number {
       minViews: config.cpmMinViews ?? null,
     }),
   );
-  const baseAndBonus =
+  const baseBonus =
     bonus > 0
       ? config.viewBonusMode === "ADD"
         ? basePay + bonus
         : Math.max(basePay, bonus)
       : basePay;
-  // cpmMode composition (mirrors lib/pay-aggregate computeAggregatePay):
-  // ADD = CPM on top; REPLACE = the better of the two lanes.
-  return config.cpmMode === "REPLACE"
-    ? Math.max(baseAndBonus, cpm)
-    : baseAndBonus + cpm;
+  return { baseBonus, cpm };
 }

@@ -114,13 +114,33 @@ function parseViewBonuses(raw: unknown): ViewBonusTier[] {
     .map((t) => ({ views: t.views, bonus: t.bonus }));
 }
 
+/** The two pay lanes of one video, kept UNCOMPOSED (Bugbot, PR #341). */
+interface PayLanes {
+  /** Base pay + view-bonus lane (per-video tier, the pre-existing basis). */
+  baseBonus: number;
+  /** Marginal CPM lane (lib/pay-cpm.ts). */
+  cpm: number;
+}
+
+/** Per-deal lane sums; composed once by `composeDeal`. */
+interface DealLanes {
+  cpmMode: string;
+  baseBonus: number;
+  cpm: number;
+  /** Overridden videos bypass the lanes entirely (canonical overrideSum). */
+  overrides: number;
+}
+
 /**
- * Pay one video at the CURRENT campaign rate: base pay (gated by a min-views
- * floor) plus the highest matching view-bonus tier (ADD = stack on base,
- * otherwise MAX) plus the CPM component (lib/pay-cpm.ts — rides on top in
- * both modes). Mirrors lib/dashboard-earnings::_applyConfig.
+ * Pay LANES for one video at the CURRENT campaign rate: base pay (gated by a
+ * min-views floor) plus the highest matching view-bonus tier (ADD = stack on
+ * base, otherwise MAX), and the CPM component — returned SEPARATELY. cpmMode
+ * REPLACE is non-additive (max), so composing per video then summing inflates
+ * totals (sum of maxes >= max of sums) and disagrees with the canonical
+ * computeAggregatePay member rollups; composition happens once per DEAL via
+ * `composeDeal`. Mirrors lib/dashboard-earnings::payLanesForVideo.
  */
-function payForVideo(views: number, config: CampaignConfig): number {
+function payLanesForVideo(views: number, config: CampaignConfig): PayLanes {
   const basePay =
     config.basePayMinViews > 0 && views < config.basePayMinViews
       ? 0
@@ -139,17 +159,68 @@ function payForVideo(views: number, config: CampaignConfig): number {
       minViews: config.cpmMinViews ?? null,
     }),
   );
-  const baseAndBonus =
+  const baseBonus =
     bonus > 0
       ? config.viewBonusMode === "ADD"
         ? basePay + bonus
         : Math.max(basePay, bonus)
       : basePay;
-  // cpmMode composition (mirrors lib/pay-aggregate computeAggregatePay):
-  // ADD = CPM on top; REPLACE = the better of the two lanes.
-  return config.cpmMode === "REPLACE"
-    ? Math.max(baseAndBonus, cpm)
-    : baseAndBonus + cpm;
+  return { baseBonus, cpm };
+}
+
+/**
+ * Compose a deal's summed lanes ONCE, mirroring lib/pay-aggregate
+ * computeAggregatePay: ADD = CPM on top; REPLACE = the better of the two lane
+ * SUMS (never per video). Under bonus-type exclusivity (view bonuses XOR CPM)
+ * this agrees with the canonical member rollup exactly.
+ */
+function composeDeal(deal: DealLanes): number {
+  const lanes =
+    deal.cpmMode === "REPLACE"
+      ? Math.max(deal.baseBonus, deal.cpm)
+      : deal.baseBonus + deal.cpm;
+  return lanes + deal.overrides;
+}
+
+/** Fold one paying video's lanes (or its override) into a deals map. */
+function addToDeal(
+  deals: Map<string, DealLanes>,
+  dealKey: string,
+  cpmMode: string,
+  lanes: PayLanes,
+  override: number | null,
+): void {
+  const prev =
+    deals.get(dealKey) ??
+    ({ cpmMode, baseBonus: 0, cpm: 0, overrides: 0 } as DealLanes);
+  const next =
+    override !== null
+      ? { ...prev, overrides: prev.overrides + override }
+      : {
+          ...prev,
+          baseBonus: prev.baseBonus + lanes.baseBonus,
+          cpm: prev.cpm + lanes.cpm,
+        };
+  deals.set(dealKey, next);
+}
+
+/**
+ * Deal identity for lane composition: one member × one campaign.
+ * `buildAccountToCampaign` reuses ONE CampaignConfig object per campaign, so
+ * reference identity is campaign identity — the side-table hands each config
+ * a stable ordinal.
+ */
+function dealKeyFor(
+  userId: string,
+  config: CampaignConfig,
+  configIds: Map<CampaignConfig, number>,
+): string {
+  let id = configIds.get(config);
+  if (id === undefined) {
+    id = configIds.size;
+    configIds.set(config, id);
+  }
+  return `${userId}::c${id}`;
 }
 
 /**
@@ -425,19 +496,30 @@ function buildEngagementRate(
 // ───────────────────────── visual 3 — earnings over time ──────────────────
 
 /**
- * Resolve a single post's pay at the CURRENT campaign rate, override-first.
- * A non-null `manualEarningsOverride` IS the pay (bypassing base/min/bonus);
- * otherwise the account's campaign config drives base/min/bonus. A post on an
- * account with no paying campaign (config miss) and no override earns $0.
+ * Resolve a single post's pay LANES at the CURRENT campaign rate. A post on
+ * an account with no paying campaign (config miss) has zero lanes and a
+ * sentinel deal — it can only pay via an override. Overrides are handled by
+ * the callers (override-first), never inside the lanes.
  */
-function resolvePostPay(
+function resolvePostLanes(
   p: PlatformPostRow,
   views: number,
   accountToCampaign: Map<string, CampaignConfig>,
-): number {
-  if (p.manualEarningsOverride != null) return p.manualEarningsOverride;
+  configIds: Map<CampaignConfig, number>,
+): { lanes: PayLanes; dealKey: string; cpmMode: string } {
   const config = accountToCampaign.get(p.connectedAccountId);
-  return config ? payForVideo(views, config) : 0;
+  if (!config) {
+    return {
+      lanes: { baseBonus: 0, cpm: 0 },
+      dealKey: `${p.connectedAccount.userId}::none`,
+      cpmMode: "ADD",
+    };
+  }
+  return {
+    lanes: payLanesForVideo(views, config),
+    dealKey: dealKeyFor(p.connectedAccount.userId, config, configIds),
+    cpmMode: config.cpmMode ?? "ADD",
+  };
 }
 
 /**
@@ -447,6 +529,13 @@ function resolvePostPay(
  * (mirrors aggregateMemberEarnings's de-dup, projected onto the timeline).
  * OVERRIDE-FIRST: a group with an overridden post pays the override on its
  * winning day. Leader-only.
+ *
+ * Lane composition happens per (deal × day) — the finest decomposition a
+ * non-additive REPLACE max() allows on a time series. Exact for ADD deals and
+ * for REPLACE deals whose winning lane is stable; a REPLACE deal whose lane
+ * flips between days can read slightly above the whole-period canonical
+ * composition (the series is a visualization; the reconciled totals come from
+ * `periodTotals`, which composes globally).
  */
 function buildEarnings(
   posts: readonly PlatformPostRow[],
@@ -456,9 +545,12 @@ function buildEarnings(
   interface PayPoint {
     day: string;
     views: number;
-    pay: number;
+    lanes: PayLanes;
+    dealKey: string;
+    cpmMode: string;
     override: number | null;
   }
+  const configIds = new Map<CampaignConfig, number>();
   // Per member + unified video, keep only the best-performing post (pay once),
   // remembering which day to attribute the pay to. An override on ANY of the
   // group's rows sticks (override-first). Standalone posts pay each.
@@ -469,7 +561,7 @@ function buildEarnings(
     if (!p.postedAt) continue;
     if (isPayExcluded(p)) continue; // excluded / irrelevant videos earn $0 (match members table)
     const views = p.viewCount ?? 0;
-    const pay = resolvePostPay(p, views, accountToCampaign);
+    const resolved = resolvePostLanes(p, views, accountToCampaign, configIds);
     const day = toDateKey(p.postedAt);
     const uvId = p.unifiedVideoLink?.unifiedVideoId ?? null;
     if (uvId) {
@@ -477,30 +569,45 @@ function buildEarnings(
       const prev = bestByGroup.get(key);
       const override = p.manualEarningsOverride ?? prev?.override ?? null;
       if (!prev || views > prev.views) {
-        // Best-views row drives the day + base pay; an override seen on ANY row
-        // wins and replaces the base pay (override-first).
-        bestByGroup.set(key, {
-          day,
-          views,
-          pay: override != null ? override : pay,
-          override,
-        });
+        // Best-views row drives the day + the lanes; an override seen on ANY
+        // row wins and bypasses the lanes (override-first).
+        bestByGroup.set(key, { day, views, ...resolved, override });
       } else if (override != null && prev.override == null) {
         // A non-winning row carried the only override → apply it to the group.
-        bestByGroup.set(key, { ...prev, pay: override, override });
+        bestByGroup.set(key, { ...prev, override });
       }
     } else {
-      standalone.push({ day, views, pay, override: p.manualEarningsOverride });
+      standalone.push({
+        day,
+        views,
+        ...resolved,
+        override: p.manualEarningsOverride,
+      });
     }
   }
 
   const byDay = new Map<string, number>();
   for (const key of dayKeys) byDay.set(key, 0);
+  // Overrides land on their day directly; lanes accumulate per (deal × day)
+  // and compose once per cell.
+  const dealsByDay = new Map<string, Map<string, DealLanes>>();
   const add = (point: PayPoint) => {
-    if (byDay.has(point.day)) byDay.set(point.day, byDay.get(point.day)! + point.pay);
+    if (!byDay.has(point.day)) return; // outside the seeded window
+    if (point.override != null) {
+      byDay.set(point.day, byDay.get(point.day)! + point.override);
+      return;
+    }
+    const deals = dealsByDay.get(point.day) ?? new Map<string, DealLanes>();
+    addToDeal(deals, point.dealKey, point.cpmMode, point.lanes, null);
+    dealsByDay.set(point.day, deals);
   };
   for (const point of bestByGroup.values()) add(point);
   for (const point of standalone) add(point);
+  for (const [day, deals] of dealsByDay) {
+    let dayTotal = byDay.get(day) ?? 0;
+    for (const deal of deals.values()) dayTotal += composeDeal(deal);
+    byDay.set(day, dayTotal);
+  }
 
   return dayKeys.map((key) => ({ date: key, earnings: byDay.get(key) ?? 0 }));
 }
@@ -647,10 +754,15 @@ function periodTotals(
   // posts so the hero/trend total reconciles with the members table.
   const videoGroups = new Set<string>(); // `${userId}::${uvId}` — dedup videos (all posts)
   let standaloneVideoCount = 0;
-  const bestPayByGroup = new Map<string, number>(); // group → best-views pay (non-excluded)
-  const bestViewsByGroup = new Map<string, number>(); // tracks the max views seen per group
+  const configIds = new Map<CampaignConfig, number>();
+  const bestByGroup = new Map<
+    string,
+    { views: number; lanes: PayLanes; dealKey: string; cpmMode: string }
+  >(); // group → best-views lanes (non-excluded)
   const overrideByGroup = new Map<string, number>(); // group → override (override-first)
-  let standalonePay = 0;
+  // Standalone videos' lanes accumulate per deal directly; overrides ride in
+  // the deal's overrideSum (canonical computeAggregatePay shape).
+  const deals = new Map<string, DealLanes>();
   let totalViews = 0; // TOTAL REACH — every in-window post counts.
 
   for (const p of posts) {
@@ -665,29 +777,39 @@ function periodTotals(
     // Earnings skip pay-excluded posts — excludeFromEarnings OR a brand-side
     // "Mark Irrelevant" flag (match the members table).
     if (isPayExcluded(p)) continue;
-    const pay = resolvePostPay(p, views, accountToCampaign);
+    const resolved = resolvePostLanes(p, views, accountToCampaign, configIds);
     if (uvId) {
       const key = `${p.connectedAccount.userId}::${uvId}`;
-      const prevViews = bestViewsByGroup.get(key);
-      if (prevViews === undefined || views > prevViews) {
-        bestViewsByGroup.set(key, views);
-        bestPayByGroup.set(key, pay);
+      const prev = bestByGroup.get(key);
+      if (!prev || views > prev.views) {
+        bestByGroup.set(key, { views, ...resolved });
       }
       // An override on ANY of the group's rows wins (override-first).
       if (p.manualEarningsOverride != null && !overrideByGroup.has(key)) {
         overrideByGroup.set(key, p.manualEarningsOverride);
       }
     } else {
-      standalonePay += pay;
+      addToDeal(
+        deals,
+        resolved.dealKey,
+        resolved.cpmMode,
+        resolved.lanes,
+        p.manualEarningsOverride,
+      );
     }
   }
 
-  const videos = standaloneVideoCount + videoGroups.size;
-  let earnings = standalonePay;
-  for (const [key, pay] of bestPayByGroup) {
+  // Fold the de-duped unified groups into the deal sums (override-first),
+  // then compose each deal's lanes ONCE — cpmMode REPLACE compares the lane
+  // SUMS, never per video (Bugbot, PR #341) — so the hero/period totals
+  // agree with the canonical computeAggregatePay member rollups.
+  for (const [key, best] of bestByGroup) {
     const override = overrideByGroup.get(key);
-    earnings += override != null ? override : pay;
+    addToDeal(deals, best.dealKey, best.cpmMode, best.lanes, override ?? null);
   }
+  const videos = standaloneVideoCount + videoGroups.size;
+  let earnings = 0;
+  for (const deal of deals.values()) earnings += composeDeal(deal);
   return { videos, views: totalViews, earnings };
 }
 
