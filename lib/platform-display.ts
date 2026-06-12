@@ -23,7 +23,40 @@ function cleanUsername(username: string): string {
 }
 
 /**
+ * True when an Instagram media id can be turned into a working
+ * `instagram.com/reel/{id}/` URL — i.e. it LOOKS like a shortcode
+ * (alphanumeric/`-`/`_`, with at least one letter). The Graph API's NUMERIC
+ * media ids (e.g. 18354684430209500) are NOT shortcodes and 404 on
+ * instagram.com, and publish-path phantom refs (`v_pub_url~…`) contain
+ * characters no shortcode has — both must fall back instead.
+ */
+function looksLikeInstagramShortcode(id: string): boolean {
+  return /^[A-Za-z0-9_-]+$/.test(id) && !/^\d+$/.test(id);
+}
+
+/**
+ * Returns a stored permalink when it is a usable absolute http(s) URL,
+ * otherwise null. Defensive: a sync bug or bad upstream value must never
+ * turn into a `javascript:`/relative href on a user-facing link.
+ */
+function cleanPermalink(permalinkUrl: string | null | undefined): string | null {
+  const trimmed = (permalinkUrl ?? "").trim();
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return null;
+}
+
+/**
  * Builds the public URL for a posted video on its platform.
+ *
+ * A stored `permalinkUrl` (captured at sync time — IG Graph `permalink`, PFM
+ * `platform_url`) ALWAYS wins over constructing: it is the platform's own
+ * canonical URL. Without one, the URL is constructed per platform.
+ *
+ * Instagram special case: our stored `platformPostId` is usually the Graph
+ * NUMERIC media id, which never resolves as `/reel/{id}/`. With no permalink,
+ * only a shortcode-looking id constructs a reel URL; anything else falls back
+ * to the creator's PROFILE page (still useful, never a dead link), or `null`
+ * when there is no username either.
  *
  * Returns `null` for unknown platforms so callers can hide the link rather
  * than render a broken one.
@@ -32,10 +65,19 @@ export function getPlatformPostUrl(
   platform: string,
   platformPostId: string,
   username: string,
+  permalinkUrl?: string | null,
 ): string | null {
+  const permalink = cleanPermalink(permalinkUrl);
+  if (permalink) return permalink;
+
   const p = platform.toUpperCase();
   if (p === "INSTAGRAM") {
-    return `https://www.instagram.com/reel/${platformPostId}/`;
+    if (looksLikeInstagramShortcode(platformPostId)) {
+      return `https://www.instagram.com/reel/${platformPostId}/`;
+    }
+    // Numeric Graph media id (or a publish-path phantom ref) — a /reel/ URL
+    // would be a KNOWN-DEAD link. Profile page or nothing.
+    return getPlatformProfileUrl("INSTAGRAM", username);
   }
   if (p === "TIKTOK") {
     // A TikTok permalink REQUIRES the handle — `tiktok.com/@/video/{id}` is a

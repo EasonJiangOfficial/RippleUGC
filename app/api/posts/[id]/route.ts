@@ -632,6 +632,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
           likeCount: true,
           commentCount: true,
           mediaUrl: true,
+          permalinkUrl: true,
           paymentPerVideoSnapshot: true,
           basePayMinViewsSnapshot: true,
           viewBonusesSnapshot: true,
@@ -666,6 +667,9 @@ export async function GET(_req: NextRequest, { params }: Params) {
             likeCount: metrics.likeCount,
             commentCount: metrics.commentCount,
             mediaUrl: metrics.mediaUrl,
+            // Canonical post URL captured at sync time — the client's
+            // click-through PREFERS it over constructing (B3).
+            permalinkUrl: metrics.permalinkUrl,
           }
         : null,
     };
@@ -760,6 +764,7 @@ async function handlePlatformPostFallback(id: string, userId: string) {
               platformPostId: true,
               caption: true,
               mediaUrl: true,
+              permalinkUrl: true,
               viewCount: true,
               likeCount: true,
               commentCount: true,
@@ -828,6 +833,7 @@ async function handlePlatformPostFallback(id: string, userId: string) {
         likeCount: l.platformPost.likeCount,
         commentCount: l.platformPost.commentCount,
         mediaUrl: l.platformPost.mediaUrl,
+        permalinkUrl: l.platformPost.permalinkUrl,
       },
     }));
 
@@ -876,6 +882,7 @@ async function handlePlatformPostFallback(id: string, userId: string) {
       platformPostId: true,
       caption: true,
       mediaUrl: true,
+      permalinkUrl: true,
       viewCount: true,
       likeCount: true,
       commentCount: true,
@@ -937,6 +944,7 @@ async function handlePlatformPostFallback(id: string, userId: string) {
         likeCount: platformPost.likeCount,
         commentCount: platformPost.commentCount,
         mediaUrl: platformPost.mediaUrl,
+        permalinkUrl: platformPost.permalinkUrl,
       },
     }];
 

@@ -314,6 +314,11 @@ export default function BrandDashboardPage() {
         <BrandTopVideos
           initialVideos={data.content.topVideos}
           fetchTopVideos={fetchTopVideos}
+          // Self-heal expired CDN thumbnails through the brand-lens route
+          // (one-shot onError swap inside PostThumbnail — B4).
+          thumbnailHealUrl={(postId) =>
+            `/api/brand/posts/${encodeURIComponent(postId)}/thumbnail`
+          }
         />
         <BrandTopCreators fetchTopCreators={fetchTopCreators} />
       </div>

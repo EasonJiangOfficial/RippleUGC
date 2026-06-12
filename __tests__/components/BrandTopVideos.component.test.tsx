@@ -91,9 +91,11 @@ import type {
 
 function video(id: string, views = 1000): TopVideo {
   return {
+    postId: `row-${id}`,
     platformPostId: id,
     platform: "INSTAGRAM",
     thumbnailUrl: null,
+    permalinkUrl: null,
     caption: id,
     views,
     likes: 0,

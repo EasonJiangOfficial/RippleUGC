@@ -315,9 +315,16 @@ export interface CampaignsData {
  * owning member; `permalink` deep-links the post when available.
  */
 export interface TopVideo {
+  /** PlatformPost ROW id (DB PK) — keys the brand thumbnail self-heal
+   *  endpoint (GET /api/brand/posts/[id]/thumbnail). Distinct from
+   *  `platformPostId`, the platform's EXTERNAL id. */
+  postId: string;
   platformPostId: string;
   platform: DashboardPlatform;
   thumbnailUrl: string | null; // proxied; null → placeholder
+  /** Canonical post URL captured at sync time (PlatformPost.permalinkUrl).
+   *  Preferred over URL construction — see lib/platform-display (B3). */
+  permalinkUrl: string | null;
   caption: string | null;
   views: number;
   likes: number;

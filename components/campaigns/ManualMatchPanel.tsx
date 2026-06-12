@@ -21,6 +21,7 @@ import {
 import { GlassCard } from "@/components/ui/GlassCard";
 import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
 import { Spinner } from "@/components/ui/Spinner";
+import { PostThumbnail } from "@/components/posts/PostThumbnail";
 import { useToast } from "@/lib/toast-context";
 import {
   emptySelection,
@@ -79,6 +80,15 @@ export interface MatchPanelEndpoints {
    */
   earningsUrl?: string;
   /**
+   * GET — the SELF-HEALING thumbnail endpoint for one PlatformPost row id
+   * (B4: TikTok/IG CDN thumbnails expire; the card's <img> swaps here once
+   * on error). Lens-scoped like the rest of the family — brand:
+   * /api/brand/posts/[id]/thumbnail, creator:
+   * /api/platform-posts/[id]/thumbnail. Optional: when absent a broken
+   * thumbnail just falls to the placeholder (the pre-heal behavior).
+   */
+  thumbnailUrl?: (postId: string) => string;
+  /**
    * PATCH — set / clear a per-video custom pay amount (the click-to-edit pay
    * pill). Each family maps the panel's intent onto ITS existing override
    * route — both write the SAME PlatformPost.manualEarningsOverride column
@@ -119,6 +129,9 @@ export function creatorMatchPanelEndpoints(
     earningsUrl: `/api/campaigns/${encodeURIComponent(
       campaignId,
     )}/videos/earnings`,
+    // Creator-lens thumbnail self-heal (ownership-scoped server-side).
+    thumbnailUrl: (postId) =>
+      `/api/platform-posts/${encodeURIComponent(postId)}/thumbnail`,
     // Click-to-edit pay pill — the creator's existing per-post payment
     // control endpoint (ownership-authorized, group-propagated server-side).
     // earningId is the UnifiedVideo id for a group / the post id standalone,
@@ -1110,6 +1123,7 @@ export function ManualMatchPanel({
           onSortChange={setSortOption}
           getPostStyle={getPostStyle}
           getPayout={getPayout}
+          healUrlFor={endpoints.thumbnailUrl}
           renderPayout={renderPayout}
           irrelevantLens={irrelevantLens}
           onSelect={handleSelect}
@@ -1294,6 +1308,11 @@ function MatchedTab({
                 <MatchedPostCard
                   key={post.linkId}
                   post={post}
+                  healUrl={
+                    endpoints.thumbnailUrl
+                      ? endpoints.thumbnailUrl(post.platformPostId)
+                      : null
+                  }
                   removing={unlinkingLinkId === post.linkId}
                   disabled={groupBusy}
                   // Unmatch is hidden in read-only mode AND for any group
@@ -1331,6 +1350,7 @@ function MatchedTab({
                       platform={platform}
                       open={pickerSlot === slotKey}
                       optionsUrl={endpoints.unmatchedUrl(platform)}
+                      healUrlFor={endpoints.thumbnailUrl}
                       onOpen={() => onOpenPicker(slotKey)}
                       onClose={() => onOpenPicker(null)}
                       onPick={(postId) => onAddToGroup(group.id, postId)}
@@ -1349,6 +1369,7 @@ function MatchedTab({
 
 function MatchedPostCard({
   post,
+  healUrl,
   removing,
   disabled,
   hideRemove,
@@ -1357,6 +1378,8 @@ function MatchedPostCard({
   onToggleIrrelevant,
 }: {
   post: MatchedPairPost;
+  /** Self-heal thumbnail endpoint for this post (endpoints.thumbnailUrl). */
+  healUrl?: string | null;
   removing: boolean;
   /** True while a sibling post in the same group is being removed. */
   disabled: boolean;
@@ -1383,7 +1406,7 @@ function MatchedPostCard({
         irrelevant ? "opacity-50" : ""
       }`}
     >
-      <Thumbnail url={post.mediaUrl} size={44} />
+      <Thumbnail url={post.mediaUrl} healUrl={healUrl} size={44} />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1">
           <PlatformIcon platform={post.platform} />
@@ -1450,6 +1473,7 @@ function PlaceholderSlot({
   platform,
   open,
   optionsUrl,
+  healUrlFor,
   onOpen,
   onClose,
   onPick,
@@ -1458,6 +1482,8 @@ function PlaceholderSlot({
   open: boolean;
   /** GET url for this platform's unmatched posts (endpoints.unmatchedUrl). */
   optionsUrl: string;
+  /** Self-heal thumbnail url builder (endpoints.thumbnailUrl). */
+  healUrlFor?: (postId: string) => string;
   onOpen: () => void;
   onClose: () => void;
   onPick: (postId: string) => Promise<void>;
@@ -1571,7 +1597,11 @@ function PlaceholderSlot({
                     irrelevant || offCampaign ? "opacity-50 cursor-not-allowed" : ""
                   }`}
                 >
-                  <Thumbnail url={opt.mediaUrl} size={36} />
+                  <Thumbnail
+                    url={opt.mediaUrl}
+                    healUrl={healUrlFor ? healUrlFor(opt.id) : null}
+                    size={36}
+                  />
                   <div className="min-w-0 flex-1">
                     <span className="flex items-center gap-1 min-w-0">
                       <span className="text-[11px] font-medium text-themed truncate">
@@ -1613,6 +1643,7 @@ function UnmatchedTab({
   onSortChange,
   getPostStyle,
   getPayout,
+  healUrlFor,
   renderPayout,
   irrelevantLens,
   onSelect,
@@ -1633,6 +1664,8 @@ function UnmatchedTab({
   getPostStyle: (id: string) => PostStyle | null;
   /** Canonical payout lookup (post id → money); null hides all money UI. */
   getPayout: PayoutLookup | null;
+  /** Self-heal thumbnail url builder (endpoints.thumbnailUrl). */
+  healUrlFor?: (postId: string) => string;
   /** The payout area (chip / editor / Custom badge) for one payout row. */
   renderPayout: (
     payout: PanelPayoutVideo | null,
@@ -1796,6 +1829,7 @@ function UnmatchedTab({
                         { offCampaign: post.onCampaign === false },
                       )}
                       irrelevantLens={irrelevantLens}
+                      healUrl={healUrlFor ? healUrlFor(post.id) : null}
                       // Only committed posts are locked; draft posts stay
                       // clickable so the user can toggle them off. In
                       // read-only mode every card is inert. A marked-
@@ -1855,20 +1889,33 @@ function UnmatchedTab({
 
 // ─── Shared Components ──────────────────────────────────────────────────────
 
-function Thumbnail({ url, size = 48 }: { url: string | null; size?: number }) {
+function Thumbnail({
+  url,
+  healUrl,
+  size = 48,
+}: {
+  url: string | null;
+  /** Self-heal endpoint for this post (endpoints.thumbnailUrl) — the <img>
+   *  swaps here ONCE when the stored CDN URL errors (expired signature),
+   *  then falls to the placeholder. Optional: omit to skip healing. */
+  healUrl?: string | null;
+  size?: number;
+}) {
   return (
     <div
       className="rounded-md overflow-hidden bg-black/5 dark:bg-white/5 shrink-0"
       style={{ width: size, height: size }}
     >
-      {url ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={url} alt="" className="w-full h-full object-cover" />
-      ) : (
-        <div className="w-full h-full flex items-center justify-center text-themed/20">
-          <Eye className="w-5 h-5" />
-        </div>
-      )}
+      <PostThumbnail
+        src={url}
+        healUrl={healUrl}
+        imgClassName="w-full h-full object-cover"
+        fallback={
+          <div className="w-full h-full flex items-center justify-center text-themed/20">
+            <Eye className="w-5 h-5" />
+          </div>
+        }
+      />
     </div>
   );
 }
@@ -2025,6 +2072,8 @@ interface PostCardProps {
   payoutArea: ReactNode;
   /** Which irrelevant family drives the toggle (creator: brand-mark lock). */
   irrelevantLens: "brand" | "creator" | null;
+  /** Self-heal thumbnail endpoint for this post (endpoints.thumbnailUrl). */
+  healUrl?: string | null;
   disabled: boolean;
   onSelect: () => void;
   /** Mark Irrelevant / Undo for this post; absent when neither family set. */
@@ -2036,6 +2085,7 @@ function PostCard({
   style,
   payoutArea,
   irrelevantLens,
+  healUrl,
   disabled,
   onSelect,
   onToggleIrrelevant,
@@ -2066,7 +2116,7 @@ function PostCard({
       >
         <div className="flex gap-2.5">
           <div className="relative">
-            <Thumbnail url={post.mediaUrl} size={56} />
+            <Thumbnail url={post.mediaUrl} healUrl={healUrl} size={56} />
             {style && (
               <div className={`absolute top-1 right-1 w-3 h-3 rounded-full ${style.dotColor} border border-white/50`} />
             )}

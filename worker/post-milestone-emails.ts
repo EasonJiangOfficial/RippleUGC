@@ -137,6 +137,7 @@ export async function runPostMilestoneEmails(
       platform: true,
       caption: true,
       mediaUrl: true,
+      permalinkUrl: true,
       viewCount: true,
       connectedAccount: {
         select: {
@@ -177,10 +178,13 @@ export async function runPostMilestoneEmails(
           platform: post.platform,
           viewCount: post.viewCount,
         },
+        // Stored permalink wins; an IG row without one degrades to the
+        // creator's profile URL instead of a dead /reel/<numeric-id>/ (B3).
         postUrl: getPlatformPostUrl(
           post.platform,
           post.platformPostId,
           post.connectedAccount.username,
+          post.permalinkUrl,
         ),
       });
 

@@ -46,6 +46,7 @@ describe("startTwoFactor", () => {
     expect(await startTwoFactor("a@b.com", "pw")).toEqual({
       kind: "2fa_required",
       emailHint: "a•••@b.com",
+      delayed: false,
     });
   });
 
@@ -108,5 +109,25 @@ describe("no public password-only device-trust helper", () => {
     // no establishTrustedDevice symbol.
     const mod = (await import("@/lib/auth/client")) as Record<string, unknown>;
     expect(mod.establishTrustedDevice).toBeUndefined();
+  });
+});
+
+describe("startTwoFactor · delayed-code flag (outbox fallback)", () => {
+  it("carries delayed: true through when the server queued the code", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse(200, {
+          status: "2fa_required",
+          emailHint: "a•••@b.com",
+          delayed: true,
+        }),
+      ),
+    );
+    expect(await startTwoFactor("a@b.com", "pw")).toEqual({
+      kind: "2fa_required",
+      emailHint: "a•••@b.com",
+      delayed: true,
+    });
   });
 });
