@@ -46,22 +46,24 @@ function cleanPermalink(permalinkUrl: string | null | undefined): string | null 
 }
 
 /**
- * Builds the public URL for a posted video on its platform.
+ * Builds the public URL for the VIDEO ITSELF on its platform, or `null` when
+ * no working post URL can be produced — NEVER a profile-page substitute.
  *
  * A stored `permalinkUrl` (captured at sync time — IG Graph `permalink`, PFM
  * `platform_url`) ALWAYS wins over constructing: it is the platform's own
- * canonical URL. Without one, the URL is constructed per platform.
+ * canonical URL. Without one, the URL is constructed per platform, and any
+ * id that cannot construct a WORKING post URL yields `null`:
+ *  - an empty id (a payload that didn't carry the external id),
+ *  - a publish-path phantom ref (`v_pub_url~…` — no native id yet),
+ *  - an Instagram NUMERIC Graph media id (never resolves as /reel/),
+ *  - a TikTok row with no stored handle (`tiktok.com/@/video/…` is dead).
  *
- * Instagram special case: our stored `platformPostId` is usually the Graph
- * NUMERIC media id, which never resolves as `/reel/{id}/`. With no permalink,
- * only a shortcode-looking id constructs a reel URL; anything else falls back
- * to the creator's PROFILE page (still useful, never a dead link), or `null`
- * when there is no username either.
- *
- * Returns `null` for unknown platforms so callers can hide the link rather
- * than render a broken one.
+ * Use this for affordances that PROMISE the post (e.g. clickable
+ * thumbnails): a viewer expecting the video must never land on a profile.
+ * {@link getPlatformPostUrl} keeps the IG profile fallback for surfaces
+ * where "still useful, never dead" beats "exactly the video".
  */
-export function getPlatformPostUrl(
+export function getPlatformVideoUrl(
   platform: string,
   platformPostId: string,
   username: string,
@@ -70,14 +72,18 @@ export function getPlatformPostUrl(
   const permalink = cleanPermalink(permalinkUrl);
   if (permalink) return permalink;
 
+  // No id, or a publish-path phantom ref: nothing constructible — every
+  // platform's URL would be dead (e.g. youtu.be/v_pub_url~…).
+  if (!platformPostId || platformPostId.startsWith("v_pub_url")) return null;
+
   const p = platform.toUpperCase();
   if (p === "INSTAGRAM") {
     if (looksLikeInstagramShortcode(platformPostId)) {
       return `https://www.instagram.com/reel/${platformPostId}/`;
     }
-    // Numeric Graph media id (or a publish-path phantom ref) — a /reel/ URL
-    // would be a KNOWN-DEAD link. Profile page or nothing.
-    return getPlatformProfileUrl("INSTAGRAM", username);
+    // Numeric Graph media id — a /reel/ URL would be a KNOWN-DEAD link, and
+    // the profile page is NOT the video. No link.
+    return null;
   }
   if (p === "TIKTOK") {
     // A TikTok permalink REQUIRES the handle — `tiktok.com/@/video/{id}` is a
@@ -94,6 +100,37 @@ export function getPlatformPostUrl(
     // We publish FB video as Reels (PFM placement: "reels"); the canonical
     // public URL is facebook.com/reel/{video-id}.
     return `https://www.facebook.com/reel/${platformPostId}`;
+  }
+  return null;
+}
+
+/**
+ * Builds the public URL for a posted video on its platform.
+ *
+ * Same permalink-first construction as {@link getPlatformVideoUrl}, with ONE
+ * extra rung: an Instagram row whose id can't make a working /reel/ URL
+ * (NUMERIC Graph media id, phantom ref) falls back to the creator's PROFILE
+ * page (still useful, never a dead link), or `null` when there is no
+ * username either.
+ *
+ * Returns `null` for unknown platforms so callers can hide the link rather
+ * than render a broken one.
+ */
+export function getPlatformPostUrl(
+  platform: string,
+  platformPostId: string,
+  username: string,
+  permalinkUrl?: string | null,
+): string | null {
+  const videoUrl = getPlatformVideoUrl(
+    platform,
+    platformPostId,
+    username,
+    permalinkUrl,
+  );
+  if (videoUrl) return videoUrl;
+  if (platform.toUpperCase() === "INSTAGRAM") {
+    return getPlatformProfileUrl("INSTAGRAM", username);
   }
   return null;
 }

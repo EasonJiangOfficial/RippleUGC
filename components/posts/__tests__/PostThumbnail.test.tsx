@@ -5,7 +5,9 @@
  * Pinned progression: stored src → (onError, exactly once) heal endpoint →
  * (onError) caller placeholder. Never a retry loop:
  *  - no healUrl → a single error goes straight to the placeholder;
- *  - null src renders the placeholder immediately (no request at all);
+ *  - null src starts at the HEAL rung when a healUrl is wired (a legacy
+ *    YouTube row synced with no thumbnail self-heals on view), and at the
+ *    placeholder when none is;
  *  - a NEW src from the parent resets the progression.
  */
 import React from "react";
@@ -55,8 +57,18 @@ describe("PostThumbnail", () => {
     expect(screen.getByTestId("placeholder")).toBeInTheDocument();
   });
 
-  it("null src renders the placeholder immediately", () => {
+  it("null src with a healUrl starts at the HEAL rung (self-heal on view), then the placeholder", () => {
     renderThumb({ src: null });
+    expect(screen.getByRole("img")).toHaveAttribute("src", HEAL);
+
+    // The heal failing (404) still ends at the placeholder — no retry loop.
+    fireEvent.error(screen.getByRole("img"));
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+    expect(screen.getByTestId("placeholder")).toBeInTheDocument();
+  });
+
+  it("null src WITHOUT a healUrl renders the placeholder immediately", () => {
+    renderThumb({ src: null, healUrl: null });
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
     expect(screen.getByTestId("placeholder")).toBeInTheDocument();
   });

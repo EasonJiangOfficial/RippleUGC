@@ -5,6 +5,7 @@ import type { KeyboardEvent, ReactNode } from "react";
 import {
   Ban,
   DollarSign,
+  ExternalLink,
   Instagram,
   Eye,
   Loader2,
@@ -13,6 +14,7 @@ import {
   X,
   Plus,
 } from "lucide-react";
+import { getPlatformVideoUrl } from "@/lib/platform-display";
 import {
   FacebookIcon,
   TikTokIcon,
@@ -151,6 +153,17 @@ interface UnmatchedPost {
   username: string;
   caption: string | null;
   mediaUrl: string | null;
+  /**
+   * Canonical post URL captured at sync time (PlatformPost.permalinkUrl, B3)
+   * — drives the thumbnail click-through. Optional: a payload without it
+   * just constructs (or renders a non-link, never a dead one).
+   */
+  permalinkUrl?: string | null;
+  /**
+   * Platform-EXTERNAL post id (`id` above is the DB ROW id) — constructs the
+   * click-through URL when no permalink is stored.
+   */
+  externalPostId?: string;
   viewCount: number;
   likeCount: number;
   commentCount: number;
@@ -180,11 +193,18 @@ interface UnmatchedPost {
 
 interface MatchedPairPost {
   linkId: string;
+  /** DB ROW id of the PlatformPost (a long-standing misnomer — the heal +
+   *  irrelevant endpoints key on it). See `externalPostId` for the
+   *  platform's own id. */
   platformPostId: string;
   platform: string;
   username: string;
   caption: string | null;
   mediaUrl: string | null;
+  /** See {@link UnmatchedPost.permalinkUrl}. */
+  permalinkUrl?: string | null;
+  /** See {@link UnmatchedPost.externalPostId}. */
+  externalPostId?: string;
   viewCount: number;
   postedAt: string;
   /** See {@link UnmatchedPost.markedIrrelevant}. */
@@ -1400,13 +1420,18 @@ function MatchedPostCard({
     irrelevantLens === "creator" &&
     irrelevant &&
     post.markedIrrelevantBy !== "CREATOR";
+  // Click-through to the live post (owner: "it should go to the video, not
+  // just the platform") — null renders a plain, non-link thumbnail.
+  const videoUrl = cardVideoUrl(post);
   return (
     <div
       className={`flex items-start gap-2.5 min-w-[170px] flex-1 rounded-lg border border-themed bg-white/60 dark:bg-white/5 p-2.5 ${
         irrelevant ? "opacity-50" : ""
       }`}
     >
-      <Thumbnail url={post.mediaUrl} healUrl={healUrl} size={44} />
+      <ThumbnailVideoLink videoUrl={videoUrl} platform={post.platform}>
+        <Thumbnail url={post.mediaUrl} healUrl={healUrl} size={44} />
+      </ThumbnailVideoLink>
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1">
           <PlatformIcon platform={post.platform} />
@@ -1920,6 +1945,67 @@ function Thumbnail({
   );
 }
 
+/** Human label for any platform string (MatchedPairPost.platform is loose). */
+function platformDisplayName(platform: string): string {
+  return PLATFORM_LABEL[platform.toUpperCase() as MatchPlatform] ?? platform;
+}
+
+/**
+ * The live-post URL for one panel card: stored permalink first, else the
+ * per-platform construction from the EXTERNAL post id — and null whenever no
+ * WORKING video URL resolves (numeric IG id without a permalink, missing
+ * handle/external id…). Never a profile-page substitute, never a dead link.
+ */
+function cardVideoUrl(post: {
+  platform: string;
+  username: string;
+  permalinkUrl?: string | null;
+  externalPostId?: string;
+}): string | null {
+  return getPlatformVideoUrl(
+    post.platform,
+    post.externalPostId ?? "",
+    post.username ?? "",
+    post.permalinkUrl,
+  );
+}
+
+/**
+ * Wraps a card thumbnail in a new-tab link to the live post when a working
+ * URL resolves ({@link cardVideoUrl}); otherwise renders the bare thumbnail
+ * (a non-link — never a dead one). An ExternalLink affordance fades in on
+ * hover/focus so the click-through is discoverable. stopPropagation pins the
+ * selection-safety contract: opening the video must never toggle a
+ * selectable host card.
+ */
+function ThumbnailVideoLink({
+  videoUrl,
+  platform,
+  children,
+}: {
+  videoUrl: string | null;
+  platform: string;
+  children: ReactNode;
+}) {
+  if (!videoUrl) return <>{children}</>;
+  return (
+    <a
+      href={videoUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      title={`Open this post on ${platformDisplayName(platform)}`}
+      aria-label={`Open this post on ${platformDisplayName(platform)}`}
+      onClick={(e) => e.stopPropagation()}
+      className="group/thumb relative block shrink-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50"
+    >
+      {children}
+      <span className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-md bg-black/45 opacity-0 transition-opacity group-hover/thumb:opacity-100 group-focus-visible/thumb:opacity-100">
+        <ExternalLink className="w-3.5 h-3.5 text-white" />
+      </span>
+    </a>
+  );
+}
+
 // ─── Payout chip (canonical per-video money) ────────────────────────────────
 
 /**
@@ -2097,31 +2183,42 @@ function PostCard({
     irrelevantLens === "creator" &&
     irrelevant &&
     post.markedIrrelevantBy !== "CREATOR";
+  // Click-through to the live post. The thumbnail anchor renders OUTSIDE the
+  // selection button (nested interactive elements are invalid HTML), so
+  // opening the video never toggles selection — the REST of the card stays
+  // the selection target. null → the thumbnail is a plain non-link.
+  const videoUrl = cardVideoUrl(post);
   return (
-    // A wrapper div (not the select button itself) hosts the Mark Irrelevant
-    // control and the payout area — nested buttons are invalid HTML and
-    // would fire selection.
+    // A wrapper div (not the select button itself) hosts the thumbnail link,
+    // the Mark Irrelevant control, and the payout area — nested buttons are
+    // invalid HTML and would fire selection.
     <div className="relative">
-      <button
-        type="button"
-        onClick={onSelect}
-        disabled={disabled}
-        className={`w-full text-left rounded-lg border p-2.5 transition-all duration-150 ${
+      <div
+        className={`w-full rounded-lg border transition-all duration-150 ${
           style
             ? `${style.border} ${style.bg} ring-1 ${style.ring}`
             : "border-themed hover:border-blue-500/30 bg-white/50 dark:bg-white/5"
-        } ${disabled && !style ? "opacity-40 cursor-not-allowed" : ""} ${
+        } ${disabled && !style ? "opacity-40" : ""} ${
           irrelevant ? "opacity-50" : ""
         }`}
       >
-        <div className="flex gap-2.5">
-          <div className="relative">
-            <Thumbnail url={post.mediaUrl} healUrl={healUrl} size={56} />
+        <div className="flex gap-2.5 p-2.5">
+          <div className="relative shrink-0">
+            <ThumbnailVideoLink videoUrl={videoUrl} platform={post.platform}>
+              <Thumbnail url={post.mediaUrl} healUrl={healUrl} size={56} />
+            </ThumbnailVideoLink>
             {style && (
-              <div className={`absolute top-1 right-1 w-3 h-3 rounded-full ${style.dotColor} border border-white/50`} />
+              <div className={`pointer-events-none absolute top-1 right-1 w-3 h-3 rounded-full ${style.dotColor} border border-white/50`} />
             )}
           </div>
-          <div className="flex-1 min-w-0">
+          <button
+            type="button"
+            onClick={onSelect}
+            disabled={disabled}
+            className={`flex-1 min-w-0 text-left ${
+              disabled && !style ? "cursor-not-allowed" : ""
+            }`}
+          >
             <div className="flex items-center gap-1.5 mb-0.5">
               <PlatformIcon platform={post.platform} />
               <span className="text-xs font-medium text-themed truncate">@{post.username}</span>
@@ -2147,9 +2244,9 @@ function PostCard({
                 </span>
               )}
             </div>
-          </div>
+          </button>
         </div>
-      </button>
+      </div>
       {(onToggleIrrelevant || payoutArea) && (
         <div className="flex items-center gap-2 px-2.5 pb-1.5 -mt-1">
           {onToggleIrrelevant && (

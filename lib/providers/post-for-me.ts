@@ -517,8 +517,19 @@ export const postForMeProvider: PostingProvider = {
         const postedAt = item.posted_at ? new Date(item.posted_at) : new Date();
         const metrics = normalizeMetrics(item, account.platform);
         const mediaPrimary = Array.isArray(item.media) ? item.media[0] : null;
+        // YouTube: PFM feed items rarely carry a usable `thumbnail_url`, and
+        // `media[0].url` is the VIDEO FILE — an <img> can't render it, so the
+        // generic `thumbnail_url ?? url` fallback below stored a URL that
+        // showed up as a broken image (or null when `media` was empty).
+        // YouTube thumbnails are deterministic from the video id and never
+        // expire, so default to the canonical i.ytimg.com URL whenever the
+        // feed has no real thumbnail (the same strategy the thumbnail-heal
+        // endpoint uses — lib/platform-posts/thumbnail-heal.ts).
         const mediaUrl =
-          mediaPrimary?.thumbnail_url ?? mediaPrimary?.url ?? null;
+          account.platform === "YOUTUBE"
+            ? mediaPrimary?.thumbnail_url?.trim() ||
+              `https://i.ytimg.com/vi/${encodeURIComponent(platformPostId)}/hqdefault.jpg`
+            : mediaPrimary?.thumbnail_url ?? mediaPrimary?.url ?? null;
         // PFM's canonical post URL (PlatformPostDto.platform_url). Trimmed +
         // coalesced so a blank string never overwrites a stored permalink.
         const permalinkUrl = item.platform_url?.trim() || null;
