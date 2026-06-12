@@ -33,7 +33,6 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { CreatorCadenceSection } from "@/components/charts/CreatorCadenceSection";
 import { BrandMatchingLibrary } from "@/components/brand/BrandVideoMatchingSection";
-import { CreatorVideoBreakdown } from "@/components/brand/CreatorVideoBreakdown";
 import { CreatorPayoutInfoCard } from "@/components/brand/CreatorPayoutInfoCard";
 import { CreatorPaymentCustomizeCard } from "@/components/brand/CreatorPaymentCustomizeCard";
 import { useToast } from "@/lib/toast-context";
@@ -331,30 +330,35 @@ export default function BrandCreatorDetailPage({
           (base pay / CPM / view bonuses, each independently inheritable). */}
       <CreatorPaymentCustomizeCard creatorId={creatorId} />
 
-      {/* Videos — ONE combined card: the per-video ledger (canonical pay +
-          match/unmatch/irrelevant controls) with the FULL inline matching
-          library rendered inside it as `matchingSlot` (no more separate
-          "Video Matching" summary card + Manage Matching slideout — the
-          owner asked for the Videos section to BE the gallery).
-          refreshToken (NOT a remount key — a remount would wipe optimistic
-          state) makes BOTH the ledger and the library silently refetch when
-          the other side changes grouping (group membership drives
-          best-platform pay). Both sides bump the SAME matchVersion so the
-          hero totals, charts and cadence refetch too — the irrelevant flag
-          drops the post from every brand statistic, not just the table. */}
-      <CreatorVideoBreakdown
-        creatorId={creatorId}
-        creatorName={creator.name ?? creator.email}
-        refreshToken={matchVersion}
-        onChanged={() => setMatchVersion((v) => v + 1)}
-        matchingSlot={
-          <BrandMatchingLibrary
-            creatorId={creatorId}
-            refreshToken={matchVersion}
-            onChanged={() => setMatchVersion((v) => v + 1)}
-          />
-        }
-      />
+      {/* Videos — the matching library IS the whole surface (owner: "the
+          matching library should just be that"; the old per-video ledger
+          card is gone). The library carries the canonical payout chips,
+          click-to-edit pay pills, Mark Irrelevant, self-healing thumbnails
+          and post click-throughs. refreshToken (NOT a remount key — a
+          remount would wipe optimistic state) silently refetches it when
+          anything else bumps matchVersion, and its own onChanged bumps the
+          SAME matchVersion so the hero totals, charts and cadence refetch
+          too — the irrelevant flag drops the post from every brand
+          statistic, not just this card. */}
+      <GlassCard>
+        <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+          <Video className="h-5 w-5 text-emerald-500 dark:text-emerald-400 shrink-0" />
+          <div className="min-w-0">
+            <h2 className="text-base font-semibold text-themed">Videos</h2>
+            <p className="text-xs text-themed-dim">
+              Every video on {creator.name ?? "this creator"}&apos;s connected
+              accounts: match cross-platform copies, set custom pay, and mark
+              videos irrelevant. A matched group counts once, on its best
+              platform. Click a thumbnail to open the post.
+            </p>
+          </div>
+        </div>
+        <BrandMatchingLibrary
+          creatorId={creatorId}
+          refreshToken={matchVersion}
+          onChanged={() => setMatchVersion((v) => v + 1)}
+        />
+      </GlassCard>
 
       {/* Compact Stat Strip */}
       <div className="surface-card p-0 overflow-hidden">

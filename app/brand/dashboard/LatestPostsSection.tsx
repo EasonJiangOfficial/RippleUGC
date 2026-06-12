@@ -38,6 +38,8 @@ import type {
 } from "@/lib/community/dashboard-types";
 import { timeAgo } from "@/lib/relative-time";
 import { fmtCompact } from "@/app/community/dashboard/charts/chart-kit";
+import { PostThumbnail } from "@/components/posts/PostThumbnail";
+import { getPlatformVideoUrl } from "@/lib/platform-display";
 
 /**
  * Fetch one page of latest posts. Injectable so tests (and future callers)
@@ -86,11 +88,19 @@ interface LatestPostsSectionProps {
   fetchLatestPosts?: FetchLatestPosts;
   /** Header subtitle — the community dashboard reframes the brand copy. */
   subtitle?: string;
+  /**
+   * Self-heal endpoint builder for a row's thumbnail, keyed by the
+   * PlatformPost ROW id. The BRAND dashboard passes its lens-scoped route;
+   * surfaces without one (community dashboard) omit it — broken thumbnails
+   * fall straight to the placeholder (mirrors BrandTopVideos).
+   */
+  thumbnailHealUrl?: (postId: string) => string;
 }
 
 export function LatestPostsSection({
   fetchLatestPosts = defaultFetchLatestPosts,
   subtitle = "Newest posts on your campaigns · cross-platform copies listed separately",
+  thumbnailHealUrl,
 }: LatestPostsSectionProps) {
   const [posts, setPosts] = useState<LatestPost[]>([]);
   const [nextOffset, setNextOffset] = useState<number | null>(null);
@@ -206,7 +216,11 @@ export function LatestPostsSection({
           <>
             <ul className="space-y-1">
               {posts.map((p) => (
-                <LatestPostRow key={p.platformPostId} post={p} />
+                <LatestPostRow
+                  key={p.platformPostId}
+                  post={p}
+                  thumbnailHealUrl={thumbnailHealUrl}
+                />
               ))}
             </ul>
             {appendError && (
@@ -341,34 +355,59 @@ function ExpandableCaption({ caption }: { caption: string | null }) {
  * glyph · caption (+"more") over the platform-handle/age byline ·
  * right-aligned views (bold) + likes (muted).
  */
-function LatestPostRow({ post }: { post: LatestPost }) {
-  return (
-    <li className="flex items-center gap-3 rounded-xl px-2 py-2 transition-colors hover:bg-[var(--surface-hover)]">
-      {/* Vertical (9:16-ish) thumbnail with the play glyph. */}
-      <div className="relative h-16 w-12 shrink-0 overflow-hidden rounded-lg surface-secondary">
-        {post.thumbnailUrl ? (
-          <>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={post.thumbnailUrl}
-              alt={post.caption ?? "Post"}
-              loading="lazy"
-              className="h-full w-full object-cover"
-            />
-            <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
-              <Play
-                aria-hidden="true"
-                className="h-4 w-4 text-white drop-shadow"
-                fill="currentColor"
-              />
-            </span>
-          </>
-        ) : (
+function LatestPostRow({
+  post,
+  thumbnailHealUrl,
+}: {
+  post: LatestPost;
+  thumbnailHealUrl?: (postId: string) => string;
+}) {
+  // Post-or-nothing click-through (owner: "when I click on the thumbnails it
+  // should go to the video"): permalink-first; unresolvable posts render a
+  // plain non-link thumbnail, never a dead destination.
+  const videoUrl = getPlatformVideoUrl(
+    post.platform,
+    post.platformPostId,
+    post.username ?? "",
+    post.permalinkUrl,
+  );
+  const thumb = (
+    <div className="relative h-16 w-12 shrink-0 overflow-hidden rounded-lg surface-secondary">
+      <PostThumbnail
+        src={post.thumbnailUrl}
+        healUrl={thumbnailHealUrl ? thumbnailHealUrl(post.postId) : null}
+        alt={post.caption ?? "Post"}
+        imgClassName="h-full w-full object-cover"
+        fallback={
           <div className="flex h-full w-full items-center justify-center">
             <ImageOff className="h-4 w-4 text-themed-dim" />
           </div>
-        )}
-      </div>
+        }
+      />
+      <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
+        <Play
+          aria-hidden="true"
+          className="h-4 w-4 text-white drop-shadow"
+          fill="currentColor"
+        />
+      </span>
+    </div>
+  );
+  return (
+    <li className="flex items-center gap-3 rounded-xl px-2 py-2 transition-colors hover:bg-[var(--surface-hover)]">
+      {videoUrl ? (
+        <a
+          href={videoUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Open this post on the platform"
+          className="shrink-0 rounded-lg focus-visible:outline focus-visible:outline-2"
+        >
+          {thumb}
+        </a>
+      ) : (
+        thumb
+      )}
 
       {/* Caption (inline "more") + platform/@handle/age byline. */}
       <div className="min-w-0 flex-1">

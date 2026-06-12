@@ -315,8 +315,16 @@ export async function buildOrgDashboard(
   // renders handles at any depth, and the card view's Most Videos re-sort can
   // surface any row into the top 5 — so the old top-10 decoration cap is
   // lifted here; the brand scope pins handles to this brand's campaign
-  // accounts — #244). Still money- and email-free.
-  const rankedLeaderboard = rankLeaderboard(allTimeRows);
+  // accounts — #244). Email-free always. COMMUNITY scope only: the
+  // leaderboard carries each member's read-only earnings (owner: "add back
+  // how much money students made on the coach dashboard"). The BRAND
+  // dashboard's leaderboard section deliberately stays money-free (its money
+  // lives on the payments roster + members table), and the MEMBER-facing
+  // leaderboard route never passes the map.
+  const rankedLeaderboard = rankLeaderboard(
+    allTimeRows,
+    scope === "community" ? earningsByMember : undefined,
+  );
   const leaderboard: CommunityLeaderboardEntry[] =
     await attachLeaderboardAccounts(rankedLeaderboard, {
       scopeBrandId,

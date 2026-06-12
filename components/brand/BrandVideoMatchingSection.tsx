@@ -10,10 +10,10 @@
  *     windowed to one pay cycle there).
  *  2. `BrandMatchingLibrary` — the creator-detail page's INLINE matching
  *     library: the full ManualMatchPanel (variant="inline") rendered directly
- *     inside the combined Videos card under a slim "Matching library"
- *     sub-heading. This replaced the old standalone "Video Matching" summary
- *     card + "Manage Matching" slideout (owner request: the Videos section IS
- *     the gallery; no separate slideout on the brand side).
+ *     inside the page's Videos card. This replaced the old standalone "Video
+ *     Matching" summary card + "Manage Matching" slideout AND the per-video
+ *     ledger table (owner request: the Videos section IS the matching
+ *     library; no separate slideout, no second card).
  *
  * The library gives a brand the SAME cross-platform matching surface creators
  * have on their campaign page: review the creator's UnifiedVideo groups
@@ -107,24 +107,23 @@ interface BrandMatchingLibraryProps {
   creatorId: string;
   /**
    * Bump to silently reload the panel's lists from OUTSIDE — the page bumps
-   * its matchVersion when the ledger's verbs (match/split/irrelevant/
-   * override) change grouping-relevant data, so the library never shows
-   * stale groups next to a fresh ledger.
+   * its matchVersion when anything else changes grouping-relevant data, so
+   * the library never shows stale groups next to fresh page totals.
    */
   refreshToken?: number;
   /**
    * Fired after any change inside the library (match/unmatch, irrelevant
    * toggle, pay override) so the page can refresh every surface that depends
-   * on grouping (the ledger, hero totals, charts, cadence dedup).
+   * on grouping (hero totals, charts, cadence dedup).
    */
   onChanged?: () => void;
 }
 
 /**
- * The full matching library, INLINE inside the combined Videos card (the page
- * passes this as CreatorVideoBreakdown's `matchingSlot`). No card shell, no
- * big duplicate header — the Videos card is the one and only shell; this
- * segment carries just a slim sub-heading above the shared panel.
+ * The full matching library, INLINE inside the page's Videos card. No card
+ * shell and no heading of its own — the page's Videos card header is the one
+ * and only header; this section is just the shared panel (plus a read-only
+ * hint while a View-as session is live).
  */
 export function BrandMatchingLibrary({
   creatorId,
@@ -135,22 +134,12 @@ export function BrandMatchingLibrary({
 
   return (
     <section aria-label="Matching library">
-      <div className="mb-4 flex items-start gap-3">
-        <Layers className="mt-0.5 h-4 w-4 shrink-0 text-blue-500 dark:text-blue-400" />
-        <div className="min-w-0">
-          <h3 className="text-sm font-semibold text-themed">
-            Matching library
-          </h3>
-          <p className="mt-1 text-xs text-themed-muted">
-            Review how this creator&apos;s videos are linked across Instagram,
-            TikTok, YouTube and Facebook. A linked group counts once, on its
-            best-performing platform.
-            {readOnly
-              ? " Read-only while a View-as session is live."
-              : ""}
-          </p>
-        </div>
-      </div>
+      {readOnly ? (
+        <p className="mb-3 flex items-center gap-2 text-xs text-themed-muted">
+          <Layers className="h-3.5 w-3.5 shrink-0 text-blue-500 dark:text-blue-400" />
+          Read-only while a View-as session is live.
+        </p>
+      ) : null}
 
       <ManualMatchPanel
         open

@@ -1,16 +1,16 @@
 // @vitest-environment jsdom
 /**
  * Component tests for BrandMatchingLibrary — the brand creator-detail page's
- * INLINE matching library (embedded inside the combined Videos card via
- * CreatorVideoBreakdown's matchingSlot). It mounts the shared
- * ManualMatchPanel (variant="inline") against the brand-scoped
+ * INLINE matching library (the page's Videos card mounts it directly; it is
+ * the whole Videos surface). It mounts the shared ManualMatchPanel
+ * (variant="inline") against the brand-scoped
  * /api/brand/creators/[id]/matching family.
  *
  * This replaced the old "Video Matching" summary card + "Manage Matching"
  * slideout, so the suite pins:
  *  - INLINE rendering: the library loads its lists immediately on mount — no
- *    trigger button, no slideout chrome, no card shell of its own (the
- *    combined Videos card provides the one and only shell);
+ *    trigger button, no slideout chrome, no card shell or heading of its own
+ *    (the page's Videos card provides the one and only shell + header);
  *  - the brand endpoint family drives the lists (never the creator-side
  *    /api/unified-videos);
  *  - the per-post unmatch round-trip: confirm → DELETE to the brand
@@ -407,8 +407,11 @@ describe("BrandMatchingLibrary — inline rendering (slideout is GONE)", () => {
     // No slideout chrome (the SlideoutPanel's title heading).
     expect(screen.queryByText("Match Videos")).not.toBeInTheDocument();
 
-    // The slim sub-heading + the panel's tabs render directly.
-    expect(screen.getByText("Matching library")).toBeInTheDocument();
+    // No heading of its own either — the page's Videos card header is the
+    // one and only header; the panel's tabs render directly.
+    expect(
+      screen.queryByRole("heading", { name: /matching library/i }),
+    ).not.toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: /matched \(1\)/i }),
     ).toBeInTheDocument();
@@ -416,11 +419,13 @@ describe("BrandMatchingLibrary — inline rendering (slideout is GONE)", () => {
       screen.getByRole("button", { name: /unmatched \(2\)/i }),
     ).toBeInTheDocument();
 
-    // No card shell of its OWN around the section — the combined Videos card
+    // No card shell of its OWN around the section — the page's Videos card
     // is the shell. (The panel's individual group cards deeper down are
-    // GlassCards by design; the pin is that the heading isn't wrapped in one.)
+    // GlassCards by design; the pin is that the section root isn't one.)
     expect(
-      screen.getByText("Matching library").closest(".surface-card"),
+      screen.getByRole("region", { name: "Matching library" }).closest(
+        ".surface-card",
+      ),
     ).toBeNull();
   });
 
@@ -564,7 +569,7 @@ describe("BrandMatchingLibrary — read-only impersonation", () => {
     renderLibrary();
     await awaitLoaded();
 
-    // The read-only note rides the sub-heading copy.
+    // The standalone read-only hint renders above the panel.
     expect(
       screen.getByText(/read-only while a view-as session is live/i),
     ).toBeInTheDocument();

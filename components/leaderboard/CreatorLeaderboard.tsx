@@ -33,6 +33,7 @@ import { RankedCreatorRows } from "./RankedCreatorRows";
 import {
   AccountHandle,
   fmtCompact,
+  fmtMoney,
   type CreatorLeaderboardEntry,
   type LeaderboardMetric,
 } from "./shared";
@@ -60,6 +61,12 @@ const METRICS: ReadonlyArray<{ value: LeaderboardMetric; label: string }> = [
   { value: "views", label: "Most Views" },
   { value: "videos", label: "Most Videos" },
 ];
+
+/** Offered only when the payload carries leader-only earnings. */
+const METRICS_WITH_EARNINGS: ReadonlyArray<{
+  value: LeaderboardMetric;
+  label: string;
+}> = [...METRICS, { value: "earnings", label: "Top Earning" }];
 
 type LeaderboardView = "top5" | "all";
 
@@ -168,13 +175,26 @@ function LeaderCard({
       {/* Big metric — indigo/violet, per the reference. */}
       <span className="mt-auto flex flex-col items-center pt-2">
         <span className="text-2xl font-bold leading-tight tabular-nums text-indigo-600 dark:text-violet-400">
-          {metric === "views"
-            ? fmtCompact(entry.totalViews)
-            : entry.videoCount.toLocaleString()}
+          {metric === "earnings"
+            ? fmtMoney(entry.totalEarnings ?? 0)
+            : metric === "views"
+              ? fmtCompact(entry.totalViews)
+              : entry.videoCount.toLocaleString()}
         </span>
         <span className="text-[11px] text-themed-dim">
-          {metric === "views" ? "views" : "videos"}
+          {metric === "earnings"
+            ? "earned"
+            : metric === "views"
+              ? "views"
+              : "videos"}
         </span>
+        {/* Leader-only money line: always visible when the payload carries
+            earnings and money is not already the big metric. */}
+        {metric !== "earnings" && entry.totalEarnings != null && (
+          <span className="mt-0.5 text-xs font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+            {fmtMoney(entry.totalEarnings)} earned
+          </span>
+        )}
       </span>
     </>
   );
@@ -255,7 +275,11 @@ export function CreatorLeaderboard({
   // rows view renders the whole ranking.
   const rankedAll = useMemo(() => {
     const primary = (e: CreatorLeaderboardEntry) =>
-      metric === "views" ? e.totalViews : e.videoCount;
+      metric === "earnings"
+        ? (e.totalEarnings ?? 0)
+        : metric === "views"
+          ? e.totalViews
+          : e.videoCount;
     const secondary = (e: CreatorLeaderboardEntry) =>
       metric === "views" ? e.videoCount : e.totalViews;
     return [...entries].sort(
@@ -265,6 +289,13 @@ export function CreatorLeaderboard({
         (a.name ?? "").localeCompare(b.name ?? ""),
     );
   }, [entries, metric]);
+
+  // The Top Earning toggle exists only when the payload is leader-scoped
+  // (any entry carrying the leader-only earnings field).
+  const hasEarnings = useMemo(
+    () => entries.some((e) => e.totalEarnings != null),
+    [entries],
+  );
 
   const topFive = rankedAll.slice(0, DISPLAY_COUNT);
   const showRows = showAllCreatorsView && view === "all";
@@ -287,7 +318,7 @@ export function CreatorLeaderboard({
           )}
           <SegmentedToggle
             label="Leaderboard metric"
-            options={METRICS}
+            options={hasEarnings ? METRICS_WITH_EARNINGS : METRICS}
             value={metric}
             onChange={setMetric}
           />

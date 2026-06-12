@@ -302,7 +302,11 @@ describe("GET /api/community/dashboard · cross-campaign aggregation (BUG A)", (
       creatorId: "creator-a",
       totalViews: 50,
     });
-    // Leaderboard entries are money-free by type.
-    expect(body.leaderboard[0]).not.toHaveProperty("totalEarnings");
+    // LEADER payload: entries carry the read-only earnings metric (owner:
+    // the coach dashboard shows how much each student made). The route is
+    // requireCommunityLeader-guarded, so this never reaches a member; the
+    // member-facing money-free pin lives on the windowed leaderboard route
+    // test + the rankLeaderboard unit tests.
+    expect(body.leaderboard[0]).toHaveProperty("totalEarnings");
   });
 });

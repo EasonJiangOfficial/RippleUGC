@@ -13,16 +13,29 @@
  *  - The Top-Videos fetcher targets /api/community/top-videos and the
  *    Latest-Posts fetcher targets /api/community/latest-posts (community
  *    scope — never the brand endpoints).
+ *  - A leaderboard row/card select STARTS a read-only View-as session
+ *    (POST /api/community/impersonate/[id] → router.push(redirect)) — ported
+ *    from the pre-redesign suite; the leaderboard is now the ONLY view-as
+ *    entry point (the Members table is gone).
+ *  - The leader payload's per-member earnings flow through to the
+ *    leaderboard entries (owner: money on the coach dashboard).
  *
  * Every heavy child section is stubbed (each owns its own fetch/recharts);
  * the page's own data fetch + composition logic runs for real.
  */
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor, cleanup } from "@testing-library/react";
+import {
+  render,
+  screen,
+  waitFor,
+  cleanup,
+  fireEvent,
+} from "@testing-library/react";
 
+const push = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push }),
 }));
 
 vi.mock("@/lib/toast-context", () => ({
@@ -51,11 +64,35 @@ vi.mock("@/components/alerts/AlertNotificationStrip", () => ({
 }));
 
 vi.mock("@/components/leaderboard/CreatorLeaderboard", () => ({
-  CreatorLeaderboard: ({ entries }: { entries: unknown[] }) =>
+  CreatorLeaderboard: ({
+    entries,
+    onSelect,
+  }: {
+    entries: { creatorId: string; totalEarnings?: number }[];
+    onSelect?: (creatorId: string) => void;
+  }) =>
     React.createElement(
       "div",
-      { "data-testid": "creator-leaderboard" },
+      {
+        "data-testid": "creator-leaderboard",
+        // The page must hand the leader payload through UNCHANGED — when the
+        // API includes per-member earnings, every entry reaches the
+        // leaderboard still carrying them (the component then offers the
+        // Top Earning toggle — covered by its own suite).
+        "data-has-earnings": String(
+          entries.length > 0 && entries.every((e) => e.totalEarnings != null),
+        ),
+      },
       `leaderboard:${entries.length}`,
+      React.createElement(
+        "button",
+        {
+          type: "button",
+          "data-testid": "lb-select",
+          onClick: () => onSelect?.(entries[1]?.creatorId ?? ""),
+        },
+        "select-second-row",
+      ),
     ),
 }));
 
@@ -144,6 +181,8 @@ function payload() {
         totalEarnings: 80,
       },
     ],
+    // The LEADER payload's leaderboard rows carry read-only earnings (the
+    // community scope joins aggregateMemberEarnings — see org-dashboard).
     leaderboard: [
       {
         rank: 1,
@@ -152,6 +191,7 @@ function payload() {
         image: null,
         totalViews: 600,
         videoCount: 3,
+        totalEarnings: 80,
       },
       {
         rank: 2,
@@ -160,6 +200,7 @@ function payload() {
         image: null,
         totalViews: 400,
         videoCount: 2,
+        totalEarnings: 0,
       },
     ],
   };
@@ -209,7 +250,7 @@ describe("CommunityDashboardPage — Members section removal", () => {
     ).toBe("community");
 
     // Leaderboard fed from the payload (full roster).
-    expect(screen.getByTestId("creator-leaderboard").textContent).toBe(
+    expect(screen.getByTestId("creator-leaderboard").textContent).toContain(
       "leaderboard:2",
     );
 
@@ -246,5 +287,45 @@ describe("CommunityDashboardPage — Members section removal", () => {
     expect(
       screen.getByTestId("alert-strip").getAttribute("data-variant"),
     ).toBe("community");
+  });
+
+  it("hands the leader payload's per-member earnings through to the leaderboard entries", async () => {
+    render(<CommunityDashboardPage />);
+    await waitFor(() =>
+      expect(screen.getByText("Creator Catalyst")).toBeTruthy(),
+    );
+    expect(
+      screen
+        .getByTestId("creator-leaderboard")
+        .getAttribute("data-has-earnings"),
+    ).toBe("true");
+  });
+});
+
+describe("CommunityDashboardPage — leaderboard view-as (the ONLY entry point)", () => {
+  it("a leaderboard select STARTS a read-only View-as session (POST + redirect)", async () => {
+    const fetchMock = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url).includes("/api/community/impersonate/")) {
+        expect(init?.method).toBe("POST");
+        return { ok: true, json: async () => ({ redirect: "/dashboard" }) };
+      }
+      return { ok: true, json: async () => payload() };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<CommunityDashboardPage />);
+    await waitFor(() =>
+      expect(screen.getByText("Creator Catalyst")).toBeTruthy(),
+    );
+
+    fireEvent.click(screen.getByTestId("lb-select")); // creator-b (rank 2)
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/community/impersonate/creator-b",
+        expect.objectContaining({ method: "POST" }),
+      ),
+    );
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/dashboard"));
   });
 });

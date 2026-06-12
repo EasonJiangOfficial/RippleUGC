@@ -384,3 +384,57 @@ describe("CreatorLeaderboard · all-creators medal rows", () => {
     }
   });
 });
+
+// ── Leader-only earnings (totalEarnings) ────────────────────────────────────
+
+/** TEN with leader-only earnings: c10 (lowest views) out-earns everyone. */
+const TEN_EARNING = TEN.map((e, i) => ({
+  ...e,
+  totalEarnings: (i + 1) * 100, // c1 = $100 … c10 = $1,000
+}));
+
+describe("CreatorLeaderboard · leader-only earnings", () => {
+  it("does NOT offer the Top Earning toggle for a money-free payload", () => {
+    render(<CreatorLeaderboard entries={TEN} />);
+    expect(
+      screen.queryByRole("button", { name: "Top Earning" }),
+    ).toBeNull();
+  });
+
+  it("offers Top Earning when entries carry earnings; cards show an always-on earned line", () => {
+    render(<CreatorLeaderboard entries={TEN_EARNING} />);
+    expect(
+      screen.getByRole("button", { name: "Top Earning" }),
+    ).toBeTruthy();
+    // Views is still the default metric — but the money line already shows.
+    const first = cards()[0];
+    expect(within(first).getByText("Creator 1")).toBeTruthy();
+    expect(within(first).getByText("$100 earned")).toBeTruthy();
+  });
+
+  it("Top Earning re-sorts the cards by earnings and makes money the big metric", () => {
+    render(<CreatorLeaderboard entries={TEN_EARNING} />);
+    fireEvent.click(screen.getByRole("button", { name: "Top Earning" }));
+    const first = cards()[0];
+    // c10: 1M views (last on views) but $1,000 (first on earnings).
+    expect(within(first).getByText("Creator 10")).toBeTruthy();
+    expect(within(first).getByText("$1,000")).toBeTruthy();
+    expect(within(first).getByText("earned")).toBeTruthy();
+  });
+
+  it("the rows view sorts by earnings too and renders the earned line", () => {
+    render(
+      <CreatorLeaderboard entries={TEN_EARNING} showAllCreatorsView />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Top Earning" }));
+    switchToAllCreators();
+    const all = rows();
+    expect(all).toHaveLength(10);
+    expect(within(all[0]).getByText("Creator 10")).toBeTruthy();
+    expect(within(all[0]).getByText("$1,000")).toBeTruthy();
+    // A views-sorted roster still shows the quiet earned line per row.
+    fireEvent.click(screen.getByRole("button", { name: "Most Views" }));
+    expect(within(rows()[0]).getByText("Creator 1")).toBeTruthy();
+    expect(within(rows()[0]).getByText("$100 earned")).toBeTruthy();
+  });
+});

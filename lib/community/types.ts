@@ -68,6 +68,12 @@ export interface CommunityLeaderboardEntry {
   totalViews: number;
   videoCount: number;
   /**
+   * LEADER-ONLY total earnings (read-only metric). Set ONLY by leader-facing
+   * builders (rankLeaderboard with an earnings map); member-facing payloads
+   * never populate it - pinned by test.
+   */
+  totalEarnings?: number;
+  /**
    * Per-platform @handles. The unified-leaderboard payloads decorate EVERY
    * ranked row (cards + the all-creators medal rows render them at any
    * depth); capped consumers may decorate only their top rows. Populated by

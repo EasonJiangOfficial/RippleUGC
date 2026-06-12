@@ -90,7 +90,9 @@ import type {
 
 function post(id: string, over: Partial<LatestPost> = {}): LatestPost {
   return {
+    postId: `row-${id}`,
     platformPostId: id,
+    permalinkUrl: null,
     platform: "INSTAGRAM",
     username: "alice_ig",
     caption: id,
@@ -303,5 +305,118 @@ describe("LatestPostsSection · empty + error states", () => {
     expect(await screen.findByText("p1")).toBeInTheDocument();
     expect(screen.getByText("p0")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("LatestPostsSection · thumbnail video click-through", () => {
+  it("a permalink row wraps the thumbnail in a new-tab anchor to the post", async () => {
+    const fetcher = vi.fn<FetchLatestPosts>(async () =>
+      page(
+        [
+          post("perma", {
+            permalinkUrl: "https://www.instagram.com/reel/ABC123/",
+          }),
+        ],
+        null,
+        1,
+      ),
+    );
+    render(<LatestPostsSection fetchLatestPosts={fetcher} />);
+    await screen.findByText("perma");
+    const link = screen.getByRole("link", {
+      name: "Open this post on the platform",
+    });
+    expect(link).toHaveAttribute(
+      "href",
+      "https://www.instagram.com/reel/ABC123/",
+    );
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", expect.stringContaining("noopener"));
+  });
+
+  it("a TikTok row without a permalink links to the constructed @handle/video URL", async () => {
+    const fetcher = vi.fn<FetchLatestPosts>(async () =>
+      page(
+        [
+          post("7300000000000000001", {
+            platform: "TIKTOK",
+            username: "alice_tt",
+          }),
+        ],
+        null,
+        1,
+      ),
+    );
+    render(<LatestPostsSection fetchLatestPosts={fetcher} />);
+    await screen.findByText("7300000000000000001");
+    expect(
+      screen.getByRole("link", { name: "Open this post on the platform" }),
+    ).toHaveAttribute(
+      "href",
+      "https://www.tiktok.com/@alice_tt/video/7300000000000000001",
+    );
+  });
+
+  it("an unresolvable post (numeric IG id, no permalink) renders NO link — never a dead one", async () => {
+    const fetcher = vi.fn<FetchLatestPosts>(async () =>
+      page([post("17900000000000000", { permalinkUrl: null })], null, 1),
+    );
+    render(<LatestPostsSection fetchLatestPosts={fetcher} />);
+    await screen.findByText("17900000000000000");
+    expect(
+      screen.queryByRole("link", { name: "Open this post on the platform" }),
+    ).toBeNull();
+    // The thumbnail itself still renders (plain, non-link).
+    expect(screen.getByAltText("17900000000000000")).toBeInTheDocument();
+  });
+});
+
+describe("LatestPostsSection · thumbnail self-heal wiring", () => {
+  it("a row with NO stored thumbnail starts at the heal endpoint keyed by the ROW id", async () => {
+    const fetcher = vi.fn<FetchLatestPosts>(async () =>
+      page([post("healme", { thumbnailUrl: null })], null, 1),
+    );
+    render(
+      <LatestPostsSection
+        fetchLatestPosts={fetcher}
+        thumbnailHealUrl={(postId) => `/api/brand/posts/${postId}/thumbnail`}
+      />,
+    );
+    await screen.findByText("healme");
+    // The PlatformPost ROW id (postId, "row-healme") keys the heal endpoint —
+    // NOT the platform-native platformPostId.
+    expect(screen.getByAltText("healme")).toHaveAttribute(
+      "src",
+      "/api/brand/posts/row-healme/thumbnail",
+    );
+  });
+
+  it("without a heal builder, a missing thumbnail falls to the placeholder (no broken img)", async () => {
+    const fetcher = vi.fn<FetchLatestPosts>(async () =>
+      page([post("nofallback", { thumbnailUrl: null })], null, 1),
+    );
+    render(<LatestPostsSection fetchLatestPosts={fetcher} />);
+    await screen.findByText("nofallback");
+    expect(screen.queryByAltText("nofallback")).toBeNull();
+  });
+
+  it("a stored thumbnail renders directly and heals on error", async () => {
+    const fetcher = vi.fn<FetchLatestPosts>(async () =>
+      page([post("erroring")], null, 1),
+    );
+    render(
+      <LatestPostsSection
+        fetchLatestPosts={fetcher}
+        thumbnailHealUrl={(postId) => `/api/brand/posts/${postId}/thumbnail`}
+      />,
+    );
+    await screen.findByText("erroring");
+    const img = screen.getByAltText("erroring");
+    expect(img).toHaveAttribute("src", "https://thumb/erroring.jpg");
+    fireEvent.error(img);
+    expect(screen.getByAltText("erroring")).toHaveAttribute(
+      "src",
+      "/api/brand/posts/row-erroring/thumbnail",
+    );
   });
 });

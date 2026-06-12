@@ -36,7 +36,7 @@ export function fmtCompact(n: number): string {
  * One creator row the leaderboard renders (cards AND ranked rows). A structural
  * subset of `CommunityLeaderboardEntry` (whose ranked output is directly
  * assignable), so both the community payloads and the brand dashboard payload
- * pass through unchanged. Deliberately NO earnings and NO email fields.
+ * pass through unchanged. NO email fields ever.
  */
 export interface CreatorLeaderboardEntry {
   creatorId: string;
@@ -46,10 +46,27 @@ export interface CreatorLeaderboardEntry {
   videoCount: number;
   /** Per-platform handles (no "@"); rows without a lookup render none. */
   accounts?: LeaderboardAccount[];
+  /**
+   * LEADER-ONLY read-only earnings metric (owner: the coach dashboard must
+   * show how much each creator made). Optional by design: member-facing
+   * payloads MUST never set it - the money UI renders only when present.
+   */
+  totalEarnings?: number;
 }
 
-/** The Most Views / Most Videos client-side sort key. */
-export type LeaderboardMetric = "views" | "videos";
+/** The Most Views / Most Videos / Top Earning client-side sort key. */
+export type LeaderboardMetric = "views" | "videos" | "earnings";
+
+/** Whole-dollar currency formatter for leaderboard money ("$1,234"). */
+export function fmtMoney(n: number): string {
+  const v = Number(n ?? 0);
+  if (!Number.isFinite(v)) return "$0";
+  return v.toLocaleString("en-US", {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: 0,
+  });
+}
 
 /** One platform-icon + @handle line (platform-colored). */
 export function AccountHandle({ account }: { account: LeaderboardAccount }) {

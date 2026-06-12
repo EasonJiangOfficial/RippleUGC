@@ -539,7 +539,11 @@ export interface CreatorSharesData {
  * the de-duped per-video ranking.
  */
 export interface LatestPost {
+  /** PlatformPost row id - keys the lens-scoped thumbnail-heal endpoint. */
+  postId: string;
   platformPostId: string;
+  /** Stored platform permalink (post-or-nothing click-throughs), or null. */
+  permalinkUrl: string | null;
   platform: DashboardPlatform;
   /** Handle of the connected account the post went out on (no "@"). Null for
    *  legacy rows with no stored username. */

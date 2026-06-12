@@ -490,7 +490,7 @@ export function ManualMatchPanel({
   // renders no money at all (matching never depends on it).
   const [earnings, setEarnings] = useState<PanelEarnings | null>(null);
 
-  // ── Pay-pill click-to-edit state (mirrors CreatorVideoBreakdown) ──
+  // ── Pay-pill click-to-edit state ──
   // The payout row being edited (by earningId) + its input text. The ref
   // suppresses the input's blur-save after Enter/Escape already settled the
   // edit (blur fires when the input unmounts).
@@ -499,7 +499,7 @@ export function ManualMatchPanel({
   const editSettled = useRef(false);
   const [overrideBusyId, setOverrideBusyId] = useState<string | null>(null);
 
-  // Race guards (same trio as CreatorVideoBreakdown):
+  // Race guards (the standard trio):
   //  - While an optimistic mutation's request is in flight, a silent reload
   //    would replace state with PRE-mutation server rows. Defer it; it runs
   //    once the mutation settles.
@@ -705,8 +705,8 @@ export function ManualMatchPanel({
   // for sets (the target amount is known); a CLEAR is NOT optimistic — the
   // standard rate is only known server-side (bonus re-attribution), so the
   // chip just goes busy until the silent reconcile reload lands the
-  // canonical numbers. Same in-flight/deferred-reload race guards as
-  // CreatorVideoBreakdown.
+  // canonical numbers. Same in-flight/deferred-reload race guards as the
+  // panel's other mutations.
   const overrideRequest = endpoints.overrideRequest;
   async function applyOverride(
     payout: PanelPayoutVideo,
