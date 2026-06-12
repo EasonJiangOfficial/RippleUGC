@@ -5,7 +5,7 @@ app/page.tsx (landing) → GlassCard, CompetitorComparisonTable
 app/pricing/page.tsx → GlassCard, Spinner, CompetitorComparisonTable
 app/dashboard/page.tsx → GlassCard, Button, Spinner, Confetti, Modal, PostCard
 app/campaigns/page.tsx → GlassCard, Button, Input, Spinner
-app/campaigns/[id]/page.tsx → GlassCard, Badge, Spinner, DateTimePicker, VideoLinks, PostCard, InspirationSection, MessagingIntegrations, BatchLinkCookiesModal
+app/campaigns/[id]/page.tsx → GlassCard, Spinner, DateTimePicker, VideoLinks, PostCard, InspirationSection, ManualMatchPanel (inline: the Posted Videos gallery + matching library), MessagingIntegrations, BatchLinkCookiesModal
 app/campaigns/[id]/videos/[videoId]/page.tsx → GlassCard, Badge, Spinner
 app/posts/create/page.tsx → GlassCard, Button, Spinner, PostPlanner, PlannerSlideout, BatchDriveModal, PerformanceGraph, PostCalendar, VideoUploadSection
 app/posts/[id]/page.tsx → GlassCard, Badge, Button, Spinner, DateTimePicker, PostCommentThread

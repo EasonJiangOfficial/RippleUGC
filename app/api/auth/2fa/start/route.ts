@@ -38,7 +38,11 @@ import {
 import { isDeviceRecognized, touchDevice } from "@/lib/auth/device";
 import { generateCode } from "@/lib/auth/two-factor";
 import { storeCode } from "@/lib/auth/two-factor-store";
-import { sendTwoFactorCodeEmail } from "@/lib/email/two-factor";
+import {
+  buildTwoFactorCodeEmail,
+  sendTwoFactorCodeEmail,
+} from "@/lib/email/two-factor";
+import { enqueueEmail } from "@/lib/email/outbox";
 
 const bodySchema = z.object({
   email: z.string().trim().toLowerCase().email(),
@@ -138,17 +142,43 @@ export async function POST(req: NextRequest) {
   const code = generateCode();
   await storeCode(normEmail, deviceId, code);
 
+  let delayed = false;
   try {
     await sendTwoFactorCodeEmail(result.user.email, code);
   } catch (err) {
-    // Don't leak why; log without the code.
-    console.error("[2fa/start] failed to send code email:", err instanceof Error ? err.message : err);
-    return attachDeviceCookie(
-      NextResponse.json(
-        { error: "Could not send your code. Please try again." },
-        { status: 502 },
-      ),
+    // Whole provider chain down on the hot path (e.g. the 2026-06-11 quota
+    // outage hard-failed every login). Fall back to the OUTBOX: it retries
+    // every 60s for up to 6 attempts, comfortably inside the code's 10-min
+    // TTL — a delayed code beats no login at all. Don't leak why; log
+    // without the code.
+    console.error(
+      "[2fa/start] direct code send failed, falling back to the outbox:",
+      err instanceof Error ? err.message : err,
     );
+    try {
+      const { subject, html } = buildTwoFactorCodeEmail(code);
+      await enqueueEmail({
+        // Same key as the direct path: if the direct send secretly landed,
+        // providers honoring idempotency keys dedupe the retry.
+        messageKey: `2fa-code-${result.user.email}-${code}`,
+        to: result.user.email,
+        subject,
+        html,
+      });
+      delayed = true;
+    } catch (enqueueErr) {
+      // Even the outbox insert failed (DB trouble) — only now hard-fail.
+      console.error(
+        "[2fa/start] outbox fallback failed too:",
+        enqueueErr instanceof Error ? enqueueErr.message : enqueueErr,
+      );
+      return attachDeviceCookie(
+        NextResponse.json(
+          { error: "Could not send your code. Please try again." },
+          { status: 502 },
+        ),
+      );
+    }
   }
 
   return attachDeviceCookie(
@@ -158,6 +188,9 @@ export async function POST(req: NextRequest) {
         // The masked address lets the UI say "sent to j•••@x.com" without the
         // client needing to know the full email.
         emailHint: maskEmail(result.user.email),
+        // True when the direct send failed and the code went via the outbox
+        // (delivery within a minute or two) — the login UI warns the user.
+        ...(delayed ? { delayed: true } : {}),
       },
       { status: 200 },
     ),

@@ -4,7 +4,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { requireSession } from "@/lib/session";
+import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { toNumOrNull } from "@/lib/money";
 import { createId } from "@paralleldrive/cuid2";
@@ -23,23 +23,16 @@ const createSchema = z.object({
 });
 
 export async function GET(_req: NextRequest) {
-  const { userId, error } = await requireSession();
-  if (error) return error;
-
-  const user = await prisma.user.findUnique({
-    where: { id: userId! },
-    select: { role: true },
-  });
-
-  if (!user || user.role !== "BRAND") {
-    return NextResponse.json(
-      { error: "Access denied. Brand account required." },
-      { status: 403 }
-    );
-  }
+  // READ: any team member (owner OR manager) of the brand may list
+  // campaigns. The list and the isProgramCampaign flag both key on the
+  // resolved brandId — NOT the caller's userId (a team member's own id
+  // matches zero campaigns and never flags the program row).
+  const brand = await requireBrandSession();
+  if (brand.error) return brand.error;
+  const brandId = brand.brandId;
 
   const campaigns = await prisma.campaign.findMany({
-    where: { brandId: userId! },
+    where: { brandId },
     orderBy: { createdAt: "desc" },
     select: {
       id: true,
@@ -91,7 +84,7 @@ export async function GET(_req: NextRequest) {
       // Creator-side copies inherit payCycleFrequency for display, but auto
       // cycles only ever mint on the program campaign — the payments page
       // uses this flag to gate auto-cycle UI to the right row.
-      isProgramCampaign: ownerId === userId,
+      isProgramCampaign: ownerId === brandId,
       creatorCount: distinctCreatorIds.size,
       publishedPostCount: campaign.scheduledPosts.length,
       totalViews,
@@ -102,20 +95,12 @@ export async function GET(_req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const { userId, error } = await requireSession();
-  if (error) return error;
-
-  const user = await prisma.user.findUnique({
-    where: { id: userId! },
-    select: { role: true },
-  });
-
-  if (!user || user.role !== "BRAND") {
-    return NextResponse.json(
-      { error: "Access denied. Brand account required." },
-      { status: 403 }
-    );
-  }
+  // MUTATE: owner OR manager may create a campaign (platform convention for
+  // brand mutations). The new row is owned by the BRAND org (userId =
+  // brandId), never by the team member who happened to click create.
+  const brand = await requireBrandSession();
+  if (brand.error) return brand.error;
+  const brandId = brand.brandId;
 
   let body: unknown;
   try {
@@ -140,7 +125,7 @@ export async function POST(req: NextRequest) {
   // name is free to reuse (mirrors the partial unique on (userId, name) WHERE
   // archivedAt IS NULL).
   const existing = await prisma.campaign.findFirst({
-    where: { userId: userId!, name, archivedAt: null },
+    where: { userId: brandId, name, archivedAt: null },
     select: { id: true },
   });
   if (existing) {
@@ -154,8 +139,8 @@ export async function POST(req: NextRequest) {
 
   const campaign = await prisma.campaign.create({
     data: {
-      userId: userId!,
-      brandId: userId!,
+      userId: brandId,
+      brandId,
       name,
       description,
       color,

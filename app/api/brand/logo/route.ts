@@ -3,10 +3,13 @@
  * GET    /api/brand/logo — serve brand logo (redirect to signed S3 URL)
  * DELETE /api/brand/logo — remove brand logo
  *
- * Restricted to users with role === "BRAND".
+ * GET: any team member (owner OR manager) of the brand — team-aware via
+ * requireBrandSession, reading the logo off the resolved brand ORG row.
+ * POST/DELETE: OWNER-ONLY — the logo IS the brand's identity; managers run
+ * the program but must not re-brand the org (requireBrandOwner → 403).
  */
 import { NextRequest, NextResponse } from "next/server";
-import { requireSession } from "@/lib/session";
+import { requireBrandSession, requireBrandOwner } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { uploadBuffer, createSignedDownloadUrl, deleteStorageObject } from "@/lib/storage";
 
@@ -20,10 +23,14 @@ function normalizeContentType(raw: string): string {
   return lower;
 }
 
-async function requireBrand(userId: string) {
+/**
+ * Load the brand ORG row's logo by the resolved brandId — never the caller's
+ * own userId (a team member's personal row carries no brand logo).
+ */
+async function loadBrandLogo(brandId: string) {
   const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { role: true, brandLogo: true },
+    where: { id: brandId },
+    select: { brandLogo: true },
   });
   if (!user) {
     return {
@@ -31,21 +38,14 @@ async function requireBrand(userId: string) {
       error: NextResponse.json({ error: "User not found" }, { status: 404 }),
     };
   }
-  if (user.role !== "BRAND") {
-    return {
-      user: null,
-      error: NextResponse.json({ error: "Forbidden" }, { status: 403 }),
-    };
-  }
   return { user, error: null };
 }
 
 export async function POST(req: NextRequest) {
-  const { userId, error: authError } = await requireSession();
-  if (authError) return authError;
-
-  const { error: roleError } = await requireBrand(userId!);
-  if (roleError) return roleError;
+  // MUTATE — OWNER-ONLY (brand identity, see file header).
+  const brand = await requireBrandOwner();
+  if (brand.error) return brand.error;
+  const brandId = brand.brandId;
 
   // Step 1: Parse FormData
   let formData: FormData;
@@ -79,7 +79,7 @@ export async function POST(req: NextRequest) {
   }
 
   // Step 3: Upload to S3
-  const storagePath = `brand-logos/${userId!}/logo.jpg`;
+  const storagePath = `brand-logos/${brandId}/logo.jpg`;
   try {
     const arrayBuffer = await blob.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
@@ -95,7 +95,7 @@ export async function POST(req: NextRequest) {
   // Step 4: Save to DB
   const imageUrl = `/api/brand/logo?v=${Date.now()}`;
   await prisma.user.update({
-    where: { id: userId! },
+    where: { id: brandId },
     data: { brandLogo: storagePath },
   });
 
@@ -103,11 +103,12 @@ export async function POST(req: NextRequest) {
 }
 
 export async function GET(_req: NextRequest) {
-  const { userId, error: authError } = await requireSession();
-  if (authError) return authError;
+  // READ: any team member (owner OR manager) of the brand may load the logo.
+  const brand = await requireBrandSession();
+  if (brand.error) return brand.error;
 
-  const { user, error: roleError } = await requireBrand(userId!);
-  if (roleError) return roleError;
+  const { user, error: lookupError } = await loadBrandLogo(brand.brandId);
+  if (lookupError) return lookupError;
 
   if (!user?.brandLogo) {
     return NextResponse.json({ error: "No brand logo" }, { status: 404 });
@@ -126,11 +127,13 @@ export async function GET(_req: NextRequest) {
 }
 
 export async function DELETE(_req: NextRequest) {
-  const { userId, error: authError } = await requireSession();
-  if (authError) return authError;
+  // MUTATE — OWNER-ONLY (brand identity, see file header).
+  const brand = await requireBrandOwner();
+  if (brand.error) return brand.error;
+  const brandId = brand.brandId;
 
-  const { user, error: roleError } = await requireBrand(userId!);
-  if (roleError) return roleError;
+  const { user, error: lookupError } = await loadBrandLogo(brandId);
+  if (lookupError) return lookupError;
 
   if (user?.brandLogo && !user.brandLogo.startsWith("http")) {
     try {
@@ -141,7 +144,7 @@ export async function DELETE(_req: NextRequest) {
   }
 
   await prisma.user.update({
-    where: { id: userId! },
+    where: { id: brandId },
     data: { brandLogo: null },
   });
 

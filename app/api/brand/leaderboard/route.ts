@@ -1,23 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireSession } from "@/lib/session";
+import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 
 export async function GET(req: NextRequest) {
-  const { userId, error } = await requireSession();
-  if (error) return error;
+  // READ: any team member (owner OR manager) of the brand may view the
+  // leaderboard. Campaign ownership is checked against the resolved brandId
+  // — NOT the caller's userId (a team member never owns the campaign row).
+  const brand = await requireBrandSession();
+  if (brand.error) return brand.error;
 
   const campaignId = req.nextUrl.searchParams.get("campaignId");
   if (!campaignId) {
     return NextResponse.json({ error: "campaignId is required" }, { status: 400 });
-  }
-
-  const user = await prisma.user.findUnique({
-    where: { id: userId! },
-    select: { role: true },
-  });
-
-  if (!user || user.role !== "BRAND") {
-    return NextResponse.json({ error: "Brand access required" }, { status: 403 });
   }
 
   const campaign = await prisma.campaign.findUnique({
@@ -25,7 +19,7 @@ export async function GET(req: NextRequest) {
     select: { brandId: true },
   });
 
-  if (!campaign || campaign.brandId !== userId!) {
+  if (!campaign || campaign.brandId !== brand.brandId) {
     return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
   }
 

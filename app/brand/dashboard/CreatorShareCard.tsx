@@ -76,6 +76,9 @@ export function CreatorShareCard({
       accent={accent}
       height="auto"
       delay={delay}
+      // Fill the grid cell so every card in the band shares the row's
+      // height (the section grid stretches rows to the tallest card).
+      className="h-full"
     >
       {donutSlices.length === 0 ? (
         <ChartEmpty icon={icon} message={emptyMessage} />

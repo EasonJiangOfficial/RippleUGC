@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { requireSession } from "@/lib/session";
+import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
-import { createPayCycle } from "@/lib/pay-cycle-service";
+import {
+  createPayCycle,
+  ensureBrandPayCycles,
+} from "@/lib/pay-cycle-service";
 import {
   CUSTOM_CYCLE_MAX_DAYS,
   customCycleTooLong,
@@ -88,29 +91,48 @@ const createSchema = z.object({
   periodEnd: dateString,
 });
 
-async function requireBrandAccess(userId: string) {
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { role: true },
-  });
-  if (!user || user.role !== "BRAND") return false;
-  return true;
-}
-
 export async function GET(req: NextRequest) {
-  const { userId, error } = await requireSession();
-  if (error) return error;
-
-  const isBrand = await requireBrandAccess(userId!);
-  if (!isBrand) {
-    return NextResponse.json({ error: "Brand access required" }, { status: 403 });
-  }
+  // READ: any team member (owner OR manager) of the brand may list pay
+  // cycles. All queries scope on the resolved brandId — NOT the caller's
+  // userId (a team member's own id matches zero PayCycle rows).
+  const brand = await requireBrandSession();
+  if (brand.error) return brand.error;
+  const brandId = brand.brandId;
 
   const campaignId = req.nextUrl.searchParams.get("campaignId");
 
+  // Pay cycles are AUTOMATIC by default (owner directive): lazily default
+  // the brand's program campaign to MONTHLY anchored on the 1st and mint
+  // the cycle covering "now" before listing, so the payments page (and the
+  // per-creator video gallery the roster scopes to a cycle) always has one.
+  // Only on UNFILTERED GETs (the payments page's primary load): the mint
+  // targets the PROGRAM campaign, so running it under a ?campaignId filter
+  // for a different campaign could write defaults yet still return an empty
+  // filtered list (Bugbot, PR #342 round 2).
+  // COMMUNITY orgs are metrics-only: the same guard the POST applies must
+  // gate the mint here, or a community's GET would write cadence defaults
+  // and create cycles. They still get the (empty) list.
+  // Fail-soft: a minting hiccup must not blank the whole payments page.
+  if (!campaignId) {
+    // Keyed on the resolved BRAND org id (merge fix: #344 made this route
+    // team-aware after #342 added the mint, so a team member's GET must
+    // mint for the BRAND, never their own user id).
+    const communityBlocked = await blockIfCommunityOrg(brandId);
+    if (!communityBlocked) {
+      try {
+        await ensureBrandPayCycles(brandId);
+      } catch (err) {
+        console.error(
+          `[pay-cycles] ensureBrandPayCycles failed for brand ${brandId}:`,
+          err,
+        );
+      }
+    }
+  }
+
   const payCycles = await prisma.payCycle.findMany({
     where: {
-      brandId: userId!,
+      brandId,
       ...(campaignId ? { campaignId } : {}),
     },
     include: {
@@ -130,7 +152,7 @@ export async function GET(req: NextRequest) {
   const payments = cycleIds.length === 0
     ? []
     : await prisma.payment.findMany({
-        where: { brandId: userId!, payCycleId: { in: cycleIds } },
+        where: { brandId, payCycleId: { in: cycleIds } },
         select: { payCycleId: true, creatorId: true, status: true },
       });
 
@@ -150,16 +172,15 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const { userId, error } = await requireSession();
-  if (error) return error;
+  // MUTATE: owner OR manager may create a pay cycle (platform convention for
+  // brand mutations — mirrors the requireBrandSession routes).
+  const brand = await requireBrandSession();
+  if (brand.error) return brand.error;
+  const brandId = brand.brandId;
 
-  const isBrand = await requireBrandAccess(userId!);
-  if (!isBrand) {
-    return NextResponse.json({ error: "Brand access required" }, { status: 403 });
-  }
-
-  // COMMUNITY orgs are metrics-only — no pay-cycle creation.
-  const communityBlocked = await blockIfCommunityOrg(userId!);
+  // COMMUNITY orgs are metrics-only — no pay-cycle creation. Checked against
+  // the resolved brand ORG id (a team member's own user row has no orgType).
+  const communityBlocked = await blockIfCommunityOrg(brandId);
   if (communityBlocked) return communityBlocked;
 
   let body: unknown;
@@ -196,7 +217,7 @@ export async function POST(req: NextRequest) {
     select: { brandId: true },
   });
 
-  if (!campaign || campaign.brandId !== userId!) {
+  if (!campaign || campaign.brandId !== brandId) {
     return NextResponse.json({ error: "Campaign not found or access denied" }, { status: 404 });
   }
 
@@ -218,7 +239,7 @@ export async function POST(req: NextRequest) {
 
   const payCycle = await createPayCycle({
     campaignId,
-    brandId: userId!,
+    brandId,
     frequency,
     periodStart,
     periodEnd,

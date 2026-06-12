@@ -11,15 +11,15 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
 const mocks = vi.hoisted(() => ({
-  requireSession: vi.fn(),
+  requireBrandSession: vi.fn(),
   prisma: {
     user: { findUnique: vi.fn() },
     campaign: { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn() },
   },
 }));
 
-vi.mock("@/lib/session", () => ({
-  requireSession: () => mocks.requireSession(),
+vi.mock("@/lib/brand-auth", () => ({
+  requireBrandSession: () => mocks.requireBrandSession(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 
@@ -50,7 +50,12 @@ function getReq() {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.requireSession.mockResolvedValue({ userId: BRAND_ID, error: null });
+  mocks.requireBrandSession.mockResolvedValue({
+    userId: BRAND_ID,
+    brandId: BRAND_ID,
+    teamRole: "OWNER",
+    error: null,
+  });
   mocks.prisma.user.findUnique.mockResolvedValue({ role: "BRAND" });
 });
 
@@ -85,5 +90,29 @@ describe("GET /api/brand/campaigns — isProgramCampaign flag", () => {
     for (const row of body) {
       expect("userId" in row).toBe(false);
     }
+  });
+
+  it("a team MANAGER can GET, scoped to the BRAND's id (isProgramCampaign keys on brandId, not their userId)", async () => {
+    mocks.requireBrandSession.mockResolvedValue({
+      userId: "coach-1",
+      brandId: BRAND_ID,
+      teamRole: "MANAGER",
+      error: null,
+    });
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      campaignRow({ id: "camp-program", userId: BRAND_ID }),
+    ]);
+
+    const res = await GET(getReq());
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Array<Record<string, unknown>>;
+
+    // List query keys on the BRAND id, never the coach's id.
+    expect(mocks.prisma.campaign.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { brandId: BRAND_ID } }),
+    );
+    // The program flag compares the owner against the BRAND id — were it the
+    // coach's userId, the program campaign would (wrongly) read false.
+    expect(body[0].isProgramCampaign).toBe(true);
   });
 });

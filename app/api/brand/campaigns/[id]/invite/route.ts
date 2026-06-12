@@ -5,7 +5,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { requireSession } from "@/lib/session";
+import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 
 const inviteSchema = z.object({
@@ -19,20 +19,11 @@ export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { userId, error } = await requireSession();
-  if (error) return error;
-
-  const user = await prisma.user.findUnique({
-    where: { id: userId! },
-    select: { role: true },
-  });
-
-  if (!user || user.role !== "BRAND") {
-    return NextResponse.json(
-      { error: "Access denied. Brand account required." },
-      { status: 403 }
-    );
-  }
+  // MUTATE: owner OR manager may invite creators (platform convention for
+  // brand mutations). Campaign ownership is verified against the resolved
+  // brandId — NOT the caller's userId (a team member never owns the row).
+  const brand = await requireBrandSession();
+  if (brand.error) return brand.error;
 
   const { id: campaignId } = await params;
 
@@ -48,7 +39,7 @@ export async function POST(
     );
   }
 
-  if (campaign.brandId !== userId) {
+  if (campaign.brandId !== brand.brandId) {
     return NextResponse.json(
       { error: "You do not own this campaign" },
       { status: 403 }

@@ -5,26 +5,19 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { createId } from "@paralleldrive/cuid2";
-import { requireSession } from "@/lib/session";
+import { requireBrandOwner } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { getOrCreateBrandCampaign } from "@/lib/brand-campaign";
 
 export async function POST(_req: NextRequest) {
-  const { userId, error } = await requireSession();
-  if (error) return error;
+  // OWNER-ONLY: rotating the invite code instantly invalidates the live
+  // invite link every prospective creator holds — a brand-level security
+  // control, not a day-to-day program operation, so team MANAGERS are
+  // excluded (requireBrandOwner → 403).
+  const brand = await requireBrandOwner();
+  if (brand.error) return brand.error;
 
-  const user = await prisma.user.findUnique({
-    where: { id: userId! },
-    select: { role: true },
-  });
-  if (!user || user.role !== "BRAND") {
-    return NextResponse.json(
-      { error: "Access denied. Brand account required." },
-      { status: 403 },
-    );
-  }
-
-  const campaign = await getOrCreateBrandCampaign(userId!);
+  const campaign = await getOrCreateBrandCampaign(brand.brandId);
   const inviteCode = createId().slice(0, 8).toUpperCase();
 
   const updated = await prisma.campaign.update({

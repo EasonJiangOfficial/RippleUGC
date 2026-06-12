@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { Prisma, type PayCycle } from "@prisma/client";
+import { getOrCreateBrandCampaign } from "@/lib/brand-campaign";
 import { toNum, toNumOrNull } from "@/lib/money";
 import {
   resolveRowRate,
@@ -469,6 +470,92 @@ export async function closePayCycle(
  *  - Window math (anchor alignment + legacy rolling behavior) lives in
  *    nextAutoCycleWindow (lib/pay-cycle-dates.ts).
  */
+/**
+ * Ensure THIS brand's program campaign has automatic pay cycles by DEFAULT
+ * and an OPEN cycle covering "now" (owner directive: "by default it should
+ * be automatic ... You can add pay cycles manually if you want").
+ *
+ *  - A null payCycleFrequency on the brand's OWN program campaign is lazily
+ *    defaulted to MONTHLY anchored on the 1st and PERSISTED, so the cycle
+ *    settings editor shows exactly what will mint. An explicit value the
+ *    brand picked (including CUSTOM, the opt-out: one-off hand-made windows
+ *    only) is never overridden.
+ *  - Minting reuses the sweep's exact rules below: never overlaps any
+ *    existing cycle (manual/CUSTOM cycles win, a future-dated manual cycle
+ *    pauses auto-creation), window always covers now, P2002 means another
+ *    writer already minted it, CREATION ONLY (closing/paying stays manual).
+ *  - Called synchronously from the payments-page GET so the creator roster
+ *    (per-creator video gallery + matching) always has a cycle to scope to,
+ *    with no dependency on the worker's sweep cadence for the first cycle.
+ */
+export async function ensureBrandPayCycles(brandId: string): Promise<void> {
+  const campaign = await getOrCreateBrandCampaign(brandId);
+
+  // Same guards as the sweep: only the brand's OWN program campaign mints
+  // (a brand-linked, creator-owned fallback row must not), and archived
+  // programs never mint.
+  if (campaign.userId !== campaign.brandId || campaign.brandId !== brandId) {
+    return;
+  }
+  if (campaign.archivedAt) return;
+
+  let frequency = campaign.payCycleFrequency;
+  let anchorDay = campaign.payCycleAnchorDay ?? null;
+  if (frequency == null) {
+    frequency = "MONTHLY";
+    anchorDay = anchorDay ?? 1;
+    await prisma.campaign.update({
+      where: { id: campaign.id },
+      data: { payCycleFrequency: frequency, payCycleAnchorDay: anchorDay },
+    });
+  }
+  // CUSTOM (or any unknown value) is the opt-out — never auto-mint.
+  if (
+    frequency !== "WEEKLY" &&
+    frequency !== "BIWEEKLY" &&
+    frequency !== "MONTHLY"
+  ) {
+    return;
+  }
+
+  const last = await prisma.payCycle.findFirst({
+    where: { campaignId: campaign.id },
+    orderBy: { periodEnd: "desc" },
+    select: { periodEnd: true },
+  });
+  const now = new Date();
+  const lastEnd = last?.periodEnd ?? null;
+  if (lastEnd && lastEnd > now) return; // an open/future cycle already covers now
+
+  const { periodStart, periodEnd } = nextAutoCycleWindow({
+    frequency,
+    lastEnd,
+    now,
+    anchorDay,
+    anchorWeekday: campaign.payCycleAnchorWeekday ?? null,
+  });
+
+  try {
+    await createPayCycle({
+      campaignId: campaign.id,
+      brandId,
+      frequency,
+      periodStart,
+      periodEnd,
+    });
+  } catch (err) {
+    // P2002 on (campaignId, periodStart): a concurrent request or the sweep
+    // already minted this window — the cycle exists, which is the goal.
+    if (
+      err instanceof Prisma.PrismaClientKnownRequestError &&
+      err.code === "P2002"
+    ) {
+      return;
+    }
+    throw err;
+  }
+}
+
 export async function autoCreatePayCycles(): Promise<void> {
   const campaigns = await prisma.campaign.findMany({
     where: {

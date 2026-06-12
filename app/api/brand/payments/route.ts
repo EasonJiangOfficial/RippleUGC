@@ -5,7 +5,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
-import { requireSession } from "@/lib/session";
+import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { toNum } from "@/lib/money";
 import { blockIfCommunityOrg } from "@/lib/community";
@@ -47,23 +47,14 @@ const createPaymentSchema = z.object({
 // ─── GET ─────────────────────────────────────────────────────────────────────
 
 export async function GET(_req: NextRequest) {
-  const { userId, error } = await requireSession();
-  if (error) return error;
-
-  const user = await prisma.user.findUnique({
-    where: { id: userId! },
-    select: { role: true },
-  });
-
-  if (!user || user.role !== "BRAND") {
-    return NextResponse.json(
-      { error: "Access denied. Brand account required." },
-      { status: 403 }
-    );
-  }
+  // READ: any team member (owner OR manager) of the brand may list payments.
+  // The query is scoped to the resolved brandId — NOT the caller's userId
+  // (a team member's own id would match zero Payment rows).
+  const brand = await requireBrandSession();
+  if (brand.error) return brand.error;
 
   const payments = await prisma.payment.findMany({
-    where: { brandId: userId! },
+    where: { brandId: brand.brandId },
     orderBy: { createdAt: "desc" },
     include: {
       creator: { select: { id: true, name: true, email: true } },
@@ -111,23 +102,16 @@ export async function GET(_req: NextRequest) {
 // ─── POST ────────────────────────────────────────────────────────────────────
 
 export async function POST(req: NextRequest) {
-  const { userId, error } = await requireSession();
-  if (error) return error;
+  // MUTATE: owner OR manager may record a payment (platform convention for
+  // brand mutations — mirrors the requireBrandSession routes like
+  // posts/[id]/match). All writes are keyed on the resolved brandId.
+  const brand = await requireBrandSession();
+  if (brand.error) return brand.error;
+  const brandId = brand.brandId;
 
-  const user = await prisma.user.findUnique({
-    where: { id: userId! },
-    select: { role: true },
-  });
-
-  if (!user || user.role !== "BRAND") {
-    return NextResponse.json(
-      { error: "Access denied. Brand account required." },
-      { status: 403 }
-    );
-  }
-
-  // COMMUNITY orgs are metrics-only — no payment creation.
-  const communityBlocked = await blockIfCommunityOrg(userId!);
+  // COMMUNITY orgs are metrics-only — no payment creation. Checked against
+  // the resolved brand ORG id (a team member's own user row has no orgType).
+  const communityBlocked = await blockIfCommunityOrg(brandId);
   if (communityBlocked) return communityBlocked;
 
   let body: unknown;
@@ -150,7 +134,7 @@ export async function POST(req: NextRequest) {
 
   // Verify the campaign belongs to this brand
   const campaign = await prisma.campaign.findFirst({
-    where: { id: campaignId, brandId: userId! },
+    where: { id: campaignId, brandId },
     select: { id: true },
   });
 
@@ -167,11 +151,11 @@ export async function POST(req: NextRequest) {
   // arbitrary unrelated users (Codex review).
   const [membership, priorPayment] = await Promise.all([
     prisma.brandMembership.findFirst({
-      where: { brandId: userId!, creatorId },
+      where: { brandId, creatorId },
       select: { id: true },
     }),
     prisma.payment.findFirst({
-      where: { brandId: userId!, creatorId },
+      where: { brandId, creatorId },
       select: { id: true },
     }),
   ]);
@@ -188,7 +172,7 @@ export async function POST(req: NextRequest) {
   // out-of-band transfers) from the Payments tab.
   const payment = await prisma.payment.create({
     data: {
-      brandId: userId!,
+      brandId,
       creatorId,
       campaignId,
       amount,

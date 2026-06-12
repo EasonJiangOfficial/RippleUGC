@@ -22,6 +22,7 @@ const mockIsRecognized = vi.hoisted(() => vi.fn());
 const mockTouchDevice = vi.hoisted(() => vi.fn());
 const mockStoreCode = vi.hoisted(() => vi.fn());
 const mockSendEmail = vi.hoisted(() => vi.fn());
+const mockEnqueueEmail = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/rate-limit", () => ({
   checkRateLimit: (...a: unknown[]) => mockCheckRateLimit(...a),
@@ -41,6 +42,14 @@ vi.mock("@/lib/auth/two-factor-store", () => ({
 }));
 vi.mock("@/lib/email/two-factor", () => ({
   sendTwoFactorCodeEmail: (...a: unknown[]) => mockSendEmail(...a),
+  buildTwoFactorCodeEmail: (code: string) => ({
+    subject: "Your RippleUGC sign-in code",
+    html: `<b>${code}</b>`,
+  }),
+}));
+vi.mock("@/lib/email/outbox", () => ({
+  normaliseEmail: (e: string) => e.trim().toLowerCase(),
+  enqueueEmail: (...a: unknown[]) => mockEnqueueEmail(...a),
 }));
 
 import { POST } from "@/app/api/auth/2fa/start/route";
@@ -147,12 +156,42 @@ describe("POST /api/auth/2fa/start", () => {
     expect(mockVerifyCredentials).not.toHaveBeenCalled();
   });
 
-  it("email send failure → 502 (and does not claim 2fa_required)", async () => {
+  it("direct send failure falls back to the OUTBOX → 200 + delayed (login still works)", async () => {
     mockSendEmail.mockRejectedValue(new Error("resend down"));
+    mockEnqueueEmail.mockResolvedValue({ outboxId: "ob-1", deduped: false });
+    const res = await POST(req({ email: "user@example.com", password: "pw" }));
+    const json = await res.json();
+    expect(res.status).toBe(200);
+    expect(json.status).toBe("2fa_required");
+    expect(json.delayed).toBe(true);
+    // The queued email reuses the direct path's idempotency key shape.
+    expect(mockEnqueueEmail).toHaveBeenCalledTimes(1);
+    const arg = mockEnqueueEmail.mock.calls[0][0] as {
+      messageKey: string;
+      to: string;
+      subject: string;
+    };
+    expect(arg.to).toBe("user@example.com");
+    expect(arg.messageKey).toMatch(/^2fa-code-user@example\.com-\d{6}$/);
+  });
+
+  it("direct send AND outbox both failing → 502 (and does not claim 2fa_required)", async () => {
+    mockSendEmail.mockRejectedValue(new Error("resend down"));
+    mockEnqueueEmail.mockRejectedValue(new Error("db down"));
     const res = await POST(req({ email: "user@example.com", password: "pw" }));
     const json = await res.json();
     expect(res.status).toBe(502);
     expect(json.status).not.toBe("2fa_required");
+  });
+
+  it("a successful direct send never reports delayed", async () => {
+    mockSendEmail.mockResolvedValue(undefined);
+    const res = await POST(req({ email: "user@example.com", password: "pw" }));
+    const json = await res.json();
+    expect(res.status).toBe(200);
+    expect(json.status).toBe("2fa_required");
+    expect(json.delayed).toBeUndefined();
+    expect(mockEnqueueEmail).not.toHaveBeenCalled();
   });
 
   it("malformed JSON body → 400", async () => {

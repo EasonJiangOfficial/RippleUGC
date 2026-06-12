@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => ({
     platformPost: { findMany: vi.fn() },
     postTarget: { groupBy: vi.fn() },
     payment: { groupBy: vi.fn() },
+    // Team-member resolution path of requireBrandSession (non-BRAND roles).
+    brandTeamMember: { findMany: vi.fn() },
   },
   getServerSession: vi.fn(),
   createId: vi.fn(() => "abcdefghxyz"),
@@ -59,10 +61,26 @@ function seedBrand(brandId = "brand-1") {
   });
 }
 
+/** A non-BRAND-role caller holding a MANAGER seat on the brand's team. */
+function seedManager(userId = "coach-1", brandId = "brand-1") {
+  mocks.getServerSession.mockResolvedValue({
+    user: { id: userId, role: "CREATOR" },
+  });
+  mocks.prisma.brandTeamMember.findMany.mockResolvedValue([
+    { brandId, role: "MANAGER", brand: { orgType: "BRAND" } },
+  ]);
+  mocks.prisma.campaign.findFirst.mockResolvedValue({
+    id: "camp-1",
+    brandId,
+    userId: brandId,
+  });
+}
+
 describe("GET /api/brand/creators", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // Default: no platform posts unless a test overrides.
+    // Default: no team seats, no platform posts unless a test overrides.
+    mocks.prisma.brandTeamMember.findMany.mockResolvedValue([]);
     mocks.prisma.platformPost.findMany.mockResolvedValue([]);
     mocks.prisma.postTarget.groupBy.mockResolvedValue([]);
     mocks.prisma.payment.groupBy.mockResolvedValue([]);
@@ -74,13 +92,44 @@ describe("GET /api/brand/creators", () => {
     expect(res.status).toBe(401);
   });
 
-  it("returns 403 for non-brand user", async () => {
+  it("returns 403 for non-brand user (no team seat)", async () => {
     mocks.getServerSession.mockResolvedValue({
       user: { id: "u", role: "CREATOR" },
     });
     mocks.prisma.user.findUnique.mockResolvedValue({ role: "CREATOR" });
     const res = await GET(req());
     expect(res.status).toBe(403);
+  });
+
+  it("a team MANAGER can GET, with the roster scoped to the BRAND's id (not their own userId)", async () => {
+    seedManager("coach-1", "brand-1");
+    const joinedAt = new Date("2024-01-01T00:00:00Z");
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-A",
+        joinedAt,
+        creator: { id: "creator-A", name: "Alice", email: "a@ex.com", image: null },
+      },
+    ]);
+    mocks.prisma.connectedAccount.findMany.mockResolvedValue([]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      pp("creator-A", 700),
+    ]);
+
+    const res = await GET(req());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.creators).toHaveLength(1);
+    expect(body.creators[0].id).toBe("creator-A");
+    expect(body.creators[0].totalViews).toBe(700);
+
+    // The membership query keys on the BRAND org id, never the coach's id.
+    expect(mocks.prisma.brandMembership.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { brandId: "brand-1" } }),
+    );
+    // The payment aggregation is brand-scoped too.
+    const paymentWhere = mocks.prisma.payment.groupBy.mock.calls[0][0].where;
+    expect(paymentWhere.brandId).toBe("brand-1");
   });
 
   it("returns empty creators array when brand has no members", async () => {

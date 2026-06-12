@@ -4,7 +4,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { requireSession } from "@/lib/session";
+import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { getOrCreateBrandCampaign } from "@/lib/brand-campaign";
 import { toNum, toNumOrNull } from "@/lib/money";
@@ -79,12 +79,17 @@ const patchSchema = z.object({
   approvalMode: z.enum(["NONE", "ON_SITE", "DISCORD", "SLACK"]).optional(),
 });
 
-async function ensureBrand(userId: string) {
+/**
+ * Org sub-type lookup for the Auto Feedback gate below — read from the
+ * resolved BRAND org row (DB-authoritative), never the caller's own user row
+ * (a team member's personal row carries no orgType).
+ */
+async function loadOrgType(brandId: string) {
   const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { role: true, orgType: true },
+    where: { id: brandId },
+    select: { orgType: true },
   });
-  if (!user || user.role !== "BRAND") {
+  if (!user) {
     return NextResponse.json(
       { error: "Access denied. Brand account required." },
       { status: 403 },
@@ -137,23 +142,26 @@ async function buildCampaignResponse(campaignId: string, brandId: string) {
 }
 
 export async function GET(_req: NextRequest) {
-  const { userId, error } = await requireSession();
-  if (error) return error;
+  // READ: any team member (owner OR manager) of the brand. The singleton
+  // program campaign is resolved by brandId — NOT the caller's userId (a
+  // team member's id would mint a bogus campaign under their personal row).
+  const brand = await requireBrandSession();
+  if (brand.error) return brand.error;
 
-  const brandCheck = await ensureBrand(userId!);
-  if (brandCheck instanceof NextResponse) return brandCheck;
-
-  const campaign = await getOrCreateBrandCampaign(userId!);
-  const payload = await buildCampaignResponse(campaign.id, userId!);
+  const campaign = await getOrCreateBrandCampaign(brand.brandId);
+  const payload = await buildCampaignResponse(campaign.id, brand.brandId);
 
   return NextResponse.json(payload);
 }
 
 export async function PATCH(req: NextRequest) {
-  const { userId, error } = await requireSession();
-  if (error) return error;
+  // MUTATE: owner OR manager may edit program settings (platform convention
+  // for brand mutations — mirrors the requireBrandSession routes).
+  const brand = await requireBrandSession();
+  if (brand.error) return brand.error;
+  const brandId = brand.brandId;
 
-  const brandCheck = await ensureBrand(userId!);
+  const brandCheck = await loadOrgType(brandId);
   if (brandCheck instanceof NextResponse) return brandCheck;
 
   let body: unknown;
@@ -171,7 +179,7 @@ export async function PATCH(req: NextRequest) {
     );
   }
 
-  const campaign = await getOrCreateBrandCampaign(userId!);
+  const campaign = await getOrCreateBrandCampaign(brandId);
 
   const data = parsed.data;
 
@@ -332,7 +340,7 @@ export async function PATCH(req: NextRequest) {
     // is safe.
     if ("name" in propagateData) {
       const rows = await prisma.campaign.findMany({
-        where: { brandId: userId!, NOT: { userId: userId! } },
+        where: { brandId, NOT: { userId: brandId } },
         select: { id: true },
       });
       await Promise.all(
@@ -345,14 +353,14 @@ export async function PATCH(req: NextRequest) {
     } else {
       await prisma.campaign.updateMany({
         where: {
-          brandId: userId!,
-          NOT: { userId: userId! },
+          brandId,
+          NOT: { userId: brandId },
         },
         data: propagateData,
       });
     }
   }
 
-  const payload = await buildCampaignResponse(campaign.id, userId!);
+  const payload = await buildCampaignResponse(campaign.id, brandId);
   return NextResponse.json(payload);
 }
