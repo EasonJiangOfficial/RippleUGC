@@ -22,6 +22,11 @@ interface IGMedia {
   media_type: string;
   media_url?: string;
   thumbnail_url?: string;
+  // Canonical instagram.com URL of the media (IG Media node `permalink`
+  // field — supported for FEED/REELS/VIDEO media, absent for Stories).
+  // Stored as PlatformPost.permalinkUrl: the numeric Graph media id can
+  // never be reconstructed into a working URL client-side (B3).
+  permalink?: string;
   timestamp: string;
   like_count?: number;
   comments_count?: number;
@@ -38,7 +43,7 @@ async function fetchAllMedia(igUserId: string, accessToken: string): Promise<IGM
   const allMedia: IGMedia[] = [];
   let url: string | null = `${GRAPH}/${igUserId}/media`;
   const params: Record<string, string> = {
-    fields: "id,caption,media_type,media_url,thumbnail_url,timestamp,like_count,comments_count,view_count",
+    fields: "id,caption,media_type,media_url,thumbnail_url,permalink,timestamp,like_count,comments_count,view_count",
     limit: "50",
     access_token: accessToken,
   };
@@ -197,6 +202,7 @@ export async function syncInstagramPosts(
           platform: "INSTAGRAM",
           caption: item.caption ?? null,
           mediaUrl: item.thumbnail_url ?? item.media_url ?? null,
+          permalinkUrl: item.permalink ?? null,
           mediaType: item.media_type,
           viewCount,
           likeCount: item.like_count ?? 0,
@@ -218,6 +224,11 @@ export async function syncInstagramPosts(
         update: {
           caption: item.caption ?? null,
           mediaUrl: item.thumbnail_url ?? item.media_url ?? null,
+          // Refresh ONLY when the API returned one — never null out a stored
+          // permalink because a degraded payload omitted the field. This is
+          // also the legacy-row backfill: pre-permalink rows heal on their
+          // next sync pass (no prod backfill script needed).
+          ...(item.permalink ? { permalinkUrl: item.permalink } : {}),
           likeCount: item.like_count ?? 0,
           commentCount: item.comments_count ?? 0,
           // Skip viewCount refresh for frozen posts (rate-limit

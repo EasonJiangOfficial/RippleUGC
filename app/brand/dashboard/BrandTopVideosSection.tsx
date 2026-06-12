@@ -19,6 +19,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ExternalLink, Film, ImageOff, Loader2 } from "lucide-react";
 import { getPlatformPostUrl } from "@/lib/platform-display";
+import { PostThumbnail } from "@/components/posts/PostThumbnail";
 import type {
   TopVideo,
   TopVideosPage,
@@ -197,6 +198,14 @@ export interface BrandTopVideosProps {
   /** Subtitle scope phrase shown before the first total lands. Defaults to the
    *  brand copy; the community dashboard passes "across the community". */
   scopeLabel?: string;
+  /**
+   * Self-heal endpoint builder for a row's thumbnail, keyed by the
+   * PlatformPost ROW id (`TopVideo.postId`). The BRAND dashboard passes its
+   * lens-scoped route (/api/brand/posts/[id]/thumbnail); surfaces without a
+   * heal route (community dashboard) omit it — broken thumbnails then fall
+   * straight to the placeholder instead of looping.
+   */
+  thumbnailHealUrl?: (postId: string) => string;
 }
 
 /**
@@ -210,6 +219,7 @@ export function BrandTopVideos({
   initialVideos,
   fetchTopVideos,
   scopeLabel = "on your campaign",
+  thumbnailHealUrl,
 }: BrandTopVideosProps) {
   const [range, setRange] = useState<TopVideosRange>("all");
   const [sort, setSort] = useState<TopVideosSort>("views");
@@ -426,6 +436,7 @@ export function BrandTopVideos({
                 key={v.platformPostId}
                 video={v}
                 rank={i + 1}
+                thumbnailHealUrl={thumbnailHealUrl}
               />
             ))}
           </ol>
@@ -514,31 +525,36 @@ function PlatformInline({ platform }: { platform: DashboardPlatform }) {
 function TopVideoRankedRow({
   video,
   rank,
+  thumbnailHealUrl,
 }: {
   video: TopVideo;
   rank: number;
+  /** See {@link BrandTopVideosProps.thumbnailHealUrl}. */
+  thumbnailHealUrl?: (postId: string) => string;
 }) {
+  // Stored permalink (sync-time canonical URL) wins; otherwise constructed.
+  // For IG rows with a numeric Graph id and no permalink this degrades to
+  // the creator's profile page — never the dead /reel/<numeric-id>/ URL (B3).
   const postUrl = getPlatformPostUrl(
     video.platform,
     video.platformPostId,
     video.username ?? "",
+    video.permalinkUrl,
   );
 
   const thumbnail = (
     <div className="relative h-16 w-12 shrink-0 overflow-hidden rounded-lg surface-secondary">
-      {video.thumbnailUrl ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={video.thumbnailUrl}
-          alt={video.caption ?? "Top video"}
-          loading="lazy"
-          className="h-full w-full object-cover"
-        />
-      ) : (
-        <div className="flex h-full w-full items-center justify-center">
-          <ImageOff className="h-4 w-4 text-themed-dim" />
-        </div>
-      )}
+      <PostThumbnail
+        src={video.thumbnailUrl}
+        healUrl={thumbnailHealUrl ? thumbnailHealUrl(video.postId) : null}
+        alt={video.caption ?? "Top video"}
+        imgClassName="h-full w-full object-cover"
+        fallback={
+          <div className="flex h-full w-full items-center justify-center">
+            <ImageOff className="h-4 w-4 text-themed-dim" />
+          </div>
+        }
+      />
     </div>
   );
 

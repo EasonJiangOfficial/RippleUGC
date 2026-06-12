@@ -61,6 +61,74 @@ describe("getPlatformPostUrl", () => {
       "https://www.tiktok.com/@eason.lifts/video/999",
     );
   });
+
+  // ── Stored permalink (B3) ──────────────────────────────────────────────
+
+  it("PREFERS a stored permalink over constructing, on every platform", () => {
+    expect(
+      getPlatformPostUrl(
+        "INSTAGRAM",
+        "18354684430209500",
+        "eason.lifts",
+        "https://www.instagram.com/reel/DAbCd123xYz/",
+      ),
+    ).toBe("https://www.instagram.com/reel/DAbCd123xYz/");
+    expect(
+      getPlatformPostUrl(
+        "TIKTOK",
+        "999",
+        "eason.lifts",
+        "https://www.tiktok.com/@eason.lifts/video/999",
+      ),
+    ).toBe("https://www.tiktok.com/@eason.lifts/video/999");
+    // Even an unknown platform links out when the platform itself told us
+    // the canonical URL.
+    expect(
+      getPlatformPostUrl("MYSPACE", "id1", "u", "https://example.com/post/1"),
+    ).toBe("https://example.com/post/1");
+  });
+
+  it("ignores a blank or non-http permalink and falls through to construction", () => {
+    expect(getPlatformPostUrl("YOUTUBE", "id1", "u", "")).toBe(
+      "https://youtu.be/id1",
+    );
+    expect(getPlatformPostUrl("YOUTUBE", "id1", "u", "   ")).toBe(
+      "https://youtu.be/id1",
+    );
+    expect(getPlatformPostUrl("YOUTUBE", "id1", "u", null)).toBe(
+      "https://youtu.be/id1",
+    );
+    expect(
+      getPlatformPostUrl("YOUTUBE", "id1", "u", "javascript:alert(1)"),
+    ).toBe("https://youtu.be/id1");
+  });
+
+  // ── Instagram numeric-id fallback (B3: never a known-dead /reel/ URL) ──
+
+  it("numeric IG media id with no permalink falls back to the PROFILE page", () => {
+    expect(
+      getPlatformPostUrl("INSTAGRAM", "18354684430209500", "eason.lifts"),
+    ).toBe("https://www.instagram.com/eason.lifts/");
+  });
+
+  it("numeric IG media id with no permalink AND no username yields null — never a dead link", () => {
+    expect(getPlatformPostUrl("INSTAGRAM", "18354684430209500", "")).toBeNull();
+    expect(
+      getPlatformPostUrl("INSTAGRAM", "18354684430209500", "   "),
+    ).toBeNull();
+  });
+
+  it("shortcode-looking IG id still constructs the /reel/ URL", () => {
+    expect(getPlatformPostUrl("INSTAGRAM", "DAbCd123-_z", "eason.lifts")).toBe(
+      "https://www.instagram.com/reel/DAbCd123-_z/",
+    );
+  });
+
+  it("publish-path phantom refs (v_pub_url~…) never construct a /reel/ URL", () => {
+    expect(
+      getPlatformPostUrl("INSTAGRAM", "v_pub_url~abc123", "eason.lifts"),
+    ).toBe("https://www.instagram.com/eason.lifts/");
+  });
 });
 
 describe("getPlatformProfileUrl", () => {

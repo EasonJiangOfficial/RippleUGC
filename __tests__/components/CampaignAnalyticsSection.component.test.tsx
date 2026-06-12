@@ -185,9 +185,11 @@ function sampleAnalytics(): CampaignAnalyticsData {
       // NO creatorEmail key — the analytics payload strips it entirely.
       topVideos: [
         {
+          postId: "row-a1",
           platformPostId: "a1",
           platform: "INSTAGRAM",
           thumbnailUrl: "https://t/a1.jpg",
+          permalinkUrl: null,
           caption: "A1",
           views: 6000,
           likes: 400,

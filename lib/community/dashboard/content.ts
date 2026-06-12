@@ -77,9 +77,13 @@ function pctOf(part: number, total: number): number {
  * three so we never re-scan the table per visual.
  */
 interface ContentPostRow {
+  /** PlatformPost ROW id (DB PK) — keys the thumbnail self-heal endpoint. */
+  id: string;
   platformPostId: string;
   platform: DashboardPlatform;
   mediaUrl: string | null;
+  /** Canonical post URL captured at sync time (null for legacy rows). */
+  permalinkUrl: string | null;
   caption: string | null;
   viewCount: number;
   likeCount: number;
@@ -98,9 +102,11 @@ interface ContentPostRow {
  * project a different shape and drift apart.
  */
 const TOP_VIDEOS_SELECT = {
+  id: true,
   platformPostId: true,
   platform: true,
   mediaUrl: true,
+  permalinkUrl: true,
   caption: true,
   viewCount: true,
   likeCount: true,
@@ -143,9 +149,11 @@ type RawTopVideoRow = Prisma.PlatformPostGetPayload<{
  */
 function toContentPostRow(p: RawTopVideoRow): ContentPostRow {
   return {
+    id: p.id,
     platformPostId: p.platformPostId,
     platform: p.platform as DashboardPlatform,
     mediaUrl: p.mediaUrl,
+    permalinkUrl: p.permalinkUrl,
     caption: p.caption,
     viewCount: p.viewCount ?? 0,
     likeCount: p.likeCount ?? 0,
@@ -332,9 +340,11 @@ function toTopVideo(
 ): TopVideo {
   const identity = identityByCreator.get(r.creatorId);
   return {
+    postId: r.id,
     platformPostId: r.platformPostId,
     platform: r.platform,
     thumbnailUrl: proxiedThumbUrl(r.mediaUrl),
+    permalinkUrl: r.permalinkUrl,
     caption: r.caption,
     views: r.viewCount,
     likes: r.likeCount,

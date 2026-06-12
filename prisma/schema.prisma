@@ -806,6 +806,15 @@ model PlatformPost {
   platform            Platform // INSTAGRAM | TIKTOK | YOUTUBE | FACEBOOK
   caption             String?  @db.Text
   mediaUrl            String? // thumbnail or video URL
+  // Canonical public URL of the post on its platform, captured at sync time
+  // when the source exposes one (IG Graph `permalink`, PFM `platform_url`).
+  // Instagram NEEDS it: its platformPostId is the Graph NUMERIC media id,
+  // which can never be turned into a working instagram.com URL client-side.
+  // Display PREFERS this over constructing (lib/platform-display). Null for
+  // legacy rows and the direct TikTok/YouTube syncs (their URLs construct
+  // correctly from id + username). Refreshed on sync UPDATE branches too —
+  // it is not pay-relevant, so updating is safe (unlike the pay snapshots).
+  permalinkUrl        String?  @db.Text
   mediaType           String? // IMAGE | VIDEO | REEL | CAROUSEL
   viewCount           Int      @default(0)
   likeCount           Int      @default(0)

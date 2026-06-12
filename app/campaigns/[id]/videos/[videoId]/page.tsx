@@ -31,6 +31,9 @@ interface VideoPost {
   readonly platformPostId: string;
   readonly caption: string | null;
   readonly mediaUrl: string | null;
+  /** Canonical post URL captured at sync time — preferred over URL
+   *  construction (B3). Optional for older cached payloads. */
+  readonly permalinkUrl?: string | null;
   readonly mediaType: string | null;
   readonly viewCount: number;
   readonly likeCount: number;
@@ -231,7 +234,14 @@ export default function PostedVideoDetailPage() {
         <h3 className="text-sm font-semibold text-themed mb-4">Platform Performance</h3>
         <div className="space-y-3">
           {video.posts.map((post) => {
-            const externalUrl = getPlatformPostUrl(post.platform, post.platformPostId, post.username);
+            // Stored permalink wins; IG numeric Graph ids can't construct a
+            // working URL, so without one they degrade to the profile (B3).
+            const externalUrl = getPlatformPostUrl(
+              post.platform,
+              post.platformPostId,
+              post.username,
+              post.permalinkUrl,
+            );
             const styles = platformStyles(post.platform);
 
             return (

@@ -174,6 +174,10 @@ interface TargetMetrics {
   likeCount: number;
   commentCount: number;
   mediaUrl: string | null;
+  /** Canonical post URL captured at sync time (PlatformPost.permalinkUrl).
+   *  Preferred over URL construction — see lib/platform-display (B3).
+   *  Optional so older cached payloads still typecheck. */
+  permalinkUrl?: string | null;
 }
 
 interface ExistingPost {
@@ -2130,13 +2134,16 @@ export function PlannerSlideout({
                       {(() => {
                         // Click-through to the live post — shared URL builder
                         // (lib/platform-display). PUBLISHED + platformPostId
-                        // only; everything else stays plain text.
+                        // only; everything else stays plain text. The stored
+                        // permalink wins when present — IG's numeric Graph id
+                        // can't construct a working URL (B3).
                         const liveUrl =
                           t.status === "PUBLISHED" && t.platformPostId
                             ? getPlatformPostUrl(
                                 t.connectedAccount.platform,
                                 t.platformPostId,
                                 t.connectedAccount.username,
+                                t.metrics?.permalinkUrl,
                               )
                             : null;
                         return liveUrl ? (
