@@ -93,6 +93,18 @@ describe("GET /api/brand/pay-cycles enrichment", () => {
     expect(mocks.ensureBrandPayCycles).not.toHaveBeenCalled();
   });
 
+  it("a campaignId-filtered GET never mints (the mint targets the program campaign)", async () => {
+    seedBrand("brand-1");
+    mocks.prisma.payCycle.findMany.mockResolvedValue([]);
+    const filtered = new NextRequest(
+      "http://localhost/api/brand/pay-cycles?campaignId=camp-other",
+      { method: "GET" },
+    );
+    const res = await GET(filtered);
+    expect(res.status).toBe(200);
+    expect(mocks.ensureBrandPayCycles).not.toHaveBeenCalled();
+  });
+
   it("is fail-soft: a minting error never blanks the payments page", async () => {
     seedBrand("brand-1");
     mocks.ensureBrandPayCycles.mockRejectedValueOnce(new Error("db hiccup"));

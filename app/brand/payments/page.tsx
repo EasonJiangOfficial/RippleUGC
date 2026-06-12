@@ -1593,10 +1593,10 @@ export default function BrandCreatorPaymentsPage() {
 
           {/* Creator roster — every program creator with their payout for one
               selected cycle; expanding a row shows that cycle's videos with
-              the shared matching panel (see PaymentsCreatorRoster). */}
-          {!cyclesLoading && payCycles.length > 0 && (
-            <PaymentsCreatorRoster cycles={payCycles} />
-          )}
+              the shared matching panel. Mounted even with ZERO cycles — the
+              component explains what unlocks it (Bugbot: a page-level
+              length gate made that empty state unreachable). */}
+          {!cyclesLoading && <PaymentsCreatorRoster cycles={payCycles} />}
         </motion.div>
       ) : (
         <motion.div
