@@ -3,17 +3,20 @@
  *
  * The `rc_device` cookie carries a signed raw deviceId. Here we hash it
  * (SHA-256) and look it up in the TrustedDevice table. A login is "recognized"
- * (skips the 2FA code) only when BOTH hold:
+ * (skips the 2FA code) when a TrustedDevice row exists for
+ * (userId, hashedDeviceId) — DEVICE-ONLY recognition.
  *
- *   1. a TrustedDevice row exists for (userId, hashedDeviceId), AND
- *   2. that row's lastIp matches the current request IP.
+ * Per the owner's spec — "only new devices need to do it, not a new login
+ * every time" — a known device is recognized from ANY IP. The original
+ * IP-equality requirement re-challenged the same laptop on every network
+ * change (phone hotspots, cafe wifi, ISP rotation), which read as "a code on
+ * every login". IPs are still recorded (lastIp) and a known-device-new-IP
+ * login is surfaced via `knownDeviceNewIp` for audit/notification use; it no
+ * longer forces a code.
  *
- * Per the user's spec — "a different IP address OR a browser instance that is
- * not recognized" — a known device arriving from a NEW IP is treated as
- * unrecognized and must pass a fresh code. A null stored IP (legacy/unknown)
- * also fails the IP match, erring on the side of asking for a code.
- *
- * deviceId is hashed at rest so a DB leak can't be replayed as a cookie.
+ * deviceId is hashed at rest so a DB leak can't be replayed as a cookie; the
+ * cookie itself is httpOnly + signed, so trusting the device alone matches
+ * the standard "remember this device" model.
  */
 import { createHash } from "crypto";
 import { prisma } from "@/lib/prisma";
@@ -24,9 +27,13 @@ export function hashDeviceId(rawDeviceId: string): string {
 }
 
 export interface DeviceRecognition {
-  /** True when the device is trusted AND the IP matches — skip the code. */
+  /** True when a TrustedDevice row exists for this device — skip the code. */
   recognized: boolean;
-  /** True when a TrustedDevice row exists but the IP differs (new-IP case). */
+  /**
+   * True when the trusted row exists but the IP differs from lastIp.
+   * Informational only (audit / future "new location" notification) — it no
+   * longer blocks recognition.
+   */
   knownDeviceNewIp: boolean;
 }
 
@@ -55,9 +62,10 @@ export async function isDeviceRecognized(
     if (!row) {
       return { recognized: false, knownDeviceNewIp: false };
     }
-    // Known device. Recognized only if the IP matches the last-seen IP.
+    // Known device → recognized, whatever the IP. The IP delta is surfaced
+    // for audit only (owner: only NEW devices get the emailed code).
     const ipMatches = row.lastIp !== null && row.lastIp === ip;
-    return { recognized: ipMatches, knownDeviceNewIp: !ipMatches };
+    return { recognized: true, knownDeviceNewIp: !ipMatches };
   } catch {
     return { recognized: false, knownDeviceNewIp: false };
   }

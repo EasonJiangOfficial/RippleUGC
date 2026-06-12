@@ -94,8 +94,8 @@ export async function loadTeamMembershipClaims(
  * Two gates, in order:
  *   1. `verifyCredentials` — shared password check (rate limit + email-verified
  *      + bcrypt). Identical to the check /api/auth/2fa/start runs.
- *   2. `passesTwoFactorGate` — the device MUST be trusted (TrustedDevice row +
- *      matching IP) OR carry a fresh "2fa-passed" flag from /api/auth/2fa/verify.
+ *   2. `passesTwoFactorGate` — the device MUST be trusted (a TrustedDevice
+ *      row, any IP) OR carry a fresh "2fa-passed" flag from /api/auth/2fa/verify.
  *      Without this, a caller could skip the email-code step by invoking
  *      signIn("credentials") directly. Scoped to this provider only — Google
  *      OAuth flows through the `signIn` callback and is never gated.

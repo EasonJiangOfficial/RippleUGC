@@ -3,10 +3,10 @@
  *
  * `authorize` runs the password check via the shared `verifyCredentials`. This
  * module adds the SECOND requirement: the credential login must come from a
- * device that is either already trusted (TrustedDevice row + matching IP) OR
- * that just passed the emailed code (a fresh "2fa-passed" Redis flag set by
- * /2fa/verify). Without this, a caller could skip /2fa/start entirely and call
- * NextAuth signIn directly to bypass the email-code step.
+ * device that is either already trusted (a TrustedDevice row — device-only,
+ * any IP) OR that just passed the emailed code (a fresh "2fa-passed" Redis
+ * flag set by /2fa/verify). Without this, a caller could skip /2fa/start
+ * entirely and call NextAuth signIn directly to bypass the email-code step.
  *
  * The pieces it needs — the raw `rc_device` deviceId and the request IP — are
  * not handed to `authorize` as a parsed cookie map; NextAuth v4 only exposes
@@ -54,7 +54,7 @@ export function ipFromHeaders(
 /**
  * Decide whether a credential login for `userId` may proceed past the 2FA gate.
  *
- * Returns true when the device is recognized (trusted row + matching IP) OR a
+ * Returns true when the device is recognized (a trusted row — any IP) OR a
  * fresh 2fa-passed flag exists. Fail-closed: any unexpected error → false (deny)
  * so a Redis/DB blip can't wave an untrusted login through.
  *

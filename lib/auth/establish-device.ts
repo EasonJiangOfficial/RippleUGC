@@ -49,7 +49,7 @@ import { setPassedFlag } from "@/lib/auth/two-factor-store";
  * @param userId Owner of the just-proven account.
  * @param req    The incoming request (read the existing rc_device cookie).
  * @param res    The response to set the (re)issued rc_device cookie on.
- * @param ip     Client IP, recorded on the TrustedDevice row for IP matching.
+ * @param ip     Client IP, recorded on the TrustedDevice row for audit.
  */
 export async function establishTrustedDeviceForUser(
   userId: string,

@@ -1,8 +1,10 @@
 /**
  * Tests for lib/auth/device.ts — trusted-device recognition.
  *
- * Recognition requires BOTH a TrustedDevice row AND a matching IP (per the
- * user's "different IP OR unrecognized device → code" spec). Mocks prisma.
+ * Recognition is DEVICE-ONLY (per the owner's "only new devices need to do
+ * it, not a new login every time" spec): a TrustedDevice row recognizes the
+ * device from ANY IP. The IP delta is surfaced via knownDeviceNewIp for
+ * audit only. Mocks prisma.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -57,17 +59,18 @@ describe("isDeviceRecognized", () => {
     expect(r.knownDeviceNewIp).toBe(false);
   });
 
-  it("is NOT recognized when the device is known but the IP differs (new IP)", async () => {
+  it("is STILL recognized when the device is known but the IP differs (owner: no code on a new network)", async () => {
     mockPrisma.trustedDevice.findUnique.mockResolvedValue({ lastIp: "1.2.3.4" });
     const r = await isDeviceRecognized("u1", "dev", "9.9.9.9");
-    expect(r.recognized).toBe(false);
+    expect(r.recognized).toBe(true);
+    // The IP delta is still surfaced for audit/notification use.
     expect(r.knownDeviceNewIp).toBe(true);
   });
 
-  it("is NOT recognized when the stored IP is null", async () => {
+  it("is recognized when the stored IP is null (legacy row) — device match is enough", async () => {
     mockPrisma.trustedDevice.findUnique.mockResolvedValue({ lastIp: null });
     const r = await isDeviceRecognized("u1", "dev", "1.2.3.4");
-    expect(r.recognized).toBe(false);
+    expect(r.recognized).toBe(true);
     expect(r.knownDeviceNewIp).toBe(true);
   });
 
