@@ -19,7 +19,7 @@
 
 export type StartResult =
   | { kind: "ok" }
-  | { kind: "2fa_required"; emailHint: string }
+  | { kind: "2fa_required"; emailHint: string; delayed: boolean }
   | { kind: "error"; message: string };
 
 export type VerifyResult =
@@ -63,6 +63,9 @@ export async function startTwoFactor(
       return {
         kind: "2fa_required",
         emailHint: typeof data.emailHint === "string" ? data.emailHint : "",
+        // True when the server fell back to the queued send (provider chain
+        // down) — the code arrives, just not instantly.
+        delayed: data.delayed === true,
       };
     }
     return {

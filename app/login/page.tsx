@@ -32,6 +32,7 @@ export default function LoginPage() {
   const [twoFactor, setTwoFactor] = useState(false);
   const [code, setCode] = useState("");
   const [emailHint, setEmailHint] = useState("");
+  const [codeDelayed, setCodeDelayed] = useState(false);
 
   const handleGoogleSignIn = async () => {
     setIsGoogleLoading(true);
@@ -121,6 +122,7 @@ export default function LoginPage() {
       }
       if (start.kind === "2fa_required") {
         setEmailHint(start.emailHint);
+        setCodeDelayed(start.delayed);
         setTwoFactor(true);
         setIsLoading(false);
         return;
@@ -182,6 +184,12 @@ export default function LoginPage() {
                   We emailed a 6-digit code{emailHint ? ` to ${emailHint}` : ""}.
                   It expires in 10 minutes.
                 </p>
+                {codeDelayed && (
+                  <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">
+                    We&apos;re having trouble sending email right now, so your
+                    code may take a minute or two to arrive.
+                  </p>
+                )}
               </div>
 
               <form onSubmit={handleVerifyCode} className="space-y-5">

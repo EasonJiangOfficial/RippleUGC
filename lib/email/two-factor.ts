@@ -27,18 +27,42 @@ import {
 } from "@/lib/email/brand";
 
 /**
+ * The code email's content — shared by the hot-path direct send below AND
+ * the outbox fallback in /api/auth/2fa/start (when the whole provider chain
+ * is down, the outbox retries every 60s within the code's 10-minute TTL,
+ * which beats hard-failing the login).
+ */
+export function buildTwoFactorCodeEmail(code: string): {
+  subject: string;
+  html: string;
+} {
+  return {
+    subject: "Your RippleUGC sign-in code",
+    html: buildHtml(code),
+  };
+}
+
+/**
  * Send the 6-digit 2FA sign-in code. Throws (DirectEmailSendError) when the
- * whole provider chain failed, so the caller can surface "couldn't send the
- * code, try again".
+ * whole provider chain failed, so the caller can fall back to the outbox.
  */
 export async function sendTwoFactorCodeEmail(
   to: string,
   code: string,
 ): Promise<void> {
+  const { subject, html } = buildTwoFactorCodeEmail(code);
   await sendEmailNow({
     to,
-    subject: "Your RippleUGC sign-in code",
-    html: emailShell(
+    subject,
+    html,
+    // Stable per code → a hot-path retry of the SAME code is dedupable by
+    // providers that honor idempotency keys; a NEW code is a new message.
+    messageKey: `2fa-code-${to}-${code}`,
+  });
+}
+
+function buildHtml(code: string): string {
+  return emailShell(
       `${emailEyebrow()}
        ${emailHeading("Confirm it's you")}
        <p style="color:${EMAIL_BRAND.body};margin:0 0 24px;line-height:1.55;font-size:15px;">We noticed a sign-in from a new device or location. Enter this code to continue. It expires in 10 minutes.</p>
@@ -46,10 +70,6 @@ export async function sendTwoFactorCodeEmail(
          ${code}
        </div>
        ${emailFootnote("If this wasn't you, someone may have your password. Change it right away. You can safely ignore this email if you didn't try to sign in.")}`,
-      480,
-    ),
-    // Stable per code → a hot-path retry of the SAME code is dedupable by
-    // providers that honor idempotency keys; a NEW code is a new message.
-    messageKey: `2fa-code-${to}-${code}`,
-  });
+    480,
+  );
 }
