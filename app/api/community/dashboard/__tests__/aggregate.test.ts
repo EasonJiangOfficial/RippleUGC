@@ -38,7 +38,9 @@ vi.mock("@/lib/resolve-image", () => ({
 import {
   aggregateMembers,
   aggregateMemberEarnings,
+  rankLeaderboard,
 } from "@/app/api/community/dashboard/aggregate";
+import type { CommunityMemberRow } from "@/lib/community/types";
 
 // ── Builders ────────────────────────────────────────────────────────────────
 
@@ -518,5 +520,68 @@ describe("aggregateMemberEarnings · all-posts, current campaign rate", () => {
     ]);
     const out = await aggregateMemberEarnings(["A"]);
     expect(out.get("A")).toBe(77);
+  });
+});
+
+// ── rankLeaderboard — leader-only earnings join ─────────────────────────────
+
+/** A money-free member row for ranking tests. */
+function memberRow(opts: {
+  creatorId: string;
+  name?: string | null;
+  totalViews?: number;
+  videoCount?: number;
+}): CommunityMemberRow {
+  return {
+    creatorId: opts.creatorId,
+    name: opts.name ?? `Member ${opts.creatorId}`,
+    image: null,
+    totalViews: opts.totalViews ?? 0,
+    videoCount: opts.videoCount ?? 0,
+    brandCount: 0,
+    brands: [],
+    campaigns: [],
+    campaignCount: 0,
+  };
+}
+
+describe("rankLeaderboard · leader-only earnings", () => {
+  it("WITHOUT a map: entries carry NO totalEarnings key at all (member-facing pin)", () => {
+    const out = rankLeaderboard([
+      memberRow({ creatorId: "A", totalViews: 100 }),
+      memberRow({ creatorId: "B", totalViews: 50 }),
+    ]);
+    expect(out).toHaveLength(2);
+    for (const entry of out) {
+      // Not even `totalEarnings: undefined` — the KEY must be absent so a
+      // member-facing JSON payload can never include money.
+      expect("totalEarnings" in entry).toBe(false);
+    }
+    expect(JSON.stringify(out)).not.toContain("totalEarnings");
+  });
+
+  it("WITH a map: each entry gets its member's earnings, missing members default to 0", () => {
+    const out = rankLeaderboard(
+      [
+        memberRow({ creatorId: "A", totalViews: 100 }),
+        memberRow({ creatorId: "B", totalViews: 50 }),
+      ],
+      new Map([["A", 123.45]]),
+    );
+    expect(out[0]).toMatchObject({ creatorId: "A", totalEarnings: 123.45 });
+    expect(out[1]).toMatchObject({ creatorId: "B", totalEarnings: 0 });
+  });
+
+  it("the earnings join never changes the ranking (views desc, videos tiebreak, name tiebreak)", () => {
+    const rows = [
+      memberRow({ creatorId: "low", name: "Zed", totalViews: 10 }),
+      memberRow({ creatorId: "hi", name: "Abe", totalViews: 100 }),
+      memberRow({ creatorId: "mid-b", name: "Bea", totalViews: 50, videoCount: 1 }),
+      memberRow({ creatorId: "mid-a", name: "Cal", totalViews: 50, videoCount: 2 }),
+    ];
+    // The low-views member out-earns everyone — rank stays views-first.
+    const out = rankLeaderboard(rows, new Map([["low", 9999]]));
+    expect(out.map((e) => e.creatorId)).toEqual(["hi", "mid-a", "mid-b", "low"]);
+    expect(out.map((e) => e.rank)).toEqual([1, 2, 3, 4]);
   });
 });

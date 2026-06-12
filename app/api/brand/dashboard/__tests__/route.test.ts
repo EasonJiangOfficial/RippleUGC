@@ -253,6 +253,13 @@ describe("GET /api/brand/dashboard · brand-scoped aggregation + money", () => {
     expect(byId["creator-b"].totalEarnings).toBe(0);
     // Hero earnings KPI reconciles with the members-table total.
     expect(body.hero.totalEarnings).toBe(300);
+    // ...but the LEADERBOARD section deliberately stays money-free on the
+    // brand dashboard (its money lives on the payments roster + members
+    // table). Only the COMMUNITY scope joins earnings onto leaderboard rows.
+    expect(body.leaderboard.length).toBeGreaterThan(0);
+    for (const entry of body.leaderboard) {
+      expect(entry).not.toHaveProperty("totalEarnings");
+    }
   });
 
   it("never pins a single campaignId on the scheduledPost lane (group by userId)", async () => {

@@ -329,7 +329,11 @@ export default function BrandDashboardPage() {
           (The old bottom creators TABLE folded into the leaderboard's
           all-creators view above; per-creator earnings live on /brand/payments
           and /brand/creators.) */}
-      <LatestPostsSection />
+      <LatestPostsSection
+        thumbnailHealUrl={(postId) =>
+          `/api/brand/posts/${encodeURIComponent(postId)}/thumbnail`
+        }
+      />
     </div>
   );
 }

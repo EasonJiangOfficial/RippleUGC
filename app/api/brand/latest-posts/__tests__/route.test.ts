@@ -65,7 +65,11 @@ function makePost(p: {
   mediaUrl?: string | null;
 }) {
   return {
+    // Row id (PlatformPost PK) — serialized as `postId`, keys the thumbnail
+    // self-heal endpoint. Distinct from the platform-native platformPostId.
+    id: `row-${p.id}`,
     platformPostId: p.id,
+    permalinkUrl: null,
     platform: p.platform ?? "INSTAGRAM",
     mediaUrl: p.mediaUrl === undefined ? `https://cdn/${p.id}.jpg` : p.mediaUrl,
     caption: p.caption === undefined ? p.id : p.caption,
@@ -247,7 +251,9 @@ describe("GET /api/brand/latest-posts · serialization", () => {
     const res = await GET(req());
     const body = await res.json();
     expect(body.posts[0]).toEqual({
+      postId: "row-p1",
       platformPostId: "p1",
+      permalinkUrl: null,
       platform: "INSTAGRAM",
       username: "alice_ig",
       caption: "p1",

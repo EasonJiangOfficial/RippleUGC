@@ -1,34 +1,28 @@
 // @vitest-environment jsdom
 /**
  * Page-level tests for the brand creator-detail page
- * (app/brand/creators/[id]/page.tsx) — pinning the matchVersion invalidation
- * wiring around "Mark Irrelevant":
+ * (app/brand/creators/[id]/page.tsx) — pinning the Videos surface and the
+ * matchVersion invalidation wiring:
  *
- *  - an irrelevant mark from the REAL Earnings-by-Video table (the
- *    CreatorVideoBreakdown child runs for real) bumps matchVersion, which
- *    silently REFETCHES the page's own GET /api/brand/creators/[id] — the
- *    hero totals and charts payload exclude flagged posts server-side, so
- *    keeping the initial payload would show stale numbers;
- *  - the keyed sections (cadence) remount on the same bump;
- *  - a change reported by the inline matching library (stubbed) refetches
- *    the page payload too — library-side matches / irrelevant toggles / pay
- *    overrides arrive via the same onChanged → matchVersion path;
- *  - the standalone Video Matching card + Manage Matching slideout are GONE
- *    (the library mounts inline inside the combined Videos card).
+ *  - the matching library is THE Videos surface (owner: "the matching
+ *    library should just be that"): it mounts inside the page's own Videos
+ *    card; the old per-video ledger table, the standalone Video Matching
+ *    summary card and the Manage Matching slideout are all GONE;
+ *  - a change reported by the library (matches / irrelevant toggles / pay
+ *    overrides, via onChanged) bumps matchVersion, which silently REFETCHES
+ *    the page's own GET /api/brand/creators/[id] — the hero totals and
+ *    charts payload exclude flagged posts server-side, so keeping the
+ *    initial payload would show stale numbers;
+ *  - the same bump remounts the keyed sections (cadence) and feeds back into
+ *    the library's refreshToken (silent list reload, NOT a remount).
  *
  * recharts, framer-motion (cached per tag — uncached proxy mocks remount
  * subtrees every render), next/navigation, toast and the heavy child
- * sections are mocked; the page logic + CreatorVideoBreakdown run for real.
+ * sections are mocked; the page logic runs for real.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Suspense } from "react";
-import {
-  render,
-  screen,
-  fireEvent,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 
 const state = vi.hoisted(() => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
@@ -94,7 +88,6 @@ vi.mock("@/lib/toast-context", () => ({
   useToast: () => state.toast,
 }));
 
-// Button (inside the real CreatorVideoBreakdown) consults this context.
 vi.mock("@/components/ImpersonationBanner", () => ({
   useImpersonation: () => ({ readOnly: false, viewingName: null }),
 }));
@@ -172,46 +165,6 @@ function detailPayload(totalViews: number, over: DetailOver = {}) {
   };
 }
 
-/** One breakdown row so the REAL table renders its Mark Irrelevant verb. */
-function breakdownPayload() {
-  return {
-    videos: [
-      {
-        earningId: "pp-1",
-        unifiedVideoId: null,
-        platforms: [
-          {
-            postId: "pp-1",
-            platform: "TIKTOK",
-            views: 5000,
-            postedAt: "2026-05-01T00:00:00.000Z",
-            thumbnail: null,
-          },
-        ],
-        bestPlatform: "TIKTOK",
-        views: 5000,
-        postedAt: "2026-05-01T00:00:00.000Z",
-        excluded: false,
-        markedIrrelevant: false,
-        hasOverride: false,
-        basePay: 25,
-        bonusPay: 0,
-        totalPay: 25,
-        attributedBonus: 0,
-        attributedTotal: 25,
-      },
-    ],
-    totalEarnings: 25,
-    bonus: { amount: 0, mode: "REPLACE", basePay: 25, totalViews: 5000 },
-    rate: {
-      paymentPerVideo: 25,
-      basePayMinViews: 1000,
-      viewBonusMode: "REPLACE",
-      currency: "USD",
-    },
-  };
-}
-
 /** URL-routed fetch mock for everything the page tree requests. */
 function installFetch(over: DetailOver = {}) {
   const calls: { url: string; method: string }[] = [];
@@ -232,15 +185,6 @@ function installFetch(over: DetailOver = {}) {
       }
       if (method === "GET" && url === `${DETAIL_URL}/payout-info`) {
         return ok({ method: null });
-      }
-      if (method === "GET" && url === `${DETAIL_URL}/videos`) {
-        return ok(breakdownPayload());
-      }
-      if (
-        (method === "POST" || method === "DELETE") &&
-        /\/api\/brand\/posts\/[^/]+\/irrelevant$/.test(url)
-      ) {
-        return ok({ success: true });
       }
       return ok({ error: "unexpected" }, 500);
     },
@@ -285,14 +229,12 @@ describe("BrandCreatorDetailPage — connected accounts block", () => {
     expect(await screen.findByText("12.0K")).toBeInTheDocument();
     // One glyph in the header accounts block; the old header rendered ONLY
     // IG/TikTok, leaving a connected YouTube account invisible to the brand.
-    // (The standalone Top Videos table was absorbed into the Video Ledger,
-    // which is mocked out on this page test.)
     expect(screen.getAllByLabelText("YouTube")).toHaveLength(1);
     expect(screen.getAllByLabelText("Instagram")).toHaveLength(1);
     expect(screen.getAllByLabelText("TikTok")).toHaveLength(1);
   });
 
-  it("does NOT render the old standalone Top Videos section (absorbed by the ledger)", async () => {
+  it("does NOT render the old standalone Top Videos section", async () => {
     installFetch({ platforms: ["INSTAGRAM"] });
     renderPage();
     expect(await screen.findByText("12.0K")).toBeInTheDocument();
@@ -309,30 +251,29 @@ describe("BrandCreatorDetailPage — connected accounts block", () => {
   });
 });
 
-describe("BrandCreatorDetailPage — combined Videos card", () => {
-  it("mounts the matching library INSIDE the ledger's card (one surface, not two stacked cards)", async () => {
+describe("BrandCreatorDetailPage — the matching library IS the Videos surface", () => {
+  it("mounts the library inside the page's Videos card (one surface, one header)", async () => {
     installFetch();
     renderPage();
     expect(await screen.findByText("12.0K")).toBeInTheDocument();
-    // The REAL ledger table is up (the stubbed matching library rides inside
-    // it via the page's matchingSlot wiring).
-    await screen.findByRole("button", { name: /mark irrelevant/i });
 
     const stub = screen.getByText("stub-matching-changed");
     const card = stub.closest(".surface-card");
     expect(card).not.toBeNull();
-    // The SAME card carries the Videos header and the ledger table.
+    // The SAME card carries the Videos header.
     expect(within(card as HTMLElement).getByText("Videos")).toBeInTheDocument();
-    expect(within(card as HTMLElement).getByRole("table")).toBeInTheDocument();
   });
 
-  it("the standalone Video Matching card + Manage Matching slideout trigger are GONE", async () => {
+  it("the old ledger table, Video Matching card and Manage Matching slideout are GONE", async () => {
     installFetch();
     renderPage();
     expect(await screen.findByText("12.0K")).toBeInTheDocument();
-    await screen.findByRole("button", { name: /mark irrelevant/i });
 
-    // The old summary card's affordances must not exist anywhere on the page.
+    // No per-video ledger table anywhere on the page (the library renders
+    // its own card lists, not a table).
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(screen.queryByText(/earnings by video/i)).not.toBeInTheDocument();
+    // The old summary card's affordances must not exist anywhere either.
     expect(
       screen.queryByRole("button", { name: /manage matching/i }),
     ).not.toBeInTheDocument();
@@ -342,7 +283,7 @@ describe("BrandCreatorDetailPage — combined Videos card", () => {
     expect(screen.queryByText("Video Matching")).not.toBeInTheDocument();
   });
 
-  it("a ledger-side change bumps the library's refreshToken (table → library reload wiring)", async () => {
+  it("a library change bumps the library's refreshToken (silent reload, not a remount)", async () => {
     installFetch();
     renderPage();
     expect(await screen.findByText("12.0K")).toBeInTheDocument();
@@ -350,12 +291,10 @@ describe("BrandCreatorDetailPage — combined Videos card", () => {
     const stub = await screen.findByTestId("matching-library-stub");
     expect(stub.getAttribute("data-refresh-token")).toBe("0");
 
-    // Flag the only video from the REAL ledger table — the page bumps
-    // matchVersion, which it passes to the library as refreshToken so the
-    // library silently reloads its lists.
-    fireEvent.click(
-      await screen.findByRole("button", { name: /mark irrelevant/i }),
-    );
+    // The library's onChanged bumps matchVersion, which the page passes back
+    // as refreshToken so the library silently reloads its lists alongside
+    // the page-level refetch.
+    fireEvent.click(stub);
     await waitFor(() => {
       expect(
         screen
@@ -366,8 +305,8 @@ describe("BrandCreatorDetailPage — combined Videos card", () => {
   });
 });
 
-describe("BrandCreatorDetailPage — irrelevant toggles invalidate the WHOLE page", () => {
-  it("a Mark Irrelevant from the earnings table refetches the hero payload and remounts keyed sections", async () => {
+describe("BrandCreatorDetailPage — library changes invalidate the WHOLE page", () => {
+  it("an onChanged from the library refetches the hero payload and remounts keyed sections", async () => {
     const { calls } = installFetch();
     renderPage();
 
@@ -378,13 +317,11 @@ describe("BrandCreatorDetailPage — irrelevant toggles invalidate the WHOLE pag
     });
     expect(detailGetCount(calls)).toBe(1);
 
-    // Flag the only video from the REAL Earnings-by-Video table.
-    fireEvent.click(
-      await screen.findByRole("button", { name: /mark irrelevant/i }),
-    );
+    // Library-side changes (matches, irrelevant toggles, pay overrides)
+    // arrive via its onChanged — the page refetches and the hero reflects
+    // the exclusion, NOT the initial 12K payload.
+    fireEvent.click(screen.getByText("stub-matching-changed"));
 
-    // The page-level GET refetches and the hero reflects the exclusion —
-    // NOT the initial 12K payload.
     expect(await screen.findByText("7.0K")).toBeInTheDocument();
     expect(screen.queryByText("12.0K")).not.toBeInTheDocument();
     expect(detailGetCount(calls)).toBeGreaterThanOrEqual(2);
@@ -393,19 +330,5 @@ describe("BrandCreatorDetailPage — irrelevant toggles invalidate the WHOLE pag
     await waitFor(() => {
       expect(state.cadenceMounts.count).toBe(2);
     });
-  });
-
-  it("a change reported by the inline matching library refetches the hero payload too", async () => {
-    const { calls } = installFetch();
-    renderPage();
-
-    expect(await screen.findByText("12.0K")).toBeInTheDocument();
-
-    // Library-side changes (matches, card irrelevant toggles, pay overrides)
-    // arrive via its onChanged — same matchVersion path, same page refetch.
-    fireEvent.click(screen.getByText("stub-matching-changed"));
-
-    expect(await screen.findByText("7.0K")).toBeInTheDocument();
-    expect(detailGetCount(calls)).toBeGreaterThanOrEqual(2);
   });
 });

@@ -370,11 +370,17 @@ export async function aggregateMemberEarnings(
 }
 
 /**
- * Rank money-free member rows by total views (desc), assigning 1-based ranks.
- * Ties break on videoCount (desc) then name for a stable order.
+ * Rank member rows by total views (desc), assigning 1-based ranks. Ties break
+ * on videoCount (desc) then name for a stable order.
+ *
+ * `earningsByMember` is LEADER-ONLY: when provided, each entry carries that
+ * member's read-only totalEarnings (owner: the coach dashboard shows how much
+ * each creator made). Member-facing callers omit it and the entries stay
+ * money-free - pinned by test.
  */
 export function rankLeaderboard(
   rows: ReadonlyArray<CommunityMemberRow>,
+  earningsByMember?: ReadonlyMap<string, number>,
 ): CommunityLeaderboardEntry[] {
   return [...rows]
     .sort((a, b) => {
@@ -389,6 +395,9 @@ export function rankLeaderboard(
       image: row.image,
       totalViews: row.totalViews,
       videoCount: row.videoCount,
+      ...(earningsByMember
+        ? { totalEarnings: earningsByMember.get(row.creatorId) ?? 0 }
+        : {}),
     }));
 }
 

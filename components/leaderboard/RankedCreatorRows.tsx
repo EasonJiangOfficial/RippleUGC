@@ -26,6 +26,7 @@ import { useEffect, useState } from "react";
 import {
   AccountHandle,
   fmtCompact,
+  fmtMoney,
   type CreatorLeaderboardEntry,
   type LeaderboardMetric,
 } from "./shared";
@@ -109,15 +110,23 @@ function RowBody({
         )}
       </span>
 
-      {/* Metrics — the active sort's metric dominant, the other quiet below. */}
+      {/* Metrics — the active sort's metric dominant, the other quiet below.
+          Leader-only earnings render as an extra emerald line whenever the
+          payload carries them (and lead when Top Earning is the sort). */}
       <span className="shrink-0 text-right">
         <span className="block text-sm font-bold leading-tight tabular-nums text-themed">
-          {metric === "views"
-            ? fmtCompact(entry.totalViews)
-            : entry.videoCount.toLocaleString()}
+          {metric === "earnings"
+            ? fmtMoney(entry.totalEarnings ?? 0)
+            : metric === "views"
+              ? fmtCompact(entry.totalViews)
+              : entry.videoCount.toLocaleString()}
         </span>
         <span className="block text-[10px] leading-tight text-themed-dim">
-          {metric === "views" ? "views" : "videos"}
+          {metric === "earnings"
+            ? "earned"
+            : metric === "views"
+              ? "views"
+              : "videos"}
         </span>
         <span className="mt-0.5 block text-[11px] tabular-nums text-themed-muted">
           {metric === "views"
@@ -126,6 +135,11 @@ function RowBody({
               }`
             : `${fmtCompact(entry.totalViews)} views`}
         </span>
+        {metric !== "earnings" && entry.totalEarnings != null && (
+          <span className="mt-0.5 block text-[11px] font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+            {fmtMoney(entry.totalEarnings)} earned
+          </span>
+        )}
       </span>
     </>
   );

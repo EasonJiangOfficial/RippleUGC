@@ -50,7 +50,9 @@ const LATEST_POSTS_ORDER_BY: Prisma.PlatformPostOrderByWithRelationInput[] = [
 
 /** Columns the Latest-Posts serializer needs — nothing more (lean payload). */
 const LATEST_POSTS_SELECT = {
+  id: true,
   platformPostId: true,
+  permalinkUrl: true,
   platform: true,
   mediaUrl: true,
   caption: true,
@@ -73,7 +75,9 @@ type RawLatestPostRow = Prisma.PlatformPostGetPayload<{
  */
 function toLatestPost(p: RawLatestPostRow): LatestPost {
   return {
+    postId: p.id,
     platformPostId: p.platformPostId,
+    permalinkUrl: p.permalinkUrl ?? null,
     platform: p.platform as DashboardPlatform,
     username: p.connectedAccount.username ?? null,
     caption: p.caption,
