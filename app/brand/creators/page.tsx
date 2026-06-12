@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Users, Eye, Video, DollarSign } from "lucide-react";
+import { Users, Eye, Video, DollarSign, RefreshCw } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
@@ -41,6 +41,7 @@ export default function BrandCreatorsPage() {
   const { readOnly } = useImpersonation();
   const [creators, setCreators] = useState<CreatorSummary[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [viewingAs, setViewingAs] = useState<string | null>(null);
   // Remove-creator flow: the creator pending confirmation (or null), and the
@@ -60,19 +61,32 @@ export default function BrandCreatorsPage() {
       .catch(() => {});
   }, []);
 
+  // The toast CONTEXT object changes identity every time a toast is added or
+  // auto-dismissed (its value carries the toasts array), so depending on
+  // `toast` from the load callback re-armed the fetch effect after every
+  // error toast → an infinite "Failed to load creators" refetch/toast loop.
+  // The individual methods are stable useCallbacks in ToastProvider — depend
+  // on the one we need instead (mirrors PaymentsCreatorRoster's stable-deps
+  // fetch + inline error/Retry pattern).
+  const { error: toastError } = toast;
+
   const loadCreators = useCallback(async () => {
     setLoading(true);
+    setLoadError(false);
     try {
       const res = await fetch("/api/brand/creators");
       if (!res.ok) throw new Error("load-failed");
       const data: { creators: CreatorSummary[] } = await res.json();
       setCreators(data.creators);
     } catch {
-      toast.error("Failed to load creators");
+      // ONE toast per attempt — retries are user-initiated via the Retry
+      // button below, never an automatic loop.
+      setLoadError(true);
+      toastError("Failed to load creators");
     } finally {
       setLoading(false);
     }
-  }, [toast]);
+  }, [toastError]);
 
   useEffect(() => {
     loadCreators();
@@ -245,9 +259,27 @@ export default function BrandCreatorsPage() {
         />
       </section>
 
+      {/* Load failure — one toast already fired; offer a manual Retry instead
+          of auto-refetching (mirrors PaymentsCreatorRoster). Only shown when
+          we have no roster to display; a failed background refetch keeps the
+          previous roster on screen. */}
+      {!loading && loadError && creators.length === 0 && (
+        <GlassCard>
+          <div className="flex flex-col items-center justify-center py-12 text-center">
+            <p className="text-sm text-themed-muted mb-3">
+              Failed to load creators
+            </p>
+            <Button variant="secondary" size="sm" onClick={() => loadCreators()}>
+              <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
+              Retry
+            </Button>
+          </div>
+        </GlassCard>
+      )}
+
       {/* Empty state — shown when there are genuinely no creators yet
           (the combined leaderboard only renders once at least one exists). */}
-      {!loading && creators.length === 0 && (
+      {!loading && !loadError && creators.length === 0 && (
         <GlassCard>
           <div className="flex flex-col items-center justify-center py-12 text-center">
             <Users className="h-10 w-10 text-themed-dim mb-3" />

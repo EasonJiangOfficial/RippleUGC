@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => ({
   requireSession: vi.fn(),
   requireCommunityLeader: vi.fn(),
   requireBrandSession: vi.fn(),
+  requireBrandOwner: vi.fn(),
   startImpersonation: vi.fn(),
   prisma: { user: { findUnique: vi.fn(), delete: vi.fn() } },
   checkRateLimit: vi.fn(),
@@ -72,6 +73,7 @@ vi.mock("@/lib/community", () => ({
 }));
 vi.mock("@/lib/brand-auth", () => ({
   requireBrandSession: () => mocks.requireBrandSession(),
+  requireBrandOwner: () => mocks.requireBrandOwner(),
 }));
 
 import { POST as changePassword } from "@/app/api/auth/change-password/route";
@@ -107,6 +109,15 @@ beforeEach(() => {
   mocks.requireSession.mockResolvedValue({
     session: { user: { id: USER } },
     userId: USER,
+    error: null,
+  });
+  // Brand delete now authorizes via requireBrandOwner (team-aware, owner-only)
+  // BEFORE the guard — default to a resolved owner so the guard's behavior is
+  // what each test below actually exercises.
+  mocks.requireBrandOwner.mockResolvedValue({
+    userId: USER,
+    brandId: USER,
+    teamRole: "OWNER",
     error: null,
   });
 });
@@ -214,14 +225,30 @@ describe("guardrails · normal users proceed (guard → null)", () => {
     expect(res.status).toBe(400); // past the guard, into zod validation
   });
 
-  it("brand delete proceeds to its role check", async () => {
-    mocks.prisma.user.findUnique.mockResolvedValue({ role: "CREATOR" });
+  it("brand delete proceeds past the guard for an owner (into body validation)", async () => {
+    const res = await deleteBrand(
+      jsonReq("/api/brand/delete", "DELETE", { confirm: "nope" }),
+    );
+    expect(res.status).toBe(400); // past the guard, into zod validation
+  });
+
+  it("brand delete still 403s a non-owner (requireBrandOwner)", async () => {
+    mocks.requireBrandOwner.mockResolvedValue({
+      userId: null,
+      brandId: null,
+      teamRole: null,
+      error: NextResponse.json(
+        { error: "Owner access required" },
+        { status: 403 },
+      ),
+    });
     const res = await deleteBrand(
       jsonReq("/api/brand/delete", "DELETE", { confirm: "DELETE" }),
     );
     expect(res.status).toBe(403);
     const body = await res.json();
-    expect(body.error).toMatch(/brand account required/i); // not the guard 403
+    expect(body.error).toMatch(/owner access required/i); // not the guard 403
+    expect(mocks.prisma.user.delete).not.toHaveBeenCalled();
   });
 
   it("stripe checkout proceeds to body validation", async () => {

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireSession } from "@/lib/session";
+import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 
 function escapeCSV(value: string | number | null | undefined): string {
@@ -20,17 +20,12 @@ function buildCSV(headers: string[], rows: (string | number)[][]): string {
 }
 
 export async function GET(req: NextRequest) {
-  const { userId, error } = await requireSession();
-  if (error) return error;
-
-  const user = await prisma.user.findUnique({
-    where: { id: userId! },
-    select: { role: true },
-  });
-
-  if (!user || user.role !== "BRAND") {
-    return NextResponse.json({ error: "Brand access required" }, { status: 403 });
-  }
+  // READ: any team member (owner OR manager) of the brand may export CSVs.
+  // Ownership checks below compare against the resolved brandId — NOT the
+  // caller's userId (a team member never owns the cycle/campaign rows).
+  const brand = await requireBrandSession();
+  if (brand.error) return brand.error;
+  const brandId = brand.brandId;
 
   const { searchParams } = req.nextUrl;
   const type = searchParams.get("type");
@@ -53,7 +48,7 @@ export async function GET(req: NextRequest) {
       },
     });
 
-    if (!payCycle || payCycle.brandId !== userId!) {
+    if (!payCycle || payCycle.brandId !== brandId) {
       return NextResponse.json({ error: "Pay cycle not found" }, { status: 404 });
     }
 
@@ -89,7 +84,7 @@ export async function GET(req: NextRequest) {
       select: { brandId: true, name: true },
     });
 
-    if (!campaign || campaign.brandId !== userId!) {
+    if (!campaign || campaign.brandId !== brandId) {
       return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
     }
 

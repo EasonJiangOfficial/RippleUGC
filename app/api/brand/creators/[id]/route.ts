@@ -10,7 +10,6 @@
  * posts count — not just videos published through Ripple.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { requireSession } from "@/lib/session";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
@@ -60,25 +59,18 @@ export async function GET(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { userId, error } = await requireSession();
-  if (error) return error;
-
-  const user = await prisma.user.findUnique({
-    where: { id: userId! },
-    select: { role: true },
-  });
-  if (!user || user.role !== "BRAND") {
-    return NextResponse.json(
-      { error: "Access denied. Brand account required." },
-      { status: 403 },
-    );
-  }
+  // READ: any team member (owner OR manager) of the brand. Membership,
+  // campaign and payment lookups all scope on the resolved brandId — NOT the
+  // caller's userId (a team member's own id matches zero brand rows).
+  const brand = await requireBrandSession();
+  if (brand.error) return brand.error;
+  const brandId = brand.brandId;
 
   const { id: creatorId } = await params;
 
   // Must be a member of this brand
   const membership = await prisma.brandMembership.findUnique({
-    where: { brandId_creatorId: { brandId: userId!, creatorId } },
+    where: { brandId_creatorId: { brandId, creatorId } },
     include: {
       creator: {
         select: { id: true, name: true, email: true, image: true },
@@ -93,7 +85,7 @@ export async function GET(
     );
   }
 
-  const campaign = await getOrCreateBrandCampaign(userId!);
+  const campaign = await getOrCreateBrandCampaign(brandId);
 
   // Time windows
   const now = new Date();
@@ -144,7 +136,7 @@ export async function GET(
     }),
     prisma.payment.findMany({
       where: {
-        brandId: userId!,
+        brandId,
         campaignId: campaign.id,
         creatorId,
         status: { in: ["SENT", "CONFIRMED"] },
@@ -167,7 +159,7 @@ export async function GET(
 
   const allPaymentsAgg = await prisma.payment.aggregate({
     where: {
-      brandId: userId!,
+      brandId,
       campaignId: campaign.id,
       creatorId,
       status: { in: ["SENT", "CONFIRMED"] },

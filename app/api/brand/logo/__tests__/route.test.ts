@@ -8,6 +8,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const mocks = vi.hoisted(() => ({
   prisma: {
     user: { findUnique: vi.fn(), update: vi.fn() },
+    // Team-member resolution path of requireBrandSession (non-BRAND roles).
+    brandTeamMember: { findMany: vi.fn() },
   },
   getServerSession: vi.fn(),
   uploadBuffer: vi.fn(),
@@ -24,7 +26,7 @@ vi.mock("@/lib/storage", () => ({
   deleteStorageObject: mocks.deleteStorageObject,
 }));
 
-import { POST, DELETE } from "@/app/api/brand/logo/route";
+import { POST, GET, DELETE } from "@/app/api/brand/logo/route";
 import { NextRequest } from "next/server";
 
 function makeUploadReq(file: File | null): NextRequest {
@@ -51,12 +53,23 @@ function seedBrand() {
   });
 }
 
+/** A non-BRAND-role caller holding a MANAGER seat on brand-1's team. */
+function seedManager() {
+  mocks.getServerSession.mockResolvedValue({
+    user: { id: "coach-1", role: "CREATOR" },
+  });
+  mocks.prisma.brandTeamMember.findMany.mockResolvedValue([
+    { brandId: "brand-1", role: "MANAGER", brand: { orgType: "BRAND" } },
+  ]);
+}
+
 describe("POST /api/brand/logo", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.prisma.brandTeamMember.findMany.mockResolvedValue([]);
   });
 
-  it("returns 403 for non-brand user", async () => {
+  it("returns 403 for non-brand user (no team seat)", async () => {
     mocks.getServerSession.mockResolvedValue({
       user: { id: "u1", role: "CREATOR" },
     });
@@ -70,6 +83,18 @@ describe("POST /api/brand/logo", () => {
     });
     const res = await POST(makeUploadReq(file));
     expect(res.status).toBe(403);
+  });
+
+  it("returns 403 for a team MANAGER — logo upload is OWNER-ONLY (brand identity)", async () => {
+    seedManager();
+
+    const file = new File([new Uint8Array(100)], "logo.jpg", {
+      type: "image/jpeg",
+    });
+    const res = await POST(makeUploadReq(file));
+    expect(res.status).toBe(403);
+    expect(mocks.uploadBuffer).not.toHaveBeenCalled();
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
   });
 
   it("returns 413 when file > 10 MB", async () => {
@@ -131,9 +156,38 @@ describe("POST /api/brand/logo", () => {
   });
 });
 
+describe("GET /api/brand/logo", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.prisma.brandTeamMember.findMany.mockResolvedValue([]);
+  });
+
+  it("a team MANAGER can GET the logo, resolved off the BRAND's row (not their own userId)", async () => {
+    seedManager();
+    // The org-row lookup (by brandId) returns the brand's stored logo.
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      brandLogo: "https://cdn.example.com/logo.jpg",
+    });
+
+    const res = await GET(
+      new NextRequest("http://localhost/api/brand/logo"),
+    );
+    // External URL → redirect straight to it.
+    expect(res.status).toBeGreaterThanOrEqual(300);
+    expect(res.status).toBeLessThan(400);
+    expect(res.headers.get("location")).toBe("https://cdn.example.com/logo.jpg");
+
+    // The logo row is fetched by the BRAND org id, never the coach's id.
+    expect(mocks.prisma.user.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "brand-1" } }),
+    );
+  });
+});
+
 describe("DELETE /api/brand/logo", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.prisma.brandTeamMember.findMany.mockResolvedValue([]);
   });
 
   function delReq(): NextRequest {
@@ -142,7 +196,7 @@ describe("DELETE /api/brand/logo", () => {
     });
   }
 
-  it("returns 403 for non-brand user", async () => {
+  it("returns 403 for non-brand user (no team seat)", async () => {
     mocks.getServerSession.mockResolvedValue({
       user: { id: "u1", role: "CREATOR" },
     });
@@ -153,6 +207,15 @@ describe("DELETE /api/brand/logo", () => {
 
     const res = await DELETE(delReq());
     expect(res.status).toBe(403);
+  });
+
+  it("returns 403 for a team MANAGER — logo removal is OWNER-ONLY (brand identity)", async () => {
+    seedManager();
+
+    const res = await DELETE(delReq());
+    expect(res.status).toBe(403);
+    expect(mocks.deleteStorageObject).not.toHaveBeenCalled();
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
   });
 
   it("removes storage object and nulls brandLogo when logo exists", async () => {

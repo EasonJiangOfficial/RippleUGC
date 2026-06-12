@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => ({
     scheduledPost: { findMany: vi.fn() },
     platformPost: { findMany: vi.fn() },
     payment: { findMany: vi.fn(), aggregate: vi.fn() },
+    // Team-member resolution path of requireBrandSession (non-BRAND roles).
+    brandTeamMember: { findMany: vi.fn() },
   },
   getServerSession: vi.fn(),
   createId: vi.fn(() => "abcdefghxyz"),
@@ -61,9 +63,10 @@ function seedBaseline() {
 describe("GET /api/brand/creators/[id]", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.prisma.brandTeamMember.findMany.mockResolvedValue([]);
   });
 
-  it("returns 403 when caller is not a BRAND", async () => {
+  it("returns 403 when caller is not a BRAND (no team seat)", async () => {
     mocks.getServerSession.mockResolvedValue({
       user: { id: "u1", role: "CREATOR" },
     });
@@ -71,6 +74,43 @@ describe("GET /api/brand/creators/[id]", () => {
 
     const res = await GET(req(), params("creator-A"));
     expect(res.status).toBe(403);
+  });
+
+  it("a team MANAGER can GET, scoped to the BRAND's id (not their own userId)", async () => {
+    mocks.getServerSession.mockResolvedValue({
+      user: { id: "coach-1", role: "CREATOR" },
+    });
+    mocks.prisma.brandTeamMember.findMany.mockResolvedValue([
+      { brandId: "brand-1", role: "MANAGER", brand: { orgType: "BRAND" } },
+    ]);
+    mocks.prisma.campaign.findFirst.mockResolvedValue({
+      id: "camp-1",
+      brandId: "brand-1",
+      userId: "brand-1",
+    });
+    mocks.prisma.brandMembership.findUnique.mockResolvedValue({
+      brandId: "brand-1",
+      creatorId: "creator-A",
+      joinedAt: new Date("2024-01-01"),
+      creator: { id: "creator-A", name: "Alice", email: "a@x.com", image: null },
+    });
+    seedBaseline();
+
+    const res = await GET(req(), params("creator-A"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.creator.id).toBe("creator-A");
+
+    // Membership + payments key on the BRAND org id, never the coach's id.
+    expect(mocks.prisma.brandMembership.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          brandId_creatorId: { brandId: "brand-1", creatorId: "creator-A" },
+        },
+      }),
+    );
+    const paymentWhere = mocks.prisma.payment.findMany.mock.calls[0][0].where;
+    expect(paymentWhere.brandId).toBe("brand-1");
   });
 
   it("returns 404 when creator is not a BrandMembership member", async () => {

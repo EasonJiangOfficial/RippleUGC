@@ -20,6 +20,8 @@ const mocks = vi.hoisted(() => ({
     scheduledPost: { count: vi.fn() },
     postTarget: { aggregate: vi.fn() },
     payment: { aggregate: vi.fn() },
+    // Team-member resolution path of requireBrandSession (non-BRAND roles).
+    brandTeamMember: { findMany: vi.fn() },
   },
   getServerSession: vi.fn(),
   createId: vi.fn(() => "abcdefgh12345"),
@@ -60,9 +62,20 @@ function seedStats() {
   });
 }
 
+/** A non-BRAND-role caller holding a MANAGER seat on the brand's team. */
+function seedManagerSession(userId = "coach-1", brandId = "brand-1") {
+  mocks.getServerSession.mockResolvedValue({
+    user: { id: userId, role: "CREATOR" },
+  });
+  mocks.prisma.brandTeamMember.findMany.mockResolvedValue([
+    { brandId, role: "MANAGER", brand: { orgType: "BRAND" } },
+  ]);
+}
+
 describe("GET /api/brand/campaign", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.prisma.brandTeamMember.findMany.mockResolvedValue([]);
   });
 
   it("returns 401 when unauthenticated", async () => {
@@ -71,13 +84,38 @@ describe("GET /api/brand/campaign", () => {
     expect(res.status).toBe(401);
   });
 
-  it("returns 403 for non-brand users", async () => {
+  it("returns 403 for non-brand users (no team seat)", async () => {
     mocks.getServerSession.mockResolvedValue({
       user: { id: "u1", role: "CREATOR" },
     });
     mocks.prisma.user.findUnique.mockResolvedValue({ role: "CREATOR" });
     const res = await GET(req("GET"));
     expect(res.status).toBe(403);
+  });
+
+  it("a team MANAGER can GET, resolving the BRAND's campaign (not their own userId)", async () => {
+    seedManagerSession("coach-1", "brand-1");
+    const existing = {
+      id: "camp-1",
+      brandId: "brand-1",
+      userId: "brand-1",
+      name: "Existing",
+    };
+    mocks.prisma.campaign.findFirst.mockResolvedValue(existing);
+    mocks.prisma.campaign.findUnique.mockResolvedValue(existing);
+    seedStats();
+
+    const res = await GET(req("GET"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.id).toBe("camp-1");
+
+    // getOrCreateBrandCampaign keys on the BRAND id, never the coach's id.
+    expect(mocks.prisma.campaign.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { brandId: "brand-1", userId: "brand-1" },
+      }),
+    );
   });
 
   it("auto-creates campaign if brand has none, returns with stats", async () => {
@@ -139,6 +177,7 @@ describe("GET /api/brand/campaign", () => {
 describe("PATCH /api/brand/campaign", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.prisma.brandTeamMember.findMany.mockResolvedValue([]);
   });
 
   function seedExistingCampaign() {
@@ -296,5 +335,24 @@ describe("PATCH /api/brand/campaign", () => {
     mocks.prisma.user.findUnique.mockResolvedValue({ role: "CREATOR" });
     const r2 = await PATCH(req("PATCH", { name: "x" }));
     expect(r2.status).toBe(403);
+  });
+
+  it("a team MANAGER may PATCH (mutations are owner-or-manager), scoped to the BRAND's campaign", async () => {
+    seedManagerSession("coach-1", "brand-1");
+    mocks.prisma.user.findUnique.mockResolvedValue({ orgType: "BRAND" });
+    seedExistingCampaign();
+
+    const res = await PATCH(req("PATCH", { color: "#00FF00" }));
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.campaign.update).toHaveBeenCalledWith({
+      where: { id: "camp-1" },
+      data: expect.objectContaining({ color: "#00FF00" }),
+    });
+    // Propagation to creator copies keys on the BRAND id, never the coach's.
+    expect(mocks.prisma.campaign.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { brandId: "brand-1", NOT: { userId: "brand-1" } },
+      }),
+    );
   });
 });

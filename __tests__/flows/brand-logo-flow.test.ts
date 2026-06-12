@@ -42,6 +42,12 @@ vi.mock("@/lib/prisma", () => {
         return out;
       }),
     },
+    // requireBrandSession/requireBrandOwner resolve non-BRAND-role callers
+    // through their BrandTeamMember rows — no seats exist in this flow, so a
+    // CREATOR session resolves to no org (403).
+    brandTeamMember: {
+      findMany: vi.fn(async () => []),
+    },
   };
   return { prisma };
 });

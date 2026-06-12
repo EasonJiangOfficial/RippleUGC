@@ -4,11 +4,11 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-// ── Mock session ───────────────────────────────────────────────────────────
-const mockRequireSession = vi.hoisted(() => vi.fn());
+// ── Mock brand auth (team-aware) ──────────────────────────────────────────
+const mockRequireBrandSession = vi.hoisted(() => vi.fn());
 
-vi.mock("@/lib/session", () => ({
-  requireSession: () => mockRequireSession(),
+vi.mock("@/lib/brand-auth", () => ({
+  requireBrandSession: () => mockRequireBrandSession(),
 }));
 
 // ── Mock Prisma ────────────────────────────────────────────────────────────
@@ -37,8 +37,10 @@ function makeRequest(params: Record<string, string>): NextRequest {
 describe("GET /api/brand/export", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockRequireSession.mockResolvedValue({
+    mockRequireBrandSession.mockResolvedValue({
       userId: "brand-1",
+      brandId: "brand-1",
+      teamRole: "OWNER",
       error: null,
     });
     mockPrisma.user.findUnique.mockResolvedValue({ role: "BRAND" });
@@ -148,9 +150,56 @@ describe("GET /api/brand/export", () => {
     });
   });
 
+  describe("team-member access", () => {
+    it("a team MANAGER can export, scoped to the BRAND's id (not their own userId)", async () => {
+      mockRequireBrandSession.mockResolvedValue({
+        userId: "coach-1",
+        brandId: "brand-1",
+        teamRole: "MANAGER",
+        error: null,
+      });
+      mockPrisma.payCycle.findUnique.mockResolvedValue({
+        id: "pc-1",
+        brandId: "brand-1", // owned by the BRAND — matches the resolved brandId
+        periodStart: new Date("2026-01-01"),
+        campaign: { name: "TestCamp" },
+        entries: [],
+      });
+
+      const res = await GET(makeRequest({ type: "pay-cycle", id: "pc-1" }));
+      expect(res.status).toBe(200);
+      expect(res.headers.get("Content-Type")).toBe("text/csv");
+    });
+
+    it("a team MANAGER cannot export another brand's pay cycle (404)", async () => {
+      mockRequireBrandSession.mockResolvedValue({
+        userId: "coach-1",
+        brandId: "brand-1",
+        teamRole: "MANAGER",
+        error: null,
+      });
+      mockPrisma.payCycle.findUnique.mockResolvedValue({
+        id: "pc-x",
+        brandId: "other-brand",
+        periodStart: new Date("2026-01-01"),
+        campaign: { name: "Foreign" },
+        entries: [],
+      });
+
+      const res = await GET(makeRequest({ type: "pay-cycle", id: "pc-x" }));
+      expect(res.status).toBe(404);
+    });
+  });
+
   describe("error cases", () => {
-    it("returns 403 for non-brand user", async () => {
-      mockPrisma.user.findUnique.mockResolvedValue({ role: "CREATOR" });
+    it("returns 403 for non-brand user (no org membership)", async () => {
+      const { NextResponse } = await import("next/server");
+      mockRequireBrandSession.mockResolvedValue({
+        userId: null,
+        brandId: null,
+        teamRole: null,
+        error: NextResponse.json({ error: "Forbidden" }, { status: 403 }),
+      });
 
       const res = await GET(makeRequest({ type: "pay-cycle", id: "pc-1" }));
       expect(res.status).toBe(403);
