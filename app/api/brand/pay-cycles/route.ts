@@ -114,13 +114,16 @@ export async function GET(req: NextRequest) {
   // and create cycles. They still get the (empty) list.
   // Fail-soft: a minting hiccup must not blank the whole payments page.
   if (!campaignId) {
-    const communityBlocked = await blockIfCommunityOrg(userId!);
+    // Keyed on the resolved BRAND org id (merge fix: #344 made this route
+    // team-aware after #342 added the mint, so a team member's GET must
+    // mint for the BRAND, never their own user id).
+    const communityBlocked = await blockIfCommunityOrg(brandId);
     if (!communityBlocked) {
       try {
-        await ensureBrandPayCycles(userId!);
+        await ensureBrandPayCycles(brandId);
       } catch (err) {
         console.error(
-          `[pay-cycles] ensureBrandPayCycles failed for brand ${userId}:`,
+          `[pay-cycles] ensureBrandPayCycles failed for brand ${brandId}:`,
           err,
         );
       }
