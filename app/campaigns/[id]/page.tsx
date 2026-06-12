@@ -410,6 +410,10 @@ export default function CampaignDetailPage() {
 
   // View refresh
   const [refreshingViews, setRefreshingViews] = useState(false);
+  // Bumped after Sync & Refresh lands so the INLINE matching panel reloads
+  // its matched/unmatched/earnings data too - without this it shows stale
+  // counts until the section is collapsed and reopened (Bugbot, PR #343).
+  const [galleryRefreshToken, setGalleryRefreshToken] = useState(0);
   const [refreshesRemaining, setRefreshesRemaining] = useState<number>(1);
   const [maxRefreshes, setMaxRefreshes] = useState<number>(1);
   // Mirrors the API's `isAdmin` flag — admins bypass the daily refresh
@@ -1150,13 +1154,15 @@ export default function CampaignDetailPage() {
         : `${remaining} refresh${remaining !== 1 ? "es" : ""} remaining`;
       toast.success(`Synced ${data.synced} videos${errors}. ${remainingMsg}`);
 
-      // Re-fetch videos after a delay to allow matching job to complete
+      // Re-fetch videos after a delay to allow matching job to complete,
+      // and nudge the inline gallery panel to silently reload the same way.
       setTimeout(async () => {
         const videosRes = await fetch(`/api/campaigns/${id}/videos`);
         if (videosRes.ok) {
           const vd = await videosRes.json();
           setCampaignVideos(vd.videos ?? []);
         }
+        setGalleryRefreshToken((t) => t + 1);
       }, 5000);
     } finally {
       setRefreshingViews(false);
@@ -2746,6 +2752,7 @@ export default function CampaignDetailPage() {
                 onClose={() => {}}
                 onMatched={() => fetchCampaign()}
                 onChanged={() => fetchCampaign()}
+                refreshToken={galleryRefreshToken}
               />
             </motion.div>
           )}

@@ -262,6 +262,14 @@ interface ManualMatchPanelProps {
    * falls back to onMatched when not provided.
    */
   onChanged?: () => void;
+  /**
+   * Bump to force a silent reload of the panel's data from OUTSIDE — e.g.
+   * the campaign page's Sync & Refresh, which refetches its own video list
+   * but would otherwise leave an inline panel showing stale counts until it
+   * is collapsed and reopened (Bugbot, PR #343). Any changing value works;
+   * the host typically increments a counter after its sync completes.
+   */
+  refreshToken?: number | string;
 }
 
 // ─── Platform display ───────────────────────────────────────────────────────
@@ -419,6 +427,7 @@ export function ManualMatchPanel({
   onClose,
   onMatched,
   onChanged,
+  refreshToken,
 }: ManualMatchPanelProps) {
   const toast = useToast();
   const [tab, setTab] = useState<Tab>("matched");
@@ -550,6 +559,17 @@ export function ManualMatchPanel({
       fetchAll();
     }
   }, [open, fetchAll]);
+
+  // External refresh signal (Sync & Refresh on the host page): reload the
+  // data SILENTLY — no spinner, no tab/selection reset, the monotonic
+  // loadSeq guard drops any slower in-flight response. Skipped on mount
+  // (the open effect above owns the initial load).
+  const lastRefreshToken = useRef(refreshToken);
+  useEffect(() => {
+    if (refreshToken === lastRefreshToken.current) return;
+    lastRefreshToken.current = refreshToken;
+    if (open) void fetchAll({ silent: true });
+  }, [refreshToken, open, fetchAll]);
 
   // ── Unmatch ONE post from a group ──
   // Removes a single post, not the whole group. The DELETE route writes a
