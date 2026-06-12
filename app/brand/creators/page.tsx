@@ -70,23 +70,37 @@ export default function BrandCreatorsPage() {
   // fetch + inline error/Retry pattern).
   const { error: toastError } = toast;
 
-  const loadCreators = useCallback(async () => {
-    setLoading(true);
-    setLoadError(false);
-    try {
-      const res = await fetch("/api/brand/creators");
-      if (!res.ok) throw new Error("load-failed");
-      const data: { creators: CreatorSummary[] } = await res.json();
-      setCreators(data.creators);
-    } catch {
-      // ONE toast per attempt — retries are user-initiated via the Retry
-      // button below, never an automatic loop.
-      setLoadError(true);
-      toastError("Failed to load creators");
-    } finally {
-      setLoading(false);
-    }
-  }, [toastError]);
+  const loadCreators = useCallback(
+    async (opts: { silent?: boolean } = {}) => {
+      const silent = opts.silent === true;
+      if (!silent) {
+        setLoading(true);
+        setLoadError(false);
+      }
+      try {
+        const res = await fetch("/api/brand/creators");
+        if (!res.ok) throw new Error("load-failed");
+        const data: { creators: CreatorSummary[] } = await res.json();
+        setCreators(data.creators);
+        setLoadError(false);
+      } catch {
+        if (silent) {
+          // SILENT reconcile (e.g. right after a successful removal): the
+          // mutation already landed, so a failed refetch must not replace
+          // the roster with the full-page error card (Bugbot, PR #344) —
+          // the optimistic state stays and counts catch up on a later load.
+          return;
+        }
+        // ONE toast per attempt — retries are user-initiated via the Retry
+        // button below, never an automatic loop.
+        setLoadError(true);
+        toastError("Failed to load creators");
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [toastError],
+  );
 
   useEffect(() => {
     loadCreators();
@@ -149,8 +163,9 @@ export default function BrandCreatorsPage() {
       }
       toast.success(`${creator.name ?? "Creator"} removed from your roster`);
       setPendingRemove(null);
-      // Reconcile with the server (detached-account counts, etc.).
-      await loadCreators();
+      // Reconcile with the server (detached-account counts, etc.) SILENTLY —
+      // the removal succeeded; a failed refetch keeps the optimistic roster.
+      await loadCreators({ silent: true });
     } catch (err: unknown) {
       // Roll back the optimistic removal.
       setCreators(prev);
@@ -255,7 +270,7 @@ export default function BrandCreatorsPage() {
         <InviteCreatorsCard
           inviteCode={inviteCode}
           onCodeRegenerated={setInviteCode}
-          onInvited={loadCreators}
+          onInvited={() => loadCreators()}
         />
       </section>
 

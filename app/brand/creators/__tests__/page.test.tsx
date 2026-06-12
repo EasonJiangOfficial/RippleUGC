@@ -53,12 +53,31 @@ vi.mock("@/components/brand/InviteCreatorsCard", () => ({
   InviteCreatorsCard: () => <div data-testid="invite-card" />,
 }));
 vi.mock("@/components/brand/BrandCreatorsLeaderboard", () => ({
-  BrandCreatorsLeaderboard: ({ creators }: { creators: unknown[] }) => (
-    <div data-testid="leaderboard">{creators.length}</div>
+  BrandCreatorsLeaderboard: ({
+    creators,
+    onRemove,
+  }: {
+    creators: Array<{ id: string }>;
+    onRemove?: (id: string) => void;
+  }) => (
+    <div data-testid="leaderboard">
+      {creators.length}
+      {creators.map((c) => (
+        <button key={c.id} onClick={() => onRemove?.(c.id)}>
+          {`remove-${c.id}`}
+        </button>
+      ))}
+    </div>
   ),
 }));
 vi.mock("@/components/brand/RemoveCreatorDialog", () => ({
-  RemoveCreatorDialog: () => null,
+  RemoveCreatorDialog: ({
+    open,
+    onConfirm,
+  }: {
+    open: boolean;
+    onConfirm: () => void;
+  }) => (open ? <button onClick={onConfirm}>confirm-remove</button> : null),
 }));
 vi.mock("@/components/brand/BrandSection", () => ({
   BrandSectionHeading: () => null,
@@ -160,5 +179,55 @@ describe("BrandCreatorsPage · load failure", () => {
     expect(creatorsCalls(fetchMock)).toBe(2);
     // Still just the single toast from the original failure.
     expect(screen.getByTestId("toast-count").textContent).toBe("1");
+  });
+});
+
+describe("BrandCreatorsPage · silent reconcile after removal", () => {
+  it("a failed refetch after a successful DELETE never shows the error card", async () => {
+    const creator = {
+      id: "c1",
+      name: "Casey",
+      email: "x",
+      image: null,
+      accounts: [],
+      videoCount: 0,
+      totalViews: 0,
+      totalEarned: 0,
+      joinedAt: new Date().toISOString(),
+    };
+    let creatorsGets = 0;
+    const fn = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const u = String(url);
+      if (u.includes("/api/brand/campaign")) {
+        return { ok: true, json: async () => ({ inviteCode: "CODE1234" }) };
+      }
+      if (u.includes("/api/brand/creators/c1") && init?.method === "DELETE") {
+        return { ok: true, json: async () => ({}) };
+      }
+      if (u.includes("/api/brand/creators")) {
+        creatorsGets += 1;
+        // Initial load succeeds with one creator; the post-delete
+        // reconcile fails.
+        if (creatorsGets === 1) {
+          return { ok: true, json: async () => ({ creators: [creator] }) };
+        }
+        return { ok: false, json: async () => ({}) };
+      }
+      throw new Error(`unexpected fetch: ${u}`);
+    });
+    vi.stubGlobal("fetch", fn);
+
+    renderPage();
+    fireEvent.click(await screen.findByText("remove-c1"));
+    fireEvent.click(await screen.findByText("confirm-remove"));
+
+    await waitFor(() => expect(creatorsGets).toBeGreaterThan(1));
+    // The DELETE landed: the optimistic roster (now empty) renders the
+    // normal empty state, and the full-page failure card never appears
+    // (Bugbot, PR #344 round 2).
+    expect(screen.queryByText(/failed to load creators/i)).not.toBeInTheDocument();
+    expect(
+      await screen.findByText(/no creators yet/i),
+    ).toBeInTheDocument();
   });
 });
