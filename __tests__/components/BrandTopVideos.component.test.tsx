@@ -722,6 +722,50 @@ describe("BrandTopVideos · click-throughs to the live post", () => {
     expect(row.getByText("TikTok")).toBeInTheDocument();
     expect(row.getByText("Alice")).toBeInTheDocument();
   });
+
+  it("a stored permalink WINS over construction on the thumbnail and the chip", () => {
+    const row = renderRow({
+      ...video("18354684430209500"), // numeric Graph id — unconstructible
+      permalinkUrl: "https://www.instagram.com/reel/DAbCd123xYz/",
+    });
+    expect(
+      row.getByRole("link", { name: "Open this post on its platform" }),
+    ).toHaveAttribute("href", "https://www.instagram.com/reel/DAbCd123xYz/");
+    expect(
+      row.getByRole("link", { name: "Open this post on Instagram" }),
+    ).toHaveAttribute("href", "https://www.instagram.com/reel/DAbCd123xYz/");
+  });
+
+  it("numeric IG id with NO permalink: thumbnail + chip are NON-LINKS, never the profile page", () => {
+    // Owner: "it should go to the video, not just the platform" — the old
+    // behavior sent this exact case to the creator's IG profile.
+    const row = renderRow(video("18354684430209500"));
+    expect(
+      row.queryByRole("link", { name: "Open this post on its platform" }),
+    ).toBeNull();
+    expect(
+      row.queryByRole("link", { name: "Open this post on Instagram" }),
+    ).toBeNull();
+    // The creator-page destination lives on the @handle instead.
+    expect(
+      row.getByRole("link", { name: "Open @alice_ig's Instagram profile" }),
+    ).toHaveAttribute("href", "https://www.instagram.com/alice_ig/");
+  });
+
+  it("the @handle headline links to the creator's platform profile (new tab)", () => {
+    const row = renderRow(video("ig-post-1"));
+    const handle = row.getByRole("link", {
+      name: "Open @alice_ig's Instagram profile",
+    });
+    expect(handle).toHaveAttribute("href", "https://www.instagram.com/alice_ig/");
+    expect(handle).toHaveAttribute("target", "_blank");
+    expect(handle).toHaveAttribute("rel", "noopener noreferrer");
+    expect(handle).toHaveTextContent("@alice_ig");
+    // The post affordances still point at the VIDEO, not the profile.
+    expect(
+      row.getByRole("link", { name: "Open this post on its platform" }),
+    ).toHaveAttribute("href", "https://www.instagram.com/reel/ig-post-1/");
+  });
 });
 
 describe("ContentSection · community + un-wired brand UNCHANGED", () => {

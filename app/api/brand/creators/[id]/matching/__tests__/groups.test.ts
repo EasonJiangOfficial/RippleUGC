@@ -93,6 +93,10 @@ function uvRow(
         manualOverride: false,
         platformPost: {
           id: "pp-ig",
+          // Platform-EXTERNAL id + sync-time permalink — the serializer must
+          // pass BOTH through for the panel's thumbnail click-throughs.
+          platformPostId: "18354684430209500",
+          permalinkUrl: "https://www.instagram.com/reel/DAbCd123xYz/",
           platform: "INSTAGRAM",
           caption: "hello",
           mediaUrl: "https://cdn/x.jpg",
@@ -113,6 +117,8 @@ function uvRow(
         manualOverride: true,
         platformPost: {
           id: "pp-tt",
+          platformPostId: "7300000001",
+          permalinkUrl: null,
           platform: "TIKTOK",
           caption: "hello",
           mediaUrl: null,
@@ -319,7 +325,12 @@ describe("GET /api/brand/creators/[id]/matching — scope + payload", () => {
     expect(item.platformPosts).toEqual([
       expect.objectContaining({
         linkId: "lk-ig",
+        // `platformPostId` is the DB ROW id (the heal/irrelevant endpoints
+        // key on it); the platform's own id rides on `externalPostId` and the
+        // sync-time canonical URL on `permalinkUrl` (thumbnail click-through).
         platformPostId: "pp-ig",
+        externalPostId: "18354684430209500",
+        permalinkUrl: "https://www.instagram.com/reel/DAbCd123xYz/",
         platform: "INSTAGRAM",
         username: "ig_user",
         viewCount: 100,
@@ -329,6 +340,8 @@ describe("GET /api/brand/creators/[id]/matching — scope + payload", () => {
       expect.objectContaining({
         linkId: "lk-tt",
         platformPostId: "pp-tt",
+        externalPostId: "7300000001",
+        permalinkUrl: null,
         platform: "TIKTOK",
         username: "tt_user",
         viewCount: 250,

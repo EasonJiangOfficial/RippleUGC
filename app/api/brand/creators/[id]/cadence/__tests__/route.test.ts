@@ -5,7 +5,9 @@
  *  - 401 unauthenticated
  *  - 403 when the creator is not a member of the caller's brand (no leak — no
  *    platformPost query runs)
- *  - the platformPost query is scoped to THIS creator AND THIS brand's campaign
+ *  - the platformPost query is scoped to THIS creator's MEMBER-VISIBLE
+ *    accounts: this brand's campaign + the member's personal/no-campaign
+ *    accounts, with another brand's campaign accounts structurally excluded
  *    (no IDOR / cross-brand leak)
  *  - the cadence calendar buckets deduped posts to the right UTC days
  *  - cross-platform posts (same unifiedVideoId) count ONCE in the calendar AND
@@ -108,12 +110,22 @@ describe("GET cadence — auth & scoping", () => {
     });
   });
 
-  it("scopes the platformPost query to this creator + this brand's campaign", async () => {
+  it("scopes the platformPost query to this creator's MEMBER-VISIBLE accounts", async () => {
     await GET(req(), params());
     const arg = mocks.prisma.platformPost.findMany.mock.calls[0][0];
+    // The member-visibility lens (same as the Videos ledger): this brand's
+    // campaign OR the member's personal/no-campaign accounts. An account on
+    // ANOTHER brand's campaign (brandId set, campaignId != camp-1) can never
+    // match any clause — structural cross-brand exclusion (#244). Disconnected
+    // accounts' posts neither count nor display.
     expect(arg.where.connectedAccount).toEqual({
       userId: CREATOR_ID,
-      campaignId: "camp-1",
+      disconnectedAt: null,
+      OR: [
+        { campaignId: "camp-1" },
+        { campaignId: null },
+        { campaign: { brandId: null } },
+      ],
     });
   });
 
@@ -124,7 +136,7 @@ describe("GET cadence — auth & scoping", () => {
     await GET(req(), params());
     expect(mocks.getOrCreateBrandCampaign).toHaveBeenCalledWith(OTHER_BRAND);
     const arg = mocks.prisma.platformPost.findMany.mock.calls[0][0];
-    expect(arg.where.connectedAccount.campaignId).toBe("camp-2");
+    expect(arg.where.connectedAccount.OR[0]).toEqual({ campaignId: "camp-2" });
   });
 
   it("bounds the postedAt query at BOTH ends (no unbounded history scan)", async () => {
@@ -313,10 +325,15 @@ describe("GET cadence — calendar bucketing & dedup", () => {
       const isSiblingQuery = !!arg?.where?.unifiedVideoLink?.unifiedVideoId?.in;
       if (isSiblingQuery) {
         expect(arg.where.unifiedVideoLink.unifiedVideoId.in).toEqual(["uv-1"]);
-        // Same no-IDOR scope on the sibling query.
+        // Same no-IDOR member-visible scope on the sibling query.
         expect(arg.where.connectedAccount).toEqual({
           userId: CREATOR_ID,
-          campaignId: "camp-1",
+          disconnectedAt: null,
+          OR: [
+            { campaignId: "camp-1" },
+            { campaignId: null },
+            { campaign: { brandId: null } },
+          ],
         });
         return Promise.resolve([igInWindow, ttOutOfWindow]);
       }

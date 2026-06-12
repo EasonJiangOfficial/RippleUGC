@@ -836,6 +836,129 @@ describe("ManualMatchPanel — shared sort across both lists", () => {
   });
 });
 
+// ── Thumbnail click-throughs to the live post ────────────────────────────────
+
+describe("ManualMatchPanel — thumbnails click through to the video", () => {
+  const IG_PERMALINK = "https://www.instagram.com/reel/DAbCd123xYz/";
+
+  /**
+   * Payloads carrying the click-through fields the serializers now send:
+   * the matched group's IG post has a stored permalink, its TikTok post
+   * constructs from externalPostId + handle; the unmatched IG post has a
+   * permalink, the unmatched TikTok post is UNRESOLVABLE (no permalink, no
+   * external id) and must stay a non-link.
+   */
+  function installClickthroughFetch() {
+    const matched = matchedPayload();
+    matched.items[0].platformPosts = matched.items[0].platformPosts.map((p) =>
+      p.platformPostId === "pp-ig"
+        ? { ...p, permalinkUrl: IG_PERMALINK, externalPostId: "18354684430209500" }
+        : { ...p, permalinkUrl: null, externalPostId: "7300000001" },
+    );
+    const unmatched = unmatchedPayload();
+    unmatched.items = unmatched.items.map((p) =>
+      p.id === "up-ig"
+        ? { ...p, permalinkUrl: IG_PERMALINK, externalPostId: "18354684430209500" }
+        : p, // up-tt: no permalink, no externalPostId → unresolvable
+    );
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const ok = (payload: unknown) =>
+        new Response(JSON.stringify(payload), { status: 200 });
+      if (url.startsWith("/api/unified-videos/unmatched")) return ok(unmatched);
+      if (url.startsWith("/api/unified-videos?")) return ok(matched);
+      return ok({ error: "unexpected" });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  function renderPanel() {
+    return render(
+      <ManualMatchPanel
+        open
+        endpoints={creatorMatchPanelEndpoints(CAMPAIGN_ID)}
+        onClose={noop}
+        onMatched={noop}
+      />,
+    );
+  }
+
+  it("matched cards: permalink-first anchor, new tab, constructed TikTok fallback", async () => {
+    installClickthroughFetch();
+    renderPanel();
+    await waitFor(() => {
+      expect(screen.getByText("@ig_user")).toBeInTheDocument();
+    });
+
+    // IG version: the stored permalink wins (numeric Graph id can't construct).
+    const igLink = screen.getByRole("link", {
+      name: "Open this post on Instagram",
+    });
+    expect(igLink).toHaveAttribute("href", IG_PERMALINK);
+    expect(igLink).toHaveAttribute("target", "_blank");
+    expect(igLink).toHaveAttribute("rel", "noopener noreferrer");
+
+    // TikTok version: no permalink → constructed from external id + handle.
+    const ttLink = screen.getByRole("link", {
+      name: "Open this post on TikTok",
+    });
+    expect(ttLink).toHaveAttribute(
+      "href",
+      "https://www.tiktok.com/@tt_user/video/7300000001",
+    );
+    expect(ttLink).toHaveAttribute("target", "_blank");
+  });
+
+  it("unmatched cards: anchor on resolvable posts, NON-LINK when nothing resolves", async () => {
+    installClickthroughFetch();
+    renderPanel();
+    await waitFor(() => {
+      expect(screen.getByText("@ig_user")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("button", { name: /unmatched \(2\)/i }));
+    await waitFor(() => {
+      expect(screen.getByText("@ig_solo")).toBeInTheDocument();
+    });
+
+    // The IG post (stored permalink) gets the anchor…
+    const igLink = screen.getByRole("link", {
+      name: "Open this post on Instagram",
+    });
+    expect(igLink).toHaveAttribute("href", IG_PERMALINK);
+    expect(igLink).toHaveAttribute("target", "_blank");
+    // …the TikTok post (no permalink, no external id) renders NO link at all
+    // — never a dead one.
+    expect(
+      screen.queryByRole("link", { name: "Open this post on TikTok" }),
+    ).toBeNull();
+  });
+
+  it("clicking the thumbnail anchor does NOT toggle selection (stopPropagation pin)", async () => {
+    installClickthroughFetch();
+    renderPanel();
+    await waitFor(() => {
+      expect(screen.getByText("@ig_user")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("button", { name: /unmatched \(2\)/i }));
+    await waitFor(() => {
+      expect(screen.getByText("@ig_solo")).toBeInTheDocument();
+    });
+
+    // Clicking the IG card's thumbnail link must NOT start a match draft.
+    fireEvent.click(
+      screen.getByRole("link", { name: "Open this post on Instagram" }),
+    );
+    expect(screen.queryByText("Selecting...")).toBeNull();
+
+    // The REST of the card is still the selection target.
+    fireEvent.click(
+      screen.getByText("@ig_solo").closest("button") as HTMLButtonElement,
+    );
+    expect(screen.getByText("Selecting...")).toBeInTheDocument();
+  });
+});
+
 // ── Silent reload must not wipe earnings (Bugbot, PR #343 round 2) ──────────
 
 describe("silent reload keeps stale earnings on a failed earnings fetch", () => {

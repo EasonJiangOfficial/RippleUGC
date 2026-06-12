@@ -18,7 +18,10 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ExternalLink, Film, ImageOff, Loader2 } from "lucide-react";
-import { getPlatformPostUrl } from "@/lib/platform-display";
+import {
+  getPlatformProfileUrl,
+  getPlatformVideoUrl,
+} from "@/lib/platform-display";
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
 import type {
   TopVideo,
@@ -515,12 +518,15 @@ function PlatformInline({ platform }: { platform: DashboardPlatform }) {
  * GRID ({@link TopVideoCard}); this row layout is the brand variant only.
  *
  * CLICK-THROUGHS (owner: "I'd want to click on the video or the tiktok logo
- * and then that send me to that video"): the THUMBNAIL and the PLATFORM CHIP
- * each open the live post on its platform in a new tab, via the shared
- * `getPlatformPostUrl` builder. The row never navigated in-app before, so
- * nothing is hijacked — the rest of the row (caption, metrics) stays inert.
- * When no public URL is constructible (unknown platform, or a TikTok row
- * whose legacy data has no handle) BOTH render as plain non-links.
+ * and then that send me to that video", then: "it should go to the video,
+ * not just the platform"): the THUMBNAIL and the PLATFORM CHIP each open the
+ * live POST in a new tab via the shared `getPlatformVideoUrl` builder
+ * (permalink-first) — and render plain non-links when no working post URL
+ * resolves (numeric IG id without a permalink, a TikTok row whose legacy
+ * data has no handle, unknown platform). They never substitute the
+ * creator's profile page; THAT destination lives on the @handle headline,
+ * which links to the creator's platform profile instead. The rest of the
+ * row (caption, metrics) stays inert.
  */
 function TopVideoRankedRow({
   video,
@@ -533,14 +539,18 @@ function TopVideoRankedRow({
   thumbnailHealUrl?: (postId: string) => string;
 }) {
   // Stored permalink (sync-time canonical URL) wins; otherwise constructed.
-  // For IG rows with a numeric Graph id and no permalink this degrades to
-  // the creator's profile page — never the dead /reel/<numeric-id>/ URL (B3).
-  const postUrl = getPlatformPostUrl(
+  // null when only a dead or profile URL would result — the post affordances
+  // then render as non-links (never a dead link, never a profile bait).
+  const postUrl = getPlatformVideoUrl(
     video.platform,
     video.platformPostId,
     video.username ?? "",
     video.permalinkUrl,
   );
+  // The creator's platform profile — the @handle headline's destination.
+  const profileUrl = video.username
+    ? getPlatformProfileUrl(video.platform, video.username)
+    : null;
 
   const thumbnail = (
     <div className="relative h-16 w-12 shrink-0 overflow-hidden rounded-lg surface-secondary">
@@ -583,12 +593,26 @@ function TopVideoRankedRow({
         thumbnail
       )}
 
-      {/* Identity + byline + caption. */}
+      {/* Identity + byline + caption. The @handle keeps the creator-page
+          destination (their platform profile) — the thumbnail/chip promise
+          the VIDEO and never substitute the profile. */}
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-semibold text-themed">
-          {video.username
-            ? `@${video.username}`
-            : video.creatorName ?? "Unknown creator"}
+          {video.username && profileUrl ? (
+            <a
+              href={profileUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={`Open @${video.username}'s ${PLATFORM_LABELS[video.platform]} profile`}
+              className="rounded transition-colors hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--chart-8)]"
+            >
+              @{video.username}
+            </a>
+          ) : video.username ? (
+            `@${video.username}`
+          ) : (
+            video.creatorName ?? "Unknown creator"
+          )}
         </p>
         {video.creatorEmail && (
           <p className="truncate text-[11px] text-themed-dim">

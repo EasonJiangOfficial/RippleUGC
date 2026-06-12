@@ -9,6 +9,7 @@ import { describe, it, expect } from "vitest";
 import {
   getPlatformPostUrl,
   getPlatformProfileUrl,
+  getPlatformVideoUrl,
   platformStyles,
 } from "@/lib/platform-display";
 
@@ -128,6 +129,72 @@ describe("getPlatformPostUrl", () => {
     expect(
       getPlatformPostUrl("INSTAGRAM", "v_pub_url~abc123", "eason.lifts"),
     ).toBe("https://www.instagram.com/eason.lifts/");
+  });
+});
+
+describe("getPlatformVideoUrl — the post-or-nothing builder (clickable thumbnails)", () => {
+  it("PREFERS a stored permalink over constructing", () => {
+    expect(
+      getPlatformVideoUrl(
+        "INSTAGRAM",
+        "18354684430209500",
+        "eason.lifts",
+        "https://www.instagram.com/reel/DAbCd123xYz/",
+      ),
+    ).toBe("https://www.instagram.com/reel/DAbCd123xYz/");
+  });
+
+  it("constructs per platform exactly like getPlatformPostUrl on working ids", () => {
+    expect(getPlatformVideoUrl("INSTAGRAM", "DAbCd123-_z", "u")).toBe(
+      "https://www.instagram.com/reel/DAbCd123-_z/",
+    );
+    expect(getPlatformVideoUrl("TIKTOK", "999", "eason.lifts")).toBe(
+      "https://www.tiktok.com/@eason.lifts/video/999",
+    );
+    expect(getPlatformVideoUrl("YOUTUBE", "dQw4w9WgXcQ", "u")).toBe(
+      "https://youtu.be/dQw4w9WgXcQ",
+    );
+    expect(getPlatformVideoUrl("FACEBOOK", "123", "u")).toBe(
+      "https://www.facebook.com/reel/123",
+    );
+  });
+
+  it("numeric IG media id with no permalink yields NULL — never the profile substitute", () => {
+    // The whole point of this builder: a thumbnail promising the VIDEO must
+    // not land on the creator's profile page (getPlatformPostUrl keeps that
+    // fallback for surfaces where it is wanted).
+    expect(
+      getPlatformVideoUrl("INSTAGRAM", "18354684430209500", "eason.lifts"),
+    ).toBeNull();
+    expect(
+      getPlatformPostUrl("INSTAGRAM", "18354684430209500", "eason.lifts"),
+    ).toBe("https://www.instagram.com/eason.lifts/");
+  });
+
+  it("an EMPTY external id yields null on every platform (payloads without the id)", () => {
+    expect(getPlatformVideoUrl("INSTAGRAM", "", "u")).toBeNull();
+    expect(getPlatformVideoUrl("TIKTOK", "", "u")).toBeNull();
+    expect(getPlatformVideoUrl("YOUTUBE", "", "u")).toBeNull();
+    expect(getPlatformVideoUrl("FACEBOOK", "", "u")).toBeNull();
+  });
+
+  it("publish-path phantom refs (v_pub_url~…) yield null — no dead youtu.be/v_pub_url link", () => {
+    expect(getPlatformVideoUrl("YOUTUBE", "v_pub_url~abc", "u")).toBeNull();
+    expect(getPlatformVideoUrl("INSTAGRAM", "v_pub_url~abc", "u")).toBeNull();
+    // …but a stored permalink still wins even for a phantom row.
+    expect(
+      getPlatformVideoUrl(
+        "YOUTUBE",
+        "v_pub_url~abc",
+        "u",
+        "https://youtu.be/real-id",
+      ),
+    ).toBe("https://youtu.be/real-id");
+  });
+
+  it("TikTok without a handle and unknown platforms yield null", () => {
+    expect(getPlatformVideoUrl("TIKTOK", "999", "")).toBeNull();
+    expect(getPlatformVideoUrl("MYSPACE", "id1", "u")).toBeNull();
   });
 });
 

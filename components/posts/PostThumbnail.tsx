@@ -11,6 +11,9 @@
  * thumbnail server-side, persists it, and returns the bytes. If the heal
  * also errors (404 = heal failed), the caller's `fallback` placeholder
  * renders — a strict stored → heal → placeholder progression, NO retry loop.
+ * A row with NO stored src starts at the heal rung directly (a legacy
+ * YouTube row synced with no thumbnail still self-heals on view); the
+ * endpoint's negative cache keeps unhealable rows cheap.
  *
  * Used by the brand Top-Videos rows and the matching-panel cards. Layout is
  * the caller's job: wrap this in your sized/rounded container and pass the
@@ -19,7 +22,8 @@
 import { useState, type ReactNode } from "react";
 
 interface PostThumbnailProps {
-  /** Stored thumbnail URL (raw CDN or proxied). null → fallback immediately. */
+  /** Stored thumbnail URL (raw CDN or proxied). null → straight to the heal
+   *  endpoint when one is provided, else the fallback. */
   src: string | null;
   /** Self-heal endpoint for this post; omit to skip healing (fallback after
    *  one error). Lens-scoped — see the module docblock. */
@@ -40,7 +44,11 @@ export function PostThumbnail({
   imgClassName,
   fallback,
 }: PostThumbnailProps) {
-  const [stage, setStage] = useState<Stage>(src ? "stored" : "failed");
+  // No stored src → skip straight to the heal rung (when wired) so a row
+  // synced without a thumbnail still self-heals on view.
+  const initialStage = (s: string | null): Stage =>
+    s ? "stored" : healUrl ? "heal" : "failed";
+  const [stage, setStage] = useState<Stage>(initialStage(src));
 
   // Reset the progression when the parent hands down a NEW src (e.g. a
   // refetch after the heal endpoint persisted a fresh URL). Render-time
@@ -48,7 +56,7 @@ export function PostThumbnail({
   const [lastSrc, setLastSrc] = useState(src);
   if (lastSrc !== src) {
     setLastSrc(src);
-    setStage(src ? "stored" : "failed");
+    setStage(initialStage(src));
   }
 
   const current = stage === "stored" ? src : stage === "heal" ? healUrl : null;

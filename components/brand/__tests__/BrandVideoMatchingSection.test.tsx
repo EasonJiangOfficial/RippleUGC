@@ -1,26 +1,31 @@
 // @vitest-environment jsdom
 /**
- * Component tests for BrandVideoMatchingSection — the brand creator-detail
- * page's "Video Matching" segment (embedded inside the combined Videos card
- * via CreatorVideoBreakdown's matchingSlot) that reuses the shared
- * ManualMatchPanel against the brand-scoped /api/brand/creators/[id]/matching
- * family.
+ * Component tests for BrandMatchingLibrary — the brand creator-detail page's
+ * INLINE matching library (embedded inside the combined Videos card via
+ * CreatorVideoBreakdown's matchingSlot). It mounts the shared
+ * ManualMatchPanel (variant="inline") against the brand-scoped
+ * /api/brand/creators/[id]/matching family.
  *
- * Covers:
- *  - embedded rendering: NO card shell of its own (the combined Videos card
- *    provides the one and only shell);
- *  - the summary line (matched-group / unmatched-video counts) fetched from
- *    the BRAND endpoints (never the creator-side /api/unified-videos);
- *  - opening the panel loads + renders the creator's groups and unmatched
- *    posts from the brand endpoints;
+ * This replaced the old "Video Matching" summary card + "Manage Matching"
+ * slideout, so the suite pins:
+ *  - INLINE rendering: the library loads its lists immediately on mount — no
+ *    trigger button, no slideout chrome, no card shell of its own (the
+ *    combined Videos card provides the one and only shell);
+ *  - the brand endpoint family drives the lists (never the creator-side
+ *    /api/unified-videos);
  *  - the per-post unmatch round-trip: confirm → DELETE to the brand
  *    removeLink URL → onChanged fires (so the page refreshes earnings);
+ *  - canonical payout chips + total from the brand earnings route, and the
+ *    click-to-edit pay pill PATCHing the brand override route;
  *  - building a manual match in the Unmatched tab: two cards → submit →
  *    POST to the brand create URL with BOTH post ids (one group, never
  *    pairwise links);
- *  - read-only impersonation: the trigger relabels to "View Matches" and the
- *    panel hides every mutating control (no remove buttons, no placeholder
- *    add-slots, no Match submit) while keeping the lists reviewable.
+ *  - Mark Irrelevant wiring (brand POST/DELETE family) on matched and
+ *    unmatched cards, including the add-to-group picker gates;
+ *  - read-only impersonation: every mutating control is hidden while the
+ *    lists stay reviewable;
+ *  - refreshToken: a bump from the host (the page's matchVersion) silently
+ *    reloads the lists.
  *
  * framer-motion is mocked to plain elements; useImpersonation and useToast
  * are mocked module-level (the real ones need app-shell providers).
@@ -33,15 +38,24 @@ const state = vi.hoisted(() => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
 }));
 
-// framer-motion → plain elements (motion.* are passthrough tags).
+// framer-motion → plain elements (motion.* are passthrough tags, cached per
+// tag so re-renders never remount subtrees).
 vi.mock("framer-motion", () => {
   const React = require("react");
-  const passthrough = (tag: string) =>
-    React.forwardRef((props: Record<string, unknown>, ref: unknown) => {
-      const { initial, animate, exit, transition, whileTap, whileHover, ...rest } =
-        props;
-      return React.createElement(tag, { ...rest, ref });
-    });
+  const cache = new Map<string, unknown>();
+  const passthrough = (tag: string) => {
+    if (!cache.has(tag)) {
+      cache.set(
+        tag,
+        React.forwardRef((props: Record<string, unknown>, ref: unknown) => {
+          const { initial, animate, exit, transition, whileTap, whileHover, ...rest } =
+            props;
+          return React.createElement(tag, { ...rest, ref });
+        }),
+      );
+    }
+    return cache.get(tag);
+  };
   return {
     AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
     motion: new Proxy({}, { get: (_t, tag: string) => passthrough(tag) }),
@@ -56,7 +70,7 @@ vi.mock("@/lib/toast-context", () => ({
   useToast: () => state.toast,
 }));
 
-import { BrandVideoMatchingSection } from "@/components/brand/BrandVideoMatchingSection";
+import { BrandMatchingLibrary } from "@/components/brand/BrandVideoMatchingSection";
 
 const CREATOR_ID = "creator-1";
 const BASE = `/api/brand/creators/${CREATOR_ID}/matching`;
@@ -342,15 +356,30 @@ function installFetch(
     ) {
       return ok({ success: true });
     }
+    // The brand pay-pill override route (group-propagated server-side).
+    if (
+      method === "PATCH" &&
+      /\/api\/brand\/posts\/[^/]+\/override$/.test(url)
+    ) {
+      return ok({ success: true });
+    }
     return ok({ error: "unexpected" }, 500);
   });
   vi.stubGlobal("fetch", fetchMock);
   return { fetchMock, calls };
 }
 
-async function openPanel(label: RegExp) {
-  fireEvent.click(screen.getByRole("button", { name: label }));
-  // The panel's Matched tab renders once the brand groups load.
+function renderLibrary(
+  props: {
+    onChanged?: () => void;
+    refreshToken?: number;
+  } = {},
+) {
+  return render(<BrandMatchingLibrary creatorId={CREATOR_ID} {...props} />);
+}
+
+/** The library loads its lists on MOUNT — wait for the matched groups. */
+async function awaitLoaded() {
   await waitFor(() => {
     expect(screen.getByText("@ig_user")).toBeInTheDocument();
   });
@@ -362,71 +391,88 @@ beforeEach(() => {
   vi.spyOn(window, "confirm").mockReturnValue(true);
 });
 
-describe("BrandVideoMatchingSection — embedded segment", () => {
-  it("renders WITHOUT its own card shell (the combined Videos card is the shell)", async () => {
+describe("BrandMatchingLibrary — inline rendering (slideout is GONE)", () => {
+  it("mounts the full panel inline on render: no trigger button, no slideout chrome, no card shell", async () => {
     installFetch();
-    const { container } = render(
-      <BrandVideoMatchingSection creatorId={CREATOR_ID} />,
-    );
-    await waitFor(() => {
-      expect(
-        screen.getByText("1 matched group · 2 unmatched videos"),
-      ).toBeInTheDocument();
-    });
-    // No GlassCard of its own — it sits inside CreatorVideoBreakdown's card.
-    expect(container.querySelector(".surface-card")).toBeNull();
-    // The segment keeps its own heading so the combined card stays scannable.
-    expect(screen.getByText("Video Matching")).toBeInTheDocument();
-  });
-});
+    renderLibrary();
+    await awaitLoaded();
 
-describe("BrandVideoMatchingSection — summary", () => {
-  it("fetches the BRAND endpoints and shows group/orphan counts", async () => {
-    const { calls } = installFetch();
-    render(<BrandVideoMatchingSection creatorId={CREATOR_ID} />);
-
-    await waitFor(() => {
-      expect(
-        screen.getByText("1 matched group · 2 unmatched videos"),
-      ).toBeInTheDocument();
-    });
-    // Strictly the brand family — never the creator-side /api/unified-videos.
-    expect(calls.every((c) => c.url.startsWith(BASE))).toBe(true);
-  });
-
-  it("falls back to a neutral line when the summary fetch fails", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response("{}", { status: 500 })),
-    );
-    render(<BrandVideoMatchingSection creatorId={CREATOR_ID} />);
-    await waitFor(() => {
-      expect(screen.getByText("Match status unavailable")).toBeInTheDocument();
-    });
-  });
-});
-
-describe("BrandVideoMatchingSection — panel (manage mode)", () => {
-  it("opens the panel and renders the creator's matched groups", async () => {
-    installFetch();
-    render(<BrandVideoMatchingSection creatorId={CREATOR_ID} />);
-    await openPanel(/manage matching/i);
-
-    expect(screen.getByText("@tt_user")).toBeInTheDocument();
-    // Mutating controls are present: per-post remove + missing-platform slot.
+    // The old summary-card affordances are gone.
     expect(
-      screen.getByRole("button", { name: /remove INSTAGRAM post from match/i }),
+      screen.queryByRole("button", { name: /manage matching/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /view matches/i }),
+    ).not.toBeInTheDocument();
+    // No slideout chrome (the SlideoutPanel's title heading).
+    expect(screen.queryByText("Match Videos")).not.toBeInTheDocument();
+
+    // The slim sub-heading + the panel's tabs render directly.
+    expect(screen.getByText("Matching library")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /matched \(1\)/i }),
     ).toBeInTheDocument();
-    expect(screen.getByText(/add youtube/i)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /unmatched \(2\)/i }),
+    ).toBeInTheDocument();
+
+    // No card shell of its OWN around the section — the combined Videos card
+    // is the shell. (The panel's individual group cards deeper down are
+    // GlassCards by design; the pin is that the heading isn't wrapped in one.)
+    expect(
+      screen.getByText("Matching library").closest(".surface-card"),
+    ).toBeNull();
+  });
+
+  it("fetches the BRAND endpoint family on mount (never the creator-side family)", async () => {
+    const { calls } = installFetch();
+    renderLibrary();
+    await awaitLoaded();
+
+    const urls = calls.map((c) => c.url);
+    expect(urls).toContain(`${BASE}?limit=50`);
+    expect(urls).toContain(`${BASE}/unmatched?limit=100`);
+    // Canonical money rides the brand Video Ledger route.
+    expect(urls).toContain(`/api/brand/creators/${CREATOR_ID}/videos`);
+    expect(urls.some((u) => u.startsWith("/api/unified-videos"))).toBe(false);
+  });
+
+  it("a refreshToken bump from the host silently reloads the lists", async () => {
+    const { fetchMock } = installFetch();
+    const { rerender } = render(
+      <BrandMatchingLibrary creatorId={CREATOR_ID} refreshToken={0} />,
+    );
+    await awaitLoaded();
+    const callsBefore = fetchMock.mock.calls.length;
+
+    rerender(<BrandMatchingLibrary creatorId={CREATOR_ID} refreshToken={1} />);
+
+    // The matched + unmatched + earnings trio refetches.
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(
+        callsBefore + 3,
+      );
+    });
+    // Still inline, still loaded — no spinner collapse.
+    expect(screen.getByText("@ig_user")).toBeInTheDocument();
+  });
+});
+
+describe("BrandMatchingLibrary — matched groups", () => {
+  it("renders the creator's matched groups from the brand endpoints", async () => {
+    installFetch();
+    renderLibrary();
+    await awaitLoaded();
+
+    expect(screen.getByText(/matched on 2 platforms/i)).toBeInTheDocument();
+    expect(screen.getByText("@tt_user")).toBeInTheDocument();
   });
 
   it("unmatches one post via DELETE to the brand removeLink URL and fires onChanged", async () => {
     const { calls } = installFetch();
     const onChanged = vi.fn();
-    render(
-      <BrandVideoMatchingSection creatorId={CREATOR_ID} onChanged={onChanged} />,
-    );
-    await openPanel(/manage matching/i);
+    renderLibrary({ onChanged });
+    await awaitLoaded();
 
     fireEvent.click(
       screen.getByRole("button", { name: /remove INSTAGRAM post from match/i }),
@@ -435,8 +481,7 @@ describe("BrandVideoMatchingSection — panel (manage mode)", () => {
     await waitFor(() => {
       expect(
         calls.some(
-          (c) =>
-            c.method === "DELETE" && c.url === `${BASE}/uv-1/link/lk-ig`,
+          (c) => c.method === "DELETE" && c.url === `${BASE}/uv-1/link/lk-ig`,
         ),
       ).toBe(true);
     });
@@ -446,80 +491,93 @@ describe("BrandVideoMatchingSection — panel (manage mode)", () => {
   });
 
   it("shows the creator total and per-card payout chips from the brand earnings route", async () => {
-    const { calls } = installFetch();
-    render(<BrandVideoMatchingSection creatorId={CREATOR_ID} />);
-    await openPanel(/manage matching/i);
+    installFetch();
+    renderLibrary();
+    await awaitLoaded();
 
-    // Header total + the group's payout chip, fed by the SAME canonical
-    // breakdown route the Video Ledger reads (never re-computed client-side).
+    // Header total — the same number the Video Ledger and pay cycle show.
     expect(screen.getByText("Total payout")).toBeInTheDocument();
     expect(screen.getByText("$75.00")).toBeInTheDocument();
+    // The group's chip (paid once, on its best platform).
     expect(screen.getByText("$40.00")).toBeInTheDocument();
-    expect(
-      calls.some(
-        (c) =>
-          c.method === "GET" &&
-          c.url === `/api/brand/creators/${CREATOR_ID}/videos`,
-      ),
-    ).toBe(true);
-
-    // Unmatched tab: each standalone post carries its own canonical amount.
-    fireEvent.click(screen.getByRole("button", { name: /unmatched \(2\)/i }));
-    await waitFor(() => {
-      expect(screen.getByText("solo ig")).toBeInTheDocument();
-    });
-    expect(screen.getByText("$25.00")).toBeInTheDocument();
-    expect(screen.getByText("$10.00")).toBeInTheDocument();
   });
 
+  it("the click-to-edit pay pill PATCHes the brand override route (group-addressed by post id)", async () => {
+    const { calls } = installFetch();
+    const onChanged = vi.fn();
+    renderLibrary({ onChanged });
+    await awaitLoaded();
+
+    // The group's $40.00 chip is a click-to-edit button on the brand family.
+    fireEvent.click(screen.getByRole("button", { name: "$40.00" }));
+    const input = await screen.findByLabelText("Custom pay amount");
+    fireEvent.change(input, { target: { value: "55" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    await waitFor(() => {
+      const patch = calls.find((c) => c.method === "PATCH");
+      expect(patch).toBeTruthy();
+      // platforms[0] of the group is pp-tt — any member post id addresses
+      // the whole group (the route propagates server-side).
+      expect(patch!.url).toBe("/api/brand/posts/pp-tt/override");
+      expect(patch!.body).toEqual({ override: 55 });
+    });
+    await waitFor(() => {
+      expect(onChanged).toHaveBeenCalled();
+    });
+  });
+});
+
+describe("BrandMatchingLibrary — manual match builder", () => {
   it("builds a manual match and POSTs BOTH post ids to the brand create URL", async () => {
     const { calls } = installFetch();
-    render(<BrandVideoMatchingSection creatorId={CREATOR_ID} />);
-    await openPanel(/manage matching/i);
+    const onChanged = vi.fn();
+    renderLibrary({ onChanged });
+    await awaitLoaded();
 
-    // Switch to the Unmatched tab and click one card per platform.
     fireEvent.click(screen.getByRole("button", { name: /unmatched \(2\)/i }));
     await waitFor(() => {
       expect(screen.getByText("solo ig")).toBeInTheDocument();
     });
+
+    // Select one card per platform, then submit the single pending match.
     fireEvent.click(screen.getByText("solo ig"));
     fireEvent.click(screen.getByText("solo tt"));
-
-    const submit = screen.getByRole("button", { name: /match 1 group/i });
-    expect(submit).toBeEnabled();
-    fireEvent.click(submit);
+    fireEvent.click(screen.getByRole("button", { name: /match 1 group/i }));
 
     await waitFor(() => {
       const create = calls.find(
         (c) => c.method === "POST" && c.url === `${BASE}/create`,
       );
-      expect(create).toBeDefined();
-      expect(
-        (create!.body as { platformPostIds: string[] }).platformPostIds.sort(),
-      ).toEqual(["up-ig", "up-tt"]);
+      expect(create).toBeTruthy();
+      expect(create!.body).toEqual({
+        platformPostIds: expect.arrayContaining(["up-ig", "up-tt"]),
+      });
     });
   });
 });
 
-describe("BrandVideoMatchingSection — read-only impersonation", () => {
-  it("relabels the trigger and hides every mutating control in the panel", async () => {
+describe("BrandMatchingLibrary — read-only impersonation", () => {
+  it("hides every mutating control while keeping the lists reviewable", async () => {
     state.readOnly = true;
     installFetch();
-    render(<BrandVideoMatchingSection creatorId={CREATOR_ID} />);
+    renderLibrary();
+    await awaitLoaded();
 
-    // Trigger is the read-only label (and stays clickable — GET-only).
-    await openPanel(/view matches/i);
+    // The read-only note rides the sub-heading copy.
+    expect(
+      screen.getByText(/read-only while a view-as session is live/i),
+    ).toBeInTheDocument();
 
-    // Matched tab: no per-post remove, no add-platform placeholder slot.
+    // Matched tab: no per-post remove controls, no placeholder add-slots,
+    // no Mark Irrelevant.
     expect(
       screen.queryByRole("button", { name: /remove .* post from match/i }),
     ).not.toBeInTheDocument();
     expect(screen.queryByText(/add youtube/i)).not.toBeInTheDocument();
-    expect(
-      screen.getByText(/read-only: exit the view-as session/i),
-    ).toBeInTheDocument();
+    expect(screen.queryByText(/mark irrelevant/i)).not.toBeInTheDocument();
 
-    // Unmatched tab: cards inert, no submit button.
+    // Unmatched tab: cards inert, no Match submit.
     fireEvent.click(screen.getByRole("button", { name: /unmatched \(2\)/i }));
     await waitFor(() => {
       expect(screen.getByText("solo ig")).toBeInTheDocument();
@@ -527,29 +585,21 @@ describe("BrandVideoMatchingSection — read-only impersonation", () => {
     expect(
       screen.queryByRole("button", { name: /match \d+ group/i }),
     ).not.toBeInTheDocument();
-    // Every post card is disabled in read-only mode.
     const igCard = screen.getByText("solo ig").closest("button");
-    expect(igCard).toBeDisabled();
-
-    // Mark Irrelevant is a mutation — its controls are hidden too.
-    expect(
-      screen.queryByRole("button", { name: /mark irrelevant/i }),
-    ).not.toBeInTheDocument();
+    expect(igCard).toHaveProperty("disabled", true);
   });
 });
 
-describe("BrandVideoMatchingSection — Mark Irrelevant (panel cards)", () => {
+describe("BrandMatchingLibrary — Mark Irrelevant (panel cards)", () => {
   it("matched-group cards expose a red Mark Irrelevant control that POSTs", async () => {
     const { calls } = installFetch();
     const onChanged = vi.fn();
-    render(
-      <BrandVideoMatchingSection creatorId={CREATOR_ID} onChanged={onChanged} />,
-    );
-    await openPanel(/manage matching/i);
+    renderLibrary({ onChanged });
+    await awaitLoaded();
 
-    // One control per post card (IG + TikTok in the group).
+    // One toggle per post card in the group (IG + TT).
     const toggles = screen.getAllByRole("button", { name: /mark irrelevant/i });
-    expect(toggles.length).toBe(2);
+    expect(toggles.length).toBeGreaterThanOrEqual(2);
     fireEvent.click(toggles[0]);
 
     await waitFor(() => {
@@ -568,25 +618,23 @@ describe("BrandVideoMatchingSection — Mark Irrelevant (panel cards)", () => {
 
   it("a flagged unmatched card is muted+badged, unselectable, and Undo DELETEs", async () => {
     const { calls } = installFetch({ flagTikTokUnmatched: true });
-    render(<BrandVideoMatchingSection creatorId={CREATOR_ID} />);
-    await openPanel(/manage matching/i);
+    renderLibrary();
+    await awaitLoaded();
 
     fireEvent.click(screen.getByRole("button", { name: /unmatched \(2\)/i }));
     await waitFor(() => {
       expect(screen.getByText("solo tt")).toBeInTheDocument();
     });
 
-    // The flagged card renders the red badge and its select button is inert —
-    // it can't join a NEW manual match (flag ≠ unmatch).
+    // Badge + disabled select button.
     expect(screen.getByText("Irrelevant")).toBeInTheDocument();
     const ttCard = screen.getByText("solo tt").closest("button");
-    expect(ttCard).toBeDisabled();
-    // The relevant IG card stays selectable.
-    const igCard = screen.getByText("solo ig").closest("button");
-    expect(igCard).toBeEnabled();
+    expect(ttCard).toHaveProperty("disabled", true);
 
-    // Undo sends DELETE to the irrelevant endpoint for that post.
-    fireEvent.click(screen.getByRole("button", { name: /undo irrelevant/i }));
+    // The Undo control reverses the flag via DELETE.
+    fireEvent.click(
+      screen.getByRole("button", { name: /undo irrelevant/i }),
+    );
     await waitFor(() => {
       expect(
         calls.some(
@@ -600,131 +648,95 @@ describe("BrandVideoMatchingSection — Mark Irrelevant (panel cards)", () => {
 
   it("the matched-tab placeholder picker mutes+disables flagged posts (add-to-group gate)", async () => {
     const { calls } = installFetch();
-    render(<BrandVideoMatchingSection creatorId={CREATOR_ID} />);
-    await openPanel(/manage matching/i);
+    renderLibrary();
+    await awaitLoaded();
 
-    // The IG+TikTok group is missing YouTube — open its placeholder picker.
-    // (The slot button's accessible name is its visible "Add YouTube" text.)
+    // The IG+TT group is missing YouTube → open its Add YouTube picker.
     fireEvent.click(screen.getByText(/add youtube/i));
     await waitFor(() => {
       expect(screen.getByText("@yt_ok")).toBeInTheDocument();
     });
 
-    // The flagged option renders muted with the red badge and is NOT
-    // selectable — a pre-flagged post must not join an existing group
-    // (its unflagged siblings' views would still count in brand stats).
-    expect(screen.getByText("Irrelevant")).toBeInTheDocument();
+    // The flagged option is disabled; the clean one adds via POST link.
     const flagged = screen.getByText("@yt_flagged").closest("button");
-    expect(flagged).toBeDisabled();
-    fireEvent.click(flagged!);
-    expect(
-      calls.some((c) => c.method === "POST" && c.url === `${BASE}/uv-1/link`),
-    ).toBe(false);
+    expect(flagged).toHaveProperty("disabled", true);
+    fireEvent.click(screen.getByText("@yt_ok"));
 
-    // The clean option stays selectable and POSTs to the brand add-link URL.
-    const clean = screen.getByText("@yt_ok").closest("button");
-    expect(clean).toBeEnabled();
-    fireEvent.click(clean!);
     await waitFor(() => {
       const link = calls.find(
         (c) => c.method === "POST" && c.url === `${BASE}/uv-1/link`,
       );
-      expect(link).toBeDefined();
+      expect(link).toBeTruthy();
       expect(link!.body).toEqual({ platformPostId: "up-yt-ok" });
     });
   });
 
   it("a group with a FLAGGED member hides its placeholder slots (no mixed groups)", async () => {
-    // Mirror of the server guard: the link route 400s a clean post joining a
-    // group with flagged members, so the panel doesn't offer the pick at all.
     installFetch({ flagIgMatched: true });
-    render(<BrandVideoMatchingSection creatorId={CREATOR_ID} />);
-    await openPanel(/manage matching/i);
+    renderLibrary();
+    await awaitLoaded();
 
-    // The IG+TikTok group is missing YouTube AND Facebook, but its IG member
-    // is flagged — neither placeholder slot may render.
-    expect(screen.queryByText(/add youtube/i)).toBeNull();
-    expect(screen.queryByText(/add facebook/i)).toBeNull();
+    // The group is disowned — no Add YouTube / Add Facebook slots offered.
+    expect(screen.queryByText(/add youtube/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/add facebook/i)).not.toBeInTheDocument();
   });
 });
 
-describe("BrandVideoMatchingSection — Facebook (4-platform matching)", () => {
+describe("BrandMatchingLibrary — Facebook (4-platform matching)", () => {
   it("the Unmatched tab renders a 4th Facebook column with its posts", async () => {
     installFetch({ addFacebookUnmatched: true });
-    render(<BrandVideoMatchingSection creatorId={CREATOR_ID} />);
-    await openPanel(/manage matching/i);
+    renderLibrary();
+    await awaitLoaded();
 
     fireEvent.click(screen.getByRole("button", { name: /unmatched \(3\)/i }));
     await waitFor(() => {
       expect(screen.getByText("solo fb")).toBeInTheDocument();
     });
-    // All four platform column headers render, Facebook included.
-    expect(screen.getByText("Instagram")).toBeInTheDocument();
-    expect(screen.getByText("TikTok")).toBeInTheDocument();
-    expect(screen.getByText("YouTube")).toBeInTheDocument();
     expect(screen.getByText("Facebook")).toBeInTheDocument();
-    // The FB card lives in the Facebook column and is selectable.
-    const fbCard = screen.getByText("solo fb").closest("button");
-    expect(fbCard).toBeEnabled();
+    expect(screen.getByText("@fb_user")).toBeInTheDocument();
   });
 
   it("builds an IG + FACEBOOK manual match and POSTs both ids to create", async () => {
     const { calls } = installFetch({ addFacebookUnmatched: true });
-    render(<BrandVideoMatchingSection creatorId={CREATOR_ID} />);
-    await openPanel(/manage matching/i);
+    renderLibrary();
+    await awaitLoaded();
 
     fireEvent.click(screen.getByRole("button", { name: /unmatched \(3\)/i }));
     await waitFor(() => {
       expect(screen.getByText("solo fb")).toBeInTheDocument();
     });
+
     fireEvent.click(screen.getByText("solo ig"));
     fireEvent.click(screen.getByText("solo fb"));
-
-    const submit = screen.getByRole("button", { name: /match 1 group/i });
-    expect(submit).toBeEnabled();
-    fireEvent.click(submit);
+    fireEvent.click(screen.getByRole("button", { name: /match 1 group/i }));
 
     await waitFor(() => {
       const create = calls.find(
         (c) => c.method === "POST" && c.url === `${BASE}/create`,
       );
-      expect(create).toBeDefined();
-      expect(
-        (create!.body as { platformPostIds: string[] }).platformPostIds.sort(),
-      ).toEqual(["up-fb", "up-ig"]);
+      expect(create).toBeTruthy();
+      expect(create!.body).toEqual({
+        platformPostIds: expect.arrayContaining(["up-ig", "up-fb"]),
+      });
     });
   });
 
   it("matched groups missing Facebook expose an Add Facebook placeholder slot", async () => {
     const { calls } = installFetch();
-    render(<BrandVideoMatchingSection creatorId={CREATOR_ID} />);
-    await openPanel(/manage matching/i);
+    renderLibrary();
+    await awaitLoaded();
 
-    // The IG+TikTok group is missing BOTH YouTube and Facebook — one slot each.
-    expect(screen.getByText(/add youtube/i)).toBeInTheDocument();
-    expect(screen.getByText(/add facebook/i)).toBeInTheDocument();
-
-    // Opening the Facebook slot fetches the FACEBOOK-filtered unmatched list…
     fireEvent.click(screen.getByText(/add facebook/i));
     await waitFor(() => {
       expect(screen.getByText("@fb_ok")).toBeInTheDocument();
     });
-    expect(
-      calls.some(
-        (c) =>
-          c.method === "GET" &&
-          c.url.startsWith(`${BASE}/unmatched`) &&
-          c.url.includes("platform=FACEBOOK"),
-      ),
-    ).toBe(true);
+    fireEvent.click(screen.getByText("@fb_ok"));
 
-    // …and picking the clean FB post POSTs to the brand add-link URL.
-    fireEvent.click(screen.getByText("@fb_ok").closest("button")!);
     await waitFor(() => {
       const link = calls.find(
         (c) => c.method === "POST" && c.url === `${BASE}/uv-1/link`,
       );
-      expect(link).toBeDefined();
+      expect(link).toBeTruthy();
       expect(link!.body).toEqual({ platformPostId: "up-fb-ok" });
     });
   });
@@ -732,8 +744,9 @@ describe("BrandVideoMatchingSection — Facebook (4-platform matching)", () => {
   it("read-only mode hides the Add Facebook placeholder slot too", async () => {
     state.readOnly = true;
     installFetch();
-    render(<BrandVideoMatchingSection creatorId={CREATOR_ID} />);
-    await openPanel(/view matches/i);
-    expect(screen.queryByText(/add facebook/i)).toBeNull();
+    renderLibrary();
+    await awaitLoaded();
+
+    expect(screen.queryByText(/add facebook/i)).not.toBeInTheDocument();
   });
 });

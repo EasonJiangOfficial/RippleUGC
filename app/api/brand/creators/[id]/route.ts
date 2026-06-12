@@ -2,12 +2,18 @@
  * GET    /api/brand/creators/[id] — per-creator metrics for the brand UI
  * DELETE /api/brand/creators/[id] — remove a creator from THIS brand's roster
  *
- * GET stats use the CANONICAL brand lens (the repo standard, shared with
- * worker/creator-trend-alerts.ts and lib/brand/overview.ts): every
+ * GET stats aggregate over the MEMBER-VISIBILITY brand lens — the SAME post
+ * set the creator-detail Videos ledger displays (GET .../videos): every
  * PlatformPost on the creator's currently-connected accounts that are
- * attached to THIS brand's campaign (`connectedAccount.campaignId`,
- * `disconnectedAt: null`), excluding `markedIrrelevantAt` posts. ALL synced
- * posts count — not just videos published through Ripple.
+ * attached to THIS brand's campaign PLUS the member's personal-campaign /
+ * no-campaign accounts (display data), with another brand's campaign
+ * accounts excluded STRUCTURALLY (#244), `disconnectedAt: null`, and
+ * `markedIrrelevantAt` posts dropped from every stat. ALL synced posts
+ * count — not just videos published through Ripple.
+ *
+ * (Previously the stats were campaign-scope ONLY, so a member whose accounts
+ * sat on their personal campaign showed videos in the ledger but EMPTY
+ * hero numbers and charts here — the owner's "no data populated" report.)
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
@@ -15,6 +21,7 @@ import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
 import { toNum } from "@/lib/money";
 import { getOrCreateBrandCampaign } from "@/lib/brand-campaign";
+import { memberVisibleAccountWhere } from "@/lib/brand/member-visibility";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { removeCreatorFromOrg } from "@/lib/remove-creator";
@@ -94,33 +101,38 @@ export async function GET(
   const twelveMonthsAgo = new Date(now);
   twelveMonthsAgo.setMonth(twelveMonthsAgo.getMonth() - 12);
 
+  // The MEMBER-VISIBILITY lens (shared where-builder; same scope as the
+  // Videos ledger): this brand's campaign accounts + the member's personal/
+  // no-campaign accounts, another brand's campaign accounts structurally
+  // excluded, disconnected accounts dropped.
+  const visibleAccountWhere = memberVisibleAccountWhere(creatorId, campaign.id);
+
   const [
     connectedAccounts,
     platformPosts,
     payments,
   ] = await Promise.all([
+    // Header accounts block + platform glyphs — the same visibility rule as
+    // the stats below (an account on another brand's campaign must not even
+    // reveal its existence here).
     prisma.connectedAccount.findMany({
-      where: { userId: creatorId, disconnectedAt: null },
+      where: visibleAccountWhere,
       select: { id: true, platform: true, username: true },
     }),
-    // The CANONICAL brand lens (repo standard — worker/creator-trend-alerts.ts,
-    // lib/brand/overview.ts): EVERY synced PlatformPost on the creator's
-    // currently-connected accounts attached to THIS brand's campaign, minus
+    // EVERY synced PlatformPost visible under the member rule, minus
     // marked-irrelevant posts. ALL-TIME, not 90-day-windowed.
     //
     // This route previously derived videoCount/totalViews from PUBLISHED
     // ScheduledPosts (Ripple-published only) and summed the vestigial
     // PostTarget.viewCount — so a creator whose posts were feed-synced from
     // their connected accounts (the normal case since full-history sync,
-    // PR #329) showed 0 videos / 0 views, and Top Videos went empty as soon
-    // as their posts aged past the old 90-day window.
+    // PR #329) showed 0 videos / 0 views. After that it scoped to the brand
+    // campaign ONLY, so a member whose accounts live on their personal
+    // campaign still charted empty even though the ledger listed their
+    // videos (member visibility) — now both surfaces read the same lens.
     prisma.platformPost.findMany({
       where: {
-        connectedAccount: {
-          userId: creatorId,
-          campaignId: campaign.id,
-          disconnectedAt: null,
-        },
+        connectedAccount: visibleAccountWhere,
         // "Mark Irrelevant" (brand lens): disowned posts vanish from the
         // brand's totals / views-over-time / per-platform / top-videos stats.
         markedIrrelevantAt: null,

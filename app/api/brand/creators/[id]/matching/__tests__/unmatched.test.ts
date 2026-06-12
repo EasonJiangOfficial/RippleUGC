@@ -60,6 +60,10 @@ function postRow(
 ) {
   return {
     id,
+    // Platform-EXTERNAL id + sync-time permalink — the serializer must pass
+    // BOTH through for the panel's thumbnail click-throughs.
+    platformPostId: `ext-${id}`,
+    permalinkUrl: "https://www.instagram.com/reel/DAbCd123xYz/",
     platform: "INSTAGRAM",
     caption: "cap",
     mediaUrl: null,
@@ -211,6 +215,10 @@ describe("GET .../matching/unmatched — scope + payload", () => {
     expect(body.items[0]).toEqual(
       expect.objectContaining({
         id: "p-1",
+        // The platform's own id + canonical URL ride alongside the ROW id —
+        // the panel's thumbnail click-throughs need them.
+        externalPostId: "ext-p-1",
+        permalinkUrl: "https://www.instagram.com/reel/DAbCd123xYz/",
         platform: "INSTAGRAM",
         username: "ig_user",
         caption: "cap",

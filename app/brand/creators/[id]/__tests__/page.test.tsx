@@ -10,9 +10,11 @@
  *    hero totals and charts payload exclude flagged posts server-side, so
  *    keeping the initial payload would show stale numbers;
  *  - the keyed sections (cadence) remount on the same bump;
- *  - a change reported by the Video Matching section (stubbed) refetches the
- *    page payload too — panel-side irrelevant toggles arrive via the same
- *    onChanged → matchVersion path.
+ *  - a change reported by the inline matching library (stubbed) refetches
+ *    the page payload too — library-side matches / irrelevant toggles / pay
+ *    overrides arrive via the same onChanged → matchVersion path;
+ *  - the standalone Video Matching card + Manage Matching slideout are GONE
+ *    (the library mounts inline inside the combined Videos card).
  *
  * recharts, framer-motion (cached per tag — uncached proxy mocks remount
  * subtrees every render), next/navigation, toast and the heavy child
@@ -98,8 +100,12 @@ vi.mock("@/components/ImpersonationBanner", () => ({
 }));
 
 // Heavy, separately-tested children → stubs. The cadence stub counts mounts
-// so the keyed remount on matchVersion can be pinned; the matching stub
-// surfaces its onChanged so the panel-side path can be exercised.
+// so the keyed remount on matchVersion can be pinned; the matching-library
+// stub surfaces its onChanged (so the library-side path can be exercised)
+// and exposes its refreshToken (so the page → library reload wiring can be
+// pinned). The REAL inline library (shared ManualMatchPanel, brand endpoint
+// family, irrelevant + override wiring) is covered by its own component
+// suite (components/brand/__tests__/BrandVideoMatchingSection.test.tsx).
 vi.mock("@/components/charts/CreatorCadenceSection", () => {
   const React = require("react");
   return {
@@ -114,10 +120,18 @@ vi.mock("@/components/charts/CreatorCadenceSection", () => {
 vi.mock("@/components/brand/BrandVideoMatchingSection", () => {
   const React = require("react");
   return {
-    BrandVideoMatchingSection: (props: { onChanged?: () => void }) =>
+    BrandMatchingLibrary: (props: {
+      onChanged?: () => void;
+      refreshToken?: number;
+    }) =>
       React.createElement(
         "button",
-        { type: "button", onClick: () => props.onChanged?.() },
+        {
+          type: "button",
+          "data-testid": "matching-library-stub",
+          "data-refresh-token": String(props.refreshToken ?? ""),
+          onClick: () => props.onChanged?.(),
+        },
         "stub-matching-changed",
       ),
   };
@@ -296,11 +310,11 @@ describe("BrandCreatorDetailPage — connected accounts block", () => {
 });
 
 describe("BrandCreatorDetailPage — combined Videos card", () => {
-  it("mounts the matching section INSIDE the ledger's card (one card, not two stacked)", async () => {
+  it("mounts the matching library INSIDE the ledger's card (one surface, not two stacked cards)", async () => {
     installFetch();
     renderPage();
     expect(await screen.findByText("12.0K")).toBeInTheDocument();
-    // The REAL ledger table is up (the stubbed matching section rides inside
+    // The REAL ledger table is up (the stubbed matching library rides inside
     // it via the page's matchingSlot wiring).
     await screen.findByRole("button", { name: /mark irrelevant/i });
 
@@ -310,6 +324,45 @@ describe("BrandCreatorDetailPage — combined Videos card", () => {
     // The SAME card carries the Videos header and the ledger table.
     expect(within(card as HTMLElement).getByText("Videos")).toBeInTheDocument();
     expect(within(card as HTMLElement).getByRole("table")).toBeInTheDocument();
+  });
+
+  it("the standalone Video Matching card + Manage Matching slideout trigger are GONE", async () => {
+    installFetch();
+    renderPage();
+    expect(await screen.findByText("12.0K")).toBeInTheDocument();
+    await screen.findByRole("button", { name: /mark irrelevant/i });
+
+    // The old summary card's affordances must not exist anywhere on the page.
+    expect(
+      screen.queryByRole("button", { name: /manage matching/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /view matches/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Video Matching")).not.toBeInTheDocument();
+  });
+
+  it("a ledger-side change bumps the library's refreshToken (table → library reload wiring)", async () => {
+    installFetch();
+    renderPage();
+    expect(await screen.findByText("12.0K")).toBeInTheDocument();
+
+    const stub = await screen.findByTestId("matching-library-stub");
+    expect(stub.getAttribute("data-refresh-token")).toBe("0");
+
+    // Flag the only video from the REAL ledger table — the page bumps
+    // matchVersion, which it passes to the library as refreshToken so the
+    // library silently reloads its lists.
+    fireEvent.click(
+      await screen.findByRole("button", { name: /mark irrelevant/i }),
+    );
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId("matching-library-stub")
+          .getAttribute("data-refresh-token"),
+      ).toBe("1");
+    });
   });
 });
 
@@ -342,14 +395,14 @@ describe("BrandCreatorDetailPage — irrelevant toggles invalidate the WHOLE pag
     });
   });
 
-  it("a change reported by the Video Matching section refetches the hero payload too", async () => {
+  it("a change reported by the inline matching library refetches the hero payload too", async () => {
     const { calls } = installFetch();
     renderPage();
 
     expect(await screen.findByText("12.0K")).toBeInTheDocument();
 
-    // Panel-side changes (matches, panel-card irrelevant toggles) arrive via
-    // the section's onChanged — same matchVersion path, same page refetch.
+    // Library-side changes (matches, card irrelevant toggles, pay overrides)
+    // arrive via its onChanged — same matchVersion path, same page refetch.
     fireEvent.click(screen.getByText("stub-matching-changed"));
 
     expect(await screen.findByText("7.0K")).toBeInTheDocument();

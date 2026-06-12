@@ -117,6 +117,12 @@ export async function GET(req: NextRequest, { params }: Params) {
     username: p.connectedAccount.username,
     caption: p.caption,
     mediaUrl: p.mediaUrl,
+    // Click-through to the live post: stored canonical URL (B3) plus the
+    // platform-EXTERNAL post id for URL construction when no permalink is
+    // stored (`id` above is the DB ROW id the panel's heal/irrelevant
+    // endpoints key on).
+    permalinkUrl: p.permalinkUrl ?? null,
+    externalPostId: p.platformPostId,
     viewCount: p.viewCount,
     likeCount: p.likeCount,
     commentCount: p.commentCount,
