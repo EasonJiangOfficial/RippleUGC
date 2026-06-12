@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import {
   Ban,
   DollarSign,
@@ -77,6 +78,21 @@ export interface MatchPanelEndpoints {
    * no money, never an error — matching always works without it.
    */
   earningsUrl?: string;
+  /**
+   * PATCH — set / clear a per-video custom pay amount (the click-to-edit pay
+   * pill). Each family maps the panel's intent onto ITS existing override
+   * route — both write the SAME PlatformPost.manualEarningsOverride column
+   * the canonical pay engine reads, group-propagated server-side:
+   *  - creator: PATCH /api/finances/post-payment { earningId, paymentOverride }
+   *  - brand:   PATCH /api/brand/posts/[postId]/override { override }
+   * `override` null clears ("reset to standard"). Returns null when the
+   * target can't be addressed (no postId for the brand family). Optional:
+   * when absent the payout chips stay read-only.
+   */
+  overrideRequest?: (
+    target: { earningId: string; postId: string | null },
+    override: number | null,
+  ) => { url: string; body: unknown } | null;
 }
 
 /**
@@ -103,6 +119,14 @@ export function creatorMatchPanelEndpoints(
     earningsUrl: `/api/campaigns/${encodeURIComponent(
       campaignId,
     )}/videos/earnings`,
+    // Click-to-edit pay pill — the creator's existing per-post payment
+    // control endpoint (ownership-authorized, group-propagated server-side).
+    // earningId is the UnifiedVideo id for a group / the post id standalone,
+    // exactly what that route expects.
+    overrideRequest: ({ earningId }, override) => ({
+      url: "/api/finances/post-payment",
+      body: { earningId, paymentOverride: override },
+    }),
   };
 }
 
@@ -120,12 +144,18 @@ interface UnmatchedPost {
   postedAt: string;
   hashStatus: "pending" | "hashed" | "failed";
   /**
-   * "Mark Irrelevant" (BRAND family only — absent on the creator-side
-   * /api/unified-videos responses, treated as false). A flagged post renders
-   * muted with a red Irrelevant badge and can't join a NEW manual match, but
-   * it stays listed so the brand can undo the flag right on the card.
+   * "Mark Irrelevant" (both families). A flagged post renders muted with a
+   * red Irrelevant badge and can't join a NEW manual match, but it stays
+   * listed so the flag can be undone right on the card.
    */
   markedIrrelevant?: boolean;
+  /**
+   * Who set the CURRENT irrelevant mark (creator family only — the brand
+   * family doesn't send it). Drives the creator-side undo affordance: a
+   * creator may only undo their OWN marks, never the brand's (money safety —
+   * absent/unknown actors are treated as BRAND, fail closed).
+   */
+  markedIrrelevantBy?: "BRAND" | "CREATOR" | null;
   /**
    * Member visibility (BRAND family only — absent on the creator side,
    * treated as true). false = the post lives on the member's PERSONAL
@@ -144,8 +174,10 @@ interface MatchedPairPost {
   mediaUrl: string | null;
   viewCount: number;
   postedAt: string;
-  /** See {@link UnmatchedPost.markedIrrelevant} — brand family only. */
+  /** See {@link UnmatchedPost.markedIrrelevant}. */
   markedIrrelevant?: boolean;
+  /** See {@link UnmatchedPost.markedIrrelevantBy} — creator family only. */
+  markedIrrelevantBy?: "BRAND" | "CREATOR" | null;
   /** See {@link UnmatchedPost.onCampaign} — brand family only. */
   onCampaign?: boolean;
 }
@@ -167,6 +199,8 @@ interface PanelPayoutVideo {
   platforms: Array<{ postId: string }>;
   excluded: boolean;
   markedIrrelevant: boolean;
+  /** True when a manual pay override is set — drives the "Custom" badge. */
+  hasOverride?: boolean;
   attributedBonus: number;
   attributedTotal: number;
 }
@@ -207,10 +241,18 @@ interface ManualMatchPanelProps {
    * post (POST marks, DELETE undoes — /api/brand/posts/[id]/irrelevant).
    * When provided, every panel card gets a red 🚫 Mark Irrelevant / Undo
    * control and flagged cards render muted with an "Irrelevant" badge.
-   * Omit on the creator side — the flag is the brand's lens, not the
-   * creator's.
+   * Mutually exclusive with creatorIrrelevantUrl.
    */
   irrelevantUrl?: (postId: string) => string;
+  /**
+   * CREATOR-side "Mark Irrelevant" support: URL of the owner-authorized
+   * toggle (PATCH { irrelevant } — /api/posts/[id]/irrelevant). Same control
+   * and badge as the brand family, with ONE asymmetry: undo is disabled on
+   * posts whose mark is the BRAND's (post.markedIrrelevantBy !== "CREATOR")
+   * — the server 403s those too; only the brand can re-include a video it
+   * disowned. Mutually exclusive with irrelevantUrl.
+   */
+  creatorIrrelevantUrl?: (postId: string) => string;
   onClose: () => void;
   /** Fired after a batch match — closes the panel and refreshes the campaign. */
   onMatched: () => void;
@@ -220,6 +262,14 @@ interface ManualMatchPanelProps {
    * falls back to onMatched when not provided.
    */
   onChanged?: () => void;
+  /**
+   * Bump to force a silent reload of the panel's data from OUTSIDE — e.g.
+   * the campaign page's Sync & Refresh, which refetches its own video list
+   * but would otherwise leave an inline panel showing stale counts until it
+   * is collapsed and reopened (Bugbot, PR #343). Any changing value works;
+   * the host typically increments a counter after its sync completes.
+   */
+  refreshToken?: number | string;
 }
 
 // ─── Platform display ───────────────────────────────────────────────────────
@@ -293,16 +343,75 @@ interface PostStyle {
   label: string;
 }
 
+/** Display-only cent rounding for the optimistic total adjustments. */
+function roundDisplayCents(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
 // ─── Sort option ────────────────────────────────────────────────────────────
 
-type MatchedSortOption = "most-recent" | "oldest" | "most-views" | "least-views";
+// ONE panel-level sort, applied to BOTH lists: matched groups (by the
+// group's best/most-recent member — lib/matching/sort) and the unmatched
+// platform columns (per-post below).
+type PanelSortOption = "most-recent" | "oldest" | "most-views" | "least-views";
 
-const MATCHED_SORT_OPTIONS: { value: MatchedSortOption; label: string }[] = [
+const PANEL_SORT_OPTIONS: { value: PanelSortOption; label: string }[] = [
   { value: "most-recent", label: "Most recent" },
   { value: "oldest", label: "Oldest" },
   { value: "most-views", label: "Most views" },
   { value: "least-views", label: "Least views" },
 ];
+
+/** Pure per-post sort for the unmatched columns (never mutates the input). */
+function sortUnmatchedPosts(
+  posts: UnmatchedPost[],
+  option: PanelSortOption,
+): UnmatchedPost[] {
+  const copy = [...posts];
+  switch (option) {
+    case "most-views":
+      return copy.sort((a, b) => b.viewCount - a.viewCount);
+    case "least-views":
+      return copy.sort((a, b) => a.viewCount - b.viewCount);
+    case "oldest":
+      return copy.sort(
+        (a, b) =>
+          new Date(a.postedAt).getTime() - new Date(b.postedAt).getTime(),
+      );
+    case "most-recent":
+    default:
+      return copy.sort(
+        (a, b) =>
+          new Date(b.postedAt).getTime() - new Date(a.postedAt).getTime(),
+      );
+  }
+}
+
+/** The shared sort control — one per tab, both wired to the SAME state. */
+function SortSelect({
+  value,
+  onChange,
+  ariaLabel,
+}: {
+  value: PanelSortOption;
+  onChange: (opt: PanelSortOption) => void;
+  ariaLabel: string;
+}) {
+  return (
+    <select
+      value={value}
+      onChange={(e) => onChange(e.target.value as PanelSortOption)}
+      className="shrink-0 text-xs bg-white dark:bg-white/10 border border-themed rounded-lg px-3 py-1.5 text-themed font-medium focus:outline-none focus:border-blue-500/50 cursor-pointer"
+      aria-label={ariaLabel}
+    >
+      {PANEL_SORT_OPTIONS.map((opt) => (
+        <option key={opt.value} value={opt.value}>
+          {opt.label}
+        </option>
+      ))}
+    </select>
+  );
+}
 
 // ─── Main Component ─────────────────────────────────────────────────────────
 
@@ -314,9 +423,11 @@ export function ManualMatchPanel({
   variant = "slideout",
   readOnly = false,
   irrelevantUrl,
+  creatorIrrelevantUrl,
   onClose,
   onMatched,
   onChanged,
+  refreshToken,
 }: ManualMatchPanelProps) {
   const toast = useToast();
   const [tab, setTab] = useState<Tab>("matched");
@@ -324,7 +435,7 @@ export function ManualMatchPanel({
 
   // ── Matched tab state ──
   const [matchedGroups, setMatchedGroups] = useState<MatchedGroup[]>([]);
-  const [matchedSort, setMatchedSort] = useState<MatchedSortOption>("most-recent");
+  const [sortOption, setSortOption] = useState<PanelSortOption>("most-recent");
   // The link currently being removed (per-post unmatch), keyed by linkId so
   // only the clicked post's control shows a spinner.
   const [unlinkingLinkId, setUnlinkingLinkId] = useState<string | null>(null);
@@ -346,6 +457,25 @@ export function ManualMatchPanel({
   // renders no money at all (matching never depends on it).
   const [earnings, setEarnings] = useState<PanelEarnings | null>(null);
 
+  // ── Pay-pill click-to-edit state (mirrors CreatorVideoBreakdown) ──
+  // The payout row being edited (by earningId) + its input text. The ref
+  // suppresses the input's blur-save after Enter/Escape already settled the
+  // edit (blur fires when the input unmounts).
+  const [editingPayoutId, setEditingPayoutId] = useState<string | null>(null);
+  const [editValue, setEditValue] = useState("");
+  const editSettled = useRef(false);
+  const [overrideBusyId, setOverrideBusyId] = useState<string | null>(null);
+
+  // Race guards (same trio as CreatorVideoBreakdown):
+  //  - While an optimistic mutation's request is in flight, a silent reload
+  //    would replace state with PRE-mutation server rows. Defer it; it runs
+  //    once the mutation settles.
+  //  - `loadSeq` drops out-of-order responses so a slow earlier fetch can
+  //    never overwrite a newer one.
+  const inFlightMutation = useRef(0);
+  const reloadDeferred = useRef(false);
+  const loadSeq = useRef(0);
+
   // ── Fetch data ──
   // Returns the freshly-fetched unmatched posts (or null on failure) so a
   // caller can reconcile selection state against server truth without
@@ -354,54 +484,81 @@ export function ManualMatchPanel({
   // Depend on the URL STRINGS, not the `endpoints` object — call sites build
   // the endpoints object inline, so its identity changes every render; the
   // strings stay stable and keep the open-effect from refetch-looping.
+  //
+  // `silent` keeps the rendered lists on screen during reconcile refetches —
+  // flipping `loading` would collapse the panel into the spinner and lose
+  // optimistic state mid-flight.
   const matchedUrl = endpoints.matchedUrl;
   const unmatchedAllUrl = endpoints.unmatchedUrl();
   const earningsUrl = endpoints.earningsUrl;
-  const fetchAll = useCallback(async (): Promise<UnmatchedPost[] | null> => {
-    setLoading(true);
-    try {
-      const [matchedRes, unmatchedRes, earningsRes] = await Promise.all([
-        fetch(matchedUrl),
-        fetch(unmatchedAllUrl),
-        // Money is an enhancement: a failed earnings fetch must never break
-        // matching, so its rejection is swallowed to null right here.
-        earningsUrl ? fetch(earningsUrl).catch(() => null) : null,
-      ]);
-      if (matchedRes.ok) {
-        const data = await matchedRes.json();
-        setMatchedGroups(data.items ?? []);
+  const fetchAll = useCallback(
+    async ({
+      silent = false,
+    }: { silent?: boolean } = {}): Promise<UnmatchedPost[] | null> => {
+      if (silent && inFlightMutation.current > 0) {
+        reloadDeferred.current = true;
+        return null;
       }
-      let freshUnmatched: UnmatchedPost[] | null = null;
-      if (unmatchedRes.ok) {
-        const data = await unmatchedRes.json();
-        freshUnmatched = (data.items ?? []) as UnmatchedPost[];
-        setUnmatchedPosts(freshUnmatched);
-      }
-      // Validate the earnings shape before trusting it — an error body or a
-      // non-canonical payload silently hides the money UI instead of crashing.
-      let freshEarnings: PanelEarnings | null = null;
-      if (earningsRes?.ok) {
-        const data = await earningsRes.json().catch(() => null);
-        if (
-          data &&
-          Array.isArray(data.videos) &&
-          typeof data.totalEarnings === "number"
-        ) {
-          freshEarnings = {
-            videos: data.videos as PanelPayoutVideo[],
-            totalEarnings: data.totalEarnings as number,
-          };
+      const seq = ++loadSeq.current;
+      if (!silent) setLoading(true);
+      try {
+        const [matchedRes, unmatchedRes, earningsRes] = await Promise.all([
+          fetch(matchedUrl),
+          fetch(unmatchedAllUrl),
+          // Money is an enhancement: a failed earnings fetch must never break
+          // matching, so its rejection is swallowed to null right here.
+          earningsUrl ? fetch(earningsUrl).catch(() => null) : null,
+        ]);
+        let freshMatched: MatchedGroup[] | null = null;
+        if (matchedRes.ok) {
+          const data = await matchedRes.json();
+          freshMatched = (data.items ?? []) as MatchedGroup[];
         }
+        let freshUnmatched: UnmatchedPost[] | null = null;
+        if (unmatchedRes.ok) {
+          const data = await unmatchedRes.json();
+          freshUnmatched = (data.items ?? []) as UnmatchedPost[];
+        }
+        // Validate the earnings shape before trusting it — an error body or a
+        // non-canonical payload silently hides the money UI instead of crashing.
+        let freshEarnings: PanelEarnings | null = null;
+        if (earningsRes?.ok) {
+          const data = await earningsRes.json().catch(() => null);
+          if (
+            data &&
+            Array.isArray(data.videos) &&
+            typeof data.totalEarnings === "number"
+          ) {
+            freshEarnings = {
+              videos: data.videos as PanelPayoutVideo[],
+              totalEarnings: data.totalEarnings as number,
+            };
+          }
+        }
+        // Monotonic guard: a newer fetch started while this one was in
+        // flight — drop this (stale) response wholesale.
+        if (seq !== loadSeq.current) return null;
+        if (freshMatched) setMatchedGroups(freshMatched);
+        if (freshUnmatched) setUnmatchedPosts(freshUnmatched);
+        // A failed/invalid earnings response during a SILENT reload (e.g.
+        // Sync & Refresh) must not wipe payout chips the user is looking at
+        // — keep the stale money until a load actually succeeds (Bugbot,
+        // PR #343 round 2). Non-silent loads keep the original semantics:
+        // null hides the money UI (also correct for families with no
+        // earnings endpoint).
+        if (freshEarnings !== null || !silent || !earningsUrl) {
+          setEarnings(freshEarnings);
+        }
+        return freshUnmatched;
+      } catch {
+        if (!silent) toast.error("Failed to load videos");
+        return null;
+      } finally {
+        if (!silent && seq === loadSeq.current) setLoading(false);
       }
-      setEarnings(freshEarnings);
-      return freshUnmatched;
-    } catch {
-      toast.error("Failed to load videos");
-      return null;
-    } finally {
-      setLoading(false);
-    }
-  }, [toast, matchedUrl, unmatchedAllUrl, earningsUrl]);
+    },
+    [toast, matchedUrl, unmatchedAllUrl, earningsUrl],
+  );
 
   useEffect(() => {
     if (open) {
@@ -410,6 +567,17 @@ export function ManualMatchPanel({
       fetchAll();
     }
   }, [open, fetchAll]);
+
+  // External refresh signal (Sync & Refresh on the host page): reload the
+  // data SILENTLY — no spinner, no tab/selection reset, the monotonic
+  // loadSeq guard drops any slower in-flight response. Skipped on mount
+  // (the open effect above owns the initial load).
+  const lastRefreshToken = useRef(refreshToken);
+  useEffect(() => {
+    if (refreshToken === lastRefreshToken.current) return;
+    lastRefreshToken.current = refreshToken;
+    if (open) void fetchAll({ silent: true });
+  }, [refreshToken, open, fetchAll]);
 
   // ── Unmatch ONE post from a group ──
   // Removes a single post, not the whole group. The DELETE route writes a
@@ -447,17 +615,38 @@ export function ManualMatchPanel({
     }
   }
 
-  // ── Mark / un-mark a post IRRELEVANT (brand-side only) ──
-  // POST flags the post's whole cross-platform group (the brand disowns the
-  // video: $0 pay + dropped from every brand statistic); DELETE undoes it.
+  // Which irrelevant family drives this panel: the brand's POST/DELETE
+  // toggle, the creator's owner-authorized PATCH, or neither (no control).
+  const irrelevantLens: "brand" | "creator" | null = irrelevantUrl
+    ? "brand"
+    : creatorIrrelevantUrl
+      ? "creator"
+      : null;
+
+  // ── Mark / un-mark a post IRRELEVANT (both families) ──
+  // The flag lands on the post's whole cross-platform group (the video is
+  // disowned: $0 pay + dropped from every brand statistic); undo restores it.
   // The card stays visible either way — flagged cards just render muted with
-  // an Irrelevant badge so the brand can always see and reverse the call.
+  // an Irrelevant badge so the call is always visible and reversible. The
+  // brand family toggles via POST/DELETE; the creator family via PATCH
+  // { irrelevant } (and a creator undo of a BRAND mark 403s server-side —
+  // its toast message lands here).
   async function handleToggleIrrelevant(postId: string, next: boolean) {
-    if (!irrelevantUrl) return;
     try {
-      const res = await fetch(irrelevantUrl(postId), {
-        method: next ? "POST" : "DELETE",
-      });
+      let res: Response;
+      if (irrelevantUrl) {
+        res = await fetch(irrelevantUrl(postId), {
+          method: next ? "POST" : "DELETE",
+        });
+      } else if (creatorIrrelevantUrl) {
+        res = await fetch(creatorIrrelevantUrl(postId), {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ irrelevant: next }),
+        });
+      } else {
+        return;
+      }
       if (!res.ok) {
         const body = await res.json().catch(() => null);
         throw new Error(body?.error ?? "Failed to update post");
@@ -474,6 +663,202 @@ export function ManualMatchPanel({
       await fetchAll();
     }
   }
+
+  // ── Click-to-edit pay pill (both families) ──
+  // Set / clear a per-video custom pay amount through the family's existing
+  // override route (endpoints.overrideRequest) — both write the SAME
+  // PlatformPost.manualEarningsOverride column the canonical engine reads,
+  // so totals, cycles, and the other lens agree automatically. OPTIMISTIC
+  // for sets (the target amount is known); a CLEAR is NOT optimistic — the
+  // standard rate is only known server-side (bonus re-attribution), so the
+  // chip just goes busy until the silent reconcile reload lands the
+  // canonical numbers. Same in-flight/deferred-reload race guards as
+  // CreatorVideoBreakdown.
+  const overrideRequest = endpoints.overrideRequest;
+  async function applyOverride(
+    payout: PanelPayoutVideo,
+    override: number | null,
+  ) {
+    if (!overrideRequest || !earnings) return;
+    const reqSpec = overrideRequest(
+      {
+        earningId: payout.earningId,
+        postId: payout.platforms[0]?.postId ?? null,
+      },
+      override,
+    );
+    if (!reqSpec) return;
+    const snapshot = earnings;
+    if (override !== null) {
+      setEarnings((prev) => {
+        if (!prev) return prev;
+        const target = prev.videos.find(
+          (v) => v.earningId === payout.earningId,
+        );
+        const delta = override - (target?.attributedTotal ?? 0);
+        return {
+          totalEarnings: Math.max(
+            0,
+            roundDisplayCents(prev.totalEarnings + delta),
+          ),
+          videos: prev.videos.map((v) =>
+            v.earningId === payout.earningId
+              ? {
+                  ...v,
+                  hasOverride: true,
+                  attributedTotal: override,
+                  attributedBonus: 0,
+                }
+              : v,
+          ),
+        };
+      });
+    }
+    setOverrideBusyId(payout.earningId);
+    inFlightMutation.current += 1;
+    try {
+      let res: Response;
+      try {
+        res = await fetch(reqSpec.url, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(reqSpec.body),
+        });
+      } finally {
+        inFlightMutation.current -= 1;
+        if (inFlightMutation.current === 0 && reloadDeferred.current) {
+          reloadDeferred.current = false;
+          void fetchAll({ silent: true });
+        }
+      }
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        throw new Error(body?.error ?? "Couldn't update the custom amount");
+      }
+      toast.success(
+        override === null
+          ? "Custom amount cleared. This video pays the standard rate again"
+          : `Custom amount saved. This video now pays ${fmtMoney(override)}`,
+      );
+      // Reconcile with the canonical server numbers (bonus re-attribution).
+      await fetchAll({ silent: true });
+      // Pay changed beyond this panel (page totals, cycles) — let the host
+      // refetch. Never falls back to onMatched: that closes slideout hosts.
+      onChanged?.();
+    } catch (err: unknown) {
+      setEarnings(snapshot);
+      toast.error(
+        err instanceof Error ? err.message : "Couldn't update the custom amount",
+      );
+    } finally {
+      setOverrideBusyId(null);
+    }
+  }
+
+  // Open the inline editor, prefilled with the row's current display amount
+  // (the override itself on overridden rows).
+  function startEditingPayout(payout: PanelPayoutVideo) {
+    if (readOnly) return;
+    editSettled.current = false;
+    setEditingPayoutId(payout.earningId);
+    setEditValue(payout.attributedTotal.toFixed(2));
+  }
+
+  // Commit the inline edit (Enter or blur). Validation mirrors the server:
+  // a finite, non-negative amount, kept to whole cents. An unchanged value
+  // is a no-op — clicking in and away never silently pins an override.
+  function commitPayoutEdit(payout: PanelPayoutVideo) {
+    if (editSettled.current) return;
+    editSettled.current = true;
+    setEditingPayoutId(null);
+    const raw = editValue.trim();
+    const parsed = Number(raw);
+    if (raw === "" || !Number.isFinite(parsed) || parsed < 0) {
+      toast.error("Enter a valid amount of $0.00 or more");
+      return;
+    }
+    const cents = roundDisplayCents(parsed);
+    if (cents === roundDisplayCents(payout.attributedTotal)) return;
+    void applyOverride(payout, cents);
+  }
+
+  function handlePayoutEditKeyDown(
+    e: KeyboardEvent<HTMLInputElement>,
+    payout: PanelPayoutVideo,
+  ) {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      commitPayoutEdit(payout);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      editSettled.current = true;
+      setEditingPayoutId(null);
+    }
+  }
+
+  // The payout area for ONE group/post card: chip (click-to-edit when this
+  // family can override), the inline editor, and the "Custom" badge with its
+  // reset-to-standard control. Rendered OUTSIDE any selectable button by the
+  // cards (nested buttons are invalid HTML).
+  const renderPayout = (
+    payout: PanelPayoutVideo | null,
+    opts: { offCampaign: boolean },
+  ): ReactNode => {
+    if (!payout) return null;
+    const zeroed = payout.excluded || payout.markedIrrelevant;
+    const editable = !!overrideRequest && !readOnly && !zeroed && !opts.offCampaign;
+    const busy = overrideBusyId === payout.earningId;
+    if (editable && editingPayoutId === payout.earningId) {
+      return (
+        <span className="inline-flex items-center gap-1">
+          <span className="text-[10px] text-themed-dim">$</span>
+          <input
+            // eslint-disable-next-line jsx-a11y/no-autofocus
+            autoFocus
+            type="number"
+            min="0"
+            step="0.01"
+            inputMode="decimal"
+            aria-label="Custom pay amount"
+            value={editValue}
+            onChange={(e) => setEditValue(e.target.value)}
+            onKeyDown={(e) => handlePayoutEditKeyDown(e, payout)}
+            onBlur={() => commitPayoutEdit(payout)}
+            className="w-20 rounded-md border border-themed bg-transparent px-1.5 py-0.5 text-right text-[11px] text-themed focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+          />
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-center gap-1">
+        {payout.hasOverride === true && !zeroed && (
+          <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-medium text-amber-500 shrink-0">
+            Custom
+            {editable && (
+              <button
+                type="button"
+                disabled={busy}
+                title="Reset to standard pay"
+                aria-label="Reset to standard pay"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void applyOverride(payout, null);
+                }}
+                className="rounded-full p-0.5 hover:bg-amber-500/20 disabled:opacity-50"
+              >
+                <X className="w-2.5 h-2.5" />
+              </button>
+            )}
+          </span>
+        )}
+        <PayoutChip
+          payout={payout}
+          onEdit={editable ? () => startEditingPayout(payout) : undefined}
+          busy={busy}
+        />
+      </span>
+    );
+  };
 
   // ── Add a post to an existing group (fills a missing-platform slot) ──
   async function handleAddToGroup(groupId: string, platformPostId: string) {
@@ -700,14 +1085,16 @@ export function ManualMatchPanel({
           readOnly={readOnly}
           unlinkingLinkId={unlinkingLinkId}
           pickerSlot={pickerSlot}
-          sortOption={matchedSort}
-          onSortChange={setMatchedSort}
+          sortOption={sortOption}
+          onSortChange={setSortOption}
           getPayout={getPayout}
+          renderPayout={renderPayout}
+          irrelevantLens={irrelevantLens}
           onRemovePost={handleRemovePost}
           onOpenPicker={setPickerSlot}
           onAddToGroup={handleAddToGroup}
           onToggleIrrelevant={
-            irrelevantUrl && !readOnly ? handleToggleIrrelevant : undefined
+            irrelevantLens && !readOnly ? handleToggleIrrelevant : undefined
           }
         />
       ) : (
@@ -719,14 +1106,18 @@ export function ManualMatchPanel({
           matching={matching}
           readOnly={readOnly}
           unmatchedPosts={unmatchedPosts}
+          sortOption={sortOption}
+          onSortChange={setSortOption}
           getPostStyle={getPostStyle}
           getPayout={getPayout}
+          renderPayout={renderPayout}
+          irrelevantLens={irrelevantLens}
           onSelect={handleSelect}
           onRemoveCommitted={(i) => setSelection((p) => removeCommitted(p, i))}
           onRemoveDraftSlot={(pl) => setSelection((p) => removeFromDraft(p, pl))}
           onMatchAll={handleMatchAll}
           onToggleIrrelevant={
-            irrelevantUrl && !readOnly ? handleToggleIrrelevant : undefined
+            irrelevantLens && !readOnly ? handleToggleIrrelevant : undefined
           }
         />
       )}
@@ -766,6 +1157,8 @@ function MatchedTab({
   sortOption,
   onSortChange,
   getPayout,
+  renderPayout,
+  irrelevantLens,
   onRemovePost,
   onOpenPicker,
   onAddToGroup,
@@ -776,14 +1169,21 @@ function MatchedTab({
   readOnly: boolean;
   unlinkingLinkId: string | null;
   pickerSlot: string | null;
-  sortOption: MatchedSortOption;
-  onSortChange: (opt: MatchedSortOption) => void;
+  sortOption: PanelSortOption;
+  onSortChange: (opt: PanelSortOption) => void;
   /** Canonical payout lookup (group id → money); null hides all money UI. */
   getPayout: PayoutLookup | null;
+  /** The payout area (chip / editor / Custom badge) for one payout row. */
+  renderPayout: (
+    payout: PanelPayoutVideo | null,
+    opts: { offCampaign: boolean },
+  ) => ReactNode;
+  /** Which irrelevant family drives the toggle (styles the undo rules). */
+  irrelevantLens: "brand" | "creator" | null;
   onRemovePost: (group: MatchedGroup, post: MatchedPairPost) => void;
   onOpenPicker: (slot: string | null) => void;
   onAddToGroup: (groupId: string, platformPostId: string) => Promise<void>;
-  /** Brand-side Mark Irrelevant / Undo; absent on the creator side. */
+  /** Mark Irrelevant / Undo for one post; absent when neither family set. */
   onToggleIrrelevant?: (postId: string, next: boolean) => void;
 }) {
   // Sort the groups according to the selected option. Pure — returns a new
@@ -816,18 +1216,11 @@ function MatchedTab({
             ? "Read-only: exit the View-as session to manage matches."
             : "Remove a post to unmatch just that platform. The rest stay matched. Click an empty slot to add a missing platform."}
         </p>
-        <select
+        <SortSelect
           value={sortOption}
-          onChange={(e) => onSortChange(e.target.value as MatchedSortOption)}
-          className="shrink-0 text-xs bg-white dark:bg-white/10 border border-themed rounded-lg px-3 py-1.5 text-themed font-medium focus:outline-none focus:border-blue-500/50 cursor-pointer"
-          aria-label="Sort matched videos"
-        >
-          {MATCHED_SORT_OPTIONS.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
+          onChange={onSortChange}
+          ariaLabel="Sort matched videos"
+        />
       </div>
       {sortedGroups.map((group, i) => {
         const c = MATCH_COLORS[i % MATCH_COLORS.length];
@@ -851,9 +1244,12 @@ function MatchedTab({
         // remove control in the group — concurrent DELETEs in one
         // group could race the exclusion writes / group dissolution.
         const groupBusy = posts.some((p) => unlinkingLinkId === p.linkId);
-        // The whole group is flagged when any member carries the brand's
-        // irrelevant mark (the endpoint propagates the flag group-wide).
+        // The whole group is flagged when any member carries an irrelevant
+        // mark (the endpoints propagate the flag group-wide). The actor
+        // (creator family only) labels the badge: "by you" vs "by your brand".
         const groupIrrelevant = posts.some((p) => p.markedIrrelevant);
+        const groupIrrelevantBy =
+          posts.find((p) => p.markedIrrelevant)?.markedIrrelevantBy ?? null;
         // A group touching the member's personal accounts is DISPLAY-ONLY
         // on the brand side: the brand link/unlink routes fail closed on it,
         // so no mutation controls (remove / placeholders) are offered.
@@ -881,11 +1277,15 @@ function MatchedTab({
                   {fmtCount(post.viewCount)}
                 </span>
               ))}
-              {groupIrrelevant && <IrrelevantBadge />}
+              {groupIrrelevant && (
+                <IrrelevantBadge
+                  by={irrelevantLens === "creator" ? (groupIrrelevantBy ?? "BRAND") : null}
+                />
+              )}
               {groupOffCampaign && <OffCampaignBadge />}
               {payout && (
                 <span className="ml-auto shrink-0">
-                  <PayoutChip payout={payout} />
+                  {renderPayout(payout, { offCampaign: groupOffCampaign })}
                 </span>
               )}
             </div>
@@ -900,6 +1300,7 @@ function MatchedTab({
                   // touching an off-campaign post — the brand unlink route
                   // fails closed on such groups (404), so never offer it.
                   hideRemove={readOnly || groupOffCampaign}
+                  irrelevantLens={irrelevantLens}
                   onRemove={() => onRemovePost(group, post)}
                   onToggleIrrelevant={
                     onToggleIrrelevant && post.onCampaign !== false
@@ -951,6 +1352,7 @@ function MatchedPostCard({
   removing,
   disabled,
   hideRemove,
+  irrelevantLens,
   onRemove,
   onToggleIrrelevant,
 }: {
@@ -960,12 +1362,21 @@ function MatchedPostCard({
   disabled: boolean;
   /** Read-only mode — render the card without its remove control. */
   hideRemove: boolean;
+  /** Which irrelevant family drives the toggle (creator: brand-mark lock). */
+  irrelevantLens: "brand" | "creator" | null;
   onRemove: () => void;
-  /** Brand-side Mark Irrelevant / Undo for this post; absent on creator side. */
+  /** Mark Irrelevant / Undo for this post; absent when neither family set. */
   onToggleIrrelevant?: () => void;
 }) {
   const irrelevant = post.markedIrrelevant === true;
   const offCampaign = post.onCampaign === false;
+  // Creator lens: an undo is only offered on the creator's OWN marks. A
+  // brand mark (or an unknown actor — fail closed) keeps the control visible
+  // but disabled, mirroring the server's 403 (money safety).
+  const undoLocked =
+    irrelevantLens === "creator" &&
+    irrelevant &&
+    post.markedIrrelevantBy !== "CREATOR";
   return (
     <div
       className={`flex items-start gap-2.5 min-w-[170px] flex-1 rounded-lg border border-themed bg-white/60 dark:bg-white/5 p-2.5 ${
@@ -979,7 +1390,15 @@ function MatchedPostCard({
           <span className="text-xs font-medium text-themed truncate">
             @{post.username}
           </span>
-          {irrelevant && <IrrelevantBadge />}
+          {irrelevant && (
+            <IrrelevantBadge
+              by={
+                irrelevantLens === "creator"
+                  ? (post.markedIrrelevantBy ?? "BRAND")
+                  : null
+              }
+            />
+          )}
           {offCampaign && <OffCampaignBadge />}
         </div>
         {post.caption && (
@@ -991,7 +1410,7 @@ function MatchedPostCard({
           <Eye className="w-2.5 h-2.5" /> {fmtCount(post.viewCount)} views
         </span>
         {/* Per-version actions: a clearly-labeled Unmatch (replaces the old
-            corner X) and the brand-only irrelevant toggle. */}
+            corner X) and the irrelevant toggle. */}
         {(!hideRemove || onToggleIrrelevant) && (
           <div className="flex items-center gap-3 mt-1.5">
             {!hideRemove && (
@@ -1014,6 +1433,7 @@ function MatchedPostCard({
             {onToggleIrrelevant && (
               <IrrelevantToggle
                 irrelevant={irrelevant}
+                disabled={undoLocked}
                 onToggle={onToggleIrrelevant}
               />
             )}
@@ -1189,8 +1609,12 @@ function UnmatchedTab({
   matching,
   readOnly,
   unmatchedPosts,
+  sortOption,
+  onSortChange,
   getPostStyle,
   getPayout,
+  renderPayout,
+  irrelevantLens,
   onSelect,
   onRemoveCommitted,
   onRemoveDraftSlot,
@@ -1204,14 +1628,23 @@ function UnmatchedTab({
   matching: boolean;
   readOnly: boolean;
   unmatchedPosts: UnmatchedPost[];
+  sortOption: PanelSortOption;
+  onSortChange: (opt: PanelSortOption) => void;
   getPostStyle: (id: string) => PostStyle | null;
   /** Canonical payout lookup (post id → money); null hides all money UI. */
   getPayout: PayoutLookup | null;
+  /** The payout area (chip / editor / Custom badge) for one payout row. */
+  renderPayout: (
+    payout: PanelPayoutVideo | null,
+    opts: { offCampaign: boolean },
+  ) => ReactNode;
+  /** Which irrelevant family drives the toggle (styles the undo rules). */
+  irrelevantLens: "brand" | "creator" | null;
   onSelect: (id: string) => void;
   onRemoveCommitted: (index: number) => void;
   onRemoveDraftSlot: (platform: MatchPlatform) => void;
   onMatchAll: () => void;
-  /** Brand-side Mark Irrelevant / Undo; absent on the creator side. */
+  /** Mark Irrelevant / Undo for one post; absent when neither family set. */
   onToggleIrrelevant?: (postId: string, next: boolean) => void;
 }) {
   // "All matched" only when there are genuinely zero unmatched posts — not
@@ -1234,11 +1667,18 @@ function UnmatchedTab({
 
   return (
     <div className="flex flex-col h-full">
-      <p className="text-xs text-themed-dim mb-4">
-        {readOnly
-          ? "Read-only: exit the View-as session to build matches."
-          : "Click cards to build a match: one video per platform (2 to 4 platforms). Click another card on a platform you already picked to finish that match and start the next one."}
-      </p>
+      <div className="flex items-start justify-between gap-2 mb-4">
+        <p className="text-xs text-themed-dim">
+          {readOnly
+            ? "Read-only: exit the View-as session to build matches."
+            : "Click cards to build a match: one video per platform (2 to 4 platforms). Click another card on a platform you already picked to finish that match and start the next one."}
+        </p>
+        <SortSelect
+          value={sortOption}
+          onChange={onSortChange}
+          ariaLabel="Sort unmatched videos"
+        />
+      </div>
 
       {/* Committed matches summary */}
       {selection.committed.length > 0 && (
@@ -1324,10 +1764,13 @@ function UnmatchedTab({
         </div>
       )}
 
-      {/* One column per platform */}
+      {/* One column per platform — each sorted by the shared panel sort. */}
       <div className="grid grid-cols-4 gap-3 flex-1 min-h-0">
         {PLATFORM_ORDER.map((platform) => {
-          const posts = unmatchedByPlatform[platform];
+          const posts = sortUnmatchedPosts(
+            unmatchedByPlatform[platform],
+            sortOption,
+          );
           return (
             <div key={platform} className="flex flex-col min-h-0">
               <div className="flex items-center gap-1.5 mb-3 pb-2 border-b border-themed">
@@ -1348,7 +1791,11 @@ function UnmatchedTab({
                       key={post.id}
                       post={post}
                       style={getPostStyle(post.id)}
-                      payout={getPayout ? getPayout(post.id) : null}
+                      payoutArea={renderPayout(
+                        getPayout ? getPayout(post.id) : null,
+                        { offCampaign: post.onCampaign === false },
+                      )}
+                      irrelevantLens={irrelevantLens}
                       // Only committed posts are locked; draft posts stay
                       // clickable so the user can toggle them off. In
                       // read-only mode every card is inert. A marked-
@@ -1433,9 +1880,45 @@ function Thumbnail({ url, size = 48 }: { url: string | null; size?: number }) {
  * plus its proportional share of the one aggregate view bonus (the numbers
  * come straight from lib/video-earnings — never computed client-side). A
  * disowned video (excluded or marked irrelevant) shows a dimmed $0.00.
+ *
+ * With `onEdit` the chip is a click-to-edit BUTTON (the pay-pill override
+ * affordance) — without it, the read-only span it always was.
  */
-function PayoutChip({ payout }: { payout: PanelPayoutVideo }) {
+function PayoutChip({
+  payout,
+  onEdit,
+  busy = false,
+}: {
+  payout: PanelPayoutVideo;
+  /** Opens the inline custom-amount editor; absent = read-only chip. */
+  onEdit?: () => void;
+  /** True while this row's override request is in flight. */
+  busy?: boolean;
+}) {
   const zeroed = payout.excluded || payout.markedIrrelevant;
+  const className = `inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
+    zeroed
+      ? "bg-[var(--surface-secondary)] text-themed-dim"
+      : "bg-emerald-500/15 text-emerald-500"
+  }`;
+  const label = fmtMoney(zeroed ? 0 : payout.attributedTotal);
+  if (onEdit) {
+    return (
+      <button
+        type="button"
+        disabled={busy}
+        title="Click to set a custom amount for this video"
+        onClick={(e) => {
+          e.stopPropagation();
+          onEdit();
+        }}
+        className={`${className} underline decoration-dotted decoration-emerald-500/50 underline-offset-2 hover:ring-1 hover:ring-emerald-500/40 disabled:opacity-50 transition-shadow`}
+      >
+        {busy ? <Loader2 className="w-2.5 h-2.5 animate-spin mr-1" /> : null}
+        {label}
+      </button>
+    );
+  }
   return (
     <span
       title={
@@ -1445,24 +1928,36 @@ function PayoutChip({ payout }: { payout: PanelPayoutVideo }) {
             ? `Payout including its ${fmtMoney(payout.attributedBonus)} view bonus share`
             : "This video's payout"
       }
-      className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
-        zeroed
-          ? "bg-[var(--surface-secondary)] text-themed-dim"
-          : "bg-emerald-500/15 text-emerald-500"
-      }`}
+      className={className}
     >
-      {fmtMoney(zeroed ? 0 : payout.attributedTotal)}
+      {label}
     </span>
   );
 }
 
-// ─── "Mark Irrelevant" (brand-side) badge + toggle ──────────────────────────
+// ─── "Mark Irrelevant" badge + toggle ───────────────────────────────────────
 
-/** Red "Irrelevant" pill — a flagged card stays visible but clearly disowned. */
-function IrrelevantBadge() {
+/**
+ * Red "Irrelevant" pill — a flagged card stays visible but clearly disowned.
+ * On the creator lens, `by` attributes the mark ("by you" vs "by your
+ * brand") so the creator knows whose call it was; the brand lens passes null
+ * and gets the plain pill it always had.
+ */
+function IrrelevantBadge({ by = null }: { by?: "BRAND" | "CREATOR" | null }) {
+  const suffix =
+    by === "CREATOR" ? " · by you" : by === "BRAND" ? " · by your brand" : "";
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-red-500/15 px-1.5 py-0.5 text-[9px] font-medium text-red-500 shrink-0">
-      <Ban className="w-2.5 h-2.5" /> Irrelevant
+    <span
+      title={
+        by === "CREATOR"
+          ? "Marked irrelevant by you"
+          : by === "BRAND"
+            ? "Marked irrelevant by your brand"
+            : undefined
+      }
+      className="inline-flex items-center gap-1 rounded-full bg-red-500/15 px-1.5 py-0.5 text-[9px] font-medium text-red-500 shrink-0"
+    >
+      <Ban className="w-2.5 h-2.5" /> Irrelevant{suffix}
     </span>
   );
 }
@@ -1480,30 +1975,37 @@ function OffCampaignBadge() {
 }
 
 /**
- * Red 🚫 "Mark Irrelevant" / "Undo" text control (brand panels only). Rendered
- * OUTSIDE any selectable button so the action never collides with card
- * selection (nested buttons are invalid HTML).
+ * Red 🚫 "Mark Irrelevant" / "Undo" text control. Rendered OUTSIDE any
+ * selectable button so the action never collides with card selection (nested
+ * buttons are invalid HTML). `disabled` keeps the undo visible but inert on
+ * the creator lens when the mark is the BRAND's — only the brand can undo
+ * those (the server 403s it too).
  */
 function IrrelevantToggle({
   irrelevant,
+  disabled = false,
   onToggle,
 }: {
   irrelevant: boolean;
+  disabled?: boolean;
   onToggle: () => void;
 }) {
   return (
     <button
       type="button"
+      disabled={disabled}
       onClick={(e) => {
         e.stopPropagation();
         onToggle();
       }}
       title={
-        irrelevant
-          ? "Undo: count this post in payouts and stats again"
-          : "Mark irrelevant: exclude this post from payouts and every brand statistic"
+        disabled
+          ? "Your brand marked this video; ask them to undo it."
+          : irrelevant
+            ? "Undo: count this post in payouts and stats again"
+            : "Mark irrelevant: exclude this post from payouts and every brand statistic"
       }
-      className="inline-flex items-center gap-1 text-[10px] font-medium text-red-500 hover:text-red-600 transition-colors"
+      className="inline-flex items-center gap-1 text-[10px] font-medium text-red-500 hover:text-red-600 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:text-red-500 transition-colors"
     >
       <Ban className="w-2.5 h-2.5" />
       {irrelevant ? "Undo irrelevant" : "Mark Irrelevant"}
@@ -1514,27 +2016,41 @@ function IrrelevantToggle({
 interface PostCardProps {
   post: UnmatchedPost;
   style: PostStyle | null;
-  /** Canonical payout for this standalone post; null hides the chip. */
-  payout: PanelPayoutVideo | null;
+  /**
+   * The payout area for this standalone post (chip / inline editor / Custom
+   * badge) — pre-rendered by the panel so it lives OUTSIDE the select button
+   * (the click-to-edit pill is itself a button; nesting would be invalid
+   * HTML and fire selection). Null hides all money UI.
+   */
+  payoutArea: ReactNode;
+  /** Which irrelevant family drives the toggle (creator: brand-mark lock). */
+  irrelevantLens: "brand" | "creator" | null;
   disabled: boolean;
   onSelect: () => void;
-  /** Brand-side Mark Irrelevant / Undo for this post; absent on creator side. */
+  /** Mark Irrelevant / Undo for this post; absent when neither family set. */
   onToggleIrrelevant?: () => void;
 }
 
 function PostCard({
   post,
   style,
-  payout,
+  payoutArea,
+  irrelevantLens,
   disabled,
   onSelect,
   onToggleIrrelevant,
 }: PostCardProps) {
   const irrelevant = post.markedIrrelevant === true;
   const offCampaign = post.onCampaign === false;
+  // Creator lens: undo only the creator's OWN marks (see MatchedPostCard).
+  const undoLocked =
+    irrelevantLens === "creator" &&
+    irrelevant &&
+    post.markedIrrelevantBy !== "CREATOR";
   return (
     // A wrapper div (not the select button itself) hosts the Mark Irrelevant
-    // control — nested buttons are invalid HTML and would fire selection.
+    // control and the payout area — nested buttons are invalid HTML and
+    // would fire selection.
     <div className="relative">
       <button
         type="button"
@@ -1559,7 +2075,15 @@ function PostCard({
             <div className="flex items-center gap-1.5 mb-0.5">
               <PlatformIcon platform={post.platform} />
               <span className="text-xs font-medium text-themed truncate">@{post.username}</span>
-              {irrelevant && <IrrelevantBadge />}
+              {irrelevant && (
+                <IrrelevantBadge
+                  by={
+                    irrelevantLens === "creator"
+                      ? (post.markedIrrelevantBy ?? "BRAND")
+                      : null
+                  }
+                />
+              )}
               {offCampaign && <OffCampaignBadge />}
               {style && <span className="text-[9px] font-semibold text-themed-dim ml-auto">{style.label}</span>}
             </div>
@@ -1572,17 +2096,20 @@ function PostCard({
                   <Eye className="w-2.5 h-2.5" /> {fmtCount(post.viewCount)}
                 </span>
               )}
-              {payout && <PayoutChip payout={payout} />}
             </div>
           </div>
         </div>
       </button>
-      {onToggleIrrelevant && (
-        <div className="px-2.5 pb-1 -mt-1">
-          <IrrelevantToggle
-            irrelevant={irrelevant}
-            onToggle={onToggleIrrelevant}
-          />
+      {(onToggleIrrelevant || payoutArea) && (
+        <div className="flex items-center gap-2 px-2.5 pb-1.5 -mt-1">
+          {onToggleIrrelevant && (
+            <IrrelevantToggle
+              irrelevant={irrelevant}
+              disabled={undoLocked}
+              onToggle={onToggleIrrelevant}
+            />
+          )}
+          {payoutArea && <span className="ml-auto">{payoutArea}</span>}
         </div>
       )}
     </div>

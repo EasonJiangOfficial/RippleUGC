@@ -1,20 +1,32 @@
 // @vitest-environment jsdom
 /**
  * Component tests for the shared ManualMatchPanel — pinning the brand/creator
- * "Mark Irrelevant" split and the canonical payout display:
+ * "Mark Irrelevant" families, the canonical payout display, and the
+ * click-to-edit pay pill:
  *
- *  - CREATOR side (no `irrelevantUrl` prop — exactly how
- *    app/campaigns/[id]/page.tsx mounts the panel): NO Mark Irrelevant / Undo
- *    control renders on any card, in either tab. Creators can keep matching;
- *    the irrelevant flag is the BRAND's lens only (the API rejects creator
- *    sessions too — see app/api/brand/posts/[id]/irrelevant tests).
- *  - BRAND side (`irrelevantUrl` provided): the control renders.
+ *  - NEITHER irrelevant family configured (no `irrelevantUrl`, no
+ *    `creatorIrrelevantUrl`): NO Mark Irrelevant / Undo control renders on
+ *    any card, in either tab.
+ *  - BRAND family (`irrelevantUrl`): the control renders (POST/DELETE).
+ *  - CREATOR family (`creatorIrrelevantUrl` — exactly how
+ *    app/campaigns/[id]/page.tsx mounts the inline gallery): the control
+ *    renders and PATCHes { irrelevant }; the undo affordance is DISABLED on
+ *    BRAND-marked posts (only the brand can re-include those — the server
+ *    403s it too) and the badge attributes the mark ("by you" / "by your
+ *    brand").
  *  - MONEY (both sides — it is the creator's own pay): when
  *    `endpoints.earningsUrl` loads the canonical breakdown, the panel header
  *    shows the total payout and every group / standalone card gets a payout
  *    chip (flagged or excluded videos show a dimmed $0.00). When the
  *    endpoint is absent or fails, NO money UI renders and matching still
  *    works.
+ *  - PAY PILL (click-to-edit): with `endpoints.overrideRequest`, clicking a
+ *    chip opens an inline editor — Enter PATCHes the family's override
+ *    route, Escape cancels, invalid input toasts without a request;
+ *    overridden rows carry a "Custom" badge whose reset control clears the
+ *    override (paymentOverride/override: null).
+ *  - SORT: one shared control re-orders BOTH lists (the unmatched columns
+ *    sort per-post).
  *
  * framer-motion is mocked to plain elements; useToast is mocked module-level
  * (the real one needs the app-shell provider).
@@ -228,7 +240,7 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
-describe("ManualMatchPanel — creator side has NO Mark Irrelevant", () => {
+describe("ManualMatchPanel — no irrelevant family configured", () => {
   it("renders no irrelevant control in either tab without irrelevantUrl", async () => {
     installFetch();
     render(
@@ -464,5 +476,429 @@ describe("ManualMatchPanel — member visibility (onCampaign: false posts)", () 
     expect(brandCard.disabled).toBe(false);
     // Exactly ONE irrelevant control: the on-campaign card's.
     expect(screen.getAllByText(/mark irrelevant/i)).toHaveLength(1);
+  });
+});
+
+// ─── CREATOR irrelevant family (creatorIrrelevantUrl) ────────────────────────
+
+describe("ManualMatchPanel — creator Mark Irrelevant family", () => {
+  /**
+   * Creator-family payloads with actor stamps: the matched group's IG post
+   * carries a BRAND mark (undo locked for the creator), the unmatched
+   * TikTok post carries the creator's OWN mark (undo enabled).
+   */
+  function installCreatorIrrelevantFetch() {
+    const matched = matchedPayload();
+    matched.items[0].platformPosts = matched.items[0].platformPosts.map((p) =>
+      p.platformPostId === "pp-ig"
+        ? { ...p, markedIrrelevant: true, markedIrrelevantBy: "BRAND" }
+        : p,
+    );
+    const unmatched = unmatchedPayload();
+    unmatched.items = unmatched.items.map((p) =>
+      p.id === "up-tt"
+        ? { ...p, markedIrrelevant: true, markedIrrelevantBy: "CREATOR" }
+        : p,
+    );
+    const patches: Array<{ url: string; body: unknown }> = [];
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const ok = (payload: unknown) =>
+          new Response(JSON.stringify(payload), { status: 200 });
+        if (init?.method === "PATCH" && url.includes("/irrelevant")) {
+          patches.push({ url, body: JSON.parse(String(init.body)) });
+          return ok({ success: true });
+        }
+        if (url.startsWith("/api/unified-videos/unmatched")) return ok(unmatched);
+        if (url.startsWith("/api/unified-videos?")) return ok(matched);
+        return ok({ error: "unexpected" });
+      },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    return { fetchMock, patches };
+  }
+
+  function renderCreatorPanel() {
+    return render(
+      <ManualMatchPanel
+        open
+        endpoints={creatorMatchPanelEndpoints(CAMPAIGN_ID)}
+        creatorIrrelevantUrl={(postId) => `/api/posts/${postId}/irrelevant`}
+        onClose={noop}
+        onMatched={noop}
+      />,
+    );
+  }
+
+  it("marks a post via PATCH { irrelevant: true } on the creator route", async () => {
+    const { patches } = installCreatorIrrelevantFetch();
+    renderCreatorPanel();
+    await waitFor(() => {
+      expect(screen.getByText("@ig_user")).toBeInTheDocument();
+    });
+    // The unmarked TikTok version offers "Mark Irrelevant"; clicking PATCHes.
+    const marks = screen.getAllByText(/^mark irrelevant$/i);
+    expect(marks.length).toBeGreaterThan(0);
+    fireEvent.click(marks[0]);
+    await waitFor(() => {
+      expect(patches).toHaveLength(1);
+    });
+    expect(patches[0].url).toBe("/api/posts/pp-tt/irrelevant");
+    expect(patches[0].body).toEqual({ irrelevant: true });
+  });
+
+  it("attributes a BRAND mark and DISABLES its undo for the creator", async () => {
+    installCreatorIrrelevantFetch();
+    renderCreatorPanel();
+    await waitFor(() => {
+      expect(screen.getByText("@ig_user")).toBeInTheDocument();
+    });
+    // The badge says whose call it was (group header + the post card).
+    expect(screen.getAllByText(/by your brand/i).length).toBeGreaterThan(0);
+    // The brand-marked post's undo is visible but inert (server 403s it too).
+    const undo = screen
+      .getByText(/undo irrelevant/i)
+      .closest("button") as HTMLButtonElement;
+    expect(undo.disabled).toBe(true);
+    expect(undo.title).toBe("Your brand marked this video; ask them to undo it.");
+  });
+
+  it("lets the creator undo their OWN mark via PATCH { irrelevant: false }", async () => {
+    const { patches } = installCreatorIrrelevantFetch();
+    renderCreatorPanel();
+    await waitFor(() => {
+      expect(screen.getByText("@ig_user")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("button", { name: /unmatched \(2\)/i }));
+    await waitFor(() => {
+      expect(screen.getByText("@tt_solo")).toBeInTheDocument();
+    });
+    // The creator's own mark: attributed "by you", undo ENABLED.
+    expect(screen.getByText(/by you$/i)).toBeInTheDocument();
+    const undo = screen
+      .getByText(/undo irrelevant/i)
+      .closest("button") as HTMLButtonElement;
+    expect(undo.disabled).toBe(false);
+    fireEvent.click(undo);
+    await waitFor(() => {
+      expect(patches).toHaveLength(1);
+    });
+    expect(patches[0].url).toBe("/api/posts/up-tt/irrelevant");
+    expect(patches[0].body).toEqual({ irrelevant: false });
+  });
+});
+
+// ─── Click-to-edit pay pill ──────────────────────────────────────────────────
+
+describe("ManualMatchPanel — click-to-edit pay pill (creator family)", () => {
+  /**
+   * Stateful fetch: the earnings endpoint reflects the last override PATCH
+   * (the silent reconcile reload must not wipe the saved state), and every
+   * PATCH to the creator override route is recorded.
+   */
+  function installOverrideFetch(opts: { startOverridden?: boolean } = {}) {
+    let overridden = opts.startOverridden === true;
+    let overrideAmount = 150;
+    const patches: Array<{ url: string; body: unknown }> = [];
+    const earnings = () => {
+      const base = earningsPayload();
+      if (!overridden) return base;
+      return {
+        ...base,
+        totalEarnings: overrideAmount + 25,
+        videos: base.videos.map((v) =>
+          v.earningId === "uv-1"
+            ? {
+                ...v,
+                hasOverride: true,
+                attributedBonus: 0,
+                attributedTotal: overrideAmount,
+              }
+            : v,
+        ),
+      };
+    };
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const ok = (payload: unknown) =>
+          new Response(JSON.stringify(payload), { status: 200 });
+        if (init?.method === "PATCH" && url === "/api/finances/post-payment") {
+          const body = JSON.parse(String(init.body)) as {
+            paymentOverride: number | null;
+          };
+          patches.push({ url, body });
+          overridden = body.paymentOverride !== null;
+          if (body.paymentOverride !== null) overrideAmount = body.paymentOverride;
+          return ok({ success: true, updatedRows: 2 });
+        }
+        if (url.startsWith("/api/unified-videos/unmatched")) {
+          return ok(unmatchedPayload());
+        }
+        if (url.startsWith("/api/unified-videos?")) return ok(matchedPayload());
+        if (url === `/api/campaigns/${CAMPAIGN_ID}/videos/earnings`) {
+          return ok(earnings());
+        }
+        return ok({ error: "unexpected" });
+      },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    return { fetchMock, patches };
+  }
+
+  function renderPanel() {
+    return render(
+      <ManualMatchPanel
+        open
+        endpoints={creatorMatchPanelEndpoints(CAMPAIGN_ID)}
+        onClose={noop}
+        onMatched={noop}
+      />,
+    );
+  }
+
+  it("click → inline input → Enter PATCHes the creator override route and shows Custom", async () => {
+    const { patches } = installOverrideFetch();
+    renderPanel();
+    await waitFor(() => {
+      expect(screen.getByText("$100.00")).toBeInTheDocument();
+    });
+
+    // The group's chip is a click-to-edit button.
+    fireEvent.click(screen.getByText("$100.00"));
+    const input = screen.getByLabelText("Custom pay amount") as HTMLInputElement;
+    expect(input.value).toBe("100.00");
+    fireEvent.change(input, { target: { value: "150" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    await waitFor(() => {
+      expect(patches).toHaveLength(1);
+    });
+    // earningId addresses the UnifiedVideo group; the route propagates.
+    expect(patches[0].body).toEqual({ earningId: "uv-1", paymentOverride: 150 });
+    // Optimistic + reconciled: the new amount and the Custom badge render.
+    await waitFor(() => {
+      expect(screen.getByText("$150.00")).toBeInTheDocument();
+    });
+    expect(screen.getByText("Custom")).toBeInTheDocument();
+    expect(state.toast.success).toHaveBeenCalled();
+  });
+
+  it("the Custom badge's reset control clears the override (paymentOverride: null)", async () => {
+    const { patches } = installOverrideFetch({ startOverridden: true });
+    renderPanel();
+    await waitFor(() => {
+      expect(screen.getByText("Custom")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByLabelText("Reset to standard pay"));
+    await waitFor(() => {
+      expect(patches).toHaveLength(1);
+    });
+    expect(patches[0].body).toEqual({ earningId: "uv-1", paymentOverride: null });
+    // Deferred to the reconcile reload: the canonical (standard) amount and
+    // no Custom badge once the silent refetch lands.
+    await waitFor(() => {
+      expect(screen.queryByText("Custom")).not.toBeInTheDocument();
+    });
+    expect(screen.getByText("$100.00")).toBeInTheDocument();
+  });
+
+  it("rejects invalid input with a toast and NO request; Escape cancels silently", async () => {
+    const { patches } = installOverrideFetch();
+    renderPanel();
+    await waitFor(() => {
+      expect(screen.getByText("$100.00")).toBeInTheDocument();
+    });
+
+    // Invalid (negative) → toast.error, no PATCH.
+    fireEvent.click(screen.getByText("$100.00"));
+    const input = screen.getByLabelText("Custom pay amount") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "-5" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(state.toast.error).toHaveBeenCalledWith(
+      "Enter a valid amount of $0.00 or more",
+    );
+    expect(patches).toHaveLength(0);
+
+    // Escape → editor closes, nothing sent.
+    fireEvent.click(screen.getByText("$100.00"));
+    const input2 = screen.getByLabelText("Custom pay amount") as HTMLInputElement;
+    fireEvent.keyDown(input2, { key: "Escape" });
+    expect(screen.queryByLabelText("Custom pay amount")).not.toBeInTheDocument();
+    expect(patches).toHaveLength(0);
+  });
+
+  it("zeroed (irrelevant) chips are NOT editable", async () => {
+    installOverrideFetch();
+    renderPanel();
+    await waitFor(() => {
+      expect(screen.getByText("$100.00")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("button", { name: /unmatched \(2\)/i }));
+    await waitFor(() => {
+      expect(screen.getByText("$0.00")).toBeInTheDocument();
+    });
+    // The flagged post's dimmed $0.00 is a plain span, not a button.
+    expect(screen.getByText("$0.00").closest("button")).toBeNull();
+  });
+});
+
+describe("brandMatchPanelEndpoints — override family mapping", () => {
+  it("addresses the brand override route by post id with { override }", async () => {
+    const { brandMatchPanelEndpoints } = await import(
+      "@/components/brand/BrandVideoMatchingSection"
+    );
+    const endpoints = brandMatchPanelEndpoints("creator-9");
+    const req = endpoints.overrideRequest!(
+      { earningId: "uv-1", postId: "pp-7" },
+      12.5,
+    );
+    expect(req).toEqual({
+      url: "/api/brand/posts/pp-7/override",
+      body: { override: 12.5 },
+    });
+    // No addressable post → no request (fail closed).
+    expect(
+      endpoints.overrideRequest!({ earningId: "uv-1", postId: null }, 1),
+    ).toBeNull();
+  });
+});
+
+// ─── Shared sort control ─────────────────────────────────────────────────────
+
+describe("ManualMatchPanel — shared sort across both lists", () => {
+  function installSortFetch() {
+    const unmatched = unmatchedPayload();
+    // Two IG posts: newer with FEWER views, older with MORE views — so
+    // most-recent and most-views produce opposite orders.
+    unmatched.items = [
+      ...unmatched.items,
+      {
+        id: "up-ig-old",
+        platform: "INSTAGRAM",
+        username: "ig_old_viral",
+        caption: "old but viral",
+        mediaUrl: null,
+        viewCount: 9_999,
+        likeCount: 0,
+        commentCount: 0,
+        postedAt: "2026-01-01T00:00:00.000Z",
+        hashStatus: "hashed",
+      },
+    ];
+    unmatched.total = 3;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const ok = (payload: unknown) =>
+        new Response(JSON.stringify(payload), { status: 200 });
+      if (url.startsWith("/api/unified-videos/unmatched")) return ok(unmatched);
+      if (url.startsWith("/api/unified-videos?")) return ok(matchedPayload());
+      return ok({ error: "unexpected" });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  it("re-orders the unmatched columns when the sort changes", async () => {
+    installSortFetch();
+    render(
+      <ManualMatchPanel
+        open
+        endpoints={creatorMatchPanelEndpoints(CAMPAIGN_ID)}
+        onClose={noop}
+        onMatched={noop}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByText("@ig_user")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("button", { name: /unmatched \(3\)/i }));
+    await waitFor(() => {
+      expect(screen.getByText("@ig_solo")).toBeInTheDocument();
+    });
+
+    const order = () => {
+      const names = screen
+        .getAllByText(/@ig_solo|@ig_old_viral/)
+        .map((el) => el.textContent);
+      return names;
+    };
+    // Default: most recent first.
+    expect(order()).toEqual(["@ig_solo", "@ig_old_viral"]);
+
+    // Flip to most views — the older viral post leads.
+    fireEvent.change(screen.getByLabelText("Sort unmatched videos"), {
+      target: { value: "most-views" },
+    });
+    expect(order()).toEqual(["@ig_old_viral", "@ig_solo"]);
+  });
+});
+
+// ── Silent reload must not wipe earnings (Bugbot, PR #343 round 2) ──────────
+
+describe("silent reload keeps stale earnings on a failed earnings fetch", () => {
+  it("refreshToken reload with a failing earnings endpoint keeps the payout chips", async () => {
+    const matched = { items: [] };
+    const unmatched = { items: [] };
+    const earnings = {
+      videos: [
+        {
+          earningId: "uv-1",
+          unifiedVideoId: "uv-1",
+          platforms: [{ postId: "pp-1" }],
+          excluded: false,
+          markedIrrelevant: false,
+          attributedBonus: 0,
+          attributedTotal: 42,
+        },
+      ],
+      totalEarnings: 42,
+    };
+    let earningsCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (String(url).includes("earnings")) {
+          earningsCalls += 1;
+          // First load succeeds; the silent reload's earnings fetch fails.
+          if (earningsCalls > 1) return new Response("oops", { status: 500 });
+          return new Response(JSON.stringify(earnings), { status: 200 });
+        }
+        if (String(url).includes("unmatched")) {
+          return new Response(JSON.stringify(unmatched), { status: 200 });
+        }
+        return new Response(JSON.stringify(matched), { status: 200 });
+      }),
+    );
+
+    const { rerender } = render(
+      <ManualMatchPanel
+        open
+        variant="inline"
+        endpoints={creatorMatchPanelEndpoints(CAMPAIGN_ID)}
+        onClose={() => {}}
+        onMatched={() => {}}
+        refreshToken={0}
+      />,
+    );
+    // Initial load lands the money UI.
+    expect(await screen.findByText(/\$42/)).toBeInTheDocument();
+
+    // External refresh (Sync & Refresh) — earnings fetch now fails.
+    rerender(
+      <ManualMatchPanel
+        open
+        variant="inline"
+        endpoints={creatorMatchPanelEndpoints(CAMPAIGN_ID)}
+        onClose={() => {}}
+        onMatched={() => {}}
+        refreshToken={1}
+      />,
+    );
+    await waitFor(() => expect(earningsCalls).toBeGreaterThan(1));
+    // The stale money stays — never wiped by the failed silent reload.
+    expect(screen.getByText(/\$42/)).toBeInTheDocument();
   });
 });

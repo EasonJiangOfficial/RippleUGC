@@ -6,6 +6,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { matchQueue } from "@/lib/queue";
+import { markedIrrelevantActor } from "@/lib/marked-irrelevant";
 
 export async function GET(req: NextRequest) {
   const { userId, error } = await requireSession();
@@ -67,6 +68,12 @@ export async function GET(req: NextRequest) {
       commentCount: link.platformPost.commentCount,
       postedAt: link.platformPost.postedAt,
       manualOverride: link.manualOverride,
+      // "Mark Irrelevant" on the creator lens: the group keeps its links
+      // (flag != unmatch) but the shared panel renders the flagged state.
+      // The actor ("BRAND" | "CREATOR") drives the undo affordance — a
+      // creator may only undo their OWN marks (money safety).
+      markedIrrelevant: link.platformPost.markedIrrelevantAt != null,
+      markedIrrelevantBy: markedIrrelevantActor(link.platformPost),
     }));
 
     return {

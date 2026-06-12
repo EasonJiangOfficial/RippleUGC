@@ -9,6 +9,7 @@ import { Platform } from "@prisma/client";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { isMatchablePlatform } from "@/lib/matching/platforms";
+import { markedIrrelevantActor } from "@/lib/marked-irrelevant";
 
 const VIDEO_TYPES = ["VIDEO", "REELS", "REEL"];
 
@@ -87,6 +88,11 @@ export async function GET(req: NextRequest) {
         ? "failed"
         : "hashed"
       : "pending",
+    // "Mark Irrelevant" on the creator lens — a flagged post renders muted
+    // and can't join a NEW match. The actor ("BRAND" | "CREATOR") drives the
+    // undo affordance: a creator may only undo their OWN marks (money safety).
+    markedIrrelevant: p.markedIrrelevantAt != null,
+    markedIrrelevantBy: markedIrrelevantActor(p),
   }));
 
   return NextResponse.json({ items, total, page, limit });

@@ -211,7 +211,10 @@ describe("POST /api/brand/posts/[id]/irrelevant — marks (idempotent)", () => {
       markedIrrelevantAt: null,
     });
     expect(arg.data.markedIrrelevantAt).toBeInstanceOf(Date);
-    expect(arg.data.markedIrrelevantBy).toBe(BRAND_ID);
+    // The actor stamp is the literal "BRAND" (not a userId) — the creator
+    // route's clear rules key off it (only "CREATOR" marks are undoable
+    // by the creator).
+    expect(arg.data.markedIrrelevantBy).toBe("BRAND");
   });
 
   it("re-POST on an already-flagged post succeeds with 0 updated rows", async () => {
@@ -325,6 +328,19 @@ describe("DELETE /api/brand/posts/[id]/irrelevant — undoes (idempotent)", () =
     expect(res.status).toBe(200);
     expect((await res.json()).success).toBe(true);
   });
+
+  it("clears ANY mark — including a CREATOR one (re-including is the brand's prerogative)", async () => {
+    // The creator route may only clear CREATOR marks; the brand clear is
+    // unconditional. Pin that the sweep carries NO markedIrrelevantBy filter.
+    const res = await DELETE(req("DELETE"), params());
+    expect(res.status).toBe(200);
+    const arg = mocks.prisma.platformPost.updateMany.mock.calls[0][0];
+    expect(arg.where).toEqual({ id: { in: ["pp-1"] } });
+    expect(arg.data).toEqual({
+      markedIrrelevantAt: null,
+      markedIrrelevantBy: null,
+    });
+  });
 });
 
 describe("POST /api/brand/posts/[id]/irrelevant — roles", () => {
@@ -335,7 +351,7 @@ describe("POST /api/brand/posts/[id]/irrelevant — roles", () => {
     expect(mocks.prisma.platformPost.updateMany).toHaveBeenCalled();
   });
 
-  it("allows a MANAGER (brand team member) to mark, stamping THEIR user id", async () => {
+  it("allows a MANAGER (brand team member) to mark, stamping the BRAND actor", async () => {
     authedManager();
     const res = await POST(req("POST"), params());
     expect(res.status).toBe(200);
@@ -344,8 +360,9 @@ describe("POST /api/brand/posts/[id]/irrelevant — roles", () => {
       where: { brandId_creatorId: { brandId: BRAND_ID, creatorId: CREATOR_ID } },
       select: { id: true },
     });
-    // …and markedIrrelevantBy records the ACTING user (the manager), not the org.
+    // …and markedIrrelevantBy records the BRAND actor (who can undo: only
+    // the brand), regardless of which team member clicked.
     const arg = mocks.prisma.platformPost.updateMany.mock.calls[0][0];
-    expect(arg.data.markedIrrelevantBy).toBe("mgr-user");
+    expect(arg.data.markedIrrelevantBy).toBe("BRAND");
   });
 });

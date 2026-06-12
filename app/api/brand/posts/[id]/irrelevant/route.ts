@@ -8,16 +8,21 @@
  * finances/pay cycles, CPM math). It is STRONGER than the sibling /match +
  * /exclude toggles, which only flip `excludeFromEarnings` (pay-only).
  *
- * Writes `PlatformPost.markedIrrelevantAt` (+ `markedIrrelevantBy` = the acting
- * brand-side userId); null = relevant. Like the siblings, the flag is applied
- * to EVERY linked PlatformPost in the post's cross-platform UnifiedVideo group
- * so the whole video is consistently in/out. The flag does NOT unmatch the
- * group — existing UnifiedVideo links are untouched (flag ≠ unmatch).
+ * Writes `PlatformPost.markedIrrelevantAt` (+ `markedIrrelevantBy: "BRAND"` —
+ * the actor stamp; legacy rows may carry the old acting-userId stamp, treated
+ * as BRAND everywhere); null = relevant. Like the siblings, the flag is
+ * applied to EVERY linked PlatformPost in the post's cross-platform
+ * UnifiedVideo group so the whole video is consistently in/out. The flag does
+ * NOT unmatch the group — existing UnifiedVideo links are untouched (flag ≠
+ * unmatch).
  *
  * Creator-side split (documented decision): the creator KEEPS the post in
  * their own video lists / dashboards, but it earns $0 there too — creator
  * earnings derive from the same posts the brand pays for, so money the brand
- * will never pay must not show on the creator's finances either.
+ * will never pay must not show on the creator's finances either. Creators can
+ * mark/clear their OWN flags via PATCH /api/posts/[id]/irrelevant, but only
+ * the brand may clear a BRAND mark — DELETE here clears ANY mark (including a
+ * creator's: re-including a video is the brand's prerogative).
  *
  * Both verbs are IDEMPOTENT: re-POSTing an already-flagged group is a no-op
  * (the ORIGINAL markedIrrelevantAt/By are preserved — the audit trail keeps
@@ -34,6 +39,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+import { IRRELEVANT_BY_BRAND } from "@/lib/marked-irrelevant";
 import { guardBrandPost } from "../../_guard";
 import { updateGroupUnderLock } from "../../_group-lock";
 
@@ -117,7 +123,7 @@ export async function POST(_req: NextRequest, { params }: Params) {
         where: { id: { in: memberIds }, markedIrrelevantAt: null },
         data: {
           markedIrrelevantAt: new Date(),
-          markedIrrelevantBy: resolved.userId,
+          markedIrrelevantBy: IRRELEVANT_BY_BRAND,
         },
       }),
   );

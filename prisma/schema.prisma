@@ -820,15 +820,20 @@ model PlatformPost {
   viewsFrozen         Boolean  @default(false)
   excludeFromEarnings Boolean  @default(false) // true = not counted in earnings
 
-  // "Mark Irrelevant" — the brand-side lens that disowns a post entirely:
-  // excluded from payouts AND every brand statistic (top videos, top creators,
-  // views/videos counts, dashboard hero, trends, donuts, cadence, finances,
-  // CPM math). STRONGER than excludeFromEarnings, which only zeroes pay.
+  // "Mark Irrelevant" — the lens that disowns a post entirely: excluded from
+  // payouts AND every brand statistic (top videos, top creators, views/videos
+  // counts, dashboard hero, trends, donuts, cadence, finances, CPM math).
+  // STRONGER than excludeFromEarnings, which only zeroes pay.
   // A PlatformPost is already brand-scoped (connectedAccount.campaign.brandId),
   // so a column here can never leak across brands. null = relevant.
-  // Set/cleared by POST/DELETE /api/brand/posts/[id]/irrelevant.
+  // Set/cleared by POST/DELETE /api/brand/posts/[id]/irrelevant (brand) and
+  // PATCH /api/posts/[id]/irrelevant (the owning creator).
   markedIrrelevantAt DateTime?
-  markedIrrelevantBy String? // brand-side userId who flagged it
+  // Who set the CURRENT mark: "BRAND" | "CREATOR". Legacy rows may carry the
+  // acting brand-side userId, and null with a non-null markedIrrelevantAt is
+  // a legacy brand mark — anything other than "CREATOR" is treated as BRAND
+  // (money safety: a creator can only undo their OWN marks).
+  markedIrrelevantBy String?
 
   // Pay rate snapshot — copied from the linked campaign at sync time.
   // Locks each video to the rate active when it was first synced;

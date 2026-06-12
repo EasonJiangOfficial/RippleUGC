@@ -1,0 +1,140 @@
+/**
+ * PATCH /api/posts/[id]/irrelevant — the OWNING CREATOR marks one of their
+ * own videos irrelevant, or undoes their own mark.
+ *
+ * Body (zod): { irrelevant: boolean }
+ *
+ * The creator twin of POST/DELETE /api/brand/posts/[id]/irrelevant — same
+ * column (PlatformPost.markedIrrelevantAt), same group propagation (the flag
+ * lands on EVERY linked PlatformPost in the post's cross-platform
+ * UnifiedVideo group, flag != unmatch), same idempotency (re-marking an
+ * already-marked group is a no-op that preserves the original stamp). The
+ * locked, race-safe membership re-resolution lives in ../_group-lock.ts,
+ * scoped to the CREATOR'S OWN posts (the brand helper scopes to a campaign).
+ *
+ * Actor stamping + MONEY SAFETY (the asymmetry that matters):
+ *  - Setting writes markedIrrelevantBy: "CREATOR".
+ *  - Clearing is allowed ONLY when the current mark is the creator's own
+ *    (markedIrrelevantBy === "CREATOR"). A BRAND mark — or a legacy mark
+ *    (null / an old brand-side userId) — returns 403: a creator must never
+ *    be able to un-disown a video the brand disowned (that would silently
+ *    put money back into payouts the brand removed). The in-transaction
+ *    sweep re-applies the same filter as defense in depth.
+ *  - The brand may clear ANY mark, including a creator's (re-including a
+ *    video is the brand's prerogative) — that stays on the brand route.
+ *
+ * Auth: requireSession + ownership (post.connectedAccount.userId must be the
+ * acting user; 404 otherwise — never reveal whether a foreign id exists).
+ * Mutations during a read-only impersonation session are blocked in
+ * middleware like every other non-GET.
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { requireSession } from "@/lib/session";
+import { prisma } from "@/lib/prisma";
+import {
+  IRRELEVANT_BY_BRAND,
+  IRRELEVANT_BY_CREATOR,
+  markedIrrelevantActor,
+} from "@/lib/marked-irrelevant";
+import { updateCreatorGroupUnderLock } from "../../_group-lock";
+
+const schema = z.object({
+  irrelevant: z.boolean(),
+});
+
+type Params = { params: Promise<{ id: string }> };
+
+export async function PATCH(req: NextRequest, { params }: Params) {
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
+  const { id: postId } = await params;
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
+
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "Provide irrelevant: true or false" },
+      { status: 400 },
+    );
+  }
+
+  const post = await prisma.platformPost.findUnique({
+    where: { id: postId },
+    select: {
+      id: true,
+      markedIrrelevantAt: true,
+      markedIrrelevantBy: true,
+      connectedAccount: { select: { userId: true } },
+    },
+  });
+  if (!post || post.connectedAccount.userId !== userId) {
+    return NextResponse.json({ error: "Post not found" }, { status: 404 });
+  }
+
+  if (parsed.data.irrelevant) {
+    // Only stamp rows that are still relevant — an already-marked row keeps
+    // its ORIGINAL markedIrrelevantAt/By (idempotent re-mark; in particular a
+    // creator can never overwrite a BRAND stamp with their own). Membership
+    // is re-resolved UNDER LOCKS (see ../_group-lock.ts) so a link committed
+    // after this pre-read still gets flagged.
+    const result = await updateCreatorGroupUnderLock(
+      postId,
+      userId!,
+      (tx, memberIds) =>
+        tx.platformPost.updateMany({
+          where: { id: { in: memberIds }, markedIrrelevantAt: null },
+          data: {
+            markedIrrelevantAt: new Date(),
+            markedIrrelevantBy: IRRELEVANT_BY_CREATOR,
+          },
+        }),
+    );
+    return NextResponse.json({
+      success: true,
+      markedIrrelevant: true,
+      updatedRows: result.count,
+    });
+  }
+
+  // Clearing: ONLY the creator's own marks. A brand mark (or a legacy mark —
+  // null / an old brand-side userId) fails closed with a clear message.
+  if (
+    post.markedIrrelevantAt != null &&
+    markedIrrelevantActor(post) === IRRELEVANT_BY_BRAND
+  ) {
+    return NextResponse.json(
+      { error: "Your brand marked this video; ask them to undo it." },
+      { status: 403 },
+    );
+  }
+
+  // Clearing an already-clear group is a no-op (idempotent undo). The sweep
+  // re-applies the CREATOR-mark filter under the locks — even if a brand mark
+  // lands between the pre-check and the transaction, it is never cleared.
+  const result = await updateCreatorGroupUnderLock(
+    postId,
+    userId!,
+    (tx, memberIds) =>
+      tx.platformPost.updateMany({
+        where: {
+          id: { in: memberIds },
+          markedIrrelevantBy: IRRELEVANT_BY_CREATOR,
+        },
+        data: { markedIrrelevantAt: null, markedIrrelevantBy: null },
+      }),
+  );
+
+  return NextResponse.json({
+    success: true,
+    markedIrrelevant: false,
+    updatedRows: result.count,
+  });
+}
