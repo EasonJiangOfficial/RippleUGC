@@ -168,7 +168,10 @@ export default function CreatorShareSection({
         eyebrow="Creator share"
         title="Who drives your numbers"
       />
-      <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      {/* items-stretch (the grid default): every card in a row grows to the
+          tallest one, so varying legend lengths can't leave ragged heights.
+          Cards still size to CONTENT (the tallest legend is never clipped). */}
+      <div className="grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <CreatorShareCard
           title="Videos all time"
           icon={Clapperboard}

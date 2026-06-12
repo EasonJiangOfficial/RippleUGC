@@ -2,7 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
-import { createPayCycle } from "@/lib/pay-cycle-service";
+import {
+  createPayCycle,
+  ensureBrandPayCycles,
+} from "@/lib/pay-cycle-service";
 import {
   CUSTOM_CYCLE_MAX_DAYS,
   customCycleTooLong,
@@ -97,6 +100,32 @@ export async function GET(req: NextRequest) {
   const brandId = brand.brandId;
 
   const campaignId = req.nextUrl.searchParams.get("campaignId");
+
+  // Pay cycles are AUTOMATIC by default (owner directive): lazily default
+  // the brand's program campaign to MONTHLY anchored on the 1st and mint
+  // the cycle covering "now" before listing, so the payments page (and the
+  // per-creator video gallery the roster scopes to a cycle) always has one.
+  // Only on UNFILTERED GETs (the payments page's primary load): the mint
+  // targets the PROGRAM campaign, so running it under a ?campaignId filter
+  // for a different campaign could write defaults yet still return an empty
+  // filtered list (Bugbot, PR #342 round 2).
+  // COMMUNITY orgs are metrics-only: the same guard the POST applies must
+  // gate the mint here, or a community's GET would write cadence defaults
+  // and create cycles. They still get the (empty) list.
+  // Fail-soft: a minting hiccup must not blank the whole payments page.
+  if (!campaignId) {
+    const communityBlocked = await blockIfCommunityOrg(userId!);
+    if (!communityBlocked) {
+      try {
+        await ensureBrandPayCycles(userId!);
+      } catch (err) {
+        console.error(
+          `[pay-cycles] ensureBrandPayCycles failed for brand ${userId}:`,
+          err,
+        );
+      }
+    }
+  }
 
   const payCycles = await prisma.payCycle.findMany({
     where: {

@@ -65,6 +65,14 @@ const PAYPAL_OAUTH_ENABLED =
 
 const DEBOUNCE_MS = 3000;
 
+/**
+ * Payout integrations are not live yet (owner: "grey out the wise and
+ * paypal payouts thing, it doesnt work yet"). While false, the card renders
+ * greyed out with a Coming soon badge, makes NO integration fetches, and
+ * every control is inert. Flip to true when payouts ship.
+ */
+const PAYOUT_INTEGRATIONS_ENABLED = false;
+
 // ─── Main Component ─────────────────────────────────────────────────────────
 
 export function PaymentIntegrationsCard() {
@@ -120,6 +128,12 @@ export function PaymentIntegrationsCard() {
   }, [toast]);
 
   useEffect(() => {
+    // Coming-soon gate: no point loading connection status for a surface
+    // the brand cannot use yet.
+    if (!PAYOUT_INTEGRATIONS_ENABLED) {
+      setIsLoading(false);
+      return;
+    }
     loadIntegrations().finally(() => setIsLoading(false));
   }, [loadIntegrations]);
 
@@ -183,6 +197,55 @@ export function PaymentIntegrationsCard() {
     },
     [toast],
   );
+
+  if (!PAYOUT_INTEGRATIONS_ENABLED) {
+    return (
+      <GlassCard>
+        <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+          <Link2 className="h-5 w-5 text-violet-500 dark:text-violet-400" />
+          <h2 className="text-base font-semibold text-themed">
+            Payment Integrations
+          </h2>
+          <Badge variant="glass">Coming soon</Badge>
+        </div>
+        {/* Greyed-out, fully inert preview of the providers — visible so
+            brands know automated payouts are on the way, but nothing here
+            is clickable and no integration calls are made. */}
+        <div
+          aria-disabled
+          className="pointer-events-none select-none opacity-50"
+        >
+          <p className="text-sm text-themed-muted mb-5">
+            Connect your payout provider accounts to send creator payments
+            directly from the app. Credentials are encrypted at rest.
+          </p>
+          <div className="space-y-3">
+            {(
+              [
+                ["PayPal", CreditCard],
+                ["Wise", ArrowRightLeft],
+              ] as const
+            ).map(([name, Icon]) => (
+              <div
+                key={name}
+                className="flex items-center gap-3 rounded-xl border border-themed px-4 py-3"
+              >
+                <Icon className="h-5 w-5 text-themed-dim shrink-0" />
+                <p className="text-sm font-medium text-themed">{name}</p>
+                <span className="ml-auto text-xs text-themed-dim">
+                  Not available yet
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+        <p className="mt-4 text-xs text-themed-dim">
+          Automated PayPal and Wise payouts are not live yet. Until then,
+          record payouts manually from the pay cycle drilldown.
+        </p>
+      </GlassCard>
+    );
+  }
 
   return (
     <>

@@ -342,12 +342,16 @@ describe("PaymentsCreatorRoster — rows", () => {
     ).toBeInTheDocument();
   });
 
-  it("renders nothing without cycles and an empty state without creators", async () => {
+  it("explains what unlocks the roster without cycles; empty state without creators", async () => {
+    // Vanishing entirely hid the whole per-creator videos/matching surface
+    // with no explanation (user report) — the card must render with a
+    // pointer to creating a cycle / setting a pay frequency, and NO fetch.
     const { fetchMock } = installFetch();
-    const { container, unmount } = render(
-      <PaymentsCreatorRoster cycles={[]} />,
-    );
-    expect(container.firstChild).toBeNull();
+    const { unmount } = render(<PaymentsCreatorRoster cycles={[]} />);
+    expect(screen.getByText(/no pay cycles yet/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/created automatically/i),
+    ).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
     unmount();
 
