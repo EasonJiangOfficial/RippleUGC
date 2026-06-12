@@ -16,8 +16,11 @@
  *
  * Auth/scoping (no IDOR): requireBrandSession + the creator must be a
  * BrandMembership member of the caller's brand, and we only ever read
- * PlatformPost rows on accounts that belong to BOTH this creator AND this
- * brand's single campaign. We never read another brand's or creator's data.
+ * PlatformPost rows on this creator's MEMBER-VISIBLE accounts (this brand's
+ * campaign + the member's personal/no-campaign accounts — the same lens as
+ * the Videos ledger; see lib/brand/member-visibility.ts). Another brand's
+ * campaign accounts can never match the scope (#244), so we never read
+ * another brand's or creator's data.
  *
  * Timezone: all bucketing + range boundaries are UTC (see lib/brand/creator-
  * cadence.ts), matching the rest of the creator-detail API.
@@ -38,6 +41,7 @@ import {
   isValidDayKey,
   type CadencePost,
 } from "@/lib/brand/creator-cadence";
+import { memberVisibleAccountWhere } from "@/lib/brand/member-visibility";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -118,12 +122,17 @@ export async function GET(req: NextRequest, { params }: Params) {
       : calendarStart;
   const fetchTo = calendarEnd;
 
-  // Only posts on accounts that belong to THIS creator AND THIS brand's
-  // campaign — the no-IDOR scope (identical to the videos breakdown route).
-  // Bound BOTH ends so the DB uses both index bounds (no unbounded scan).
+  // Only posts on this creator's MEMBER-VISIBLE accounts — this brand's
+  // campaign plus the member's personal/no-campaign accounts, another
+  // brand's campaign accounts structurally excluded (the same lens as the
+  // Videos ledger and the page's metrics route; previously campaign-only,
+  // which left the cadence calendar empty for members whose accounts live
+  // on their personal campaign). Bound BOTH ends so the DB uses both index
+  // bounds (no unbounded scan).
+  const visibleAccountWhere = memberVisibleAccountWhere(creatorId, campaign.id);
   const rows = await prisma.platformPost.findMany({
     where: {
-      connectedAccount: { userId: creatorId, campaignId: campaign.id },
+      connectedAccount: visibleAccountWhere,
       postedAt: { gte: fetchFrom, lte: fetchTo },
       // "Mark Irrelevant" (brand lens): disowned posts drop out of the
       // brand's cadence calendar + date-filtered video list.
@@ -171,8 +180,8 @@ export async function GET(req: NextRequest, { params }: Params) {
     const seenIds = new Set(rows.map((r) => r.id));
     const siblings = await prisma.platformPost.findMany({
       where: {
-        // Same no-IDOR scope — only this creator + this brand's campaign.
-        connectedAccount: { userId: creatorId, campaignId: campaign.id },
+        // Same no-IDOR member-visible scope as the window query above.
+        connectedAccount: visibleAccountWhere,
         unifiedVideoLink: { unifiedVideoId: { in: inWindowUnifiedIds } },
         // Same brand-lens filter as the main window query (the irrelevant
         // flag propagates group-wide, so consistent here by construction).

@@ -1,10 +1,11 @@
 /**
  * Tests for GET /api/brand/creators/[id].
- * Validates membership gating, the canonical brand lens (ALL synced
- * PlatformPosts on connected campaign accounts — not just Ripple-published
- * ScheduledPosts — with marked-irrelevant excluded), cross-platform video
- * de-dup, time-series shape (90 days / 12 months), platform totals, and
- * topVideos sort order.
+ * Validates membership gating, the MEMBER-VISIBLE brand lens (ALL synced
+ * PlatformPosts on this brand's campaign accounts PLUS the member's
+ * personal/no-campaign accounts — not just Ripple-published ScheduledPosts —
+ * with another brand's accounts structurally excluded and marked-irrelevant
+ * dropped), cross-platform video de-dup, time-series shape (90 days / 12
+ * months), platform totals, and topVideos sort order.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -278,7 +279,7 @@ describe("GET /api/brand/creators/[id]", () => {
     expect(mocks.prisma.scheduledPost.findMany).not.toHaveBeenCalled();
   });
 
-  it("pins the canonical brand lens: campaign scope + connected accounts + irrelevant excluded", async () => {
+  it("pins the MEMBER-VISIBLE brand lens: campaign + personal accounts, other brands structurally excluded, irrelevant dropped", async () => {
     seedBrand();
     mocks.prisma.brandMembership.findUnique.mockResolvedValue({
       brandId: "brand-1",
@@ -290,21 +291,76 @@ describe("GET /api/brand/creators/[id]", () => {
 
     await GET(req(), params("creator-A"));
 
-    // Cross-brand isolation rides on campaignId (another brand's accounts
-    // live on a different campaign); marked-irrelevant posts drop out of
-    // every stat; disconnected accounts stop counting.
+    // The SAME lens as the Videos ledger: posts on THIS brand's campaign
+    // accounts PLUS the member's personal-campaign (brandId null) /
+    // no-campaign accounts. An account on ANOTHER brand's campaign
+    // (campaign.brandId set, campaignId != camp-1) can never match any
+    // clause — structural cross-brand exclusion (#244). Marked-irrelevant
+    // posts drop out of every stat; disconnected accounts stop counting.
+    const visibleWhere = {
+      userId: "creator-A",
+      disconnectedAt: null,
+      OR: [
+        { campaignId: "camp-1" },
+        { campaignId: null },
+        { campaign: { brandId: null } },
+      ],
+    };
     expect(mocks.prisma.platformPost.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
-          connectedAccount: {
-            userId: "creator-A",
-            campaignId: "camp-1",
-            disconnectedAt: null,
-          },
+          connectedAccount: visibleWhere,
           markedIrrelevantAt: null,
         },
       }),
     );
+    // The header's connected-accounts block uses the same visibility rule —
+    // another brand's account must not even reveal its existence.
+    expect(mocks.prisma.connectedAccount.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: visibleWhere }),
+    );
+  });
+
+  it("counts posts on the member's PERSONAL accounts so the charts populate (member visibility)", async () => {
+    // The owner-reported bug: a member whose connected accounts sit on their
+    // PERSONAL campaign (not the brand's) showed videos in the ledger but
+    // EMPTY hero numbers and charts — the old stats scope was campaign-only.
+    // The route now reads ONE member-visible query; these rows stand in for
+    // personal-account posts (no ScheduledPost/PostTarget linkage at all).
+    seedBrand();
+    mocks.prisma.brandMembership.findUnique.mockResolvedValue({
+      brandId: "brand-1",
+      creatorId: "creator-A",
+      joinedAt: new Date(),
+      creator: { id: "creator-A", name: "A", email: "a@x", image: null },
+    });
+    seedBaseline();
+    const now = new Date();
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      {
+        id: "pp-personal",
+        platform: "TIKTOK",
+        viewCount: 4000,
+        mediaUrl: null,
+        postedAt: now,
+        unifiedVideoLink: null,
+      },
+    ]);
+
+    const res = await GET(req(), params("creator-A"));
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body.creator.videoCount).toBe(1);
+    expect(body.creator.totalViews).toBe(4000);
+    expect(body.viewsPerPlatform.tiktok).toBe(4000);
+    // The views-over-time chart gets the post too (posted today).
+    const overTimeSum = body.viewsOverTime.reduce(
+      (acc: number, e: { views: number }) => acc + e.views,
+      0,
+    );
+    expect(overTimeSum).toBe(4000);
+    expect(body.topVideos).toHaveLength(1);
   });
 
   it("de-dupes a cross-platform group to ONE video while views stay total reach", async () => {

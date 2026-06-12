@@ -2,9 +2,10 @@
 
 /**
  * "Videos" — the brand creator-detail page's combined video card: the
- * per-video ledger table (primary view) plus the cross-platform Video
- * Matching segment, passed in by the page as `matchingSlot` and rendered
- * inside the SAME card (the owner asked for the two stacked cards to be one).
+ * per-video ledger table (primary view) plus the full inline matching
+ * library, passed in by the page as `matchingSlot` and rendered inside the
+ * SAME card (the owner asked for one coherent Videos surface — no separate
+ * Video Matching card or slideout).
  *
  * Lists EVERY video the MEMBER-VISIBILITY rule covers, newest first with
  * show-more paging:
@@ -180,7 +181,7 @@ function VideosCardHeader() {
 }
 
 /**
- * The Video Matching segment's seat inside the combined card: a top-bordered
+ * The matching library's seat inside the combined card: a top-bordered
  * footer strip under whatever the body renders (table, empty state, even the
  * loading spinner) so matching stays reachable in every state.
  */
@@ -214,10 +215,11 @@ export function CreatorVideoBreakdown({
    */
   onChanged?: () => void;
   /**
-   * The Video Matching segment (BrandVideoMatchingSection), rendered inside
-   * THIS card as a footer strip — one combined "Videos" card instead of two
-   * stacked ones. The page keeps wiring both sides to the same matchVersion,
-   * so the table ↔ panel cross-refresh contract is unchanged.
+   * The inline matching library (BrandMatchingLibrary — the full shared
+   * ManualMatchPanel, brand endpoint family), rendered inside THIS card as a
+   * footer strip — one combined "Videos" surface instead of two stacked
+   * cards. The page wires both sides to the same matchVersion, so the
+   * table ↔ library cross-refresh contract holds in both directions.
    */
   matchingSlot?: ReactNode;
 }) {

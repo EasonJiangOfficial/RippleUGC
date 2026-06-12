@@ -32,7 +32,7 @@ import {
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { CreatorCadenceSection } from "@/components/charts/CreatorCadenceSection";
-import { BrandVideoMatchingSection } from "@/components/brand/BrandVideoMatchingSection";
+import { BrandMatchingLibrary } from "@/components/brand/BrandVideoMatchingSection";
 import { CreatorVideoBreakdown } from "@/components/brand/CreatorVideoBreakdown";
 import { CreatorPayoutInfoCard } from "@/components/brand/CreatorPayoutInfoCard";
 import { CreatorPaymentCustomizeCard } from "@/components/brand/CreatorPaymentCustomizeCard";
@@ -191,12 +191,13 @@ export default function BrandCreatorDetailPage({
   const toast = useToast();
   const [data, setData] = useState<CreatorResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  // Bumped after every match/unmatch in the Video Matching segment AND every
-  // Mark Irrelevant / Undo (panel cards or the ledger table — both live in
-  // the combined Videos card) — remounts the keyed cadence section, silently
-  // refreshes the ledger (via its refreshToken prop, preserving optimistic
-  // state), and silently refetches the page's own GET (hero totals + charts)
-  // below, which excludes flagged posts server-side.
+  // Bumped after every match/unmatch in the inline matching library AND every
+  // Mark Irrelevant / Undo / pay override (library cards or the ledger table —
+  // both live in the combined Videos card) — remounts the keyed cadence
+  // section, silently refreshes the ledger AND the library (via their
+  // refreshToken props, preserving optimistic state), and silently refetches
+  // the page's own GET (hero totals + charts) below, which excludes flagged
+  // posts server-side.
   const [matchVersion, setMatchVersion] = useState(0);
 
   // `silent` skips the loading flip so a refetch never collapses the mounted
@@ -331,12 +332,13 @@ export default function BrandCreatorDetailPage({
       <CreatorPaymentCustomizeCard creatorId={creatorId} />
 
       {/* Videos — ONE combined card: the per-video ledger (canonical pay +
-          match/unmatch/irrelevant controls) with the cross-platform Video
-          Matching segment rendered inside it as `matchingSlot` (the owner
-          asked for the two stacked cards to be the same thing).
-          refreshToken (NOT a remount key — a remount would wipe the table's
-          optimistic irrelevant state) makes the ledger silently refetch when
-          the matching panel changes grouping (group membership drives
+          match/unmatch/irrelevant controls) with the FULL inline matching
+          library rendered inside it as `matchingSlot` (no more separate
+          "Video Matching" summary card + Manage Matching slideout — the
+          owner asked for the Videos section to BE the gallery).
+          refreshToken (NOT a remount key — a remount would wipe optimistic
+          state) makes BOTH the ledger and the library silently refetch when
+          the other side changes grouping (group membership drives
           best-platform pay). Both sides bump the SAME matchVersion so the
           hero totals, charts and cadence refetch too — the irrelevant flag
           drops the post from every brand statistic, not just the table. */}
@@ -346,8 +348,9 @@ export default function BrandCreatorDetailPage({
         refreshToken={matchVersion}
         onChanged={() => setMatchVersion((v) => v + 1)}
         matchingSlot={
-          <BrandVideoMatchingSection
+          <BrandMatchingLibrary
             creatorId={creatorId}
+            refreshToken={matchVersion}
             onChanged={() => setMatchVersion((v) => v + 1)}
           />
         }
