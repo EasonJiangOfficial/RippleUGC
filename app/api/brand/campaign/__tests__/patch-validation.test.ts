@@ -13,7 +13,7 @@ import { NextRequest } from "next/server";
 import { Prisma } from "@prisma/client";
 
 const mocks = vi.hoisted(() => ({
-  requireSession: vi.fn(),
+  requireBrandSession: vi.fn(),
   getOrCreateBrandCampaign: vi.fn(),
   prisma: {
     user: { findUnique: vi.fn() },
@@ -31,8 +31,8 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("@/lib/session", () => ({
-  requireSession: () => mocks.requireSession(),
+vi.mock("@/lib/brand-auth", () => ({
+  requireBrandSession: () => mocks.requireBrandSession(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("@/lib/brand-campaign", () => ({
@@ -76,7 +76,12 @@ const CAMPAIGN = {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.requireSession.mockResolvedValue({ userId: BRAND_ID, error: null });
+  mocks.requireBrandSession.mockResolvedValue({
+    userId: BRAND_ID,
+    brandId: BRAND_ID,
+    teamRole: "OWNER",
+    error: null,
+  });
   mocks.prisma.user.findUnique.mockResolvedValue({
     role: "BRAND",
     orgType: "BRAND",

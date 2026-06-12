@@ -7,7 +7,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { requireSession } from "@/lib/session";
+import { requireBrandOwner } from "@/lib/brand-auth";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 
@@ -16,25 +16,16 @@ const bodySchema = z.object({
 });
 
 export async function DELETE(req: NextRequest) {
-  const { userId, error } = await requireSession();
-  if (error) return error;
+  // OWNER-ONLY: this permanently deletes the entire brand org (cascades to
+  // campaigns, pay cycles, payments, team seats). A team MANAGER must never
+  // be able to destroy the org — gate on the resolved teamRole (403).
+  const brand = await requireBrandOwner();
+  if (brand.error) return brand.error;
 
   // GUARDRAIL: account deletion is blocked while an admin is logged in as
   // this account (admin act-as) — see lib/admin/impersonation.ts.
   const guarded = await guardAdminImpersonation();
   if (guarded) return guarded;
-
-  const user = await prisma.user.findUnique({
-    where: { id: userId! },
-    select: { role: true },
-  });
-
-  if (!user || user.role !== "BRAND") {
-    return NextResponse.json(
-      { error: "Access denied. Brand account required." },
-      { status: 403 },
-    );
-  }
 
   let body: unknown;
   try {
@@ -51,7 +42,7 @@ export async function DELETE(req: NextRequest) {
     );
   }
 
-  await prisma.user.delete({ where: { id: userId! } });
+  await prisma.user.delete({ where: { id: brand.brandId } });
 
   return NextResponse.json({ success: true });
 }

@@ -73,6 +73,12 @@ vi.mock("@/lib/prisma", () => {
     payment: {
       aggregate: vi.fn(async () => ({ _sum: { amount: 0 } })),
     },
+    // requireBrandSession resolves non-BRAND-role callers through their
+    // BrandTeamMember rows — no seats exist in this flow, so a CREATOR
+    // session resolves to no org (403).
+    brandTeamMember: {
+      findMany: vi.fn(async () => []),
+    },
   };
   // updateMany for creator-copy propagation — attach after object built so it
   // can reference `prisma.campaign` indirectly via the closure over `store`.

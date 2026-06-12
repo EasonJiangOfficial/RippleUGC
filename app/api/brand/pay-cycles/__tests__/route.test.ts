@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
     user: { findUnique: vi.fn() },
     payCycle: { findMany: vi.fn() },
     payment: { findMany: vi.fn() },
+    // Team-member resolution path of requireBrandSession (non-BRAND roles).
+    brandTeamMember: { findMany: vi.fn() },
   },
   getServerSession: vi.fn(),
 }));
@@ -41,18 +43,42 @@ function seedBrand(brandId = "brand-1") {
   mocks.prisma.user.findUnique.mockResolvedValue({ role: "BRAND" });
 }
 
+/** A non-BRAND-role caller holding a MANAGER seat on the brand's team. */
+function seedManager(userId = "coach-1", brandId = "brand-1") {
+  mocks.getServerSession.mockResolvedValue({
+    user: { id: userId, role: "CREATOR" },
+  });
+  mocks.prisma.brandTeamMember.findMany.mockResolvedValue([
+    { brandId, role: "MANAGER", brand: { orgType: "BRAND" } },
+  ]);
+}
+
 describe("GET /api/brand/pay-cycles enrichment", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.prisma.brandTeamMember.findMany.mockResolvedValue([]);
   });
 
-  it("returns 403 for non-brand users", async () => {
+  it("returns 403 for non-brand users (no team seat)", async () => {
     mocks.getServerSession.mockResolvedValue({
       user: { id: "u1", role: "CREATOR" },
     });
     mocks.prisma.user.findUnique.mockResolvedValue({ role: "CREATOR" });
     const res = await GET(req());
     expect(res.status).toBe(403);
+  });
+
+  it("a team MANAGER can GET, scoped to the BRAND's id (not their own userId)", async () => {
+    seedManager("coach-1", "brand-1");
+    mocks.prisma.payCycle.findMany.mockResolvedValue([]);
+    mocks.prisma.payment.findMany.mockResolvedValue([]);
+
+    const res = await GET(req());
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual([]);
+
+    const where = mocks.prisma.payCycle.findMany.mock.calls[0][0].where;
+    expect(where.brandId).toBe("brand-1");
   });
 
   it("attaches payoutStatus per entry and computes totalOwed excluding settled payouts", async () => {

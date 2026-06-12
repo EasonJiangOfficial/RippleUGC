@@ -1,0 +1,132 @@
+/**
+ * Tests for GET/PATCH /api/brand/settings — team-aware brand auth.
+ *
+ * GET is readable by ANY team member (owner or manager) and always returns
+ * the BRAND org row resolved by requireBrandSession — never the caller's own
+ * user row (a coach's personal row is not the brand). PATCH is OWNER-ONLY:
+ * the fields are the brand's identity (name, slug, colors, website), so a
+ * MANAGER gets 403 via requireBrandOwner.
+ *
+ * Auth runs through the REAL lib/brand-auth (getServerSession + the
+ * BrandTeamMember resolution are mocked underneath) so the owner/manager
+ * semantics are genuinely exercised.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+const mocks = vi.hoisted(() => ({
+  prisma: {
+    user: { findUnique: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
+    brandTeamMember: { findMany: vi.fn() },
+  },
+  getServerSession: vi.fn(),
+}));
+
+vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
+vi.mock("next-auth", () => ({ getServerSession: mocks.getServerSession }));
+vi.mock("@/lib/auth", () => ({ authOptions: { providers: [] } }));
+
+import { GET, PATCH } from "@/app/api/brand/settings/route";
+
+const BRAND_PROFILE = {
+  id: "brand-1",
+  name: "Axle Owner",
+  email: "owner@axle.com",
+  brandName: "Axle",
+  brandLogo: null,
+  brandWebsite: null,
+  brandColors: { primary: "#111111", secondary: "#222222" },
+  brandSlug: "axle",
+};
+
+function patchReq(body: unknown): NextRequest {
+  return new NextRequest("http://localhost/api/brand/settings", {
+    method: "PATCH",
+    body: JSON.stringify(body),
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function seedOwner() {
+  mocks.getServerSession.mockResolvedValue({
+    user: { id: "brand-1", role: "BRAND" },
+  });
+}
+
+/** A non-BRAND-role caller holding a MANAGER seat on brand-1's team. */
+function seedManager() {
+  mocks.getServerSession.mockResolvedValue({
+    user: { id: "coach-1", role: "CREATOR" },
+  });
+  mocks.prisma.brandTeamMember.findMany.mockResolvedValue([
+    { brandId: "brand-1", role: "MANAGER", brand: { orgType: "BRAND" } },
+  ]);
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.prisma.brandTeamMember.findMany.mockResolvedValue([]);
+  mocks.prisma.user.findUnique.mockResolvedValue(BRAND_PROFILE);
+  mocks.prisma.user.findFirst.mockResolvedValue(null);
+  mocks.prisma.user.update.mockResolvedValue(BRAND_PROFILE);
+});
+
+describe("GET /api/brand/settings", () => {
+  it("returns the brand profile for the owner", async () => {
+    seedOwner();
+    const res = await GET();
+    expect(res.status).toBe(200);
+    expect((await res.json()).brandName).toBe("Axle");
+  });
+
+  it("a team MANAGER can GET, with the profile read from the BRAND's row (not their own userId)", async () => {
+    seedManager();
+    const res = await GET();
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.brandName).toBe("Axle");
+    // The profile row is the BRAND org, never the coach's personal row.
+    expect(mocks.prisma.user.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "brand-1" } }),
+    );
+  });
+
+  it("returns 403 for a user with no brand role and no team seat", async () => {
+    mocks.getServerSession.mockResolvedValue({
+      user: { id: "u1", role: "CREATOR" },
+    });
+    const res = await GET();
+    expect(res.status).toBe(403);
+  });
+});
+
+describe("PATCH /api/brand/settings — OWNER-ONLY (brand identity)", () => {
+  it("the owner can update brand identity fields", async () => {
+    seedOwner();
+    const res = await PATCH(patchReq({ brandName: "Axle 2" }));
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "brand-1" },
+        data: expect.objectContaining({ brandName: "Axle 2" }),
+      }),
+    );
+  });
+
+  it("a team MANAGER gets 403 (owner-only) and nothing is written", async () => {
+    seedManager();
+    const res = await PATCH(patchReq({ brandName: "Hijacked" }));
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toMatch(/owner access required/i);
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("returns 403 for a user with no brand role and no team seat", async () => {
+    mocks.getServerSession.mockResolvedValue({
+      user: { id: "u1", role: "CREATOR" },
+    });
+    const res = await PATCH(patchReq({ brandName: "X" }));
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+});

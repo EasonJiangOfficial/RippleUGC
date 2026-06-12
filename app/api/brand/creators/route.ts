@@ -4,7 +4,7 @@
  * aggregated per-creator stats (views, videos, earnings, platforms).
  */
 import { NextRequest, NextResponse } from "next/server";
-import { requireSession } from "@/lib/session";
+import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { toNum } from "@/lib/money";
 import { getOrCreateBrandCampaign } from "@/lib/brand-campaign";
@@ -26,25 +26,18 @@ interface CreatorSummary {
 }
 
 export async function GET(_req: NextRequest) {
-  const { userId, error } = await requireSession();
-  if (error) return error;
+  // READ: any team member (owner OR manager) of the brand may list the
+  // roster. Every query scopes on the resolved brandId — NOT the caller's
+  // userId (a team member's own id matches zero memberships/payments).
+  const brand = await requireBrandSession();
+  if (brand.error) return brand.error;
+  const brandId = brand.brandId;
 
-  const user = await prisma.user.findUnique({
-    where: { id: userId! },
-    select: { role: true },
-  });
-  if (!user || user.role !== "BRAND") {
-    return NextResponse.json(
-      { error: "Access denied. Brand account required." },
-      { status: 403 },
-    );
-  }
-
-  const campaign = await getOrCreateBrandCampaign(userId!);
+  const campaign = await getOrCreateBrandCampaign(brandId);
 
   // Load memberships with creator basic info
   const memberships = await prisma.brandMembership.findMany({
-    where: { brandId: userId! },
+    where: { brandId },
     orderBy: { joinedAt: "desc" },
     include: {
       creator: {
@@ -89,7 +82,7 @@ export async function GET(_req: NextRequest) {
         by: ["creatorId"],
         _sum: { amount: true },
         where: {
-          brandId: userId!,
+          brandId,
           campaignId: campaign.id,
           creatorId: { in: creatorIds },
           status: { in: ["SENT", "CONFIRMED"] },

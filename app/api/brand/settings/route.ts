@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { requireSession } from "@/lib/session";
+import { requireBrandSession, requireBrandOwner } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 
 const brandFields = {
@@ -49,54 +49,49 @@ const patchSchema = z.object({
 
 /**
  * GET /api/brand/settings
- * Return the current brand user's profile settings.
+ * Return the brand org's profile settings.
+ *
+ * READ — any team member (owner OR manager) of the brand may read. The
+ * profile is loaded from the resolved `brandId` (the brand ORG row), never
+ * the caller's own userId: a team member's personal row is not the brand.
  */
 export async function GET() {
-  const { userId, error } = await requireSession();
-  if (error) return error;
+  const brand = await requireBrandSession();
+  if (brand.error) return brand.error;
 
   const user = await prisma.user.findUnique({
-    where: { id: userId! },
-    select: { ...brandFields, role: true },
+    where: { id: brand.brandId },
+    select: brandFields,
   });
 
   if (!user) {
     return NextResponse.json({ error: "User not found" }, { status: 404 });
   }
 
-  if (user.role !== "BRAND") {
-    return NextResponse.json(
-      { error: "Only brand accounts can access brand settings" },
-      { status: 403 },
-    );
-  }
-
-  const { role: _role, ...profile } = user;
-  return NextResponse.json(profile);
+  return NextResponse.json(user);
 }
 
 /**
  * PATCH /api/brand/settings
- * Update the current brand user's profile settings.
+ * Update the brand org's profile settings.
+ *
+ * MUTATE — OWNER-ONLY: these fields ARE the brand's identity (name, slug,
+ * logo URL, colors, website). Team managers operate the program day-to-day
+ * but must not be able to rename or re-skin the org, so this gates on the
+ * resolved teamRole via requireBrandOwner (managers → 403).
  */
 export async function PATCH(req: NextRequest) {
-  const { userId, error } = await requireSession();
-  if (error) return error;
+  const brand = await requireBrandOwner();
+  if (brand.error) return brand.error;
+  const brandId = brand.brandId;
 
   const existing = await prisma.user.findUnique({
-    where: { id: userId! },
-    select: { role: true },
+    where: { id: brandId },
+    select: { id: true },
   });
 
   if (!existing) {
     return NextResponse.json({ error: "User not found" }, { status: 404 });
-  }
-
-  if (existing.role !== "BRAND") {
-    return NextResponse.json(
-      { error: "Only brand accounts can access brand settings" },
-      { status: 403 },
-    );
   }
 
   let body: unknown;
@@ -123,7 +118,7 @@ export async function PATCH(req: NextRequest) {
 
   if (brandSlug !== undefined) {
     const slugTaken = await prisma.user.findFirst({
-      where: { brandSlug, id: { not: userId! } },
+      where: { brandSlug, id: { not: brandId } },
       select: { id: true },
     });
     if (slugTaken) {
@@ -143,7 +138,7 @@ export async function PATCH(req: NextRequest) {
   }
 
   const updated = await prisma.user.update({
-    where: { id: userId! },
+    where: { id: brandId },
     data,
     select: brandFields,
   });

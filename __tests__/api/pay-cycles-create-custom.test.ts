@@ -20,15 +20,15 @@ import { NextRequest } from "next/server";
 
 // ─── Mocks ──────────────────────────────────────────────────────────────────
 
-const requireSessionMock = vi.fn();
+const requireBrandSessionMock = vi.fn();
 const blockIfCommunityOrgMock = vi.fn();
 const userFindUniqueMock = vi.fn();
 const campaignFindUniqueMock = vi.fn();
 const payCycleFindFirstMock = vi.fn();
 const createPayCycleMock = vi.fn();
 
-vi.mock("@/lib/session", () => ({
-  requireSession: () => requireSessionMock(),
+vi.mock("@/lib/brand-auth", () => ({
+  requireBrandSession: () => requireBrandSessionMock(),
 }));
 
 vi.mock("@/lib/community", () => ({
@@ -73,7 +73,12 @@ function customBody(overrides: Record<string, unknown> = {}) {
 beforeEach(() => {
   vi.clearAllMocks();
   // Happy-path defaults; individual tests override as needed.
-  requireSessionMock.mockResolvedValue({ userId: "brand-1", error: null });
+  requireBrandSessionMock.mockResolvedValue({
+    userId: "brand-1",
+    brandId: "brand-1",
+    teamRole: "OWNER",
+    error: null,
+  });
   blockIfCommunityOrgMock.mockResolvedValue(null);
   userFindUniqueMock.mockResolvedValue({ role: "BRAND" });
   campaignFindUniqueMock.mockResolvedValue({ brandId: "brand-1" });
@@ -197,11 +202,31 @@ describe("POST /api/brand/pay-cycles — CUSTOM cycles", () => {
     expect(createPayCycleMock).not.toHaveBeenCalled();
   });
 
-  it("returns 403 for non-brand users", async () => {
-    userFindUniqueMock.mockResolvedValue({ role: "CREATOR" });
+  it("returns 403 for non-brand users (no org membership)", async () => {
+    const { NextResponse } = await import("next/server");
+    requireBrandSessionMock.mockResolvedValue({
+      userId: null,
+      brandId: null,
+      teamRole: null,
+      error: NextResponse.json({ error: "Forbidden" }, { status: 403 }),
+    });
     const res = await POST(makeRequest(customBody()));
     expect(res.status).toBe(403);
     expect(createPayCycleMock).not.toHaveBeenCalled();
+  });
+
+  it("a team MANAGER creates a cycle scoped to the BRAND's id, not their own userId", async () => {
+    requireBrandSessionMock.mockResolvedValue({
+      userId: "coach-1",
+      brandId: "brand-1",
+      teamRole: "MANAGER",
+      error: null,
+    });
+    const res = await POST(makeRequest(customBody()));
+    expect(res.status).toBe(201);
+    // The community gate and the create are keyed on the resolved brandId.
+    expect(blockIfCommunityOrgMock).toHaveBeenCalledWith("brand-1");
+    expect(createPayCycleMock.mock.calls[0][0].brandId).toBe("brand-1");
   });
 });
 

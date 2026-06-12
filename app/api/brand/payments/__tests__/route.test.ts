@@ -13,7 +13,7 @@ import { NextRequest } from "next/server";
 import { Prisma } from "@prisma/client";
 
 const mocks = vi.hoisted(() => ({
-  requireSession: vi.fn(),
+  requireBrandSession: vi.fn(),
   blockIfCommunityOrg: vi.fn(),
   prisma: {
     user: { findUnique: vi.fn() },
@@ -23,8 +23,8 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("@/lib/session", () => ({
-  requireSession: () => mocks.requireSession(),
+vi.mock("@/lib/brand-auth", () => ({
+  requireBrandSession: () => mocks.requireBrandSession(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("@/lib/community", () => ({
@@ -52,7 +52,12 @@ const VALID_BODY = {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.requireSession.mockResolvedValue({ userId: BRAND_ID, error: null });
+  mocks.requireBrandSession.mockResolvedValue({
+    userId: BRAND_ID,
+    brandId: BRAND_ID,
+    teamRole: "OWNER",
+    error: null,
+  });
   mocks.blockIfCommunityOrg.mockResolvedValue(null);
   // user.findUnique serves both the role gate (role) and the creator
   // existence check (id) — return both fields.
@@ -193,20 +198,48 @@ describe("POST /api/brand/payments — manual payment creation", () => {
     expect(mocks.prisma.payment.create).not.toHaveBeenCalled();
   });
 
-  it("403s for non-brand users", async () => {
-    mocks.prisma.user.findUnique.mockResolvedValue({ role: "CREATOR" });
+  it("403s for non-brand users (no org membership)", async () => {
+    const { NextResponse } = await import("next/server");
+    mocks.requireBrandSession.mockResolvedValue({
+      userId: null,
+      brandId: null,
+      teamRole: null,
+      error: NextResponse.json({ error: "Forbidden" }, { status: 403 }),
+    });
     const res = await POST(postReq(VALID_BODY));
     expect(res.status).toBe(403);
+    expect(mocks.prisma.payment.create).not.toHaveBeenCalled();
   });
 
-  it("blocks COMMUNITY orgs (metrics-only)", async () => {
+  it("blocks COMMUNITY orgs (metrics-only), gated on the resolved brandId", async () => {
     const { NextResponse } = await import("next/server");
     mocks.blockIfCommunityOrg.mockResolvedValue(
       NextResponse.json({ error: "blocked" }, { status: 403 }),
     );
     const res = await POST(postReq(VALID_BODY));
     expect(res.status).toBe(403);
+    expect(mocks.blockIfCommunityOrg).toHaveBeenCalledWith(BRAND_ID);
     expect(mocks.prisma.payment.create).not.toHaveBeenCalled();
+  });
+
+  it("a team MANAGER may record a payment, keyed on the BRAND's id (not their own userId)", async () => {
+    mocks.requireBrandSession.mockResolvedValue({
+      userId: "coach-1",
+      brandId: BRAND_ID,
+      teamRole: "MANAGER",
+      error: null,
+    });
+    const res = await POST(postReq(VALID_BODY));
+    expect(res.status).toBe(201);
+    // Community gate + ownership checks + the write all use the BRAND id.
+    expect(mocks.blockIfCommunityOrg).toHaveBeenCalledWith(BRAND_ID);
+    expect(mocks.prisma.campaign.findFirst).toHaveBeenCalledWith({
+      where: { id: "camp-1", brandId: BRAND_ID },
+      select: { id: true },
+    });
+    expect(mocks.prisma.payment.create.mock.calls[0][0].data.brandId).toBe(
+      BRAND_ID,
+    );
   });
 });
 
@@ -237,5 +270,23 @@ describe("GET /api/brand/payments — note passthrough", () => {
     expect(body.payments[0].note).toBe("Recorded out-of-band");
     expect(body.payments[0].amount).toBe(50);
     expect(body.summary.totalPending).toBe(50);
+  });
+
+  it("a team MANAGER can GET, with the list scoped to the BRAND's id (not their own userId)", async () => {
+    mocks.requireBrandSession.mockResolvedValue({
+      userId: "coach-1",
+      brandId: BRAND_ID,
+      teamRole: "MANAGER",
+      error: null,
+    });
+    mocks.prisma.payment.findMany.mockResolvedValue([]);
+
+    const res = await GET(
+      new NextRequest("http://localhost/api/brand/payments"),
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.payment.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { brandId: BRAND_ID } }),
+    );
   });
 });
