@@ -540,7 +540,15 @@ export function ManualMatchPanel({
         if (seq !== loadSeq.current) return null;
         if (freshMatched) setMatchedGroups(freshMatched);
         if (freshUnmatched) setUnmatchedPosts(freshUnmatched);
-        setEarnings(freshEarnings);
+        // A failed/invalid earnings response during a SILENT reload (e.g.
+        // Sync & Refresh) must not wipe payout chips the user is looking at
+        // — keep the stale money until a load actually succeeds (Bugbot,
+        // PR #343 round 2). Non-silent loads keep the original semantics:
+        // null hides the money UI (also correct for families with no
+        // earnings endpoint).
+        if (freshEarnings !== null || !silent || !earningsUrl) {
+          setEarnings(freshEarnings);
+        }
         return freshUnmatched;
       } catch {
         if (!silent) toast.error("Failed to load videos");

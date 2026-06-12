@@ -835,3 +835,70 @@ describe("ManualMatchPanel — shared sort across both lists", () => {
     expect(order()).toEqual(["@ig_old_viral", "@ig_solo"]);
   });
 });
+
+// ── Silent reload must not wipe earnings (Bugbot, PR #343 round 2) ──────────
+
+describe("silent reload keeps stale earnings on a failed earnings fetch", () => {
+  it("refreshToken reload with a failing earnings endpoint keeps the payout chips", async () => {
+    const matched = { items: [] };
+    const unmatched = { items: [] };
+    const earnings = {
+      videos: [
+        {
+          earningId: "uv-1",
+          unifiedVideoId: "uv-1",
+          platforms: [{ postId: "pp-1" }],
+          excluded: false,
+          markedIrrelevant: false,
+          attributedBonus: 0,
+          attributedTotal: 42,
+        },
+      ],
+      totalEarnings: 42,
+    };
+    let earningsCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (String(url).includes("earnings")) {
+          earningsCalls += 1;
+          // First load succeeds; the silent reload's earnings fetch fails.
+          if (earningsCalls > 1) return new Response("oops", { status: 500 });
+          return new Response(JSON.stringify(earnings), { status: 200 });
+        }
+        if (String(url).includes("unmatched")) {
+          return new Response(JSON.stringify(unmatched), { status: 200 });
+        }
+        return new Response(JSON.stringify(matched), { status: 200 });
+      }),
+    );
+
+    const { rerender } = render(
+      <ManualMatchPanel
+        open
+        variant="inline"
+        endpoints={creatorMatchPanelEndpoints(CAMPAIGN_ID)}
+        onClose={() => {}}
+        onMatched={() => {}}
+        refreshToken={0}
+      />,
+    );
+    // Initial load lands the money UI.
+    expect(await screen.findByText(/\$42/)).toBeInTheDocument();
+
+    // External refresh (Sync & Refresh) — earnings fetch now fails.
+    rerender(
+      <ManualMatchPanel
+        open
+        variant="inline"
+        endpoints={creatorMatchPanelEndpoints(CAMPAIGN_ID)}
+        onClose={() => {}}
+        onMatched={() => {}}
+        refreshToken={1}
+      />,
+    );
+    await waitFor(() => expect(earningsCalls).toBeGreaterThan(1));
+    // The stale money stays — never wiped by the failed silent reload.
+    expect(screen.getByText(/\$42/)).toBeInTheDocument();
+  });
+});
