@@ -16,6 +16,7 @@ function buildPostDetail(p: {
   platformPostId: string;
   caption: string | null;
   mediaUrl: string | null;
+  permalinkUrl: string | null;
   mediaType: string | null;
   viewCount: number;
   likeCount: number;
@@ -30,6 +31,9 @@ function buildPostDetail(p: {
     platformPostId: p.platformPostId,
     caption: p.caption,
     mediaUrl: p.mediaUrl,
+    // Canonical post URL captured at sync time — the client's click-through
+    // PREFERS it over constructing (B3).
+    permalinkUrl: p.permalinkUrl,
     mediaType: p.mediaType,
     viewCount: p.viewCount,
     likeCount: p.likeCount,
@@ -45,6 +49,7 @@ const postSelect = {
   platformPostId: true,
   caption: true,
   mediaUrl: true,
+  permalinkUrl: true,
   mediaType: true,
   viewCount: true,
   likeCount: true,
@@ -164,6 +169,9 @@ export async function GET(_req: NextRequest, { params }: Params) {
       platformPostId: inspirationVideo.platformVideoId,
       caption: inspirationVideo.caption,
       mediaUrl: inspirationVideo.thumbnailUrl,
+      // Inspiration rows already store their canonical URL — surface it
+      // under the same key the PlatformPost branches use (B3).
+      permalinkUrl: inspirationVideo.postUrl,
       mediaType: "VIDEO",
       viewCount: inspirationVideo.viewCount,
       likeCount: inspirationVideo.likeCount,

@@ -53,6 +53,10 @@ interface TargetMetrics {
   readonly likeCount: number;
   readonly commentCount: number;
   readonly mediaUrl: string | null;
+  /** Canonical post URL captured at sync time (PlatformPost.permalinkUrl).
+   *  Preferred over URL construction — see lib/platform-display (B3).
+   *  Optional so older cached payloads still typecheck. */
+  readonly permalinkUrl?: string | null;
 }
 
 interface PostTarget {
@@ -1194,13 +1198,16 @@ export default function PostDetailPage() {
                     // Click-through to the live post — shared URL builder
                     // (lib/platform-display) covers IG / TikTok / YT / FB.
                     // Only PUBLISHED targets with a platformPostId link out;
-                    // unpublished/failed targets stay plain text.
+                    // unpublished/failed targets stay plain text. The stored
+                    // permalink (sync-time canonical URL) wins when present —
+                    // IG's numeric Graph id can't construct a working URL (B3).
                     const postUrl =
                       target.status === "PUBLISHED" && target.platformPostId
                         ? getPlatformPostUrl(
                             platform,
                             target.platformPostId,
                             target.connectedAccount.username,
+                            target.metrics?.permalinkUrl,
                           )
                         : null;
                     return (

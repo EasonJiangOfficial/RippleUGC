@@ -1,0 +1,323 @@
+/**
+ * PlatformPost thumbnail SELF-HEAL-ON-VIEW (B4).
+ *
+ * TikTok `cover_image_url` and Instagram CDN thumbnail URLs are SIGNED and
+ * EXPIRE within hours/days; the stored PlatformPost.mediaUrl then 403s and
+ * the UI shows a broken image. This mirrors the proven /api/thumbnail
+ * pattern (the inspiration/format self-heal route):
+ *   1. Try the stored mediaUrl first (fast if still valid).
+ *   2. On failure, re-fetch a FRESH thumbnail URL per platform:
+ *        - TikTok    → free oEmbed (tiktok.com/oembed?url=<canonical URL> —
+ *                      the canonical URL comes from the stored permalink (B3)
+ *                      or the id+username construction).
+ *        - Instagram → Graph media endpoint via the account's own token
+ *                      (direct accounts), else free IG oEmbed via the app
+ *                      token when a permalink is stored (PFM accounts).
+ *        - YouTube   → deterministic i.ytimg.com URL (never expires).
+ *        - Facebook  → no public recovery path; fails to the placeholder.
+ *   3. PERSIST the fresh URL back to the row before returning the bytes.
+ *
+ * Divergence from the format route (documented decision): NO durable byte
+ * mirror. Every feed sync OVERWRITES PlatformPost.mediaUrl with the
+ * platform's latest CDN URL, so a mirrored copy would be clobbered on the
+ * next sync pass anyway — heal-on-view + sync refresh keep the row alive.
+ *
+ * Rate-limit sanity:
+ *   - IN-FLIGHT DEDUPE: concurrent heals for one post share one refresh
+ *     promise (a grid of broken thumbnails must not fan out N oEmbed calls
+ *     for the same post).
+ *   - FAILURE CACHE: a failed heal is remembered in-memory for a few
+ *     minutes; repeat views 404 instantly instead of hammering oEmbed.
+ *   Both caches are per-process (serverless instance) — best-effort by
+ *   design, same as the format route's behavior.
+ *
+ * AUTH IS THE CALLER'S JOB. This module never checks sessions — the brand
+ * route (requireBrandSession + member-visibility) and the creator route
+ * (ownership) gate access before calling in. Keep it that way.
+ */
+import axios from "axios";
+import { NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { decrypt } from "@/lib/encrypt";
+import { getPlatformPostUrl } from "@/lib/platform-display";
+
+const IG_GRAPH = "https://graph.instagram.com/v25.0";
+const FB_GRAPH = "https://graph.facebook.com/v25.0";
+const TIKTOK_OEMBED = "https://www.tiktok.com/oembed";
+
+const FETCH_TIMEOUT_MS = 8_000;
+const CACHE_SECONDS = 3600; // browser-cache healed images for 1 hour
+/** How long a failed heal is negative-cached before oEmbed may be retried. */
+export const HEAL_FAILURE_TTL_MS = 5 * 60 * 1000;
+
+/** The PlatformPost fields the heal needs — routes select these for auth anyway. */
+export interface HealablePost {
+  id: string;
+  platform: string;
+  /** Platform-EXTERNAL post id (IG numeric media id, TikTok video id, …). */
+  platformPostId: string;
+  mediaUrl: string | null;
+  permalinkUrl: string | null;
+  account: {
+    username: string;
+    /** Provider routing — only META_DIRECT tokens are IG Graph tokens. */
+    provider: string;
+    /** AES-256-GCM-encrypted token (ConnectedAccount.accessToken). */
+    accessToken: string | null;
+  };
+}
+
+interface FreshThumbnail {
+  thumbnailUrl: string;
+  /** IG Graph also returns the canonical permalink — persisted as a bonus
+   *  B3 heal for legacy rows with no stored permalink. */
+  permalinkUrl?: string | null;
+}
+
+interface HealOutcome {
+  data: ArrayBuffer;
+  contentType: string;
+}
+
+// ── Per-process guards ───────────────────────────────────────────────────────
+
+/** postId → in-flight refresh, so concurrent requests share ONE upstream call. */
+const inFlightHeals = new Map<string, Promise<HealOutcome | null>>();
+/** postId → epoch-ms until which heal attempts fail fast (negative cache). */
+const healFailureUntil = new Map<string, number>();
+
+/** Test-only: reset module-level caches between cases. */
+export function __resetThumbnailHealStateForTests(): void {
+  inFlightHeals.clear();
+  healFailureUntil.clear();
+}
+
+// ── Helpers ──────────────────────────────────────────────────────────────────
+
+/** Fetch image bytes; null on any failure (expired signature, 4xx, timeout). */
+async function fetchImage(url: string): Promise<HealOutcome | null> {
+  try {
+    const res = await axios.get(url, {
+      responseType: "arraybuffer",
+      timeout: FETCH_TIMEOUT_MS,
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
+      },
+    });
+    if (res.status === 200 && res.data) {
+      return {
+        data: res.data,
+        contentType: res.headers["content-type"] ?? "image/jpeg",
+      };
+    }
+  } catch {
+    // expired / blocked — caller decides the fallback
+  }
+  return null;
+}
+
+/** Decrypt the account token; null when absent or undecryptable (fail-soft). */
+function decryptToken(accessToken: string | null): string | null {
+  if (!accessToken) return null;
+  try {
+    return decrypt(accessToken);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Per-platform fresh-thumbnail strategies. Free/owned endpoints ONLY — this
+ * must never call paid scrapers (mirrors the format route's invariant).
+ */
+async function fetchFreshThumbnail(
+  post: HealablePost,
+): Promise<FreshThumbnail | null> {
+  const platform = post.platform.toUpperCase();
+
+  if (platform === "TIKTOK") {
+    // oEmbed needs the CANONICAL video URL: stored permalink (B3) or the
+    // id+username construction (TikTok URLs accept the numeric video id).
+    const videoUrl = getPlatformPostUrl(
+      "TIKTOK",
+      post.platformPostId,
+      post.account.username,
+      post.permalinkUrl,
+    );
+    if (!videoUrl) return null;
+    try {
+      const res = await axios.get(TIKTOK_OEMBED, {
+        params: { url: videoUrl },
+        timeout: FETCH_TIMEOUT_MS,
+      });
+      const fresh: unknown = res.data?.thumbnail_url;
+      return typeof fresh === "string" && fresh
+        ? { thumbnailUrl: fresh }
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  if (platform === "INSTAGRAM") {
+    // Strategy 1 — the account's OWN Graph token (direct accounts): the
+    // media endpoint takes the numeric media id straight, no permalink
+    // needed, and returns a fresh permalink too (bonus B3 heal).
+    if (post.account.provider === "META_DIRECT") {
+      const token = decryptToken(post.account.accessToken);
+      if (token) {
+        try {
+          const res = await axios.get(
+            `${IG_GRAPH}/${encodeURIComponent(post.platformPostId)}`,
+            {
+              params: {
+                fields: "thumbnail_url,media_url,permalink",
+                access_token: token,
+              },
+              timeout: FETCH_TIMEOUT_MS,
+            },
+          );
+          const fresh: unknown =
+            res.data?.thumbnail_url ?? res.data?.media_url;
+          if (typeof fresh === "string" && fresh) {
+            const permalink: unknown = res.data?.permalink;
+            return {
+              thumbnailUrl: fresh,
+              permalinkUrl:
+                typeof permalink === "string" && permalink ? permalink : null,
+            };
+          }
+        } catch {
+          // token expired / media gone — fall through to oEmbed
+        }
+      }
+    }
+    // Strategy 2 — free IG oEmbed via the app token. Needs the canonical
+    // post URL, so only rows with a stored permalink (B3) qualify.
+    const postUrl = post.permalinkUrl;
+    const appId = process.env.INSTAGRAM_APP_ID;
+    const appSecret = process.env.INSTAGRAM_APP_SECRET;
+    if (!postUrl || !appId || !appSecret) return null;
+    try {
+      const res = await axios.get(`${FB_GRAPH}/instagram_oembed`, {
+        params: { url: postUrl, access_token: `${appId}|${appSecret}` },
+        timeout: FETCH_TIMEOUT_MS,
+      });
+      const fresh: unknown = res.data?.thumbnail_url;
+      return typeof fresh === "string" && fresh
+        ? { thumbnailUrl: fresh }
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  if (platform === "YOUTUBE") {
+    // i.ytimg.com thumbnails are deterministic and never expire — a broken
+    // stored URL just means a legacy/odd row; repoint at the canonical one.
+    return {
+      thumbnailUrl: `https://i.ytimg.com/vi/${encodeURIComponent(post.platformPostId)}/hqdefault.jpg`,
+    };
+  }
+
+  // FACEBOOK (and anything unknown): no free public thumbnail recovery.
+  return null;
+}
+
+/**
+ * Refresh path: fetch a fresh URL, PERSIST it to the row (best-effort, never
+ * blocks the response), then fetch its bytes. Null when anything fails —
+ * the failure is negative-cached by the caller.
+ */
+async function refreshAndFetch(post: HealablePost): Promise<HealOutcome | null> {
+  const fresh = await fetchFreshThumbnail(post);
+  if (!fresh) return null;
+
+  // Persist BEFORE the byte fetch (mirrors the format route): the row must
+  // stop pointing at a known-dead URL even if this byte fetch hiccups.
+  try {
+    await prisma.platformPost.update({
+      where: { id: post.id },
+      data: {
+        mediaUrl: fresh.thumbnailUrl,
+        // Bonus B3 heal: only ever FILL a missing permalink (IG Graph path);
+        // never overwrite a stored one from here.
+        ...(fresh.permalinkUrl && !post.permalinkUrl
+          ? { permalinkUrl: fresh.permalinkUrl }
+          : {}),
+      },
+    });
+  } catch {
+    // best-effort — still serve the bytes
+  }
+
+  return fetchImage(fresh.thumbnailUrl);
+}
+
+// ── Entry point ──────────────────────────────────────────────────────────────
+
+/**
+ * Serve a (possibly healed) thumbnail for an ALREADY-AUTHORIZED PlatformPost.
+ *
+ * Success → image bytes with browser caching. Total failure → 404 with a
+ * short-lived negative cache, so the client's <img> onError fires exactly
+ * once more and swaps to the platform-icon placeholder (no retry loop).
+ */
+export async function servePlatformPostThumbnail(
+  post: HealablePost,
+): Promise<NextResponse> {
+  // Negative cache: a recent failed heal fails fast — no CDN poke, no oEmbed.
+  const failedUntil = healFailureUntil.get(post.id);
+  if (failedUntil !== undefined && Date.now() < failedUntil) {
+    return thumbnailUnavailable();
+  }
+
+  // 1. Stored URL first — fast path while the signature is still valid.
+  if (post.mediaUrl) {
+    const stored = await fetchImage(post.mediaUrl);
+    if (stored) {
+      healFailureUntil.delete(post.id);
+      return imageResponse(stored);
+    }
+  }
+
+  // 2. Expired/missing → refresh, deduped per post id. The promise is
+  //    registered SYNCHRONOUSLY so concurrent requests share one upstream
+  //    call; cleanup runs in finally before the result is consumed.
+  let heal = inFlightHeals.get(post.id);
+  if (!heal) {
+    heal = refreshAndFetch(post).finally(() => {
+      inFlightHeals.delete(post.id);
+    });
+    inFlightHeals.set(post.id, heal);
+  }
+  const outcome = await heal;
+
+  if (!outcome) {
+    healFailureUntil.set(post.id, Date.now() + HEAL_FAILURE_TTL_MS);
+    return thumbnailUnavailable();
+  }
+
+  healFailureUntil.delete(post.id);
+  return imageResponse(outcome);
+}
+
+function imageResponse(outcome: HealOutcome): NextResponse {
+  return new NextResponse(outcome.data, {
+    headers: {
+      "Content-Type": outcome.contentType,
+      "Cache-Control": `public, max-age=${CACHE_SECONDS}, stale-while-revalidate=86400`,
+    },
+  });
+}
+
+function thumbnailUnavailable(): NextResponse {
+  // 404 (not a pixel): the client <img> needs onError to fire so it can swap
+  // to the platform-icon placeholder. Short browser cache keeps repeat
+  // renders from re-hitting the route inside the negative-cache window.
+  return NextResponse.json(
+    { error: "Thumbnail unavailable" },
+    { status: 404, headers: { "Cache-Control": "private, max-age=60" } },
+  );
+}

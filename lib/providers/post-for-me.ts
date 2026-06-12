@@ -190,6 +190,11 @@ interface PfmFeedItem {
   posted_at?: string | null;
   caption?: string | null;
   media?: PfmMediaItem[] | null;
+  // Canonical "URL to the post on the platform" — REQUIRED (non-nullable) on
+  // PFM's PlatformPostDto (verified against api.postforme.dev/docs,
+  // 2026-06-11). Typed optional here anyway: never trust external data.
+  // Stored as PlatformPost.permalinkUrl so IG click-throughs work (B3 — the
+  // numeric Graph media id can't be reconstructed into a URL client-side).
   platform_url?: string | null;
   metrics?:
     | PfmInstagramMetrics
@@ -514,6 +519,9 @@ export const postForMeProvider: PostingProvider = {
         const mediaPrimary = Array.isArray(item.media) ? item.media[0] : null;
         const mediaUrl =
           mediaPrimary?.thumbnail_url ?? mediaPrimary?.url ?? null;
+        // PFM's canonical post URL (PlatformPostDto.platform_url). Trimmed +
+        // coalesced so a blank string never overwrites a stored permalink.
+        const permalinkUrl = item.platform_url?.trim() || null;
         // PFM only handles video posts. The matching pipeline's
         // generateHashes filters by mediaType IN ("VIDEO","REEL","REELS"),
         // so leaving this null would skip every PFM-synced row from
@@ -581,6 +589,9 @@ export const postForMeProvider: PostingProvider = {
                   platformPostId,
                   caption: item.caption ?? null,
                   mediaUrl,
+                  // The phantom was minted at publish time with NO permalink
+                  // (PFM only reveals the native URL via this feed).
+                  ...(permalinkUrl ? { permalinkUrl } : {}),
                   mediaType,
                   viewCount: metrics.viewCount,
                   likeCount: metrics.likeCount,
@@ -628,6 +639,7 @@ export const postForMeProvider: PostingProvider = {
             platform: account.platform,
             caption: item.caption ?? null,
             mediaUrl,
+            permalinkUrl,
             mediaType,
             viewCount: metrics.viewCount,
             likeCount: metrics.likeCount,
@@ -647,6 +659,10 @@ export const postForMeProvider: PostingProvider = {
           update: {
             caption: item.caption ?? null,
             mediaUrl,
+            // Refresh ONLY when present — never null out a stored permalink
+            // on a degraded payload. Also the legacy-row backfill path: old
+            // rows heal on their next sync pass.
+            ...(permalinkUrl ? { permalinkUrl } : {}),
             mediaType,
             viewCount: metrics.viewCount,
             likeCount: metrics.likeCount,

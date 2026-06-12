@@ -77,6 +77,10 @@ export function brandMatchPanelEndpoints(
         ? `?start=${encodeURIComponent(window.start)}&end=${encodeURIComponent(window.end)}`
         : ""
     }`,
+    // Brand-lens thumbnail self-heal (B4) — same member-visibility scope as
+    // the matching reads, enforced server-side.
+    thumbnailUrl: (postId) =>
+      `/api/brand/posts/${encodeURIComponent(postId)}/thumbnail`,
     // Click-to-edit pay pill — the SAME override route the Video Ledger's
     // click-to-edit uses (guarded brand authz, group-propagated server-side;
     // any member post id addresses the whole group).
