@@ -13,7 +13,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   prisma: {
-    scheduledPost: { findMany: vi.fn(), updateMany: vi.fn() },
+    scheduledPost: { findMany: vi.fn(), updateMany: vi.fn(), count: vi.fn() },
     postLog: { create: vi.fn() },
   },
   postQueue: { add: vi.fn() },
@@ -59,6 +59,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.prisma.scheduledPost.updateMany.mockResolvedValue({ count: 1 });
   mocks.prisma.scheduledPost.findMany.mockResolvedValue([]);
+  mocks.prisma.scheduledPost.count.mockResolvedValue(0);
   mocks.prisma.postLog.create.mockResolvedValue({});
   mocks.postQueue.add.mockResolvedValue({});
   mocks.enqueuePostReminder.mockResolvedValue(undefined);
@@ -172,6 +173,27 @@ describe("recoverOverdueScheduledPosts", () => {
     expect(typeof q.take).toBe("number");
   });
 
+  it("only re-enqueues PUBLISHABLE posts — the query requires a video AND >=1 target (no looping on empty shells)", async () => {
+    await recoverOverdueScheduledPosts(NOW);
+    const q = mocks.prisma.scheduledPost.findMany.mock.calls[0][0];
+    expect(q.where.videoId).toEqual({ not: null });
+    expect(q.where.targets).toEqual({ some: {} });
+  });
+
+  it("counts (but never re-enqueues) overdue shells with no video/targets", async () => {
+    installFindMany({ recoverable: [overdueRow("ok", 20)] });
+    mocks.prisma.scheduledPost.count.mockResolvedValue(6); // 6 unpublishable shells
+    const res = await recoverOverdueScheduledPosts(NOW);
+    expect(res.reEnqueued).toBe(1);
+    expect(res.skippedUnpublishable).toBe(6);
+    // The shells are NOT enqueued — only the one publishable row is.
+    expect(mocks.postQueue.add).toHaveBeenCalledTimes(1);
+    // The unpublishable count query targets in-window rows missing a video or targets.
+    const countWhere = mocks.prisma.scheduledPost.count.mock.calls[0][0].where;
+    expect(countWhere.status).toBe("SCHEDULED");
+    expect(countWhere.OR).toEqual([{ videoId: null }, { targets: { none: {} } }]);
+  });
+
   it("re-enqueues every overdue row and reports the ids", async () => {
     installFindMany({ recoverable: [overdueRow("a", 15), overdueRow("b", 90)] });
     const res = await recoverOverdueScheduledPosts(NOW);
@@ -211,7 +233,13 @@ describe("recoverOverdueScheduledPosts", () => {
 
   it("empty backlog → all-zero result, no writes", async () => {
     const res = await recoverOverdueScheduledPosts(NOW);
-    expect(res).toEqual({ scanned: 0, reEnqueued: 0, skippedAncient: 0, recoveredIds: [] });
+    expect(res).toEqual({
+      scanned: 0,
+      reEnqueued: 0,
+      skippedAncient: 0,
+      skippedUnpublishable: 0,
+      recoveredIds: [],
+    });
     expect(mocks.prisma.scheduledPost.updateMany).not.toHaveBeenCalled();
     expect(mocks.postQueue.add).not.toHaveBeenCalled();
   });
