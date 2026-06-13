@@ -70,6 +70,11 @@ import {
   popularCreatorMetricRefreshQueue,
   enqueuePostReminder,
 } from "@/lib/queue";
+import {
+  recoverOverdueScheduledPosts,
+  reEnqueueScheduledPublish,
+  EARLY_REENQUEUE_BUFFER_MS,
+} from "@/lib/posts/recover-scheduled";
 // Shared Redis connection (architecture P2-1). getWorkerConnection() sets
 // `maxRetriesPerRequest: null`, which BullMQ Workers require — it was missing
 // from this file's old local copy.
@@ -413,6 +418,34 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
     }
     if (post.status === "REJECTED") {
       console.log(`[worker] Post ${scheduledPostId} was rejected — skipping`);
+      return;
+    }
+
+    // Timing guard: the worker is the single authority on WHEN a post
+    // publishes. A mistimed BullMQ job — a stale delayed job left behind by a
+    // DB-only re-slot, or clock skew — could fire well before scheduledAt and
+    // publish early (the wrong-time class of bug). If a still-SCHEDULED post is
+    // meaningfully in the future, re-enqueue it for the correct time and stop,
+    // rather than publishing now. reEnqueueScheduledPublish swaps publishJobId,
+    // so THIS job becomes stale (its claim below would no-op) and no duplicate
+    // is possible. PUBLISHING posts are already mid-flight — never re-enqueued.
+    if (
+      post.status === "SCHEDULED" &&
+      post.scheduledAt.getTime() > Date.now() + EARLY_REENQUEUE_BUFFER_MS
+    ) {
+      const claimed = await reEnqueueScheduledPublish({
+        postId: scheduledPostId,
+        expectedPublishJobId: post.publishJobId,
+        scheduledAt: post.scheduledAt,
+        now: Date.now(),
+        reason: "publish job fired before scheduledAt",
+      });
+      console.log(
+        `[worker] Post ${scheduledPostId} fired early (scheduledAt ${post.scheduledAt.toISOString()}) — ` +
+          (claimed
+            ? "re-enqueued for the correct time"
+            : "another job already owns it; aborting"),
+      );
       return;
     }
 
@@ -1538,6 +1571,34 @@ if (!PUBLISH_WORKER_DISABLED) {
     });
   });
   console.log("[publish-recovery] stuck-PUBLISHING recovery cron registered (every 60s)");
+}
+
+// ─── Overdue-SCHEDULED recovery cron ─────────────────────────────────────────
+//
+// The publish pipeline has no scan-for-due-posts loop — a SCHEDULED post fires
+// only when its per-post BullMQ delayed job is delivered. If that job is
+// missing, stale, or mistimed (a DB-only re-slot of scheduledAt, a Redis
+// hiccup during the original enqueue, an eviction, or a worker that was down
+// across the fire time), the row sits SCHEDULED forever and never publishes.
+// This sweep is the safety net: it re-enqueues any overdue SCHEDULED post.
+// reEnqueueScheduledPublish CAS-swaps publishJobId, so any stale/in-flight job
+// for the same post no-ops its claim — re-enqueuing can't double-post. Runs on
+// the publish replica only (same gate as the stuck-PUBLISHING cron).
+if (!PUBLISH_WORKER_DISABLED) {
+  // Boot sweep — heals rows already overdue from before this deploy (e.g. the
+  // Drive rows re-slotted directly in the DB after #338).
+  void recoverOverdueScheduledPosts().catch((e) =>
+    console.error(
+      "[scheduled-recovery] boot sweep failed:",
+      e instanceof Error ? e.message : e,
+    ),
+  );
+  cron.schedule("* * * * *", () => {
+    void safeWithCronLock("scheduled-overdue-recovery", 5 * 60 * 1000, async () => {
+      await recoverOverdueScheduledPosts();
+    });
+  });
+  console.log("[scheduled-recovery] overdue-SCHEDULED recovery cron registered (every 60s)");
 }
 
 // ─── Engagement worker ───────────────────────────────────────────────────────
