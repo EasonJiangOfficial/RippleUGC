@@ -82,7 +82,11 @@ export interface RecoverResult {
   scanned: number;
   /** Rows this tick claimed + re-enqueued. */
   reEnqueued: number;
-  /** Overdue rows skipped because they are older than MAX_OVERDUE_MS. */
+  /**
+   * SCHEDULED rows overdue beyond MAX_OVERDUE_MS — surfaced for manual review,
+   * never auto-published. Counted by a separate capped read (≤ 50; a value of
+   * 50 means "at least 50"), so they can't starve the recovery cap.
+   */
   skippedAncient: number;
   /** Ids re-enqueued (for logging / alerting). */
   recoveredIds: string[];
@@ -163,10 +167,14 @@ export async function recoverOverdueScheduledPosts(
   const cutoff = new Date(now - OVERDUE_GRACE_MS);
   const floor = new Date(now - MAX_OVERDUE_MS);
 
+  // Window the query to [floor, cutoff]: overdue but not ancient. The floor is
+  // in the WHERE (not an in-loop filter) so a backlog of ancient rows can NEVER
+  // occupy the SWEEP_BATCH cap and starve newer recoverable posts — every tick
+  // sees the freshest 100 recoverable rows, oldest-first.
   const overdue = await prisma.scheduledPost.findMany({
     where: {
       status: "SCHEDULED",
-      scheduledAt: { lte: cutoff },
+      scheduledAt: { lte: cutoff, gte: floor },
     },
     orderBy: { scheduledAt: "asc" },
     take: SWEEP_BATCH,
@@ -174,14 +182,9 @@ export async function recoverOverdueScheduledPosts(
   });
 
   let reEnqueued = 0;
-  let skippedAncient = 0;
   const recoveredIds: string[] = [];
 
   for (const post of overdue) {
-    if (post.scheduledAt.getTime() < floor.getTime()) {
-      skippedAncient += 1;
-      continue;
-    }
     const won = await reEnqueueScheduledPublish({
       postId: post.id,
       expectedPublishJobId: post.publishJobId,
@@ -200,12 +203,28 @@ export async function recoverOverdueScheduledPosts(
       `[scheduled-recovery] re-enqueued ${reEnqueued} overdue SCHEDULED post(s): ${recoveredIds.join(", ")}`,
     );
   }
-  if (skippedAncient > 0) {
+
+  // Surface (never auto-publish) posts overdue beyond the cap — content that
+  // stale needs a human decision, not a silent late post. A separate, capped
+  // read keeps their ids queryable in the logs without spamming per row.
+  const ancient = await prisma.scheduledPost.findMany({
+    where: { status: "SCHEDULED", scheduledAt: { lt: floor } },
+    orderBy: { scheduledAt: "asc" },
+    take: 50,
+    select: { id: true },
+  });
+  if (ancient.length > 0) {
     console.warn(
-      `[scheduled-recovery] skipped ${skippedAncient} SCHEDULED post(s) overdue by more than ` +
-        `${Math.round(MAX_OVERDUE_MS / (24 * 60 * 60 * 1000))}d — not auto-publishing stale content (surface for manual review)`,
+      `[scheduled-recovery] ${ancient.length}${ancient.length === 50 ? "+" : ""} SCHEDULED post(s) overdue by more than ` +
+        `${Math.round(MAX_OVERDUE_MS / (24 * 60 * 60 * 1000))}d — NOT auto-published (stale; needs manual review): ` +
+        ancient.map((a) => a.id).join(", "),
     );
   }
 
-  return { scanned: overdue.length, reEnqueued, skippedAncient, recoveredIds };
+  return {
+    scanned: overdue.length,
+    reEnqueued,
+    skippedAncient: ancient.length,
+    recoveredIds,
+  };
 }

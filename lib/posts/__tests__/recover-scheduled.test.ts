@@ -20,6 +20,25 @@ const mocks = vi.hoisted(() => ({
   enqueuePostReminder: vi.fn(),
 }));
 
+/**
+ * The sweep issues TWO findMany reads: (1) the recoverable window
+ * [floor, cutoff], (2) a separate ancient read (scheduledAt < floor). This
+ * helper installs both by predicate so tests can drive them independently.
+ */
+function installFindMany(opts: {
+  recoverable?: ReturnType<typeof overdueRow>[];
+  ancient?: { id: string }[];
+}) {
+  mocks.prisma.scheduledPost.findMany.mockImplementation(async (args: {
+    where: { scheduledAt?: { gte?: Date; lt?: Date } };
+  }) => {
+    // The ancient read is the one with a bare `lt` (and no `gte`).
+    const sa = args.where.scheduledAt ?? {};
+    const isAncientRead = sa.lt !== undefined && sa.gte === undefined;
+    return isAncientRead ? (opts.ancient ?? []) : (opts.recoverable ?? []);
+  });
+}
+
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("@/lib/queue", () => ({
   postQueue: mocks.postQueue,
@@ -140,20 +159,21 @@ function overdueRow(id: string, minutesOverdue: number, publishJobId: string | n
 }
 
 describe("recoverOverdueScheduledPosts", () => {
-  it("queries SCHEDULED rows past (now - grace), oldest first, capped", async () => {
+  it("queries the RECOVERABLE window [floor, cutoff] at the DB level (ancient rows can't occupy the cap), oldest first, capped", async () => {
     await recoverOverdueScheduledPosts(NOW);
     const q = mocks.prisma.scheduledPost.findMany.mock.calls[0][0];
     expect(q.where.status).toBe("SCHEDULED");
+    // Upper bound: past the grace window.
     expect(q.where.scheduledAt.lte).toEqual(new Date(NOW - OVERDUE_GRACE_MS));
+    // Lower bound (the starvation fix): ancient rows are excluded by the query,
+    // not by an in-loop filter, so they never fill the SWEEP_BATCH cap.
+    expect(q.where.scheduledAt.gte).toEqual(new Date(NOW - MAX_OVERDUE_MS));
     expect(q.orderBy).toEqual({ scheduledAt: "asc" });
     expect(typeof q.take).toBe("number");
   });
 
   it("re-enqueues every overdue row and reports the ids", async () => {
-    mocks.prisma.scheduledPost.findMany.mockResolvedValue([
-      overdueRow("a", 15),
-      overdueRow("b", 90),
-    ]);
+    installFindMany({ recoverable: [overdueRow("a", 15), overdueRow("b", 90)] });
     const res = await recoverOverdueScheduledPosts(NOW);
     expect(res.scanned).toBe(2);
     expect(res.reEnqueued).toBe(2);
@@ -161,29 +181,26 @@ describe("recoverOverdueScheduledPosts", () => {
     expect(mocks.postQueue.add).toHaveBeenCalledTimes(2);
   });
 
-  it("SKIPS posts overdue by more than MAX_OVERDUE_MS (no auto-publish of stale content)", async () => {
-    const ancientMinutes = MAX_OVERDUE_MS / 60_000 + 60; // an hour past the cap
-    mocks.prisma.scheduledPost.findMany.mockResolvedValue([
-      overdueRow("fresh", 30),
-      overdueRow("ancient", ancientMinutes),
-    ]);
+  it("SURFACES (counts) ancient posts via a separate read but never re-enqueues them", async () => {
+    installFindMany({
+      recoverable: [overdueRow("fresh", 30)],
+      ancient: [{ id: "old-1" }, { id: "old-2" }],
+    });
     const res = await recoverOverdueScheduledPosts(NOW);
     expect(res.reEnqueued).toBe(1);
-    expect(res.skippedAncient).toBe(1);
     expect(res.recoveredIds).toEqual(["fresh"]);
+    expect(res.skippedAncient).toBe(2);
+    // Only the recoverable row was enqueued — ancient rows are surfaced, not published.
     expect(mocks.postQueue.add).toHaveBeenCalledTimes(1);
-  });
-
-  it("a row just INSIDE the cap is still recovered (boundary)", async () => {
-    const justInside = MAX_OVERDUE_MS / 60_000 - 1; // one minute inside the cap
-    mocks.prisma.scheduledPost.findMany.mockResolvedValue([overdueRow("edge", justInside)]);
-    const res = await recoverOverdueScheduledPosts(NOW);
-    expect(res.reEnqueued).toBe(1);
-    expect(res.skippedAncient).toBe(0);
+    // The ancient read filters on a bare `lt` floor (no gte).
+    const ancientCall = mocks.prisma.scheduledPost.findMany.mock.calls.find(
+      (c) => c[0].where.scheduledAt?.lt !== undefined && c[0].where.scheduledAt?.gte === undefined,
+    );
+    expect(ancientCall?.[0].where.scheduledAt.lt).toEqual(new Date(NOW - MAX_OVERDUE_MS));
   });
 
   it("a LOST CAS on a row is not counted as re-enqueued", async () => {
-    mocks.prisma.scheduledPost.findMany.mockResolvedValue([overdueRow("a", 15), overdueRow("b", 20)]);
+    installFindMany({ recoverable: [overdueRow("a", 15), overdueRow("b", 20)] });
     mocks.prisma.scheduledPost.updateMany
       .mockResolvedValueOnce({ count: 1 }) // a wins
       .mockResolvedValueOnce({ count: 0 }); // b lost (a concurrent tick took it)
