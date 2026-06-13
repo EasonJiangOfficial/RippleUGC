@@ -88,6 +88,12 @@ export interface RecoverResult {
    * 50 means "at least 50"), so they can't starve the recovery cap.
    */
   skippedAncient: number;
+  /**
+   * Overdue SCHEDULED rows in-window with no video or no targets — abandoned
+   * /partial-create shells the worker can never publish. Counted and surfaced,
+   * never re-enqueued (re-enqueuing loops on a guaranteed precondition failure).
+   */
+  skippedUnpublishable: number;
   /** Ids re-enqueued (for logging / alerting). */
   recoveredIds: string[];
 }
@@ -171,11 +177,24 @@ export async function recoverOverdueScheduledPosts(
   // in the WHERE (not an in-loop filter) so a backlog of ancient rows can NEVER
   // occupy the SWEEP_BATCH cap and starve newer recoverable posts — every tick
   // sees the freshest 100 recoverable rows, oldest-first.
+  //
+  // PUBLISHABILITY: only re-enqueue posts the worker can actually publish — a
+  // non-null video AND at least one target. Re-enqueuing a videoless/targetless
+  // SCHEDULED shell (an abandoned/partial-create row) is pointless: the worker
+  // throws its `videoId` / `targets.length > 0` preconditions, the job fails,
+  // the row stays SCHEDULED, and the next tick re-enqueues it forever — a tight
+  // loop that also spams publish-failure alerts. These shells were silently
+  // stuck before this sweep existed; we leave them as-is (surfaced via the
+  // count below), not in an endless retry. A real post always has a video +
+  // targets from its create transaction, so this never skips a genuine row.
+  const publishableWhere = {
+    status: "SCHEDULED" as const,
+    scheduledAt: { lte: cutoff, gte: floor },
+    videoId: { not: null },
+    targets: { some: {} },
+  };
   const overdue = await prisma.scheduledPost.findMany({
-    where: {
-      status: "SCHEDULED",
-      scheduledAt: { lte: cutoff, gte: floor },
-    },
+    where: publishableWhere,
     orderBy: { scheduledAt: "asc" },
     take: SWEEP_BATCH,
     select: { id: true, publishJobId: true, scheduledAt: true },
@@ -221,10 +240,28 @@ export async function recoverOverdueScheduledPosts(
     );
   }
 
+  // Surface overdue SCHEDULED shells the worker can never publish (no video or
+  // no targets — abandoned/partial creates). We deliberately do NOT re-enqueue
+  // them (that just loops on a guaranteed precondition failure); count them so
+  // they're visible without spamming.
+  const unpublishable = await prisma.scheduledPost.count({
+    where: {
+      status: "SCHEDULED",
+      scheduledAt: { lte: cutoff, gte: floor },
+      OR: [{ videoId: null }, { targets: { none: {} } }],
+    },
+  });
+  if (unpublishable > 0) {
+    console.warn(
+      `[scheduled-recovery] ${unpublishable} overdue SCHEDULED post(s) have no video/targets — not publishable, skipped (likely abandoned drafts)`,
+    );
+  }
+
   return {
     scanned: overdue.length,
     reEnqueued,
     skippedAncient: ancient.length,
+    skippedUnpublishable: unpublishable,
     recoveredIds,
   };
 }
