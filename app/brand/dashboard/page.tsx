@@ -28,6 +28,7 @@ import { useRouter } from "next/navigation";
 import { RefreshCw, AlertOctagon, DollarSign } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
+import { useToast } from "@/lib/toast-context";
 import { CreatorLeaderboard } from "@/components/leaderboard/CreatorLeaderboard";
 import type {
   CommunityLeaderboardEntry,
@@ -99,10 +100,20 @@ const CreatorShareSection = dynamic(() => import("./CreatorShareSection"), {
 
 export default function BrandDashboardPage() {
   const router = useRouter();
+  const toast = useToast();
   const [data, setData] = useState<DashboardData | null>(null);
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [window, setWindow] = useState<DashboardWindow>("30d");
+  // True while the manual "Refresh" sync is hitting the platforms. Separate
+  // from `isLoading` (a plain read refetch) so the button can show "Syncing…"
+  // and stay disabled across the whole sync → refetch round-trip.
+  const [isSyncing, setIsSyncing] = useState(false);
+  // Bumped after a successful sync to force the self-fetching sub-sections
+  // (overview tiles, cost-per-download, creator shares, top videos/creators,
+  // latest posts) to remount and refetch their now-stale data. The main
+  // dashboard payload is refetched directly via `fetchData`.
+  const [refreshNonce, setRefreshNonce] = useState(0);
   // Monotonic request id so a slow earlier window fetch can't overwrite a newer
   // one (rapid 30d↔90d toggling): only the latest request applies its result.
   const requestIdRef = useRef(0);
@@ -133,6 +144,63 @@ export default function BrandDashboardPage() {
   useEffect(() => {
     fetchData(window);
   }, [fetchData, window]);
+
+  // Manual "Refresh" — unlike a plain refetch, this first re-syncs every brand
+  // creator's videos + view metrics from the platforms (POST /api/brand/refresh,
+  // 5/day cap), THEN re-reads the dashboard so the new numbers show. On success
+  // we bump `refreshNonce` to remount the self-fetching sub-sections too, since
+  // they don't share the main payload.
+  const handleRefresh = useCallback(async () => {
+    if (isSyncing) return;
+    setIsSyncing(true);
+    try {
+      const res = await fetch("/api/brand/refresh", { method: "POST" });
+      const body = await res.json().catch(() => ({}) as Record<string, unknown>);
+
+      if (res.status === 429) {
+        toast.warning(
+          typeof body.error === "string"
+            ? body.error
+            : "Daily refresh limit reached. Try again tomorrow.",
+        );
+        return;
+      }
+      if (!res.ok) {
+        toast.error(
+          typeof body.error === "string" ? body.error : "Refresh failed",
+        );
+        return;
+      }
+
+      const synced = typeof body.synced === "number" ? body.synced : 0;
+      const creatorsAffected =
+        typeof body.creatorsAffected === "number" ? body.creatorsAffected : 0;
+      const syncErrors = Array.isArray(body.syncErrors) ? body.syncErrors : [];
+
+      if (synced > 0) {
+        toast.success(
+          `Synced ${synced} update${synced === 1 ? "" : "s"} across ${creatorsAffected} creator${
+            creatorsAffected === 1 ? "" : "s"
+          }`,
+        );
+      } else {
+        toast.info("Metrics are already up to date");
+      }
+      if (syncErrors.length > 0) {
+        toast.warning(
+          `${syncErrors.length} account${syncErrors.length === 1 ? "" : "s"} couldn't be synced (check creator connections)`,
+        );
+      }
+
+      // Re-read everything: main payload + remount the independent sections.
+      setRefreshNonce((n) => n + 1);
+      await fetchData(window);
+    } catch {
+      toast.error("Refresh failed — please try again");
+    } finally {
+      setIsSyncing(false);
+    }
+  }, [isSyncing, toast, fetchData, window]);
 
   // Top-Videos control fetcher — drives the Content band's range tabs + "Show
   // more" pagination off the focused `/api/brand/top-videos` endpoint (NOT a full
@@ -237,13 +305,14 @@ export default function BrandDashboardPage() {
             variant="ghost"
             size="sm"
             className="border border-themed"
-            onClick={() => fetchData(window)}
-            disabled={isLoading}
+            onClick={handleRefresh}
+            disabled={isSyncing || isLoading}
+            title="Re-sync every creator's videos & view counts from the platforms (5/day)"
           >
             <RefreshCw
-              className={`h-4 w-4 mr-2 ${isLoading ? "animate-spin" : ""}`}
+              className={`h-4 w-4 mr-2 ${isSyncing || isLoading ? "animate-spin" : ""}`}
             />
-            {isLoading ? "Refreshing…" : "Refresh"}
+            {isSyncing ? "Syncing…" : isLoading ? "Refreshing…" : "Refresh"}
           </Button>
         </div>
       </div>
@@ -269,8 +338,11 @@ export default function BrandDashboardPage() {
             reads its own paid + downloads from /api/brand/monthly-downloads.
             Graceful "—" / "add downloads" when none entered. */}
       <div className="space-y-4">
-        <BrandOverviewSection />
-        <CostPerDownloadTile window={window} />
+        {/* `refreshNonce` in the key forces a remount (→ refetch) after a
+            manual sync; these sections own their own fetch and don't read the
+            main payload. */}
+        <BrandOverviewSection key={`overview-${refreshNonce}`} />
+        <CostPerDownloadTile key={`cpd-${refreshNonce}`} window={window} />
       </div>
 
       {/* The 16 visuals — lazy recharts bundle. The 30d/90d toggle lives on the
@@ -290,7 +362,7 @@ export default function BrandDashboardPage() {
           engagement (Top 10 creators + Others), directly below the Content
           band. All-time by design (matches the reference); brand-scoped
           server-side. */}
-      <CreatorShareSection />
+      <CreatorShareSection key={`shares-${refreshNonce}`} />
 
       {/* The ONE combined creator leaderboard — Top-5 cards (default) ↔
           all-creators medal rows, with the Most Views / Most Videos toggle
@@ -312,6 +384,7 @@ export default function BrandDashboardPage() {
           each handle chip to the creator's profile on that platform. */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <BrandTopVideos
+          key={`topvideos-${refreshNonce}`}
           initialVideos={data.content.topVideos}
           fetchTopVideos={fetchTopVideos}
           // Self-heal expired CDN thumbnails through the brand-lens route
@@ -320,7 +393,10 @@ export default function BrandDashboardPage() {
             `/api/brand/posts/${encodeURIComponent(postId)}/thumbnail`
           }
         />
-        <BrandTopCreators fetchTopCreators={fetchTopCreators} />
+        <BrandTopCreators
+          key={`topcreators-${refreshNonce}`}
+          fetchTopCreators={fetchTopCreators}
+        />
       </div>
 
       {/* Latest Posts — the brand's newest posts (postedAt desc), NOT de-duped:
@@ -330,6 +406,7 @@ export default function BrandDashboardPage() {
           all-creators view above; per-creator earnings live on /brand/payments
           and /brand/creators.) */}
       <LatestPostsSection
+        key={`latest-${refreshNonce}`}
         thumbnailHealUrl={(postId) =>
           `/api/brand/posts/${encodeURIComponent(postId)}/thumbnail`
         }
