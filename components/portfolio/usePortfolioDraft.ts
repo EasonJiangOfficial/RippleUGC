@@ -78,47 +78,84 @@ export const EMPTY_DRAFT: PortfolioDraft = {
   aesthetic: { vibe: "BOLD_EDITORIAL" },
 };
 
+/** Options for {@link usePortfolioDraft}. */
+export interface UsePortfolioDraftOptions {
+  /**
+   * Seed the draft from an existing brief (the EDIT flow loads the saved
+   * portfolio). When provided, the localStorage create-draft is NOT read — the
+   * server brief is the source of truth, not a stale half-finished create.
+   */
+  seed?: PortfolioDraft;
+  /**
+   * Persist edits to localStorage. Default true (the create flow, so a refresh
+   * never loses progress). The edit flow passes false: its source of truth is
+   * the server brief, and it must never write into — or read from — the
+   * create-draft key.
+   */
+  persist?: boolean;
+}
+
 /**
  * Draft persistence hook — keeps the multi-step form's state in localStorage so
- * a refresh or accidental close never loses progress.
+ * a refresh or accidental close never loses progress (create flow). The EDIT
+ * flow opts out of persistence and seeds from the saved brief instead.
  */
-export function usePortfolioDraft(): {
+export function usePortfolioDraft(options: UsePortfolioDraftOptions = {}): {
   draft: PortfolioDraft;
   update: (patch: PortfolioDraft) => void;
   clear: () => void;
   loaded: boolean;
 } {
-  const [draft, setDraft] = useState<PortfolioDraft>(EMPTY_DRAFT);
-  const [loaded, setLoaded] = useState(false);
+  const { seed, persist = true } = options;
+  const [draft, setDraft] = useState<PortfolioDraft>(
+    seed ? { ...EMPTY_DRAFT, ...seed } : EMPTY_DRAFT,
+  );
+  // A seeded (edit) draft is ready immediately; the create flow waits for the
+  // localStorage read so controlled inputs don't flash empty then refill.
+  const [loaded, setLoaded] = useState(!!seed);
 
   useEffect(() => {
+    if (seed) return; // edit flow — already seeded, never touch localStorage
+    if (!persist) {
+      setLoaded(true);
+      return;
+    }
     const parsed = readDraftWithMigration();
     if (parsed) {
       setDraft({ ...EMPTY_DRAFT, ...parsed });
     }
     setLoaded(true);
+    // Seed identity is stable for a given mount; we intentionally read it once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const update = useCallback((patch: PortfolioDraft) => {
-    setDraft((prev) => {
-      const next = { ...prev, ...patch };
-      try {
-        localStorage.setItem(DRAFT_KEY, JSON.stringify(next));
-      } catch {
-        /* storage full / unavailable — keep state in memory anyway */
-      }
-      return next;
-    });
-  }, []);
+  const update = useCallback(
+    (patch: PortfolioDraft) => {
+      setDraft((prev) => {
+        const next = { ...prev, ...patch };
+        if (persist) {
+          try {
+            localStorage.setItem(DRAFT_KEY, JSON.stringify(next));
+          } catch {
+            /* storage full / unavailable — keep state in memory anyway */
+          }
+        }
+        return next;
+      });
+    },
+    [persist],
+  );
 
   const clear = useCallback(() => {
-    try {
-      localStorage.removeItem(DRAFT_KEY);
-    } catch {
-      /* ignore */
+    if (persist) {
+      try {
+        localStorage.removeItem(DRAFT_KEY);
+      } catch {
+        /* ignore */
+      }
     }
-    setDraft(EMPTY_DRAFT);
-  }, []);
+    setDraft(seed ? { ...EMPTY_DRAFT, ...seed } : EMPTY_DRAFT);
+  }, [persist, seed]);
 
   return { draft, update, clear, loaded };
 }

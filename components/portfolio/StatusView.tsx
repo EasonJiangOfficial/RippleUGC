@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import {
   Loader2,
   CheckCircle2,
@@ -11,6 +12,7 @@ import {
   Globe,
   Sparkles,
   Clock,
+  Pencil,
 } from "lucide-react";
 import type { PublicPortfolioView } from "@/lib/portfolio/serialize";
 import { formatTrialRemaining } from "@/lib/portfolio/lifecycle";
@@ -170,6 +172,11 @@ function StatusBody({
   const generating =
     portfolio.status === "PENDING" || portfolio.status === "GENERATING";
   const failed = portfolio.status === "GENERATION_FAILED";
+  // Full-brief editing is available whenever the creator can manage and a
+  // build isn't already running (any non-generating, non-removed state — incl.
+  // a failed build, so they can fix the inputs and rebuild).
+  const canEditBrief =
+    canManage && !generating && portfolio.status !== "DELETED";
 
   return (
     <main className="mx-auto max-w-xl px-6 py-12">
@@ -241,16 +248,38 @@ function StatusBody({
           </div>
         )}
 
+      {/* Edit details & media — full brief edit (add videos, change brands,
+          settings) then rebuild. Distinct from the quick AI-tweak below. */}
+      {canEditBrief && token && (
+        <div className="mt-4 rounded-2xl border border-[var(--input-border)] bg-[var(--surface)] p-6">
+          <h2 className="flex items-center gap-2 font-semibold">
+            <Pencil className="h-4 w-4 text-[var(--color-primary)]" />
+            Edit your portfolio
+          </h2>
+          <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
+            Add or remove videos, change your brands, update your niches,
+            handles and other details — then rebuild your site.
+          </p>
+          <Link
+            href={`/portfolio-maker/edit?token=${encodeURIComponent(token)}&id=${encodeURIComponent(portfolio.id)}`}
+            className="mt-4 inline-flex items-center gap-2 rounded-lg bg-[var(--color-primary)] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[var(--color-primary-hover)]"
+          >
+            <Pencil className="h-4 w-4" />
+            Edit details &amp; media
+          </Link>
+        </div>
+      )}
+
       {/* Regenerate */}
       {canManage && !generating && portfolio.status !== "TAKEN_DOWN" && (
         <div className="mt-4 rounded-2xl border border-[var(--input-border)] bg-[var(--surface)] p-6">
           <h2 className="flex items-center gap-2 font-semibold">
             <Sparkles className="h-4 w-4 text-[var(--color-primary)]" />
-            Request changes
+            Quick AI tweak
           </h2>
           <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
             {portfolio.regenerationCount}/{portfolio.regenLimit} regenerations
-            used. Describe what you&apos;d like changed.
+            used. Describe a styling change and our AI will adjust it.
           </p>
           <textarea
             value={feedback}

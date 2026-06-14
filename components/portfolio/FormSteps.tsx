@@ -30,11 +30,17 @@ export interface StepProps {
   draft: PortfolioDraft;
   update: (patch: PortfolioDraft) => void;
   errors: Record<string, string>;
+  /**
+   * The form is editing an already-published portfolio. Identity fields that
+   * define the live URL (email, subdomain) are locked — the server pins them
+   * to the existing portfolio so an edit can never orphan the deployed site.
+   */
+  editMode?: boolean;
 }
 
 // ─── Step 1: Identity ────────────────────────────────────────────────────────
 
-export function IdentityStep({ draft, update, errors }: StepProps) {
+export function IdentityStep({ draft, update, errors, editMode }: StepProps) {
   return (
     <div className="space-y-4">
       <TextField
@@ -44,7 +50,12 @@ export function IdentityStep({ draft, update, errors }: StepProps) {
         onChange={(v) => update({ email: v })}
         placeholder="you@example.com"
         error={errors.email}
-        hint="We'll email you a private link to manage your portfolio."
+        disabled={editMode}
+        hint={
+          editMode
+            ? "Locked — this is the email your manage link belongs to."
+            : "We'll email you a private link to manage your portfolio."
+        }
       />
       <TextField
         label="Display name"
@@ -64,7 +75,12 @@ export function IdentityStep({ draft, update, errors }: StepProps) {
         }
         placeholder="janecreator"
         error={errors.preferredSlug}
-        hint={`Your site: ${draft.preferredSlug || "yourname"}.rippleugc.com`}
+        disabled={editMode}
+        hint={
+          editMode
+            ? `Locked — your live site stays at ${draft.preferredSlug || "yourname"}.rippleugc.com.`
+            : `Your site: ${draft.preferredSlug || "yourname"}.rippleugc.com`
+        }
         maxLength={40}
       />
       <TextField
