@@ -23,6 +23,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 import { resolveRangeWindow } from "@/lib/community/dashboard/content";
+import { buildProfileUrlMap } from "@/lib/account-profile-url";
 import type {
   TopCreator,
   TopCreatorAccount,
@@ -242,9 +243,17 @@ export async function aggregateTopCreators(
         disconnectedAt: null,
         ...(scopeBrandId ? { campaign: { brandId: scopeBrandId } } : {}),
       },
-      select: { userId: true, platform: true, username: true },
+      select: {
+        id: true,
+        userId: true,
+        platform: true,
+        username: true,
+        platformUserId: true,
+      },
       orderBy: [{ platform: "asc" }, { username: "asc" }],
     });
+    // Working profile URL per account (YouTube channel id / TikTok handle).
+    const profileUrls = await buildProfileUrlMap(accountRows);
     const seen = new Set<string>();
     for (const a of accountRows) {
       if (!a.username) continue;
@@ -255,6 +264,7 @@ export async function aggregateTopCreators(
       list.push({
         platform: a.platform as TopCreatorAccount["platform"],
         username: a.username,
+        profileUrl: profileUrls.get(a.id) ?? null,
       });
       accountsByCreator.set(a.userId, list);
     }

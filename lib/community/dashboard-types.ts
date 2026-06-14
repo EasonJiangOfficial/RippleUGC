@@ -445,6 +445,13 @@ export interface TopCreatorAccount {
   platform: DashboardPlatform;
   /** Account handle without the "@". */
   username: string;
+  /**
+   * Server-resolved public profile URL (new tab) or null. Built via
+   * `buildProfileUrlMap` so YouTube uses the channel id and TikTok the real
+   * @handle (the stored `username` 404s for both). Optional: ranking-only
+   * callers omit it.
+   */
+  profileUrl?: string | null;
 }
 
 export interface TopCreator {

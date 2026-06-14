@@ -24,6 +24,7 @@ import type {
   CommunityLeaderboardEntry,
   LeaderboardAccount,
 } from "@/lib/community/types";
+import { buildProfileUrlMap } from "@/lib/account-profile-url";
 
 /** How many top entries get handles by default (capped consumers only). */
 export const LEADERBOARD_ACCOUNTS_LIMIT = 10;
@@ -69,9 +70,19 @@ export async function attachLeaderboardAccounts(
         ? { campaign: { brandId: options.scopeBrandId } }
         : {}),
     },
-    select: { userId: true, platform: true, username: true },
+    select: {
+      id: true,
+      userId: true,
+      platform: true,
+      username: true,
+      platformUserId: true,
+    },
     orderBy: [{ platform: "asc" }, { username: "asc" }],
   });
+
+  // Resolve a WORKING profile URL per account (YouTube channel id / TikTok
+  // permalink handle); one batched query inside the helper.
+  const profileUrls = await buildProfileUrlMap(accountRows);
 
   // Dedupe per (creator, platform, lowercased handle) — a relinked account or
   // case-variant duplicate renders one chip, in a stable order.
@@ -86,6 +97,7 @@ export async function attachLeaderboardAccounts(
     list.push({
       platform: a.platform as LeaderboardAccount["platform"],
       username: a.username,
+      profileUrl: profileUrls.get(a.id) ?? null,
     });
     byCreator.set(a.userId, list);
   }

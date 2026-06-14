@@ -21,6 +21,10 @@ import type { CommunityLeaderboardEntry } from "@/lib/community/types";
 
 const mockPrisma = vi.hoisted(() => ({
   connectedAccount: { findMany: vi.fn() },
+  // buildProfileUrlMap (the profile-URL resolver) queries the latest TikTok
+  // permalink per account; default to none so TikTok handles fall back to the
+  // username and the existing assertions stay deterministic.
+  platformPost: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
@@ -49,6 +53,7 @@ function entries(n: number): CommunityLeaderboardEntry[] {
 beforeEach(() => {
   vi.clearAllMocks();
   mockPrisma.connectedAccount.findMany.mockResolvedValue([]);
+  mockPrisma.platformPost.findMany.mockResolvedValue([]);
 });
 
 describe("attachLeaderboardAccounts · query scoping", () => {
@@ -69,10 +74,14 @@ describe("attachLeaderboardAccounts · query scoping", () => {
   it("selects ONLY userId/platform/username — no emails, no money fields", async () => {
     await attachLeaderboardAccounts(entries(1));
     const args = mockPrisma.connectedAccount.findMany.mock.calls[0][0];
+    // id + platformUserId are needed by the profile-URL resolver (YouTube
+    // channel id / TikTok permalink lookup). Still NO emails, NO money.
     expect(args.select).toEqual({
+      id: true,
       userId: true,
       platform: true,
       username: true,
+      platformUserId: true,
     });
   });
 
@@ -120,44 +129,112 @@ describe("attachLeaderboardAccounts · top-N decoration", () => {
 
   it("maps each creator's handles, preserving the query's stable order", async () => {
     mockPrisma.connectedAccount.findMany.mockResolvedValue([
-      { userId: "c1", platform: "INSTAGRAM", username: "alice.ig" },
-      { userId: "c1", platform: "TIKTOK", username: "alice.tt" },
-      { userId: "c2", platform: "TIKTOK", username: "bob.tt" },
+      { id: "a1", userId: "c1", platform: "INSTAGRAM", username: "alice.ig", platformUserId: null },
+      { id: "a2", userId: "c1", platform: "TIKTOK", username: "alice.tt", platformUserId: null },
+      { id: "a3", userId: "c2", platform: "TIKTOK", username: "bob.tt", platformUserId: null },
     ]);
     const out = await attachLeaderboardAccounts(entries(2));
     expect(out[0].accounts).toEqual([
-      { platform: "INSTAGRAM", username: "alice.ig" },
-      { platform: "TIKTOK", username: "alice.tt" },
+      {
+        platform: "INSTAGRAM",
+        username: "alice.ig",
+        profileUrl: "https://www.instagram.com/alice.ig/",
+      },
+      {
+        platform: "TIKTOK",
+        username: "alice.tt",
+        profileUrl: "https://www.tiktok.com/@alice.tt",
+      },
     ]);
     expect(out[1].accounts).toEqual([
-      { platform: "TIKTOK", username: "bob.tt" },
+      {
+        platform: "TIKTOK",
+        username: "bob.tt",
+        profileUrl: "https://www.tiktok.com/@bob.tt",
+      },
+    ]);
+  });
+
+  it("resolves a YouTube channel-id URL (the title username would 404)", async () => {
+    mockPrisma.connectedAccount.findMany.mockResolvedValue([
+      {
+        id: "a1",
+        userId: "c1",
+        platform: "YOUTUBE",
+        username: "Ryan Vee Thomas", // channel TITLE, not a handle
+        platformUserId: "UCj2jPCdNn6f5reN4kPStkUw",
+      },
+    ]);
+    const out = await attachLeaderboardAccounts(entries(1));
+    expect(out[0].accounts).toEqual([
+      {
+        platform: "YOUTUBE",
+        username: "Ryan Vee Thomas",
+        profileUrl: "https://www.youtube.com/channel/UCj2jPCdNn6f5reN4kPStkUw",
+      },
+    ]);
+  });
+
+  it("resolves a TikTok handle from a permalink (display-name username would 404)", async () => {
+    mockPrisma.connectedAccount.findMany.mockResolvedValue([
+      { id: "a1", userId: "c1", platform: "TIKTOK", username: "Sina", platformUserId: "-000x" },
+    ]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      {
+        connectedAccountId: "a1",
+        permalinkUrl: "https://www.tiktok.com/@ssina9/video/7645105560680926495",
+      },
+    ]);
+    const out = await attachLeaderboardAccounts(entries(1));
+    expect(out[0].accounts).toEqual([
+      {
+        platform: "TIKTOK",
+        username: "Sina",
+        profileUrl: "https://www.tiktok.com/@ssina9",
+      },
     ]);
   });
 
   it("dedupes per (platform, case-insensitive handle) and drops null usernames", async () => {
     mockPrisma.connectedAccount.findMany.mockResolvedValue([
-      { userId: "c1", platform: "TIKTOK", username: "Alice" },
-      { userId: "c1", platform: "TIKTOK", username: "alice" }, // case dupe
-      { userId: "c1", platform: "INSTAGRAM", username: "alice" }, // diff platform OK
-      { userId: "c1", platform: "YOUTUBE", username: null }, // legacy row
+      { id: "a1", userId: "c1", platform: "TIKTOK", username: "Alice", platformUserId: null },
+      { id: "a2", userId: "c1", platform: "TIKTOK", username: "alice", platformUserId: null }, // case dupe
+      { id: "a3", userId: "c1", platform: "INSTAGRAM", username: "alice", platformUserId: null }, // diff platform OK
+      { id: "a4", userId: "c1", platform: "YOUTUBE", username: null, platformUserId: null }, // legacy row
     ]);
     const out = await attachLeaderboardAccounts(entries(1));
     expect(out[0].accounts).toEqual([
-      { platform: "TIKTOK", username: "Alice" },
-      { platform: "INSTAGRAM", username: "alice" },
+      {
+        platform: "TIKTOK",
+        username: "Alice",
+        profileUrl: "https://www.tiktok.com/@Alice",
+      },
+      {
+        platform: "INSTAGRAM",
+        username: "alice",
+        profileUrl: "https://www.instagram.com/alice/",
+      },
     ]);
   });
 
   it("carries a FACEBOOK handle through with its own platform discriminator", async () => {
     mockPrisma.connectedAccount.findMany.mockResolvedValue([
-      { userId: "c1", platform: "FACEBOOK", username: "alice.fb" },
-      { userId: "c1", platform: "INSTAGRAM", username: "alice.ig" },
+      { id: "a1", userId: "c1", platform: "FACEBOOK", username: "alice.fb", platformUserId: null },
+      { id: "a2", userId: "c1", platform: "INSTAGRAM", username: "alice.ig", platformUserId: null },
     ]);
     const out = await attachLeaderboardAccounts(entries(1));
     // The FB account renders an FB chip — never the old YouTube fall-through.
     expect(out[0].accounts).toEqual([
-      { platform: "FACEBOOK", username: "alice.fb" },
-      { platform: "INSTAGRAM", username: "alice.ig" },
+      {
+        platform: "FACEBOOK",
+        username: "alice.fb",
+        profileUrl: "https://www.facebook.com/alice.fb",
+      },
+      {
+        platform: "INSTAGRAM",
+        username: "alice.ig",
+        profileUrl: "https://www.instagram.com/alice.ig/",
+      },
     ]);
   });
 

@@ -375,7 +375,11 @@ function accountChipParts(platform: TopCreatorAccount["platform"]): {
  */
 function AccountHandle({ account }: { account: TopCreatorAccount }) {
   const { Icon, tint } = accountChipParts(account.platform);
-  const profileUrl = getPlatformProfileUrl(account.platform, account.username);
+  // Server-resolved URL (YouTube channel id / TikTok permalink handle); fall
+  // back to the username builder for any payload missing it.
+  const profileUrl =
+    account.profileUrl ??
+    getPlatformProfileUrl(account.platform, account.username);
   const inner = (
     <>
       <Icon className="h-3 w-3 shrink-0" />

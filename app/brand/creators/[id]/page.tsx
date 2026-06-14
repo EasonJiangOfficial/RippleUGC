@@ -50,8 +50,10 @@ interface CreatorDetail {
   totalPaid: number;
   platforms: string[];
   connectedAccountCount: number;
-  /** Connected social accounts (platform + handle) for clickable profile links. */
-  accounts?: { platform: string; username: string }[];
+  /** Connected social accounts (platform + handle) for clickable profile links.
+   *  `profileUrl` is server-resolved (YouTube channel id / TikTok permalink
+   *  handle) since the bare username 404s for YT/TikTok. */
+  accounts?: { platform: string; username: string; profileUrl?: string | null }[];
 }
 
 interface ViewsOverTimeEntry {
@@ -331,7 +333,10 @@ export default function BrandCreatorDetailPage({
         {creator.accounts && creator.accounts.length > 0 && (
           <div className="mt-4 flex flex-wrap items-center gap-2">
             {creator.accounts.map((a) => {
-              const href = getPlatformProfileUrl(a.platform, a.username);
+              // Server-resolved URL (YouTube channel id / TikTok handle);
+              // fall back to the username-based builder for legacy payloads.
+              const href =
+                a.profileUrl ?? getPlatformProfileUrl(a.platform, a.username);
               const key = `${a.platform}:${a.username}`;
               const cls =
                 "inline-flex items-center gap-1.5 rounded-full surface-secondary px-2.5 py-1 text-xs font-medium text-themed";

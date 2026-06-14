@@ -10,6 +10,7 @@ import {
   getPlatformPostUrl,
   getPlatformProfileUrl,
   getPlatformVideoUrl,
+  extractTikTokHandle,
   platformStyles,
 } from "@/lib/platform-display";
 
@@ -246,6 +247,74 @@ describe("getPlatformProfileUrl", () => {
     expect(getPlatformProfileUrl("INSTAGRAM", "")).toBeNull();
     expect(getPlatformProfileUrl("TIKTOK", "  ")).toBeNull();
     expect(getPlatformProfileUrl("YOUTUBE", "@")).toBeNull();
+  });
+});
+
+describe("getPlatformProfileUrl — hints for YouTube channel id + TikTok handle", () => {
+  it("YouTube: a channel id beats the (title) username — the @title 404s", () => {
+    // Stored username is the channel TITLE ("Ryan Vee Thomas"), which makes a
+    // broken @handle URL; the UC channel id always resolves.
+    expect(
+      getPlatformProfileUrl("YOUTUBE", "Ryan Vee Thomas", {
+        channelId: "UCj2jPCdNn6f5reN4kPStkUw",
+      }),
+    ).toBe("https://www.youtube.com/channel/UCj2jPCdNn6f5reN4kPStkUw");
+  });
+
+  it("YouTube: a non-channel-id hint is ignored → username @handle fallback", () => {
+    expect(
+      getPlatformProfileUrl("YOUTUBE", "easonlifts", {
+        channelId: "not-a-channel-id",
+      }),
+    ).toBe("https://www.youtube.com/@easonlifts");
+  });
+
+  it("YouTube: a TikTok open_id-shaped string is NOT treated as a channel id", () => {
+    expect(
+      getPlatformProfileUrl("YOUTUBE", "easonlifts", {
+        channelId: "-000HrTfPffv8iO8_0QqXNjJaA",
+      }),
+    ).toBe("https://www.youtube.com/@easonlifts");
+  });
+
+  it("TikTok: the real handle from a permalink beats the display-name username", () => {
+    // username is the display name "Sina"; the permalink carries "@ssina9".
+    expect(
+      getPlatformProfileUrl("TIKTOK", "Sina", {
+        sampleVideoUrl:
+          "https://www.tiktok.com/@ssina9/video/7645105560680926495?utm_source=x",
+      }),
+    ).toBe("https://www.tiktok.com/@ssina9");
+  });
+
+  it("TikTok: no permalink → falls back to the username", () => {
+    expect(getPlatformProfileUrl("TIKTOK", "maedrives", {})).toBe(
+      "https://www.tiktok.com/@maedrives",
+    );
+  });
+
+  it("TikTok: a non-TikTok sample url is ignored → username fallback", () => {
+    expect(
+      getPlatformProfileUrl("TIKTOK", "maedrives", {
+        sampleVideoUrl: "https://example.com/@notreal/video/1",
+      }),
+    ).toBe("https://www.tiktok.com/@maedrives");
+  });
+});
+
+describe("extractTikTokHandle", () => {
+  it("pulls the @handle out of a TikTok video permalink", () => {
+    expect(
+      extractTikTokHandle(
+        "https://www.tiktok.com/@beschy.liquidated/video/7619542616425712916?utm_campaign=x",
+      ),
+    ).toBe("beschy.liquidated");
+  });
+
+  it("returns null for a non-TikTok url and for null/empty", () => {
+    expect(extractTikTokHandle("https://youtube.com/watch?v=abc")).toBeNull();
+    expect(extractTikTokHandle(null)).toBeNull();
+    expect(extractTikTokHandle("")).toBeNull();
   });
 });
 

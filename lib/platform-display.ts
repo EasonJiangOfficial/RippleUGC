@@ -136,8 +136,49 @@ export function getPlatformPostUrl(
 }
 
 /**
+ * A YouTube channel id (`UC` + 22 url-safe chars). When we hold this, the
+ * `youtube.com/channel/{id}` URL ALWAYS resolves to the right channel — unlike
+ * `youtube.com/@{title}`, which 404s because our stored YouTube `username` is
+ * the channel TITLE (e.g. "Ryan Vee Thomas"), not the @handle.
+ */
+function isYouTubeChannelId(id: string): boolean {
+  return /^UC[A-Za-z0-9_-]{22}$/.test(id);
+}
+
+/**
+ * Pulls the real TikTok @handle out of a TikTok video permalink
+ * (`https://www.tiktok.com/@realhandle/video/123…`). Our stored TikTok
+ * `username` is the account's DISPLAY NAME (PFM ships display_name, not the
+ * handle — e.g. "Sina" whose real handle is "ssina9"), so the handle in a
+ * permalink is the only reliable source for a working profile URL. Returns the
+ * bare handle (no "@") or null.
+ */
+export function extractTikTokHandle(
+  url: string | null | undefined,
+): string | null {
+  if (!url) return null;
+  const m = /tiktok\.com\/@([A-Za-z0-9._]+)/i.exec(url);
+  return m ? m[1] : null;
+}
+
+/** Extra signals that let {@link getPlatformProfileUrl} build a WORKING URL
+ *  when the stored `username` isn't the platform's URL handle. */
+export interface ProfileUrlHints {
+  /** YouTube channel id (`UC…`) — preferred over the title-based @handle. */
+  channelId?: string | null;
+  /** Any of the account's TikTok video permalinks — carries the real handle. */
+  sampleVideoUrl?: string | null;
+}
+
+/**
  * Builds the public PROFILE (account) URL for a creator handle on its
  * platform — the account-level companion to {@link getPlatformPostUrl}.
+ *
+ * `hints` supply the reliable identifier when the stored `username` is NOT the
+ * platform's URL handle (the common case for YouTube + TikTok accounts synced
+ * through Post for Me): YouTube prefers the channel id, TikTok prefers the
+ * handle parsed from a video permalink. Both fall back to the username-based
+ * URL when no hint is available, so existing IG/FB callers are unaffected.
  *
  * Returns `null` for unknown platforms or an empty/blank handle so callers
  * can render a non-link rather than a broken one.
@@ -145,18 +186,26 @@ export function getPlatformPostUrl(
 export function getPlatformProfileUrl(
   platform: string,
   username: string,
+  hints: ProfileUrlHints = {},
 ): string | null {
-  const u = cleanUsername(username);
-  if (!u) return null;
   const p = platform.toUpperCase();
-  if (p === "INSTAGRAM") {
-    return `https://www.instagram.com/${u}/`;
+  const u = cleanUsername(username);
+
+  if (p === "YOUTUBE") {
+    // Channel id ALWAYS resolves; the title-based @handle usually doesn't.
+    if (hints.channelId && isYouTubeChannelId(hints.channelId)) {
+      return `https://www.youtube.com/channel/${hints.channelId}`;
+    }
+    return u ? `https://www.youtube.com/@${u}` : null;
   }
   if (p === "TIKTOK") {
-    return `https://www.tiktok.com/@${u}`;
+    // Prefer the real handle from a permalink over the display-name username.
+    const handle = extractTikTokHandle(hints.sampleVideoUrl) ?? u;
+    return handle ? `https://www.tiktok.com/@${handle}` : null;
   }
-  if (p === "YOUTUBE") {
-    return `https://www.youtube.com/@${u}`;
+  if (!u) return null;
+  if (p === "INSTAGRAM") {
+    return `https://www.instagram.com/${u}/`;
   }
   if (p === "FACEBOOK") {
     return `https://www.facebook.com/${u}`;

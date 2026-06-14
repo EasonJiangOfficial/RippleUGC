@@ -57,6 +57,13 @@ export interface CommunityMemberRowWithEarnings extends CommunityMemberRow {
 export interface LeaderboardAccount {
   platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK";
   username: string;
+  /**
+   * Server-resolved public profile URL (new tab) or null when none can be
+   * built. Computed via `buildProfileUrlMap` so YouTube uses the channel id
+   * and TikTok the real @handle from a permalink — the stored `username`
+   * alone yields a 404 for both (see lib/account-profile-url.ts).
+   */
+  profileUrl?: string | null;
 }
 
 /** A single ranked leaderboard entry (no money). */

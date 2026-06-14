@@ -288,12 +288,12 @@ describe("aggregateTopCreators · ranking + dedup", () => {
       post({ userId: "alice", views: 100 }),
     ]);
     mockPrisma.connectedAccount.findMany.mockResolvedValueOnce([
-      { userId: "alice", platform: "INSTAGRAM", username: "alice_ig" },
+      { id: "ig1", userId: "alice", platform: "INSTAGRAM", username: "alice_ig", platformUserId: null },
       // Duplicate handle on the same platform (e.g. reconnect) → deduped.
-      { userId: "alice", platform: "INSTAGRAM", username: "Alice_IG" },
-      { userId: "alice", platform: "TIKTOK", username: "alice_tt" },
+      { id: "ig2", userId: "alice", platform: "INSTAGRAM", username: "Alice_IG", platformUserId: null },
+      { id: "tt1", userId: "alice", platform: "TIKTOK", username: "alice_tt", platformUserId: null },
       // Handle-less legacy row → skipped.
-      { userId: "alice", platform: "YOUTUBE", username: null },
+      { id: "yt1", userId: "alice", platform: "YOUTUBE", username: null, platformUserId: null },
     ]);
     const page = await aggregateTopCreators(
       ["alice"],
@@ -302,8 +302,16 @@ describe("aggregateTopCreators · ranking + dedup", () => {
       "brand-1",
     );
     expect(page.creators[0].accounts).toEqual([
-      { platform: "INSTAGRAM", username: "alice_ig" },
-      { platform: "TIKTOK", username: "alice_tt" },
+      {
+        platform: "INSTAGRAM",
+        username: "alice_ig",
+        profileUrl: "https://www.instagram.com/alice_ig/",
+      },
+      {
+        platform: "TIKTOK",
+        username: "alice_tt",
+        profileUrl: "https://www.tiktok.com/@alice_tt",
+      },
     ]);
     // The account lookup is pinned to the brand's campaign accounts (#244) and
     // excludes disconnected accounts.
