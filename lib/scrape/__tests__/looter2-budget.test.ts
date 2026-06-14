@@ -3,7 +3,8 @@
  *
  * Covers:
  *   - dailyLimit derivation: explicit env / derived from the monthly knob /
- *     hard 450 fallback (and explicitly NOT the capacity 100k placeholder).
+ *     hard 2,250 fallback (the real 75k plan; explicitly NOT the capacity 100k
+ *     placeholder, and no longer the stale 15k-plan 450).
  *   - checkLooter2Budget thresholds: bulk blocked at 80% while interactive
  *     is still allowed; both blocked at 100%; fail-OPEN on Redis errors.
  *   - ensureLooter2Budget: typed Looter2BudgetExhaustedError; once-per-day
@@ -69,12 +70,15 @@ describe("dailyLimit", () => {
     expect(dailyLimit()).toBe(Math.floor((10000 / 30) * 0.9)); // 300
   });
 
-  it("falls back to 450 when neither env is set — NOT the 100k capacity placeholder", () => {
+  it("falls back to 2,250 when neither env is set — the REAL 75k plan, NOT the 100k capacity placeholder", () => {
     // lib/capacity/limits.ts ships a 100,000/month placeholder default;
-    // deriving from it would yield 3,000/day and defeat the cap. The hard
-    // fallback must be 450 (= floor(15,000 / 30 × 0.9), the real plan).
-    expect(dailyLimit()).toBe(450);
+    // deriving from it would yield 3,000/day and overshoot the plan. The hard
+    // fallback tracks the real contracted plan (75,000/month → 2,250/day) so a
+    // runtime missing the env (the Railway scrape worker) doesn't false-alarm
+    // the CRITICAL budget-exhausted alert.
+    expect(dailyLimit()).toBe(2250);
     expect(dailyLimit()).not.toBe(3000);
+    expect(dailyLimit()).not.toBe(450); // the stale 15k-plan value is gone
   });
 
   it("a malformed daily env falls through to the monthly derivation", () => {
@@ -83,9 +87,9 @@ describe("dailyLimit", () => {
     expect(dailyLimit()).toBe(450);
   });
 
-  it("a zero/negative daily env is rejected (falls back to 450)", () => {
+  it("a zero/negative daily env is rejected (falls back to the hard 2,250)", () => {
     process.env.RAPIDAPI_INSTAGRAM_LOOTER2_DAILY_LIMIT = "0";
-    expect(dailyLimit()).toBe(450);
+    expect(dailyLimit()).toBe(2250);
   });
 });
 
