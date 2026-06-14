@@ -2,8 +2,8 @@
 /**
  * Pins the TikTok default-interaction clamp fix.
  *
- * The bug: DEFAULT_TIKTOK_SETTINGS pre-fills allowComment/Duet/Stitch = true,
- * but TikTok rejects a post that enables an interaction the account disables.
+ * The bug: the stored settings can carry allowComment/Duet/Stitch = true, but
+ * TikTok rejects a post that enables an interaction the account disables.
  * The toggles only reflected that in their DISPLAYED checked state, not the
  * STORED value — so the wire payload sent allowComment=true for a comment-
  * disabled account and the post failed; the only workaround was toggling
@@ -78,14 +78,16 @@ describe("TikTokPostSettings — interaction clamp", () => {
         expect.objectContaining({ allowComment: false }),
       );
     });
-    // Duet/stitch (not disabled) are left alone.
+    // Duet/stitch (not disabled) are left alone; Public is allowed so the
+    // pre-filled default is KEPT (convenience), not cleared.
     const patch = onChange.mock.calls.at(-1)![0];
     expect(patch.allowDuet).toBe(true);
     expect(patch.allowStitch).toBe(true);
     expect(patch.privacyLevel).toBe("PUBLIC_TO_EVERYONE");
+    expect(patch.privacyLevelOptions).toEqual(["PUBLIC_TO_EVERYONE", "SELF_ONLY"]);
   });
 
-  it("does NOT fire a spurious clamp when defaults are already valid for the account", async () => {
+  it("keeps the pre-filled Public default when the account allows it (zero click)", async () => {
     stubInfo(creatorInfo()); // nothing disabled, PUBLIC allowed
     const onChange = vi.fn();
     render(
@@ -96,13 +98,18 @@ describe("TikTokPostSettings — interaction clamp", () => {
         onChange={onChange}
       />,
     );
-    // Give the load + effect time to run, then assert no clamp was needed.
-    await waitFor(() => expect(fetch).toHaveBeenCalled());
-    await new Promise((r) => setTimeout(r, 50));
-    expect(onChange).not.toHaveBeenCalled();
+    // Options sync in, and Public (allowed) stays selected — no user click.
+    await waitFor(() => {
+      expect(onChange).toHaveBeenCalledWith(
+        expect.objectContaining({
+          privacyLevel: "PUBLIC_TO_EVERYONE",
+          privacyLevelOptions: ["PUBLIC_TO_EVERYONE", "SELF_ONLY"],
+        }),
+      );
+    });
   });
 
-  it("a restricted account (no PUBLIC option) clamps privacy to an allowed option", async () => {
+  it("a restricted account (no PUBLIC option) does not auto-select privacy", async () => {
     stubInfo(
       creatorInfo({ privacyLevelOptions: ["SELF_ONLY"], commentDisabled: true }),
     );
@@ -117,12 +124,64 @@ describe("TikTokPostSettings — interaction clamp", () => {
     );
     await waitFor(() => {
       const patch = onChange.mock.calls.at(-1)?.[0];
-      // Privacy → SELF_ONLY (only option) AND interactions cleared (SELF_ONLY
-      // + comment-disabled both force false) in ONE atomic patch.
-      expect(patch?.privacyLevel).toBe("SELF_ONLY");
+      // Privacy stays empty so the user must actively pick from the returned
+      // options; comment-disabled still clamps the stored allowComment value.
+      expect(patch?.privacyLevel).toBe("");
+      expect(patch?.privacyLevelOptions).toEqual(["SELF_ONLY"]);
       expect(patch?.allowComment).toBe(false);
-      expect(patch?.allowDuet).toBe(false);
-      expect(patch?.allowStitch).toBe(false);
+      expect(patch?.allowDuet).toBe(true);
+      expect(patch?.allowStitch).toBe(true);
     });
+  });
+
+  it("clears a stale privacy level that is not in creator_info options", async () => {
+    stubInfo(creatorInfo({ privacyLevelOptions: ["SELF_ONLY"] }));
+    const onChange = vi.fn<(s: TikTokSettings) => void>();
+    render(
+      <TikTokPostSettings
+        accountId="acc4"
+        username="creator"
+        settings={{
+          ...DEFAULT_TIKTOK_SETTINGS,
+          privacyLevel: "PUBLIC_TO_EVERYONE",
+        }}
+        onChange={onChange}
+      />,
+    );
+    await waitFor(() => {
+      expect(onChange).toHaveBeenCalledWith(
+        expect.objectContaining({
+          privacyLevel: "",
+          privacyLevelOptions: ["SELF_ONLY"],
+        }),
+      );
+    });
+  });
+
+  it("does NOT auto-refill an ALREADY-empty privacy even when Public is allowed (branded-clear flow)", async () => {
+    // Branded content clears privacy to "" and prompts the user to re-pick a
+    // public level. The clamp must NOT immediately re-select Public — only
+    // already-SET-but-invalid values are re-pointed; empty stays empty.
+    stubInfo(creatorInfo()); // PUBLIC allowed
+    const onChange = vi.fn<(s: TikTokSettings) => void>();
+    render(
+      <TikTokPostSettings
+        accountId="acc5"
+        username="creator"
+        settings={{ ...DEFAULT_TIKTOK_SETTINGS, privacyLevel: "" }}
+        onChange={onChange}
+      />,
+    );
+    await waitFor(() => {
+      expect(onChange).toHaveBeenCalledWith(
+        expect.objectContaining({
+          privacyLevelOptions: ["PUBLIC_TO_EVERYONE", "SELF_ONLY"],
+        }),
+      );
+    });
+    // Every onChange this load kept privacy empty — never auto-filled Public.
+    for (const call of onChange.mock.calls) {
+      expect(call[0].privacyLevel).toBe("");
+    }
   });
 });
