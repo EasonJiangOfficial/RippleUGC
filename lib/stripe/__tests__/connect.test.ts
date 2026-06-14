@@ -1,0 +1,216 @@
+/**
+ * Tests for lib/stripe/connect.ts — the Stripe Connect primitives + pure
+ * helpers behind STRIPE_CONNECT_ENABLED.
+ *
+ * Pins the safety-critical bits: the onboarding status derivation (READY only
+ * when payouts_enabled AND transfers active), the per-cycle idempotency keys
+ * that make double-pay impossible, the flag gate, and the correct Stripe call
+ * shapes.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+// Enable the flag BEFORE the module under test is imported (the flag is a
+// module-load const), so the Stripe wrappers are callable in this file.
+vi.hoisted(() => {
+  process.env.STRIPE_CONNECT_ENABLED = "true";
+});
+
+const mockStripe = vi.hoisted(() => ({
+  accounts: { create: vi.fn(), retrieve: vi.fn() },
+  accountLinks: { create: vi.fn() },
+  transfers: { create: vi.fn() },
+}));
+vi.mock("@/lib/stripe", () => ({ getStripe: () => mockStripe }));
+
+import {
+  deriveConnectStatus,
+  canReceiveTransfer,
+  transferIdempotencyKey,
+  fundingIdempotencyKey,
+  cycleTransferGroup,
+  createExpressAccount,
+  createAccountLink,
+  getAccountState,
+  createTransfer,
+} from "@/lib/stripe/connect";
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
+// ─── deriveConnectStatus ────────────────────────────────────────────────────
+
+describe("deriveConnectStatus", () => {
+  it("READY only when payouts_enabled AND transfers active", () => {
+    const s = deriveConnectStatus({
+      payouts_enabled: true,
+      details_submitted: true,
+      capabilities: { transfers: "active" },
+    });
+    expect(s.status).toBe("ready");
+    expect(canReceiveTransfer(s)).toBe(true);
+  });
+
+  it("payouts_enabled WITHOUT active transfers is NOT ready (no premature transfer)", () => {
+    const s = deriveConnectStatus({
+      payouts_enabled: true,
+      details_submitted: true,
+      capabilities: { transfers: "pending" },
+    });
+    expect(s.status).not.toBe("ready");
+    expect(canReceiveTransfer(s)).toBe(false);
+  });
+
+  it("a disabled_reason wins → RESTRICTED even if other fields look complete", () => {
+    const s = deriveConnectStatus({
+      payouts_enabled: false,
+      details_submitted: true,
+      capabilities: { transfers: "inactive" },
+      requirements: { disabled_reason: "requirements.past_due" },
+    });
+    expect(s.status).toBe("restricted");
+    expect(s.disabledReason).toBe("requirements.past_due");
+  });
+
+  it("details submitted but still verifying → PENDING", () => {
+    const s = deriveConnectStatus({
+      payouts_enabled: false,
+      details_submitted: true,
+      capabilities: { transfers: "pending" },
+    });
+    expect(s.status).toBe("pending");
+  });
+
+  it("nothing submitted → NOT_STARTED", () => {
+    expect(deriveConnectStatus({}).status).toBe("not_started");
+  });
+});
+
+// ─── idempotency keys ───────────────────────────────────────────────────────
+
+describe("idempotency keying (double-pay protection)", () => {
+  it("transfer key is stable + unique per (cycle, creator)", () => {
+    expect(transferIdempotencyKey("cyc1", "u1")).toBe("payout:cyc1:u1");
+    expect(transferIdempotencyKey("cyc1", "u1")).toBe(
+      transferIdempotencyKey("cyc1", "u1"),
+    );
+    expect(transferIdempotencyKey("cyc1", "u1")).not.toBe(
+      transferIdempotencyKey("cyc1", "u2"),
+    );
+    expect(transferIdempotencyKey("cyc1", "u1")).not.toBe(
+      transferIdempotencyKey("cyc2", "u1"),
+    );
+  });
+
+  it("funding key is per-cycle; transfer group groups the cycle", () => {
+    expect(fundingIdempotencyKey("cyc1")).toBe("funding:cyc1");
+    expect(cycleTransferGroup("cyc1")).toBe("paycycle_cyc1");
+  });
+});
+
+// ─── Stripe call shapes ─────────────────────────────────────────────────────
+
+describe("createExpressAccount", () => {
+  it("creates an express account requesting the transfers capability", async () => {
+    mockStripe.accounts.create.mockResolvedValue({ id: "acct_1" });
+    await createExpressAccount({ email: "c@example.com", metadata: { userId: "u1" } });
+    expect(mockStripe.accounts.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "express",
+        country: "US",
+        email: "c@example.com",
+        capabilities: { transfers: { requested: true } },
+        metadata: { userId: "u1" },
+      }),
+    );
+  });
+});
+
+describe("createAccountLink", () => {
+  it("builds a single-use onboarding link with refresh/return urls", async () => {
+    mockStripe.accountLinks.create.mockResolvedValue({ url: "https://connect/x" });
+    await createAccountLink("acct_1", {
+      refreshUrl: "https://app/reauth",
+      returnUrl: "https://app/return",
+    });
+    expect(mockStripe.accountLinks.create).toHaveBeenCalledWith({
+      account: "acct_1",
+      refresh_url: "https://app/reauth",
+      return_url: "https://app/return",
+      type: "account_onboarding",
+    });
+  });
+});
+
+describe("getAccountState", () => {
+  it("retrieves + derives status from the live account", async () => {
+    mockStripe.accounts.retrieve.mockResolvedValue({
+      payouts_enabled: true,
+      details_submitted: true,
+      capabilities: { transfers: "active" },
+    });
+    const s = await getAccountState("acct_1");
+    expect(mockStripe.accounts.retrieve).toHaveBeenCalledWith("acct_1");
+    expect(s.status).toBe("ready");
+  });
+});
+
+describe("createTransfer", () => {
+  it("transfers in USD to the destination with the idempotency key", async () => {
+    mockStripe.transfers.create.mockResolvedValue({ id: "tr_1" });
+    await createTransfer({
+      amountCents: 5000,
+      destinationAccountId: "acct_1",
+      idempotencyKey: "payout:cyc1:u1",
+      transferGroup: "paycycle_cyc1",
+    });
+    expect(mockStripe.transfers.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        amount: 5000,
+        currency: "usd",
+        destination: "acct_1",
+        transfer_group: "paycycle_cyc1",
+      }),
+      { idempotencyKey: "payout:cyc1:u1" },
+    );
+  });
+
+  it("rejects a non-positive / non-integer amount (no zero/negative transfers)", async () => {
+    await expect(
+      createTransfer({
+        amountCents: 0,
+        destinationAccountId: "acct_1",
+        idempotencyKey: "k",
+      }),
+    ).rejects.toThrow(/Invalid transfer amount/);
+    await expect(
+      createTransfer({
+        amountCents: 12.5,
+        destinationAccountId: "acct_1",
+        idempotencyKey: "k",
+      }),
+    ).rejects.toThrow(/Invalid transfer amount/);
+    expect(mockStripe.transfers.create).not.toHaveBeenCalled();
+  });
+});
+
+// ─── flag gate ──────────────────────────────────────────────────────────────
+
+describe("STRIPE_CONNECT_ENABLED gate", () => {
+  it("the Stripe wrappers throw when the flag is OFF", async () => {
+    vi.resetModules();
+    delete process.env.STRIPE_CONNECT_ENABLED;
+    const mod = await import("@/lib/stripe/connect");
+    await expect(mod.createExpressAccount({})).rejects.toThrow(/disabled/i);
+    await expect(
+      mod.createTransfer({
+        amountCents: 100,
+        destinationAccountId: "acct_1",
+        idempotencyKey: "k",
+      }),
+    ).rejects.toThrow(/disabled/i);
+    // Pure helpers stay usable regardless of the flag.
+    expect(mod.transferIdempotencyKey("c", "u")).toBe("payout:c:u");
+    process.env.STRIPE_CONNECT_ENABLED = "true"; // restore for any later imports
+  });
+});
