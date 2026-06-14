@@ -31,6 +31,7 @@ import {
 } from "recharts";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
+import { getPlatformProfileUrl } from "@/lib/platform-display";
 import { CreatorCadenceSection } from "@/components/charts/CreatorCadenceSection";
 import { BrandMatchingLibrary } from "@/components/brand/BrandVideoMatchingSection";
 import { CreatorPayoutInfoCard } from "@/components/brand/CreatorPayoutInfoCard";
@@ -49,6 +50,8 @@ interface CreatorDetail {
   totalPaid: number;
   platforms: string[];
   connectedAccountCount: number;
+  /** Connected social accounts (platform + handle) for clickable profile links. */
+  accounts?: { platform: string; username: string }[];
 }
 
 interface ViewsOverTimeEntry {
@@ -321,6 +324,42 @@ export default function BrandCreatorDetailPage({
             ))}
           </div>
         </div>
+
+        {/* Clickable account handles — open each connected social profile in a
+            new tab. Glyphs alone showed WHICH platforms were connected but not
+            the handles/links the brand can actually visit. */}
+        {creator.accounts && creator.accounts.length > 0 && (
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            {creator.accounts.map((a) => {
+              const href = getPlatformProfileUrl(a.platform, a.username);
+              const key = `${a.platform}:${a.username}`;
+              const cls =
+                "inline-flex items-center gap-1.5 rounded-full surface-secondary px-2.5 py-1 text-xs font-medium text-themed";
+              const body = (
+                <>
+                  <PlatformGlyph platform={a.platform} className="h-3.5 w-3.5" />
+                  <span className="truncate">@{a.username}</span>
+                </>
+              );
+              return href ? (
+                <a
+                  key={key}
+                  href={href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={`${cls} transition hover:underline hover:opacity-80`}
+                  aria-label={`Open @${a.username} on ${a.platform}`}
+                >
+                  {body}
+                </a>
+              ) : (
+                <span key={key} className={cls}>
+                  {body}
+                </span>
+              );
+            })}
+          </div>
+        )}
       </GlassCard>
 
       {/* Payout Info */}
