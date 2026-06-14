@@ -110,13 +110,33 @@ function validateStep(
 }
 
 /**
- * The multi-step portfolio builder. State persists to localStorage; final
- * submit validates against the shared zod schema and posts to
- * `/api/portfolio/submit`.
+ * Edit-mode context. When present, the stepper edits an EXISTING portfolio:
+ * it seeds from the saved brief (no localStorage), and "Save & Regenerate"
+ * PUTs the brief to `/api/portfolio/[id]/brief` (authorized by the manage
+ * token) instead of creating a new one.
  */
-export function FormStepper() {
+export interface FormStepperEditContext {
+  portfolioId: string;
+  token: string;
+  initialDraft: PortfolioDraft;
+}
+
+interface FormStepperProps {
+  edit?: FormStepperEditContext;
+}
+
+/**
+ * The multi-step portfolio builder. In CREATE mode state persists to
+ * localStorage and the final submit posts to `/api/portfolio/submit`. In EDIT
+ * mode it is seeded from the saved brief and the final action saves + triggers
+ * a regeneration. Both validate against the shared zod schema.
+ */
+export function FormStepper({ edit }: FormStepperProps = {}) {
   const router = useRouter();
-  const { draft, update, clear, loaded } = usePortfolioDraft();
+  const editMode = !!edit;
+  const { draft, update, clear, loaded } = usePortfolioDraft(
+    editMode ? { seed: edit.initialDraft, persist: false } : undefined,
+  );
   const [stepIndex, setStepIndex] = useState(0);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
@@ -175,6 +195,35 @@ export function FormStepper() {
 
     setSubmitting(true);
     try {
+      if (editMode) {
+        // EDIT: save the brief + regenerate. email/subdomain are pinned to the
+        // existing portfolio server-side, so any client value is overridden.
+        const res = await fetch(
+          `/api/portfolio/${edit.portfolioId}/brief?token=${encodeURIComponent(edit.token)}`,
+          {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ brief: parsed.data }),
+          },
+        );
+        const data = (await res.json().catch(() => ({}))) as {
+          saved?: boolean;
+          needsApproval?: boolean;
+          message?: string;
+          error?: string;
+        };
+        if (!res.ok && res.status !== 202) {
+          setSubmitError(data.error ?? "Could not save. Please try again.");
+          return;
+        }
+        // Back to the status page (with the same token) to watch the rebuild,
+        // or to see the "team will review" note when over the regen cap.
+        router.push(
+          `/portfolio-maker/status?token=${encodeURIComponent(edit.token)}`,
+        );
+        return;
+      }
+
       const res = await fetch("/api/portfolio/submit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -231,7 +280,12 @@ export function FormStepper() {
       </p>
 
       <div className="rounded-2xl border border-[var(--input-border)] bg-[var(--surface)] p-6">
-        <StepBody draft={draft} update={update} errors={errors} />
+        <StepBody
+          draft={draft}
+          update={update}
+          errors={errors}
+          editMode={editMode}
+        />
       </div>
 
       {submitError && (
@@ -258,7 +312,13 @@ export function FormStepper() {
             className="flex items-center gap-2 rounded-lg bg-[var(--color-primary)] px-6 py-2.5 text-sm font-semibold text-white transition hover:bg-[var(--color-primary-hover)] disabled:opacity-60"
           >
             {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-            {submitting ? "Submitting…" : "Build my portfolio"}
+            {editMode
+              ? submitting
+                ? "Saving…"
+                : "Save & Regenerate"
+              : submitting
+                ? "Submitting…"
+                : "Build my portfolio"}
           </button>
         ) : (
           <button

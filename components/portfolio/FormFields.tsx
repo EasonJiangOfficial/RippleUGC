@@ -13,6 +13,8 @@ interface TextFieldProps {
   type?: "text" | "email" | "url";
   hint?: string;
   maxLength?: number;
+  /** Render read-only (edit flow locks the email + subdomain). */
+  disabled?: boolean;
 }
 
 export function TextField({
@@ -24,6 +26,7 @@ export function TextField({
   type = "text",
   hint,
   maxLength,
+  disabled = false,
 }: TextFieldProps) {
   return (
     <div>
@@ -32,11 +35,13 @@ export function TextField({
         type={type}
         value={value}
         maxLength={maxLength}
+        disabled={disabled}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
         className={cn(
           "w-full rounded-lg border bg-[var(--input-bg)] px-3.5 py-2.5 text-sm outline-none transition",
           "focus:border-[var(--color-primary)]",
+          disabled && "cursor-not-allowed opacity-60",
           error ? "border-[var(--color-danger)]" : "border-[var(--input-border)]",
         )}
       />
