@@ -17,6 +17,7 @@ import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import {
   loadedTerminalThumbPixel,
   selfHealingThumbUrl,
+  type SelfHealingThumbSource,
 } from "@/lib/inspiration/thumbnail-proxy";
 import { SectionHeader } from "./SectionHeader";
 import { EmptyState } from "./EmptyState";
@@ -26,6 +27,19 @@ import { CopyLinkButton } from "./CopyLinkButton";
 import { formatCompact } from "./format";
 
 const PAGE_SIZE = 10;
+
+/**
+ * Map a trending-feed row's source model to the self-healing thumbnail
+ * endpoint's source type. The feed is primarily TrendVideo but pads with
+ * PublicCreatorVideos (getTrendingFeed); the thumbnail route resolves the id
+ * against the model named by `type`, so a padded row MUST be resolved as
+ * PUBLIC_CREATOR_VIDEO or it 404s into a blank tile. Exported for direct test.
+ */
+export function trendingThumbType(
+  source: "TREND_VIDEO" | "PUBLIC_CREATOR",
+): SelfHealingThumbSource {
+  return source === "PUBLIC_CREATOR" ? "PUBLIC_CREATOR_VIDEO" : "TREND_VIDEO";
+}
 
 type RecencyRange = "daily" | "weekly" | "all";
 const RECENCY_OPTIONS: ReadonlyArray<{ id: RecencyRange; label: string }> = [
@@ -52,6 +66,15 @@ interface TrendingItem {
   velocity: number;
   trendScore: number;
   direction: "rising" | "played-out" | "steady";
+  /**
+   * Which model this row came from. The feed is PRIMARILY TrendVideo, but it
+   * pads with admin-curated PublicCreatorVideos when the trend corpus is thin
+   * (getTrendingFeed). The thumbnail endpoint resolves by source model, so a
+   * padded row's id must be looked up in PublicCreatorVideo — NOT TrendVideo —
+   * or it 404s into a blank tile (the exact bug when ingest goes stale and the
+   * feed is mostly padded).
+   */
+  source: "TREND_VIDEO" | "PUBLIC_CREATOR";
 }
 
 interface TrendingNowSectionProps {
@@ -254,9 +277,15 @@ function TrendingVideoCard({
 }) {
   const [broken, setBroken] = useState(false);
   // Signed IG/TikTok CDN URLs expire — route through the SELF-HEALING
-  // /api/thumbnail (these are TrendVideo rows) so an expired URL is recovered
-  // + mirrored durably instead of 410ing through the byte-forwarding proxy.
-  const proxied = selfHealingThumbUrl(item.id, "TREND_VIDEO", item.thumbnailUrl);
+  // /api/thumbnail so an expired URL is recovered + mirrored durably instead of
+  // 410ing through the byte-forwarding proxy. CRITICAL: resolve by the row's
+  // OWN source model (see trendingThumbType) — a padded PublicCreatorVideo id
+  // looked up in TrendVideo 404s into a blank tile.
+  const proxied = selfHealingThumbUrl(
+    item.id,
+    trendingThumbType(item.source),
+    item.thumbnailUrl,
+  );
   return (
     <GlassCard className="group relative flex flex-col overflow-hidden !p-0">
       {/* Copy-link sits OUTSIDE the anchor (a <button> can't nest in an <a>),
