@@ -13,15 +13,34 @@ existing Stripe integration (`lib/stripe.ts`, billing webhooks).
 - Stripe handles creator KYC/identity, bank collection, and 1099 tax reporting
   via **Express** connected accounts — we never store creator bank details.
 
-## 2. Money flow (the non-negotiable shape)
-Money cannot move brand-bank → creator-bank directly; it transits our platform
-balance:
+> **Hardened 2026-06-14 after a Codex payments review** — the data model and
+> state machine below are the review's required shape (separate charges &
+> transfers, a funding batch, an event ledger, split funding/transfer/payout
+> states, an immutable close snapshot). The earlier draft conflated states and
+> had double-debit / premature-payout holes; do NOT regress to it.
+
+## 2. Money flow — "separate charges and transfers"
+The Stripe Connect charge type is **separate charges and transfers** (one brand
+debit to the platform balance, then N per-creator transfers). Money cannot move
+brand-bank → creator-bank directly; it transits our platform balance:
 
 ```
-brand bank --(ACH debit via Financial Connections)--> RippleUGC Stripe balance
-           --(transfers.create)--> creator Express account
-           --(auto payout)--> creator bank
+brand bank --(ACH debit → platform balance)--> RippleUGC Stripe balance
+           --(transfers.create per creator)--> creator Express account balance
+           --(Stripe payout)--> creator bank
 ```
+
+**Merchant of record = the platform** (no `on_behalf_of`): the platform balance
+bears Stripe fees, refunds, disputes, and ACH returns, and the platform is the
+named party on the ACH mandate + statement descriptor. This is a deliberate
+Phase-0 decision (vs connected-account MoR) — confirm before any money code.
+
+Three distinct lifecycles, never collapsed into one status:
+1. **Funding** (brand debit): a `PayCycleFunding` batch row.
+2. **Transfer** (platform → creator account): a `PayoutTransfer` row.
+3. **Payout** (creator account → creator bank): tracked from connected-account
+   `payout.*` events — a transfer succeeding does NOT mean the creator was paid
+   to their bank.
 
 - **Creators** = Express connected accounts (`accounts.create type=express`,
   `capabilities[transfers][requested]=true`). Onboard via **Account Links**
@@ -49,35 +68,74 @@ brand bank --(ACH debit via Financial Connections)--> RippleUGC Stripe balance
 - **Platform liability**: Connect ToS, disputes, negative balances. Stripe
   handles KYC/AML, but we own refunds/dispute handling.
 
-## 4. Data model (Prisma, additive)
-- `ConnectedPayoutAccount` (per creator/user): `userId`, `stripeAccountId`,
-  `payoutsEnabled`, `transfersActive`, `detailsSubmitted`, `country`,
-  `disabledReason`, timestamps. Unique on `userId`.
-- `BrandFundingSource` (per brand org): `brandId`, `stripeCustomerId`,
-  `stripePaymentMethodId` (us_bank_account), `bankLast4`, `mandateAcceptedAt`,
-  `status`, timestamps.
-- `PayoutTransfer` (per creator per cycle): `payCycleId`, `userId`,
-  `stripeTransferId?`, `stripePaymentIntentId?` (the brand-funding charge),
-  `amountCents`, `status` (PENDING|FUNDING|FUNDED|PAID|FAILED|REVERSED),
-  `idempotencyKey` (unique), `failureReason`, timestamps. Drives reconciliation
-  + the roster UI.
-- Extend `Stripe event-policy` to handle `account.updated`,
-  `payment_intent.succeeded/payment_failed`, `transfer.created/reversed`,
-  `charge.dispute.created`.
+## 4. Data model (Prisma, additive) — the FULL money-movement model
+Build ALL of this in Phase 1 even though the actions are no-op behind the flag
+(Codex: deferring it forces risky migrations once real-money code lands).
+
+- **`ConnectedPayoutAccount`** (per creator): `userId` (unique),
+  `stripeAccountId` (unique), `country`, `payoutsEnabled`, `transfersActive`,
+  `detailsSubmitted`, `disabledReason`, `requirementsCurrentlyDue String[]`,
+  `requirementsPastDue String[]`, `externalAccountLast4`, `payoutScheduleJson`,
+  `status` (NOT_STARTED|PENDING|RESTRICTED|READY|DISABLED),
+  `lastSyncedEventAt`, timestamps. Enough to EXPLAIN why a creator is blocked
+  and to recover from `account.updated`/`payout.failed`.
+- **`BrandFundingSource`** (per brand): `brandId` (unique), `stripeCustomerId`,
+  `stripePaymentMethodId` (us_bank_account), `bankLast4`, `accountHolderType`,
+  `stripeMandateId`, `mandateVersion`, `mandateAcceptedAt`, `mandateAcceptedIp`,
+  `status` (PENDING|VERIFYING|ACTIVE|FAILED|DISABLED), timestamps. Stores the
+  mandate ID + proof-of-authorization, not just a boolean.
+- **`PayCycleFunding`** (ONE per cycle — the missing batch record):
+  `payCycleId` (unique — prevents double-debit), `brandId`, `totalAmountCents`,
+  `stripePaymentIntentId?` (unique), `idempotencyKey` (unique), `status`
+  (PENDING|PAYMENT_PROCESSING|PAYMENT_SUCCEEDED|FUNDS_AVAILABLE|FAILED|
+  DISPUTED|REFUNDED), `availableAt?`, timestamps. **PAYMENT_SUCCEEDED is NOT
+  FUNDS_AVAILABLE** — for ACH, only advance to FUNDS_AVAILABLE after the
+  balance transaction is `available` (a reconciliation check), and only then
+  may transfers run.
+- **`PayoutTransfer`** (per creator per cycle): `payCycleFundingId`,
+  `payCycleId`, `userId`, `amountCents`, `idempotencyKey` (unique),
+  `stripeTransferId?` (unique), `transferStatus`
+  (PENDING|TRANSFERRED|FAILED|REVERSED), `payoutStatus`
+  (UNKNOWN|IN_TRANSIT|PAID|FAILED) driven by connected-account `payout.*`,
+  `failureReason`, timestamps. **TRANSFERRED ≠ paid to bank** — the creator-
+  facing "paid" only when `payoutStatus=PAID`.
+- **`StripeEventLedger`** (dedupe + out-of-order recovery): `stripeEventId`
+  (unique), `type`, `processedAt`, `payloadJson`. Every webhook checks-and-
+  inserts here FIRST (replay-safe); a reconciliation job resolves events that
+  arrived before their row by Stripe object id / `transfer_group` / metadata
+  `payCycleId`.
+- **Immutable close snapshot**: `PayCycleEntry`/obligation amounts are FROZEN at
+  `closePayCycle`; no recomputation once funding starts (Codex: else a re-close
+  with changed amounts conflicts with the idempotency key). Adjustments → an
+  explicit new cycle, never a mutate.
+- Extend `lib/stripe/event-policy.ts` for `account.updated`,
+  `payment_intent.succeeded/payment_failed`, `charge.dispute.created`,
+  `transfer.created/reversed/failed`, and connected-account `payout.paid/failed`
+  — all gated + livemode-checked + deduped via the ledger.
 
 ## 5. closePayCycle integration (the trigger)
 `closePayCycle` (lib/pay-cycle-service.ts:340) already computes who is owed
-what. After close, for each creator entry:
-1. Skip creators without an active `ConnectedPayoutAccount` (surface "creator
-   must connect payouts" in the roster).
-2. Create/record a `PayoutTransfer` (status PENDING, idempotencyKey =
-   `${payCycleId}:${userId}`).
-3. Fund: one ACH `PaymentIntent` debit of the brand for the cycle total
-   (status FUNDING). On `payment_intent.succeeded` → mark FUNDED.
-4. On FUNDED, `transfers.create` per creator (status PAID on success). Driven
-   by the webhook, NOT inline, so settlement timing is respected.
-All money moves run on the worker (idempotent, retry-safe), never in the
-request path.
+what. On close (in one transaction, obligations FROZEN):
+1. Create ONE `PayCycleFunding` (unique `payCycleId` → a re-close can't create a
+   second batch / double-debit) + one `PayoutTransfer` per eligible creator
+   (PENDING, `idempotencyKey=payout:${cycle}:${user}`). Creators without a READY
+   `ConnectedPayoutAccount` are recorded but not transferred (roster shows
+   "creator must connect payouts").
+Then, all on the worker, idempotent + retry-safe, NEVER in the request path,
+with **atomic `updateMany WHERE status=<prev>` guards before every Stripe call**
+so a webhook replay or concurrent worker can't double-fire:
+2. **Fund**: one ACH `PaymentIntent` debit of the brand (Idempotency-Key =
+   `funding:${cycle}`). `payment_intent.succeeded` → PAYMENT_SUCCEEDED.
+3. **Wait for funds**: a reconciliation check advances PAYMENT_SUCCEEDED →
+   FUNDS_AVAILABLE only when the charge's balance transaction is `available`
+   (ACH `succeeded` ≠ safe; 60-day return window).
+4. **Transfer**: only from FUNDS_AVAILABLE, `transfers.create` per creator
+   (Idempotency-Key = the row's key; `stripeTransferId` stored immediately) →
+   transferStatus TRANSFERRED. This is NOT "paid".
+5. **Payout**: connected-account `payout.paid/failed` events advance
+   payoutStatus → only then is the creator "paid to bank".
+Every webhook is deduped through `StripeEventLedger` (insert event id first) and
+resolves its row by Stripe object id / `transfer_group` / metadata.
 
 ## 6. UI
 - **Creator**: a "Connect payouts" card (Account Link onboarding → status
@@ -90,19 +148,31 @@ request path.
 - Gate everything behind `STRIPE_CONNECT_ENABLED` (default false).
 
 ## 7. Phasing
-- **Phase 0 (USER, parallel):** enable Connect in the Stripe dashboard +
-  complete the platform profile (going-live review); decide who absorbs fees;
-  approve the ACH-settle-before-transfer model.
-- **Phase 1 (this PR — test-mode foundation, flagged OFF):** schema + a typed
-  Stripe Connect client (`lib/stripe/connect.ts`) + creator onboarding
-  endpoints (create account, account link, status) + the `account.updated`
-  webhook handling + `PayoutTransfer` plumbing in a NO-OP/disabled state +
-  extensive unit tests. Zero prod impact (flag off).
-- **Phase 2:** brand ACH funding (SetupIntent + Financial Connections +
-  mandate) + the funding PaymentIntent.
-- **Phase 3:** wire transfers into closePayCycle (webhook-driven) + roster UI +
-  reconciliation cron. Enable behind the flag in test mode end-to-end.
-- **Phase 4:** go live (after Stripe activation + real-money test).
+- **Phase 0 (USER — exit criteria before ANY money code):** enable Connect in
+  the Stripe dashboard + complete the platform profile (going-live review);
+  AND decide: merchant-of-record (platform, no `on_behalf_of`), fee absorption,
+  the ACH return-window **reserve/hold policy**, the brand-dispute + creator-
+  clawback workflow, and creator-facing payout SLA language.
+- **Phase 1a (SHIPPED — this PR, flag OFF, no schema):** the typed Connect
+  client `lib/stripe/connect.ts` (Express account create, account link, status
+  derivation, idempotency-keyed transfers) + the `STRIPE_CONNECT_ENABLED` gate
+  + 13 unit tests. Zero schema, zero runtime impact. A safe foundation that
+  carries no deploy/migration risk.
+- **Phase 1b (NEXT — with the owner, needs migration review):** the FULL §4
+  data model + migration (built/tested against a real DB), creator onboarding
+  endpoints (flag-gated → 404 when off), and the webhook handling. **Webhook
+  safety (Codex):** strict event scoping, `livemode` checks, signature
+  verification, dedupe via `StripeEventLedger`, and NO live Connect account
+  creation while the flag is off. Build the full state model even though
+  actions are no-op.
+- **Phase 2:** brand ACH funding (SetupIntent + Financial Connections + signed
+  mandate w/ stored mandate id + evidence) + the funding PaymentIntent +
+  PAYMENT_SUCCEEDED → FUNDS_AVAILABLE reconciliation.
+- **Phase 3:** wire transfers into closePayCycle (atomic, webhook-driven) +
+  roster UI (funding pending / transfer complete / bank payout pending / paid)
+  + reconciliation cron. End-to-end in Stripe test mode behind the flag.
+- **Phase 4:** go live (after Stripe activation + a real-money test + the
+  Phase-0 decisions).
 
 ## 8. Fees / margins
 - Express: ~$2/mo per actively-paid account + payout fees; ACH debit ~0.8%
@@ -120,9 +190,16 @@ request path.
   transfer flow end-to-end.
 - Never a live transfer in tests; all mocked or test-mode.
 
-## 10. Open decisions for the owner
-1. Fee absorption (platform-fee vs net-from-creator).
-2. New-brand funding: ACH-settle-wait (default, safe) vs card prefund vs
-   reserve for instant.
-3. Minimum payout threshold + payout schedule (immediate on cycle close vs
-   batched).
+## 10. Open decisions for the owner (Phase-0 exit criteria)
+1. **Merchant of record**: platform (no `on_behalf_of`, recommended) vs
+   connected-account — sets statement descriptor, refund/dispute/tax ownership.
+2. **Fee absorption**: platform-fee on top vs net-from-creator.
+3. **New-brand funding**: ACH-settle-wait (default, safe) vs card prefund (lower
+   latency, card-dispute exposure) vs reserve-for-instant.
+4. **Reserve / hold policy** for the ACH 60-day return window + first-cycle
+   payout holds for new brands (negative-balance protection).
+5. **Dispute / clawback workflow**: brand ACH disputes after creators are paid;
+   creator recovery terms; account suspension.
+6. **Creator payout SLA language**: funding pending → transfer complete → bank
+   payout pending → paid to bank → failed.
+7. **Minimum payout threshold** + schedule (on cycle close vs batched).
