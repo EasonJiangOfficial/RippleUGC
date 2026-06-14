@@ -167,23 +167,48 @@ export function TikTokPostSettings({
     onValidityChange?.({ tooLong });
   }, [tooLong, onValidityChange]);
 
-  // Clamp the pre-filled privacy default to what THIS account actually
-  // allows. DEFAULT_TIKTOK_SETTINGS pre-selects PUBLIC_TO_EVERYONE so
-  // creators don't have to touch the field — but a restricted account (e.g.
-  // an under-16 creator) may not offer public. If a non-empty selection
-  // isn't an allowed option, fall back to public when allowed, else the
-  // first allowed option. We skip the empty case on purpose so the
-  // branded-content "clear privacy, then re-pick a public option" flow still
-  // works (it sets privacyLevel to "").
+  // Clamp the pre-filled defaults to what THIS account actually allows, once
+  // the creator-info loads. ONE effect builds ONE atomic patch so two separate
+  // clamps can't ping-pong onChange with stale settings.
+  //
+  // Privacy: DEFAULT_TIKTOK_SETTINGS pre-selects PUBLIC_TO_EVERYONE so creators
+  // don't have to touch the field — but a restricted account (e.g. an under-16
+  // creator) may not offer public; fall back to public when allowed else the
+  // first allowed option. The empty case is skipped on purpose so the
+  // branded-content "clear privacy, then re-pick" flow still works.
+  //
+  // Interactions (the bug fix): the STORED allowComment/Duet/Stitch default to
+  // true, but TikTok REJECTS a post that enables an interaction the account
+  // disables (or ANY interaction on a SELF_ONLY post). The toggles only reflect
+  // that in their DISPLAYED `checked`, not the stored value — so the pre-filled
+  // defaults sent allowComment=true for a comment-disabled account and the post
+  // failed; the only workaround was toggling privacy to SELF_ONLY (which
+  // force-clears all three) and back to public. Sync the stored value to the
+  // account's real allowances so the defaults just post.
   useEffect(() => {
     if (!info) return;
+    const patch: Partial<TikTokSettings> = {};
+
     const opts = info.privacyLevelOptions;
-    if (!settings.privacyLevel) return;
-    if (opts.includes(settings.privacyLevel)) return;
-    const fallback: TikTokPrivacyLevel = opts.includes("PUBLIC_TO_EVERYONE")
-      ? "PUBLIC_TO_EVERYONE"
-      : ((opts[0] as TikTokPrivacyLevel | undefined) ?? "PUBLIC_TO_EVERYONE");
-    onChange({ ...settings, privacyLevel: fallback });
+    if (settings.privacyLevel && !opts.includes(settings.privacyLevel)) {
+      patch.privacyLevel = opts.includes("PUBLIC_TO_EVERYONE")
+        ? "PUBLIC_TO_EVERYONE"
+        : ((opts[0] as TikTokPrivacyLevel | undefined) ?? "PUBLIC_TO_EVERYONE");
+    }
+
+    const selfOnly =
+      (patch.privacyLevel ?? settings.privacyLevel) === "SELF_ONLY";
+    if ((info.commentDisabled || selfOnly) && settings.allowComment) {
+      patch.allowComment = false;
+    }
+    if ((info.duetDisabled || selfOnly) && settings.allowDuet) {
+      patch.allowDuet = false;
+    }
+    if ((info.stitchDisabled || selfOnly) && settings.allowStitch) {
+      patch.allowStitch = false;
+    }
+
+    if (Object.keys(patch).length > 0) onChange({ ...settings, ...patch });
   }, [info, settings, onChange]);
 
   if (loading) {
