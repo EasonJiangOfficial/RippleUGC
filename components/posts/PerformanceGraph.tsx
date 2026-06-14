@@ -76,9 +76,13 @@ export function PerformanceGraph() {
     });
   }, [entries, timeRange]);
 
+  // Total Views reflects the SELECTED range (7d/30d/90d), so it updates with
+  // the toggle. Derived from chartData (already windowed to the range) rather
+  // than all of `entries`, which previously made this number all-time and
+  // frozen across range changes.
   const totalViews = useMemo(
-    () => entries.reduce((s, e) => s + e.views, 0),
-    [entries],
+    () => chartData.reduce((s, d) => s + d.views, 0),
+    [chartData],
   );
 
   const publishedCount = entries.filter((e) => e.status === "PUBLISHED").length;
