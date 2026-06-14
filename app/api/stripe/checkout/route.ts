@@ -9,6 +9,7 @@ import { requireSession } from "@/lib/session";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import { stripe, PLANS, planForPriceId } from "@/lib/stripe";
+import { getOrCreateStripeCustomer } from "@/lib/stripe-customer";
 import { isRealStripeSubscriptionId } from "@/lib/plan";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
@@ -107,20 +108,9 @@ export async function POST(req: NextRequest) {
   // here is an infra/dependency failure (not user validation) — surface a
   // 502 with a friendly retry message and an alert, never an unhandled 500.
   try {
-    // Get or create Stripe customer
-    let customerId = user.stripeCustomerId ?? undefined;
-    if (!customerId) {
-      const customer = await stripe.customers.create({
-        email: user.email,
-        name: user.name ?? undefined,
-        metadata: { userId: user.id },
-      });
-      customerId = customer.id;
-      await prisma.user.update({
-        where: { id: user.id },
-        data: { stripeCustomerId: customerId },
-      });
-    }
+    // Get or create Stripe customer — self-heals a stale/deleted
+    // stripeCustomerId (the "No such customer" checkout breaker).
+    const customerId = await getOrCreateStripeCustomer(user);
 
     if (isRealStripeSubscriptionId(user.stripeSubscriptionId)) {
       // Only upgrade IN PLACE when the subscription is still LIVE. A trial that

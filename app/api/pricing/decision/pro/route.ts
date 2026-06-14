@@ -17,6 +17,7 @@ import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { stripe, PLANS } from "@/lib/stripe";
+import { getOrCreateStripeCustomer } from "@/lib/stripe-customer";
 
 const schema = z.object({
   interval: z.enum(["monthly", "yearly"]),
@@ -60,32 +61,33 @@ export async function POST(req: NextRequest) {
       ? PLANS.PRO.yearlyPriceId
       : PLANS.PRO.monthlyPriceId;
 
-  // Get or create the Stripe customer.
-  let customerId = user.stripeCustomerId ?? undefined;
-  if (!customerId) {
-    const customer = await stripe.customers.create({
-      email: user.email,
-      name: user.name ?? undefined,
-      metadata: { userId: user.id },
+  // Everything below talks to Stripe — a failure here is an infra/dependency
+  // error, NOT user validation. Surface a 502 with a retry message (never an
+  // unhandled 500 that the UI shows as a bare "Could not start checkout") and
+  // log the cause so we can see it. getOrCreateStripeCustomer self-heals a
+  // stale/deleted stripeCustomerId that would otherwise throw "No such
+  // customer" and break checkout for that user.
+  try {
+    const customerId = await getOrCreateStripeCustomer(user);
+
+    const session = await stripe.checkout.sessions.create({
+      customer: customerId,
+      mode: "subscription",
+      allow_promotion_codes: parsed.data.interval === "monthly",
+      line_items: [{ price: priceId, quantity: 1 }],
+      success_url: `${process.env.NEXTAUTH_URL}/pricing/decide?status=success`,
+      cancel_url: `${process.env.NEXTAUTH_URL}/pricing/decide`,
+      subscription_data: {
+        metadata: { userId: user.id },
+      },
     });
-    customerId = customer.id;
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { stripeCustomerId: customerId },
-    });
+
+    return NextResponse.json({ url: session.url });
+  } catch (err) {
+    console.error("[pricing/decision/pro] checkout failed:", err);
+    return NextResponse.json(
+      { error: "Could not start checkout. Please try again." },
+      { status: 502 },
+    );
   }
-
-  const session = await stripe.checkout.sessions.create({
-    customer: customerId,
-    mode: "subscription",
-    allow_promotion_codes: parsed.data.interval === "monthly",
-    line_items: [{ price: priceId, quantity: 1 }],
-    success_url: `${process.env.NEXTAUTH_URL}/pricing/decide?status=success`,
-    cancel_url: `${process.env.NEXTAUTH_URL}/pricing/decide`,
-    subscription_data: {
-      metadata: { userId: user.id },
-    },
-  });
-
-  return NextResponse.json({ url: session.url });
 }

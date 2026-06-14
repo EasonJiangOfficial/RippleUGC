@@ -47,6 +47,15 @@ vi.mock("@/lib/stripe", () => ({
   },
 }));
 
+// The customer resolver (stale-customer self-heal) is unit-tested separately in
+// lib/__tests__/stripe-customer.test.ts; here we mock it to return the user's
+// id (or a fresh one) so the route's own flow is exercised in isolation.
+const mockGetOrCreateCustomer = vi.fn();
+vi.mock("@/lib/stripe-customer", () => ({
+  getOrCreateStripeCustomer: (...args: unknown[]) =>
+    mockGetOrCreateCustomer(...args),
+}));
+
 vi.mock("@/lib/plan", () => ({
   isRealStripeSubscriptionId: (id: string | null | undefined) =>
     typeof id === "string" && id.startsWith("sub_"),
@@ -73,6 +82,11 @@ describe("POST /api/stripe/checkout", () => {
     process.env.NEXTAUTH_URL = "http://localhost:3000";
     mockRequireSession.mockResolvedValue({ userId: "u1", error: null });
     mockUserUpdate.mockResolvedValue({});
+    // Default: resolve the user's existing customer id, or "cus_new" when none.
+    mockGetOrCreateCustomer.mockImplementation(
+      async (u: { stripeCustomerId: string | null }) =>
+        u.stripeCustomerId ?? "cus_new",
+    );
     // Restore price ids mutated by the "not configured" test.
     PLANS.PRO = { ...DEFAULT_PLANS.PRO };
     PLANS.MAX = { ...DEFAULT_PLANS.MAX };
@@ -230,14 +244,13 @@ describe("POST /api/stripe/checkout", () => {
       stripeCustomerId: null,
       stripeSubscriptionId: null,
     });
-    mockCustomerCreate.mockResolvedValue({ id: "cus_new" });
     mockCheckoutCreate.mockResolvedValue({ url: "https://checkout.stripe.test/s" });
 
     const res = await POST(req({ tier: "PRO", interval: "yearly" }));
     const body = await res.json();
 
     expect(res.status).toBe(200);
-    expect(mockCustomerCreate).toHaveBeenCalled();
+    expect(mockGetOrCreateCustomer).toHaveBeenCalled();
     expect(mockSubscriptionUpdate).not.toHaveBeenCalled();
     expect(mockCheckoutCreate).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -282,7 +295,6 @@ describe("POST /api/stripe/checkout", () => {
       stripeCustomerId: null,
       stripeSubscriptionId: null,
     });
-    mockCustomerCreate.mockResolvedValue({ id: "cus_t" });
     mockCheckoutCreate.mockResolvedValue({ url: "https://checkout.stripe.test/t" });
 
     const res = await POST(req({ tier: "PRO", interval: "monthly" }));
@@ -316,7 +328,7 @@ describe("POST /api/stripe/checkout", () => {
         code: ALERT_CODES.STRIPE_CHECKOUT_PRICE_NOT_CONFIGURED,
       }),
     );
-    expect(mockCustomerCreate).not.toHaveBeenCalled();
+    expect(mockGetOrCreateCustomer).not.toHaveBeenCalled();
     expect(mockCheckoutCreate).not.toHaveBeenCalled();
   });
 
@@ -341,7 +353,7 @@ describe("POST /api/stripe/checkout", () => {
       stripeCustomerId: null,
       stripeSubscriptionId: null,
     });
-    mockCustomerCreate.mockRejectedValue(new Error("stripe down"));
+    mockGetOrCreateCustomer.mockRejectedValue(new Error("stripe down"));
 
     const res = await POST(req({ tier: "PRO", interval: "monthly" }));
     const body = await res.json();
