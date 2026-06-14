@@ -301,6 +301,21 @@ export async function GET(
       totalPaid,
       platforms: Array.from(platformSet).sort(),
       connectedAccountCount: connectedAccounts.length,
+      // Per-account handles (platform + username) so the page can render
+      // clickable links to each connected social profile, not just glyphs.
+      // Same visibility lens as the glyphs (visibleAccountWhere); deduped on
+      // platform:username so a creator with two IG accounts shows both but a
+      // dupe row doesn't double up.
+      accounts: Array.from(
+        new Map(
+          connectedAccounts
+            .filter((a) => a.username)
+            .map((a) => [
+              `${a.platform}:${a.username}`,
+              { platform: a.platform, username: a.username as string },
+            ]),
+        ).values(),
+      ),
     },
     viewsOverTime,
     viewsPerPlatform,

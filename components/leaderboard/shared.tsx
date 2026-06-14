@@ -16,6 +16,7 @@ import {
   YouTubeIcon,
   FacebookIcon,
 } from "@/components/ui/PlatformIcon";
+import { getPlatformProfileUrl } from "@/lib/platform-display";
 import type { LeaderboardAccount } from "@/lib/community/types";
 
 /**
@@ -68,37 +69,55 @@ export function fmtMoney(n: number): string {
   });
 }
 
-/** One platform-icon + @handle line (platform-colored). */
+/**
+ * One platform-icon + @handle chip (platform-colored). When the platform +
+ * username resolve to a profile URL, the chip is a link to that social
+ * account (new tab). It stops click propagation so opening the profile never
+ * also triggers the surrounding leaderboard row/card select (View-as /
+ * creator page). A row with no resolvable URL renders a plain, non-link chip.
+ */
 export function AccountHandle({ account }: { account: LeaderboardAccount }) {
   const cls = "h-3 w-3 shrink-0";
-  if (account.platform === "TIKTOK") {
-    return (
-      <span className="inline-flex min-w-0 max-w-full items-center gap-1 text-[11px] font-medium text-cyan-600 dark:text-cyan-400">
-        <TikTokIcon className={cls} />
-        <span className="truncate">@{account.username}</span>
-      </span>
-    );
-  }
-  if (account.platform === "INSTAGRAM") {
-    return (
-      <span className="inline-flex min-w-0 max-w-full items-center gap-1 text-[11px] font-medium text-pink-600 dark:text-pink-400">
-        <InstagramIcon className={cls} />
-        <span className="truncate">@{account.username}</span>
-      </span>
-    );
-  }
-  if (account.platform === "FACEBOOK") {
-    return (
-      <span className="inline-flex min-w-0 max-w-full items-center gap-1 text-[11px] font-medium text-[var(--chart-facebook)]">
-        <FacebookIcon className={cls} />
-        <span className="truncate">@{account.username}</span>
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex min-w-0 max-w-full items-center gap-1 text-[11px] font-medium text-red-600 dark:text-red-400">
-      <YouTubeIcon className={cls} />
+  const tint =
+    account.platform === "TIKTOK"
+      ? "text-cyan-600 dark:text-cyan-400"
+      : account.platform === "INSTAGRAM"
+        ? "text-pink-600 dark:text-pink-400"
+        : account.platform === "FACEBOOK"
+          ? "text-[var(--chart-facebook)]"
+          : "text-red-600 dark:text-red-400";
+  const Icon =
+    account.platform === "TIKTOK"
+      ? TikTokIcon
+      : account.platform === "INSTAGRAM"
+        ? InstagramIcon
+        : account.platform === "FACEBOOK"
+          ? FacebookIcon
+          : YouTubeIcon;
+
+  const base = `inline-flex min-w-0 max-w-full items-center gap-1 text-[11px] font-medium ${tint}`;
+  const inner = (
+    <>
+      <Icon className={cls} />
       <span className="truncate">@{account.username}</span>
-    </span>
+    </>
   );
+
+  const href = getPlatformProfileUrl(account.platform, account.username);
+  if (href) {
+    return (
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        // Don't let opening the profile also fire the row/card onSelect.
+        onClick={(e) => e.stopPropagation()}
+        className={`${base} hover:underline`}
+        aria-label={`Open @${account.username} on ${account.platform}`}
+      >
+        {inner}
+      </a>
+    );
+  }
+  return <span className={base}>{inner}</span>;
 }
