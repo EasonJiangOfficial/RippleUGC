@@ -142,7 +142,13 @@ export async function POST(req: NextRequest) {
   const { userId, error } = await requireProUser();
   if (error) return error;
 
-  const rl = await checkRateLimit(`drive-batch:${userId}`, { maxRequests: 5, windowSec: 3600 });
+  // Anti-abuse only — NOT a content cap. The real per-video ceiling is the
+  // plan's posts/day limit (incrementPostUsage below). 5 batches/hour was far
+  // too tight: a creator scheduling several Drive batches in a session (each a
+  // single POST of many files) tripped it and saw every selected video error
+  // out. 30/hour leaves ample headroom for legitimate batch scheduling while
+  // still stopping a runaway script.
+  const rl = await checkRateLimit(`drive-batch:${userId}`, { maxRequests: 30, windowSec: 3600 });
   if (!rl.allowed) {
     return NextResponse.json({ error: "Batch upload rate limit reached. Try again later." }, { status: 429 });
   }
