@@ -14,8 +14,16 @@ type TikTokPrivacyLevel =
   | "FOLLOWER_OF_CREATOR"
   | "SELF_ONLY";
 
+const ALL_PRIVACY_OPTIONS: TikTokPrivacyLevel[] = [
+  "PUBLIC_TO_EVERYONE",
+  "MUTUAL_FOLLOW_FRIENDS",
+  "FOLLOWER_OF_CREATOR",
+  "SELF_ONLY",
+];
+
 interface TikTokSettings {
   privacyLevel: TikTokPrivacyLevel | "";
+  privacyLevelOptions?: string[];
   allowComment: boolean;
   allowDuet: boolean;
   allowStitch: boolean;
@@ -24,11 +32,13 @@ interface TikTokSettings {
   isBrandedContent: boolean;
 }
 
-// Mirrors the SHIPPED DEFAULT_TIKTOK_SETTINGS — pre-filled to a public post
-// with interactions on so creators don't click through every field. The
-// validator still requires a non-empty privacy level (see the "" case below).
+// Mirrors DEFAULT_TIKTOK_SETTINGS: Public is pre-filled for convenience, but the
+// account's real creator_info options are unknown ([]) until the settings
+// component loads — so the validator still rejects the default until those
+// options arrive and confirm Public is allowed (then it's valid with no click).
 const DEFAULTS: TikTokSettings = {
   privacyLevel: "PUBLIC_TO_EVERYONE",
+  privacyLevelOptions: [],
   allowComment: true,
   allowDuet: true,
   allowStitch: true,
@@ -39,6 +49,9 @@ const DEFAULTS: TikTokSettings = {
 
 function isTikTokSettingsValid(s: TikTokSettings): boolean {
   if (!s.privacyLevel) return false;
+  if (s.privacyLevelOptions && !s.privacyLevelOptions.includes(s.privacyLevel)) {
+    return false;
+  }
   if (s.isBrandedContent && s.privacyLevel === "SELF_ONLY") return false;
   if (s.disclosureEnabled && !s.isBrandOrganic && !s.isBrandedContent) {
     return false;
@@ -65,31 +78,61 @@ describe("TikTok Point 2 — validator requires a non-empty privacy level", () =
     expect(isTikTokSettingsValid({ ...DEFAULTS, privacyLevel: "" })).toBe(false);
   });
 
-  it("shipped defaults are valid (pre-filled to public)", () => {
-    expect(isTikTokSettingsValid(DEFAULTS)).toBe(true);
+  it("shipped defaults are invalid until creator_info options confirm Public", () => {
+    // Public is pre-filled, but options=[] (not yet loaded) → rejected. Once the
+    // account's options arrive INCLUDING Public, it validates with no user click.
+    expect(isTikTokSettingsValid(DEFAULTS)).toBe(false);
+    expect(
+      isTikTokSettingsValid({
+        ...DEFAULTS,
+        privacyLevelOptions: ["PUBLIC_TO_EVERYONE", "SELF_ONLY"],
+      }),
+    ).toBe(true);
   });
 
   it("becomes valid when user picks a public privacy level", () => {
     expect(
-      isTikTokSettingsValid({ ...DEFAULTS, privacyLevel: "PUBLIC_TO_EVERYONE" }),
+      isTikTokSettingsValid({
+        ...DEFAULTS,
+        privacyLevel: "PUBLIC_TO_EVERYONE",
+        privacyLevelOptions: ["PUBLIC_TO_EVERYONE", "SELF_ONLY"],
+      }),
     ).toBe(true);
   });
 
   it("becomes valid for FOLLOWER_OF_CREATOR (private accounts)", () => {
     expect(
-      isTikTokSettingsValid({ ...DEFAULTS, privacyLevel: "FOLLOWER_OF_CREATOR" }),
+      isTikTokSettingsValid({
+        ...DEFAULTS,
+        privacyLevel: "FOLLOWER_OF_CREATOR",
+        privacyLevelOptions: ["FOLLOWER_OF_CREATOR", "SELF_ONLY"],
+      }),
     ).toBe(true);
   });
 
   it("becomes valid for SELF_ONLY when not branded", () => {
     expect(
-      isTikTokSettingsValid({ ...DEFAULTS, privacyLevel: "SELF_ONLY" }),
+      isTikTokSettingsValid({
+        ...DEFAULTS,
+        privacyLevel: "SELF_ONLY",
+        privacyLevelOptions: ["SELF_ONLY"],
+      }),
     ).toBe(true);
+  });
+
+  it("rejects a privacy level not returned by creator_info", () => {
+    expect(
+      isTikTokSettingsValid({
+        ...DEFAULTS,
+        privacyLevel: "PUBLIC_TO_EVERYONE",
+        privacyLevelOptions: ["SELF_ONLY"],
+      }),
+    ).toBe(false);
   });
 });
 
 describe("TikTok — interaction toggles default ON", () => {
-  it("shipped DEFAULTS enable comment, duet, and stitch (zero-click public post)", () => {
+  it("shipped DEFAULTS still enable comment, duet, and stitch", () => {
     expect(DEFAULTS.allowComment).toBe(true);
     expect(DEFAULTS.allowDuet).toBe(true);
     expect(DEFAULTS.allowStitch).toBe(true);
@@ -102,6 +145,7 @@ describe("TikTok Point 3 — disclosure toggle ON requires sub-checkbox", () => 
       isTikTokSettingsValid({
         ...DEFAULTS,
         privacyLevel: "PUBLIC_TO_EVERYONE",
+        privacyLevelOptions: ALL_PRIVACY_OPTIONS,
         disclosureEnabled: true,
       }),
     ).toBe(false);
@@ -112,6 +156,7 @@ describe("TikTok Point 3 — disclosure toggle ON requires sub-checkbox", () => 
       isTikTokSettingsValid({
         ...DEFAULTS,
         privacyLevel: "PUBLIC_TO_EVERYONE",
+        privacyLevelOptions: ALL_PRIVACY_OPTIONS,
         disclosureEnabled: true,
         isBrandOrganic: true,
       }),
@@ -123,6 +168,7 @@ describe("TikTok Point 3 — disclosure toggle ON requires sub-checkbox", () => 
       isTikTokSettingsValid({
         ...DEFAULTS,
         privacyLevel: "PUBLIC_TO_EVERYONE",
+        privacyLevelOptions: ALL_PRIVACY_OPTIONS,
         disclosureEnabled: true,
         isBrandedContent: true,
       }),
@@ -134,6 +180,7 @@ describe("TikTok Point 3 — disclosure toggle ON requires sub-checkbox", () => 
       isTikTokSettingsValid({
         ...DEFAULTS,
         privacyLevel: "PUBLIC_TO_EVERYONE",
+        privacyLevelOptions: ALL_PRIVACY_OPTIONS,
         disclosureEnabled: true,
         isBrandOrganic: true,
         isBrandedContent: true,
@@ -143,7 +190,11 @@ describe("TikTok Point 3 — disclosure toggle ON requires sub-checkbox", () => 
 
   it("disclosure OFF + privacy picked → valid (the common case)", () => {
     expect(
-      isTikTokSettingsValid({ ...DEFAULTS, privacyLevel: "PUBLIC_TO_EVERYONE" }),
+      isTikTokSettingsValid({
+        ...DEFAULTS,
+        privacyLevel: "PUBLIC_TO_EVERYONE",
+        privacyLevelOptions: ALL_PRIVACY_OPTIONS,
+      }),
     ).toBe(true);
   });
 });
@@ -154,6 +205,7 @@ describe("TikTok Point 4 — branded content cannot be SELF_ONLY", () => {
       isTikTokSettingsValid({
         ...DEFAULTS,
         privacyLevel: "SELF_ONLY",
+        privacyLevelOptions: ALL_PRIVACY_OPTIONS,
         disclosureEnabled: true,
         isBrandedContent: true,
       }),
@@ -194,6 +246,7 @@ describe("TikTok Point 4 — branded content cannot be SELF_ONLY", () => {
       isTikTokSettingsValid({
         ...DEFAULTS,
         privacyLevel: "SELF_ONLY",
+        privacyLevelOptions: ALL_PRIVACY_OPTIONS,
         disclosureEnabled: true,
         isBrandOrganic: true,
       }),

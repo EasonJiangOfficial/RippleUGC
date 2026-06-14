@@ -293,6 +293,7 @@ function tiktokSettingsFromTarget(t: {
   if (!t.tiktokPrivacyLevel) return { ...DEFAULT_TIKTOK_SETTINGS };
   return {
     privacyLevel: t.tiktokPrivacyLevel,
+    privacyLevelOptions: [],
     allowComment: t.tiktokAllowComment,
     allowDuet: t.tiktokAllowDuet,
     allowStitch: t.tiktokAllowStitch,

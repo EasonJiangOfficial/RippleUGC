@@ -36,6 +36,12 @@ const PRIVACY_LABEL: Record<TikTokPrivacyLevel, string> = {
 
 export interface TikTokSettings {
   privacyLevel: TikTokPrivacyLevel | "";
+  /**
+   * UI-only copy of the latest creator_info privacy options for this account.
+   * The server strips unknown keys from submitted settings; keeping this local
+   * lets the composer reject stale/non-rendered privacy values before submit.
+   */
+  privacyLevelOptions?: string[];
   allowComment: boolean;
   allowDuet: boolean;
   allowStitch: boolean;
@@ -48,12 +54,13 @@ export interface TikTokSettings {
 }
 
 export const DEFAULT_TIKTOK_SETTINGS: TikTokSettings = {
-  // Sensible, pre-filled defaults so creators aren't forced to click through
-  // every field on every post. Public + all interactions on matches the
-  // common creator intent; every value stays editable before posting. These
-  // are visible editable defaults (not silently-forced values), which still
-  // satisfies TikTok's "user can review/change before publish" requirement.
+  // Pre-fill Public for convenience (the common, zero-click intent), but ONLY
+  // as a starting value — the load-time clamp re-checks it against the
+  // account's real creator_info options and clears it when Public isn't
+  // offered (restricted account) or no options came back at all, so the wire
+  // value is never a privacy level TikTok didn't return.
   privacyLevel: "PUBLIC_TO_EVERYONE",
+  privacyLevelOptions: [],
   allowComment: true,
   allowDuet: true,
   allowStitch: true,
@@ -84,6 +91,12 @@ interface Props {
    *  planner can block its Submit button. CSG Point 1: videos longer than
    *  the creator's max_video_post_duration_sec must not be publishable. */
   onValidityChange?: (info: { tooLong: boolean }) => void;
+}
+
+function sameStringArray(a?: readonly string[], b?: readonly string[]): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  return a.every((value, index) => value === b[index]);
 }
 
 export function TikTokPostSettings({
@@ -167,15 +180,18 @@ export function TikTokPostSettings({
     onValidityChange?.({ tooLong });
   }, [tooLong, onValidityChange]);
 
-  // Clamp the pre-filled defaults to what THIS account actually allows, once
-  // the creator-info loads. ONE effect builds ONE atomic patch so two separate
-  // clamps can't ping-pong onChange with stale settings.
+  // Sync loaded creator-info constraints into the parent settings. ONE effect
+  // builds ONE atomic patch so separate clamps can't ping-pong onChange with
+  // stale settings.
   //
-  // Privacy: DEFAULT_TIKTOK_SETTINGS pre-selects PUBLIC_TO_EVERYONE so creators
-  // don't have to touch the field — but a restricted account (e.g. an under-16
-  // creator) may not offer public; fall back to public when allowed else the
-  // first allowed option. The empty case is skipped on purpose so the
-  // branded-content "clear privacy, then re-pick" flow still works.
+  // Privacy: keep the value ONLY when it's one of this account's latest
+  // creator_info privacy_level_options. A pre-filled / stale value that the
+  // account doesn't offer is re-pointed to Public when Public IS allowed
+  // (preserves the zero-click convenience for the common case), else cleared
+  // to "" — a restricted account with no Public option, or an empty-options
+  // account, then forces the user to pick (and empty options also disable the
+  // selector + block submit). An ALREADY-EMPTY value is left untouched so the
+  // branded-content "clear privacy, then re-pick" flow isn't fought.
   //
   // Interactions (the bug fix): the STORED allowComment/Duet/Stitch default to
   // true, but TikTok REJECTS a post that enables an interaction the account
@@ -190,10 +206,15 @@ export function TikTokPostSettings({
     const patch: Partial<TikTokSettings> = {};
 
     const opts = info.privacyLevelOptions;
+    if (!sameStringArray(settings.privacyLevelOptions, opts)) {
+      patch.privacyLevelOptions = opts;
+    }
     if (settings.privacyLevel && !opts.includes(settings.privacyLevel)) {
+      // Prefer Public when the account allows it (convenience), else clear so
+      // the user must actively pick a level the account actually offers.
       patch.privacyLevel = opts.includes("PUBLIC_TO_EVERYONE")
         ? "PUBLIC_TO_EVERYONE"
-        : ((opts[0] as TikTokPrivacyLevel | undefined) ?? "PUBLIC_TO_EVERYONE");
+        : "";
     }
 
     const selfOnly =
@@ -236,6 +257,12 @@ export function TikTokPostSettings({
 
   const update = (patch: Partial<TikTokSettings>): void =>
     onChange({ ...settings, ...patch });
+
+  const hasPrivacyOptions = info.privacyLevelOptions.length > 0;
+  const selectedPrivacyValue =
+    settings.privacyLevel && info.privacyLevelOptions.includes(settings.privacyLevel)
+      ? settings.privacyLevel
+      : "";
 
   return (
     <div
@@ -288,7 +315,7 @@ export function TikTokPostSettings({
           Who can view this video <span className="text-red-400">*</span>
         </label>
         <select
-          value={settings.privacyLevel}
+          value={selectedPrivacyValue}
           onChange={(e) => {
             const next = e.target.value as TikTokPrivacyLevel | "";
             // User picked a new privacy — dismiss the "we just cleared
@@ -307,10 +334,14 @@ export function TikTokPostSettings({
           }}
           className="w-full bg-transparent border border-themed rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
           required
+          disabled={!hasPrivacyOptions}
+          aria-invalid={!hasPrivacyOptions || undefined}
           data-testid={`tiktok-privacy-${accountId}`}
         >
           <option value="" disabled>
-            Select who can view…
+            {hasPrivacyOptions
+              ? "Select who can view…"
+              : "No privacy options available"}
           </option>
           {info.privacyLevelOptions.map((opt) => {
             const level = opt as TikTokPrivacyLevel;
@@ -331,6 +362,13 @@ export function TikTokPostSettings({
             );
           })}
         </select>
+        {!hasPrivacyOptions && (
+          <p className="text-xs text-red-400 bg-red-500/5 border border-red-500/40 rounded-lg p-2 mt-2">
+            TikTok did not return any privacy options for this account. Reconnect
+            this TikTok account or try again later; publishing is blocked until
+            TikTok returns an allowed privacy level.
+          </p>
+        )}
         {brandedBlocksPrivate && (
           <p className="text-xs text-themed-dim mt-1">
             Branded content visibility cannot be set to private.
@@ -618,6 +656,12 @@ export function isTikTokSettingsValid(
   s: TikTokSettings,
 ): s is TikTokSettings & { privacyLevel: TikTokPrivacyLevel } {
   if (!s.privacyLevel) return false;
+  if (
+    s.privacyLevelOptions &&
+    !s.privacyLevelOptions.includes(s.privacyLevel)
+  ) {
+    return false;
+  }
   if (s.isBrandedContent && s.privacyLevel === "SELF_ONLY") return false;
   if (s.disclosureEnabled && !s.isBrandOrganic && !s.isBrandedContent) {
     return false;

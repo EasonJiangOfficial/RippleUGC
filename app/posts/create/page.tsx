@@ -135,6 +135,7 @@ interface DriveFolder {
 function tiktokSettingsFromWatch(data: DriveWatchConfig): TikTokSettings {
   return {
     privacyLevel: data.tiktokPrivacyLevel ?? "",
+    privacyLevelOptions: [],
     allowComment: data.tiktokAllowComment,
     allowDuet: data.tiktokAllowDuet,
     allowStitch: data.tiktokAllowStitch,
