@@ -26,6 +26,7 @@ import { resolveDisplayImage } from "@/lib/resolve-image";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { removeCreatorFromOrg } from "@/lib/remove-creator";
 import { buildPlatformVideos } from "@/lib/community/dashboard/content";
+import { buildProfileUrlMap } from "@/lib/account-profile-url";
 import type { DashboardPlatform } from "@/lib/community/dashboard-types";
 
 interface ViewsOverTimeEntry {
@@ -117,7 +118,7 @@ export async function GET(
     // reveal its existence here).
     prisma.connectedAccount.findMany({
       where: visibleAccountWhere,
-      select: { id: true, platform: true, username: true },
+      select: { id: true, platform: true, username: true, platformUserId: true },
     }),
     // EVERY synced PlatformPost visible under the member rule, minus
     // marked-irrelevant posts. ALL-TIME, not 90-day-windowed.
@@ -287,6 +288,9 @@ export async function GET(
     }));
 
   const resolvedImage = await resolveDisplayImage(membership.creator.image);
+  // Working profile URL per account (YouTube channel id / TikTok permalink
+  // handle) — the stored username 404s for YT/TikTok on its own.
+  const accountProfileUrls = await buildProfileUrlMap(connectedAccounts);
 
   return NextResponse.json({
     creator: {
@@ -312,7 +316,11 @@ export async function GET(
             .filter((a) => a.username)
             .map((a) => [
               `${a.platform}:${a.username}`,
-              { platform: a.platform, username: a.username as string },
+              {
+                platform: a.platform,
+                username: a.username as string,
+                profileUrl: accountProfileUrls.get(a.id) ?? null,
+              },
             ]),
         ).values(),
       ),

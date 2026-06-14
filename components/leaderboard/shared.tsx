@@ -103,7 +103,11 @@ export function AccountHandle({ account }: { account: LeaderboardAccount }) {
     </>
   );
 
-  const href = getPlatformProfileUrl(account.platform, account.username);
+  // Server-resolved URL (YouTube channel id / TikTok permalink handle); fall
+  // back to the username builder for any payload that didn't decorate it.
+  const href =
+    account.profileUrl ??
+    getPlatformProfileUrl(account.platform, account.username);
   if (href) {
     return (
       <a

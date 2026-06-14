@@ -547,9 +547,13 @@ function TopVideoRankedRow({
     video.username ?? "",
     video.permalinkUrl,
   );
-  // The creator's platform profile — the @handle headline's destination.
+  // The creator's platform profile — the @handle headline's destination. For
+  // TikTok the real handle lives in this video's own permalink (the stored
+  // username is the display name); pass it so the link resolves.
   const profileUrl = video.username
-    ? getPlatformProfileUrl(video.platform, video.username)
+    ? getPlatformProfileUrl(video.platform, video.username, {
+        sampleVideoUrl: video.permalinkUrl,
+      })
     : null;
 
   const thumbnail = (
