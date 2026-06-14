@@ -10,6 +10,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
 import { PLANS, stripe } from "@/lib/stripe";
+import { getOrCreateStripeCustomer } from "@/lib/stripe-customer";
 
 const schema = z.object({
   interval: z.enum(["monthly", "yearly"]),
@@ -51,31 +52,31 @@ export async function POST(req: NextRequest) {
       ? PLANS.MAX.yearlyPriceId
       : PLANS.MAX.monthlyPriceId;
 
-  let customerId = user.stripeCustomerId ?? undefined;
-  if (!customerId) {
-    const customer = await stripe.customers.create({
-      email: user.email,
-      name: user.name ?? undefined,
-      metadata: { userId: user.id },
+  // Stripe calls below are an infra dependency — surface a 502 + log on
+  // failure instead of an unhandled 500 that the UI shows as a bare "Could
+  // not start checkout". getOrCreateStripeCustomer self-heals a stale/deleted
+  // stripeCustomerId (the "No such customer" checkout breaker).
+  try {
+    const customerId = await getOrCreateStripeCustomer(user);
+
+    const session = await stripe.checkout.sessions.create({
+      customer: customerId,
+      mode: "subscription",
+      allow_promotion_codes: parsed.data.interval === "monthly",
+      line_items: [{ price: priceId, quantity: 1 }],
+      success_url: `${process.env.NEXTAUTH_URL}/pricing/decide?status=success`,
+      cancel_url: `${process.env.NEXTAUTH_URL}/pricing/decide`,
+      subscription_data: {
+        metadata: { userId: user.id },
+      },
     });
-    customerId = customer.id;
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { stripeCustomerId: customerId },
-    });
+
+    return NextResponse.json({ url: session.url });
+  } catch (err) {
+    console.error("[pricing/decision/max] checkout failed:", err);
+    return NextResponse.json(
+      { error: "Could not start checkout. Please try again." },
+      { status: 502 },
+    );
   }
-
-  const session = await stripe.checkout.sessions.create({
-    customer: customerId,
-    mode: "subscription",
-    allow_promotion_codes: parsed.data.interval === "monthly",
-    line_items: [{ price: priceId, quantity: 1 }],
-    success_url: `${process.env.NEXTAUTH_URL}/pricing/decide?status=success`,
-    cancel_url: `${process.env.NEXTAUTH_URL}/pricing/decide`,
-    subscription_data: {
-      metadata: { userId: user.id },
-    },
-  });
-
-  return NextResponse.json({ url: session.url });
 }

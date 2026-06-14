@@ -44,6 +44,13 @@ vi.mock("@/lib/stripe", () => ({
   },
 }));
 
+// ── Mock the customer resolver (its own self-heal logic is unit-tested in
+//    lib/__tests__/stripe-customer.test.ts) ──────────────────────────────────
+const mockGetOrCreateCustomer = vi.fn();
+vi.mock("@/lib/stripe-customer", () => ({
+  getOrCreateStripeCustomer: (...a: unknown[]) => mockGetOrCreateCustomer(...a),
+}));
+
 import { POST } from "../pro/route";
 
 function makeReq(body: unknown): NextRequest {
@@ -61,6 +68,7 @@ describe("POST /api/pricing/decision/pro", () => {
     mockRequireSession.mockResolvedValue({ userId: "u1", error: null });
     mockUserUpdate.mockResolvedValue({});
     mockCheckoutCreate.mockResolvedValue({ url: "https://checkout.stripe/x" });
+    mockGetOrCreateCustomer.mockResolvedValue("cus_resolved");
   });
 
   it("rejects an unauthenticated caller with 401", async () => {
@@ -79,7 +87,7 @@ describe("POST /api/pricing/decision/pro", () => {
     expect(mockCheckoutCreate).not.toHaveBeenCalled();
   });
 
-  it("creates a checkout session and returns its URL (existing customer)", async () => {
+  it("creates a checkout session and returns its URL with the resolved customer", async () => {
     mockUserFindUnique.mockResolvedValue({
       id: "u1",
       email: "creator@test.com",
@@ -88,14 +96,16 @@ describe("POST /api/pricing/decision/pro", () => {
       stripeSubscriptionId: null,
       trialDecisionMade: false,
     });
+    mockGetOrCreateCustomer.mockResolvedValue("cus_existing");
 
     const res = await POST(makeReq({ interval: "yearly" }));
 
     expect(res.status).toBe(200);
     const json = await res.json();
     expect(json.url).toBe("https://checkout.stripe/x");
-    // Existing customer reused — no new customer created.
-    expect(mockCustomersCreate).not.toHaveBeenCalled();
+    // Customer is resolved through the self-healing helper, then handed to
+    // checkout — never read raw off the user row.
+    expect(mockGetOrCreateCustomer).toHaveBeenCalledTimes(1);
     expect(mockCheckoutCreate).toHaveBeenCalledTimes(1);
     const arg = mockCheckoutCreate.mock.calls[0][0];
     expect(arg.customer).toBe("cus_existing");
@@ -103,7 +113,7 @@ describe("POST /api/pricing/decision/pro", () => {
     expect(arg.success_url).toContain("/pricing/decide?status=success");
   });
 
-  it("creates a Stripe customer when the user has none", async () => {
+  it("uses the freshly-resolved customer id the helper returns", async () => {
     mockUserFindUnique.mockResolvedValue({
       id: "u1",
       email: "creator@test.com",
@@ -112,15 +122,51 @@ describe("POST /api/pricing/decision/pro", () => {
       stripeSubscriptionId: null,
       trialDecisionMade: false,
     });
-    mockCustomersCreate.mockResolvedValue({ id: "cus_new" });
+    mockGetOrCreateCustomer.mockResolvedValue("cus_new");
 
     const res = await POST(makeReq({ interval: "monthly" }));
 
     expect(res.status).toBe(200);
-    expect(mockCustomersCreate).toHaveBeenCalledTimes(1);
     const arg = mockCheckoutCreate.mock.calls[0][0];
     expect(arg.customer).toBe("cus_new");
     expect(arg.line_items[0].price).toBe("price_monthly");
+  });
+
+  it("returns 502 (not an unhandled 500) when Stripe checkout throws", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "creator@test.com",
+      name: "Creator",
+      stripeCustomerId: "cus_x",
+      stripeSubscriptionId: null,
+      trialDecisionMade: false,
+    });
+    mockCheckoutCreate.mockRejectedValue(
+      Object.assign(new Error("No such customer"), { code: "resource_missing" }),
+    );
+
+    const res = await POST(makeReq({ interval: "monthly" }));
+
+    expect(res.status).toBe(502);
+    const json = await res.json();
+    expect(json.error).toMatch(/could not start checkout/i);
+  });
+
+  it("returns 502 when the customer resolver itself fails", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "creator@test.com",
+      name: "Creator",
+      stripeCustomerId: "cus_x",
+      stripeSubscriptionId: null,
+      trialDecisionMade: false,
+    });
+    mockGetOrCreateCustomer.mockRejectedValue(new Error("Stripe down"));
+
+    const res = await POST(makeReq({ interval: "yearly" }));
+
+    expect(res.status).toBe(502);
+    expect(mockCheckoutCreate).not.toHaveBeenCalled();
   });
 
   it("rejects an already-subscribed user with 409", async () => {
