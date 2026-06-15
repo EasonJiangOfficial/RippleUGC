@@ -35,7 +35,13 @@ const {
 
 const firstName = displayName.split(/\s+/)[0] ?? displayName;
 const title = heading ?? `Hey, I'm ${firstName}`;
-const collage = photos.slice(0, 4);
+// Render ALL the creator's lifestyle photos (the form caps the upload at 12 —
+// `PORTFOLIO_LIMITS.maxLifestylePhotos`). The previous `slice(0, 4)` silently
+// dropped photos 5-12 even though they were uploaded, in the brief, and
+// deployed — creators reported "not all my photos show". The grid below is a
+// uniform 2-col layout, so any count just adds rows; only the 3-photo case
+// keeps its asymmetric spine.
+const collage = photos.slice(0, 12);
 const hasCollage = collage.length > 0;
 
 // STRICT 2-column collage grid passed via INLINE STYLE (not just Tailwind
@@ -76,6 +82,7 @@ const hasCollage = collage.length > 0;
 //   2 photos → one row of 2 small thumbs
 //   3 photos → 2 rows (asymmetric: photo 0 row-spans 2 as a portrait spine)
 //   4 photos → compact 2×2 of small thumbs
+//   5-12     → uniform 2×N grid (no row-spans), one extra row per 2 photos
 const collageGridStyle: CSSProperties = {
   display: "grid",
   // ALWAYS 2 columns, no auto-fit guessing. The per-tile max-w-[200px] cap
