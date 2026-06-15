@@ -25,6 +25,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
 import { useImpersonation } from "@/components/ImpersonationBanner";
 import { RemoveCreatorDialog } from "@/components/brand/RemoveCreatorDialog";
+import { CommunityInviteCard } from "@/components/community/CommunityInviteCard";
 import type { CommunityMemberRowWithEarnings } from "@/lib/community/types";
 
 interface CreatorRow extends CommunityMemberRowWithEarnings {
@@ -67,7 +68,7 @@ export default function CommunityCreatorsPage() {
       const data: { creators: CreatorRow[] } = await res.json();
       setCreators(data.creators);
     } catch {
-      toast.error("Failed to load members");
+      toast.error("Failed to load creators");
     } finally {
       setLoading(false);
     }
@@ -171,7 +172,7 @@ export default function CommunityCreatorsPage() {
   };
 
   const stats = [
-    { label: "Members", value: String(creators.length), icon: Users, color: "text-blue-500" },
+    { label: "Creators", value: String(creators.length), icon: Users, color: "text-blue-500" },
     {
       label: "Total Videos",
       value: formatNumber(creators.reduce((s, c) => s + c.videoCount, 0)),
@@ -206,13 +207,20 @@ export default function CommunityCreatorsPage() {
         <h1 className="text-2xl font-bold tracking-tight text-themed">
           Your{" "}
           <span className="font-display italic text-blue-600 dark:text-blue-400">
-            members
+            creators
           </span>
         </h1>
         <p className="mt-1 text-sm text-themed-muted">
           Every creator in your community, aggregated across all their brands.
         </p>
       </div>
+
+      {/* Invite creators — code + link + email, plus the sent-invites list.
+          Moved here from the team page (which now manages only the leadership
+          team) so inviting creators lives with the creators roster. Hidden
+          while "viewing as" a member: the acting session is the member's, so
+          the leader-guarded invites API isn't theirs to call. */}
+      {!readOnly && <CommunityInviteCard onInvited={load} />}
 
       <div className="surface-card p-0 overflow-hidden">
         <div className="grid grid-cols-2 lg:grid-cols-4 divide-x divide-[var(--glass-border)]">
@@ -244,7 +252,7 @@ export default function CommunityCreatorsPage() {
           <div className="flex flex-col items-center justify-center py-12 text-center">
             <Users className="h-10 w-10 text-themed-dim mb-3" />
             <h2 className="text-base font-semibold text-themed mb-1">
-              No members yet
+              No creators yet
             </h2>
             <p className="text-sm text-themed-muted max-w-md">
               Creators with a campaign under this community appear here
@@ -256,7 +264,7 @@ export default function CommunityCreatorsPage() {
             <table className="w-full min-w-[820px]">
               <thead>
                 <tr className="border-b border-themed">
-                  <SortableHeader label="Member" sortKey="name" currentKey={sortKey} currentDir={sortDir} onClick={toggleSort} />
+                  <SortableHeader label="Creator" sortKey="name" currentKey={sortKey} currentDir={sortDir} onClick={toggleSort} />
                   <SortableHeader label="Videos" sortKey="videoCount" currentKey={sortKey} currentDir={sortDir} onClick={toggleSort} />
                   <SortableHeader label="Views" sortKey="totalViews" currentKey={sortKey} currentDir={sortDir} onClick={toggleSort} />
                   <th className="px-4 py-3 text-left text-xs font-medium text-themed-dim uppercase tracking-wide">

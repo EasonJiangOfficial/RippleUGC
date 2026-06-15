@@ -233,6 +233,12 @@ export async function GET() {
   const { communityId, error } = await requireCommunityLeader();
   if (error) return error;
 
+  // The community's single program campaign carries the shareable invite code
+  // (the code-join counterpart to the per-email magic link). Joining via this
+  // code adds a BrandMembership with brandId=communityId (see
+  // app/api/campaigns/connect) — the same membership the email accept creates.
+  const campaign = await getOrCreateBrandCampaign(communityId);
+
   const invites = await prisma.brandInvite.findMany({
     where: { brandId: communityId },
     orderBy: { createdAt: "desc" },
@@ -260,5 +266,5 @@ export async function GET() {
     expired: i.status === "PENDING" && i.expiresAt < now,
   }));
 
-  return NextResponse.json({ invites: enriched });
+  return NextResponse.json({ invites: enriched, inviteCode: campaign.inviteCode });
 }
