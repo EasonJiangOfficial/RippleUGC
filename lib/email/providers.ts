@@ -71,8 +71,31 @@ export interface EmailProvider {
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-const FROM_ADDRESS =
-  process.env.RESEND_FROM ?? "RippleUGC <noreply@rippleugc.com>";
+const FROM_DEFAULT = "RippleUGC <noreply@rippleugc.com>";
+
+/**
+ * Resolve the Resend `from` address, guarding against the #1 email-outage
+ * footgun: a leftover `RESEND_FROM` pointing at Resend's SHARED SANDBOX sender
+ * `onboarding@resend.dev` (or any `@resend.dev`). That sandbox sender only
+ * delivers to the Resend account owner's OWN address and 403s every other
+ * recipient ("You can only send testing emails to your own email address") —
+ * silently breaking ALL outbound email even though rippleugc.com is a verified
+ * domain. We ignore such a value and fall back to the verified default so a
+ * stale env var can't take email down again.
+ */
+export function resolveFromAddress(): string {
+  const env = process.env.RESEND_FROM?.trim();
+  if (!env) return FROM_DEFAULT;
+  if (/@resend\.dev\b/i.test(env)) {
+    console.warn(
+      `[email] RESEND_FROM is the Resend sandbox sender (${env}) — it only delivers to the account owner. Ignoring it and using ${FROM_DEFAULT}. Set RESEND_FROM to an address on your verified domain.`,
+    );
+    return FROM_DEFAULT;
+  }
+  return env;
+}
+
+const FROM_ADDRESS = resolveFromAddress();
 
 const SES_FROM_ADDRESS =
   process.env.AWS_SES_FROM_EMAIL ?? FROM_ADDRESS;
