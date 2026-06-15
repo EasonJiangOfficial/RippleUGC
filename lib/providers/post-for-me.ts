@@ -221,6 +221,41 @@ interface PfmSocialPostResult {
   success?: boolean;
   error?: unknown;
   platform_data?: { id?: string; url?: string } | null;
+  /**
+   * PFM nests the PLATFORM's real error here — e.g. TikTok's
+   * `{ code: "reached_active_user_cap" }`. The top-level `error` is just a
+   * generic "Failed to post to TikTok", so we dig this out to surface the
+   * actual cause (see {@link pfmFailureDetail}).
+   */
+  details?: {
+    error?: {
+      message?: string;
+      response?: {
+        data?: { error?: { code?: string; message?: string } };
+      };
+    };
+  } | null;
+}
+
+/**
+ * Human-readable failure reason for a PFM result, enriched with the PLATFORM's
+ * own error code when present. PFM's top-level `error` is an opaque "Failed to
+ * post to <platform>"; the real cause (e.g. TikTok `reached_active_user_cap`,
+ * `privacy_level_option_mismatch`, a content rejection) lives in `details`.
+ * Surfacing it makes publish failures diagnosable from the activity log instead
+ * of every TikTok/IG failure reading the same generic string.
+ */
+export function pfmFailureDetail(result: PfmSocialPostResult): string {
+  const base =
+    typeof result.error === "string"
+      ? result.error
+      : JSON.stringify(result.error ?? "unknown");
+  const platformErr = result.details?.error?.response?.data?.error;
+  const code = platformErr?.code ?? platformErr?.message;
+  if (code && !base.includes(code)) return `${base} (${code})`;
+  const detailMsg = result.details?.error?.message;
+  if (detailMsg && !base.includes(detailMsg)) return `${base} (${detailMsg})`;
+  return base;
 }
 
 interface PfmSocialPostResponse {
@@ -707,13 +742,7 @@ export async function getPostForMePublishStatus(
   if (!result) return { status: "pending" };
 
   if (result.success === false || result.error) {
-    return {
-      status: "failed",
-      error:
-        typeof result.error === "string"
-          ? result.error
-          : JSON.stringify(result.error ?? "unknown"),
-    };
+    return { status: "failed", error: pfmFailureDetail(result) };
   }
 
   const platformPostId = result.platform_data?.id;
@@ -776,13 +805,7 @@ async function pollPostForMePublish(socialPostId: string): Promise<string> {
     if (!result) continue; // not yet recorded — keep polling
 
     if (result.success === false || result.error) {
-      throw new Error(
-        `POST_FOR_ME publish failed: ${
-          typeof result.error === "string"
-            ? result.error
-            : JSON.stringify(result.error ?? "unknown")
-        }`,
-      );
+      throw new Error(`POST_FOR_ME publish failed: ${pfmFailureDetail(result)}`);
     }
 
     const platformPostId = result.platform_data?.id;
@@ -796,9 +819,7 @@ async function pollPostForMePublish(socialPostId: string): Promise<string> {
   // (often a corrupt/rejected video) isn't lost.
   const last = await fetchPostForMePublishResult(socialPostId).catch(() => null);
   const lastInfo = last?.error
-    ? `; last status: ${
-        typeof last.error === "string" ? last.error : JSON.stringify(last.error)
-      }`
+    ? `; last status: ${pfmFailureDetail(last)}`
     : last?.success === false
       ? "; last status: failed (no detail)"
       : "";
