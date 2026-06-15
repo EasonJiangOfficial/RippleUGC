@@ -78,9 +78,23 @@ function getResendService(overrides: CostOverrides): ServiceCost {
 
 // ─── Editable services (admin can change cost/plan/usage from UI) ───────────
 
-// RapidAPI (Instagram scraping) does not expose a usage/billing endpoint,
-// so admins enter the monthly cost manually like the other static rows.
-const EDITABLE_SERVICES = new Set(["Railway", "Supabase", "Resend", "RapidAPI"]);
+// Every manual/static line item is editable — admins override the monthly
+// cost / plan / usage from the UI (the owner wants to adjust ALL of them, e.g.
+// Vercel moving off Free, S3 growth). Auto-fetched rows (Stripe revenue) are
+// the only non-editable ones; they're not in this set.
+const EDITABLE_SERVICES = new Set([
+  "Railway",
+  "Supabase",
+  "AWS S3",
+  "RapidAPI",
+  "Vercel",
+  "Resend",
+  "Instagram Graph API",
+  "TikTok Content API",
+  "Google OAuth + Drive",
+  "Discord Bot",
+  "Slack App",
+]);
 
 interface CostOverride {
   monthlyCost?: number;
