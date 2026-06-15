@@ -57,11 +57,17 @@ export async function getOrCreateStripeCustomer(
     }
   }
 
-  const customer = await stripe.customers.create({
-    email: user.email,
-    name: user.name ?? undefined,
-    metadata: { userId: user.id },
-  });
+  // Idempotency key so two concurrent checkouts for the same user (both seeing
+  // a missing/stale customer) can't each create a duplicate Stripe customer —
+  // Stripe returns the same customer for a repeated key (Codex review).
+  const customer = await stripe.customers.create(
+    {
+      email: user.email,
+      name: user.name ?? undefined,
+      metadata: { userId: user.id },
+    },
+    { idempotencyKey: `stripe-customer:${user.id}:${existing ?? "none"}` },
+  );
   await prisma.user.update({
     where: { id: user.id },
     data: { stripeCustomerId: customer.id },

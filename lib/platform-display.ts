@@ -196,12 +196,15 @@ export function getPlatformProfileUrl(
     if (hints.channelId && isYouTubeChannelId(hints.channelId)) {
       return `https://www.youtube.com/channel/${hints.channelId}`;
     }
-    return u ? `https://www.youtube.com/@${u}` : null;
+    // Encode the raw handle so an odd character can't break the href (Codex).
+    return u ? `https://www.youtube.com/@${encodeURIComponent(u)}` : null;
   }
   if (p === "TIKTOK") {
     // Prefer the real handle from a permalink over the display-name username.
     const handle = extractTikTokHandle(hints.sampleVideoUrl) ?? u;
-    return handle ? `https://www.tiktok.com/@${handle}` : null;
+    return handle
+      ? `https://www.tiktok.com/@${encodeURIComponent(handle)}`
+      : null;
   }
   if (!u) return null;
   if (p === "INSTAGRAM") {
