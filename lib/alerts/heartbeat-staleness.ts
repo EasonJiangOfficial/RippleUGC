@@ -15,6 +15,7 @@
  * negligible.
  */
 import { readAllHeartbeats } from "@/lib/worker-heartbeat";
+import { WARMUP_FEATURE_ENABLED } from "@/lib/feature-flags";
 import { recordAlert } from "./record";
 import { ALERT_CODES, ALERT_SOURCES } from "./registry";
 
@@ -22,6 +23,36 @@ export interface StaleHeartbeatReport {
   scanned: number;
   staleCount: number;
   staleServices: string[];
+  /** Stale services skipped because their feature is intentionally OFF. */
+  skippedDisabled: string[];
+}
+
+/**
+ * Services that are intentionally OFF right now and therefore NEVER write a
+ * heartbeat — so their staleness is BY DESIGN, not a dead worker. Alerting on
+ * them produces permanent false-positive CRITICALs (the
+ * `auto-refresh-views`/`engagement-bot` rows that buried the System Health
+ * feed). Fails OPEN: if a flag/setting can't be read, the service is treated
+ * as enabled so a genuinely-dead worker still alerts.
+ */
+async function disabledServiceNames(): Promise<Set<string>> {
+  const disabled = new Set<string>();
+
+  // Warmup + engagement bot run only behind the global warmup flag.
+  if (!WARMUP_FEATURE_ENABLED) disabled.add("engagement-bot");
+
+  // Daily auto view-sync is gated on a site setting; when off, the
+  // auto-refresh-views cron returns before ever writing a heartbeat.
+  try {
+    const { getSiteSettings } = await import("@/lib/site-settings");
+    const settings = await getSiteSettings();
+    if (!settings.autoRefreshEnabled) disabled.add("auto-refresh-views");
+  } catch {
+    // Unreadable settings → fail open (still alert): a false CRITICAL beats
+    // silently hiding a real dead worker.
+  }
+
+  return disabled;
 }
 
 /**
@@ -35,7 +66,13 @@ export interface StaleHeartbeatReport {
  */
 export async function checkHeartbeatStaleness(): Promise<StaleHeartbeatReport> {
   const all = await readAllHeartbeats();
-  const stale = Object.entries(all.services).filter(([, s]) => s.stale);
+  const disabled = await disabledServiceNames();
+  const allStale = Object.entries(all.services).filter(([, s]) => s.stale);
+  // Skip services that are stale only because their feature is turned OFF.
+  const stale = allStale.filter(([name]) => !disabled.has(name));
+  const skippedDisabled = allStale
+    .filter(([name]) => disabled.has(name))
+    .map(([name]) => name);
 
   for (const [serviceName, heartbeat] of stale) {
     const ageMin = Math.round(
@@ -66,5 +103,6 @@ export async function checkHeartbeatStaleness(): Promise<StaleHeartbeatReport> {
     scanned: Object.keys(all.services).length,
     staleCount: stale.length,
     staleServices: stale.map(([name]) => name),
+    skippedDisabled,
   };
 }
