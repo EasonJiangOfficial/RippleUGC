@@ -191,11 +191,16 @@ export async function GET(_req: NextRequest) {
     prisma.engagementSession.count({ where: { status: "COMPLETED" } }),
     prisma.engagementSession.count({ where: { status: "FAILED" } }),
 
-    // Revenue
+    // Revenue — ONLY genuinely-paying PRO/MAX subscribers. A real Stripe
+    // `sub_` excludes app-level trials (null sub) and admin comps
+    // ("admin-override"); the explicit trial guard below additionally drops
+    // anyone still inside a free trial (e.g. a Stripe-native trialing sub) so
+    // a trial is never counted as revenue until it converts (owner's ask).
     prisma.user.findMany({
       where: {
         plan: { in: ["PRO", "MAX"] },
         stripeSubscriptionId: { startsWith: "sub_" },
+        OR: [{ trialEndsAt: null }, { trialEndsAt: { lte: now } }],
       },
       select: { plan: true, stripePriceId: true },
     }),
