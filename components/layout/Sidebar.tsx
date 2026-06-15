@@ -66,7 +66,7 @@ const brandNavigation = [
 // pay-cycles) and surfaces the community dashboard + leaderboard instead.
 const communityNavigation = [
   { name: "Dashboard", href: "/community/dashboard", icon: LayoutDashboard },
-  { name: "Members", href: "/community/creators", icon: Users },
+  { name: "Creators", href: "/community/creators", icon: Users },
   { name: "Alerts", href: "/community/alerts", icon: AlertCircle },
   { name: "Leaderboard", href: "/community/leaderboard", icon: Trophy },
   { name: "Team", href: "/community/team", icon: UserCog },
