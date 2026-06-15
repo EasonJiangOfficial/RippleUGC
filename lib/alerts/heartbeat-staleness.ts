@@ -15,7 +15,6 @@
  * negligible.
  */
 import { readAllHeartbeats } from "@/lib/worker-heartbeat";
-import { WARMUP_FEATURE_ENABLED } from "@/lib/feature-flags";
 import { recordAlert } from "./record";
 import { ALERT_CODES, ALERT_SOURCES } from "./registry";
 
@@ -38,8 +37,15 @@ export interface StaleHeartbeatReport {
 async function disabledServiceNames(): Promise<Set<string>> {
   const disabled = new Set<string>();
 
-  // Warmup + engagement bot run only behind the global warmup flag.
-  if (!WARMUP_FEATURE_ENABLED) disabled.add("engagement-bot");
+  // Warmup + engagement bot run only behind the global warmup flag. Read it in
+  // its own try so a throwing flag module can't abort the whole staleness
+  // check — fail open (Codex review).
+  try {
+    const { WARMUP_FEATURE_ENABLED } = await import("@/lib/feature-flags");
+    if (!WARMUP_FEATURE_ENABLED) disabled.add("engagement-bot");
+  } catch {
+    // Unreadable flag → fail open (still alert on a genuinely-stale heartbeat).
+  }
 
   // Daily auto view-sync is gated on a site setting; when off, the
   // auto-refresh-views cron returns before ever writing a heartbeat.
