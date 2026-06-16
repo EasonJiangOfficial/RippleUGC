@@ -204,6 +204,27 @@ export async function enqueuePostReminder(
   );
 }
 
+// ─── Stripe Connect payout queue ────────────────────────────────────────────
+
+export type StripeConnectPayoutJobData =
+  | { kind: "fund"; payCycleId?: string; payCycleFundingId?: string }
+  | { kind: "reconcile-funding" }
+  | { kind: "transfer" }
+  | { kind: "track-payouts" };
+
+export const stripeConnectPayoutQueue = new Queue("stripe-connect-payouts", {
+  connection: getRedisConnection(),
+  defaultJobOptions: {
+    attempts: 5,
+    backoff: {
+      type: "exponential",
+      delay: 60_000,
+    },
+    removeOnComplete: { count: 500 },
+    removeOnFail: { count: 1_000 },
+  },
+});
+
 // ─── Scrape queue (runs on Railway worker to avoid Vercel IP blocks) ────────
 
 export const scrapeQueue = new Queue("scrape-creator", {

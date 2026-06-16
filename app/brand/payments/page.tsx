@@ -25,7 +25,6 @@ import {
   Download,
   Lock,
   Plus,
-  Users,
   Save,
   Trash2,
   Info,
@@ -40,7 +39,7 @@ import {
 } from "@/lib/pay-cycle-dates";
 import { useToast } from "@/lib/toast-context";
 import { PayNowModal, type PayNowPaymentRecord } from "@/components/brand/PayNowModal";
-import { PaymentIntegrationsCard } from "@/components/brand/PaymentIntegrationsCard";
+import { BrandFundingSection } from "@/components/brand/BrandFundingSection";
 import { PaymentsCreatorRoster } from "@/components/brand/PaymentsCreatorRoster";
 import { AddPaymentModal } from "@/components/brand/AddPaymentModal";
 
@@ -108,22 +107,6 @@ interface PaymentsResponse {
   summary: PaymentSummary;
 }
 
-type PayoutStatus = "PAID" | "PENDING" | "APPROVED" | "FAILED" | "UNPAID";
-
-interface PayCycleEntry {
-  id: string;
-  creatorId: string;
-  videoCount: number;
-  totalViews: number;
-  basePay: number;
-  bonusPay: number;
-  /** CPM earnings line — 0 for cycles computed before the CPM component. */
-  cpmPay: number;
-  totalPay: number;
-  payoutStatus: PayoutStatus;
-  creator: { name: string | null; image: string | null };
-}
-
 interface PayCycleData {
   id: string;
   campaignId: string;
@@ -135,7 +118,7 @@ interface PayCycleData {
   totalOwed: number;
   closedAt: string | null;
   campaign: { name: string; color: string };
-  entries: PayCycleEntry[];
+  entries: unknown[];
 }
 
 interface CampaignOption {
@@ -212,10 +195,11 @@ function fmtMoneyShort(n: number): string {
   return n.toLocaleString("en-US", { style: "currency", currency: "USD" });
 }
 
-function fmtViews(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
+function formatCycleRange(cycle: Pick<PayCycleData, "periodStart" | "periodEnd">): string {
+  return `${format(new Date(cycle.periodStart), "MMM d")} to ${format(
+    new Date(cycle.periodEnd),
+    "MMM d, yyyy",
+  )}`;
 }
 
 function getStatusBadgeVariant(status: string): BadgeProps["variant"] {
@@ -239,22 +223,6 @@ function cycleStatusBadge(status: string) {
       return <Badge variant="success">Paid</Badge>;
     default:
       return <Badge>{status}</Badge>;
-  }
-}
-
-/** Render a creator's per-cycle payout status as a small badge. */
-function payoutStatusBadge(status: PayoutStatus) {
-  switch (status) {
-    case "PAID":
-      return <Badge variant="success">Paid</Badge>;
-    case "PENDING":
-      return <Badge variant="warning">Pending</Badge>;
-    case "APPROVED":
-      return <Badge variant="default">Approved</Badge>;
-    case "FAILED":
-      return <Badge variant="error">Failed</Badge>;
-    default:
-      return <Badge variant="glass">Unpaid</Badge>;
   }
 }
 
@@ -295,7 +263,7 @@ export default function BrandCreatorPaymentsPage() {
   const [payCycles, setPayCycles] = useState<PayCycleData[]>([]);
   const [campaigns, setCampaigns] = useState<CampaignOption[]>([]);
   const [cyclesLoading, setCyclesLoading] = useState(true);
-  const [campaignFilter, setCampaignFilter] = useState("");
+  const [cycleFilter, setCycleFilter] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [closingId, setClosingId] = useState<string | null>(null);
@@ -360,15 +328,13 @@ export default function BrandCreatorPaymentsPage() {
   }, []);
 
   const fetchPayCycles = useCallback(() => {
-    const params = new URLSearchParams();
-    if (campaignFilter) params.set("campaignId", campaignFilter);
     setCyclesLoading(true);
-    fetch(`/api/brand/pay-cycles?${params}`)
+    fetch("/api/brand/pay-cycles")
       .then((r) => (r.ok ? r.json() : Promise.reject()))
       .then(setPayCycles)
       .catch(() => toast.error("Failed to load pay cycles"))
       .finally(() => setCyclesLoading(false));
-  }, [campaignFilter, toast]);
+  }, [toast]);
 
   const fetchCampaigns = useCallback(() => {
     fetch("/api/brand/campaigns")
@@ -434,10 +400,18 @@ export default function BrandCreatorPaymentsPage() {
     fetchPaymentSettings();
   }, [fetchPayments, fetchCampaigns, fetchPaymentSettings]);
 
-  // Pay cycles depend on campaignFilter; re-fetch when it changes
   useEffect(() => {
     fetchPayCycles();
   }, [fetchPayCycles]);
+
+  useEffect(() => {
+    if (cycleFilter && !payCycles.some((cycle) => cycle.id === cycleFilter)) {
+      setCycleFilter("");
+    }
+    if (expandedId && !payCycles.some((cycle) => cycle.id === expandedId)) {
+      setExpandedId(null);
+    }
+  }, [cycleFilter, expandedId, payCycles]);
 
   // ── Payment settings handlers ───────────────────────────────────────────
 
@@ -769,6 +743,9 @@ export default function BrandCreatorPaymentsPage() {
   const showAutoCycleHelper =
     newCycleCampaign?.isProgramCampaign === true &&
     newCycleCampaign.payCycleFrequency != null;
+  const displayedPayCycles = cycleFilter
+    ? payCycles.filter((cycle) => cycle.id === cycleFilter)
+    : payCycles;
 
   // ── Render ──────────────────────────────────────────────────────────────
 
@@ -815,8 +792,9 @@ export default function BrandCreatorPaymentsPage() {
         </div>
       </div>
 
-      {/* Payment Integrations (PayPal + Wise) — set up before reviewing payments */}
-      <PaymentIntegrationsCard />
+      {/* Funding source — Stripe Connect ACH bank-connect when the flag is on,
+          otherwise the greyed-out Wise/PayPal integrations card. */}
+      <BrandFundingSection />
 
       {/* Inline payment error banner */}
       {paymentsError && payments.length > 0 && (
@@ -1390,18 +1368,26 @@ export default function BrandCreatorPaymentsPage() {
           transition={{ duration: 0.25, ease: "easeOut" }}
           className="space-y-6"
         >
-          {/* Campaign filter */}
-          {campaigns.length > 1 && (
-            <div className="flex items-center gap-2">
+          {/* Cycle date-range filter */}
+          {payCycles.length > 1 && (
+            <div className="flex flex-col gap-1.5 sm:max-w-xs">
+              <label className="text-xs font-medium text-themed-dim">
+                Pay cycle
+              </label>
               <select
-                value={campaignFilter}
-                onChange={(e) => setCampaignFilter(e.target.value)}
+                value={cycleFilter}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setCycleFilter(next);
+                  if (next) setExpandedId(next);
+                }}
                 className="glass-input px-4 py-2 text-sm rounded-xl"
+                aria-label="Select pay-cycle date range"
               >
-                <option value="">All Campaigns</option>
-                {campaigns.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
+                <option value="">All date ranges</option>
+                {payCycles.map((cycle) => (
+                  <option key={cycle.id} value={cycle.id}>
+                    {formatCycleRange(cycle)}
                   </option>
                 ))}
               </select>
@@ -1431,7 +1417,7 @@ export default function BrandCreatorPaymentsPage() {
             </GlassCard>
           ) : (
             <div className="space-y-4">
-              {payCycles.map((cycle) => (
+              {displayedPayCycles.map((cycle) => (
                 <GlassCard key={cycle.id} className="!p-0 overflow-hidden">
                   <button
                     onClick={() =>
@@ -1446,11 +1432,12 @@ export default function BrandCreatorPaymentsPage() {
                       />
                       <div className="min-w-0">
                         <p className="text-sm font-semibold text-themed truncate">
-                          {cycle.campaign.name}
+                          {formatCycleRange(cycle)}
                         </p>
                         <p className="text-xs text-themed-muted">
-                          {format(new Date(cycle.periodStart), "MMM d")} to{" "}
-                          {format(new Date(cycle.periodEnd), "MMM d, yyyy")}
+                          {cycle.status === "OPEN"
+                            ? "Live accrued owed"
+                            : "Locked owed"}
                         </p>
                       </div>
                     </div>
@@ -1458,19 +1445,12 @@ export default function BrandCreatorPaymentsPage() {
                       {cycleStatusBadge(cycle.status)}
                       <div className="text-right">
                         <span className="text-sm font-semibold text-themed">
-                          {fmtMoneyShort(cycle.totalAmount)}
+                          {fmtMoneyShort(cycle.totalOwed ?? 0)}
                         </span>
-                        {cycle.totalOwed > 0 &&
-                          cycle.totalOwed < cycle.totalAmount && (
-                            <p className="text-[11px] text-amber-500 leading-tight">
-                              {fmtMoneyShort(cycle.totalOwed)} owed
-                            </p>
-                          )}
+                        <p className="text-[11px] text-themed-dim leading-tight">
+                          owed
+                        </p>
                       </div>
-                      <span className="flex items-center gap-1 text-xs text-themed-muted">
-                        <Users className="w-3 h-3" />
-                        {cycle.entries.length}
-                      </span>
                       {expandedId === cycle.id ? (
                         <ChevronUp className="w-4 h-4 text-themed-dim" />
                       ) : (
@@ -1488,79 +1468,7 @@ export default function BrandCreatorPaymentsPage() {
                         transition={{ duration: 0.2 }}
                         className="overflow-hidden border-t border-themed"
                       >
-                        {cycle.entries.length > 0 ? (
-                          <div className="overflow-x-auto">
-                            <table className="w-full text-sm">
-                              <thead>
-                                <tr className="border-b border-themed text-xs font-medium text-themed-dim uppercase tracking-wide">
-                                  <th className="text-left px-4 py-3">Creator</th>
-                                  <th className="text-right px-4 py-3">Videos</th>
-                                  <th className="text-right px-4 py-3">Views</th>
-                                  <th className="text-right px-4 py-3">Base</th>
-                                  <th className="text-right px-4 py-3">CPM</th>
-                                  <th className="text-right px-4 py-3">Bonus</th>
-                                  <th className="text-right px-4 py-3">Total</th>
-                                  <th className="text-right px-4 py-3">Payout</th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {cycle.entries.map((entry) => (
-                                  <tr
-                                    key={entry.id}
-                                    className="border-b border-themed last:border-0"
-                                  >
-                                    <td className="px-4 py-3">
-                                      <div className="flex items-center gap-2">
-                                        {entry.creator.image ? (
-                                          // eslint-disable-next-line @next/next/no-img-element
-                                          <img
-                                            src={entry.creator.image}
-                                            alt=""
-                                            className="w-6 h-6 rounded-full object-cover"
-                                          />
-                                        ) : (
-                                          <div className="w-6 h-6 rounded-full surface-secondary flex items-center justify-center text-[10px] font-bold text-themed-muted">
-                                            {(entry.creator.name ?? "?")[0]?.toUpperCase()}
-                                          </div>
-                                        )}
-                                        <span className="text-themed">
-                                          {entry.creator.name ?? "Unknown"}
-                                        </span>
-                                      </div>
-                                    </td>
-                                    <td className="px-4 py-3 text-right text-themed-muted">
-                                      {entry.videoCount}
-                                    </td>
-                                    <td className="px-4 py-3 text-right text-themed">
-                                      {fmtViews(entry.totalViews)}
-                                    </td>
-                                    <td className="px-4 py-3 text-right text-themed-muted">
-                                      {fmtMoneyShort(entry.basePay)}
-                                    </td>
-                                    <td className="px-4 py-3 text-right text-sky-400">
-                                      {fmtMoneyShort(entry.cpmPay ?? 0)}
-                                    </td>
-                                    <td className="px-4 py-3 text-right text-emerald-400">
-                                      {fmtMoneyShort(entry.bonusPay)}
-                                    </td>
-                                    <td className="px-4 py-3 text-right font-semibold text-themed">
-                                      {fmtMoneyShort(entry.totalPay)}
-                                    </td>
-                                    <td className="px-4 py-3 text-right">
-                                      <span className="inline-flex">
-                                        {payoutStatusBadge(entry.payoutStatus)}
-                                      </span>
-                                    </td>
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          </div>
-                        ) : (
-                          <div className="px-5 py-6 text-center text-themed-muted text-sm">
-                            No entries yet. Close this cycle to calculate payouts.
-                          </div>
-                        )}
+                        <PaymentsCreatorRoster cycle={cycle} />
 
                         <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-themed">
                           {cycle.status === "OPEN" && (
@@ -1591,12 +1499,6 @@ export default function BrandCreatorPaymentsPage() {
             </div>
           )}
 
-          {/* Creator roster — every program creator with their payout for one
-              selected cycle; expanding a row shows that cycle's videos with
-              the shared matching panel. Mounted even with ZERO cycles — the
-              component explains what unlocks it (Bugbot: a page-level
-              length gate made that empty state unreachable). */}
-          {!cyclesLoading && <PaymentsCreatorRoster cycles={payCycles} />}
         </motion.div>
       ) : (
         <motion.div

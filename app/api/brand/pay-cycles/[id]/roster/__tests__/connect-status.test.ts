@@ -1,0 +1,131 @@
+/**
+ * GET /api/brand/pay-cycles/[id]/roster — Stripe Connect chip status, flag ON.
+ *
+ * The roster route reads STRIPE_CONNECT_ENABLED at module-eval time, so this
+ * suite sets the env and dynamically imports the route (mirrors the
+ * funding-source route test). With the flag on, every creator row carries a
+ * `connectStatus` derived from their ConnectedPayoutAccount + the cycle's
+ * PayCycleFunding + their PayoutTransfer.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+const mocks = vi.hoisted(() => ({
+  getServerSession: vi.fn(),
+  prisma: {
+    payCycle: { findUnique: vi.fn() },
+    brandMembership: { findMany: vi.fn() },
+    connectedAccount: { findMany: vi.fn() },
+    payCycleEntry: { findMany: vi.fn() },
+    payment: { findMany: vi.fn() },
+    platformPost: { findMany: vi.fn() },
+    payCycleFunding: { findUnique: vi.fn() },
+    connectedPayoutAccount: { findMany: vi.fn() },
+    payoutTransfer: { findMany: vi.fn() },
+  },
+}));
+
+vi.mock("next-auth", () => ({ getServerSession: mocks.getServerSession }));
+vi.mock("@/lib/auth", () => ({ authOptions: { providers: [] } }));
+vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
+vi.mock("@/lib/resolve-image", () => ({
+  resolveDisplayImage: async (v: string | null) => v ?? null,
+}));
+
+const BRAND_ID = "brand-1";
+const CYCLE_ID = "cycle-1";
+const CAMPAIGN_ID = "camp-1";
+const PERIOD_START = new Date("2026-05-01T00:00:00.000Z");
+const PERIOD_END = new Date("2026-06-01T00:00:00.000Z");
+
+function req() {
+  return new NextRequest(`http://localhost/api/brand/pay-cycles/${CYCLE_ID}/roster`);
+}
+function params(id = CYCLE_ID) {
+  return { params: Promise.resolve({ id }) };
+}
+
+function cycleRow() {
+  return {
+    id: CYCLE_ID,
+    brandId: BRAND_ID,
+    campaignId: CAMPAIGN_ID,
+    status: "PAID", // frozen mode → no live post scan needed
+    frequency: "MONTHLY",
+    periodStart: PERIOD_START,
+    periodEnd: PERIOD_END,
+    campaign: { id: CAMPAIGN_ID },
+  };
+}
+
+async function loadRoute(enabled: boolean) {
+  vi.resetModules();
+  process.env.STRIPE_CONNECT_ENABLED = enabled ? "true" : "false";
+  return import("../route");
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  delete process.env.STRIPE_CONNECT_ENABLED;
+  mocks.getServerSession.mockResolvedValue({
+    user: { id: BRAND_ID, role: "BRAND" },
+  });
+  mocks.prisma.payCycle.findUnique.mockResolvedValue(cycleRow());
+  mocks.prisma.brandMembership.findMany.mockResolvedValue([
+    { creatorId: "creator-ready", creator: { id: "creator-ready", name: "Ready", image: null } },
+    { creatorId: "creator-new", creator: { id: "creator-new", name: "New", image: null } },
+    { creatorId: "creator-paid", creator: { id: "creator-paid", name: "Paid", image: null } },
+  ]);
+  mocks.prisma.connectedAccount.findMany.mockResolvedValue([]);
+  mocks.prisma.payCycleEntry.findMany.mockResolvedValue([]);
+  mocks.prisma.payment.findMany.mockResolvedValue([]);
+  mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+  // Funds are available for the cycle.
+  mocks.prisma.payCycleFunding.findUnique.mockResolvedValue({
+    status: "FUNDS_AVAILABLE",
+  });
+  mocks.prisma.connectedPayoutAccount.findMany.mockResolvedValue([
+    { userId: "creator-ready", status: "READY" },
+    { userId: "creator-new", status: "NOT_STARTED" },
+    { userId: "creator-paid", status: "READY" },
+  ]);
+  mocks.prisma.payoutTransfer.findMany.mockResolvedValue([
+    { userId: "creator-paid", transferStatus: "TRANSFERRED", payoutStatus: "PAID" },
+  ]);
+});
+
+describe("roster connectStatus — flag ON", () => {
+  it("attaches a derived connectStatus per creator", async () => {
+    const { GET } = await loadRoute(true);
+    const res = await GET(req(), params());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+
+    const byId: Record<string, string> = {};
+    for (const c of body.creators) byId[c.id] = c.connectStatus;
+
+    // READY + funds available, no transfer → funded.
+    expect(byId["creator-ready"]).toBe("funded");
+    // No READY account → needs_onboarding.
+    expect(byId["creator-new"]).toBe("needs_onboarding");
+    // Bank payout confirmed → paid_to_bank.
+    expect(byId["creator-paid"]).toBe("paid_to_bank");
+
+    expect(mocks.prisma.payCycleFunding.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { payCycleId: CYCLE_ID } }),
+    );
+  });
+
+  it("flag OFF → no Connect queries and no connectStatus", async () => {
+    const { GET } = await loadRoute(false);
+    const res = await GET(req(), params());
+    const body = await res.json();
+
+    expect(mocks.prisma.payCycleFunding.findUnique).not.toHaveBeenCalled();
+    expect(mocks.prisma.connectedPayoutAccount.findMany).not.toHaveBeenCalled();
+    expect(mocks.prisma.payoutTransfer.findMany).not.toHaveBeenCalled();
+    for (const c of body.creators) {
+      expect(c.connectStatus).toBeUndefined();
+    }
+  });
+});

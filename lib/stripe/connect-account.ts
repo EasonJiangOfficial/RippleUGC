@@ -1,0 +1,92 @@
+import { Prisma } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+
+export type ConnectedPayoutStatus =
+  | "NOT_STARTED"
+  | "PENDING"
+  | "RESTRICTED"
+  | "READY"
+  | "DISABLED";
+
+export interface StripeAccountForPayout {
+  id: string;
+  country?: string | null;
+  payouts_enabled?: boolean | null;
+  details_submitted?: boolean | null;
+  capabilities?: { transfers?: string | null } | null;
+  requirements?: {
+    disabled_reason?: string | null;
+    currently_due?: string[] | null;
+    past_due?: string[] | null;
+  } | null;
+  external_accounts?: {
+    data?: Array<{ last4?: string | null }>;
+  } | null;
+  settings?: {
+    payouts?: {
+      schedule?: unknown;
+    } | null;
+  } | null;
+}
+
+function isDisabledReason(disabledReason: string | null): boolean {
+  return (
+    disabledReason === "listed" ||
+    disabledReason === "other" ||
+    disabledReason?.startsWith("rejected.") === true
+  );
+}
+
+export function deriveConnectedPayoutStatus(
+  account: StripeAccountForPayout,
+): ConnectedPayoutStatus {
+  const payoutsEnabled = account.payouts_enabled === true;
+  const transfersActive = account.capabilities?.transfers === "active";
+  const detailsSubmitted = account.details_submitted === true;
+  const disabledReason = account.requirements?.disabled_reason ?? null;
+  const pastDue = account.requirements?.past_due ?? [];
+
+  if (payoutsEnabled && transfersActive) return "READY";
+  if (isDisabledReason(disabledReason)) return "DISABLED";
+  if (disabledReason || pastDue.length > 0) return "RESTRICTED";
+  if (detailsSubmitted) return "PENDING";
+  return "NOT_STARTED";
+}
+
+function externalAccountLast4(account: StripeAccountForPayout): string | null {
+  return account.external_accounts?.data?.find((a) => a.last4)?.last4 ?? null;
+}
+
+export function connectedPayoutAccountDataFromStripe(
+  account: StripeAccountForPayout,
+  lastSyncedEventAt?: Date,
+) {
+  const schedule = account.settings?.payouts?.schedule;
+
+  return {
+    country: account.country ?? "US",
+    payoutsEnabled: account.payouts_enabled === true,
+    transfersActive: account.capabilities?.transfers === "active",
+    detailsSubmitted: account.details_submitted === true,
+    disabledReason: account.requirements?.disabled_reason ?? null,
+    requirementsCurrentlyDue: account.requirements?.currently_due ?? [],
+    requirementsPastDue: account.requirements?.past_due ?? [],
+    externalAccountLast4: externalAccountLast4(account),
+    payoutScheduleJson:
+      schedule == null
+        ? Prisma.DbNull
+        : (schedule as Prisma.InputJsonValue),
+    status: deriveConnectedPayoutStatus(account),
+    ...(lastSyncedEventAt ? { lastSyncedEventAt } : {}),
+  };
+}
+
+export async function syncConnectedPayoutAccountFromStripe(
+  account: StripeAccountForPayout,
+  lastSyncedEventAt?: Date,
+): Promise<{ count: number }> {
+  return prisma.connectedPayoutAccount.updateMany({
+    where: { stripeAccountId: account.id },
+    data: connectedPayoutAccountDataFromStripe(account, lastSyncedEventAt),
+  });
+}

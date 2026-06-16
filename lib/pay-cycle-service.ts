@@ -14,6 +14,142 @@ import {
   nextAutoCycleWindow,
   type PayCycleCreateFrequency,
 } from "@/lib/pay-cycle-dates";
+import {
+  buildVideoEarningsBreakdown,
+  type VideoEarningsCampaign,
+  type VideoEarningsPostRow,
+} from "@/lib/video-earnings";
+import { STRIPE_CONNECT_ENABLED } from "@/lib/feature-flags";
+import { prepareStripeConnectPayoutsForCycle } from "@/lib/stripe/connect-payouts-worker";
+
+export const payCycleEarningsCampaignSelect = {
+  id: true,
+  paymentPerVideo: true,
+  basePayMinViews: true,
+  viewBonuses: true,
+  viewBonusMode: true,
+  cpmRate: true,
+  cpmViewUnit: true,
+  cpmCapViews: true,
+  cpmTiers: true,
+  cpmMode: true,
+  cpmMinViews: true,
+} as const;
+
+type BrandScopedVideoEarningsPostRow = VideoEarningsPostRow & {
+  connectedAccount: {
+    userId: string;
+    campaign: VideoEarningsCampaign | null;
+  };
+};
+
+export interface LivePayCycleOwedEntry {
+  creatorId: string;
+  videoCount: number;
+  totalViews: number;
+  basePay: number;
+  bonusPay: number;
+  cpmPay: number;
+  totalPay: number;
+}
+
+function fallbackRateFromCampaign(campaign: VideoEarningsCampaign): FallbackRate {
+  return {
+    paymentPerVideo: toNum(campaign.paymentPerVideo),
+    basePayMinViews: campaign.basePayMinViews,
+    viewBonuses: (campaign.viewBonuses as ViewBonus[] | null) ?? [],
+    viewBonusMode: campaign.viewBonusMode,
+    cpmRatePerUnit: toNumOrNull(campaign.cpmRate ?? null),
+    cpmViewUnit: campaign.cpmViewUnit ?? 1000,
+    cpmCapViews: campaign.cpmCapViews ?? null,
+    cpmTiers: sanitizeCpmTiers((campaign.cpmTiers as CpmTier[] | null) ?? null),
+    cpmMode: campaign.cpmMode ?? "ADD",
+    cpmMinViews: campaign.cpmMinViews ?? null,
+  };
+}
+
+/**
+ * Live owed totals for an OPEN cycle, scoped to the brand's whole program:
+ * connectedAccount.campaign.brandId === brandId (+ optional creator ids).
+ * Snapshot-less legacy rows fall back to each post's own campaign rate.
+ */
+export async function calculateLivePayCycleOwedEntries(params: {
+  brandId: string;
+  periodStart: Date;
+  periodEnd: Date;
+  campaign: VideoEarningsCampaign;
+  creatorIds?: string[];
+}): Promise<Map<string, LivePayCycleOwedEntry>> {
+  if (params.creatorIds && params.creatorIds.length === 0) {
+    return new Map();
+  }
+
+  const platformPosts = await prisma.platformPost.findMany({
+    where: {
+      connectedAccount: {
+        ...(params.creatorIds ? { userId: { in: params.creatorIds } } : {}),
+        campaign: { brandId: params.brandId },
+        disconnectedAt: null,
+      },
+      postedAt: { gte: params.periodStart, lt: params.periodEnd },
+    },
+    select: {
+      id: true,
+      platform: true,
+      viewCount: true,
+      mediaUrl: true,
+      postedAt: true,
+      excludeFromEarnings: true,
+      markedIrrelevantAt: true,
+      paymentPerVideoSnapshot: true,
+      basePayMinViewsSnapshot: true,
+      viewBonusesSnapshot: true,
+      viewBonusModeSnapshot: true,
+      cpmRateSnapshot: true,
+      cpmViewUnitSnapshot: true,
+      cpmCapViewsSnapshot: true,
+      cpmTiersSnapshot: true,
+      cpmModeSnapshot: true,
+      cpmMinViewsSnapshot: true,
+      manualEarningsOverride: true,
+      unifiedVideoLink: { select: { unifiedVideoId: true } },
+      connectedAccount: {
+        select: {
+          userId: true,
+          campaign: { select: payCycleEarningsCampaignSelect },
+        },
+      },
+    },
+  });
+
+  const postsByCreator = new Map<string, BrandScopedVideoEarningsPostRow[]>();
+  for (const post of platformPosts) {
+    const list = postsByCreator.get(post.connectedAccount.userId) ?? [];
+    list.push(post);
+    postsByCreator.set(post.connectedAccount.userId, list);
+  }
+
+  const entries = new Map<string, LivePayCycleOwedEntry>();
+  for (const [creatorId, rows] of postsByCreator) {
+    const breakdown = buildVideoEarningsBreakdown(params.campaign, rows, {
+      fallbackCampaignForPost: (post) =>
+        post.connectedAccount.campaign ?? params.campaign,
+    });
+    entries.set(creatorId, {
+      creatorId,
+      videoCount: breakdown.videos.filter(
+        (v) => !v.excluded && !v.markedIrrelevant,
+      ).length,
+      totalViews: breakdown.bonus.totalViews,
+      basePay: breakdown.bonus.basePay,
+      bonusPay: breakdown.bonus.amount,
+      cpmPay: breakdown.cpm.amount,
+      totalPay: breakdown.totalEarnings,
+    });
+  }
+
+  return entries;
+}
 
 // CUSTOM = one-off, brand-picked window. It is a per-cycle value only:
 // Campaign.payCycleFrequency (the auto-rollover cadence consumed by
@@ -42,20 +178,7 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
   const payCycle = await prisma.payCycle.findUnique({
     where: { id: payCycleId },
     include: {
-      campaign: {
-        select: {
-          paymentPerVideo: true,
-          basePayMinViews: true,
-          viewBonuses: true,
-          viewBonusMode: true,
-          cpmRate: true,
-          cpmViewUnit: true,
-          cpmCapViews: true,
-          cpmTiers: true,
-          cpmMode: true,
-          cpmMinViews: true,
-        },
-      },
+      campaign: { select: payCycleEarningsCampaignSelect },
     },
   });
 
@@ -71,22 +194,9 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
   // plain numbers for the per-video rate (a single rate; accumulation below
   // uses Decimal). Defensive ?? on the cpm fields keeps legacy/partial
   // campaign shapes (tests, old fixtures) at "no CPM" instead of NaN.
-  const fallbackRate: FallbackRate = {
-    paymentPerVideo: toNum(campaign.paymentPerVideo),
-    basePayMinViews: campaign.basePayMinViews,
-    viewBonuses: (campaign.viewBonuses as ViewBonus[] | null) ?? [],
-    viewBonusMode: campaign.viewBonusMode,
-    cpmRatePerUnit: toNumOrNull(campaign.cpmRate ?? null),
-    cpmViewUnit: campaign.cpmViewUnit ?? 1000,
-    cpmCapViews: campaign.cpmCapViews ?? null,
-    cpmTiers: sanitizeCpmTiers((campaign.cpmTiers as CpmTier[] | null) ?? null),
-    cpmMode: campaign.cpmMode ?? "ADD",
-    cpmMinViews: campaign.cpmMinViews ?? null,
-  };
-
   const posts = await prisma.scheduledPost.findMany({
     where: {
-      campaignId: payCycle.campaignId,
+      campaign: { brandId: payCycle.brandId },
       // PARTIALLY_PUBLISHED posts (added 2026-05-21) have live targets that
       // earned views — they MUST be paid. Excluding them would underpay the
       // creator for already-live content. Per-target earnings are filtered
@@ -95,6 +205,10 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
       status: { in: ["PUBLISHED", "PARTIALLY_PUBLISHED"] },
       targets: {
         some: {
+          connectedAccount: {
+            campaign: { brandId: payCycle.brandId },
+            disconnectedAt: null,
+          },
           // Upper bound is EXCLUSIVE (lt) to prevent a post published at
           // exactly `periodEnd` from being counted in both this cycle and
           // the next one (which has `periodStart = previousCycle.periodEnd`).
@@ -106,7 +220,14 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
       },
     },
     include: {
+      campaign: { select: payCycleEarningsCampaignSelect },
       targets: {
+        where: {
+          connectedAccount: {
+            campaign: { brandId: payCycle.brandId },
+            disconnectedAt: null,
+          },
+        },
         select: {
           viewCount: true,
           platformPostId: true,
@@ -130,6 +251,10 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
     ? []
     : await prisma.platformPost.findMany({
         where: {
+          connectedAccount: {
+            campaign: { brandId: payCycle.brandId },
+            disconnectedAt: null,
+          },
           OR: platformPostKeys.map((k) => ({
             connectedAccountId: k.connectedAccountId,
             platformPostId: k.platformPostId,
@@ -166,6 +291,11 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
           cpmModeSnapshot: true,
           cpmMinViewsSnapshot: true,
           manualEarningsOverride: true,
+          connectedAccount: {
+            select: {
+              campaign: { select: payCycleEarningsCampaignSelect },
+            },
+          },
           // The cross-platform matcher links the same video's platform posts
           // under one unifiedVideoId. We group by it below so a video posted
           // to IG + TikTok + YouTube is paid ONCE, on its best platform.
@@ -229,7 +359,12 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
         // the legacy PostTarget.viewCount only when there is no linked
         // PlatformPost row (or, defensively, when the row carries no count).
         viewCount: row?.viewCount ?? target.viewCount ?? 0,
-        rate: resolveRowRate(row, fallbackRate),
+        rate: resolveRowRate(
+          row,
+          fallbackRateFromCampaign(
+            row?.connectedAccount?.campaign ?? post.campaign ?? campaign,
+          ),
+        ),
         override: row?.manualEarningsOverride ?? null,
         excluded:
           (row?.excludeFromEarnings ?? false) ||
@@ -337,6 +472,11 @@ type ClosedPayCycle = Prisma.PayCycleGetPayload<{
   };
 }>;
 
+async function maybePrepareStripeConnectPayouts(payCycleId: string): Promise<void> {
+  if (!STRIPE_CONNECT_ENABLED) return;
+  await prepareStripeConnectPayoutsForCycle(payCycleId);
+}
+
 export async function closePayCycle(
   payCycleId: string,
 ): Promise<ClosedPayCycle> {
@@ -441,6 +581,8 @@ export async function closePayCycle(
       throw err;
     }
   }
+
+  await maybePrepareStripeConnectPayouts(payCycleId);
 
   return prisma.payCycle.update({
     where: { id: payCycleId },

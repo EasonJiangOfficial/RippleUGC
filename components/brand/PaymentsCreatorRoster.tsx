@@ -2,10 +2,10 @@
 
 /**
  * Payments-page creator roster — every creator in the brand's program, one
- * collapsible row each, scoped to ONE selected pay cycle.
+ * collapsible row each, embedded inside ONE expanded pay cycle.
  *
  * Collapsed row: avatar, name, per-platform handle chips, and the creator's
- * payout TOTAL for the selected cycle (rows arrive sorted payout desc, then
+ * owed TOTAL for the cycle (rows arrive sorted payout desc, then
  * name, from GET /api/brand/pay-cycles/[id]/roster).
  *
  * Expanding a row lazily mounts the SHARED matching/videos panel
@@ -21,8 +21,8 @@
  *    the cycle actually pays); the per-video list below stays live and is
  *    labeled accordingly.
  *
- * Switching the cycle refreshes the roster AND any expanded row to the new
- * window (the panel refetches automatically when its endpoint URLs change).
+ * Changing the parent cycle refreshes the roster; expanding a creator mounts
+ * the panel with that cycle's window.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { format } from "date-fns";
@@ -30,10 +30,10 @@ import {
   ChevronDown,
   ChevronUp,
   Instagram,
+  Landmark,
   RefreshCw,
   Users,
 } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
 import { Badge, type BadgeProps } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
@@ -54,10 +54,23 @@ export interface RosterCycleOption {
   status: string;
   periodStart: string;
   periodEnd: string;
-  campaign: { name: string };
+  campaign: { name?: string };
 }
 
 type RosterPayoutStatus = "PAID" | "PENDING" | "APPROVED" | "FAILED" | "UNPAID";
+
+/**
+ * Stripe Connect payout-pipeline chip status (lib/stripe/payout-roster-status).
+ * Only present on the roster response when STRIPE_CONNECT_ENABLED is on — the
+ * field is omitted with the flag off, so the chip never renders until then.
+ */
+type ConnectChipStatus =
+  | "needs_onboarding"
+  | "funding_pending"
+  | "funded"
+  | "transfer_sent"
+  | "paid_to_bank"
+  | "failed";
 
 interface RosterCreator {
   id: string;
@@ -72,6 +85,8 @@ interface RosterCreator {
   totalPay: number;
   payoutStatus: RosterPayoutStatus;
   hasEntry: boolean;
+  /** Stripe Connect chip — undefined when the feature flag is off. */
+  connectStatus?: ConnectChipStatus;
 }
 
 interface RosterResponse {
@@ -104,6 +119,32 @@ function payoutBadge(status: RosterPayoutStatus) {
   return <Badge variant={variant}>{label}</Badge>;
 }
 
+/**
+ * Stripe Connect payout-pipeline chip. Renders only when the roster row
+ * carries a `connectStatus` (i.e. STRIPE_CONNECT_ENABLED on the server). It is
+ * ADDITIVE to the existing payout badge and does not touch the owed amount.
+ */
+function connectChip(status: ConnectChipStatus) {
+  const map: Record<
+    ConnectChipStatus,
+    { variant: BadgeProps["variant"]; label: string }
+  > = {
+    needs_onboarding: { variant: "glass", label: "Needs onboarding" },
+    funding_pending: { variant: "warning", label: "Funding pending" },
+    funded: { variant: "default", label: "Funded" },
+    transfer_sent: { variant: "default", label: "Transfer sent" },
+    paid_to_bank: { variant: "success", label: "Paid to bank" },
+    failed: { variant: "error", label: "Payout failed" },
+  };
+  const { variant, label } = map[status];
+  return (
+    <Badge variant={variant} className="gap-1">
+      <Landmark className="h-3 w-3" />
+      {label}
+    </Badge>
+  );
+}
+
 function PlatformChipIcon({ platform }: { platform: string }) {
   const p = platform.toUpperCase();
   const cls = "w-2.5 h-2.5 shrink-0";
@@ -114,52 +155,42 @@ function PlatformChipIcon({ platform }: { platform: string }) {
 }
 
 function cycleOptionLabel(cycle: RosterCycleOption): string {
-  const range = `${format(new Date(cycle.periodStart), "MMM d")} to ${format(
+  return `${format(new Date(cycle.periodStart), "MMM d")} to ${format(
     new Date(cycle.periodEnd),
     "MMM d, yyyy",
   )}`;
-  const status =
-    cycle.status === "OPEN" ? "Open" : cycle.status === "PAID" ? "Paid" : "Closed";
-  return `${cycle.campaign.name}: ${range} (${status})`;
 }
 
 // ─── Component ──────────────────────────────────────────────────────────────
 
 interface PaymentsCreatorRosterProps {
-  /** The page's pay cycles (most recent first) — the switcher's options. */
-  cycles: RosterCycleOption[];
+  /** The expanded pay cycle that owns this roster. */
+  cycle: RosterCycleOption;
 }
 
-export function PaymentsCreatorRoster({ cycles }: PaymentsCreatorRosterProps) {
+export function PaymentsCreatorRoster({ cycle }: PaymentsCreatorRosterProps) {
   const { readOnly } = useImpersonation();
-  const [selectedCycleId, setSelectedCycleId] = useState<string | null>(
-    cycles[0]?.id ?? null,
-  );
   const [roster, setRoster] = useState<RosterResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
-  // Keep the selection valid when the cycle list changes (campaign filter,
-  // refresh, newly created cycle): fall back to the most recent cycle.
   useEffect(() => {
-    if (cycles.length === 0) return;
-    if (!cycles.some((c) => c.id === selectedCycleId)) {
-      setSelectedCycleId(cycles[0].id);
-    }
-  }, [cycles, selectedCycleId]);
+    setRoster(null);
+    setError("");
+    setExpandedId(null);
+  }, [cycle.id]);
 
   // Monotonic request id: rapid cycle switches fire overlapping fetches, and
   // a slower EARLIER response must never overwrite the newer cycle's roster.
   const fetchSeq = useRef(0);
   const fetchRoster = useCallback(
     async (silent = false) => {
-      if (!selectedCycleId) return;
       const seq = ++fetchSeq.current;
       if (!silent) setLoading(true);
       try {
         const res = await fetch(
-          `/api/brand/pay-cycles/${encodeURIComponent(selectedCycleId)}/roster`,
+          `/api/brand/pay-cycles/${encodeURIComponent(cycle.id)}/roster`,
         );
         if (!res.ok) {
           const body = await res.json().catch(() => ({}));
@@ -180,7 +211,7 @@ export function PaymentsCreatorRoster({ cycles }: PaymentsCreatorRosterProps) {
         if (!silent && seq === fetchSeq.current) setLoading(false);
       }
     },
-    [selectedCycleId],
+    [cycle.id],
   );
 
   useEffect(() => {
@@ -194,78 +225,29 @@ export function PaymentsCreatorRoster({ cycles }: PaymentsCreatorRosterProps) {
     void fetchRoster(true);
   }, [fetchRoster]);
 
-  // No pay cycles yet: the roster is cycle-scoped, but vanishing entirely
-  // hides the whole per-creator videos/matching surface with no explanation
-  // (user report: "I don't see the video gallery and matching system").
-  // Render the card with a pointer to what unlocks it instead.
-  if (cycles.length === 0) {
-    return (
-      <GlassCard>
-        <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-          <Users className="h-5 w-5 text-blue-500 dark:text-blue-400 shrink-0" />
-          <div className="min-w-0">
-            <h2 className="text-base font-semibold text-themed">Creators</h2>
-            <p className="text-xs text-themed-dim truncate">
-              Per creator payouts for the selected pay cycle. Expand a row for
-              that creator&apos;s videos, matching, and payout details.
-            </p>
-          </div>
-        </div>
-        <div className="flex flex-col items-center justify-center py-8 text-center">
-          <Users className="h-8 w-8 text-themed-dim mb-2" />
-          <p className="text-sm text-themed-muted max-w-md">
-            No pay cycles yet. Cycles are created automatically (monthly from
-            the 1st by default; change the cadence in Cycle settings), so
-            refresh in a moment, or create one manually above. Each cycle
-            unlocks this roster: every creator&apos;s videos for that period,
-            the matching controls, and their payout breakdown.
-          </p>
-          <p className="text-xs text-themed-dim mt-2 max-w-md">
-            You can already see any creator&apos;s full video gallery and
-            matching on their page under Creators.
-          </p>
-        </div>
-      </GlassCard>
-    );
-  }
-
-  const selectedCycle =
-    cycles.find((c) => c.id === selectedCycleId) ?? null;
   const frozen = roster?.mode === "frozen";
 
   return (
-    <GlassCard>
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-6 pb-4 border-b border-themed">
+    <div>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between px-5 py-4 border-b border-themed">
         <div className="flex items-center gap-3 min-w-0">
           <Users className="h-5 w-5 text-blue-500 dark:text-blue-400 shrink-0" />
           <div className="min-w-0">
             <h2 className="text-base font-semibold text-themed">Creators</h2>
             <p className="text-xs text-themed-dim truncate">
-              Per creator payouts for the selected pay cycle. Expand a row for
+              Owed by creator for {cycleOptionLabel(cycle)}. Expand a row for
               that creator&apos;s videos, matching, and payout details.
             </p>
           </div>
         </div>
-        <select
-          value={selectedCycleId ?? ""}
-          onChange={(e) => setSelectedCycleId(e.target.value)}
-          className="glass-input px-4 py-2 text-sm rounded-xl shrink-0"
-          aria-label="Select pay cycle"
-        >
-          {cycles.map((c) => (
-            <option key={c.id} value={c.id}>
-              {cycleOptionLabel(c)}
-            </option>
-          ))}
-        </select>
       </div>
 
       {loading ? (
-        <div className="flex items-center justify-center py-10">
+        <div className="flex items-center justify-center py-10 px-5">
           <Spinner size="md" />
         </div>
       ) : error ? (
-        <div className="flex flex-col items-center justify-center py-8 text-center">
+        <div className="flex flex-col items-center justify-center py-8 px-5 text-center">
           <p className="text-sm text-themed-muted mb-3">{error}</p>
           <Button variant="secondary" size="sm" onClick={() => fetchRoster()}>
             <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
@@ -273,18 +255,18 @@ export function PaymentsCreatorRoster({ cycles }: PaymentsCreatorRosterProps) {
           </Button>
         </div>
       ) : !roster || roster.creators.length === 0 ? (
-        <div className="flex flex-col items-center justify-center py-8 text-center">
+        <div className="flex flex-col items-center justify-center py-8 px-5 text-center">
           <Users className="h-8 w-8 text-themed-dim mb-2" />
           <p className="text-sm text-themed-muted">
             No creators in your program yet.
           </p>
         </div>
       ) : (
-        <div>
-          <p className="text-xs text-themed-dim mb-2">
+        <div className="px-5 py-3">
+          <p className="text-xs text-themed-dim mb-3">
             {frozen
               ? "Amounts are locked from when this cycle closed. The video lists below are live and may differ if matches or flags changed since."
-              : "Live totals for this open cycle. Amounts lock in when the cycle closes."}
+              : "Live owed totals for this open cycle. Amounts lock in when the cycle closes."}
           </p>
           {roster.creators.map((creator) => {
             const expanded = expandedId === creator.id;
@@ -338,6 +320,8 @@ export function PaymentsCreatorRoster({ cycles }: PaymentsCreatorRosterProps) {
                     </div>
                   </div>
                   <div className="flex items-center gap-3 shrink-0">
+                    {creator.connectStatus &&
+                      connectChip(creator.connectStatus)}
                     {payoutBadge(creator.payoutStatus)}
                     <span className="text-sm font-semibold text-themed tabular-nums">
                       {fmtMoney(creator.totalPay)}
@@ -350,7 +334,7 @@ export function PaymentsCreatorRoster({ cycles }: PaymentsCreatorRosterProps) {
                   </div>
                 </button>
 
-                {expanded && selectedCycle && (
+                {expanded && (
                   <div className="px-2 pb-5 space-y-4">
                     {/* Per-cycle payout breakdown for this creator (frozen
                         entry amounts on closed cycles, live canonical
@@ -387,8 +371,8 @@ export function PaymentsCreatorRoster({ cycles }: PaymentsCreatorRosterProps) {
                       variant="inline"
                       open
                       endpoints={brandMatchPanelEndpoints(creator.id, {
-                        start: selectedCycle.periodStart,
-                        end: selectedCycle.periodEnd,
+                        start: cycle.periodStart,
+                        end: cycle.periodEnd,
                       })}
                       readOnly={readOnly}
                       irrelevantUrl={(postId) =>
@@ -405,6 +389,6 @@ export function PaymentsCreatorRoster({ cycles }: PaymentsCreatorRosterProps) {
           })}
         </div>
       )}
-    </GlassCard>
+    </div>
   );
 }

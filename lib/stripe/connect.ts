@@ -14,6 +14,7 @@
  */
 import type Stripe from "stripe";
 import { getStripe } from "@/lib/stripe";
+import { STRIPE_CONNECT_ENABLED as STRIPE_CONNECT_FLAG } from "@/lib/feature-flags";
 
 /**
  * Master kill-switch. Every Connect surface (onboarding endpoints, webhook
@@ -21,8 +22,7 @@ import { getStripe } from "@/lib/stripe";
  * the platform's Connect profile is activated and the flow is verified in
  * Stripe test mode.
  */
-export const STRIPE_CONNECT_ENABLED =
-  process.env.STRIPE_CONNECT_ENABLED === "true";
+export const STRIPE_CONNECT_ENABLED = STRIPE_CONNECT_FLAG;
 
 /** Derived onboarding status of a creator's Express account. */
 export type ConnectOnboardingStatus =
@@ -135,14 +135,21 @@ export async function createExpressAccount(params: {
   email?: string;
   country?: string;
   metadata?: Record<string, string>;
+  idempotencyKey?: string;
 }): Promise<Stripe.Account> {
   assertEnabled();
-  return getStripe().accounts.create({
+  const accountParams: Stripe.AccountCreateParams = {
     type: "express",
     country: params.country ?? "US",
     ...(params.email ? { email: params.email } : {}),
     capabilities: { transfers: { requested: true } },
     ...(params.metadata ? { metadata: params.metadata } : {}),
+  };
+  if (!params.idempotencyKey) {
+    return getStripe().accounts.create(accountParams);
+  }
+  return getStripe().accounts.create(accountParams, {
+    idempotencyKey: params.idempotencyKey,
   });
 }
 

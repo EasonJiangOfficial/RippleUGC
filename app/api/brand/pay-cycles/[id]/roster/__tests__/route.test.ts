@@ -7,7 +7,7 @@
  *  - 401 unauthenticated; 404 unknown cycle; 404 foreign brand's cycle (no
  *    existence leak, no membership probe);
  *  - membership scoping (the roster is the brand's program, account chips
- *    scoped to the cycle's campaign — cross-brand isolation);
+ *    scoped to every campaign row owned by the brand — cross-brand isolation);
  *  - OPEN cycle → mode "live": hand-computed canonical totals over the
  *    cycle's postedAt window via the SHARED breakdown builder (windowed
  *    aggregate bonus, REPLACE semantics), persisted entries ignored;
@@ -27,6 +27,10 @@ const mocks = vi.hoisted(() => ({
     payCycleEntry: { findMany: vi.fn() },
     payment: { findMany: vi.fn() },
     platformPost: { findMany: vi.fn() },
+    // Stripe Connect models — only queried on the flag-ON path.
+    payCycleFunding: { findUnique: vi.fn() },
+    connectedPayoutAccount: { findMany: vi.fn() },
+    payoutTransfer: { findMany: vi.fn() },
   },
 }));
 
@@ -76,6 +80,8 @@ function cycleRow(over: Partial<Record<string, unknown>> = {}) {
       cpmViewUnit: 1000,
       cpmCapViews: null,
       cpmTiers: null,
+      cpmMode: "ADD",
+      cpmMinViews: null,
     },
     ...over,
   };
@@ -106,9 +112,11 @@ function post(userId: string, over: Partial<Record<string, unknown>> = {}) {
     cpmViewUnitSnapshot: 1000,
     cpmCapViewsSnapshot: null,
     cpmTiersSnapshot: null,
+    cpmModeSnapshot: "ADD",
+    cpmMinViewsSnapshot: null,
     manualEarningsOverride: null,
     unifiedVideoLink: null,
-    connectedAccount: { userId },
+    connectedAccount: { userId, campaign: cycleRow().campaign },
     ...over,
   };
 }
@@ -161,20 +169,20 @@ describe("GET /api/brand/pay-cycles/[id]/roster — authz", () => {
 });
 
 describe("GET /api/brand/pay-cycles/[id]/roster — scoping", () => {
-  it("lists the CALLER's program members and scopes chips to the cycle's campaign", async () => {
+  it("lists the CALLER's program members and scopes chips to the brand's campaign family", async () => {
     const res = await GET(req(), params());
     expect(res.status).toBe(200);
 
     expect(mocks.prisma.brandMembership.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { brandId: BRAND_ID } }),
     );
-    // Handle chips: live accounts of the members on THIS cycle's campaign
-    // only — another brand's campaign accounts can never appear.
+    // Handle chips: live accounts of the members on ANY campaign owned by
+    // this brand — another brand's campaign accounts can never appear.
     expect(mocks.prisma.connectedAccount.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
           userId: { in: ["creator-a", "creator-b", "creator-c"] },
-          campaignId: CAMPAIGN_ID,
+          campaign: { brandId: BRAND_ID },
           disconnectedAt: null,
         },
       }),
@@ -198,7 +206,7 @@ describe("GET /api/brand/pay-cycles/[id]/roster — scoping", () => {
         where: {
           connectedAccount: {
             userId: { in: ["creator-a", "creator-b", "creator-c"] },
-            campaignId: CAMPAIGN_ID,
+            campaign: { brandId: BRAND_ID },
             disconnectedAt: null,
           },
           // gte start / lt end — the pay-cycle boundary contract.
@@ -206,6 +214,41 @@ describe("GET /api/brand/pay-cycles/[id]/roster — scoping", () => {
         },
       }),
     );
+  });
+
+  it("finds per-creator campaign accounts/posts even when the cycle is on the brand-owned campaign", async () => {
+    mocks.prisma.connectedAccount.findMany.mockResolvedValue([
+      { userId: "creator-a", platform: "INSTAGRAM", username: "alice_creator_campaign" },
+    ]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      post("creator-a", {
+        id: "pp-per-creator-campaign",
+        viewCount: 5000,
+        connectedAccount: {
+          userId: "creator-a",
+          campaign: { ...cycleRow().campaign, id: "camp-creator-a" },
+        },
+      }),
+    ]);
+
+    const res = await GET(req(), params());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    const alice = body.creators.find(
+      (c: { id: string }) => c.id === "creator-a",
+    );
+
+    expect(alice.accounts).toEqual([
+      { platform: "INSTAGRAM", username: "alice_creator_campaign" },
+    ]);
+    expect(alice.videoCount).toBe(1);
+    expect(alice.totalViews).toBe(5000);
+    expect(alice.totalPay).toBe(25);
+    expect(mocks.prisma.platformPost.findMany.mock.calls[0][0].where.connectedAccount).toEqual({
+      userId: { in: ["creator-a", "creator-b", "creator-c"] },
+      campaign: { brandId: BRAND_ID },
+      disconnectedAt: null,
+    });
   });
 });
 
@@ -364,5 +407,22 @@ describe("GET /api/brand/pay-cycles/[id]/roster — CLOSED cycle (frozen)", () =
       "Bob",
       "Cara",
     ]);
+  });
+});
+
+describe("GET /api/brand/pay-cycles/[id]/roster — Stripe Connect flag OFF", () => {
+  // This suite's statically-imported GET evaluated STRIPE_CONNECT_ENABLED at
+  // import time (the env is unset in tests → flag off). The Connect chip path
+  // must therefore make NO extra queries and attach NO connectStatus field.
+  it("queries none of the Connect models and omits connectStatus", async () => {
+    const res = await GET(req(), params());
+    const body = await res.json();
+
+    expect(mocks.prisma.payCycleFunding.findUnique).not.toHaveBeenCalled();
+    expect(mocks.prisma.connectedPayoutAccount.findMany).not.toHaveBeenCalled();
+    expect(mocks.prisma.payoutTransfer.findMany).not.toHaveBeenCalled();
+    for (const c of body.creators) {
+      expect(c.connectStatus).toBeUndefined();
+    }
   });
 });

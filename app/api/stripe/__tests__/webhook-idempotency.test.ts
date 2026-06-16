@@ -95,6 +95,9 @@ vi.mock("@/lib/prisma", () => ({
 const mockGetPolicy = vi.fn();
 vi.mock("@/lib/stripe/event-policy", () => ({
   getStripeEventPolicy: (...args: unknown[]) => mockGetPolicy(...args),
+  // These tests exercise the BILLING path only — none of their events are
+  // Connect events, so the route's Connect lane is always skipped.
+  isStripeConnectEventType: () => false,
 }));
 
 // ── Mock alert recording ──────────────────────────────────────────────────

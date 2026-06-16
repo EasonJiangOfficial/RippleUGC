@@ -1,0 +1,133 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest, NextResponse } from "next/server";
+
+const mockRequireBrandSession = vi.fn();
+const mockCreateSetupIntent = vi.fn();
+const mockConfirmSetupIntent = vi.fn();
+const mockGetFundingStatus = vi.fn();
+
+vi.mock("@/lib/brand-auth", () => ({
+  requireBrandSession: () => mockRequireBrandSession(),
+}));
+
+vi.mock("@/lib/stripe/connect-funding", () => ({
+  createBrandFundingSetupIntent: (...args: unknown[]) =>
+    mockCreateSetupIntent(...args),
+  confirmBrandFundingSetupIntent: (...args: unknown[]) =>
+    mockConfirmSetupIntent(...args),
+  getBrandFundingSourceStatus: (...args: unknown[]) =>
+    mockGetFundingStatus(...args),
+}));
+
+function postReq(url: string, body: unknown = {}) {
+  return new NextRequest(url, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-forwarded-for": "203.0.113.10, 10.0.0.1",
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+async function loadRoutes(enabled: boolean) {
+  vi.resetModules();
+  process.env.STRIPE_CONNECT_ENABLED = enabled ? "true" : "false";
+  const [setup, confirm, status] = await Promise.all([
+    import("../setup/route"),
+    import("../confirm/route"),
+    import("../route"),
+  ]);
+  return { setup, confirm, status };
+}
+
+describe("brand funding source routes", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    delete process.env.STRIPE_CONNECT_ENABLED;
+    mockRequireBrandSession.mockResolvedValue({
+      brandId: "brand-1",
+      userId: "brand-1",
+      teamRole: "OWNER",
+      error: null,
+    });
+  });
+
+  it("returns 404 with the flag off before auth or Stripe calls", async () => {
+    const { setup, confirm, status } = await loadRoutes(false);
+
+    const setupRes = await setup.POST();
+    const confirmRes = await confirm.POST(
+      postReq("https://app.example.com/api/stripe/connect/funding-source/confirm", {
+        setupIntentId: "seti_1",
+      }),
+    );
+    const statusRes = await status.GET();
+
+    expect(setupRes.status).toBe(404);
+    expect(confirmRes.status).toBe(404);
+    expect(statusRes.status).toBe(404);
+    expect(mockRequireBrandSession).not.toHaveBeenCalled();
+    expect(mockCreateSetupIntent).not.toHaveBeenCalled();
+    expect(mockConfirmSetupIntent).not.toHaveBeenCalled();
+    expect(mockGetFundingStatus).not.toHaveBeenCalled();
+  });
+
+  it("creates a Financial Connections SetupIntent for the brand", async () => {
+    const { setup } = await loadRoutes(true);
+    mockCreateSetupIntent.mockResolvedValue({
+      id: "seti_1",
+      client_secret: "seti_secret",
+    });
+
+    const res = await setup.POST();
+    const json = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(json).toEqual({
+      setupIntentId: "seti_1",
+      clientSecret: "seti_secret",
+    });
+    expect(mockCreateSetupIntent).toHaveBeenCalledWith("brand-1");
+  });
+
+  it("confirms and stores the funding source with mandate IP evidence", async () => {
+    const { confirm } = await loadRoutes(true);
+    mockConfirmSetupIntent.mockResolvedValue({
+      status: "ACTIVE",
+      bankLast4: "6789",
+      accountHolderType: "company",
+      mandateAcceptedAt: new Date("2026-06-16T00:00:00Z"),
+    });
+
+    const res = await confirm.POST(
+      postReq("https://app.example.com/api/stripe/connect/funding-source/confirm", {
+        setupIntentId: "seti_1",
+      }),
+    );
+    const json = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(json.status).toBe("ACTIVE");
+    expect(mockConfirmSetupIntent).toHaveBeenCalledWith({
+      brandId: "brand-1",
+      setupIntentId: "seti_1",
+      mandateAcceptedIp: "203.0.113.10",
+    });
+  });
+
+  it("propagates brand auth failures when the flag is on", async () => {
+    const { status } = await loadRoutes(true);
+    mockRequireBrandSession.mockResolvedValueOnce({
+      brandId: null,
+      userId: null,
+      teamRole: null,
+      error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
+    });
+
+    const res = await status.GET();
+
+    expect(res.status).toBe(401);
+    expect(mockGetFundingStatus).not.toHaveBeenCalled();
+  });
+});

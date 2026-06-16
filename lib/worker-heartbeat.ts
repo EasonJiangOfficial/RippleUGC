@@ -28,7 +28,8 @@ export type ServiceName =
   | "creator-trend-alerts"
   | "creator-performance-emails"
   | "post-milestone-emails"
-  | "auto-pay-cycles";
+  | "auto-pay-cycles"
+  | "stripe-connect-payouts";
 
 export interface ServiceHeartbeat {
   service: ServiceName;
@@ -71,6 +72,8 @@ const STALE_THRESHOLDS: Record<ServiceName, number> = {
   "post-milestone-emails": 25 * 60 * 60 * 1000,
   // Auto pay-cycle creation — runs daily at 05:15 UTC.
   "auto-pay-cycles":       25 * 60 * 60 * 1000,
+  // Stripe Connect funding/transfer reconciliation — hourly.
+  "stripe-connect-payouts": 2 * 60 * 60 * 1000,
 };
 
 let redisClient: IORedis | null = null;

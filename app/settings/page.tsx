@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/Input";
 import { Badge } from "@/components/ui/Badge";
 import { Spinner } from "@/components/ui/Spinner";
 import { PasswordSection } from "@/components/settings/PasswordSection";
+import { ConnectPayoutsCard } from "@/components/creator/ConnectPayoutsCard";
 import { useToast } from "@/lib/toast-context";
 import { useTheme } from "@/lib/theme-context";
 import {
@@ -764,6 +765,13 @@ export default function SettingsPage() {
           </div>
         )}
       </GlassCard>
+
+      {/* ── Payouts (Stripe Connect) ────────────────────────────
+          Self-gating: renders nothing unless STRIPE_CONNECT_ENABLED is on
+          (the endpoint 404s otherwise). Skipped for BRAND/org accounts —
+          payouts are a creator surface; brands fund cycles on the payments
+          page. */}
+      {profile?.role !== "BRAND" && <ConnectPayoutsCard />}
 
       {/* ── Tutorial ────────────────────────────────────────── */}
       <GlassCard data-tutorial="replay-tutorial">

@@ -28,6 +28,12 @@ const state = vi.hoisted(() => ({
     basePayMinViews: 0,
     viewBonuses: [] as unknown[],
     viewBonusMode: "ADD",
+    cpmRate: null,
+    cpmViewUnit: 1000,
+    cpmCapViews: null,
+    cpmTiers: null,
+    cpmMode: "ADD",
+    cpmMinViews: null,
   },
 }));
 
@@ -52,7 +58,8 @@ const mockPrisma = vi.hoisted(() => ({
         where,
       }: {
         where: {
-          campaignId: string;
+          campaignId?: string;
+          campaign?: { brandId: string };
           // The service passes `status: { in: [...] }` (PUBLISHED +
           // PARTIALLY_PUBLISHED). A plain string is also supported defensively.
           status: string | { in: string[] };
@@ -74,7 +81,11 @@ const mockPrisma = vi.hoisted(() => ({
             ? s === where.status
             : where.status.in.includes(s);
         return state.scheduledPosts
-          .filter((p) => p.campaignId === where.campaignId && statusMatches(p.status))
+          .filter(
+            (p) =>
+              (where.campaignId ? p.campaignId === where.campaignId : true) &&
+              statusMatches(p.status),
+          )
           .filter((p) =>
             p.targets.some((t) => {
               if (!t.publishedAt) return false;
