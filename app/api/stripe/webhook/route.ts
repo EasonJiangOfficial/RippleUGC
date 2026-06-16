@@ -554,17 +554,27 @@ export async function POST(req: NextRequest) {
   // a top-level throw would break the Next build/import). Without it,
   // constructEvent throws an opaque error and every delivery 500s with no
   // signal. Fail fast with a CRITICAL alert and a clear log instead.
-  const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
-  if (!webhookSecret) {
+  // Two signing secrets can be configured: the platform endpoint
+  // (STRIPE_WEBHOOK_SECRET — billing + the platform's own payment_intent /
+  // transfer events) and the Connect "events on connected accounts" endpoint
+  // (STRIPE_CONNECT_WEBHOOK_SECRET — account.updated, payout.*). Stripe issues
+  // each endpoint its OWN secret, so we verify against every configured secret
+  // and accept the first that matches. When only STRIPE_WEBHOOK_SECRET is set
+  // (Connect not yet live) this is byte-identical to the single-secret path.
+  const signingSecrets = [
+    process.env.STRIPE_WEBHOOK_SECRET,
+    process.env.STRIPE_CONNECT_WEBHOOK_SECRET,
+  ].filter((s): s is string => typeof s === "string" && s.length > 0);
+  if (signingSecrets.length === 0) {
     console.error(
-      "[stripe/webhook] STRIPE_WEBHOOK_SECRET is not set — cannot verify any webhook. Set it in this runtime's env.",
+      "[stripe/webhook] No Stripe webhook signing secret is set (STRIPE_WEBHOOK_SECRET / STRIPE_CONNECT_WEBHOOK_SECRET) — cannot verify any webhook. Set one in this runtime's env.",
     );
     await recordAlert({
       severity: "CRITICAL",
       source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
       code: ALERT_CODES.STRIPE_WEBHOOK_SECRET_MISSING,
       message:
-        "STRIPE_WEBHOOK_SECRET is not configured — webhook signature verification is impossible",
+        "No Stripe webhook signing secret is configured — webhook signature verification is impossible",
     });
     return NextResponse.json(
       { error: "Webhook not configured" },
@@ -572,17 +582,24 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  let event: Stripe.Event;
-  try {
-    event = stripe.webhooks.constructEvent(body, sig, webhookSecret);
-  } catch (err) {
-    console.error("[stripe/webhook] Signature verification failed:", err);
+  let event: Stripe.Event | null = null;
+  let lastErr: unknown;
+  for (const secret of signingSecrets) {
+    try {
+      event = stripe.webhooks.constructEvent(body, sig, secret);
+      break;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  if (!event) {
+    console.error("[stripe/webhook] Signature verification failed:", lastErr);
     await recordAlert({
       severity: "WARN",
       source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
       code: ALERT_CODES.STRIPE_WEBHOOK_INVALID_SIGNATURE,
-      message: err instanceof Error ? err.message : String(err),
-      error: err,
+      message: lastErr instanceof Error ? lastErr.message : String(lastErr),
+      error: lastErr,
     });
     return NextResponse.json({ error: "Invalid signature" }, { status: 400 });
   }

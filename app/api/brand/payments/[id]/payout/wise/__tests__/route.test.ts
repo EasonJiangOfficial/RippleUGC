@@ -23,6 +23,8 @@ const mockPrisma = vi.hoisted(() => {
       updateMany: vi.fn(async () => ({ count: 1 })),
     },
     creatorPayoutInfo: { findUnique: vi.fn() },
+    // Consumed by the Connect double-pay guard (isConnectManagedPayout).
+    payoutTransfer: { findUnique: vi.fn() },
     // Consumed by the community gating guard (blockIfCommunityOrg). Default to
     // a normal BRAND org so the guard passes through.
     user: { findUnique: vi.fn(async () => ({ orgType: "BRAND" })) },
@@ -175,6 +177,24 @@ describe("POST /api/brand/payments/[id]/payout/wise", () => {
     // (The task described 400, but the code uses 409 — we lock in actual
     // behavior so regressions surface.)
     expect(res.status).toBe(409);
+  });
+
+  it("returns 409 and refuses payout when the pay cycle is Connect-managed (double-pay guard)", async () => {
+    mockRequireBrandSession.mockResolvedValue(successSession());
+    mockPrisma.payment.findFirst.mockResolvedValue(
+      validPayment({ payCycleId: "pc-1" }),
+    );
+    // A PayoutTransfer row for this creator marks them as paid via Stripe Connect.
+    mockPrisma.payoutTransfer.findUnique.mockResolvedValue({ id: "t-1" });
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toMatch(/Stripe Connect/i);
+    // The atomic SENT claim and the Wise call must never run.
+    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
+    expect(mockSendWisePayout).not.toHaveBeenCalled();
   });
 
   it("returns 400 when creator has no CreatorPayoutInfo", async () => {

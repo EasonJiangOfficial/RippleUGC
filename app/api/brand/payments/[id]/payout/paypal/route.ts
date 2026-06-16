@@ -24,6 +24,7 @@ import { decrypt } from "@/lib/encrypt";
 import { createNotification } from "@/lib/notification-service";
 import { sendPayPalPayout } from "@/lib/payout/paypal-payouts";
 import { blockIfCommunityOrg } from "@/lib/community";
+import { isConnectManagedPayout } from "@/lib/stripe/connect-guard";
 
 interface CreatorPayoutDetails {
   paypalEmail?: string;
@@ -61,6 +62,20 @@ export async function POST(
     return NextResponse.json(
       { error: `Payment cannot be paid out from status ${payment.status}` },
       { status: 400 },
+    );
+  }
+
+  // This creator is paid via Stripe Connect for this cycle (they have a
+  // PayoutTransfer row) — a PayPal payout on the still-PENDING legacy Payment
+  // would double-pay them. Block it. (Creators with no transfer — ineligible
+  // for Connect — are NOT blocked and can still be paid via PayPal.)
+  if (await isConnectManagedPayout(payment.payCycleId, payment.creatorId)) {
+    return NextResponse.json(
+      {
+        error:
+          "This pay cycle is paid out via Stripe Connect — PayPal payout is disabled for it.",
+      },
+      { status: 409 },
     );
   }
 

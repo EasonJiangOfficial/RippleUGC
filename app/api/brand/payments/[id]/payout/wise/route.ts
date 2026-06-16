@@ -21,6 +21,7 @@ import { decrypt } from "@/lib/encrypt";
 import { createNotification } from "@/lib/notification-service";
 import { sendWisePayout } from "@/lib/payout/wise-payouts";
 import { blockIfCommunityOrg } from "@/lib/community";
+import { isConnectManagedPayout } from "@/lib/stripe/connect-guard";
 
 interface WisePayoutDetails {
   wiseEmail?: string;
@@ -66,6 +67,20 @@ export async function POST(
   if (payment.status !== "PENDING" && payment.status !== "APPROVED") {
     return NextResponse.json(
       { error: `Payment is in status ${payment.status} and cannot be paid out` },
+      { status: 409 },
+    );
+  }
+
+  // This creator is paid via Stripe Connect for this cycle (they have a
+  // PayoutTransfer row) — a Wise payout on the still-PENDING legacy Payment
+  // would double-pay them. Block it. (Creators with no transfer — ineligible
+  // for Connect — are NOT blocked and can still be paid via Wise.)
+  if (await isConnectManagedPayout(payment.payCycleId, payment.creatorId)) {
+    return NextResponse.json(
+      {
+        error:
+          "This pay cycle is paid out via Stripe Connect — Wise payout is disabled for it.",
+      },
       { status: 409 },
     );
   }
