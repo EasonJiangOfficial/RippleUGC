@@ -5,7 +5,7 @@
  * A brand (owner or team manager via requireBrandSession) may only read or
  * manage the UnifiedVideo groups of a creator who is a current
  * BrandMembership member of THAT brand, and only for posts that live on the
- * brand's single UGC campaign (getOrCreateBrandCampaign). This is the same
+ * brand's UGC campaigns (`Campaign.brandId === brandId`). This is the same
  * boundary guardBrandPost enforces for the per-post match/exclude routes.
  *
  * BRAND-ONLY: requireBrandSession also passes for a COMMUNITY org (it is
@@ -26,13 +26,12 @@
  * honors exclusions stored under that creator's id.
  */
 import { prisma } from "@/lib/prisma";
-import { getOrCreateBrandCampaign } from "@/lib/brand-campaign";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
 export interface MatchingGuardOk {
   ok: true;
-  /** The brand's single UGC campaign id — the only campaign in scope. */
-  campaignId: string;
+  /** The caller's resolved brand id — the program boundary in scope. */
+  brandId: string;
 }
 
 export interface MatchingGuardFail {
@@ -74,6 +73,5 @@ export async function guardBrandMatchingCreator(
     return { ok: false, status: 404, message: "Creator not found" };
   }
 
-  const campaign = await getOrCreateBrandCampaign(brandId);
-  return { ok: true, campaignId: campaign.id };
+  return { ok: true, brandId };
 }

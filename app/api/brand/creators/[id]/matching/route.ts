@@ -15,7 +15,7 @@
  *
  * Scope (MEMBER VISIBILITY, owner-approved): groups owned by the creator
  * where EVERY member post is on a VISIBLE account —
- *  - THIS brand's campaign (today's behavior), or
+ *  - THIS brand's campaigns (`campaign.brandId === brandId`), or
  *  - one of the member's PERSONAL campaigns (campaign.brandId IS NULL), or
  *  - no campaign at all.
  * The hard privacy line (#244) stands: a group containing ANY post on
@@ -61,7 +61,7 @@ export async function GET(req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: windowResult.error }, { status: 400 });
   }
 
-  // The member-visibility account scope: this brand's campaign, a personal
+  // The member-visibility account scope: this brand's campaigns, a personal
   // campaign (brandId null), or no campaign. Both null-side clauses are
   // needed — a null campaignId does not match the relation filter. An
   // account on ANOTHER brand's campaign (brandId set, not this brand) can
@@ -70,7 +70,7 @@ export async function GET(req: NextRequest, { params }: Params) {
     platformPost: {
       connectedAccount: {
         OR: [
-          { campaignId: guard.campaignId },
+          { campaign: { brandId: guard.brandId } },
           { campaignId: null },
           { campaign: { brandId: null } },
         ],
@@ -86,7 +86,7 @@ export async function GET(req: NextRequest, { params }: Params) {
         platformPost: {
           connectedAccount: {
             OR: [
-              { campaignId: guard.campaignId },
+              { campaign: { brandId: guard.brandId } },
               { campaignId: null },
               { campaign: { brandId: null } },
             ],
@@ -142,7 +142,7 @@ export async function GET(req: NextRequest, { params }: Params) {
     uv.links.every((link) => {
       const account = link.platformPost.connectedAccount;
       return (
-        account.campaignId === guard.campaignId ||
+        account.campaign?.brandId === guard.brandId ||
         account.campaignId === null ||
         account.campaign?.brandId === null
       );
@@ -178,7 +178,7 @@ export async function GET(req: NextRequest, { params }: Params) {
       // The shared panel renders those versions WITHOUT mutation controls
       // (unmatch / irrelevant / picker) — they are display-only here.
       onCampaign:
-        link.platformPost.connectedAccount.campaignId === guard.campaignId,
+        link.platformPost.connectedAccount.campaign?.brandId === guard.brandId,
     }));
 
     return {

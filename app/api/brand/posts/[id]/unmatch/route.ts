@@ -16,11 +16,11 @@
  *   { action: "rematch", targetPostId: string }
  *       → link THIS (currently standalone) post into the same UnifiedVideo as
  *         targetPostId, creating the group if the target is also standalone.
- *         Both posts must be on the same campaign, on different platforms, and
+ *         Both posts must be on this brand's campaigns, on different platforms, and
  *         belong to a creator in THIS brand's program. When the target is
  *         already in a group, the WHOLE resulting group is validated: no member
  *         may share src's platform, the group stays ≤3 posts, and every member
- *         must be the same creator + campaign as src. Clears any prior
+ *         must be the same creator + brand as src. Clears any prior
  *         MatchExclusion between src and the target AND every existing group
  *         member (both directions) so a deliberate match isn't re-split.
  *
@@ -176,21 +176,33 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     );
   }
 
-  // Same creator + same campaign (a UnifiedVideo only ever holds one
-  // campaign's posts — finances resolves the whole group's rate from one).
+  // Same creator + same brand. Per-row fallback rates handle same-brand rows
+  // whose accounts live on different creator-owned campaign copies.
   const [src, tgt] = await Promise.all([
     prisma.platformPost.findUnique({
       where: { id: postId },
       select: {
         platform: true,
-        connectedAccount: { select: { userId: true, campaignId: true } },
+        connectedAccount: {
+          select: {
+            userId: true,
+            campaignId: true,
+            campaign: { select: { brandId: true } },
+          },
+        },
       },
     }),
     prisma.platformPost.findUnique({
       where: { id: targetPostId },
       select: {
         platform: true,
-        connectedAccount: { select: { userId: true, campaignId: true } },
+        connectedAccount: {
+          select: {
+            userId: true,
+            campaignId: true,
+            campaign: { select: { brandId: true } },
+          },
+        },
       },
     }),
   ]);
@@ -205,11 +217,11 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     );
   }
   if (
-    src.connectedAccount.campaignId === null ||
-    src.connectedAccount.campaignId !== tgt.connectedAccount.campaignId
+    src.connectedAccount.campaign?.brandId !== brandId ||
+    tgt.connectedAccount.campaign?.brandId !== brandId
   ) {
     return NextResponse.json(
-      { error: "Posts must be on the same campaign" },
+      { error: "Posts must be on this brand's campaigns" },
       { status: 400 },
     );
   }
@@ -221,7 +233,6 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   }
 
   const ownerId = src.connectedAccount.userId;
-  const srcCampaignId = src.connectedAccount.campaignId;
 
   const result = await prisma.$transaction(async (tx) => {
     // Re-read the source link state inside the tx — a concurrent match may
@@ -241,7 +252,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
 
     if (targetLink) {
       // Target is already in a group. Load EVERY current member of that group
-      // (with platform + creator + campaign) and validate the resulting group
+      // (with platform + creator + brand) and validate the resulting group
       // before joining — the old code only compared src.platform vs the single
       // target, so it could (a) duplicate a platform already in the group,
       // (b) overflow past 3 members, or (c) splice a post into a group that
@@ -254,7 +265,11 @@ export async function PATCH(req: NextRequest, { params }: Params) {
             select: {
               platform: true,
               connectedAccount: {
-                select: { userId: true, campaignId: true },
+                select: {
+                  userId: true,
+                  campaignId: true,
+                  campaign: { select: { brandId: true } },
+                },
               },
             },
           },
@@ -276,14 +291,13 @@ export async function PATCH(req: NextRequest, { params }: Params) {
             "Group already has a post on this platform",
           );
         }
-        // (c) No cross-creator / cross-campaign groups.
+        // (c) No cross-creator / cross-brand groups.
         if (
           m.platformPost.connectedAccount.userId !== ownerId ||
-          m.platformPost.connectedAccount.campaignId === null ||
-          m.platformPost.connectedAccount.campaignId !== srcCampaignId
+          m.platformPost.connectedAccount.campaign?.brandId !== brandId
         ) {
           throw new GroupValidationError(
-            "Group belongs to a different creator or campaign",
+            "Group belongs to a different creator or brand",
           );
         }
       }

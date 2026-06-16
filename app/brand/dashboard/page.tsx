@@ -9,17 +9,16 @@
  *   → Hero KPI row (Creators · Videos · Views · Spent — visual 16, eager)
  *   → Trends · Creators · Campaigns · Content (the 16 visuals, lazy recharts)
  *   → the ONE combined creator leaderboard (shared CreatorLeaderboard: Top-5
- *     cards ↔ all-creators medal rows, metric-only — it replaced the bottom
- *     creators table)
+ *     cards ↔ all-creators medal rows, period-scoped by the Overview selector)
  *   → Top Videos + Top Creators side by side (range tabs, click-throughs to
  *     the live post / the creator's platform profile)
  *
  * The chart sections are the SAME data-driven components the community dashboard
  * renders — imported directly from `app/community/dashboard/charts` (no chart
  * code duplicated). The payload comes from `/api/brand/dashboard`, which shares
- * the org-agnostic aggregation core with the community route. Per-creator spend
- * lives on the existing payouts surfaces (`/brand/payments`, `/brand/creators`)
- * — the leaderboard stays money-free by type.
+ * the org-agnostic aggregation core with the community route. The baked
+ * leaderboard seeds first paint; `/api/brand/dashboard-leaderboard` refetches
+ * the selected Overview window.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
@@ -29,7 +28,7 @@ import { RefreshCw, AlertOctagon, DollarSign } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
-import { CreatorLeaderboard } from "@/components/leaderboard/CreatorLeaderboard";
+import { WindowedCreatorLeaderboard } from "@/components/leaderboard/WindowedCreatorLeaderboard";
 import type {
   CommunityLeaderboardEntry,
   CommunityMemberRowWithEarnings,
@@ -44,6 +43,10 @@ import type {
   TopVideosPage,
   TopCreatorsPage,
 } from "@/lib/community/dashboard-types";
+import {
+  DEFAULT_OVERVIEW_PERIOD,
+  type OverviewPeriod,
+} from "@/lib/brand/overview-period";
 import { AlertNotificationStrip } from "@/components/alerts/AlertNotificationStrip";
 import { BrandOverviewSection } from "./BrandOverviewSection";
 import { BrandTopVideos } from "./BrandTopVideosSection";
@@ -86,7 +89,7 @@ const DashboardCharts = dynamic(
 
 // Creator-share donut band (Top 10 + Others by creator) — lazy like the other
 // recharts bundles. Self-contained: it fetches /api/brand/creator-shares
-// itself, so the page passes no props and the dashboard payload is untouched.
+// itself with the Overview period, so the dashboard payload is untouched.
 const CreatorShareSection = dynamic(() => import("./CreatorShareSection"), {
   ssr: false,
   loading: () => (
@@ -105,6 +108,9 @@ export default function BrandDashboardPage() {
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [window, setWindow] = useState<DashboardWindow>("30d");
+  const [period, setPeriod] = useState<OverviewPeriod>(
+    DEFAULT_OVERVIEW_PERIOD,
+  );
   // True while the manual "Refresh" sync is hitting the platforms. Separate
   // from `isLoading` (a plain read refetch) so the button can show "Syncing…"
   // and stay disabled across the whole sync → refetch round-trip.
@@ -341,7 +347,10 @@ export default function BrandDashboardPage() {
         {/* `refreshNonce` in the key forces a remount (→ refetch) after a
             manual sync; these sections own their own fetch and don't read the
             main payload. */}
-        <BrandOverviewSection key={`overview-${refreshNonce}`} />
+        <BrandOverviewSection
+          key={`overview-${refreshNonce}`}
+          onPeriodChange={setPeriod}
+        />
         <CostPerDownloadTile key={`cpd-${refreshNonce}`} window={window} />
       </div>
 
@@ -360,18 +369,19 @@ export default function BrandDashboardPage() {
 
       {/* Creator-share donuts — who drives videos / per-platform views /
           engagement (Top 10 creators + Others), directly below the Content
-          band. All-time by design (matches the reference); brand-scoped
-          server-side. */}
-      <CreatorShareSection key={`shares-${refreshNonce}`} />
+          band. Scoped by the Overview selector; brand-scoped server-side. */}
+      <CreatorShareSection key={`shares-${refreshNonce}`} period={period} />
 
       {/* The ONE combined creator leaderboard — Top-5 cards (default) ↔
           all-creators medal rows, with the Most Views / Most Videos toggle
-          (client-side re-sort over the FULL roster payload). It replaced the
-          separate Top Creators section and the bottom creators table. Metric-
-          only: no money here — spend lives in /brand/payments + the creators
-          page. Cards/rows open the creator's detail page. */}
-      <CreatorLeaderboard
-        entries={data.leaderboard}
+          (client-side re-sort over the FULL roster payload). It starts from
+          the baked all-time payload for first paint, then refetches from the
+          windowed endpoint keyed by the Overview selector. Cards/rows open the
+          creator's detail page. */}
+      <WindowedCreatorLeaderboard
+        initialEntries={data.leaderboard}
+        endpoint="/api/brand/dashboard-leaderboard"
+        period={period}
         showAllCreatorsView
         onSelect={(creatorId) => router.push(`/brand/creators/${creatorId}`)}
       />

@@ -92,6 +92,15 @@ describe("aggregateMemberViewStats", () => {
     expect(where.connectedAccount.campaign).toBeUndefined();
   });
 
+  it("applies inclusive since/until postedAt bounds when both are provided", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+    const since = new Date("2026-01-01T00:00:00Z");
+    const until = new Date("2026-01-31T23:59:59.999Z");
+    await aggregateMemberViewStats(["A"], since, "brand-9", undefined, until);
+    const where = mocks.prisma.platformPost.findMany.mock.calls[0][0].where;
+    expect(where.postedAt).toEqual({ gte: since, lte: until });
+  });
+
   it("still de-dups + sums correctly when campaign-scoped", async () => {
     mocks.prisma.platformPost.findMany.mockResolvedValue([
       pp("A", 1000, "uv1"),

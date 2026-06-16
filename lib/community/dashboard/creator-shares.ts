@@ -165,15 +165,28 @@ export function rollupCreatorShares(
  *                     here still roll up (name null).
  * @param scopeBrandId BRAND scope — pins every post to this brand's campaign
  *                     accounts (#244). Omit only in pure rollup tests.
+ * @param window       optional postedAt bounds. Omit for all-time so
+ *                     null-postedAt legacy rows remain included.
  */
 export async function aggregateCreatorShares(
   memberIds: readonly string[],
   identities: ReadonlyArray<{ creatorId: string; name: string | null }>,
   scopeBrandId?: string,
+  window?: { gte?: Date; lte?: Date },
 ): Promise<CreatorSharesData> {
   if (memberIds.length === 0) {
     return { creators: [], postsByPlatform: zeroByPlatform() };
   }
+
+  const postedAtFilter =
+    window?.gte || window?.lte
+      ? {
+          postedAt: {
+            ...(window.gte ? { gte: window.gte } : {}),
+            ...(window.lte ? { lte: window.lte } : {}),
+          },
+        }
+      : {};
 
   const rows: CreatorSharePostRow[] = (
     await prisma.platformPost.findMany({
@@ -184,6 +197,7 @@ export async function aggregateCreatorShares(
           // BRAND scope: pin to THIS brand's campaign accounts (#244).
           ...(scopeBrandId ? { campaign: { brandId: scopeBrandId } } : {}),
         },
+        ...postedAtFilter,
       },
       select: CREATOR_SHARES_SELECT,
     })

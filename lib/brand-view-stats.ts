@@ -57,6 +57,12 @@ export async function aggregateMemberViewStats(
    * distinct account.userId on that campaign" definition.
    */
   scopeCampaignId?: string,
+  /**
+   * Optional upper bound on `postedAt` (inclusive). Used with `since` for
+   * explicit custom/cycle dashboard windows; omitted all-time keeps legacy
+   * null-postedAt rows included.
+   */
+  until?: Date,
 ): Promise<MemberViewAggregate> {
   const byCreator = new Map<string, MemberViewStats>();
   if (creatorIds.length === 0) {
@@ -71,7 +77,14 @@ export async function aggregateMemberViewStats(
         ...(scopeBrandId ? { campaign: { brandId: scopeBrandId } } : {}),
         ...(scopeCampaignId ? { campaignId: scopeCampaignId } : {}),
       },
-      ...(since ? { postedAt: { gte: since } } : {}),
+      ...(since || until
+        ? {
+            postedAt: {
+              ...(since ? { gte: since } : {}),
+              ...(until ? { lte: until } : {}),
+            },
+          }
+        : {}),
       // "Mark Irrelevant" is a BRAND lens: only the brand-scoped read drops
       // flagged posts. The community (no-scope) AND the campaign-scoped
       // creator-facing leaderboard deliberately keep them — a creator's own

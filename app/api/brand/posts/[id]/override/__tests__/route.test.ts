@@ -76,7 +76,11 @@ beforeEach(() => {
   mocks.prisma.user.findUnique.mockResolvedValue({ orgType: "BRAND" });
   mocks.prisma.platformPost.findUnique.mockResolvedValue({
     id: "pp-1",
-    connectedAccount: { userId: CREATOR_ID, campaignId: CAMPAIGN_ID },
+    connectedAccount: {
+      userId: CREATOR_ID,
+      campaignId: CAMPAIGN_ID,
+      campaign: { brandId: BRAND_ID },
+    },
     unifiedVideoLink: null,
   });
   mocks.prisma.brandMembership.findUnique.mockResolvedValue({ id: "m-1" });
@@ -132,7 +136,11 @@ describe("PATCH /api/brand/posts/[id]/override — auth + IDOR", () => {
   it("returns 404 when the post lives on ANOTHER brand's campaign (IDOR)", async () => {
     mocks.prisma.platformPost.findUnique.mockResolvedValue({
       id: "pp-1",
-      connectedAccount: { userId: CREATOR_ID, campaignId: "other-camp" },
+      connectedAccount: {
+        userId: CREATOR_ID,
+        campaignId: "other-camp",
+        campaign: { brandId: "brand-2" },
+      },
       unifiedVideoLink: null,
     });
     const res = await PATCH(req({ override: 50 }), params());
@@ -146,7 +154,11 @@ describe("PATCH /api/brand/posts/[id]/override — auth + IDOR", () => {
     // campaign id, so the guard 404s exactly like a foreign post.
     mocks.prisma.platformPost.findUnique.mockResolvedValue({
       id: "pp-1",
-      connectedAccount: { userId: CREATOR_ID, campaignId: null },
+      connectedAccount: {
+        userId: CREATOR_ID,
+        campaignId: null,
+        campaign: null,
+      },
       unifiedVideoLink: null,
     });
     const res = await PATCH(req({ override: 50 }), params());
@@ -233,7 +245,11 @@ describe("PATCH /api/brand/posts/[id]/override — set / clear", () => {
   it("propagates the override to EVERY post in a cross-platform group", async () => {
     mocks.prisma.platformPost.findUnique.mockResolvedValue({
       id: "pp-1",
-      connectedAccount: { userId: CREATOR_ID, campaignId: CAMPAIGN_ID },
+      connectedAccount: {
+        userId: CREATOR_ID,
+        campaignId: CAMPAIGN_ID,
+        campaign: { brandId: BRAND_ID },
+      },
       unifiedVideoLink: { unifiedVideoId: "uv-1" },
     });
     mocks.prisma.unifiedVideoLink.findUnique.mockResolvedValue({
@@ -257,7 +273,11 @@ describe("PATCH /api/brand/posts/[id]/override — set / clear", () => {
   it("scopes the in-tx member sweep to THIS brand's campaign (no cross-brand writes)", async () => {
     mocks.prisma.platformPost.findUnique.mockResolvedValue({
       id: "pp-1",
-      connectedAccount: { userId: CREATOR_ID, campaignId: CAMPAIGN_ID },
+      connectedAccount: {
+        userId: CREATOR_ID,
+        campaignId: CAMPAIGN_ID,
+        campaign: { brandId: BRAND_ID },
+      },
       unifiedVideoLink: { unifiedVideoId: "uv-1" },
     });
     mocks.prisma.unifiedVideoLink.findUnique.mockResolvedValue({
@@ -273,7 +293,9 @@ describe("PATCH /api/brand/posts/[id]/override — set / clear", () => {
       .where;
     expect(txWhere).toMatchObject({
       unifiedVideoId: "uv-1",
-      platformPost: { connectedAccount: { campaignId: CAMPAIGN_ID } },
+      platformPost: {
+        connectedAccount: { campaign: { brandId: BRAND_ID } },
+      },
     });
   });
 

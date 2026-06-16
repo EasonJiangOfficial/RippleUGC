@@ -362,6 +362,21 @@ type CampaignPayRow = RateSnapshotRow & {
   unifiedVideoLink: { unifiedVideoId: string } | null;
 };
 
+function fallbackRateFromCampaign(campaign: CampaignPayFallback): FallbackRate {
+  return {
+    paymentPerVideo: toNum(campaign.paymentPerVideo),
+    basePayMinViews: campaign.basePayMinViews,
+    viewBonuses: (campaign.viewBonuses as ViewBonus[] | null) ?? [],
+    viewBonusMode: campaign.viewBonusMode,
+    cpmRatePerUnit: toNumOrNull(campaign.cpmRate ?? null),
+    cpmViewUnit: campaign.cpmViewUnit ?? 1000,
+    cpmCapViews: campaign.cpmCapViews ?? null,
+    cpmTiers: sanitizeCpmTiers((campaign.cpmTiers as CpmTier[] | null) ?? null),
+    cpmMode: campaign.cpmMode ?? "ADD",
+    cpmMinViews: campaign.cpmMinViews ?? null,
+  };
+}
+
 /**
  * Align a per-post payout with the CANONICAL campaign-level model
  * (lib/pay-aggregate computeAggregatePay): the view bonus pays ONCE per
@@ -383,31 +398,24 @@ type CampaignPayRow = RateSnapshotRow & {
  *
  * Exported for unit tests only (same precedent as resolveRate above).
  */
-export function alignRevenueWithAggregate(
-  rows: readonly CampaignPayRow[],
+export function alignRevenueWithAggregate<Row extends CampaignPayRow>(
+  rows: readonly Row[],
   thisGroupRowIds: ReadonlySet<string>,
   campaign: CampaignPayFallback,
   perPost: PayoutBreakdown,
+  options: {
+    fallbackCampaignForRow?: (row: Row) => CampaignPayFallback | null | undefined;
+  } = {},
 ): PayoutBreakdown {
   // The override IS the post's pay — campaign-independent.
   if (perPost.isManualOverride || rows.length === 0) return perPost;
 
-  const fallback: FallbackRate = {
-    paymentPerVideo: toNum(campaign.paymentPerVideo),
-    basePayMinViews: campaign.basePayMinViews,
-    viewBonuses: (campaign.viewBonuses as ViewBonus[] | null) ?? [],
-    viewBonusMode: campaign.viewBonusMode,
-    cpmRatePerUnit: toNumOrNull(campaign.cpmRate ?? null),
-    cpmViewUnit: campaign.cpmViewUnit ?? 1000,
-    cpmCapViews: campaign.cpmCapViews ?? null,
-    cpmTiers: sanitizeCpmTiers((campaign.cpmTiers as CpmTier[] | null) ?? null),
-    cpmMode: campaign.cpmMode ?? "ADD",
-    cpmMinViews: campaign.cpmMinViews ?? null,
-  };
+  const fallbackForRow = (row: Row) =>
+    fallbackRateFromCampaign(options.fallbackCampaignForRow?.(row) ?? campaign);
 
   // Collapse cross-platform copies: unified groups together, loners alone
   // (same grouping as lib/dashboard-earnings calcSnapshotDashboardEarnings).
-  const groups = new Map<string, CampaignPayRow[]>();
+  const groups = new Map<string, Row[]>();
   rows.forEach((row, i) => {
     const uvId = row.unifiedVideoLink?.unifiedVideoId;
     const key = uvId ? `u:${uvId}` : `s:${i}`;
@@ -424,7 +432,7 @@ export function alignRevenueWithAggregate(
     );
     const input: AggregateVideoInput = {
       bestViews: best.viewCount ?? 0,
-      rate: resolveRowRate(best, fallback),
+      rate: resolveRowRate(best, fallbackForRow(best)),
       override:
         group.find((r) => r.manualEarningsOverride !== null)
           ?.manualEarningsOverride ?? null,

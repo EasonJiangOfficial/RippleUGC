@@ -30,23 +30,16 @@
  * is rejected with 403 — it has its own dashboard at `/community/dashboard`.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { z } from "zod";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { getCommunityMemberIds } from "@/app/api/community/dashboard/aggregate";
-import { resolveRangeWindow } from "@/lib/community/dashboard/content";
 import {
   aggregateBrandOverview,
   listBrandPayCycleOptions,
-  type OverviewWindow,
 } from "@/lib/brand/overview";
+import { resolveBrandOverviewWindow } from "@/lib/brand/overview-window";
 import type { BrandOverviewData } from "@/lib/brand/overview-types";
-
-/** Range preset; unknown values fall back to the all-time default. */
-const rangeSchema = z
-  .enum(["all", "day", "week", "month", "cycle", "custom"])
-  .catch("all");
 
 /** The serialized overview response. */
 export type BrandOverviewApiResponse = BrandOverviewData;
@@ -69,55 +62,18 @@ export async function GET(req: NextRequest) {
   }
 
   const params = req.nextUrl.searchParams;
-  const range = rangeSchema.parse(params.get("range") ?? "all");
-  const start = params.get("start");
-  const end = params.get("end");
-
-  // Custom range MUST carry a well-formed, non-inverted window (same guard as
-  // /api/brand/top-videos): a missing/non-ISO/NaN bound would silently degrade
-  // to a one-sided or all-time scan, so 400 BEFORE aggregating. A same-day pick
-  // (start === end) is valid — the resolver extends `end` to end-of-day.
-  if (range === "custom") {
-    const startMs = start ? Date.parse(start) : NaN;
-    const endMs = end ? Date.parse(end) : NaN;
-    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || startMs > endMs) {
-      return NextResponse.json(
-        {
-          error:
-            "Custom range requires valid start and end dates with start on or before end",
-        },
-        { status: 400 },
-      );
-    }
-  }
-
-  // Cycle range resolves its window from one of THIS brand's pay cycles. The
-  // ownership check (`brandId` in the where) is the authz boundary — a cycle
-  // id belonging to another brand reads as "not found", never as its bounds.
-  let cycleId: string | null = null;
-  let window: OverviewWindow;
-  if (range === "cycle") {
-    const requestedCycleId = params.get("cycleId");
-    if (!requestedCycleId) {
-      return NextResponse.json(
-        { error: "Cycle range requires a cycleId" },
-        { status: 400 },
-      );
-    }
-    const cycle = await prisma.payCycle.findFirst({
-      where: { id: requestedCycleId, brandId: brand.brandId },
-      select: { id: true, periodStart: true, periodEnd: true },
-    });
-    if (!cycle) {
-      return NextResponse.json(
-        { error: "Pay cycle not found" },
-        { status: 404 },
-      );
-    }
-    cycleId = cycle.id;
-    window = { gte: cycle.periodStart, lte: cycle.periodEnd };
-  } else {
-    window = resolveRangeWindow(range, { start, end });
+  const resolved = await resolveBrandOverviewWindow({
+    brandId: brand.brandId,
+    rangeParam: params.get("range"),
+    start: params.get("start"),
+    end: params.get("end"),
+    cycleId: params.get("cycleId"),
+  });
+  if (!resolved.ok) {
+    return NextResponse.json(
+      { error: resolved.error },
+      { status: resolved.status },
+    );
   }
 
   const memberIds = await getCommunityMemberIds(brand.brandId);
@@ -126,9 +82,9 @@ export async function GET(req: NextRequest) {
     aggregateBrandOverview({
       brandId: brand.brandId,
       memberIds,
-      range,
-      window,
-      cycleId,
+      range: resolved.range,
+      window: resolved.window,
+      cycleId: resolved.cycleId,
     }),
     listBrandPayCycleOptions(brand.brandId),
   ]);

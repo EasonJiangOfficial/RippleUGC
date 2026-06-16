@@ -28,7 +28,7 @@
  *
  * Auth: same guard family as /irrelevant — requireBrandSession (owner OR
  * manager), COMMUNITY org 403 (re-verified from the DB), guardBrandPost (no
- * IDOR: the post must live on THIS brand's single campaign and the owning
+ * IDOR: the post must live on THIS brand's campaigns and the owning
  * creator must still be a member; otherwise 404 — so a member's
  * personal-campaign posts, which the widened ledger DISPLAYS, can never be
  * overridden: they are not payable). Mutations during a read-only
@@ -99,7 +99,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   // member row carries the same override / clear, exactly like /irrelevant.
   const result = await updateGroupUnderLock(
     postId,
-    guard.campaignId,
+    guard.brandId,
     (tx, memberIds) =>
       tx.platformPost.updateMany({
         where: { id: { in: memberIds } },

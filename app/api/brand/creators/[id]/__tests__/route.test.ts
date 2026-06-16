@@ -301,7 +301,7 @@ describe("GET /api/brand/creators/[id]", () => {
       userId: "creator-A",
       disconnectedAt: null,
       OR: [
-        { campaignId: "camp-1" },
+        { campaign: { brandId: "brand-1" } },
         { campaignId: null },
         { campaign: { brandId: null } },
       ],

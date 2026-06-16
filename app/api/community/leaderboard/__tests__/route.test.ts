@@ -216,8 +216,20 @@ describe("GET /api/community/leaderboard · ranking", () => {
       pp("creator-b", 5000, "uv-b"),
     ]);
     mockPrisma.connectedAccount.findMany.mockResolvedValue([
-      { userId: "creator-b", platform: "INSTAGRAM", username: "bob.ig" },
-      { userId: "creator-b", platform: "TIKTOK", username: "bob.tt" },
+      {
+        id: "ig-b",
+        userId: "creator-b",
+        platform: "INSTAGRAM",
+        username: "bob.ig",
+        platformUserId: null,
+      },
+      {
+        id: "tt-b",
+        userId: "creator-b",
+        platform: "TIKTOK",
+        username: "bob.tt",
+        platformUserId: null,
+      },
     ]);
 
     const res = await GET(req("all"));
@@ -231,12 +243,14 @@ describe("GET /api/community/leaderboard · ranking", () => {
     expect(args.where.disconnectedAt).toBeNull();
     expect(args.where).not.toHaveProperty("campaign");
     expect(args.select).toEqual({
+      id: true,
       userId: true,
       platform: true,
       username: true,
+      platformUserId: true,
     });
 
-    expect(body[0].accounts).toEqual([
+    expect(body[0].accounts).toMatchObject([
       { platform: "INSTAGRAM", username: "bob.ig" },
       { platform: "TIKTOK", username: "bob.tt" },
     ]);

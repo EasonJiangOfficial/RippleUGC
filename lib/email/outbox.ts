@@ -34,7 +34,7 @@
  */
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { recordAlert } from "@/lib/alerts/record";
+import { computeFingerprint, recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import {
   getProviderChain,
@@ -269,6 +269,10 @@ export async function drainOutbox(
     }
   }
 
+  if (sent > 0) {
+    await resolveEmailProviderDownAfterSuccessfulSend();
+  }
+
   return { sent, failed, unknown, retried, skipped };
 }
 
@@ -303,6 +307,26 @@ async function maybeAlertOutboxStarvation(): Promise<void> {
     });
   } catch {
     /* alerting is best-effort — never block/throw the drain path */
+  }
+}
+
+async function resolveEmailProviderDownAfterSuccessfulSend(): Promise<void> {
+  try {
+    await prisma.systemAlert.updateMany({
+      where: {
+        fingerprint: computeFingerprint(
+          ALERT_SOURCES.INTERNAL_NOTIFICATIONS,
+          ALERT_CODES.EMAIL_PROVIDER_DOWN,
+        ),
+        resolvedAt: null,
+      },
+      data: {
+        resolvedAt: new Date(),
+        resolvedBy: "system:email-outbox",
+      },
+    });
+  } catch {
+    /* alert recovery is best-effort — never block the drain path */
   }
 }
 

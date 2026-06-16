@@ -2,7 +2,7 @@
  * Brand-side post-ownership guard.
  *
  * A brand may only mutate a PlatformPost when that post's ConnectedAccount
- * belongs to the brand's single UGC campaign AND the owning creator is a
+ * belongs to one of the brand's UGC campaigns AND the owning creator is a
  * current BrandMembership member of the brand. This prevents IDOR — a brand
  * editing a post that lives on another brand's campaign or a removed creator.
  *
@@ -13,7 +13,6 @@
  * (mirrors the creator-side /api/finances/post-payment propagation).
  */
 import { prisma } from "@/lib/prisma";
-import { getOrCreateBrandCampaign } from "@/lib/brand-campaign";
 
 export interface GuardOk {
   ok: true;
@@ -35,6 +34,8 @@ export interface GuardOk {
   groupPostIds: string[];
   /** The brand's campaign the post was verified against. */
   campaignId: string;
+  /** The brand program boundary the post was verified against. */
+  brandId: string;
 }
 
 export interface GuardFail {
@@ -52,7 +53,11 @@ export async function guardBrandPost(
     select: {
       id: true,
       connectedAccount: {
-        select: { userId: true, campaignId: true },
+        select: {
+          userId: true,
+          campaignId: true,
+          campaign: { select: { brandId: true } },
+        },
       },
       unifiedVideoLink: { select: { unifiedVideoId: true } },
     },
@@ -73,9 +78,8 @@ export async function guardBrandPost(
     return { ok: false, status: 404, message: "Post not found" };
   }
 
-  // The post's account must live on THIS brand's campaign.
-  const campaign = await getOrCreateBrandCampaign(brandId);
-  if (post.connectedAccount.campaignId !== campaign.id) {
+  // The post's account must live on THIS brand's campaigns.
+  if (post.connectedAccount.campaign?.brandId !== brandId) {
     return { ok: false, status: 404, message: "Post not found" };
   }
 
@@ -97,6 +101,7 @@ export async function guardBrandPost(
     creatorId,
     unifiedVideoId,
     groupPostIds,
-    campaignId: campaign.id,
+    campaignId: post.connectedAccount.campaignId!,
+    brandId,
   };
 }

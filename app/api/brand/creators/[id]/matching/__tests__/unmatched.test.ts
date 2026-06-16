@@ -53,6 +53,19 @@ function params(id = CREATOR_ID) {
   return { params: Promise.resolve({ id }) };
 }
 
+/**
+ * The campaign relation the serializer's account select returns (`campaign:
+ * { brandId }`). The brand campaign belongs to BRAND_ID; any other non-null
+ * campaign is a FOREIGN brand's (the privacy guard); a null campaign has no
+ * relation row. The `onCampaign` flag is derived from `campaign?.brandId ===
+ * brandId`, NOT from campaignId.
+ */
+function campaignFor(campaignId: string | null) {
+  if (campaignId === null) return null;
+  if (campaignId === BRAND_CAMPAIGN_ID) return { brandId: BRAND_ID };
+  return { brandId: "brand-2" };
+}
+
 function postRow(
   id: string,
   hash: { hashValue: string; hashFailed: boolean } | null,
@@ -71,14 +84,19 @@ function postRow(
     likeCount: 1,
     commentCount: 0,
     postedAt: new Date("2026-01-01T00:00:00Z"),
-    connectedAccount: { username: "ig_user", platform: "INSTAGRAM", campaignId },
+    connectedAccount: {
+      username: "ig_user",
+      platform: "INSTAGRAM",
+      campaignId,
+      campaign: campaignFor(campaignId),
+    },
     hash,
   };
 }
 
 /** The widened member-visibility account scope the where-clause must pin. */
 const VISIBLE_ACCOUNT_OR = [
-  { campaignId: BRAND_CAMPAIGN_ID },
+  { campaign: { brandId: BRAND_ID } },
   { campaignId: null },
   { campaign: { brandId: null } },
 ];

@@ -13,7 +13,7 @@
  * recomputed (the brand can re-open / re-close to pull the new state in).
  *
  * Auth: requireBrandSession + guardBrandPost (no IDOR — post must live on this
- * brand's campaign and the creator must still be a member).
+ * brand's campaigns and the creator must still be a member).
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -57,7 +57,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   // a concurrent add-link.
   const result = await updateGroupUnderLock(
     guard.postId,
-    guard.campaignId,
+    guard.brandId,
     (tx, memberIds) =>
       tx.platformPost.updateMany({
         where: { id: { in: memberIds } },

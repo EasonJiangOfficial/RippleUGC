@@ -21,7 +21,6 @@
  * lane logic builds the queries we inspect.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { Prisma } from "@prisma/client";
 
 const mockPrisma = vi.hoisted(() => ({
   user: { findMany: vi.fn() },
@@ -173,35 +172,24 @@ describe("aggregateMembers · brand scope", () => {
 // ───────────────────────── aggregateMemberEarnings ─────────────────────────
 
 describe("aggregateMemberEarnings · brand scope", () => {
-  it("BRAND: only this brand's paying campaigns drive accrued spend", async () => {
+  it("BRAND: this brand's campaigns drive accrued spend (still pinned to brandId, no current-pay filter)", async () => {
     await aggregateMemberEarnings(MEMBERS, BRAND);
     const where = wheres(mockPrisma.campaign.findMany)[0];
     expect(where).toMatchObject({
       userId: { in: MEMBERS },
-      // "Paying campaign" = ANY pay component: base pay, flat CPM rate,
-      // marginal CPM tiers, or view bonuses (Bugbot, PR #280).
-      OR: [
-        { paymentPerVideo: { not: null } },
-        { cpmRate: { not: null } },
-        { cpmTiers: { not: Prisma.AnyNull } },
-        { viewBonuses: { not: Prisma.AnyNull } },
-      ],
       brandId: BRAND,
     });
+    // No paying-campaign `OR` filter — a cleared-pay campaign's snapshot rows
+    // must still pay (matches the creator dashboard; the Phrasly undercount fix).
+    expect(where.OR).toBeUndefined();
   });
 
-  it("COMMUNITY: earnings span ALL the member's paying campaigns (no brandId)", async () => {
+  it("COMMUNITY: earnings span ALL the member's campaigns (no brandId, no current-pay filter)", async () => {
     await aggregateMemberEarnings(MEMBERS);
     const where = wheres(mockPrisma.campaign.findMany)[0];
     expect(where.brandId).toBeUndefined();
-    expect(where).toMatchObject({
-      OR: [
-        { paymentPerVideo: { not: null } },
-        { cpmRate: { not: null } },
-        { cpmTiers: { not: Prisma.AnyNull } },
-        { viewBonuses: { not: Prisma.AnyNull } },
-      ],
-    });
+    expect(where.OR).toBeUndefined();
+    expect(where).toMatchObject({ userId: { in: MEMBERS } });
   });
 });
 

@@ -14,15 +14,15 @@
  * sees it: a link landing first is included in the sweep; a flag landing
  * first trips the link/create routes' in-tx flag re-checks (400).
  *
- * The member sweep is scoped to THIS brand's campaign: a (corrupt/legacy)
- * cross-campaign group must never let one brand write another brand's posts
+ * The member sweep is scoped to THIS brand's campaigns: a (corrupt/legacy)
+ * cross-brand group must never let one brand write another brand's posts
  * — same fail-closed posture as guardBrandPost's pre-read.
  */
 import { prisma } from "@/lib/prisma";
 
 export async function updateGroupUnderLock(
   postId: string,
-  campaignId: string,
+  brandId: string,
   apply: (
     tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0],
     memberIds: string[],
@@ -44,7 +44,9 @@ export async function updateGroupUnderLock(
       const members = await tx.unifiedVideoLink.findMany({
         where: {
           unifiedVideoId: link.unifiedVideoId,
-          platformPost: { connectedAccount: { campaignId } },
+          platformPost: {
+            connectedAccount: { campaign: { brandId } },
+          },
         },
         select: { platformPostId: true },
       });

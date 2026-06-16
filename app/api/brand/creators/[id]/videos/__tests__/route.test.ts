@@ -72,6 +72,7 @@ function pp(over: Partial<Record<string, unknown>> = {}) {
     viewBonusModeSnapshot: "REPLACE",
     manualEarningsOverride: null,
     unifiedVideoLink: null,
+    connectedAccount: { campaign: null },
     ...over,
   };
 }
@@ -91,8 +92,8 @@ function ppPersonal(over: Partial<Record<string, unknown>> = {}) {
 
 /**
  * Route the ONE platformPost.findMany mock by lens: the payable query pins
- * `campaignId` on the account scope; the display-only personal query carries
- * an OR scope instead (no campaignId key); the UNWINDOWED group-id query is
+ * `campaign.brandId` on the account scope; the display-only personal query carries
+ * an OR scope instead; the UNWINDOWED group-id query is
  * the only one filtering on `unifiedVideoLink` in its where.
  *
  * `brandGroupIds` (optional) stages the unwindowed group-id query directly —
@@ -124,7 +125,7 @@ function setPosts(
           }>
         ).filter((p) => p.unifiedVideoLink != null);
       }
-      return args.where.connectedAccount.campaignId !== undefined
+      return args.where.connectedAccount.campaign !== undefined
         ? brand
         : personal;
     },
@@ -161,7 +162,7 @@ describe("GET /api/brand/creators/[id]/videos — auth", () => {
     expect(mocks.prisma.platformPost.findMany).not.toHaveBeenCalled();
   });
 
-  it("scopes the platformPost query to this brand's campaign + creator + connected accounts", async () => {
+  it("scopes the platformPost query to this brand's campaigns + creator + connected accounts", async () => {
     setPosts([]);
     await GET(req(), params());
     expect(mocks.prisma.platformPost.findMany).toHaveBeenCalledWith(
@@ -169,10 +170,10 @@ describe("GET /api/brand/creators/[id]/videos — auth", () => {
         where: {
           connectedAccount: {
             userId: CREATOR_ID,
-            campaignId: "camp-1",
+            campaign: { brandId: BRAND_ID },
             // The canonical brand lens — a disconnected account's old videos
             // must not count or pay (cross-brand isolation rides on
-            // campaignId: another brand's campaign accounts never match).
+            // campaign.brandId: another brand's campaign accounts never match).
             disconnectedAt: null,
           },
         },
@@ -193,6 +194,38 @@ describe("GET /api/brand/creators/[id]/videos — computed pay", () => {
     expect(body.videos[0].basePay).toBe(25);
     expect(body.videos[0].totalPay).toBe(25);
     expect(body.totalEarnings).toBe(25);
+  });
+
+  it("pays posts on a creator-owned campaign for this brand, using that campaign's fallback rate", async () => {
+    setPosts([
+      pp({
+        id: "pp-creator-campaign",
+        viewCount: 5000,
+        connectedAccount: {
+          campaign: {
+            paymentPerVideo: 75,
+            basePayMinViews: 1000,
+            viewBonuses: [],
+            viewBonusMode: "REPLACE",
+            cpmRate: null,
+            cpmViewUnit: 1000,
+            cpmCapViews: null,
+            cpmTiers: null,
+            cpmMode: "ADD",
+            cpmMinViews: null,
+          },
+        },
+      }),
+    ]);
+
+    const res = await GET(req(), params());
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body.videos).toHaveLength(1);
+    expect(body.videos[0].onCampaign).toBe(true);
+    expect(body.videos[0].basePay).toBe(75);
+    expect(body.totalEarnings).toBe(75);
   });
 
   it("pays $0 base when views are under the min-views gate", async () => {
@@ -670,7 +703,7 @@ describe("GET /api/brand/creators/[id]/videos — pay-cycle window (?start/&end)
         where: {
           connectedAccount: {
             userId: CREATOR_ID,
-            campaignId: "camp-1",
+            campaign: { brandId: BRAND_ID },
             disconnectedAt: null,
           },
           postedAt: { gte: new Date(START), lt: new Date(END) },
@@ -747,7 +780,7 @@ describe("GET /api/brand/creators/[id]/videos — campaignAccountCount (empty-st
     expect(mocks.prisma.connectedAccount.count).toHaveBeenCalledWith({
       where: {
         userId: CREATOR_ID,
-        campaignId: "camp-1",
+        campaign: { brandId: BRAND_ID },
         disconnectedAt: null,
       },
     });
@@ -775,7 +808,7 @@ describe("GET /api/brand/creators/[id]/videos — member visibility (lens matrix
     // scope is structural: a campaign with ANY non-null brandId (this brand's
     // campaign included — those posts ride the payable lens) can never match.
     const personalArg = mocks.prisma.platformPost.findMany.mock.calls.find(
-      (c) => c[0].where.connectedAccount.campaignId === undefined,
+      (c) => c[0].where.connectedAccount.OR !== undefined,
     )![0];
     expect(personalArg.where).toEqual({
       connectedAccount: {
@@ -924,11 +957,13 @@ describe("GET /api/brand/creators/[id]/videos — member visibility (lens matrix
     const wheres = mocks.prisma.platformPost.findMany.mock.calls.map(
       (c) => c[0].where.connectedAccount,
     );
-    const campaignScoped = wheres.filter((w) => w.campaignId !== undefined);
-    const personal = wheres.find((w) => w.campaignId === undefined)!;
-    // Payable lens + group-id dedupe query: both pinned to THIS campaign.
+    const campaignScoped = wheres.filter((w) => w.campaign !== undefined);
+    const personal = wheres.find((w) => w.OR !== undefined)!;
+    // Payable lens + group-id dedupe query: both pinned to THIS brand.
     expect(campaignScoped).toHaveLength(2);
-    for (const w of campaignScoped) expect(w.campaignId).toBe("camp-1");
+    for (const w of campaignScoped) {
+      expect(w.campaign).toEqual({ brandId: BRAND_ID });
+    }
     expect(personal.OR).toEqual([
       { campaignId: null },
       { campaign: { brandId: null } },
@@ -1086,7 +1121,7 @@ describe("GET /api/brand/creators/[id]/videos — visibleAccountCount (empty-sta
         userId: CREATOR_ID,
         disconnectedAt: null,
         OR: [
-          { campaignId: "camp-1" },
+          { campaign: { brandId: BRAND_ID } },
           { campaignId: null },
           { campaign: { brandId: null } },
         ],

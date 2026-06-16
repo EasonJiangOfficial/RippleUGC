@@ -86,7 +86,11 @@ beforeEach(() => {
   // …and a valid standalone post owned by a member creator on this campaign.
   mocks.prisma.platformPost.findUnique.mockResolvedValue({
     id: "pp-1",
-    connectedAccount: { userId: CREATOR_ID, campaignId: CAMPAIGN_ID },
+    connectedAccount: {
+      userId: CREATOR_ID,
+      campaignId: CAMPAIGN_ID,
+      campaign: { brandId: BRAND_ID },
+    },
     unifiedVideoLink: null,
   });
   mocks.prisma.brandMembership.findUnique.mockResolvedValue({ id: "m-1" });
@@ -164,7 +168,11 @@ describe("POST/DELETE /api/brand/posts/[id]/irrelevant — auth + IDOR", () => {
   it("returns 404 when the post lives on another brand's campaign (IDOR)", async () => {
     mocks.prisma.platformPost.findUnique.mockResolvedValue({
       id: "pp-1",
-      connectedAccount: { userId: CREATOR_ID, campaignId: "other-camp" },
+      connectedAccount: {
+        userId: CREATOR_ID,
+        campaignId: "other-camp",
+        campaign: { brandId: "brand-2" },
+      },
       unifiedVideoLink: null,
     });
     const res = await DELETE(req("DELETE"), params());
@@ -178,7 +186,11 @@ describe("POST/DELETE /api/brand/posts/[id]/irrelevant — auth + IDOR", () => {
     // never equal the brand's campaign id, so the guard 404s it.
     mocks.prisma.platformPost.findUnique.mockResolvedValue({
       id: "pp-1",
-      connectedAccount: { userId: CREATOR_ID, campaignId: null },
+      connectedAccount: {
+        userId: CREATOR_ID,
+        campaignId: null,
+        campaign: null,
+      },
       unifiedVideoLink: null,
     });
     const res = await POST(req("POST"), params());
@@ -232,7 +244,11 @@ describe("POST /api/brand/posts/[id]/irrelevant — marks (idempotent)", () => {
   it("propagates the flag to EVERY post in a cross-platform group", async () => {
     mocks.prisma.platformPost.findUnique.mockResolvedValue({
       id: "pp-1",
-      connectedAccount: { userId: CREATOR_ID, campaignId: CAMPAIGN_ID },
+      connectedAccount: {
+        userId: CREATOR_ID,
+        campaignId: CAMPAIGN_ID,
+        campaign: { brandId: BRAND_ID },
+      },
       unifiedVideoLink: { unifiedVideoId: "uv-1" },
     });
     mocks.prisma.unifiedVideoLink.findUnique.mockResolvedValue({
@@ -255,7 +271,11 @@ describe("POST /api/brand/posts/[id]/irrelevant — marks (idempotent)", () => {
   it("scopes the in-tx member sweep to THIS brand's campaign (no cross-brand flagging)", async () => {
     mocks.prisma.platformPost.findUnique.mockResolvedValue({
       id: "pp-1",
-      connectedAccount: { userId: CREATOR_ID, campaignId: CAMPAIGN_ID },
+      connectedAccount: {
+        userId: CREATOR_ID,
+        campaignId: CAMPAIGN_ID,
+        campaign: { brandId: BRAND_ID },
+      },
       unifiedVideoLink: { unifiedVideoId: "uv-1" },
     });
     mocks.prisma.unifiedVideoLink.findUnique.mockResolvedValue({
@@ -271,14 +291,20 @@ describe("POST /api/brand/posts/[id]/irrelevant — marks (idempotent)", () => {
       .where;
     expect(txWhere).toMatchObject({
       unifiedVideoId: "uv-1",
-      platformPost: { connectedAccount: { campaignId: CAMPAIGN_ID } },
+      platformPost: {
+        connectedAccount: { campaign: { brandId: BRAND_ID } },
+      },
     });
   });
 
   it("never writes UnifiedVideoLink rows (flag ≠ unmatch)", async () => {
     mocks.prisma.platformPost.findUnique.mockResolvedValue({
       id: "pp-1",
-      connectedAccount: { userId: CREATOR_ID, campaignId: CAMPAIGN_ID },
+      connectedAccount: {
+        userId: CREATOR_ID,
+        campaignId: CAMPAIGN_ID,
+        campaign: { brandId: BRAND_ID },
+      },
       unifiedVideoLink: { unifiedVideoId: "uv-1" },
     });
     mocks.prisma.unifiedVideoLink.findUnique.mockResolvedValue({
@@ -300,7 +326,11 @@ describe("DELETE /api/brand/posts/[id]/irrelevant — undoes (idempotent)", () =
   it("clears markedIrrelevantAt + markedIrrelevantBy on every group row", async () => {
     mocks.prisma.platformPost.findUnique.mockResolvedValue({
       id: "pp-1",
-      connectedAccount: { userId: CREATOR_ID, campaignId: CAMPAIGN_ID },
+      connectedAccount: {
+        userId: CREATOR_ID,
+        campaignId: CAMPAIGN_ID,
+        campaign: { brandId: BRAND_ID },
+      },
       unifiedVideoLink: { unifiedVideoId: "uv-1" },
     });
     mocks.prisma.unifiedVideoLink.findUnique.mockResolvedValue({

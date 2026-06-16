@@ -16,7 +16,6 @@
  * helper (`aggregateMemberEarnings`) the leader-only routes layer on top of the
  * money-free {@link CommunityMemberRow}. See docs/plans/community-feature.md.
  */
-import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { toNum, toNumOrNull } from "@/lib/money";
 import { sanitizeCpmTiers, type CpmTier } from "@/lib/pay-cpm";
@@ -33,6 +32,11 @@ import type {
   LeaderboardWindow,
 } from "@/lib/community/types";
 
+export interface ExplicitDashboardWindow {
+  gte?: Date;
+  lte?: Date;
+}
+
 /**
  * Resolve a leaderboard window to a UTC lower bound, or `null` for "all".
  * "7d"/"30d" are inclusive of the trailing N days (today included).
@@ -44,6 +48,15 @@ export function windowStart(window: LeaderboardWindow): Date | null {
   start.setUTCHours(0, 0, 0, 0);
   start.setUTCDate(start.getUTCDate() - (days - 1));
   return start;
+}
+
+function resolveDashboardWindow(
+  window: LeaderboardWindow | ExplicitDashboardWindow,
+): { since?: Date; until?: Date } {
+  if (typeof window === "string") {
+    return { since: windowStart(window) ?? undefined };
+  }
+  return { since: window.gte, until: window.lte };
 }
 
 /**
@@ -79,7 +92,7 @@ export async function getCommunityMemberIds(
  */
 export async function aggregateMembers(
   memberIds: string[],
-  window: LeaderboardWindow = "all",
+  window: LeaderboardWindow | ExplicitDashboardWindow = "all",
   /**
    * The community org's user id. Campaigns whose `brandId` IS the community are
    * excluded from each member's brand set (a community is itself a BRAND-role
@@ -107,7 +120,7 @@ export async function aggregateMembers(
 ): Promise<CommunityMemberRow[]> {
   if (memberIds.length === 0) return [];
 
-  const start = windowStart(window);
+  const { since, until } = resolveDashboardWindow(window);
 
   // Pull member identities, their ALL-POSTS view/video stats (every synced
   // PlatformPost across their connected accounts — NOT just Ripple-scheduled
@@ -120,7 +133,13 @@ export async function aggregateMembers(
       where: { id: { in: memberIds } },
       select: { id: true, name: true, image: true },
     }),
-    aggregateMemberViewStats(memberIds, start ?? undefined, scopeBrandId),
+    aggregateMemberViewStats(
+      memberIds,
+      since,
+      scopeBrandId,
+      undefined,
+      until,
+    ),
     prisma.campaign.findMany({
       where: {
         userId: { in: memberIds },
@@ -241,6 +260,7 @@ export async function aggregateMemberEarnings(
    * dashboard (the creator's accrued earnings across ALL their campaigns).
    */
   scopeBrandId?: string,
+  window?: ExplicitDashboardWindow,
 ): Promise<Map<string, number>> {
   const result = new Map<string, number>();
   if (memberIds.length === 0) return result;
@@ -250,16 +270,19 @@ export async function aggregateMemberEarnings(
   const campaigns = await prisma.campaign.findMany({
     where: {
       userId: { in: memberIds },
-      // "Paying campaign" = ANY pay component configured: base pay-per-video,
-      // a flat CPM rate, marginal CPM TIERS (a tiers-only deal with a null
-      // flat rate still pays — Bugbot, PR #280) or view bonuses.
-      OR: [
-        { paymentPerVideo: { not: null } },
-        { cpmRate: { not: null } },
-        { cpmTiers: { not: Prisma.AnyNull } },
-        { viewBonuses: { not: Prisma.AnyNull } },
-      ],
-      // BRAND scope: only this brand's own paying campaigns.
+      // ALL the member's campaigns — NOT only those CURRENTLY configured to
+      // pay. A campaign whose pay was later cleared/changed still owes the
+      // dollars its posts earned under their per-post rate SNAPSHOT; the pay
+      // cycle and the creator's OWN dashboard still pay them
+      // (app/api/dashboard/route.ts:219-247, "zeroing out a deal must not
+      // vanish those dollars"). The old `OR: [paymentPerVideo/cpmRate/
+      // cpmTiers/viewBonuses configured]` filter dropped those campaigns
+      // before their snapshot rows could resolve, so the leader/brand
+      // leaderboard UNDERCOUNTED vs the creator's finances (Phrasly bug —
+      // Codex-confirmed). Non-paying campaigns with no snapshots self-gate to
+      // $0 through the all-zero fallback below, so including them never adds
+      // phantom money — this exactly mirrors the creator dashboard's scope.
+      // BRAND scope: still pinned to this brand's own campaigns.
       ...(scopeBrandId ? { brandId: scopeBrandId } : {}),
     },
     select: {
@@ -309,6 +332,16 @@ export async function aggregateMemberEarnings(
   const accountIds = [...accountScopes.keys()];
   if (accountIds.length === 0) return result;
 
+  const postedAtFilter =
+    window?.gte || window?.lte
+      ? {
+          postedAt: {
+            ...(window.gte ? { gte: window.gte } : {}),
+            ...(window.lte ? { lte: window.lte } : {}),
+          },
+        }
+      : {};
+
   // ALL posts on those accounts (currently-connected, not earnings-excluded) —
   // no snapshot filter. Earnings come from the current campaign rate, same as
   // the creator's own dashboard, plus per-video manual overrides.
@@ -316,7 +349,13 @@ export async function aggregateMemberEarnings(
     where: {
       connectedAccountId: { in: accountIds },
       connectedAccount: { disconnectedAt: null },
+      // VIDEO posts only — earnings are paid per video, so a non-video row
+      // (e.g. an IMAGE/CAROUSEL) must never accrue pay. Matches the creator
+      // dashboard's filter (app/api/dashboard/route.ts) so the leader/brand
+      // total reconciles with the creator's own finances (Codex review).
+      mediaType: { in: ["VIDEO", "REELS", "REEL"] },
       excludeFromEarnings: false,
+      ...postedAtFilter,
       // "Mark Irrelevant" drops out of EARNINGS unconditionally (brand AND
       // community lens): accrued earnings mirror what brands will actually
       // pay, and a brand never pays a video it disowned.

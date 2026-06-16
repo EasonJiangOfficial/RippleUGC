@@ -30,7 +30,7 @@
  * rate limit — the siblings (/match, /exclude) carry none either.
  *
  * Auth: requireBrandSession (owner OR manager) + guardBrandPost (no IDOR — the
- * post must live on THIS brand's single campaign and the owning creator must
+ * post must live on THIS brand's campaigns and the owning creator must
  * still be a BrandMembership member; otherwise 404). A COMMUNITY org is 403'd
  * (re-verified from the DB — the JWT orgType may be stale): communities have
  * no payout/statistics lens to scrub.
@@ -50,6 +50,7 @@ interface ResolvedBrandPost {
   userId: string;
   groupPostIds: string[];
   campaignId: string;
+  brandId: string;
 }
 interface ResolvedBrandPostError {
   ok: false;
@@ -99,6 +100,7 @@ async function resolveBrandPost(
     userId: userId!,
     groupPostIds: guard.groupPostIds,
     campaignId: guard.campaignId,
+    brandId: guard.brandId,
   };
 }
 
@@ -117,7 +119,7 @@ export async function POST(_req: NextRequest, { params }: Params) {
   // link committed after the guard's pre-read still gets flagged.
   const result = await updateGroupUnderLock(
     postId,
-    resolved.campaignId,
+    resolved.brandId,
     (tx, memberIds) =>
       tx.platformPost.updateMany({
         where: { id: { in: memberIds }, markedIrrelevantAt: null },
@@ -144,7 +146,7 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
   // locked membership re-resolution as POST, for the mirror-image race.
   const result = await updateGroupUnderLock(
     postId,
-    resolved.campaignId,
+    resolved.brandId,
     (tx, memberIds) =>
       tx.platformPost.updateMany({
         where: { id: { in: memberIds } },

@@ -6,11 +6,11 @@
  *  - caller must be the brand owner or a team manager (requireBrandSession);
  *  - the target creator must be a current member of the brand's program;
  *  - EVERY post must belong to that creator's accounts on THIS brand's
- *    campaign (404 otherwise — a post on the creator's own non-brand campaign
+ *    campaigns (404 otherwise — a post on the creator's own non-brand campaign
  *    is rejected exactly like a nonexistent one, no existence leak).
  *
- * Because every post is required to be on the brand's single campaign, the
- * same-campaign group invariant holds by construction (and null campaignIds
+ * Because every post is required to be on the same brand's campaigns, the
+ * same-brand group invariant holds by construction (and null campaignIds
  * can never group). The remaining invariants mirror the creator route: 2-4
  * posts, one per platform, none already linked, transactional re-claim check
  * (409 on concurrent claims, never an opaque 500).
@@ -95,7 +95,13 @@ export async function POST(req: NextRequest, { params }: Params) {
   const posts = await prisma.platformPost.findMany({
     where: { id: { in: body.platformPostIds } },
     include: {
-      connectedAccount: { select: { userId: true, campaignId: true } },
+      connectedAccount: {
+        select: {
+          userId: true,
+          campaignId: true,
+          campaign: { select: { brandId: true } },
+        },
+      },
       unifiedVideoLink: { select: { id: true } },
     },
   });
@@ -108,13 +114,13 @@ export async function POST(req: NextRequest, { params }: Params) {
   }
 
   // Every post must belong to THE target creator AND live on THIS brand's
-  // campaign. Both failures are a 404 "not found" — a brand probing post ids
+  // campaigns. Both failures are a 404 "not found" — a brand probing post ids
   // can't tell a foreign post from a nonexistent one. This also implies the
   // same-campaign invariant (all posts on one non-null campaign).
   for (const post of posts) {
     if (
       post.connectedAccount.userId !== creatorId ||
-      post.connectedAccount.campaignId !== guard.campaignId
+      post.connectedAccount.campaign?.brandId !== guard.brandId
     ) {
       return NextResponse.json(
         { error: "Platform post not found" },

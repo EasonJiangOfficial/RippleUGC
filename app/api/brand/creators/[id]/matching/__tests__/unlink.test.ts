@@ -62,6 +62,18 @@ function params(linkId = "lk-ig", id = CREATOR_ID, groupId = GROUP_ID) {
   return { params: Promise.resolve({ id, groupId, linkId }) };
 }
 
+/**
+ * The campaign relation the route now reads (`connectedAccount.campaign.
+ * brandId`), derived from the fixture's campaignId. The brand campaign belongs
+ * to BRAND_ID; any other non-null campaign is a FOREIGN brand's (a member on
+ * it fails the group's every-on-brand check → 404).
+ */
+function campaignFor(campaignId: string | null) {
+  if (campaignId === null) return null;
+  if (campaignId === BRAND_CAMPAIGN_ID) return { brandId: BRAND_ID };
+  return { brandId: "brand-2" };
+}
+
 function groupRow(
   over: Partial<{
     userId: string;
@@ -79,7 +91,10 @@ function groupRow(
       id: m.linkId,
       platformPostId: m.postId,
       platformPost: {
-        connectedAccount: { campaignId: m.campaignId },
+        connectedAccount: {
+          campaignId: m.campaignId,
+          campaign: campaignFor(m.campaignId),
+        },
       },
     })),
   };
