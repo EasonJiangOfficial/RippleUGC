@@ -198,11 +198,15 @@ async function computeFundingPlan(
         });
   const readyCreatorIds = new Set(readyAccounts.map((row) => row.userId));
 
-  const fundableGrossRows = positiveEntries.filter(
-    (entry) =>
-      entry.grossAmountCents >= MIN_PAYOUT_AMOUNT_CENTS &&
-      readyCreatorIds.has(entry.creatorId),
-  );
+  const fundableGrossRows = positiveEntries
+    .filter(
+      (entry) =>
+        entry.grossAmountCents >= MIN_PAYOUT_AMOUNT_CENTS &&
+        readyCreatorIds.has(entry.creatorId),
+    )
+    // #9: deterministic order so the fee-rounding remainder (allocated to the
+    // last row) lands on a stable creator across re-closes / DB-ordering changes.
+    .sort((a, b) => a.creatorId.localeCompare(b.creatorId));
   const netByCreator = allocateNetTransferAmounts(fundableGrossRows);
   const totalFundingAmountCents = fundableGrossRows.reduce(
     (sum, row) => sum + row.grossAmountCents,
@@ -549,10 +553,31 @@ export async function runStripeConnectFundJob(params: {
   });
   if (claim.count !== 1) return { scanned: 1, updated: 0, skipped: 1 };
 
+  // Q1: re-read the total AFTER claiming. A re-close can update totalAmountCents
+  // while the row is still PENDING, and the claim above only matched on status,
+  // so the pre-claim `funding.totalAmountCents` may be stale. Once
+  // PAYMENT_PROCESSING the reconcile path no longer mutates the total, so this
+  // re-read is the authoritative debit amount.
+  const claimedFunding = await prisma.payCycleFunding.findUnique({
+    where: { id: funding.id },
+    select: { totalAmountCents: true },
+  });
+  const debitAmountCents =
+    claimedFunding?.totalAmountCents ?? funding.totalAmountCents;
+  if (debitAmountCents <= 0) {
+    // A re-close zeroed the cycle after we passed the initial >0 check —
+    // release without a debit instead of creating a $0 PaymentIntent.
+    const released = await prisma.payCycleFunding.updateMany({
+      where: { id: funding.id, status: "PAYMENT_PROCESSING" },
+      data: { status: "FUNDS_AVAILABLE", availableAt: new Date() },
+    });
+    return { scanned: 1, updated: released.count, skipped: 0 };
+  }
+
   try {
     const paymentIntent = await getStripe().paymentIntents.create(
       {
-        amount: funding.totalAmountCents,
+        amount: debitAmountCents,
         currency: "usd",
         customer: source.stripeCustomerId,
         payment_method: source.stripePaymentMethodId,
@@ -585,13 +610,19 @@ export async function runStripeConnectFundJob(params: {
     });
     return { scanned: 1, updated: 1, skipped: 0 };
   } catch (err) {
-    await prisma.payCycleFunding.updateMany({
-      where: {
-        id: funding.id,
-        status: "PAYMENT_PROCESSING",
-        stripePaymentIntentId: null,
-      },
-      data: { status: "PENDING" },
+    // #4: do NOT reset to PENDING. A create that threw AFTER Stripe accepted it
+    // (e.g. a dropped response) leaves a real PaymentIntent we never recorded;
+    // resetting to PENDING would let a re-close change the amount and a retry
+    // re-attach the original-amount PI (mismatch), or lose the PI entirely.
+    // Leave it PAYMENT_PROCESSING so backfillOrphanedFundingPaymentIntents finds
+    // + attaches the real PI by metadata, and alert so an operator can resolve a
+    // genuine no-PI failure.
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+      code: ALERT_CODES.STRIPE_RECONCILIATION_DIVERGENCE,
+      message: `Funding PaymentIntent create for pay cycle ${funding.payCycleId} threw after claiming PAYMENT_PROCESSING — left as-is for orphan backfill to reconcile (NOT reset to PENDING). ${err instanceof Error ? err.message : String(err)}`,
+      context: { payCycleId: funding.payCycleId, fundingId: funding.id },
     });
     throw err;
   }
@@ -787,7 +818,13 @@ export async function runStripeConnectFundingReconciliation(params: {
       status: { in: ["PAYMENT_PROCESSING", "PAYMENT_SUCCEEDED"] },
       stripePaymentIntentId: { not: null },
     },
-    select: { id: true, stripePaymentIntentId: true, status: true },
+    select: {
+      id: true,
+      payCycleId: true,
+      totalAmountCents: true,
+      stripePaymentIntentId: true,
+      status: true,
+    },
     orderBy: { updatedAt: "asc" },
     take: params.limit ?? 50,
   });
@@ -817,6 +854,35 @@ export async function runStripeConnectFundingReconciliation(params: {
     }
 
     if (paymentIntent.status !== "succeeded") {
+      skipped += 1;
+      continue;
+    }
+
+    // #5: verify the PI actually corresponds to THIS funding before releasing
+    // money. A stale/duplicate/wrong PI (mis-attached by a webhook or the orphan
+    // backfill) could otherwise advance the funding to FUNDS_AVAILABLE and let
+    // transfers fire against the wrong (possibly smaller) debit. Mismatch → hold.
+    const meta = paymentIntent.metadata ?? {};
+    if (
+      meta.kind !== "pay_cycle_funding" ||
+      meta.payCycleId !== row.payCycleId ||
+      paymentIntent.currency !== "usd" ||
+      paymentIntent.amount !== row.totalAmountCents
+    ) {
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+        code: ALERT_CODES.STRIPE_RECONCILIATION_DIVERGENCE,
+        message: `Funding PaymentIntent ${paymentIntent.id} does not match pay cycle ${row.payCycleId} funding — kind=${String(meta.kind)} piPayCycleId=${String(meta.payCycleId)} currency=${paymentIntent.currency} amount=${paymentIntent.amount}¢ vs expected ${row.totalAmountCents}¢. Holding funds; reconcile by hand.`,
+        context: {
+          payCycleId: row.payCycleId,
+          fundingId: row.id,
+          paymentIntentId: paymentIntent.id,
+          piAmountCents: paymentIntent.amount,
+          expectedAmountCents: row.totalAmountCents,
+          piCurrency: paymentIntent.currency,
+        },
+      });
       skipped += 1;
       continue;
     }
