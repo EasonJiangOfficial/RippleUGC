@@ -18,16 +18,14 @@ vi.mock("@/lib/prisma", () => ({
   prisma: mockPrisma,
 }));
 
-// ── Mock Resend ────────────────────────────────────────────────────────────
-const mockSend = vi.hoisted(() => vi.fn());
+// ── Mock the email OUTBOX ──────────────────────────────────────────────────
+// createNotification no longer calls Resend directly — it rides the email
+// outbox (enqueueEmail) for exactly-once messageKey dedup. Mock that boundary.
+const mockEnqueueEmail = vi.hoisted(() => vi.fn());
 
-vi.mock("resend", () => {
-  return {
-    Resend: class MockResend {
-      emails = { send: mockSend };
-    },
-  };
-});
+vi.mock("@/lib/email/outbox", () => ({
+  enqueueEmail: mockEnqueueEmail,
+}));
 
 // Set env before importing the module
 process.env.RESEND_API_KEY = "re_test_123";
@@ -40,7 +38,7 @@ describe("createNotification", () => {
     vi.clearAllMocks();
     mockPrisma.notification.create.mockResolvedValue({ id: "notif-1" });
     mockPrisma.user.findUnique.mockResolvedValue({ email: "user@test.com" });
-    mockSend.mockResolvedValue({ id: "email-1" });
+    mockEnqueueEmail.mockResolvedValue(undefined);
   });
 
   it("creates a notification record in the database", async () => {
@@ -94,11 +92,11 @@ describe("createNotification", () => {
       where: { id: "user-1" },
       select: { email: true },
     });
-    expect(mockSend).toHaveBeenCalledOnce();
+    expect(mockEnqueueEmail).toHaveBeenCalledOnce();
   });
 
   it("does not throw when email sending fails (silent catch)", async () => {
-    mockSend.mockRejectedValue(new Error("SMTP failure"));
+    mockEnqueueEmail.mockRejectedValue(new Error("SMTP failure"));
 
     // Should NOT throw — returns a NotificationResult with emailError set
     const result = await createNotification({
@@ -141,7 +139,7 @@ describe("createNotification", () => {
       body: "Body",
     });
 
-    expect(mockSend).not.toHaveBeenCalled();
+    expect(mockEnqueueEmail).not.toHaveBeenCalled();
   });
 
   it("skips email when user is not found", async () => {
@@ -154,6 +152,6 @@ describe("createNotification", () => {
       body: "Body",
     });
 
-    expect(mockSend).not.toHaveBeenCalled();
+    expect(mockEnqueueEmail).not.toHaveBeenCalled();
   });
 });

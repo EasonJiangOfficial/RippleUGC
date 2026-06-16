@@ -24,14 +24,13 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
-// ─── Mock Resend ───────────────────────────────────────────────────────────
+// ─── Mock the email OUTBOX ─────────────────────────────────────────────────
+// createNotification enqueues onto the outbox (enqueueEmail), not Resend.
 
-const mockEmailSend = vi.fn();
+const mockEnqueueEmail = vi.fn();
 
-vi.mock("resend", () => ({
-  Resend: class MockResend {
-    emails = { send: mockEmailSend };
-  },
+vi.mock("@/lib/email/outbox", () => ({
+  enqueueEmail: (...args: unknown[]) => mockEnqueueEmail(...args),
 }));
 
 // Set env before import
@@ -51,7 +50,7 @@ describe("Notification Service — Edge Cases", () => {
     mockPrismaUserFindUnique.mockResolvedValue({
       email: "user@example.com",
     });
-    mockEmailSend.mockResolvedValue({ id: "email_1" });
+    mockEnqueueEmail.mockResolvedValue(undefined);
   });
 
   it("handles very long body text (10000 chars) without crashing", async () => {
@@ -91,7 +90,7 @@ describe("Notification Service — Edge Cases", () => {
     mockPrismaUserFindUnique.mockResolvedValue({
       email: "user@example.com",
     });
-    mockEmailSend.mockRejectedValue(new Error("Resend rate limit exceeded"));
+    mockEnqueueEmail.mockRejectedValue(new Error("Resend rate limit exceeded"));
 
     // Should not throw — DB write succeeds, emailError is surfaced
     const result = await createNotification({
@@ -117,7 +116,7 @@ describe("Notification Service — Edge Cases", () => {
       body: "Test body",
     });
 
-    expect(mockEmailSend).not.toHaveBeenCalled();
+    expect(mockEnqueueEmail).not.toHaveBeenCalled();
   });
 
   it("does not send email when user not found", async () => {
@@ -130,6 +129,6 @@ describe("Notification Service — Edge Cases", () => {
       body: "Test body",
     });
 
-    expect(mockEmailSend).not.toHaveBeenCalled();
+    expect(mockEnqueueEmail).not.toHaveBeenCalled();
   });
 });

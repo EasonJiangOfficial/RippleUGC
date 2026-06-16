@@ -199,19 +199,22 @@ describe("CampaignsSection · brand variant", () => {
 });
 
 describe("CampaignsSection · community variant is UNCHANGED", () => {
-  it("renders all four community cards with the original copy (default variant)", () => {
+  it("renders the remaining community cards with their original copy (default variant)", () => {
     render(<CampaignsSection campaigns={communityCampaigns()} />);
-    // The original 9–12 cards + their exact subtitles are intact.
+    // Campaign performance, Creators per campaign + Campaign leaderboard remain
+    // with their exact subtitles.
     expect(screen.getByText("Campaign performance")).toBeInTheDocument();
     expect(
       screen.getByText("Views per campaign across all members (top 8)"),
     ).toBeInTheDocument();
     expect(screen.getByText("Creators per campaign")).toBeInTheDocument();
     expect(screen.getByText("Distinct creators placed in each")).toBeInTheDocument();
-    expect(screen.getByText("Brand breakdown")).toBeInTheDocument();
-    expect(screen.getByText("Views by brand members work with")).toBeInTheDocument();
     expect(screen.getByText("Campaign leaderboard")).toBeInTheDocument();
     expect(screen.getByText("Ranked, re-sortable")).toBeInTheDocument();
+    // The Brand-breakdown card was removed (its slot reflowed away) — gone from
+    // the community variant too, not just the brand variant.
+    expect(screen.queryByText("Brand breakdown")).toBeNull();
+    expect(screen.queryByText("Views by brand members work with")).toBeNull();
     // The brand-only "Your creators" card is NOT present on community.
     expect(screen.queryByText("Your creators")).toBeNull();
   });

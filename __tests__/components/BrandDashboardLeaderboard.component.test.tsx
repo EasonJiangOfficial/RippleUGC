@@ -69,6 +69,19 @@ vi.mock("framer-motion", () => {
   };
 });
 
+// BrandDashboardPage now calls useToast(); the test renders the page bare
+// (no ToastProvider), so stub the hook with no-op emitters.
+vi.mock("@/lib/toast-context", () => ({
+  useToast: () => ({
+    toasts: [],
+    success: vi.fn(),
+    error: vi.fn(),
+    warning: vi.fn(),
+    info: vi.fn(),
+    dismiss: vi.fn(),
+  }),
+}));
+
 // Self-fetching sibling sections → stubs (each owns its own endpoint).
 vi.mock("@/app/brand/dashboard/BrandOverviewSection", () => ({
   BrandOverviewSection: () =>
@@ -129,9 +142,20 @@ function payload() {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.unstubAllGlobals();
+  // URL-aware: the page hits /api/brand/dashboard (the full object) for first
+  // paint, while WindowedCreatorLeaderboard refetches the windowed
+  // /api/brand/dashboard-leaderboard endpoint, which returns a BARE ARRAY of
+  // entries. Returning the object for the array endpoint would make `entries`
+  // non-iterable.
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => ({ ok: true, json: async () => payload() })),
+    vi.fn(async (input: unknown) => {
+      const url = typeof input === "string" ? input : String(input);
+      if (url.includes("dashboard-leaderboard")) {
+        return { ok: true, json: async () => payload().leaderboard };
+      }
+      return { ok: true, json: async () => payload() };
+    }),
   );
 });
 
