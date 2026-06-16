@@ -26,12 +26,21 @@ describe("isConnectManagedPayout", () => {
     await expect(isConnectManagedPayout("pc_1", "u1")).resolves.toBe(false);
     expect(prismaMock.payoutTransfer.findUnique).toHaveBeenCalledWith({
       where: { payCycleId_userId: { payCycleId: "pc_1", userId: "u1" } },
-      select: { id: true },
+      select: { transferStatus: true },
     });
   });
 
-  it("returns true when a PayoutTransfer row exists for this creator + cycle", async () => {
-    prismaMock.payoutTransfer.findUnique.mockResolvedValue({ id: "t_1" });
+  it("returns true when a non-INELIGIBLE PayoutTransfer row exists for this creator + cycle", async () => {
+    prismaMock.payoutTransfer.findUnique.mockResolvedValue({
+      transferStatus: "PENDING",
+    });
     await expect(isConnectManagedPayout("pc_1", "u1")).resolves.toBe(true);
+  });
+
+  it("returns false when the creator's only row is INELIGIBLE (never paid via Connect → payable via legacy)", async () => {
+    prismaMock.payoutTransfer.findUnique.mockResolvedValue({
+      transferStatus: "INELIGIBLE",
+    });
+    await expect(isConnectManagedPayout("pc_1", "u1")).resolves.toBe(false);
   });
 });

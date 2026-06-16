@@ -240,6 +240,7 @@ async function prepareStripeConnectPayoutsForCycleTx(
     select: {
       id: true,
       status: true,
+      stripePaymentIntentId: true,
       totalAmountCents: true,
       transfers: { select: { transferStatus: true } },
     },
@@ -296,12 +297,13 @@ async function prepareStripeConnectPayoutsForCycleTx(
  * close left the Connect debit + transfers reflecting the OLD totals while
  * payCycle.totalAmount + Payment rows reflected the NEW ones.
  *
- *  - Funding still PENDING (no debit fired yet): safe to recompute and update
- *    totalAmountCents + every PENDING transfer's amountCents in place, so the
- *    upcoming debit/transfers match the latest entries. If the creator SET also
- *    changed (creator added or newly-ineligible since the first close), the
- *    in-place update can't cover it (no row to add / stale row to cancel) — we
- *    detect that drift and alert rather than mutate rows here.
+ *  - Funding still PENDING (no debit fired yet): safe to recompute and
+ *    SURGICALLY reconcile (#118) — recompute totalAmountCents and drive every
+ *    transfer row to the new plan: re-point amounts, CREATE rows for creators
+ *    added since the first close, flip newly-INELIGIBLE rows, and cancel
+ *    (INELIGIBLE, 0¢) rows for creators dropped from the cycle. Only
+ *    not-yet-advanced (PENDING/INELIGIBLE) rows are mutated. This replaces the
+ *    earlier alert-only handling of a changed creator set.
  *  - Funding past PENDING (debit already created): we must NOT silently pay a
  *    stale amount, but we also can't safely rewrite an in-flight debit. Record
  *    a divergence alert so an operator can reconcile by hand. INELIGIBLE/other
@@ -313,72 +315,128 @@ async function reconcileExistingFundingOnReclose(
   existing: {
     id: string;
     status: string;
+    stripePaymentIntentId: string | null;
     totalAmountCents: number;
     transfers: { transferStatus: string }[];
   },
 ): Promise<PrepareConnectPayoutsResult> {
-  if (existing.status === "PENDING") {
+  // Only an un-debited PENDING funding (no PaymentIntent yet) is safe to mutate
+  // in place. A PENDING row that already carries a PI (e.g. an ambiguous fund-job
+  // failure that reset status but left the PI) is treated as past-PENDING below.
+  if (existing.status === "PENDING" && existing.stripePaymentIntentId === null) {
     const plan = await computeFundingPlan(tx, payCycleId);
 
-    if (plan.totalFundingAmountCents !== existing.totalAmountCents) {
-      await tx.payCycleFunding.updateMany({
-        where: { id: existing.id, status: "PENDING" },
-        data: { totalAmountCents: plan.totalFundingAmountCents },
-      });
-    }
-
-    // Re-point every PENDING transfer at the freshly-computed net amount. The
-    // idempotencyKey is deterministic per (cycle, creator), so we match each
-    // creator's row and update only while it is still PENDING (a transfer that
-    // already advanced must not be rewritten).
-    for (const entry of plan.entries) {
-      if (entry.ineligibleReason) continue;
-      await tx.payoutTransfer.updateMany({
-        where: {
-          payCycleId,
-          userId: entry.creatorId,
-          transferStatus: "PENDING",
-        },
-        data: { amountCents: entry.netAmountCents ?? 0 },
-      });
-    }
-
-    // Membership-change guard: the in-place amount update above only re-points
-    // EXISTING PENDING rows — it does NOT create a row for a creator ADDED
-    // between closes, nor flip a creator who became INELIGIBLE (their stale
-    // PENDING row would still fire). Both leave funding-total vs transfers
-    // diverged (over-debit / under-transfer — never a double-pay). Surgically
-    // creating/flipping rows in this path is a deliberate, separately-reviewed
-    // change; for now DETECT the drift and alert so an operator reconciles by
-    // hand before the debit fires (mirrors the past-PENDING branch below).
-    const eligibleIds = new Set(
-      plan.entries.filter((e) => !e.ineligibleReason).map((e) => e.creatorId),
-    );
-    const existingPending = await tx.payoutTransfer.findMany({
-      where: { payCycleId, transferStatus: "PENDING" },
-      select: { userId: true },
+    // Recompute the debit total AND re-assert the funding is STILL an un-debited
+    // PENDING in one guarded write. The updateMany row-locks the funding row for
+    // the rest of this transaction (serialising a concurrent fund job / re-close);
+    // count===0 means it left PENDING or had a PaymentIntent attached between our
+    // read and here — reconciling rows against this plan would then diverge from
+    // the in-flight debit, so we alert and leave the rows alone (past-PENDING
+    // semantics) rather than mutate against a stale total.
+    const claimed = await tx.payCycleFunding.updateMany({
+      where: {
+        id: existing.id,
+        status: "PENDING",
+        stripePaymentIntentId: null,
+      },
+      data: { totalAmountCents: plan.totalFundingAmountCents },
     });
-    const existingPendingIds = new Set(existingPending.map((r) => r.userId));
-    const addedEligible = [...eligibleIds].filter(
-      (id) => !existingPendingIds.has(id),
-    );
-    const droppedFromPending = [...existingPendingIds].filter(
-      (id) => !eligibleIds.has(id),
-    );
-    if (addedEligible.length > 0 || droppedFromPending.length > 0) {
+    if (claimed.count === 0) {
       await recordAlert({
         severity: "ERROR",
         source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
         code: ALERT_CODES.STRIPE_RECONCILIATION_DIVERGENCE,
-        message: `Pay cycle ${payCycleId} re-closed (funding still PENDING) with a CHANGED creator set — ${addedEligible.length} newly-eligible creator(s) have no PENDING transfer row, ${droppedFromPending.length} PENDING transfer(s) are no longer eligible. Funding total was recomputed but transfer rows were not added/cancelled. Reconcile by hand before the debit fires.`,
-        context: {
-          payCycleId,
-          fundingId: existing.id,
-          addedEligibleCreatorIds: addedEligible,
-          droppedPendingCreatorIds: droppedFromPending,
-          recomputedTotalCents: plan.totalFundingAmountCents,
-        },
+        message: `Pay cycle ${payCycleId} re-close raced the funding lifecycle — the funding left PENDING (or a PaymentIntent attached) before its transfer rows could be reconciled. Reconcile by hand.`,
+        context: { payCycleId, fundingId: existing.id },
       });
+      return {
+        payCycleFundingId: existing.id,
+        created: false,
+        pendingTransferCount: existing.transfers.filter(
+          (t) => t.transferStatus === "PENDING",
+        ).length,
+        ineligibleTransferCount: existing.transfers.filter(
+          (t) => t.transferStatus === "INELIGIBLE",
+        ).length,
+        totalFundingAmountCents: existing.totalAmountCents,
+      };
+    }
+
+    // One PayoutTransfer row per (cycle, creator) — @@unique([payCycleId,userId]).
+    // Drive every row to the desired plan state. Only not-yet-advanced rows
+    // (PENDING/INELIGIBLE) are ever mutated; while funding is PENDING nothing has
+    // advanced, but the status guard keeps this correct even if that changes.
+    const existingRows = await tx.payoutTransfer.findMany({
+      where: { payCycleId },
+      select: { id: true, userId: true, transferStatus: true },
+    });
+    const existingByCreator = new Map(existingRows.map((r) => [r.userId, r]));
+    const planCreatorIds = new Set(plan.entries.map((e) => e.creatorId));
+
+    for (const entry of plan.entries) {
+      const desired = entry.ineligibleReason
+        ? {
+            transferStatus: "INELIGIBLE" as const,
+            amountCents: entry.grossAmountCents,
+            failureReason: entry.ineligibleReason,
+          }
+        : {
+            transferStatus: "PENDING" as const,
+            amountCents: entry.netAmountCents ?? 0,
+            failureReason: null,
+          };
+      const row = existingByCreator.get(entry.creatorId);
+      if (!row) {
+        // Creator added (or newly-eligible) since the first close — create the
+        // row with the same deterministic idempotency key the create path uses.
+        await tx.payoutTransfer.create({
+          data: {
+            payCycleFundingId: existing.id,
+            payCycleId,
+            userId: entry.creatorId,
+            amountCents: desired.amountCents,
+            idempotencyKey: transferIdempotencyKey(payCycleId, entry.creatorId),
+            transferStatus: desired.transferStatus,
+            payoutStatus: "UNKNOWN",
+            failureReason: desired.failureReason,
+          },
+        });
+      } else if (
+        row.transferStatus === "PENDING" ||
+        row.transferStatus === "INELIGIBLE"
+      ) {
+        // Re-point an existing not-yet-advanced row: covers an amount change AND
+        // an eligibility flip in either direction (PENDING<->INELIGIBLE).
+        await tx.payoutTransfer.update({
+          where: { id: row.id },
+          data: {
+            transferStatus: desired.transferStatus,
+            amountCents: desired.amountCents,
+            failureReason: desired.failureReason,
+          },
+        });
+      }
+    }
+
+    // A creator dropped from the cycle entirely (no plan entry) but still has a
+    // not-yet-advanced row — cancel it (INELIGIBLE, 0¢) so its now-stale amount
+    // can never transfer. This is what closes the "all dropped → total 0 but a
+    // stale PENDING row still fires" hazard.
+    for (const row of existingRows) {
+      if (planCreatorIds.has(row.userId)) continue;
+      if (
+        row.transferStatus === "PENDING" ||
+        row.transferStatus === "INELIGIBLE"
+      ) {
+        await tx.payoutTransfer.update({
+          where: { id: row.id },
+          data: {
+            transferStatus: "INELIGIBLE",
+            amountCents: 0,
+            failureReason: "Creator no longer in pay cycle",
+          },
+        });
+      }
     }
 
     return {

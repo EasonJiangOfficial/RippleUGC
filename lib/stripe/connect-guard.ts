@@ -10,10 +10,12 @@
  * lane).
  *
  * Keyed PER CREATOR, not per cycle: a cycle can have a `PayCycleFunding` row yet
- * still contain creators who were INELIGIBLE for Connect (no onboarded account,
- * below the minimum) and therefore have NO transfer — those creators can only
- * be paid via the legacy lane, so we must NOT block them. The presence of the
- * creator's own `PayoutTransfer` row is exactly the double-pay condition.
+ * still contain creators who are INELIGIBLE for Connect (no onboarded account,
+ * below the minimum). Those creators carry an `INELIGIBLE` `PayoutTransfer` row
+ * that is NEVER sent to Stripe, so they can only be paid via the legacy lane —
+ * we must NOT block them. We therefore block only when the creator's row exists
+ * AND is not `INELIGIBLE` (i.e. a Stripe transfer is or was in flight for them),
+ * which is exactly the double-pay condition.
  *
  * Fail-safe + flag-independent: when `STRIPE_CONNECT_ENABLED` is off no
  * `PayoutTransfer` rows ever exist, so this returns false for every creator and
@@ -36,8 +38,10 @@ export async function isConnectManagedPayout(
 
   const transfer = await prisma.payoutTransfer.findUnique({
     where: { payCycleId_userId: { payCycleId, userId: creatorId } },
-    select: { id: true },
+    select: { transferStatus: true },
   });
 
-  return transfer !== null;
+  // INELIGIBLE rows are never sent to Stripe — that creator is NOT paid via
+  // Connect, so the legacy lane must stay open for them. Block every other state.
+  return transfer !== null && transfer.transferStatus !== "INELIGIBLE";
 }
