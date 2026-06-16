@@ -33,6 +33,8 @@ const mockPrisma = vi.hoisted(() => ({
   user: {
     findUnique: vi.fn(async () => ({ orgType: "BRAND" })),
   },
+  // Consumed by the Connect double-pay guard (isConnectManagedPayout).
+  payoutTransfer: { findUnique: vi.fn() },
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -111,6 +113,8 @@ describe("POST /api/brand/payments/[id]/payout/paypal", () => {
     mockRequireBrandSession.mockResolvedValue(brandSession);
     mockPrisma.payment.findUnique.mockResolvedValue(basePayment());
     mockPrisma.payment.update.mockResolvedValue({});
+    // Default: creator is NOT Connect-managed (legacy PayPal/Wise path).
+    mockPrisma.payoutTransfer.findUnique.mockResolvedValue(null);
     mockPrisma.paymentTransaction.upsert.mockResolvedValue({});
     mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue({
       creatorId: "creator-1",
@@ -201,6 +205,23 @@ describe("POST /api/brand/payments/[id]/payout/paypal", () => {
     const res = await POST(req(), ctx("pay-1"));
     expect(res.status).toBe(400);
     expect(mockSendPayPalPayout).not.toHaveBeenCalled();
+  });
+
+  it("returns 409 and refuses payout when the pay cycle is Connect-managed (double-pay guard)", async () => {
+    mockPrisma.payment.findUnique.mockResolvedValueOnce(
+      basePayment({ payCycleId: "pc-1" }),
+    );
+    // A PayoutTransfer row for this creator marks them as paid via Stripe Connect.
+    mockPrisma.payoutTransfer.findUnique.mockResolvedValueOnce({ id: "t-1" });
+
+    const res = await POST(req(), ctx("pay-1"));
+
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toMatch(/Stripe Connect/i);
+    // Neither the provider call nor the atomic SENT claim must run.
+    expect(mockSendPayPalPayout).not.toHaveBeenCalled();
+    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
   });
 
   it("returns 400 when creator has no CreatorPayoutInfo", async () => {

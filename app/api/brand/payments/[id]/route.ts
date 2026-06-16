@@ -7,6 +7,7 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { toNum } from "@/lib/money";
 import { blockIfCommunityOrg } from "@/lib/community";
+import { isConnectManagedPayout } from "@/lib/stripe/connect-guard";
 
 const PAYMENT_STATUSES = [
   "PENDING",
@@ -66,7 +67,12 @@ export async function PATCH(
 
   const existing = await prisma.payment.findUnique({
     where: { id },
-    select: { brandId: true, status: true },
+    select: {
+      brandId: true,
+      status: true,
+      payCycleId: true,
+      creatorId: true,
+    },
   });
 
   if (!existing || existing.brandId !== userId!) {
@@ -77,6 +83,23 @@ export async function PATCH(
   }
 
   const { status, referenceId } = parsed.data;
+
+  // A Connect-managed payout (this creator has a Stripe PayoutTransfer for the
+  // cycle) must not be manually flipped to a paid/approve state via the legacy
+  // lane — it would corrupt the audit trail and misrepresent how the creator
+  // was paid. PENDING/FAILED recovery transitions stay allowed.
+  if (
+    (status === "SENT" || status === "CONFIRMED" || status === "APPROVED") &&
+    (await isConnectManagedPayout(existing.payCycleId, existing.creatorId))
+  ) {
+    return NextResponse.json(
+      {
+        error:
+          "This pay cycle is paid out via Stripe Connect — manual status changes are disabled for it.",
+      },
+      { status: 409 },
+    );
+  }
 
   const data: Record<string, unknown> = { status };
   if (referenceId !== undefined) data.referenceId = referenceId;
