@@ -4,7 +4,18 @@ import { prisma } from "@/lib/prisma";
 
 export type StripeEventLedgerInsertResult =
   | { inserted: true }
-  | { inserted: false; duplicate: true };
+  // M4: on a duplicate we surface whether the PRIOR attempt actually finished
+  // (processedAt != null). The webhook only short-circuits a redelivery when
+  // the prior attempt SUCCEEDED — a row whose processedAt is still null means
+  // the previous handler failed transiently and MUST be re-dispatched (mirrors
+  // the billing lane's `ledger?.succeeded` gate). `succeeded` is the boolean
+  // form of that check, kept for call-site readability.
+  | {
+      inserted: false;
+      duplicate: true;
+      processedAt: Date | null;
+      succeeded: boolean;
+    };
 
 function isUniqueConstraintError(err: unknown): boolean {
   return (
@@ -30,7 +41,19 @@ export async function insertStripeEventLedger(
     return { inserted: true };
   } catch (err) {
     if (isUniqueConstraintError(err)) {
-      return { inserted: false, duplicate: true };
+      // The row already exists. Read its processedAt so the caller can decide
+      // whether the prior attempt succeeded (skip) or failed (re-dispatch).
+      const prior = await prisma.stripeEventLedger.findUnique({
+        where: { stripeEventId: event.id },
+        select: { processedAt: true },
+      });
+      const processedAt = prior?.processedAt ?? null;
+      return {
+        inserted: false,
+        duplicate: true,
+        processedAt,
+        succeeded: processedAt != null,
+      };
     }
     throw err;
   }

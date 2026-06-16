@@ -139,4 +139,51 @@ describe("Stripe Connect brand funding helpers", () => {
       }),
     );
   });
+
+  it("M1: rejects a SetupIntent whose metadata.brandId is absent (no longer passes)", async () => {
+    // The old guard (`metadata?.brandId && …`) let a SetupIntent with NO brandId
+    // through. M1 requires an explicit match.
+    mockBrandFundingFindUnique.mockResolvedValue({ stripeCustomerId: "cus_brand" });
+    mockStripe.setupIntents.retrieve.mockResolvedValue({
+      id: "seti_1",
+      status: "succeeded",
+      customer: "cus_brand",
+      payment_method: { id: "pm_bank", type: "us_bank_account" },
+      mandate: { id: "mandate_1" },
+      metadata: {},
+    });
+
+    await expect(
+      confirmBrandFundingSetupIntent({
+        brandId: "brand-1",
+        setupIntentId: "seti_1",
+        mandateAcceptedIp: "203.0.113.10",
+      }),
+    ).rejects.toThrow(/does not belong to this brand/);
+    expect(mockBrandFundingUpsert).not.toHaveBeenCalled();
+  });
+
+  it("M1: rejects a SetupIntent attached to a foreign Stripe customer", async () => {
+    // metadata names this brand, but the SetupIntent is bound to someone else's
+    // customer — the customer-ownership pin must block saving a foreign bank
+    // account against this brand's funding source.
+    mockBrandFundingFindUnique.mockResolvedValue({ stripeCustomerId: "cus_brand" });
+    mockStripe.setupIntents.retrieve.mockResolvedValue({
+      id: "seti_1",
+      status: "succeeded",
+      customer: "cus_attacker",
+      payment_method: { id: "pm_bank", type: "us_bank_account" },
+      mandate: { id: "mandate_1" },
+      metadata: { brandId: "brand-1" },
+    });
+
+    await expect(
+      confirmBrandFundingSetupIntent({
+        brandId: "brand-1",
+        setupIntentId: "seti_1",
+        mandateAcceptedIp: "203.0.113.10",
+      }),
+    ).rejects.toThrow(/customer does not belong to this brand/);
+    expect(mockBrandFundingUpsert).not.toHaveBeenCalled();
+  });
 });

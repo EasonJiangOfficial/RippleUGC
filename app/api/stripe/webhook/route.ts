@@ -609,7 +609,12 @@ export async function POST(req: NextRequest) {
   if (isConnectEvent) {
     try {
       const connectLedger = await insertStripeEventLedger(event);
-      if (!connectLedger.inserted) {
+      // M4: a duplicate ledger row only short-circuits when the PRIOR attempt
+      // actually SUCCEEDED (processedAt set). If the row exists but was never
+      // marked processed, the previous handler failed transiently (DB blip →
+      // 500 → Stripe retry) — re-dispatch instead of acking a never-applied
+      // Connect event. Mirrors the billing lane's `ledger?.succeeded` gate.
+      if (!connectLedger.inserted && connectLedger.succeeded) {
         return NextResponse.json({ ok: true, alreadyProcessed: true });
       }
     } catch (err) {

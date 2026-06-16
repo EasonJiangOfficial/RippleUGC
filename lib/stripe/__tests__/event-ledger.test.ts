@@ -2,12 +2,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockLedgerCreate = vi.fn();
 const mockLedgerUpdate = vi.fn();
+const mockLedgerFindUnique = vi.fn();
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     stripeEventLedger: {
       create: (...args: unknown[]) => mockLedgerCreate(...args),
       update: (...args: unknown[]) => mockLedgerUpdate(...args),
+      findUnique: (...args: unknown[]) => mockLedgerFindUnique(...args),
     },
   },
 }));
@@ -45,14 +47,40 @@ describe("StripeEventLedger helper", () => {
     );
   });
 
-  it("detects a replay insert and returns gracefully", async () => {
+  it("detects a replay of an ALREADY-PROCESSED event (succeeded → short-circuit)", async () => {
+    const processedAt = new Date("2026-06-16T00:00:00.000Z");
     mockLedgerCreate.mockRejectedValue(
       Object.assign(new Error("duplicate"), { code: "P2002" }),
     );
+    mockLedgerFindUnique.mockResolvedValue({ processedAt });
 
     await expect(insertStripeEventLedger(event)).resolves.toEqual({
       inserted: false,
       duplicate: true,
+      processedAt,
+      succeeded: true,
+    });
+    expect(mockLedgerFindUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { stripeEventId: "evt_ledger_1" },
+        select: { processedAt: true },
+      }),
+    );
+  });
+
+  it("detects a replay of an UNPROCESSED event (transient failure → re-dispatch)", async () => {
+    // A row exists but processedAt is null: the prior attempt failed before
+    // marking processed, so the caller must re-run the handler, not skip it.
+    mockLedgerCreate.mockRejectedValue(
+      Object.assign(new Error("duplicate"), { code: "P2002" }),
+    );
+    mockLedgerFindUnique.mockResolvedValue({ processedAt: null });
+
+    await expect(insertStripeEventLedger(event)).resolves.toEqual({
+      inserted: false,
+      duplicate: true,
+      processedAt: null,
+      succeeded: false,
     });
   });
 

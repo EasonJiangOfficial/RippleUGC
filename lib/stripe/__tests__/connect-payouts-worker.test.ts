@@ -29,7 +29,7 @@ const mockPrisma = vi.hoisted(() => ({
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
 const mockStripe = vi.hoisted(() => ({
-  paymentIntents: { create: vi.fn(), retrieve: vi.fn() },
+  paymentIntents: { create: vi.fn(), retrieve: vi.fn(), search: vi.fn() },
   charges: { retrieve: vi.fn() },
   balanceTransactions: { retrieve: vi.fn() },
 }));
@@ -54,6 +54,11 @@ vi.mock("@/lib/queue", () => ({
   },
 }));
 
+const mockRecordAlert = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/alerts/record", () => ({
+  recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
+}));
+
 import {
   handleConnectedAccountPayoutEvent,
   prepareStripeConnectPayoutsForCycle,
@@ -63,6 +68,17 @@ import {
 } from "@/lib/stripe/connect-payouts-worker";
 
 const dec = (value: string) => new Prisma.Decimal(value);
+
+// runStripeConnectFundingReconciliation now runs an M2 orphan-backfill pre-pass
+// (`payCycleFunding.findMany` where status=PAYMENT_PROCESSING + stripePaymentIntentId=null)
+// BEFORE the main settle-wait scan (`stripePaymentIntentId: { not: null }`). The
+// fixtures here have no orphans, so the pre-pass must resolve to [] — otherwise
+// the where-blind mock would feed PAYMENT_SUCCEEDED rows (which lack payCycleId)
+// into the orphan path. This helper keys off the orphan query's null filter.
+const reconcilerFindMany =
+  (mainRows: unknown[]) =>
+  async (args: { where?: { stripePaymentIntentId?: unknown } }) =>
+    args?.where?.stripePaymentIntentId === null ? [] : mainRows;
 
 describe("Stripe Connect payout worker helpers", () => {
   beforeEach(() => {
@@ -168,6 +184,103 @@ describe("Stripe Connect payout worker helpers", () => {
     );
   });
 
+  it("M3: re-close with PENDING funding recomputes the total + pending transfer amounts", async () => {
+    // First close created funding for $100. Before the debit fired, the brand
+    // bumped the creator's pay to $150 and re-closed. The PENDING funding must
+    // be recomputed in place so the upcoming ACH debit + transfer match $150,
+    // not the stale $100.
+    mockPrisma.payCycleFunding.findUnique.mockResolvedValue({
+      id: "funding-1",
+      status: "PENDING",
+      totalAmountCents: 10_000,
+      transfers: [{ transferStatus: "PENDING" }],
+    });
+    mockPrisma.payCycle.findUnique.mockResolvedValue({
+      id: "cycle-1",
+      brandId: "brand-1",
+      entries: [{ creatorId: "creator-ready", totalPay: dec("150.00") }],
+    });
+    mockPrisma.connectedPayoutAccount.findMany.mockResolvedValue([
+      { userId: "creator-ready" },
+    ]);
+
+    const result = await prepareStripeConnectPayoutsForCycle("cycle-1");
+
+    expect(result).toEqual(
+      expect.objectContaining({
+        payCycleFundingId: "funding-1",
+        created: false,
+        pendingTransferCount: 1,
+        totalFundingAmountCents: 15_000,
+      }),
+    );
+    // Never re-creates rows on a re-close.
+    expect(mockPrisma.payCycleFunding.create).not.toHaveBeenCalled();
+    expect(mockPrisma.payoutTransfer.createMany).not.toHaveBeenCalled();
+    // Funding total updated only while still PENDING.
+    expect(mockPrisma.payCycleFunding.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "funding-1", status: "PENDING" },
+        data: { totalAmountCents: 15_000 },
+      }),
+    );
+    // The PENDING transfer is re-pointed at the fresh net amount ($150 less the
+    // 0.8% ACH fee allocated to the single creator).
+    expect(mockPrisma.payoutTransfer.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          payCycleId: "cycle-1",
+          userId: "creator-ready",
+          transferStatus: "PENDING",
+        },
+        data: { amountCents: 14_880 },
+      }),
+    );
+  });
+
+  it("M3: re-close past PENDING records a divergence alert and leaves the debit alone", async () => {
+    // The debit already fired (PAYMENT_PROCESSING). We must NOT silently pay a
+    // stale amount, but also can't rewrite an in-flight debit — alert instead.
+    mockPrisma.payCycleFunding.findUnique.mockResolvedValue({
+      id: "funding-1",
+      status: "PAYMENT_PROCESSING",
+      totalAmountCents: 10_000,
+      transfers: [{ transferStatus: "PENDING" }],
+    });
+    mockPrisma.payCycle.findUnique.mockResolvedValue({
+      id: "cycle-1",
+      brandId: "brand-1",
+      entries: [{ creatorId: "creator-ready", totalPay: dec("150.00") }],
+    });
+    mockPrisma.connectedPayoutAccount.findMany.mockResolvedValue([
+      { userId: "creator-ready" },
+    ]);
+
+    const result = await prepareStripeConnectPayoutsForCycle("cycle-1");
+
+    expect(result).toEqual(
+      expect.objectContaining({
+        payCycleFundingId: "funding-1",
+        created: false,
+        totalFundingAmountCents: 10_000,
+      }),
+    );
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: "STRIPE_RECONCILIATION_DIVERGENCE",
+        context: expect.objectContaining({
+          payCycleId: "cycle-1",
+          debitedTotalCents: 10_000,
+          recomputedTotalCents: 15_000,
+        }),
+      }),
+    );
+    // A past-PENDING re-close must not rewrite the in-flight debit total.
+    expect(mockPrisma.payCycleFunding.updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({ data: { totalAmountCents: 15_000 } }),
+    );
+  });
+
   it("fund job creates the ACH PaymentIntent with the row idempotency key", async () => {
     mockPrisma.payCycleFunding.findFirst.mockResolvedValue({
       id: "funding-1",
@@ -218,13 +331,15 @@ describe("Stripe Connect payout worker helpers", () => {
   });
 
   it("settle-wait reconciliation does not advance until the balance transaction is available", async () => {
-    mockPrisma.payCycleFunding.findMany.mockResolvedValue([
-      {
-        id: "funding-1",
-        stripePaymentIntentId: "pi_1",
-        status: "PAYMENT_SUCCEEDED",
-      },
-    ]);
+    mockPrisma.payCycleFunding.findMany.mockImplementation(
+      reconcilerFindMany([
+        {
+          id: "funding-1",
+          stripePaymentIntentId: "pi_1",
+          status: "PAYMENT_SUCCEEDED",
+        },
+      ]),
+    );
     mockStripe.paymentIntents.retrieve.mockResolvedValue({
       id: "pi_1",
       status: "succeeded",
@@ -244,13 +359,15 @@ describe("Stripe Connect payout worker helpers", () => {
   });
 
   it("settle-wait reconciliation advances PAYMENT_SUCCEEDED to FUNDS_AVAILABLE when available", async () => {
-    mockPrisma.payCycleFunding.findMany.mockResolvedValue([
-      {
-        id: "funding-1",
-        stripePaymentIntentId: "pi_1",
-        status: "PAYMENT_SUCCEEDED",
-      },
-    ]);
+    mockPrisma.payCycleFunding.findMany.mockImplementation(
+      reconcilerFindMany([
+        {
+          id: "funding-1",
+          stripePaymentIntentId: "pi_1",
+          status: "PAYMENT_SUCCEEDED",
+        },
+      ]),
+    );
     mockStripe.paymentIntents.retrieve.mockResolvedValue({
       id: "pi_1",
       status: "succeeded",
@@ -275,6 +392,44 @@ describe("Stripe Connect payout worker helpers", () => {
         },
       }),
     );
+  });
+
+  it("M2: reconciler backfills an orphaned PAYMENT_PROCESSING row with a null PaymentIntent id", async () => {
+    // A crash between paymentIntents.create and writing stripePaymentIntentId
+    // leaves the row PAYMENT_PROCESSING with a null PI id — invisible to both
+    // the fund job and the main reconciler scan. The backfill pre-pass finds the
+    // PI via metadata search and attaches it so the row re-enters reconciliation.
+    mockPrisma.payCycleFunding.findMany.mockImplementation(
+      async (args: { where?: { stripePaymentIntentId?: unknown } }) =>
+        args?.where?.stripePaymentIntentId === null
+          ? [{ id: "funding-orphan", payCycleId: "cycle-1" }]
+          : [],
+    );
+    mockStripe.paymentIntents.search.mockResolvedValue({
+      data: [{ id: "pi_found", created: 100 }],
+    });
+
+    const result = await runStripeConnectFundingReconciliation();
+
+    expect(mockStripe.paymentIntents.search).toHaveBeenCalledWith(
+      expect.objectContaining({
+        query: expect.stringContaining("cycle-1"),
+      }),
+    );
+    // The PI id is attached only while the row is STILL the orphan we read
+    // (status PAYMENT_PROCESSING + null id), so a concurrent webhook can't be
+    // clobbered.
+    expect(mockPrisma.payCycleFunding.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id: "funding-orphan",
+          status: "PAYMENT_PROCESSING",
+          stripePaymentIntentId: null,
+        },
+        data: { stripePaymentIntentId: "pi_found" },
+      }),
+    );
+    expect(result.updated).toBeGreaterThanOrEqual(1);
   });
 
   it("transfer job only processes rows whose funding is already FUNDS_AVAILABLE", async () => {
