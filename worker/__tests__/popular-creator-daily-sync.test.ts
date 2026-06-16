@@ -51,8 +51,13 @@ const prismaMock = vi.hoisted(() => ({
     update: vi.fn(),
   },
   publicCreatorVideo: {
+    count: vi.fn(),
     findMany: vi.fn(),
     upsert: vi.fn(),
+    updateMany: vi.fn(),
+  },
+  scheduledPost: {
+    findMany: vi.fn(),
   },
 }));
 
@@ -152,6 +157,18 @@ beforeEach(() => {
     }),
   );
   prismaMock.publicCreator.update.mockResolvedValue({ id: "c1" });
+  // Default: treat creators as ALREADY-INGESTED (subsequent sync) so the
+  // existing overlap-window assertions hold. The initial-full-backfill tests
+  // override this to 0. The age-out helper's queries default to "nothing
+  // stale / nothing referenced" so they're inert unless a test drives them.
+  prismaMock.publicCreatorVideo.count.mockResolvedValue(5);
+  prismaMock.publicCreatorVideo.updateMany.mockResolvedValue({ count: 0 });
+  prismaMock.scheduledPost.findMany.mockResolvedValue([]);
+  // Default `findMany` → [] so calls a test didn't explicitly queue (e.g. the
+  // age-out's stale-row lookup, which runs AFTER the new-vs-existing classifier
+  // lookup) return an empty result instead of `undefined`. `mockResolvedValueOnce`
+  // queues still take precedence, so the classifier lookups keep their fixtures.
+  prismaMock.publicCreatorVideo.findMany.mockResolvedValue([]);
   // Default: faithful stand-in for the real bounded batch — skip null +
   // already-durable items (returned unchanged, no "download"), and mirror
   // everything else into a durable media.rippleugc.com URL keyed by its
@@ -201,6 +218,15 @@ describe("computeSyncCursor", () => {
     const cursor = computeSyncCursor(lastScraped, now, 7, 90);
     const floor = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000).getTime();
     expect(cursor.getTime()).toBe(floor);
+  });
+
+  it("returns the epoch-0 floor (full backfill) when isInitial is true", () => {
+    const now = new Date("2026-05-25T00:00:00Z");
+    // Even with a recent lastScrapedAt and a tight 7-day floor, an INITIAL
+    // sync ignores both and pulls the whole history (cursor = epoch 0).
+    const lastScraped = new Date("2026-05-24T00:00:00Z");
+    const cursor = computeSyncCursor(lastScraped, now, 7, 7, true);
+    expect(cursor.getTime()).toBe(0);
   });
 });
 
@@ -417,6 +443,150 @@ describe("syncCreator", () => {
     expect(igWebScrapeMock).toHaveBeenCalledWith("alice", 20);
     expect(result.error).toBeUndefined();
     expect(result.newVideoCount).toBe(1);
+  });
+});
+
+// ─── Initial (full backfill) vs subsequent (7-day window) ──────────────────
+// The FIRST sync of a creator (no PublicCreatorVideo rows yet) pulls the whole
+// available history; every subsequent sync uses the 7-day window. Detection is
+// by `publicCreatorVideo.count`, NOT lastScrapedAt.
+
+describe("syncCreator — initial vs subsequent window", () => {
+  it("INITIAL sync (no stored rows) pulls FULL history — keeps even ancient videos", async () => {
+    // lastScrapedAt is null AND count is 0 → initial full backfill. A
+    // 2-years-old video must NOT be filtered out (epoch-0 cursor).
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
+      creator({ id: "c1", lastScrapedAt: null }),
+    );
+    prismaMock.publicCreatorVideo.count.mockResolvedValueOnce(0);
+    const ancient = new Date(Date.now() - 730 * 24 * 60 * 60 * 1000); // 2y ago
+    igScrapeMock.mockResolvedValueOnce([
+      video("recent", { postedAt: new Date(Date.now() - 60 * 60 * 1000) }),
+      video("ancient", { postedAt: ancient }),
+    ]);
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([]);
+
+    const result = await syncCreator("c1");
+
+    expect(result.initialSync).toBe(true);
+    // BOTH videos upserted — no lookback floor on the first backfill.
+    expect(result.newVideoCount).toBe(2);
+    expect(prismaMock.publicCreatorVideo.upsert).toHaveBeenCalledTimes(2);
+    // Initial sync does NOT age out (nothing to retire yet).
+    expect(result.retiredVideoCount).toBe(0);
+    expect(prismaMock.publicCreatorVideo.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("SUBSEQUENT sync (rows already exist) applies the 7-day window — drops a 30-day-old video", async () => {
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
+      creator({ id: "c1", lastScrapedAt: new Date(Date.now() - 24 * 60 * 60 * 1000) }),
+    );
+    prismaMock.publicCreatorVideo.count.mockResolvedValueOnce(12); // already ingested
+    igScrapeMock.mockResolvedValueOnce([
+      video("recent", { postedAt: new Date(Date.now() - 60 * 60 * 1000) }),
+      video("old", { postedAt: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) }),
+    ]);
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([]);
+
+    const result = await syncCreator("c1");
+
+    expect(result.initialSync).toBe(false);
+    // Only the recent video survives the 7-day window.
+    expect(result.newVideoCount).toBe(1);
+    expect(prismaMock.publicCreatorVideo.upsert).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ─── Safe age-out (soft-retire, referenced rows preserved) ─────────────────
+
+describe("retireStaleVideos — safe age-out", () => {
+  it("soft-retires stale rows via updateMany (NEVER delete) and skips referenced rows", async () => {
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
+      creator({ id: "c1", lastScrapedAt: new Date(Date.now() - 24 * 60 * 60 * 1000) }),
+    );
+    prismaMock.publicCreatorVideo.count.mockResolvedValueOnce(10); // subsequent
+    igScrapeMock.mockResolvedValueOnce([video("recent")]);
+    // 1st findMany = new-vs-existing classifier (none exist).
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([]);
+    // 2nd findMany = age-out stale-row lookup: three rows older than 7d.
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([
+      { id: "stale-1" },
+      { id: "stale-ref" }, // referenced by a ScheduledPost → must be preserved
+      { id: "stale-3" },
+    ]);
+    // One of the stale rows IS referenced by a planner post.
+    prismaMock.scheduledPost.findMany.mockResolvedValueOnce([
+      { referenceVideoId: "stale-ref" },
+    ]);
+    prismaMock.publicCreatorVideo.updateMany.mockResolvedValueOnce({ count: 2 });
+
+    const result = await syncCreator("c1");
+
+    expect(result.retiredVideoCount).toBe(2);
+    // The referenced-row guard query was scoped to PUBLIC_CREATOR_VIDEO + the
+    // stale ids.
+    expect(prismaMock.scheduledPost.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          referenceVideoType: "PUBLIC_CREATOR_VIDEO",
+          referenceVideoId: { in: ["stale-1", "stale-ref", "stale-3"] },
+        }),
+      }),
+    );
+    // updateMany retires ONLY the two non-referenced rows — stale-ref omitted.
+    expect(prismaMock.publicCreatorVideo.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: { in: ["stale-1", "stale-3"] } },
+        data: expect.objectContaining({ retiredAt: expect.any(Date) }),
+      }),
+    );
+    // Soft-retire only — there is no delete path anywhere in the sync.
+    expect(
+      (prismaMock.publicCreatorVideo as Record<string, unknown>).delete,
+    ).toBeUndefined();
+    expect(
+      (prismaMock.publicCreatorVideo as Record<string, unknown>).deleteMany,
+    ).toBeUndefined();
+  });
+
+  it("retires NOTHING when EVERY stale row is referenced (no destructive fallback)", async () => {
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
+      creator({ id: "c1", lastScrapedAt: new Date(Date.now() - 24 * 60 * 60 * 1000) }),
+    );
+    prismaMock.publicCreatorVideo.count.mockResolvedValueOnce(10);
+    igScrapeMock.mockResolvedValueOnce([video("recent")]);
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([]); // classifier
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([
+      { id: "ref-1" },
+      { id: "ref-2" },
+    ]);
+    prismaMock.scheduledPost.findMany.mockResolvedValueOnce([
+      { referenceVideoId: "ref-1" },
+      { referenceVideoId: "ref-2" },
+    ]);
+
+    const result = await syncCreator("c1");
+
+    expect(result.retiredVideoCount).toBe(0);
+    // All stale rows referenced → updateMany is never called (nothing to retire).
+    expect(prismaMock.publicCreatorVideo.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("clears a stale retiredAt marker when a recent video is re-scraped (rejoins refresh set)", async () => {
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
+      creator({ id: "c1", lastScrapedAt: new Date(Date.now() - 24 * 60 * 60 * 1000) }),
+    );
+    prismaMock.publicCreatorVideo.count.mockResolvedValueOnce(10);
+    igScrapeMock.mockResolvedValueOnce([video("v1")]);
+    // v1 already exists → update branch.
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([
+      { platformVideoId: "v1" },
+    ]);
+
+    await syncCreator("c1");
+
+    const upsertArg = prismaMock.publicCreatorVideo.upsert.mock.calls[0][0];
+    expect(upsertArg.update.retiredAt).toBeNull();
   });
 });
 

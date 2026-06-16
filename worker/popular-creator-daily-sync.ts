@@ -1,12 +1,17 @@
 /**
  * Popular-creator daily sync worker — research-agent overhaul follow-up.
  *
- * A BullMQ repeatable job ticks every 24 hours, walks every PublicCreator
- * flagged isPopular = true, and runs an incremental scrape via
- * {@link syncCreator}. Newly-inserted PublicCreatorVideo ids are pushed
- * into popularCreatorEnrichQueue so they get transcribed + embedded the
- * same day instead of waiting for the enrich worker's 15-minute tick to
+ * A BullMQ repeatable job ticks every ~3 days (was 24h — see SYNC_INTERVAL_MS),
+ * walks every PublicCreator flagged isPopular = true, and runs an incremental
+ * scrape via {@link syncCreator}. Newly-inserted PublicCreatorVideo ids are
+ * pushed into popularCreatorEnrichQueue so they get transcribed + embedded
+ * promptly instead of waiting for the enrich worker's 15-minute tick to
  * discover them.
+ *
+ * The first sync of a creator is a FULL backfill; every sync after that uses
+ * a 7-day window and soft-retires older rows so the metric-refresh worker
+ * re-polls far fewer videos — keeping the bulk-tier looter2 burn well under
+ * the daily budget so user-triggered scrapes always have headroom.
  *
  * Why this exists separately from scrapeQueue:
  *   - scrapeQueue's refreshPublicCreator runs the full IG fallback chain
@@ -41,13 +46,27 @@ import { Looter2BudgetExhaustedError } from "@/lib/scrape/looter2-budget";
 import { upsertEnrichmentBatch } from "@/lib/inspiration/enrichment-batch-run";
 import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
 
-/** How often the repeatable sync job ticks (default daily). */
+/**
+ * How often the repeatable sync job ticks. Default every 3 days (was daily):
+ * after the initial full backfill, subsequent syncs only re-scrape the last
+ * 7 days, so a daily cadence was over-polling. A ~3-day cadence still keeps
+ * recent-video metadata fresh well inside the 7-day retention window while
+ * cutting the bulk-tier looter2 burn so user-triggered "interactive" scrapes
+ * always have headroom. Env-overridable via POPULAR_CREATOR_SYNC_INTERVAL_MS.
+ */
 const SYNC_INTERVAL_MS =
-  Number(process.env.POPULAR_CREATOR_SYNC_INTERVAL_MS) || 24 * 60 * 60 * 1000;
+  Number(process.env.POPULAR_CREATOR_SYNC_INTERVAL_MS) ||
+  3 * 24 * 60 * 60 * 1000;
 /** Cap on videos pulled per creator per tick — bounds API spend. */
 const PER_CREATOR_VIDEO_LIMIT = 20;
-/** Re-scrape this many days of recent videos to catch view-count drift. */
-const OVERLAP_DAYS = 14;
+/**
+ * Re-scrape this many days of recent videos to catch view-count drift. Tracks
+ * the 7-day retention window: subsequent syncs only keep the last 7 days
+ * active, so re-scraping a wider overlap would just re-touch rows the age-out
+ * is about to retire. (The INITIAL sync of a creator ignores this and pulls
+ * the full history — see lib/popular-creator-sync.ts::syncCreator.)
+ */
+const OVERLAP_DAYS = 7;
 /** Spacing between per-creator scrapes — avoids platform rate limits. */
 const PER_CREATOR_DELAY_MS = 2000;
 /** Hard kill switch — set to "false" to disable the daily run entirely. */
@@ -63,6 +82,8 @@ async function runDailySync(
   creatorsSynced: number;
   newVideos: number;
   updatedVideos: number;
+  /** Rows soft-retired by the 7-day age-out across all creators this tick. */
+  retiredVideos: number;
   errors: number;
   /** Creators NOT attempted because the looter2 daily budget ran out. */
   deferred: number;
@@ -75,6 +96,7 @@ async function runDailySync(
       creatorsSynced: 0,
       newVideos: 0,
       updatedVideos: 0,
+      retiredVideos: 0,
       errors: 0,
       deferred: 0,
     };
@@ -101,6 +123,7 @@ async function runDailySync(
       creatorsSynced: 0,
       newVideos: 0,
       updatedVideos: 0,
+      retiredVideos: 0,
       errors: 0,
       deferred: 0,
     };
@@ -109,6 +132,7 @@ async function runDailySync(
   let creatorsSynced = 0;
   let newVideos = 0;
   let updatedVideos = 0;
+  let retiredVideos = 0;
   let errors = 0;
   let deferred = 0;
   const newVideoIds: string[] = [];
@@ -137,9 +161,12 @@ async function runDailySync(
         creatorsSynced++;
         newVideos += result.newVideoCount;
         updatedVideos += result.updatedVideoCount;
+        retiredVideos += result.retiredVideoCount;
         newVideoIds.push(...result.newVideoIds);
         console.log(
-          `[popular-creator-daily-sync] @${creator.username} (${creator.platform}): new=${result.newVideoCount} updated=${result.updatedVideoCount}`,
+          `[popular-creator-daily-sync] @${creator.username} (${creator.platform}): ` +
+            `${result.initialSync ? "INITIAL full backfill " : ""}new=${result.newVideoCount} ` +
+            `updated=${result.updatedVideoCount} retired=${result.retiredVideoCount}`,
         );
       }
     } catch (err) {
@@ -218,10 +245,17 @@ async function runDailySync(
   }
 
   console.log(
-    `[popular-creator-daily-sync] tick=${new Date().toISOString()} creators_synced=${creatorsSynced} new_videos=${newVideos} updated_videos=${updatedVideos} errors=${errors} deferred=${deferred}`,
+    `[popular-creator-daily-sync] tick=${new Date().toISOString()} creators_synced=${creatorsSynced} new_videos=${newVideos} updated_videos=${updatedVideos} retired_videos=${retiredVideos} errors=${errors} deferred=${deferred}`,
   );
 
-  return { creatorsSynced, newVideos, updatedVideos, errors, deferred };
+  return {
+    creatorsSynced,
+    newVideos,
+    updatedVideos,
+    retiredVideos,
+    errors,
+    deferred,
+  };
 }
 
 const popularCreatorDailySyncWorker = new Worker<PopularCreatorDailySyncJobData>(

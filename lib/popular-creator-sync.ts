@@ -13,17 +13,33 @@
  * Design notes
  * ────────────
  * Scrape backends (instagram-looter2 for IG, yt-dlp/RapidAPI fallback for
- * TikTok) return up to PER_CREATOR_VIDEO_LIMIT videos newest-first. We then
- * filter by `postedAt >= cursor`, where:
+ * TikTok) return up to PER_CREATOR_VIDEO_LIMIT videos newest-first.
  *
- *   cursor = max(creator.lastScrapedAt - overlapDays, now - 90 days)
+ * INITIAL vs SUBSEQUENT sync (looter2-budget reduction)
+ * ─────────────────────────────────────────────────────
+ * The FIRST sync of a creator (no PublicCreatorVideo rows yet) is a FULL
+ * backfill — cursor = epoch 0, pull the entire available history (still
+ * bounded by the per-page video limit). EVERY sync after that uses a 7-day
+ * window and ALSO ages out previously-tracked videos older than 7 days via a
+ * soft-retire marker (`retiredAt`). Because the tiered metric-refresh worker
+ * filters `retiredAt IS NULL`, retention keeps the day-to-day refresh set tiny
+ * — that's what stops the bulk-tier looter2 burn from maxing out the daily
+ * budget and starving user-triggered "interactive" scrapes.
  *
- * The 14-day overlap re-fetches the last two weeks of videos every run —
- * that's what catches view-count drift on recent posts without needing a
- * separate metric scrape. (Free quota-wise: the scrape always fetches the
- * newest page regardless; the cursor only widens which rows get updated.) The 90-day floor keeps a never-scraped creator's first
- * sync from pulling years of history (still capped by the per-page video
- * limit, but this is a defense-in-depth).
+ * Subsequent-sync cursor:
+ *
+ *   cursor = max(creator.lastScrapedAt - overlapDays, now - 7 days)
+ *
+ * The overlap re-fetches recent videos every run — that's what catches
+ * view-count drift on recent posts without needing a separate metric scrape.
+ * (Free quota-wise: the scrape always fetches the newest page regardless; the
+ * cursor only widens which rows get updated.)
+ *
+ * Age-out SAFETY: `retiredAt` is a soft marker, never a delete — a row a user
+ * references from the planner (ScheduledPost.referenceVideoId of type
+ * PUBLIC_CREATOR_VIDEO) keeps all its data, and such referenced rows are
+ * additionally excluded from the retire set so they stay in the refresh loop.
+ * See {@link retireStaleVideos}.
  *
  * Idempotency: every upsert uses the (creatorId, platformVideoId) unique
  * constraint. Re-running the same sync produces 0 new rows on the second
@@ -161,7 +177,15 @@ export interface SyncCreatorOptions {
   overlapDays?: number;
   /** Max videos to pull per creator (default 20). */
   videoLimit?: number;
-  /** Floor on how far back the first-time sync looks (default 90 days). */
+  /**
+   * Floor on how far back a SUBSEQUENT sync looks (default 7 days).
+   *
+   * Note: the FIRST sync of a creator (no existing PublicCreatorVideo rows)
+   * is a FULL backfill and ignores this floor entirely — it pulls the
+   * creator's whole available history (still bounded by `videoLimit`). This
+   * floor only narrows the window once a creator already has rows, so the
+   * day-to-day metric-refresh set stays small. See {@link syncCreator}.
+   */
   maxLookbackDays?: number;
 }
 
@@ -175,6 +199,13 @@ export interface SyncCreatorResult {
   updatedVideoCount: number;
   /** IDs of the brand-new rows — the caller enqueues these for enrichment. */
   newVideoIds: string[];
+  /** True when this was the creator's FIRST sync (full-history backfill). */
+  initialSync: boolean;
+  /**
+   * Rows soft-retired by the age-out this run (subsequent syncs only). These
+   * drop out of the metric-refresh set, shrinking the daily looter2 burn.
+   */
+  retiredVideoCount: number;
   /** Scrape error message (set on creator.scrapeError). undefined on success. */
   error?: string;
   /** True when the creator was skipped (not popular, YouTube, etc.). */
@@ -183,14 +214,37 @@ export interface SyncCreatorResult {
   skipReason?: string;
 }
 
-const DEFAULT_OVERLAP_DAYS = 14;
+const DEFAULT_OVERLAP_DAYS = 7;
 const DEFAULT_VIDEO_LIMIT = 20;
-const DEFAULT_MAX_LOOKBACK_DAYS = 90;
+/**
+ * Floor on how far back a SUBSEQUENT (non-initial) sync looks. 7 days — the
+ * retention window. After the initial full backfill we keep only the last 7
+ * days of videos active, so subsequent syncs only need to re-scrape that
+ * window AND the metric-refresh job re-polls far fewer rows (see RETENTION
+ * age-out below). The INITIAL sync ignores this floor entirely (full history).
+ */
+const DEFAULT_MAX_LOOKBACK_DAYS = 7;
+
+/**
+ * Retention window for the soft-retire age-out: after the initial backfill,
+ * PublicCreatorVideo rows posted older than this are stamped `retiredAt` so
+ * the metric-refresh worker stops re-polling them. Tracks the subsequent-sync
+ * lookback so the active set and the scrape window stay aligned.
+ */
+const RETENTION_DAYS = 7;
+
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 /**
  * Compute the cursor-date we filter scraped videos against.
  *
  *   cursor = max(lastScrapedAt - overlapDays, now - maxLookbackDays)
+ *
+ * SPECIAL CASE — the INITIAL full backfill: when `isInitial` is true (the
+ * creator has no stored videos yet), there is NO lookback floor. The cursor
+ * is epoch 0 so the FIRST sync pulls the creator's entire available history
+ * (still bounded by the per-page `videoLimit`). Every SUBSEQUENT sync uses the
+ * normal `now - maxLookbackDays` (7-day) floor.
  *
  * Exported for direct unit testing without round-tripping through Prisma.
  */
@@ -199,13 +253,93 @@ export function computeSyncCursor(
   now: Date,
   overlapDays: number,
   maxLookbackDays: number,
+  isInitial = false,
 ): Date {
-  const floor = new Date(now.getTime() - maxLookbackDays * 24 * 60 * 60 * 1000);
+  // Initial full backfill — no lookback limit, pull the whole history.
+  if (isInitial) return new Date(0);
+  const floor = new Date(now.getTime() - maxLookbackDays * MS_PER_DAY);
   if (!lastScrapedAt) return floor;
-  const overlap = new Date(
-    lastScrapedAt.getTime() - overlapDays * 24 * 60 * 60 * 1000,
-  );
+  const overlap = new Date(lastScrapedAt.getTime() - overlapDays * MS_PER_DAY);
   return overlap.getTime() > floor.getTime() ? overlap : floor;
+}
+
+/**
+ * Safely soft-retire a creator's videos that fall OUTSIDE the retention
+ * window after a subsequent sync, shrinking the metric-refresh set.
+ *
+ * SAFETY — never destructive
+ * ──────────────────────────
+ * This stamps `retiredAt` (a soft marker the metric-refresh worker filters
+ * on); it NEVER hard-deletes a row. A retired row keeps all its data, so a
+ * ScheduledPost that links it as a reference-video (referenceVideoId, type
+ * PUBLIC_CREATOR_VIDEO — a user "recreating" that inspiration) still resolves
+ * and the planner card keeps rendering. Soft-retire is therefore safe even for
+ * referenced rows: there is nothing to break.
+ *
+ * To be doubly safe (and to keep referenced inspiration polling fresh for the
+ * user who's actively recreating it), we EXCLUDE any row currently referenced
+ * by a ScheduledPost from the retire set — those stay active in the refresh
+ * loop. So a referenced row is never retired AND never deleted.
+ *
+ * Scope: only this creator's rows, only `retiredAt IS NULL` (idempotent —
+ * already-retired rows are skipped), only `postedAt < cutoff`.
+ *
+ * Best-effort: never throws into the sync. A retire hiccup just means a few
+ * extra rows stay in the refresh set until the next tick — it must not fail
+ * an otherwise-successful sync.
+ */
+export async function retireStaleVideos(
+  creatorId: string,
+  cutoff: Date,
+): Promise<number> {
+  try {
+    // Candidate rows: this creator's still-active videos older than the
+    // retention cutoff. Pull ids so we can exclude the referenced ones.
+    const stale = await prisma.publicCreatorVideo.findMany({
+      where: {
+        creatorId,
+        retiredAt: null,
+        postedAt: { lt: cutoff },
+      },
+      select: { id: true },
+    });
+    if (stale.length === 0) return 0;
+
+    const staleIds = stale.map((r) => r.id);
+
+    // Referential safety: never retire a row a user is actively referencing
+    // from the planner (ScheduledPost.referenceVideoId, type
+    // PUBLIC_CREATOR_VIDEO). Those stay active so the recreating user keeps
+    // fresh metrics on their chosen inspiration.
+    const referenced = await prisma.scheduledPost.findMany({
+      where: {
+        referenceVideoType: "PUBLIC_CREATOR_VIDEO",
+        referenceVideoId: { in: staleIds },
+      },
+      select: { referenceVideoId: true },
+    });
+    const referencedIds = new Set(
+      referenced
+        .map((p) => p.referenceVideoId)
+        .filter((id): id is string => id !== null),
+    );
+
+    const toRetire = staleIds.filter((id) => !referencedIds.has(id));
+    if (toRetire.length === 0) return 0;
+
+    const now = new Date();
+    const res = await prisma.publicCreatorVideo.updateMany({
+      where: { id: { in: toRetire } },
+      data: { retiredAt: now },
+    });
+    return res.count;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn(
+      `[popular-creator-sync] age-out soft-retire failed for creator=${creatorId}: ${msg} — refresh set unchanged this tick`,
+    );
+    return 0;
+  }
 }
 
 /**
@@ -249,6 +383,8 @@ export async function syncCreator(
       newVideoCount: 0,
       updatedVideoCount: 0,
       newVideoIds: [],
+      initialSync: false,
+      retiredVideoCount: 0,
       skipped: true,
       skipReason: "creator-not-found",
     };
@@ -262,6 +398,8 @@ export async function syncCreator(
       newVideoCount: 0,
       updatedVideoCount: 0,
       newVideoIds: [],
+      initialSync: false,
+      retiredVideoCount: 0,
       skipped: true,
       skipReason: "not-popular",
     };
@@ -278,16 +416,34 @@ export async function syncCreator(
       newVideoCount: 0,
       updatedVideoCount: 0,
       newVideoIds: [],
+      initialSync: false,
+      retiredVideoCount: 0,
       skipped: true,
       skipReason: "youtube-not-implemented",
     };
   }
 
+  // INITIAL vs SUBSEQUENT detection. The first time we sync a creator we have
+  // no stored videos for them — pull their FULL history (no lookback floor).
+  // Every sync after that uses the 7-day window so the metric-refresh set
+  // stays small. We key off "does this creator already have a
+  // PublicCreatorVideo row?" rather than lastScrapedAt: that timestamp is also
+  // written by the separate refresh-public-creator path, so a creator could
+  // have a stale lastScrapedAt with zero stored videos (e.g. a prior
+  // all-failed scrape) and STILL need a full first backfill. The row count is
+  // the authoritative "have we ever successfully ingested this creator?".
+  const existingVideoCount = await prisma.publicCreatorVideo.count({
+    where: { creatorId: creator.id },
+  });
+  const isInitial = existingVideoCount === 0;
+
+  const now = new Date();
   const cursor = computeSyncCursor(
     creator.lastScrapedAt,
-    new Date(),
+    now,
     overlapDays,
     maxLookbackDays,
+    isInitial,
   );
 
   let scraped: InspirationVideoData[] = [];
@@ -308,6 +464,8 @@ export async function syncCreator(
         newVideoCount: 0,
         updatedVideoCount: 0,
         newVideoIds: [],
+        initialSync: isInitial,
+        retiredVideoCount: 0,
         skipped: true,
         skipReason: `unsupported-platform:${creator.platform}`,
       };
@@ -335,6 +493,8 @@ export async function syncCreator(
       newVideoCount: 0,
       updatedVideoCount: 0,
       newVideoIds: [],
+      initialSync: isInitial,
+      retiredVideoCount: 0,
       error: errMsg,
     };
   }
@@ -350,8 +510,15 @@ export async function syncCreator(
     // the creator doesn't get stuck in a re-tried error state.
     await prisma.publicCreator.update({
       where: { id: creator.id },
-      data: { lastScrapedAt: new Date(), scrapeError: null },
+      data: { lastScrapedAt: now, scrapeError: null },
     });
+    // Still age out on a SUBSEQUENT sync: a creator who simply posted nothing
+    // recently must still have rows that fell outside the retention window
+    // soft-retired, so the metric-refresh set keeps shrinking. (Initial syncs
+    // have no stored rows yet, so retention is a no-op.)
+    const retiredVideoCount = isInitial
+      ? 0
+      : await retireStaleVideos(creator.id, new Date(now.getTime() - RETENTION_DAYS * MS_PER_DAY));
     return {
       creatorId: creator.id,
       platform: creator.platform,
@@ -359,6 +526,8 @@ export async function syncCreator(
       newVideoCount: 0,
       updatedVideoCount: 0,
       newVideoIds: [],
+      initialSync: isInitial,
+      retiredVideoCount,
     };
   }
 
@@ -429,6 +598,11 @@ export async function syncCreator(
         viewCount: v.viewCount,
         likeCount: v.likeCount,
         commentCount: v.commentCount,
+        // A video re-scraped here is, by definition, inside the current sync
+        // window — so it's active. Clear any stale retire marker from a prior
+        // tick so it rejoins the metric-refresh set (the age-out below only
+        // re-retires it once it ages back out of the retention window).
+        retiredAt: null,
       },
       select: { id: true },
     });
@@ -442,8 +616,18 @@ export async function syncCreator(
 
   await prisma.publicCreator.update({
     where: { id: creator.id },
-    data: { lastScrapedAt: new Date(), scrapeError: null },
+    data: { lastScrapedAt: now, scrapeError: null },
   });
+
+  // RETENTION age-out (subsequent syncs only). The initial sync just backfilled
+  // the full history — keep all of it active for one cycle so the first
+  // metric-refresh pass sees it; retention kicks in from the next sync onward.
+  // Soft-retire (never delete) every row older than the retention window so
+  // the metric-refresh worker stops re-polling them — that's the burn we're
+  // cutting. Referenced rows are preserved by retireStaleVideos itself.
+  const retiredVideoCount = isInitial
+    ? 0
+    : await retireStaleVideos(creator.id, new Date(now.getTime() - RETENTION_DAYS * MS_PER_DAY));
 
   return {
     creatorId: creator.id,
@@ -452,5 +636,7 @@ export async function syncCreator(
     newVideoCount: newVideoIds.length,
     updatedVideoCount,
     newVideoIds,
+    initialSync: isInitial,
+    retiredVideoCount,
   };
 }

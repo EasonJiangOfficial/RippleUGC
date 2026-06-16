@@ -32,8 +32,13 @@ const {
       update: vi.fn(),
     },
     publicCreatorVideo: {
+      count: vi.fn(),
       findMany: vi.fn(),
       upsert: vi.fn(),
+      updateMany: vi.fn(),
+    },
+    scheduledPost: {
+      findMany: vi.fn(),
     },
   },
   igScrapeMock: vi.fn(),
@@ -127,6 +132,12 @@ beforeEach(() => {
     }) => ({ id: `row-${where.creatorId_platformVideoId.platformVideoId}` }),
   );
   prismaMock.publicCreator.update.mockResolvedValue({ id: "x" });
+  // Subsequent sync (already-ingested) so the budget tests stay on the normal
+  // 7-day path. Age-out queries default to inert (no stale rows, no retire).
+  prismaMock.publicCreatorVideo.count.mockResolvedValue(5);
+  prismaMock.publicCreatorVideo.findMany.mockResolvedValue([]);
+  prismaMock.publicCreatorVideo.updateMany.mockResolvedValue({ count: 0 });
+  prismaMock.scheduledPost.findMany.mockResolvedValue([]);
   process.env.RAPIDAPI_KEY = "test-key";
 });
 
@@ -164,6 +175,7 @@ describe("runDailySync — looter2 budget exhaustion", () => {
       creatorsSynced: 1,
       newVideos: 1,
       updatedVideos: 0,
+      retiredVideos: 0,
       errors: 0, // budget deferral is NOT a creator error
       deferred: 2, // c2 (blocked) + c3 (never attempted)
     });
@@ -221,6 +233,7 @@ describe("runDailySync — looter2 budget exhaustion", () => {
       creatorsSynced: 0,
       newVideos: 0,
       updatedVideos: 0,
+      retiredVideos: 0,
       errors: 0,
       deferred: 2,
     });

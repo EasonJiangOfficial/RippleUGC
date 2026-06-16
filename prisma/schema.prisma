@@ -975,6 +975,16 @@ model PublicCreatorVideo {
   /// (worker/popular-creator-metric-refresh.ts) which keeps recent-video
   /// metrics fresh without burning the full creator scrape budget.
   lastMetricSyncAt      DateTime?
+  /// Soft-retire marker set by the popular-creator daily-sync age-out
+  /// (lib/popular-creator-sync.ts). After a creator's INITIAL full backfill,
+  /// subsequent syncs retain only the last 7 days of videos: rows posted
+  /// outside that window are stamped `retiredAt` so the metric-refresh worker
+  /// stops re-polling them (it filters `retiredAt: null`), shrinking the daily
+  /// looter2 burn. Soft (not hard-delete) so a row referenced elsewhere — e.g.
+  /// a ScheduledPost.referenceVideoId (PUBLIC_CREATOR_VIDEO) the user is
+  /// recreating — is never destroyed; its display data stays intact and the
+  /// planner card keeps rendering. Null = active (in the refresh set).
+  retiredAt             DateTime?
   createdAt             DateTime                     @default(now())
   updatedAt             DateTime                     @updatedAt
 
@@ -987,6 +997,10 @@ model PublicCreatorVideo {
   @@index([unEnrichable, enrichedAt])
   @@index([lastMetricSyncAt])
   @@index([postedAt])
+  /// Age-out window scan: pick this creator's active rows older than the
+  /// retention cutoff for soft-retire (`creatorId`, `retiredAt: null`,
+  /// `postedAt < cutoff`).
+  @@index([creatorId, retiredAt, postedAt])
 }
 
 // ─── Competitor Video Inspiration (per-campaign links to PublicCreator) ──────

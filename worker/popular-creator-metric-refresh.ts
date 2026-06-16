@@ -25,6 +25,12 @@
  * tier 2, then tier 3 — so the freshest content always gets refreshed
  * before any tier-2/3 work runs.
  *
+ * Soft-retired rows (`retiredAt IS NOT NULL`) are excluded. After a creator's
+ * initial full backfill, the daily-sync age-out
+ * (lib/popular-creator-sync.ts) retains only the last 7 days of videos and
+ * stamps `retiredAt` on the rest — so this worker re-polls far fewer videos,
+ * which is what keeps the daily looter2 budget from maxing out.
+ *
  * Per-video fetch
  * ───────────────
  * We use {@link fetchSingleVideo} from lib/scrape — it pulls only the
@@ -126,6 +132,12 @@ export async function pickRefreshBatch(
           { lastMetricSyncAt: { lt: refreshedBefore } },
         ],
         creator: { isPopular: true },
+        // Skip soft-retired videos. After a creator's initial full backfill,
+        // the daily-sync age-out stamps `retiredAt` on rows that fell outside
+        // the 7-day retention window — they drop out of the refresh set, which
+        // is the whole point of the retention change (shrinks the daily
+        // looter2 burn so user-triggered scrapes always have headroom).
+        retiredAt: null,
       },
       orderBy: [
         // NULLS FIRST is the default in PostgreSQL for ASC — never-synced
