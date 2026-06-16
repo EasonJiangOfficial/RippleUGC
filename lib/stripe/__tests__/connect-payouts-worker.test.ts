@@ -492,6 +492,9 @@ describe("Stripe Connect payout worker helpers", () => {
       totalAmountCents: 10_000,
       idempotencyKey: "funding:cycle-1",
     });
+    mockPrisma.payCycleFunding.findUnique.mockResolvedValue({
+      totalAmountCents: 10_000,
+    });
     mockPrisma.brandFundingSource.findUnique.mockResolvedValue({
       status: "ACTIVE",
       stripeCustomerId: "cus_brand",
@@ -533,11 +536,113 @@ describe("Stripe Connect payout worker helpers", () => {
     );
   });
 
+  it("Q1: fund job debits the re-read (re-closed) total, not the stale pre-claim amount", async () => {
+    mockPrisma.payCycleFunding.findFirst.mockResolvedValue({
+      id: "funding-1",
+      payCycleId: "cycle-1",
+      brandId: "brand-1",
+      totalAmountCents: 10_000, // stale pre-claim read
+      idempotencyKey: "funding:cycle-1",
+    });
+    // A re-close bumped the total to $150 before the claim landed.
+    mockPrisma.payCycleFunding.findUnique.mockResolvedValue({
+      totalAmountCents: 15_000,
+    });
+    mockPrisma.brandFundingSource.findUnique.mockResolvedValue({
+      status: "ACTIVE",
+      stripeCustomerId: "cus_brand",
+      stripePaymentMethodId: "pm_bank",
+      stripeMandateId: "mandate_1",
+    });
+    mockStripe.paymentIntents.create.mockResolvedValue({
+      id: "pi_1",
+      status: "processing",
+    });
+
+    await runStripeConnectFundJob({ payCycleId: "cycle-1" });
+
+    expect(mockStripe.paymentIntents.create).toHaveBeenCalledWith(
+      expect.objectContaining({ amount: 15_000 }),
+      { idempotencyKey: "funding:cycle-1" },
+    );
+  });
+
+  it("#4: a fund-job create that throws does NOT reset funding to PENDING — it alerts + leaves PAYMENT_PROCESSING", async () => {
+    mockPrisma.payCycleFunding.findFirst.mockResolvedValue({
+      id: "funding-1",
+      payCycleId: "cycle-1",
+      brandId: "brand-1",
+      totalAmountCents: 10_000,
+      idempotencyKey: "funding:cycle-1",
+    });
+    mockPrisma.payCycleFunding.findUnique.mockResolvedValue({
+      totalAmountCents: 10_000,
+    });
+    mockPrisma.brandFundingSource.findUnique.mockResolvedValue({
+      status: "ACTIVE",
+      stripeCustomerId: "cus_brand",
+      stripePaymentMethodId: "pm_bank",
+      stripeMandateId: "mandate_1",
+    });
+    mockStripe.paymentIntents.create.mockRejectedValue(
+      new Error("network drop after create"),
+    );
+
+    await expect(
+      runStripeConnectFundJob({ payCycleId: "cycle-1" }),
+    ).rejects.toThrow(/network drop/);
+
+    // Must NOT reset PAYMENT_PROCESSING back to PENDING.
+    expect(mockPrisma.payCycleFunding.updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({ data: { status: "PENDING" } }),
+    );
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ code: "STRIPE_RECONCILIATION_DIVERGENCE" }),
+    );
+  });
+
+  it("#2: a 0-total funding that a re-close made positive does NOT release unfunded — it falls through to debit", async () => {
+    mockPrisma.payCycleFunding.findFirst.mockResolvedValue({
+      id: "funding-1",
+      payCycleId: "cycle-1",
+      brandId: "brand-1",
+      totalAmountCents: 0, // stale zero read
+      idempotencyKey: "funding:cycle-1",
+    });
+    // The guarded zero-release matches 0 rows (a re-close made the total
+    // positive); later updateMany calls (claim, post-PI) use the {count:1} default.
+    mockPrisma.payCycleFunding.updateMany.mockResolvedValueOnce({ count: 0 });
+    // Post-claim re-read sees the new positive total.
+    mockPrisma.payCycleFunding.findUnique.mockResolvedValue({
+      totalAmountCents: 15_000,
+    });
+    mockPrisma.brandFundingSource.findUnique.mockResolvedValue({
+      status: "ACTIVE",
+      stripeCustomerId: "cus_brand",
+      stripePaymentMethodId: "pm_bank",
+      stripeMandateId: "mandate_1",
+    });
+    mockStripe.paymentIntents.create.mockResolvedValue({
+      id: "pi_1",
+      status: "processing",
+    });
+
+    await runStripeConnectFundJob({ payCycleId: "cycle-1" });
+
+    // A real debit was created for the new total — NOT released unfunded.
+    expect(mockStripe.paymentIntents.create).toHaveBeenCalledWith(
+      expect.objectContaining({ amount: 15_000 }),
+      { idempotencyKey: "funding:cycle-1" },
+    );
+  });
+
   it("settle-wait reconciliation does not advance until the balance transaction is available", async () => {
     mockPrisma.payCycleFunding.findMany.mockImplementation(
       reconcilerFindMany([
         {
           id: "funding-1",
+          payCycleId: "cycle-1",
+          totalAmountCents: 10_000,
           stripePaymentIntentId: "pi_1",
           status: "PAYMENT_SUCCEEDED",
         },
@@ -546,6 +651,9 @@ describe("Stripe Connect payout worker helpers", () => {
     mockStripe.paymentIntents.retrieve.mockResolvedValue({
       id: "pi_1",
       status: "succeeded",
+      currency: "usd",
+      amount: 10_000,
+      metadata: { kind: "pay_cycle_funding", payCycleId: "cycle-1" },
       latest_charge: {
         id: "ch_1",
         balance_transaction: { id: "txn_1", status: "pending" },
@@ -566,6 +674,8 @@ describe("Stripe Connect payout worker helpers", () => {
       reconcilerFindMany([
         {
           id: "funding-1",
+          payCycleId: "cycle-1",
+          totalAmountCents: 10_000,
           stripePaymentIntentId: "pi_1",
           status: "PAYMENT_SUCCEEDED",
         },
@@ -574,6 +684,9 @@ describe("Stripe Connect payout worker helpers", () => {
     mockStripe.paymentIntents.retrieve.mockResolvedValue({
       id: "pi_1",
       status: "succeeded",
+      currency: "usd",
+      amount: 10_000,
+      metadata: { kind: "pay_cycle_funding", payCycleId: "cycle-1" },
       latest_charge: {
         id: "ch_1",
         balance_transaction: {
@@ -593,6 +706,94 @@ describe("Stripe Connect payout worker helpers", () => {
           status: "FUNDS_AVAILABLE",
           availableAt: new Date(1_781_568_000 * 1000),
         },
+      }),
+    );
+  });
+
+  it("#5: reconciliation HOLDS + alerts when the funding PaymentIntent amount doesn't match the funding total", async () => {
+    mockPrisma.payCycleFunding.findMany.mockImplementation(
+      reconcilerFindMany([
+        {
+          id: "funding-1",
+          payCycleId: "cycle-1",
+          totalAmountCents: 10_000,
+          stripePaymentIntentId: "pi_1",
+          status: "PAYMENT_SUCCEEDED",
+        },
+      ]),
+    );
+    // Succeeded + funds available, but the PI debited only HALF the funding total
+    // (a stale/duplicate/wrong PI attached). Must NOT release funds.
+    mockStripe.paymentIntents.retrieve.mockResolvedValue({
+      id: "pi_1",
+      status: "succeeded",
+      currency: "usd",
+      amount: 5_000,
+      metadata: { kind: "pay_cycle_funding", payCycleId: "cycle-1" },
+      latest_charge: {
+        id: "ch_1",
+        balance_transaction: {
+          id: "txn_1",
+          status: "available",
+          available_on: 1_781_568_000,
+        },
+      },
+    });
+
+    await runStripeConnectFundingReconciliation();
+
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ code: "STRIPE_RECONCILIATION_DIVERGENCE" }),
+    );
+    expect(mockPrisma.payCycleFunding.updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: "FUNDS_AVAILABLE" }),
+      }),
+    );
+  });
+
+  it("#5: reconciliation HOLDS + alerts when the PI brandId metadata doesn't match the funding", async () => {
+    mockPrisma.payCycleFunding.findMany.mockImplementation(
+      reconcilerFindMany([
+        {
+          id: "funding-1",
+          payCycleId: "cycle-1",
+          brandId: "brand-1",
+          totalAmountCents: 10_000,
+          stripePaymentIntentId: "pi_1",
+          status: "PAYMENT_SUCCEEDED",
+        },
+      ]),
+    );
+    // Right amount + payCycle, but a DIFFERENT brand on the PI metadata.
+    mockStripe.paymentIntents.retrieve.mockResolvedValue({
+      id: "pi_1",
+      status: "succeeded",
+      currency: "usd",
+      amount: 10_000,
+      metadata: {
+        kind: "pay_cycle_funding",
+        payCycleId: "cycle-1",
+        brandId: "brand-OTHER",
+      },
+      latest_charge: {
+        id: "ch_1",
+        balance_transaction: {
+          id: "txn_1",
+          status: "available",
+          available_on: 1_781_568_000,
+        },
+      },
+    });
+
+    await runStripeConnectFundingReconciliation();
+
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ code: "STRIPE_RECONCILIATION_DIVERGENCE" }),
+    );
+    expect(mockPrisma.payCycleFunding.updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: "FUNDS_AVAILABLE" }),
       }),
     );
   });
