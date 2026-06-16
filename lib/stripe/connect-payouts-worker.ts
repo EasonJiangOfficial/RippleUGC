@@ -519,11 +519,25 @@ export async function runStripeConnectFundJob(params: {
   if (!funding) return { scanned: 0, updated: 0, skipped: 1 };
 
   if (funding.totalAmountCents <= 0) {
-    const done = await prisma.payCycleFunding.updateMany({
-      where: { id: funding.id, status: "PENDING" },
+    // Release a genuinely-zero funding without a debit — but RE-ASSERT the total
+    // is still <= 0 at write time. If a concurrent re-close made it positive
+    // (with PENDING transfer rows), this matches 0 rows and we fall through to
+    // the normal claim + debit path (the post-claim re-read picks up the new
+    // total) rather than releasing an UNFUNDED positive cycle straight to
+    // FUNDS_AVAILABLE — which the transfer job would then pay out with no money
+    // collected from the brand. (Codex #2)
+    const releasedZero = await prisma.payCycleFunding.updateMany({
+      where: {
+        id: funding.id,
+        status: "PENDING",
+        totalAmountCents: { lte: 0 },
+      },
       data: { status: "FUNDS_AVAILABLE", availableAt: new Date() },
     });
-    return { scanned: 1, updated: done.count, skipped: 0 };
+    if (releasedZero.count === 1) {
+      return { scanned: 1, updated: 1, skipped: 0 };
+    }
+    // Not zero anymore — fall through to the claim + debit path below.
   }
 
   const source = await prisma.brandFundingSource.findUnique({
@@ -821,6 +835,7 @@ export async function runStripeConnectFundingReconciliation(params: {
     select: {
       id: true,
       payCycleId: true,
+      brandId: true,
       totalAmountCents: true,
       stripePaymentIntentId: true,
       status: true,
@@ -866,6 +881,7 @@ export async function runStripeConnectFundingReconciliation(params: {
     if (
       meta.kind !== "pay_cycle_funding" ||
       meta.payCycleId !== row.payCycleId ||
+      meta.brandId !== row.brandId ||
       paymentIntent.currency !== "usd" ||
       paymentIntent.amount !== row.totalAmountCents
     ) {
