@@ -40,7 +40,9 @@ describe("PLAN_LIMITS", () => {
     expect(PLAN_LIMITS.FREE).toEqual({
       campaigns: 1,
       postsPerDay: 3,
-      refreshesPerDay: 1,
+      // Refresh is a paid feature — enforced at 0 for FREE in both refresh
+      // routes; the marketed number mirrors that (see plan-features.ts).
+      refreshesPerDay: 0,
       warmupsPerDay: 0,
     });
     expect(PLAN_LIMITS.PRO).toEqual({
