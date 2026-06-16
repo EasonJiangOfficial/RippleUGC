@@ -22,6 +22,7 @@ const mockFundingUpdateMany = vi.fn();
 const mockPayoutTransferUpdateMany = vi.fn();
 const mockStripeEventLedgerCreate = vi.fn();
 const mockStripeEventLedgerUpdate = vi.fn();
+const mockStripeEventLedgerFindUnique = vi.fn();
 const mockStripeEventUpsert = vi.fn();
 const mockStripeEventUpdate = vi.fn();
 
@@ -40,6 +41,7 @@ vi.mock("@/lib/prisma", () => ({
     stripeEventLedger: {
       create: (...args: unknown[]) => mockStripeEventLedgerCreate(...args),
       update: (...args: unknown[]) => mockStripeEventLedgerUpdate(...args),
+      findUnique: (...args: unknown[]) => mockStripeEventLedgerFindUnique(...args),
     },
     stripeEvent: {
       upsert: (...args: unknown[]) => mockStripeEventUpsert(...args),
@@ -114,6 +116,8 @@ describe("POST /api/stripe/webhook — Stripe Connect Phase 1b", () => {
     delete process.env.STRIPE_WEBHOOK_SECRET;
     mockStripeEventLedgerCreate.mockResolvedValue({ stripeEventId: "evt_account_updated" });
     mockStripeEventLedgerUpdate.mockResolvedValue({});
+    // Default: a duplicate row whose prior attempt already succeeded.
+    mockStripeEventLedgerFindUnique.mockResolvedValue({ processedAt: new Date() });
     mockStripeEventUpsert.mockResolvedValue({ id: "stripe_event_1", succeeded: false });
     mockStripeEventUpdate.mockResolvedValue({});
     mockConnectedUpdateMany.mockResolvedValue({ count: 1 });
@@ -198,6 +202,27 @@ describe("POST /api/stripe/webhook — Stripe Connect Phase 1b", () => {
     expect(json).toEqual({ ok: true, alreadyProcessed: true });
     expect(mockConnectedUpdateMany).toHaveBeenCalledTimes(1);
     expect(mockStripeEventUpsert).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-dispatches a duplicate ledger row whose prior attempt never finished (processedAt null)", async () => {
+    // M4: a transiently-failed first attempt (500 → Stripe retry) leaves the
+    // ledger row inserted but unprocessed. The redelivery must NOT short-circuit
+    // on "duplicate" alone — it must re-run the handler so the never-applied
+    // Connect event actually lands.
+    const POST = await loadPost();
+    mockConstructEvent.mockReturnValue(accountUpdatedEvent());
+    mockStripeEventLedgerCreate.mockRejectedValue(
+      Object.assign(new Error("duplicate"), { code: "P2002" }),
+    );
+    mockStripeEventLedgerFindUnique.mockResolvedValue({ processedAt: null });
+
+    const res = await POST(makeReq());
+    const json = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(json).not.toEqual({ ok: true, alreadyProcessed: true });
+    // The handler re-ran: the account sync fired despite the duplicate ledger row.
+    expect(mockConnectedUpdateMany).toHaveBeenCalledTimes(1);
   });
 
   it("payment_intent.succeeded advances funding only to PAYMENT_SUCCEEDED", async () => {

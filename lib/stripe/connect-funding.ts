@@ -128,8 +128,24 @@ export async function confirmBrandFundingSetupIntent(params: {
     { expand: ["payment_method", "mandate"] },
   );
 
-  if (setupIntent.metadata?.brandId && setupIntent.metadata.brandId !== params.brandId) {
+  // M1 (IDOR defense-in-depth): REQUIRE the metadata.brandId to match — an
+  // absent brandId must NOT pass (the old `metadata?.brandId && …` let a
+  // SetupIntent with no brandId through). Combined with the customer-ownership
+  // assertion below, a brand can only confirm a SetupIntent that both names it
+  // in metadata AND is bound to its own Stripe customer.
+  if (setupIntent.metadata?.brandId !== params.brandId) {
     throw new Error("SetupIntent does not belong to this brand");
+  }
+  // Re-derive the brand's OWN Stripe customer via the same helper the funding
+  // flow uses to create/get it, then assert the SetupIntent is attached to it.
+  // metadata is set by OUR create path so it is trustworthy, but the customer
+  // is the actual money-movement linkage — pin it so a foreign SetupIntent
+  // (even one with a spoofed/copied brandId) can never save a foreign bank
+  // account against this brand's funding source.
+  const expectedCustomerId = await ensureStripeCustomerForBrand(params.brandId);
+  const setupIntentCustomerId = asStripeId(setupIntent.customer);
+  if (setupIntentCustomerId !== expectedCustomerId) {
+    throw new Error("SetupIntent customer does not belong to this brand");
   }
   if (setupIntent.status !== "succeeded") {
     await prisma.brandFundingSource.updateMany({
@@ -159,10 +175,10 @@ export async function confirmBrandFundingSetupIntent(params: {
       ? await getStripe().mandates.retrieve(mandateId)
       : setupIntent.mandate;
 
-  const customerId = asStripeId(setupIntent.customer);
-  if (!customerId) {
-    throw new Error("SetupIntent has no customer");
-  }
+  // The SetupIntent's customer is already proven to equal the brand's own
+  // customer (asserted above against ensureStripeCustomerForBrand), so persist
+  // that verified id rather than re-reading the (untrusted) SetupIntent field.
+  const customerId = expectedCustomerId;
 
   const saved = await prisma.brandFundingSource.upsert({
     where: { brandId: params.brandId },

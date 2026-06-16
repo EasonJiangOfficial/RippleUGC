@@ -3,6 +3,8 @@ import { Prisma } from "@prisma/client";
 import { STRIPE_CONNECT_ENABLED } from "@/lib/feature-flags";
 import { prisma } from "@/lib/prisma";
 import { getStripe } from "@/lib/stripe";
+import { recordAlert } from "@/lib/alerts/record";
+import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import {
   createTransfer,
   cycleTransferGroup,
@@ -136,32 +138,32 @@ export async function prepareStripeConnectPayoutsForCycle(
   }
 }
 
-async function prepareStripeConnectPayoutsForCycleTx(
+interface FundingPlanEntry {
+  creatorId: string;
+  grossAmountCents: number;
+  /** Net (post-ACH-fee) cents for a PENDING transfer, or null when ineligible. */
+  netAmountCents: number | null;
+  ineligibleReason: string | null;
+}
+
+interface FundingPlan {
+  brandId: string;
+  entries: FundingPlanEntry[];
+  totalFundingAmountCents: number;
+  fundableCount: number;
+}
+
+/**
+ * Pure-ish compute of the desired funding plan for a cycle from its CURRENT
+ * PayCycleEntry set + creators' READY accounts. Used both to CREATE a fresh
+ * funding and, on re-close, to recompute the target totals so a PENDING
+ * funding can be updated in place (M3) instead of paying the first close's
+ * stale numbers.
+ */
+async function computeFundingPlan(
   tx: PrismaTx,
   payCycleId: string,
-): Promise<PrepareConnectPayoutsResult> {
-  const existing = await tx.payCycleFunding.findUnique({
-    where: { payCycleId },
-    select: {
-      id: true,
-      totalAmountCents: true,
-      transfers: { select: { transferStatus: true } },
-    },
-  });
-  if (existing) {
-    return {
-      payCycleFundingId: existing.id,
-      created: false,
-      pendingTransferCount: existing.transfers.filter(
-        (t) => t.transferStatus === "PENDING",
-      ).length,
-      ineligibleTransferCount: existing.transfers.filter(
-        (t) => t.transferStatus === "INELIGIBLE",
-      ).length,
-      totalFundingAmountCents: existing.totalAmountCents,
-    };
-  }
-
+): Promise<FundingPlan> {
   const payCycle = await tx.payCycle.findUnique({
     where: { id: payCycleId },
     select: {
@@ -207,10 +209,52 @@ async function prepareStripeConnectPayoutsForCycleTx(
     0,
   );
 
+  const entries: FundingPlanEntry[] = positiveEntries.map((entry) => {
+    const reason = ineligibleReason({
+      grossAmountCents: entry.grossAmountCents,
+      hasReadyAccount: readyCreatorIds.has(entry.creatorId),
+    });
+    const net = netByCreator.get(entry.creatorId);
+    return {
+      creatorId: entry.creatorId,
+      grossAmountCents: entry.grossAmountCents,
+      netAmountCents: reason ? null : (net?.netAmountCents ?? 0),
+      ineligibleReason: reason,
+    };
+  });
+
+  return {
+    brandId: payCycle.brandId,
+    entries,
+    totalFundingAmountCents,
+    fundableCount: fundableGrossRows.length,
+  };
+}
+
+async function prepareStripeConnectPayoutsForCycleTx(
+  tx: PrismaTx,
+  payCycleId: string,
+): Promise<PrepareConnectPayoutsResult> {
+  const existing = await tx.payCycleFunding.findUnique({
+    where: { payCycleId },
+    select: {
+      id: true,
+      status: true,
+      totalAmountCents: true,
+      transfers: { select: { transferStatus: true } },
+    },
+  });
+  if (existing) {
+    return reconcileExistingFundingOnReclose(tx, payCycleId, existing);
+  }
+
+  const plan = await computeFundingPlan(tx, payCycleId);
+  const { totalFundingAmountCents } = plan;
+
   const funding = await tx.payCycleFunding.create({
     data: {
       payCycleId,
-      brandId: payCycle.brandId,
+      brandId: plan.brandId,
       totalAmountCents: totalFundingAmountCents,
       idempotencyKey: fundingIdempotencyKey(payCycleId),
       status: totalFundingAmountCents > 0 ? "PENDING" : "FUNDS_AVAILABLE",
@@ -219,25 +263,20 @@ async function prepareStripeConnectPayoutsForCycleTx(
     select: { id: true },
   });
 
-  if (positiveEntries.length > 0) {
+  if (plan.entries.length > 0) {
     await tx.payoutTransfer.createMany({
-      data: positiveEntries.map((entry) => {
-        const reason = ineligibleReason({
-          grossAmountCents: entry.grossAmountCents,
-          hasReadyAccount: readyCreatorIds.has(entry.creatorId),
-        });
-        const net = netByCreator.get(entry.creatorId);
-        return {
-          payCycleFundingId: funding.id,
-          payCycleId,
-          userId: entry.creatorId,
-          amountCents: reason ? entry.grossAmountCents : (net?.netAmountCents ?? 0),
-          idempotencyKey: transferIdempotencyKey(payCycleId, entry.creatorId),
-          transferStatus: reason ? "INELIGIBLE" : "PENDING",
-          payoutStatus: "UNKNOWN",
-          failureReason: reason,
-        };
-      }),
+      data: plan.entries.map((entry) => ({
+        payCycleFundingId: funding.id,
+        payCycleId,
+        userId: entry.creatorId,
+        amountCents: entry.ineligibleReason
+          ? entry.grossAmountCents
+          : (entry.netAmountCents ?? 0),
+        idempotencyKey: transferIdempotencyKey(payCycleId, entry.creatorId),
+        transferStatus: entry.ineligibleReason ? "INELIGIBLE" : "PENDING",
+        payoutStatus: "UNKNOWN",
+        failureReason: entry.ineligibleReason,
+      })),
       skipDuplicates: true,
     });
   }
@@ -245,9 +284,100 @@ async function prepareStripeConnectPayoutsForCycleTx(
   return {
     payCycleFundingId: funding.id,
     created: true,
-    pendingTransferCount: fundableGrossRows.length,
-    ineligibleTransferCount: positiveEntries.length - fundableGrossRows.length,
+    pendingTransferCount: plan.fundableCount,
+    ineligibleTransferCount: plan.entries.length - plan.fundableCount,
     totalFundingAmountCents,
+  };
+}
+
+/**
+ * M3 (stale re-close totals): a re-close finds an existing PayCycleFunding.
+ * The old code returned it untouched, so override/entry edits since the first
+ * close left the Connect debit + transfers reflecting the OLD totals while
+ * payCycle.totalAmount + Payment rows reflected the NEW ones.
+ *
+ *  - Funding still PENDING (no debit fired yet): safe to recompute and update
+ *    totalAmountCents + every PENDING transfer's amountCents in place, so the
+ *    upcoming debit/transfers match the latest entries.
+ *  - Funding past PENDING (debit already created): we must NOT silently pay a
+ *    stale amount, but we also can't safely rewrite an in-flight debit. Record
+ *    a divergence alert so an operator can reconcile by hand. INELIGIBLE/other
+ *    non-PENDING transfers are left alone in both branches.
+ */
+async function reconcileExistingFundingOnReclose(
+  tx: PrismaTx,
+  payCycleId: string,
+  existing: {
+    id: string;
+    status: string;
+    totalAmountCents: number;
+    transfers: { transferStatus: string }[];
+  },
+): Promise<PrepareConnectPayoutsResult> {
+  if (existing.status === "PENDING") {
+    const plan = await computeFundingPlan(tx, payCycleId);
+
+    if (plan.totalFundingAmountCents !== existing.totalAmountCents) {
+      await tx.payCycleFunding.updateMany({
+        where: { id: existing.id, status: "PENDING" },
+        data: { totalAmountCents: plan.totalFundingAmountCents },
+      });
+    }
+
+    // Re-point every PENDING transfer at the freshly-computed net amount. The
+    // idempotencyKey is deterministic per (cycle, creator), so we match each
+    // creator's row and update only while it is still PENDING (a transfer that
+    // already advanced must not be rewritten).
+    for (const entry of plan.entries) {
+      if (entry.ineligibleReason) continue;
+      await tx.payoutTransfer.updateMany({
+        where: {
+          payCycleId,
+          userId: entry.creatorId,
+          transferStatus: "PENDING",
+        },
+        data: { amountCents: entry.netAmountCents ?? 0 },
+      });
+    }
+
+    return {
+      payCycleFundingId: existing.id,
+      created: false,
+      pendingTransferCount: plan.fundableCount,
+      ineligibleTransferCount: plan.entries.length - plan.fundableCount,
+      totalFundingAmountCents: plan.totalFundingAmountCents,
+    };
+  }
+
+  // Past PENDING — the debit is already in flight. Detect divergence against
+  // the current entry totals and alert rather than pay stale.
+  const plan = await computeFundingPlan(tx, payCycleId).catch(() => null);
+  if (plan && plan.totalFundingAmountCents !== existing.totalAmountCents) {
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+      code: ALERT_CODES.STRIPE_RECONCILIATION_DIVERGENCE,
+      message: `Pay cycle ${payCycleId} re-closed with changed totals after its Connect funding advanced past PENDING (status=${existing.status}) — the in-flight debit reflects ${existing.totalAmountCents}¢ but the latest entries total ${plan.totalFundingAmountCents}¢. Reconcile by hand.`,
+      context: {
+        payCycleId,
+        fundingId: existing.id,
+        fundingStatus: existing.status,
+        debitedTotalCents: existing.totalAmountCents,
+        recomputedTotalCents: plan.totalFundingAmountCents,
+      },
+    });
+  }
+
+  return {
+    payCycleFundingId: existing.id,
+    created: false,
+    pendingTransferCount: existing.transfers.filter(
+      (t) => t.transferStatus === "PENDING",
+    ).length,
+    ineligibleTransferCount: existing.transfers.filter(
+      (t) => t.transferStatus === "INELIGIBLE",
+    ).length,
+    totalFundingAmountCents: existing.totalAmountCents,
   };
 }
 
@@ -404,8 +534,15 @@ export async function handleFundingPaymentIntentFailed(
   paymentIntent: Stripe.PaymentIntent,
 ): Promise<{ count: number }> {
   if (!enabled()) return { count: 0 };
+  // H1: gate on the pre-debit states ONLY (mirror the succeeded handler). A
+  // late/duplicate payment_intent.payment_failed redelivery must NOT flip a
+  // funding that has already advanced (FUNDS_AVAILABLE / DISPUTED / PAYMENT_-
+  // SUCCEEDED) back to FAILED after the money has moved.
   return prisma.payCycleFunding.updateMany({
-    where: await paymentIntentWhere(paymentIntent),
+    where: {
+      ...(await paymentIntentWhere(paymentIntent)),
+      status: { in: ["PENDING", "PAYMENT_PROCESSING"] },
+    },
     data: {
       stripePaymentIntentId: paymentIntent.id,
       status: "FAILED",
@@ -413,6 +550,13 @@ export async function handleFundingPaymentIntentFailed(
   });
 }
 
+// L1 (LOW, documented/intentional): this marks the FUNDING row DISPUTED but
+// does NOT claw back creator transfers already sent for the cycle. By design —
+// once a creator has been paid we don't reverse their money on a brand's ACH
+// dispute (that's a brand-side liability we eat, like any marketplace). TODO
+// before scale: when a dispute lands on a cycle that already has TRANSFERRED
+// rows, record a divergence alert so finance can decide whether to recover via
+// the brand rather than the creator.
 export async function handleFundingChargeDisputeCreated(
   dispute: Stripe.Dispute,
 ): Promise<{ count: number }> {
@@ -466,10 +610,79 @@ async function isPaymentIntentBalanceAvailable(
   };
 }
 
+/**
+ * M2 (orphaned funding): the fund job calls paymentIntents.create THEN writes
+ * stripePaymentIntentId in a second statement. A crash between the two leaves
+ * the row PAYMENT_PROCESSING with a null PI id — invisible to BOTH the fund job
+ * (scans PENDING) and the main reconciler loop below (requires PI id not null).
+ * The webhook can backfill it, but webhooks can be missed/disabled, so we don't
+ * rely on it alone: look the PI up by the deterministic linkage (search on
+ * metadata.payCycleId, which equals the idempotency key the create used) and
+ * backfill stripePaymentIntentId so the normal reconciler can take over.
+ *
+ * Returns the number of rows whose PI id was backfilled.
+ */
+async function backfillOrphanedFundingPaymentIntents(limit: number): Promise<number> {
+  const orphans = await prisma.payCycleFunding.findMany({
+    where: {
+      status: "PAYMENT_PROCESSING",
+      stripePaymentIntentId: null,
+    },
+    select: { id: true, payCycleId: true },
+    orderBy: { updatedAt: "asc" },
+    take: limit,
+  });
+
+  let backfilled = 0;
+  for (const orphan of orphans) {
+    const paymentIntent = await findFundingPaymentIntentByPayCycle(
+      orphan.payCycleId,
+    );
+    if (!paymentIntent) continue;
+    // Only attach the id while the row is STILL the orphan we read (status
+    // PAYMENT_PROCESSING + null id) so a concurrent webhook that already
+    // backfilled it can't be clobbered.
+    const claimed = await prisma.payCycleFunding.updateMany({
+      where: {
+        id: orphan.id,
+        status: "PAYMENT_PROCESSING",
+        stripePaymentIntentId: null,
+      },
+      data: { stripePaymentIntentId: paymentIntent.id },
+    });
+    backfilled += claimed.count;
+  }
+  return backfilled;
+}
+
+/**
+ * Find the funding PaymentIntent for a cycle by its deterministic
+ * `metadata.payCycleId` (set on create in runStripeConnectFundJob). Stripe
+ * Search lags a write by up to a few seconds, so we tolerate a not-found here —
+ * the next reconciler pass will retry. Picks the most-recently-created match.
+ */
+async function findFundingPaymentIntentByPayCycle(
+  payCycleId: string,
+): Promise<Stripe.PaymentIntent | null> {
+  const escaped = payCycleId.replace(/['\\]/g, "\\$&");
+  const search = await getStripe().paymentIntents.search({
+    query: `metadata["payCycleId"]:"${escaped}" AND metadata["kind"]:"pay_cycle_funding"`,
+    limit: 10,
+  });
+  if (search.data.length === 0) return null;
+  return search.data.reduce((a, b) => (b.created > a.created ? b : a));
+}
+
 export async function runStripeConnectFundingReconciliation(params: {
   limit?: number;
 } = {}): Promise<StripeConnectJobResult> {
   if (!enabled()) return { scanned: 0, updated: 0, skipped: 0 };
+  // M2: first recover orphaned PAYMENT_PROCESSING rows (PI id never written
+  // due to a crash) by backfilling their PaymentIntent id, so they re-enter
+  // the normal reconciler loop below instead of being stuck forever.
+  const orphanBackfilled = await backfillOrphanedFundingPaymentIntents(
+    params.limit ?? 50,
+  );
   const rows = await prisma.payCycleFunding.findMany({
     where: {
       status: { in: ["PAYMENT_PROCESSING", "PAYMENT_SUCCEEDED"] },
@@ -532,7 +745,11 @@ export async function runStripeConnectFundingReconciliation(params: {
     updated += available.count;
   }
 
-  return { scanned: rows.length, updated, skipped };
+  return {
+    scanned: rows.length + orphanBackfilled,
+    updated: updated + orphanBackfilled,
+    skipped,
+  };
 }
 
 export async function runStripeConnectTransferJob(params: {
