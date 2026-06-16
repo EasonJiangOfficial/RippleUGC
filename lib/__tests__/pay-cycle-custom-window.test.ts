@@ -93,6 +93,7 @@ describe("calculatePayCycleEntries on a CUSTOM-window cycle", () => {
     mockPrisma.payCycle.findUnique.mockResolvedValue({
       id: "pc-custom",
       campaignId: "camp-1",
+      brandId: "brand-1",
       frequency: "CUSTOM",
       periodStart: CUSTOM_START,
       periodEnd: CUSTOM_END,
@@ -101,6 +102,12 @@ describe("calculatePayCycleEntries on a CUSTOM-window cycle", () => {
         basePayMinViews: 0,
         viewBonuses: null,
         viewBonusMode: null,
+        cpmRate: null,
+        cpmViewUnit: 1000,
+        cpmCapViews: null,
+        cpmTiers: null,
+        cpmMode: "ADD",
+        cpmMinViews: null,
       },
     });
     // The (mocked) DB returns the posts the window query matched — two
@@ -126,7 +133,7 @@ describe("calculatePayCycleEntries on a CUSTOM-window cycle", () => {
 
     // The window filter must come from the ROW, not from any cadence math.
     const query = mockPrisma.scheduledPost.findMany.mock.calls[0][0];
-    expect(query.where.campaignId).toBe("camp-1");
+    expect(query.where.campaign).toEqual({ brandId: "brand-1" });
     expect(query.where.targets.some.publishedAt).toEqual({
       gte: CUSTOM_START,
       lt: CUSTOM_END,

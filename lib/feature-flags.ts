@@ -72,6 +72,13 @@ export const WARMUP_FEATURE_ENABLED: boolean =
   process.env.WARMUP_FEATURE_ENABLED === "true";
 
 /**
+ * Stripe Connect creator payouts. Default OFF until the platform Connect
+ * profile is activated and the full test-mode flow is verified.
+ */
+export const STRIPE_CONNECT_ENABLED: boolean =
+  process.env.STRIPE_CONNECT_ENABLED === "true";
+
+/**
  * Email-code 2FA master kill-switch. ON by default (so removing the env keeps
  * 2FA enabled); set `TWO_FACTOR_ENABLED=false` in the env to turn 2FA OFF
  * entirely — credential logins then proceed on password alone, with NO emailed

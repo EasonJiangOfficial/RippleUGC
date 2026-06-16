@@ -68,7 +68,9 @@ import {
   postQueue,
   driveWatchQueue,
   popularCreatorMetricRefreshQueue,
+  stripeConnectPayoutQueue,
   enqueuePostReminder,
+  type StripeConnectPayoutJobData,
 } from "@/lib/queue";
 import {
   recoverOverdueScheduledPosts,
@@ -144,6 +146,12 @@ import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { runAlertCleanup } from "@/lib/alerts/cleanup";
 import { runHealthAlertDigest } from "@/lib/health/digest";
 import { runCapacityCheck } from "@/lib/capacity/run";
+import {
+  runStripeConnectFundJob,
+  runStripeConnectFundingReconciliation,
+  runStripeConnectPayoutTracking,
+  runStripeConnectTransferJob,
+} from "@/lib/stripe/connect-payouts-worker";
 // Side-effect import — registers the fetch-example-video BullMQ worker.
 import "./example-video";
 // Side-effect imports — Inspiration Creators v2: continuous trend ingestion +
@@ -1748,6 +1756,74 @@ matchWorker.on("failed", (job, err) => {
   console.error(`[match-worker] Job ${job?.id} failed:`, err.message);
 });
 
+// ─── Stripe Connect payout worker ───────────────────────────────────────────
+
+const stripeConnectPayoutWorker = new Worker<StripeConnectPayoutJobData>(
+  "stripe-connect-payouts",
+  withWorkerAlerts<StripeConnectPayoutJobData, void>(
+    {
+      source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+      buildContext: (job) => ({
+        kind: job.data.kind,
+        payCycleId: "payCycleId" in job.data ? job.data.payCycleId : undefined,
+        payCycleFundingId:
+          "payCycleFundingId" in job.data ? job.data.payCycleFundingId : undefined,
+      }),
+    },
+    async (job: Job<StripeConnectPayoutJobData>) => {
+      switch (job.data.kind) {
+        case "fund":
+          await runStripeConnectFundJob({
+            payCycleId: job.data.payCycleId,
+            payCycleFundingId: job.data.payCycleFundingId,
+          });
+          break;
+        case "reconcile-funding":
+          await runStripeConnectFundingReconciliation();
+          break;
+        case "transfer":
+          await runStripeConnectTransferJob();
+          break;
+        case "track-payouts":
+          await runStripeConnectPayoutTracking();
+          break;
+      }
+    },
+  ),
+  {
+    connection: getRedisConnection(),
+    concurrency: 3,
+    stalledInterval: 5 * 60 * 1000,
+    maxStalledCount: 2,
+  },
+);
+
+attachWorkerEventAlerts(
+  stripeConnectPayoutWorker,
+  ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+);
+
+stripeConnectPayoutWorker.on("completed", (job) => {
+  console.log(`[stripe-connect-payouts] Job ${job.id} completed (${job.data.kind})`);
+  heartbeat(
+    "stripe-connect-payouts",
+    "ok",
+    `Completed ${job.data.kind}`,
+  );
+});
+
+stripeConnectPayoutWorker.on("failed", (job, err) => {
+  console.error(
+    `[stripe-connect-payouts] Job ${job?.id} failed (${job?.data.kind}):`,
+    err.message,
+  );
+  heartbeat(
+    "stripe-connect-payouts",
+    "error",
+    `Job ${job?.id} failed: ${err.message}`,
+  );
+});
+
 // ─── Token refresh cron — runs daily at 02:00 ─────────────────────────────
 
 cron.schedule("0 2 * * *", () => {
@@ -2040,6 +2116,68 @@ cron.schedule("0 5 * * *", () => {
       await recordAlert({
         severity: "ERROR",
         source: ALERT_SOURCES.CRON_STRIPE_RECONCILIATION,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+});
+
+// ─── Stripe Connect payout reconciliation — hourly settle/transfer sweep ────
+// The queue jobs do the actual work. This cron only enqueues idempotent ticks:
+//  - reconcile-funding waits for ACH charge balance transactions to become
+//    available before moving PAYMENT_SUCCEEDED → FUNDS_AVAILABLE.
+//  - transfer sends pending creator transfers only after funding is available.
+//  - track-payouts keeps transferred rows in the bank-payout lifecycle while
+//    connected-account payout webhooks provide the PAID/FAILED terminal state.
+
+cron.schedule("20 * * * *", () => {
+  void safeWithCronLock("stripe-connect-payouts", 20 * 60 * 1000, async () => {
+    const start = Date.now();
+    if (process.env.STRIPE_CONNECT_ENABLED !== "true") {
+      await heartbeat(
+        "stripe-connect-payouts",
+        "ok",
+        "Skipped — STRIPE_CONNECT_ENABLED is off",
+        Date.now() - start,
+      );
+      return;
+    }
+    try {
+      const bucket = Math.floor(Date.now() / (60 * 60 * 1000));
+      await stripeConnectPayoutQueue.add(
+        "reconcile-funding",
+        { kind: "reconcile-funding" },
+        { jobId: `stripe-connect-reconcile-funding:${bucket}` },
+      );
+      await stripeConnectPayoutQueue.add(
+        "transfer",
+        { kind: "transfer" },
+        { jobId: `stripe-connect-transfer:${bucket}` },
+      );
+      await stripeConnectPayoutQueue.add(
+        "track-payouts",
+        { kind: "track-payouts" },
+        { jobId: `stripe-connect-track-payouts:${bucket}` },
+      );
+      await heartbeat(
+        "stripe-connect-payouts",
+        "ok",
+        "Enqueued funding reconciliation, transfer, and payout tracking ticks",
+        Date.now() - start,
+      );
+    } catch (err) {
+      console.error("[cron] Stripe Connect payout enqueue error:", err);
+      await heartbeat(
+        "stripe-connect-payouts",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_STRIPE_CONNECT_PAYOUTS,
         code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
         message: err instanceof Error ? err.message : String(err),
         error: err,

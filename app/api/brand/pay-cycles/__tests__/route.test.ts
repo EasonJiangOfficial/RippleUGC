@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
     user: { findUnique: vi.fn() },
     payCycle: { findMany: vi.fn() },
     payment: { findMany: vi.fn() },
+    platformPost: { findMany: vi.fn() },
     // Team-member resolution path of requireBrandSession (non-BRAND roles).
     brandTeamMember: { findMany: vi.fn() },
   },
@@ -64,6 +65,7 @@ describe("GET /api/brand/pay-cycles enrichment", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.prisma.brandTeamMember.findMany.mockResolvedValue([]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([]);
   });
 
   it("returns 403 for non-brand users (no team seat)", async () => {
@@ -215,6 +217,89 @@ describe("GET /api/brand/pay-cycles enrichment", () => {
     // Money columns are serialized to plain numbers.
     expect(cycle.totalAmount).toBe(300);
     expect(cycle.entries[0].totalPay).toBe(100);
+  });
+
+  it("computes OPEN cycle totalOwed from live accrued posts, not persisted paid totals", async () => {
+    seedBrand("brand-1");
+
+    const periodStart = new Date("2026-06-01T00:00:00.000Z");
+    const periodEnd = new Date("2026-06-15T00:00:00.000Z");
+    const campaign = {
+      id: "camp-brand-owned",
+      name: "Axle Platform",
+      color: "#111111",
+      paymentPerVideo: 25,
+      basePayMinViews: 0,
+      viewBonuses: null,
+      viewBonusMode: "REPLACE",
+      cpmRate: null,
+      cpmViewUnit: 1000,
+      cpmCapViews: null,
+      cpmTiers: null,
+      cpmMode: "ADD",
+      cpmMinViews: null,
+    };
+
+    mocks.prisma.payCycle.findMany.mockResolvedValue([
+      {
+        id: "cycle-open",
+        campaignId: "camp-brand-owned",
+        brandId: "brand-1",
+        frequency: "BIWEEKLY",
+        status: "OPEN",
+        periodStart,
+        periodEnd,
+        totalAmount: 0,
+        campaign,
+        entries: [],
+      },
+    ]);
+    mocks.prisma.payment.findMany.mockResolvedValue([]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      {
+        id: "pp-1",
+        platform: "TIKTOK",
+        viewCount: 5000,
+        mediaUrl: null,
+        postedAt: new Date("2026-06-03T00:00:00.000Z"),
+        excludeFromEarnings: false,
+        markedIrrelevantAt: null,
+        paymentPerVideoSnapshot: null,
+        basePayMinViewsSnapshot: 0,
+        viewBonusesSnapshot: null,
+        viewBonusModeSnapshot: "REPLACE",
+        cpmRateSnapshot: null,
+        cpmViewUnitSnapshot: 1000,
+        cpmCapViewsSnapshot: null,
+        cpmTiersSnapshot: null,
+        cpmModeSnapshot: "ADD",
+        cpmMinViewsSnapshot: null,
+        manualEarningsOverride: null,
+        unifiedVideoLink: null,
+        connectedAccount: {
+          userId: "creator-a",
+          campaign: { ...campaign, id: "camp-creator-a" },
+        },
+      },
+    ]);
+
+    const res = await GET(req());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+
+    expect(body[0].totalAmount).toBe(25);
+    expect(body[0].totalOwed).toBe(25);
+    expect(mocks.prisma.platformPost.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          connectedAccount: {
+            campaign: { brandId: "brand-1" },
+            disconnectedAt: null,
+          },
+          postedAt: { gte: periodStart, lt: periodEnd },
+        },
+      }),
+    );
   });
 
   it("scopes the Payment lookup to the brand and the returned cycle ids", async () => {

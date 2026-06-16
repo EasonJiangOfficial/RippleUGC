@@ -170,6 +170,10 @@ model User {
   paymentIntegrations    PaymentIntegration[]    @relation("BrandIntegrations")
   creatorPayoutInfos     CreatorPayoutInfo[]     @relation("CreatorPayoutInfos")
   brandPayoutInfos       CreatorPayoutInfo[]     @relation("BrandPayoutInfos")
+  connectedPayoutAccount ConnectedPayoutAccount? @relation("ConnectedPayoutAccount")
+  brandFundingSource     BrandFundingSource?     @relation("BrandFundingSource")
+  payCycleFundings       PayCycleFunding[]       @relation("BrandPayCycleFundings")
+  payoutTransfers        PayoutTransfer[]        @relation("CreatorPayoutTransfers")
 
   // Impersonation ("View as") audit — community leaders only.
   impersonationsAsLeader  ImpersonationSession[] @relation("ImpersonationLeader")
@@ -1690,6 +1694,48 @@ enum PayCycleStatus {
   PAID
 }
 
+enum ConnectedPayoutAccountStatus {
+  NOT_STARTED
+  PENDING
+  RESTRICTED
+  READY
+  DISABLED
+}
+
+enum BrandFundingSourceStatus {
+  PENDING
+  VERIFYING
+  ACTIVE
+  FAILED
+  DISABLED
+}
+
+enum PayCycleFundingStatus {
+  PENDING
+  PAYMENT_PROCESSING
+  PAYMENT_SUCCEEDED
+  FUNDS_AVAILABLE
+  FAILED
+  DISPUTED
+  REFUNDED
+}
+
+enum PayoutTransferStatus {
+  PENDING
+  INELIGIBLE
+  PROCESSING
+  TRANSFERRED
+  FAILED
+  REVERSED
+}
+
+enum PayoutBankStatus {
+  UNKNOWN
+  IN_TRANSIT
+  PAID
+  FAILED
+}
+
 model PayCycle {
   id          String         @id @default(cuid())
   campaignId  String
@@ -1707,6 +1753,8 @@ model PayCycle {
   brand    User            @relation("BrandPayCycles", fields: [brandId], references: [id])
   entries  PayCycleEntry[]
   payments Payment[]
+  funding  PayCycleFunding?
+  payoutTransfers PayoutTransfer[]
 
   @@unique([campaignId, periodStart])
   @@index([campaignId])
@@ -1734,6 +1782,96 @@ model PayCycleEntry {
 
   @@unique([payCycleId, creatorId])
   @@index([creatorId])
+}
+
+model ConnectedPayoutAccount {
+  id                         String                       @id @default(cuid())
+  userId                     String                       @unique
+  stripeAccountId            String                       @unique
+  country                    String                       @default("US")
+  payoutsEnabled             Boolean                      @default(false)
+  transfersActive            Boolean                      @default(false)
+  detailsSubmitted           Boolean                      @default(false)
+  disabledReason             String?
+  requirementsCurrentlyDue   String[]                     @default([])
+  requirementsPastDue        String[]                     @default([])
+  externalAccountLast4       String?
+  payoutScheduleJson         Json?
+  status                     ConnectedPayoutAccountStatus @default(NOT_STARTED)
+  lastSyncedEventAt          DateTime?
+  createdAt                  DateTime                     @default(now())
+  updatedAt                  DateTime                     @updatedAt
+
+  user User @relation("ConnectedPayoutAccount", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+  @@index([lastSyncedEventAt])
+}
+
+model BrandFundingSource {
+  id                    String                   @id @default(cuid())
+  brandId               String                   @unique
+  stripeCustomerId      String                   @unique
+  stripePaymentMethodId String?                  @unique
+  bankLast4             String?
+  accountHolderType     String?
+  stripeMandateId       String?
+  mandateVersion        String?
+  mandateAcceptedAt     DateTime?
+  mandateAcceptedIp     String?
+  status                BrandFundingSourceStatus @default(PENDING)
+  createdAt             DateTime                 @default(now())
+  updatedAt             DateTime                 @updatedAt
+
+  brand User @relation("BrandFundingSource", fields: [brandId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+}
+
+model PayCycleFunding {
+  id                    String                @id @default(cuid())
+  payCycleId            String                @unique
+  brandId               String
+  totalAmountCents      Int
+  stripePaymentIntentId String?               @unique
+  idempotencyKey        String                @unique
+  status                PayCycleFundingStatus @default(PENDING)
+  availableAt           DateTime?
+  createdAt             DateTime              @default(now())
+  updatedAt             DateTime              @updatedAt
+
+  payCycle PayCycle          @relation(fields: [payCycleId], references: [id], onDelete: Cascade)
+  brand    User              @relation("BrandPayCycleFundings", fields: [brandId], references: [id], onDelete: Cascade)
+  transfers PayoutTransfer[]
+
+  @@index([brandId])
+  @@index([status])
+  @@index([availableAt])
+}
+
+model PayoutTransfer {
+  id                 String               @id @default(cuid())
+  payCycleFundingId String
+  payCycleId         String
+  userId             String
+  amountCents        Int
+  idempotencyKey     String               @unique
+  stripeTransferId   String?              @unique
+  transferStatus     PayoutTransferStatus @default(PENDING)
+  payoutStatus       PayoutBankStatus     @default(UNKNOWN)
+  failureReason      String?              @db.Text
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+
+  funding PayCycleFunding @relation(fields: [payCycleFundingId], references: [id], onDelete: Cascade)
+  payCycle PayCycle       @relation(fields: [payCycleId], references: [id], onDelete: Cascade)
+  user     User           @relation("CreatorPayoutTransfers", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([payCycleId, userId])
+  @@index([payCycleFundingId])
+  @@index([userId])
+  @@index([transferStatus])
+  @@index([payoutStatus])
 }
 
 // ─── Per-creator payment overrides (brand side) ─────────────────────────────
@@ -2438,6 +2576,22 @@ model StripeEvent {
   lastError     String?   @db.Text
 
   @@index([type, receivedAt(sort: Desc)])
+  @@index([processedAt])
+}
+
+/**
+ * Stripe Connect webhook ledger. Phase 1b inserts into this table immediately
+ * after signature/livemode/allowlist validation and before any Connect state
+ * mutation. A duplicate `stripeEventId` is acknowledged without reprocessing.
+ */
+model StripeEventLedger {
+  id            String    @id @default(cuid())
+  stripeEventId String    @unique
+  type          String
+  processedAt   DateTime?
+  payloadJson   Json
+
+  @@index([type, processedAt])
   @@index([processedAt])
 }
 

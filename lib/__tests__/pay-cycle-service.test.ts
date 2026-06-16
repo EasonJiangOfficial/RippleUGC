@@ -30,7 +30,10 @@ vi.mock("@/lib/prisma", () => ({
   prisma: mockPrisma,
 }));
 
-import { calculatePayCycleEntries } from "@/lib/pay-cycle-service";
+import {
+  calculateLivePayCycleOwedEntries,
+  calculatePayCycleEntries,
+} from "@/lib/pay-cycle-service";
 import { Prisma } from "@prisma/client";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
@@ -1060,5 +1063,87 @@ describe("calculatePayCycleEntries", () => {
     const upsertCall = mockPrisma.payCycleEntry.upsert.mock.calls[0][0];
     expect((upsertCall.create.cpmPay as Prisma.Decimal).toString()).toBe("666.67");
     expect((upsertCall.create.totalPay as Prisma.Decimal).toString()).toBe("666.67");
+  });
+});
+
+describe("calculateLivePayCycleOwedEntries", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
+  });
+
+  it("computes live OPEN-cycle owed from brand-scoped creator campaign posts", async () => {
+    const periodStart = new Date("2026-06-01T00:00:00.000Z");
+    const periodEnd = new Date("2026-06-15T00:00:00.000Z");
+    const campaign = {
+      paymentPerVideo: new Prisma.Decimal(25),
+      basePayMinViews: 0,
+      viewBonuses: null,
+      viewBonusMode: "REPLACE",
+      cpmRate: null,
+      cpmViewUnit: 1000,
+      cpmCapViews: null,
+      cpmTiers: null,
+      cpmMode: "ADD",
+      cpmMinViews: null,
+    };
+
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      {
+        id: "pp-creator-campaign",
+        platform: "TIKTOK",
+        viewCount: 5000,
+        mediaUrl: null,
+        postedAt: new Date("2026-06-03T00:00:00.000Z"),
+        excludeFromEarnings: false,
+        markedIrrelevantAt: null,
+        paymentPerVideoSnapshot: null,
+        basePayMinViewsSnapshot: 0,
+        viewBonusesSnapshot: null,
+        viewBonusModeSnapshot: "REPLACE",
+        cpmRateSnapshot: null,
+        cpmViewUnitSnapshot: 1000,
+        cpmCapViewsSnapshot: null,
+        cpmTiersSnapshot: null,
+        cpmModeSnapshot: "ADD",
+        cpmMinViewsSnapshot: null,
+        manualEarningsOverride: null,
+        unifiedVideoLink: null,
+        connectedAccount: {
+          userId: "creator-a",
+          campaign,
+        },
+      },
+    ]);
+
+    const entries = await calculateLivePayCycleOwedEntries({
+      brandId: "brand-1",
+      periodStart,
+      periodEnd,
+      campaign,
+      creatorIds: ["creator-a"],
+    });
+
+    expect(mockPrisma.platformPost.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          connectedAccount: {
+            userId: { in: ["creator-a"] },
+            campaign: { brandId: "brand-1" },
+            disconnectedAt: null,
+          },
+          postedAt: { gte: periodStart, lt: periodEnd },
+        },
+      }),
+    );
+    expect(entries.get("creator-a")).toEqual({
+      creatorId: "creator-a",
+      videoCount: 1,
+      totalViews: 5000,
+      basePay: 25,
+      bonusPay: 0,
+      cpmPay: 0,
+      totalPay: 25,
+    });
   });
 });

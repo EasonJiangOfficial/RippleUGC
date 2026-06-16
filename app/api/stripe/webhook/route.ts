@@ -30,7 +30,23 @@ import { isPortfolioFreeForEmail } from "@/lib/portfolio/entitlement";
 import { enqueuePortfolioJob } from "@/lib/portfolio/queue";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
-import { getStripeEventPolicy } from "@/lib/stripe/event-policy";
+import { STRIPE_CONNECT_ENABLED } from "@/lib/feature-flags";
+import {
+  getStripeEventPolicy,
+  isStripeConnectEventType,
+} from "@/lib/stripe/event-policy";
+import {
+  insertStripeEventLedger,
+  markStripeEventLedgerProcessed,
+} from "@/lib/stripe/event-ledger";
+import { syncConnectedPayoutAccountFromStripe } from "@/lib/stripe/connect-account";
+import {
+  handleConnectedAccountPayoutEvent,
+  handleFundingChargeDisputeCreated,
+  handleFundingPaymentIntentFailed,
+  handleFundingPaymentIntentSucceeded,
+  handlePayoutTransferEvent,
+} from "@/lib/stripe/connect-payouts-worker";
 
 /**
  * Handle a $50 one-time portfolio payment. Idempotent — `markPaid` no-ops if
@@ -295,6 +311,16 @@ async function deactivatePro(customerId: string, subscriptionId: string) {
   }
 }
 
+function appStripeLivemode(): boolean {
+  return process.env.STRIPE_SECRET_KEY?.startsWith("sk_live_") === true;
+}
+
+function eventCreatedAt(event: Stripe.Event): Date {
+  return typeof event.created === "number"
+    ? new Date(event.created * 1000)
+    : new Date();
+}
+
 /**
  * Dispatch the event to its handler. Extracted so the webhook entry point
  * can wrap the dispatch in idempotency + per-event-policy logic without
@@ -302,6 +328,63 @@ async function deactivatePro(customerId: string, subscriptionId: string) {
  */
 async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
   switch (event.type) {
+    case "account.updated": {
+      await syncConnectedPayoutAccountFromStripe(
+        event.data.object as Stripe.Account,
+        eventCreatedAt(event),
+      );
+      break;
+    }
+
+    case "payment_intent.succeeded": {
+      await handleFundingPaymentIntentSucceeded(
+        event.data.object as Stripe.PaymentIntent,
+      );
+      break;
+    }
+
+    case "payment_intent.payment_failed": {
+      await handleFundingPaymentIntentFailed(
+        event.data.object as Stripe.PaymentIntent,
+      );
+      break;
+    }
+
+    case "charge.dispute.created": {
+      await handleFundingChargeDisputeCreated(
+        event.data.object as Stripe.Dispute,
+      );
+      break;
+    }
+
+    case "transfer.created":
+    case "transfer.reversed":
+    case "transfer.updated": {
+      await handlePayoutTransferEvent(
+        event.data.object as Stripe.Transfer,
+        event.type,
+      );
+      break;
+    }
+
+    case "payout.paid": {
+      await handleConnectedAccountPayoutEvent(
+        event.data.object as Stripe.Payout,
+        event.account,
+        "PAID",
+      );
+      break;
+    }
+
+    case "payout.failed": {
+      await handleConnectedAccountPayoutEvent(
+        event.data.object as Stripe.Payout,
+        event.account,
+        "FAILED",
+      );
+      break;
+    }
+
     case "checkout.session.completed": {
       const session = event.data.object as Stripe.Checkout.Session;
 
@@ -504,6 +587,56 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid signature" }, { status: 400 });
   }
 
+  if ((event.livemode === true) !== appStripeLivemode()) {
+    return NextResponse.json(
+      { error: "Webhook livemode mismatch" },
+      { status: 400 },
+    );
+  }
+
+  // NOTE: we deliberately do NOT reject "unhandled" event types with a 400 —
+  // Stripe treats any non-2xx as a failed delivery and retries it for up to 3
+  // days, so a 400 on an event we simply don't handle creates a retry storm.
+  // Unknown types fall through to the dispatch default below and ack with 200
+  // (ack-on-failure), exactly as before Connect was added.
+
+  // The dedicated StripeEventLedger (dedupe + out-of-order recovery) is the
+  // CONNECT-event lane ONLY. Billing events keep their existing StripeEvent
+  // dedupe below, byte-identical — they must never touch the new ledger (a
+  // billing test never mocks it, and double-dedup on the proven billing path
+  // is pure regression surface).
+  const isConnectEvent = isStripeConnectEventType(event.type);
+  if (isConnectEvent) {
+    try {
+      const connectLedger = await insertStripeEventLedger(event);
+      if (!connectLedger.inserted) {
+        return NextResponse.json({ ok: true, alreadyProcessed: true });
+      }
+    } catch (err) {
+      console.error("[stripe/webhook] StripeEventLedger insert failed:", err);
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
+        code: ALERT_CODES.STRIPE_WEBHOOK_HANDLER_FAILED,
+        message: `StripeEventLedger insert failed: ${err instanceof Error ? err.message : String(err)}`,
+        error: err,
+        context: { eventType: event.type, eventId: event.id, phase: "connect-ledger" },
+      });
+      return NextResponse.json(
+        { received: true, ledgerError: true, retry: true },
+        { status: 500 },
+      );
+    }
+
+    // Connect events are inert until the flag is on — ledger + ack, no dispatch.
+    if (!STRIPE_CONNECT_ENABLED) {
+      await markStripeEventLedgerProcessed(event.id).catch((e) => {
+        console.error("[stripe/webhook] failed to mark disabled Connect event processed:", e);
+      });
+      return NextResponse.json({ received: true, disabled: true });
+    }
+  }
+
   // Idempotency log — record receipt + check for prior success.
   // upsert is the right primitive here: a brand-new event INSERTs the row;
   // a redelivered event UPDATEs the attempt counter so we can see retries
@@ -618,6 +751,12 @@ export async function POST(req: NextRequest) {
         // redelivery re-runs the (idempotent) handlers.
         console.error("[stripe/webhook] failed to mark ledger processed:", e);
       });
+  }
+
+  if (isConnectEvent) {
+    await markStripeEventLedgerProcessed(event.id).catch((e) => {
+      console.error("[stripe/webhook] failed to mark StripeEventLedger processed:", e);
+    });
   }
 
   return NextResponse.json({ received: true });

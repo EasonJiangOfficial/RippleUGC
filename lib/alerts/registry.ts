@@ -30,6 +30,7 @@ export const ALERT_SOURCES = {
   WARMUP: "worker/warmup",
   POST_REMINDER: "worker/post-reminder",
   DRIVE_WATCH: "worker/drive-watch",
+  STRIPE_CONNECT_PAYOUTS: "worker/stripe-connect-payouts",
   WORKER_PROCESS: "worker/process",
   MATCH_VIDEOS: "worker/match-videos",
   ALERT_WEBHOOK_DISPATCH: "worker/alert-webhook-dispatch",
@@ -49,6 +50,7 @@ export const ALERT_SOURCES = {
   CRON_CREATOR_PERFORMANCE_EMAILS: "cron/creator-performance-emails",
   CRON_POST_MILESTONE_EMAILS: "cron/post-milestone-emails",
   CRON_AUTO_PAY_CYCLES: "cron/auto-pay-cycles",
+  CRON_STRIPE_CONNECT_PAYOUTS: "cron/stripe-connect-payouts",
   // API routes — only the ones we actively wrap with withRouteAlerts
   API_STRIPE_WEBHOOK: "api/stripe/webhook",
   API_STRIPE_CHECKOUT: "api/stripe/checkout",

@@ -34,9 +34,14 @@ import { toNum } from "@/lib/money";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 import { toPayoutStatus, type PayoutStatus } from "@/lib/payout-status";
 import {
-  buildVideoEarningsBreakdown,
-  type VideoEarningsPostRow,
-} from "@/lib/video-earnings";
+  calculateLivePayCycleOwedEntries,
+  payCycleEarningsCampaignSelect,
+} from "@/lib/pay-cycle-service";
+import { STRIPE_CONNECT_ENABLED } from "@/lib/feature-flags";
+import {
+  derivePayoutChipStatus,
+  type PayoutChipStatus,
+} from "@/lib/stripe/payout-roster-status";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -56,6 +61,12 @@ interface RosterCreator {
   payoutStatus: PayoutStatus;
   /** True when a persisted PayCycleEntry exists for this creator + cycle. */
   hasEntry: boolean;
+  /**
+   * Stripe Connect payout-pipeline chip status. ONLY present when
+   * STRIPE_CONNECT_ENABLED — omitted entirely otherwise so the roster UI
+   * renders no Connect chip until the feature ships.
+   */
+  connectStatus?: PayoutChipStatus;
 }
 
 export async function GET(_req: NextRequest, { params }: Params) {
@@ -69,21 +80,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
     include: {
       // The campaign's CURRENT pay rate — fallback config for the live
       // breakdown (rows normally carry their own sync-time snapshots).
-      campaign: {
-        select: {
-          id: true,
-          paymentPerVideo: true,
-          basePayMinViews: true,
-          viewBonuses: true,
-          viewBonusMode: true,
-          cpmRate: true,
-          cpmViewUnit: true,
-          cpmCapViews: true,
-          cpmTiers: true,
-          cpmMode: true,
-          cpmMinViews: true,
-        },
-      },
+      campaign: { select: payCycleEarningsCampaignSelect },
     },
   });
 
@@ -112,7 +109,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
       : prisma.connectedAccount.findMany({
           where: {
             userId: { in: creatorIds },
-            campaignId: payCycle.campaignId,
+            campaign: { brandId: brandId! },
             disconnectedAt: null,
           },
           select: { userId: true, platform: true, username: true },
@@ -153,63 +150,29 @@ export async function GET(_req: NextRequest, { params }: Params) {
     payments.map((p) => [p.creatorId, p.status]),
   );
 
+  // Stripe Connect payout-pipeline chip — gated. When the flag is off we make
+  // ZERO extra queries and attach no `connectStatus`, so the roster behaves
+  // exactly as before the feature existed. When on, derive each creator's chip
+  // from their ConnectedPayoutAccount + this cycle's funding batch + transfer.
+  const connectByCreator = STRIPE_CONNECT_ENABLED
+    ? await buildConnectStatusByCreator({ payCycleId, creatorIds })
+    : null;
+
   // Live mode: ONE windowed query for every member's posts, grouped per
   // creator, each group through the SHARED canonical breakdown builder (the
   // same code path as the windowed videos route — never re-implemented).
   // Window bounds mirror the cycle-entry contract: gte periodStart,
   // lt periodEnd (exclusive upper — a boundary post pays in ONE cycle only).
-  const liveByCreator = new Map<
-    string,
-    ReturnType<typeof buildVideoEarningsBreakdown>
-  >();
-  if (mode === "live" && creatorIds.length > 0) {
-    const platformPosts = await prisma.platformPost.findMany({
-      where: {
-        connectedAccount: {
-          userId: { in: creatorIds },
-          campaignId: payCycle.campaignId,
-          disconnectedAt: null,
-        },
-        postedAt: { gte: payCycle.periodStart, lt: payCycle.periodEnd },
-      },
-      select: {
-        id: true,
-        platform: true,
-        viewCount: true,
-        mediaUrl: true,
-        postedAt: true,
-        excludeFromEarnings: true,
-        markedIrrelevantAt: true,
-        paymentPerVideoSnapshot: true,
-        basePayMinViewsSnapshot: true,
-        viewBonusesSnapshot: true,
-        viewBonusModeSnapshot: true,
-        cpmRateSnapshot: true,
-        cpmViewUnitSnapshot: true,
-        cpmCapViewsSnapshot: true,
-        cpmTiersSnapshot: true,
-        cpmModeSnapshot: true,
-        cpmMinViewsSnapshot: true,
-        manualEarningsOverride: true,
-        unifiedVideoLink: { select: { unifiedVideoId: true } },
-        connectedAccount: { select: { userId: true } },
-      },
-    });
-
-    const postsByCreator = new Map<string, VideoEarningsPostRow[]>();
-    for (const post of platformPosts) {
-      const { connectedAccount, ...row } = post;
-      const list = postsByCreator.get(connectedAccount.userId) ?? [];
-      postsByCreator.set(connectedAccount.userId, [...list, row]);
-    }
-
-    for (const [creatorId, rows] of postsByCreator) {
-      liveByCreator.set(
-        creatorId,
-        buildVideoEarningsBreakdown(payCycle.campaign, rows),
-      );
-    }
-  }
+  const liveByCreator =
+    mode === "live"
+      ? await calculateLivePayCycleOwedEntries({
+          brandId: brandId!,
+          periodStart: payCycle.periodStart,
+          periodEnd: payCycle.periodEnd,
+          campaign: payCycle.campaign,
+          creatorIds,
+        })
+      : new Map();
 
   const resolvedImages = await Promise.all(
     memberships.map((m) => resolveDisplayImage(m.creator.image)),
@@ -224,6 +187,9 @@ export async function GET(_req: NextRequest, { params }: Params) {
       accounts: accountsByCreator.get(m.creatorId) ?? [],
       payoutStatus: toPayoutStatus(paymentStatusByCreator.get(m.creatorId)),
       hasEntry: entry !== undefined,
+      ...(connectByCreator
+        ? { connectStatus: connectByCreator.get(m.creatorId) }
+        : {}),
     };
 
     if (mode === "frozen") {
@@ -244,14 +210,12 @@ export async function GET(_req: NextRequest, { params }: Params) {
     const live = liveByCreator.get(m.creatorId);
     return {
       ...base,
-      videoCount: live
-        ? live.videos.filter((v) => !v.excluded && !v.markedIrrelevant).length
-        : 0,
-      totalViews: live?.bonus.totalViews ?? 0,
-      basePay: live?.bonus.basePay ?? 0,
-      bonusPay: live?.bonus.amount ?? 0,
-      cpmPay: live?.cpm.amount ?? 0,
-      totalPay: live?.totalEarnings ?? 0,
+      videoCount: live?.videoCount ?? 0,
+      totalViews: live?.totalViews ?? 0,
+      basePay: live?.basePay ?? 0,
+      bonusPay: live?.bonusPay ?? 0,
+      cpmPay: live?.cpmPay ?? 0,
+      totalPay: live?.totalPay ?? 0,
     };
   });
 
@@ -276,4 +240,52 @@ export async function GET(_req: NextRequest, { params }: Params) {
     mode,
     creators: sorted,
   });
+}
+
+/**
+ * Build a creatorId → Connect chip-status map for ONE cycle (flag-on path
+ * only). Pulls the cycle's funding batch (shared across all creators), every
+ * member's ConnectedPayoutAccount status, and this cycle's per-creator
+ * PayoutTransfer rows, then runs each creator through the pure chip deriver.
+ */
+async function buildConnectStatusByCreator(args: {
+  payCycleId: string;
+  creatorIds: string[];
+}): Promise<Map<string, PayoutChipStatus>> {
+  const { payCycleId, creatorIds } = args;
+  const result = new Map<string, PayoutChipStatus>();
+  if (creatorIds.length === 0) return result;
+
+  const [funding, accountRows, transferRows] = await Promise.all([
+    prisma.payCycleFunding.findUnique({
+      where: { payCycleId },
+      select: { status: true },
+    }),
+    prisma.connectedPayoutAccount.findMany({
+      where: { userId: { in: creatorIds } },
+      select: { userId: true, status: true },
+    }),
+    prisma.payoutTransfer.findMany({
+      where: { payCycleId, userId: { in: creatorIds } },
+      select: { userId: true, transferStatus: true, payoutStatus: true },
+    }),
+  ]);
+
+  const accountByCreator = new Map(accountRows.map((a) => [a.userId, a.status]));
+  const transferByCreator = new Map(transferRows.map((t) => [t.userId, t]));
+
+  for (const creatorId of creatorIds) {
+    const transfer = transferByCreator.get(creatorId);
+    result.set(
+      creatorId,
+      derivePayoutChipStatus({
+        accountStatus: accountByCreator.get(creatorId) ?? null,
+        fundingStatus: funding?.status ?? null,
+        transferStatus: transfer?.transferStatus ?? null,
+        payoutBankStatus: transfer?.payoutStatus ?? null,
+      }),
+    );
+  }
+
+  return result;
 }

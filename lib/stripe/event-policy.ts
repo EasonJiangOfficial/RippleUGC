@@ -27,11 +27,19 @@ export const STRIPE_EVENT_POLICY: Record<string, StripeEventPolicy> = {
   "invoice.paid": "retry-on-failure",
   "invoice.payment_failed": "retry-on-failure",
   "checkout.session.completed": "retry-on-failure",
+  "checkout.session.async_payment_succeeded": "retry-on-failure",
   "customer.subscription.created": "retry-on-failure",
   "customer.subscription.updated": "retry-on-failure",
   "customer.subscription.deleted": "retry-on-failure",
   "customer.subscription.trial_will_end": "retry-on-failure",
   // payouts / Connect
+  "account.updated": "retry-on-failure",
+  "payment_intent.succeeded": "retry-on-failure",
+  "payment_intent.payment_failed": "retry-on-failure",
+  "charge.dispute.created": "retry-on-failure",
+  "transfer.created": "retry-on-failure",
+  "transfer.reversed": "retry-on-failure",
+  "transfer.updated": "retry-on-failure",
   "payout.paid": "retry-on-failure",
   "payout.failed": "retry-on-failure",
   // informational — no local state to keep in sync
@@ -39,6 +47,28 @@ export const STRIPE_EVENT_POLICY: Record<string, StripeEventPolicy> = {
   "customer.created": "ack-on-failure",
   "customer.updated": "ack-on-failure",
 };
+
+export const STRIPE_CONNECT_EVENT_TYPES = [
+  "account.updated",
+  "payment_intent.succeeded",
+  "payment_intent.payment_failed",
+  "charge.dispute.created",
+  "transfer.created",
+  "transfer.reversed",
+  "transfer.updated",
+  "payout.paid",
+  "payout.failed",
+] as const;
+
+const CONNECT_EVENT_TYPE_SET = new Set<string>(STRIPE_CONNECT_EVENT_TYPES);
+
+export function isStripeConnectEventType(type: string): boolean {
+  return CONNECT_EVENT_TYPE_SET.has(type);
+}
+
+export function isAllowedStripeEventType(type: string): boolean {
+  return Object.hasOwn(STRIPE_EVENT_POLICY, type);
+}
 
 /**
  * Lookup the policy for `type`. Falls back to `"ack-on-failure"` for

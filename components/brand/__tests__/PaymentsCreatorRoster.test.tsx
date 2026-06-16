@@ -11,13 +11,12 @@
  *  - LAZY loading: no matching/videos fetch happens until a row is expanded;
  *    expanding fetches the brand matching family WINDOWED to the selected
  *    cycle (start/end on every list + the earnings URL);
- *  - cycle switching: refetches the roster AND refreshes the expanded row's
- *    panel to the NEW cycle window; frozen cycles show the locked copy and
- *    the frozen entry totals;
+ *  - cycle prop changes: refetches the roster for the new cycle window;
+ *    frozen cycles show the locked copy and the frozen entry totals;
  *  - the #333 wiring stays intact inside the embedded panel: per-post
  *    unmatch DELETEs to the brand removeLink URL, Mark Irrelevant POSTs to
  *    the brand irrelevant URL (and the roster silently refetches after);
- *  - empty states: no cycles → renders nothing; no creators → empty copy.
+ *  - empty states: no creators → empty copy.
  *
  * framer-motion is mocked to CACHED plain elements (a fresh component
  * identity per render would remount the subtree); useImpersonation and
@@ -309,7 +308,7 @@ function windowOf(url: string): { start: string | null; end: string | null } {
 }
 
 async function renderAndExpandAlice() {
-  render(<PaymentsCreatorRoster cycles={CYCLES} />);
+  render(<PaymentsCreatorRoster cycle={CYCLES[0]} />);
   const aliceRow = await screen.findByRole("button", { name: /alice/i });
   fireEvent.click(aliceRow);
   // The embedded shared panel's Matched tab renders once its lists load.
@@ -327,7 +326,7 @@ beforeEach(() => {
 describe("PaymentsCreatorRoster — rows", () => {
   it("renders one collapsible row per creator with total, chips, and status", async () => {
     installFetch();
-    render(<PaymentsCreatorRoster cycles={CYCLES} />);
+    render(<PaymentsCreatorRoster cycle={CYCLES[0]} />);
 
     expect(await screen.findByText("Alice")).toBeInTheDocument();
     expect(screen.getByText("Bob")).toBeInTheDocument();
@@ -338,23 +337,11 @@ describe("PaymentsCreatorRoster — rows", () => {
     expect(screen.getAllByText("Unpaid").length).toBe(2);
     // Live-cycle framing for an OPEN cycle.
     expect(
-      screen.getByText(/live totals for this open cycle/i),
+      screen.getByText(/live owed totals for this open cycle/i),
     ).toBeInTheDocument();
   });
 
-  it("explains what unlocks the roster without cycles; empty state without creators", async () => {
-    // Vanishing entirely hid the whole per-creator videos/matching surface
-    // with no explanation (user report) — the card must render with a
-    // pointer to creating a cycle / setting a pay frequency, and NO fetch.
-    const { fetchMock } = installFetch();
-    const { unmount } = render(<PaymentsCreatorRoster cycles={[]} />);
-    expect(screen.getByText(/no pay cycles yet/i)).toBeInTheDocument();
-    expect(
-      screen.getByText(/created automatically/i),
-    ).toBeInTheDocument();
-    expect(fetchMock).not.toHaveBeenCalled();
-    unmount();
-
+  it("renders the empty state without creators", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(
@@ -369,7 +356,7 @@ describe("PaymentsCreatorRoster — rows", () => {
           ),
       ),
     );
-    render(<PaymentsCreatorRoster cycles={CYCLES} />);
+    render(<PaymentsCreatorRoster cycle={CYCLES[0]} />);
     expect(
       await screen.findByText(/no creators in your program yet/i),
     ).toBeInTheDocument();
@@ -379,7 +366,7 @@ describe("PaymentsCreatorRoster — rows", () => {
 describe("PaymentsCreatorRoster — lazy windowed expansion", () => {
   it("fetches NOTHING for a row until expanded, then loads the cycle-windowed panel", async () => {
     const { calls } = installFetch();
-    render(<PaymentsCreatorRoster cycles={CYCLES} />);
+    render(<PaymentsCreatorRoster cycle={CYCLES[0]} />);
     await screen.findByText("Alice");
 
     // Collapsed roster = roster fetch ONLY — no matching/videos calls yet.
@@ -415,13 +402,16 @@ describe("PaymentsCreatorRoster — lazy windowed expansion", () => {
     expect(screen.getByText("120.0K")).toBeInTheDocument();
   });
 
-  it("switching the cycle refetches the roster and refreshes the expanded panel to the new window", async () => {
+  it("changing the cycle prop refetches the roster and uses the new window on expansion", async () => {
     const { calls } = installFetch();
-    await renderAndExpandAlice();
-
-    fireEvent.change(screen.getByRole("combobox", { name: /select pay cycle/i }), {
-      target: { value: "cycle-closed" },
+    const { rerender } = render(<PaymentsCreatorRoster cycle={CYCLES[0]} />);
+    const aliceRow = await screen.findByRole("button", { name: /alice/i });
+    fireEvent.click(aliceRow);
+    await waitFor(() => {
+      expect(screen.getByText("@ig_user")).toBeInTheDocument();
     });
+
+    rerender(<PaymentsCreatorRoster cycle={CYCLES[1]} />);
 
     // Roster refetch for the newly selected cycle + frozen framing copy.
     await waitFor(() => {
@@ -439,7 +429,9 @@ describe("PaymentsCreatorRoster — lazy windowed expansion", () => {
     expect(screen.getByText("$80.00")).toBeInTheDocument();
     expect(screen.getByText("Paid")).toBeInTheDocument();
 
-    // The still-expanded row reloaded its panel with the NEW (closed) window.
+    fireEvent.click(screen.getByRole("button", { name: /alice/i }));
+
+    // The expanded row loads its panel with the NEW (closed) window.
     await waitFor(() => {
       const windowedMatched = calls.filter(
         (c) => new URL(c.url, "http://x").pathname === MATCH_BASE,
@@ -480,12 +472,9 @@ describe("PaymentsCreatorRoster — out-of-order fetch guard", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
 
-    render(<PaymentsCreatorRoster cycles={CYCLES} />);
+    const { rerender } = render(<PaymentsCreatorRoster cycle={CYCLES[0]} />);
     // Switch to the closed cycle while the open cycle's roster is in flight.
-    fireEvent.change(
-      screen.getByRole("combobox", { name: /select pay cycle/i }),
-      { target: { value: "cycle-closed" } },
-    );
+    rerender(<PaymentsCreatorRoster cycle={CYCLES[1]} />);
     // The closed cycle's (frozen) roster renders.
     expect(await screen.findByText("$80.00")).toBeInTheDocument();
 

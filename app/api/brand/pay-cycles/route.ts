@@ -3,8 +3,11 @@ import { z } from "zod";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import {
+  calculateLivePayCycleOwedEntries,
   createPayCycle,
   ensureBrandPayCycles,
+  payCycleEarningsCampaignSelect,
+  type LivePayCycleOwedEntry,
 } from "@/lib/pay-cycle-service";
 import {
   CUSTOM_CYCLE_MAX_DAYS,
@@ -27,6 +30,7 @@ import { toPayoutStatus } from "@/lib/payout-status";
 function serializePayCycle<
   T extends {
     id: string;
+    status: string;
     totalAmount: unknown;
     entries?: {
       creatorId: string;
@@ -36,7 +40,11 @@ function serializePayCycle<
       totalPay: unknown;
     }[];
   },
->(pc: T, paymentStatusByCreator: Map<string, string>) {
+>(
+  pc: T,
+  paymentStatusByCreator: Map<string, string>,
+  liveEntries?: LivePayCycleOwedEntry[],
+) {
   const entries = pc.entries
     ? pc.entries.map((e) => {
         const rawStatus = paymentStatusByCreator.get(`${pc.id}:${e.creatorId}`);
@@ -55,20 +63,31 @@ function serializePayCycle<
     : undefined;
 
   // "Total owed" for this cycle = sum of each creator's totalPay where their
-  // payout has NOT settled (no SENT/CONFIRMED Payment). When no entries are
-  // computed yet (an OPEN cycle never recalculated), fall back to the cycle's
-  // totalAmount so the brand still sees an obligation figure.
-  let totalOwed = 0;
-  if (entries) {
-    totalOwed = entries.reduce(
-      (sum, e) => (e.payoutStatus === "PAID" ? sum : sum + e.totalPay),
-      0,
-    );
-  }
+  // payout has NOT settled (no SENT/CONFIRMED Payment). OPEN cycles use the
+  // live owed helper, so the payments page never presents a stale "$0 paid"
+  // frame before close.
+  const owedRows =
+    liveEntries?.map((e) => ({
+      creatorId: e.creatorId,
+      totalPay: e.totalPay,
+      payoutStatus: toPayoutStatus(
+        paymentStatusByCreator.get(`${pc.id}:${e.creatorId}`),
+      ),
+    })) ??
+    entries ??
+    [];
+  const totalOwed = owedRows.reduce(
+    (sum, e) => (e.payoutStatus === "PAID" ? sum : sum + e.totalPay),
+    0,
+  );
+  const displayTotal =
+    liveEntries !== undefined
+      ? liveEntries.reduce((sum, e) => sum + e.totalPay, 0)
+      : toNum(pc.totalAmount as Parameters<typeof toNum>[0]);
 
   return {
     ...pc,
-    totalAmount: toNum(pc.totalAmount as Parameters<typeof toNum>[0]),
+    totalAmount: displayTotal,
     totalOwed,
     ...(entries ? { entries } : {}),
   };
@@ -136,7 +155,13 @@ export async function GET(req: NextRequest) {
       ...(campaignId ? { campaignId } : {}),
     },
     include: {
-      campaign: { select: { name: true, color: true } },
+      campaign: {
+        select: {
+          name: true,
+          color: true,
+          ...payCycleEarningsCampaignSelect,
+        },
+      },
       entries: {
         include: { creator: { select: { name: true, image: true } } },
       },
@@ -166,8 +191,25 @@ export async function GET(req: NextRequest) {
     }
   }
 
+  const liveEntriesByCycle = new Map<string, LivePayCycleOwedEntry[]>();
+  await Promise.all(
+    payCycles
+      .filter((c) => c.status === "OPEN")
+      .map(async (cycle) => {
+        const liveEntries = await calculateLivePayCycleOwedEntries({
+          brandId,
+          periodStart: cycle.periodStart,
+          periodEnd: cycle.periodEnd,
+          campaign: cycle.campaign,
+        });
+        liveEntriesByCycle.set(cycle.id, Array.from(liveEntries.values()));
+      }),
+  );
+
   return NextResponse.json(
-    payCycles.map((c) => serializePayCycle(c, paymentStatusByCreator)),
+    payCycles.map((c) =>
+      serializePayCycle(c, paymentStatusByCreator, liveEntriesByCycle.get(c.id)),
+    ),
   );
 }
 

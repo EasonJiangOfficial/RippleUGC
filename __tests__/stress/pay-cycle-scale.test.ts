@@ -33,6 +33,12 @@ vi.mock("@/lib/prisma", () => {
             basePayMinViews: pc.basePayMinViews ?? 0,
             viewBonuses: pc.viewBonuses ?? [],
             viewBonusMode: pc.viewBonusMode ?? "ADD",
+            cpmRate: pc.cpmRate ?? null,
+            cpmViewUnit: pc.cpmViewUnit ?? 1000,
+            cpmCapViews: pc.cpmCapViews ?? null,
+            cpmTiers: pc.cpmTiers ?? null,
+            cpmMode: pc.cpmMode ?? "ADD",
+            cpmMinViews: pc.cpmMinViews ?? null,
           },
         };
       }),
@@ -93,7 +99,8 @@ vi.mock("@/lib/prisma", () => {
       findMany: vi.fn(async ({ where }: any) => {
         return [...store.scheduledPosts.values()].filter(
           (p) =>
-            p.campaignId === where.campaignId && p.status === "PUBLISHED",
+            (where.campaignId ? p.campaignId === where.campaignId : true) &&
+            p.status === "PUBLISHED",
         );
       }),
     },

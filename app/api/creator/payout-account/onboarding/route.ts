@@ -1,0 +1,87 @@
+import { Prisma } from "@prisma/client";
+import { NextRequest, NextResponse } from "next/server";
+import { STRIPE_CONNECT_ENABLED } from "@/lib/feature-flags";
+import { prisma } from "@/lib/prisma";
+import { requireSession } from "@/lib/session";
+import {
+  createAccountLink,
+  createExpressAccount,
+} from "@/lib/stripe/connect";
+import { connectedPayoutAccountDataFromStripe } from "@/lib/stripe/connect-account";
+
+function notFound() {
+  return NextResponse.json({ error: "Not found" }, { status: 404 });
+}
+
+function isUniqueConstraintError(err: unknown): boolean {
+  return (
+    err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002"
+  );
+}
+
+function onboardingUrls(req: NextRequest) {
+  const refreshUrl = new URL("/settings", req.nextUrl.origin);
+  refreshUrl.searchParams.set("stripe_connect", "refresh");
+
+  const returnUrl = new URL("/settings", req.nextUrl.origin);
+  returnUrl.searchParams.set("stripe_connect", "return");
+
+  return {
+    refreshUrl: refreshUrl.toString(),
+    returnUrl: returnUrl.toString(),
+  };
+}
+
+export async function POST(req: NextRequest) {
+  if (!STRIPE_CONNECT_ENABLED) return notFound();
+
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
+  const user = await prisma.user.findUnique({
+    where: { id: userId! },
+    select: { email: true, role: true },
+  });
+  if (!user) {
+    return NextResponse.json({ error: "User not found" }, { status: 404 });
+  }
+  if (user.role !== "CREATOR") {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+
+  const existing = await prisma.connectedPayoutAccount.findUnique({
+    where: { userId: userId! },
+    select: { stripeAccountId: true },
+  });
+
+  let stripeAccountId = existing?.stripeAccountId ?? null;
+  if (!stripeAccountId) {
+    const account = await createExpressAccount({
+      email: user.email,
+      metadata: { userId: userId! },
+      idempotencyKey: `connect-account:${userId!}`,
+    });
+    stripeAccountId = account.id;
+
+    try {
+      await prisma.connectedPayoutAccount.create({
+        data: {
+          userId: userId!,
+          stripeAccountId,
+          ...connectedPayoutAccountDataFromStripe(account),
+        },
+      });
+    } catch (err) {
+      if (!isUniqueConstraintError(err)) throw err;
+      const winner = await prisma.connectedPayoutAccount.findUnique({
+        where: { userId: userId! },
+        select: { stripeAccountId: true },
+      });
+      if (!winner) throw err;
+      stripeAccountId = winner.stripeAccountId;
+    }
+  }
+
+  const link = await createAccountLink(stripeAccountId, onboardingUrls(req));
+  return NextResponse.json({ url: link.url });
+}
