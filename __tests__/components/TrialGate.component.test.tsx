@@ -70,13 +70,19 @@ describe("<TrialGate /> — fail closed on plan-check failure", () => {
   });
 
   it("renders gated content after a successful retry following an error", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockRejectedValueOnce(new Error("network down"))
-      .mockResolvedValue({
+    // Phase flag instead of mockRejectedValueOnce: the mount effect can fire
+    // the plan check more than once (effect re-run / StrictMode), which would
+    // consume the single "once" rejection and let a later call resolve —
+    // intermittently skipping the error state this test depends on. Failing
+    // every call until the retry click makes the error state deterministic.
+    let shouldFail = true;
+    const fetchMock = vi.fn(async () => {
+      if (shouldFail) throw new Error("network down");
+      return {
         ok: true,
-        json: vi.fn().mockResolvedValue({ needsDecision: false }),
-      } as unknown as Response);
+        json: async () => ({ needsDecision: false }),
+      } as unknown as Response;
+    });
     vi.stubGlobal("fetch", fetchMock);
 
     render(<TrialGate>{GATED}</TrialGate>);
@@ -84,11 +90,10 @@ describe("<TrialGate /> — fail closed on plan-check failure", () => {
     const retry = await screen.findByRole("button", { name: "Try again" });
     expect(screen.queryByText("gated content")).not.toBeInTheDocument();
 
+    shouldFail = false; // the retry (and any subsequent check) now succeeds
     await userEvent.click(retry);
 
-    await waitFor(() => {
-      expect(screen.getByText("gated content")).toBeInTheDocument();
-    });
+    await screen.findByText("gated content");
   });
 
   it("renders gated content when the check succeeds with needsDecision=false", async () => {

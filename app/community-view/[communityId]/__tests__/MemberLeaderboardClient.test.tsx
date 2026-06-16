@@ -538,11 +538,14 @@ describe("MemberLeaderboardClient", () => {
     expect(style!.textContent).toContain(".dark");
     expect(style!.textContent).toContain(".light");
 
-    // NO logo swap: the member view injects COLORS ONLY — it renders no brand
-    // logo element, and the injected CSS never touches the sidebar logo (the
-    // swap lives in Sidebar.tsx and is brand-session-gated, not theme-driven).
+    // NO brand-logo SWAP: the member view renders no brand logo element of its
+    // own (the swap lives in Sidebar.tsx and is brand-session-gated).
     expect(screen.queryByAltText(/logo/i)).toBeNull();
-    expect(style!.textContent).not.toMatch(/logo/i);
+    // It DOES keep the RIPPLE logo correct on the themed background: the CSS
+    // emits data-logo-variant display rules so a dark brand bg in light mode
+    // still shows the light wordmark (owner-reported fix) — it picks the right
+    // Ripple variant, never substitutes a brand logo.
+    expect(style!.textContent).toMatch(/data-logo-variant/);
   });
 
   it("renders the DEFAULT styling (no injected style) when the community has no theme", async () => {

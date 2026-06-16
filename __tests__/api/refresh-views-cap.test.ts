@@ -306,11 +306,12 @@ describe("POST /api/dashboard — Pro daily refresh cap", () => {
     expect(body.refreshCount).toBe(2);
   });
 
-  it("Free tier cap is 1 (unchanged) and is enforced independently", async () => {
+  it("Free tier cap is 0 — refresh is a paid feature, denied even on the first attempt", async () => {
     authedAs("u-free");
+    // Fresh day, zero refreshes used: free tier still can't refresh (cap 0).
     findUniqueUserMock.mockResolvedValueOnce({
       plan: "FREE",
-      dashboardRefreshCount: 1,
+      dashboardRefreshCount: 0,
       dashboardRefreshDate: new Date(),
     });
 
@@ -322,7 +323,7 @@ describe("POST /api/dashboard — Pro daily refresh cap", () => {
     };
 
     expect(res.status).toBe(429);
-    expect(body.maxRefreshes).toBe(1);
+    expect(body.maxRefreshes).toBe(0);
     expect(body.error).toMatch(/upgrade for more daily refreshes/i);
   });
 
