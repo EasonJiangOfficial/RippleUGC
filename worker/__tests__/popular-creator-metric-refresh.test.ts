@@ -215,6 +215,17 @@ describe("pickRefreshBatch", () => {
       expect(call[0].where.creator).toEqual({ isPopular: true });
     }
   });
+
+  it("excludes soft-retired videos (retiredAt: null) so the age-out shrinks the refresh set", async () => {
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValue([]);
+    await pickRefreshBatch(10, NOW);
+    const calls = prismaMock.publicCreatorVideo.findMany.mock.calls;
+    // Every tier query must constrain retiredAt: null — retired rows fell out
+    // of the 7-day retention window and must not be re-polled.
+    for (const call of calls) {
+      expect(call[0].where.retiredAt).toBeNull();
+    }
+  });
 });
 
 // ─── refreshVideoMetrics — happy + failure paths ─────────────────────────

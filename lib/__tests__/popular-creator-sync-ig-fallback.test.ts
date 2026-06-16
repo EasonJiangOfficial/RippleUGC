@@ -30,9 +30,14 @@ const findUniqueMock = vi.hoisted(() => vi.fn());
 const creatorUpdateMock = vi.hoisted(() =>
   vi.fn(async (_args: CreatorUpdateArg) => ({})),
 );
+const videoCountMock = vi.hoisted(() => vi.fn(async () => 5));
 const videoFindManyMock = vi.hoisted(() => vi.fn(async () => [] as unknown[]));
 const videoUpsertMock = vi.hoisted(() =>
   vi.fn(async () => ({ id: "row-1" })),
+);
+const videoUpdateManyMock = vi.hoisted(() => vi.fn(async () => ({ count: 0 })));
+const scheduledPostFindManyMock = vi.hoisted(() =>
+  vi.fn(async () => [] as unknown[]),
 );
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -41,8 +46,13 @@ vi.mock("@/lib/prisma", () => ({
       update: creatorUpdateMock,
     },
     publicCreatorVideo: {
+      count: videoCountMock,
       findMany: videoFindManyMock,
       upsert: videoUpsertMock,
+      updateMany: videoUpdateManyMock,
+    },
+    scheduledPost: {
+      findMany: scheduledPostFindManyMock,
     },
   },
 }));
@@ -106,8 +116,13 @@ function makeVideo(id: string): {
 beforeEach(() => {
   vi.clearAllMocks();
   findUniqueMock.mockResolvedValue(igCreator);
+  // Subsequent sync (creator already has rows) — keeps these fallback-chain
+  // tests on the normal 7-day-window path. The age-out queries default to inert.
+  videoCountMock.mockResolvedValue(5);
   videoFindManyMock.mockResolvedValue([]);
   videoUpsertMock.mockResolvedValue({ id: "row-1" });
+  videoUpdateManyMock.mockResolvedValue({ count: 0 });
+  scheduledPostFindManyMock.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -124,7 +139,14 @@ describe("syncCreator — Instagram resilient fallback chain", () => {
     const result = await syncCreator("c-ig");
 
     // RapidAPI was attempted (key present), then the web API caught the slack.
-    expect(igRapid).toHaveBeenCalledWith("someone", expect.any(Number));
+    // RapidAPI is called with the bulk-tier signature
+    // (username, videoLimit, undefined, "bulk"); assert just the leading args.
+    expect(igRapid).toHaveBeenCalledWith(
+      "someone",
+      expect.any(Number),
+      undefined,
+      "bulk",
+    );
     expect(igWeb).toHaveBeenCalledWith("someone", expect.any(Number));
 
     // No silent 0: the new video was upserted and surfaced.
