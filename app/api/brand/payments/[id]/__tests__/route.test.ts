@@ -70,7 +70,9 @@ describe("PATCH /api/brand/payments/[id] — Connect guard", () => {
       payCycleId: "pc-1",
       creatorId: "creator-1",
     });
-    mockPrisma.payoutTransfer.findUnique.mockResolvedValue({ id: "t-1" });
+    mockPrisma.payoutTransfer.findUnique.mockResolvedValue({
+      transferStatus: "PENDING",
+    });
 
     const res = await PATCH(req({ status: "SENT" }), ctx("pay-1"));
 
@@ -87,7 +89,9 @@ describe("PATCH /api/brand/payments/[id] — Connect guard", () => {
       payCycleId: "pc-1",
       creatorId: "creator-1",
     });
-    mockPrisma.payoutTransfer.findUnique.mockResolvedValue({ id: "t-1" });
+    mockPrisma.payoutTransfer.findUnique.mockResolvedValue({
+      transferStatus: "PENDING",
+    });
     mockPrisma.payment.update.mockResolvedValue(updatedRow("FAILED"));
 
     const res = await PATCH(req({ status: "FAILED" }), ctx("pay-1"));

@@ -211,8 +211,10 @@ describe("POST /api/brand/payments/[id]/payout/paypal", () => {
     mockPrisma.payment.findUnique.mockResolvedValueOnce(
       basePayment({ payCycleId: "pc-1" }),
     );
-    // A PayoutTransfer row for this creator marks them as paid via Stripe Connect.
-    mockPrisma.payoutTransfer.findUnique.mockResolvedValueOnce({ id: "t-1" });
+    // A non-INELIGIBLE PayoutTransfer marks them as paid via Stripe Connect.
+    mockPrisma.payoutTransfer.findUnique.mockResolvedValueOnce({
+      transferStatus: "PENDING",
+    });
 
     const res = await POST(req(), ctx("pay-1"));
 

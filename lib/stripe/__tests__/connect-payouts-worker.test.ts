@@ -193,6 +193,7 @@ describe("Stripe Connect payout worker helpers", () => {
     mockPrisma.payCycleFunding.findUnique.mockResolvedValue({
       id: "funding-1",
       status: "PENDING",
+      stripePaymentIntentId: null,
       totalAmountCents: 10_000,
       transfers: [{ transferStatus: "PENDING" }],
     });
@@ -227,7 +228,11 @@ describe("Stripe Connect payout worker helpers", () => {
     // Funding total updated only while still PENDING.
     expect(mockPrisma.payCycleFunding.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: "funding-1", status: "PENDING" },
+        where: {
+          id: "funding-1",
+          status: "PENDING",
+          stripePaymentIntentId: null,
+        },
         data: { totalAmountCents: 15_000 },
       }),
     );
@@ -253,6 +258,7 @@ describe("Stripe Connect payout worker helpers", () => {
     mockPrisma.payCycleFunding.findUnique.mockResolvedValue({
       id: "funding-1",
       status: "PENDING",
+      stripePaymentIntentId: null,
       totalAmountCents: 10_000,
       transfers: [{ transferStatus: "PENDING" }],
     });
@@ -303,6 +309,7 @@ describe("Stripe Connect payout worker helpers", () => {
     mockPrisma.payCycleFunding.findUnique.mockResolvedValue({
       id: "funding-1",
       status: "PENDING",
+      stripePaymentIntentId: null,
       totalAmountCents: 10_000,
       transfers: [{ transferStatus: "PENDING" }],
     });
@@ -342,6 +349,7 @@ describe("Stripe Connect payout worker helpers", () => {
     mockPrisma.payCycleFunding.findUnique.mockResolvedValue({
       id: "funding-1",
       status: "PENDING",
+      stripePaymentIntentId: null,
       totalAmountCents: 0,
       transfers: [{ transferStatus: "INELIGIBLE" }],
     });
@@ -370,6 +378,67 @@ describe("Stripe Connect payout worker helpers", () => {
         },
       }),
     );
+  });
+
+  it("M3 (#118): a PENDING funding that already has a PaymentIntent is treated as past-PENDING (alerts, no row mutation)", async () => {
+    // An ambiguous fund-job failure can reset status to PENDING while leaving the
+    // PI attached — mutating rows then would diverge from the in-flight debit.
+    mockPrisma.payCycleFunding.findUnique.mockResolvedValue({
+      id: "funding-1",
+      status: "PENDING",
+      stripePaymentIntentId: "pi_1",
+      totalAmountCents: 10_000,
+      transfers: [{ transferStatus: "PENDING" }],
+    });
+    mockPrisma.payCycle.findUnique.mockResolvedValue({
+      id: "cycle-1",
+      brandId: "brand-1",
+      entries: [{ creatorId: "creator-ready", totalPay: dec("150.00") }],
+    });
+    mockPrisma.connectedPayoutAccount.findMany.mockResolvedValue([
+      { userId: "creator-ready" },
+    ]);
+
+    await prepareStripeConnectPayoutsForCycle("cycle-1");
+
+    // Falls to the past-PENDING divergence path — no surgical row mutation.
+    expect(mockPrisma.payoutTransfer.create).not.toHaveBeenCalled();
+    expect(mockPrisma.payoutTransfer.update).not.toHaveBeenCalled();
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ code: "STRIPE_RECONCILIATION_DIVERGENCE" }),
+    );
+  });
+
+  it("M3 (#118): a re-close that races the funding lifecycle (guarded update matches 0 rows) alerts and mutates nothing", async () => {
+    mockPrisma.payCycleFunding.findUnique.mockResolvedValue({
+      id: "funding-1",
+      status: "PENDING",
+      stripePaymentIntentId: null,
+      totalAmountCents: 10_000,
+      transfers: [{ transferStatus: "PENDING" }],
+    });
+    mockPrisma.payCycle.findUnique.mockResolvedValue({
+      id: "cycle-1",
+      brandId: "brand-1",
+      entries: [{ creatorId: "creator-ready", totalPay: dec("150.00") }],
+    });
+    mockPrisma.connectedPayoutAccount.findMany.mockResolvedValue([
+      { userId: "creator-ready" },
+    ]);
+    // The guarded funding update matches 0 rows — the funding left PENDING (or a
+    // PI attached) between our read and the write.
+    mockPrisma.payCycleFunding.updateMany.mockResolvedValue({ count: 0 });
+
+    await prepareStripeConnectPayoutsForCycle("cycle-1");
+
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: "STRIPE_RECONCILIATION_DIVERGENCE",
+        message: expect.stringContaining("raced the funding lifecycle"),
+      }),
+    );
+    expect(mockPrisma.payoutTransfer.create).not.toHaveBeenCalled();
+    expect(mockPrisma.payoutTransfer.update).not.toHaveBeenCalled();
   });
 
   it("M3: re-close past PENDING records a divergence alert and leaves the debit alone", async () => {

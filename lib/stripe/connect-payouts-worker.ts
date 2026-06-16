@@ -240,6 +240,7 @@ async function prepareStripeConnectPayoutsForCycleTx(
     select: {
       id: true,
       status: true,
+      stripePaymentIntentId: true,
       totalAmountCents: true,
       transfers: { select: { transferStatus: true } },
     },
@@ -314,21 +315,51 @@ async function reconcileExistingFundingOnReclose(
   existing: {
     id: string;
     status: string;
+    stripePaymentIntentId: string | null;
     totalAmountCents: number;
     transfers: { transferStatus: string }[];
   },
 ): Promise<PrepareConnectPayoutsResult> {
-  if (existing.status === "PENDING") {
+  // Only an un-debited PENDING funding (no PaymentIntent yet) is safe to mutate
+  // in place. A PENDING row that already carries a PI (e.g. an ambiguous fund-job
+  // failure that reset status but left the PI) is treated as past-PENDING below.
+  if (existing.status === "PENDING" && existing.stripePaymentIntentId === null) {
     const plan = await computeFundingPlan(tx, payCycleId);
 
-    // Funding is still PENDING — no PaymentIntent/debit has fired yet, so it is
-    // safe to SURGICALLY reconcile the transfer rows to the freshly-recomputed
-    // plan. Recompute the debit total first.
-    if (plan.totalFundingAmountCents !== existing.totalAmountCents) {
-      await tx.payCycleFunding.updateMany({
-        where: { id: existing.id, status: "PENDING" },
-        data: { totalAmountCents: plan.totalFundingAmountCents },
+    // Recompute the debit total AND re-assert the funding is STILL an un-debited
+    // PENDING in one guarded write. The updateMany row-locks the funding row for
+    // the rest of this transaction (serialising a concurrent fund job / re-close);
+    // count===0 means it left PENDING or had a PaymentIntent attached between our
+    // read and here — reconciling rows against this plan would then diverge from
+    // the in-flight debit, so we alert and leave the rows alone (past-PENDING
+    // semantics) rather than mutate against a stale total.
+    const claimed = await tx.payCycleFunding.updateMany({
+      where: {
+        id: existing.id,
+        status: "PENDING",
+        stripePaymentIntentId: null,
+      },
+      data: { totalAmountCents: plan.totalFundingAmountCents },
+    });
+    if (claimed.count === 0) {
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+        code: ALERT_CODES.STRIPE_RECONCILIATION_DIVERGENCE,
+        message: `Pay cycle ${payCycleId} re-close raced the funding lifecycle — the funding left PENDING (or a PaymentIntent attached) before its transfer rows could be reconciled. Reconcile by hand.`,
+        context: { payCycleId, fundingId: existing.id },
       });
+      return {
+        payCycleFundingId: existing.id,
+        created: false,
+        pendingTransferCount: existing.transfers.filter(
+          (t) => t.transferStatus === "PENDING",
+        ).length,
+        ineligibleTransferCount: existing.transfers.filter(
+          (t) => t.transferStatus === "INELIGIBLE",
+        ).length,
+        totalFundingAmountCents: existing.totalAmountCents,
+      };
     }
 
     // One PayoutTransfer row per (cycle, creator) — @@unique([payCycleId,userId]).
