@@ -20,7 +20,6 @@ import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
 import { toNum } from "@/lib/money";
-import { getOrCreateBrandCampaign } from "@/lib/brand-campaign";
 import { memberVisibleAccountWhere } from "@/lib/brand/member-visibility";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
@@ -93,8 +92,6 @@ export async function GET(
     );
   }
 
-  const campaign = await getOrCreateBrandCampaign(brandId);
-
   // Time windows
   const now = new Date();
   const ninetyDaysAgo = new Date(now);
@@ -106,7 +103,7 @@ export async function GET(
   // Videos ledger): this brand's campaign accounts + the member's personal/
   // no-campaign accounts, another brand's campaign accounts structurally
   // excluded, disconnected accounts dropped.
-  const visibleAccountWhere = memberVisibleAccountWhere(creatorId, campaign.id);
+  const visibleAccountWhere = memberVisibleAccountWhere(creatorId, brandId);
 
   const [
     connectedAccounts,
@@ -150,7 +147,6 @@ export async function GET(
     prisma.payment.findMany({
       where: {
         brandId,
-        campaignId: campaign.id,
         creatorId,
         status: { in: ["SENT", "CONFIRMED"] },
         createdAt: { gte: twelveMonthsAgo },
@@ -173,7 +169,6 @@ export async function GET(
   const allPaymentsAgg = await prisma.payment.aggregate({
     where: {
       brandId,
-      campaignId: campaign.id,
       creatorId,
       status: { in: ["SENT", "CONFIRMED"] },
     },

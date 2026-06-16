@@ -7,8 +7,11 @@
  * TikTok, YouTube AND Facebook. The client ranks Top 10 + Others per metric
  * and hides a platform's card when `postsByPlatform` reads 0 for it.
  *
- * No query params — the band is "All Time" like the reference design (the
- * existing 30d/90d toggle scopes the trend series only).
+ * Query params mirror the Overview selector:
+ *   - `range`: "all" | "day" | "week" | "month" | "cycle" | "custom"
+ *   - `start`/`end`: required for a valid custom window.
+ *   - `cycleId`: required for a cycle window.
+ * No params stays all-time for back-compat.
  *
  * Brand scope (#244 leak guard): every post is sourced ONLY from accounts on
  * THIS brand's campaigns (`connectedAccount.campaign.brandId ===
@@ -18,18 +21,19 @@
  * Guarded by `requireBrandSession()` (owner OR team member). A COMMUNITY org
  * is rejected with 403 — it has its own dashboard at `/community/dashboard`.
  */
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { getCommunityMemberIds } from "@/app/api/community/dashboard/aggregate";
 import { aggregateCreatorShares } from "@/lib/community/dashboard/creator-shares";
+import { resolveBrandOverviewWindow } from "@/lib/brand/overview-window";
 import type { CreatorSharesData } from "@/lib/community/dashboard-types";
 
 /** The serialized creator-shares response. */
 export type BrandCreatorSharesApiResponse = CreatorSharesData;
 
-export async function GET() {
+export async function GET(req?: NextRequest) {
   const brand = await requireBrandSession();
   if (brand.error) return brand.error;
 
@@ -43,6 +47,21 @@ export async function GET() {
     return NextResponse.json(
       { error: "Use the community dashboard" },
       { status: 403 },
+    );
+  }
+
+  const params = req?.nextUrl.searchParams;
+  const resolved = await resolveBrandOverviewWindow({
+    brandId: brand.brandId,
+    rangeParam: params?.get("range") ?? null,
+    start: params?.get("start") ?? null,
+    end: params?.get("end") ?? null,
+    cycleId: params?.get("cycleId") ?? null,
+  });
+  if (!resolved.ok) {
+    return NextResponse.json(
+      { error: resolved.error },
+      { status: resolved.status },
     );
   }
 
@@ -69,6 +88,7 @@ export async function GET() {
     identities,
     // BRAND scope: pin every post to THIS brand's campaign accounts (#244).
     brand.brandId,
+    resolved.window,
   );
 
   return NextResponse.json(data);

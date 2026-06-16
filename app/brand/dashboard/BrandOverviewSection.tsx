@@ -57,6 +57,7 @@ import {
 } from "@/app/community/dashboard/charts/chart-kit";
 import type {
   BrandOverviewData,
+  BrandOverviewPeriod,
   BrandOverviewRange,
   OverviewCycleOption,
   OverviewPayouts,
@@ -450,10 +451,13 @@ interface BrandOverviewSectionProps {
    * with no Cycle tab and no Payouts tile.
    */
   variant?: OverviewVariant;
+  /** Emits the active, complete period whenever this component fires a fetch. */
+  onPeriodChange?: (period: BrandOverviewPeriod) => void;
 }
 
 export function BrandOverviewSection({
   variant = "brand",
+  onPeriodChange,
 }: BrandOverviewSectionProps = {}) {
   const isCommunity = variant === "community";
   const endpoint = isCommunity
@@ -488,11 +492,20 @@ export function BrandOverviewSection({
     setIsLoading(true);
     try {
       const params = new URLSearchParams({ range });
+      const period: BrandOverviewPeriod =
+        range === "custom"
+          ? { range, start: customStart, end: customEnd, cycleId: null }
+          : range === "cycle"
+            ? { range, start: "", end: "", cycleId }
+            : { range, start: "", end: "", cycleId: null };
       if (range === "custom") {
         params.set("start", customStart);
         params.set("end", customEnd);
       }
-      if (range === "cycle" && cycleId) params.set("cycleId", cycleId);
+      if (range === "cycle" && cycleId) {
+        params.set("cycleId", cycleId);
+      }
+      onPeriodChange?.(period);
       const res = await fetch(`${endpoint}?${params.toString()}`);
       if (!res.ok) {
         const body = await res
@@ -511,7 +524,15 @@ export function BrandOverviewSection({
     } finally {
       if (reqId === requestIdRef.current) setIsLoading(false);
     }
-  }, [endpoint, range, cycleId, customReady, customStart, customEnd]);
+  }, [
+    endpoint,
+    range,
+    cycleId,
+    customReady,
+    customStart,
+    customEnd,
+    onPeriodChange,
+  ]);
 
   // Mount + every (complete) range change.
   useEffect(() => {

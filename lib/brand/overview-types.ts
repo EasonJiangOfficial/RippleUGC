@@ -28,6 +28,14 @@ export type BrandOverviewRange =
   | "cycle"
   | "custom";
 
+/** Client-facing period selected by the shared Overview band. */
+export interface BrandOverviewPeriod {
+  range: BrandOverviewRange;
+  start: string;
+  end: string;
+  cycleId: string | null;
+}
+
 /** Per-platform split rendered as the IG/TT/YT/FB chips under a hero number.
  *  The FACEBOOK chip renders only when its value is non-zero, so FB-less
  *  brands see the band exactly as before. */
@@ -115,6 +123,14 @@ export interface BrandOverviewData {
  * money-free, so its selector never offers it).
  */
 export type CommunityOverviewRange = Exclude<BrandOverviewRange, "cycle">;
+
+/** Community variant of the selected Overview period (no pay-cycle range). */
+export interface CommunityOverviewPeriod {
+  range: CommunityOverviewRange;
+  start: string;
+  end: string;
+  cycleId: null;
+}
 
 /**
  * Full GET /api/community/overview response — the MONEY-FREE port of

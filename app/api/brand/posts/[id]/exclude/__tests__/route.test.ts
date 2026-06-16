@@ -64,7 +64,11 @@ beforeEach(() => {
   // Default: a valid standalone post owned by a member creator on this campaign.
   mocks.prisma.platformPost.findUnique.mockResolvedValue({
     id: "pp-1",
-    connectedAccount: { userId: CREATOR_ID, campaignId: CAMPAIGN_ID },
+    connectedAccount: {
+      userId: CREATOR_ID,
+      campaignId: CAMPAIGN_ID,
+      campaign: { brandId: BRAND_ID },
+    },
     unifiedVideoLink: null,
   });
   mocks.prisma.brandMembership.findUnique.mockResolvedValue({ id: "m-1" });
@@ -109,7 +113,11 @@ describe("PATCH /api/brand/posts/[id]/exclude — auth + IDOR", () => {
   it("returns 404 when the post lives on another brand's campaign (IDOR)", async () => {
     mocks.prisma.platformPost.findUnique.mockResolvedValue({
       id: "pp-1",
-      connectedAccount: { userId: CREATOR_ID, campaignId: "other-camp" },
+      connectedAccount: {
+        userId: CREATOR_ID,
+        campaignId: "other-camp",
+        campaign: { brandId: "brand-2" },
+      },
       unifiedVideoLink: null,
     });
     const res = await PATCH(patchReq({ exclude: true }), params());
@@ -140,7 +148,11 @@ describe("PATCH /api/brand/posts/[id]/exclude — mutation", () => {
   it("propagates the flag to EVERY post in a cross-platform group", async () => {
     mocks.prisma.platformPost.findUnique.mockResolvedValue({
       id: "pp-1",
-      connectedAccount: { userId: CREATOR_ID, campaignId: CAMPAIGN_ID },
+      connectedAccount: {
+        userId: CREATOR_ID,
+        campaignId: CAMPAIGN_ID,
+        campaign: { brandId: BRAND_ID },
+      },
       unifiedVideoLink: { unifiedVideoId: "uv-1" },
     });
     // Guard pre-read AND the in-tx locked re-read see the same 2-member group.
@@ -169,7 +181,11 @@ describe("PATCH /api/brand/posts/[id]/exclude — mutation", () => {
     // personal-campaign sibling never enters the excludeFromEarnings sweep.
     mocks.prisma.platformPost.findUnique.mockResolvedValue({
       id: "pp-1",
-      connectedAccount: { userId: CREATOR_ID, campaignId: CAMPAIGN_ID },
+      connectedAccount: {
+        userId: CREATOR_ID,
+        campaignId: CAMPAIGN_ID,
+        campaign: { brandId: BRAND_ID },
+      },
       unifiedVideoLink: { unifiedVideoId: "uv-mixed" },
     });
     mocks.prisma.unifiedVideoLink.findMany
@@ -193,7 +209,9 @@ describe("PATCH /api/brand/posts/[id]/exclude — mutation", () => {
     const inTxRead = mocks.prisma.unifiedVideoLink.findMany.mock.calls.at(-1);
     expect(inTxRead?.[0].where).toEqual({
       unifiedVideoId: "uv-mixed",
-      platformPost: { connectedAccount: { campaignId: CAMPAIGN_ID } },
+      platformPost: {
+        connectedAccount: { campaign: { brandId: BRAND_ID } },
+      },
     });
   });
 

@@ -196,6 +196,19 @@ describe("aggregateCreatorShares · prisma read", () => {
     expect(where.connectedAccount).not.toHaveProperty("campaign");
   });
 
+  it("applies an explicit postedAt window when provided", async () => {
+    const gte = new Date("2026-01-01T00:00:00Z");
+    const lte = new Date("2026-01-31T23:59:59.999Z");
+    await aggregateCreatorShares(
+      ["alice"],
+      [{ creatorId: "alice", name: "Alice" }],
+      "brand-1",
+      { gte, lte },
+    );
+    const where = mockPrisma.platformPost.findMany.mock.calls[0][0].where;
+    expect(where.postedAt).toEqual({ gte, lte });
+  });
+
   it("rolls mocked prisma rows end-to-end (null counts coalesce to 0)", async () => {
     mockPrisma.platformPost.findMany.mockResolvedValue([
       {

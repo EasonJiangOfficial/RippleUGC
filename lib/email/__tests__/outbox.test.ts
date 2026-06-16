@@ -27,6 +27,9 @@ const { prismaMock } = vi.hoisted(() => ({
       findUnique: vi.fn(),
       findFirst: vi.fn(),
     },
+    systemAlert: {
+      updateMany: vi.fn(),
+    },
   },
 }));
 
@@ -40,6 +43,15 @@ const { recordAlertMock } = vi.hoisted(() => ({
 
 vi.mock("@/lib/alerts/record", () => ({
   recordAlert: recordAlertMock,
+  computeFingerprint: (
+    source: string,
+    code: string,
+    entityType?: string | null,
+    entityId?: string | null,
+  ) =>
+    entityType && entityId
+      ? `${source}:${code}:${entityType}:${entityId}`
+      : `${source}:${code}`,
 }));
 
 import { enqueueEmail, drainOutbox } from "../outbox";
@@ -79,6 +91,7 @@ beforeEach(() => {
   // Default: the atomic PENDING → SENDING claim succeeds (this drainer wins
   // the row). Individual tests override to simulate losing the claim race.
   prismaMock.emailOutbox.updateMany.mockResolvedValue({ count: 1 });
+  prismaMock.systemAlert.updateMany.mockResolvedValue({ count: 0 });
 });
 
 describe("enqueueEmail — idempotency", () => {
@@ -144,6 +157,16 @@ describe("drainOutbox — provider routing (codex revision)", () => {
         }),
       }),
     );
+    expect(prismaMock.systemAlert.updateMany).toHaveBeenCalledWith({
+      where: {
+        fingerprint: "internal/notifications:EMAIL_PROVIDER_DOWN",
+        resolvedAt: null,
+      },
+      data: {
+        resolvedAt: expect.any(Date),
+        resolvedBy: "system:email-outbox",
+      },
+    });
   });
 
   it("falls back to SES on Resend definite-failure", async () => {

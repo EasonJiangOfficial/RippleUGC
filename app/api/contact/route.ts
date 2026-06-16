@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { Resend } from "resend";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { resolveFromAddress } from "@/lib/email/providers";
 
 const contactSchema = z.object({
   name: z.string().min(1, "Name is required").max(200),
@@ -17,8 +18,7 @@ function getResend(): Resend {
   if (!_resend) _resend = new Resend(process.env.RESEND_API_KEY);
   return _resend;
 }
-const fromAddress =
-  process.env.RESEND_FROM ?? "RippleUGC <noreply@rippleugc.com>";
+const fromAddress = resolveFromAddress();
 
 const SALES_EMAIL = process.env.CONTACT_EMAIL ?? "noreply@rippleugc.com";
 

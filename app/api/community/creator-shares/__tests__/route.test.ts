@@ -15,6 +15,7 @@
  * rollup runs through the mocked prisma.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
 
 const mockRequireCommunityLeader = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/community/auth", () => ({
@@ -37,6 +38,10 @@ const leaderOk = {
   teamRole: "OWNER" as const,
   error: null,
 };
+
+function req(qs = ""): NextRequest {
+  return new NextRequest(`http://localhost/api/community/creator-shares${qs}`);
+}
 
 function makePost(p: {
   userId: string;
@@ -115,6 +120,16 @@ describe("GET /api/community/creator-shares · community scope", () => {
     expect(where.connectedAccount.disconnectedAt).toBeNull();
     // The brand route pins `campaign: { brandId }`; the community lens MUST NOT.
     expect(where.connectedAccount.campaign).toBeUndefined();
+  });
+
+  it("applies the overview custom window to the PlatformPost read", async () => {
+    const res = await GET(req("?range=custom&start=2026-01-01&end=2026-01-31"));
+    expect(res.status).toBe(200);
+    const where = mockPrisma.platformPost.findMany.mock.calls[0][0].where;
+    expect(where.postedAt).toEqual({
+      gte: new Date("2026-01-01T00:00:00.000Z"),
+      lte: new Date("2026-01-31T23:59:59.999Z"),
+    });
   });
 });
 

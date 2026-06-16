@@ -158,19 +158,8 @@ export interface VideoEarningsBreakdown {
   };
 }
 
-/**
- * Build the canonical per-video earnings payload for one campaign scope.
- * Pure — no I/O; the caller fetches `platformPosts` under its own authz lens.
- */
-export function buildVideoEarningsBreakdown(
-  campaign: VideoEarningsCampaign,
-  platformPosts: VideoEarningsPostRow[],
-): VideoEarningsBreakdown {
-  // Fallback rate config (current campaign rate) — used when a row carries no
-  // pay-rate snapshot (legacy posts) or for bonus tiers. Per-creator
-  // overrides apply at SNAPSHOT time (lib/sync/campaign-pay-snapshot.ts), so
-  // rows synced after an override change already carry the resolved values.
-  const fallbackRate: FallbackRate = {
+function fallbackRateFromCampaign(campaign: VideoEarningsCampaign): FallbackRate {
+  return {
     paymentPerVideo: toNum(campaign.paymentPerVideo),
     basePayMinViews: campaign.basePayMinViews,
     viewBonuses: (campaign.viewBonuses as ViewBonus[] | null) ?? [],
@@ -182,6 +171,61 @@ export function buildVideoEarningsBreakdown(
     cpmMode: campaign.cpmMode ?? "ADD",
     cpmMinViews: campaign.cpmMinViews ?? null,
   };
+}
+
+function attributionFallbackFromCampaign(campaign: VideoEarningsCampaign) {
+  return {
+    paymentPerVideo: campaign.paymentPerVideo,
+    basePayMinViews: campaign.basePayMinViews,
+    viewBonuses: campaign.viewBonuses,
+    viewBonusMode: campaign.viewBonusMode,
+    cpmRate: campaign.cpmRate ?? null,
+    cpmViewUnit: campaign.cpmViewUnit ?? 1000,
+    cpmCapViews: campaign.cpmCapViews ?? null,
+    cpmTiers: campaign.cpmTiers ?? null,
+    cpmMode: campaign.cpmMode ?? "ADD",
+    cpmMinViews: campaign.cpmMinViews ?? null,
+  };
+}
+
+export interface VideoEarningsBreakdownOptions<Row extends VideoEarningsPostRow> {
+  /**
+   * Optional current-rate fallback per PlatformPost row. Snapshot columns still
+   * win; this is only for legacy/snapshot-less rows when a brand lens spans
+   * multiple creator-owned campaigns for the same brand.
+   */
+  fallbackCampaignForPost?: (post: Row) => VideoEarningsCampaign | null | undefined;
+}
+
+/**
+ * Build the canonical per-video earnings payload for one campaign scope.
+ * Pure — no I/O; the caller fetches `platformPosts` under its own authz lens.
+ */
+export function buildVideoEarningsBreakdown<Row extends VideoEarningsPostRow>(
+  campaign: VideoEarningsCampaign,
+  platformPosts: Row[],
+  options: VideoEarningsBreakdownOptions<Row> = {},
+): VideoEarningsBreakdown {
+  // Default fallback rate config (current campaign rate) — used when a row carries no
+  // pay-rate snapshot (legacy posts) or for bonus tiers. Per-creator
+  // overrides apply at SNAPSHOT time (lib/sync/campaign-pay-snapshot.ts), so
+  // rows synced after an override change already carry the resolved values.
+  const fallbackRate = fallbackRateFromCampaign(campaign);
+  const fallbackCampaignByPostId = new Map<string, VideoEarningsCampaign>();
+  const attributionFallbackByPostId = new Map<
+    string,
+    ReturnType<typeof attributionFallbackFromCampaign>
+  >();
+  for (const post of platformPosts) {
+    const fallbackCampaign = options.fallbackCampaignForPost?.(post) ?? campaign;
+    fallbackCampaignByPostId.set(post.id, fallbackCampaign);
+    attributionFallbackByPostId.set(
+      post.id,
+      attributionFallbackFromCampaign(fallbackCampaign),
+    );
+  }
+  const fallbackRateForPost = (post: VideoEarningsPostRow) =>
+    fallbackRateFromCampaign(fallbackCampaignByPostId.get(post.id) ?? campaign);
 
   // Inputs for the CANONICAL per-video attribution helper. Marked-irrelevant
   // rows are mapped to excluded (new objects — rows are never mutated): the
@@ -208,18 +252,7 @@ export function buildVideoEarningsBreakdown(
 
   // The campaign's current rate in the helper's fallback shape (Decimal
   // columns stay Decimal; the helper converts at its own boundary).
-  const attributionFallback = {
-    paymentPerVideo: campaign.paymentPerVideo,
-    basePayMinViews: campaign.basePayMinViews,
-    viewBonuses: campaign.viewBonuses,
-    viewBonusMode: campaign.viewBonusMode,
-    cpmRate: campaign.cpmRate ?? null,
-    cpmViewUnit: campaign.cpmViewUnit ?? 1000,
-    cpmCapViews: campaign.cpmCapViews ?? null,
-    cpmTiers: campaign.cpmTiers ?? null,
-    cpmMode: campaign.cpmMode ?? "ADD",
-    cpmMinViews: campaign.cpmMinViews ?? null,
-  };
+  const attributionFallback = attributionFallbackFromCampaign(campaign);
 
   // Group rows by unifiedVideoId (cross-platform), falling back to the post id
   // for unmatched rows — exactly like the pay-cycle grouping.
@@ -245,7 +278,7 @@ export function buildVideoEarningsBreakdown(
   for (const [, rows] of groups) {
     // Best (most-viewed) platform row drives the pay structure.
     const best = rows.reduce((a, b) => (b.viewCount > a.viewCount ? b : a));
-    const rate = resolveRowRate(best, fallbackRate);
+    const rate = resolveRowRate(best, fallbackRateForPost(best));
     const excluded = rows.some((r) => r.excludeFromEarnings);
     // "Mark Irrelevant" composes with excludeFromEarnings: either flag pays
     // the video $0 and drops its views from the bonus aggregate. Kept separate
@@ -302,6 +335,11 @@ export function buildVideoEarningsBreakdown(
               cpm: roundCents(toNum(cpmPay)),
               total: roundCents(toNum(videoTotal)),
               isManualOverride: override !== null,
+            },
+            {
+              fallbackCampaignForRow: (row) =>
+                attributionFallbackByPostId.get(row.id) ??
+                attributionFallback,
             },
           );
 

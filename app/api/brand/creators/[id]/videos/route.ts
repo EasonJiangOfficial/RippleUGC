@@ -3,7 +3,7 @@
  *
  * MEMBER VISIBILITY RULE (owner-approved): for a creator who is a CURRENT
  * BrandMembership member, the brand creator detail page sees
- *  - posts on accounts attached to THIS brand's campaign (payable — the
+ *  - posts on accounts attached to THIS brand's campaigns (payable — the
  *    canonical lens, unchanged), PLUS
  *  - posts on accounts attached to the member's PERSONAL campaigns
  *    (campaign.brandId IS NULL) and accounts with no campaign at all —
@@ -38,7 +38,7 @@
  * disconnected account's old videos neither count nor display).
  *
  * Empty-state signals for the combined Videos card:
- *  - campaignAccountCount — connected accounts on THIS brand's campaign;
+ *  - campaignAccountCount — connected accounts on THIS brand's campaigns;
  *  - visibleAccountCount — campaign accounts PLUS personal/no-campaign
  *    accounts (other brands' accounts deliberately NOT counted — the privacy
  *    guard would otherwise leak their existence).
@@ -57,6 +57,7 @@ import { getOrCreateBrandCampaign } from "@/lib/brand-campaign";
 import {
   buildVideoEarningsBreakdown,
   buildOffCampaignDisplayRows,
+  type VideoEarningsCampaign,
 } from "@/lib/video-earnings";
 import { parsePostedWindow } from "@/lib/posted-window";
 
@@ -89,6 +90,20 @@ export async function GET(req: NextRequest, { params }: Params) {
 
   const campaign = await getOrCreateBrandCampaign(brandId!);
 
+  const campaignRateSelect = {
+    id: true,
+    paymentPerVideo: true,
+    basePayMinViews: true,
+    viewBonuses: true,
+    viewBonusMode: true,
+    cpmRate: true,
+    cpmViewUnit: true,
+    cpmCapViews: true,
+    cpmTiers: true,
+    cpmMode: true,
+    cpmMinViews: true,
+  } as const;
+
   // The member's VISIBLE off-campaign accounts: personal campaigns
   // (campaign.brandId IS NULL) or no campaign at all. Both clauses are
   // needed — a null campaignId does not match the relation filter. This
@@ -112,14 +127,14 @@ export async function GET(req: NextRequest, { params }: Params) {
     visibleAccountCount,
   ] = await Promise.all([
       // PAYABLE lens: only posts on accounts that belong to THIS creator AND
-      // THIS brand's campaign — the no-IDOR scope. `disconnectedAt: null`
+      // THIS brand's campaigns — the no-IDOR scope. `disconnectedAt: null`
       // matches the canonical brand lens (lib/brand/overview.ts,
       // worker/creator-trend-alerts.ts).
       prisma.platformPost.findMany({
         where: {
           connectedAccount: {
             userId: creatorId,
-            campaignId: campaign.id,
+            campaign: { brandId: brandId! },
             disconnectedAt: null,
           },
           ...postedAtWindow,
@@ -144,6 +159,9 @@ export async function GET(req: NextRequest, { params }: Params) {
           cpmMinViewsSnapshot: true,
           manualEarningsOverride: true,
           unifiedVideoLink: { select: { unifiedVideoId: true } },
+          connectedAccount: {
+            select: { campaign: { select: campaignRateSelect } },
+          },
         },
         orderBy: { postedAt: "desc" },
       }),
@@ -180,7 +198,7 @@ export async function GET(req: NextRequest, { params }: Params) {
         where: {
           connectedAccount: {
             userId: creatorId,
-            campaignId: campaign.id,
+            campaign: { brandId: brandId! },
             disconnectedAt: null,
           },
           unifiedVideoLink: { isNot: null },
@@ -191,7 +209,7 @@ export async function GET(req: NextRequest, { params }: Params) {
       prisma.connectedAccount.count({
         where: {
           userId: creatorId,
-          campaignId: campaign.id,
+          campaign: { brandId: brandId! },
           disconnectedAt: null,
         },
       }),
@@ -203,7 +221,7 @@ export async function GET(req: NextRequest, { params }: Params) {
           userId: creatorId,
           disconnectedAt: null,
           OR: [
-            { campaignId: campaign.id },
+            { campaign: { brandId: brandId! } },
             { campaignId: null },
             { campaign: { brandId: null } },
           ],
@@ -211,8 +229,13 @@ export async function GET(req: NextRequest, { params }: Params) {
       }),
     ]);
 
-  // Pay math UNTOUCHED: the builder sees ONLY the campaign-scoped posts.
-  const breakdown = buildVideoEarningsBreakdown(campaign, platformPosts);
+  // Pay math sees ONLY this-brand-campaign posts. Snapshot-less legacy rows
+  // fall back to the row's own campaign rate, not the brand master campaign.
+  const breakdown = buildVideoEarningsBreakdown(campaign, platformPosts, {
+    fallbackCampaignForPost: (post) =>
+      (post.connectedAccount?.campaign as VideoEarningsCampaign | null) ??
+      campaign,
+  });
 
   // Append personal posts as zero-pay display rows. A personal post whose
   // unified group already holds a brand-campaign post is skipped — the paid

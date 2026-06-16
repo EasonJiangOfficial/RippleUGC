@@ -28,7 +28,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
-import { getOrCreateBrandCampaign } from "@/lib/brand-campaign";
 import {
   dedupVideos,
   representativeDateInRange,
@@ -73,8 +72,6 @@ export async function GET(req: NextRequest, { params }: Params) {
       { status: 403 },
     );
   }
-
-  const campaign = await getOrCreateBrandCampaign(brandId!);
 
   // Parse the filter controls.
   const url = req.nextUrl;
@@ -129,7 +126,7 @@ export async function GET(req: NextRequest, { params }: Params) {
   // which left the cadence calendar empty for members whose accounts live
   // on their personal campaign). Bound BOTH ends so the DB uses both index
   // bounds (no unbounded scan).
-  const visibleAccountWhere = memberVisibleAccountWhere(creatorId, campaign.id);
+  const visibleAccountWhere = memberVisibleAccountWhere(creatorId, brandId!);
   const rows = await prisma.platformPost.findMany({
     where: {
       connectedAccount: visibleAccountWhere,

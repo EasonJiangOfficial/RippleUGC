@@ -217,7 +217,7 @@ describe("GET /api/brand/creators", () => {
     expect(a.videoCount).toBe(2);
   });
 
-  it("aggregates from PlatformPost across ALL member content (member accounts, not a single campaign)", async () => {
+  it("aggregates from PlatformPost across this brand's member content, not one campaign id", async () => {
     seedBrand("brand-1");
     mocks.prisma.brandMembership.findMany.mockResolvedValue([
       {
@@ -236,7 +236,8 @@ describe("GET /api/brand/creators", () => {
     const call = mocks.prisma.platformPost.findMany.mock.calls[0][0];
     expect(call.where.connectedAccount.userId.in).toContain("creator-A");
     expect(call.where.connectedAccount.disconnectedAt).toBeNull();
-    // No campaignId scoping on the metrics query.
+    expect(call.where.connectedAccount.campaign).toEqual({ brandId: "brand-1" });
+    // No single-campaign scoping on the metrics query.
     expect(JSON.stringify(call.where)).not.toContain("campaignId");
   });
 
@@ -255,7 +256,7 @@ describe("GET /api/brand/creators", () => {
 
     const paymentCall = mocks.prisma.payment.groupBy.mock.calls[0][0];
     expect(paymentCall.where.status.in.sort()).toEqual(["CONFIRMED", "SENT"]);
-    expect(paymentCall.where.campaignId).toBe("camp-1");
+    expect(paymentCall.where.campaignId).toBeUndefined();
     expect(paymentCall.where.brandId).toBe("brand-1");
   });
 

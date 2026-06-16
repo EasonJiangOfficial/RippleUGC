@@ -16,6 +16,7 @@
  * rollup runs through the mocked prisma.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
 
 const mockRequireBrandSession = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/brand-auth", () => ({
@@ -26,6 +27,7 @@ const mockPrisma = vi.hoisted(() => ({
   brandMembership: { findMany: vi.fn() },
   user: { findMany: vi.fn(), findUnique: vi.fn() },
   platformPost: { findMany: vi.fn() },
+  payCycle: { findFirst: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
@@ -38,6 +40,10 @@ const brandOk = {
   teamRole: "OWNER" as const,
   error: null,
 };
+
+function req(qs = ""): NextRequest {
+  return new NextRequest(`http://localhost/api/brand/creator-shares${qs}`);
+}
 
 function makePost(p: {
   userId: string;
@@ -70,6 +76,7 @@ beforeEach(() => {
     { id: "creator-b", name: "Bob" },
   ]);
   mockPrisma.platformPost.findMany.mockResolvedValue([]);
+  mockPrisma.payCycle.findFirst.mockResolvedValue(null);
 });
 
 describe("GET /api/brand/creator-shares · auth", () => {
@@ -125,6 +132,24 @@ describe("GET /api/brand/creator-shares · brand scope (#244)", () => {
     ]);
     expect(where.connectedAccount.disconnectedAt).toBeNull();
     expect(where.connectedAccount.campaign).toEqual({ brandId: BRAND });
+  });
+
+  it("applies a brand-owned pay-cycle window to the PlatformPost read", async () => {
+    const periodStart = new Date("2026-02-01T00:00:00Z");
+    const periodEnd = new Date("2026-02-14T23:59:59.999Z");
+    mockPrisma.payCycle.findFirst.mockResolvedValue({
+      id: "cycle-1",
+      periodStart,
+      periodEnd,
+    });
+    const res = await GET(req("?range=cycle&cycleId=cycle-1"));
+    expect(res.status).toBe(200);
+    expect(mockPrisma.payCycle.findFirst).toHaveBeenCalledWith({
+      where: { id: "cycle-1", brandId: BRAND },
+      select: { id: true, periodStart: true, periodEnd: true },
+    });
+    const where = mockPrisma.platformPost.findMany.mock.calls[0][0].where;
+    expect(where.postedAt).toEqual({ gte: periodStart, lte: periodEnd });
   });
 });
 

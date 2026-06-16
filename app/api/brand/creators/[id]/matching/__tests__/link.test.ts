@@ -79,6 +79,19 @@ function params(id = CREATOR_ID, groupId = GROUP_ID) {
   return { params: Promise.resolve({ id, groupId }) };
 }
 
+/**
+ * The campaign relation the route now reads (`connectedAccount.campaign.
+ * brandId`), derived from the fixture's campaignId. The brand campaign belongs
+ * to BRAND_ID; any other non-null campaign is a FOREIGN brand's (a member on
+ * it fails the group's every-on-brand check → 404; an incoming post on it is a
+ * 404); a null campaign has no relation row (`campaign?.brandId` undefined).
+ */
+function campaignFor(campaignId: string | null) {
+  if (campaignId === null) return null;
+  if (campaignId === BRAND_CAMPAIGN_ID) return { brandId: BRAND_ID };
+  return { brandId: "brand-2" };
+}
+
 /** A group row: IG + TikTok members on the brand campaign by default. */
 function groupRow(
   over: Partial<{
@@ -115,7 +128,10 @@ function groupRow(
       platformPost: {
         platform: m.platform,
         markedIrrelevantAt: m.markedIrrelevantAt ?? null,
-        connectedAccount: { campaignId: m.campaignId },
+        connectedAccount: {
+          campaignId: m.campaignId,
+          campaign: campaignFor(m.campaignId),
+        },
       },
     })),
   };
@@ -130,14 +146,16 @@ function incomingPost(
     markedIrrelevantAt: Date | null;
   }> = {},
 ) {
+  const campaignId =
+    over.campaignId === undefined ? BRAND_CAMPAIGN_ID : over.campaignId;
   return {
     id: "pp-yt",
     platform: over.platform ?? "YOUTUBE",
     markedIrrelevantAt: over.markedIrrelevantAt ?? null,
     connectedAccount: {
       userId: over.userId ?? CREATOR_ID,
-      campaignId:
-        over.campaignId === undefined ? BRAND_CAMPAIGN_ID : over.campaignId,
+      campaignId,
+      campaign: campaignFor(campaignId),
     },
   };
 }

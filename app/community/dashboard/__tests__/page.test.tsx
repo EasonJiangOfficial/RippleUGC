@@ -63,15 +63,16 @@ vi.mock("@/components/alerts/AlertNotificationStrip", () => ({
     }),
 }));
 
-vi.mock("@/components/leaderboard/CreatorLeaderboard", () => ({
-  CreatorLeaderboard: ({
-    entries,
+vi.mock("@/components/leaderboard/WindowedCreatorLeaderboard", () => ({
+  WindowedCreatorLeaderboard: ({
+    initialEntries,
     onSelect,
   }: {
-    entries: { creatorId: string; totalEarnings?: number }[];
+    initialEntries: { creatorId: string; totalEarnings?: number }[];
     onSelect?: (creatorId: string) => void;
-  }) =>
-    React.createElement(
+  }) => {
+    const entries = initialEntries;
+    return React.createElement(
       "div",
       {
         "data-testid": "creator-leaderboard",
@@ -93,7 +94,8 @@ vi.mock("@/components/leaderboard/CreatorLeaderboard", () => ({
         },
         "select-second-row",
       ),
-    ),
+    );
+  },
 }));
 
 vi.mock("@/app/brand/dashboard/BrandOverviewSection", () => ({

@@ -24,15 +24,11 @@
  * Guarded by `requireCommunityLeader()` (COMMUNITY org owner or team member).
  */
 import { NextRequest, NextResponse } from "next/server";
-import { z } from "zod";
 import { requireCommunityLeader } from "@/lib/community/auth";
 import { getCommunityMemberIds } from "@/app/api/community/dashboard/aggregate";
-import { resolveRangeWindow } from "@/lib/community/dashboard/content";
 import { aggregateOverviewCore } from "@/lib/brand/overview";
+import { resolveCommunityOverviewWindow } from "@/lib/brand/overview-window";
 import type { CommunityOverviewData } from "@/lib/brand/overview-types";
-
-/** Range preset; NO "cycle" (money construct). Unknown values → "all". */
-const rangeSchema = z.enum(["all", "day", "week", "month", "custom"]).catch("all");
 
 /** The serialized community overview response (money-free). */
 export type CommunityOverviewApiResponse = CommunityOverviewData;
@@ -42,36 +38,29 @@ export async function GET(req: NextRequest) {
   if (leader.error) return leader.error;
 
   const params = req.nextUrl.searchParams;
-  const range = rangeSchema.parse(params.get("range") ?? "all");
-  const start = params.get("start");
-  const end = params.get("end");
-
-  // Custom range MUST carry a well-formed, non-inverted window (same guard as
-  // /api/brand/overview): a missing/non-ISO/NaN bound would silently degrade
-  // to a one-sided or all-time scan, so 400 BEFORE aggregating. A same-day
-  // pick (start === end) is valid — the resolver extends `end` to end-of-day.
-  if (range === "custom") {
-    const startMs = start ? Date.parse(start) : NaN;
-    const endMs = end ? Date.parse(end) : NaN;
-    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || startMs > endMs) {
-      return NextResponse.json(
-        {
-          error:
-            "Custom range requires valid start and end dates with start on or before end",
-        },
-        { status: 400 },
-      );
-    }
+  const resolved = resolveCommunityOverviewWindow({
+    rangeParam: params.get("range"),
+    start: params.get("start"),
+    end: params.get("end"),
+  });
+  if (!resolved.ok) {
+    return NextResponse.json(
+      { error: resolved.error },
+      { status: resolved.status },
+    );
   }
 
-  const window = resolveRangeWindow(range, { start, end });
   const memberIds = await getCommunityMemberIds(leader.communityId);
 
   // Community lens: NO scopeBrandId — every member account counts.
-  const core = await aggregateOverviewCore({ memberIds, range, window });
+  const core = await aggregateOverviewCore({
+    memberIds,
+    range: resolved.range,
+    window: resolved.window,
+  });
 
   const response: CommunityOverviewApiResponse = {
-    range,
+    range: resolved.range,
     members: { total: memberIds.length },
     ...core,
   };

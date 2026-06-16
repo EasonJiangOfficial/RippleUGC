@@ -10,7 +10,6 @@
  * `../dashboard/aggregate` helpers run so the aggregation contract is exercised.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { Prisma } from "@prisma/client";
 
 // ── Mock the community leader guard ─────────────────────────────────────────
 const mockRequireCommunityLeader = vi.hoisted(() => vi.fn());
@@ -220,18 +219,13 @@ describe("GET /api/community/creators · aggregation", () => {
     mockPrisma.platformPost.findMany.mockResolvedValue([]);
     await GET();
 
-    // Campaign config query: paying campaigns owned by the members.
-    const campWhere = mockPrisma.campaign.findMany.mock.calls.find(
-      (c) => c[0]?.where?.OR,
-    )?.[0].where;
-    // "Paying campaign" = ANY pay component: base pay, flat CPM rate,
-    // marginal CPM tiers, or view bonuses (Bugbot, PR #280).
-    expect(campWhere?.OR).toEqual([
-      { paymentPerVideo: { not: null } },
-      { cpmRate: { not: null } },
-      { cpmTiers: { not: Prisma.AnyNull } },
-      { viewBonuses: { not: Prisma.AnyNull } },
-    ]);
+    // Campaign config query: ALL the members' campaigns — the old current-pay
+    // `OR: [paymentPerVideo/cpmRate/cpmTiers/viewBonuses configured]` filter is
+    // GONE (it dropped cleared-pay campaigns before their snapshot rows could
+    // pay — the Phrasly undercount fix). No campaign.findMany call carries an OR.
+    for (const call of mockPrisma.campaign.findMany.mock.calls) {
+      expect(call[0]?.where?.OR).toBeUndefined();
+    }
 
     // Earnings posts query: scoped by connected account, currently-connected,
     // not earnings-excluded — and NO snapshot filter (that was the undercount bug).
@@ -241,6 +235,11 @@ describe("GET /api/community/creators · aggregation", () => {
     expect(earningsCall).toBeTruthy();
     expect(earningsCall![0].where.connectedAccount.disconnectedAt).toBeNull();
     expect(earningsCall![0].where.excludeFromEarnings).toBe(false);
+    // VIDEO-only filter mirrors the creator dashboard so non-video rows never
+    // accrue pay (Codex overcount fix).
+    expect(earningsCall![0].where.mediaType).toEqual({
+      in: ["VIDEO", "REELS", "REEL"],
+    });
     expect(earningsCall![0].where.paymentPerVideoSnapshot).toBeUndefined();
   });
 

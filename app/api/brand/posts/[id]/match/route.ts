@@ -25,7 +25,7 @@
  * recomputed (the brand can re-open / re-close to pull the new state in).
  *
  * Auth: requireBrandSession (owner OR manager) + guardBrandPost. No IDOR — the
- * post must live on THIS brand's single campaign and the owning creator must
+ * post must live on THIS brand's campaigns and the owning creator must
  * still be a BrandMembership member; otherwise 404/403.
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -74,7 +74,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   const exclude = !parsed.data.matched;
   const result = await updateGroupUnderLock(
     guard.postId,
-    guard.campaignId,
+    guard.brandId,
     (tx, memberIds) =>
       tx.platformPost.updateMany({
         where: { id: { in: memberIds } },

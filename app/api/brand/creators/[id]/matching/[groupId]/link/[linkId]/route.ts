@@ -6,7 +6,7 @@
  * Brand-side mirror of DELETE /api/unified-videos/[id]/link/[linkId] with
  * BRAND authz: requireBrandSession + the creator must be a member of the
  * brand's program + the group must be the creator's with every member on the
- * brand's campaign (fail closed, 404 — no existence leak).
+ * brand's campaigns (fail closed, 404 — no existence leak).
  *
  * Semantics are identical to the creator route:
  *  - MatchExclusion rows are upserted between the removed post and every
@@ -41,7 +41,7 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
   }
 
   // The group must be the creator's, and (fail closed) every member must be
-  // on the brand's campaign — a foreign or cross-campaign group is a 404.
+  // on the brand's campaigns — a foreign or cross-brand group is a 404.
   const uv = await prisma.unifiedVideo.findUnique({
     where: { id: groupId },
     include: {
@@ -49,7 +49,12 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
         include: {
           platformPost: {
             select: {
-              connectedAccount: { select: { campaignId: true } },
+              connectedAccount: {
+                select: {
+                  campaignId: true,
+                  campaign: { select: { brandId: true } },
+                },
+              },
             },
           },
         },
@@ -60,7 +65,7 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
     !uv ||
     uv.userId !== creatorId ||
     uv.links.some(
-      (l) => l.platformPost.connectedAccount.campaignId !== guard.campaignId,
+      (l) => l.platformPost.connectedAccount.campaign?.brandId !== guard.brandId,
     )
   ) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });

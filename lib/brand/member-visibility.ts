@@ -2,7 +2,7 @@
  * The MEMBER-VISIBILITY account scope for brand-side per-creator surfaces
  * (owner-approved rule, mirrors GET /api/brand/creators/[id]/videos):
  *
- *  - accounts attached to THIS brand's campaign (the payable, canonical
+ *  - accounts attached to THIS brand's campaigns (the payable, canonical
  *    lens), PLUS
  *  - the member's PERSONAL-campaign accounts (campaign.brandId IS NULL) and
  *    accounts with no campaign at all — visible as DISPLAY data;
@@ -20,19 +20,19 @@
  * [id] and .../cadence) so their KPIs/charts aggregate the SAME post set the
  * Videos ledger displays. The ledger route itself keeps its two SEPARATE
  * queries (payable vs display-only) because pay math may only ever run on
- * the campaign-scoped posts.
+ * the brand-campaign-scoped posts.
  */
 import type { Prisma } from "@prisma/client";
 
 export function memberVisibleAccountWhere(
   creatorId: string,
-  campaignId: string,
+  brandId: string,
 ): Prisma.ConnectedAccountWhereInput {
   return {
     userId: creatorId,
     disconnectedAt: null,
     OR: [
-      { campaignId },
+      { campaign: { brandId } },
       { campaignId: null },
       { campaign: { brandId: null } },
     ],

@@ -83,12 +83,12 @@ export async function GET(_req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: guard.message }, { status: guard.status });
   }
 
-  // Member visibility: this brand's campaign, a personal campaign
+  // Member visibility: this brand's campaigns, a personal campaign
   // (brandId null), or no campaign. An account on ANOTHER brand's campaign
   // never matches any clause — fail closed with the same 404.
   const account = post.connectedAccount;
   const visible =
-    account.campaignId === guard.campaignId ||
+    account.campaign?.brandId === guard.brandId ||
     account.campaignId === null ||
     account.campaign?.brandId === null;
   if (!visible) {

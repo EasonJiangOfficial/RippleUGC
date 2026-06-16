@@ -15,7 +15,8 @@
  *     with the month-grid posting calendar + engagement-rate graph +
  *     platform-mix Content band, exactly like the brand side)
  *   → Creator-share donuts (who drives the numbers — Top 10 + Others)
- *   → the ONE combined all-time leaderboard (shared CreatorLeaderboard)
+ *   → the ONE combined leaderboard (shared CreatorLeaderboard), scoped by the
+ *     Overview selector
  *   → Top Videos (interactive: Day/Week/Month/Custom tabs + Show more)
  *   → Latest Posts (newest member posts, cursor-paginated)
  *
@@ -36,7 +37,7 @@ import { RefreshCw, AlertOctagon } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
-import { CreatorLeaderboard } from "@/components/leaderboard/CreatorLeaderboard";
+import { WindowedCreatorLeaderboard } from "@/components/leaderboard/WindowedCreatorLeaderboard";
 import type { CommunityLeaderboardEntry } from "@/lib/community/types";
 import type {
   HeroKpis,
@@ -47,6 +48,10 @@ import type {
   DashboardWindow,
   TopVideosPage,
 } from "@/lib/community/dashboard-types";
+import {
+  DEFAULT_OVERVIEW_PERIOD,
+  type OverviewPeriod,
+} from "@/lib/brand/overview-period";
 import { AlertNotificationStrip } from "@/components/alerts/AlertNotificationStrip";
 import { BrandOverviewSection } from "@/app/brand/dashboard/BrandOverviewSection";
 import { BrandTopVideos } from "@/app/brand/dashboard/BrandTopVideosSection";
@@ -83,8 +88,8 @@ const DashboardCharts = dynamic(() => import("./charts/DashboardCharts"), {
 
 // Creator-share donut band (Top 10 + Others by creator) — lazy like the other
 // recharts bundles. Self-contained: it fetches /api/community/creator-shares
-// itself, so the page passes only the endpoint and the dashboard payload is
-// untouched. Shared with the brand dashboard.
+// itself with the Overview period, so the dashboard payload is untouched.
+// Shared with the brand dashboard.
 const CreatorShareSection = dynamic(
   () => import("@/app/brand/dashboard/CreatorShareSection"),
   {
@@ -106,6 +111,9 @@ export default function CommunityDashboardPage() {
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [window, setWindow] = useState<DashboardWindow>("30d");
+  const [period, setPeriod] = useState<OverviewPeriod>(
+    DEFAULT_OVERVIEW_PERIOD,
+  );
   const [viewingAs, setViewingAs] = useState<string | null>(null);
   // Monotonic request id so a slow earlier window fetch can't overwrite a newer
   // one (rapid 30d↔90d toggling): only the latest request applies its result.
@@ -287,7 +295,10 @@ export default function CommunityDashboardPage() {
           Views · Audience with All time/Day/Week/Month/Custom tabs (no Cycle,
           no Payouts). Replaces the fixed all-time HeroKpiRow (brand parity —
           the brand page made the same swap). */}
-      <BrandOverviewSection variant="community" />
+      <BrandOverviewSection
+        variant="community"
+        onPeriodChange={setPeriod}
+      />
 
       {/* The 16 visuals — lazy recharts bundle. The 30d/90d toggle lives on the
           Trends heading inside this module (it scopes the trend series only). */}
@@ -303,17 +314,23 @@ export default function CommunityDashboardPage() {
 
       {/* Creator-share donuts — who drives videos / per-platform views /
           engagement (Top 10 creators + Others), directly below the Content
-          band. All-time by design; community-scoped server-side (money-free
-          payload). */}
-      <CreatorShareSection endpoint="/api/community/creator-shares" />
+          band. Scoped by the Overview selector; community-scoped server-side
+          (money-free payload). */}
+      <CreatorShareSection
+        endpoint="/api/community/creator-shares"
+        period={period}
+      />
 
-      {/* The ONE combined all-time leaderboard (shared with the brand
-          dashboard) — Top-5 cards (default) ↔ all-creators medal rows, fed
-          from the payload (no extra fetch); Most Views / Most Videos is a
-          client-side re-sort over the FULL roster. Cards/rows start "View as"
-          — the management action the removed Members table used to carry. */}
-      <CreatorLeaderboard
-        entries={data.leaderboard}
+      {/* The ONE combined leaderboard (shared with the brand dashboard) —
+          Top-5 cards (default) ↔ all-creators medal rows. It starts from the
+          baked all-time payload for first paint, then refetches from the
+          windowed endpoint keyed by the Overview selector. Cards/rows start
+          "View as" — the management action the removed Members table used to
+          carry. */}
+      <WindowedCreatorLeaderboard
+        initialEntries={data.leaderboard}
+        endpoint="/api/community/dashboard-leaderboard"
+        period={period}
         showAllCreatorsView
         onSelect={viewAs}
       />

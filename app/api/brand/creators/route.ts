@@ -7,7 +7,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { toNum } from "@/lib/money";
-import { getOrCreateBrandCampaign } from "@/lib/brand-campaign";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 import { aggregateMemberViewStats } from "@/lib/brand-view-stats";
 
@@ -33,8 +32,6 @@ export async function GET(_req: NextRequest) {
   if (brand.error) return brand.error;
   const brandId = brand.brandId;
 
-  const campaign = await getOrCreateBrandCampaign(brandId);
-
   // Load memberships with creator basic info
   const memberships = await prisma.brandMembership.findMany({
     where: { brandId },
@@ -58,6 +55,7 @@ export async function GET(_req: NextRequest) {
       prisma.connectedAccount.findMany({
         where: {
           userId: { in: creatorIds },
+          campaign: { brandId },
           disconnectedAt: null,
         },
         select: { userId: true, platform: true, username: true },
@@ -66,13 +64,13 @@ export async function GET(_req: NextRequest) {
       // across each member's connected accounts — replaces the old
       // scheduledPost.targets.viewCount sum, which read the empty/vestigial
       // PostTarget.viewCount and always produced 0.
-      aggregateMemberViewStats(creatorIds),
+      aggregateMemberViewStats(creatorIds, undefined, brandId),
       prisma.postTarget.groupBy({
         by: ["connectedAccountId"],
         _sum: { viewCount: true },
         where: {
           scheduledPost: {
-            campaignId: campaign.id,
+            campaign: { brandId },
             status: "PUBLISHED",
             userId: { in: creatorIds },
           },
@@ -83,7 +81,6 @@ export async function GET(_req: NextRequest) {
         _sum: { amount: true },
         where: {
           brandId,
-          campaignId: campaign.id,
           creatorId: { in: creatorIds },
           status: { in: ["SENT", "CONFIRMED"] },
         },

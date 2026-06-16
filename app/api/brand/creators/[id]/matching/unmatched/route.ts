@@ -72,7 +72,7 @@ export async function GET(req: NextRequest, { params }: Params) {
     }
   }
 
-  // THIS creator's posts on a VISIBLE account: the brand's campaign, one of
+  // THIS creator's posts on a VISIBLE account: the brand's campaigns, one of
   // the member's personal campaigns (brandId null), or no campaign. Both
   // null-side clauses are needed — a null campaignId does not match the
   // relation filter. Posts on ANOTHER brand's campaign (brandId set, not
@@ -81,7 +81,7 @@ export async function GET(req: NextRequest, { params }: Params) {
     connectedAccount: {
       userId: creatorId,
       OR: [
-        { campaignId: guard.campaignId },
+        { campaign: { brandId: guard.brandId } },
         { campaignId: null },
         { campaign: { brandId: null } },
       ],
@@ -99,7 +99,12 @@ export async function GET(req: NextRequest, { params }: Params) {
       include: {
         connectedAccount: {
           // campaignId is NOT serialized — it derives the onCampaign flag.
-          select: { username: true, platform: true, campaignId: true },
+          select: {
+            username: true,
+            platform: true,
+            campaignId: true,
+            campaign: { select: { brandId: true } },
+          },
         },
         hash: {
           select: { hashValue: true, hashFailed: true },
@@ -141,7 +146,7 @@ export async function GET(req: NextRequest, { params }: Params) {
     // Member visibility: false for a personal-campaign / no-campaign post.
     // Display-only in the shared panel — unselectable for new matches and
     // without the irrelevant control (the mutation routes 404 them anyway).
-    onCampaign: p.connectedAccount.campaignId === guard.campaignId,
+    onCampaign: p.connectedAccount.campaign?.brandId === guard.brandId,
   }));
 
   return NextResponse.json({ items, total, page, limit });

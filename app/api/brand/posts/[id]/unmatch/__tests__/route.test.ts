@@ -86,7 +86,11 @@ beforeEach(() => {
 function matchedPost() {
   mocks.prisma.platformPost.findUnique.mockResolvedValue({
     id: "pp-1",
-    connectedAccount: { userId: CREATOR_ID, campaignId: CAMPAIGN_ID },
+    connectedAccount: {
+      userId: CREATOR_ID,
+      campaignId: CAMPAIGN_ID,
+      campaign: { brandId: BRAND_ID },
+    },
     unifiedVideoLink: { unifiedVideoId: "uv-1" },
   });
   mocks.prisma.unifiedVideoLink.findMany.mockResolvedValue([
@@ -121,7 +125,11 @@ describe("PATCH /api/brand/posts/[id]/unmatch — behaviour", () => {
   it("is a no-op success when the post is already standalone", async () => {
     mocks.prisma.platformPost.findUnique.mockResolvedValue({
       id: "pp-1",
-      connectedAccount: { userId: CREATOR_ID, campaignId: CAMPAIGN_ID },
+      connectedAccount: {
+        userId: CREATOR_ID,
+        campaignId: CAMPAIGN_ID,
+        campaign: { brandId: BRAND_ID },
+      },
       unifiedVideoLink: null,
     });
     const res = await PATCH(patchReq({ action: "unmatch" }), params());
@@ -186,6 +194,7 @@ function ppRow(
     platform: string;
     userId: string;
     campaignId: string | null;
+    brandId: string | null;
     unifiedVideoId: string | null;
   }> = {},
 ) {
@@ -193,12 +202,17 @@ function ppRow(
     platform = "TIKTOK",
     userId = CREATOR_ID,
     campaignId = CAMPAIGN_ID,
+    brandId = campaignId === null ? null : BRAND_ID,
     unifiedVideoId = null,
   } = over;
   return {
     id,
     platform,
-    connectedAccount: { userId, campaignId },
+    connectedAccount: {
+      userId,
+      campaignId,
+      campaign: brandId === null ? null : { brandId },
+    },
     unifiedVideoLink: unifiedVideoId ? { unifiedVideoId } : null,
   };
 }
@@ -244,14 +258,22 @@ describe("PATCH /api/brand/posts/[id]/unmatch — rematch group validation", () 
         platformPostId: "pp-2",
         platformPost: {
           platform: "INSTAGRAM",
-          connectedAccount: { userId: CREATOR_ID, campaignId: CAMPAIGN_ID },
+          connectedAccount: {
+            userId: CREATOR_ID,
+            campaignId: CAMPAIGN_ID,
+            campaign: { brandId: BRAND_ID },
+          },
         },
       },
       {
         platformPostId: "pp-3",
         platformPost: {
           platform: "TIKTOK",
-          connectedAccount: { userId: CREATOR_ID, campaignId: CAMPAIGN_ID },
+          connectedAccount: {
+            userId: CREATOR_ID,
+            campaignId: CAMPAIGN_ID,
+            campaign: { brandId: BRAND_ID },
+          },
         },
       },
     ]);
@@ -300,14 +322,22 @@ describe("PATCH /api/brand/posts/[id]/unmatch — rematch group validation", () 
         platformPostId: "pp-2",
         platformPost: {
           platform: "INSTAGRAM",
-          connectedAccount: { userId: CREATOR_ID, campaignId: CAMPAIGN_ID },
+          connectedAccount: {
+            userId: CREATOR_ID,
+            campaignId: CAMPAIGN_ID,
+            campaign: { brandId: BRAND_ID },
+          },
         },
       },
       {
         platformPostId: "pp-3",
         platformPost: {
           platform: "TIKTOK",
-          connectedAccount: { userId: CREATOR_ID, campaignId: CAMPAIGN_ID },
+          connectedAccount: {
+            userId: CREATOR_ID,
+            campaignId: CAMPAIGN_ID,
+            campaign: { brandId: BRAND_ID },
+          },
         },
       },
     ]);
@@ -335,21 +365,33 @@ describe("PATCH /api/brand/posts/[id]/unmatch — rematch group validation", () 
         platformPostId: "pp-2",
         platformPost: {
           platform: "INSTAGRAM",
-          connectedAccount: { userId: CREATOR_ID, campaignId: CAMPAIGN_ID },
+          connectedAccount: {
+            userId: CREATOR_ID,
+            campaignId: CAMPAIGN_ID,
+            campaign: { brandId: BRAND_ID },
+          },
         },
       },
       {
         platformPostId: "pp-3",
         platformPost: {
           platform: "TIKTOK",
-          connectedAccount: { userId: CREATOR_ID, campaignId: CAMPAIGN_ID },
+          connectedAccount: {
+            userId: CREATOR_ID,
+            campaignId: CAMPAIGN_ID,
+            campaign: { brandId: BRAND_ID },
+          },
         },
       },
       {
         platformPostId: "pp-4",
         platformPost: {
           platform: "YOUTUBE",
-          connectedAccount: { userId: CREATOR_ID, campaignId: CAMPAIGN_ID },
+          connectedAccount: {
+            userId: CREATOR_ID,
+            campaignId: CAMPAIGN_ID,
+            campaign: { brandId: BRAND_ID },
+          },
         },
       },
     ]);
@@ -377,14 +419,22 @@ describe("PATCH /api/brand/posts/[id]/unmatch — rematch group validation", () 
         platformPostId: "pp-2",
         platformPost: {
           platform: "INSTAGRAM",
-          connectedAccount: { userId: CREATOR_ID, campaignId: CAMPAIGN_ID },
+          connectedAccount: {
+            userId: CREATOR_ID,
+            campaignId: CAMPAIGN_ID,
+            campaign: { brandId: BRAND_ID },
+          },
         },
       },
       {
         platformPostId: "pp-3",
         platformPost: {
           platform: "TIKTOK",
-          connectedAccount: { userId: "creator-2", campaignId: CAMPAIGN_ID },
+          connectedAccount: {
+            userId: "creator-2",
+            campaignId: CAMPAIGN_ID,
+            campaign: { brandId: BRAND_ID },
+          },
         },
       },
     ]);

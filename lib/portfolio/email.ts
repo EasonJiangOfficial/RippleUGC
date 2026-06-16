@@ -6,6 +6,7 @@
  * submission or a lifecycle sweep.
  */
 import { Resend } from "resend";
+import { resolveFromAddress } from "@/lib/email/providers";
 
 let _resend: Resend | null = null;
 function getResend(): Resend {
@@ -18,8 +19,7 @@ function getResend(): Resend {
   return _resend;
 }
 
-const fromAddress =
-  process.env.RESEND_FROM ?? "RippleUGC <noreply@rippleugc.com>";
+const fromAddress = resolveFromAddress();
 
 const ADMIN_EMAIL = process.env.CONTACT_EMAIL ?? "noreply@rippleugc.com";
 

@@ -7,13 +7,13 @@
  *  - requireBrandSession (owner or team manager);
  *  - the creator must be a member of the brand's program;
  *  - the GROUP must be the creator's and every current member must be on the
- *    brand's campaign (fail closed — a corrupted cross-campaign group is
+ *    brand's campaigns (fail closed — a corrupted cross-brand group is
  *    treated as not-found rather than widened);
  *  - the INCOMING post must belong to the creator's accounts on the brand's
- *    campaign (404 otherwise, no existence leak).
+ *    campaigns (404 otherwise, no existence leak).
  *
- * Because both the group and the incoming post are pinned to the brand's
- * single campaign, the same-campaign invariant holds by construction. The
+ * Because both the group and the incoming post are pinned to the brand,
+ * the same-brand invariant holds by construction. The
  * group-shape invariants mirror the creator route: one post per platform,
  * max 4, re-verified INSIDE the transaction (concurrent unmatch/link safe),
  * 409 on conflicts. Exclusions between the incoming post and the group's
@@ -83,7 +83,7 @@ export async function POST(req: NextRequest, { params }: Params) {
   const body = parsed.data;
 
   // The group must belong to the target creator, and (fail closed) every
-  // current member must live on the brand's campaign.
+  // current member must live on the brand's campaigns.
   const uv = await prisma.unifiedVideo.findUnique({
     where: { id: groupId },
     include: {
@@ -93,7 +93,12 @@ export async function POST(req: NextRequest, { params }: Params) {
             select: {
               platform: true,
               markedIrrelevantAt: true,
-              connectedAccount: { select: { campaignId: true } },
+              connectedAccount: {
+                select: {
+                  campaignId: true,
+                  campaign: { select: { brandId: true } },
+                },
+              },
             },
           },
         },
@@ -104,23 +109,29 @@ export async function POST(req: NextRequest, { params }: Params) {
     !uv ||
     uv.userId !== creatorId ||
     uv.links.some(
-      (l) => l.platformPost.connectedAccount.campaignId !== guard.campaignId,
+      (l) => l.platformPost.connectedAccount.campaign?.brandId !== guard.brandId,
     )
   ) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
-  // The incoming post must be the creator's AND on the brand's campaign.
+  // The incoming post must be the creator's AND on the brand's campaigns.
   const platformPost = await prisma.platformPost.findUnique({
     where: { id: body.platformPostId },
     include: {
-      connectedAccount: { select: { userId: true, campaignId: true } },
+      connectedAccount: {
+        select: {
+          userId: true,
+          campaignId: true,
+          campaign: { select: { brandId: true } },
+        },
+      },
     },
   });
   if (
     !platformPost ||
     platformPost.connectedAccount.userId !== creatorId ||
-    platformPost.connectedAccount.campaignId !== guard.campaignId
+    platformPost.connectedAccount.campaign?.brandId !== guard.brandId
   ) {
     return NextResponse.json(
       { error: "Platform post not found" },

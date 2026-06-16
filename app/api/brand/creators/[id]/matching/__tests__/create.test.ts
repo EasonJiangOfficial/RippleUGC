@@ -93,6 +93,19 @@ function keyOf(a: string, b: string): string {
   return a < b ? `${a}:${b}` : `${b}:${a}`;
 }
 
+/**
+ * The campaign relation the route now reads (`connectedAccount.campaign.
+ * brandId`), derived from the fixture's campaignId. The brand campaign belongs
+ * to BRAND_ID; any other non-null campaign is a FOREIGN brand's (rejected with
+ * a 404 like a nonexistent post); a null campaign has no relation row (also a
+ * 404 — `campaign?.brandId` is undefined, never equal to the brand id).
+ */
+function campaignFor(campaignId: string | null) {
+  if (campaignId === null) return null;
+  if (campaignId === BRAND_CAMPAIGN_ID) return { brandId: BRAND_ID };
+  return { brandId: "brand-2" };
+}
+
 vi.mock("@/lib/prisma", () => {
   const prisma = {
     // requireBrandSession's team-member fallback (deterministic findMany).
@@ -115,7 +128,11 @@ vi.mock("@/lib/prisma", () => {
             id: p.id,
             platform: p.platform,
             markedIrrelevantAt: p.markedIrrelevantAt ?? null,
-            connectedAccount: { userId: p.userId, campaignId: p.campaignId },
+            connectedAccount: {
+              userId: p.userId,
+              campaignId: p.campaignId,
+              campaign: campaignFor(p.campaignId),
+            },
             unifiedVideoLink: p.linked ? { id: `link-${p.id}` } : null,
           })),
     },

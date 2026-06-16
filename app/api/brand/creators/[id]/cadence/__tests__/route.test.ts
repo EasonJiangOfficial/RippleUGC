@@ -122,21 +122,21 @@ describe("GET cadence — auth & scoping", () => {
       userId: CREATOR_ID,
       disconnectedAt: null,
       OR: [
-        { campaignId: "camp-1" },
+        { campaign: { brandId: BRAND_ID } },
         { campaignId: null },
         { campaign: { brandId: null } },
       ],
     });
   });
 
-  it("a different brand's campaign id flows into the scope (no cross-brand leak)", async () => {
-    // Another brand session → its own campaign id is what scopes the query.
+  it("a different brand id flows into the scope (no cross-brand leak)", async () => {
+    // Another brand session → its own brand id is what scopes the query.
     authedBrand(OTHER_BRAND);
-    mocks.getOrCreateBrandCampaign.mockResolvedValue({ id: "camp-2" });
     await GET(req(), params());
-    expect(mocks.getOrCreateBrandCampaign).toHaveBeenCalledWith(OTHER_BRAND);
     const arg = mocks.prisma.platformPost.findMany.mock.calls[0][0];
-    expect(arg.where.connectedAccount.OR[0]).toEqual({ campaignId: "camp-2" });
+    expect(arg.where.connectedAccount.OR[0]).toEqual({
+      campaign: { brandId: OTHER_BRAND },
+    });
   });
 
   it("bounds the postedAt query at BOTH ends (no unbounded history scan)", async () => {
@@ -330,7 +330,7 @@ describe("GET cadence — calendar bucketing & dedup", () => {
           userId: CREATOR_ID,
           disconnectedAt: null,
           OR: [
-            { campaignId: "camp-1" },
+            { campaign: { brandId: BRAND_ID } },
             { campaignId: null },
             { campaign: { brandId: null } },
           ],

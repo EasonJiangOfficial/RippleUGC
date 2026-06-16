@@ -140,7 +140,7 @@ function uvRow(
 
 /** The widened member-visibility account scope the where-clause must pin. */
 const VISIBLE_ACCOUNT_OR = [
-  { campaignId: BRAND_CAMPAIGN_ID },
+  { campaign: { brandId: BRAND_ID } },
   { campaignId: null },
   { campaign: { brandId: null } },
 ];

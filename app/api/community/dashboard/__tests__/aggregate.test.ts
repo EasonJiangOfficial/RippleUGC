@@ -20,7 +20,6 @@
  *  - empty member list short-circuits (no query).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { Prisma } from "@prisma/client";
 
 const mocks = vi.hoisted(() => ({
   prisma: {
@@ -168,6 +167,17 @@ describe("aggregateMembers · all-posts query scoping", () => {
     await aggregateMembers(["A"], "30d");
     const where = mocks.prisma.platformPost.findMany.mock.calls[0][0].where;
     expect(where.postedAt.gte).toBeInstanceOf(Date);
+  });
+
+  it("threads an explicit gte/lte window into the PlatformPost view/video source", async () => {
+    mocks.prisma.user.findMany.mockResolvedValue([
+      { id: "A", name: "Alice", image: null },
+    ]);
+    const gte = new Date("2026-01-01T00:00:00Z");
+    const lte = new Date("2026-01-31T23:59:59.999Z");
+    await aggregateMembers(["A"], { gte, lte });
+    const where = mocks.prisma.platformPost.findMany.mock.calls[0][0].where;
+    expect(where.postedAt).toEqual({ gte, lte });
   });
 
   it("applies NO time filter for the 'all' window", async () => {
@@ -361,18 +371,30 @@ describe("aggregateMemberEarnings · all-posts, current campaign rate", () => {
     expect(mocks.prisma.platformPost.findMany).not.toHaveBeenCalled();
   });
 
-  it("scopes the campaign config query to paying campaigns owned by the members", async () => {
+  it("scopes the campaign config query to ALL the members' campaigns — no current-pay filter", async () => {
     await aggregateMemberEarnings(["A", "B"]);
     const where = mocks.prisma.campaign.findMany.mock.calls[0][0].where;
     expect(where.userId.in).toEqual(["A", "B"]);
-    // "Paying campaign" = ANY pay component: base pay, flat CPM rate,
-    // marginal CPM tiers, or view bonuses (Bugbot, PR #280).
-    expect(where.OR).toEqual([
-      { paymentPerVideo: { not: null } },
-      { cpmRate: { not: null } },
-      { cpmTiers: { not: Prisma.AnyNull } },
-      { viewBonuses: { not: Prisma.AnyNull } },
+    // The OLD paying-campaign `OR` filter is GONE. It dropped a campaign whose
+    // pay was later cleared BEFORE its snapshot-bearing posts could resolve,
+    // undercounting the leader/brand "earned" vs the creator's own finances
+    // (Phrasly bug). All campaigns now load; non-paying ones self-gate to $0
+    // through the all-zero fallback, exactly like the creator dashboard.
+    expect(where.OR).toBeUndefined();
+  });
+
+  it("includes a CLEARED-pay campaign so its snapshot-bearing posts still pay (the Phrasly undercount fix)", async () => {
+    // A campaign with NO current pay config (pay null, no cpm/tiers/bonuses) —
+    // the old OR filter dropped it entirely, so its accounts never reached the
+    // posts query and its snapshot dollars vanished. It must now be in scope.
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      earnCampaign({ userId: "A", accountIds: ["a-cleared"], pay: null }),
     ]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+    await aggregateMemberEarnings(["A"]);
+    const where = mocks.prisma.platformPost.findMany.mock.calls[0][0].where;
+    // The cleared campaign's account reaches the posts query (not pre-filtered).
+    expect(where.connectedAccountId.in).toContain("a-cleared");
   });
 
   it("a TIERS-ONLY CPM campaign (null flat rate) still produces earnings (Bugbot, PR #280)", async () => {
@@ -394,7 +416,7 @@ describe("aggregateMemberEarnings · all-posts, current campaign rate", () => {
     expect(out.get("A")).toBe(4);
   });
 
-  it("short-circuits (no PlatformPost query) when the members have no paying campaigns", async () => {
+  it("short-circuits (no PlatformPost query) when the members have no campaigns at all", async () => {
     mocks.prisma.campaign.findMany.mockResolvedValue([]);
     const out = await aggregateMemberEarnings(["A"]);
     expect(out.size).toBe(0);
@@ -411,8 +433,24 @@ describe("aggregateMemberEarnings · all-posts, current campaign rate", () => {
     expect(where.connectedAccountId.in).toEqual(["a1"]);
     expect(where.connectedAccount.disconnectedAt).toBeNull();
     expect(where.excludeFromEarnings).toBe(false);
+    // VIDEO-only filter mirrors the creator dashboard so a non-video row never
+    // accrues pay (Codex overcount fix) — the two totals reconcile.
+    expect(where.mediaType).toEqual({ in: ["VIDEO", "REELS", "REEL"] });
     // The OLD snapshot-only gate must be GONE — that was the undercount bug.
     expect(where.paymentPerVideoSnapshot).toBeUndefined();
+  });
+
+  it("applies an explicit postedAt window to the earnings PlatformPost query", async () => {
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      earnCampaign({ userId: "A", accountIds: ["a1"], pay: 10 }),
+    ]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+    const gte = new Date("2026-01-01T00:00:00Z");
+    const lte = new Date("2026-01-31T23:59:59.999Z");
+    await aggregateMemberEarnings(["A"], undefined, { gte, lte });
+    const where = mocks.prisma.platformPost.findMany.mock.calls[0][0].where;
+    expect(where.postedAt).toEqual({ gte, lte });
+    expect(where.mediaType).toEqual({ in: ["VIDEO", "REELS", "REEL"] });
   });
 
   it("counts EVERY post at the current campaign rate (not just Ripple-posted / snapshot rows)", async () => {
