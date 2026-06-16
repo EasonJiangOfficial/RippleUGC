@@ -23,8 +23,8 @@ describe("PLAN_LIMITS pro daily refresh cap", () => {
     expect(PLAN_LIMITS.pro.refreshesPerDay).toBe(3);
   });
 
-  it("free cap stays at 1 (unchanged by this branch)", () => {
-    expect(PLAN_LIMITS.free.refreshesPerDay).toBe(1);
+  it("free cap is 0 (refresh is a paid feature; mirrors the hardcoded 0 in both refresh routes)", () => {
+    expect(PLAN_LIMITS.free.refreshesPerDay).toBe(0);
   });
 
   it("max cap is 5 (mirrors SiteSettings.maxMaxRefreshes)", () => {

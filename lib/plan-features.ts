@@ -38,7 +38,12 @@ export const PLAN_LIMITS = {
   free: {
     campaigns: 1,
     postsPerDay: 3,
-    refreshesPerDay: 1,
+    // Daily view-refresh is a PAID feature: both refresh entry points
+    // (app/api/dashboard/route.ts and app/api/campaigns/[id]/refresh-views)
+    // hardcode a cap of 0 for FREE so the button grays out and the POST 429s.
+    // This marketed number MUST mirror that enforced 0 — the pricing table
+    // renders "Daily view refreshes" as ✗ for free (see PLAN_FEATURES below).
+    refreshesPerDay: 0,
     warmupsPerDay: 0,
   },
   pro: {
@@ -78,9 +83,11 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     max: `${PLAN_LIMITS.max.postsPerDay} / day`,
   },
   {
+    // Refresh is a paid feature — free is enforced at 0 (see PLAN_LIMITS.free
+    // above), so it renders as ✗ rather than a misleading "0 / day".
     feature: "Daily view refreshes",
     name: "Daily view refreshes",
-    free: `${PLAN_LIMITS.free.refreshesPerDay} / day`,
+    free: false,
     pro: `${PLAN_LIMITS.pro.refreshesPerDay} / day`,
     max: `${PLAN_LIMITS.max.refreshesPerDay} / day`,
   },
