@@ -203,6 +203,11 @@ describe("Stripe Connect payout worker helpers", () => {
     mockPrisma.connectedPayoutAccount.findMany.mockResolvedValue([
       { userId: "creator-ready" },
     ]);
+    // Same creator set on re-close (one PENDING row for creator-ready) → no
+    // membership drift, no divergence alert.
+    mockPrisma.payoutTransfer.findMany.mockResolvedValue([
+      { userId: "creator-ready" },
+    ]);
 
     const result = await prepareStripeConnectPayoutsForCycle("cycle-1");
 
@@ -234,6 +239,45 @@ describe("Stripe Connect payout worker helpers", () => {
           transferStatus: "PENDING",
         },
         data: { amountCents: 14_880 },
+      }),
+    );
+    // Unchanged roster → no divergence alert.
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+  });
+
+  it("M3: re-close with a CHANGED creator set (still PENDING) alerts on the membership drift", async () => {
+    // First close had creator-old (PENDING). Re-close drops them and adds
+    // creator-new — the in-place amount update can't add/cancel rows, so the
+    // drift must surface as a divergence alert.
+    mockPrisma.payCycleFunding.findUnique.mockResolvedValue({
+      id: "funding-1",
+      status: "PENDING",
+      totalAmountCents: 10_000,
+      transfers: [{ transferStatus: "PENDING" }],
+    });
+    mockPrisma.payCycle.findUnique.mockResolvedValue({
+      id: "cycle-1",
+      brandId: "brand-1",
+      entries: [{ creatorId: "creator-new", totalPay: dec("100.00") }],
+    });
+    mockPrisma.connectedPayoutAccount.findMany.mockResolvedValue([
+      { userId: "creator-new" },
+    ]);
+    // The existing PENDING transfer is for the OLD creator, now gone.
+    mockPrisma.payoutTransfer.findMany.mockResolvedValue([
+      { userId: "creator-old" },
+    ]);
+
+    await prepareStripeConnectPayoutsForCycle("cycle-1");
+
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: "STRIPE_RECONCILIATION_DIVERGENCE",
+        context: expect.objectContaining({
+          payCycleId: "cycle-1",
+          addedEligibleCreatorIds: ["creator-new"],
+          droppedPendingCreatorIds: ["creator-old"],
+        }),
       }),
     );
   });
