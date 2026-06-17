@@ -25,6 +25,7 @@ import {
   UserCog,
   Wrench,
   Trophy,
+  Brain,
   PanelLeftClose,
 } from "lucide-react";
 import { useSession } from "next-auth/react";
@@ -51,6 +52,12 @@ const creatorNavigation = [
   // (hidden: auto-warmup feature disabled in UI)
   // { name: "Engagement", href: "/engagement", icon: Zap },
   { name: "Tools", href: "/tools", icon: Wrench },
+  // Video AI (Sapient) — shown only when the feature is enabled. The page +
+  // API are server-gated on SAPIENT_FEEDBACK_ENABLED; this client mirror keeps
+  // the nav from becoming a dead link before launch.
+  ...(process.env.NEXT_PUBLIC_SAPIENT_FEEDBACK_ENABLED === "true"
+    ? [{ name: "AI", href: "/video-feedback", icon: Brain }]
+    : []),
 ];
 
 const brandNavigation = [
