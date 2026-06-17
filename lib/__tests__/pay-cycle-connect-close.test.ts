@@ -24,6 +24,7 @@ const mockPrisma = vi.hoisted(() => ({
     findFirst: vi.fn(),
     create: vi.fn(),
     update: vi.fn(),
+    updateMany: vi.fn(),
   },
   payCycleFunding: {
     findUnique: vi.fn(),
@@ -34,6 +35,7 @@ const mockPrisma = vi.hoisted(() => ({
   },
   payoutTransfer: {
     createMany: vi.fn(),
+    findMany: vi.fn(),
   },
 }));
 
@@ -95,6 +97,10 @@ describe("closePayCycle — Stripe Connect Phase 3 hook", () => {
     mockPrisma.payment.findFirst.mockResolvedValue(null);
     mockPrisma.payment.create.mockResolvedValue({});
     mockPrisma.payment.update.mockResolvedValue({});
+    // TOCTOU Payment-lock + reconciliation reads added by the Connect close
+    // hardening (#382) — default to "no rows locked / none existing".
+    mockPrisma.payment.updateMany.mockResolvedValue({ count: 0 });
+    mockPrisma.payoutTransfer.findMany.mockResolvedValue([]);
     mockPrisma.payCycleFunding.findUnique.mockResolvedValue(null);
     mockPrisma.payCycleFunding.create.mockResolvedValue({ id: "funding-1" });
     mockPrisma.connectedPayoutAccount.findMany.mockResolvedValue([

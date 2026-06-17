@@ -280,17 +280,21 @@ model Campaign {
   // Brand integration
   brandId           String? // null for creator-only campaigns, set for brand campaigns
   inviteCode        String? @unique // shareable invite link code
-  payCycleFrequency String? // WEEKLY | BIWEEKLY | MONTHLY (null = no auto pay cycles)
+  payCycleFrequency String? // WEEKLY | BIWEEKLY | MONTHLY | DAYS_OF_MONTH (null = no auto pay cycles)
 
   // Auto pay-cycle anchor (consumed by autoCreatePayCycles, lib/pay-cycle-service.ts).
   // payCycleAnchorDay:     MONTHLY only — UTC day-of-month the cycle starts (1-28).
   // payCycleAnchorWeekday: WEEKLY/BIWEEKLY only — UTC weekday the cycle starts
   //                        (JS getUTCDay convention: 0=Sunday .. 6=Saturday).
-  // null = legacy rolling behavior: each cycle starts exactly where the previous
+  // payCycleAnchorDays:    DAYS_OF_MONTH only — sorted UTC days-of-month to pay on
+  //                        (e.g. [10,20,30]); each window runs from one pay date
+  //                        to the next, days past month length clamp to last day.
+  // null/[] = legacy rolling behavior: each cycle starts exactly where the previous
   // one ended, with no calendar alignment. Changing an anchor affects FUTURE
   // cycles only — existing PayCycle rows are never rewritten.
   payCycleAnchorDay     Int?
   payCycleAnchorWeekday Int?
+  payCycleAnchorDays    Int[]   @default([])
 
   // ─── Auto Feedback (pre-publish brand approval) ───────────────────────────
   // Brand-managed campaigns ONLY. `approvalMode` is the single source of

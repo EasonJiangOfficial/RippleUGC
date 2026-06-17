@@ -13,6 +13,7 @@ import { sanitizeCpmTiers, type CpmTier } from "@/lib/pay-cpm";
 import {
   nextAutoCycleWindow,
   type PayCycleCreateFrequency,
+  type AutoPayCycleFrequency,
 } from "@/lib/pay-cycle-dates";
 import {
   buildVideoEarningsBreakdown,
@@ -158,7 +159,9 @@ export async function calculateLivePayCycleOwedEntries(params: {
 export async function createPayCycle(params: {
   campaignId: string;
   brandId: string;
-  frequency: PayCycleCreateFrequency;
+  // Stored verbatim on PayCycle.frequency (a label). Accepts the manual-create
+  // set plus DAYS_OF_MONTH for the recurring days-of-month cadence.
+  frequency: PayCycleCreateFrequency | AutoPayCycleFrequency;
   periodStart: Date;
   periodEnd: Date;
 }): Promise<PayCycle> {
@@ -655,7 +658,8 @@ export async function ensureBrandPayCycles(brandId: string): Promise<void> {
   if (
     frequency !== "WEEKLY" &&
     frequency !== "BIWEEKLY" &&
-    frequency !== "MONTHLY"
+    frequency !== "MONTHLY" &&
+    frequency !== "DAYS_OF_MONTH"
   ) {
     return;
   }
@@ -675,6 +679,7 @@ export async function ensureBrandPayCycles(brandId: string): Promise<void> {
     now,
     anchorDay,
     anchorWeekday: campaign.payCycleAnchorWeekday ?? null,
+    anchorDays: campaign.payCycleAnchorDays ?? null,
   });
 
   try {
@@ -713,6 +718,7 @@ export async function autoCreatePayCycles(): Promise<void> {
       payCycleFrequency: true,
       payCycleAnchorDay: true,
       payCycleAnchorWeekday: true,
+      payCycleAnchorDays: true,
       payCycles: {
         orderBy: { periodEnd: "desc" },
         take: 1,
@@ -739,7 +745,8 @@ export async function autoCreatePayCycles(): Promise<void> {
     if (
       frequency !== "WEEKLY" &&
       frequency !== "BIWEEKLY" &&
-      frequency !== "MONTHLY"
+      frequency !== "MONTHLY" &&
+      frequency !== "DAYS_OF_MONTH"
     ) {
       continue;
     }
@@ -756,6 +763,7 @@ export async function autoCreatePayCycles(): Promise<void> {
       now,
       anchorDay: campaign.payCycleAnchorDay ?? null,
       anchorWeekday: campaign.payCycleAnchorWeekday ?? null,
+      anchorDays: campaign.payCycleAnchorDays ?? null,
     });
 
     try {
