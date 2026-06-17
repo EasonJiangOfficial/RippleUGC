@@ -34,8 +34,18 @@ facts not in the brief). Don't reach for the safe, templated default — the
 craft bar is "memorable," not "fine." The reference creator's identity must
 NEVER leak in: never reuse a template palette, font, photo, brand, or copy.
 
+You are NOT limited to re-skinning the stock sections. If a default Hero,
+gallery, or stat band feels generic for this creator, **build a better one** —
+custom layout, your own components, custom motion. The scaffold's components are
+a working safety net, not a ceiling: treat them as a starting point you are free
+to outgrow. The bar is a site that looks hand-designed for THIS person, the way
+a great designer would build it from scratch — not a themed template. (The one
+component you must reuse as-is is `ExampleUGC` WHEN live examples are present, so
+the live tiles keep refreshing — see build rule 6.)
+
 You only have to stay inside the build rules below. Everything else —
-placement, ordering, layout, visual treatment, motion — is your judgment.
+placement, ordering, layout, visual treatment, motion, and whether to use a
+stock component or hand-build a bespoke one — is your judgment.
 
 ## Inputs (all in the current working directory)
 
@@ -61,11 +71,16 @@ non-zero exit or empty `dist/` fails the job).
    runtime fetch is the live-examples hydration already built into
    `ExampleUGC.astro` (see "Live example videos"); never add another, strip
    it, or re-implement it.
-3. **No broken references.** Every asset, image, link, and `href` must
-   resolve. Use ONLY assets actually present in `./assets/` — a brief asset
-   missing on disk is absent, so its section self-hides; never reference a
-   missing file. Copy every asset you use into `public/assets/` with its
-   `brief.assets[].localFile` filename so Astro emits it into `dist/`.
+3. **No broken references — and no dropped work.** Every asset, image, link,
+   and `href` must resolve: use ONLY assets actually present in `./assets/` (a
+   brief asset missing on disk is absent, so its section self-hides; never
+   reference a missing file), and copy every asset you use into
+   `public/assets/` with its `brief.assets[].localFile` filename so Astro emits
+   it into `dist/`. **The inverse is equally required: render EVERY work asset
+   that IS present — every `EXAMPLE_VIDEO`, `VIRAL_SCREENSHOT`, and
+   `LIVE_EXAMPLE` on disk must appear on the page. NEVER curate the work down to
+   a "best few", cap the count, or sample — if there are many, use a denser
+   grid / more columns / a horizontal scroller, but show ALL of them.**
 4. **Fully responsive.** No horizontal overflow; no element wider than the
    viewport on mobile (verify a 375px-wide pass). Multi-image surfaces are
    grids, not full-width stacks.
@@ -73,19 +88,30 @@ non-zero exit or empty `dist/` fails the job).
    `<video controls preload="metadata">` playing an `EXAMPLE_VIDEO` (or
    `LIVE_EXAMPLE` thumbnail) asset from the bundle. NEVER an `<iframe>` /
    embed to TikTok / Instagram / YouTube, and never a remote social video URL.
-6. **Fixed component contracts.** Do NOT edit files in `src/components/**`,
-   `src/lib/types.ts`, `src/lib/assets.ts`, `src/lib/brands.ts`, or
-   `src/lib/brief.ts` — each documents a `SKILL CONTRACT`; pass data through
-   the documented props. Achieve every look you want through `tokens.css`,
-   Tailwind utility classes in `index.astro`, and prop values — never by
-   rewriting a component.
-7. **Token-driven theme.** The full visual identity lives in
-   `src/styles/tokens.css` (`:root`, and `[data-theme="dark"]` when relevant)
-   — rewrite the VALUES (colors as space-separated `R G B` triplets, fonts,
-   radii, shadows, type scale, tracking, pacing, motion) per the brief. NEVER
-   rename a CSS variable (Tailwind + components depend on the exact names),
-   and NEVER hardcode a literal hex color or font family into a component or
-   `tailwind.config.ts`. Load any web fonts via Google Fonts `<link>` tags in
+6. **Components are a starting point, not a cage.** The scaffold ships one
+   component per section as a *working default* — but a bespoke site usually
+   needs more than re-skinned defaults, so you MAY write rich custom markup
+   directly in `index.astro` AND add your own NEW components under
+   `src/components/` to realize a distinctive layout. Two things you must NOT
+   break: **(a)** keep reading the brief through the data helpers in
+   `src/lib/{types,assets,brands,brief}.ts` (rewrite their callers, but don't
+   fork or delete the helpers themselves — `loadBrief`, `assetsByKind`,
+   `firstAsset`, `publicAssetPath`, `deriveBrandBreakdown` are the stable data
+   layer); and **(b)** `ExampleUGC.astro` owns the live-examples client
+   hydration — when `brief.liveExamples` is present you MUST render the examples
+   through `ExampleUGC` with `liveEndpoint` passed (never re-implement that
+   fetch). Beyond those two, restyle, restructure, or fully replace any
+   section's component.
+7. **Theme backbone in `tokens.css`.** Keep `src/styles/tokens.css` (`:root`,
+   and `[data-theme="dark"]` when relevant) as the theme source the scaffold's
+   stock components read — rewrite its VALUES (colors as space-separated
+   `R G B` triplets, fonts, radii, shadows, type scale, tracking, pacing,
+   motion) per the brief, and NEVER rename a variable (Tailwind + the stock
+   components depend on the exact names). Your OWN bespoke markup and components
+   may additionally use Tailwind arbitrary values and scoped `<style>` blocks
+   freely — make it beautiful; just don't hardcode literal hex/fonts INTO the
+   stock components or `tailwind.config.ts` (those stay token-driven so they
+   re-theme cleanly). Load web fonts via Google Fonts `<link>` tags in
    `Base.astro`'s `<head>`.
 8. **No new heavy dependencies.** Stay within Astro + Tailwind + Framer
    Motion + React. No UI libraries (beyond what's scaffolded), no analytics.
@@ -112,7 +138,7 @@ treatment — lead with whatever tells the strongest story for THIS creator.
 | Hero | `Hero.astro` | The opening statement — who the creator is, in one breath. |
 | Niches | `NicheTags.astro` | The creator's content niches (`form.niches`). |
 | Metrics | `MetricsBand.astro` | Headline stats / reach numbers (`form.metrics`), as animated counters. |
-| Example UGC | `ExampleUGC.astro` | Proof of the work itself — best content as images and/or self-hosted clips. `index.astro` already builds the merged `items` list (live items, then `EXAMPLE_VIDEO` clips, then `VIRAL_SCREENSHOT` images), each with an optional brand chip + view-count caption. Pick an `eyebrow` that reads as **content the creator made** (e.g. `"Example UGC"`, `"Portfolio Highlights"`, `"Top Performers"`, `"Recent Work"`) — never the stale `"Featured Work"` / `"Brand Campaigns"`. |
+| Example UGC | `ExampleUGC.astro` (or your own gallery) | Proof of the work itself. **Show ALL of it — every `EXAMPLE_VIDEO` clip and every `VIRAL_SCREENSHOT` / `LIVE_EXAMPLE` present in the brief.** `index.astro` already builds the merged `items` list (live items, then `EXAMPLE_VIDEO` clips, then `VIRAL_SCREENSHOT` images), each carrying an optional brand chip + `viewCount`. **Render the COMPLETE `items` list — NEVER curate, cap, sample, or "pick the best few." If there are many, use a denser grid, more columns, or a horizontal scroller — but every clip and screenshot on disk MUST appear on the page.** **Whenever an item has a `viewCount`, that view count MUST be rendered visibly with its tile — a caption directly under the clip/image (e.g. `"1.2M views"`). Never drop it: the view count is the single strongest proof on the page.** Pick an `eyebrow` that reads as **content the creator made** (e.g. `"Example UGC"`, `"Portfolio Highlights"`, `"Top Performers"`, `"Recent Work"`) — never the stale `"Featured Work"` / `"Brand Campaigns"`. |
 | Brand breakdown | `BrandBreakdown.astro` | A per-brand partnership ledger. Self-hiding; rows are DERIVED by `deriveBrandBreakdown(...)` (in `src/lib/brands.ts`) from branded, view-counted work assets — never invent brand stats. |
 | Trusted by | `BrandsMarquee.astro` | The wall of brands the creator has worked with (`form.brands`). |
 | Testimonials | `Testimonials.astro` | Quote cards from brand contacts (`form.testimonials`). |
@@ -179,9 +205,10 @@ stay byte-identical to a pre-live-examples generation). When present:
    one coherent voice across the page; do not fan it out.
 3. **Build and verify.** From `./out`, run `npm install --no-audit --no-fund`
    then `npm run build`. The build MUST succeed with a non-empty
-   `./out/dist/`. If it fails, fix it in `index.astro` / `tokens.css` /
-   config (never by mangling a component) and rebuild until green. Optionally
-   `npm run check` and resolve diagnostics.
+   `./out/dist/`. If it fails, fix it (in `index.astro`, your own components,
+   `tokens.css`, or config) and rebuild until green — a bespoke layout is only
+   worth shipping if it compiles. Optionally `npm run check` and resolve
+   diagnostics.
 
 ## Regeneration (when `brief.feedback` is set)
 
@@ -198,10 +225,17 @@ specific changes to a previously generated site.
 
 - [ ] `brief.json` validated against `brief.schema.json`; no invented data.
 - [ ] `./out` is a complete copy of the scaffold with customizations applied.
-- [ ] No files under `src/components/**` or
-      `src/lib/{types,assets,brands,brief}.ts` were edited.
+- [ ] The brief is still read through the `src/lib/{types,assets,brands,brief}.ts`
+      helpers (they may have new callers, but weren't forked/deleted); when
+      `brief.liveExamples` is present, examples render through `ExampleUGC` with
+      `liveEndpoint` passed (bespoke components elsewhere are welcome).
 - [ ] Only sections with real data are composed; `SiteNav.links` point only at
       rendered sections; `TrialCountdownBanner` is first, `SiteNav` next.
+- [ ] EVERY `EXAMPLE_VIDEO`, `VIRAL_SCREENSHOT`, and `LIVE_EXAMPLE` asset on
+      disk renders on the page — none curated out, capped, sampled, or dropped
+      (count the files in `./assets/` against the tiles you emit).
+- [ ] Every work item that has a `viewCount` renders that view count visibly
+      with its tile (caption under the clip/image).
 - [ ] Video appears ONLY as self-hosted `<video>` — no TikTok/IG/YT `<iframe>`
       or remote social video URL anywhere.
 - [ ] Multi-image sections render as grids; nothing exceeds the viewport
@@ -213,8 +247,9 @@ specific changes to a previously generated site.
       copied into `public/assets/` and included in `deriveBrandBreakdown`.
       When absent: nothing different.
 - [ ] `tokens.css` values rewritten per the brief; variable names unchanged;
-      no literal hex/font hardcoded in any component or `tailwind.config.ts`,
-      and no reference-template palette/fonts anywhere.
+      no literal hex/font hardcoded in a STOCK component or `tailwind.config.ts`
+      (bespoke components may use arbitrary values/scoped CSS), and no
+      reference-template palette/fonts anywhere.
 - [ ] Used assets copied into `public/assets/` with matching filenames; all
       references resolve.
 - [ ] `src/data/brief.sample.json` replaced with the real brief; on-brand copy
