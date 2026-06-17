@@ -1,0 +1,222 @@
+"use client";
+
+/**
+ * CycleFundsCheck — pre-cycle funds check shown inside the "Close Pay Cycle &
+ * Pay" confirm modal. On mount it refreshes the brand's connected-bank balance
+ * (Stripe Financial Connections) and compares it to the cycle total, rendering
+ * a coverage meter + an advisory warning when the balance looks short.
+ *
+ * ADVISORY ONLY — it never blocks the close. The balance is a snapshot (can be
+ * up to ~24h stale) and does not guarantee the ACH debit clears. When Financial
+ * Connections balances are off, the bank isn't connected, or the fetch fails,
+ * it renders nothing (the close flow is unaffected).
+ */
+
+import { useCallback, useEffect, useState } from "react";
+import { motion } from "framer-motion";
+import {
+  Landmark,
+  RefreshCw,
+  AlertTriangle,
+  CheckCircle2,
+  Loader2,
+} from "lucide-react";
+import { formatDistanceToNow } from "date-fns";
+
+interface BalanceResponse {
+  balanceCents: number | null;
+  balanceCurrency: string | null;
+  balanceAsOf: string | null;
+  balanceFetchedAt: string | null;
+  available: boolean;
+}
+
+interface CycleFundsCheckProps {
+  /** The cycle total to be debited, in dollars (matches `totalOwed`). */
+  cycleTotalDollars: number;
+}
+
+type State =
+  | { kind: "loading" }
+  | { kind: "hidden" }
+  | {
+      kind: "ready";
+      balanceDollars: number;
+      currency: string;
+      asOf: Date | null;
+    };
+
+function money(dollars: number, currency: string): string {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency,
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(dollars);
+}
+
+export function CycleFundsCheck({ cycleTotalDollars }: CycleFundsCheckProps) {
+  const [state, setState] = useState<State>({ kind: "loading" });
+  const [refreshing, setRefreshing] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch("/api/stripe/connect/funding-source/balance", {
+        method: "POST",
+      });
+      if (!res.ok) {
+        setState({ kind: "hidden" });
+        return;
+      }
+      const data = (await res.json()) as BalanceResponse;
+      if (!data.available || data.balanceCents === null) {
+        setState({ kind: "hidden" });
+        return;
+      }
+      setState({
+        kind: "ready",
+        balanceDollars: data.balanceCents / 100,
+        currency: data.balanceCurrency?.toUpperCase() ?? "USD",
+        asOf: data.balanceAsOf ? new Date(data.balanceAsOf) : null,
+      });
+    } catch {
+      // Advisory only — never block the close on a balance error.
+      setState({ kind: "hidden" });
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const refresh = useCallback(async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    await load();
+    setRefreshing(false);
+  }, [load, refreshing]);
+
+  if (state.kind === "hidden") return null;
+
+  if (state.kind === "loading") {
+    return (
+      <div className="flex items-center gap-2.5 rounded-xl border border-themed px-4 py-3.5 text-[11px] font-medium uppercase tracking-[0.12em] text-themed-dim">
+        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        Checking bank balance…
+      </div>
+    );
+  }
+
+  const { balanceDollars, currency, asOf } = state;
+  const covers = balanceDollars >= cycleTotalDollars;
+  const ratio =
+    cycleTotalDollars > 0 ? balanceDollars / cycleTotalDollars : Infinity;
+  // 3-tier verdict — a razor-thin margin shouldn't read "comfortably covered".
+  const tier: "comfortable" | "tight" | "short" = !covers
+    ? "short"
+    : ratio >= 1.15
+      ? "comfortable"
+      : "tight";
+  const fillPct = Math.max(0, Math.min(1, ratio)) * 100;
+
+  const accent = covers
+    ? {
+        ring: "border-emerald-500/30",
+        wash: "bg-emerald-500/[0.05]",
+        text: "text-emerald-600 dark:text-emerald-400",
+        bar: "bg-emerald-500",
+        Icon: CheckCircle2,
+      }
+    : {
+        ring: "border-amber-500/40",
+        wash: "bg-amber-500/[0.06]",
+        text: "text-amber-600 dark:text-amber-400",
+        bar: "bg-amber-500",
+        Icon: AlertTriangle,
+      };
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      className={`rounded-xl border ${accent.ring} ${accent.wash} p-4`}
+    >
+      {/* Eyebrow + refresh */}
+      <div className="flex items-center justify-between gap-3">
+        <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
+          <Landmark className="h-3 w-3" />
+          Funds check
+        </span>
+        <button
+          type="button"
+          onClick={refresh}
+          disabled={refreshing}
+          className="inline-flex items-center gap-1 text-[11px] text-themed-dim transition-colors hover:text-themed disabled:opacity-50"
+        >
+          <RefreshCw className={`h-3 w-3 ${refreshing ? "animate-spin" : ""}`} />
+          Refresh
+        </button>
+      </div>
+
+      {/* Hero: balance figure + verdict. Big number / small everything-else is
+          the whole hierarchy — the brand's display-italic accent carries the
+          verdict word. */}
+      <div className="mt-2.5 flex items-end justify-between gap-3">
+        <div>
+          <div className="text-[2rem] font-semibold leading-none tracking-tight tabular-nums text-themed">
+            {money(balanceDollars, currency)}
+          </div>
+          <div className="mt-1.5 text-[11px] text-themed-dim">
+            available
+            {asOf
+              ? ` · as of ${formatDistanceToNow(asOf, { addSuffix: true })}`
+              : ""}
+          </div>
+        </div>
+        <span className={`inline-flex items-center gap-1.5 text-sm ${accent.text}`}>
+          <accent.Icon className="h-4 w-4 shrink-0" />
+          <span>
+            {tier === "comfortable" && (
+              <>
+                comfortably <span className="font-display italic">covered</span>
+              </>
+            )}
+            {tier === "tight" && (
+              <>
+                just <span className="font-display italic">covers</span> it
+              </>
+            )}
+            {tier === "short" && (
+              <>
+                <span className="font-display italic">short</span> of total
+              </>
+            )}
+          </span>
+        </span>
+      </div>
+
+      {/* Coverage meter — fill = balance / cycle total, capped at 100%. The one
+          distinctive element: reads as "how far the bank covers what's owed." */}
+      <div className="mt-3.5 h-2 overflow-hidden rounded-full bg-themed-muted/15">
+        <motion.div
+          initial={{ width: 0 }}
+          animate={{ width: `${fillPct}%` }}
+          transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+          className={`h-full rounded-full ${accent.bar}`}
+        />
+      </div>
+      <div className="mt-1.5 flex items-center justify-between text-[11px] text-themed-dim tabular-nums">
+        <span>{Math.round(fillPct)}% of cycle</span>
+        <span>cycle pays {money(cycleTotalDollars, currency)}</span>
+      </div>
+
+      {!covers && (
+        <p className={`mt-3 text-xs leading-relaxed ${accent.text}`}>
+          This balance looks short of the cycle total. If the account is
+          underfunded when the ACH debit runs, it can be returned for
+          insufficient funds and delay creator payouts.
+        </p>
+      )}
+    </motion.div>
+  );
+}

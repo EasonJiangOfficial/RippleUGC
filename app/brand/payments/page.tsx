@@ -42,6 +42,7 @@ import { PayNowModal, type PayNowPaymentRecord } from "@/components/brand/PayNow
 import { BrandFundingSection } from "@/components/brand/BrandFundingSection";
 import { PaymentsCreatorRoster } from "@/components/brand/PaymentsCreatorRoster";
 import { AddPaymentModal } from "@/components/brand/AddPaymentModal";
+import { CycleFundsCheck } from "@/components/brand/CycleFundsCheck";
 
 // Weekday labels indexed by the JS getUTCDay convention (0=Sunday). The
 // anchor selectors list Monday first because cycles default to Monday starts.
@@ -1826,6 +1827,9 @@ export default function BrandCreatorPaymentsPage() {
               bank via ACH and paid automatically — this can&apos;t be undone.
             </p>
           </div>
+          {confirmCloseCycle !== null && (
+            <CycleFundsCheck cycleTotalDollars={confirmCloseCycle.totalOwed ?? 0} />
+          )}
           <div className="flex justify-end gap-3">
             <Button
               variant="secondary"

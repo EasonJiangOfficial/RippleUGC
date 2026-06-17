@@ -79,6 +79,20 @@ export const STRIPE_CONNECT_ENABLED: boolean =
   process.env.STRIPE_CONNECT_ENABLED === "true";
 
 /**
+ * Financial Connections balance retrieval for the brand funding source
+ * (pre-cycle funds check). Default OFF. Keep it off until the Stripe Financial
+ * Connections product registration is COMPLETE in live mode — otherwise adding
+ * the `balances` permission to the SetupIntent makes bank-connect fail with
+ * "… cannot request the ['balances'] permissions … without first activating
+ * this product". When ON, new/reconnected banks grant the `balances`
+ * permission and the payments UI shows a snapshot balance + low-funds warning
+ * before a brand closes a pay cycle. Costs per Stripe FC retrieval, so the UI
+ * prefetches on connect and refreshes only on explicit user action.
+ */
+export const STRIPE_FC_BALANCES_ENABLED: boolean =
+  process.env.STRIPE_FC_BALANCES_ENABLED === "true";
+
+/**
  * Email-code 2FA master kill-switch. ON by default (so removing the env keeps
  * 2FA enabled); set `TWO_FACTOR_ENABLED=false` in the env to turn 2FA OFF
  * entirely — credential logins then proceed on password alone, with NO emailed

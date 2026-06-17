@@ -80,8 +80,11 @@ describe("Stripe Connect brand funding helpers", () => {
         payment_method_options: {
           us_bank_account: {
             verification_method: "instant",
+            // Default (STRIPE_FC_BALANCES_ENABLED off): only payment_method.
+            // `balances` is added solely when the FC balances flag is on (it
+            // requires a completed Stripe FC product registration).
             financial_connections: {
-              permissions: ["payment_method", "balances", "ownership"],
+              permissions: ["payment_method"],
             },
           },
         },

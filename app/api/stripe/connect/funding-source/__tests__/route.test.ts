@@ -5,6 +5,7 @@ const mockRequireBrandSession = vi.fn();
 const mockCreateSetupIntent = vi.fn();
 const mockConfirmSetupIntent = vi.fn();
 const mockGetFundingStatus = vi.fn();
+const mockRefreshBalance = vi.fn();
 
 vi.mock("@/lib/brand-auth", () => ({
   requireBrandSession: () => mockRequireBrandSession(),
@@ -17,6 +18,7 @@ vi.mock("@/lib/stripe/connect-funding", () => ({
     mockConfirmSetupIntent(...args),
   getBrandFundingSourceStatus: (...args: unknown[]) =>
     mockGetFundingStatus(...args),
+  refreshBrandBankBalance: (...args: unknown[]) => mockRefreshBalance(...args),
 }));
 
 function postReq(url: string, body: unknown = {}) {
@@ -30,21 +32,24 @@ function postReq(url: string, body: unknown = {}) {
   });
 }
 
-async function loadRoutes(enabled: boolean) {
+async function loadRoutes(enabled: boolean, fcBalances = false) {
   vi.resetModules();
   process.env.STRIPE_CONNECT_ENABLED = enabled ? "true" : "false";
-  const [setup, confirm, status] = await Promise.all([
+  process.env.STRIPE_FC_BALANCES_ENABLED = fcBalances ? "true" : "false";
+  const [setup, confirm, status, balance] = await Promise.all([
     import("../setup/route"),
     import("../confirm/route"),
     import("../route"),
+    import("../balance/route"),
   ]);
-  return { setup, confirm, status };
+  return { setup, confirm, status, balance };
 }
 
 describe("brand funding source routes", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     delete process.env.STRIPE_CONNECT_ENABLED;
+    delete process.env.STRIPE_FC_BALANCES_ENABLED;
     mockRequireBrandSession.mockResolvedValue({
       brandId: "brand-1",
       userId: "brand-1",
@@ -153,5 +158,50 @@ describe("brand funding source routes", () => {
 
     expect(res.status).toBe(401);
     expect(mockGetFundingStatus).not.toHaveBeenCalled();
+  });
+
+  it("balance route 404s when Connect is on but FC balances are off", async () => {
+    const { balance } = await loadRoutes(true, false);
+
+    const res = await balance.POST();
+
+    expect(res.status).toBe(404);
+    expect(mockRequireBrandSession).not.toHaveBeenCalled();
+    expect(mockRefreshBalance).not.toHaveBeenCalled();
+  });
+
+  it("balance route returns the refreshed snapshot when both flags are on", async () => {
+    const { balance } = await loadRoutes(true, true);
+    mockRefreshBalance.mockResolvedValue({
+      balanceCents: 250000,
+      balanceCurrency: "usd",
+      balanceAsOf: new Date("2026-06-17T00:00:00Z"),
+      balanceFetchedAt: new Date("2026-06-17T01:00:00Z"),
+      available: true,
+    });
+
+    const res = await balance.POST();
+    const json = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(json.balanceCents).toBe(250000);
+    expect(json.available).toBe(true);
+    expect(mockRefreshBalance).toHaveBeenCalledWith("brand-1");
+  });
+
+  it("balance route surfaces refresh failures as JSON, not a 500", async () => {
+    const { balance } = await loadRoutes(true, true);
+    const errorSpy = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    mockRefreshBalance.mockRejectedValue(new Error("Stripe FC is unavailable"));
+
+    const res = await balance.POST();
+    const json = await res.json();
+
+    expect(res.status).toBe(400);
+    expect(json).toEqual({ error: "Stripe FC is unavailable" });
+
+    errorSpy.mockRestore();
   });
 });

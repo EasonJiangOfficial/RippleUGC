@@ -164,7 +164,7 @@ describe("Stripe Connect payout worker helpers", () => {
     expect(mockStripeConnectPayoutQueueAdd).toHaveBeenCalledWith(
       "fund-pay-cycle",
       { kind: "fund", payCycleId: "cycle-1" },
-      { jobId: "stripe-connect-fund:cycle-1" },
+      { jobId: "stripe-connect-fund-cycle-1" },
     );
   });
 
@@ -220,7 +220,7 @@ describe("Stripe Connect payout worker helpers", () => {
     expect(mockStripeConnectPayoutQueueAdd).toHaveBeenCalledWith(
       "fund-pay-cycle",
       { kind: "fund", payCycleId: "cycle-1" },
-      { jobId: "stripe-connect-fund:cycle-1" },
+      { jobId: "stripe-connect-fund-cycle-1" },
     );
   });
 
