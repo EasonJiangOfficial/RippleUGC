@@ -11,18 +11,31 @@
  * can use them without rendering a client component.
  */
 
-export type PayoutCadenceLabel = "Weekly" | "Bi-weekly" | "Monthly";
-export type PayCycleFrequencyEnum = "WEEKLY" | "BIWEEKLY" | "MONTHLY";
+export type PayoutCadenceLabel =
+  | "Weekly"
+  | "Bi-weekly"
+  | "Monthly"
+  | "Specific days";
+export type PayCycleFrequencyEnum =
+  | "WEEKLY"
+  | "BIWEEKLY"
+  | "MONTHLY"
+  | "DAYS_OF_MONTH";
+
+/** The cadence label that pays on a brand-chosen set of days-of-month. */
+export const SPECIFIC_DAYS_LABEL: PayoutCadenceLabel = "Specific days";
 
 /**
  * The cadence options the settings selector renders, in display order
- * (shortest cycle → longest). Drives the <option> list so the UI and the
- * label↔enum mapping can never drift apart.
+ * (shortest cycle → longest, with the custom days-of-month option last).
+ * Drives the <option> list so the UI and the label↔enum mapping can never
+ * drift apart.
  */
 export const PAYOUT_CADENCE_LABELS: readonly PayoutCadenceLabel[] = [
   "Weekly",
   "Bi-weekly",
   "Monthly",
+  "Specific days",
 ] as const;
 
 /** Map the user-facing settings label to the Campaign.payCycleFrequency enum. */
@@ -36,14 +49,16 @@ export function cadenceLabelToEnum(
       return "BIWEEKLY";
     case "Monthly":
       return "MONTHLY";
+    case "Specific days":
+      return "DAYS_OF_MONTH";
   }
 }
 
 /**
  * Map a stored Campaign.payCycleFrequency value back to a settings label.
- * WEEKLY and BIWEEKLY map to their labels; everything else (including null,
- * NONE, MONTHLY, or an unknown value) falls back to "Monthly" — the safe
- * default the settings selector shows when no shorter cadence is set.
+ * Known cadences map to their labels; everything else (including null, NONE,
+ * MONTHLY, or an unknown value) falls back to "Monthly" — the safe default the
+ * settings selector shows when no other cadence is set.
  */
 export function cadenceEnumToLabel(
   value: string | null | undefined,
@@ -53,6 +68,8 @@ export function cadenceEnumToLabel(
       return "Weekly";
     case "BIWEEKLY":
       return "Bi-weekly";
+    case "DAYS_OF_MONTH":
+      return "Specific days";
     default:
       return "Monthly";
   }

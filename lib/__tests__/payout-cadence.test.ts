@@ -12,13 +12,14 @@ import {
 } from "@/lib/payout-cadence";
 
 describe("PAYOUT_CADENCE_LABELS", () => {
-  it("offers all three cadences in order Weekly → Bi-weekly → Monthly", () => {
-    // Bi-weekly must sit BETWEEN Weekly and Monthly (shortest → longest cycle)
-    // so the settings selector renders the options in pay-frequency order.
+  it("offers cadences in order Weekly → Bi-weekly → Monthly → Specific days", () => {
+    // Shortest → longest cycle, with the custom days-of-month option last so
+    // the settings selector renders the options in pay-frequency order.
     expect([...PAYOUT_CADENCE_LABELS]).toEqual([
       "Weekly",
       "Bi-weekly",
       "Monthly",
+      "Specific days",
     ]);
   });
 
@@ -31,6 +32,7 @@ describe("PAYOUT_CADENCE_LABELS", () => {
       "WEEKLY",
       "BIWEEKLY",
       "MONTHLY",
+      "DAYS_OF_MONTH",
     ]);
   });
 });
@@ -47,6 +49,10 @@ describe("cadenceLabelToEnum", () => {
   it("maps Monthly → MONTHLY", () => {
     expect(cadenceLabelToEnum("Monthly")).toBe("MONTHLY");
   });
+
+  it("maps Specific days → DAYS_OF_MONTH", () => {
+    expect(cadenceLabelToEnum("Specific days")).toBe("DAYS_OF_MONTH");
+  });
 });
 
 describe("cadenceEnumToLabel", () => {
@@ -62,6 +68,10 @@ describe("cadenceEnumToLabel", () => {
     expect(cadenceEnumToLabel("MONTHLY")).toBe("Monthly");
   });
 
+  it("maps DAYS_OF_MONTH → Specific days", () => {
+    expect(cadenceEnumToLabel("DAYS_OF_MONTH")).toBe("Specific days");
+  });
+
   it("falls back to Monthly for null / undefined / NONE / unknown values", () => {
     expect(cadenceEnumToLabel(null)).toBe("Monthly");
     expect(cadenceEnumToLabel(undefined)).toBe("Monthly");
@@ -69,11 +79,14 @@ describe("cadenceEnumToLabel", () => {
     expect(cadenceEnumToLabel("garbage")).toBe("Monthly");
   });
 
-  it("round-trips all three supported labels", () => {
+  it("round-trips all supported labels", () => {
     expect(cadenceEnumToLabel(cadenceLabelToEnum("Weekly"))).toBe("Weekly");
     expect(cadenceEnumToLabel(cadenceLabelToEnum("Bi-weekly"))).toBe(
       "Bi-weekly",
     );
     expect(cadenceEnumToLabel(cadenceLabelToEnum("Monthly"))).toBe("Monthly");
+    expect(cadenceEnumToLabel(cadenceLabelToEnum("Specific days"))).toBe(
+      "Specific days",
+    );
   });
 });
