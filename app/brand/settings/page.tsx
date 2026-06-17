@@ -66,6 +66,30 @@ interface BrandCampaignResponse {
   defaultHashtags?: string | null;
   dailyVideos?: number | null;
   payCycleFrequency?: string | null;
+  payCycleAnchorDays?: number[] | null;
+}
+
+/** Ordinal label for a day-of-month, e.g. 1 → "1st", 22 → "22nd". */
+function ordinalOf(n: number): string {
+  const mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
+  switch (n % 10) {
+    case 1:
+      return `${n}st`;
+    case 2:
+      return `${n}nd`;
+    case 3:
+      return `${n}rd`;
+    default:
+      return `${n}th`;
+  }
+}
+
+/** Human list of pay days, e.g. [10,20,30] → "10th, 20th & 30th". */
+function formatDayList(days: number[]): string {
+  const ord = days.map(ordinalOf);
+  if (ord.length <= 1) return ord[0] ?? "";
+  return `${ord.slice(0, -1).join(", ")} & ${ord[ord.length - 1]}`;
 }
 
 // ─── Main Component ─────────────────────────────────────────────────────────
@@ -106,6 +130,8 @@ export default function BrandSettingsPage() {
   // Payout cadence (persisted to Campaign.payCycleFrequency via /api/brand/campaign)
   const [payoutCadence, setPayoutCadence] =
     useState<PayoutCadenceLabel>("Monthly");
+  // DAYS_OF_MONTH pay days (only used when cadence === "Specific days").
+  const [anchorDays, setAnchorDays] = useState<number[]>([]);
   const [isSavingCadence, setIsSavingCadence] = useState(false);
 
   // Danger zone
@@ -137,6 +163,11 @@ export default function BrandSettingsPage() {
       };
       setSettings(normalized);
       setPayoutCadence(cadenceEnumToLabel(campaign.payCycleFrequency));
+      setAnchorDays(
+        Array.isArray(campaign.payCycleAnchorDays)
+          ? [...campaign.payCycleAnchorDays].sort((a, b) => a - b)
+          : [],
+      );
       setColors({
         primary: normalized.brandColors.primary,
         secondary: normalized.brandColors.secondary,
@@ -338,16 +369,23 @@ export default function BrandSettingsPage() {
   // ── Payout Cadence ────────────────────────────────────────────────────
 
   const handleSaveCadence = async () => {
+    const isDaysOfMonth = payoutCadence === "Specific days";
+    if (isDaysOfMonth && anchorDays.length === 0) {
+      toast.error("Pick at least one pay day of the month");
+      return;
+    }
     setIsSavingCadence(true);
     try {
       // Map the friendly label to the Campaign.payCycleFrequency enum and
       // persist via the existing campaign PATCH (no new endpoint, no schema
       // change). The brand's single campaign drives autoCreatePayCycles.
+      // For "Specific days" we also send the chosen days-of-month.
       const res = await fetch("/api/brand/campaign", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           payCycleFrequency: cadenceLabelToEnum(payoutCadence),
+          ...(isDaysOfMonth ? { payCycleAnchorDays: anchorDays } : {}),
         }),
       });
       if (!res.ok) {
@@ -358,6 +396,11 @@ export default function BrandSettingsPage() {
       }
       const campaign = (await res.json()) as BrandCampaignResponse;
       setPayoutCadence(cadenceEnumToLabel(campaign.payCycleFrequency));
+      if (Array.isArray(campaign.payCycleAnchorDays)) {
+        setAnchorDays(
+          [...campaign.payCycleAnchorDays].sort((a, b) => a - b),
+        );
+      }
       toast.success("Payout cycle saved");
     } catch (err: unknown) {
       const message =
@@ -804,6 +847,56 @@ export default function BrandSettingsPage() {
               into a payout on this schedule.
             </p>
           </div>
+
+          {payoutCadence === "Specific days" && (
+            <div className="rounded-xl border border-themed p-4">
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
+                  Pay days of the month
+                </span>
+                <span className="text-[11px] tabular-nums text-themed-dim">
+                  {anchorDays.length} selected
+                </span>
+              </div>
+              <div className="grid grid-cols-7 gap-1.5 sm:grid-cols-10">
+                {Array.from({ length: 31 }, (_, i) => i + 1).map((day) => {
+                  const active = anchorDays.includes(day);
+                  return (
+                    <button
+                      key={day}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() =>
+                        setAnchorDays((prev) =>
+                          prev.includes(day)
+                            ? prev.filter((d) => d !== day)
+                            : [...prev, day].sort((a, b) => a - b),
+                        )
+                      }
+                      className={`h-8 rounded-lg text-xs font-medium tabular-nums transition-colors ${
+                        active
+                          ? "bg-pink-500 text-white shadow-sm"
+                          : "surface-secondary text-themed-muted hover:text-themed"
+                      }`}
+                    >
+                      {day}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="mt-3 text-xs text-themed-dim">
+                {anchorDays.length > 0 ? (
+                  <span className="text-themed-muted">
+                    Pays on the {formatDayList(anchorDays)} each month.
+                  </span>
+                ) : (
+                  "Pick the days you pay on (e.g. 10, 20, 30)."
+                )}{" "}
+                Days past a month&apos;s length use its last day — Feb has no
+                30th, so it pays on the 28th/29th.
+              </p>
+            </div>
+          )}
 
           <div className="pt-1">
             <Button
