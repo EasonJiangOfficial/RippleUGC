@@ -582,7 +582,7 @@ export async function enqueueStripeConnectFundingJob(
   await stripeConnectPayoutQueue.add(
     "fund-pay-cycle",
     { kind: "fund", payCycleId },
-    { jobId: `stripe-connect-fund:${payCycleId}` },
+    { jobId: `stripe-connect-fund-${payCycleId}` },
   );
 }
 
