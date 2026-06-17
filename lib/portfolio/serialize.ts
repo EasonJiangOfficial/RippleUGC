@@ -21,6 +21,8 @@ export interface PublicPortfolioView {
   regenLimit: number;
   /** A friendly, non-leaking failure message — never the raw error. */
   generationFailed: boolean;
+  /** True once linked to a Ripple account (no identity leaked). */
+  claimed: boolean;
   createdAt: string;
 }
 
@@ -51,6 +53,7 @@ export function toPublicPortfolioView(
     regenerationCount: portfolio.regenerationCount,
     regenLimit: portfolio.regenLimit,
     generationFailed: portfolio.status === "GENERATION_FAILED",
+    claimed: portfolio.userId != null,
     createdAt: portfolio.createdAt.toISOString(),
   };
 }

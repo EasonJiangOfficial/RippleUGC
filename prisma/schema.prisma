@@ -191,6 +191,11 @@ model User {
   // Sapient "Video Feedback" brain-response scans this user submitted.
   sapientScans SapientScan[] @relation("UserSapientScans")
 
+  // Portfolios this user has CLAIMED. A portfolio is created anonymously (by
+  // email + magic link); a logged-in user whose account email matches can
+  // claim it to link it to their Ripple account. See POST /api/portfolio/[id]/claim.
+  portfolios Portfolio[] @relation("UserPortfolios")
+
   // Auto Feedback — per-creator approval channel mappings (R1). The brand maps
   // each creator (by userId) to a distinct Discord/Slack channel; these are
   // the rows where this user is the CREATOR being routed.
@@ -2291,6 +2296,13 @@ model Portfolio {
   // can never pull another creator's videos.
   liveExampleUserId     String?
 
+  // ─── Ownership claim ───────────────────────────────────────────────────────
+  // Null until a logged-in Ripple user whose account email matches this
+  // portfolio's email claims it (POST /api/portfolio/[id]/claim). Links the
+  // anonymously-created portfolio to their account; magic-link auth still works.
+  userId String?
+  user   User?   @relation("UserPortfolios", fields: [userId], references: [id], onDelete: SetNull)
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -2303,6 +2315,7 @@ model Portfolio {
   @@index([trialEndsAt])
   @@index([purgeAfter])
   @@index([status, trialEndsAt])
+  @@index([userId])
 }
 
 enum PortfolioAssetKind {

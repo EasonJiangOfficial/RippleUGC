@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useSession } from "next-auth/react";
 import {
   Loader2,
   CheckCircle2,
@@ -13,6 +14,7 @@ import {
   Sparkles,
   Clock,
   Pencil,
+  Link2,
 } from "lucide-react";
 import type { PublicPortfolioView } from "@/lib/portfolio/serialize";
 import { formatTrialRemaining } from "@/lib/portfolio/lifecycle";
@@ -248,6 +250,15 @@ function StatusBody({
           </div>
         )}
 
+      {/* Claim — link this anonymously-created portfolio to a Ripple account. */}
+      {!generating && portfolio.status !== "DELETED" && (
+        <ClaimCard
+          portfolioId={portfolio.id}
+          claimed={portfolio.claimed}
+          onClaimed={onRefresh}
+        />
+      )}
+
       {/* Edit details & media — full brief edit (add videos, change brands,
           settings) then rebuild. Distinct from the quick AI-tweak below. */}
       {canEditBrief && token && (
@@ -316,6 +327,109 @@ function StatusBody({
         </p>
       )}
     </main>
+  );
+}
+
+/**
+ * Claim card — links this anonymously-created portfolio to a logged-in Ripple
+ * account whose email matches. The status page itself is token-authorized (no
+ * session), so this reads the session client-side: signed-in → a claim button
+ * (server re-checks the email match); signed-out → a sign-in prompt that
+ * returns here. Once claimed it shows a confirmation and no button.
+ */
+function ClaimCard({
+  portfolioId,
+  claimed,
+  onClaimed,
+}: {
+  portfolioId: string;
+  claimed: boolean;
+  onClaimed: () => Promise<void>;
+}) {
+  const { status } = useSession();
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  if (claimed) {
+    return (
+      <div className="mt-4 flex items-center gap-2 rounded-2xl border border-[var(--input-border)] bg-[var(--surface)] px-6 py-4 text-sm text-[var(--glass-text-muted)]">
+        <CheckCircle2 className="h-4 w-4 text-[var(--color-success)]" />
+        Linked to a Ripple account.
+      </div>
+    );
+  }
+
+  const claim = async (): Promise<void> => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await fetch(`/api/portfolio/${portfolioId}/claim`, {
+        method: "POST",
+      });
+      const d = (await res.json().catch(() => ({}))) as {
+        claimed?: boolean;
+        error?: string;
+      };
+      if (res.ok && d.claimed) {
+        setMsg("Claimed! This portfolio is now linked to your account.");
+        await onClaimed();
+      } else {
+        setMsg(d.error ?? "Could not claim this portfolio.");
+      }
+    } catch {
+      setMsg("Network error. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mt-4 rounded-2xl border border-[var(--input-border)] bg-[var(--surface)] p-6">
+      <h2 className="flex items-center gap-2 font-semibold">
+        <Link2 className="h-4 w-4 text-[var(--color-primary)]" />
+        Link to your Ripple account
+      </h2>
+      <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
+        Connect this portfolio to your Ripple account so you can manage it when
+        signed in — no magic link needed.
+      </p>
+
+      {status === "authenticated" ? (
+        <button
+          type="button"
+          onClick={claim}
+          disabled={busy}
+          className="mt-4 inline-flex items-center gap-2 rounded-lg bg-[var(--color-primary)] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[var(--color-primary-hover)] disabled:opacity-60"
+        >
+          {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+          Claim to my account
+        </button>
+      ) : status === "loading" ? (
+        <div className="mt-4 flex items-center gap-2 text-sm text-[var(--glass-text-dim)]">
+          <Loader2 className="h-4 w-4 animate-spin" /> Checking your session…
+        </div>
+      ) : (
+        <Link
+          href={`/login?callbackUrl=${encodeURIComponent(
+            // Login only honors RELATIVE callbacks (startsWith "/"), so return
+            // the path+query of this status page, not the absolute href.
+            typeof window !== "undefined"
+              ? `${window.location.pathname}${window.location.search}`
+              : "/",
+          )}`}
+          className="mt-4 inline-flex items-center gap-2 rounded-lg border border-[var(--input-border)] px-5 py-2.5 text-sm font-semibold transition hover:border-[var(--color-primary)] hover:text-[var(--color-primary)]"
+        >
+          <Link2 className="h-4 w-4" />
+          Sign in to claim
+        </Link>
+      )}
+
+      {msg && (
+        <p className="mt-3 rounded-lg bg-[var(--surface-secondary)] px-4 py-2.5 text-sm">
+          {msg}
+        </p>
+      )}
+    </div>
   );
 }
 
