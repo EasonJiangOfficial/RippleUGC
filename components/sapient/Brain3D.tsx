@@ -36,16 +36,21 @@ type NetMap = Record<string, number | null | undefined>;
 /** z-score (~ -2..3) → 0..1 intensity. */
 const z01 = (z: number): number => Math.max(0, Math.min(1, (z + 1.2) / 3.2));
 
-/** Cool→warm colormap (blue → cyan → green → yellow → red), like an fMRI surface. */
+/**
+ * fMRI-style colormap: a DARK cool cortex at low activation rising to bright
+ * warm hotspots — so inactive tissue recedes and active regions pop, instead of
+ * a muddy mid-tone rainbow across the whole surface.
+ */
 function heat(t: number, c: THREE.Color): void {
-  const x = Math.max(0, Math.min(1, t));
-  // piecewise through 5 stops
+  // Contrast curve: keep most of the surface cool/dark, let real peaks bloom.
+  const x = Math.pow(Math.max(0, Math.min(1, t)), 1.5);
   const stops: [number, number, number][] = [
-    [0.15, 0.35, 0.85], // blue
-    [0.1, 0.8, 0.85], // cyan
-    [0.25, 0.8, 0.35], // green
-    [0.95, 0.85, 0.2], // yellow
-    [0.95, 0.25, 0.2], // red
+    [0.03, 0.05, 0.16], // deep navy (inactive cortex)
+    [0.08, 0.28, 0.66], // blue
+    [0.13, 0.74, 0.86], // cyan
+    [0.45, 0.85, 0.42], // green
+    [0.98, 0.82, 0.22], // yellow
+    [0.99, 0.27, 0.18], // red (peak)
   ];
   const seg = x * (stops.length - 1);
   const i = Math.min(stops.length - 2, Math.floor(seg));
@@ -80,7 +85,7 @@ function BrainMesh({ activations, idle }: { activations: NetMap; idle: boolean }
         bb.min.y + s.pos[1] * sy,
         bb.min.z + s.pos[2] * sz,
       ));
-      const sigma = Math.max(sx, sy, sz) * 0.42;
+      const sigma = Math.max(sx, sy, sz) * 0.28; // tighter → distinct hotspots, not one blur
       const inv2s2 = 1 / (2 * sigma * sigma);
       // weights[seedIdx] = Float32Array(n) of gaussian falloff per vertex.
       const weights: Float32Array[] = SEEDS.map(() => new Float32Array(n));
@@ -100,10 +105,10 @@ function BrainMesh({ activations, idle }: { activations: NetMap; idle: boolean }
       geom.setAttribute("color", new THREE.BufferAttribute(new Float32Array(n * 3), 3));
       mesh.material = new THREE.MeshStandardMaterial({
         vertexColors: true,
-        roughness: 0.55,
-        metalness: 0.05,
-        emissive: new THREE.Color(0x0a0a18),
-        emissiveIntensity: 0.4,
+        roughness: 0.32, // glossier — a wet cortical sheen catches the lights
+        metalness: 0.0,
+        emissive: new THREE.Color(0x05060f),
+        emissiveIntensity: 0.35,
       });
       out.push({ geom, weights });
     });
@@ -157,9 +162,13 @@ function BrainMesh({ activations, idle }: { activations: NetMap; idle: boolean }
 function Scene({ activations, idle }: { activations: NetMap; idle: boolean }) {
   return (
     <>
-      <ambientLight intensity={0.7} />
-      <directionalLight position={[3, 5, 4]} intensity={1.1} />
-      <directionalLight position={[-4, -2, -3]} intensity={0.4} color="#6366f1" />
+      {/* Key + fill + a cool indigo rim behind, so the cortex reads as a
+          glossy 3D form instead of a flat blob. */}
+      <ambientLight intensity={0.45} />
+      <directionalLight position={[4, 6, 5]} intensity={1.25} />
+      <directionalLight position={[-5, 1, -2]} intensity={0.5} color="#818cf8" />
+      <pointLight position={[0, -3, 4]} intensity={0.5} color="#22d3ee" />
+      <spotLight position={[0, 4, -6]} angle={0.8} penumbra={1} intensity={0.9} color="#a5b4fc" />
       <Suspense fallback={null}>
         <group scale={1.4} rotation={[0, 0, 0]}>
           <BrainMesh activations={activations} idle={idle} />
@@ -169,7 +178,7 @@ function Scene({ activations, idle }: { activations: NetMap; idle: boolean }) {
         enablePan={false}
         enableZoom
         autoRotate={idle}
-        autoRotateSpeed={0.8}
+        autoRotateSpeed={0.55}
         minDistance={1.5}
         maxDistance={8}
       />
