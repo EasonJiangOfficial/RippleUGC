@@ -178,6 +178,7 @@ export async function middleware(req: NextRequest) {
     "/posts",
     "/settings",
     "/tools",
+    "/video-feedback",
   ];
   // /onboarding is shared: creator flow at /onboarding, brand flow at /onboarding/brand.
   // Redirect brand users away from /onboarding (creator tour) but not /onboarding/brand.
