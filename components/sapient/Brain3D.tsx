@@ -175,32 +175,33 @@ export default function Brain3D({
   }, [activations]);
 
   return (
+    // Un-boxed: transparent canvas, no card/border — the brain floats on the page.
     <div
-      className="relative w-full overflow-hidden rounded-2xl border border-white/[0.06]"
-      style={{ height, cursor: grabbing ? "grabbing" : "grab", background: "radial-gradient(120% 90% at 50% 25%, #15162b 0%, #0a0a12 55%, #060608 100%)" }}
+      className="relative w-full"
+      style={{ height, cursor: grabbing ? "grabbing" : "grab" }}
       onPointerDown={() => setGrabbing(true)}
       onPointerUp={() => setGrabbing(false)}
       onPointerLeave={() => setGrabbing(false)}
     >
-      <Canvas camera={{ position: [0, 0.2, 3.4], fov: 42 }} dpr={[1, 2]}>
+      <Canvas camera={{ position: [0, 0.2, 3.4], fov: 42 }} dpr={[1, 2]} gl={{ alpha: true }} style={{ background: "transparent" }}>
         <Scene warmth={warmth} idle={idle} vibe={vibe} />
       </Canvas>
 
       {/* Vibe selector — the creator picks their look. */}
-      <div className="absolute right-2 top-2 flex gap-1 rounded-full bg-black/40 p-0.5 backdrop-blur-sm" onPointerDown={(e) => e.stopPropagation()}>
+      <div className="absolute right-2 top-2 flex gap-1 rounded-full border border-[var(--input-border)] bg-[var(--surface)] p-0.5 shadow-sm" onPointerDown={(e) => e.stopPropagation()}>
         {(Object.keys(VIBES) as Vibe[]).map((v) => (
           <button
             key={v}
             onClick={() => setVibe(v)}
-            className={`rounded-full px-2 py-0.5 text-[10px] font-medium transition-colors ${vibe === v ? "bg-white/20 text-white" : "text-white/45 hover:text-white/80"}`}
+            className={`rounded-full px-2 py-0.5 text-[10px] font-medium transition-colors ${vibe === v ? "bg-indigo-500/10 text-indigo-600" : "text-[var(--glass-text-muted)] hover:text-[var(--foreground)]"}`}
           >
             {VIBES[v].label}
           </button>
         ))}
       </div>
 
-      <div className="pointer-events-none absolute bottom-3 left-0 right-0 text-center">
-        <p className="text-[10px] font-medium uppercase tracking-[0.2em] text-white/35">
+      <div className="pointer-events-none absolute bottom-1 left-0 right-0 text-center">
+        <p className="text-[10px] font-medium uppercase tracking-[0.2em] text-[var(--glass-text-dim)]">
           {idle ? "Brain-response engine · drag to rotate" : "Neural activation · drag to rotate"}
         </p>
       </div>

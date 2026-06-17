@@ -27,7 +27,7 @@ import dynamic from "next/dynamic";
 // r3f can't SSR — load the 3D brain client-only, with the SVG map as fallback.
 const Brain3D = dynamic(() => import("./Brain3D"), {
   ssr: false,
-  loading: () => <div className="h-[280px] w-full animate-pulse rounded-2xl bg-white/[0.03]" />,
+  loading: () => <div className="h-[280px] w-full animate-pulse rounded-2xl bg-[var(--surface)]" />,
 });
 
 // ─── Data shapes (loose — the API omits fields per scan) ────────────────────
@@ -127,23 +127,23 @@ const OUTLOOK = {
 
 function Card({ children, className = "" }: { children: React.ReactNode; className?: string }) {
   return (
-    <div className={`rounded-2xl border border-white/[0.08] bg-white/[0.025] p-5 ${className}`}>
+    <div className={`rounded-2xl border border-[var(--input-border)] bg-[var(--surface)] p-5 ${className}`}>
       {children}
     </div>
   );
 }
 function Label({ children }: { children: React.ReactNode }) {
-  return <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-white/40">{children}</p>;
+  return <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--glass-text-dim)]">{children}</p>;
 }
 function Why({ text }: { text?: string | null }) {
   const [open, setOpen] = useState(false);
   if (!text) return null;
   return (
     <div className="mt-3">
-      <button onClick={() => setOpen((v) => !v)} className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/35 hover:text-white/60">
+      <button onClick={() => setOpen((v) => !v)} className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--glass-text-dim)] hover:text-[var(--glass-text-muted)]">
         <ChevronDown className={`h-3 w-3 transition-transform ${open ? "rotate-180" : ""}`} /> Why this score
       </button>
-      {open && <p className="mt-2 text-xs leading-relaxed text-white/50">{text}</p>}
+      {open && <p className="mt-2 text-xs leading-relaxed text-[var(--glass-text-muted)]">{text}</p>}
     </div>
   );
 }
@@ -153,10 +153,10 @@ function Bar({ label, value, tone = "good" }: { label: string; value: number; to
   return (
     <div>
       <div className="mb-1 flex items-center justify-between text-xs">
-        <span className="text-white/70">{label}</span>
-        <span className="tabular-nums text-white/45">{Math.round(value)}</span>
+        <span className="text-[var(--glass-text-muted)]">{label}</span>
+        <span className="tabular-nums text-[var(--glass-text-dim)]">{Math.round(value)}</span>
       </div>
-      <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-secondary)]">
         <motion.div className="h-full rounded-full" style={{ background: color }} initial={{ width: 0 }} animate={{ width: `${clamp(value)}%` }} transition={{ duration: 0.7, ease: "easeOut" }} />
       </div>
     </div>
@@ -199,8 +199,8 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
   return (
     <div className="space-y-5">
       <div className="flex items-center justify-between">
-        <h2 className="truncate text-sm font-semibold text-white/80">{scan.title ?? "Your video"}</h2>
-        <button onClick={onReset} className="shrink-0 rounded-lg border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-white/80 hover:border-white/25">Scan another</button>
+        <h2 className="truncate text-sm font-semibold text-[var(--foreground)]">{scan.title ?? "Your video"}</h2>
+        <button onClick={onReset} className="shrink-0 rounded-lg border border-[var(--input-border)] bg-[var(--surface-secondary)] px-3 py-1.5 text-xs font-medium text-[var(--foreground)] hover:border-[var(--color-primary)]">Scan another</button>
       </div>
 
       {/* Performance outlook — the one prediction */}
@@ -213,18 +213,16 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
               {tier.label}{scan.viewOutlookLeaning ? `, leaning ${scan.viewOutlookLeaning}` : ""}
             </span>
           </div>
-          <p className="mt-2 text-xs text-white/45">Calibrated 3-tier outlook (90% within one tier). We don&apos;t predict exact view counts — that wasn&apos;t accurate enough to be honest.</p>
+          <p className="mt-2 text-xs text-[var(--glass-text-dim)]">Calibrated 3-tier outlook (90% within one tier). We don&apos;t predict exact view counts — that wasn&apos;t accurate enough to be honest.</p>
         </div>
       )}
 
-      {/* 3D brain + headline readouts */}
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card>
+      {/* 3D brain (un-boxed — floats on the page) + headline readouts */}
+      <div className="grid items-center gap-4 lg:grid-cols-2">
+        <div>
           <Label>Brain-response map</Label>
-          <div className="mt-3">
-            <Brain3D activations={netAvg} height={280} />
-          </div>
-        </Card>
+          <Brain3D activations={netAvg} height={300} />
+        </div>
         <div className="grid grid-cols-2 content-start gap-3">
           <Readout label="Engagement" value={scan.engagementScore} />
           <Readout label="Buy intent" value={scan.buyIntentScore} />
@@ -236,16 +234,16 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
       {/* Insights */}
       {scan.insights && scan.insights.length > 0 && (
         <div>
-          <div className="mb-3 flex items-center gap-2"><Lightbulb className="h-4 w-4 text-amber-300" /><h3 className="text-sm font-semibold text-white/85">What to change</h3></div>
+          <div className="mb-3 flex items-center gap-2"><Lightbulb className="h-4 w-4 text-amber-300" /><h3 className="text-sm font-semibold text-[var(--foreground)]">What to change</h3></div>
           <div className="space-y-2.5">
             {scan.insights.map((ins) => (
               <Card key={ins.id}>
                 <div className="flex items-center gap-2">
-                  <span className="text-sm font-semibold text-white/90">{ins.title}</span>
-                  {ins.atSecond != null && <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] tabular-nums text-white/60">{mmss(ins.atSecond)}</span>}
-                  {ins.kind === "predictive" && <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] text-emerald-300">drives reach</span>}
+                  <span className="text-sm font-semibold text-[var(--foreground)]">{ins.title}</span>
+                  {ins.atSecond != null && <span className="rounded-full bg-[var(--surface-secondary)] px-2 py-0.5 text-[10px] tabular-nums text-[var(--glass-text-muted)]">{mmss(ins.atSecond)}</span>}
+                  {ins.kind === "predictive" && <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] text-emerald-600">drives reach</span>}
                 </div>
-                <p className="mt-1.5 text-sm leading-relaxed text-white/55">{ins.detail}</p>
+                <p className="mt-1.5 text-sm leading-relaxed text-[var(--glass-text-muted)]">{ins.detail}</p>
               </Card>
             ))}
           </div>
@@ -273,8 +271,8 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
               })()}
             </div>
             {typeof m.sovereignty === "number" && (
-              <p className="mt-2 text-xs text-white/50">
-                Persuasion strength <span className="font-semibold text-white/80">{Math.round(clamp(100 - m.sovereignty))}</span>/100 — how strongly the video pulls a viewer toward acting.
+              <p className="mt-2 text-xs text-[var(--glass-text-muted)]">
+                Persuasion strength <span className="font-semibold text-[var(--foreground)]">{Math.round(clamp(100 - m.sovereignty))}</span>/100 — how strongly the video pulls a viewer toward acting.
               </p>
             )}
             <div className="mt-3 space-y-2.5">
@@ -294,13 +292,13 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
                 return (
                   <div key={i}>
                     <div className="mb-1 flex items-center justify-between text-xs">
-                      <span className="flex items-center gap-1 text-white/70">
+                      <span className="flex items-center gap-1 text-[var(--glass-text-muted)]">
                         {positive ? <ArrowUpRight className="h-3 w-3" style={{ color: col }} /> : <ArrowDownRight className="h-3 w-3" style={{ color: col }} />}
                         {c.label}
                       </span>
                       <span style={{ color: col }}>{note}</span>
                     </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-secondary)]">
                       <motion.div className="h-full rounded-full" style={{ background: col }} initial={{ width: 0 }} animate={{ width: `${z01(Math.abs(v) + 0.3)}%` }} transition={{ duration: 0.6 }} />
                     </div>
                   </div>
@@ -321,7 +319,7 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
               return (
                 <div className="mt-1 flex items-end gap-2">
                   <span className="text-3xl font-bold" style={{ color: col }}>{Math.round(readiness)}</span>
-                  <span className="pb-1 text-xs text-white/35">/ 100 · {word}</span>
+                  <span className="pb-1 text-xs text-[var(--glass-text-dim)]">/ 100 · {word}</span>
                 </div>
               );
             })()}
@@ -332,10 +330,10 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
             </div>
             {(m.tactics ?? []).slice(0, 3).length > 0 && (
               <div className="mt-4">
-                <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-white/35">Persuasion levers you used</p>
+                <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--glass-text-dim)]">Persuasion levers you used</p>
                 {(m.tactics ?? []).slice(0, 3).map((t, i) => (
-                  <p key={i} className="text-[11px] text-white/55">
-                    <span className="text-emerald-300">{t.tactic}</span>{t.at_sec != null ? ` · ${mmss(t.at_sec)}` : ""}
+                  <p key={i} className="text-[11px] text-[var(--glass-text-muted)]">
+                    <span className="text-emerald-600">{t.tactic}</span>{t.at_sec != null ? ` · ${mmss(t.at_sec)}` : ""}
                   </p>
                 ))}
               </div>
@@ -361,7 +359,7 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
       {tl.length > 1 && <AttentionLine tl={tl} moments={scan.moments ?? []} />}
 
       {scan.summary && (
-        <Card><p className="text-sm leading-relaxed text-white/55">{scan.summary}</p></Card>
+        <Card><p className="text-sm leading-relaxed text-[var(--glass-text-muted)]">{scan.summary}</p></Card>
       )}
     </div>
   );
@@ -379,11 +377,11 @@ function Readout({ label, value, suffix = "" }: { label: string; value: number |
           <span className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: band.color }}>{band.word}</span>
         )}
       </div>
-      <p className="mt-1 text-2xl font-semibold tabular-nums text-white/90">
-        {value ?? "—"}<span className="text-sm font-normal text-white/30"> / 100</span>
-        <span className="text-xs font-normal text-white/35">{suffix}</span>
+      <p className="mt-1 text-2xl font-semibold tabular-nums text-[var(--foreground)]">
+        {value ?? "—"}<span className="text-sm font-normal text-[var(--glass-text-dim)]"> / 100</span>
+        <span className="text-xs font-normal text-[var(--glass-text-dim)]">{suffix}</span>
       </p>
-      {meaning && <p className="mt-1.5 text-[11px] leading-snug text-white/45">{meaning}</p>}
+      {meaning && <p className="mt-1.5 text-[11px] leading-snug text-[var(--glass-text-dim)]">{meaning}</p>}
     </Card>
   );
 }
@@ -413,7 +411,7 @@ function ActivationGrid({ tl, mt }: { tl: TimelinePoint[]; mt: Manipulation["tim
       <div className="mt-3 space-y-1 overflow-x-auto">
         {rows.map((r) => (
           <div key={r.label} className="flex items-center gap-2">
-            <span className="w-28 shrink-0 text-[10px] text-white/45">{r.label}</span>
+            <span className="w-28 shrink-0 text-[10px] text-[var(--glass-text-dim)]">{r.label}</span>
             <div className="flex flex-1 gap-px">
               {Array.from({ length: n }).map((_, i) => (
                 <div key={i} className="h-3.5 flex-1" style={{ background: cell(r.get(i), r.tone), borderRadius: 1, minWidth: 2 }} />
@@ -422,7 +420,7 @@ function ActivationGrid({ tl, mt }: { tl: TimelinePoint[]; mt: Manipulation["tim
           </div>
         ))}
       </div>
-      <div className="mt-2 flex items-center gap-3 text-[10px] text-white/35">
+      <div className="mt-2 flex items-center gap-3 text-[10px] text-[var(--glass-text-dim)]">
         <span>0:00</span><span className="flex-1" /><span>{mmss(n - 1)}</span><span>each cell = 1s</span>
       </div>
     </Card>
@@ -443,17 +441,17 @@ function AttentionLine({ tl, moments }: { tl: TimelinePoint[]; moments: Moment[]
     <Card>
       <div className="flex items-end justify-between">
         <Label>Predicted attention</Label>
-        <span className="text-2xl font-bold tabular-nums text-white/90">{hold}<span className="ml-1 text-[10px] font-normal text-white/35">attention hold</span></span>
+        <span className="text-2xl font-bold tabular-nums text-[var(--foreground)]">{hold}<span className="ml-1 text-[10px] font-normal text-[var(--glass-text-dim)]">attention hold</span></span>
       </div>
       <svg viewBox={`0 0 ${W} ${H}`} className="mt-3 h-28 w-full" preserveAspectRatio="none">
-        <line x1={pad} y1={sy(hold)} x2={W - pad} y2={sy(hold)} stroke="rgba(255,255,255,0.12)" strokeDasharray="3 4" />
+        <line x1={pad} y1={sy(hold)} x2={W - pad} y2={sy(hold)} stroke="rgba(0,0,0,0.12)" strokeDasharray="3 4" />
         <path d={path} fill="none" stroke="#34d399" strokeWidth={2} strokeLinejoin="round" />
         {slips.map((mo, i) => (
           <line key={i} x1={sx(mo.second as number)} y1={pad} x2={sx(mo.second as number)} y2={H - pad} stroke="rgba(251,113,133,0.5)" strokeWidth={1} />
         ))}
       </svg>
       {slips.length > 0 && (
-        <p className="mt-1 text-[11px] text-white/40">Attention likely slips at {slips.map((mo) => mmss(mo.second as number)).join(", ")}.</p>
+        <p className="mt-1 text-[11px] text-[var(--glass-text-dim)]">Attention likely slips at {slips.map((mo) => mmss(mo.second as number)).join(", ")}.</p>
       )}
     </Card>
   );
