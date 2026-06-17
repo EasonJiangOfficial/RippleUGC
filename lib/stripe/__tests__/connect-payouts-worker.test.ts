@@ -24,6 +24,7 @@ const mockPrisma = vi.hoisted(() => ({
     updateMany: vi.fn(),
     update: vi.fn(),
   },
+  payment: { updateMany: vi.fn() },
   brandFundingSource: { findUnique: vi.fn() },
 }));
 
@@ -33,6 +34,7 @@ const mockStripe = vi.hoisted(() => ({
   paymentIntents: { create: vi.fn(), retrieve: vi.fn(), search: vi.fn() },
   charges: { retrieve: vi.fn() },
   balanceTransactions: { retrieve: vi.fn() },
+  transfers: { list: vi.fn() },
 }));
 
 vi.mock("@/lib/stripe", () => ({
@@ -89,6 +91,11 @@ describe("Stripe Connect payout worker helpers", () => {
     );
     mockPrisma.payCycleFunding.updateMany.mockResolvedValue({ count: 1 });
     mockPrisma.payoutTransfer.updateMany.mockResolvedValue({ count: 1 });
+    // Defaults so the TOCTOU Payment-lock + #6 stalled-transfer recovery + the
+    // #3 past-PENDING divergence query are no-ops unless a test exercises them.
+    mockPrisma.payment.updateMany.mockResolvedValue({ count: 0 });
+    mockPrisma.payoutTransfer.findMany.mockResolvedValue([]);
+    mockStripe.transfers.list.mockResolvedValue({ data: [] });
   });
 
   it("close-cycle preparation creates one funding row and records ineligible creators", async () => {
@@ -158,6 +165,38 @@ describe("Stripe Connect payout worker helpers", () => {
       "fund-pay-cycle",
       { kind: "fund", payCycleId: "cycle-1" },
       { jobId: "stripe-connect-fund:cycle-1" },
+    );
+  });
+
+  it("TOCTOU: prep stamps the sentinel provider on eligible creators' legacy Payment rows only", async () => {
+    mockPrisma.payCycleFunding.findUnique.mockResolvedValue(null); // create path
+    mockPrisma.payCycle.findUnique.mockResolvedValue({
+      id: "cycle-1",
+      brandId: "brand-1",
+      entries: [
+        { creatorId: "creator-ready", totalPay: dec("100.00") }, // eligible
+        { creatorId: "creator-small", totalPay: dec("10.00") }, // below min → ineligible
+      ],
+    });
+    mockPrisma.connectedPayoutAccount.findMany.mockResolvedValue([
+      { userId: "creator-ready" },
+    ]);
+    mockPrisma.payCycleFunding.create.mockResolvedValue({ id: "funding-1" });
+    mockPrisma.payoutTransfer.createMany.mockResolvedValue({ count: 2 });
+
+    await prepareStripeConnectPayoutsForCycle("cycle-1");
+
+    // Only the eligible creator is locked; the ineligible one stays legacy-payable.
+    expect(mockPrisma.payment.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          payCycleId: "cycle-1",
+          creatorId: { in: ["creator-ready"] },
+          status: { in: ["PENDING", "APPROVED"] },
+          provider: null,
+        }),
+        data: { provider: "STRIPE_CONNECT" },
+      }),
     );
   });
 
@@ -481,6 +520,40 @@ describe("Stripe Connect payout worker helpers", () => {
     // A past-PENDING re-close must not rewrite the in-flight debit total.
     expect(mockPrisma.payCycleFunding.updateMany).not.toHaveBeenCalledWith(
       expect.objectContaining({ data: { totalAmountCents: 15_000 } }),
+    );
+  });
+
+  it("#3: past-PENDING re-close with a creator SWAP at an equal total still alerts (set change)", async () => {
+    // Debit already in flight (PAYMENT_PROCESSING). A swap creator-OLD → creator-NEW
+    // at the same gross total has totalChanged=false, but the set changed — a
+    // total-only check would miss it and silently pay the wrong creator.
+    mockPrisma.payCycleFunding.findUnique.mockResolvedValue({
+      id: "funding-1",
+      status: "PAYMENT_PROCESSING",
+      stripePaymentIntentId: "pi_1",
+      totalAmountCents: 10_000,
+      transfers: [{ transferStatus: "TRANSFERRED" }],
+    });
+    mockPrisma.payCycle.findUnique.mockResolvedValue({
+      id: "cycle-1",
+      brandId: "brand-1",
+      entries: [{ creatorId: "creator-NEW", totalPay: dec("100.00") }],
+    });
+    mockPrisma.connectedPayoutAccount.findMany.mockResolvedValue([
+      { userId: "creator-NEW" },
+    ]);
+    // The existing paying row is for the OLD creator (same gross/net).
+    mockPrisma.payoutTransfer.findMany.mockResolvedValue([
+      { userId: "creator-OLD", amountCents: 9_920 },
+    ]);
+
+    await prepareStripeConnectPayoutsForCycle("cycle-1");
+
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: "STRIPE_RECONCILIATION_DIVERGENCE",
+        context: expect.objectContaining({ setChanged: true }),
+      }),
     );
   });
 
@@ -845,24 +918,31 @@ describe("Stripe Connect payout worker helpers", () => {
   });
 
   it("transfer job claims PENDING before Stripe, then stores stripeTransferId before status advance", async () => {
-    mockPrisma.payoutTransfer.findMany.mockResolvedValue([
-      {
-        id: "pt_1",
-        payCycleId: "cycle-1",
-        userId: "creator-1",
-        amountCents: 9_920,
-        idempotencyKey: "payout:cycle-1:creator-1",
-        funding: { payCycleId: "cycle-1" },
-        user: {
-          connectedPayoutAccount: {
-            stripeAccountId: "acct_1",
-            status: "READY",
-            payoutsEnabled: true,
-            transfersActive: true,
-          },
-        },
-      },
-    ]);
+    // where-aware: the #6 recovery query (transferStatus PROCESSING) sees no
+    // stalled rows; the main scan (PENDING) sees the one row to pay.
+    mockPrisma.payoutTransfer.findMany.mockImplementation(
+      async (args: { where?: { transferStatus?: unknown } }) =>
+        args?.where?.transferStatus === "PENDING"
+          ? [
+              {
+                id: "pt_1",
+                payCycleId: "cycle-1",
+                userId: "creator-1",
+                amountCents: 9_920,
+                idempotencyKey: "payout:cycle-1:creator-1",
+                funding: { payCycleId: "cycle-1" },
+                user: {
+                  connectedPayoutAccount: {
+                    stripeAccountId: "acct_1",
+                    status: "READY",
+                    payoutsEnabled: true,
+                    transfersActive: true,
+                  },
+                },
+              },
+            ]
+          : [],
+    );
     mockCreateTransfer.mockResolvedValue({ id: "tr_1" });
 
     await runStripeConnectTransferJob();
@@ -889,6 +969,83 @@ describe("Stripe Connect payout worker helpers", () => {
           payoutStatus: "IN_TRANSIT",
           failureReason: null,
         },
+      }),
+    );
+  });
+
+  it("#6: recovers a stalled PROCESSING transfer by recording the EXISTING Stripe transfer (no re-issue)", async () => {
+    mockPrisma.payoutTransfer.findMany.mockImplementation(
+      async (args: { where?: { transferStatus?: unknown } }) =>
+        args?.where?.transferStatus === "PROCESSING"
+          ? [
+              {
+                id: "pt_stuck",
+                payCycleId: "cycle-1",
+                amountCents: 9_920,
+                funding: { payCycleId: "cycle-1" },
+                user: { connectedPayoutAccount: { stripeAccountId: "acct_1" } },
+              },
+            ]
+          : [],
+    );
+    // Stripe DID create the transfer — found in the cycle's transfer_group.
+    mockStripe.transfers.list.mockResolvedValue({
+      data: [
+        {
+          id: "tr_existing",
+          metadata: { payoutTransferId: "pt_stuck" },
+          destination: "acct_1",
+          amount: 9_920,
+        },
+      ],
+    });
+
+    await runStripeConnectTransferJob();
+
+    // Records the existing transfer; NEVER re-issues (no double-pay).
+    expect(mockCreateTransfer).not.toHaveBeenCalled();
+    expect(mockPrisma.payoutTransfer.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id: "pt_stuck",
+          transferStatus: "PROCESSING",
+          stripeTransferId: null,
+        },
+        data: expect.objectContaining({
+          stripeTransferId: "tr_existing",
+          transferStatus: "TRANSFERRED",
+        }),
+      }),
+    );
+  });
+
+  it("#6: re-queues a stalled PROCESSING transfer to PENDING when NO Stripe transfer exists", async () => {
+    mockPrisma.payoutTransfer.findMany.mockImplementation(
+      async (args: { where?: { transferStatus?: unknown } }) =>
+        args?.where?.transferStatus === "PROCESSING"
+          ? [
+              {
+                id: "pt_stuck",
+                payCycleId: "cycle-1",
+                amountCents: 9_920,
+                funding: { payCycleId: "cycle-1" },
+                user: { connectedPayoutAccount: { stripeAccountId: "acct_1" } },
+              },
+            ]
+          : [],
+    );
+    mockStripe.transfers.list.mockResolvedValue({ data: [] }); // none created
+
+    await runStripeConnectTransferJob();
+
+    expect(mockPrisma.payoutTransfer.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id: "pt_stuck",
+          transferStatus: "PROCESSING",
+          stripeTransferId: null,
+        },
+        data: expect.objectContaining({ transferStatus: "PENDING" }),
       }),
     );
   });

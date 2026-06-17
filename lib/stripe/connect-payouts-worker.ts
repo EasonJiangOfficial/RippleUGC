@@ -13,6 +13,12 @@ import {
 } from "@/lib/stripe/connect";
 
 export const MIN_PAYOUT_AMOUNT_CENTS = 2_000;
+
+// Sentinel `Payment.provider` for a creator paid via Stripe Connect. Stamped on
+// the legacy Payment row inside the funding-prep transaction so the legacy
+// PayPal/Wise/PATCH atomic claim (which requires provider IN (null, PAYPAL/WISE))
+// loses the race even before the isConnectManagedPayout guard sees the transfer.
+const CONNECT_PAYMENT_PROVIDER = "STRIPE_CONNECT";
 const STRIPE_ACH_FEE_BPS = 80; // 0.8%
 const STRIPE_ACH_FEE_CAP_CENTS = 500;
 
@@ -235,6 +241,31 @@ async function computeFundingPlan(
   };
 }
 
+/**
+ * TOCTOU lock (Codex): stamp the sentinel provider on the legacy Payment rows of
+ * creators who ARE paid via Connect (eligible → a PENDING transfer), in the SAME
+ * transaction that creates/keeps their PayoutTransfer rows. Only rows currently
+ * provider=null + PENDING/APPROVED are touched, so an in-flight PayPal/Wise
+ * payout (provider already set) is never clobbered, and Connect-INELIGIBLE
+ * creators (no sentinel) stay payable via the legacy lane.
+ */
+async function lockEligiblePaymentRows(
+  tx: PrismaTx,
+  payCycleId: string,
+  eligibleCreatorIds: string[],
+): Promise<void> {
+  if (eligibleCreatorIds.length === 0) return;
+  await tx.payment.updateMany({
+    where: {
+      payCycleId,
+      creatorId: { in: eligibleCreatorIds },
+      status: { in: ["PENDING", "APPROVED"] },
+      provider: null,
+    },
+    data: { provider: CONNECT_PAYMENT_PROVIDER },
+  });
+}
+
 async function prepareStripeConnectPayoutsForCycleTx(
   tx: PrismaTx,
   payCycleId: string,
@@ -285,6 +316,13 @@ async function prepareStripeConnectPayoutsForCycleTx(
       skipDuplicates: true,
     });
   }
+
+  // TOCTOU lock for the creators paid via Connect (eligible → PENDING transfer).
+  await lockEligiblePaymentRows(
+    tx,
+    payCycleId,
+    plan.entries.filter((e) => !e.ineligibleReason).map((e) => e.creatorId),
+  );
 
   return {
     payCycleFundingId: funding.id,
@@ -443,6 +481,13 @@ async function reconcileExistingFundingOnReclose(
       }
     }
 
+    // TOCTOU lock for the creators paid via Connect on this re-close.
+    await lockEligiblePaymentRows(
+      tx,
+      payCycleId,
+      plan.entries.filter((e) => !e.ineligibleReason).map((e) => e.creatorId),
+    );
+
     return {
       payCycleFundingId: existing.id,
       created: false,
@@ -452,21 +497,66 @@ async function reconcileExistingFundingOnReclose(
     };
   }
 
-  // Past PENDING — the debit is already in flight. Detect divergence against
-  // the current entry totals and alert rather than pay stale.
+  // Past PENDING — the debit is already in flight, so we can't safely rewrite
+  // it. #3: detect ANY divergence (total, eligible SET, or per-creator net
+  // amount) against the latest entries and alert. A creator swap at an equal
+  // gross total, or a per-creator amount change, would slip past a total-only
+  // check and silently pay the wrong creator / amount.
   const plan = await computeFundingPlan(tx, payCycleId).catch(() => null);
-  if (plan && plan.totalFundingAmountCents !== existing.totalAmountCents) {
+  if (plan) {
+    const payingRows = await tx.payoutTransfer.findMany({
+      where: {
+        payCycleId,
+        transferStatus: { in: ["PENDING", "PROCESSING", "TRANSFERRED"] },
+      },
+      select: { userId: true, amountCents: true },
+    });
+    const existingByCreator = new Map(
+      payingRows.map((r) => [r.userId, r.amountCents]),
+    );
+    const desiredByCreator = new Map(
+      plan.entries
+        .filter((e) => !e.ineligibleReason)
+        .map((e) => [e.creatorId, e.netAmountCents ?? 0]),
+    );
+    const totalChanged =
+      plan.totalFundingAmountCents !== existing.totalAmountCents;
+    const setChanged =
+      existingByCreator.size !== desiredByCreator.size ||
+      [...desiredByCreator.keys()].some((id) => !existingByCreator.has(id)) ||
+      [...existingByCreator.keys()].some((id) => !desiredByCreator.has(id));
+    const amountChanged = [...desiredByCreator].some(
+      ([id, amt]) => existingByCreator.get(id) !== amt,
+    );
+    if (totalChanged || setChanged || amountChanged) {
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+        code: ALERT_CODES.STRIPE_RECONCILIATION_DIVERGENCE,
+        message: `Pay cycle ${payCycleId} re-closed with a changed plan after its Connect funding advanced past PENDING (status=${existing.status}) — total ${existing.totalAmountCents}¢→${plan.totalFundingAmountCents}¢, setChanged=${setChanged}, amountChanged=${amountChanged}. The in-flight debit/transfers can't be rewritten; reconcile by hand.`,
+        context: {
+          payCycleId,
+          fundingId: existing.id,
+          fundingStatus: existing.status,
+          debitedTotalCents: existing.totalAmountCents,
+          recomputedTotalCents: plan.totalFundingAmountCents,
+          setChanged,
+          amountChanged,
+        },
+      });
+    }
+  } else {
+    // Fail closed: if the plan couldn't be recomputed we can't rule out a
+    // divergence on this in-flight funding — alert for manual review. (Codex Q2)
     await recordAlert({
       severity: "ERROR",
       source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
       code: ALERT_CODES.STRIPE_RECONCILIATION_DIVERGENCE,
-      message: `Pay cycle ${payCycleId} re-closed with changed totals after its Connect funding advanced past PENDING (status=${existing.status}) — the in-flight debit reflects ${existing.totalAmountCents}¢ but the latest entries total ${plan.totalFundingAmountCents}¢. Reconcile by hand.`,
+      message: `Pay cycle ${payCycleId} re-closed past PENDING (status=${existing.status}) but the funding plan could not be recomputed to check for divergence — verify by hand.`,
       context: {
         payCycleId,
         fundingId: existing.id,
         fundingStatus: existing.status,
-        debitedTotalCents: existing.totalAmountCents,
-        recomputedTotalCents: plan.totalFundingAmountCents,
       },
     });
   }
@@ -933,10 +1023,99 @@ export async function runStripeConnectFundingReconciliation(params: {
   };
 }
 
+/**
+ * #6 — recover transfers stuck in PROCESSING with a null `stripeTransferId`.
+ *
+ * A hard crash between `createTransfer` and the row update (or a missed
+ * `transfer.created` webhook) leaves a row PROCESSING/null that the main PENDING
+ * scan never re-picks. We do NOT blind-retry `createTransfer` (the idempotency
+ * key only protects within Stripe's ~24h retention, so a re-issue after that
+ * could double-pay). Instead we LIST the cycle's transfers by `transfer_group`
+ * and match this row by our `payoutTransferId` metadata (or destination+amount):
+ *   - found  → record the existing transfer id + advance to TRANSFERRED.
+ *   - absent → no transfer was created; reset to PENDING so the normal job
+ *              re-issues it ONCE (with its idempotency key).
+ * Only rows stalled > 10 min are touched, so the in-flight job's own rows are
+ * never raced.
+ */
+async function recoverStalledTransfers(limit: number): Promise<number> {
+  const cutoff = new Date(Date.now() - 10 * 60 * 1000);
+  const stalled = await prisma.payoutTransfer.findMany({
+    where: {
+      transferStatus: "PROCESSING",
+      stripeTransferId: null,
+      updatedAt: { lt: cutoff },
+    },
+    select: {
+      id: true,
+      payCycleId: true,
+      amountCents: true,
+      funding: { select: { payCycleId: true } },
+      user: {
+        select: { connectedPayoutAccount: { select: { stripeAccountId: true } } },
+      },
+    },
+    orderBy: { updatedAt: "asc" },
+    take: limit,
+  });
+
+  let recovered = 0;
+  for (const row of stalled) {
+    const destination = row.user.connectedPayoutAccount?.stripeAccountId ?? null;
+    // Page through the cycle's transfers (a cycle can have >100 creators) so a
+    // real transfer on a later page is never mistaken for "not created" — which
+    // would requeue and risk an expired-idempotency-key re-issue. (Codex Q1)
+    const matches = (t: Stripe.Transfer) =>
+      t.metadata?.payoutTransferId === row.id ||
+      (destination != null &&
+        t.destination === destination &&
+        t.amount === row.amountCents);
+    let match: Stripe.Transfer | undefined;
+    let startingAfter: string | undefined;
+    for (let page = 0; page < 20 && !match; page++) {
+      const list = await getStripe().transfers.list({
+        transfer_group: cycleTransferGroup(row.funding.payCycleId),
+        limit: 100,
+        ...(startingAfter ? { starting_after: startingAfter } : {}),
+      });
+      match = list.data.find(matches);
+      if (match || !list.has_more) break;
+      startingAfter = list.data[list.data.length - 1]?.id;
+    }
+
+    if (match) {
+      const done = await prisma.payoutTransfer.updateMany({
+        where: { id: row.id, transferStatus: "PROCESSING", stripeTransferId: null },
+        data: {
+          stripeTransferId: match.id,
+          transferStatus: "TRANSFERRED",
+          payoutStatus: "IN_TRANSIT",
+          failureReason: null,
+        },
+      });
+      recovered += done.count;
+    } else {
+      // No transfer exists — the crash was before Stripe accepted it. Re-queue
+      // for a normal, idempotency-keyed single re-issue by the main scan.
+      await prisma.payoutTransfer.updateMany({
+        where: { id: row.id, transferStatus: "PROCESSING", stripeTransferId: null },
+        data: {
+          transferStatus: "PENDING",
+          failureReason: "Recovered stalled transfer — no Stripe transfer found, re-queued",
+        },
+      });
+    }
+  }
+  return recovered;
+}
+
 export async function runStripeConnectTransferJob(params: {
   limit?: number;
 } = {}): Promise<StripeConnectJobResult> {
   if (!enabled()) return { scanned: 0, updated: 0, skipped: 0 };
+  // #6: first recover any crash-stalled PROCESSING rows so they don't hang
+  // forever waiting on the transfer.created webhook.
+  const recovered = await recoverStalledTransfers(params.limit ?? 100);
   const rows = await prisma.payoutTransfer.findMany({
     where: {
       transferStatus: "PENDING",
@@ -1047,7 +1226,11 @@ export async function runStripeConnectTransferJob(params: {
     }
   }
 
-  return { scanned: rows.length, updated, skipped };
+  return {
+    scanned: rows.length + recovered,
+    updated: updated + recovered,
+    skipped,
+  };
 }
 
 export async function handlePayoutTransferEvent(
