@@ -94,7 +94,22 @@ const EDITABLE_SERVICES = new Set([
   "Google OAuth + Drive",
   "Discord Bot",
   "Slack App",
+  // Manual revenue adjustment — revenue not captured by Stripe MRR (annual
+  // upfronts, off-Stripe deals, comps) or a correction to the auto figure.
+  "Manual Revenue",
 ]);
+
+/** Manual revenue line — editable, summed into totalRevenue alongside Stripe. */
+function getManualRevenue(overrides: CostOverrides): ServiceCost {
+  const ov = overrides["Manual Revenue"];
+  return {
+    name: "Manual Revenue",
+    category: "revenue",
+    monthlyCost: ov?.monthlyCost ?? 0,
+    usage: ov?.usage ?? "Off-Stripe / manual monthly revenue adjustment",
+    isManual: true,
+  };
+}
 
 interface CostOverride {
   monthlyCost?: number;
@@ -239,7 +254,8 @@ export async function GET(_req: NextRequest) {
 
   const resend = getResendService(overrides);
   const manualServices = getManualServices(overrides);
-  const allServices = [...manualServices, resend, stripe];
+  const manualRevenue = getManualRevenue(overrides);
+  const allServices = [...manualServices, resend, stripe, manualRevenue];
 
   // Calculate totals
   const totalMonthlyCost = allServices
