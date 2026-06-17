@@ -29,45 +29,16 @@
  *     are never lost).
  */
 import { NextRequest, NextResponse } from "next/server";
-import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getClientIp } from "@/lib/rate-limit";
 import { verifyManageLink } from "@/lib/portfolio/magic-link";
-import {
-  PortfolioFormSchema,
-  collectAssetRefs,
-  type PortfolioFormValues,
-} from "@/lib/portfolio/schema";
-import { enqueuePortfolioJob } from "@/lib/portfolio/queue";
+import { PortfolioFormSchema } from "@/lib/portfolio/schema";
 import { limitRegenerate, limitTokenVerify } from "@/lib/portfolio/rate-limit";
-import { createSignedDownloadUrl, deleteStorageObject } from "@/lib/storage";
-
-/** Statuses during which a brief edit / regenerate must be refused. */
-const BUSY_STATUSES = new Set(["PENDING", "GENERATING"]);
-
-/** brand/viewCount are only meaningful for the showcase kinds. */
-function showcaseKind(kind: string): boolean {
-  return kind === "VIRAL_SCREENSHOT" || kind === "EXAMPLE_VIDEO";
-}
-
-/**
- * Build the `PortfolioAsset` create rows that exactly mirror a brief's assets.
- * Mirrors the submit route's mapping so edit + create stay identical.
- */
-function assetCreateRows(
-  brief: PortfolioFormValues,
-): Prisma.PortfolioAssetCreateWithoutPortfolioInput[] {
-  return collectAssetRefs(brief).map(({ kind, ref }, idx) => ({
-    kind,
-    storagePath: ref.storagePath,
-    mimeType: ref.mimeType,
-    sizeBytes: ref.sizeBytes,
-    caption: ref.caption ?? null,
-    brand: showcaseKind(kind) ? ref.brand ?? null : null,
-    viewCount: showcaseKind(kind) ? ref.viewCount ?? null : null,
-    sortOrder: idx,
-  }));
-}
+import { createSignedDownloadUrl } from "@/lib/storage";
+import {
+  BUSY_STATUSES,
+  saveBriefAndRegenerate,
+} from "@/lib/portfolio/edit-brief";
 
 async function authorize(
   req: NextRequest,
@@ -191,98 +162,18 @@ export async function PUT(
       ? body.feedback.trim().slice(0, 2000)
       : null;
 
-  const portfolio = await prisma.portfolio.findUnique({
-    where: { id },
-    include: { assets: { select: { storagePath: true } } },
+  // Save + regenerate via the shared helper (also pins email/slug from the
+  // stored portfolio). Creator self-serve respects the soft regen cap.
+  const result = await saveBriefAndRegenerate({
+    portfolioId: id,
+    brief: parsed.data,
+    feedback,
+    unlimited: false,
   });
-  if (!portfolio || portfolio.status === "DELETED") {
-    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  if (!result.ok) {
+    return NextResponse.json({ error: result.error }, { status: result.status });
   }
-  if (BUSY_STATUSES.has(portfolio.status)) {
-    return NextResponse.json(
-      { error: "A generation is already in progress" },
-      { status: 409 },
-    );
-  }
-
-  // Pin identity to the existing portfolio: the slug is the live subdomain and
-  // must never drift on an edit; the email owns the magic links.
-  const brief: PortfolioFormValues = {
-    ...parsed.data,
-    email: portfolio.email,
-    preferredSlug: portfolio.slug,
-  };
-
-  // S3 objects to clean up: assets that were present before and are gone now.
-  const newPaths = new Set(collectAssetRefs(brief).map((a) => a.ref.storagePath));
-  const removedPaths = portfolio.assets
-    .map((a) => a.storagePath)
-    .filter((p) => !newPaths.has(p));
-
-  const overCap = portfolio.regenerationCount >= portfolio.regenLimit;
-
-  let jobId: string;
-  try {
-    const result = await prisma.$transaction(async (tx) => {
-      // Re-check status under the transaction — a concurrent regenerate could
-      // have flipped it to GENERATING between our read and here.
-      const fresh = await tx.portfolio.findUnique({
-        where: { id },
-        select: { status: true },
-      });
-      if (!fresh || BUSY_STATUSES.has(fresh.status)) {
-        throw new Error("BUSY");
-      }
-
-      // Rebuild the asset rows to exactly mirror the saved brief (the worker
-      // downloads files from these rows). S3 cleanup happens after commit.
-      await tx.portfolioAsset.deleteMany({ where: { portfolioId: id } });
-      await tx.portfolio.update({
-        where: { id },
-        data: {
-          formData: brief as unknown as Prisma.InputJsonValue,
-          briefVersion: { increment: 1 },
-          ...(overCap
-            ? {}
-            : { regenerationCount: { increment: 1 }, status: "GENERATING" }),
-          assets: { create: assetCreateRows(brief) },
-        },
-      });
-      const job = await tx.portfolioJob.create({
-        data: {
-          portfolioId: id,
-          type: "REGENERATION",
-          status: overCap ? "NEEDS_APPROVAL" : "QUEUED",
-          feedback,
-        },
-      });
-      return job.id;
-    });
-    jobId = result;
-  } catch (err) {
-    if (err instanceof Error && err.message === "BUSY") {
-      return NextResponse.json(
-        { error: "A generation is already in progress" },
-        { status: 409 },
-      );
-    }
-    console.error("[portfolio/brief PUT] persist failed:", err);
-    return NextResponse.json(
-      { error: "Could not save your changes. Please try again." },
-      { status: 500 },
-    );
-  }
-
-  // Best-effort S3 cleanup of removed assets — never fail the request on it.
-  await Promise.all(
-    removedPaths.map((p) =>
-      deleteStorageObject(p).catch((e) =>
-        console.error(`[portfolio/brief PUT] failed to delete ${p}:`, e),
-      ),
-    ),
-  );
-
-  if (overCap) {
+  if (result.needsApproval) {
     return NextResponse.json(
       {
         saved: true,
@@ -294,24 +185,5 @@ export async function PUT(
       { status: 202 },
     );
   }
-
-  try {
-    const bullJobId = await enqueuePortfolioJob({
-      portfolioId: id,
-      jobId,
-      type: "REGENERATION",
-    });
-    await prisma.portfolioJob.update({
-      where: { id: jobId },
-      data: { bullJobId },
-    });
-  } catch (err) {
-    console.error("[portfolio/brief PUT] enqueue failed:", err);
-    return NextResponse.json(
-      { error: "Saved, but could not start the rebuild. Please try again." },
-      { status: 500 },
-    );
-  }
-
   return NextResponse.json({ saved: true, queued: true });
 }
