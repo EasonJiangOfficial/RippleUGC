@@ -545,6 +545,20 @@ async function reconcileExistingFundingOnReclose(
         },
       });
     }
+  } else {
+    // Fail closed: if the plan couldn't be recomputed we can't rule out a
+    // divergence on this in-flight funding — alert for manual review. (Codex Q2)
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+      code: ALERT_CODES.STRIPE_RECONCILIATION_DIVERGENCE,
+      message: `Pay cycle ${payCycleId} re-closed past PENDING (status=${existing.status}) but the funding plan could not be recomputed to check for divergence — verify by hand.`,
+      context: {
+        payCycleId,
+        fundingId: existing.id,
+        fundingStatus: existing.status,
+      },
+    });
   }
 
   return {
@@ -1048,17 +1062,26 @@ async function recoverStalledTransfers(limit: number): Promise<number> {
   let recovered = 0;
   for (const row of stalled) {
     const destination = row.user.connectedPayoutAccount?.stripeAccountId ?? null;
-    const list = await getStripe().transfers.list({
-      transfer_group: cycleTransferGroup(row.funding.payCycleId),
-      limit: 100,
-    });
-    const match = list.data.find(
-      (t) =>
-        t.metadata?.payoutTransferId === row.id ||
-        (destination != null &&
-          t.destination === destination &&
-          t.amount === row.amountCents),
-    );
+    // Page through the cycle's transfers (a cycle can have >100 creators) so a
+    // real transfer on a later page is never mistaken for "not created" — which
+    // would requeue and risk an expired-idempotency-key re-issue. (Codex Q1)
+    const matches = (t: Stripe.Transfer) =>
+      t.metadata?.payoutTransferId === row.id ||
+      (destination != null &&
+        t.destination === destination &&
+        t.amount === row.amountCents);
+    let match: Stripe.Transfer | undefined;
+    let startingAfter: string | undefined;
+    for (let page = 0; page < 20 && !match; page++) {
+      const list = await getStripe().transfers.list({
+        transfer_group: cycleTransferGroup(row.funding.payCycleId),
+        limit: 100,
+        ...(startingAfter ? { starting_after: startingAfter } : {}),
+      });
+      match = list.data.find(matches);
+      if (match || !list.has_more) break;
+      startingAfter = list.data[list.data.length - 1]?.id;
+    }
 
     if (match) {
       const done = await prisma.payoutTransfer.updateMany({
