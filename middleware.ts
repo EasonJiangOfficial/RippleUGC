@@ -118,6 +118,13 @@ export async function middleware(req: NextRequest) {
     "media-src 'self' https: blob:",
     "connect-src 'self' https:",
     "font-src 'self' data:",
+    // frame-src governs iframes WE embed. Without it, it falls back to
+    // default-src 'self' and blocks Stripe's Financial Connections / Elements
+    // iframe (the bank-connect sheet collectBankAccountForSetup opens),
+    // surfacing as a browser "content was blocked" page. These are Stripe's
+    // documented domains (docs.stripe.com/security/guide). (frame-ancestors
+    // below is the opposite control — who may embed US — and stays 'none'.)
+    "frame-src 'self' https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com",
     "base-uri 'self'",
     "form-action 'self'",
     "frame-ancestors 'none'",
