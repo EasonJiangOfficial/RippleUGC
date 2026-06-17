@@ -1,0 +1,380 @@
+"use client";
+
+/**
+ * ScanResults — the premium dark results dashboard for an AI Video Feedback
+ * scan. Renders straight from the persisted Sapient payload (manipulation /
+ * sovereignty object + per-second timeline with the 7 brain networks +
+ * buy-moments + attention moments). Everything here is descriptive readout
+ * except the Performance Outlook tier (the one calibrated prediction).
+ *
+ * Theme: self-contained dark studio (deep near-black, glass cards, mono-tracked
+ * labels). Lives inside VideoFeedback's full-bleed dark Shell.
+ */
+import { useState } from "react";
+import { motion } from "framer-motion";
+import {
+  TrendingUp,
+  TrendingDown,
+  Minus,
+  Lightbulb,
+  ChevronDown,
+  ShieldAlert,
+  ArrowUpRight,
+  ArrowDownRight,
+} from "lucide-react";
+import { BrainViz } from "./BrainViz";
+
+// ─── Data shapes (loose — the API omits fields per scan) ────────────────────
+
+interface Circuit {
+  key?: string;
+  label?: string;
+  plain?: string;
+  value?: number;
+  direction?: "up" | "down" | string;
+  reading?: string;
+  meaning?: string;
+}
+interface Manipulation {
+  conversion_risk?: number;
+  risk_band?: string;
+  sovereignty?: number;
+  quadrant?: { label?: string; how?: string; lowers_guard?: number; wins_over?: number };
+  circuits?: Circuit[];
+  mechanisms?: { key?: string; label?: string; share?: number }[];
+  tactics?: { tactic?: string; kind?: string; at_sec?: number; quote?: string }[];
+  threat?: { label?: string; severity?: string; color?: string; note?: string };
+  timeline?: { sec?: number; exposure?: number; reward?: number; effort?: number; alarm?: number }[];
+}
+interface TimelinePoint {
+  second?: number;
+  scores?: Record<string, number | null | undefined>;
+  raw_labeled?: Record<string, number | null | undefined>;
+}
+interface Moment {
+  type?: string;
+  second?: number;
+  to?: number;
+  reason?: string;
+}
+export interface ScanResultsData {
+  title: string | null;
+  overallScore: number | null;
+  grade: string | null;
+  durationSec: number | null;
+  summary: string | null;
+  viewOutlookTier: "under" | "around" | "above" | null;
+  viewOutlookLeaning: "below" | "above" | null;
+  engagementScore: number | null;
+  buyIntentScore: number | null;
+  persuasionScore: number | null;
+  insights: { id: string; kind: string; title: string; detail: string; atSecond: number | null }[] | null;
+  timeline: TimelinePoint[] | null;
+  moments: Moment[] | null;
+  manipulation: Manipulation | null;
+}
+
+// ─── helpers ────────────────────────────────────────────────────────────────
+
+const clamp = (n: number, lo = 0, hi = 100): number => Math.max(lo, Math.min(hi, n));
+/** Map a z-score (~ -2..+3) to a 0–100 display value. */
+const z01 = (z: number): number => clamp(((z + 1.2) / 3.2) * 100);
+const num = (v: unknown): number | null =>
+  typeof v === "number" && Number.isFinite(v) ? v : null;
+const avg = (xs: number[]): number => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
+const mmss = (s: number): string => `${Math.floor(s / 60)}:${String(Math.round(s) % 60).padStart(2, "0")}`;
+
+const OUTLOOK = {
+  above: { label: "Above your usual range", Icon: TrendingUp, color: "#34d399" },
+  around: { label: "Around your usual range", Icon: Minus, color: "#fbbf24" },
+  under: { label: "Below your usual range", Icon: TrendingDown, color: "#fb7185" },
+} as const;
+
+function Card({ children, className = "" }: { children: React.ReactNode; className?: string }) {
+  return (
+    <div className={`rounded-2xl border border-white/[0.08] bg-white/[0.025] p-5 ${className}`}>
+      {children}
+    </div>
+  );
+}
+function Label({ children }: { children: React.ReactNode }) {
+  return <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-white/40">{children}</p>;
+}
+function Why({ text }: { text?: string | null }) {
+  const [open, setOpen] = useState(false);
+  if (!text) return null;
+  return (
+    <div className="mt-3">
+      <button onClick={() => setOpen((v) => !v)} className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/35 hover:text-white/60">
+        <ChevronDown className={`h-3 w-3 transition-transform ${open ? "rotate-180" : ""}`} /> Why this score
+      </button>
+      {open && <p className="mt-2 text-xs leading-relaxed text-white/50">{text}</p>}
+    </div>
+  );
+}
+/** Horizontal bar with a label + value. tone picks the fill color. */
+function Bar({ label, value, tone = "good" }: { label: string; value: number; tone?: "good" | "risk" }) {
+  const color = tone === "risk" ? "#fb7185" : "#34d399";
+  return (
+    <div>
+      <div className="mb-1 flex items-center justify-between text-xs">
+        <span className="text-white/70">{label}</span>
+        <span className="tabular-nums text-white/45">{Math.round(value)}</span>
+      </div>
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
+        <motion.div className="h-full rounded-full" style={{ background: color }} initial={{ width: 0 }} animate={{ width: `${clamp(value)}%` }} transition={{ duration: 0.7, ease: "easeOut" }} />
+      </div>
+    </div>
+  );
+}
+
+// ─── main ─────────────────────────────────────────────────────────────────
+
+export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset: () => void }) {
+  const tier = scan.viewOutlookTier ? OUTLOOK[scan.viewOutlookTier] : null;
+  const m = scan.manipulation;
+  const tl = scan.timeline ?? [];
+
+  // Conversion-risk sub-bars from the manipulation per-second timeline (z → 0-100).
+  const mt = m?.timeline ?? [];
+  const wanting = z01(avg(mt.map((p) => num(p.reward) ?? 0)));
+  const effort = z01(avg(mt.map((p) => num(p.effort) ?? 0)));
+  const hesitation = z01(avg(mt.map((p) => num(p.alarm) ?? 0)));
+
+  // Breakdown bars from raw_labeled (z) + lens scores (already 0-100).
+  const rl = (k: string): number => z01(avg(tl.map((p) => num(p.raw_labeled?.[k]) ?? 0)));
+  const ls = (k: string): number => avg(tl.map((p) => num(p.scores?.[k]) ?? 0));
+  const breakdown: { label: string; value: number; tone: "good" | "risk" }[] = [
+    { label: "Visual Pull", value: rl("Visual"), tone: "good" },
+    { label: "Voice Impact", value: rl("Voice"), tone: "good" },
+    { label: "Cognitive Grip", value: rl("Cognitive"), tone: "good" },
+    { label: "Emotional Hit", value: rl("Emotional"), tone: "good" },
+    { label: "Memorability", value: rl("Memory"), tone: "good" },
+    { label: "Buy Signal", value: ls("purchase_intent"), tone: "good" },
+    { label: "Hesitation / Risk", value: hesitation, tone: "risk" },
+    { label: "Mental Effort", value: effort, tone: "risk" },
+  ];
+
+  return (
+    <div className="space-y-5">
+      <div className="flex items-center justify-between">
+        <h2 className="truncate text-sm font-semibold text-white/80">{scan.title ?? "Your video"}</h2>
+        <button onClick={onReset} className="shrink-0 rounded-lg border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-white/80 hover:border-white/25">Scan another</button>
+      </div>
+
+      {/* Performance outlook — the one prediction */}
+      {tier && (
+        <div className="rounded-2xl border p-5" style={{ borderColor: `${tier.color}44`, background: `${tier.color}0f` }}>
+          <Label>Performance outlook</Label>
+          <div className="mt-2 flex items-center gap-2.5">
+            <tier.Icon className="h-6 w-6" style={{ color: tier.color }} />
+            <span className="text-2xl font-semibold" style={{ color: tier.color }}>
+              {tier.label}{scan.viewOutlookLeaning ? `, leaning ${scan.viewOutlookLeaning}` : ""}
+            </span>
+          </div>
+          <p className="mt-2 text-xs text-white/45">Calibrated 3-tier outlook (90% within one tier). We don&apos;t predict exact view counts — that wasn&apos;t accurate enough to be honest.</p>
+        </div>
+      )}
+
+      {/* Brain + headline readouts */}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card>
+          <Label>Brain-response map</Label>
+          <div className="mt-3">
+            <BrainViz activations={{ attention: scan.engagementScore ?? undefined, purchase_intent: scan.buyIntentScore ?? undefined, manipulation: scan.persuasionScore ?? undefined }} />
+          </div>
+        </Card>
+        <div className="grid grid-cols-2 content-start gap-3">
+          <Readout label="Engagement" value={scan.engagementScore} />
+          <Readout label="Buy intent" value={scan.buyIntentScore} />
+          <Readout label="Persuasion" value={scan.persuasionScore} />
+          <Readout label="Overall" value={scan.overallScore} suffix={scan.grade ? ` · ${scan.grade}` : ""} />
+        </div>
+      </div>
+
+      {/* Insights */}
+      {scan.insights && scan.insights.length > 0 && (
+        <div>
+          <div className="mb-3 flex items-center gap-2"><Lightbulb className="h-4 w-4 text-amber-300" /><h3 className="text-sm font-semibold text-white/85">What to change</h3></div>
+          <div className="space-y-2.5">
+            {scan.insights.map((ins) => (
+              <Card key={ins.id}>
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-semibold text-white/90">{ins.title}</span>
+                  {ins.atSecond != null && <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] tabular-nums text-white/60">{mmss(ins.atSecond)}</span>}
+                  {ins.kind === "predictive" && <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] text-emerald-300">drives reach</span>}
+                </div>
+                <p className="mt-1.5 text-sm leading-relaxed text-white/55">{ins.detail}</p>
+              </Card>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Manipulation & Sovereignty + Conversion-risk */}
+      {m && (
+        <div className="grid gap-4 lg:grid-cols-2">
+          <Card>
+            <div className="flex items-center justify-between">
+              <Label>Manipulation &amp; sovereignty</Label>
+              {m.threat?.label && (
+                <span className="flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold" style={{ color: m.threat.color ?? "#fb7185", background: `${m.threat.color ?? "#fb7185"}1f` }}>
+                  <ShieldAlert className="h-3 w-3" /> {m.threat.label}
+                </span>
+              )}
+            </div>
+            {typeof m.sovereignty === "number" && (
+              <p className="mt-2 text-xs text-white/50">
+                Cognitive sovereignty <span className="font-semibold text-white/80">{Math.round(m.sovereignty)}</span>/100
+                {m.quadrant?.label ? ` · ${m.quadrant.label}` : ""}
+              </p>
+            )}
+            <div className="mt-3 space-y-2.5">
+              {(m.circuits ?? []).map((c, i) => {
+                const v = num(c.value) ?? 0;
+                const up = c.direction === "up";
+                return (
+                  <div key={i}>
+                    <div className="mb-1 flex items-center justify-between text-xs">
+                      <span className="flex items-center gap-1 text-white/70">
+                        {up ? <ArrowUpRight className="h-3 w-3 text-rose-300" /> : <ArrowDownRight className="h-3 w-3 text-emerald-300" />}
+                        {c.label}
+                      </span>
+                      <span className="text-white/40">{c.reading}</span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
+                      <motion.div className="h-full rounded-full" style={{ background: up ? "#fb7185" : "#34d399" }} initial={{ width: 0 }} animate={{ width: `${z01(v)}%` }} transition={{ duration: 0.6 }} />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <Why text={m.quadrant?.how} />
+          </Card>
+
+          <Card>
+            <Label>Conversion-risk</Label>
+            <div className="mt-1 flex items-end gap-2">
+              <span className="text-3xl font-bold" style={{ color: m.threat?.color ?? "#fbbf24" }}>{Math.round(m.conversion_risk ?? 0)}</span>
+              <span className="pb-1 text-xs text-white/35">/ 100{m.risk_band ? ` · ${m.risk_band} risk` : ""}</span>
+            </div>
+            <div className="mt-4 space-y-2.5">
+              <Bar label="Wanting / Reward" value={wanting} tone="good" />
+              <Bar label="Mental Effort" value={effort} tone="risk" />
+              <Bar label="Hesitation / Risk" value={hesitation} tone="risk" />
+            </div>
+            {(m.tactics ?? []).slice(0, 2).length > 0 && (
+              <div className="mt-4 space-y-1.5">
+                {(m.tactics ?? []).slice(0, 2).map((t, i) => (
+                  <p key={i} className="text-[11px] text-white/45">
+                    <span className="text-white/65">{t.tactic}</span>{t.at_sec != null ? ` · ${mmss(t.at_sec)}` : ""}
+                  </p>
+                ))}
+              </div>
+            )}
+          </Card>
+        </div>
+      )}
+
+      {/* Breakdown bars */}
+      {tl.length > 0 && (
+        <Card>
+          <Label>Breakdown</Label>
+          <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
+            {breakdown.map((b) => <Bar key={b.label} label={b.label} value={b.value} tone={b.tone} />)}
+          </div>
+        </Card>
+      )}
+
+      {/* Activation per-second heatmap */}
+      {tl.length > 1 && <ActivationGrid tl={tl} mt={mt} />}
+
+      {/* Predicted attention */}
+      {tl.length > 1 && <AttentionLine tl={tl} moments={scan.moments ?? []} />}
+
+      {scan.summary && (
+        <Card><p className="text-sm leading-relaxed text-white/55">{scan.summary}</p></Card>
+      )}
+    </div>
+  );
+}
+
+function Readout({ label, value, suffix = "" }: { label: string; value: number | null; suffix?: string }) {
+  return (
+    <Card className="!p-4">
+      <Label>{label}</Label>
+      <p className="mt-1 text-2xl font-semibold tabular-nums text-white/90">{value ?? "—"}<span className="text-xs font-normal text-white/35">{suffix}</span></p>
+    </Card>
+  );
+}
+
+// Per-second activation heatmap: rows = signals, cols = seconds.
+function ActivationGrid({ tl, mt }: { tl: TimelinePoint[]; mt: Manipulation["timeline"] }) {
+  const rows: { label: string; tone: "good" | "risk"; get: (i: number) => number }[] = [
+    { label: "Visual Pull", tone: "good", get: (i) => z01(num(tl[i]?.raw_labeled?.Visual) ?? 0) },
+    { label: "Voice Impact", tone: "good", get: (i) => z01(num(tl[i]?.raw_labeled?.Voice) ?? 0) },
+    { label: "Cognitive Grip", tone: "good", get: (i) => z01(num(tl[i]?.raw_labeled?.Cognitive) ?? 0) },
+    { label: "Emotional Hit", tone: "good", get: (i) => z01(num(tl[i]?.raw_labeled?.Emotional) ?? 0) },
+    { label: "Memorability", tone: "good", get: (i) => z01(num(tl[i]?.raw_labeled?.Memory) ?? 0) },
+    { label: "Buy Signal", tone: "good", get: (i) => num(tl[i]?.scores?.purchase_intent) ?? 0 },
+    { label: "Hesitation / Risk", tone: "risk", get: (i) => z01(num(mt?.[i]?.alarm) ?? 0) },
+    { label: "Mental Effort", tone: "risk", get: (i) => z01(num(mt?.[i]?.effort) ?? 0) },
+  ];
+  const n = tl.length;
+  const cell = (v: number, tone: "good" | "risk"): string => {
+    const a = clamp(v) / 100;
+    return tone === "risk"
+      ? `rgba(244,63,94,${0.12 + a * 0.8})`
+      : `rgba(52,211,153,${0.1 + a * 0.85})`;
+  };
+  return (
+    <Card>
+      <Label>Activation · per second</Label>
+      <div className="mt-3 space-y-1 overflow-x-auto">
+        {rows.map((r) => (
+          <div key={r.label} className="flex items-center gap-2">
+            <span className="w-28 shrink-0 text-[10px] text-white/45">{r.label}</span>
+            <div className="flex flex-1 gap-px">
+              {Array.from({ length: n }).map((_, i) => (
+                <div key={i} className="h-3.5 flex-1" style={{ background: cell(r.get(i), r.tone), borderRadius: 1, minWidth: 2 }} />
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="mt-2 flex items-center gap-3 text-[10px] text-white/35">
+        <span>0:00</span><span className="flex-1" /><span>{mmss(n - 1)}</span><span>each cell = 1s</span>
+      </div>
+    </Card>
+  );
+}
+
+// Predicted attention line with slip markers.
+function AttentionLine({ tl, moments }: { tl: TimelinePoint[]; moments: Moment[] }) {
+  const pts = tl.map((p, i) => ({ x: i, y: clamp(num(p.scores?.attention) ?? 0) }));
+  const W = 600, H = 120, pad = 6;
+  const n = pts.length;
+  const sx = (x: number): number => pad + (x / Math.max(1, n - 1)) * (W - pad * 2);
+  const sy = (y: number): number => H - pad - (y / 100) * (H - pad * 2);
+  const path = pts.map((p, i) => `${i === 0 ? "M" : "L"}${sx(p.x).toFixed(1)} ${sy(p.y).toFixed(1)}`).join(" ");
+  const hold = Math.round(avg(pts.map((p) => p.y)));
+  const slips = moments.filter((mo) => mo.type === "attention_drop" && typeof mo.second === "number");
+  return (
+    <Card>
+      <div className="flex items-end justify-between">
+        <Label>Predicted attention</Label>
+        <span className="text-2xl font-bold tabular-nums text-white/90">{hold}<span className="ml-1 text-[10px] font-normal text-white/35">attention hold</span></span>
+      </div>
+      <svg viewBox={`0 0 ${W} ${H}`} className="mt-3 h-28 w-full" preserveAspectRatio="none">
+        <line x1={pad} y1={sy(hold)} x2={W - pad} y2={sy(hold)} stroke="rgba(255,255,255,0.12)" strokeDasharray="3 4" />
+        <path d={path} fill="none" stroke="#34d399" strokeWidth={2} strokeLinejoin="round" />
+        {slips.map((mo, i) => (
+          <line key={i} x1={sx(mo.second as number)} y1={pad} x2={sx(mo.second as number)} y2={H - pad} stroke="rgba(251,113,133,0.5)" strokeWidth={1} />
+        ))}
+      </svg>
+      {slips.length > 0 && (
+        <p className="mt-1 text-[11px] text-white/40">Attention likely slips at {slips.map((mo) => mmss(mo.second as number)).join(", ")}.</p>
+      )}
+    </Card>
+  );
+}
