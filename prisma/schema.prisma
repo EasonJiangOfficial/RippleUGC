@@ -1884,8 +1884,12 @@ model SapientScan {
   grade        String?
   durationSec  Int?
   summary      String? @db.Text
-  timeline     Json?
-  moments      Json?
+  timeline     Json? // per-second [{second, scores, raw (7 networks), raw_labeled, benchmark, reasons}]
+  moments      Json? // attention drops / markers
+  // Rich manipulation/sovereignty analysis (conversion_risk, circuits, quadrant,
+  // mechanisms, tactics, threat, peak_moment + per-second exposure/reward/effort/alarm).
+  manipulation Json?
+  buyMoments   Json? // buy-signal windows with quote + insight + trigger
 
   // Derived RippleUGC scores (honesty: tier is the only performance claim).
   viewOutlookTier    String? // under | around | above

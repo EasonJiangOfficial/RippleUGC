@@ -71,6 +71,9 @@ export const sapientScanSchema = z
     moments: z.array(momentSchema).nullish(),
     summary: z.string().nullish(),
     fmri_url: z.string().nullish(),
+    // Rich panels — kept as opaque JSON (the UI reads them; we don't re-derive).
+    manipulation: z.unknown().nullish(),
+    buy_moments: z.array(z.unknown()).nullish(),
   })
   .passthrough();
 

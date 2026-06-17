@@ -38,6 +38,8 @@ export async function settleScanById(
       summary: derived.summary,
       timeline: asJson(scan.timeline),
       moments: asJson(scan.moments),
+      manipulation: asJson(scan.manipulation),
+      buyMoments: asJson(scan.buy_moments),
       viewOutlookTier: derived.viewOutlookTier,
       viewOutlookLeaning: derived.viewOutlookLeaning,
       engagementScore: derived.engagementScore,
