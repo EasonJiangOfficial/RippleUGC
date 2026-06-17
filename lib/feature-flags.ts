@@ -104,6 +104,15 @@ export const PAYDAY_VIEW_REFRESH_ENABLED: boolean =
   process.env.PAYDAY_VIEW_REFRESH_ENABLED !== "false";
 
 /**
+ * Sapient "Video Feedback" (brain-response scoring) creator feature. Default
+ * OFF — needs a real `SAPIENT_API_KEY` (the host is www.thesapientcompany.com)
+ * and the gating tier wired up. When OFF the page 404s and no scan can be
+ * submitted. The scoring lib (lib/sapient/*) is pure + always safe to import.
+ */
+export const SAPIENT_FEEDBACK_ENABLED: boolean =
+  process.env.SAPIENT_FEEDBACK_ENABLED === "true";
+
+/**
  * Email-code 2FA master kill-switch. ON by default (so removing the env keeps
  * 2FA enabled); set `TWO_FACTOR_ENABLED=false` in the env to turn 2FA OFF
  * entirely — credential logins then proceed on password alone, with NO emailed
