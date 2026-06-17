@@ -2149,17 +2149,17 @@ cron.schedule("20 * * * *", () => {
       await stripeConnectPayoutQueue.add(
         "reconcile-funding",
         { kind: "reconcile-funding" },
-        { jobId: `stripe-connect-reconcile-funding:${bucket}` },
+        { jobId: `stripe-connect-reconcile-funding-${bucket}` },
       );
       await stripeConnectPayoutQueue.add(
         "transfer",
         { kind: "transfer" },
-        { jobId: `stripe-connect-transfer:${bucket}` },
+        { jobId: `stripe-connect-transfer-${bucket}` },
       );
       await stripeConnectPayoutQueue.add(
         "track-payouts",
         { kind: "track-payouts" },
-        { jobId: `stripe-connect-track-payouts:${bucket}` },
+        { jobId: `stripe-connect-track-payouts-${bucket}` },
       );
       await heartbeat(
         "stripe-connect-payouts",
