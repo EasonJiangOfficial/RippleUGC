@@ -32,6 +32,7 @@ interface ServiceCost {
   isManual: boolean;
   editable?: boolean;
   custom?: boolean;
+  frequency?: "monthly" | "oneTime";
 }
 
 interface EditingState {
@@ -46,6 +47,8 @@ interface CostsData {
     totalMonthlyCost: number;
     totalRevenue: number;
     netProfit: number;
+    totalOneTimeCost?: number;
+    totalOneTimeRevenue?: number;
   };
 }
 
@@ -73,7 +76,7 @@ export default function AdminCostsTab() {
   const [editForm, setEditForm] = useState<EditingState>({ monthlyCost: "", usage: "", plan: "" });
   const [saving, setSaving] = useState(false);
   const [adding, setAdding] = useState(false);
-  const [addForm, setAddForm] = useState({ name: "", monthlyCost: "", category: "api" });
+  const [addForm, setAddForm] = useState({ name: "", monthlyCost: "", category: "api", frequency: "monthly" });
 
   const addExpense = async () => {
     const cost = parseFloat(addForm.monthlyCost);
@@ -83,11 +86,11 @@ export default function AdminCostsTab() {
       const res = await fetch("/api/admin/costs", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: addForm.name.trim(), monthlyCost: cost, category: addForm.category }),
+        body: JSON.stringify({ name: addForm.name.trim(), monthlyCost: cost, category: addForm.category, frequency: addForm.frequency }),
       });
       if (!res.ok) throw new Error("Add failed");
       setAdding(false);
-      setAddForm({ name: "", monthlyCost: "", category: "api" });
+      setAddForm({ name: "", monthlyCost: "", category: "api", frequency: "monthly" });
       await fetchCosts();
     } catch {/* keep form open on failure */} finally {
       setSaving(false);
@@ -221,6 +224,9 @@ export default function AdminCostsTab() {
             <div>
               <p className="text-xs text-themed-dim uppercase tracking-wider">Monthly Revenue</p>
               <p className="text-2xl font-bold text-emerald-500">${summary.totalRevenue.toFixed(2)}</p>
+              {!!summary.totalOneTimeRevenue && (
+                <p className="text-[10px] text-themed-dim">+ ${summary.totalOneTimeRevenue.toFixed(2)} one-time</p>
+              )}
             </div>
           </div>
         </GlassCard>
@@ -233,6 +239,9 @@ export default function AdminCostsTab() {
             <div>
               <p className="text-xs text-themed-dim uppercase tracking-wider">Monthly Costs</p>
               <p className="text-2xl font-bold text-red-400">${summary.totalMonthlyCost.toFixed(2)}</p>
+              {!!summary.totalOneTimeCost && (
+                <p className="text-[10px] text-themed-dim">+ ${summary.totalOneTimeCost.toFixed(2)} one-time</p>
+              )}
             </div>
           </div>
         </GlassCard>
@@ -274,7 +283,7 @@ export default function AdminCostsTab() {
         </div>
         {adding && (
           <GlassCard className="p-4">
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
               <input
                 type="text"
                 value={addForm.name}
@@ -301,6 +310,14 @@ export default function AdminCostsTab() {
                 <option value="storage">Expense · Storage</option>
                 <option value="email">Expense · Email</option>
                 <option value="revenue">Revenue</option>
+              </select>
+              <select
+                value={addForm.frequency}
+                onChange={(e) => setAddForm({ ...addForm, frequency: e.target.value })}
+                className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+              >
+                <option value="monthly">Monthly</option>
+                <option value="oneTime">One-time</option>
               </select>
             </div>
             <div className="flex items-center gap-2 pt-2">
@@ -466,7 +483,7 @@ export default function AdminCostsTab() {
                           service.category === "revenue" ? "text-emerald-500" : "text-themed"
                         }`}>
                           ${service.monthlyCost.toFixed(2)}
-                          <span className="text-themed-dim font-normal">/mo</span>
+                          <span className="text-themed-dim font-normal">{service.frequency === "oneTime" ? " one-time" : "/mo"}</span>
                         </span>
                       ) : (
                         <span className="text-xs text-themed-dim">-</span>

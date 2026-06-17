@@ -14,8 +14,39 @@ import { prisma } from "@/lib/prisma";
 const VALID_RANGES = new Set(["7", "30", "90"]);
 const AVG_VIDEO_SIZE_MB = 40;
 const S3_COST_PER_GB = 0.023;
-const PRO_PRICE = 49.99;
 const SMTP_COST_PER_EMAIL = 0.001; // rough SES estimate
+
+/**
+ * Real Stripe revenue — counts ACTIVE subscriptions (paying customers, never
+ * trialing/comped) and sums their month-normalized MRR. This is the source of
+ * truth for the admin revenue card; counting `User.plan in (PRO,MAX)` over-counts
+ * because it includes trial users, comps, and admin-granted plans who pay $0.
+ */
+async function fetchStripeStats(): Promise<{
+  activeSubs: number;
+  mrr: number;
+  error?: string;
+}> {
+  try {
+    const { stripe } = await import("@/lib/stripe");
+    const subs = await stripe.subscriptions.list({ status: "active", limit: 100 });
+    const mrr = subs.data.reduce((sum, s) => {
+      const item = s.items.data[0];
+      if (!item?.price?.unit_amount) return sum;
+      const amount = item.price.unit_amount / 100;
+      // Normalize annual plans to a monthly figure.
+      if (item.price.recurring?.interval === "year") return sum + amount / 12;
+      return sum + amount;
+    }, 0);
+    return { activeSubs: subs.data.length, mrr };
+  } catch (err) {
+    return {
+      activeSubs: 0,
+      mrr: 0,
+      error: err instanceof Error ? err.message : "Stripe fetch failed",
+    };
+  }
+}
 
 export async function GET(req: NextRequest) {
   const isAdmin = await isAdminAuthenticated();
@@ -32,7 +63,7 @@ export async function GET(req: NextRequest) {
 
   const [
     videoCount,
-    proUserCount,
+    stripeStats,
     totalUsers,
     totalPosts,
     totalVideos,
@@ -52,8 +83,9 @@ export async function GET(req: NextRequest) {
     // S3 — total video count
     prisma.video.count(),
 
-    // Stripe — paid plan users
-    prisma.user.count({ where: { plan: { in: ["PRO", "MAX"] } } }),
+    // Stripe — REAL active-subscription revenue (excludes trials/comps, which
+    // a `plan in (PRO,MAX)` count would wrongly include).
+    fetchStripeStats(),
 
     // Database row counts
     prisma.user.count(),
@@ -135,7 +167,7 @@ export async function GET(req: NextRequest) {
 
   const estimatedStorageGB = (videoCount * AVG_VIDEO_SIZE_MB) / 1024;
   const s3Cost = parseFloat((estimatedStorageGB * S3_COST_PER_GB).toFixed(2));
-  const stripeRevenue = parseFloat((proUserCount * PRO_PRICE).toFixed(2));
+  const stripeRevenue = parseFloat(stripeStats.mrr.toFixed(2));
   const smtpCost = parseFloat((failedPostUsers * SMTP_COST_PER_EMAIL).toFixed(4));
 
   // Supabase tier estimation
@@ -199,8 +231,10 @@ export async function GET(req: NextRequest) {
         estimatedCost: s3Cost,
       },
       stripe: {
-        proUsers: proUserCount,
+        // Active paying subscribers (NOT plan-tier count — that includes trials).
+        proUsers: stripeStats.activeSubs,
         estimatedRevenue: stripeRevenue,
+        ...(stripeStats.error ? { error: stripeStats.error } : {}),
       },
       database: {
         totalRows,

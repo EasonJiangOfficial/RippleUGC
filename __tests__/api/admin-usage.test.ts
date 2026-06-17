@@ -18,7 +18,6 @@ import { describe, it, expect } from "vitest";
 const VALID_RANGES = new Set(["7", "30", "90"]);
 const AVG_VIDEO_SIZE_MB = 40;
 const S3_COST_PER_GB = 0.023;
-const PRO_PRICE = 49.99;
 const SMTP_COST_PER_EMAIL = 0.001;
 
 // ─── Extracted logic (mirrors app/api/admin/usage/route.ts) ──────────────────
@@ -41,11 +40,23 @@ function calcS3Cost(videoCount: number): number {
 }
 
 /**
- * Computes estimated Stripe monthly revenue.
- * Formula: proUsers * PRO_PRICE
+ * Computes Stripe monthly revenue from ACTIVE subscriptions only — month-normalized
+ * MRR (annual plans divided by 12). This is the source of truth: counting users
+ * whose `plan` is PRO/MAX over-counts, because trial + comped + admin-granted users
+ * sit at PRO/MAX while paying $0. (Mirrors fetchStripeStats() in route.ts.)
  */
-function calcStripeRevenue(proUsers: number): number {
-  return parseFloat((proUsers * PRO_PRICE).toFixed(2));
+interface StripeSubLike {
+  unitAmount: number | null; // price.unit_amount, in cents
+  interval: "month" | "year" | null; // price.recurring.interval
+}
+function calcStripeMrr(subs: StripeSubLike[]): number {
+  const mrr = subs.reduce((sum, s) => {
+    if (!s.unitAmount) return sum;
+    const amount = s.unitAmount / 100;
+    if (s.interval === "year") return sum + amount / 12;
+    return sum + amount;
+  }, 0);
+  return parseFloat(mrr.toFixed(2));
 }
 
 /**
@@ -182,28 +193,54 @@ describe("calcS3Cost()", () => {
   });
 });
 
-// ─── calcStripeRevenue ────────────────────────────────────────────────────────
+// ─── calcStripeMrr (real active-subscription revenue) ────────────────────────
 
-describe("calcStripeRevenue()", () => {
-  it("returns 0 for 0 pro users", () => {
-    expect(calcStripeRevenue(0)).toBe(0);
+describe("calcStripeMrr()", () => {
+  it("returns 0 when there are no active subscriptions", () => {
+    expect(calcStripeMrr([])).toBe(0);
   });
 
-  it("returns 49.99 for 1 pro user", () => {
-    expect(calcStripeRevenue(1)).toBe(49.99);
+  it("sums monthly subscriptions at face value", () => {
+    expect(
+      calcStripeMrr([
+        { unitAmount: 4999, interval: "month" },
+        { unitAmount: 4999, interval: "month" },
+      ]),
+    ).toBe(99.98);
   });
 
-  it("returns 99.98 for 2 pro users", () => {
-    expect(calcStripeRevenue(2)).toBe(99.98);
+  it("normalizes an annual subscription to 1/12 of its price", () => {
+    // $599.88/yr → $49.99/mo
+    expect(calcStripeMrr([{ unitAmount: 59988, interval: "year" }])).toBe(49.99);
   });
 
-  it("rounds to 2 decimal places", () => {
-    const result = calcStripeRevenue(3);
-    expect(result).toBe(parseFloat(result.toFixed(2)));
+  it("ignores subscriptions with no unit_amount (e.g. metered/zero)", () => {
+    expect(
+      calcStripeMrr([
+        { unitAmount: null, interval: "month" },
+        { unitAmount: 4999, interval: "month" },
+      ]),
+    ).toBe(49.99);
   });
 
-  it("scales correctly for 100 pro users", () => {
-    expect(calcStripeRevenue(100)).toBe(4999);
+  it("mixes monthly + annual correctly", () => {
+    // $49.99/mo + ($1199.88/yr → $99.99/mo) = $149.98
+    expect(
+      calcStripeMrr([
+        { unitAmount: 4999, interval: "month" },
+        { unitAmount: 119988, interval: "year" },
+      ]),
+    ).toBe(149.98);
+  });
+
+  it("does NOT scale with plan-tier user count — only with paying subs", () => {
+    // 15 paying subscribers at $49.99 → $749.85, regardless of how many
+    // users sit at plan PRO/MAX (trials/comps don't appear here).
+    const subs = Array.from({ length: 15 }, () => ({
+      unitAmount: 4999,
+      interval: "month" as const,
+    }));
+    expect(calcStripeMrr(subs)).toBe(749.85);
   });
 });
 
