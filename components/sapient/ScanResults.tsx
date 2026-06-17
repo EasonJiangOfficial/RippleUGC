@@ -10,7 +10,7 @@
  * Theme: self-contained dark studio (deep near-black, glass cards, mono-tracked
  * labels). Lives inside VideoFeedback's full-bleed dark Shell.
  */
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import {
   TrendingUp,
@@ -66,6 +66,7 @@ interface Moment {
 }
 export interface ScanResultsData {
   title: string | null;
+  videoUrl: string | null;
   overallScore: number | null;
   grade: string | null;
   durationSec: number | null;
@@ -169,12 +170,42 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
   const tier = scan.viewOutlookTier ? OUTLOOK[scan.viewOutlookTier] : null;
   const m = scan.manipulation;
   const tl = scan.timeline ?? [];
+  const n = tl.length;
 
   // Per-network averages (z-scores) for the 3D brain heatmap.
   const NETWORKS = ["Limbic", "Visual", "Somatomotor", "Default Mode", "Frontoparietal", "Dorsal Attention", "Ventral Attention"];
   const netAvg: Record<string, number> = Object.fromEntries(
     NETWORKS.map((nk) => [nk, avg(tl.map((p) => num(p.raw?.[nk]) ?? 0))]),
   );
+
+  // ── Scrubbable playhead — the video + timeline + all graphs share one
+  //    "current second". null = overview (show whole-video averages). ────────
+  const [cur, setCur] = useState<number | null>(null);
+  const [videoOk, setVideoOk] = useState(true);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  // Reset the playhead when a different scan is opened (same component reused).
+  useEffect(() => { setCur(null); setVideoOk(true); }, [scan.videoUrl]);
+
+  const lastSec = n > 0 ? n - 1 : 0;
+  const clampSec = (s: number): number => Math.max(0, Math.min(lastSec, Math.round(s)));
+  // Move the playhead AND the video to a given second (drag a graph → seek).
+  const seek = useCallback(
+    (s: number) => {
+      const sec = Math.max(0, Math.min(lastSec, Math.round(s)));
+      setCur(sec);
+      const v = videoRef.current;
+      if (v && Number.isFinite(v.duration)) v.currentTime = sec;
+    },
+    [lastSec],
+  );
+
+  // Brain reflects the current second while scrubbing; the whole-video average
+  // at rest. Per-second network z-scores live on timeline[i].raw.
+  const ci = cur ?? 0;
+  const brainAct =
+    cur != null && tl[cur]?.raw
+      ? Object.fromEntries(NETWORKS.map((nk) => [nk, num(tl[cur]?.raw?.[nk]) ?? 0]))
+      : netAvg;
 
   // Conversion-risk sub-bars from the manipulation per-second timeline (z → 0-100).
   const mt = m?.timeline ?? [];
@@ -217,11 +248,61 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
         </div>
       )}
 
+      {/* Video + scrubbable timeline — drives every graph below */}
+      {scan.videoUrl && videoOk && (
+        <Card className="!p-4">
+          <div className="grid gap-4 sm:grid-cols-[auto,1fr] sm:items-start">
+            {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
+            <video
+              ref={videoRef}
+              src={scan.videoUrl}
+              controls
+              playsInline
+              preload="metadata"
+              onError={() => setVideoOk(false)}
+              onTimeUpdate={(e) => setCur(clampSec(e.currentTarget.currentTime))}
+              className="mx-auto max-h-[360px] w-auto rounded-xl bg-black"
+            />
+            <div className="min-w-0">
+              <div className="flex items-center justify-between">
+                <Label>Scrub the timeline</Label>
+                <span className="text-xs tabular-nums text-[var(--glass-text-dim)]">
+                  {mmss(ci)}{n > 0 ? ` / ${mmss(lastSec)}` : ""}
+                </span>
+              </div>
+              <p className="mt-1 text-[11px] leading-snug text-[var(--glass-text-dim)]">
+                Play or drag — the brain map and the graphs below follow the exact moment you&apos;re on.
+              </p>
+              {n > 1 && (
+                <input
+                  type="range"
+                  min={0}
+                  max={lastSec}
+                  step={1}
+                  value={ci}
+                  onChange={(e) => seek(Number(e.target.value))}
+                  aria-label="Scrub video timeline"
+                  className="mt-3 w-full accent-emerald-400"
+                />
+              )}
+              {n > 0 && (
+                <div className="mt-4 grid grid-cols-2 gap-2.5">
+                  <Bar label="Attention" value={clamp(num(tl[ci]?.scores?.attention) ?? 0)} tone="good" />
+                  <Bar label="Reward pull" value={z01(num(mt[ci]?.reward) ?? 0)} tone="good" />
+                  <Bar label="Hesitation" value={z01(num(mt[ci]?.alarm) ?? 0)} tone="risk" />
+                  <Bar label="Mental effort" value={z01(num(mt[ci]?.effort) ?? 0)} tone="risk" />
+                </div>
+              )}
+            </div>
+          </div>
+        </Card>
+      )}
+
       {/* 3D brain (un-boxed — floats on the page) + headline readouts */}
       <div className="grid items-center gap-4 lg:grid-cols-2">
         <div>
           <Label>Brain-response map</Label>
-          <Brain3D activations={netAvg} height={300} />
+          <Brain3D activations={brainAct} height={300} />
         </div>
         <div className="grid grid-cols-2 content-start gap-3">
           <Readout label="Engagement" value={scan.engagementScore} />
@@ -353,10 +434,10 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
       )}
 
       {/* Activation per-second heatmap */}
-      {tl.length > 1 && <ActivationGrid tl={tl} mt={mt} />}
+      {tl.length > 1 && <ActivationGrid tl={tl} mt={mt} cur={cur} onScrub={seek} />}
 
       {/* Predicted attention */}
-      {tl.length > 1 && <AttentionLine tl={tl} moments={scan.moments ?? []} />}
+      {tl.length > 1 && <AttentionLine tl={tl} moments={scan.moments ?? []} cur={cur} onScrub={seek} />}
 
       {scan.summary && (
         <Card><p className="text-sm leading-relaxed text-[var(--glass-text-muted)]">{scan.summary}</p></Card>
@@ -387,7 +468,17 @@ function Readout({ label, value, suffix = "" }: { label: string; value: number |
 }
 
 // Per-second activation heatmap: rows = signals, cols = seconds.
-function ActivationGrid({ tl, mt }: { tl: TimelinePoint[]; mt: Manipulation["timeline"] }) {
+function ActivationGrid({
+  tl,
+  mt,
+  cur,
+  onScrub,
+}: {
+  tl: TimelinePoint[];
+  mt: Manipulation["timeline"];
+  cur: number | null;
+  onScrub?: (sec: number) => void;
+}) {
   const rows: { label: string; tone: "good" | "risk"; get: (i: number) => number }[] = [
     { label: "Visual Pull", tone: "good", get: (i) => z01(num(tl[i]?.raw_labeled?.Visual) ?? 0) },
     { label: "Voice Impact", tone: "good", get: (i) => z01(num(tl[i]?.raw_labeled?.Voice) ?? 0) },
@@ -405,30 +496,65 @@ function ActivationGrid({ tl, mt }: { tl: TimelinePoint[]; mt: Manipulation["tim
       ? `rgba(244,63,94,${0.12 + a * 0.8})`
       : `rgba(52,211,153,${0.1 + a * 0.85})`;
   };
+  const ci = cur != null ? Math.max(0, Math.min(n - 1, cur)) : null;
+  const frac = ci != null && n > 1 ? ci / (n - 1) : 0;
+  // Map a pointer x within the cells track (left of which is the 7.5rem label
+  // gutter) to a second, and seek there.
+  const seekFromPointer = (e: React.PointerEvent<HTMLDivElement>): void => {
+    const r = e.currentTarget.getBoundingClientRect();
+    onScrub?.(Math.round(((e.clientX - r.left) / r.width) * (n - 1)));
+  };
   return (
     <Card>
       <Label>Activation · per second</Label>
-      <div className="mt-3 space-y-1 overflow-x-auto">
-        {rows.map((r) => (
-          <div key={r.label} className="flex items-center gap-2">
-            <span className="w-28 shrink-0 text-[10px] text-[var(--glass-text-dim)]">{r.label}</span>
-            <div className="flex flex-1 gap-px">
-              {Array.from({ length: n }).map((_, i) => (
-                <div key={i} className="h-3.5 flex-1" style={{ background: cell(r.get(i), r.tone), borderRadius: 1, minWidth: 2 }} />
-              ))}
+      <div className="mt-3 overflow-x-auto">
+        <div className="relative space-y-1">
+          {rows.map((r) => (
+            <div key={r.label} className="flex items-center gap-2">
+              <span className="w-28 shrink-0 text-[10px] text-[var(--glass-text-dim)]">{r.label}</span>
+              <div className="flex flex-1 gap-px">
+                {Array.from({ length: n }).map((_, i) => (
+                  <div key={i} className="h-3.5 flex-1" style={{ background: cell(r.get(i), r.tone), borderRadius: 1, minWidth: 2, opacity: ci != null && i !== ci ? 0.55 : 1 }} />
+                ))}
+              </div>
             </div>
-          </div>
-        ))}
+          ))}
+          {/* Click/drag the cells to scrub (sits over the track, left of the label gutter is excluded). */}
+          {onScrub && n > 1 && (
+            <div
+              className="absolute inset-y-0 cursor-pointer"
+              style={{ left: "7.5rem", right: 0 }}
+              onPointerDown={seekFromPointer}
+              onPointerMove={(e) => { if (e.buttons === 1) seekFromPointer(e); }}
+            />
+          )}
+          {/* Playhead */}
+          {ci != null && n > 1 && (
+            <div className="pointer-events-none absolute inset-y-0" style={{ left: `calc(7.5rem + (100% - 7.5rem) * ${frac})` }}>
+              <div className="h-full w-px bg-[var(--foreground)]/80" style={{ boxShadow: "0 0 6px rgba(99,102,241,0.7)" }} />
+            </div>
+          )}
+        </div>
       </div>
       <div className="mt-2 flex items-center gap-3 text-[10px] text-[var(--glass-text-dim)]">
-        <span>0:00</span><span className="flex-1" /><span>{mmss(n - 1)}</span><span>each cell = 1s</span>
+        <span>0:00</span><span className="flex-1" />{ci != null && <span className="tabular-nums text-[var(--foreground)]">{mmss(ci)}</span>}<span>{mmss(n - 1)}</span><span>each cell = 1s</span>
       </div>
     </Card>
   );
 }
 
-// Predicted attention line with slip markers.
-function AttentionLine({ tl, moments }: { tl: TimelinePoint[]; moments: Moment[] }) {
+// Predicted attention line with slip markers + a scrubbable playhead.
+function AttentionLine({
+  tl,
+  moments,
+  cur,
+  onScrub,
+}: {
+  tl: TimelinePoint[];
+  moments: Moment[];
+  cur: number | null;
+  onScrub?: (sec: number) => void;
+}) {
   const pts = tl.map((p, i) => ({ x: i, y: clamp(num(p.scores?.attention) ?? 0) }));
   const W = 600, H = 120, pad = 6;
   const n = pts.length;
@@ -437,18 +563,41 @@ function AttentionLine({ tl, moments }: { tl: TimelinePoint[]; moments: Moment[]
   const path = pts.map((p, i) => `${i === 0 ? "M" : "L"}${sx(p.x).toFixed(1)} ${sy(p.y).toFixed(1)}`).join(" ");
   const hold = Math.round(avg(pts.map((p) => p.y)));
   const slips = moments.filter((mo) => mo.type === "attention_drop" && typeof mo.second === "number");
+  const ci = cur != null ? Math.max(0, Math.min(n - 1, cur)) : null;
+  const curY = ci != null ? pts[ci]?.y ?? 0 : null;
+  // Map a pointer x over the SVG to a second (the svg fills its box edge-to-edge).
+  const seekFromPointer = (e: React.PointerEvent<SVGSVGElement>): void => {
+    const r = e.currentTarget.getBoundingClientRect();
+    onScrub?.(Math.round(((e.clientX - r.left) / r.width) * (n - 1)));
+  };
   return (
     <Card>
       <div className="flex items-end justify-between">
         <Label>Predicted attention</Label>
-        <span className="text-2xl font-bold tabular-nums text-[var(--foreground)]">{hold}<span className="ml-1 text-[10px] font-normal text-[var(--glass-text-dim)]">attention hold</span></span>
+        {ci != null ? (
+          <span className="text-2xl font-bold tabular-nums text-[var(--foreground)]">{Math.round(curY ?? 0)}<span className="ml-1 text-[10px] font-normal text-[var(--glass-text-dim)]">at {mmss(ci)}</span></span>
+        ) : (
+          <span className="text-2xl font-bold tabular-nums text-[var(--foreground)]">{hold}<span className="ml-1 text-[10px] font-normal text-[var(--glass-text-dim)]">attention hold</span></span>
+        )}
       </div>
-      <svg viewBox={`0 0 ${W} ${H}`} className="mt-3 h-28 w-full" preserveAspectRatio="none">
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        className={`mt-3 h-28 w-full ${onScrub ? "cursor-pointer" : ""}`}
+        preserveAspectRatio="none"
+        onPointerDown={onScrub ? seekFromPointer : undefined}
+        onPointerMove={onScrub ? (e) => { if (e.buttons === 1) seekFromPointer(e); } : undefined}
+      >
         <line x1={pad} y1={sy(hold)} x2={W - pad} y2={sy(hold)} stroke="rgba(0,0,0,0.12)" strokeDasharray="3 4" />
         <path d={path} fill="none" stroke="#34d399" strokeWidth={2} strokeLinejoin="round" />
         {slips.map((mo, i) => (
           <line key={i} x1={sx(mo.second as number)} y1={pad} x2={sx(mo.second as number)} y2={H - pad} stroke="rgba(251,113,133,0.5)" strokeWidth={1} />
         ))}
+        {ci != null && (
+          <>
+            <line x1={sx(ci)} y1={pad} x2={sx(ci)} y2={H - pad} stroke="#6366f1" strokeWidth={1.5} />
+            <circle cx={sx(ci)} cy={sy(curY ?? 0)} r={3.5} fill="#6366f1" stroke="#fff" strokeWidth={1.5} />
+          </>
+        )}
       </svg>
       {slips.length > 0 && (
         <p className="mt-1 text-[11px] text-[var(--glass-text-dim)]">Attention likely slips at {slips.map((mo) => mmss(mo.second as number)).join(", ")}.</p>
