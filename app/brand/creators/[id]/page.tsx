@@ -120,7 +120,7 @@ function SectionHeader({
   title,
   iconColor = "text-blue-500 dark:text-blue-400",
 }: {
-  icon: React.ElementType;
+  icon: React.ComponentType<React.SVGProps<SVGSVGElement>>;
   title: string;
   iconColor?: string;
 }) {

@@ -10,7 +10,7 @@ import PortfolioListSection from "./portfolio-builder/PortfolioListSection";
 
 type Section = "overview" | "portfolios" | "brands" | "settings";
 
-const SECTIONS: { id: Section; label: string; icon: React.ElementType }[] = [
+const SECTIONS: { id: Section; label: string; icon: React.ComponentType<React.SVGProps<SVGSVGElement>> }[] = [
   { id: "overview", label: "Overview", icon: Activity },
   { id: "portfolios", label: "Portfolios", icon: LayoutGrid },
   { id: "brands", label: "Brand library", icon: ImageIcon },

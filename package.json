@@ -34,6 +34,8 @@
     "@paralleldrive/cuid2": "^3.3.0",
     "@playwright/browser-chromium": "^1.58.2",
     "@prisma/client": "^6.3.1",
+    "@react-three/drei": "^10.0.0",
+    "@react-three/fiber": "^9.1.0",
     "@remotion/cli": "^4.0.446",
     "@remotion/player": "^4.0.446",
     "@remotion/renderer": "^4.0.446",
@@ -70,6 +72,7 @@
     "sharp": "^0.34.5",
     "stripe": "^20.4.1",
     "tailwind-merge": "^3.5.0",
+    "three": "^0.171.0",
     "zod": "^3.24.1"
   },
   "devDependencies": {
@@ -85,6 +88,7 @@
     "@types/node-cron": "^3.0.11",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@types/three": "^0.171.0",
     "@vitest/coverage-v8": "^4.1.2",
     "autoprefixer": "^10.0.1",
     "eslint": "^9",

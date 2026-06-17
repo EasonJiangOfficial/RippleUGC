@@ -22,7 +22,13 @@ import {
   ArrowUpRight,
   ArrowDownRight,
 } from "lucide-react";
-import { BrainViz } from "./BrainViz";
+import dynamic from "next/dynamic";
+
+// r3f can't SSR — load the 3D brain client-only, with the SVG map as fallback.
+const Brain3D = dynamic(() => import("./Brain3D"), {
+  ssr: false,
+  loading: () => <div className="h-[280px] w-full animate-pulse rounded-2xl bg-white/[0.03]" />,
+});
 
 // ─── Data shapes (loose — the API omits fields per scan) ────────────────────
 
@@ -49,6 +55,7 @@ interface Manipulation {
 interface TimelinePoint {
   second?: number;
   scores?: Record<string, number | null | undefined>;
+  raw?: Record<string, number | null | undefined>; // 7 brain networks (z-scores)
   raw_labeled?: Record<string, number | null | undefined>;
 }
 interface Moment {
@@ -135,6 +142,12 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
   const m = scan.manipulation;
   const tl = scan.timeline ?? [];
 
+  // Per-network averages (z-scores) for the 3D brain heatmap.
+  const NETWORKS = ["Limbic", "Visual", "Somatomotor", "Default Mode", "Frontoparietal", "Dorsal Attention", "Ventral Attention"];
+  const netAvg: Record<string, number> = Object.fromEntries(
+    NETWORKS.map((nk) => [nk, avg(tl.map((p) => num(p.raw?.[nk]) ?? 0))]),
+  );
+
   // Conversion-risk sub-bars from the manipulation per-second timeline (z → 0-100).
   const mt = m?.timeline ?? [];
   const wanting = z01(avg(mt.map((p) => num(p.reward) ?? 0)));
@@ -176,12 +189,12 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
         </div>
       )}
 
-      {/* Brain + headline readouts */}
+      {/* 3D brain + headline readouts */}
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
           <Label>Brain-response map</Label>
           <div className="mt-3">
-            <BrainViz activations={{ attention: scan.engagementScore ?? undefined, purchase_intent: scan.buyIntentScore ?? undefined, manipulation: scan.persuasionScore ?? undefined }} />
+            <Brain3D activations={netAvg} height={280} />
           </div>
         </Card>
         <div className="grid grid-cols-2 content-start gap-3">

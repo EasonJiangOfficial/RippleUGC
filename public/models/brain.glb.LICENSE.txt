@@ -1,0 +1,3 @@
+brain.glb — 3D human brain model.
+Source: https://github.com/Justin0Brien/Brain (MIT License).
+Used in the AI Video Feedback brain visualization.

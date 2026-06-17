@@ -21,8 +21,14 @@ import {
   Loader2,
   AlertTriangle,
 } from "lucide-react";
-import { BrainViz } from "./BrainViz";
+import dynamic from "next/dynamic";
 import { ScanResults, type ScanResultsData } from "./ScanResults";
+
+// r3f can't SSR — the draggable 3D brain loads client-only.
+const Brain3D = dynamic(() => import("./Brain3D"), {
+  ssr: false,
+  loading: () => <div className="h-[340px] w-full animate-pulse rounded-2xl bg-white/[0.03]" />,
+});
 
 type Tab = "posts" | "link" | "upload";
 type Phase = "input" | "submitting" | "scanning" | "done" | "error";
@@ -187,7 +193,7 @@ function Feedback() {
       <AnimatePresence mode="wait">
         {phase === "input" && (
           <motion.div key="input" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
-            <div className="mb-6"><BrainViz size="hero" /></div>
+            <div className="mb-6"><Brain3D idle height={340} /></div>
             <InputPanel
               tab={tab} setTab={setTab}
               linkUrl={linkUrl} setLinkUrl={setLinkUrl}

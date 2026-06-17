@@ -253,7 +253,7 @@ export function StatCard({
 }: {
   label: string;
   value: number | string;
-  icon: React.ElementType;
+  icon: React.ComponentType<React.SVGProps<SVGSVGElement>>;
   color?: StatCardColor;
   suffix?: string;
 }) {
