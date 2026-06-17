@@ -106,7 +106,12 @@ export async function createBrandFundingSetupIntent(
       us_bank_account: {
         verification_method: "instant",
         financial_connections: {
-          permissions: ["payment_method", "balances", "ownership"],
+          // Only `payment_method` is needed to collect + instantly verify the
+          // bank for ACH debits. `balances`/`ownership` require a separate
+          // Stripe Financial Connections product registration we have not filed
+          // (Stripe rejects the SetupIntent otherwise), and we consume neither
+          // data set — we only store last4 / holder type / the ACH mandate.
+          permissions: ["payment_method"],
         },
       },
     },
