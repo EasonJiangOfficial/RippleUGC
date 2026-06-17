@@ -260,7 +260,7 @@ export default function AdminCostsTab() {
             onClick={() => setAdding((v) => !v)}
             className="flex items-center gap-1.5 text-xs font-medium text-blue-400 hover:text-blue-300 transition-colors"
           >
-            <Plus className="w-3.5 h-3.5" /> Add expense
+            <Plus className="w-3.5 h-3.5" /> Add line (expense or revenue)
           </button>
           <button
             type="button"
@@ -279,7 +279,7 @@ export default function AdminCostsTab() {
                 type="text"
                 value={addForm.name}
                 onChange={(e) => setAddForm({ ...addForm, name: e.target.value })}
-                placeholder="Expense name (e.g. Domain, Contractor)"
+                placeholder="Name (e.g. Domain, Contractor, Sponsor deal)"
                 className="sm:col-span-2 w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed placeholder:text-themed/30 focus:outline-none focus:ring-2 focus:ring-blue-600/50"
               />
               <input
@@ -296,10 +296,11 @@ export default function AdminCostsTab() {
                 onChange={(e) => setAddForm({ ...addForm, category: e.target.value })}
                 className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
               >
-                <option value="api">API</option>
-                <option value="hosting">Hosting</option>
-                <option value="storage">Storage</option>
-                <option value="email">Email</option>
+                <option value="api">Expense · API</option>
+                <option value="hosting">Expense · Hosting</option>
+                <option value="storage">Expense · Storage</option>
+                <option value="email">Expense · Email</option>
+                <option value="revenue">Revenue</option>
               </select>
             </div>
             <div className="flex items-center gap-2 pt-2">
