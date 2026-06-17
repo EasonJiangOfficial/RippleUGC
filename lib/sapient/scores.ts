@@ -22,9 +22,15 @@ import type { SapientFeatures } from "./features";
 
 export interface ViewOutlook {
   tier: ViewOutlookTier;
-  /** Predicted log2(performance multiple) — internal; never shown precisely. */
+  /**
+   * Boundary softening (Codex review): when the prediction is within ±0.1 of a
+   * tier edge, the UI shows "Around, leaning below/above" instead of hard-
+   * flipping on single-scan noise. Null when comfortably inside a tier.
+   */
+  leaning: "below" | "above" | null;
+  /** Predicted log2(performance multiple) — INTERNAL/audit only; never shown. */
   logMultiple: number;
-  /** Typical actual multiple for this tier (for honest phrasing). */
+  /** Typical actual multiple for this tier (internal — never surface 2^pred). */
   typicalMultiple: number;
   calibrationVersion: string;
 }
@@ -32,10 +38,15 @@ export interface ViewOutlook {
 const clamp = (x: number, lo: number, hi: number) =>
   Math.max(lo, Math.min(hi, x));
 
+/** ± window around a tier edge that triggers the "leaning" soft label. */
+const LEAN_WINDOW = 0.1;
+
 /**
  * Predict the coarse 3-tier view outlook from the extracted features using the
  * fitted ridge model: standardize each kept feature, dot with weights, add the
- * intercept → log2(multiple), then bucket into the 3 tiers.
+ * intercept → log2(multiple), then bucket into the 3 tiers. The continuous
+ * value is INTERNAL — we never surface 2^pred (the precise band failed the
+ * honesty gate); only the tier (+ a soft "leaning" near edges) is shown.
  */
 export function predictViewOutlook(
   features: SapientFeatures,
@@ -56,8 +67,16 @@ export function predictViewOutlook(
         ? "around"
         : "above";
 
+  // Soften near edges so noise doesn't flip the label.
+  let leaning: "below" | "above" | null = null;
+  if (tier === "around") {
+    if (acc - model.tierEdges.under <= LEAN_WINDOW) leaning = "below";
+    else if (model.tierEdges.above - acc <= LEAN_WINDOW) leaning = "above";
+  }
+
   return {
     tier,
+    leaning,
     logMultiple: acc,
     typicalMultiple: TIER_TYPICAL_MULTIPLE[tier],
     calibrationVersion: model.version,
@@ -70,19 +89,17 @@ export function predictViewOutlook(
 // responds vs Sapient's corpus. `pct_<lens>` is the mean benchmark percentile.
 
 export interface BrainScores {
-  /** Attention percentile, blended toward emotional pull. */
+  /** Attention percentile, blended toward emotional pull (descriptive). */
   engagement: number;
-  /** Purchase-intent percentile. */
+  /** Purchase-intent benchmark percentile (descriptive). */
   buyIntent: number;
-  /** Purchase intent discounted when manipulation runs hot (coercive feel). */
-  conversion: number;
   /**
-   * A "virality feel" readout (0–100) derived from the SAME standardized model
-   * signal as the outlook, squashed to a percentile-like score. The headline
-   * performance claim is the OUTLOOK tier; this is its continuous companion for
-   * the score card, not an independent prediction.
+   * Persuasion intensity — manipulation benchmark percentile (descriptive
+   * CONTEXT, not a penalty). Per the backtest, manipulation correlates
+   * POSITIVELY with views (+0.205), so we surface it as a "persuasion is doing
+   * work" cue, never as a conversion discount (Codex review).
    */
-  viralityFeel: number;
+  persuasion: number;
 }
 
 function pct(features: SapientFeatures, lens: string): number {
@@ -90,10 +107,12 @@ function pct(features: SapientFeatures, lens: string): number {
   return typeof v === "number" && Number.isFinite(v) ? clamp(v, 0, 100) : 50;
 }
 
-export function brainScores(
-  features: SapientFeatures,
-  outlook: ViewOutlook,
-): BrainScores {
+/**
+ * Descriptive brain-response readouts (benchmark percentiles, 0–100). NONE are
+ * performance predictions — lens averages carried ~no view signal in the
+ * backtest (|rho| < 0.10). The ONLY performance claim is the view outlook tier.
+ */
+export function brainScores(features: SapientFeatures): BrainScores {
   const attention = pct(features, "attention");
   const emotion = pct(features, "emotion");
   const purchase = pct(features, "purchase_intent");
@@ -102,21 +121,9 @@ export function brainScores(
   // Engagement: attention-led, lifted by emotional pull (70/30).
   const engagement = clamp(0.7 * attention + 0.3 * emotion, 0, 100);
 
-  // Conversion: buy-intent, discounted as manipulation climbs above neutral
-  // (coercive-feeling content erodes trust → conversion). At manipulation=100
-  // the discount is ~30%.
-  const manipPenalty = clamp((manipulation - 50) / 50, 0, 1) * 0.3;
-  const conversion = clamp(purchase * (1 - manipPenalty), 0, 100);
-
-  // Virality feel: squash the model's log2-multiple through a logistic so 0×
-  // (logMult 0) ≈ 50 and ±2 log units span most of the range. Companion to the
-  // tier, NOT an extra prediction.
-  const viralityFeel = clamp(100 / (1 + Math.exp(-outlook.logMultiple)), 0, 100);
-
   return {
     engagement: Math.round(engagement),
     buyIntent: Math.round(purchase),
-    conversion: Math.round(conversion),
-    viralityFeel: Math.round(viralityFeel),
+    persuasion: Math.round(manipulation),
   };
 }

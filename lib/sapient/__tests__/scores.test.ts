@@ -1,9 +1,5 @@
 import { describe, it, expect } from "vitest";
-import {
-  predictViewOutlook,
-  brainScores,
-  type ViewOutlook,
-} from "@/lib/sapient/scores";
+import { predictViewOutlook, brainScores } from "@/lib/sapient/scores";
 import {
   VIEW_OUTLOOK_MODEL,
   type CalibrationModel,
@@ -40,6 +36,17 @@ describe("predictViewOutlook — tier boundaries", () => {
     expect(predictViewOutlook({ f: 3 }, synthetic).tier).toBe("above");
   });
 
+  it("flags 'leaning' only within ±0.1 of a tier edge", () => {
+    // just inside the under-edge (−0.415 + 0.05) → around, leaning below
+    expect(predictViewOutlook({ f: -0.37 }, synthetic).leaning).toBe("below");
+    // just inside the above-edge (1.0 − 0.05) → around, leaning above
+    expect(predictViewOutlook({ f: 0.95 }, synthetic).leaning).toBe("above");
+    // comfortably mid-tier → no lean
+    expect(predictViewOutlook({ f: 0.3 }, synthetic).leaning).toBeNull();
+    // a hard 'under' tier never leans
+    expect(predictViewOutlook({ f: -2 }, synthetic).leaning).toBeNull();
+  });
+
   it("standardizes before applying the weight", () => {
     const m: CalibrationModel = { ...synthetic, mu: [10], sd: [2] };
     // (14-10)/2 = 2 → logMult 2 → above
@@ -69,46 +76,29 @@ describe("predictViewOutlook — real fitted model", () => {
   });
 });
 
-describe("brainScores — descriptive readouts", () => {
-  const outlook = (logMultiple: number): ViewOutlook => ({
-    tier: "around",
-    logMultiple,
-    typicalMultiple: 1.4,
-    calibrationVersion: "test",
-  });
-
+describe("brainScores — descriptive readouts (never predictions)", () => {
   it("blends attention + emotion for engagement (70/30)", () => {
-    const s = brainScores(
-      { pct_attention: 80, pct_emotion: 60, pct_purchase_intent: 70, pct_manipulation: 50 },
-      outlook(0),
-    );
+    const s = brainScores({
+      pct_attention: 80,
+      pct_emotion: 60,
+      pct_purchase_intent: 70,
+      pct_manipulation: 40,
+    });
     expect(s.engagement).toBe(74); // 0.7*80 + 0.3*60
     expect(s.buyIntent).toBe(70);
   });
 
-  it("discounts conversion as manipulation runs hot", () => {
-    const neutral = brainScores(
-      { pct_purchase_intent: 70, pct_manipulation: 50 },
-      outlook(0),
-    );
-    expect(neutral.conversion).toBe(70); // no penalty at neutral
-
-    const coercive = brainScores(
-      { pct_purchase_intent: 70, pct_manipulation: 100 },
-      outlook(0),
-    );
-    expect(coercive.conversion).toBe(49); // 70 * (1 - 0.3)
-  });
-
-  it("maps the model's logMultiple to a 0-100 virality feel via logistic", () => {
-    expect(brainScores({}, outlook(0)).viralityFeel).toBe(50); // logistic(0)
-    expect(brainScores({}, outlook(10)).viralityFeel).toBe(100);
-    expect(brainScores({}, outlook(-10)).viralityFeel).toBe(0);
+  it("surfaces persuasion as descriptive context, NOT a conversion penalty", () => {
+    // manipulation correlates positively with views (+0.205); we never discount.
+    const s = brainScores({ pct_purchase_intent: 70, pct_manipulation: 90 });
+    expect(s.persuasion).toBe(90); // raw percentile, no discounting
+    expect(s.buyIntent).toBe(70); // unaffected by manipulation
   });
 
   it("defaults missing lenses to the neutral midpoint (50)", () => {
-    const s = brainScores({}, outlook(0));
+    const s = brainScores({});
     expect(s.buyIntent).toBe(50);
     expect(s.engagement).toBe(50);
+    expect(s.persuasion).toBe(50);
   });
 });
