@@ -91,6 +91,30 @@ describe("brand funding source routes", () => {
     expect(mockCreateSetupIntent).toHaveBeenCalledWith("brand-1");
   });
 
+  it("returns Stripe setup errors as JSON instead of an opaque 500", async () => {
+    const { setup } = await loadRoutes(true);
+    const errorSpy = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    mockCreateSetupIntent.mockRejectedValue(
+      new Error("The payment method us_bank_account is not activated"),
+    );
+
+    const res = await setup.POST();
+    const json = await res.json();
+
+    expect(res.status).toBe(400);
+    expect(json).toEqual({
+      error: "The payment method us_bank_account is not activated",
+    });
+    expect(errorSpy).toHaveBeenCalledWith(
+      "[connect-funding] setup-intent create failed:",
+      expect.any(Error),
+    );
+
+    errorSpy.mockRestore();
+  });
+
   it("confirms and stores the funding source with mandate IP evidence", async () => {
     const { confirm } = await loadRoutes(true);
     mockConfirmSetupIntent.mockResolvedValue({
