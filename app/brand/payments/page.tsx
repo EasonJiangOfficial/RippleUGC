@@ -43,6 +43,7 @@ import { BrandFundingSection } from "@/components/brand/BrandFundingSection";
 import { PaymentsCreatorRoster } from "@/components/brand/PaymentsCreatorRoster";
 import { AddPaymentModal } from "@/components/brand/AddPaymentModal";
 import { CycleFundsCheck } from "@/components/brand/CycleFundsCheck";
+import { DaysOfMonthPicker } from "@/components/brand/DaysOfMonthPicker";
 
 // Weekday labels indexed by the JS getUTCDay convention (0=Sunday). The
 // anchor selectors list Monday first because cycles default to Monday starts.
@@ -126,8 +127,10 @@ interface CampaignOption {
   id: string;
   name: string;
   color: string;
-  /** WEEKLY | BIWEEKLY | MONTHLY when auto pay cycles are on, else null. */
+  /** WEEKLY | BIWEEKLY | MONTHLY | DAYS_OF_MONTH when auto cycles are on, else null. */
   payCycleFrequency?: string | null;
+  payCycleAnchorDay?: number | null;
+  payCycleAnchorDays?: number[] | null;
   /**
    * True for the brand's own program campaign (userId === brandId). Creator
    * copies inherit payCycleFrequency for display, but auto cycles only mint
@@ -147,7 +150,12 @@ interface CpmTier {
   ratePerUnit: number;
 }
 
-type PayCycleFrequency = "NONE" | "WEEKLY" | "BIWEEKLY" | "MONTHLY";
+type PayCycleFrequency =
+  | "NONE"
+  | "WEEKLY"
+  | "BIWEEKLY"
+  | "MONTHLY"
+  | "DAYS_OF_MONTH";
 type ViewBonusMode = "REPLACE" | "ADD";
 type CpmMode = "ADD" | "REPLACE";
 /** The (at most ONE) bonus lane on top of base pay: view bonuses XOR CPM. */
@@ -174,9 +182,11 @@ interface PaymentSettings {
   payCycleFrequency: PayCycleFrequency;
   // Auto-cycle anchors. null = never configured (legacy rolling cycles).
   // MONTHLY uses the day-of-month (1-28); WEEKLY/BIWEEKLY use the weekday
-  // (getUTCDay 0-6). Saving the settings persists the displayed default.
+  // (getUTCDay 0-6); DAYS_OF_MONTH uses payCycleAnchorDays (1-31, e.g.
+  // [10,20,30]). Saving the settings persists the displayed default.
   payCycleAnchorDay: number | null;
   payCycleAnchorWeekday: number | null;
+  payCycleAnchorDays: number[];
 }
 
 type ActiveTab = "cycles" | "payments";
@@ -297,6 +307,7 @@ export default function BrandCreatorPaymentsPage() {
     payCycleFrequency: "NONE",
     payCycleAnchorDay: null,
     payCycleAnchorWeekday: null,
+    payCycleAnchorDays: [],
   });
   const [settingsLoading, setSettingsLoading] = useState(true);
   const [savingSettings, setSavingSettings] = useState(false);
@@ -374,6 +385,9 @@ export default function BrandCreatorPaymentsPage() {
         payCycleFrequency: (data.payCycleFrequency ?? "NONE") as PayCycleFrequency,
         payCycleAnchorDay: data.payCycleAnchorDay ?? null,
         payCycleAnchorWeekday: data.payCycleAnchorWeekday ?? null,
+        payCycleAnchorDays: Array.isArray(data.payCycleAnchorDays)
+          ? [...data.payCycleAnchorDays].sort((a: number, b: number) => a - b)
+          : [],
       });
       // Seed the bonus-type choice from what's actually active.
       const bonusesActive = loadedBonuses.length > 0;
@@ -480,6 +494,14 @@ export default function BrandCreatorPaymentsPage() {
   };
 
   const savePaymentSettings = async () => {
+    // "Specific days" needs at least one pay day before saving.
+    if (
+      paymentSettings.payCycleFrequency === "DAYS_OF_MONTH" &&
+      paymentSettings.payCycleAnchorDays.length === 0
+    ) {
+      toast.error("Pick at least one pay day of the month");
+      return;
+    }
     // One bonus type per campaign: a legacy both-active deal must pick a
     // lane before saving (the API rejects a payload activating both).
     if (bonusType === "BOTH") {
@@ -525,6 +547,11 @@ export default function BrandCreatorPaymentsPage() {
           paymentSettings.payCycleFrequency === "BIWEEKLY"
             ? (paymentSettings.payCycleAnchorWeekday ?? 1)
             : paymentSettings.payCycleAnchorWeekday,
+        // DAYS_OF_MONTH pay days — only sent for that cadence (server sanitizes).
+        payCycleAnchorDays:
+          paymentSettings.payCycleFrequency === "DAYS_OF_MONTH"
+            ? paymentSettings.payCycleAnchorDays
+            : undefined,
       };
       const res = await fetch("/api/brand/campaign", {
         method: "PATCH",
@@ -871,8 +898,17 @@ export default function BrandCreatorPaymentsPage() {
                     <option value="WEEKLY">Weekly</option>
                     <option value="BIWEEKLY">Bi-weekly</option>
                     <option value="MONTHLY">Monthly</option>
+                    <option value="DAYS_OF_MONTH">Specific days</option>
                   </select>
                 </div>
+                {paymentSettings.payCycleFrequency === "DAYS_OF_MONTH" && (
+                  <DaysOfMonthPicker
+                    value={paymentSettings.payCycleAnchorDays}
+                    onChange={(days) =>
+                      updateSettingsField("payCycleAnchorDays", days)
+                    }
+                  />
+                )}
                 {paymentSettings.payCycleFrequency === "MONTHLY" && (
                   <div>
                     <label className="block text-sm font-medium text-themed-muted mb-1.5">
