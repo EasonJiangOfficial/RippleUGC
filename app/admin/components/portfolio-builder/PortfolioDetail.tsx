@@ -5,11 +5,13 @@ import {
   ArrowLeft,
   ExternalLink,
   Loader2,
+  Pencil,
   RefreshCw,
   Sparkles,
 } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { LiveLogStream } from "@/components/portfolio/LiveLogStream";
+import PortfolioEditForm from "./PortfolioEditForm";
 import type { PfPortfolioDetail, PfJob } from "./types";
 
 /** Portfolio detail view — brief, status, live URL, revision history,
@@ -26,6 +28,7 @@ export default function PortfolioDetail({
   const [feedback, setFeedback] = useState("");
   const [regenerating, setRegenerating] = useState(false);
   const [regenMsg, setRegenMsg] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -96,17 +99,47 @@ export default function PortfolioDetail({
     );
   }
 
+  // Full-settings editor: same multi-step builder the creator uses, in admin
+  // (unlimited) mode. On save it returns here and reloads to show GENERATING.
+  if (editing) {
+    return (
+      <PortfolioEditForm
+        portfolioId={portfolioId}
+        onCancel={() => setEditing(false)}
+        onSaved={() => {
+          setEditing(false);
+          void load();
+        }}
+      />
+    );
+  }
+
+  const busy = data.status === "GENERATING" || data.status === "PENDING";
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <BackBtn onBack={onBack} />
-        <button
-          type="button"
-          onClick={load}
-          className="flex items-center gap-1.5 rounded-lg border border-themed px-3 py-1.5 text-sm text-themed-muted hover:text-themed"
-        >
-          <RefreshCw className="h-4 w-4" /> Refresh
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setEditing(true)}
+            disabled={busy}
+            title={
+              busy ? "Wait for the current generation to finish" : undefined
+            }
+            className="flex items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-1.5 text-sm font-semibold text-white hover:bg-blue-600 disabled:opacity-50"
+          >
+            <Pencil className="h-4 w-4" /> Edit full settings
+          </button>
+          <button
+            type="button"
+            onClick={load}
+            className="flex items-center gap-1.5 rounded-lg border border-themed px-3 py-1.5 text-sm text-themed-muted hover:text-themed"
+          >
+            <RefreshCw className="h-4 w-4" /> Refresh
+          </button>
+        </div>
       </div>
 
       {/* Header */}

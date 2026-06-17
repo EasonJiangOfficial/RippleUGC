@@ -112,13 +112,22 @@ function validateStep(
 /**
  * Edit-mode context. When present, the stepper edits an EXISTING portfolio:
  * it seeds from the saved brief (no localStorage), and "Save & Regenerate"
- * PUTs the brief to `/api/portfolio/[id]/brief` (authorized by the manage
- * token) instead of creating a new one.
+ * PUTs the brief instead of creating a new one. Two flavours:
+ *
+ *   - Creator self-serve (`token` set): PUTs to `/api/portfolio/[id]/brief`,
+ *     authorized by the manage magic-link token; respects the soft regen cap.
+ *   - Admin (`admin: true`): PUTs to the admin route, authorized by the admin
+ *     session (no token), regen UNLIMITED. `onSaved` returns to the detail view.
  */
 export interface FormStepperEditContext {
   portfolioId: string;
-  token: string;
   initialDraft: PortfolioDraft;
+  /** Creator self-serve: magic-link token authorizes the PUT. */
+  token?: string;
+  /** Admin edit: authorized by admin session (no token), unlimited regen. */
+  admin?: boolean;
+  /** Called after a successful save; admin uses it to return to the detail view. */
+  onSaved?: () => void;
 }
 
 interface FormStepperProps {
@@ -198,14 +207,16 @@ export function FormStepper({ edit }: FormStepperProps = {}) {
       if (editMode) {
         // EDIT: save the brief + regenerate. email/subdomain are pinned to the
         // existing portfolio server-side, so any client value is overridden.
-        const res = await fetch(
-          `/api/portfolio/${edit.portfolioId}/brief?token=${encodeURIComponent(edit.token)}`,
-          {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ brief: parsed.data }),
-          },
-        );
+        // Admin edits hit the admin route (session-auth, no token, unlimited);
+        // creator edits hit the magic-link route (token-auth, soft cap).
+        const url = edit.admin
+          ? `/api/admin/portfolio-builder/portfolios/${edit.portfolioId}/brief`
+          : `/api/portfolio/${edit.portfolioId}/brief?token=${encodeURIComponent(edit.token ?? "")}`;
+        const res = await fetch(url, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ brief: parsed.data }),
+        });
         const data = (await res.json().catch(() => ({}))) as {
           saved?: boolean;
           needsApproval?: boolean;
@@ -216,11 +227,16 @@ export function FormStepper({ edit }: FormStepperProps = {}) {
           setSubmitError(data.error ?? "Could not save. Please try again.");
           return;
         }
-        // Back to the status page (with the same token) to watch the rebuild,
-        // or to see the "team will review" note when over the regen cap.
-        router.push(
-          `/portfolio-maker/status?token=${encodeURIComponent(edit.token)}`,
-        );
+        // Admin: hand control back to the caller (return to the detail view).
+        // Creator: back to the status page (with the same token) to watch the
+        // rebuild, or to see the "team will review" note when over the cap.
+        if (edit.onSaved) {
+          edit.onSaved();
+        } else {
+          router.push(
+            `/portfolio-maker/status?token=${encodeURIComponent(edit.token ?? "")}`,
+          );
+        }
         return;
       }
 

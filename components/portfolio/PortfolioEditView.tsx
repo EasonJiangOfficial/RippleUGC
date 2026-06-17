@@ -101,7 +101,7 @@ export function PortfolioEditView({
     <div>
       <div className="mx-auto max-w-xl px-6 pt-8">
         <Link
-          href={`/portfolio-maker/status?token=${encodeURIComponent(edit.token)}`}
+          href={`/portfolio-maker/status?token=${encodeURIComponent(edit.token ?? "")}`}
           className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--glass-text-muted)] hover:text-[var(--foreground)]"
         >
           <ArrowLeft className="h-4 w-4" /> Back to your portfolio
