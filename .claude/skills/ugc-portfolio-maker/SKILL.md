@@ -81,9 +81,18 @@ non-zero exit or empty `dist/` fails the job).
    `LIVE_EXAMPLE` on disk must appear on the page. NEVER curate the work down to
    a "best few", cap the count, or sample — if there are many, use a denser
    grid / more columns / a horizontal scroller, but show ALL of them.**
-4. **Fully responsive.** No horizontal overflow; no element wider than the
-   viewport on mobile (verify a 375px-wide pass). Multi-image surfaces are
-   grids, not full-width stacks.
+4. **Fully responsive — and never a giant vertical stack.** No horizontal
+   overflow; no element wider than the viewport on mobile (verify a 375px-wide
+   pass). Multi-image/clip surfaces are **multi-column GRIDS, never full-width
+   single-column stacks.** This matters most for **portrait (9:16) clips and
+   screenshots**: a 9:16 tile at full container width is ~2500px tall, so
+   stacking five of them makes an absurd ~20,000px page. Cap every media tile
+   (e.g. `max-width: ~300px` / a 3–4-col desktop grid, 2-col tablet, 2-col
+   mobile) so the work gallery stays scannable — the whole page should be a
+   handful of screens, not twenty. The bold look comes from the theme + type +
+   composition, NOT from blowing one image up to full width. (`ExampleUGC.astro`
+   already bakes this capped-grid behaviour in; if you hand-build a gallery,
+   match it.)
 5. **Self-hosted `<video>` only.** Video appears ONLY as a self-hosted
    `<video controls preload="metadata">` playing an `EXAMPLE_VIDEO` (or
    `LIVE_EXAMPLE` thumbnail) asset from the bundle. NEVER an `<iframe>` /
@@ -238,8 +247,10 @@ specific changes to a previously generated site.
       with its tile (caption under the clip/image).
 - [ ] Video appears ONLY as self-hosted `<video>` — no TikTok/IG/YT `<iframe>`
       or remote social video URL anywhere.
-- [ ] Multi-image sections render as grids; nothing exceeds the viewport
-      width; a 375px-wide pass shows no horizontal scroll.
+- [ ] Multi-image/clip sections render as capped multi-column grids (tiles
+      ~≤300px wide, NOT full container width); a 375px-wide pass shows no
+      horizontal scroll; the whole page is a handful of screens, not a giant
+      vertical stack of full-width portrait tiles.
 - [ ] `BrandBreakdown` fed `deriveBrandBreakdown(...)` output; self-hides when
       no real brand rows — no invented stats.
 - [ ] When `brief.liveExamples` is present: live tiles first (each with
