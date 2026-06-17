@@ -18,7 +18,7 @@ import {
   Minus,
   Lightbulb,
   ChevronDown,
-  ShieldAlert,
+  Zap,
   ArrowUpRight,
   ArrowDownRight,
 } from "lucide-react";
@@ -91,6 +91,34 @@ const num = (v: unknown): number | null =>
 const avg = (xs: number[]): number => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
 const mmss = (s: number): string => `${Math.floor(s / 60)}:${String(Math.round(s) % 60).padStart(2, "0")}`;
 
+/** A 0–100 score → a creator-facing band (higher is always better here). */
+function scoreBand(v: number | null): { word: string; color: string } {
+  if (v == null) return { word: "—", color: "#9ca3af" };
+  if (v >= 70) return { word: "strong", color: "#34d399" };
+  if (v >= 45) return { word: "solid", color: "#fbbf24" };
+  return { word: "needs work", color: "#fb7185" };
+}
+
+/** Plain-language meaning + the lever to pull, per headline metric. */
+const METRIC_COPY: Record<string, { strong: string; weak: string }> = {
+  Engagement: {
+    strong: "Your hook + pacing hold attention.",
+    weak: "Attention slips — tighten the first 3s and cut the dead spots flagged below.",
+  },
+  "Buy intent": {
+    strong: "Viewers want what you're showing.",
+    weak: "Desire is soft — make the benefit/offer land harder and sooner.",
+  },
+  Persuasion: {
+    strong: "Your content actually moves people to act — exactly what converts.",
+    weak: "Low pull — add proof, a sharper reason-why, and a clear CTA.",
+  },
+  Overall: {
+    strong: "A high-performing, conversion-ready video.",
+    weak: "Mixed signals — start with the top fix below.",
+  },
+};
+
 const OUTLOOK = {
   above: { label: "Above your usual range", Icon: TrendingUp, color: "#34d399" },
   around: { label: "Around your usual range", Icon: Minus, color: "#fbbf24" },
@@ -157,6 +185,8 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
   // Breakdown bars from raw_labeled (z) + lens scores (already 0-100).
   const rl = (k: string): number => z01(avg(tl.map((p) => num(p.raw_labeled?.[k]) ?? 0)));
   const ls = (k: string): number => avg(tl.map((p) => num(p.scores?.[k]) ?? 0));
+  // All-positive strengths (higher = better). Friction (effort/hesitation) is
+  // shown constructively in the Conversion-readiness card instead.
   const breakdown: { label: string; value: number; tone: "good" | "risk" }[] = [
     { label: "Visual Pull", value: rl("Visual"), tone: "good" },
     { label: "Voice Impact", value: rl("Voice"), tone: "good" },
@@ -164,8 +194,6 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
     { label: "Emotional Hit", value: rl("Emotional"), tone: "good" },
     { label: "Memorability", value: rl("Memory"), tone: "good" },
     { label: "Buy Signal", value: ls("purchase_intent"), tone: "good" },
-    { label: "Hesitation / Risk", value: hesitation, tone: "risk" },
-    { label: "Mental Effort", value: effort, tone: "risk" },
   ];
 
   return (
@@ -227,36 +255,53 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
       {/* Manipulation & Sovereignty + Conversion-risk */}
       {m && (
         <div className="grid gap-4 lg:grid-cols-2">
+          {/* Persuasion power — the SAME data Sapient frames as "manipulation",
+              but for a UGC creator a video that captures attention + drives
+              reward IS the goal, so it reads as a positive strength. */}
           <Card>
             <div className="flex items-center justify-between">
-              <Label>Manipulation &amp; sovereignty</Label>
-              {m.threat?.label && (
-                <span className="flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold" style={{ color: m.threat.color ?? "#fb7185", background: `${m.threat.color ?? "#fb7185"}1f` }}>
-                  <ShieldAlert className="h-3 w-3" /> {m.threat.label}
-                </span>
-              )}
+              <Label>Persuasion power</Label>
+              {(() => {
+                const strength = clamp(100 - (num(m.sovereignty) ?? 50));
+                const badge = strength >= 67 ? "Highly persuasive" : strength >= 40 ? "Persuasive" : "Gentle pull";
+                const col = strength >= 67 ? "#34d399" : strength >= 40 ? "#fbbf24" : "#9ca3af";
+                return (
+                  <span className="flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold" style={{ color: col, background: `${col}1f` }}>
+                    <Zap className="h-3 w-3" /> {badge}
+                  </span>
+                );
+              })()}
             </div>
             {typeof m.sovereignty === "number" && (
               <p className="mt-2 text-xs text-white/50">
-                Cognitive sovereignty <span className="font-semibold text-white/80">{Math.round(m.sovereignty)}</span>/100
-                {m.quadrant?.label ? ` · ${m.quadrant.label}` : ""}
+                Persuasion strength <span className="font-semibold text-white/80">{Math.round(clamp(100 - m.sovereignty))}</span>/100 — how strongly the video pulls a viewer toward acting.
               </p>
             )}
             <div className="mt-3 space-y-2.5">
               {(m.circuits ?? []).map((c, i) => {
                 const v = num(c.value) ?? 0;
                 const up = c.direction === "up";
+                const key = (c.key ?? "").toLowerCase();
+                // Persuasion-positive: reward/personal-relevance UP, or
+                // skepticism/alarm DOWN. That's the content doing its job.
+                const positive = (key === "reward" || key === "selfref") ? up : !up;
+                const note = key === "reward" ? "reward is firing"
+                  : key === "selfref" ? "feels personal"
+                  : key === "evaluation" ? "skepticism lowered"
+                  : key === "alarm" ? "no resistance"
+                  : (c.reading ?? "");
+                const col = positive ? "#34d399" : "#fbbf24";
                 return (
                   <div key={i}>
                     <div className="mb-1 flex items-center justify-between text-xs">
                       <span className="flex items-center gap-1 text-white/70">
-                        {up ? <ArrowUpRight className="h-3 w-3 text-rose-300" /> : <ArrowDownRight className="h-3 w-3 text-emerald-300" />}
+                        {positive ? <ArrowUpRight className="h-3 w-3" style={{ color: col }} /> : <ArrowDownRight className="h-3 w-3" style={{ color: col }} />}
                         {c.label}
                       </span>
-                      <span className="text-white/40">{c.reading}</span>
+                      <span style={{ color: col }}>{note}</span>
                     </div>
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
-                      <motion.div className="h-full rounded-full" style={{ background: up ? "#fb7185" : "#34d399" }} initial={{ width: 0 }} animate={{ width: `${z01(v)}%` }} transition={{ duration: 0.6 }} />
+                      <motion.div className="h-full rounded-full" style={{ background: col }} initial={{ width: 0 }} animate={{ width: `${z01(Math.abs(v) + 0.3)}%` }} transition={{ duration: 0.6 }} />
                     </div>
                   </div>
                 );
@@ -265,22 +310,32 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
             <Why text={m.quadrant?.how} />
           </Card>
 
+          {/* Conversion readiness — flip "conversion-risk" (friction) into the
+              positive: high reward + low effort + low hesitation = ready to act. */}
           <Card>
-            <Label>Conversion-risk</Label>
-            <div className="mt-1 flex items-end gap-2">
-              <span className="text-3xl font-bold" style={{ color: m.threat?.color ?? "#fbbf24" }}>{Math.round(m.conversion_risk ?? 0)}</span>
-              <span className="pb-1 text-xs text-white/35">/ 100{m.risk_band ? ` · ${m.risk_band} risk` : ""}</span>
-            </div>
+            <Label>Conversion readiness</Label>
+            {(() => {
+              const readiness = clamp(100 - (num(m.conversion_risk) ?? 50));
+              const col = readiness >= 60 ? "#34d399" : readiness >= 40 ? "#fbbf24" : "#fb7185";
+              const word = readiness >= 60 ? "ready to convert" : readiness >= 40 ? "some friction to trim" : "friction is costing you";
+              return (
+                <div className="mt-1 flex items-end gap-2">
+                  <span className="text-3xl font-bold" style={{ color: col }}>{Math.round(readiness)}</span>
+                  <span className="pb-1 text-xs text-white/35">/ 100 · {word}</span>
+                </div>
+              );
+            })()}
             <div className="mt-4 space-y-2.5">
-              <Bar label="Wanting / Reward" value={wanting} tone="good" />
-              <Bar label="Mental Effort" value={effort} tone="risk" />
-              <Bar label="Hesitation / Risk" value={hesitation} tone="risk" />
+              <Bar label="Reward pull" value={wanting} tone="good" />
+              <Bar label="Effortless to follow" value={clamp(100 - effort)} tone="good" />
+              <Bar label="Viewer confidence" value={clamp(100 - hesitation)} tone="good" />
             </div>
-            {(m.tactics ?? []).slice(0, 2).length > 0 && (
-              <div className="mt-4 space-y-1.5">
-                {(m.tactics ?? []).slice(0, 2).map((t, i) => (
-                  <p key={i} className="text-[11px] text-white/45">
-                    <span className="text-white/65">{t.tactic}</span>{t.at_sec != null ? ` · ${mmss(t.at_sec)}` : ""}
+            {(m.tactics ?? []).slice(0, 3).length > 0 && (
+              <div className="mt-4">
+                <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-white/35">Persuasion levers you used</p>
+                {(m.tactics ?? []).slice(0, 3).map((t, i) => (
+                  <p key={i} className="text-[11px] text-white/55">
+                    <span className="text-emerald-300">{t.tactic}</span>{t.at_sec != null ? ` · ${mmss(t.at_sec)}` : ""}
                   </p>
                 ))}
               </div>
@@ -313,10 +368,22 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
 }
 
 function Readout({ label, value, suffix = "" }: { label: string; value: number | null; suffix?: string }) {
+  const band = scoreBand(value);
+  const copy = METRIC_COPY[label];
+  const meaning = copy ? (value != null && value >= 70 ? copy.strong : copy.weak) : null;
   return (
     <Card className="!p-4">
-      <Label>{label}</Label>
-      <p className="mt-1 text-2xl font-semibold tabular-nums text-white/90">{value ?? "—"}<span className="text-xs font-normal text-white/35">{suffix}</span></p>
+      <div className="flex items-baseline justify-between">
+        <Label>{label}</Label>
+        {value != null && (
+          <span className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: band.color }}>{band.word}</span>
+        )}
+      </div>
+      <p className="mt-1 text-2xl font-semibold tabular-nums text-white/90">
+        {value ?? "—"}<span className="text-sm font-normal text-white/30"> / 100</span>
+        <span className="text-xs font-normal text-white/35">{suffix}</span>
+      </p>
+      {meaning && <p className="mt-1.5 text-[11px] leading-snug text-white/45">{meaning}</p>}
     </Card>
   );
 }
