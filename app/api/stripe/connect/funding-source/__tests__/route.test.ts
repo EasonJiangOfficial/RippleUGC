@@ -6,6 +6,7 @@ const mockCreateSetupIntent = vi.fn();
 const mockConfirmSetupIntent = vi.fn();
 const mockGetFundingStatus = vi.fn();
 const mockRefreshBalance = vi.fn();
+const mockDisconnect = vi.fn();
 
 vi.mock("@/lib/brand-auth", () => ({
   requireBrandSession: () => mockRequireBrandSession(),
@@ -19,6 +20,7 @@ vi.mock("@/lib/stripe/connect-funding", () => ({
   getBrandFundingSourceStatus: (...args: unknown[]) =>
     mockGetFundingStatus(...args),
   refreshBrandBankBalance: (...args: unknown[]) => mockRefreshBalance(...args),
+  disconnectBrandFundingSource: (...args: unknown[]) => mockDisconnect(...args),
 }));
 
 function postReq(url: string, body: unknown = {}) {
@@ -201,6 +203,50 @@ describe("brand funding source routes", () => {
 
     expect(res.status).toBe(400);
     expect(json).toEqual({ error: "Stripe FC is unavailable" });
+
+    errorSpy.mockRestore();
+  });
+
+  it("DELETE 404s with the flag off before auth or Stripe calls", async () => {
+    const { status } = await loadRoutes(false);
+
+    const res = await status.DELETE();
+
+    expect(res.status).toBe(404);
+    expect(mockRequireBrandSession).not.toHaveBeenCalled();
+    expect(mockDisconnect).not.toHaveBeenCalled();
+  });
+
+  it("DELETE disconnects the bank and returns the cleared status", async () => {
+    const { status } = await loadRoutes(true);
+    mockDisconnect.mockResolvedValue({
+      status: "DISABLED",
+      bankLast4: null,
+      accountHolderType: null,
+      mandateAcceptedAt: null,
+    });
+
+    const res = await status.DELETE();
+    const json = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(json.status).toBe("DISABLED");
+    expect(json.bankLast4).toBeNull();
+    expect(mockDisconnect).toHaveBeenCalledWith("brand-1");
+  });
+
+  it("DELETE surfaces a Stripe detach failure as JSON, not a 500", async () => {
+    const { status } = await loadRoutes(true);
+    const errorSpy = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    mockDisconnect.mockRejectedValue(new Error("payment method is in use"));
+
+    const res = await status.DELETE();
+    const json = await res.json();
+
+    expect(res.status).toBe(400);
+    expect(json).toEqual({ error: "payment method is in use" });
 
     errorSpy.mockRestore();
   });

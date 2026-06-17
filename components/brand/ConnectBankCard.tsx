@@ -89,6 +89,8 @@ export function ConnectBankCard() {
   const [source, setSource] = useState<FundingSourceResponse | null>(null);
   const [mandateAccepted, setMandateAccepted] = useState(false);
   const [isConnecting, setIsConnecting] = useState(false);
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  const [isDisconnecting, setIsDisconnecting] = useState(false);
 
   const fetchStatus = useCallback(async () => {
     try {
@@ -197,6 +199,34 @@ export function ConnectBankCard() {
     }
   }, [isConnecting, mandateAccepted, toast]);
 
+  const disconnectBank = useCallback(async () => {
+    if (isDisconnecting) return;
+    setIsDisconnecting(true);
+    try {
+      const res = await fetch("/api/stripe/connect/funding-source", {
+        method: "DELETE",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(
+          typeof data.error === "string"
+            ? data.error
+            : "Could not disconnect the bank",
+        );
+      }
+      setSource(data as FundingSourceResponse);
+      setConfirmDisconnect(false);
+      setMandateAccepted(false);
+      toast.success("Bank disconnected");
+    } catch (err: unknown) {
+      toast.error(
+        err instanceof Error ? err.message : "Could not disconnect the bank",
+      );
+    } finally {
+      setIsDisconnecting(false);
+    }
+  }, [isDisconnecting, toast]);
+
   // Flag off / not a brand owner / error → render nothing.
   if (available === false) return null;
 
@@ -242,22 +272,65 @@ export function ConnectBankCard() {
           layout
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
-          className="flex items-center gap-3 p-4 rounded-lg surface-card mb-4"
+          className="p-4 rounded-lg surface-card mb-4"
         >
-          <div className="p-2 rounded-lg bg-emerald-500/10 text-emerald-500 dark:text-emerald-400 shrink-0">
-            <Landmark className="h-5 w-5" />
+          <div className="flex items-center gap-3">
+            <div className="p-2 rounded-lg bg-emerald-500/10 text-emerald-500 dark:text-emerald-400 shrink-0">
+              <Landmark className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-themed">
+                Bank account ····{source.bankLast4 ?? "----"}
+              </p>
+              <p className="text-xs text-themed-dim capitalize">
+                {source.accountHolderType
+                  ? `${source.accountHolderType} account`
+                  : "US bank account"}
+                {isVerifying
+                  ? " · verifying"
+                  : isActive
+                    ? " · ready to fund"
+                    : ""}
+              </p>
+            </div>
+            {!confirmDisconnect && (
+              <button
+                type="button"
+                onClick={() => setConfirmDisconnect(true)}
+                className="ml-auto shrink-0 text-xs text-themed-dim transition-colors hover:text-red-500"
+              >
+                Disconnect
+              </button>
+            )}
           </div>
-          <div className="min-w-0">
-            <p className="text-sm font-medium text-themed">
-              Bank account ····{source.bankLast4 ?? "----"}
-            </p>
-            <p className="text-xs text-themed-dim capitalize">
-              {source.accountHolderType
-                ? `${source.accountHolderType} account`
-                : "US bank account"}
-              {isVerifying ? " · verifying" : isActive ? " · ready to fund" : ""}
-            </p>
-          </div>
+
+          {confirmDisconnect && (
+            <div className="mt-3 flex flex-col gap-3 border-t border-themed pt-3 sm:flex-row sm:items-center sm:justify-between">
+              <span className="text-xs text-themed-muted">
+                Disconnect this bank? No further ACH debits will be made — you
+                can reconnect anytime.
+              </span>
+              <div className="flex shrink-0 gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setConfirmDisconnect(false)}
+                  disabled={isDisconnecting}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  variant="danger"
+                  size="sm"
+                  onClick={disconnectBank}
+                  isLoading={isDisconnecting}
+                >
+                  <Link2Off className="h-4 w-4 mr-1.5" />
+                  Disconnect
+                </Button>
+              </div>
+            </div>
+          )}
         </motion.div>
       )}
 
