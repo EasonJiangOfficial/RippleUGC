@@ -188,6 +188,9 @@ model User {
   // Email-code 2FA: devices/browsers this user has verified via an emailed code.
   trustedDevices TrustedDevice[]
 
+  // Sapient "Video Feedback" brain-response scans this user submitted.
+  sapientScans SapientScan[] @relation("UserSapientScans")
+
   // Auto Feedback — per-creator approval channel mappings (R1). The brand maps
   // each creator (by userId) to a distinct Discord/Slack channel; these are
   // the rows where this user is the CREATOR being routed.
@@ -1852,6 +1855,51 @@ model BrandFundingSource {
 
   brand User @relation("BrandFundingSource", fields: [brandId], references: [id], onDelete: Cascade)
 
+  @@index([status])
+}
+
+// Sapient "Video Feedback" brain-response scan. One row per submitted video.
+// The scoring/insights are DERIVED (lib/sapient/*) from the stored API payload
+// + the calibration model; calibrationVersion lets a refit re-score history.
+model SapientScan {
+  id      String @id @default(cuid())
+  scanId  String? @unique // Sapient's scan_id; null until the API accepts it
+  userId  String
+  model   String @default("mary") // mary | qualia
+  status  String @default("QUEUED") // QUEUED | RUNNING | COMPLETE | FAILED
+
+  // Input provenance.
+  source   String // UPLOAD | PLATFORM_POST | PUBLIC_CREATOR_VIDEO | TREND_VIDEO | URL
+  sourceId String? // FK-ish id for PLATFORM_POST etc. (not a hard relation)
+  videoUrl String  @db.Text
+  title    String?
+
+  // Raw Sapient results (stored verbatim; the lib re-derives scores on read).
+  overallScore Int?
+  grade        String?
+  durationSec  Int?
+  summary      String? @db.Text
+  timeline     Json?
+  moments      Json?
+
+  // Derived RippleUGC scores (honesty: tier is the only performance claim).
+  viewOutlookTier    String? // under | around | above
+  viewOutlookLeaning String? // below | above | null
+  engagementScore    Int?
+  buyIntentScore     Int?
+  persuasionScore    Int?
+  insights           Json?
+  calibrationVersion String?
+
+  costCents    Int       @default(0)
+  errorMessage String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  completedAt  DateTime?
+
+  user User @relation("UserSapientScans", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
   @@index([status])
 }
 

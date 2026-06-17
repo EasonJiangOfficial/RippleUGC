@@ -2284,6 +2284,52 @@ cron.schedule("0 7 * * *", () => {
   });
 });
 
+// ─── Sapient scan poll-sweep — runs every 10 min ───────────────────────────
+// Settles brain-response scans whose completion webhook never arrived (backstop
+// for /api/webhooks/sapient). Gated on SAPIENT_FEEDBACK_ENABLED; skips quietly
+// (no alert) when off so the worker doesn't fire a noise alert.
+cron.schedule("*/10 * * * *", () => {
+  void safeWithCronLock("sapient-poll-sweep", 5 * 60 * 1000, async () => {
+    const start = Date.now();
+    if (process.env.SAPIENT_FEEDBACK_ENABLED !== "true") {
+      await heartbeat(
+        "sapient-poll-sweep",
+        "ok",
+        "Skipped — SAPIENT_FEEDBACK_ENABLED is off",
+        Date.now() - start,
+      );
+      return;
+    }
+    try {
+      const { runSapientPollSweep } = await import("@/lib/sapient/sweep");
+      const r = await runSapientPollSweep();
+      await heartbeat(
+        "sapient-poll-sweep",
+        "ok",
+        `Scanned ${r.scanned}, settled ${r.settled}${
+          r.errors ? `, ${r.errors} errors` : ""
+        }`,
+        Date.now() - start,
+      );
+    } catch (err) {
+      console.error("[cron] Sapient poll-sweep error:", err);
+      await heartbeat(
+        "sapient-poll-sweep",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_SAPIENT_POLL_SWEEP,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+});
+
 // ─── Creator trend alerts — runs daily at 05:30 UTC ─────────────────────────
 // Evaluates the 9-type creator trend catalog (lib/alerts/creator-trends) for
 // every BRAND-role org (brands AND communities) and upserts CreatorTrendAlert

@@ -51,6 +51,7 @@ export const ALERT_SOURCES = {
   CRON_POST_MILESTONE_EMAILS: "cron/post-milestone-emails",
   CRON_AUTO_PAY_CYCLES: "cron/auto-pay-cycles",
   CRON_PAYDAY_VIEW_REFRESH: "cron/payday-view-refresh",
+  CRON_SAPIENT_POLL_SWEEP: "cron/sapient-poll-sweep",
   CRON_STRIPE_CONNECT_PAYOUTS: "cron/stripe-connect-payouts",
   // API routes — only the ones we actively wrap with withRouteAlerts
   API_STRIPE_WEBHOOK: "api/stripe/webhook",

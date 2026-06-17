@@ -1,0 +1,132 @@
+/**
+ * POST /api/sapient/scans — submit a video for a brain-response scan.
+ * GET  /api/sapient/scans — list the caller's recent scans.
+ *
+ * MAX/ADMIN-gated + monthly-capped (lib/sapient/access). The scan runs async on
+ * Sapient's side; a webhook + worker poll-sweep settle it later.
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { prisma } from "@/lib/prisma";
+import {
+  requireSapientAccess,
+  monthlyScanCount,
+  SAPIENT_MONTHLY_SCAN_CAP,
+} from "@/lib/sapient/access";
+import {
+  submitScan,
+  SCAN_COST_CENTS,
+  SapientApiError,
+  type SapientModel,
+} from "@/lib/sapient/client";
+
+export const maxDuration = 60;
+
+const submitSchema = z.object({
+  source: z.enum([
+    "UPLOAD",
+    "PLATFORM_POST",
+    "PUBLIC_CREATOR_VIDEO",
+    "TREND_VIDEO",
+    "URL",
+  ]),
+  videoUrl: z.string().url().max(2000),
+  sourceId: z.string().max(200).optional(),
+  title: z.string().max(200).optional(),
+  model: z.enum(["mary", "qualia"]).optional(),
+});
+
+/** Public base URL for the completion webhook (omitted when not configured). */
+function webhookUrl(): string | undefined {
+  const base = process.env.NEXTAUTH_URL || process.env.NEXT_PUBLIC_APP_URL;
+  return base ? `${base.replace(/\/$/, "")}/api/webhooks/sapient` : undefined;
+}
+
+export async function POST(req: NextRequest) {
+  const access = await requireSapientAccess();
+  if (access.error) return access.error;
+  const { userId, isAdmin } = access;
+
+  if (!isAdmin) {
+    const used = await monthlyScanCount(userId);
+    if (used >= SAPIENT_MONTHLY_SCAN_CAP) {
+      return NextResponse.json(
+        {
+          error: `Monthly scan limit reached (${SAPIENT_MONTHLY_SCAN_CAP}). Resets next month.`,
+          used,
+          cap: SAPIENT_MONTHLY_SCAN_CAP,
+        },
+        { status: 429 },
+      );
+    }
+  }
+
+  const parsed = submitSchema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+  }
+  const { source, videoUrl, sourceId, title, model } = parsed.data;
+  const scanModel: SapientModel = model ?? "mary";
+
+  try {
+    const { scanId } = await submitScan({
+      videoUrl,
+      model: scanModel,
+      webhookUrl: webhookUrl(),
+    });
+
+    const scan = await prisma.sapientScan.create({
+      data: {
+        scanId,
+        userId,
+        model: scanModel,
+        status: "QUEUED",
+        source,
+        sourceId: sourceId ?? null,
+        videoUrl,
+        title: title ?? null,
+        costCents: SCAN_COST_CENTS[scanModel],
+      },
+      select: { id: true, scanId: true, status: true, createdAt: true },
+    });
+    return NextResponse.json(scan, { status: 201 });
+  } catch (err) {
+    console.error("[sapient] submit failed:", err);
+    const status = err instanceof SapientApiError ? 502 : 500;
+    return NextResponse.json(
+      {
+        error:
+          err instanceof Error ? err.message : "Could not submit the scan",
+      },
+      { status },
+    );
+  }
+}
+
+export async function GET() {
+  const access = await requireSapientAccess();
+  if (access.error) return access.error;
+
+  const scans = await prisma.sapientScan.findMany({
+    where: { userId: access.userId },
+    orderBy: { createdAt: "desc" },
+    take: 50,
+    select: {
+      id: true,
+      status: true,
+      source: true,
+      title: true,
+      videoUrl: true,
+      overallScore: true,
+      grade: true,
+      viewOutlookTier: true,
+      viewOutlookLeaning: true,
+      engagementScore: true,
+      buyIntentScore: true,
+      persuasionScore: true,
+      createdAt: true,
+      completedAt: true,
+    },
+  });
+  return NextResponse.json({ scans });
+}

@@ -30,6 +30,7 @@ export type ServiceName =
   | "post-milestone-emails"
   | "auto-pay-cycles"
   | "payday-view-refresh"
+  | "sapient-poll-sweep"
   | "stripe-connect-payouts";
 
 export interface ServiceHeartbeat {
@@ -75,6 +76,8 @@ const STALE_THRESHOLDS: Record<ServiceName, number> = {
   "auto-pay-cycles":       25 * 60 * 60 * 1000,
   // Payday-morning view refresh — runs daily at 07:00 UTC.
   "payday-view-refresh":   25 * 60 * 60 * 1000,
+  // Sapient scan poll-sweep — every 10 min; allow 25 min before stale.
+  "sapient-poll-sweep":    25 * 60 * 1000,
   // Stripe Connect funding/transfer reconciliation — hourly.
   "stripe-connect-payouts": 2 * 60 * 60 * 1000,
 };
