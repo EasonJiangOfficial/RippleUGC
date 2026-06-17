@@ -93,6 +93,17 @@ export const STRIPE_FC_BALANCES_ENABLED: boolean =
   process.env.STRIPE_FC_BALANCES_ENABLED === "true";
 
 /**
+ * Payday-morning view refresh. ON by default (owner-requested) — a daily cron
+ * re-syncs creator analytics for brands whose pay cycle pays TODAY, so payouts
+ * close on fresh numbers. This is a TARGETED re-enable of automated scraping
+ * (paydays only, only that brand's roster), distinct from the global daily
+ * auto-view-sync which stays off. Set `PAYDAY_VIEW_REFRESH_ENABLED=false` to
+ * kill it (e.g. if scraping cost spikes).
+ */
+export const PAYDAY_VIEW_REFRESH_ENABLED: boolean =
+  process.env.PAYDAY_VIEW_REFRESH_ENABLED !== "false";
+
+/**
  * Email-code 2FA master kill-switch. ON by default (so removing the env keeps
  * 2FA enabled); set `TWO_FACTOR_ENABLED=false` in the env to turn 2FA OFF
  * entirely — credential logins then proceed on password alone, with NO emailed

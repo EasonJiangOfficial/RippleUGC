@@ -2231,6 +2231,59 @@ cron.schedule("15 5 * * *", () => {
   });
 });
 
+// ─── Payday-morning view refresh — runs daily at 07:00 UTC ──────────────────
+// Re-syncs creator analytics for every brand whose pay cycle pays TODAY (an
+// OPEN cycle with periodEnd on today's UTC day), so payouts close on fresh
+// numbers instead of the last cached sync. Targeted (paydays only, that brand's
+// roster) — a deliberate, cost-bounded exception to the global daily
+// auto-view-sync being off. Killable via PAYDAY_VIEW_REFRESH_ENABLED=false.
+// Runs after auto-pay-cycles (05:15) so today's terminal cycles already exist.
+cron.schedule("0 7 * * *", () => {
+  // 20 min TTL — sequential roster sync across every brand paying today.
+  void safeWithCronLock("payday-view-refresh", 20 * 60 * 1000, async () => {
+    const start = Date.now();
+    if (process.env.PAYDAY_VIEW_REFRESH_ENABLED === "false") {
+      await heartbeat(
+        "payday-view-refresh",
+        "ok",
+        "Skipped — PAYDAY_VIEW_REFRESH_ENABLED is false",
+        Date.now() - start,
+      );
+      return;
+    }
+    console.log("[cron] Running payday view refresh...");
+    try {
+      const { refreshTodaysPaydayRosters } = await import(
+        "@/lib/pay-cycle-payday-refresh"
+      );
+      const r = await refreshTodaysPaydayRosters(new Date());
+      await heartbeat(
+        "payday-view-refresh",
+        "ok",
+        `${r.brandsRefreshed} brand(s) paying today, ${r.accountsSynced} account(s) synced${
+          r.errors.length ? `, ${r.errors.length} sync error(s)` : ""
+        }`,
+        Date.now() - start,
+      );
+    } catch (err) {
+      console.error("[cron] Payday view refresh error:", err);
+      await heartbeat(
+        "payday-view-refresh",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_PAYDAY_VIEW_REFRESH,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+});
+
 // ─── Creator trend alerts — runs daily at 05:30 UTC ─────────────────────────
 // Evaluates the 9-type creator trend catalog (lib/alerts/creator-trends) for
 // every BRAND-role org (brands AND communities) and upserts CreatorTrendAlert
