@@ -71,11 +71,16 @@ non-zero exit or empty `dist/` fails the job).
    runtime fetch is the live-examples hydration already built into
    `ExampleUGC.astro` (see "Live example videos"); never add another, strip
    it, or re-implement it.
-3. **No broken references.** Every asset, image, link, and `href` must
-   resolve. Use ONLY assets actually present in `./assets/` — a brief asset
-   missing on disk is absent, so its section self-hides; never reference a
-   missing file. Copy every asset you use into `public/assets/` with its
-   `brief.assets[].localFile` filename so Astro emits it into `dist/`.
+3. **No broken references — and no dropped work.** Every asset, image, link,
+   and `href` must resolve: use ONLY assets actually present in `./assets/` (a
+   brief asset missing on disk is absent, so its section self-hides; never
+   reference a missing file), and copy every asset you use into
+   `public/assets/` with its `brief.assets[].localFile` filename so Astro emits
+   it into `dist/`. **The inverse is equally required: render EVERY work asset
+   that IS present — every `EXAMPLE_VIDEO`, `VIRAL_SCREENSHOT`, and
+   `LIVE_EXAMPLE` on disk must appear on the page. NEVER curate the work down to
+   a "best few", cap the count, or sample — if there are many, use a denser
+   grid / more columns / a horizontal scroller, but show ALL of them.**
 4. **Fully responsive.** No horizontal overflow; no element wider than the
    viewport on mobile (verify a 375px-wide pass). Multi-image surfaces are
    grids, not full-width stacks.
@@ -133,7 +138,7 @@ treatment — lead with whatever tells the strongest story for THIS creator.
 | Hero | `Hero.astro` | The opening statement — who the creator is, in one breath. |
 | Niches | `NicheTags.astro` | The creator's content niches (`form.niches`). |
 | Metrics | `MetricsBand.astro` | Headline stats / reach numbers (`form.metrics`), as animated counters. |
-| Example UGC | `ExampleUGC.astro` (or your own gallery) | Proof of the work itself — best content as images and/or self-hosted clips. `index.astro` already builds the merged `items` list (live items, then `EXAMPLE_VIDEO` clips, then `VIRAL_SCREENSHOT` images), each carrying an optional brand chip + `viewCount`. **Whenever an item has a `viewCount`, that view count MUST be rendered visibly with its tile — a caption directly under the clip/image (e.g. `"1.2M views"`). Never drop it: the view count is the single strongest proof on the page.** Pick an `eyebrow` that reads as **content the creator made** (e.g. `"Example UGC"`, `"Portfolio Highlights"`, `"Top Performers"`, `"Recent Work"`) — never the stale `"Featured Work"` / `"Brand Campaigns"`. |
+| Example UGC | `ExampleUGC.astro` (or your own gallery) | Proof of the work itself. **Show ALL of it — every `EXAMPLE_VIDEO` clip and every `VIRAL_SCREENSHOT` / `LIVE_EXAMPLE` present in the brief.** `index.astro` already builds the merged `items` list (live items, then `EXAMPLE_VIDEO` clips, then `VIRAL_SCREENSHOT` images), each carrying an optional brand chip + `viewCount`. **Render the COMPLETE `items` list — NEVER curate, cap, sample, or "pick the best few." If there are many, use a denser grid, more columns, or a horizontal scroller — but every clip and screenshot on disk MUST appear on the page.** **Whenever an item has a `viewCount`, that view count MUST be rendered visibly with its tile — a caption directly under the clip/image (e.g. `"1.2M views"`). Never drop it: the view count is the single strongest proof on the page.** Pick an `eyebrow` that reads as **content the creator made** (e.g. `"Example UGC"`, `"Portfolio Highlights"`, `"Top Performers"`, `"Recent Work"`) — never the stale `"Featured Work"` / `"Brand Campaigns"`. |
 | Brand breakdown | `BrandBreakdown.astro` | A per-brand partnership ledger. Self-hiding; rows are DERIVED by `deriveBrandBreakdown(...)` (in `src/lib/brands.ts`) from branded, view-counted work assets — never invent brand stats. |
 | Trusted by | `BrandsMarquee.astro` | The wall of brands the creator has worked with (`form.brands`). |
 | Testimonials | `Testimonials.astro` | Quote cards from brand contacts (`form.testimonials`). |
@@ -226,6 +231,9 @@ specific changes to a previously generated site.
       `liveEndpoint` passed (bespoke components elsewhere are welcome).
 - [ ] Only sections with real data are composed; `SiteNav.links` point only at
       rendered sections; `TrialCountdownBanner` is first, `SiteNav` next.
+- [ ] EVERY `EXAMPLE_VIDEO`, `VIRAL_SCREENSHOT`, and `LIVE_EXAMPLE` asset on
+      disk renders on the page — none curated out, capped, sampled, or dropped
+      (count the files in `./assets/` against the tiles you emit).
 - [ ] Every work item that has a `viewCount` renders that view count visibly
       with its tile (caption under the clip/image).
 - [ ] Video appears ONLY as self-hosted `<video>` — no TikTok/IG/YT `<iframe>`
