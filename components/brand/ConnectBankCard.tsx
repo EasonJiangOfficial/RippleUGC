@@ -27,14 +27,25 @@ import {
   Landmark,
   Link2Off,
   Loader2,
+  RefreshCw,
   ShieldCheck,
 } from "lucide-react";
+import { formatDistanceToNow } from "date-fns";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { Badge, type BadgeProps } from "@/components/ui/Badge";
 import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
 import { getBrowserStripe } from "@/lib/stripe/stripe-browser";
+
+function formatMoney(cents: number, currency: string): string {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency,
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(cents / 100);
+}
 
 // ─── Types (mirror GET /api/stripe/connect/funding-source) ───────────────────
 
@@ -51,6 +62,18 @@ interface FundingSourceResponse {
   bankLast4: string | null;
   accountHolderType: string | null;
   mandateAcceptedAt: string | null;
+  // Cached Financial Connections balance (present only when STRIPE_FC_BALANCES
+  // is on and the bank was connected with the `balances` permission).
+  balanceCents?: number | null;
+  balanceCurrency?: string | null;
+  balanceAsOf?: string | null;
+}
+
+interface BalanceResponse {
+  balanceCents: number | null;
+  balanceCurrency: string | null;
+  balanceAsOf: string | null;
+  available: boolean;
 }
 
 interface StatusPresentation {
@@ -91,6 +114,12 @@ export function ConnectBankCard() {
   const [isConnecting, setIsConnecting] = useState(false);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const [isDisconnecting, setIsDisconnecting] = useState(false);
+  // Balance is a separate, opt-in fetch — POST /balance triggers a billable
+  // Stripe refresh. `balanceUnavailable` hides the row when the FC balances
+  // feature is off / no FC account (the route 404s or returns available:false).
+  const [balance, setBalance] = useState<BalanceResponse | null>(null);
+  const [isLoadingBalance, setIsLoadingBalance] = useState(false);
+  const [balanceUnavailable, setBalanceUnavailable] = useState(false);
 
   const fetchStatus = useCallback(async () => {
     try {
@@ -103,14 +132,62 @@ export function ConnectBankCard() {
       const data = (await res.json()) as FundingSourceResponse;
       setSource(data);
       setAvailable(true);
+      // Seed the cached balance (free — from the status row) if present.
+      if (typeof data.balanceCents === "number") {
+        setBalance({
+          balanceCents: data.balanceCents,
+          balanceCurrency: data.balanceCurrency ?? "USD",
+          balanceAsOf: data.balanceAsOf ?? null,
+          available: true,
+        });
+      }
     } catch {
       setAvailable(false);
+    }
+  }, []);
+
+  // Refresh the live balance (POST → billable Stripe FC refresh). Also runs
+  // once automatically the first time an ACTIVE source has no cached balance.
+  const loadBalance = useCallback(async () => {
+    setIsLoadingBalance(true);
+    try {
+      const res = await fetch("/api/stripe/connect/funding-source/balance", {
+        method: "POST",
+      });
+      if (!res.ok) {
+        setBalanceUnavailable(true);
+        return;
+      }
+      const data = (await res.json()) as BalanceResponse;
+      if (!data.available || data.balanceCents === null) {
+        setBalanceUnavailable(true);
+        return;
+      }
+      setBalance(data);
+      setBalanceUnavailable(false);
+    } catch {
+      setBalanceUnavailable(true);
+    } finally {
+      setIsLoadingBalance(false);
     }
   }, []);
 
   useEffect(() => {
     void fetchStatus();
   }, [fetchStatus]);
+
+  // First time an ACTIVE source has no cached balance (e.g. just reconnected),
+  // fetch it once. State transitions stop this from re-firing.
+  useEffect(() => {
+    if (
+      source?.status === "ACTIVE" &&
+      balance === null &&
+      !balanceUnavailable &&
+      !isLoadingBalance
+    ) {
+      void loadBalance();
+    }
+  }, [source?.status, balance, balanceUnavailable, isLoadingBalance, loadBalance]);
 
   const connectBank = useCallback(async () => {
     if (isConnecting) return;
@@ -303,6 +380,49 @@ export function ConnectBankCard() {
               </button>
             )}
           </div>
+
+          {/* Connected-bank balance (Stripe Financial Connections). Hidden when
+              the balances feature is off / unavailable for this account. */}
+          {isActive && !balanceUnavailable && (
+            <div className="mt-3 flex items-center justify-between gap-3 border-t border-themed pt-3">
+              <div className="min-w-0">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
+                  Available balance
+                </p>
+                {balance ? (
+                  <p className="text-lg font-semibold tabular-nums text-themed">
+                    {formatMoney(
+                      balance.balanceCents ?? 0,
+                      balance.balanceCurrency ?? "USD",
+                    )}
+                    {balance.balanceAsOf && (
+                      <span className="ml-2 text-[11px] font-normal text-themed-dim">
+                        as of{" "}
+                        {formatDistanceToNow(new Date(balance.balanceAsOf), {
+                          addSuffix: true,
+                        })}
+                      </span>
+                    )}
+                  </p>
+                ) : (
+                  <p className="text-xs text-themed-dim">
+                    {isLoadingBalance ? "Checking…" : "—"}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={loadBalance}
+                disabled={isLoadingBalance}
+                className="inline-flex shrink-0 items-center gap-1 text-[11px] text-themed-dim transition-colors hover:text-themed disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`h-3 w-3 ${isLoadingBalance ? "animate-spin" : ""}`}
+                />
+                Refresh
+              </button>
+            </div>
+          )}
 
           {confirmDisconnect && (
             <div className="mt-3 flex flex-col gap-3 border-t border-themed pt-3 sm:flex-row sm:items-center sm:justify-between">
