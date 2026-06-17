@@ -59,11 +59,25 @@ interface ScanRow {
 }
 interface MyVideo {
   id: string;
-  platform: string;
+  /** One platform, or several when the same video was cross-posted. */
+  platforms: string[];
   caption: string | null;
   thumbnailUrl: string | null;
   videoUrl: string | null;
   viewCount: number;
+}
+
+/** Short platform tag for the picker badge (IG / TT / YT / FB). */
+function platformAbbrev(p: string): string {
+  return p === "INSTAGRAM"
+    ? "IG"
+    : p === "TIKTOK"
+      ? "TT"
+      : p === "YOUTUBE"
+        ? "YT"
+        : p === "FACEBOOK"
+          ? "FB"
+          : p.slice(0, 2).toUpperCase();
 }
 
 const OUTLOOK = {
@@ -87,9 +101,15 @@ export function VideoFeedback() {
 }
 
 function Shell({ children }: { children: React.ReactNode }) {
+  // Full-bleed dark island: AppLayout wraps page content in a padded box
+  // (px-4…px-20 / py-6…py-10), so a plain dark block leaves the light app
+  // background showing as a seam/border around it. Negate that exact padding
+  // at every breakpoint so the dark fills edge-to-edge — no gutter, no border.
   return (
-    <div className="min-h-screen bg-[#0a0a0f] text-white">
-      <div className="mx-auto max-w-5xl px-5 py-10">{children}</div>
+    <div className="-mx-4 -my-6 min-h-screen bg-[#0a0a0f] text-white sm:-mx-6 lg:-mx-10 lg:-my-8 xl:-mx-14 2xl:-mx-20 2xl:-my-10">
+      <div className="mx-auto max-w-5xl px-5 py-10 sm:px-6 lg:px-10">
+        {children}
+      </div>
     </div>
   );
 }
@@ -99,7 +119,7 @@ function MacGate() {
     <Shell>
       <div className="mx-auto max-w-md py-28 text-center">
         <Brain className="mx-auto h-10 w-10 text-indigo-400" />
-        <h1 className="mt-5 text-2xl font-semibold">Video AI is Mac-only for now</h1>
+        <h1 className="mt-5 text-2xl font-semibold">AI Video Feedback is Mac-only for now</h1>
         <p className="mt-3 text-sm leading-relaxed text-white/55">
           The brain-response studio is tuned for Mac during early access. Open it
           on a Mac to score your videos and get neural feedback.
@@ -201,7 +221,7 @@ function Feedback() {
           <Brain className="h-5 w-5" />
         </div>
         <div>
-          <h1 className="text-xl font-semibold tracking-tight">Video AI</h1>
+          <h1 className="text-xl font-semibold tracking-tight">AI Video Feedback</h1>
           <p className="text-xs text-white/45">Brain-response feedback on your videos, before you post.</p>
         </div>
       </header>
@@ -214,7 +234,7 @@ function Feedback() {
               linkUrl={linkUrl} setLinkUrl={setLinkUrl}
               myVideos={myVideos}
               onSubmitLink={() => submit({ source: "URL", videoUrl: linkUrl.trim(), title: "Pasted link" })}
-              onPickVideo={(v) => v.videoUrl && submit({ source: "PLATFORM_POST", videoUrl: v.videoUrl, sourceId: v.id, title: v.caption ?? v.platform })}
+              onPickVideo={(v) => v.videoUrl && submit({ source: "PLATFORM_POST", videoUrl: v.videoUrl, sourceId: v.id, title: v.caption ?? v.platforms.join(" · ") })}
               onUpload={onUpload}
             />
             {history.length > 0 && <HistoryList history={history} onOpen={(s) => { setResult(s); setPhase("done"); }} />}
@@ -307,15 +327,21 @@ function InputPanel(props: {
             ) : props.myVideos.length === 0 ? (
               <p className="py-10 text-center text-sm text-white/45">No connected-account videos yet. Use “Paste a link” or “Upload”.</p>
             ) : (
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+              <div className="grid max-h-[58vh] grid-cols-3 gap-2 overflow-y-auto pr-1 sm:grid-cols-4 lg:grid-cols-5">
                 {props.myVideos.map((v) => (
                   <button key={v.id} onClick={() => props.onPickVideo(v)}
-                    className="group overflow-hidden rounded-xl border border-white/10 bg-black/30 text-left transition-colors hover:border-indigo-400/50">
+                    className="group relative overflow-hidden rounded-lg border border-white/10 bg-black/30 text-left transition-colors hover:border-indigo-400/50">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     {v.thumbnailUrl ? <img src={v.thumbnailUrl} alt="" className="aspect-[9/16] w-full object-cover opacity-90 group-hover:opacity-100" /> : <div className="aspect-[9/16] w-full bg-white/5" />}
-                    <div className="p-2">
-                      <p className="truncate text-[11px] text-white/60">{v.caption ?? v.platform}</p>
-                      <p className="text-[10px] text-white/35">{v.viewCount.toLocaleString()} views</p>
+                    {/* Platform badge(s) — several when the same video was cross-posted. */}
+                    <div className="absolute left-1 top-1 flex gap-0.5">
+                      {v.platforms.map((p) => (
+                        <span key={p} className="rounded bg-black/60 px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-white/85 backdrop-blur-sm">{platformAbbrev(p)}</span>
+                      ))}
+                    </div>
+                    <div className="p-1.5">
+                      <p className="truncate text-[10px] text-white/55">{v.caption ?? v.platforms.join(" · ")}</p>
+                      <p className="text-[9px] text-white/35">{v.viewCount.toLocaleString()} views</p>
                     </div>
                   </button>
                 ))}

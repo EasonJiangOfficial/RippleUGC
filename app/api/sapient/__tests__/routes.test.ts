@@ -97,7 +97,7 @@ describe("POST /api/sapient/scans — gating + validation", () => {
       expect.objectContaining({ videoUrl: "https://cdn/v.mp4" }),
     );
     expect(mockCreate).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ userId: "u1", costCents: 50 }) }),
+      expect.objectContaining({ data: expect.objectContaining({ userId: "u1", costCents: 100 }) }),
     );
   });
 });

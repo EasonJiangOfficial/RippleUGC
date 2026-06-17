@@ -56,7 +56,7 @@ const creatorNavigation = [
   // API are server-gated on SAPIENT_FEEDBACK_ENABLED; this client mirror keeps
   // the nav from becoming a dead link before launch.
   ...(process.env.NEXT_PUBLIC_SAPIENT_FEEDBACK_ENABLED === "true"
-    ? [{ name: "AI", href: "/video-feedback", icon: Brain }]
+    ? [{ name: "AI Video Feedback", href: "/video-feedback", icon: Brain }]
     : []),
 ];
 

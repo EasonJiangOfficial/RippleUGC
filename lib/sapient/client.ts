@@ -58,7 +58,7 @@ export async function submitScan(
     },
     body: JSON.stringify({
       input: { type: "video", video_url: params.videoUrl },
-      model: params.model ?? "mary",
+      model: params.model ?? "qualia",
       lenses: [...LENSES],
       options: {
         include_reasons: true,

@@ -3,7 +3,7 @@ import { SAPIENT_FEEDBACK_ENABLED } from "@/lib/feature-flags";
 import { VideoFeedback } from "@/components/sapient/VideoFeedback";
 
 export const metadata = {
-  title: "Video AI — RippleUGC",
+  title: "AI Video Feedback — RippleUGC",
   description: "Brain-response feedback on your videos before you post.",
 };
 

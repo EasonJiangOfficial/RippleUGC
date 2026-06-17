@@ -20,7 +20,7 @@ export async function GET() {
       mediaUrl: { not: null },
     },
     orderBy: { postedAt: "desc" },
-    take: 60,
+    take: 80,
     select: {
       id: true,
       platform: true,
@@ -29,19 +29,41 @@ export async function GET() {
       permalinkUrl: true,
       viewCount: true,
       postedAt: true,
+      // Same video cross-posted to IG + TikTok shares a UnifiedVideo — group
+      // those into ONE picker card instead of showing duplicates per platform.
+      unifiedVideoLink: { select: { unifiedVideoId: true } },
     },
   });
 
-  return NextResponse.json({
-    videos: posts.map((p) => ({
-      id: p.id,
-      platform: p.platform,
-      caption: p.caption?.slice(0, 120) ?? null,
-      thumbnailUrl: p.mediaUrl,
+  // Group by unified-video id (the cross-platform identity); ungrouped posts
+  // stand alone. Map insertion order preserves the postedAt-desc recency
+  // (first occurrence of a group = its most recent post).
+  const groups = new Map<string, typeof posts>();
+  for (const p of posts) {
+    const key = p.unifiedVideoLink?.unifiedVideoId ?? `solo:${p.id}`;
+    const bucket = groups.get(key);
+    if (bucket) bucket.push(p);
+    else groups.set(key, [p]);
+  }
+
+  const videos = [...groups.values()].map((rows) => {
+    // Representative = the highest-viewed platform row (best thumbnail + the
+    // most reliable scan URL); views = max across the group (matches the
+    // earnings "max views across platforms" convention).
+    const rep = rows.reduce((a, b) => (b.viewCount > a.viewCount ? b : a));
+    const platforms = [...new Set(rows.map((r) => r.platform))];
+    const viewCount = Math.max(...rows.map((r) => r.viewCount));
+    return {
+      id: rep.id,
+      platforms,
+      caption: rep.caption?.slice(0, 120) ?? null,
+      thumbnailUrl: rep.mediaUrl,
       // Prefer the canonical permalink; fall back to the media URL.
-      videoUrl: p.permalinkUrl ?? p.mediaUrl,
-      viewCount: p.viewCount,
-      postedAt: p.postedAt,
-    })),
+      videoUrl: rep.permalinkUrl ?? rep.mediaUrl,
+      viewCount,
+      postedAt: rep.postedAt,
+    };
   });
+
+  return NextResponse.json({ videos });
 }

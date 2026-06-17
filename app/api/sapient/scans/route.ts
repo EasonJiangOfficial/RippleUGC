@@ -66,7 +66,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
   }
   const { source, videoUrl, sourceId, title, model } = parsed.data;
-  const scanModel: SapientModel = model ?? "mary";
+  // Default to "qualia": Sapient temporarily disabled "mary". qualia is also
+  // their stated default (richer model; $1.00/scan vs mary's $0.50).
+  const scanModel: SapientModel = model ?? "qualia";
 
   try {
     const { scanId } = await submitScan({
