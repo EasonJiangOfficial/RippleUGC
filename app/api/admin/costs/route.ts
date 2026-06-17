@@ -14,14 +14,17 @@ import { prisma } from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 
+type CostFrequency = "monthly" | "oneTime";
+
 interface ServiceCost {
   name: string;
   category: "hosting" | "api" | "storage" | "email" | "revenue";
-  monthlyCost: number | null; // null = couldn't fetch
+  monthlyCost: number | null; // null = couldn't fetch; the amount (per-mo OR one-time)
   usage?: string; // human-readable usage summary
   plan?: string; // current plan tier
   error?: string; // if fetch failed
   isManual: boolean; // true = user-configured, false = auto-fetched
+  frequency?: CostFrequency; // recurring monthly (default) vs a one-time amount
 }
 
 // ─── Auto-fetch helpers ──────────────────────────────────────────────────────
@@ -118,6 +121,7 @@ interface CostOverride {
   /** Set on admin-added custom expense lines (not one of the predefined services). */
   custom?: boolean;
   category?: ServiceCost["category"];
+  frequency?: CostFrequency;
 }
 
 type CostOverrides = Record<string, CostOverride>;
@@ -133,8 +137,9 @@ function getCustomServices(overrides: CostOverrides): ServiceCost[] {
       name,
       category: ov.category ?? "api",
       monthlyCost: ov.monthlyCost ?? 0,
-      usage: ov.usage ?? "Custom expense",
+      usage: ov.usage ?? (ov.frequency === "oneTime" ? "One-time" : "Custom line"),
       isManual: true,
+      frequency: ov.frequency ?? "monthly",
     }));
 }
 
@@ -277,14 +282,16 @@ export async function GET(_req: NextRequest) {
   const customServices = getCustomServices(overrides);
   const allServices = [...manualServices, resend, stripe, manualRevenue, ...customServices];
 
-  // Calculate totals
-  const totalMonthlyCost = allServices
-    .filter((s) => s.category !== "revenue" && s.monthlyCost !== null)
-    .reduce((sum, s) => sum + (s.monthlyCost ?? 0), 0);
+  // Totals: recurring (monthly) sums EXCLUDE one-time lines so they don't
+  // inflate MRR/burn; one-time amounts are summed separately.
+  const isOneTime = (s: ServiceCost) => s.frequency === "oneTime";
+  const sum = (pred: (s: ServiceCost) => boolean) =>
+    allServices.filter((s) => s.monthlyCost !== null && pred(s)).reduce((acc, s) => acc + (s.monthlyCost ?? 0), 0);
 
-  const totalRevenue = allServices
-    .filter((s) => s.category === "revenue" && s.monthlyCost !== null)
-    .reduce((sum, s) => sum + (s.monthlyCost ?? 0), 0);
+  const totalMonthlyCost = sum((s) => s.category !== "revenue" && !isOneTime(s));
+  const totalRevenue = sum((s) => s.category === "revenue" && !isOneTime(s));
+  const totalOneTimeCost = sum((s) => s.category !== "revenue" && isOneTime(s));
+  const totalOneTimeRevenue = sum((s) => s.category === "revenue" && isOneTime(s));
 
   // Mark which services are editable + which are admin-added custom (deletable).
   const customNames = new Set(customServices.map((s) => s.name));
@@ -300,6 +307,8 @@ export async function GET(_req: NextRequest) {
       totalMonthlyCost,
       totalRevenue,
       netProfit: totalRevenue - totalMonthlyCost,
+      totalOneTimeCost,
+      totalOneTimeRevenue,
     },
   });
 }
@@ -313,6 +322,7 @@ const patchSchema = z.object({
   plan: z.string().max(80).optional(),
   // Present when adding/editing a custom expense line (not a predefined service).
   category: z.enum(["hosting", "api", "storage", "email", "revenue"]).optional(),
+  frequency: z.enum(["monthly", "oneTime"]).optional(),
 });
 
 export async function PATCH(req: NextRequest) {
@@ -334,7 +344,7 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
   }
 
-  const { name, monthlyCost, usage, plan, category } = parsed.data;
+  const { name, monthlyCost, usage, plan, category, frequency } = parsed.data;
 
   // "Stripe (Revenue)" is auto-fetched and must stay non-editable.
   if (name === "Stripe (Revenue)") {
@@ -346,7 +356,7 @@ export async function PATCH(req: NextRequest) {
   const isPredefined = EDITABLE_SERVICES.has(name);
   const entry: CostOverride = isPredefined
     ? { monthlyCost, usage, plan }
-    : { monthlyCost, usage, custom: true, category: category ?? "api" };
+    : { monthlyCost, usage, custom: true, category: category ?? "api", frequency: frequency ?? "monthly" };
 
   const existing = await loadCostOverrides();
   const updated: CostOverrides = { ...existing, [name]: entry };
