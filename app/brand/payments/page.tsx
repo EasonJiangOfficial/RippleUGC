@@ -267,6 +267,8 @@ export default function BrandCreatorPaymentsPage() {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [closingId, setClosingId] = useState<string | null>(null);
+  const [confirmCloseCycle, setConfirmCloseCycle] =
+    useState<PayCycleData | null>(null);
 
   const [newCampaignId, setNewCampaignId] = useState("");
   const [newFrequency, setNewFrequency] =
@@ -684,6 +686,16 @@ export default function BrandCreatorPaymentsPage() {
     } finally {
       setClosingId(null);
     }
+  };
+
+  // Brand explicitly confirms closing + paying out the cycle (no silent
+  // auto-pay): the confirm dialog shows the total before the ACH debit + the
+  // Stripe Connect transfers fire.
+  const confirmCloseAndPay = async () => {
+    const cycle = confirmCloseCycle;
+    if (!cycle) return;
+    await handleCloseCycle(cycle.id);
+    setConfirmCloseCycle(null);
   };
 
   const handleExport = (payCycleId: string) => {
@@ -1475,11 +1487,11 @@ export default function BrandCreatorPaymentsPage() {
                             <Button
                               size="sm"
                               variant="secondary"
-                              onClick={() => handleCloseCycle(cycle.id)}
+                              onClick={() => setConfirmCloseCycle(cycle)}
                               isLoading={closingId === cycle.id}
                             >
                               <Lock className="w-3.5 h-3.5 mr-1.5" />
-                              Close Cycle
+                              Close Pay Cycle &amp; Pay
                             </Button>
                           )}
                           <Button
@@ -1792,6 +1804,51 @@ export default function BrandCreatorPaymentsPage() {
           fetchPayments();
         }}
       />
+
+      {/* Close Pay Cycle & Pay — explicit confirm before the close triggers the
+          ACH debit + Stripe Connect payouts (no silent auto-pay). */}
+      <Modal
+        isOpen={confirmCloseCycle !== null}
+        onClose={closingId ? () => {} : () => setConfirmCloseCycle(null)}
+        title="Close pay cycle & pay?"
+      >
+        <div className="space-y-5">
+          <div className="flex gap-3">
+            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-amber-500/15 text-amber-500">
+              <Lock className="h-5 w-5" />
+            </div>
+            <p className="text-sm leading-relaxed text-themed-muted">
+              This closes the cycle and{" "}
+              <span className="font-semibold text-themed">
+                pays {formatCurrency(confirmCloseCycle?.totalOwed ?? 0)}
+              </span>{" "}
+              to its creators. Creators on Stripe Connect are debited from your
+              bank via ACH and paid automatically — this can&apos;t be undone.
+            </p>
+          </div>
+          <div className="flex justify-end gap-3">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setConfirmCloseCycle(null)}
+              disabled={closingId !== null}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={confirmCloseAndPay}
+              isLoading={
+                confirmCloseCycle !== null && closingId === confirmCloseCycle.id
+              }
+            >
+              <Lock className="w-3.5 h-3.5 mr-1.5" />
+              Close Pay Cycle &amp; Pay
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }
