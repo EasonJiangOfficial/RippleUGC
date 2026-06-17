@@ -1834,6 +1834,15 @@ model BrandFundingSource {
   mandateAcceptedAt     DateTime?
   mandateAcceptedIp     String?
   status                BrandFundingSourceStatus @default(PENDING)
+  // Financial Connections balance (pre-cycle funds check). Populated only when
+  // STRIPE_FC_BALANCES_ENABLED is on AND the bank was (re)connected with the
+  // `balances` permission. Snapshot, not real-time — `balanceAsOf` is the
+  // institution's calculation time; `balanceFetchedAt` is when WE last pulled.
+  financialConnectionsAccountId String?
+  balanceCents          Int?
+  balanceCurrency       String?
+  balanceAsOf           DateTime?
+  balanceFetchedAt      DateTime?
   createdAt             DateTime                 @default(now())
   updatedAt             DateTime                 @updatedAt
 
