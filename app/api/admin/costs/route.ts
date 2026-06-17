@@ -115,9 +115,28 @@ interface CostOverride {
   monthlyCost?: number;
   usage?: string;
   plan?: string;
+  /** Set on admin-added custom expense lines (not one of the predefined services). */
+  custom?: boolean;
+  category?: ServiceCost["category"];
 }
 
 type CostOverrides = Record<string, CostOverride>;
+
+/** Predefined (built-in) service names — anything else in overrides is a custom expense. */
+const PREDEFINED_NAMES = new Set<string>([...EDITABLE_SERVICES, "Stripe (Revenue)"]);
+
+/** Build ServiceCost rows for admin-added custom expense lines. */
+function getCustomServices(overrides: CostOverrides): ServiceCost[] {
+  return Object.entries(overrides)
+    .filter(([name, ov]) => ov?.custom && !PREDEFINED_NAMES.has(name))
+    .map(([name, ov]) => ({
+      name,
+      category: ov.category ?? "api",
+      monthlyCost: ov.monthlyCost ?? 0,
+      usage: ov.usage ?? "Custom expense",
+      isManual: true,
+    }));
+}
 
 async function loadCostOverrides(): Promise<CostOverrides> {
   const settings = await prisma.siteSettings.findUnique({
@@ -255,7 +274,8 @@ export async function GET(_req: NextRequest) {
   const resend = getResendService(overrides);
   const manualServices = getManualServices(overrides);
   const manualRevenue = getManualRevenue(overrides);
-  const allServices = [...manualServices, resend, stripe, manualRevenue];
+  const customServices = getCustomServices(overrides);
+  const allServices = [...manualServices, resend, stripe, manualRevenue, ...customServices];
 
   // Calculate totals
   const totalMonthlyCost = allServices
@@ -266,10 +286,12 @@ export async function GET(_req: NextRequest) {
     .filter((s) => s.category === "revenue" && s.monthlyCost !== null)
     .reduce((sum, s) => sum + (s.monthlyCost ?? 0), 0);
 
-  // Mark which services are editable
+  // Mark which services are editable + which are admin-added custom (deletable).
+  const customNames = new Set(customServices.map((s) => s.name));
   const servicesWithEditable = allServices.map((s) => ({
     ...s,
-    editable: EDITABLE_SERVICES.has(s.name),
+    editable: EDITABLE_SERVICES.has(s.name) || customNames.has(s.name),
+    custom: customNames.has(s.name),
   }));
 
   return NextResponse.json({
@@ -285,10 +307,12 @@ export async function GET(_req: NextRequest) {
 // ─── PATCH: Save cost overrides ─────────────────────────────────────────────
 
 const patchSchema = z.object({
-  name: z.string().min(1),
+  name: z.string().min(1).max(80),
   monthlyCost: z.number().min(0),
-  usage: z.string().optional(),
-  plan: z.string().optional(),
+  usage: z.string().max(200).optional(),
+  plan: z.string().max(80).optional(),
+  // Present when adding/editing a custom expense line (not a predefined service).
+  category: z.enum(["hosting", "api", "storage", "email", "revenue"]).optional(),
 });
 
 export async function PATCH(req: NextRequest) {
@@ -310,22 +334,59 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
   }
 
-  const { name, monthlyCost, usage, plan } = parsed.data;
+  const { name, monthlyCost, usage, plan, category } = parsed.data;
 
-  if (!EDITABLE_SERVICES.has(name)) {
-    return NextResponse.json({ error: `${name} is not an editable service` }, { status: 400 });
+  // "Stripe (Revenue)" is auto-fetched and must stay non-editable.
+  if (name === "Stripe (Revenue)") {
+    return NextResponse.json({ error: `${name} is auto-fetched and not editable` }, { status: 400 });
   }
 
+  // Predefined services keep their existing shape; any other name is saved as
+  // an admin-added custom expense line (so the owner can track arbitrary costs).
+  const isPredefined = EDITABLE_SERVICES.has(name);
+  const entry: CostOverride = isPredefined
+    ? { monthlyCost, usage, plan }
+    : { monthlyCost, usage, custom: true, category: category ?? "api" };
+
   const existing = await loadCostOverrides();
-  const updated: CostOverrides = {
-    ...existing,
-    [name]: { monthlyCost, usage, plan },
-  };
+  const updated: CostOverrides = { ...existing, [name]: entry };
 
   await prisma.siteSettings.upsert({
     where: { id: "default" },
     update: { costOverrides: updated as unknown as Prisma.InputJsonValue },
     create: { id: "default", costOverrides: updated as unknown as Prisma.InputJsonValue },
+  });
+
+  return NextResponse.json({ ok: true });
+}
+
+// ─── DELETE: remove an admin-added custom expense line ──────────────────────
+
+export async function DELETE(req: NextRequest) {
+  const session = await getServerSession(authOptions);
+  const userId = (session?.user as { id?: string })?.id;
+  if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { adminRole: true },
+  });
+  if (user?.adminRole !== "ADMIN") {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+
+  const name = new URL(req.url).searchParams.get("name");
+  if (!name) return NextResponse.json({ error: "Missing name" }, { status: 400 });
+
+  const existing = await loadCostOverrides();
+  if (!existing[name]?.custom) {
+    return NextResponse.json({ error: "Only custom expenses can be deleted" }, { status: 400 });
+  }
+  const { [name]: _removed, ...rest } = existing;
+  await prisma.siteSettings.upsert({
+    where: { id: "default" },
+    update: { costOverrides: rest as unknown as Prisma.InputJsonValue },
+    create: { id: "default", costOverrides: rest as unknown as Prisma.InputJsonValue },
   });
 
   return NextResponse.json({ ok: true });

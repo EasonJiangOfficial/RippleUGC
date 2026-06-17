@@ -17,6 +17,8 @@ import {
   Pencil,
   Check,
   X,
+  Plus,
+  Trash2,
 } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 
@@ -29,6 +31,7 @@ interface ServiceCost {
   error?: string;
   isManual: boolean;
   editable?: boolean;
+  custom?: boolean;
 }
 
 interface EditingState {
@@ -69,6 +72,37 @@ export default function AdminCostsTab() {
   const [editingService, setEditingService] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<EditingState>({ monthlyCost: "", usage: "", plan: "" });
   const [saving, setSaving] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [addForm, setAddForm] = useState({ name: "", monthlyCost: "", category: "api" });
+
+  const addExpense = async () => {
+    const cost = parseFloat(addForm.monthlyCost);
+    if (!addForm.name.trim() || isNaN(cost) || cost < 0) return;
+    setSaving(true);
+    try {
+      const res = await fetch("/api/admin/costs", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: addForm.name.trim(), monthlyCost: cost, category: addForm.category }),
+      });
+      if (!res.ok) throw new Error("Add failed");
+      setAdding(false);
+      setAddForm({ name: "", monthlyCost: "", category: "api" });
+      await fetchCosts();
+    } catch {/* keep form open on failure */} finally {
+      setSaving(false);
+    }
+  };
+
+  const deleteExpense = async (name: string) => {
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/admin/costs?name=${encodeURIComponent(name)}`, { method: "DELETE" });
+      if (res.ok) await fetchCosts();
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const startEditing = (service: ServiceCost) => {
     setEditingService(service.name);
@@ -218,17 +252,76 @@ export default function AdminCostsTab() {
         </GlassCard>
       </div>
 
-      {/* Refresh button */}
-      <div className="flex justify-end">
-        <button
-          type="button"
-          onClick={fetchCosts}
-          disabled={loading}
-          className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed transition-colors"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-          Refresh
-        </button>
+      {/* Add custom expense + refresh */}
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => setAdding((v) => !v)}
+            className="flex items-center gap-1.5 text-xs font-medium text-blue-400 hover:text-blue-300 transition-colors"
+          >
+            <Plus className="w-3.5 h-3.5" /> Add expense
+          </button>
+          <button
+            type="button"
+            onClick={fetchCosts}
+            disabled={loading}
+            className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed transition-colors"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+            Refresh
+          </button>
+        </div>
+        {adding && (
+          <GlassCard className="p-4">
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+              <input
+                type="text"
+                value={addForm.name}
+                onChange={(e) => setAddForm({ ...addForm, name: e.target.value })}
+                placeholder="Expense name (e.g. Domain, Contractor)"
+                className="sm:col-span-2 w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed placeholder:text-themed/30 focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+              />
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                value={addForm.monthlyCost}
+                onChange={(e) => setAddForm({ ...addForm, monthlyCost: e.target.value })}
+                placeholder="$/mo"
+                className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed placeholder:text-themed/30 focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+              />
+              <select
+                value={addForm.category}
+                onChange={(e) => setAddForm({ ...addForm, category: e.target.value })}
+                className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+              >
+                <option value="api">API</option>
+                <option value="hosting">Hosting</option>
+                <option value="storage">Storage</option>
+                <option value="email">Email</option>
+              </select>
+            </div>
+            <div className="flex items-center gap-2 pt-2">
+              <button
+                type="button"
+                onClick={addExpense}
+                disabled={saving || !addForm.name.trim() || !addForm.monthlyCost}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50 transition-colors"
+              >
+                {saving ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                Add
+              </button>
+              <button
+                type="button"
+                onClick={() => setAdding(false)}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-themed-muted hover:text-themed border border-themed transition-colors"
+              >
+                <X className="w-3 h-3" /> Cancel
+              </button>
+            </div>
+          </GlassCard>
+        )}
       </div>
 
       {/* Service breakdown by category */}
@@ -345,6 +438,17 @@ export default function AdminCostsTab() {
                             title="Edit cost"
                           >
                             <Pencil className="w-3 h-3" />
+                          </button>
+                        )}
+                        {service.custom && (
+                          <button
+                            type="button"
+                            onClick={() => deleteExpense(service.name)}
+                            disabled={saving}
+                            className="text-themed-dim hover:text-red-400 transition-colors disabled:opacity-50"
+                            title="Delete expense"
+                          >
+                            <Trash2 className="w-3 h-3" />
                           </button>
                         )}
                       </div>
