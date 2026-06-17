@@ -19,6 +19,7 @@ import {
   SapientApiError,
   type SapientModel,
 } from "@/lib/sapient/client";
+import { settleScanById } from "@/lib/sapient/settle";
 
 export const maxDuration = 60;
 
@@ -108,6 +109,27 @@ export async function POST(req: NextRequest) {
 export async function GET() {
   const access = await requireSapientAccess();
   if (access.error) return access.error;
+
+  // Self-heal: settle any of the caller's still-pending scans before listing.
+  // The webhook can fail to arrive (NEXTAUTH_URL / Sapient delivery) and the
+  // worker poll-sweep may lag, which would leave a finished scan stuck on
+  // "Scanning…" in the history. Re-fetching here (bounded + best-effort) makes
+  // just opening the page settle them. settleScanById is idempotent.
+  const pending = await prisma.sapientScan.findMany({
+    where: {
+      userId: access.userId,
+      status: { in: ["QUEUED", "RUNNING"] },
+      scanId: { not: null },
+    },
+    select: { scanId: true },
+    take: 8,
+  });
+  const pendingIds = pending
+    .map((p) => p.scanId)
+    .filter((id): id is string => id != null);
+  if (pendingIds.length > 0) {
+    await Promise.allSettled(pendingIds.map((id) => settleScanById(id)));
+  }
 
   const scans = await prisma.sapientScan.findMany({
     where: { userId: access.userId },
