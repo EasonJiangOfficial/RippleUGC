@@ -25,14 +25,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
-import { getSiteSettings } from "@/lib/site-settings";
-import { syncPostsForAccount } from "@/lib/providers";
-import { ensureFreshAccountToken } from "@/lib/token-refresh";
-import { syncFollowerCount } from "@/lib/sync/follower-sync";
-import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
-import { matchQueue } from "@/lib/queue";
 import { isSameUtcDay } from "@/lib/date-utc";
 import { claimDailyRefresh, flooredRemaining } from "@/lib/refresh-cap";
+import { syncBrandRoster } from "@/lib/brand-roster-sync";
 
 // A brand refresh can fan out across MANY creator accounts (token refresh +
 // post sync + follower sync per account). Give the serverless function room
@@ -41,22 +36,6 @@ export const maxDuration = 300;
 
 /** Fixed daily cap for the brand-side manual refresh (owner-requested). */
 const MAX_BRAND_REFRESHES = 5;
-
-/**
- * Hard ceiling on accounts synced in one refresh — a backstop so a brand with
- * an unusually large roster can't run the function past its budget. Exceeding
- * it is logged (never silently truncated); realistic brands stay well under.
- */
-const MAX_ACCOUNTS_PER_REFRESH = 200;
-
-/** Human label for sync error messages, covering every platform. */
-function platformLabel(platform: string): string {
-  if (platform === "INSTAGRAM") return "Instagram";
-  if (platform === "TIKTOK") return "TikTok";
-  if (platform === "YOUTUBE") return "YouTube";
-  if (platform === "FACEBOOK") return "Facebook";
-  return platform;
-}
 
 /** Resolve the brand's daily-refresh cap + usage from the org-owner user row. */
 async function getBrandRefreshStatus(
@@ -173,99 +152,20 @@ export async function POST(_req: NextRequest) {
     );
   }
 
-  const settings = await getSiteSettings();
-
-  // Cap the fan-out as a runtime backstop — never silently truncate.
-  const toSync = accounts.slice(0, MAX_ACCOUNTS_PER_REFRESH);
-  if (accounts.length > MAX_ACCOUNTS_PER_REFRESH) {
-    console.warn(
-      `[Brand Refresh] brand ${brandId}: ${accounts.length} accounts exceed the ${MAX_ACCOUNTS_PER_REFRESH}/refresh cap — syncing the first ${MAX_ACCOUNTS_PER_REFRESH}.`,
-    );
-  }
-
-  let totalSynced = 0;
-  const syncErrors: string[] = [];
-  // Creators with ≥1 newly-synced post — only these need link + match work.
-  const affectedCreators = new Set<string>();
-
-  for (const account of toSync) {
-    const label = `${platformLabel(account.platform)} @${account.username}`;
-
-    // POST_FOR_ME accounts auto-refresh through PFM (tokenExpiresAt null);
-    // direct-provider tokens are refreshed when stale.
-    let freshAccount = account;
-    try {
-      freshAccount = await ensureFreshAccountToken(account);
-    } catch {
-      syncErrors.push(`${label}: token expired, creator must reconnect`);
-      continue;
-    }
-
-    try {
-      const result = await syncPostsForAccount(freshAccount, {
-        viewFreezeDays: settings.viewFreezeDays,
-      });
-      totalSynced += result.synced;
-      if (result.synced > 0) affectedCreators.add(account.userId);
-      if (result.errors > 0) {
-        syncErrors.push(`${label}: ${result.errors} sync errors`);
-      }
-      // Audience metric rides the same user-triggered refresh (interactive
-      // budget tier). Never throws; a failed fetch keeps last-known-good.
-      await syncFollowerCount(freshAccount, { tier: "interactive" });
-    } catch (err: unknown) {
-      const isAxiosLike = (
-        e: unknown,
-      ): e is { response?: { data?: { error?: { message?: string } } } } =>
-        typeof e === "object" && e !== null && "response" in e;
-      const msg = isAxiosLike(err)
-        ? err.response?.data?.error?.message ??
-          (err instanceof Error ? err.message : "Unknown error")
-        : err instanceof Error
-          ? err.message
-          : "Unknown error";
-      syncErrors.push(`${label}: ${msg}`);
-      console.error(
-        `[Brand Refresh] Error syncing account ${account.id} (${label}):`,
-        err,
-      );
-    }
-  }
-
-  // Per affected creator: link known same-video scheduled pairs, then enqueue
-  // hash/caption matching (deduped by jobId) so cross-platform copies group
-  // into one UnifiedVideo and the dashboard stops double-counting them.
-  for (const creatorId of affectedCreators) {
-    try {
-      await linkFromScheduledPosts(creatorId);
-    } catch (err) {
-      console.error(
-        `[Brand Refresh] Scheduled-post linking failed for ${creatorId}:`,
-        err,
-      );
-    }
-    try {
-      await matchQueue.add(
-        "match-after-brand-refresh",
-        { userId: creatorId },
-        { jobId: `match-user-${creatorId}` },
-      );
-    } catch (err) {
-      console.error(
-        `[Brand Refresh] match enqueue failed for ${creatorId}:`,
-        err,
-      );
-    }
-  }
+  // Slot claimed — run the shared roster sync (token refresh + post/view sync
+  // + follower sync per account, then cross-platform link + match for affected
+  // creators). The same sweep the payday auto-refresh cron runs.
+  const { synced, accountsSynced, creatorsAffected, syncErrors } =
+    await syncBrandRoster(brandId, { accounts });
 
   // Counter was already atomically incremented in the claim — use its
   // authoritative post-claim count (falls back to the optimistic estimate).
   const newUsed = claimCount ?? usedToday + 1;
 
   return NextResponse.json({
-    synced: totalSynced,
-    accountsSynced: toSync.length,
-    creatorsAffected: affectedCreators.size,
+    synced,
+    accountsSynced,
+    creatorsAffected,
     refreshesUsed: newUsed,
     refreshesRemaining: flooredRemaining(maxRefreshes, newUsed),
     maxRefreshes,

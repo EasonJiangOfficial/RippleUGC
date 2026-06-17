@@ -29,6 +29,7 @@ export type ServiceName =
   | "creator-performance-emails"
   | "post-milestone-emails"
   | "auto-pay-cycles"
+  | "payday-view-refresh"
   | "stripe-connect-payouts";
 
 export interface ServiceHeartbeat {
@@ -72,6 +73,8 @@ const STALE_THRESHOLDS: Record<ServiceName, number> = {
   "post-milestone-emails": 25 * 60 * 60 * 1000,
   // Auto pay-cycle creation — runs daily at 05:15 UTC.
   "auto-pay-cycles":       25 * 60 * 60 * 1000,
+  // Payday-morning view refresh — runs daily at 07:00 UTC.
+  "payday-view-refresh":   25 * 60 * 60 * 1000,
   // Stripe Connect funding/transfer reconciliation — hourly.
   "stripe-connect-payouts": 2 * 60 * 60 * 1000,
 };
