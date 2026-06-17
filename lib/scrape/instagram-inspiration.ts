@@ -867,6 +867,8 @@ export interface RapidApiSinglePostResult {
   platformVideoId: string | null;
   caption: string | null;
   thumbnailUrl: string | null;
+  /** Direct CDN video URL (video_versions[0].url / video_url), when present. */
+  mediaUrl: string | null;
   viewCount: number;
   likeCount: number;
   commentCount: number;
@@ -1018,6 +1020,13 @@ export async function fetchInstagramPostViaRapidApi(
     (typeof media.thumbnail === "string" ? media.thumbnail : null) ??
     (typeof media.thumbnail_src === "string" ? media.thumbnail_src : null);
 
+  // Direct CDN video URL — what Sapient can actually fetch + scan (the page
+  // URL can't be fetched). video_versions is the V1 shape; video_url is GraphQL.
+  const videoVersions = media.video_versions as Array<Record<string, unknown>> | undefined;
+  const mediaUrl =
+    (typeof videoVersions?.[0]?.url === "string" ? (videoVersions[0].url as string) : null) ??
+    (typeof media.video_url === "string" ? (media.video_url as string) : null);
+
   // Pick the first finite candidate per count — same rationale as the
   // creator-posts mapper above. A bare `??` chain would stop at "N/A" /
   // "" and silently zero out a row that has a valid lower-priority count.
@@ -1102,6 +1111,7 @@ export async function fetchInstagramPostViaRapidApi(
     platformVideoId,
     caption: caption ?? null,
     thumbnailUrl: thumbnailUrl ?? null,
+    mediaUrl: mediaUrl ?? null,
     viewCount,
     likeCount,
     commentCount,

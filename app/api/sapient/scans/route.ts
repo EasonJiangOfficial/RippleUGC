@@ -20,6 +20,7 @@ import {
   type SapientModel,
 } from "@/lib/sapient/client";
 import { settleScanById } from "@/lib/sapient/settle";
+import { resolveScanVideoUrl } from "@/lib/sapient/resolve-video-url";
 
 export const maxDuration = 60;
 
@@ -71,9 +72,24 @@ export async function POST(req: NextRequest) {
   // their stated default (richer model; $1.00/scan vs mary's $0.50).
   const scanModel: SapientModel = model ?? "qualia";
 
+  // A pasted link may be an IG/TikTok PAGE url or a Drive share — resolve it to
+  // a url Sapient can actually fetch (IG page → direct CDN video, Drive → direct
+  // download). Bad/unresolvable IG links return a helpful 400 here.
+  let scanUrl = videoUrl;
+  if (source === "URL") {
+    try {
+      scanUrl = await resolveScanVideoUrl(videoUrl);
+    } catch (err) {
+      return NextResponse.json(
+        { error: err instanceof Error ? err.message : "Could not read that link" },
+        { status: 400 },
+      );
+    }
+  }
+
   try {
     const { scanId } = await submitScan({
-      videoUrl,
+      videoUrl: scanUrl,
       model: scanModel,
       webhookUrl: webhookUrl(),
     });
@@ -86,7 +102,7 @@ export async function POST(req: NextRequest) {
         status: "QUEUED",
         source,
         sourceId: sourceId ?? null,
-        videoUrl,
+        videoUrl: scanUrl,
         title: title ?? null,
         costCents: SCAN_COST_CENTS[scanModel],
       },
