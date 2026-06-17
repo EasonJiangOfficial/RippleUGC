@@ -282,6 +282,64 @@ export async function getBrandFundingSourceStatus(
 }
 
 /**
+ * Disconnect the brand's funding source: detach the Stripe payment method (so
+ * it can NEVER be debited again) and clear the stored bank/mandate/balance,
+ * leaving a DISABLED row that keeps the brand's Stripe customer for a clean
+ * reconnect. Idempotent — a missing source returns NOT_STARTED, and a
+ * Stripe-side "already detached" is treated as success.
+ */
+export async function disconnectBrandFundingSource(
+  brandId: string,
+): Promise<BrandFundingSourceStatusResponse> {
+  const existing = await prisma.brandFundingSource.findUnique({
+    where: { brandId },
+    select: { stripePaymentMethodId: true },
+  });
+  if (!existing) {
+    return {
+      status: "NOT_STARTED",
+      bankLast4: null,
+      accountHolderType: null,
+      mandateAcceptedAt: null,
+      ...EMPTY_BALANCE,
+    };
+  }
+
+  if (existing.stripePaymentMethodId) {
+    try {
+      await getStripe().paymentMethods.detach(existing.stripePaymentMethodId);
+    } catch (err) {
+      // Already detached / not found is fine — we still clear our row. Re-throw
+      // anything else so the caller surfaces a real Stripe error.
+      const code =
+        typeof err === "object" && err !== null && "code" in err
+          ? (err as { code?: string }).code
+          : undefined;
+      if (code !== "resource_missing") throw err;
+    }
+  }
+
+  return prisma.brandFundingSource.update({
+    where: { brandId },
+    data: {
+      status: "DISABLED",
+      stripePaymentMethodId: null,
+      bankLast4: null,
+      accountHolderType: null,
+      stripeMandateId: null,
+      mandateAcceptedAt: null,
+      mandateAcceptedIp: null,
+      financialConnectionsAccountId: null,
+      balanceCents: null,
+      balanceCurrency: null,
+      balanceAsOf: null,
+      balanceFetchedAt: null,
+    },
+    select: brandFundingSourceSelect,
+  });
+}
+
+/**
  * Parse the Financial Connections account `balance` into a single
  * currency/amount snapshot. Prefers spendable cash `available`, then the
  * `current` balance. Returns nulls when no balance has been fetched yet.
