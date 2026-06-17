@@ -16,6 +16,7 @@ import {
   violatesBonusExclusivity,
   BONUS_EXCLUSIVITY_MESSAGE,
 } from "@/lib/pay-validation";
+import { sanitizeAnchorDays } from "@/lib/pay-cycle-dates";
 
 // .finite()/.max() + the unique-thresholds refine: see lib/pay-validation.ts
 // (Infinity/1e300 500s at the Decimal write; duplicate thresholds pay
@@ -59,7 +60,7 @@ const patchSchema = z.object({
   // The floor where CPM starts counting. null/0 = from the first view.
   cpmMinViews: z.number().int().min(0).max(MAX_PAY_VIEWS).nullable().optional(),
   payCycleFrequency: z
-    .enum(["NONE", "WEEKLY", "BIWEEKLY", "MONTHLY"])
+    .enum(["NONE", "WEEKLY", "BIWEEKLY", "MONTHLY", "DAYS_OF_MONTH"])
     .nullable()
     .optional(),
   // Auto pay-cycle anchors (consumed by autoCreatePayCycles). Day-of-month is
@@ -69,6 +70,12 @@ const patchSchema = z.object({
   // anchor affects FUTURE auto cycles only.
   payCycleAnchorDay: z.number().int().min(1).max(28).nullable().optional(),
   payCycleAnchorWeekday: z.number().int().min(0).max(6).nullable().optional(),
+  // DAYS_OF_MONTH pay days (1-31; 31 clamps to the last day in shorter months).
+  // Sanitized server-side (deduped + sorted); empty/absent = no schedule.
+  payCycleAnchorDays: z
+    .array(z.number().int().min(1).max(31))
+    .max(31)
+    .optional(),
   defaultHashtags: z.string().max(1000).nullable().optional(),
   dailyVideos: z.number().int().min(0).max(50).optional(),
   // Auto Feedback (brand-managed campaigns only — a COMMUNITY org is rejected
@@ -245,6 +252,9 @@ export async function PATCH(req: NextRequest) {
     updateData.payCycleAnchorDay = data.payCycleAnchorDay;
   if (data.payCycleAnchorWeekday !== undefined)
     updateData.payCycleAnchorWeekday = data.payCycleAnchorWeekday;
+  // DAYS_OF_MONTH pay days — store deduped + sorted + clamped to 1-31.
+  if (data.payCycleAnchorDays !== undefined)
+    updateData.payCycleAnchorDays = sanitizeAnchorDays(data.payCycleAnchorDays);
   if (data.defaultHashtags !== undefined) {
     // Enforce a max of 5 tags server-side regardless of client payload.
     if (data.defaultHashtags === null) {

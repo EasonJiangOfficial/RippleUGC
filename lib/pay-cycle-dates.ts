@@ -34,6 +34,41 @@ export type PresetPayCycleFrequency = Exclude<
 >;
 
 /**
+ * Frequencies that auto-rollover (autoCreatePayCycles). DAYS_OF_MONTH is a
+ * campaign-level recurring cadence that pays on a brand-chosen set of
+ * days-of-month (e.g. [10, 20, 30]) — it is NOT a manual per-cycle create
+ * frequency, so it lives here rather than in PayCycleCreateFrequency. The
+ * window between consecutive pay dates is one cycle; days past the month length
+ * clamp to the last day (Feb has no 30th → the 28th/29th).
+ */
+export type AutoPayCycleFrequency = PresetPayCycleFrequency | "DAYS_OF_MONTH";
+
+/** Valid day-of-month anchor range for DAYS_OF_MONTH. 31 clamps down in shorter
+ *  months, so any 1-31 is accepted (unlike the single MONTHLY anchor, capped at
+ *  28 to avoid clamping ambiguity for a lone anchor). */
+export const ANCHOR_DAY_MIN = 1;
+export const ANCHOR_DAY_MAX = 31;
+/** Defensive cap on how many pay days per month a brand can configure. */
+export const MAX_ANCHOR_DAYS = 31;
+
+/**
+ * Sanitize a raw day-of-month anchor list: integers in [1, 31], deduped,
+ * ascending. Returns [] when nothing valid — callers treat empty as "no
+ * DAYS_OF_MONTH schedule configured".
+ */
+export function sanitizeAnchorDays(days: unknown): number[] {
+  if (!Array.isArray(days)) return [];
+  const set = new Set<number>();
+  for (const raw of days) {
+    const n = typeof raw === "number" ? Math.trunc(raw) : NaN;
+    if (Number.isFinite(n) && n >= ANCHOR_DAY_MIN && n <= ANCHOR_DAY_MAX) {
+      set.add(n);
+    }
+  }
+  return [...set].sort((a, b) => a - b).slice(0, MAX_ANCHOR_DAYS);
+}
+
+/**
  * Hard cap on a CUSTOM cycle's length, in days. Presets are NOT capped —
  * their creation behavior is unchanged from before custom cycles existed.
  */
@@ -188,6 +223,65 @@ function weekdayBoundaryAfter(at: Date, weekday: number): Date {
   );
 }
 
+/** Days in the UTC month (year, monthIndex 0-11). */
+function daysInUtcMonth(year: number, month: number): number {
+  return new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+}
+
+/**
+ * The actual UTC-midnight pay dates for `days` within (year, month), each
+ * CLAMPED to the month length and deduped + ascending. E.g. [10, 20, 30] in
+ * Feb 2026 → midnights on the 10th, 20th, 28th. `days` must be pre-sanitized
+ * (non-empty, 1-31).
+ */
+function monthlyPaydates(year: number, month: number, days: number[]): Date[] {
+  const dim = daysInUtcMonth(year, month);
+  const clamped = new Set<number>();
+  for (const d of days) clamped.add(Math.min(d, dim));
+  return [...clamped]
+    .sort((a, b) => a - b)
+    .map((d) => new Date(Date.UTC(year, month, d)));
+}
+
+/** Latest pay date (UTC midnight on one of `days`, clamped) at or before `at`. */
+function daysOfMonthBoundaryAtOrBefore(at: Date, days: number[]): Date {
+  let year = at.getUTCFullYear();
+  let month = at.getUTCMonth();
+  // At most two months back: every month yields ≥1 paydate, so if none in the
+  // current month is ≤ at, the previous month's last paydate is the answer.
+  for (let i = 0; i < 2; i++) {
+    const dates = monthlyPaydates(year, month, days);
+    for (let j = dates.length - 1; j >= 0; j--) {
+      if (dates[j].getTime() <= at.getTime()) return dates[j];
+    }
+    month -= 1;
+    if (month < 0) {
+      month = 11;
+      year -= 1;
+    }
+  }
+  const dates = monthlyPaydates(year, month, days);
+  return dates[dates.length - 1];
+}
+
+/** Earliest pay date (UTC midnight on one of `days`, clamped) strictly after `at`. */
+function daysOfMonthBoundaryAfter(at: Date, days: number[]): Date {
+  let year = at.getUTCFullYear();
+  let month = at.getUTCMonth();
+  for (let i = 0; i < 2; i++) {
+    const dates = monthlyPaydates(year, month, days);
+    for (const d of dates) {
+      if (d.getTime() > at.getTime()) return d;
+    }
+    month += 1;
+    if (month > 11) {
+      month = 0;
+      year += 1;
+    }
+  }
+  return monthlyPaydates(year, month, days)[0];
+}
+
 export interface AutoCycleWindow {
   periodStart: Date;
   periodEnd: Date;
@@ -233,7 +327,7 @@ export function utcDayStart(d: Date): Date {
  * periodStart + one period — byte-for-byte the pre-anchor behavior.
  */
 export function nextAutoCycleWindow(params: {
-  frequency: PresetPayCycleFrequency;
+  frequency: AutoPayCycleFrequency;
   /** MAX periodEnd across ALL of the campaign's cycles; null = no cycles. */
   lastEnd: Date | null;
   now: Date;
@@ -241,8 +335,26 @@ export function nextAutoCycleWindow(params: {
   anchorDay: number | null;
   /** WEEKLY/BIWEEKLY anchor weekday (getUTCDay 0-6); ignored for MONTHLY. */
   anchorWeekday: number | null;
+  /** DAYS_OF_MONTH pay days (1-31); ignored for other frequencies. */
+  anchorDays?: number[] | null;
 }): AutoCycleWindow {
   const { frequency, lastEnd, now } = params;
+
+  if (frequency === "DAYS_OF_MONTH") {
+    const days = sanitizeAnchorDays(params.anchorDays);
+    if (days.length === 0) {
+      // Misconfigured (no valid days) — fall back to a one-month rolling window
+      // so the campaign still produces a cycle rather than silently stalling.
+      const periodStart = lastEnd ?? utcDayStart(now);
+      return { periodStart, periodEnd: addUtcMonth(periodStart) };
+    }
+    const boundary = daysOfMonthBoundaryAtOrBefore(now, days);
+    const periodStart = lastEnd && lastEnd > boundary ? lastEnd : boundary;
+    return {
+      periodStart,
+      periodEnd: daysOfMonthBoundaryAfter(periodStart, days),
+    };
+  }
 
   if (frequency === "MONTHLY") {
     if (params.anchorDay == null) {
