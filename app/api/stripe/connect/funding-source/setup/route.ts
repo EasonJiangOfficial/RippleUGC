@@ -13,9 +13,26 @@ export async function POST() {
   const { brandId, error } = await requireBrandSession();
   if (error) return error;
 
-  const setupIntent = await createBrandFundingSetupIntent(brandId);
-  return NextResponse.json({
-    setupIntentId: setupIntent.id,
-    clientSecret: setupIntent.client_secret,
-  });
+  try {
+    const setupIntent = await createBrandFundingSetupIntent(brandId);
+    return NextResponse.json({
+      setupIntentId: setupIntent.id,
+      clientSecret: setupIntent.client_secret,
+    });
+  } catch (err) {
+    // Surface the real cause (e.g. a Stripe activation error like ACH Direct
+    // Debit / Financial Connections not enabled on the platform account) so the
+    // brand sees an actionable message instead of the generic client fallback.
+    // Mirrors the /confirm route's error handling.
+    console.error("[connect-funding] setup-intent create failed:", err);
+    return NextResponse.json(
+      {
+        error:
+          err instanceof Error
+            ? err.message
+            : "Could not start bank connection",
+      },
+      { status: 400 },
+    );
+  }
 }
