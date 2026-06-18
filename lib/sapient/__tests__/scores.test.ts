@@ -76,16 +76,26 @@ describe("predictViewOutlook — real fitted model", () => {
   });
 });
 
-describe("brainScores — descriptive readouts (never predictions)", () => {
-  it("blends attention + emotion for engagement (70/30)", () => {
-    const s = brainScores({
-      pct_attention: 80,
-      pct_emotion: 60,
+describe("brainScores — Hook & Hold + descriptive readouts", () => {
+  it("scores Hook & Hold 50 at the backtest mean, higher for a stronger hook", () => {
+    // All shape features at their calibration mean → exactly the 50th percentile.
+    const atMean = brainScores({
+      hook_attention: 54.4729,
+      att_volatility: 1.7659,
+      hook_decay: -0.1862,
+      ending_lift: -2.1069,
       pct_purchase_intent: 70,
-      pct_manipulation: 40,
     });
-    expect(s.engagement).toBe(74); // 0.7*80 + 0.3*60
-    expect(s.buyIntent).toBe(70);
+    expect(atMean.hookHold).toBe(50);
+    expect(atMean.buyIntent).toBe(70);
+    // Strengthen ONLY the hook (the dominant positive term) → score rises.
+    const strongerHook = brainScores({
+      hook_attention: 75,
+      att_volatility: 1.7659,
+      hook_decay: -0.1862,
+      ending_lift: -2.1069,
+    });
+    expect(strongerHook.hookHold).toBeGreaterThan(50);
   });
 
   it("surfaces persuasion as descriptive context, NOT a conversion penalty", () => {
@@ -95,10 +105,10 @@ describe("brainScores — descriptive readouts (never predictions)", () => {
     expect(s.buyIntent).toBe(70); // unaffected by manipulation
   });
 
-  it("defaults missing lenses to the neutral midpoint (50)", () => {
+  it("defaults missing features to the neutral midpoint (50)", () => {
     const s = brainScores({});
     expect(s.buyIntent).toBe(50);
-    expect(s.engagement).toBe(50);
+    expect(s.hookHold).toBe(50); // all shape features fall back to their mean → 50th pct
     expect(s.persuasion).toBe(50);
   });
 });

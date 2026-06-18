@@ -58,7 +58,9 @@ export function deriveScan(scan: SapientScan): DerivedScan {
     ...base,
     viewOutlookTier: outlook.tier,
     viewOutlookLeaning: outlook.leaning,
-    engagementScore: scores.engagement,
+    // engagementScore column now holds the Hook & Hold score (reach-correlated
+    // attention score; replaced the ~zero-signal lens-average engagement).
+    engagementScore: scores.hookHold,
     buyIntentScore: scores.buyIntent,
     persuasionScore: scores.persuasion,
     insights,

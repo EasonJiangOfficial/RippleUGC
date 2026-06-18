@@ -58,9 +58,9 @@ describe("scores — robustness", () => {
   });
 
   it("clamps brain readouts into 0–100", () => {
-    const s = brainScores({ pct_attention: 999, pct_emotion: -50, pct_purchase_intent: 250 });
-    expect(s.engagement).toBeGreaterThanOrEqual(0);
-    expect(s.engagement).toBeLessThanOrEqual(100);
+    const s = brainScores({ hook_attention: 9999, att_volatility: 999, hook_decay: -999, ending_lift: -999, pct_purchase_intent: 250 });
+    expect(s.hookHold).toBeGreaterThanOrEqual(0);
+    expect(s.hookHold).toBeLessThanOrEqual(100);
     expect(s.buyIntent).toBeLessThanOrEqual(100);
   });
 });
