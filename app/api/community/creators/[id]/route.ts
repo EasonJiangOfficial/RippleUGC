@@ -1,0 +1,287 @@
+/**
+ * GET /api/community/creators/[id] — per-member metrics for the community
+ * LEADER's creator-detail page.
+ *
+ * COMMUNITY LENS (vs the brand creator-detail route):
+ *  - MONEY-FREE. This route NEVER computes or returns earnings/payment/payout
+ *    data. It is the metrics-only "layer above brands" view: videos, views,
+ *    per-platform splits, connected accounts/platforms, top videos, latest
+ *    posts, and the brands/campaigns the member is in — no dollars anywhere.
+ *  - COMMUNITY-SCOPED. Stats aggregate the member's activity across ALL their
+ *    connected accounts / campaigns / brands (keyed on their `userId`), NOT a
+ *    single `campaign.brandId`. This mirrors `app/api/community/creators` and
+ *    `app/api/community/dashboard/aggregate.ts` (the "layer above brands"
+ *    model) rather than re-deriving anything campaign-pinned.
+ *  - LEADER-GATED + MEMBER-SCOPED. `requireCommunityLeader()` resolves the
+ *    acting community org; the requested creator MUST be a member of THIS
+ *    leader's community (`getCommunityMemberIds(communityId)`). A non-member
+ *    (or any id outside the roster) → 404, so a leader can never view a
+ *    creator who isn't theirs (IDOR guard).
+ *
+ * Views/videos come from the synced `PlatformPost.viewCount` rows across the
+ * member's connected accounts (all content, not just Ripple-scheduled posts),
+ * exactly like the community creators roster + dashboard aggregations. The
+ * community lens does NOT scrub marked-irrelevant posts (that is a brand-only
+ * lens; a member's own reach is not the community's to scrub).
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { requireCommunityLeader } from "@/lib/community/auth";
+import {
+  getCommunityMemberIds,
+  aggregateMembers,
+} from "../../dashboard/aggregate";
+import { buildPlatformVideos } from "@/lib/community/dashboard/content";
+import { buildProfileUrlMap } from "@/lib/account-profile-url";
+import { getPublicProfileUrls } from "@/lib/marketplace/public-url";
+import { resolveDisplayImage } from "@/lib/resolve-image";
+import type { DashboardPlatform } from "@/lib/community/dashboard-types";
+
+interface ViewsOverTimeEntry {
+  date: string; // YYYY-MM-DD (UTC)
+  views: number;
+}
+
+interface PostFrequencyEntry {
+  date: string; // YYYY-MM-DD (UTC)
+  posts: number;
+}
+
+interface TopVideo {
+  postId: string;
+  thumbnail: string | null;
+  views: number;
+  platform: string;
+  publishedAt: string;
+}
+
+// Post timestamps (from Prisma) and the cursor loops use the SAME UTC calendar
+// to avoid a timezone-drift bug where a post's UTC date falls outside the range
+// emitted by a local-time cursor loop. Mirrors the brand route.
+function toDateKey(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+export async function GET(
+  _req: NextRequest,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  // LEADER gate: resolves the acting COMMUNITY org (owner or team manager).
+  // Unauthenticated → 401, non-community → 403 (propagated).
+  const leader = await requireCommunityLeader();
+  if (leader.error) return leader.error;
+  const communityId = leader.communityId;
+
+  const { id: creatorId } = await params;
+
+  // MEMBER scope (IDOR guard): the requested creator MUST be in THIS leader's
+  // community roster. A non-member, an unknown id, or an empty community all
+  // resolve to 404 — a leader can never view a creator who isn't theirs, and we
+  // never leak whether the user exists elsewhere.
+  const memberIds = await getCommunityMemberIds(communityId);
+  if (!memberIds.includes(creatorId)) {
+    return NextResponse.json(
+      { error: "Creator is not a member of your community" },
+      { status: 404 },
+    );
+  }
+
+  // Time windows (UTC). 90-day trend window for the views/cadence charts.
+  const now = new Date();
+  const ninetyDaysAgo = new Date(now);
+  ninetyDaysAgo.setUTCDate(ninetyDaysAgo.getUTCDate() - 90);
+
+  // COMMUNITY scope: this member's identity + activity is keyed on their
+  // userId across ALL their connected accounts (no campaign/brand pinning).
+  // `aggregateMembers` gives the cross-brand rollup (name/image/totalViews/
+  // videoCount/brands/campaigns) reusing the SAME helper the roster + dashboard
+  // use — never re-derived here.
+  const [
+    rows,
+    membership,
+    connectedAccounts,
+    platformPosts,
+    profileUrls,
+  ] = await Promise.all([
+    aggregateMembers([creatorId], "all", communityId),
+    // Joined-at for the header subtitle (the BrandMembership(brandId=community)
+    // row that makes them a member). Metrics-only — no money columns selected.
+    prisma.brandMembership.findUnique({
+      where: { brandId_creatorId: { brandId: communityId, creatorId } },
+      select: { joinedAt: true },
+    }),
+    // Connected accounts across ALL the member's campaigns (community lens — no
+    // brandId pin). Only live accounts (disconnectedAt: null). Used for the
+    // platform glyphs + clickable handle links. NO token/secret columns.
+    prisma.connectedAccount.findMany({
+      where: { userId: creatorId, disconnectedAt: null },
+      select: {
+        id: true,
+        platform: true,
+        username: true,
+        platformUserId: true,
+      },
+    }),
+    // EVERY synced PlatformPost across the member's live accounts (community
+    // lens — no campaign pin, marked-irrelevant kept). Feeds per-platform
+    // views, views-over-time, post-frequency and top videos. NO money columns.
+    prisma.platformPost.findMany({
+      where: {
+        connectedAccount: { userId: creatorId, disconnectedAt: null },
+      },
+      select: {
+        id: true,
+        platform: true,
+        viewCount: true,
+        mediaUrl: true,
+        postedAt: true,
+        unifiedVideoLink: { select: { unifiedVideoId: true } },
+      },
+    }),
+    getPublicProfileUrls([creatorId]),
+  ]);
+
+  const row = rows[0];
+  // `aggregateMembers` returns one row per resolvable User; if the member's
+  // User somehow can't be loaded, treat as not-found rather than 500.
+  if (!row) {
+    return NextResponse.json(
+      { error: "Creator is not a member of your community" },
+      { status: 404 },
+    );
+  }
+
+  // Hero totals from the shared cross-brand rollup (community-scoped).
+  const totalViews = row.totalViews;
+  const videoCount = row.videoCount;
+
+  const platformSet = new Set(connectedAccounts.map((a) => a.platform));
+
+  // Views over time (last 90 days) — bucket the windowed slice by postedAt.
+  const viewsByDate = new Map<string, number>();
+  for (const pp of platformPosts) {
+    if (!pp.postedAt) continue;
+    if (pp.postedAt.getTime() < ninetyDaysAgo.getTime()) continue;
+    const key = toDateKey(pp.postedAt);
+    viewsByDate.set(key, (viewsByDate.get(key) ?? 0) + (pp.viewCount ?? 0));
+  }
+  const viewsOverTime: ViewsOverTimeEntry[] = [];
+  const cursor = new Date(ninetyDaysAgo);
+  cursor.setUTCHours(0, 0, 0, 0);
+  while (cursor <= now) {
+    const key = toDateKey(cursor);
+    viewsOverTime.push({ date: key, views: viewsByDate.get(key) ?? 0 });
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+
+  // Views per platform — ALL-TIME (consistent with the hero Total Views),
+  // exhaustive over the Platform enum.
+  const viewsPerPlatform = { instagram: 0, tiktok: 0, youtube: 0, facebook: 0 };
+  for (const pp of platformPosts) {
+    const v = pp.viewCount ?? 0;
+    if (pp.platform === "INSTAGRAM") viewsPerPlatform.instagram += v;
+    else if (pp.platform === "TIKTOK") viewsPerPlatform.tiktok += v;
+    else if (pp.platform === "YOUTUBE") viewsPerPlatform.youtube += v;
+    else if (pp.platform === "FACEBOOK") viewsPerPlatform.facebook += v;
+  }
+
+  // Post frequency (last 90 days) — one count per VIDEO (cross-platform groups
+  // de-duped, dated by the group's earliest platform postedAt).
+  const groupFirstPosted = new Map<string, Date>();
+  for (const pp of platformPosts) {
+    if (!pp.postedAt) continue;
+    const groupKey = pp.unifiedVideoLink?.unifiedVideoId
+      ? `u:${pp.unifiedVideoLink.unifiedVideoId}`
+      : `s:${pp.id}`;
+    const prev = groupFirstPosted.get(groupKey);
+    if (!prev || pp.postedAt.getTime() < prev.getTime()) {
+      groupFirstPosted.set(groupKey, pp.postedAt);
+    }
+  }
+  const postsByDate = new Map<string, number>();
+  const ninetyBound = ninetyDaysAgo.getTime();
+  for (const firstPosted of groupFirstPosted.values()) {
+    if (firstPosted.getTime() < ninetyBound) continue;
+    const key = toDateKey(firstPosted);
+    postsByDate.set(key, (postsByDate.get(key) ?? 0) + 1);
+  }
+  const postFrequency: PostFrequencyEntry[] = [];
+  const pfCursor = new Date(ninetyDaysAgo);
+  pfCursor.setUTCHours(0, 0, 0, 0);
+  while (pfCursor <= now) {
+    const key = toDateKey(pfCursor);
+    postFrequency.push({ date: key, posts: postsByDate.get(key) ?? 0 });
+    pfCursor.setUTCDate(pfCursor.getUTCDate() + 1);
+  }
+
+  // Top 10 videos — ALL-TIME PlatformPosts by views.
+  const topVideos: TopVideo[] = platformPosts
+    .slice()
+    .sort((a, b) => (b.viewCount ?? 0) - (a.viewCount ?? 0))
+    .slice(0, 10)
+    .map((pp) => ({
+      postId: pp.id,
+      thumbnail: pp.mediaUrl ?? null,
+      views: pp.viewCount ?? 0,
+      platform: pp.platform,
+      publishedAt: (pp.postedAt ?? new Date(0)).toISOString(),
+    }));
+
+  // De-duped video count cross-checked against the shared rollup; both use
+  // buildPlatformVideos' dedup so the page's strip and the roster agree.
+  const dedupedVideoCount = buildPlatformVideos(
+    platformPosts.map((p) => ({
+      platform: p.platform as DashboardPlatform,
+      unifiedVideoId: p.unifiedVideoLink?.unifiedVideoId ?? null,
+    })),
+  ).totalVideosDeduped;
+
+  const resolvedImage = await resolveDisplayImage(row.image);
+  // Working profile URL per account (YouTube channel id / TikTok permalink
+  // handle) — the stored username 404s for YT/TikTok on its own.
+  const accountProfileUrls = await buildProfileUrlMap(connectedAccounts);
+
+  return NextResponse.json({
+    creator: {
+      id: row.creatorId,
+      name: row.name,
+      // NO email — the community lens shows name/handle/metrics only (the
+      // leader already sees these on the roster); never PII like email.
+      image: resolvedImage,
+      username: connectedAccounts[0]?.username ?? null,
+      joinedAt: (membership?.joinedAt ?? new Date(0)).toISOString(),
+      totalViews,
+      // Prefer the shared rollup's video count; the local dedup is a
+      // belt-and-braces fallback for the unlikely empty-rollup case.
+      videoCount: videoCount || dedupedVideoCount,
+      platforms: Array.from(platformSet).sort(),
+      connectedAccountCount: connectedAccounts.length,
+      // Cross-brand context the leader already sees on the roster (money-free).
+      brands: row.brands,
+      brandCount: row.brandCount,
+      campaigns: row.campaigns,
+      campaignCount: row.campaignCount,
+      publicProfileUrl: profileUrls.get(creatorId) ?? null,
+      // Per-account handles (platform + username) for clickable profile links,
+      // deduped on platform:username.
+      accounts: Array.from(
+        new Map(
+          connectedAccounts
+            .filter((a) => a.username)
+            .map((a) => [
+              `${a.platform}:${a.username}`,
+              {
+                platform: a.platform,
+                username: a.username as string,
+                profileUrl: accountProfileUrls.get(a.id) ?? null,
+              },
+            ]),
+        ).values(),
+      ),
+    },
+    viewsOverTime,
+    viewsPerPlatform,
+    postFrequency,
+    topVideos,
+  });
+}
