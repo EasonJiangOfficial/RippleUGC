@@ -7,7 +7,7 @@ import Link from "next/link";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { Mail, Lock, AlertCircle, Building2, ShieldCheck } from "lucide-react";
+import { Mail, Lock, AlertCircle, ShieldCheck } from "lucide-react";
 import { motion } from "framer-motion";
 import { startTwoFactor, verifyTwoFactorCode } from "@/lib/auth/client";
 
@@ -110,25 +110,24 @@ export default function BrandLoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 relative overflow-hidden bg-gray-50 dark:bg-[var(--background)]">
-      <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-blue-600/20 dark:bg-blue-600/40 rounded-full filter blur-[100px] animate-blob" />
-      <div className="absolute top-1/3 right-1/4 w-96 h-96 bg-cyan-600/20 dark:bg-cyan-600/40 rounded-full filter blur-[100px] animate-blob animation-delay-2000" />
-      <div className="absolute bottom-1/4 left-1/3 w-96 h-96 bg-indigo-600/15 dark:bg-indigo-600/30 rounded-full filter blur-[100px] animate-blob animation-delay-4000" />
-
-      <div className="w-full max-w-md relative z-10">
+    <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
+      <div className="w-full max-w-sm relative z-10">
         <div className="text-center mb-8">
-          <h1 className="text-4xl font-extrabold text-gray-900 dark:text-white tracking-tight">Brand Login</h1>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/logo-black.webp" alt="RippleUGC" className="h-8 mx-auto mb-6 dark:hidden" />
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/logo-white.webp" alt="RippleUGC" className="h-8 mx-auto mb-6 hidden dark:block" />
         </div>
-        <GlassCard glowColor="none" className="p-8">
+        <GlassCard className="p-8">
           {twoFactor ? (
             <>
               <div className="text-center mb-8">
                 <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-blue-500/10 border border-blue-500/20 mb-4">
                   <ShieldCheck size={28} className="text-blue-400" />
                 </div>
-                <h2 className="text-2xl font-bold text-black dark:text-white tracking-tight">
+                <h1 className="text-2xl font-bold text-themed tracking-tight">
                   Enter your code
-                </h2>
+                </h1>
                 <p className="text-themed-muted mt-2 text-sm">
                   We emailed a 6-digit code{emailHint ? ` to ${emailHint}` : ""}.
                   It expires in 10 minutes.
@@ -171,7 +170,7 @@ export default function BrandLoginPage() {
                 <Button
                   type="submit"
                   variant="primary"
-                  className="w-full bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-500 hover:to-cyan-500"
+                  className="w-full"
                   isLoading={isLoading}
                   disabled={code.length !== 6}
                 >
@@ -193,14 +192,11 @@ export default function BrandLoginPage() {
             </>
           ) : (
             <>
-          <div className="text-center mb-8">
-            <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-blue-500/10 border border-blue-500/20 mb-4">
-              <Building2 size={28} className="text-blue-400" />
-            </div>
-            <h2 className="text-2xl font-bold text-black dark:text-white tracking-tight">
-              Welcome Back
-            </h2>
-            <p className="text-themed-muted mt-2 text-sm">
+          <div className="text-center mb-6">
+            <h1 className="text-2xl font-bold text-themed tracking-tight">
+              Welcome back
+            </h1>
+            <p className="text-themed-muted mt-1 text-sm">
               Sign in to your brand dashboard
             </p>
           </div>
@@ -248,7 +244,7 @@ export default function BrandLoginPage() {
             <Button
               type="submit"
               variant="primary"
-              className="w-full bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-500 hover:to-cyan-500"
+              className="w-full"
               isLoading={isLoading}
             >
               Sign In
