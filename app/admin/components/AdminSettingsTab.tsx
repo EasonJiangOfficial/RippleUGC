@@ -1,7 +1,6 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import {
   Settings,
@@ -49,7 +48,9 @@ function SettingsGroup({
   children,
 }: SettingsGroupProps) {
   return (
-    <GlassCard className={`space-y-4 ${className ?? ""}`}>
+    <div
+      className={`rounded-xl border border-themed bg-[var(--surface)] p-6 space-y-4 ${className ?? ""}`}
+    >
       <div className="flex items-start gap-3 border-b border-themed pb-4">
         <span
           className={`flex h-9 w-9 items-center justify-center rounded-lg ${iconBg}`}
@@ -63,7 +64,7 @@ function SettingsGroup({
         </div>
       </div>
       {children}
-    </GlassCard>
+    </div>
   );
 }
 
@@ -110,8 +111,8 @@ export default function AdminSettingsTab({
                 are no longer surfaced. */}
             <SettingsGroup
               icon={RefreshCw}
-              iconBg="bg-amber-500/10"
-              iconColor="text-amber-600 dark:text-amber-400"
+              iconBg="bg-[var(--surface-secondary)]"
+              iconColor="text-themed-muted"
               title="Dashboard refreshes"
               hint="Daily caps per plan tier"
             >
@@ -142,8 +143,8 @@ export default function AdminSettingsTab({
 
             <SettingsGroup
               icon={Clock}
-              iconBg="bg-violet-500/10"
-              iconColor="text-violet-600 dark:text-violet-400"
+              iconBg="bg-[var(--surface-secondary)]"
+              iconColor="text-themed-muted"
               title="View tracking"
               hint="Stop refreshing views after this many days"
             >
@@ -158,8 +159,8 @@ export default function AdminSettingsTab({
 
             <SettingsGroup
               icon={Sparkles}
-              iconBg="bg-amber-500/10"
-              iconColor="text-amber-600 dark:text-amber-400"
+              iconBg="bg-[var(--surface-secondary)]"
+              iconColor="text-themed-muted"
               title="Inspiration scraper"
               hint="Public creator content refresh schedule"
             >
@@ -200,8 +201,8 @@ export default function AdminSettingsTab({
 
             <SettingsGroup
               icon={RefreshCw}
-              iconBg="bg-emerald-500/10"
-              iconColor="text-emerald-600 dark:text-emerald-400"
+              iconBg="bg-[var(--surface-secondary)]"
+              iconColor="text-themed-muted"
               title="Daily auto view refresh"
               hint="Free pass: doesn't count against user limit"
             >

@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { motion } from "framer-motion";
-import { GlassCard } from "@/components/ui/GlassCard";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -100,7 +99,7 @@ export default function AdminDebugTab({
             };
 
             return (
-              <GlassCard key={dr.id} className="!p-0 overflow-hidden">
+              <div key={dr.id} className="rounded-xl border border-themed bg-[var(--surface)] !p-0 overflow-hidden">
                 {/* Header row */}
                 <button
                   onClick={() => setExpandedDebugId(isExpanded ? null : dr.id)}
@@ -166,7 +165,7 @@ export default function AdminDebugTab({
                         <span className="block text-[10px] font-medium text-red-400/80 uppercase mb-2">
                           Error Log ({dr.errorLogs.length} entries)
                         </span>
-                        <div className="rounded-lg bg-black/20 dark:bg-black/40 border border-themed overflow-hidden max-h-64 overflow-y-auto">
+                        <div className="rounded-lg bg-[var(--surface-secondary)] border border-themed overflow-hidden max-h-64 overflow-y-auto">
                           {(dr.errorLogs as { timestamp: string; type: string; message: string; stack?: string; url?: string; status?: number }[]).map((log, i) => {
                             const typeColors: Record<string, string> = {
                               fetch: "text-amber-400 bg-amber-500/10",
@@ -203,7 +202,7 @@ export default function AdminDebugTab({
                         defaultValue={dr.adminNote ?? ""}
                         rows={2}
                         placeholder="Add internal notes about this issue..."
-                        className="glass-input w-full px-3 py-2 text-sm resize-none"
+                        className="w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed resize-none"
                         onBlur={(e) => {
                           const val = e.target.value.trim();
                           if (val !== (dr.adminNote ?? "")) {
@@ -232,7 +231,7 @@ export default function AdminDebugTab({
                     </div>
                   </div>
                 )}
-              </GlassCard>
+              </div>
             );
           })}
 
@@ -247,7 +246,7 @@ export default function AdminDebugTab({
                 Previous
               </button>
               <span className="text-xs text-themed-dim">
-                Page {debugData.page} of {Math.ceil(debugData.total / debugData.limit)}
+                Page <span className="font-mono tabular-nums">{debugData.page}</span> of <span className="font-mono tabular-nums">{Math.ceil(debugData.total / debugData.limit)}</span>
               </span>
               <button
                 disabled={debugData.page >= Math.ceil(debugData.total / debugData.limit)}

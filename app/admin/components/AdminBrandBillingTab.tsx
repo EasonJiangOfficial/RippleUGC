@@ -2,7 +2,6 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { motion } from "framer-motion";
-import { GlassCard } from "@/components/ui/GlassCard";
 import {
   Building2,
   Send,
@@ -146,7 +145,7 @@ export default function AdminBrandBillingTab() {
       className="space-y-6"
     >
       {/* Settings */}
-      <GlassCard className="max-w-2xl">
+      <div className="rounded-xl border border-themed bg-[var(--surface)] p-6 max-w-2xl">
         <h2 className="text-lg font-semibold text-themed mb-4 flex items-center gap-2">
           <DollarSign className="w-5 h-5 text-emerald-500" />
           Brand Billing Settings
@@ -170,7 +169,7 @@ export default function AdminBrandBillingTab() {
                   min="0"
                   value={editPrice}
                   onChange={(e) => setEditPrice(e.target.value)}
-                  className="glass-input w-24 h-8 px-2 text-sm"
+                  className="w-24 rounded-lg border border-themed bg-[var(--surface-secondary)] h-8 px-2 text-sm text-themed"
                   autoFocus
                 />
                 <button
@@ -189,7 +188,7 @@ export default function AdminBrandBillingTab() {
               </div>
             ) : (
               <div className="flex items-center gap-2">
-                <span className="text-lg font-bold text-themed">
+                <span className="text-lg font-bold font-mono tabular-nums text-themed">
                   ${seatPrice.toFixed(2)}
                 </span>
                 <button
@@ -220,7 +219,7 @@ export default function AdminBrandBillingTab() {
                   value={editCalendly}
                   onChange={(e) => setEditCalendly(e.target.value)}
                   placeholder="https://calendly.com/..."
-                  className="glass-input w-64 h-8 px-2 text-sm"
+                  className="w-64 rounded-lg border border-themed bg-[var(--surface-secondary)] h-8 px-2 text-sm text-themed"
                   autoFocus
                 />
                 <button
@@ -255,7 +254,7 @@ export default function AdminBrandBillingTab() {
             )}
           </div>
         </div>
-      </GlassCard>
+      </div>
 
       {/* Invoice result banner */}
       {invoiceResult && (
@@ -271,7 +270,7 @@ export default function AdminBrandBillingTab() {
       )}
 
       {/* Brand table */}
-      <GlassCard>
+      <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
         <h2 className="text-lg font-semibold text-themed mb-4 flex items-center gap-2">
           <Building2 className="w-5 h-5 text-blue-500" />
           Brand Accounts
@@ -320,10 +319,10 @@ export default function AdminBrandBillingTab() {
                     <td className="py-3 px-3 text-themed-muted">
                       {brand.email}
                     </td>
-                    <td className="py-3 px-3 text-center text-themed">
+                    <td className="py-3 px-3 text-center font-mono tabular-nums text-themed">
                       {brand.seatCount}
                     </td>
-                    <td className="py-3 px-3 text-right text-themed">
+                    <td className="py-3 px-3 text-right font-mono tabular-nums text-themed">
                       ${(brand.seatCount * seatPrice).toFixed(2)}
                     </td>
                     <td className="py-3 px-3 text-right">
@@ -344,7 +343,7 @@ export default function AdminBrandBillingTab() {
             </table>
           </div>
         )}
-      </GlassCard>
+      </div>
     </motion.div>
   );
 }

@@ -10,7 +10,6 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
 import type { PfBrand } from "./types";
 
 type Tab = "library" | "review";
@@ -183,7 +182,7 @@ export default function BrandLibrarySection() {
       {tab === "library" && (
         <>
           {/* Add a brand */}
-          <GlassCard>
+          <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
             <h3 className="text-sm font-medium text-themed">
               Add a brand logo
             </h3>
@@ -192,13 +191,13 @@ export default function BrandLibrarySection() {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Brand name"
-                className="glass-input h-10 px-3 text-sm"
+                className="w-full rounded-lg border border-themed bg-[var(--surface-secondary)] h-10 px-3 text-sm text-themed"
               />
               <input
                 value={websiteUrl}
                 onChange={(e) => setWebsiteUrl(e.target.value)}
                 placeholder="Website URL (optional)"
-                className="glass-input h-10 px-3 text-sm"
+                className="w-full rounded-lg border border-themed bg-[var(--surface-secondary)] h-10 px-3 text-sm text-themed"
               />
             </div>
             <div className="mt-3 flex items-center gap-3">
@@ -252,7 +251,7 @@ export default function BrandLibrarySection() {
               )}
               Add to library
             </button>
-          </GlassCard>
+          </div>
 
           {/* Library list */}
           {loading ? (
@@ -319,7 +318,7 @@ export default function BrandLibrarySection() {
       )}
 
       {tab === "review" && (
-        <GlassCard>
+        <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
           <h3 className="text-sm font-medium text-themed">
             User-submitted brands awaiting review
           </h3>
@@ -389,7 +388,7 @@ export default function BrandLibrarySection() {
                             [b.id]: e.target.value,
                           })
                         }
-                        className="glass-input h-8 px-2 text-xs"
+                        className="rounded-lg border border-themed bg-[var(--surface-secondary)] h-8 px-2 text-xs text-themed"
                       >
                         <option value="">Merge into…</option>
                         {approvedTargets
@@ -425,7 +424,7 @@ export default function BrandLibrarySection() {
               ))}
             </div>
           )}
-        </GlassCard>
+        </div>
       )}
     </div>
   );

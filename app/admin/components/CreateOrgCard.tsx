@@ -15,7 +15,6 @@
  */
 
 import { useState } from "react";
-import { GlassCard } from "@/components/ui/GlassCard";
 import {
   Building2,
   Users2,
@@ -89,10 +88,10 @@ export default function CreateOrgCard({
   };
 
   return (
-    <GlassCard className="max-w-2xl">
+    <div className="rounded-xl border border-themed bg-[var(--surface)] max-w-2xl p-6">
       <div className="flex items-center justify-between mb-4">
         <h2 className="text-lg font-semibold text-themed flex items-center gap-2">
-          <HeadingIcon className={`w-5 h-5 ${community ? "text-violet-400" : "text-blue-400"}`} />
+          <HeadingIcon className="w-5 h-5 text-themed-muted" />
           Create {noun} Account
         </h2>
         <button
@@ -100,11 +99,7 @@ export default function CreateOrgCard({
             setOpen(!open);
             setMsg(null);
           }}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-            community
-              ? "bg-violet-600/20 hover:bg-violet-600/30 text-violet-400"
-              : "bg-blue-600/20 hover:bg-blue-600/30 text-blue-400"
-          }`}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors border border-themed bg-[var(--surface-secondary)] hover:bg-[var(--surface)] text-themed"
         >
           <Plus className="w-3.5 h-3.5" />
           {open ? "Cancel" : `New ${noun}`}
@@ -121,7 +116,7 @@ export default function CreateOrgCard({
               <input
                 value={form.brandName}
                 onChange={(e) => setForm({ ...form, brandName: e.target.value })}
-                className="glass-input w-full h-10 px-3 text-sm"
+                className="w-full rounded-lg border border-themed bg-[var(--surface-secondary)] h-10 px-3 text-sm text-themed"
                 placeholder={community ? "Creator Catalyst" : "Acme Corp"}
               />
             </div>
@@ -131,7 +126,7 @@ export default function CreateOrgCard({
                 type="email"
                 value={form.email}
                 onChange={(e) => setForm({ ...form, email: e.target.value })}
-                className="glass-input w-full h-10 px-3 text-sm"
+                className="w-full rounded-lg border border-themed bg-[var(--surface-secondary)] h-10 px-3 text-sm text-themed"
                 placeholder="brand@example.com"
               />
             </div>
@@ -144,7 +139,7 @@ export default function CreateOrgCard({
                 type={showPassword ? "text" : "password"}
                 value={form.password}
                 onChange={(e) => setForm({ ...form, password: e.target.value })}
-                className="glass-input w-full h-10 px-3 pr-10 text-sm"
+                className="w-full rounded-lg border border-themed bg-[var(--surface-secondary)] h-10 px-3 pr-10 text-sm text-themed"
                 placeholder="Min 8 characters"
               />
               <button
@@ -167,7 +162,7 @@ export default function CreateOrgCard({
               <input
                 value={form.brandWebsite}
                 onChange={(e) => setForm({ ...form, brandWebsite: e.target.value })}
-                className="glass-input w-full h-10 px-3 text-sm"
+                className="w-full rounded-lg border border-themed bg-[var(--surface-secondary)] h-10 px-3 text-sm text-themed"
                 placeholder="https://example.com"
               />
             </div>
@@ -180,7 +175,7 @@ export default function CreateOrgCard({
               <input
                 value={form.brandLogo}
                 onChange={(e) => setForm({ ...form, brandLogo: e.target.value })}
-                className="glass-input w-full h-10 px-3 text-sm"
+                className="w-full rounded-lg border border-themed bg-[var(--surface-secondary)] h-10 px-3 text-sm text-themed"
                 placeholder="https://example.com/logo.png"
               />
             </div>
@@ -213,7 +208,7 @@ export default function CreateOrgCard({
                 <span className="text-xs text-themed-dim">Secondary</span>
               </div>
               <div
-                className="h-10 flex-1 rounded-lg border border-white/10"
+                className="h-10 flex-1 rounded-lg border border-themed"
                 style={{ background: `linear-gradient(135deg, ${form.primaryColor}, ${form.secondaryColor})` }}
               />
             </div>
@@ -234,15 +229,13 @@ export default function CreateOrgCard({
           <button
             onClick={handleCreate}
             disabled={creating}
-            className={`px-6 py-2.5 rounded-xl text-white text-sm font-medium transition-colors disabled:opacity-50 flex items-center gap-2 ${
-              community ? "bg-violet-700 hover:bg-violet-600" : "bg-blue-700 hover:bg-blue-600"
-            }`}
+            className="px-6 py-2.5 rounded-xl text-sm font-medium transition-colors disabled:opacity-50 flex items-center gap-2 border border-themed bg-[var(--surface-secondary)] hover:bg-[var(--surface)] text-themed"
           >
             {creating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
             {creating ? "Creating..." : `Create ${noun} Account`}
           </button>
         </div>
       )}
-    </GlassCard>
+    </div>
   );
 }

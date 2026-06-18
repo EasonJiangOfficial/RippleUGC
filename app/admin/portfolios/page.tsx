@@ -135,8 +135,14 @@ export default function AdminPortfoliosPage() {
                   <div>
                     <p className="font-semibold">{p.slug}</p>
                     <p className="text-xs text-[var(--glass-text-muted)]">
-                      {p.email} · {p._count.assets} assets · regen{" "}
-                      {p.regenerationCount}/{p.regenLimit}
+                      {p.email} ·{" "}
+                      <span className="font-mono tabular-nums">
+                        {p._count.assets}
+                      </span>{" "}
+                      assets · regen{" "}
+                      <span className="font-mono tabular-nums">
+                        {p.regenerationCount}/{p.regenLimit}
+                      </span>
                     </p>
                   </div>
                   <span className="rounded-full bg-[var(--surface-secondary)] px-2.5 py-1 text-xs font-medium">

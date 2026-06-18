@@ -150,7 +150,7 @@ export default function AdminFeedbackTab() {
               <div key={stat.label} className="flex items-center gap-3 p-4">
                 <div>
                   <p className="text-xs text-themed-dim">{stat.label}</p>
-                  <p className={`text-lg font-semibold tabular-nums ${stat.color}`}>{stat.value}</p>
+                  <p className={`text-lg font-semibold font-mono tabular-nums ${stat.color}`}>{stat.value}</p>
                 </div>
               </div>
             ))}
@@ -201,7 +201,7 @@ export default function AdminFeedbackTab() {
                   onClick={() => setExpandedId(expanded ? null : fb.id)}
                   className="w-full flex items-center gap-3 p-4 text-left hover:bg-[var(--surface-hover)] transition-colors"
                 >
-                  <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${catConfig.bg}`}>
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--surface-secondary)]">
                     <CatIcon className={`h-4 w-4 ${catConfig.color}`} />
                   </div>
                   <div className="flex-1 min-w-0">

@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { CheckCircle2, Loader2, Save, Settings } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
 import { Toggle } from "@/components/ui/Toggle";
 import type { PfBuilderSettings } from "./types";
 
@@ -64,9 +63,9 @@ export default function SettingsSection() {
   }
 
   return (
-    <GlassCard className="max-w-2xl">
+    <div className="max-w-2xl rounded-xl border border-themed bg-[var(--surface)] p-6">
       <h2 className="mb-6 flex items-center gap-2 text-lg font-semibold text-themed">
-        <Settings className="h-5 w-5 text-blue-500" />
+        <Settings className="h-5 w-5 text-themed-muted" />
         Portfolio Maker settings
       </h2>
 
@@ -177,7 +176,7 @@ export default function SettingsSection() {
           </motion.span>
         )}
       </div>
-    </GlassCard>
+    </div>
   );
 }
 
@@ -209,7 +208,7 @@ function NumberField({
           const n = Number(e.target.value);
           if (!Number.isNaN(n)) onChange(n);
         }}
-        className="glass-input h-10 w-full px-3 text-sm"
+        className="h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed font-mono tabular-nums"
       />
     </div>
   );

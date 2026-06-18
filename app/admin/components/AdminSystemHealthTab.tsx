@@ -32,7 +32,6 @@ import {
   Server,
   Layers,
 } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
 
 type Severity = "INFO" | "WARN" | "ERROR" | "CRITICAL";
 
@@ -254,7 +253,7 @@ export default function AdminSystemHealthTab() {
       transition={{ duration: 0.2 }}
       className="space-y-4"
     >
-      <GlassCard className="p-5">
+      <div className="rounded-xl border border-themed bg-[var(--surface)] p-5">
         <div className="flex items-start justify-between gap-3 mb-4 flex-wrap">
           <div>
             <h2 className="text-base font-semibold text-themed flex items-center gap-2">
@@ -263,7 +262,7 @@ export default function AdminSystemHealthTab() {
             </h2>
             <p className="text-xs text-themed-muted mt-1">
               Unified worker / API / cron failure feed. Polls every 30 s. Open
-              alerts: <span className="tabular-nums font-medium text-themed">{total}</span>.
+              alerts: <span className="font-mono tabular-nums font-medium text-themed">{total}</span>.
             </p>
           </div>
           <button
@@ -354,7 +353,7 @@ export default function AdminSystemHealthTab() {
                   onClick={() => toggleSource(s)}
                   className={`text-xs inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md transition font-mono ${
                     active
-                      ? "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 ring-1 ring-indigo-500/20"
+                      ? "bg-[var(--surface-secondary)] text-themed ring-1 ring-[var(--glass-border)]"
                       : "text-themed-muted hover:text-themed border border-[var(--glass-border)]"
                   }`}
                   aria-pressed={active}
@@ -407,12 +406,12 @@ export default function AdminSystemHealthTab() {
                           {r.code}
                         </span>
                         {r.occurrenceCount > 1 && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[var(--surface-secondary)] text-themed-muted tabular-nums">
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[var(--surface-secondary)] text-themed-muted font-mono tabular-nums">
                             ×{r.occurrenceCount}
                           </span>
                         )}
                         {r.reopenCount > 0 && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 tabular-nums">
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 font-mono tabular-nums">
                             reopened ×{r.reopenCount}
                           </span>
                         )}
@@ -506,7 +505,9 @@ export default function AdminSystemHealthTab() {
         {total > PAGE_SIZE && (
           <div className="flex items-center justify-between mt-4 text-xs text-themed-muted">
             <span>
-              Page {currentPage} / {totalPages} · {total} total
+              Page <span className="font-mono tabular-nums">{currentPage}</span> /{" "}
+              <span className="font-mono tabular-nums">{totalPages}</span> ·{" "}
+              <span className="font-mono tabular-nums">{total}</span> total
             </span>
             <div className="flex items-center gap-2">
               <button
@@ -526,7 +527,7 @@ export default function AdminSystemHealthTab() {
             </div>
           </div>
         )}
-      </GlassCard>
+      </div>
     </motion.div>
   );
 }

@@ -8,7 +8,6 @@ import {
   RefreshCw,
   RotateCcw,
 } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
 import { StatCard } from "../AdminUI";
 import type { PfBuilderOverview } from "./types";
 
@@ -109,7 +108,7 @@ export default function OverviewSection() {
 
       {/* Job + queue breakdown */}
       <div className="grid gap-4 md:grid-cols-2">
-        <GlassCard>
+        <div className="rounded-xl border border-themed bg-[var(--surface)] p-4">
           <h3 className="mb-3 text-sm font-medium uppercase tracking-wide text-themed-muted">
             Generation jobs by status
           </h3>
@@ -120,13 +119,13 @@ export default function OverviewSection() {
                 className="flex items-center justify-between text-sm"
               >
                 <span className="text-themed-muted">{status}</span>
-                <span className="font-semibold text-themed">{count}</span>
+                <span className="font-mono tabular-nums font-semibold text-themed">{count}</span>
               </div>
             ))}
           </div>
-        </GlassCard>
+        </div>
 
-        <GlassCard>
+        <div className="rounded-xl border border-themed bg-[var(--surface)] p-4">
           <h3 className="mb-3 text-sm font-medium uppercase tracking-wide text-themed-muted">
             Queue depth
           </h3>
@@ -142,11 +141,11 @@ export default function OverviewSection() {
               Queue unavailable. Redis may be down.
             </p>
           )}
-        </GlassCard>
+        </div>
       </div>
 
       {/* Recent failures */}
-      <GlassCard>
+      <div className="rounded-xl border border-themed bg-[var(--surface)] p-4">
         <h3 className="mb-3 text-sm font-medium uppercase tracking-wide text-themed-muted">
           Recent failures
         </h3>
@@ -193,7 +192,7 @@ export default function OverviewSection() {
             ))}
           </div>
         )}
-      </GlassCard>
+      </div>
     </div>
   );
 }
@@ -202,7 +201,7 @@ function Row({ label, value }: { label: string; value: number }) {
   return (
     <div className="flex items-center justify-between">
       <span className="text-themed-muted">{label}</span>
-      <span className="font-semibold text-themed">{value}</span>
+      <span className="font-mono tabular-nums font-semibold text-themed">{value}</span>
     </div>
   );
 }

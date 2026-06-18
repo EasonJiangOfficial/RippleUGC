@@ -295,7 +295,7 @@ export function SettingField({
           const n = parseInt(e.target.value, 10);
           if (!isNaN(n)) onChange(n);
         }}
-        className="glass-input w-full h-10 px-3 text-sm"
+        className="w-full rounded-lg border border-themed bg-[var(--surface-secondary)] h-10 px-3 text-sm text-themed"
         min={0}
       />
     </div>
