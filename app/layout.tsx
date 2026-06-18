@@ -13,11 +13,11 @@ const libreCaslon = Libre_Caslon_Display({ subsets: ["latin"], variable: "--font
 
 export const metadata: Metadata = {
   title: {
-    default: "RippleUGC: Schedule & Auto-Post Videos to Instagram & TikTok",
+    default: "RippleUGC: Schedule & Auto-Post Videos to Instagram, TikTok, YouTube & Facebook",
     template: "%s - RippleUGC",
   },
   description:
-    "RippleUGC is the all-in-one UGC creator tool. Schedule videos, auto-post to Instagram Reels & TikTok, track views & earnings, and manage campaigns, all from one dashboard.",
+    "RippleUGC is the all-in-one UGC creator tool. Schedule videos, auto-post to Instagram, TikTok, YouTube & Facebook, track views & earnings, and manage campaigns, all from one dashboard.",
   keywords:
     "UGC, user generated content, instagram scheduler, tiktok scheduler, social media scheduler, auto post, reels scheduler, content creator tool, UGC creator platform",
   metadataBase: new URL("https://rippleugc.com"),
@@ -29,9 +29,9 @@ export const metadata: Metadata = {
     apple: "/icon.png",
   },
   openGraph: {
-    title: "RippleUGC: Schedule & Auto-Post Videos to Instagram & TikTok",
+    title: "RippleUGC: Schedule & Auto-Post Videos to Instagram, TikTok, YouTube & Facebook",
     description:
-      "RippleUGC is the all-in-one UGC creator tool. Schedule videos, auto-post to Instagram Reels & TikTok, track views & earnings, and manage campaigns, all from one dashboard.",
+      "RippleUGC is the all-in-one UGC creator tool. Schedule videos, auto-post to Instagram, TikTok, YouTube & Facebook, track views & earnings, and manage campaigns, all from one dashboard.",
     type: "website",
     url: "https://rippleugc.com",
     siteName: "RippleUGC",
@@ -46,9 +46,9 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "RippleUGC: Schedule & Auto-Post Videos to Instagram & TikTok",
+    title: "RippleUGC: Schedule & Auto-Post Videos to Instagram, TikTok, YouTube & Facebook",
     description:
-      "Schedule videos, auto-post to Instagram Reels & TikTok, track views & earnings, and manage campaigns, all from one dashboard.",
+      "Schedule videos, auto-post to Instagram, TikTok, YouTube & Facebook, track views & earnings, and manage campaigns, all from one dashboard.",
     images: ["/og-image-v2.png"],
   },
 };
@@ -78,7 +78,7 @@ export default async function RootLayout({
               operatingSystem: "Web",
               url: "https://rippleugc.com",
               description:
-                "Schedule videos, auto-post to Instagram Reels & TikTok, track views & earnings, and manage UGC campaigns.",
+                "Schedule videos, auto-post to Instagram, TikTok, YouTube & Facebook, track views & earnings, and manage UGC campaigns.",
               offers: {
                 "@type": "Offer",
                 price: "0",

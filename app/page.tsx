@@ -1,6 +1,16 @@
 "use client";
 
 import Link from "next/link";
+import dynamic from "next/dynamic";
+
+// Draggable 3D brain (react-three-fiber) — client-only, no SSR. Powers the
+// dark "AI Video Feedback" landing section.
+const Brain3D = dynamic(() => import("@/components/sapient/Brain3D"), {
+  ssr: false,
+  loading: () => (
+    <div className="mx-auto h-[420px] w-full max-w-[460px] animate-pulse rounded-3xl bg-white/[0.03]" />
+  ),
+});
 import { useEffect, useState, useRef, useCallback } from "react";
 import { useTheme } from "@/lib/theme-context";
 import { CompetitorComparisonTable } from "@/components/CompetitorComparisonTable";
@@ -30,6 +40,8 @@ import {
   AlertCircle,
   Building2,
   Library,
+  Brain,
+  ArrowRight,
 } from "lucide-react";
 import { useInView } from "framer-motion";
 import { Toggle } from "@/components/ui/Toggle";
@@ -1424,16 +1436,16 @@ export default function LandingPage() {
     <div className="min-h-screen text-gray-900 bg-white">
       {/* ── SECTION 1: Nav (scroll-aware) ────────────────────────── */}
       <nav
-        className={`fixed top-0 inset-x-0 z-50 flex items-center justify-between px-6 h-16 transition-all duration-300 ${
+        className={`fixed top-0 inset-x-0 z-50 flex items-center justify-between px-6 h-14 transition-all duration-300 ${
           navScrolled
             ? "bg-white/80 backdrop-blur-xl border-b border-gray-200 shadow-sm"
             : "bg-transparent border-b border-transparent"
         }`}
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/logo-black.webp" alt="RippleUGC logo" className="h-10 w-auto" width={1353} height={341} />
+        <img src="/logo-black.webp" alt="RippleUGC logo" className="h-7 w-auto" width={1353} height={341} />
 
-        <div className="hidden md:flex items-center gap-8 text-sm text-gray-500 absolute left-1/2 -translate-x-1/2">
+        <div className="hidden md:flex items-center gap-7 text-[13px] text-gray-500 absolute left-1/2 -translate-x-1/2">
           <a href="#features" className="hover:text-gray-900 transition-colors">
             Features
           </a>
@@ -1447,12 +1459,12 @@ export default function LandingPage() {
 
         <div className="flex items-center gap-3">
           <div className="hidden md:flex items-center gap-3">
-            <Link href="/login" className="px-4 py-2 text-sm text-gray-500 hover:text-gray-900 transition-colors">
+            <Link href="/login" className="px-3 py-1.5 text-[13px] text-gray-500 hover:text-gray-900 transition-colors">
               Sign In
             </Link>
             <Link
               href="/register"
-              className="px-5 py-2 text-sm font-semibold text-white bg-gray-900 rounded-full hover:bg-gray-800 transition-colors"
+              className="px-4 py-1.5 text-[13px] font-semibold text-white bg-gray-900 rounded-full hover:bg-gray-800 transition-colors"
             >
               Get Started
             </Link>
@@ -1479,7 +1491,7 @@ export default function LandingPage() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -10 }}
             transition={{ duration: 0.2 }}
-            className="fixed top-16 inset-x-0 z-40 bg-white/95 backdrop-blur-xl border-b border-gray-200 md:hidden"
+            className="fixed top-14 inset-x-0 z-40 bg-white/95 backdrop-blur-xl border-b border-gray-200 md:hidden"
           >
             <div className="flex flex-col px-6 py-4 gap-1">
               <a href="#features" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">Features</a>
@@ -1518,7 +1530,7 @@ export default function LandingPage() {
             className="inline-flex items-center gap-2 bg-gray-100 border border-gray-200 px-4 py-1.5 rounded-full text-sm text-gray-600 mb-5"
           >
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            Now scheduling to Instagram &amp; TikTok
+            Now posting to Instagram, TikTok, YouTube &amp; Facebook
           </motion.div>
 
           {/* Headline — morphing accent word on desktop, static on mobile */}
@@ -1562,8 +1574,8 @@ export default function LandingPage() {
             transition={{ duration: 0.6, delay: 0.5 }}
             className="mt-4 text-sm md:text-base text-gray-500 max-w-2xl leading-relaxed"
           >
-            Schedule videos to Instagram and TikTok across all your accounts. Upload once, set your
-            time, and let RippleUGC handle the rest, even while you sleep.
+            Schedule videos to Instagram, TikTok, YouTube and Facebook across all your accounts. Upload
+            once, set your time, and let RippleUGC handle the rest, even while you sleep.
           </motion.p>
 
           {/* CTA with glow-follow */}
@@ -1732,7 +1744,7 @@ export default function LandingPage() {
               Schedule once, publish <span className="font-display italic text-shimmer text-[1.12em]">everywhere</span>
             </h2>
             <p className="text-gray-500 text-sm md:text-base leading-relaxed mb-8">
-              Connect all your Instagram and TikTok accounts. Pick your video, write your caption,
+              Connect all your Instagram, TikTok, YouTube and Facebook accounts. Pick your video, write your caption,
               choose the time, and RippleUGC posts it automatically across every account you select. Drag
               and drop in the calendar to reschedule instantly. Posts publish through the platforms&apos;
               official APIs, so auto-posting <span className="font-medium text-gray-700">never affects your view count or reach</span>.
@@ -1769,7 +1781,7 @@ export default function LandingPage() {
                   <label className="text-xs font-medium text-gray-500">Caption</label>
                   <span className="text-[10px] text-gray-400">0 / 5000</span>
                 </div>
-                <p className="text-[10px] text-gray-400 mb-1.5">This will be posted as the caption on Instagram & TikTok</p>
+                <p className="text-[10px] text-gray-400 mb-1.5">This will be posted as the caption on Instagram, TikTok, YouTube & Facebook</p>
                 <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
                   <p className="text-xs text-gray-400">Write an engaging caption...</p>
                 </div>
@@ -2538,6 +2550,124 @@ export default function LandingPage() {
       </section>
       ── END Testimonials ─────────────────────────────────────── */}
 
+      {/* ── AI Video Feedback (dark futuristic flagship) ───────────────── */}
+      <section id="ai-feedback" className="relative isolate overflow-hidden bg-[#06070d] py-24 md:py-32">
+        {/* Atmosphere: neural glows + masked grid */}
+        <div aria-hidden className="pointer-events-none absolute inset-0 -z-10">
+          <div className="absolute left-1/2 top-[16%] h-[640px] w-[640px] -translate-x-1/2 rounded-full bg-indigo-600/25 blur-[140px]" />
+          <div className="absolute right-[10%] bottom-[6%] h-[420px] w-[420px] rounded-full bg-cyan-500/15 blur-[120px]" />
+          <div className="absolute left-[6%] top-[10%] h-[320px] w-[320px] rounded-full bg-fuchsia-600/10 blur-[120px]" />
+          <div
+            className="absolute inset-0 opacity-[0.05]"
+            style={{
+              backgroundImage:
+                "linear-gradient(rgba(255,255,255,0.7) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.7) 1px, transparent 1px)",
+              backgroundSize: "44px 44px",
+              maskImage: "radial-gradient(ellipse at center, black 38%, transparent 78%)",
+              WebkitMaskImage: "radial-gradient(ellipse at center, black 38%, transparent 78%)",
+            }}
+          />
+        </div>
+
+        <div className="relative w-[90vw] max-w-[1200px] mx-auto">
+          <motion.div
+            initial={mounted && !isMobile ? "hidden" : false}
+            whileInView="visible"
+            viewport={{ once: true, amount: 0.2 }}
+            variants={stagger}
+            className="text-center"
+          >
+            <motion.span
+              variants={fadeUp}
+              className="inline-flex items-center gap-2 rounded-full border border-indigo-400/30 bg-indigo-500/10 px-4 py-1.5 text-[11px] font-semibold uppercase tracking-[0.22em] text-indigo-300 backdrop-blur"
+            >
+              <Brain className="h-3.5 w-3.5" /> Max · AI Video Feedback
+            </motion.span>
+            <motion.h2
+              variants={fadeUp}
+              className="mx-auto mt-6 max-w-4xl text-5xl md:text-7xl font-extrabold leading-[0.95] tracking-tight text-white"
+            >
+              See what they{" "}
+              <span className="font-display italic font-normal bg-gradient-to-r from-indigo-300 via-sky-300 to-cyan-200 bg-clip-text text-transparent">
+                feel
+              </span>
+              , before you post.
+            </motion.h2>
+            <motion.p
+              variants={fadeUp}
+              className="mx-auto mt-5 max-w-2xl text-base md:text-lg leading-relaxed text-white/55"
+            >
+              Drop in a video and get a brain-response read — attention, buy-intent and persuasion,
+              second by second — so you fix the dips before they cost you views. Stop guessing what&apos;ll hit.
+            </motion.p>
+          </motion.div>
+
+          <div className="mt-12 grid items-center gap-8 lg:mt-16 lg:grid-cols-[1.05fr_0.95fr]">
+            <motion.div
+              initial={mounted && !isMobile ? { opacity: 0, scale: 0.92 } : false}
+              whileInView={{ opacity: 1, scale: 1 }}
+              viewport={{ once: true, amount: 0.3 }}
+              transition={{ duration: 0.9, ease: [0.22, 1, 0.36, 1] }}
+              className="relative"
+            >
+              <div
+                aria-hidden
+                className="pointer-events-none absolute left-1/2 top-1/2 h-[360px] w-[360px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-indigo-500/20 blur-[80px]"
+              />
+              <Brain3D idle height={isMobile ? 320 : 460} defaultVibe="neon" />
+            </motion.div>
+
+            <motion.div
+              initial={mounted && !isMobile ? "hidden" : false}
+              whileInView="visible"
+              viewport={{ once: true, amount: 0.3 }}
+              variants={stagger}
+              className="flex flex-col gap-4"
+            >
+              {[
+                { label: "Hook & Hold", value: 63, hint: "Does it hook + hold attention — the shape that travels.", color: "from-emerald-400 to-teal-300" },
+                { label: "Buy Intent", value: 59, hint: "How strongly viewers want what you're showing.", color: "from-sky-400 to-cyan-300" },
+                { label: "Persuasion", value: 67, hint: "How hard it moves people to act.", color: "from-violet-400 to-fuchsia-300" },
+              ].map((m) => (
+                <motion.div
+                  key={m.label}
+                  variants={fadeUp}
+                  className="rounded-2xl border border-white/10 bg-white/[0.04] p-5 backdrop-blur-sm"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/45">{m.label}</span>
+                    <span className="text-2xl font-bold tabular-nums text-white">
+                      {m.value}
+                      <span className="text-sm font-normal text-white/35"> / 100</span>
+                    </span>
+                  </div>
+                  <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                    <motion.div
+                      className={`h-full rounded-full bg-gradient-to-r ${m.color}`}
+                      initial={{ width: 0 }}
+                      whileInView={{ width: `${m.value}%` }}
+                      viewport={{ once: true }}
+                      transition={{ duration: 0.9, ease: "easeOut" }}
+                    />
+                  </div>
+                  <p className="mt-2.5 text-xs leading-snug text-white/40">{m.hint}</p>
+                </motion.div>
+              ))}
+              <motion.div variants={fadeUp} className="mt-1 flex flex-col items-start gap-3 sm:flex-row sm:items-center">
+                <Link
+                  href="/register"
+                  className="group inline-flex items-center gap-2 rounded-full bg-white px-6 py-3 text-sm font-semibold text-gray-900 transition hover:bg-indigo-50"
+                >
+                  Try AI Video Feedback
+                  <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+                </Link>
+                <span className="text-xs text-white/40">Included with Max · drag the brain to explore</span>
+              </motion.div>
+            </motion.div>
+          </div>
+        </div>
+      </section>
+
       {/* ── Pricing ────────────────────────────────────────────────── */}
       <section id="pricing" className="w-[90vw] max-w-[1200px] mx-auto py-[6vh] md:py-[10vh]">
         <motion.div
@@ -2730,6 +2860,7 @@ export default function LandingPage() {
                 "10 campaigns",
                 "5 view refreshes per day",
                 // "25 auto-warmups per day", // (hidden: auto-warmup feature disabled in UI)
+                "AI Video Feedback — brain-response scoring",
                 "Video inspiration scraper",
                 "AI research agent",
                 "Free creator portfolio website ($50 value)",

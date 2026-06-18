@@ -174,7 +174,7 @@ export default function PricingDecidePage() {
   const CARD_HIGHLIGHTS: Record<"free" | "pro" | "max", string[]> = {
     free: ["1 campaign", "3 posts / day", "Manual upload only"],
     pro: ["3 campaigns", "10 posts / day", "Video inspiration scraper"],
-    max: ["10 campaigns", "30 posts / day", "Free portfolio website"],
+    max: ["AI Video Feedback", "30 posts / day", "Free portfolio website"],
   };
 
   return (
