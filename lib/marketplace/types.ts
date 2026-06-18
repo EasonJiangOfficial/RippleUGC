@@ -92,6 +92,23 @@ export interface CreatorPublicProfile {
   generatedSiteUrl: string | null;
 }
 
+/** Inbox lifecycle of an inquiry (mirrors the Prisma CreatorInquiryStatus). */
+export type InquiryStatus = "NEW" | "READ" | "ARCHIVED" | "SPAM";
+
+/** One inquiry as the receiving creator sees it in their inbox. The creator may
+ *  see the sender's name/email/message — it was addressed to them — but the DTO
+ *  never carries the sourceIpHash or any internal field. */
+export interface CreatorInquiryDTO {
+  id: string;
+  fromName: string;
+  fromEmail: string;
+  fromBrand: string | null;
+  message: string;
+  status: InquiryStatus;
+  /** ISO timestamp. */
+  createdAt: string;
+}
+
 /** One creator card in the public discovery directory (/marketplace). A lean
  *  slice of the full profile — enough to rank + preview, keyed on slug. */
 export interface MarketplaceDirectoryCard {
