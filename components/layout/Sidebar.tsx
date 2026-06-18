@@ -51,13 +51,13 @@ const creatorNavigation = [
   { name: "Finances", href: "/finances", icon: DollarSign },
   // (hidden: auto-warmup feature disabled in UI)
   // { name: "Engagement", href: "/engagement", icon: Zap },
-  { name: "Tools", href: "/tools", icon: Wrench },
   // Video AI (Sapient) — shown only when the feature is enabled. The page +
   // API are server-gated on SAPIENT_FEEDBACK_ENABLED; this client mirror keeps
-  // the nav from becoming a dead link before launch.
+  // the nav from becoming a dead link before launch. Ordered ABOVE Tools.
   ...(process.env.NEXT_PUBLIC_SAPIENT_FEEDBACK_ENABLED === "true"
     ? [{ name: "AI Video Feedback", href: "/video-feedback", icon: Brain }]
     : []),
+  { name: "Tools", href: "/tools", icon: Wrench },
 ];
 
 const brandNavigation = [

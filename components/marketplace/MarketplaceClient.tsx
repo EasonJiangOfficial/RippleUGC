@@ -125,7 +125,7 @@ export function MarketplaceClient({ initial, initialParams }: MarketplaceClientP
           onChange={(e) => setQ(e.target.value)}
           placeholder="Search creators, niches…"
           aria-label="Search creators"
-          className="w-full rounded-full border border-zinc-800 bg-zinc-900/60 px-5 py-2.5 text-sm text-zinc-100 placeholder-zinc-600 focus:border-zinc-600 focus:outline-none sm:max-w-xs"
+          className="w-full rounded-full border border-gray-300 bg-white px-5 py-2.5 text-sm text-gray-900 placeholder-gray-400 focus:border-gray-400 focus:outline-none sm:max-w-xs"
         />
         <div className="flex items-center gap-2">
           <label htmlFor="mp-sort" className="sr-only">
@@ -135,7 +135,7 @@ export function MarketplaceClient({ initial, initialParams }: MarketplaceClientP
             id="mp-sort"
             value={sort}
             onChange={(e) => setSort(e.target.value as MarketplaceSort)}
-            className="rounded-full border border-zinc-800 bg-zinc-900/60 px-4 py-2.5 text-sm text-zinc-200 focus:border-zinc-600 focus:outline-none"
+            className="rounded-full border border-gray-300 bg-white px-4 py-2.5 text-sm text-gray-700 focus:border-gray-400 focus:outline-none"
           >
             {SORTS.map((s) => (
               <option key={s.value} value={s.value}>
@@ -154,8 +154,8 @@ export function MarketplaceClient({ initial, initialParams }: MarketplaceClientP
           aria-pressed={platform === null}
           className={`rounded-full border px-4 py-1.5 text-sm transition ${
             platform === null
-              ? "border-zinc-500 bg-zinc-100 text-zinc-900"
-              : "border-zinc-800 text-zinc-400 hover:border-zinc-600"
+              ? "border-gray-900 bg-gray-900 text-white"
+              : "border-gray-300 text-gray-600 hover:border-gray-400"
           }`}
         >
           All platforms
@@ -170,8 +170,8 @@ export function MarketplaceClient({ initial, initialParams }: MarketplaceClientP
               aria-pressed={active}
               className={`inline-flex items-center gap-1.5 rounded-full border px-4 py-1.5 text-sm capitalize transition ${
                 active
-                  ? "border-zinc-500 bg-zinc-100 text-zinc-900"
-                  : "border-zinc-800 text-zinc-400 hover:border-zinc-600"
+                  ? "border-gray-900 bg-gray-900 text-white"
+                  : "border-gray-300 text-gray-600 hover:border-gray-400"
               }`}
             >
               <PlatformGlyph platform={p} className="h-3.5 w-3.5" />
@@ -184,11 +184,11 @@ export function MarketplaceClient({ initial, initialParams }: MarketplaceClientP
       {/* Results */}
       <div className="mt-8" aria-live="polite" aria-busy={loading}>
         {error ? (
-          <p className="py-16 text-center text-zinc-500">
+          <p className="py-16 text-center text-gray-500">
             Something went wrong loading creators. Please try again.
           </p>
         ) : data.creators.length === 0 ? (
-          <p className="py-16 text-center text-zinc-500">
+          <p className="py-16 text-center text-gray-500">
             {debouncedQ || platform
               ? "No creators match those filters yet."
               : "No creators are listed yet — check back soon."}
@@ -216,18 +216,18 @@ export function MarketplaceClient({ initial, initialParams }: MarketplaceClientP
             type="button"
             onClick={() => setPage((p) => Math.max(1, p - 1))}
             disabled={page <= 1 || loading}
-            className="rounded-full border border-zinc-800 px-4 py-1.5 text-sm text-zinc-300 transition hover:border-zinc-600 disabled:cursor-not-allowed disabled:opacity-40"
+            className="rounded-full border border-gray-300 px-4 py-1.5 text-sm text-gray-700 transition hover:border-gray-400 disabled:cursor-not-allowed disabled:opacity-40"
           >
             ← Prev
           </button>
-          <span className="px-3 font-mono text-sm tabular-nums text-zinc-500">
+          <span className="px-3 font-mono text-sm tabular-nums text-gray-500">
             {data.page} / {totalPages}
           </span>
           <button
             type="button"
             onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
             disabled={page >= totalPages || loading}
-            className="rounded-full border border-zinc-800 px-4 py-1.5 text-sm text-zinc-300 transition hover:border-zinc-600 disabled:cursor-not-allowed disabled:opacity-40"
+            className="rounded-full border border-gray-300 px-4 py-1.5 text-sm text-gray-700 transition hover:border-gray-400 disabled:cursor-not-allowed disabled:opacity-40"
           >
             Next →
           </button>
