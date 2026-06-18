@@ -53,9 +53,16 @@ export interface MarketplaceAccount {
   profileUrl: string | null;
 }
 
-/** One brand the creator has worked with (from the curated portfolio brands). */
+/**
+ * One brand the creator has worked with. Sourced from the curated portfolio
+ * brands AND/OR the creator's campaign memberships (a brand-sponsored Campaign
+ * the creator's accounts belong to, or an explicit BrandMembership). Public-safe
+ * by construction — only the brand's name + logo + (curated) website ever cross
+ * the boundary; NEVER any payment/payout figure, deal terms, or the brand's
+ * internal user id.
+ */
 export interface MarketplaceBrand {
-  /** Stable key for curation — the admin brandId when matched, else the name. */
+  /** Stable key for curation/dedupe — the admin brandId when matched, else the name. */
   key: string;
   name: string;
   logoUrl: string | null;
@@ -84,7 +91,20 @@ export interface CreatorPublicProfile {
   followersByPlatform: MarketplacePlatformSplit;
 
   // Curated content.
+  /**
+   * Top-performing / "viral" work — all-time top posts by views (curation may
+   * reorder it). Named `topVideos` for backward-compatibility with the existing
+   * page + tests; rendered under the "Top performing" heading.
+   */
   topVideos: MarketplaceVideo[];
+  /**
+   * Recently-trending work — the creator's recent posts (within the trending
+   * window) ranked by views. A DISTINCT concept from `topVideos`: an old viral
+   * hit can top `topVideos` while never appearing here, and a fresh climber can
+   * trend here without being an all-time best. Empty when the creator has no
+   * recent posts.
+   */
+  trendingVideos: MarketplaceVideo[];
   topAccounts: MarketplaceAccount[];
   brands: MarketplaceBrand[];
 

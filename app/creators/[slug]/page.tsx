@@ -3,9 +3,12 @@
  *
  * Server-rendered + ISR (revalidate). No auth (not under any guarded
  * middleware prefix). Built from the public-safe CreatorPublicProfile
- * (getPublicCreatorProfile); 404s when the slug isn't a listed + claimed +
- * non-deleted portfolio. SEO: per-creator title/description + OG, canonical to
- * this page (the bespoke generated site, when live, is the secondary link).
+ * (getPublicCreatorProfile), resolved by User.marketplaceSlug — so EVERY
+ * non-hidden creator has a profile, with or without a portfolio (a legacy
+ * listed-portfolio slug still resolves too). 404s when the slug doesn't resolve,
+ * the creator is hidden, or isn't a creator. SEO: per-creator title/description
+ * + OG, canonical to this page (the bespoke generated site, when live, is the
+ * secondary link).
  */
 import type { Metadata } from "next";
 import Link from "next/link";

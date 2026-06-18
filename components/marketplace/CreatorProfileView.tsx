@@ -191,13 +191,25 @@ export function CreatorProfileView({
         </div>
       )}
 
-      {/* Work */}
+      {/* Trending — recent climbers (distinct from all-time top below). */}
+      {profile.trendingVideos.length > 0 && (
+        <section className="mt-14">
+          <h2 className="font-display text-2xl text-gray-900">Trending now</h2>
+          <div className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4">
+            {profile.trendingVideos.map((v) => (
+              <WorkTile key={`trending-${v.postId}`} video={v} />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Top performing — all-time best work (viral). */}
       {profile.topVideos.length > 0 && (
         <section className="mt-14">
-          <h2 className="font-display text-2xl text-gray-900">Featured work</h2>
+          <h2 className="font-display text-2xl text-gray-900">Top performing</h2>
           <div className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4">
             {profile.topVideos.map((v) => (
-              <WorkTile key={v.postId} video={v} />
+              <WorkTile key={`top-${v.postId}`} video={v} />
             ))}
           </div>
         </section>
@@ -220,25 +232,41 @@ export function CreatorProfileView({
         <section className="mt-14">
           <h2 className="font-display text-2xl text-gray-900">Brands I&apos;ve worked with</h2>
           <ul className="mt-5 flex flex-wrap gap-2.5">
-            {profile.brands.map((b) => (
-              <li
-                key={b.key}
-                className="rounded-lg border border-gray-200 bg-gray-50 px-4 py-2 text-sm text-gray-700"
-              >
-                {b.websiteUrl ? (
-                  <a
-                    href={b.websiteUrl}
-                    target="_blank"
-                    rel="noopener noreferrer nofollow"
-                    className="hover:text-gray-900"
-                  >
-                    {b.name}
-                  </a>
-                ) : (
-                  b.name
-                )}
-              </li>
-            ))}
+            {profile.brands.map((b) => {
+              const inner = (
+                <span className="flex items-center gap-2">
+                  {b.logoUrl && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={b.logoUrl}
+                      alt={b.name}
+                      loading="lazy"
+                      className="h-5 w-5 shrink-0 rounded object-cover"
+                    />
+                  )}
+                  {b.name}
+                </span>
+              );
+              return (
+                <li
+                  key={b.key}
+                  className="rounded-lg border border-gray-200 bg-gray-50 px-4 py-2 text-sm text-gray-700"
+                >
+                  {b.websiteUrl ? (
+                    <a
+                      href={b.websiteUrl}
+                      target="_blank"
+                      rel="noopener noreferrer nofollow"
+                      className="hover:text-gray-900"
+                    >
+                      {inner}
+                    </a>
+                  ) : (
+                    inner
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}

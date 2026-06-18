@@ -40,6 +40,19 @@ function makeProfile(
         postedAt: "2026-01-01T00:00:00.000Z",
       },
     ],
+    trendingVideos: [
+      {
+        postId: "t1",
+        platform: "INSTAGRAM",
+        thumbnailUrl: "https://cdn.example.com/trend1.jpg",
+        permalinkUrl: "https://instagram.com/p/trend1",
+        caption: "fresh climber",
+        views: 120_000,
+        likes: 8_000,
+        comments: 300,
+        postedAt: "2026-06-10T00:00:00.000Z",
+      },
+    ],
     topAccounts: [
       {
         id: "a1",
@@ -87,6 +100,45 @@ describe("CreatorProfileView", () => {
     expect(link.getAttribute("rel")).toContain("nofollow");
   });
 
+  it("renders BOTH a Trending and a Top performing section (distinct work)", () => {
+    render(<CreatorProfileView profile={makeProfile()} />);
+    expect(screen.getByText("Trending now")).toBeTruthy();
+    expect(screen.getByText("Top performing")).toBeTruthy();
+    // The trending climber and the all-time top hit both render their own tile.
+    const trending = screen.getByRole("link", {
+      name: /fresh climber|120/,
+    }) as HTMLAnchorElement;
+    expect(trending.getAttribute("href")).toBe("https://instagram.com/p/trend1");
+    const top = screen.getByRole("link", { name: /GRWM|980/ }) as HTMLAnchorElement;
+    expect(top.getAttribute("href")).toBe("https://tiktok.com/@jane/video/1");
+  });
+
+  it("omits the Trending section when there are no trending videos", () => {
+    render(<CreatorProfileView profile={makeProfile({ trendingVideos: [] })} />);
+    expect(screen.queryByText("Trending now")).toBeNull();
+    // Top performing still renders from topVideos.
+    expect(screen.getByText("Top performing")).toBeTruthy();
+  });
+
+  it("renders a brand logo when present", () => {
+    render(
+      <CreatorProfileView
+        profile={makeProfile({
+          brands: [
+            {
+              key: "brand-acc-1",
+              name: "LogoBrand",
+              logoUrl: "https://cdn.example.com/logo.png",
+              websiteUrl: null,
+            },
+          ],
+        })}
+      />,
+    );
+    const logo = screen.getByAltText("LogoBrand") as HTMLImageElement;
+    expect(logo.getAttribute("src")).toBe("https://cdn.example.com/logo.png");
+  });
+
   it("renders accounts with handle + profile link", () => {
     render(<CreatorProfileView profile={makeProfile()} />);
     expect(screen.getByText("@janedoe")).toBeTruthy();
@@ -126,6 +178,7 @@ describe("CreatorProfileView", () => {
           location: null,
           tags: [],
           topVideos: [],
+          trendingVideos: [],
           topAccounts: [],
           brands: [],
           generatedSiteUrl: null,
@@ -133,7 +186,8 @@ describe("CreatorProfileView", () => {
       />,
     );
     expect(screen.getByRole("heading", { level: 1, name: "Jane Doe" })).toBeTruthy();
-    expect(screen.queryByText("Featured work")).toBeNull();
+    expect(screen.queryByText("Trending now")).toBeNull();
+    expect(screen.queryByText("Top performing")).toBeNull();
     expect(screen.queryByText("Where to find me")).toBeNull();
     expect(screen.queryByText("About")).toBeNull();
     // Directory back-link still renders.

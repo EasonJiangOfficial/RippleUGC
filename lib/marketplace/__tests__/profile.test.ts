@@ -20,12 +20,14 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // ─── Mocks ─────────────────────────────────────────────────────────────────
 
 const mockPrisma = vi.hoisted(() => ({
+  user: { findFirst: vi.fn() },
   portfolio: {
     findFirst: vi.fn(),
     updateMany: vi.fn(),
     update: vi.fn(),
   },
   connectedAccount: { findMany: vi.fn() },
+  brandMembership: { findMany: vi.fn() },
   platformPost: { findMany: vi.fn() },
   $transaction: vi.fn(),
 }));
@@ -172,23 +174,53 @@ function statsRow(over: Partial<{
   };
 }
 
+/** A brand account row (loadCampaignBrands brandSelect). */
+function brand(over: Partial<{
+  id: string;
+  brandName: string | null;
+  brandLogo: string | null;
+}> = {}) {
+  return { id: "brand-acc-1", brandName: "CampaignCo", brandLogo: null, ...over };
+}
+
 /**
- * Wire up the three content reads the assembler issues in parallel
- * (connectedAccount.findMany, then the platformPost.findMany calls). The
- * builder issues TWO platformPost.findMany calls up-front (stats pass +
- * display pass) and a THIRD only when there are featured ids outside the
- * display cap (loadPostsByIds). We dispatch by the `where`/`select` shape.
+ * Wire up the live-data reads the assembler issues in parallel. The builder
+ * issues:
+ *  - connectedAccount.findMany TWICE: loadAccounts (select followersCount…) and
+ *    loadCampaignBrands (select campaign). We dispatch by the select shape.
+ *  - platformPost.findMany: stats pass (no take/orderBy), display pass (take +
+ *    orderBy, no postedAt), trending pass (take + postedAt.gte), and the byId
+ *    fetch (id.in) only when featured ids fall outside the display cap.
+ *  - brandMembership.findMany: the explicit-membership half of loadCampaignBrands.
  */
 function wireReads(opts: {
   accounts?: ReturnType<typeof account>[];
   stats?: ReturnType<typeof statsRow>[];
   display?: ReturnType<typeof displayPost>[];
+  trending?: ReturnType<typeof displayPost>[];
   byId?: ReturnType<typeof displayPost>[];
+  /** Brands attached via brand-sponsored campaigns (loadCampaignBrands). */
+  campaignBrands?: ReturnType<typeof brand>[];
+  /** Brands attached via explicit BrandMembership rows. */
+  membershipBrands?: ReturnType<typeof brand>[];
 }) {
-  mockPrisma.connectedAccount.findMany.mockResolvedValue(opts.accounts ?? []);
+  mockPrisma.connectedAccount.findMany.mockImplementation((arg: any) => {
+    // loadCampaignBrands selects `campaign`; loadAccounts selects followersCount.
+    if (arg?.select?.campaign) {
+      return Promise.resolve(
+        (opts.campaignBrands ?? []).map((b) => ({ campaign: { brand: b } })),
+      );
+    }
+    return Promise.resolve(opts.accounts ?? []);
+  });
+  mockPrisma.brandMembership.findMany.mockResolvedValue(
+    (opts.membershipBrands ?? []).map((b) => ({ brand: b })),
+  );
   mockPrisma.platformPost.findMany.mockImplementation((arg: any) => {
     // The byId fetch is the only one with an `id: { in: [...] }` filter.
     if (arg?.where?.id?.in) return Promise.resolve(opts.byId ?? []);
+    // Trending has a postedAt.gte window filter (and a take).
+    if (arg?.where?.postedAt?.gte) return Promise.resolve(opts.trending ?? []);
     // The stats pass has NO orderBy/take; the display pass has both.
     if (arg?.take) return Promise.resolve(opts.display ?? []);
     return Promise.resolve(opts.stats ?? []);
@@ -198,6 +230,11 @@ function wireReads(opts: {
 beforeEach(() => {
   vi.clearAllMocks();
   mockBuildProfileUrlMap.mockResolvedValue(new Map());
+  // Default: no creator resolves by marketplaceSlug, so the legacy
+  // listed-portfolio-slug fallback path runs (which the existing happy-path +
+  // security tests exercise). The marketplaceSlug describe block overrides this.
+  mockPrisma.user.findFirst.mockResolvedValue(null);
+  mockPrisma.brandMembership.findMany.mockResolvedValue([]);
   // Default $transaction runner: invokes the callback with a tx that proxies
   // to the same portfolio mock fns (updateMany + update).
   mockPrisma.$transaction.mockImplementation(async (fn: any) =>
@@ -215,26 +252,32 @@ beforeEach(() => {
 // ─── getPublicCreatorProfile · null/guard cases ──────────────────────────────
 
 describe("getPublicCreatorProfile · returns null when no public match", () => {
-  it("passes the listed + claimed + not-deleted filter to findFirst", async () => {
+  it("the legacy portfolio fallback filters by listed + non-deleted + non-hidden creator", async () => {
+    // No marketplaceSlug match → the portfolio-slug fallback runs.
+    mockPrisma.user.findFirst.mockResolvedValue(null);
     mockPrisma.portfolio.findFirst.mockResolvedValue(null);
     await getPublicCreatorProfile("katie");
     const where = mockPrisma.portfolio.findFirst.mock.calls[0][0].where;
     expect(where.slug).toBe("katie");
     expect(where.marketplaceListed).toBe(true);
-    expect(where.userId).toEqual({ not: null });
     expect(where.status).toEqual({ not: "DELETED" });
+    // Owner must still be a non-hidden creator (defense-in-depth).
+    expect(where.user).toEqual({
+      is: { role: "CREATOR", marketplaceHidden: false },
+    });
   });
 
-  it("returns null when no portfolio matches the slug", async () => {
+  it("returns null when neither the slug nor a listed portfolio resolves", async () => {
+    mockPrisma.user.findFirst.mockResolvedValue(null);
     mockPrisma.portfolio.findFirst.mockResolvedValue(null);
     expect(await getPublicCreatorProfile("nope")).toBeNull();
-    // A null row must never reach the content reads.
+    // No resolved creator → no content reads at all.
     expect(mockPrisma.connectedAccount.findMany).not.toHaveBeenCalled();
     expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
   });
 
-  it("returns null when the matched row has a null userId (unclaimed)", async () => {
-    // (The where already excludes these, but the builder re-guards `!row.userId`.)
+  it("returns null when the fallback portfolio row has a null userId", async () => {
+    mockPrisma.user.findFirst.mockResolvedValue(null);
     mockPrisma.portfolio.findFirst.mockResolvedValue(
       portfolioRow({ userId: null }),
     );
@@ -242,11 +285,224 @@ describe("getPublicCreatorProfile · returns null when no public match", () => {
     expect(mockPrisma.connectedAccount.findMany).not.toHaveBeenCalled();
   });
 
-  it("returns null when stored formData is invalid (fails schema parse)", async () => {
+  it("returns null when a fallback portfolio's stored formData is invalid", async () => {
+    // The fallback resolves the creator but the portfolio fails to parse → the
+    // creator has no usable portfolio, so a DEFAULT profile is built from live
+    // data (NOT null — every resolved creator gets a profile). The slug-only
+    // null case is covered above; here we assert the default-build behavior.
+    mockPrisma.user.findFirst.mockResolvedValue(null);
     mockPrisma.portfolio.findFirst.mockResolvedValue(
       portfolioRow({ formData: { not: "a valid form" } }),
     );
-    expect(await getPublicCreatorProfile("katie")).toBeNull();
+    wireReads({ accounts: [], stats: [], display: [], trending: [] });
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile).not.toBeNull();
+    expect(profile!.headline).toBeNull(); // default profile — no portfolio fields
+  });
+});
+
+// ─── getPublicCreatorProfile · resolve by marketplaceSlug ────────────────────
+
+/** A User row as returned by the marketplaceSlug findFirst select. */
+function creatorUser(over: Record<string, unknown> = {}) {
+  return {
+    id: "creator-1",
+    name: "Katie From User",
+    image: "https://lh3.googleusercontent.com/a/pic",
+    ...over,
+  };
+}
+
+describe("getPublicCreatorProfile · resolve by marketplaceSlug", () => {
+  it("resolves a creator by User.marketplaceSlug (CREATOR + not hidden)", async () => {
+    mockPrisma.user.findFirst.mockResolvedValue(creatorUser());
+    // The creator has a listed portfolio (loadCreatorPortfolio findFirst).
+    mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
+    wireReads({ accounts: [account()], stats: [statsRow({ viewCount: 9 })], display: [displayPost()] });
+
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile).not.toBeNull();
+    expect(profile!.slug).toBe("katie");
+    // The user query was scoped to a non-hidden CREATOR by marketplaceSlug.
+    const userWhere = mockPrisma.user.findFirst.mock.calls[0][0].where;
+    expect(userWhere).toEqual({
+      marketplaceSlug: "katie",
+      role: "CREATOR",
+      marketplaceHidden: false,
+    });
+    // loadCreatorPortfolio scopes by the resolved userId + listed.
+    const pfWhere = mockPrisma.portfolio.findFirst.mock.calls[0][0].where;
+    expect(pfWhere.userId).toBe("creator-1");
+    expect(pfWhere.marketplaceListed).toBe(true);
+  });
+
+  it("returns null when the slug belongs to a HIDDEN/missing/non-creator user AND no listed portfolio matches", async () => {
+    // findFirst already excludes hidden/non-creator (where role+hidden), so a
+    // hidden creator simply doesn't resolve here; the portfolio fallback (also
+    // guarded on a non-hidden creator) returns null too → null.
+    mockPrisma.user.findFirst.mockResolvedValue(null);
+    mockPrisma.portfolio.findFirst.mockResolvedValue(null);
+    expect(await getPublicCreatorProfile("hidden-katie")).toBeNull();
+    expect(mockPrisma.connectedAccount.findMany).not.toHaveBeenCalled();
+  });
+});
+
+// ─── getPublicCreatorProfile · DEFAULT (portfolio-less) profile ──────────────
+
+describe("getPublicCreatorProfile · default (portfolio-less) profile", () => {
+  /** A creator resolved by marketplaceSlug with NO listed portfolio. */
+  function wirePortfolioLess() {
+    mockPrisma.user.findFirst.mockResolvedValue(creatorUser());
+    // loadCreatorPortfolio finds nothing → default profile.
+    mockPrisma.portfolio.findFirst.mockResolvedValue(null);
+  }
+
+  it("builds a default profile entirely from live data (null headline/bio, empty tags)", async () => {
+    wirePortfolioLess();
+    wireReads({
+      accounts: [account({ followersCount: 42 })],
+      stats: [statsRow({ viewCount: 500 })],
+      display: [displayPost({ id: "viral-1", viewCount: 500 })],
+      trending: [displayPost({ id: "trend-1", viewCount: 50 })],
+    });
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile).not.toBeNull();
+    expect(profile!.slug).toBe("katie");
+    expect(profile!.displayName).toBe("Katie From User"); // User.name
+    expect(profile!.headline).toBeNull();
+    expect(profile!.bio).toBeNull();
+    expect(profile!.location).toBeNull();
+    expect(profile!.tags).toEqual([]);
+    expect(profile!.generatedSiteUrl).toBeNull();
+    expect(profile!.followers).toBe(42);
+    expect(profile!.totalViews).toBe(500);
+    // Avatar comes from the User image (proxied https).
+    expect(profile!.avatarUrl).toBe(
+      "proxied::https://lh3.googleusercontent.com/a/pic",
+    );
+  });
+
+  it("falls back to the slug for displayName when User.name is null", async () => {
+    mockPrisma.user.findFirst.mockResolvedValue(creatorUser({ name: null }));
+    mockPrisma.portfolio.findFirst.mockResolvedValue(null);
+    wireReads({ accounts: [], stats: [], display: [], trending: [] });
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile!.displayName).toBe("katie");
+  });
+
+  it("viral (topVideos) is the all-time top set; trending is the recent set — DISTINCT", async () => {
+    wirePortfolioLess();
+    wireReads({
+      accounts: [],
+      stats: [statsRow()],
+      // All-time top (display pass, views-desc): an OLD mega-hit leads.
+      display: [
+        displayPost({ id: "old-viral", viewCount: 1_000_000 }),
+        displayPost({ id: "mid", viewCount: 500 }),
+      ],
+      // Recent window (trending pass): a fresh climber the old hit isn't in.
+      trending: [displayPost({ id: "fresh-climber", viewCount: 9_000 })],
+    });
+    const profile = await getPublicCreatorProfile("katie");
+    // Viral = all-time top.
+    expect(profile!.topVideos[0].postId).toBe("old-viral");
+    expect(profile!.topVideos.map((v) => v.postId)).not.toContain(
+      "fresh-climber",
+    );
+    // Trending = the recent set.
+    expect(profile!.trendingVideos.map((v) => v.postId)).toEqual([
+      "fresh-climber",
+    ]);
+  });
+
+  it("trending de-dupes cross-posts of one clip down to a single tile", async () => {
+    wirePortfolioLess();
+    wireReads({
+      accounts: [],
+      stats: [statsRow()],
+      display: [],
+      trending: [
+        displayPost({ id: "ig", platform: "INSTAGRAM", viewCount: 100, unifiedVideoLink: { unifiedVideoId: "uv-1" } }),
+        displayPost({ id: "tt", platform: "TIKTOK", viewCount: 80, unifiedVideoLink: { unifiedVideoId: "uv-1" } }),
+        displayPost({ id: "standalone", viewCount: 30, unifiedVideoLink: null }),
+      ],
+    });
+    const profile = await getPublicCreatorProfile("katie");
+    // The two cross-posts collapse to one (highest views wins).
+    expect(profile!.trendingVideos.map((v) => v.postId)).toEqual([
+      "ig",
+      "standalone",
+    ]);
+  });
+
+  it("includes campaign brands (from campaigns + memberships), name + logo only", async () => {
+    wirePortfolioLess();
+    wireReads({
+      accounts: [],
+      stats: [],
+      display: [],
+      trending: [],
+      campaignBrands: [
+        brand({ id: "b-camp", brandName: "CampaignBrand", brandLogo: "brands/b-camp/logo.png" }),
+      ],
+      membershipBrands: [
+        brand({ id: "b-mem", brandName: "MembershipBrand", brandLogo: null }),
+      ],
+    });
+    const profile = await getPublicCreatorProfile("katie");
+    const names = profile!.brands.map((b) => b.name).sort();
+    expect(names).toEqual(["CampaignBrand", "MembershipBrand"]);
+    const camp = profile!.brands.find((b) => b.name === "CampaignBrand")!;
+    // The storage-path logo is resolved to the public CDN URL, never the raw key.
+    expect(camp.logoUrl).toBe("https://cdn.example.com/brands/b-camp/logo.png");
+    expect(camp.key).toBe("b-camp"); // keyed by brand account id
+    // Public-safe: brand carries ONLY key/name/logoUrl/websiteUrl.
+    expect(Object.keys(camp).sort()).toEqual([
+      "key",
+      "logoUrl",
+      "name",
+      "websiteUrl",
+    ]);
+  });
+
+  it("dedupes a brand reached via BOTH a campaign and a membership", async () => {
+    wirePortfolioLess();
+    const dual = brand({ id: "b-dual", brandName: "DualBrand" });
+    wireReads({
+      accounts: [],
+      stats: [],
+      display: [],
+      trending: [],
+      campaignBrands: [dual],
+      membershipBrands: [dual],
+    });
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile!.brands.filter((b) => b.name === "DualBrand")).toHaveLength(1);
+  });
+
+  it("the default DTO carries NO PII (no email/userId/token via JSON.stringify)", async () => {
+    mockPrisma.user.findFirst.mockResolvedValue(
+      creatorUser({
+        // A hostile/extra column that must never be echoed.
+        email: SECRET_EMAIL,
+        passwordHash: SECRET_TOKEN,
+      }),
+    );
+    mockPrisma.portfolio.findFirst.mockResolvedValue(null);
+    wireReads({
+      accounts: [account({ profilePictureUrl: "https://x/pic.jpg" })],
+      stats: [statsRow({ viewCount: 5 })],
+      display: [displayPost({ caption: "clean" })],
+      trending: [displayPost({ id: "t", caption: "clean trend" })],
+      campaignBrands: [brand({ brandName: "PublicBrand" })],
+    });
+    const profile = await getPublicCreatorProfile("katie");
+    const serialized = JSON.stringify(profile);
+    expect(serialized).not.toContain(SECRET_EMAIL);
+    expect(serialized).not.toContain(SECRET_TOKEN);
+    expect(profile).not.toHaveProperty("email");
+    expect(profile).not.toHaveProperty("userId");
+    expect(profile).not.toHaveProperty("contactEmail");
   });
 });
 
@@ -271,10 +527,11 @@ describe("getPublicCreatorProfile · happy path", () => {
 
   it("uses the form displayName verbatim (the creatorName/slug fallback is defensive)", async () => {
     // NOTE: PortfolioFormSchema requires displayName min(1), so a blank
-    // displayName makes the stored formData fail the parse → the profile is
-    // null (the `|| creatorName || slug` fallback in assemble() is therefore
-    // defensive — unreachable via a schema-valid stored form). Here we just pin
-    // that a present form displayName wins over the User account name.
+    // displayName makes the stored formData fail the parse → the creator falls
+    // back to a DEFAULT (portfolio-less) profile (the `|| creatorName || slug`
+    // fallback in assemble() is therefore defensive — unreachable via a
+    // schema-valid stored form). Here we just pin that a present form
+    // displayName wins over the User account name.
     mockPrisma.portfolio.findFirst.mockResolvedValue(
       portfolioRow({
         formData: baseForm({ displayName: "Form Name" }),
@@ -309,6 +566,55 @@ describe("getPublicCreatorProfile · happy path", () => {
     wireReads({ accounts: [], stats: [], display: [] });
     const profile = await getPublicCreatorProfile("katie");
     expect(profile!.generatedSiteUrl).toBeNull();
+  });
+
+  it("a portfolio-enriched profile ALSO carries trending + merged campaign brands", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(
+      portfolioRow({
+        formData: baseForm({
+          brands: [{ brandId: "brand-1", name: "TurboAI", websiteUrl: "https://turbo.ai" }],
+        }),
+      }),
+    );
+    wireReads({
+      accounts: [account()],
+      stats: [statsRow({ viewCount: 10 })],
+      display: [displayPost({ id: "viral-1", viewCount: 10 })],
+      trending: [displayPost({ id: "trend-1", viewCount: 3 })],
+      // A campaign brand the portfolio does NOT already list → it ADDS.
+      campaignBrands: [brand({ id: "brand-2", brandName: "CampaignOnly" })],
+    });
+    const profile = await getPublicCreatorProfile("katie");
+    // Trending split present alongside the curated viral set.
+    expect(profile!.trendingVideos.map((v) => v.postId)).toEqual(["trend-1"]);
+    expect(profile!.topVideos.map((v) => v.postId)).toEqual(["viral-1"]);
+    // Curated portfolio brand kept; campaign brand merged in (deduped by key).
+    const brandNames = profile!.brands.map((b) => b.name).sort();
+    expect(brandNames).toEqual(["CampaignOnly", "TurboAI"]);
+  });
+
+  it("a campaign brand that COLLIDES with a curated brand (same brandId key) does not duplicate", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(
+      portfolioRow({
+        formData: baseForm({
+          // Curated brand keyed by brandId "brand-1".
+          brands: [{ brandId: "brand-1", name: "TurboAI (curated)", websiteUrl: "https://turbo.ai" }],
+        }),
+      }),
+    );
+    wireReads({
+      accounts: [],
+      stats: [statsRow()],
+      display: [displayPost()],
+      // Same key "brand-1" → curated wins, no duplicate row.
+      campaignBrands: [brand({ id: "brand-1", brandName: "TurboAI (campaign)" })],
+    });
+    const profile = await getPublicCreatorProfile("katie");
+    const turbo = profile!.brands.filter((b) => b.key === "brand-1");
+    expect(turbo).toHaveLength(1);
+    // The curated entry wins the collision (creator's hand-set name/website).
+    expect(turbo[0].name).toBe("TurboAI (curated)");
+    expect(turbo[0].websiteUrl).toBe("https://turbo.ai");
   });
 });
 
