@@ -1,18 +1,23 @@
 /**
  * Creator Marketplace — server-only profile builder + save logic.
  *
- * SERVER ONLY (imports prisma). The "profile == portfolio" model: one creator
- * profile is auto-pulled LIVE from the creator's connected accounts + posts
- * (views, videos, followers), curated by their hand-picked selection, and keyed
- * on their listed portfolio's `slug`. The same data feeds the bespoke generated
- * portfolio site (on its next regeneration) — this module is the single source.
+ * SERVER ONLY (imports prisma). EVERY non-hidden CREATOR has a public profile,
+ * resolved by `User.marketplaceSlug` (a legacy listed-portfolio slug also still
+ * resolves). The profile is auto-pulled LIVE from the creator's connected
+ * accounts + posts (views, videos, followers, the all-time "viral" set, the
+ * recent "trending" set) and the brands they've worked with (campaign linkage).
+ * A creator WITH a listed portfolio layers their curated headline/bio/tags/
+ * selection + generated-site link on top; a creator WITHOUT one gets a default
+ * profile built entirely from that live data. The same data feeds the bespoke
+ * generated portfolio site (on its next regeneration) — this module is the
+ * single source.
  *
- * SECURITY: `assemblePublicProfile` returns a strictly public DTO — it never
- * reads or echoes email, contactEmail, payout/payment data, OAuth tokens, or
- * storage paths. Curated ids are re-validated against the creator's OWN entities
- * before use, so a stale/tampered id can never surface another creator's
- * content. Mutations resolve the target portfolio from the session creatorId
- * (no IDOR).
+ * SECURITY: the public profile DTO is strictly public — it never reads or
+ * echoes email, contactEmail, payout/payment data, OAuth tokens, or storage
+ * paths. Campaign brands carry only the brand's name + (public) logo. Curated
+ * ids are re-validated against the creator's OWN entities before use, so a
+ * stale/tampered id can never surface another creator's content. Mutations
+ * resolve the target portfolio from the session creatorId (no IDOR).
  */
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
@@ -40,6 +45,12 @@ import type {
 
 /** Featured videos shown on the public profile. */
 const TOP_VIDEOS = 12;
+/** Viral / top-performing videos shown on a DEFAULT (portfolio-less) profile. */
+const VIRAL_VIDEOS = 8;
+/** Recently-trending videos shown on every profile. */
+const TRENDING_VIDEOS = 8;
+/** Trailing window (days) that counts as "trending" — a recent post. */
+const TRENDING_WINDOW_DAYS = 60;
 /** Candidate videos offered to the creator in the editor's "pick work" pool —
  *  also the cap on the full-field display fetch (stats come from a separate
  *  uncapped light pass, so this never undercounts totals). */
@@ -78,6 +89,18 @@ export function resolveAvatarUrl(image: string | null): string | null {
   if (!trimmed) return null;
   if (/^https?:\/\//i.test(trimmed)) return proxiedThumbUrl(trimmed);
   return getPublicUrl(trimmed);
+}
+
+/**
+ * Resolve a brand's stored logo (`User.brandLogo`) to a SAFE public URL — same
+ * dual-format handling as {@link resolveAvatarUrl} (full https URL through the
+ * CDN proxy, Supabase storage path through the public CDN URL). A durable PUBLIC
+ * URL (not a short-lived signed one) is used deliberately: the marketplace
+ * profile page is SSR + ISR, so a TTL'd signed URL would expire inside a cached
+ * render. Never returns the raw stored key.
+ */
+function resolveBrandLogoUrl(logo: string | null): string | null {
+  return resolveAvatarUrl(logo);
 }
 
 // ─── Internal row shapes (selected subsets — never the full models) ──────────
@@ -189,6 +212,109 @@ function loadPostsByIds(
   }) as unknown as Promise<PostRow[]>;
 }
 
+/**
+ * RECENT top-performing owned posts: posts within the trending window
+ * (`postedAt >= now - TRENDING_WINDOW_DAYS`) ordered by views desc. This is the
+ * "trending" feed — DISTINCT from the all-time viral set, since the window
+ * deliberately excludes older hits regardless of how many views they have.
+ */
+function loadTrendingPosts(
+  creatorId: string,
+  now: Date,
+): Promise<PostRow[]> {
+  const since = new Date(now.getTime() - TRENDING_WINDOW_DAYS * 24 * 60 * 60 * 1000);
+  return prisma.platformPost.findMany({
+    where: { ...ownedPostWhere(creatorId), postedAt: { gte: since } },
+    select: DISPLAY_POST_SELECT,
+    orderBy: [{ viewCount: "desc" }, { postedAt: "desc" }, { id: "asc" }],
+    take: TRENDING_VIDEOS,
+  }) as unknown as Promise<PostRow[]>;
+}
+
+/** A brand account row (the public-safe subset — name + logo only). */
+interface BrandRow {
+  id: string;
+  brandName: string | null;
+  brandLogo: string | null;
+}
+
+/**
+ * The brands a creator has worked with, derived from CAMPAIGN linkage:
+ *   1. brand-sponsored campaigns the creator's connected accounts belong to
+ *      (`ConnectedAccount.campaign.brand`), and
+ *   2. explicit `BrandMembership` rows (the creator joined the brand).
+ * Deduped by brand account id, sorted by name. Brands with no usable name are
+ * dropped (a nameless badge can't render). PUBLIC-SAFE: selects ONLY the brand's
+ * name + logo — never any payment/payout figure, deal terms, the brand's email,
+ * or its internal id beyond the opaque dedupe key. Mirrors
+ * `lib/portfolio/detected-brands.ts` (the editor's brand-detection source).
+ */
+async function loadCampaignBrands(creatorId: string): Promise<MarketplaceBrand[]> {
+  const brandSelect = {
+    select: { id: true, brandName: true, brandLogo: true },
+  } as const;
+
+  const [memberships, accounts] = await Promise.all([
+    prisma.brandMembership.findMany({
+      where: { creatorId },
+      select: { brand: brandSelect },
+    }) as unknown as Promise<{ brand: BrandRow | null }[]>,
+    prisma.connectedAccount.findMany({
+      where: {
+        userId: creatorId,
+        disconnectedAt: null,
+        campaign: { brandId: { not: null } },
+      },
+      select: { campaign: { select: { brand: brandSelect } } },
+    }) as unknown as Promise<{ campaign: { brand: BrandRow | null } | null }[]>,
+  ]);
+
+  const seen = new Map<string, MarketplaceBrand>();
+  const candidates: (BrandRow | null)[] = [
+    ...memberships.map((m) => m.brand),
+    ...accounts.map((a) => a.campaign?.brand ?? null),
+  ];
+  for (const brand of candidates) {
+    if (!brand || seen.has(brand.id)) continue;
+    const name = brand.brandName?.trim();
+    if (!name) continue;
+    seen.set(brand.id, {
+      // Use the brand account id as the curation/dedupe key so a campaign brand
+      // merges cleanly with a portfolio brand that carries the same `brandId`.
+      key: brand.id,
+      name,
+      logoUrl: resolveBrandLogoUrl(brand.brandLogo),
+      websiteUrl: null,
+    });
+  }
+  return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * Merge campaign-derived brands with the portfolio's curated brands, deduped.
+ * Curated portfolio brands win on a key collision (the creator hand-set their
+ * name/website there); a campaign brand only ADDS when its key isn't already
+ * present. Curated order is preserved first, then the remaining campaign brands.
+ */
+function mergeBrands(
+  curated: readonly MarketplaceBrand[],
+  campaign: readonly MarketplaceBrand[],
+): MarketplaceBrand[] {
+  const byKey = new Map<string, MarketplaceBrand>();
+  const order: string[] = [];
+  for (const b of curated) {
+    if (!byKey.has(b.key)) order.push(b.key);
+    byKey.set(b.key, b);
+  }
+  for (const b of campaign) {
+    if (!byKey.has(b.key)) {
+      byKey.set(b.key, b);
+      order.push(b.key);
+    }
+  }
+  return order.map((k) => byKey.get(k)!);
+}
+
 // ─── Mappers ─────────────────────────────────────────────────────────────────
 
 function toVideo(p: PostRow): MarketplaceVideo {
@@ -203,6 +329,32 @@ function toVideo(p: PostRow): MarketplaceVideo {
     comments: p.commentCount,
     postedAt: p.postedAt.toISOString(),
   };
+}
+
+/**
+ * Collapse cross-platform copies of one clip (sharing a UnifiedVideo) down to a
+ * single representative — the highest-view instance — so a grid never repeats
+ * the same thumbnail. Standalone (unlinked) posts each stay distinct (keyed by
+ * their own id). Input order is otherwise preserved (the caller already ranked
+ * it), so the first-seen representative wins ties. Mirrors the de-dup the
+ * community Top-Videos grid does.
+ */
+function dedupeVideoRows(rows: readonly PostRow[]): PostRow[] {
+  const bestByKey = new Map<string, PostRow>();
+  const order: string[] = [];
+  for (const r of rows) {
+    const key = r.unifiedVideoLink
+      ? `uv::${r.unifiedVideoLink.unifiedVideoId}`
+      : `post::${r.id}`;
+    const prev = bestByKey.get(key);
+    if (!prev) {
+      bestByKey.set(key, r);
+      order.push(key);
+    } else if (r.viewCount > prev.viewCount) {
+      bestByKey.set(key, r);
+    }
+  }
+  return order.map((k) => bestByKey.get(k)!);
 }
 
 function toAccount(
@@ -295,23 +447,41 @@ interface AssembleResult {
 }
 
 /**
- * Core builder: given a creator + their portfolio, assemble the resolved public
- * profile (and, for the editor, the full candidate pools). Public-safe.
+ * The live data shared by EVERY profile (portfolio-enriched or default): the
+ * creator's connected accounts (+ resolved profile URLs), exact uncapped stats,
+ * the all-time viral display set, the editor pool, the recent-trending set, and
+ * the campaign-derived brands. Pure of any portfolio/curation concern, so both
+ * the portfolio and default builders layer their own headline/bio/tags/curation
+ * on top of one identical live pass.
  */
-async function assemble(
-  creatorId: string,
-  portfolio: AssembledPortfolio,
-  creatorName: string | null,
-  creatorImage: string | null,
-): Promise<AssembleResult> {
-  const curation = portfolio.form.profileCuration;
-  const featuredPostIds = curation?.featuredPostIds ?? [];
+interface LiveProfileData {
+  totalViews: number;
+  videoCount: number;
+  followers: number;
+  followersByPlatform: MarketplacePlatformSplit;
+  /** All accounts, sorted by followers desc, mapped to the public shape. */
+  allAccounts: MarketplaceAccount[];
+  /** The display set (viewCount-desc cap) as videos — the editor pool + viral base. */
+  displayPosts: PostRow[];
+  displayVideos: MarketplaceVideo[];
+  /** Recently-trending videos (window-bounded, views-desc, deduped, capped). */
+  trendingVideos: MarketplaceVideo[];
+  /** Brands derived from the creator's campaign memberships. */
+  campaignBrands: MarketplaceBrand[];
+}
 
-  const [accounts, statsRows, displayPosts] = await Promise.all([
-    loadAccounts(creatorId),
-    loadStatsRows(creatorId),
-    loadDisplayPosts(creatorId),
-  ]);
+async function buildLiveProfileData(
+  creatorId: string,
+  now: Date,
+): Promise<LiveProfileData> {
+  const [accounts, statsRows, displayPosts, trendingPosts, campaignBrands] =
+    await Promise.all([
+      loadAccounts(creatorId),
+      loadStatsRows(creatorId),
+      loadDisplayPosts(creatorId),
+      loadTrendingPosts(creatorId, now),
+      loadCampaignBrands(creatorId),
+    ]);
 
   // ── Stats (exact — computed over the uncapped light pass, never the display
   //    cap, so totalViews + deduped videoCount are not undercounts) ──
@@ -333,7 +503,7 @@ async function assemble(
     if (isKnownPlatform(a.platform)) followersByPlatform[a.platform] += n;
   }
 
-  // ── Accounts (curated) ──
+  // ── Accounts (followers desc) ──
   const profileUrlMap = await buildProfileUrlMap(
     accounts.map((a) => ({
       id: a.id,
@@ -348,8 +518,45 @@ async function assemble(
   const allAccounts = accountsByFollowers.map((a) =>
     toAccount(a, profileUrlMap.get(a.id) ?? null),
   );
-  const topAccounts = applyCuration(
+
+  // ── Trending ── window-bounded, already views-desc from the query; dedupe
+  // cross-posts so a clip shown on three platforms occupies one tile, then cap.
+  const trendingVideos = dedupeVideoRows(trendingPosts)
+    .slice(0, TRENDING_VIDEOS)
+    .map(toVideo);
+
+  return {
+    totalViews,
+    videoCount,
+    followers,
+    followersByPlatform,
     allAccounts,
+    displayPosts,
+    displayVideos: displayPosts.map(toVideo),
+    trendingVideos,
+    campaignBrands,
+  };
+}
+
+/**
+ * Core builder: given a creator + their portfolio, assemble the resolved public
+ * profile (and, for the editor, the full candidate pools). Public-safe.
+ */
+async function assemble(
+  creatorId: string,
+  portfolio: AssembledPortfolio,
+  creatorName: string | null,
+  creatorImage: string | null,
+  now: Date = new Date(),
+): Promise<AssembleResult> {
+  const curation = portfolio.form.profileCuration;
+  const featuredPostIds = curation?.featuredPostIds ?? [];
+
+  const live = await buildLiveProfileData(creatorId, now);
+
+  // ── Accounts (curated) ──
+  const topAccounts = applyCuration(
+    live.allAccounts,
     (a) => a.id,
     curation?.featuredAccountIds ?? [],
   );
@@ -358,25 +565,27 @@ async function assemble(
   // featured post that falls OUTSIDE that cap by fetching it within the owned
   // scope, so curation is never silently dropped. The editor pool stays the
   // display set (the candidate list the creator picks from).
-  const displayVideos = displayPosts.map(toVideo);
-  const displayIds = new Set(displayPosts.map((p) => p.id));
+  const displayIds = new Set(live.displayPosts.map((p) => p.id));
   const missingFeatured = featuredPostIds.filter((id) => !displayIds.has(id));
   const extraVideos = (await loadPostsByIds(creatorId, missingFeatured)).map(
     toVideo,
   );
   const topVideos = applyCuration(
-    [...displayVideos, ...extraVideos],
+    [...live.displayVideos, ...extraVideos],
     (v) => v.postId,
     featuredPostIds,
   ).slice(0, TOP_VIDEOS);
 
-  // ── Brands (from curated portfolio brands) ──
+  // ── Brands ── curated portfolio brands, reordered by curation, then MERGED
+  // with the creator's campaign brands (campaign brands only ADD ones the
+  // portfolio doesn't already list). Curated brands win on a key collision.
   const allBrands = portfolio.form.brands.map(toBrand);
-  const brands = applyCuration(
+  const curatedBrands = applyCuration(
     allBrands,
     (b) => b.key,
     curation?.featuredBrandIds ?? [],
   );
+  const brands = mergeBrands(curatedBrands, live.campaignBrands);
 
   const profile: CreatorPublicProfile = {
     slug: portfolio.slug,
@@ -389,23 +598,62 @@ async function assemble(
       portfolio.marketplaceTags.length > 0
         ? portfolio.marketplaceTags
         : portfolio.form.niches,
-    totalViews,
-    videoCount,
-    followers,
-    followersByPlatform,
+    totalViews: live.totalViews,
+    videoCount: live.videoCount,
+    followers: live.followers,
+    followersByPlatform: live.followersByPlatform,
     topVideos,
+    trendingVideos: live.trendingVideos,
     topAccounts: topAccounts.slice(0, TOP_VIDEOS),
     brands,
     generatedSiteUrl: generatedSiteUrl(portfolio),
   };
 
   const pool: CreatorProfileEditorData["pool"] = {
-    videos: displayVideos,
-    accounts: allAccounts,
+    videos: live.displayVideos,
+    accounts: live.allAccounts,
     brands: allBrands,
   };
 
   return { profile, pool };
+}
+
+/**
+ * Default builder for a creator with NO listed portfolio. The profile is pulled
+ * ENTIRELY from live data: avatar + name from the User, headline/bio/tags
+ * absent, viral = the all-time top display set (capped), trending = the recent
+ * top set, brands = the campaign brands. Public-safe by construction — same
+ * proxied media + name/logo-only brands as the portfolio path, just no curated
+ * fields.
+ */
+async function assembleDefault(
+  creatorId: string,
+  slug: string,
+  creatorName: string | null,
+  creatorImage: string | null,
+  now: Date = new Date(),
+): Promise<CreatorPublicProfile> {
+  const live = await buildLiveProfileData(creatorId, now);
+  return {
+    slug,
+    displayName: creatorName?.trim() || slug,
+    headline: null,
+    bio: null,
+    location: null,
+    avatarUrl: resolveAvatarUrl(creatorImage),
+    tags: [],
+    totalViews: live.totalViews,
+    videoCount: live.videoCount,
+    followers: live.followers,
+    followersByPlatform: live.followersByPlatform,
+    // Viral = all-time top, deduped + capped (the display set is already
+    // views-desc); the editor's curation doesn't exist on a portfolio-less profile.
+    topVideos: dedupeVideoRows(live.displayPosts).slice(0, VIRAL_VIDEOS).map(toVideo),
+    trendingVideos: live.trendingVideos,
+    topAccounts: live.allAccounts.slice(0, TOP_VIDEOS),
+    brands: live.campaignBrands,
+    generatedSiteUrl: null,
+  };
 }
 
 // ─── Portfolio loading ───────────────────────────────────────────────────────
@@ -454,33 +702,120 @@ function toAssembled(row: {
   };
 }
 
+/** A resolved creator (identity) + their best portfolio (or null) to build from. */
+interface ResolvedCreator {
+  userId: string;
+  name: string | null;
+  image: string | null;
+  /** The slug the public profile is keyed on (the creator's marketplaceSlug
+   *  when resolved that way, else the matched listed portfolio slug). */
+  slug: string;
+  /** The creator's LISTED (or most-recent non-deleted) portfolio, or null. */
+  portfolio: AssembledPortfolio | null;
+}
+
+/** The creator's listed (else most-recent non-deleted) portfolio, parsed, or null. */
+async function loadCreatorPortfolio(
+  userId: string,
+): Promise<AssembledPortfolio | null> {
+  const row = await prisma.portfolio.findFirst({
+    where: { userId, marketplaceListed: true, status: { not: "DELETED" } },
+    orderBy: [{ createdAt: "desc" }],
+    select: PORTFOLIO_SELECT,
+  });
+  if (!row) return null;
+  return toAssembled(row);
+}
+
 /**
- * The PUBLIC profile for a listed creator, resolved by slug. Returns null when
- * no portfolio matches, it isn't claimed/listed, or it's deleted. Phase 2's
- * /creators/[slug] and the directory card use this.
+ * Resolve `slug` to a publicly-visible creator. Resolution order:
+ *
+ *  1. By `User.marketplaceSlug` — the canonical public identifier (Phase A).
+ *     The creator must be `role = CREATOR` and NOT `marketplaceHidden`. This is
+ *     why EVERY creator (portfolio or not) gets a profile.
+ *  2. Fall back to a LISTED `Portfolio.slug` match (legacy /creators/[portfolioSlug]
+ *     links). The portfolio's owner must STILL be a non-hidden creator, so an
+ *     opted-out creator's old portfolio link 404s the same as their slug page.
+ *
+ * Returns null when neither resolves (missing / hidden / not a creator).
  */
-export async function getPublicCreatorProfile(
+async function resolveCreatorBySlug(
   slug: string,
-): Promise<CreatorPublicProfile | null> {
+): Promise<ResolvedCreator | null> {
+  // (1) marketplaceSlug — every non-hidden creator, portfolio or not.
+  const user = await prisma.user.findFirst({
+    where: { marketplaceSlug: slug, role: "CREATOR", marketplaceHidden: false },
+    select: { id: true, name: true, image: true },
+  });
+  if (user) {
+    return {
+      userId: user.id,
+      name: user.name,
+      image: user.image,
+      slug,
+      portfolio: await loadCreatorPortfolio(user.id),
+    };
+  }
+
+  // (2) Legacy listed-portfolio-slug fallback. Re-guard the owner is a
+  // non-hidden creator (defense-in-depth — an opted-out creator must 404).
   const row = await prisma.portfolio.findFirst({
     where: {
       slug,
       marketplaceListed: true,
-      userId: { not: null },
       status: { not: "DELETED" },
+      user: { is: { role: "CREATOR", marketplaceHidden: false } },
     },
-    select: { ...PORTFOLIO_SELECT, userId: true, user: { select: { name: true, image: true } } },
+    select: {
+      ...PORTFOLIO_SELECT,
+      userId: true,
+      user: { select: { name: true, image: true } },
+    },
   });
   if (!row || !row.userId) return null;
-  const assembled = toAssembled(row);
-  if (!assembled) return null;
-  const { profile } = await assemble(
-    row.userId,
-    assembled,
-    row.user?.name ?? null,
-    row.user?.image ?? null,
+  return {
+    userId: row.userId,
+    name: row.user?.name ?? null,
+    image: row.user?.image ?? null,
+    slug: row.slug,
+    portfolio: toAssembled(row),
+  };
+}
+
+/**
+ * The PUBLIC profile for a creator, resolved by slug (see
+ * {@link resolveCreatorBySlug}). EVERY non-hidden creator gets a profile:
+ *  - WITH a listed portfolio → the portfolio-enriched profile (headline/bio/
+ *    tags/curation/generated-site link) PLUS the trending split + campaign brands.
+ *  - WITHOUT one → a DEFAULT profile built entirely from live data (viral +
+ *    trending + campaign brands; null headline/bio, empty tags).
+ * Returns null when the slug doesn't resolve, the creator is hidden, or isn't a
+ * creator. Powers /creators/[slug] + its generateMetadata. Public-safe.
+ */
+export async function getPublicCreatorProfile(
+  slug: string,
+): Promise<CreatorPublicProfile | null> {
+  const resolved = await resolveCreatorBySlug(slug);
+  if (!resolved) return null;
+
+  if (resolved.portfolio) {
+    const { profile } = await assemble(
+      resolved.userId,
+      resolved.portfolio,
+      resolved.name,
+      resolved.image,
+    );
+    // Pin the public slug to the value the page was resolved by (the
+    // marketplaceSlug path), not always the portfolio's own slug.
+    return { ...profile, slug: resolved.slug };
+  }
+
+  return assembleDefault(
+    resolved.userId,
+    resolved.slug,
+    resolved.name,
+    resolved.image,
   );
-  return profile;
 }
 
 // ─── Eligibility ─────────────────────────────────────────────────────────────

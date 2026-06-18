@@ -41,6 +41,7 @@ function editorData(over: Partial<CreatorProfileEditorData> = {}): CreatorProfil
       followers: 50_000,
       followersByPlatform: { INSTAGRAM: 50_000, TIKTOK: 0, YOUTUBE: 0, FACEBOOK: 0 },
       topVideos: [],
+      trendingVideos: [],
       topAccounts: [],
       brands: [],
       generatedSiteUrl: null,
