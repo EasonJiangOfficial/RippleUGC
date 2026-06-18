@@ -728,7 +728,7 @@ export function BrandOverviewSection({
               accent={ACCENT.earnings}
               index={4}
               delta={null}
-              caption="paid + pending, all members"
+              caption="total earned by members"
             >
               <div className="mt-3 flex flex-wrap items-center gap-1.5">
                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-600 nums dark:text-emerald-400">

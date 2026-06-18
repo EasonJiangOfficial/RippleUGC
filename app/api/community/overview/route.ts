@@ -25,7 +25,10 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireCommunityLeader } from "@/lib/community/auth";
-import { getCommunityMemberIds } from "@/app/api/community/dashboard/aggregate";
+import {
+  getCommunityMemberIds,
+  aggregateMemberEarnings,
+} from "@/app/api/community/dashboard/aggregate";
 import { aggregateOverviewCore, aggregateCommunityPayouts } from "@/lib/brand/overview";
 import { resolveCommunityOverviewWindow } from "@/lib/brand/overview-window";
 import type { CommunityOverviewData } from "@/lib/brand/overview-types";
@@ -53,21 +56,29 @@ export async function GET(req: NextRequest) {
   const memberIds = await getCommunityMemberIds(leader.communityId);
 
   // Community lens: NO scopeBrandId — every member account counts. Payouts are
-  // LEADER-ONLY (this route is requireCommunityLeader-gated) — total $ paid to
-  // all members; never sent on the member-facing path.
-  const [core, payouts] = await Promise.all([
+  // LEADER-ONLY (this route is requireCommunityLeader-gated) — never sent on the
+  // member-facing path. The tile's headline number is the TOTAL EARNED by all
+  // members (accrued from their campaign posts via aggregateMemberEarnings — the
+  // same figure the community creators page shows per-member, summed). The
+  // Paid/Pending chips keep the actual Payment-settlement status as context.
+  const [core, payments, earningsByMember] = await Promise.all([
     aggregateOverviewCore({
       memberIds,
       range: resolved.range,
       window: resolved.window,
     }),
     aggregateCommunityPayouts(memberIds, resolved.window),
+    aggregateMemberEarnings(memberIds),
   ]);
+
+  let totalEarned = 0;
+  for (const v of earningsByMember.values()) totalEarned += v;
 
   const response: CommunityOverviewApiResponse = {
     range: resolved.range,
     members: { total: memberIds.length },
-    payouts,
+    // total = accrued earnings; paid/pending = actual Payment settlement.
+    payouts: { total: totalEarned, paid: payments.paid, pending: payments.pending },
     ...core,
   };
   return NextResponse.json(response);
