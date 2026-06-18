@@ -136,6 +136,17 @@ model User {
   // metrics-only (no posting/payouts/pay-cycles). See community-feature.md.
   orgType          OrgType     @default(BRAND)
 
+  // ─── Creator Marketplace (auto-listing) ─────────────────────────────────────
+  // Every CREATOR-role user appears in the public marketplace by default; their
+  // public URL is /creators/<marketplaceSlug>. Generated from name/username,
+  // backfilled for existing creators (scripts/backfill-marketplace-slugs.ts).
+  // Nullable so the column can land before the backfill; @unique allows multiple
+  // NULLs in Postgres, so un-slugged rows never collide.
+  marketplaceSlug   String?  @unique
+  // Opt-OUT: when true the creator is hidden from the public directory + their
+  // /creators/[slug] page 404s. Default false — listed by default.
+  marketplaceHidden Boolean  @default(false)
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
