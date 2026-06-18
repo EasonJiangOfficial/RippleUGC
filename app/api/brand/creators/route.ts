@@ -9,6 +9,7 @@ import { prisma } from "@/lib/prisma";
 import { toNum } from "@/lib/money";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 import { aggregateMemberViewStats } from "@/lib/brand-view-stats";
+import { getPublicProfileUrls } from "@/lib/marketplace/public-url";
 
 interface CreatorSummary {
   id: string;
@@ -22,6 +23,8 @@ interface CreatorSummary {
   platforms: string[];
   totalPaid: number;
   joinedAt: string;
+  /** Public marketplace profile link, or null when the creator isn't listed. */
+  publicProfileUrl: string | null;
 }
 
 export async function GET(_req: NextRequest) {
@@ -123,9 +126,10 @@ export async function GET(_req: NextRequest) {
     paidByCreator.set(entry.creatorId, toNum(entry._sum.amount));
   }
 
-  const resolvedImages = await Promise.all(
-    memberships.map((m) => resolveDisplayImage(m.creator.image)),
-  );
+  const [resolvedImages, profileUrls] = await Promise.all([
+    Promise.all(memberships.map((m) => resolveDisplayImage(m.creator.image))),
+    getPublicProfileUrls(creatorIds),
+  ]);
 
   const creators: CreatorSummary[] = memberships.map((m, i) => {
     const acc = accountsByCreator.get(m.creatorId);
@@ -142,6 +146,7 @@ export async function GET(_req: NextRequest) {
       platforms: acc ? Array.from(acc.platforms).sort() : [],
       totalPaid: paidByCreator.get(m.creatorId) ?? 0,
       joinedAt: m.joinedAt.toISOString(),
+      publicProfileUrl: profileUrls.get(m.creatorId) ?? null,
     };
   });
 

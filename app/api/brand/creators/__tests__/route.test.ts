@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => ({
     payment: { groupBy: vi.fn() },
     // Team-member resolution path of requireBrandSession (non-BRAND roles).
     brandTeamMember: { findMany: vi.fn() },
+    // Marketplace publicProfileUrl batch lookup (getPublicProfileUrls).
+    portfolio: { findMany: vi.fn() },
   },
   getServerSession: vi.fn(),
   createId: vi.fn(() => "abcdefghxyz"),
@@ -84,6 +86,7 @@ describe("GET /api/brand/creators", () => {
     mocks.prisma.platformPost.findMany.mockResolvedValue([]);
     mocks.prisma.postTarget.groupBy.mockResolvedValue([]);
     mocks.prisma.payment.groupBy.mockResolvedValue([]);
+    mocks.prisma.portfolio.findMany.mockResolvedValue([]);
   });
 
   it("returns 401 for unauthenticated", async () => {

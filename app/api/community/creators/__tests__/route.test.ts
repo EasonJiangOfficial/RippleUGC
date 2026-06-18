@@ -26,6 +26,7 @@ const mockPrisma = vi.hoisted(() => ({
   payment: { groupBy: vi.fn() },
   platformPost: { findMany: vi.fn() },
   connectedAccount: { findMany: vi.fn() },
+  portfolio: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
@@ -75,6 +76,7 @@ beforeEach(() => {
   mockPrisma.payment.groupBy.mockResolvedValue([]);
   mockPrisma.platformPost.findMany.mockResolvedValue([]);
   mockPrisma.connectedAccount.findMany.mockResolvedValue([]);
+  mockPrisma.portfolio.findMany.mockResolvedValue([]);
 });
 
 describe("GET /api/community/creators · auth", () => {

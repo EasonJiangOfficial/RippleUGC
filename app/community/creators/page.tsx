@@ -26,11 +26,13 @@ import { useToast } from "@/lib/toast-context";
 import { useImpersonation } from "@/components/ImpersonationBanner";
 import { RemoveCreatorDialog } from "@/components/brand/RemoveCreatorDialog";
 import { CommunityInviteCard } from "@/components/community/CommunityInviteCard";
+import { ViewProfileButton } from "@/components/marketplace/ViewProfileButton";
 import type { CommunityMemberRowWithEarnings } from "@/lib/community/types";
 
 interface CreatorRow extends CommunityMemberRowWithEarnings {
   platforms: string[];
   connectedAccountCount: number;
+  publicProfileUrl: string | null;
 }
 
 type SortKey = "name" | "videoCount" | "totalViews" | "brandCount" | "totalEarnings";
@@ -338,6 +340,7 @@ export default function CommunityCreatorsPage() {
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="inline-flex items-center justify-end gap-2">
+                        <ViewProfileButton href={m.publicProfileUrl} />
                         <Button
                           variant="ghost"
                           size="sm"
