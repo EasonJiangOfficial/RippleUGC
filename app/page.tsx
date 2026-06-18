@@ -2551,7 +2551,7 @@ export default function LandingPage() {
       ── END Testimonials ─────────────────────────────────────── */}
 
       {/* ── AI Video Feedback (dark futuristic flagship) ───────────────── */}
-      <section id="ai-feedback" className="relative isolate overflow-hidden bg-[#06070d] py-24 md:py-32">
+      <section id="ai-feedback" className="relative isolate overflow-hidden bg-[#06070d] py-16 md:py-20">
         {/* Atmosphere: neural glows + masked grid */}
         <div aria-hidden className="pointer-events-none absolute inset-0 -z-10">
           <div className="absolute left-1/2 top-[16%] h-[640px] w-[640px] -translate-x-1/2 rounded-full bg-indigo-600/25 blur-[140px]" />
@@ -2585,7 +2585,7 @@ export default function LandingPage() {
             </motion.span>
             <motion.h2
               variants={fadeUp}
-              className="mx-auto mt-6 max-w-4xl text-5xl md:text-7xl font-extrabold leading-[0.95] tracking-tight text-white"
+              className="mx-auto mt-5 max-w-3xl text-4xl md:text-5xl font-extrabold leading-[1.02] tracking-tight text-white"
             >
               See what they{" "}
               <span className="font-display italic font-normal bg-gradient-to-r from-indigo-300 via-sky-300 to-cyan-200 bg-clip-text text-transparent">
@@ -2602,7 +2602,7 @@ export default function LandingPage() {
             </motion.p>
           </motion.div>
 
-          <div className="mt-12 grid items-center gap-8 lg:mt-16 lg:grid-cols-[1.05fr_0.95fr]">
+          <div className="mt-8 grid items-center gap-8 lg:mt-10 lg:grid-cols-[1fr_0.9fr]">
             <motion.div
               initial={mounted && !isMobile ? { opacity: 0, scale: 0.92 } : false}
               whileInView={{ opacity: 1, scale: 1 }}
@@ -2614,7 +2614,7 @@ export default function LandingPage() {
                 aria-hidden
                 className="pointer-events-none absolute left-1/2 top-1/2 h-[360px] w-[360px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-indigo-500/20 blur-[80px]"
               />
-              <Brain3D idle height={isMobile ? 320 : 460} defaultVibe="neon" />
+              <Brain3D idle height={isMobile ? 260 : 360} defaultVibe="neon" />
             </motion.div>
 
             <motion.div
@@ -2656,7 +2656,7 @@ export default function LandingPage() {
               <motion.div variants={fadeUp} className="mt-1 flex flex-col items-start gap-3 sm:flex-row sm:items-center">
                 <Link
                   href="/register"
-                  className="group inline-flex items-center gap-2 rounded-full bg-white px-6 py-3 text-sm font-semibold text-gray-900 transition hover:bg-indigo-50"
+                  className="group inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-white px-5 py-2.5 text-sm font-semibold text-gray-900 transition hover:bg-indigo-50"
                 >
                   Try AI Video Feedback
                   <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
