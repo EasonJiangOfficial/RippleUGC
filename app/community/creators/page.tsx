@@ -281,9 +281,25 @@ export default function CommunityCreatorsPage() {
               </thead>
               <tbody>
                 {sorted.map((m) => (
+                  // Clicking anywhere on the row (except the action buttons, see
+                  // the stopPropagation wrapper on the Actions cell) opens this
+                  // member's analytics detail page. Keyboard-accessible: Enter /
+                  // Space activate the same navigation.
                   <tr
                     key={m.creatorId}
-                    className="border-b border-themed last:border-0 hover:bg-[var(--surface-hover)] transition-colors"
+                    role="link"
+                    tabIndex={0}
+                    aria-label={`View ${m.name ?? "member"} analytics`}
+                    onClick={() =>
+                      router.push(`/community/creators/${m.creatorId}`)
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        router.push(`/community/creators/${m.creatorId}`);
+                      }
+                    }}
+                    className="cursor-pointer border-b border-themed last:border-0 hover:bg-[var(--surface-hover)] transition-colors"
                   >
                     <td className="px-4 py-3 text-sm">
                       <div className="flex items-center gap-3">
@@ -339,7 +355,14 @@ export default function CommunityCreatorsPage() {
                       {formatMoney(m.totalEarnings)}
                     </td>
                     <td className="px-4 py-3 text-right">
-                      <div className="inline-flex items-center justify-end gap-2">
+                      {/* stopPropagation: the row is a navigable link, so a
+                          click on any action ("View as" / "Remove" / "View
+                          profile") must NOT also fire the row navigation.
+                          Mirrors the brand creators leaderboard pattern. */}
+                      <div
+                        className="inline-flex items-center justify-end gap-2"
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         <ViewProfileButton href={m.publicProfileUrl} />
                         <Button
                           variant="ghost"
