@@ -268,6 +268,10 @@ export type PostForMePublishStatus =
   | { status: "published"; platformPostId: string }
   | { status: "failed"; error: string };
 
+export class PfmPublishPendingError extends Error {
+  readonly name = "PfmPublishPendingError";
+}
+
 function buildExternalId(account: ConnectedAccount, options: PublishOptions): string {
   return options.idempotencyKey
     ? `post-target-${options.idempotencyKey}`
@@ -823,7 +827,7 @@ async function pollPostForMePublish(socialPostId: string): Promise<string> {
     : last?.success === false
       ? "; last status: failed (no detail)"
       : "";
-  throw new Error(
+  throw new PfmPublishPendingError(
     `POST_FOR_ME publish ${socialPostId} did not complete within timeout${lastInfo}`,
   );
 }
