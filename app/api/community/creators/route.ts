@@ -15,6 +15,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireCommunityLeader } from "@/lib/community/auth";
 import type { CommunityMemberRowWithEarnings } from "@/lib/community/types";
+import { getPublicProfileUrls } from "@/lib/marketplace/public-url";
 import {
   getCommunityMemberIds,
   aggregateMembers,
@@ -29,6 +30,8 @@ export interface CommunityCreatorRow extends CommunityMemberRowWithEarnings {
   /** Distinct connected platforms (e.g. INSTAGRAM, TIKTOK), sorted. */
   platforms: string[];
   connectedAccountCount: number;
+  /** Public marketplace profile link, or null when the member isn't listed. */
+  publicProfileUrl: string | null;
 }
 
 export interface CommunityCreatorsResponse {
@@ -48,13 +51,14 @@ export async function GET() {
     return NextResponse.json(empty);
   }
 
-  const [rows, earningsByMember, connectedAccounts] = await Promise.all([
+  const [rows, earningsByMember, connectedAccounts, profileUrls] = await Promise.all([
     aggregateMembers(memberIds, "all", leader.communityId),
     aggregateMemberEarnings(memberIds),
     prisma.connectedAccount.findMany({
       where: { userId: { in: memberIds }, disconnectedAt: null },
       select: { userId: true, platform: true },
     }),
+    getPublicProfileUrls(memberIds),
   ]);
 
   // Connected platforms + account counts per member.
@@ -79,6 +83,7 @@ export async function GET() {
       totalEarnings: earningsByMember.get(row.creatorId) ?? 0,
       platforms: acc ? Array.from(acc.platforms).sort() : [],
       connectedAccountCount: acc?.count ?? 0,
+      publicProfileUrl: profileUrls.get(row.creatorId) ?? null,
     };
   });
 

@@ -33,6 +33,7 @@ interface CreatorSummary {
   platforms: string[];
   totalPaid: number;
   joinedAt: string;
+  publicProfileUrl: string | null;
 }
 
 export default function BrandCreatorsPage() {

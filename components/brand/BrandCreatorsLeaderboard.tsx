@@ -39,6 +39,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { ViewProfileButton } from "@/components/marketplace/ViewProfileButton";
 import { fmtCompact, fmtCurrency } from "@/app/community/dashboard/charts/chart-kit";
 import { cpm as computeCpm, fmtCpm } from "@/lib/brand/cpm";
 
@@ -59,6 +60,8 @@ export interface BrandLeaderboardCreator {
   platforms: string[];
   totalPaid: number;
   joinedAt: string;
+  /** Public marketplace profile link, or null/absent when the creator isn't listed. */
+  publicProfileUrl?: string | null;
 }
 
 type SortKey =
@@ -499,6 +502,7 @@ export function BrandCreatorsLeaderboard({
                     className="inline-flex items-center justify-end gap-2"
                     onClick={(e) => e.stopPropagation()}
                   >
+                    <ViewProfileButton href={c.publicProfileUrl ?? null} />
                     <Button
                       variant="ghost"
                       size="sm"
