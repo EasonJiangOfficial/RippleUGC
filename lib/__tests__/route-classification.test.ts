@@ -43,6 +43,7 @@ describe("classifyRoute — public + shell-less rules", () => {
       ["/portfolio/anything", "any /portfolio/* sub-route"],
       ["/marketplace", "public creator directory"],
       ["/creators/jane-doe", "public creator profile"],
+      ["/retry-result", "one-click email retry outcome page"],
     ];
     for (const [pathname, label] of cases) {
       it(`treats ${label} (${pathname}) as public`, () => {
@@ -142,6 +143,15 @@ describe("isShellLessRoute — sidebar visibility", () => {
 
   describe("/onboarding is always shell-less", () => {
     const route = classifyRoute("/onboarding");
+    for (const status of statuses) {
+      it(`status=${status} → shell-less`, () => {
+        expect(isShellLessRoute(route, status)).toBe(true);
+      });
+    }
+  });
+
+  describe("/retry-result (one-click email retry outcome) is shell-less for EVERY visitor", () => {
+    const route = classifyRoute("/retry-result");
     for (const status of statuses) {
       it(`status=${status} → shell-less`, () => {
         expect(isShellLessRoute(route, status)).toBe(true);

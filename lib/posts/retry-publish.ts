@@ -1,0 +1,448 @@
+/**
+ * Shared core for retrying a single FAILED PostTarget.
+ *
+ * Extracted from app/api/posts/[id]/retry-target/route.ts so the SAME guarded
+ * publish flow backs both:
+ *   - the session-authed route (the in-app "Post again" button), and
+ *   - the public, token-gated retry-link (one-click "Retry" from the
+ *     post-failure email).
+ *
+ * This function assumes the CALLER has already authorized the target (the
+ * session route scopes the post to the owner's userId; the retry-link verifies
+ * an HMAC-signed token scoped to this exact targetId). It does NOT do session
+ * auth, rate limiting, or ownership scoping — those stay in the route.
+ *
+ * It captures the EXACT behavior the route previously implemented inline:
+ *   - FAILED-only guard (anything else → 409)
+ *   - disconnected-account / DIRECT-provider eligibility guards
+ *   - platform-config validation (TikTok privacy, YouTube privacy + COPPA)
+ *   - atomic FAILED→PUBLISHING claim + campaign-delete TOCTOU guard (one
+ *     interactive transaction so it serializes against dissolveCampaign)
+ *   - POST_FOR_ME "still processing → 409" adoption guard
+ *   - publishForAccount with the per-platform option blocks
+ *   - PUBLISHED update + trackPublishedPost + parent-post status recompute +
+ *     SSE event + cross-platform linking
+ *   - TikTok active-creator cap → { status: 429, code: "TIKTOK_RATE_CAP" }
+ */
+import { prisma } from "@/lib/prisma";
+import { getPublicUrl } from "@/lib/storage";
+import { publishForAccount } from "@/lib/providers";
+import {
+  isTikTokRateCapError,
+  TIKTOK_RATE_CAP_MESSAGE,
+  getPostForMePublishStatus,
+} from "@/lib/providers/post-for-me";
+import { type IgTrialReelType } from "@/lib/providers/types";
+import { trackPublishedPost } from "@/lib/sync/track-published-post";
+import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
+import { verifyTargetCampaignIntact } from "@/lib/publish-guard";
+import { publishPostEvent } from "@/lib/redis-pubsub";
+
+/** Direct providers publish through OUR platform apps — reviewer-only. */
+const DIRECT_PROVIDERS = ["META_DIRECT", "TIKTOK_DIRECT", "YOUTUBE_DIRECT"];
+
+/**
+ * Typed result of a retry attempt. `ok: true` means the target is now
+ * PUBLISHED (whether freshly published or adopted from an already-live PFM
+ * post). `ok: false` carries the HTTP `status` + user-facing `error` the
+ * route should surface, plus an optional `code` for special-cased outcomes
+ * (currently only the TikTok rate cap).
+ */
+export type RetryPublishResult =
+  | { ok: true; platformPostId: string }
+  | { ok: false; status: number; error: string; code?: "TIKTOK_RATE_CAP" };
+
+/**
+ * Retry-publish a single FAILED target. See module docs for the full guard
+ * set. The caller MUST have authorized access to `targetId` first.
+ */
+export async function retryPublishTarget(params: {
+  postId: string;
+  targetId: string;
+}): Promise<RetryPublishResult> {
+  const { postId, targetId } = params;
+
+  // Load post + target + account. NOTE: no ownership filter here — the caller
+  // authorized the target (session route scopes by userId; retry-link verifies
+  // a signed token scoped to this targetId).
+  const post = await prisma.scheduledPost.findFirst({
+    where: { id: postId },
+    include: { video: true },
+  });
+  if (!post) return { ok: false, status: 404, error: "Post not found" };
+
+  const target = await prisma.postTarget.findFirst({
+    where: { id: targetId, scheduledPostId: postId },
+    include: { connectedAccount: true },
+  });
+  if (!target) return { ok: false, status: 404, error: "Target not found" };
+
+  // Only retry FAILED targets. PUBLISHING means another worker/request may
+  // still be inside the provider call; accepting it here can double-post.
+  if (target.status !== "FAILED") {
+    return {
+      ok: false,
+      status: 409,
+      error: `Target is ${target.status}. Only FAILED targets can be retried`,
+    };
+  }
+
+  const account = target.connectedAccount;
+  if (account.disconnectedAt) {
+    return {
+      ok: false,
+      status: 400,
+      error: "Account is disconnected. Reconnect first.",
+    };
+  }
+
+  // Provider-eligibility guard — mirror the worker publish loop. DIRECT
+  // providers publish through OUR platform apps and are only allowed for
+  // reviewer accounts during App Review. Without this, a user who connected as
+  // REVIEWER and was later demoted could publish through a direct app via the
+  // retry button, bypassing the worker's guard and risking the apps getting
+  // flagged. (The owning user is read from the post — works for both the
+  // session route and the public token route.)
+  if (DIRECT_PROVIDERS.includes(account.provider)) {
+    const owner = await prisma.user.findUnique({
+      where: { id: post.userId },
+      select: { adminRole: true },
+    });
+    if (owner?.adminRole !== "REVIEWER") {
+      return {
+        ok: false,
+        status: 403,
+        error:
+          "This account is on a direct provider but is no longer reviewer-eligible. Disconnect and reconnect it to re-route through Post for Me.",
+      };
+    }
+  }
+
+  // Platform-config validation runs BEFORE the atomic claim. If it ran after, a
+  // FAILED target that fails validation would be stranded in PUBLISHING (the
+  // worker treats PUBLISHING targets as in-flight and skips them). Validating
+  // first means an early 400 leaves the target FAILED.
+  if (account.platform === "TIKTOK" && !target.tiktokPrivacyLevel) {
+    return {
+      ok: false,
+      status: 400,
+      error:
+        "This TikTok target was scheduled before the compliant flow shipped. Please cancel and re-schedule the post.",
+    };
+  }
+  if (
+    account.platform === "YOUTUBE" &&
+    (!target.youtubePrivacy || target.youtubeMadeForKids === null)
+  ) {
+    return {
+      ok: false,
+      status: 400,
+      error:
+        "This YouTube target was scheduled before the YouTube flow shipped. Please cancel and re-schedule the post.",
+    };
+  }
+
+  // Atomic claim + campaign-delete TOCTOU guard, run as one interactive
+  // transaction so it serializes against dissolveCampaign(). See the original
+  // route comment for the full race analysis.
+  type ClaimOutcome =
+    | { kind: "ok" }
+    | { kind: "claim-lost" }
+    | { kind: "campaign-gone"; reason: string };
+
+  const outcome: ClaimOutcome = await prisma.$transaction(async (tx) => {
+    const claim = await tx.postTarget.updateMany({
+      where: { id: targetId, status: "FAILED" },
+      data: { status: "PUBLISHING" },
+    });
+    if (claim.count === 0) return { kind: "claim-lost" };
+
+    // Write-touch the connected account inside this transaction to force
+    // serialization with dissolveCampaign()'s connectedAccount.updateMany.
+    await tx.connectedAccount.update({
+      where: { id: account.id },
+      data: { updatedAt: new Date() },
+    });
+
+    const campaignCheck = await verifyTargetCampaignIntact(
+      post.campaignId,
+      account.id,
+      tx,
+    );
+    if (!campaignCheck.intact) {
+      await tx.postTarget.update({
+        where: { id: targetId },
+        data: { status: "CANCELLED" },
+      });
+      return {
+        kind: "campaign-gone",
+        reason: campaignCheck.reason ?? "campaign deleted",
+      };
+    }
+
+    return { kind: "ok" };
+  });
+
+  if (outcome.kind === "claim-lost") {
+    return {
+      ok: false,
+      status: 409,
+      error:
+        "This target can no longer be retried (already published, cancelled, or retrying).",
+    };
+  }
+  if (outcome.kind === "campaign-gone") {
+    await prisma.postLog.create({
+      data: {
+        scheduledPostId: postId,
+        level: "WARN",
+        message: `Retry cancelled for ${account.platform} @${account.username}: campaign was deleted mid-flight (${outcome.reason})`,
+      },
+    });
+    return {
+      ok: false,
+      status: 409,
+      error:
+        "This post's campaign was deleted. Its account is no longer attached. Retrying would publish to a disconnected campaign.",
+    };
+  }
+
+  // A FAILED target implies the post already attempted publishing, so it must
+  // have a video. Guard the nullable access with a clear 409.
+  if (!post.video) {
+    return {
+      ok: false,
+      status: 409,
+      error:
+        "This post has no video attached. Finish setting it up in the slideout before retrying.",
+    };
+  }
+
+  await prisma.postLog.create({
+    data: {
+      scheduledPostId: postId,
+      level: "INFO",
+      message: `Retrying ${account.platform} @${account.username}...`,
+    },
+  });
+
+  try {
+    const videoUrl = getPublicUrl(post.video.storagePath);
+    const finalCaption = post.hashtags
+      ? `${post.description}\n\n${post.hashtags}`
+      : post.description;
+
+    // Per-platform option blocks — shared by both publish call sites below so
+    // a failed IG Trial Reel / TikTok / YouTube target retries with the SAME
+    // options the worker used (otherwise an IG Trial Reel silently republishes
+    // as a normal reel, YouTube is rejected for missing options, etc.).
+    const instagramOpts =
+      account.platform === "INSTAGRAM" && target.igTrialReelType
+        ? { trialReelType: target.igTrialReelType as IgTrialReelType }
+        : undefined;
+    const tiktokOpts =
+      account.platform === "TIKTOK"
+        ? {
+            privacyLevel: target.tiktokPrivacyLevel as
+              | "PUBLIC_TO_EVERYONE"
+              | "MUTUAL_FOLLOW_FRIENDS"
+              | "FOLLOWER_OF_CREATOR"
+              | "SELF_ONLY",
+            allowComment: target.tiktokAllowComment,
+            allowDuet: target.tiktokAllowDuet,
+            allowStitch: target.tiktokAllowStitch,
+            isBrandOrganic: target.tiktokIsBrandOrganic,
+            isBrandedContent: target.tiktokIsBrandedContent,
+          }
+        : undefined;
+    const youtubeOpts =
+      account.platform === "YOUTUBE"
+        ? {
+            title:
+              target.youtubeTitle?.trim() ||
+              finalCaption.split("\n")[0]?.trim() ||
+              "Untitled",
+            privacyStatus:
+              (target.youtubePrivacy as "public" | "unlisted" | "private") ??
+              "public",
+            categoryId: target.youtubeCategoryId ?? "22",
+            madeForKids: target.youtubeMadeForKids ?? false,
+          }
+        : undefined;
+
+    const onProviderPostCreated = async (providerPostId: string) => {
+      await prisma.postTarget.update({
+        where: { id: targetId },
+        data: { providerPostId },
+      });
+    };
+
+    let result: { platformPostId: string; providerPostId?: string };
+    if (account.provider === "POST_FOR_ME" && target.providerPostId) {
+      // ADOPT, don't re-post: if PFM actually published the prior attempt
+      // (our poll just timed out), reuse that result. If it's still pending,
+      // refuse to re-post to avoid a duplicate live video.
+      const existing = await getPostForMePublishStatus(target.providerPostId);
+      if (existing.status === "published") {
+        result = {
+          platformPostId: existing.platformPostId,
+          providerPostId: target.providerPostId,
+        };
+      } else if (existing.status === "pending") {
+        await prisma.postTarget.update({
+          where: { id: targetId },
+          data: { status: "FAILED" },
+        });
+        return {
+          ok: false,
+          status: 409,
+          error:
+            "Post for Me is still processing the previous attempt. Wait for it to finish before retrying to avoid a duplicate post.",
+        };
+      } else {
+        result = await publishForAccount(account, {
+          videoUrl,
+          caption: finalCaption,
+          idempotencyKey: target.id,
+          onProviderPostCreated,
+          instagram: instagramOpts,
+          tiktok: tiktokOpts,
+          youtube: youtubeOpts,
+        });
+      }
+    } else {
+      result = await publishForAccount(account, {
+        videoUrl,
+        caption: finalCaption,
+        idempotencyKey: target.id,
+        onProviderPostCreated,
+        instagram: instagramOpts,
+        tiktok: tiktokOpts,
+        youtube: youtubeOpts,
+      });
+    }
+    const platformPostId = result.platformPostId;
+
+    const publishedAt = new Date();
+    await prisma.postTarget.update({
+      where: { id: targetId },
+      data: {
+        status: "PUBLISHED",
+        platformPostId,
+        providerPostId: result.providerPostId,
+        publishedAt,
+      },
+    });
+
+    // Register the retried post as a PlatformPost immediately so it is tracked
+    // (views / earnings / matching) identically to a scraped post. Best-effort:
+    // the post is already live.
+    try {
+      await trackPublishedPost({
+        postTargetId: targetId,
+        connectedAccountId: account.id,
+        platform: account.platform,
+        platformPostId,
+        caption: finalCaption,
+        mediaUrl: post.video.thumbnailPath
+          ? getPublicUrl(post.video.thumbnailPath)
+          : null,
+        postedAt: publishedAt,
+      });
+    } catch (trackErr) {
+      console.error(
+        `[retry-publish] Published OK but failed to register PlatformPost for ${account.platform} @${account.username}:`,
+        trackErr instanceof Error ? trackErr.message : String(trackErr),
+      );
+    }
+
+    await prisma.postLog.create({
+      data: {
+        scheduledPostId: postId,
+        level: "INFO",
+        message: `Retry succeeded for ${account.platform} @${account.username}. Post ID: ${platformPostId}`,
+      },
+    });
+
+    // Recompute the parent post's final status now that this target is
+    // PUBLISHED. Mirrors the worker's logic so the two code paths agree.
+    const targetCounts = await prisma.postTarget.groupBy({
+      by: ["status"],
+      where: { scheduledPostId: postId },
+      _count: { _all: true },
+    });
+    const countOf = (s: string): number =>
+      targetCounts.find((g) => g.status === s)?._count._all ?? 0;
+    const liveCount = countOf("PUBLISHED");
+    const totalTargets = targetCounts.reduce(
+      (acc, g) => acc + g._count._all,
+      0,
+    );
+    const remaining = totalTargets - liveCount - countOf("CANCELLED");
+    if (remaining === 0 && liveCount > 0) {
+      const allLive = liveCount === totalTargets;
+      const finalStatus = allLive ? "PUBLISHED" : "PARTIALLY_PUBLISHED";
+      await prisma.scheduledPost.update({
+        where: { id: postId },
+        data: { status: finalStatus, creativePhase: "POSTED" },
+      });
+      publishPostEvent(postId, {
+        status: finalStatus,
+        creativePhase: "POSTED",
+      });
+    }
+
+    // Auto-link cross-platform PlatformPosts that originated from this same
+    // ScheduledPost — mirrors the worker's post-publish linking. Guarded at 2+
+    // published targets — a single-platform post has nothing to unify.
+    const publishedTargets = await prisma.postTarget.count({
+      where: { scheduledPostId: postId, status: "PUBLISHED" },
+    });
+    if (publishedTargets >= 2) {
+      await linkFromScheduledPosts(post.userId, postId).catch((e) =>
+        console.error("[retry-publish] Failed to auto-link published posts:", e),
+      );
+    }
+
+    return { ok: true, platformPostId };
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : "Unknown error";
+    const isAxiosLike = (
+      e: unknown,
+    ): e is { response?: { data?: unknown; status?: number } } =>
+      typeof e === "object" && e !== null && "response" in e;
+    const apiDetail =
+      isAxiosLike(err) && err.response?.data
+        ? JSON.stringify(err.response.data)
+        : "";
+    const httpStatus = isAxiosLike(err) ? err.response?.status ?? "" : "";
+
+    await prisma.postTarget.update({
+      where: { id: targetId },
+      data: { status: "FAILED" },
+    });
+
+    const fullMessage = `Retry failed for ${account.platform} @${account.username}: ${message}${httpStatus ? ` | HTTP ${httpStatus}` : ""}${apiDetail ? ` | API: ${apiDetail}` : ""}`;
+
+    await prisma.postLog.create({
+      data: {
+        scheduledPostId: postId,
+        level: "ERROR",
+        message: fullMessage,
+      },
+    });
+
+    // TikTok's 24h active-creator cap is a transient platform limit — retrying
+    // before it resets can't succeed. Surface clear, actionable copy + a 429.
+    if (isTikTokRateCapError(fullMessage)) {
+      return {
+        ok: false,
+        status: 429,
+        error: TIKTOK_RATE_CAP_MESSAGE,
+        code: "TIKTOK_RATE_CAP",
+      };
+    }
+
+    return { ok: false, status: 500, error: message };
+  }
+}

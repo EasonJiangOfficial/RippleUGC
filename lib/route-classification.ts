@@ -76,6 +76,12 @@ export function classifyRoute(pathname: string): RouteClassification {
     pathname === "/marketplace" ||
     pathname.startsWith("/marketplace/") ||
     pathname.startsWith("/creators/");
+  // The one-click email "Retry" flow's outcome page. Reached by a logged-OUT
+  // creator who clicked "Retry" in a post-failure email — it MUST render
+  // without forcing a /login redirect or wearing the app shell. It lives at
+  // /retry-result (NOT /posts/*, which is a guarded creator prefix) precisely
+  // so it can be public. See app/retry-result/page.tsx + the retry-link route.
+  const isRetryResult = pathname === "/retry-result";
   const isOnboarding =
     pathname === "/onboarding" || pathname === "/onboarding/brand";
 
@@ -89,7 +95,8 @@ export function classifyRoute(pathname: string): RouteClassification {
     isPricingPage ||
     isPortfolioMaker ||
     isPortfolioRelay ||
-    isMarketplace;
+    isMarketplace ||
+    isRetryResult;
 
   return {
     isPublicPage,
