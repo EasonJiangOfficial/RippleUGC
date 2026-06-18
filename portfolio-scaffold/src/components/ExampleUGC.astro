@@ -1,13 +1,15 @@
 ---
 /**
- * ExampleUGC — the example-UGC gallery (was: "Viral moments / ViralShowcase").
+ * ExampleUGC — the example-UGC gallery.
  *
- * Renders VIRAL_SCREENSHOT assets as a constrained-thumbnail grid. Each tile
- * carries:
- *   - the screenshot image
- *   - an optional brand chip (the client the piece was made for)
- *   - an optional view-count sub-caption (organic reach, kept verbatim)
- *   - an optional plain caption (e.g. niche / hook)
+ * Renders the creator's work (VIRAL_SCREENSHOT images + EXAMPLE_VIDEO clips +
+ * LIVE_EXAMPLE thumbnails) as a HORIZONTAL ROW of native-portrait (9:16) tiles —
+ * "next to each other", the way short-form video actually looks — never as
+ * square-cropped tiles stacked into a tall grid. Each tile shows, DIRECTLY
+ * BELOW the media:
+ *   - its view count ("{viewCount} views") — the proof
+ *   - the brand the piece was made for
+ *   - an optional plain caption (niche / hook)
  *
  * SKILL CONTRACT (fixed props):
  *   items   — { src, type?, caption?, brand?, viewCount?, liveId? }[]
@@ -16,8 +18,9 @@
  *                          as a native <video> player (self-hosted file, never
  *                          a social embed); image items render as <img>
  *             `caption`    optional plain caption
- *             `brand`      optional brand tag (clients only — shown as chip)
- *             `viewCount`  optional verbatim view count, e.g. "880k+"
+ *             `brand`      optional brand the piece was made for (rendered as a
+ *                          label BELOW the tile, not an overlay)
+ *             `viewCount`  optional verbatim view count, e.g. "880k+" / "1.2M"
  *             `liveId`     ONLY for live example tiles (brief.liveExamples
  *                          items) — the post id the live endpoint serves, so
  *                          hydration can match tile ↔ payload entry
@@ -25,51 +28,23 @@
  *   heading — section title
  *   lead    — optional supporting line
  *   liveEndpoint — OPTIONAL public live-data URL (brief.liveExamples.endpoint).
- *             When set, the section renders the SAME strict-col grid as a
- *             plain (non-React) grid and re-hydrates the live tiles
- *             client-side from the endpoint, so refreshed view counts show
- *             up without a rebuild. The build-time snapshot is the fallback:
- *             any fetch/shape failure leaves the baked tiles untouched —
- *             never a blank section. Manual items (no `liveId`) are never
- *             replaced. When the prop is absent NOTHING about the section
- *             changes (no script is emitted) — manual portfolios build
- *             byte-identically.
+ *             When set, the section re-hydrates the live tiles client-side from
+ *             the endpoint so refreshed view counts show up without a rebuild.
+ *             The build-time snapshot is the fallback: any fetch/shape failure
+ *             leaves the baked tiles untouched — never a blank section. Manual
+ *             items (no `liveId`) are never replaced. When the prop is absent
+ *             NOTHING about the section changes (no script is emitted).
  *
- * LAYOUT CONTRACT (STRICT cols + hard per-tile cap — matches About.astro):
- *   - The grid uses a HARD column count (not auto-fit guessing):
- *       * 1-2 items  → `repeat(2, 1fr)`
- *       * 3+ items   → `repeat(3, 1fr)`  (always 3, never wider)
- *     This survives the same React-island / Tailwind-JIT edge cases as
- *     About.astro: a strict column count in inline CSSProperties is always
- *     respected regardless of class-name forwarding quirks.
- *   - Each `<Reveal.Item>` carries a HARD `max-w-[220px]` per-tile cap with
- *     `mx-auto` centering inside its 1fr cell. That keeps each thumbnail
- *     at ≤220×275 (4/5 portrait) on ANY viewport — desktop gutters absorb
- *     the extra horizontal space inside each cell, not inside the tile.
- *     220px (vs About's 200px) reflects that these are screenshot thumbs
- *     with readable text, not lifestyle photography.
- *   - No `auto-fit`. No `1fr` track upper bound on items. No
- *     `justify-content: center` on the grid (with strict cols + per-tile
- *     mx-auto, centering is per-cell, not section-wide). These were the
- *     anti-patterns from the previous recipe that produced inconsistent
- *     tile sizes on narrower desktop viewports (3 cols of 300px at 900px
- *     tablet width = STILL huge; 1-2 cols of 240-320px on a 500-600px
- *     window = HUGE tiles).
- *   - `aspect-[4/5]` is preserved on each tile — viral screenshots are
- *     portrait by shape.
- *
- * Tile sizes by viewport (always strict cols, always ≤220px wide):
- *   - Desktop (1280px+):  3 cols, each tile centered in its 1fr cell,
- *                         capped at 220×275 — gutters absorb extra space.
- *   - Tablet (~768-900px): 3 cols, ~220×275 with tighter cell widths.
- *   - Mobile (<640px):    3 cols of ~120×150 each — proper small thumbs.
- *   - 1-2 items (any viewport): 2-col grid, ≤220×275 per tile.
- *
- * `/critique` checklist:
- *   [x] No tile renders wider than 220px regardless of item count or viewport.
- *   [x] No `auto-fit` / no `1fr` track upper bound that could let a tile sprawl.
- *   [x] No image renders viewport-width outside the Hero.
- *   [x] 375px viewport: 3 small thumbs per row, captions readable.
+ * LAYOUT CONTRACT (9:16 row — do not change the shape):
+ *   - Tiles sit in ONE horizontal row (a flex strip). The row centers when its
+ *     tiles fit the container and scrolls horizontally when there are more than
+ *     fit — every tile is always "next to" its neighbours, never stacked.
+ *   - Each tile is a FIXED-WIDTH portrait card: `w-[200px] shrink-0` with an
+ *     `aspect-[9/16]` media box (object-cover). 200×356 desktop / 150×267 mobile.
+ *     NEVER full container width, never `aspect-[4/5]`/square, never a vertical
+ *     stack of big tiles.
+ *   - View count + brand + caption render in a `<figcaption>` BELOW the media,
+ *     never as an overlay on top of it.
  */
 import type { CSSProperties } from "react";
 import SectionHeader from "./SectionHeader.astro";
@@ -87,9 +62,9 @@ interface ShowcaseItem {
    */
   type?: "image" | "video" | null;
   caption?: string | null;
-  /** Brand/client this piece was made for. Renders as a small chip. */
+  /** Brand/client this piece was made for. Renders as a label below the tile. */
   brand?: string | null;
-  /** Verbatim view count, e.g. "880k+" / "1.2M". Renders as a sub-caption. */
+  /** Verbatim view count, e.g. "880k+" / "1.2M". Renders below the tile. */
   viewCount?: string | null;
   /**
    * Live-example post id (brief.liveExamples items only). Tiles carrying a
@@ -119,265 +94,193 @@ const {
   liveEndpoint = null,
 } = Astro.props;
 
-// STRICT-column grid passed via INLINE STYLE — same pattern as About.astro.
-//
-// History (two rounds of bugs that this recipe fixes):
-//
-//   1. Original `items.length >= 4` branch flipped between a CAPPED variant
-//      (`minmax(min(100%, 240px), 320px)`) and a STRETCH variant
-//      (`minmax(min(100%, 240px), 1fr)`). On 375px the `1fr` upper bound
-//      blew each tile up to viewport width.
-//   2. The "always-capped" auto-fit recipe
-//      (`repeat(auto-fit, minmax(min(100%, 240px), 320px))` + justify-center)
-//      LOOKED safe but produced too-big tiles on narrower desktop viewports.
-//      At a 900px tablet width, auto-fit fits exactly 3 tracks of 300px
-//      each (the cap minus gap math doesn't help because each track is
-//      still at the 240-320px upper bound). At a 500-600px window, 1-2
-//      cols of 240-320px = HUGE tiles. User-confirmed via screenshot.
-//
-// The About.astro fix established the correct pattern for portfolio thumbs:
-// strict column counts (not auto-fit guessing) + a HARD per-tile max-width
-// cap. ExampleUGC sits in the full-width `container-page` (not About's
-// narrower asymmetric photo column) so it can afford 3 columns instead of
-// About's 2 — but the principle is the same:
-//
-//   - `repeat(3, 1fr)` always (or `repeat(2, 1fr)` for the 1-2 item case,
-//     to avoid an awkward 2-tiles-in-a-3-col grid with a phantom empty
-//     third cell).
-//   - Each tile is capped at `max-w-[220px]` with `mx-auto` so the 1fr
-//     cell width is irrelevant — the thumb stays compact and centered.
-//   - NO `justify-content: center` on the grid (the strict-col grid fills
-//     its container by design; per-cell centering happens via mx-auto on
-//     each Reveal.Item).
-//
-// `Reveal.Group` is a React island, so `style` MUST be a CSSProperties
-// object (not a CSS string), otherwise React drops it on the floor.
-const gridStyle: CSSProperties = {
-  display: "grid",
-  // Strict column count, no auto-fit. 2 cols for 1-2 items (avoids an
-  // empty third cell), 3 cols for 3+ items (matches the full-width
-  // `container-page` parent). Per-tile max-w-[220px] keeps each thumb
-  // small even when the 1fr cell is wide.
-  gridTemplateColumns: items.length <= 2 ? "repeat(2, 1fr)" : "repeat(3, 1fr)",
-  gap: "0.75rem",
+// Horizontal flex strip. `width: max-content` makes the strip exactly as wide
+// as its tiles, so `mx-auto` centers it when the tiles fit and the parent's
+// `overflow-x-auto` lets it scroll when they don't. Reveal.Group is a React
+// island, so `style` MUST be a CSSProperties object (not a CSS string).
+const rowStyle: CSSProperties = {
+  display: "flex",
+  gap: "1rem",
+  width: "max-content",
+  maxWidth: "100%",
+  marginInline: "auto",
 };
+const liveRowStyle = "display: flex; gap: 1rem; width: max-content; max-width: 100%; margin-inline: auto;";
 
 // ── Live mode (liveEndpoint set) ─────────────────────────────────────────────
-//
-// The live variant renders the SAME strict-col recipe as a plain inline-style
-// string on a non-React grid. Reveal.Group is a React island that owns its
-// subtree after hydration — external DOM swaps inside it would fight React,
-// so live tiles deliberately live OUTSIDE any island. Same column math, same
-// per-tile max-w-[220px] mx-auto hard cap, no auto-fit, no 1fr-bounded
-// minmax, no grid-level centering.
+// Reveal.Group is a React island that owns its subtree after hydration, so live
+// tiles deliberately live OUTSIDE any island (a plain DOM strip the script can
+// swap). Same 9:16-row shape.
 const liveItems = liveEndpoint ? items.filter((i) => i.liveId) : [];
 const manualItems = liveEndpoint ? items.filter((i) => !i.liveId) : [];
-// Baked snapshot src per live post id — the hydration script's per-image
-// fallback when a fresh platform CDN thumbnail fails to load.
 const bakedSrcById = Object.fromEntries(
   liveItems.map((i) => [i.liveId as string, i.src]),
 );
-const liveGridStyle = [
-  "display: grid",
-  `grid-template-columns: ${items.length <= 2 ? "repeat(2, 1fr)" : "repeat(3, 1fr)"}`,
-  "gap: 0.75rem",
-].join("; ");
 ---
 
 {
   items.length > 0 && !liveEndpoint && (
-    <section
-      id="example-ugc"
-      class="section bg-surface"
-      aria-label="Example UGC gallery"
-    >
+    <section id="example-ugc" class="section bg-surface" aria-label="Example UGC gallery">
       <div class="container-page">
         <SectionHeader eyebrow={eyebrow} title={heading} lead={lead} />
 
-        <Reveal.Group
-          client:visible
-          stagger={0.06}
-          delay={0.05}
-          class="mt-12"
-          style={gridStyle}
-        >
-          {items.map((item) => (
-            <Reveal.Item
-              as="figure"
-              direction="up"
-              distance={20}
-              scale={0.97}
-              class="group mx-auto flex w-full max-w-[220px] flex-col overflow-hidden rounded-card border border-border bg-bg shadow-card transition-transform duration-300 hover:-translate-y-1"
-            >
-              <div class="relative aspect-[4/5] overflow-hidden bg-surface-alt">
-                {item.type === "video" ? (
-                  <video
-                    src={item.src}
-                    controls
-                    preload="metadata"
-                    playsinline
-                    aria-label={item.caption ?? item.brand ?? "Example UGC video"}
-                    class="h-full w-full bg-black object-cover"
-                  />
-                ) : (
-                  <img
-                    src={item.src}
-                    alt={item.caption ?? item.brand ?? "Example UGC screenshot"}
-                    loading="lazy"
-                    class="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
-                  />
-                )}
-                {item.brand && (
-                  <span class="absolute left-3 top-3 rounded-badge bg-bg/90 px-2.5 py-1 font-display text-xs font-semibold text-text shadow-sm backdrop-blur">
-                    {item.brand}
-                  </span>
-                )}
-              </div>
-              {(item.viewCount || item.caption) && (
-                <figcaption class="flex flex-col gap-1 border-t border-border px-4 py-3">
-                  {item.viewCount && (
-                    <span class="font-mono text-xs font-semibold uppercase tracking-wide text-accent">
-                      {item.viewCount} views
-                    </span>
+        <div class="mt-12 overflow-x-auto pb-4">
+          <Reveal.Group client:visible stagger={0.06} delay={0.05} style={rowStyle}>
+            {items.map((item) => (
+              <Reveal.Item
+                as="figure"
+                direction="up"
+                distance={20}
+                scale={0.97}
+                class="group flex w-[150px] shrink-0 snap-start flex-col sm:w-[200px]"
+              >
+                <div class="relative aspect-[9/16] overflow-hidden rounded-card border border-border bg-surface-alt shadow-card transition-transform duration-300 group-hover:-translate-y-1">
+                  {item.type === "video" ? (
+                    <video
+                      src={item.src}
+                      controls
+                      preload="metadata"
+                      playsinline
+                      aria-label={item.caption ?? item.brand ?? "Example UGC video"}
+                      class="h-full w-full bg-black object-cover"
+                    />
+                  ) : (
+                    <img
+                      src={item.src}
+                      alt={item.caption ?? item.brand ?? "Example UGC screenshot"}
+                      loading="lazy"
+                      class="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                    />
                   )}
-                  {item.caption && (
-                    <span class="text-sm leading-snug text-muted">
-                      {item.caption}
-                    </span>
-                  )}
-                </figcaption>
-              )}
-            </Reveal.Item>
-          ))}
-        </Reveal.Group>
+                </div>
+                {(item.viewCount || item.brand || item.caption) && (
+                  <figcaption class="mt-3 flex flex-col gap-0.5">
+                    {item.viewCount && (
+                      <span class="font-mono text-sm font-bold tracking-tight text-accent">
+                        {item.viewCount} views
+                      </span>
+                    )}
+                    {item.brand && (
+                      <span class="font-display text-xs font-semibold uppercase tracking-wide text-text">
+                        {item.brand}
+                      </span>
+                    )}
+                    {item.caption && (
+                      <span class="text-xs leading-snug text-muted">{item.caption}</span>
+                    )}
+                  </figcaption>
+                )}
+              </Reveal.Item>
+            ))}
+          </Reveal.Group>
+        </div>
       </div>
     </section>
   )
 }
 {
   items.length > 0 && liveEndpoint && (
-    <section
-      id="example-ugc"
-      class="section bg-surface"
-      aria-label="Example UGC gallery"
-    >
+    <section id="example-ugc" class="section bg-surface" aria-label="Example UGC gallery">
       <div class="container-page">
         <SectionHeader eyebrow={eyebrow} title={heading} lead={lead} />
 
-        <div class="mt-12" style={liveGridStyle} data-live-grid>
-          {/* Hydration region — ONLY live tiles are ever replaced. display:
-              contents keeps the wrapper out of the grid layout so live +
-              manual tiles share one grid. */}
-          <div style="display: contents" data-live-region>
-            {liveItems.map((item) => (
-              <figure
-                data-live-id={item.liveId}
-                class="group mx-auto flex w-full max-w-[220px] flex-col overflow-hidden rounded-card border border-border bg-bg shadow-card transition-transform duration-300 hover:-translate-y-1"
-              >
-                <div class="relative aspect-[4/5] overflow-hidden bg-surface-alt">
-                  <img
-                    src={item.src}
-                    alt={item.caption ?? item.brand ?? "Example UGC screenshot"}
-                    loading="lazy"
-                    class="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
-                  />
-                  {item.brand && (
-                    <span class="absolute left-3 top-3 rounded-badge bg-bg/90 px-2.5 py-1 font-display text-xs font-semibold text-text shadow-sm backdrop-blur">
-                      {item.brand}
-                    </span>
+        <div class="mt-12 overflow-x-auto pb-4">
+          <div style={liveRowStyle} data-live-grid>
+            {/* Hydration region — ONLY live tiles are ever replaced. display:
+                contents keeps the wrapper out of the flex layout so live +
+                manual tiles share one row. */}
+            <div style="display: contents" data-live-region>
+              {liveItems.map((item) => (
+                <figure data-live-id={item.liveId} class="group flex w-[150px] shrink-0 snap-start flex-col sm:w-[200px]">
+                  <div class="relative aspect-[9/16] overflow-hidden rounded-card border border-border bg-surface-alt shadow-card transition-transform duration-300 group-hover:-translate-y-1">
+                    <img
+                      src={item.src}
+                      alt={item.caption ?? item.brand ?? "Example UGC screenshot"}
+                      loading="lazy"
+                      class="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                    />
+                  </div>
+                  {(item.viewCount || item.brand || item.caption) && (
+                    <figcaption class="mt-3 flex flex-col gap-0.5">
+                      {item.viewCount && (
+                        <span class="font-mono text-sm font-bold tracking-tight text-accent">
+                          {item.viewCount} views
+                        </span>
+                      )}
+                      {item.brand && (
+                        <span class="font-display text-xs font-semibold uppercase tracking-wide text-text">
+                          {item.brand}
+                        </span>
+                      )}
+                      {item.caption && (
+                        <span class="text-xs leading-snug text-muted">{item.caption}</span>
+                      )}
+                    </figcaption>
+                  )}
+                </figure>
+              ))}
+            </div>
+            {manualItems.map((item) => (
+              <figure class="group flex w-[150px] shrink-0 snap-start flex-col sm:w-[200px]">
+                <div class="relative aspect-[9/16] overflow-hidden rounded-card border border-border bg-surface-alt shadow-card transition-transform duration-300 group-hover:-translate-y-1">
+                  {item.type === "video" ? (
+                    <video
+                      src={item.src}
+                      controls
+                      preload="metadata"
+                      playsinline
+                      aria-label={item.caption ?? item.brand ?? "Example UGC video"}
+                      class="h-full w-full bg-black object-cover"
+                    />
+                  ) : (
+                    <img
+                      src={item.src}
+                      alt={item.caption ?? item.brand ?? "Example UGC screenshot"}
+                      loading="lazy"
+                      class="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                    />
                   )}
                 </div>
-                {(item.viewCount || item.caption) && (
-                  <figcaption class="flex flex-col gap-1 border-t border-border px-4 py-3">
+                {(item.viewCount || item.brand || item.caption) && (
+                  <figcaption class="mt-3 flex flex-col gap-0.5">
                     {item.viewCount && (
-                      <span class="font-mono text-xs font-semibold uppercase tracking-wide text-accent">
+                      <span class="font-mono text-sm font-bold tracking-tight text-accent">
                         {item.viewCount} views
                       </span>
                     )}
-                    {item.caption && (
-                      <span class="text-sm leading-snug text-muted">
-                        {item.caption}
+                    {item.brand && (
+                      <span class="font-display text-xs font-semibold uppercase tracking-wide text-text">
+                        {item.brand}
                       </span>
+                    )}
+                    {item.caption && (
+                      <span class="text-xs leading-snug text-muted">{item.caption}</span>
                     )}
                   </figcaption>
                 )}
               </figure>
             ))}
           </div>
-          {manualItems.map((item) => (
-            <figure class="group mx-auto flex w-full max-w-[220px] flex-col overflow-hidden rounded-card border border-border bg-bg shadow-card transition-transform duration-300 hover:-translate-y-1">
-              <div class="relative aspect-[4/5] overflow-hidden bg-surface-alt">
-                {item.type === "video" ? (
-                  <video
-                    src={item.src}
-                    controls
-                    preload="metadata"
-                    playsinline
-                    aria-label={item.caption ?? item.brand ?? "Example UGC video"}
-                    class="h-full w-full bg-black object-cover"
-                  />
-                ) : (
-                  <img
-                    src={item.src}
-                    alt={item.caption ?? item.brand ?? "Example UGC screenshot"}
-                    loading="lazy"
-                    class="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
-                  />
-                )}
-                {item.brand && (
-                  <span class="absolute left-3 top-3 rounded-badge bg-bg/90 px-2.5 py-1 font-display text-xs font-semibold text-text shadow-sm backdrop-blur">
-                    {item.brand}
-                  </span>
-                )}
-              </div>
-              {(item.viewCount || item.caption) && (
-                <figcaption class="flex flex-col gap-1 border-t border-border px-4 py-3">
-                  {item.viewCount && (
-                    <span class="font-mono text-xs font-semibold uppercase tracking-wide text-accent">
-                      {item.viewCount} views
-                    </span>
-                  )}
-                  {item.caption && (
-                    <span class="text-sm leading-snug text-muted">
-                      {item.caption}
-                    </span>
-                  )}
-                </figcaption>
-              )}
-            </figure>
-          ))}
         </div>
 
         {/* Tile skeleton the hydration script clones per live payload item. */}
         <template data-live-tile>
-          <figure class="group mx-auto flex w-full max-w-[220px] flex-col overflow-hidden rounded-card border border-border bg-bg shadow-card transition-transform duration-300 hover:-translate-y-1">
-            <div class="relative aspect-[4/5] overflow-hidden bg-surface-alt">
-              <img
-                loading="lazy"
-                class="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
-              />
-              <span
-                data-live-brand
-                class="absolute left-3 top-3 rounded-badge bg-bg/90 px-2.5 py-1 font-display text-xs font-semibold text-text shadow-sm backdrop-blur"
-              />
+          <figure class="group flex w-[150px] shrink-0 snap-start flex-col sm:w-[200px]">
+            <div class="relative aspect-[9/16] overflow-hidden rounded-card border border-border bg-surface-alt shadow-card transition-transform duration-300 group-hover:-translate-y-1">
+              <img loading="lazy" class="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105" />
             </div>
-            <figcaption class="flex flex-col gap-1 border-t border-border px-4 py-3">
-              <span
-                data-live-views
-                class="font-mono text-xs font-semibold uppercase tracking-wide text-accent"
-              />
-              <span data-live-caption class="text-sm leading-snug text-muted" />
+            <figcaption class="mt-3 flex flex-col gap-0.5">
+              <span data-live-views class="font-mono text-sm font-bold tracking-tight text-accent" />
+              <span data-live-brand class="font-display text-xs font-semibold uppercase tracking-wide text-text" />
+              <span data-live-caption class="text-xs leading-snug text-muted" />
             </figcaption>
           </figure>
         </template>
 
         {/* Client-side hydration — define:vars makes this an INLINE script
-            that is emitted ONLY when this branch renders, so manual
-            portfolios carry zero extra bytes. Fail-soft by design: any
-            network / shape / image failure leaves the baked build-time
-            snapshot in place (never a blank section). Text lands via
-            textContent and image srcs must be https — no HTML injection
-            path from the payload. */}
+            emitted ONLY when this branch renders. Fail-soft: any network /
+            shape / image failure leaves the baked snapshot in place. Text lands
+            via textContent and image srcs must be https — no HTML injection. */}
         <script define:vars={{ liveEndpoint, bakedSrcById }}>
           (() => {
             const region = document.querySelector("[data-live-region]");
@@ -416,38 +319,21 @@ const liveGridStyle = [
                     (typeof item.brand === "string" && item.brand) ||
                     "Example UGC screenshot";
                   if (fresh && fallback && fresh !== fallback) {
-                    // Platform CDN thumbnails expire — fall back to the
-                    // baked copy this site serves itself.
-                    img.addEventListener(
-                      "error",
-                      () => {
-                        img.src = fallback;
-                      },
-                      { once: true },
-                    );
+                    img.addEventListener("error", () => { img.src = fallback; }, { once: true });
                   } else if (!fallback) {
-                    img.addEventListener(
-                      "error",
-                      () => {
-                        node.remove();
-                      },
-                      { once: true },
-                    );
+                    img.addEventListener("error", () => { node.remove(); }, { once: true });
+                  }
+                  const viewsEl = node.querySelector("[data-live-views]");
+                  if (typeof item.viewsDisplay === "string" && item.viewsDisplay.trim()) {
+                    viewsEl.textContent = `${item.viewsDisplay} views`;
+                  } else {
+                    viewsEl.remove();
                   }
                   const brandEl = node.querySelector("[data-live-brand]");
                   if (typeof item.brand === "string" && item.brand.trim()) {
                     brandEl.textContent = item.brand;
                   } else {
                     brandEl.remove();
-                  }
-                  const viewsEl = node.querySelector("[data-live-views]");
-                  if (
-                    typeof item.viewsDisplay === "string" &&
-                    item.viewsDisplay.trim()
-                  ) {
-                    viewsEl.textContent = `${item.viewsDisplay} views`;
-                  } else {
-                    viewsEl.remove();
                   }
                   const captionEl = node.querySelector("[data-live-caption]");
                   if (typeof item.caption === "string" && item.caption.trim()) {
@@ -457,6 +343,7 @@ const liveGridStyle = [
                   }
                   if (
                     !node.querySelector("[data-live-views]") &&
+                    !node.querySelector("[data-live-brand]") &&
                     !node.querySelector("[data-live-caption]")
                   ) {
                     const figcap = node.querySelector("figcaption");
@@ -464,13 +351,9 @@ const liveGridStyle = [
                   }
                   next.push(node);
                 }
-                // Swap only when the payload produced at least one tile —
-                // the baked snapshot is the floor, never an empty grid.
                 if (next.length > 0) region.replaceChildren(...next);
               })
-              .catch(() => {
-                /* fetch failed — baked build-time snapshot stays */
-              })
+              .catch(() => {})
               .finally(() => clearTimeout(timer));
           })();
         </script>
