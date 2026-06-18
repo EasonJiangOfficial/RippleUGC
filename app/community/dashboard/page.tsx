@@ -110,6 +110,7 @@ export default function CommunityDashboardPage() {
   const [data, setData] = useState<DashboardData | null>(null);
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [window, setWindow] = useState<DashboardWindow>("30d");
   const [period, setPeriod] = useState<OverviewPeriod>(
     DEFAULT_OVERVIEW_PERIOD,
@@ -145,6 +146,38 @@ export default function CommunityDashboardPage() {
   useEffect(() => {
     fetchData(window);
   }, [fetchData, window]);
+
+  // Manual refresh: actually re-SYNC every member's connected accounts from the
+  // platforms (POST /api/community/refresh), THEN re-fetch the aggregation so
+  // the dashboard shows fresh numbers. Before this, the button only refetched
+  // cached data — members' views never updated.
+  const handleRefresh = useCallback(async () => {
+    if (isRefreshing || isLoading) return;
+    setIsRefreshing(true);
+    try {
+      const res = await fetch("/api/community/refresh", { method: "POST" });
+      const body = await res.json().catch(() => ({}) as Record<string, unknown>);
+      if (res.status === 429) {
+        toast.error(
+          (body.error as string) ??
+            "Daily refresh limit reached. Try again tomorrow.",
+        );
+      } else if (!res.ok) {
+        toast.error((body.error as string) ?? "Refresh failed. Please try again.");
+      } else if (Array.isArray(body.syncErrors) && body.syncErrors.length > 0) {
+        toast.error(
+          `Refreshed, but ${body.syncErrors.length} account(s) had sync issues.`,
+        );
+      } else {
+        toast.success("Views refreshed.");
+      }
+    } catch {
+      toast.error("Refresh failed. Please try again.");
+    } finally {
+      setIsRefreshing(false);
+      await fetchData(window);
+    }
+  }, [isRefreshing, isLoading, toast, fetchData, window]);
 
   const viewAs = useCallback(
     async (creatorId: string) => {
@@ -275,13 +308,17 @@ export default function CommunityDashboardPage() {
           variant="ghost"
           size="sm"
           className="border border-themed"
-          onClick={() => fetchData(window)}
-          disabled={isLoading}
+          onClick={handleRefresh}
+          disabled={isLoading || isRefreshing}
         >
           <RefreshCw
-            className={`h-4 w-4 mr-2 ${isLoading ? "animate-spin" : ""}`}
+            className={`h-4 w-4 mr-2 ${isLoading || isRefreshing ? "animate-spin" : ""}`}
           />
-          {isLoading ? "Refreshing…" : "Refresh"}
+          {isRefreshing
+            ? "Syncing…"
+            : isLoading
+              ? "Refreshing…"
+              : "Refresh"}
         </Button>
       </div>
 
