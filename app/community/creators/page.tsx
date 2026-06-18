@@ -272,7 +272,7 @@ export default function CommunityCreatorsPage() {
                   <th className="px-4 py-3 text-left text-xs font-medium text-themed-dim uppercase tracking-wide">
                     Platforms
                   </th>
-                  <SortableHeader label="Brands" sortKey="brandCount" currentKey={sortKey} currentDir={sortDir} onClick={toggleSort} />
+                  <SortableHeader label="Campaigns" sortKey="brandCount" currentKey={sortKey} currentDir={sortDir} onClick={toggleSort} />
                   <SortableHeader label="Earnings" sortKey="totalEarnings" currentKey={sortKey} currentDir={sortDir} onClick={toggleSort} />
                   <th className="px-4 py-3 text-right text-xs font-medium text-themed-dim uppercase tracking-wide">
                     Actions

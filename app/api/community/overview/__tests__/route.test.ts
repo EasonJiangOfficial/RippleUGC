@@ -40,6 +40,16 @@ const mockPrisma = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
+// The Payouts tile's headline number is now the TOTAL EARNED by members
+// (accrued via aggregateMemberEarnings) — mocked here (it has its own tests);
+// getCommunityMemberIds + everything else in the module stay REAL.
+const mockAggregateMemberEarnings = vi.hoisted(() => vi.fn());
+vi.mock("@/app/api/community/dashboard/aggregate", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/app/api/community/dashboard/aggregate")>();
+  return { ...actual, aggregateMemberEarnings: mockAggregateMemberEarnings };
+});
+
 import { GET } from "@/app/api/community/overview/route";
 
 const leaderOk = {
@@ -71,6 +81,8 @@ function makePost(p: {
 beforeEach(() => {
   vi.clearAllMocks();
   mockRequireCommunityLeader.mockResolvedValue(leaderOk);
+  // Default: no accrued earnings (total 0) — individual tests override.
+  mockAggregateMemberEarnings.mockResolvedValue(new Map<string, number>());
   mockPrisma.brandMembership.findMany.mockResolvedValue([
     { creatorId: "creator-a" },
     { creatorId: "creator-b" },
@@ -138,6 +150,14 @@ describe("GET /api/community/overview · payload", () => {
       { amount: new Prisma.Decimal(40), status: "PENDING" },
       { amount: new Prisma.Decimal(999), status: "FAILED" }, // excluded
     ]);
+    // Accrued earnings (distinct from paid+pending=240 so we prove `total`
+    // comes from earnings, not the Payment rollup).
+    mockAggregateMemberEarnings.mockResolvedValue(
+      new Map([
+        ["creator-a", 1000],
+        ["creator-b", 500],
+      ]),
+    );
 
     const res = await GET(req());
     const body = await res.json();
@@ -158,8 +178,9 @@ describe("GET /api/community/overview · payload", () => {
     expect(body.audience.total).toBe(1250);
     expect(body.deltas).toBeNull();
 
-    // LEADER-ONLY payouts: paid = SENT+CONFIRMED, pending = PENDING, FAILED out.
-    expect(body.payouts).toEqual({ total: 240, paid: 200, pending: 40 });
+    // LEADER-ONLY payouts: total = TOTAL EARNED by members (1000+500=1500);
+    // paid = SENT+CONFIRMED, pending = PENDING, FAILED excluded (Payment context).
+    expect(body.payouts).toEqual({ total: 1500, paid: 200, pending: 40 });
 
     // Pay CYCLES never cross to the community lens — those keys must not exist.
     expect(body).not.toHaveProperty("cycles");
