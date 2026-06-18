@@ -53,15 +53,16 @@ export default async function CreatorProfilePage({ params }: Params) {
   if (!profile) notFound();
 
   return (
-    <main className="min-h-screen bg-[#06070d] text-zinc-200">
-      <nav className="border-b border-zinc-900">
+    <main className="min-h-screen bg-white text-gray-700">
+      <nav className="border-b border-gray-200">
         <div className="mx-auto flex max-w-5xl items-center justify-between px-5 py-4">
-          <Link href="/" className="font-display text-lg text-white">
-            RippleUGC
+          <Link href="/" aria-label="RippleUGC home">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/logo-black.webp" alt="RippleUGC" className="h-7 w-auto" width={1353} height={341} />
           </Link>
           <Link
             href="/marketplace"
-            className="text-sm text-zinc-400 transition hover:text-white"
+            className="text-sm text-gray-500 transition hover:text-gray-900"
           >
             Browse creators
           </Link>

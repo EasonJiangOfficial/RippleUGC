@@ -41,6 +41,8 @@ describe("classifyRoute — public + shell-less rules", () => {
       ["/portfolio", "portfolio relay root (edge case)"],
       ["/portfolio/cmphfarkb0000la04uv22f5xm/keep", "keep-live relay (the regression)"],
       ["/portfolio/anything", "any /portfolio/* sub-route"],
+      ["/marketplace", "public creator directory"],
+      ["/creators/jane-doe", "public creator profile"],
     ];
     for (const [pathname, label] of cases) {
       it(`treats ${label} (${pathname}) as public`, () => {
@@ -144,6 +146,18 @@ describe("isShellLessRoute — sidebar visibility", () => {
       it(`status=${status} → shell-less`, () => {
         expect(isShellLessRoute(route, status)).toBe(true);
       });
+    }
+  });
+
+  describe("marketplace is shell-less for EVERY visitor (incl. logged-in)", () => {
+    for (const pathname of ["/marketplace", "/creators/jane-doe"]) {
+      const route = classifyRoute(pathname);
+      expect(route.isMarketplace).toBe(true);
+      for (const status of statuses) {
+        it(`${pathname} status=${status} → shell-less`, () => {
+          expect(isShellLessRoute(route, status)).toBe(true);
+        });
+      }
     }
   });
 

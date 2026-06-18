@@ -30,6 +30,13 @@ export interface RouteClassification {
    * button. Visitors are almost always not logged into Ripple.
    */
   isPortfolioRelay: boolean;
+  /**
+   * `/marketplace` (discovery directory) and `/creators/[slug]` (public creator
+   * profiles). A true public marketplace surface: browsable logged-out AND
+   * shell-less even when a creator/brand is logged in — it represents creators
+   * to the outside world, so it never wears the app sidebar.
+   */
+  isMarketplace: boolean;
 }
 
 export function classifyRoute(pathname: string): RouteClassification {
@@ -61,6 +68,14 @@ export function classifyRoute(pathname: string): RouteClassification {
   // redirect in its own page) rather than rely on this client gate.
   const isPortfolioRelay =
     pathname === "/portfolio" || pathname.startsWith("/portfolio/");
+  // Public creator marketplace — the discovery directory + public profiles.
+  // Always public AND always shell-less (see isShellLessRoute), even for a
+  // logged-in creator/brand: it's an outward-facing surface that must never
+  // wear the app sidebar.
+  const isMarketplace =
+    pathname === "/marketplace" ||
+    pathname.startsWith("/marketplace/") ||
+    pathname.startsWith("/creators/");
   const isOnboarding =
     pathname === "/onboarding" || pathname === "/onboarding/brand";
 
@@ -73,13 +88,15 @@ export function classifyRoute(pathname: string): RouteClassification {
     isInvitePage ||
     isPricingPage ||
     isPortfolioMaker ||
-    isPortfolioRelay;
+    isPortfolioRelay ||
+    isMarketplace;
 
   return {
     isPublicPage,
     isOnboarding,
     isPortfolioMaker,
     isPortfolioRelay,
+    isMarketplace,
   };
 }
 
@@ -102,6 +119,7 @@ export function isShellLessRoute(
     (route.isPublicPage &&
       !(route.isPortfolioMaker && status === "authenticated")) ||
     route.isPortfolioRelay ||
+    route.isMarketplace ||
     route.isOnboarding ||
     status === "unauthenticated"
   );
