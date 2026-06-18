@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Check, ImageOff, Link2Off, Plus, Search, Trash2 } from "lucide-react";
 import { AssetUploader } from "@/components/portfolio/AssetUploader";
+import { HexColorInput } from "@/components/ui/HexColorInput";
 import { ConnectedAccountsPicker } from "@/components/portfolio/ConnectedAccountsPicker";
 import { DetectedBrands } from "@/components/portfolio/DetectedBrands";
 import { TextField, TextAreaField, TagInput } from "@/components/portfolio/FormFields";
@@ -1004,30 +1005,24 @@ export function AestheticStep({ draft, update }: StepProps) {
           <label className="mb-1.5 block text-sm font-medium">
             Primary color
           </label>
-          <input
-            type="color"
+          <HexColorInput
             value={aesthetic.primaryColor ?? "#7c3aed"}
-            onChange={(e) =>
-              update({
-                aesthetic: { ...aesthetic, primaryColor: e.target.value },
-              })
+            onChange={(hex) =>
+              update({ aesthetic: { ...aesthetic, primaryColor: hex } })
             }
-            className="h-10 w-full rounded-lg border border-[var(--input-border)]"
+            ariaLabel="Primary color"
           />
         </div>
         <div className="flex-1">
           <label className="mb-1.5 block text-sm font-medium">
             Accent color
           </label>
-          <input
-            type="color"
+          <HexColorInput
             value={aesthetic.accentColor ?? "#06b6d4"}
-            onChange={(e) =>
-              update({
-                aesthetic: { ...aesthetic, accentColor: e.target.value },
-              })
+            onChange={(hex) =>
+              update({ aesthetic: { ...aesthetic, accentColor: hex } })
             }
-            className="h-10 w-full rounded-lg border border-[var(--input-border)]"
+            ariaLabel="Accent color"
           />
         </div>
       </div>
