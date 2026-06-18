@@ -20,7 +20,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // ─── Mocks ─────────────────────────────────────────────────────────────────
 
 const mockPrisma = vi.hoisted(() => ({
-  user: { findFirst: vi.fn() },
+  user: { findFirst: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
   portfolio: {
     findFirst: vi.fn(),
     updateMany: vi.fn(),
@@ -234,6 +234,15 @@ beforeEach(() => {
   // listed-portfolio-slug fallback path runs (which the existing happy-path +
   // security tests exercise). The marketplaceSlug describe block overrides this.
   mockPrisma.user.findFirst.mockResolvedValue(null);
+  // The editor loads the session creator's identity + opt-out via findUnique.
+  // Default to a non-hidden creator; tests override per-case.
+  mockPrisma.user.findUnique.mockResolvedValue({
+    name: "Katie Real Name",
+    image: "https://lh3.googleusercontent.com/a/pic",
+    marketplaceHidden: false,
+    marketplaceSlug: "katie",
+  });
+  mockPrisma.user.update.mockResolvedValue({});
   mockPrisma.brandMembership.findMany.mockResolvedValue([]);
   // Default $transaction runner: invokes the callback with a tx that proxies
   // to the same portfolio mock fns (updateMany + update).
@@ -947,33 +956,84 @@ describe("getPublicCreatorProfile · curation ordering", () => {
 // ─── getCreatorProfileEditorData ─────────────────────────────────────────────
 
 describe("getCreatorProfileEditorData", () => {
-  it("returns hasPortfolio:false when the creator has no portfolio", async () => {
+  it("returns hasPortfolio:false BUT a usable payload (hidden + preview) when the creator has no portfolio", async () => {
+    // Under the all-creators marketplace, a portfolio-less creator is STILL a
+    // member: they get their hidden state + a DEFAULT live preview, never a
+    // dead-end "create a portfolio first".
     mockPrisma.portfolio.findFirst.mockResolvedValue(null);
+    mockPrisma.user.findUnique.mockResolvedValue({
+      name: "Solo Katie",
+      image: null,
+      marketplaceHidden: false,
+      marketplaceSlug: "katie",
+    });
+    wireReads({
+      accounts: [account({ followersCount: 7 })],
+      stats: [statsRow({ viewCount: 90 })],
+      display: [displayPost()],
+      trending: [],
+    });
     const data = await getCreatorProfileEditorData("creator-1");
     expect(data.hasPortfolio).toBe(false);
-    expect(data.eligibility.canList).toBe(false);
-    expect(data.eligibility.reasons).toEqual(["Create a portfolio first."]);
-    expect(data.preview).toBeNull();
+    // The Hide toggle binds to settings.hidden — present even with no portfolio.
+    expect(data.settings.hidden).toBe(false);
+    expect(data.settings.listed).toBe(false);
+    expect(data.slug).toBe("katie");
+    // A live preview is built so the editor can render it (NOT null).
+    expect(data.preview).not.toBeNull();
+    expect(data.preview!.followers).toBe(7);
+    expect(data.preview!.totalViews).toBe(90);
+    // displayName seeds from the User name so the form isn't blank.
+    expect(data.settings.displayName).toBe("Solo Katie");
   });
 
-  it("scopes the editor query to the session creatorId (no IDOR), excluding deleted", async () => {
+  it("reflects a HIDDEN portfolio-less creator's opt-out state", async () => {
     mockPrisma.portfolio.findFirst.mockResolvedValue(null);
+    mockPrisma.user.findUnique.mockResolvedValue({
+      name: "Hidden Katie",
+      image: null,
+      marketplaceHidden: true,
+      marketplaceSlug: "katie",
+    });
+    wireReads({ accounts: [], stats: [], display: [], trending: [] });
+    const data = await getCreatorProfileEditorData("creator-1");
+    expect(data.hasPortfolio).toBe(false);
+    expect(data.settings.hidden).toBe(true);
+  });
+
+  it("scopes the editor queries to the session creatorId (no IDOR), excluding deleted", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(null);
+    wireReads({ accounts: [], stats: [], display: [], trending: [] });
     await getCreatorProfileEditorData("creator-1");
     const where = mockPrisma.portfolio.findFirst.mock.calls[0][0].where;
     expect(where.userId).toBe("creator-1");
     expect(where.status).toEqual({ not: "DELETED" });
+    // The identity/opt-out read is also scoped to the session creator.
+    expect(mockPrisma.user.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "creator-1" } }),
+    );
   });
 
-  it("returns hasPortfolio:false when stored formData is invalid", async () => {
+  it("returns hasPortfolio:false (still with hidden + preview) when stored formData is invalid", async () => {
     mockPrisma.portfolio.findFirst.mockResolvedValue(
       portfolioRow({ formData: { junk: true } }),
     );
+    wireReads({ accounts: [], stats: [], display: [], trending: [] });
     const data = await getCreatorProfileEditorData("creator-1");
     expect(data.hasPortfolio).toBe(false);
+    // Falls back to the default-profile build, not a dead end.
+    expect(data.preview).not.toBeNull();
+    expect(data.settings.hidden).toBe(false);
   });
 
-  it("builds full editor data (settings, preview, eligible) on a healthy portfolio", async () => {
+  it("builds full editor data (settings incl. hidden, preview) on a healthy portfolio", async () => {
     mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
+    mockPrisma.user.findUnique.mockResolvedValue({
+      name: "Katie Real Name",
+      image: null,
+      marketplaceHidden: true,
+      marketplaceSlug: "katie",
+    });
     wireReads({
       accounts: [account()],
       stats: [
@@ -988,12 +1048,12 @@ describe("getCreatorProfileEditorData", () => {
     expect(data.slug).toBe("katie");
     expect(data.settings.displayName).toBe("Katie Creator");
     expect(data.preview!.videoCount).toBe(3);
-    // 1 account + bio + displayName + 3 works → eligible.
-    expect(data.eligibility.canList).toBe(true);
+    // hidden comes from User.marketplaceHidden, not the portfolio.
+    expect(data.settings.hidden).toBe(true);
     expect(data.pool.accounts).toHaveLength(1);
   });
 
-  it("reports eligibility reasons when under the bar (no accounts, <3 works)", async () => {
+  it("no longer reports any eligibility gate (listing is not gated)", async () => {
     mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
     wireReads({
       accounts: [],
@@ -1001,13 +1061,9 @@ describe("getCreatorProfileEditorData", () => {
       display: [],
     });
     const data = await getCreatorProfileEditorData("creator-1");
-    expect(data.eligibility.canList).toBe(false);
-    expect(data.eligibility.reasons).toContain(
-      "Connect at least one social account.",
-    );
-    expect(data.eligibility.reasons).toContain(
-      "You need at least 3 pieces of work to list.",
-    );
+    // The payload no longer carries an eligibility object at all.
+    expect(data).not.toHaveProperty("eligibility");
+    expect(data.hasPortfolio).toBe(true);
   });
 });
 
@@ -1015,6 +1071,7 @@ describe("getCreatorProfileEditorData", () => {
 
 describe("savePortfolioProfileSchema", () => {
   const valid = {
+    hidden: false,
     listed: false,
     tags: ["Beauty"],
     headline: "hi",
@@ -1031,6 +1088,17 @@ describe("savePortfolioProfileSchema", () => {
 
   it("accepts a valid payload", () => {
     expect(savePortfolioProfileSchema.safeParse(valid).success).toBe(true);
+  });
+
+  it("requires the hidden flag", () => {
+    const { hidden, ...rest } = valid;
+    expect(savePortfolioProfileSchema.safeParse(rest).success).toBe(false);
+  });
+
+  it("accepts hidden:true", () => {
+    expect(
+      savePortfolioProfileSchema.safeParse({ ...valid, hidden: true }).success,
+    ).toBe(true);
   });
 
   it("rejects a missing displayName", () => {
@@ -1067,12 +1135,13 @@ describe("savePortfolioProfileSchema", () => {
     ).toBe(false);
   });
 
-  it("applies defaults for omitted optional fields", () => {
+  it("applies defaults for omitted optional fields (incl. listed→false)", () => {
     const parsed = savePortfolioProfileSchema.parse({
-      listed: true,
+      hidden: true,
       displayName: "Katie",
       niches: ["beauty"],
     });
+    expect(parsed.listed).toBe(false);
     expect(parsed.tags).toEqual([]);
     expect(parsed.headline).toBeNull();
     expect(parsed.bio).toBeNull();
@@ -1088,6 +1157,7 @@ describe("savePortfolioProfileSchema", () => {
 // ─── savePortfolioProfile ────────────────────────────────────────────────────
 
 const goodInput = savePortfolioProfileSchema.parse({
+  hidden: false,
   listed: false,
   // Mixed-case + duplicate tags exercise normalizeTags (lowercase + de-dupe).
   // (The schema trims + rejects blanks, so blank-stripping can't be tested via
@@ -1105,81 +1175,95 @@ const goodInput = savePortfolioProfileSchema.parse({
   },
 });
 
-describe("savePortfolioProfile · resolution + guards (IDOR)", () => {
+describe("savePortfolioProfile · hidden opt-out (no portfolio required, no IDOR)", () => {
+  it("persists marketplaceHidden via user.update scoped to the session creatorId", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
+    wireReads({ accounts: [], stats: [], display: [] });
+    await savePortfolioProfile("creator-1", { ...goodInput, hidden: true });
+    expect(mockPrisma.user.update).toHaveBeenCalledTimes(1);
+    const updateArg = mockPrisma.user.update.mock.calls[0][0];
+    // Scoped to the SESSION creator id (never a client-supplied id) → no IDOR.
+    expect(updateArg.where).toEqual({ id: "creator-1" });
+    expect(updateArg.data).toEqual({ marketplaceHidden: true });
+  });
+
+  it("writes the opt-out even when the creator has NO portfolio (still ok:true)", async () => {
+    // No portfolio row at all — the hide flag must still persist.
+    mockPrisma.portfolio.findFirst.mockResolvedValue(null);
+    mockPrisma.user.findUnique.mockResolvedValue({
+      name: "Solo Katie",
+      image: null,
+      marketplaceHidden: true,
+      marketplaceSlug: "katie",
+    });
+    wireReads({ accounts: [], stats: [], display: [], trending: [] });
+    const res = await savePortfolioProfile("creator-1", {
+      ...goodInput,
+      hidden: true,
+    });
+    expect(res.ok).toBe(true);
+    expect(mockPrisma.user.update).toHaveBeenCalledWith({
+      where: { id: "creator-1" },
+      data: { marketplaceHidden: true },
+    });
+    // No portfolio → no portfolio write at all.
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+    expect(mockPrisma.portfolio.update).not.toHaveBeenCalled();
+  });
+
   it("only ever queries the portfolio by the session creatorId", async () => {
     mockPrisma.portfolio.findFirst.mockResolvedValue(null);
+    wireReads({ accounts: [], stats: [], display: [], trending: [] });
     await savePortfolioProfile("creator-1", goodInput);
     const where = mockPrisma.portfolio.findFirst.mock.calls[0][0].where;
     expect(where.userId).toBe("creator-1");
     expect(where.status).toEqual({ not: "DELETED" });
   });
 
-  it("returns 404 when the creator has no portfolio", async () => {
-    mockPrisma.portfolio.findFirst.mockResolvedValue(null);
-    const res = await savePortfolioProfile("creator-1", goodInput);
-    expect(res).toMatchObject({ ok: false, status: 404 });
-    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
-  });
-
-  it("returns 409 when stored formData is invalid", async () => {
+  it("returns 409 (and does NOT touch the portfolio) when a stored formData is invalid", async () => {
     mockPrisma.portfolio.findFirst.mockResolvedValue(
       portfolioRow({ formData: { junk: true } }),
     );
     const res = await savePortfolioProfile("creator-1", goodInput);
     expect(res).toMatchObject({ ok: false, status: 409 });
     expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+    // The bad portfolio row aborts BEFORE any write (the hide flag isn't saved
+    // either — it's an all-or-nothing data error).
+    expect(mockPrisma.user.update).not.toHaveBeenCalled();
   });
 });
 
-describe("savePortfolioProfile · eligibility gate on listed:true", () => {
-  it("returns 422 with reasons and does NOT write when ineligible", async () => {
+describe("savePortfolioProfile · no eligibility gate (listing is not gated)", () => {
+  it("saves listed:true with ZERO content (no 422, the portfolio still writes)", async () => {
     mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
-    // Ineligible: no accounts + <3 works.
+    // No accounts + no works — under the old model this 422'd; now it saves.
     wireReads({ accounts: [], stats: [statsRow()], display: [] });
     const res = await savePortfolioProfile("creator-1", {
       ...goodInput,
       listed: true,
-    });
-    expect(res.ok).toBe(false);
-    if (!res.ok) {
-      expect(res.status).toBe(422);
-      expect(res.reasons?.length).toBeGreaterThan(0);
-    }
-    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
-    expect(mockPrisma.portfolio.update).not.toHaveBeenCalled();
-  });
-
-  it("re-checks eligibility even when the portfolio is ALREADY listed", async () => {
-    mockPrisma.portfolio.findFirst.mockResolvedValue(
-      portfolioRow({ marketplaceListed: true }),
-    );
-    // Lost its accounts since listing → must not stay listed.
-    wireReads({ accounts: [], stats: [statsRow()], display: [] });
-    const res = await savePortfolioProfile("creator-1", {
-      ...goodInput,
-      listed: true,
-    });
-    expect(res.ok).toBe(false);
-    if (!res.ok) expect(res.status).toBe(422);
-    expect(mockPrisma.portfolio.update).not.toHaveBeenCalled();
-  });
-
-  it("does NOT gate when listed:false (a private save skips the eligibility check)", async () => {
-    mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
-    // Even with zero content, an unlisted save proceeds.
-    wireReads({ accounts: [], stats: [], display: [] });
-    const res = await savePortfolioProfile("creator-1", {
-      ...goodInput,
-      listed: false,
     });
     expect(res.ok).toBe(true);
     expect(mockPrisma.portfolio.update).toHaveBeenCalled();
+    const updateArg = mockPrisma.portfolio.update.mock.calls[0][0];
+    expect(updateArg.data.marketplaceListed).toBe(true);
+  });
+
+  it("a listed save NEVER returns a 422 'not eligible' result", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
+    wireReads({ accounts: [], stats: [], display: [] });
+    const res = await savePortfolioProfile("creator-1", {
+      ...goodInput,
+      listed: true,
+    });
+    expect(res.ok).toBe(true);
+    // Defensive: the result shape carries no eligibility reasons path anymore.
+    if (res.ok) expect(res.data).not.toHaveProperty("eligibility");
   });
 });
 
 describe("savePortfolioProfile · happy save (write shape)", () => {
   /** Make BOTH the save findFirst and the post-save getCreatorProfileEditorData
-   *  findFirst resolve a healthy portfolio, with eligible content. */
+   *  findFirst resolve a healthy portfolio with content. */
   function wireEligibleSave() {
     mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
     wireReads({
@@ -1192,6 +1276,20 @@ describe("savePortfolioProfile · happy save (write shape)", () => {
       display: [displayPost()],
     });
   }
+
+  it("also persists the hidden opt-out alongside the portfolio write", async () => {
+    wireEligibleSave();
+    await savePortfolioProfile("creator-1", {
+      ...goodInput,
+      hidden: true,
+      listed: true,
+    });
+    expect(mockPrisma.user.update).toHaveBeenCalledWith({
+      where: { id: "creator-1" },
+      data: { marketplaceHidden: true },
+    });
+    expect(mockPrisma.portfolio.update).toHaveBeenCalled();
+  });
 
   it("writes normalized tags (lowercased + de-duped + blank-stripped)", async () => {
     wireEligibleSave();

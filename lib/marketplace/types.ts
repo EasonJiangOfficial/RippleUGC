@@ -159,9 +159,25 @@ export interface MarketplaceDirectoryResult {
 /**
  * The creator's editable profile settings (their OWN view, session-scoped).
  * Mirrors the persisted columns + the curated formData subset.
+ *
+ * Under the all-creators marketplace, EVERY creator is listed by default; the
+ * only visibility control is `hidden` (the User.marketplaceHidden opt-OUT). The
+ * portfolio-only fields (tags/headline/curation, …) ENRICH the profile when a
+ * portfolio exists but never gate marketplace presence.
  */
 export interface CreatorProfileSettings {
-  /** marketplaceListed — opt-in to the public directory. */
+  /**
+   * marketplaceHidden — opt-OUT of the public marketplace. true = hidden
+   * (their /creators/[slug] 404s + they're dropped from the directory).
+   * false (default) = shown. The only visibility control.
+   */
+  hidden: boolean;
+  /**
+   * marketplaceListed — whether a LISTED portfolio enriches the profile. Legacy
+   * opt-in flag; no longer gates visibility (kept so a portfolio's curated
+   * headline/bio/tags layer onto the profile). false when the creator has no
+   * portfolio.
+   */
   listed: boolean;
   tags: string[];
   headline: string | null;
@@ -176,26 +192,27 @@ export interface CreatorProfileSettings {
   };
 }
 
-/** Whether the creator may flip `listed` on, and what's missing if not. */
-export interface ListingEligibility {
-  canList: boolean;
-  /** Human-readable unmet requirements (empty when canList is true). */
-  reasons: string[];
-}
-
 /**
  * Full payload for the in-app profile editor (GET /api/portfolio/profile).
- * Carries current settings, the live preview, eligibility, and the full pools
- * the creator picks from. Session-scoped to the creator — safe to include their
- * own content; still never their email/payout data.
+ * Carries current settings (incl. the `hidden` opt-out), the live preview, and
+ * the full pools the creator picks from. Session-scoped to the creator — safe
+ * to include their own content; still never their email/payout data.
+ *
+ * EVERY creator (with OR without a portfolio) gets a payload they can edit: a
+ * portfolio-less creator has `hasPortfolio:false` + empty portfolio fields, but
+ * still carries their `settings.hidden` state + a live `preview`, so the Hide
+ * toggle + preview always render.
  */
 export interface CreatorProfileEditorData {
-  /** False when the session user has no claimed portfolio to edit. */
+  /**
+   * False when the session user has no claimed portfolio. The portfolio-only
+   * fields (tags/headline/curation, listing) are then empty/disabled, but the
+   * creator can still toggle `hidden` and see their live preview.
+   */
   hasPortfolio: boolean;
   slug: string | null;
   /** PortfolioStatus string (e.g. "PAID", "LIVE_TRIAL"), or null. */
   status: string | null;
-  eligibility: ListingEligibility;
   settings: CreatorProfileSettings;
   /** The resolved public profile as it would render with current curation. */
   preview: CreatorPublicProfile | null;

@@ -33,7 +33,6 @@ import type {
   CreatorProfileEditorData,
   CreatorProfileSettings,
   CreatorPublicProfile,
-  ListingEligibility,
   MarketplaceAccount,
   MarketplaceBrand,
   MarketplacePlatform,
@@ -818,35 +817,15 @@ export async function getPublicCreatorProfile(
   );
 }
 
-// ─── Eligibility ─────────────────────────────────────────────────────────────
+// ─── Settings ────────────────────────────────────────────────────────────────
 
-/** Minimum DISTINCT works (deduped by UnifiedVideo) required to list. */
-const MIN_WORKS_TO_LIST = 3;
-
-/** Whether the creator may opt their profile into the public directory. Uses the
- *  DEDUPED video count (cross-posts of one UnifiedVideo count once) so three
- *  copies of the same clip don't satisfy the "≥3 works" bar. */
-function computeEligibility(
-  settings: CreatorProfileSettings,
-  counts: { videoCount: number; accountsCount: number },
-  status: string,
-): ListingEligibility {
-  const reasons: string[] = [];
-  if (!settings.displayName.trim()) reasons.push("Add a display name.");
-  if (!settings.bio || settings.bio.trim().length < 1)
-    reasons.push("Add a short bio.");
-  if (counts.accountsCount === 0)
-    reasons.push("Connect at least one social account.");
-  if (counts.videoCount < MIN_WORKS_TO_LIST)
-    reasons.push(`You need at least ${MIN_WORKS_TO_LIST} pieces of work to list.`);
-  if (status === "DELETED" || status === "TAKEN_DOWN")
-    reasons.push("Your portfolio is not active.");
-  return { canList: reasons.length === 0, reasons };
-}
-
-function toSettings(p: AssembledPortfolio): CreatorProfileSettings {
+function toSettings(
+  p: AssembledPortfolio,
+  hidden: boolean,
+): CreatorProfileSettings {
   const c = p.form.profileCuration;
   return {
+    hidden,
     listed: p.marketplaceListed,
     tags: p.marketplaceTags,
     headline: p.headline,
@@ -862,58 +841,83 @@ function toSettings(p: AssembledPortfolio): CreatorProfileSettings {
   };
 }
 
+/** The session creator's identity + opt-out state (always loaded — the editor
+ *  works with OR without a portfolio, so this is the canonical source for the
+ *  Hide toggle, the preview avatar/name, and the default preview slug). */
+const EDITOR_USER_SELECT = {
+  name: true,
+  image: true,
+  marketplaceHidden: true,
+  marketplaceSlug: true,
+} as const;
+
 /**
- * The creator's OWN editable profile (GET /api/portfolio/profile). Resolves the
- * session creator's claimed portfolio; returns hasPortfolio:false when they
- * have none to edit.
+ * The creator's OWN editable profile (GET /api/portfolio/profile).
+ *
+ * EVERY creator gets an editable payload — they are in the all-creators
+ * marketplace whether or not they have a portfolio:
+ *  - WITH a portfolio → full settings (basics + listing + curation) + the
+ *    portfolio-enriched preview + the curation pools.
+ *  - WITHOUT one → hasPortfolio:false + empty portfolio fields, BUT still their
+ *    real `hidden` opt-out state + a DEFAULT live preview, so the Hide toggle
+ *    and preview always render.
+ *
+ * The `hidden` flag is read from User.marketplaceHidden (the only visibility
+ * control). Session-scoped to creatorId (no IDOR).
  */
 export async function getCreatorProfileEditorData(
   creatorId: string,
 ): Promise<CreatorProfileEditorData> {
-  const row = await prisma.portfolio.findFirst({
-    where: { userId: creatorId, status: { not: "DELETED" } },
-    orderBy: [{ marketplaceListed: "desc" }, { createdAt: "desc" }],
-    select: { ...PORTFOLIO_SELECT, user: { select: { name: true, image: true } } },
-  });
-  const empty: CreatorProfileEditorData = {
-    hasPortfolio: false,
-    slug: null,
-    status: null,
-    eligibility: { canList: false, reasons: ["Create a portfolio first."] },
-    settings: {
-      listed: false,
-      tags: [],
-      headline: null,
-      displayName: "",
-      bio: null,
-      tagline: null,
-      niches: [],
-      curation: { featuredPostIds: [], featuredAccountIds: [], featuredBrandIds: [] },
-    },
-    preview: null,
-    pool: { videos: [], accounts: [], brands: [] },
-  };
-  if (!row) return empty;
-  const assembled = toAssembled(row);
-  if (!assembled) return empty;
+  const [user, row] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: creatorId },
+      select: EDITOR_USER_SELECT,
+    }),
+    prisma.portfolio.findFirst({
+      where: { userId: creatorId, status: { not: "DELETED" } },
+      orderBy: [{ marketplaceListed: "desc" }, { createdAt: "desc" }],
+      select: PORTFOLIO_SELECT,
+    }),
+  ]);
 
-  const { profile, pool } = await assemble(
-    creatorId,
-    assembled,
-    row.user?.name ?? null,
-    row.user?.image ?? null,
-  );
-  const settings = toSettings(assembled);
+  const hidden = user?.marketplaceHidden ?? false;
+  const name = user?.name ?? null;
+  const image = user?.image ?? null;
+  const slug = user?.marketplaceSlug ?? null;
+
+  const assembled = row ? toAssembled(row) : null;
+
+  // No usable portfolio → still a first-class marketplace member. Build a
+  // DEFAULT preview from live data so the Hide toggle + preview render; the
+  // portfolio-only fields stay empty.
+  if (!assembled) {
+    const preview = await assembleDefault(creatorId, slug ?? "", name, image);
+    return {
+      hasPortfolio: false,
+      slug,
+      status: null,
+      settings: {
+        hidden,
+        listed: false,
+        tags: [],
+        headline: null,
+        displayName: name ?? "",
+        bio: null,
+        tagline: null,
+        niches: [],
+        curation: { featuredPostIds: [], featuredAccountIds: [], featuredBrandIds: [] },
+      },
+      preview,
+      pool: { videos: [], accounts: [], brands: [] },
+    };
+  }
+
+  const { profile, pool } = await assemble(creatorId, assembled, name, image);
   return {
     hasPortfolio: true,
     slug: assembled.slug,
     status: assembled.status,
-    eligibility: computeEligibility(
-      settings,
-      { videoCount: profile.videoCount, accountsCount: pool.accounts.length },
-      assembled.status,
-    ),
-    settings,
+    settings: toSettings(assembled, hidden),
     preview: profile,
     pool,
   };
@@ -925,7 +929,11 @@ const TAG_MAX = 10;
 
 /** Input contract for PUT /api/portfolio/profile. */
 export const savePortfolioProfileSchema = z.object({
-  listed: z.boolean(),
+  /** marketplaceHidden — the opt-OUT. true = hide me from the marketplace. */
+  hidden: z.boolean(),
+  /** Legacy listing flag — only meaningful when a portfolio exists (it ENRICHES
+   *  the profile); no longer gates marketplace presence. */
+  listed: z.boolean().default(false),
   tags: z.array(z.string().trim().min(1).max(48)).max(TAG_MAX).default([]),
   headline: z.string().trim().max(160).nullable().default(null),
   displayName: z.string().trim().min(1, "Name is required").max(80),
@@ -961,10 +969,16 @@ function normalizeTags(tags: readonly string[]): string[] {
 }
 
 /**
- * Persist a creator's marketplace profile edits. Resolves the portfolio from
- * the SESSION creatorId (no IDOR). When opting into the directory, enforces the
- * eligibility gate and unlists the creator's other portfolios in the same
- * transaction (defense-in-depth for the one-listed-per-creator partial unique).
+ * Persist a creator's marketplace profile edits. Resolves everything from the
+ * SESSION creatorId (no IDOR).
+ *
+ * The `hidden` opt-out is ALWAYS persisted to `User.marketplaceHidden` — it does
+ * NOT require a portfolio, since every creator is in the all-creators
+ * marketplace by default and hiding is the only visibility control. When the
+ * creator HAS a portfolio, the editable basics/tags/headline/curation are also
+ * saved (and the legacy `listed` flag, which now only ENRICHES the profile —
+ * there is no eligibility gate). With no portfolio, only the hide flag is saved.
+ *
  * Does NOT trigger a site regeneration — the public profile reads live; the
  * generated static site picks up the new curation on its next regen.
  */
@@ -975,72 +989,63 @@ export async function savePortfolioProfile(
   const row = await prisma.portfolio.findFirst({
     where: { userId: creatorId, status: { not: "DELETED" } },
     orderBy: [{ marketplaceListed: "desc" }, { createdAt: "desc" }],
-    select: { ...PORTFOLIO_SELECT, user: { select: { name: true, image: true } } },
+    select: PORTFOLIO_SELECT,
   });
-  if (!row) return { ok: false, status: 404, error: "No portfolio to edit." };
-  const assembled = toAssembled(row);
-  if (!assembled)
+  const assembled = row ? toAssembled(row) : null;
+
+  // A row that exists but fails to parse is a real data error — surface it
+  // rather than silently dropping the creator's portfolio edits. (A creator
+  // with NO portfolio row at all is fine — they just save the hide flag.)
+  if (row && !assembled)
     return { ok: false, status: 409, error: "Portfolio data is invalid." };
 
-  // Merge the editable subset into the validated formData (unknown keys are
-  // already stripped by the parse in toAssembled).
-  const nextForm: PortfolioFormValues = {
-    ...assembled.form,
-    displayName: input.displayName,
-    bio: input.bio ?? undefined,
-    tagline: input.tagline ?? undefined,
-    niches: input.niches,
-    profileCuration: {
-      featuredPostIds: input.curation.featuredPostIds,
-      featuredAccountIds: input.curation.featuredAccountIds,
-      featuredBrandIds: input.curation.featuredBrandIds,
-    },
-  };
-
-  // Gate the opt-in on EVERY listed:true save (not just the first transition) —
-  // a profile that has since lost its accounts/works must not stay/re-save as
-  // listed. Re-derive eligibility against live content + the incoming edits.
-  if (input.listed) {
-    const { profile, pool } = await assemble(
-      creatorId,
-      { ...assembled, form: nextForm },
-      row.user?.name ?? null,
-      row.user?.image ?? null,
-    );
-    const settings = toSettings({ ...assembled, form: nextForm, marketplaceListed: true });
-    const elig = computeEligibility(
-      settings,
-      { videoCount: profile.videoCount, accountsCount: pool.accounts.length },
-      assembled.status,
-    );
-    if (!elig.canList)
-      return {
-        ok: false,
-        status: 422,
-        error: "Not eligible to list yet.",
-        reasons: elig.reasons,
-      };
-  }
-
-  await prisma.$transaction(async (tx) => {
-    if (input.listed) {
-      // Keep at most one listed portfolio per creator.
-      await tx.portfolio.updateMany({
-        where: { userId: creatorId, id: { not: assembled.id }, marketplaceListed: true },
-        data: { marketplaceListed: false },
-      });
-    }
-    await tx.portfolio.update({
-      where: { id: assembled.id },
-      data: {
-        marketplaceListed: input.listed,
-        marketplaceTags: normalizeTags(input.tags),
-        headline: input.headline,
-        formData: nextForm as unknown as object,
-        briefVersion: { increment: 1 },
-      },
-    });
+  // Always persist the opt-out, scoped to the SESSION creatorId (no IDOR). This
+  // is the single source of marketplace visibility and never needs a portfolio.
+  await prisma.user.update({
+    where: { id: creatorId },
+    data: { marketplaceHidden: input.hidden },
   });
+
+  // When a portfolio exists, save the enriching fields too (basics, tags,
+  // headline, curation, and the legacy listed flag). With no portfolio, there's
+  // nothing more to write — the hide flag above is the whole save.
+  if (assembled) {
+    // Merge the editable subset into the validated formData (unknown keys are
+    // already stripped by the parse in toAssembled).
+    const nextForm: PortfolioFormValues = {
+      ...assembled.form,
+      displayName: input.displayName,
+      bio: input.bio ?? undefined,
+      tagline: input.tagline ?? undefined,
+      niches: input.niches,
+      profileCuration: {
+        featuredPostIds: input.curation.featuredPostIds,
+        featuredAccountIds: input.curation.featuredAccountIds,
+        featuredBrandIds: input.curation.featuredBrandIds,
+      },
+    };
+
+    await prisma.$transaction(async (tx) => {
+      if (input.listed) {
+        // Keep at most one listed portfolio per creator (the partial-unique
+        // invariant — a listed portfolio enriches the single public profile).
+        await tx.portfolio.updateMany({
+          where: { userId: creatorId, id: { not: assembled.id }, marketplaceListed: true },
+          data: { marketplaceListed: false },
+        });
+      }
+      await tx.portfolio.update({
+        where: { id: assembled.id },
+        data: {
+          marketplaceListed: input.listed,
+          marketplaceTags: normalizeTags(input.tags),
+          headline: input.headline,
+          formData: nextForm as unknown as object,
+          briefVersion: { increment: 1 },
+        },
+      });
+    });
+  }
 
   const data = await getCreatorProfileEditorData(creatorId);
   return { ok: true, data };

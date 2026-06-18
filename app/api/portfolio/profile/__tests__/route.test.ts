@@ -6,8 +6,9 @@
  *  - Both verbs are requireSession-gated: the guard's error Response is
  *    propagated verbatim (401-ish) and NO marketplace logic runs.
  *  - PUT validates the body: invalid JSON → 400, schema-invalid body → 400 with
- *    `issues`, eligibility failure (savePortfolioProfile not-eligible) → 422
- *    with `reasons`, and a successful save → 200 with the rebuilt editor data.
+ *    `issues`, a save failure (e.g. invalid stored portfolio data) → its status
+ *    propagated, and a successful save → 200 with the rebuilt editor data. (The
+ *    old opt-in eligibility 422 path is gone — listing is no longer gated.)
  *  - The creator id passed to the marketplace layer is ALWAYS the session
  *    userId (no client-supplied id — IDOR-safe).
  *
@@ -44,6 +45,7 @@ const sessionOk = { session: {}, userId: "creator-1", error: null };
 
 /** A valid PUT body (matches savePortfolioProfileSchema). */
 const validBody = {
+  hidden: false,
   listed: false,
   tags: ["beauty"],
   headline: "hi",
@@ -153,34 +155,33 @@ describe("PUT /api/portfolio/profile · body parsing", () => {
 });
 
 describe("PUT /api/portfolio/profile · save outcomes", () => {
-  it("returns 422 with reasons when savePortfolioProfile is not-eligible", async () => {
+  it("propagates a save failure status + error verbatim (no reasons key when absent)", async () => {
     mockSaveProfile.mockResolvedValue({
       ok: false,
-      status: 422,
-      error: "Not eligible to list yet.",
-      reasons: ["Add a short bio.", "Connect at least one social account."],
-    });
-    const res = await PUT(putReq({ ...validBody, listed: true }));
-    expect(res.status).toBe(422);
-    const body = await res.json();
-    expect(body.error).toBe("Not eligible to list yet.");
-    expect(body.reasons).toEqual([
-      "Add a short bio.",
-      "Connect at least one social account.",
-    ]);
-  });
-
-  it("returns 404 (no reasons key) when there's no portfolio", async () => {
-    mockSaveProfile.mockResolvedValue({
-      ok: false,
-      status: 404,
-      error: "No portfolio to edit.",
+      status: 409,
+      error: "Portfolio data is invalid.",
     });
     const res = await PUT(putReq(validBody));
-    expect(res.status).toBe(404);
+    expect(res.status).toBe(409);
     const body = await res.json();
-    expect(body.error).toBe("No portfolio to edit.");
+    expect(body.error).toBe("Portfolio data is invalid.");
+    // No reasons supplied by the save → the route omits the key entirely.
     expect(body).not.toHaveProperty("reasons");
+  });
+
+  it("still forwards a reasons array when a save result carries one", async () => {
+    // The route stays generic — if a save ever returns reasons, they pass
+    // through. (Listing itself is no longer gated, but the mapping is intact.)
+    mockSaveProfile.mockResolvedValue({
+      ok: false,
+      status: 409,
+      error: "Some error.",
+      reasons: ["a", "b"],
+    });
+    const res = await PUT(putReq(validBody));
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.reasons).toEqual(["a", "b"]);
   });
 
   it("returns 409 when stored formData is invalid", async () => {
