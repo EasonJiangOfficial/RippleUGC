@@ -96,12 +96,12 @@ model User {
   // these after a ScheduledPost finalises). Defaults ON so existing users
   // keep getting the failure email they had before, and so newly added
   // success emails reach everyone unless they explicitly disable them.
-  emailOnPostSuccess  Boolean @default(true)
-  emailOnPostFailure  Boolean @default(true)
+  emailOnPostSuccess   Boolean @default(true)
+  emailOnPostFailure   Boolean @default(true)
   /// Warm-up reminder email, sent ~5 min before a scheduled post goes live,
   /// telling the user to warm up the accounts the post will publish to.
   /// Defaults ON; users can disable it in Settings.
-  emailOnPostReminder Boolean @default(true)
+  emailOnPostReminder  Boolean @default(true)
   /// Nightly creator-trend digest opt-out for the ORG ACCOUNT email itself
   /// (role BRAND — brands AND communities). Team members opt out per org via
   /// BrandTeamMember.emailOnCreatorAlerts instead; this flag is only honored
@@ -112,7 +112,7 @@ model User {
   /// the decline trend rules fire) AND the per-post view-milestone congrats.
   /// Defaults ON, same convention as the emailOnPost* prefs above; toggled in
   /// Settings and honored by both worker senders.
-  emailOnPerformance  Boolean @default(true)
+  emailOnPerformance   Boolean @default(true)
 
   /// Delivery status from Resend / SES bounce + complaint webhooks.
   /// "ok"         — no delivery problems recorded
@@ -156,24 +156,24 @@ model User {
   trendAskQueries   TrendAskQuery[]
 
   // Brand platform relations
-  brandMembers           BrandMembership[]       @relation("BrandMembers")
-  creatorMemberships     BrandMembership[]       @relation("CreatorMemberships")
-  brandMonthlyDownloads  BrandMonthlyDownloads[] @relation("BrandMonthlyDownloads")
-  brandInvites           BrandInvite[]           @relation("BrandInvitesCreated")
-  brandPayCycles         PayCycle[]              @relation("BrandPayCycles")
-  creatorPayCycleEntries PayCycleEntry[]         @relation("CreatorPayCycleEntries")
+  brandMembers           BrandMembership[]        @relation("BrandMembers")
+  creatorMemberships     BrandMembership[]        @relation("CreatorMemberships")
+  brandMonthlyDownloads  BrandMonthlyDownloads[]  @relation("BrandMonthlyDownloads")
+  brandInvites           BrandInvite[]            @relation("BrandInvitesCreated")
+  brandPayCycles         PayCycle[]               @relation("BrandPayCycles")
+  creatorPayCycleEntries PayCycleEntry[]          @relation("CreatorPayCycleEntries")
   paymentOverrides       CreatorPaymentOverride[] @relation("CreatorPaymentOverrides")
-  postComments           PostComment[]           @relation("PostComments")
-  notifications          Notification[]          @relation("UserNotifications")
-  brandTeam              BrandTeamMember[]       @relation("BrandTeam")
-  teamMemberships        BrandTeamMember[]       @relation("TeamMemberships")
-  paymentIntegrations    PaymentIntegration[]    @relation("BrandIntegrations")
-  creatorPayoutInfos     CreatorPayoutInfo[]     @relation("CreatorPayoutInfos")
-  brandPayoutInfos       CreatorPayoutInfo[]     @relation("BrandPayoutInfos")
-  connectedPayoutAccount ConnectedPayoutAccount? @relation("ConnectedPayoutAccount")
-  brandFundingSource     BrandFundingSource?     @relation("BrandFundingSource")
-  payCycleFundings       PayCycleFunding[]       @relation("BrandPayCycleFundings")
-  payoutTransfers        PayoutTransfer[]        @relation("CreatorPayoutTransfers")
+  postComments           PostComment[]            @relation("PostComments")
+  notifications          Notification[]           @relation("UserNotifications")
+  brandTeam              BrandTeamMember[]        @relation("BrandTeam")
+  teamMemberships        BrandTeamMember[]        @relation("TeamMemberships")
+  paymentIntegrations    PaymentIntegration[]     @relation("BrandIntegrations")
+  creatorPayoutInfos     CreatorPayoutInfo[]      @relation("CreatorPayoutInfos")
+  brandPayoutInfos       CreatorPayoutInfo[]      @relation("BrandPayoutInfos")
+  connectedPayoutAccount ConnectedPayoutAccount?  @relation("ConnectedPayoutAccount")
+  brandFundingSource     BrandFundingSource?      @relation("BrandFundingSource")
+  payCycleFundings       PayCycleFunding[]        @relation("BrandPayCycleFundings")
+  payoutTransfers        PayoutTransfer[]         @relation("CreatorPayoutTransfers")
 
   // Impersonation ("View as") audit — community leaders only.
   impersonationsAsLeader  ImpersonationSession[] @relation("ImpersonationLeader")
@@ -205,6 +205,14 @@ model User {
   // and rows ABOUT this user as the creator. See lib/alerts/creator-trends.
   brandTrendAlerts   CreatorTrendAlert[] @relation("BrandTrendAlerts")
   creatorTrendAlerts CreatorTrendAlert[] @relation("CreatorTrendAlerts")
+
+  // Creator Marketplace — inquiries received through this creator's listed
+  // public profile, and brand-side shortlists. `savedCreators` are rows where
+  // this user (a BRAND org) shortlisted someone; `savedByBrands` are rows where
+  // this user (a creator) was shortlisted by a brand.
+  creatorInquiries CreatorInquiry[] @relation("CreatorInquiries")
+  savedCreators    SavedCreator[]   @relation("BrandSavedCreators")
+  savedByBrands    SavedCreator[]   @relation("SavedByBrands")
 }
 
 /// Email-code 2FA trusted device.
@@ -302,7 +310,7 @@ model Campaign {
   // cycles only — existing PayCycle rows are never rewritten.
   payCycleAnchorDay     Int?
   payCycleAnchorWeekday Int?
-  payCycleAnchorDays    Int[]   @default([])
+  payCycleAnchorDays    Int[] @default([])
 
   // ─── Auto Feedback (pre-publish brand approval) ───────────────────────────
   // Brand-managed campaigns ONLY. `approvalMode` is the single source of
@@ -381,8 +389,8 @@ model Campaign {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  user                  User                @relation(fields: [userId], references: [id], onDelete: Cascade)
-  brand                 User?               @relation("BrandCampaigns", fields: [brandId], references: [id], onDelete: SetNull)
+  user                  User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  brand                 User?                    @relation("BrandCampaigns", fields: [brandId], references: [id], onDelete: SetNull)
   connectedAccounts     ConnectedAccount[]
   scheduledPosts        ScheduledPost[]
   payments              Payment[]
@@ -872,14 +880,14 @@ model PlatformPost {
   // through any CreatorPaymentOverride at sync time (lib/sync/
   // campaign-pay-snapshot.ts). CREATE-only like the fields above, so a later
   // rate/override edit never reprices an already-synced post.
-  cpmRateSnapshot     Decimal? @db.Decimal(12, 4)
-  cpmViewUnitSnapshot Int      @default(1000)
-  cpmCapViewsSnapshot Int?
-  cpmTiersSnapshot    Json? // [{views: number, ratePerUnit: number}] asc
+  cpmRateSnapshot         Decimal? @db.Decimal(12, 4)
+  cpmViewUnitSnapshot     Int      @default(1000)
+  cpmCapViewsSnapshot     Int?
+  cpmTiersSnapshot        Json? // [{views: number, ratePerUnit: number}] asc
   // ADD | REPLACE — how the CPM lane composes (Campaign.cpmMode semantics).
-  cpmModeSnapshot     String   @default("ADD")
+  cpmModeSnapshot         String   @default("ADD")
   // CPM starting floor at sync time. null/0 = counts from the first view.
-  cpmMinViewsSnapshot Int?
+  cpmMinViewsSnapshot     Int?
 
   // Manual creator override — when non-null, this is the truth for finances.
   // Bypasses all base pay / bonus calc. Money column — Decimal(12,2) (audit P1-8).
@@ -1693,16 +1701,16 @@ model AdminImpersonationSession {
 // ─── Brand Team Members (multi-user brand accounts) ─────────────────────────
 
 model BrandTeamMember {
-  id        String   @id @default(cuid())
-  brandId   String
-  userId    String
-  role      String   @default("MANAGER") // OWNER | MANAGER
-  invitedAt DateTime @default(now())
+  id                   String   @id @default(cuid())
+  brandId              String
+  userId               String
+  role                 String   @default("MANAGER") // OWNER | MANAGER
+  invitedAt            DateTime @default(now())
   /// Per-MEMBERSHIP opt-out for the nightly creator-trend digest email
   /// (worker/creator-trend-alerts.ts) — the same user can opt in on one org
   /// and out on another. The org account's own toggle is
   /// User.emailOnCreatorAlerts. Defaults ON.
-  emailOnCreatorAlerts Boolean @default(true)
+  emailOnCreatorAlerts Boolean  @default(true)
 
   brand User @relation("BrandTeam", fields: [brandId], references: [id], onDelete: Cascade)
   user  User @relation("TeamMemberships", fields: [userId], references: [id], onDelete: Cascade)
@@ -1775,11 +1783,11 @@ model PayCycle {
   paidAt      DateTime?
   createdAt   DateTime       @default(now())
 
-  campaign Campaign        @relation(fields: [campaignId], references: [id], onDelete: Cascade)
-  brand    User            @relation("BrandPayCycles", fields: [brandId], references: [id])
-  entries  PayCycleEntry[]
-  payments Payment[]
-  funding  PayCycleFunding?
+  campaign        Campaign         @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  brand           User             @relation("BrandPayCycles", fields: [brandId], references: [id])
+  entries         PayCycleEntry[]
+  payments        Payment[]
+  funding         PayCycleFunding?
   payoutTransfers PayoutTransfer[]
 
   @@unique([campaignId, periodStart])
@@ -1811,22 +1819,22 @@ model PayCycleEntry {
 }
 
 model ConnectedPayoutAccount {
-  id                         String                       @id @default(cuid())
-  userId                     String                       @unique
-  stripeAccountId            String                       @unique
-  country                    String                       @default("US")
-  payoutsEnabled             Boolean                      @default(false)
-  transfersActive            Boolean                      @default(false)
-  detailsSubmitted           Boolean                      @default(false)
-  disabledReason             String?
-  requirementsCurrentlyDue   String[]                     @default([])
-  requirementsPastDue        String[]                     @default([])
-  externalAccountLast4       String?
-  payoutScheduleJson         Json?
-  status                     ConnectedPayoutAccountStatus @default(NOT_STARTED)
-  lastSyncedEventAt          DateTime?
-  createdAt                  DateTime                     @default(now())
-  updatedAt                  DateTime                     @updatedAt
+  id                       String                       @id @default(cuid())
+  userId                   String                       @unique
+  stripeAccountId          String                       @unique
+  country                  String                       @default("US")
+  payoutsEnabled           Boolean                      @default(false)
+  transfersActive          Boolean                      @default(false)
+  detailsSubmitted         Boolean                      @default(false)
+  disabledReason           String?
+  requirementsCurrentlyDue String[]                     @default([])
+  requirementsPastDue      String[]                     @default([])
+  externalAccountLast4     String?
+  payoutScheduleJson       Json?
+  status                   ConnectedPayoutAccountStatus @default(NOT_STARTED)
+  lastSyncedEventAt        DateTime?
+  createdAt                DateTime                     @default(now())
+  updatedAt                DateTime                     @updatedAt
 
   user User @relation("ConnectedPayoutAccount", fields: [userId], references: [id], onDelete: Cascade)
 
@@ -1835,28 +1843,28 @@ model ConnectedPayoutAccount {
 }
 
 model BrandFundingSource {
-  id                    String                   @id @default(cuid())
-  brandId               String                   @unique
-  stripeCustomerId      String                   @unique
-  stripePaymentMethodId String?                  @unique
-  bankLast4             String?
-  accountHolderType     String?
-  stripeMandateId       String?
-  mandateVersion        String?
-  mandateAcceptedAt     DateTime?
-  mandateAcceptedIp     String?
-  status                BrandFundingSourceStatus @default(PENDING)
+  id                            String                   @id @default(cuid())
+  brandId                       String                   @unique
+  stripeCustomerId              String                   @unique
+  stripePaymentMethodId         String?                  @unique
+  bankLast4                     String?
+  accountHolderType             String?
+  stripeMandateId               String?
+  mandateVersion                String?
+  mandateAcceptedAt             DateTime?
+  mandateAcceptedIp             String?
+  status                        BrandFundingSourceStatus @default(PENDING)
   // Financial Connections balance (pre-cycle funds check). Populated only when
   // STRIPE_FC_BALANCES_ENABLED is on AND the bank was (re)connected with the
   // `balances` permission. Snapshot, not real-time — `balanceAsOf` is the
   // institution's calculation time; `balanceFetchedAt` is when WE last pulled.
   financialConnectionsAccountId String?
-  balanceCents          Int?
-  balanceCurrency       String?
-  balanceAsOf           DateTime?
-  balanceFetchedAt      DateTime?
-  createdAt             DateTime                 @default(now())
-  updatedAt             DateTime                 @updatedAt
+  balanceCents                  Int?
+  balanceCurrency               String?
+  balanceAsOf                   DateTime?
+  balanceFetchedAt              DateTime?
+  createdAt                     DateTime                 @default(now())
+  updatedAt                     DateTime                 @updatedAt
 
   brand User @relation("BrandFundingSource", fields: [brandId], references: [id], onDelete: Cascade)
 
@@ -1867,11 +1875,11 @@ model BrandFundingSource {
 // The scoring/insights are DERIVED (lib/sapient/*) from the stored API payload
 // + the calibration model; calibrationVersion lets a refit re-score history.
 model SapientScan {
-  id      String @id @default(cuid())
-  scanId  String? @unique // Sapient's scan_id; null until the API accepts it
-  userId  String
-  model   String @default("mary") // mary | qualia
-  status  String @default("QUEUED") // QUEUED | RUNNING | COMPLETE | FAILED
+  id     String  @id @default(cuid())
+  scanId String? @unique // Sapient's scan_id; null until the API accepts it
+  userId String
+  model  String  @default("mary") // mary | qualia
+  status String  @default("QUEUED") // QUEUED | RUNNING | COMPLETE | FAILED
 
   // Input provenance.
   source   String // UPLOAD | PLATFORM_POST | PUBLIC_CREATOR_VIDEO | TREND_VIDEO | URL
@@ -1924,8 +1932,8 @@ model PayCycleFunding {
   createdAt             DateTime              @default(now())
   updatedAt             DateTime              @updatedAt
 
-  payCycle PayCycle          @relation(fields: [payCycleId], references: [id], onDelete: Cascade)
-  brand    User              @relation("BrandPayCycleFundings", fields: [brandId], references: [id], onDelete: Cascade)
+  payCycle  PayCycle         @relation(fields: [payCycleId], references: [id], onDelete: Cascade)
+  brand     User             @relation("BrandPayCycleFundings", fields: [brandId], references: [id], onDelete: Cascade)
   transfers PayoutTransfer[]
 
   @@index([brandId])
@@ -1934,22 +1942,22 @@ model PayCycleFunding {
 }
 
 model PayoutTransfer {
-  id                 String               @id @default(cuid())
+  id                String               @id @default(cuid())
   payCycleFundingId String
-  payCycleId         String
-  userId             String
-  amountCents        Int
-  idempotencyKey     String               @unique
-  stripeTransferId   String?              @unique
-  transferStatus     PayoutTransferStatus @default(PENDING)
-  payoutStatus       PayoutBankStatus     @default(UNKNOWN)
-  failureReason      String?              @db.Text
-  createdAt          DateTime             @default(now())
-  updatedAt          DateTime             @updatedAt
+  payCycleId        String
+  userId            String
+  amountCents       Int
+  idempotencyKey    String               @unique
+  stripeTransferId  String?              @unique
+  transferStatus    PayoutTransferStatus @default(PENDING)
+  payoutStatus      PayoutBankStatus     @default(UNKNOWN)
+  failureReason     String?              @db.Text
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
 
-  funding PayCycleFunding @relation(fields: [payCycleFundingId], references: [id], onDelete: Cascade)
-  payCycle PayCycle       @relation(fields: [payCycleId], references: [id], onDelete: Cascade)
-  user     User           @relation("CreatorPayoutTransfers", fields: [userId], references: [id], onDelete: Cascade)
+  funding  PayCycleFunding @relation(fields: [payCycleFundingId], references: [id], onDelete: Cascade)
+  payCycle PayCycle        @relation(fields: [payCycleId], references: [id], onDelete: Cascade)
+  user     User            @relation("CreatorPayoutTransfers", fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([payCycleId, userId])
   @@index([payCycleFundingId])
@@ -2286,7 +2294,7 @@ model Portfolio {
   // crypto.randomBytes — NOT the cuid `id` (the id already appears in the
   // deployed site's keep-live URL, so it cannot double as a capability token
   // for a second surface). Null for portfolios that never opted in.
-  publicId String? @unique
+  publicId              String?  @unique
   // `liveExamplesEnabled`: when true, the Example-UGC section is fed by the
   // creator's connected Instagram/TikTok accounts — the worker snapshots the
   // current top-viewed videos into the brief at build time AND the deployed
@@ -2307,12 +2315,29 @@ model Portfolio {
   userId String?
   user   User?   @relation("UserPortfolios", fields: [userId], references: [id], onDelete: SetNull)
 
+  // ─── Creator Marketplace listing (opt-in public directory) ─────────────────
+  // `marketplaceListed`: creator-controlled opt-in. When true (and the
+  // portfolio is claimed + not DELETED) the profile appears in the PUBLIC
+  // discovery directory and at /creators/[slug]. Defaults false — every
+  // existing portfolio stays unlisted until the creator explicitly opts in.
+  // A partial UNIQUE index (see migration) enforces at most ONE listed
+  // portfolio per claimed creator.
+  marketplaceListed Boolean  @default(false)
+  // Free-form discovery tags (lower-cased niches) used by the directory's tag
+  // filter. A GIN index (see migration) backs the contains query.
+  marketplaceTags   String[] @default([])
+  // Short one-line pitch shown on the directory card + profile hero. Distinct
+  // from formData.tagline so the marketplace headline can be tuned without
+  // re-running generation; backfilled from tagline on opt-in.
+  headline          String?  @db.VarChar(160)
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   assets     PortfolioAsset[]
   magicLinks PortfolioMagicLink[]
   jobs       PortfolioJob[]
+  inquiries  CreatorInquiry[]
 
   @@index([status])
   @@index([email])
@@ -2320,6 +2345,7 @@ model Portfolio {
   @@index([purgeAfter])
   @@index([status, trialEndsAt])
   @@index([userId])
+  @@index([marketplaceListed])
 }
 
 enum PortfolioAssetKind {
@@ -2508,6 +2534,70 @@ model PortfolioJobLog {
   @@index([portfolioJobId])
   @@index([timestamp])
   @@index([portfolioJobId, timestamp])
+}
+
+// ─── Creator Marketplace ─────────────────────────────────────────────────────
+
+/// Lifecycle of an inbound inquiry from the public profile contact form.
+/// NEW on arrival; the creator moves it to READ/ARCHIVED from their inbox.
+/// SPAM is set when honeypot/abuse heuristics flag it (still persisted so the
+/// creator can review, never auto-deleted on the request path).
+enum CreatorInquiryStatus {
+  NEW
+  READ
+  ARCHIVED
+  SPAM
+}
+
+/// An inbound message sent to a creator through their LISTED public profile's
+/// contact form (`POST /api/marketplace/creators/[slug]/inquiries`). Logged-out
+/// visitors can send these — the only public write surface of the marketplace —
+/// so the route is rate-limited, honeypot-guarded, and stores an HMAC of the
+/// submitter IP (never the raw IP) for abuse throttling. The creator reads them
+/// in their in-app inbox (`GET /api/creator/inquiries`).
+model CreatorInquiry {
+  id          String    @id @default(cuid())
+  /// The creator who received this — the listed portfolio's claimed owner.
+  creatorId   String
+  creator     User      @relation("CreatorInquiries", fields: [creatorId], references: [id], onDelete: Cascade)
+  /// The portfolio the inquiry was sent through (the public profile surface).
+  portfolioId String
+  portfolio   Portfolio @relation(fields: [portfolioId], references: [id], onDelete: Cascade)
+
+  fromName  String  @db.VarChar(120)
+  fromEmail String  @db.VarChar(254)
+  /// Optional brand/company the sender represents.
+  fromBrand String? @db.VarChar(160)
+  message   String  @db.Text
+
+  status       CreatorInquiryStatus @default(NEW)
+  /// HMAC-SHA256 of the submitter IP (never the raw IP) — abuse throttling +
+  /// dedup only, never displayed to the creator.
+  sourceIpHash String?              @db.VarChar(64)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([creatorId, status, createdAt])
+  @@index([portfolioId])
+}
+
+/// A brand's shortlist entry — a creator a BRAND org saved from the marketplace
+/// directory for later (invite to a campaign, revisit their profile). One row
+/// per (brand, creator); the unique constraint makes the save idempotent.
+model SavedCreator {
+  id        String   @id @default(cuid())
+  /// The brand org (User with role=BRAND, orgType=BRAND) that shortlisted.
+  brandId   String
+  brand     User     @relation("BrandSavedCreators", fields: [brandId], references: [id], onDelete: Cascade)
+  /// The creator (User) who was shortlisted.
+  creatorId String
+  creator   User     @relation("SavedByBrands", fields: [creatorId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([brandId, creatorId])
+  @@index([brandId, createdAt])
+  @@index([creatorId])
 }
 
 /**
@@ -2741,11 +2831,11 @@ model CreatorTrendAlert {
   brandId   String
   creatorId String
 
-  alertType String                   // see lib/alerts/creator-trends/catalog.ts
-  severity  String @default("WARN")  // "WIN" | "INFO" | "WARN"
+  alertType String // see lib/alerts/creator-trends/catalog.ts
+  severity  String @default("WARN") // "WIN" | "INFO" | "WARN"
   title     String
   message   String @db.Text
-  context   Json?                    // snapshot: { recentViews, priorViews, deltaPct, ... }
+  context   Json? // snapshot: { recentViews, priorViews, deltaPct, ... }
   period    String @default("7d")
 
   readAt          DateTime?
