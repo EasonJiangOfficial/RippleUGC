@@ -102,9 +102,9 @@ function scoreBand(v: number | null): { word: string; color: string } {
 
 /** Plain-language meaning + the lever to pull, per headline metric. */
 const METRIC_COPY: Record<string, { strong: string; weak: string }> = {
-  Engagement: {
-    strong: "Your hook + pacing hold attention.",
-    weak: "Attention slips — tighten the first 3s and cut the dead spots flagged below.",
+  "Hook & Hold": {
+    strong: "Strong hook that holds attention — the attention shape that tends to travel.",
+    weak: "The hook or hold is soft — sharpen the first 3s and keep attention from flat-lining. This is the signal that actually tracks reach (unlike the lens averages).",
   },
   "Buy intent": {
     strong: "Viewers want what you're showing.",
@@ -305,7 +305,7 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
           <Brain3D activations={brainAct} height={300} />
         </div>
         <div className="grid grid-cols-2 content-start gap-3">
-          <Readout label="Engagement" value={scan.engagementScore} />
+          <Readout label="Hook & Hold" value={scan.engagementScore} />
           <Readout label="Buy intent" value={scan.buyIntentScore} />
           <Readout label="Persuasion" value={scan.persuasionScore} />
           <Readout label="Overall" value={scan.overallScore} suffix={scan.grade ? ` · ${scan.grade}` : ""} />

@@ -89,8 +89,14 @@ export function predictViewOutlook(
 // responds vs Sapient's corpus. `pct_<lens>` is the mean benchmark percentile.
 
 export interface BrainScores {
-  /** Attention percentile, blended toward emotional pull (descriptive). */
-  engagement: number;
+  /**
+   * "Hook & Hold" — how strongly the video hooks then HOLDS attention. Unlike
+   * the old lens-average "engagement" (0.7·attention + 0.3·emotion), which had
+   * ~zero correlation with actual views (backtest rho 0.015), this is built from
+   * the temporal attention-SHAPE features that DO correlate with reach, so a
+   * hooky/dynamic video scores high. See hookHoldScore() below.
+   */
+  hookHold: number;
   /** Purchase-intent benchmark percentile (descriptive). */
   buyIntent: number;
   /**
@@ -108,21 +114,58 @@ function pct(features: SapientFeatures, lens: string): number {
 }
 
 /**
- * Descriptive brain-response readouts (benchmark percentiles, 0–100). NONE are
- * performance predictions — lens averages carried ~no view signal in the
- * backtest (|rho| < 0.10). The ONLY performance claim is the view outlook tier.
+ * Hook & Hold v1 — fitted on the 203-scan backtest (scripts/sapient-hookhold.ts).
+ * Holdout/5-fold-CV Spearman rho ~0.18–0.20 vs actual view multiple, vs 0.015
+ * for the old lens-average engagement — a ~12× lift, and the most-viral band
+ * (>10× the creator's median) averages ~63/100 here vs ~42–46 for the rest.
+ *
+ * Built ONLY from temporal attention-shape features with a STABLE positive
+ * view-signal in-sample: a strong hook, dynamic (volatile) attention, low
+ * post-hook decay, no over-lifted ending. Standardized with the backtest mu/sd,
+ * combined, then mapped to a 0–100 percentile via the backtest's normal fit.
+ * Constants are calibration DATA — refit as production scans accumulate.
+ */
+const HOOK_HOLD = {
+  mu: { hook_attention: 54.4729, att_volatility: 1.7659, hook_decay: -0.1862, ending_lift: -2.1069 },
+  sd: { hook_attention: 5.6898, att_volatility: 2.2233, hook_decay: 0.6302, ending_lift: 3.4235 },
+  rawSd: 2.5206,
+} as const;
+
+/** Standard normal CDF via the Abramowitz–Stegun erf approximation → 0..1. */
+function normCdf(z: number): number {
+  const x = z / Math.SQRT2;
+  const t = 1 / (1 + 0.3275911 * Math.abs(x));
+  const y =
+    1 -
+    (((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) *
+      t *
+      Math.exp(-x * x));
+  return 0.5 * (1 + (x >= 0 ? y : -y));
+}
+
+function hookHoldScore(f: SapientFeatures): number {
+  const z = (k: keyof typeof HOOK_HOLD.mu): number => {
+    const v = f[k];
+    const x = typeof v === "number" && Number.isFinite(v) ? v : HOOK_HOLD.mu[k];
+    return (x - HOOK_HOLD.mu[k]) / HOOK_HOLD.sd[k];
+  };
+  const raw =
+    z("hook_attention") + z("att_volatility") - 0.6 * z("hook_decay") - 0.5 * z("ending_lift");
+  return Math.round(clamp(100 * normCdf(raw / HOOK_HOLD.rawSd), 0, 100));
+}
+
+/**
+ * Brain-response readouts (0–100). `hookHold` is a reach-correlated attention
+ * score (see above); `buyIntent` + `persuasion` are descriptive benchmark
+ * percentiles (no view-prediction claim — the view outlook tier is the only
+ * performance claim).
  */
 export function brainScores(features: SapientFeatures): BrainScores {
-  const attention = pct(features, "attention");
-  const emotion = pct(features, "emotion");
   const purchase = pct(features, "purchase_intent");
   const manipulation = pct(features, "manipulation");
 
-  // Engagement: attention-led, lifted by emotional pull (70/30).
-  const engagement = clamp(0.7 * attention + 0.3 * emotion, 0, 100);
-
   return {
-    engagement: Math.round(engagement),
+    hookHold: hookHoldScore(features),
     buyIntent: Math.round(purchase),
     persuasion: Math.round(manipulation),
   };
