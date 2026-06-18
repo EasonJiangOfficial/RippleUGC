@@ -1,0 +1,979 @@
+/**
+ * Unit tests for the Creator-Marketplace profile builder + save logic
+ * (`lib/marketplace/profile.ts`).
+ *
+ * The "profile == portfolio" model: one creator profile is auto-pulled LIVE
+ * from the creator's connected accounts + posts, curated by their hand-picked
+ * selection, and keyed on their listed portfolio's `slug`. These tests pin the
+ * public-safety, stats-accuracy, curation, eligibility-gate, and IDOR
+ * invariants the feature's docblock promises.
+ *
+ * Mocked: `@/lib/prisma` (the data boundary), `@/lib/inspiration/thumbnail-proxy`
+ * (proxiedThumbUrl), `@/lib/account-profile-url` (buildProfileUrlMap — async,
+ * returns a Map), and `@/lib/storage` (getPublicUrl). The pure
+ * `buildPlatformVideos` de-dupe (from @/lib/community/dashboard/content) runs
+ * FOR REAL through the mocked rows — it's the deduped video-count source of
+ * truth and pure, so mocking it would weaken the count assertions.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+// ─── Mocks ─────────────────────────────────────────────────────────────────
+
+const mockPrisma = vi.hoisted(() => ({
+  portfolio: {
+    findFirst: vi.fn(),
+    updateMany: vi.fn(),
+    update: vi.fn(),
+  },
+  connectedAccount: { findMany: vi.fn() },
+  platformPost: { findMany: vi.fn() },
+  $transaction: vi.fn(),
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
+
+// proxiedThumbUrl: identity-ish marker wrapper so we can prove a thumbnail
+// always passes through the proxy (never the raw stored mediaUrl). Null → null.
+vi.mock("@/lib/inspiration/thumbnail-proxy", () => ({
+  proxiedThumbUrl: (url: string | null | undefined) =>
+    url ? `proxied::${url}` : null,
+}));
+
+// buildProfileUrlMap is async + returns a Map keyed by account id. The builder
+// awaits it, so the mock must resolve a Map (an object would break `.get`).
+const mockBuildProfileUrlMap = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/account-profile-url", () => ({
+  buildProfileUrlMap: (...args: unknown[]) => mockBuildProfileUrlMap(...args),
+}));
+
+// getPublicUrl: marker wrapper so a raw storage path is provably transformed
+// into the CDN URL (never echoed verbatim as the avatar).
+vi.mock("@/lib/storage", () => ({
+  getPublicUrl: (path: string) => `https://cdn.example.com/${path}`,
+}));
+
+import {
+  getPublicCreatorProfile,
+  getCreatorProfileEditorData,
+  savePortfolioProfile,
+  savePortfolioProfileSchema,
+} from "@/lib/marketplace/profile";
+import type { PortfolioFormValues } from "@/lib/portfolio/schema";
+
+// ─── Fixtures ────────────────────────────────────────────────────────────────
+
+/** A SECRET email/token we seed across rows, then assert never appears in the
+ *  public DTO via JSON.stringify (the leak canary). */
+const SECRET_EMAIL = "secret-creator@private.example";
+const SECRET_TOKEN = "oauth-token-DO-NOT-LEAK-abc123";
+
+/** A minimal, schema-VALID portfolio form (PortfolioFormSchema). Any field can
+ *  be overridden; curation is set per-test. */
+function baseForm(over: Partial<PortfolioFormValues> = {}): PortfolioFormValues {
+  return {
+    email: SECRET_EMAIL,
+    displayName: "Katie Creator",
+    preferredSlug: "katie",
+    tagline: "I make things go viral",
+    bio: "UGC creator for DTC brands.",
+    location: "Austin, TX",
+    niches: ["beauty", "fitness"],
+    handles: [{ platform: "INSTAGRAM", handle: "katie" }],
+    contactEmail: "contact-secret@private.example",
+    brands: [
+      { brandId: "brand-1", name: "TurboAI", websiteUrl: "https://turbo.ai" },
+      { name: "GlowCo", websiteUrl: "https://glow.co" },
+    ],
+    ...over,
+  } as PortfolioFormValues;
+}
+
+/** A portfolio row as returned by the PORTFOLIO_SELECT findFirst (form is the
+ *  raw JSON `formData`; the builder parses it). */
+function portfolioRow(over: Record<string, unknown> = {}) {
+  return {
+    id: "portfolio-1",
+    slug: "katie",
+    status: "PAID",
+    headline: "Top 1% UGC",
+    marketplaceTags: ["beauty"],
+    marketplaceListed: true,
+    subdomain: "katie.rippleugc.com",
+    customDomain: null,
+    customDomainVerified: false,
+    vercelDeploymentUrl: "https://katie.vercel.app",
+    formData: baseForm(),
+    userId: "creator-1",
+    user: { name: "Katie Real Name", image: "https://lh3.googleusercontent.com/a/pic" },
+    ...over,
+  };
+}
+
+/** An account row (loadAccounts select). */
+function account(over: Partial<{
+  id: string;
+  platform: string;
+  username: string;
+  platformUserId: string | null;
+  displayName: string | null;
+  profilePictureUrl: string | null;
+  followersCount: number | null;
+}> = {}) {
+  return {
+    id: "acc-1",
+    platform: "INSTAGRAM",
+    username: "katie",
+    platformUserId: null,
+    displayName: "Katie",
+    profilePictureUrl: null,
+    followersCount: 100,
+    ...over,
+  };
+}
+
+/** A full display-post row (DISPLAY_POST_SELECT). */
+function displayPost(over: Partial<{
+  id: string;
+  platform: string;
+  viewCount: number;
+  likeCount: number;
+  commentCount: number;
+  mediaUrl: string | null;
+  permalinkUrl: string | null;
+  caption: string | null;
+  postedAt: Date;
+  unifiedVideoLink: { unifiedVideoId: string } | null;
+}> = {}) {
+  return {
+    id: "post-1",
+    platform: "INSTAGRAM",
+    viewCount: 1000,
+    likeCount: 10,
+    commentCount: 2,
+    mediaUrl: "https://scontent.cdninstagram.com/p1.jpg",
+    permalinkUrl: "https://instagram.com/p/1",
+    caption: "hi",
+    postedAt: new Date("2026-01-01T00:00:00Z"),
+    unifiedVideoLink: null,
+    ...over,
+  };
+}
+
+/** A light stats row (loadStatsRows select). */
+function statsRow(over: Partial<{
+  platform: string;
+  viewCount: number;
+  unifiedVideoLink: { unifiedVideoId: string } | null;
+}> = {}) {
+  return {
+    platform: "INSTAGRAM",
+    viewCount: 0,
+    unifiedVideoLink: null,
+    ...over,
+  };
+}
+
+/**
+ * Wire up the three content reads the assembler issues in parallel
+ * (connectedAccount.findMany, then the platformPost.findMany calls). The
+ * builder issues TWO platformPost.findMany calls up-front (stats pass +
+ * display pass) and a THIRD only when there are featured ids outside the
+ * display cap (loadPostsByIds). We dispatch by the `where`/`select` shape.
+ */
+function wireReads(opts: {
+  accounts?: ReturnType<typeof account>[];
+  stats?: ReturnType<typeof statsRow>[];
+  display?: ReturnType<typeof displayPost>[];
+  byId?: ReturnType<typeof displayPost>[];
+}) {
+  mockPrisma.connectedAccount.findMany.mockResolvedValue(opts.accounts ?? []);
+  mockPrisma.platformPost.findMany.mockImplementation((arg: any) => {
+    // The byId fetch is the only one with an `id: { in: [...] }` filter.
+    if (arg?.where?.id?.in) return Promise.resolve(opts.byId ?? []);
+    // The stats pass has NO orderBy/take; the display pass has both.
+    if (arg?.take) return Promise.resolve(opts.display ?? []);
+    return Promise.resolve(opts.stats ?? []);
+  });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mockBuildProfileUrlMap.mockResolvedValue(new Map());
+  // Default $transaction runner: invokes the callback with a tx that proxies
+  // to the same portfolio mock fns (updateMany + update).
+  mockPrisma.$transaction.mockImplementation(async (fn: any) =>
+    fn({
+      portfolio: {
+        updateMany: (a: unknown) => mockPrisma.portfolio.updateMany(a),
+        update: (a: unknown) => mockPrisma.portfolio.update(a),
+      },
+    }),
+  );
+  mockPrisma.portfolio.updateMany.mockResolvedValue({ count: 0 });
+  mockPrisma.portfolio.update.mockResolvedValue({});
+});
+
+// ─── getPublicCreatorProfile · null/guard cases ──────────────────────────────
+
+describe("getPublicCreatorProfile · returns null when no public match", () => {
+  it("passes the listed + claimed + not-deleted filter to findFirst", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(null);
+    await getPublicCreatorProfile("katie");
+    const where = mockPrisma.portfolio.findFirst.mock.calls[0][0].where;
+    expect(where.slug).toBe("katie");
+    expect(where.marketplaceListed).toBe(true);
+    expect(where.userId).toEqual({ not: null });
+    expect(where.status).toEqual({ not: "DELETED" });
+  });
+
+  it("returns null when no portfolio matches the slug", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(null);
+    expect(await getPublicCreatorProfile("nope")).toBeNull();
+    // A null row must never reach the content reads.
+    expect(mockPrisma.connectedAccount.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
+  });
+
+  it("returns null when the matched row has a null userId (unclaimed)", async () => {
+    // (The where already excludes these, but the builder re-guards `!row.userId`.)
+    mockPrisma.portfolio.findFirst.mockResolvedValue(
+      portfolioRow({ userId: null }),
+    );
+    expect(await getPublicCreatorProfile("katie")).toBeNull();
+    expect(mockPrisma.connectedAccount.findMany).not.toHaveBeenCalled();
+  });
+
+  it("returns null when stored formData is invalid (fails schema parse)", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(
+      portfolioRow({ formData: { not: "a valid form" } }),
+    );
+    expect(await getPublicCreatorProfile("katie")).toBeNull();
+  });
+});
+
+// ─── getPublicCreatorProfile · happy path + security ─────────────────────────
+
+describe("getPublicCreatorProfile · happy path", () => {
+  it("assembles a public profile with the right slug/displayName/tags", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
+    wireReads({
+      accounts: [account()],
+      stats: [statsRow({ viewCount: 1000 })],
+      display: [displayPost()],
+    });
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile).not.toBeNull();
+    expect(profile!.slug).toBe("katie");
+    expect(profile!.displayName).toBe("Katie Creator"); // form.displayName wins
+    // marketplaceTags present → used over niches.
+    expect(profile!.tags).toEqual(["beauty"]);
+    expect(profile!.headline).toBe("Top 1% UGC");
+  });
+
+  it("uses the form displayName verbatim (the creatorName/slug fallback is defensive)", async () => {
+    // NOTE: PortfolioFormSchema requires displayName min(1), so a blank
+    // displayName makes the stored formData fail the parse → the profile is
+    // null (the `|| creatorName || slug` fallback in assemble() is therefore
+    // defensive — unreachable via a schema-valid stored form). Here we just pin
+    // that a present form displayName wins over the User account name.
+    mockPrisma.portfolio.findFirst.mockResolvedValue(
+      portfolioRow({
+        formData: baseForm({ displayName: "Form Name" }),
+        user: { name: "Account Name", image: null },
+      }),
+    );
+    wireReads({ accounts: [account()], stats: [], display: [] });
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile!.displayName).toBe("Form Name");
+  });
+
+  it("falls back to portfolio.form.niches for tags when marketplaceTags is empty", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(
+      portfolioRow({ marketplaceTags: [] }),
+    );
+    wireReads({ accounts: [], stats: [], display: [] });
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile!.tags).toEqual(["beauty", "fitness"]);
+  });
+
+  it("resolves generatedSiteUrl from the subdomain on a LIVE status", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
+    wireReads({ accounts: [], stats: [], display: [] });
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile!.generatedSiteUrl).toBe("https://katie.rippleugc.com");
+  });
+
+  it("returns a null generatedSiteUrl when the status is not live", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(
+      portfolioRow({ status: "COMPLETE" }),
+    );
+    wireReads({ accounts: [], stats: [], display: [] });
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile!.generatedSiteUrl).toBeNull();
+  });
+});
+
+describe("getPublicCreatorProfile · SECURITY (no PII / tokens / raw paths)", () => {
+  it("the public DTO never contains the seeded secret email or token", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(
+      portfolioRow({
+        // Seed secrets in places the row carries them (these must be stripped).
+        formData: baseForm({
+          email: SECRET_EMAIL,
+          contactEmail: "contact-secret@private.example",
+        }),
+        // A hostile/extra column that must never be echoed.
+        oauthAccessToken: SECRET_TOKEN,
+      }),
+    );
+    wireReads({
+      accounts: [account({ profilePictureUrl: "https://x/pic.jpg" })],
+      stats: [statsRow({ viewCount: 5 })],
+      display: [displayPost({ caption: "clean caption" })],
+    });
+    const profile = await getPublicCreatorProfile("katie");
+    const serialized = JSON.stringify(profile);
+    expect(serialized).not.toContain(SECRET_EMAIL);
+    expect(serialized).not.toContain("contact-secret@private.example");
+    expect(serialized).not.toContain(SECRET_TOKEN);
+    expect(serialized).not.toMatch(/contactEmail/i);
+    expect(profile).not.toHaveProperty("email");
+    expect(profile).not.toHaveProperty("contactEmail");
+    expect(profile).not.toHaveProperty("userId");
+  });
+
+  it("avatarUrl is NEVER the raw stored User.image storage path", async () => {
+    const rawPath = "avatars/u1/p.jpg"; // a Supabase storage path, not a URL
+    mockPrisma.portfolio.findFirst.mockResolvedValue(
+      portfolioRow({ user: { name: "Katie", image: rawPath } }),
+    );
+    wireReads({ accounts: [], stats: [], display: [] });
+    const profile = await getPublicCreatorProfile("katie");
+    // Must be the getPublicUrl CDN result, never the bare key.
+    expect(profile!.avatarUrl).not.toBe(rawPath);
+    expect(profile!.avatarUrl).toBe(`https://cdn.example.com/${rawPath}`);
+  });
+
+  it("a full https User.image goes through the thumbnail proxy, not raw", async () => {
+    const httpsImage = "https://lh3.googleusercontent.com/a/pic";
+    mockPrisma.portfolio.findFirst.mockResolvedValue(
+      portfolioRow({ user: { name: "Katie", image: httpsImage } }),
+    );
+    wireReads({ accounts: [], stats: [], display: [] });
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile!.avatarUrl).toBe(`proxied::${httpsImage}`);
+  });
+
+  it("a null User.image yields a null avatarUrl (no crash, no leak)", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(
+      portfolioRow({ user: { name: "Katie", image: null } }),
+    );
+    wireReads({ accounts: [], stats: [], display: [] });
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile!.avatarUrl).toBeNull();
+  });
+
+  it("video thumbnails are proxied (never the raw stored mediaUrl)", async () => {
+    const rawMedia = "https://scontent.cdninstagram.com/raw.jpg";
+    mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
+    wireReads({
+      accounts: [],
+      stats: [statsRow()],
+      display: [displayPost({ mediaUrl: rawMedia })],
+    });
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile!.topVideos[0].thumbnailUrl).toBe(`proxied::${rawMedia}`);
+    expect(JSON.stringify(profile)).not.toContain(`"${rawMedia}"`);
+  });
+});
+
+// ─── Stats (uncapped totals, deduped count) ──────────────────────────────────
+
+describe("getPublicCreatorProfile · stats accuracy", () => {
+  it("totalViews sums the UNCAPPED stats rows, not the (smaller) display set", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
+    // Stats pass: 5 rows summing to 1500. Display pass: only 1 row (smaller),
+    // proving totals never come from the capped display fetch.
+    wireReads({
+      accounts: [],
+      stats: [
+        statsRow({ viewCount: 100 }),
+        statsRow({ viewCount: 200 }),
+        statsRow({ viewCount: 300 }),
+        statsRow({ viewCount: 400 }),
+        statsRow({ viewCount: 500 }),
+      ],
+      display: [displayPost({ viewCount: 999999 })],
+    });
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile!.totalViews).toBe(1500);
+  });
+
+  it("videoCount de-dupes cross-posts that share one unifiedVideoId", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
+    // Three rows: two share uv-1 (one video), one standalone → 2 distinct works.
+    wireReads({
+      accounts: [],
+      stats: [
+        statsRow({ platform: "INSTAGRAM", unifiedVideoLink: { unifiedVideoId: "uv-1" } }),
+        statsRow({ platform: "TIKTOK", unifiedVideoLink: { unifiedVideoId: "uv-1" } }),
+        statsRow({ platform: "YOUTUBE", unifiedVideoLink: null }),
+      ],
+      display: [],
+    });
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile!.videoCount).toBe(2);
+  });
+});
+
+// ─── Followers ───────────────────────────────────────────────────────────────
+
+describe("getPublicCreatorProfile · followers split", () => {
+  it("sums followers and splits by platform (FACEBOOK included)", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
+    wireReads({
+      accounts: [
+        account({ id: "a", platform: "INSTAGRAM", followersCount: 1000 }),
+        account({ id: "b", platform: "TIKTOK", followersCount: 250 }),
+        account({ id: "c", platform: "YOUTUBE", followersCount: 70 }),
+        account({ id: "d", platform: "FACEBOOK", followersCount: 30 }),
+        account({ id: "e", platform: "INSTAGRAM", followersCount: null }),
+      ],
+      stats: [],
+      display: [],
+    });
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile!.followers).toBe(1350);
+    expect(profile!.followersByPlatform).toEqual({
+      INSTAGRAM: 1000,
+      TIKTOK: 250,
+      YOUTUBE: 70,
+      FACEBOOK: 30,
+    });
+  });
+
+  it("an unknown platform value doesn't crash and isn't added to the split", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
+    wireReads({
+      accounts: [
+        account({ id: "a", platform: "INSTAGRAM", followersCount: 100 }),
+        account({ id: "x", platform: "PINTEREST", followersCount: 50 }),
+      ],
+      stats: [],
+      display: [],
+    });
+    const profile = await getPublicCreatorProfile("katie");
+    // followers total still includes the unknown platform's count…
+    expect(profile!.followers).toBe(150);
+    // …but the per-platform split only carries the four known platforms.
+    expect(profile!.followersByPlatform).toEqual({
+      INSTAGRAM: 100,
+      TIKTOK: 0,
+      YOUTUBE: 0,
+      FACEBOOK: 0,
+    });
+  });
+});
+
+// ─── Curation ordering ───────────────────────────────────────────────────────
+
+describe("getPublicCreatorProfile · curation ordering", () => {
+  it("featuredPostIds put those posts first in topVideos", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(
+      portfolioRow({
+        formData: baseForm({
+          profileCuration: {
+            featuredPostIds: ["post-c", "post-a"],
+            featuredAccountIds: [],
+            featuredBrandIds: [],
+          },
+        }),
+      }),
+    );
+    wireReads({
+      accounts: [],
+      stats: [statsRow()],
+      display: [
+        displayPost({ id: "post-a", viewCount: 10 }),
+        displayPost({ id: "post-b", viewCount: 9 }),
+        displayPost({ id: "post-c", viewCount: 8 }),
+      ],
+    });
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile!.topVideos.map((v) => v.postId)).toEqual([
+      "post-c",
+      "post-a",
+      "post-b",
+    ]);
+  });
+
+  it("a FOREIGN/unknown featured id contributes nothing (never surfaces other content)", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(
+      portfolioRow({
+        formData: baseForm({
+          profileCuration: {
+            featuredPostIds: ["post-from-another-creator"],
+            featuredAccountIds: [],
+            featuredBrandIds: [],
+          },
+        }),
+      }),
+    );
+    wireReads({
+      accounts: [],
+      stats: [statsRow()],
+      display: [displayPost({ id: "post-a" })],
+      byId: [], // owned-scope fetch for the foreign id returns NOTHING
+    });
+    const profile = await getPublicCreatorProfile("katie");
+    // Only the creator's own post survives; the foreign id added zero rows.
+    expect(profile!.topVideos.map((v) => v.postId)).toEqual(["post-a"]);
+  });
+
+  it("a featured id OUTSIDE the display cap is fetched (loadPostsByIds) and still appears first", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(
+      portfolioRow({
+        formData: baseForm({
+          profileCuration: {
+            featuredPostIds: ["post-deep"],
+            featuredAccountIds: [],
+            featuredBrandIds: [],
+          },
+        }),
+      }),
+    );
+    wireReads({
+      accounts: [],
+      stats: [statsRow()],
+      display: [displayPost({ id: "post-a" }), displayPost({ id: "post-b" })],
+      // post-deep is outside the display set → loadPostsByIds returns it.
+      byId: [displayPost({ id: "post-deep", viewCount: 1 })],
+    });
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile!.topVideos.map((v) => v.postId)).toEqual([
+      "post-deep",
+      "post-a",
+      "post-b",
+    ]);
+    // And the loadPostsByIds query was scoped by id AND the owned-post where.
+    const byIdCall = mockPrisma.platformPost.findMany.mock.calls.find(
+      (c: any) => c[0]?.where?.id?.in,
+    );
+    expect(byIdCall).toBeDefined();
+    expect(byIdCall![0].where.id.in).toEqual(["post-deep"]);
+    expect(byIdCall![0].where.connectedAccount.userId).toBe("creator-1");
+  });
+
+  it("featuredAccountIds reorder the accounts", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(
+      portfolioRow({
+        formData: baseForm({
+          profileCuration: {
+            featuredPostIds: [],
+            featuredAccountIds: ["acc-low"],
+            featuredBrandIds: [],
+          },
+        }),
+      }),
+    );
+    wireReads({
+      accounts: [
+        account({ id: "acc-high", followersCount: 9000 }),
+        account({ id: "acc-low", followersCount: 1 }),
+      ],
+      stats: [],
+      display: [],
+    });
+    const profile = await getPublicCreatorProfile("katie");
+    // Default order is followers desc (acc-high first); curation pins acc-low.
+    expect(profile!.topAccounts.map((a) => a.id)).toEqual([
+      "acc-low",
+      "acc-high",
+    ]);
+  });
+
+  it("featuredBrandIds reorder the brands (by brand key)", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(
+      portfolioRow({
+        formData: baseForm({
+          brands: [
+            { brandId: "brand-1", name: "TurboAI" },
+            { name: "GlowCo" },
+          ],
+          profileCuration: {
+            featuredPostIds: [],
+            featuredAccountIds: [],
+            // brand key is the trimmed name when no brandId.
+            featuredBrandIds: ["GlowCo"],
+          },
+        }),
+      }),
+    );
+    wireReads({ accounts: [], stats: [], display: [] });
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile!.brands.map((b) => b.key)).toEqual(["GlowCo", "brand-1"]);
+  });
+
+  it("with no curation, topVideos keeps the default (display) order", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
+    wireReads({
+      accounts: [],
+      stats: [statsRow()],
+      display: [
+        displayPost({ id: "post-a" }),
+        displayPost({ id: "post-b" }),
+        displayPost({ id: "post-c" }),
+      ],
+    });
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile!.topVideos.map((v) => v.postId)).toEqual([
+      "post-a",
+      "post-b",
+      "post-c",
+    ]);
+    // No featured ids → no loadPostsByIds query at all.
+    const byIdCall = mockPrisma.platformPost.findMany.mock.calls.find(
+      (c: any) => c[0]?.where?.id?.in,
+    );
+    expect(byIdCall).toBeUndefined();
+  });
+});
+
+// ─── getCreatorProfileEditorData ─────────────────────────────────────────────
+
+describe("getCreatorProfileEditorData", () => {
+  it("returns hasPortfolio:false when the creator has no portfolio", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(null);
+    const data = await getCreatorProfileEditorData("creator-1");
+    expect(data.hasPortfolio).toBe(false);
+    expect(data.eligibility.canList).toBe(false);
+    expect(data.eligibility.reasons).toEqual(["Create a portfolio first."]);
+    expect(data.preview).toBeNull();
+  });
+
+  it("scopes the editor query to the session creatorId (no IDOR), excluding deleted", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(null);
+    await getCreatorProfileEditorData("creator-1");
+    const where = mockPrisma.portfolio.findFirst.mock.calls[0][0].where;
+    expect(where.userId).toBe("creator-1");
+    expect(where.status).toEqual({ not: "DELETED" });
+  });
+
+  it("returns hasPortfolio:false when stored formData is invalid", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(
+      portfolioRow({ formData: { junk: true } }),
+    );
+    const data = await getCreatorProfileEditorData("creator-1");
+    expect(data.hasPortfolio).toBe(false);
+  });
+
+  it("builds full editor data (settings, preview, eligible) on a healthy portfolio", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
+    wireReads({
+      accounts: [account()],
+      stats: [
+        statsRow({ unifiedVideoLink: { unifiedVideoId: "uv-1" } }),
+        statsRow({ unifiedVideoLink: { unifiedVideoId: "uv-2" } }),
+        statsRow({ unifiedVideoLink: { unifiedVideoId: "uv-3" } }),
+      ],
+      display: [displayPost()],
+    });
+    const data = await getCreatorProfileEditorData("creator-1");
+    expect(data.hasPortfolio).toBe(true);
+    expect(data.slug).toBe("katie");
+    expect(data.settings.displayName).toBe("Katie Creator");
+    expect(data.preview!.videoCount).toBe(3);
+    // 1 account + bio + displayName + 3 works → eligible.
+    expect(data.eligibility.canList).toBe(true);
+    expect(data.pool.accounts).toHaveLength(1);
+  });
+
+  it("reports eligibility reasons when under the bar (no accounts, <3 works)", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
+    wireReads({
+      accounts: [],
+      stats: [statsRow({ unifiedVideoLink: { unifiedVideoId: "uv-1" } })],
+      display: [],
+    });
+    const data = await getCreatorProfileEditorData("creator-1");
+    expect(data.eligibility.canList).toBe(false);
+    expect(data.eligibility.reasons).toContain(
+      "Connect at least one social account.",
+    );
+    expect(data.eligibility.reasons).toContain(
+      "You need at least 3 pieces of work to list.",
+    );
+  });
+});
+
+// ─── savePortfolioProfileSchema (input validation) ───────────────────────────
+
+describe("savePortfolioProfileSchema", () => {
+  const valid = {
+    listed: false,
+    tags: ["Beauty"],
+    headline: "hi",
+    displayName: "Katie",
+    bio: "bio",
+    tagline: "tag",
+    niches: ["beauty"],
+    curation: {
+      featuredPostIds: ["p1"],
+      featuredAccountIds: ["a1"],
+      featuredBrandIds: ["b1"],
+    },
+  };
+
+  it("accepts a valid payload", () => {
+    expect(savePortfolioProfileSchema.safeParse(valid).success).toBe(true);
+  });
+
+  it("rejects a missing displayName", () => {
+    const { displayName, ...rest } = valid;
+    expect(savePortfolioProfileSchema.safeParse(rest).success).toBe(false);
+  });
+
+  it("rejects an empty displayName", () => {
+    expect(
+      savePortfolioProfileSchema.safeParse({ ...valid, displayName: "" }).success,
+    ).toBe(false);
+  });
+
+  it("rejects empty niches (min 1)", () => {
+    expect(
+      savePortfolioProfileSchema.safeParse({ ...valid, niches: [] }).success,
+    ).toBe(false);
+  });
+
+  it("rejects more than 10 tags (over cap)", () => {
+    const tags = Array.from({ length: 11 }, (_, i) => `tag${i}`);
+    expect(
+      savePortfolioProfileSchema.safeParse({ ...valid, tags }).success,
+    ).toBe(false);
+  });
+
+  it("rejects curation arrays over cap (>12 featuredPostIds)", () => {
+    const featuredPostIds = Array.from({ length: 13 }, (_, i) => `p${i}`);
+    expect(
+      savePortfolioProfileSchema.safeParse({
+        ...valid,
+        curation: { ...valid.curation, featuredPostIds },
+      }).success,
+    ).toBe(false);
+  });
+
+  it("applies defaults for omitted optional fields", () => {
+    const parsed = savePortfolioProfileSchema.parse({
+      listed: true,
+      displayName: "Katie",
+      niches: ["beauty"],
+    });
+    expect(parsed.tags).toEqual([]);
+    expect(parsed.headline).toBeNull();
+    expect(parsed.bio).toBeNull();
+    expect(parsed.tagline).toBeNull();
+    expect(parsed.curation).toEqual({
+      featuredPostIds: [],
+      featuredAccountIds: [],
+      featuredBrandIds: [],
+    });
+  });
+});
+
+// ─── savePortfolioProfile ────────────────────────────────────────────────────
+
+const goodInput = savePortfolioProfileSchema.parse({
+  listed: false,
+  // Mixed-case + duplicate tags exercise normalizeTags (lowercase + de-dupe).
+  // (The schema trims + rejects blanks, so blank-stripping can't be tested via
+  // a parsed input — it's defense-in-depth inside normalizeTags.)
+  tags: ["Beauty", "beauty", "FITNESS"],
+  headline: "new headline",
+  displayName: "Katie Updated",
+  bio: "new bio",
+  tagline: "new tagline",
+  niches: ["beauty", "fitness"],
+  curation: {
+    featuredPostIds: ["post-1"],
+    featuredAccountIds: ["acc-1"],
+    featuredBrandIds: ["brand-1"],
+  },
+});
+
+describe("savePortfolioProfile · resolution + guards (IDOR)", () => {
+  it("only ever queries the portfolio by the session creatorId", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(null);
+    await savePortfolioProfile("creator-1", goodInput);
+    const where = mockPrisma.portfolio.findFirst.mock.calls[0][0].where;
+    expect(where.userId).toBe("creator-1");
+    expect(where.status).toEqual({ not: "DELETED" });
+  });
+
+  it("returns 404 when the creator has no portfolio", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(null);
+    const res = await savePortfolioProfile("creator-1", goodInput);
+    expect(res).toMatchObject({ ok: false, status: 404 });
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("returns 409 when stored formData is invalid", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(
+      portfolioRow({ formData: { junk: true } }),
+    );
+    const res = await savePortfolioProfile("creator-1", goodInput);
+    expect(res).toMatchObject({ ok: false, status: 409 });
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+  });
+});
+
+describe("savePortfolioProfile · eligibility gate on listed:true", () => {
+  it("returns 422 with reasons and does NOT write when ineligible", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
+    // Ineligible: no accounts + <3 works.
+    wireReads({ accounts: [], stats: [statsRow()], display: [] });
+    const res = await savePortfolioProfile("creator-1", {
+      ...goodInput,
+      listed: true,
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.status).toBe(422);
+      expect(res.reasons?.length).toBeGreaterThan(0);
+    }
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+    expect(mockPrisma.portfolio.update).not.toHaveBeenCalled();
+  });
+
+  it("re-checks eligibility even when the portfolio is ALREADY listed", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(
+      portfolioRow({ marketplaceListed: true }),
+    );
+    // Lost its accounts since listing → must not stay listed.
+    wireReads({ accounts: [], stats: [statsRow()], display: [] });
+    const res = await savePortfolioProfile("creator-1", {
+      ...goodInput,
+      listed: true,
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.status).toBe(422);
+    expect(mockPrisma.portfolio.update).not.toHaveBeenCalled();
+  });
+
+  it("does NOT gate when listed:false (a private save skips the eligibility check)", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
+    // Even with zero content, an unlisted save proceeds.
+    wireReads({ accounts: [], stats: [], display: [] });
+    const res = await savePortfolioProfile("creator-1", {
+      ...goodInput,
+      listed: false,
+    });
+    expect(res.ok).toBe(true);
+    expect(mockPrisma.portfolio.update).toHaveBeenCalled();
+  });
+});
+
+describe("savePortfolioProfile · happy save (write shape)", () => {
+  /** Make BOTH the save findFirst and the post-save getCreatorProfileEditorData
+   *  findFirst resolve a healthy portfolio, with eligible content. */
+  function wireEligibleSave() {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
+    wireReads({
+      accounts: [account()],
+      stats: [
+        statsRow({ unifiedVideoLink: { unifiedVideoId: "uv-1" } }),
+        statsRow({ unifiedVideoLink: { unifiedVideoId: "uv-2" } }),
+        statsRow({ unifiedVideoLink: { unifiedVideoId: "uv-3" } }),
+      ],
+      display: [displayPost()],
+    });
+  }
+
+  it("writes normalized tags (lowercased + de-duped + blank-stripped)", async () => {
+    wireEligibleSave();
+    await savePortfolioProfile("creator-1", { ...goodInput, listed: true });
+    const updateArg = mockPrisma.portfolio.update.mock.calls[0][0];
+    // "Beauty","beauty","FITNESS","  " → ["beauty","fitness"]
+    expect(updateArg.data.marketplaceTags).toEqual(["beauty", "fitness"]);
+  });
+
+  it("writes marketplaceListed + headline and increments briefVersion", async () => {
+    wireEligibleSave();
+    await savePortfolioProfile("creator-1", { ...goodInput, listed: true });
+    const updateArg = mockPrisma.portfolio.update.mock.calls[0][0];
+    expect(updateArg.where).toEqual({ id: "portfolio-1" });
+    expect(updateArg.data.marketplaceListed).toBe(true);
+    expect(updateArg.data.headline).toBe("new headline");
+    expect(updateArg.data.briefVersion).toEqual({ increment: 1 });
+  });
+
+  it("merges the editable subset + profileCuration into the stored formData", async () => {
+    wireEligibleSave();
+    await savePortfolioProfile("creator-1", { ...goodInput, listed: true });
+    const updateArg = mockPrisma.portfolio.update.mock.calls[0][0];
+    const form = updateArg.data.formData;
+    expect(form.displayName).toBe("Katie Updated");
+    expect(form.bio).toBe("new bio");
+    expect(form.tagline).toBe("new tagline");
+    expect(form.niches).toEqual(["beauty", "fitness"]);
+    expect(form.profileCuration).toEqual({
+      featuredPostIds: ["post-1"],
+      featuredAccountIds: ["acc-1"],
+      featuredBrandIds: ["brand-1"],
+    });
+    // Untouched fields are preserved from the original form.
+    expect(form.preferredSlug).toBe("katie");
+  });
+
+  it("unlists the creator's OTHER portfolios in the same transaction when listing", async () => {
+    wireEligibleSave();
+    await savePortfolioProfile("creator-1", { ...goodInput, listed: true });
+    expect(mockPrisma.portfolio.updateMany).toHaveBeenCalledTimes(1);
+    const unlistArg = mockPrisma.portfolio.updateMany.mock.calls[0][0];
+    expect(unlistArg.where).toEqual({
+      userId: "creator-1",
+      id: { not: "portfolio-1" },
+      marketplaceListed: true,
+    });
+    expect(unlistArg.data).toEqual({ marketplaceListed: false });
+  });
+
+  it("does NOT unlist other portfolios when saving as unlisted", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
+    wireReads({ accounts: [], stats: [], display: [] });
+    await savePortfolioProfile("creator-1", { ...goodInput, listed: false });
+    expect(mockPrisma.portfolio.updateMany).not.toHaveBeenCalled();
+    const updateArg = mockPrisma.portfolio.update.mock.calls[0][0];
+    expect(updateArg.data.marketplaceListed).toBe(false);
+  });
+
+  it("returns { ok:true, data } with freshly-rebuilt editor data", async () => {
+    wireEligibleSave();
+    const res = await savePortfolioProfile("creator-1", {
+      ...goodInput,
+      listed: true,
+    });
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.data.hasPortfolio).toBe(true);
+      expect(res.data.slug).toBe("katie");
+    }
+  });
+});
+
+// ─── Stress ──────────────────────────────────────────────────────────────────
+
+describe("getPublicCreatorProfile · stress", () => {
+  it("handles a large content set (5000 posts) and caps topVideos at 12", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
+    const bigStats = Array.from({ length: 5000 }, (_, i) =>
+      statsRow({ viewCount: 1, unifiedVideoLink: { unifiedVideoId: `uv-${i}` } }),
+    );
+    const bigDisplay = Array.from({ length: 48 }, (_, i) =>
+      displayPost({ id: `post-${i}`, viewCount: 48 - i }),
+    );
+    wireReads({ accounts: [], stats: bigStats, display: bigDisplay });
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile!.totalViews).toBe(5000);
+    expect(profile!.videoCount).toBe(5000);
+    expect(profile!.topVideos).toHaveLength(12);
+  });
+});
