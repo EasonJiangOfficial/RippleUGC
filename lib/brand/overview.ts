@@ -247,6 +247,49 @@ async function aggregatePayouts(
 }
 
 /**
+ * Community LEADER-only payouts rollup: total $ paid to ALL community members.
+ * Members earn from brands (the community org never pays), so this sums Payment
+ * by `creatorId IN memberIds` — NOT by a brandId. Same paid/pending split as the
+ * brand rollup; windowed on `createdAt` (community has no pay cycles). This is
+ * the one money figure the community lens surfaces, and only to the leader.
+ */
+export async function aggregateCommunityPayouts(
+  memberIds: readonly string[],
+  window: OverviewWindow,
+): Promise<OverviewPayouts> {
+  if (memberIds.length === 0) return { total: 0, paid: 0, pending: 0 };
+  const payments = await prisma.payment.findMany({
+    where: {
+      creatorId: { in: [...memberIds] },
+      ...(window.gte || window.lte
+        ? {
+            createdAt: {
+              ...(window.gte ? { gte: window.gte } : {}),
+              ...(window.lte ? { lte: window.lte } : {}),
+            },
+          }
+        : {}),
+    },
+    select: { amount: true, status: true },
+  });
+
+  let paid = new Prisma.Decimal(0);
+  let pending = new Prisma.Decimal(0);
+  for (const p of payments) {
+    if (p.status === "SENT" || p.status === "CONFIRMED") {
+      paid = paid.add(p.amount);
+    } else if (p.status === "PENDING" || p.status === "APPROVED") {
+      pending = pending.add(p.amount);
+    }
+  }
+  return {
+    total: toNum(paid.add(pending)),
+    paid: toNum(paid),
+    pending: toNum(pending),
+  };
+}
+
+/**
  * List the brand's pay cycles for the "Cycle ▾" dropdown: current (OPEN)
  * cycles first, then past ones, each group newest-first by `periodEnd`.
  * Capped at {@link OVERVIEW_MAX_CYCLES}.

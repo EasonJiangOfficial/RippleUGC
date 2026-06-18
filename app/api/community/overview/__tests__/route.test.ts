@@ -1,6 +1,6 @@
 /**
- * Integration tests for GET /api/community/overview — the MONEY-FREE
- * community port of the brand Overview endpoint.
+ * Integration tests for GET /api/community/overview — the community port of
+ * the brand Overview endpoint.
  *
  * Pinned:
  *  - 401/403 propagates when the caller is not a community leader; no DB read.
@@ -8,29 +8,35 @@
  *    community range (it parses as the all fallback and reads no pay cycle).
  *  - Custom range validation: missing/invalid/inverted bounds → 400 before
  *    any aggregation.
- *  - The payload is MONEY-FREE: `members/videos/views/audience/deltas` only —
- *    NO `payouts`, NO `cycles`, NO `cycleId` key, and no Payment read at all.
+ *  - The payload carries `members/videos/views/audience/deltas` PLUS a
+ *    LEADER-ONLY `payouts` rollup (this route is requireCommunityLeader-gated)
+ *    — but still NO `cycles` and NO `cycleId` key (pay cycles never cross to
+ *    the community lens). The Payment read is creator-keyed, never brand-keyed.
  *  - COMMUNITY scope: posts + audience reads cover member accounts across ALL
  *    their campaigns — NO `campaign.brandId` pin.
  *  - Trailing ranges return current-vs-prior deltas; all-time returns null.
  *
- * Only prisma + the leader guard are mocked; the real aggregateOverviewCore
- * runs through the mocked prisma.
+ * Only prisma + the leader guard are mocked; the real aggregateOverviewCore +
+ * aggregateCommunityPayouts run through the mocked prisma.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
+import { Prisma } from "@prisma/client";
 
 const mockRequireCommunityLeader = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/community/auth", () => ({
   requireCommunityLeader: () => mockRequireCommunityLeader(),
 }));
 
-// NOTE: no `payment` / `payCycle` models here ON PURPOSE — if the community
-// route ever touched a pay lane, the undefined mock would throw loudly.
+// `payment.findMany` IS mocked — the community route now layers a LEADER-ONLY
+// payouts rollup (aggregateCommunityPayouts) on top of the money-free core. It
+// is keyed by member `creatorId`, NOT by a brand. `payCycle` is still absent ON
+// PURPOSE: the community lens has no pay cycles, so touching it must throw.
 const mockPrisma = vi.hoisted(() => ({
   brandMembership: { findMany: vi.fn() },
   platformPost: { findMany: vi.fn() },
   connectedAccount: { findMany: vi.fn() },
+  payment: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
@@ -71,6 +77,7 @@ beforeEach(() => {
   ]);
   mockPrisma.platformPost.findMany.mockResolvedValue([]);
   mockPrisma.connectedAccount.findMany.mockResolvedValue([]);
+  mockPrisma.payment.findMany.mockResolvedValue([]);
 });
 
 describe("GET /api/community/overview · auth", () => {
@@ -89,6 +96,7 @@ describe("GET /api/community/overview · auth", () => {
     expect(res).toBe(forbidden);
     expect(mockPrisma.brandMembership.findMany).not.toHaveBeenCalled();
     expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.payment.findMany).not.toHaveBeenCalled();
   });
 });
 
@@ -112,8 +120,8 @@ describe("GET /api/community/overview · range parsing", () => {
   });
 });
 
-describe("GET /api/community/overview · payload (money-free)", () => {
-  it("returns members/videos/views/audience with NO pay keys and no Payment read", async () => {
+describe("GET /api/community/overview · payload", () => {
+  it("returns members/videos/views/audience plus a leader-only payouts rollup", async () => {
     mockPrisma.platformPost.findMany.mockResolvedValue([
       makePost({ platform: "INSTAGRAM", views: 100, uv: "uv1" }),
       makePost({ platform: "TIKTOK", views: 300, uv: "uv1" }),
@@ -123,6 +131,12 @@ describe("GET /api/community/overview · payload (money-free)", () => {
       { platform: "INSTAGRAM", followersCount: 1000 },
       { platform: "TIKTOK", followersCount: 250 },
       { platform: "INSTAGRAM", followersCount: null },
+    ]);
+    mockPrisma.payment.findMany.mockResolvedValue([
+      { amount: new Prisma.Decimal(120), status: "SENT" },
+      { amount: new Prisma.Decimal(80), status: "CONFIRMED" },
+      { amount: new Prisma.Decimal(40), status: "PENDING" },
+      { amount: new Prisma.Decimal(999), status: "FAILED" }, // excluded
     ]);
 
     const res = await GET(req());
@@ -144,13 +158,20 @@ describe("GET /api/community/overview · payload (money-free)", () => {
     expect(body.audience.total).toBe(1250);
     expect(body.deltas).toBeNull();
 
-    // HARD RULE: money-free — the keys must not even exist.
-    expect(body).not.toHaveProperty("payouts");
+    // LEADER-ONLY payouts: paid = SENT+CONFIRMED, pending = PENDING, FAILED out.
+    expect(body.payouts).toEqual({ total: 240, paid: 200, pending: 40 });
+
+    // Pay CYCLES never cross to the community lens — those keys must not exist.
     expect(body).not.toHaveProperty("cycles");
     expect(body).not.toHaveProperty("cycleId");
-    expect(JSON.stringify(body)).not.toMatch(
-      /payout|earnings|paid|pending|cycle|budget/i,
-    );
+  });
+
+  it("scopes the leader payouts read to member creatorIds (not a brandId)", async () => {
+    await GET(req());
+    const payWhere = mockPrisma.payment.findMany.mock.calls[0][0].where;
+    expect(payWhere.creatorId).toEqual({ in: ["creator-a", "creator-b"] });
+    expect(payWhere.brandId).toBeUndefined();
+    expect(payWhere.payCycleId).toBeUndefined();
   });
 });
 

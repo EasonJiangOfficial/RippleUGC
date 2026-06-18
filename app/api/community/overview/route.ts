@@ -26,7 +26,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireCommunityLeader } from "@/lib/community/auth";
 import { getCommunityMemberIds } from "@/app/api/community/dashboard/aggregate";
-import { aggregateOverviewCore } from "@/lib/brand/overview";
+import { aggregateOverviewCore, aggregateCommunityPayouts } from "@/lib/brand/overview";
 import { resolveCommunityOverviewWindow } from "@/lib/brand/overview-window";
 import type { CommunityOverviewData } from "@/lib/brand/overview-types";
 
@@ -52,16 +52,22 @@ export async function GET(req: NextRequest) {
 
   const memberIds = await getCommunityMemberIds(leader.communityId);
 
-  // Community lens: NO scopeBrandId — every member account counts.
-  const core = await aggregateOverviewCore({
-    memberIds,
-    range: resolved.range,
-    window: resolved.window,
-  });
+  // Community lens: NO scopeBrandId — every member account counts. Payouts are
+  // LEADER-ONLY (this route is requireCommunityLeader-gated) — total $ paid to
+  // all members; never sent on the member-facing path.
+  const [core, payouts] = await Promise.all([
+    aggregateOverviewCore({
+      memberIds,
+      range: resolved.range,
+      window: resolved.window,
+    }),
+    aggregateCommunityPayouts(memberIds, resolved.window),
+  ]);
 
   const response: CommunityOverviewApiResponse = {
     range: resolved.range,
     members: { total: memberIds.length },
+    payouts,
     ...core,
   };
   return NextResponse.json(response);

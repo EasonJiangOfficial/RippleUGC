@@ -619,20 +619,22 @@ export function BrandOverviewSection({
         <div
           aria-busy="true"
           aria-label="Loading overview"
-          className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
+          className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${
+            isCommunity ? "xl:grid-cols-5" : "xl:grid-cols-4"
+          }`}
         >
-          {/* Four skeleton tiles — one per real tile (a 5th would orphan on
-              the xl 4-column row; the CPM tile it mirrored is gone). */}
-          {Array.from({ length: 4 }).map((_, i) => (
+          {/* One skeleton per real tile: brand = 4 (Videos·Views·Audience·
+              Payouts), community = 5 (Members·Videos·Views·Audience·Payouts). */}
+          {Array.from({ length: isCommunity ? 5 : 4 }).map((_, i) => (
             <div key={i} className="chart-card skeleton-shimmer h-[172px]" />
           ))}
         </div>
       ) : (
         <div
           aria-busy={isLoading || awaitingInput}
-          className={`grid grid-cols-1 gap-4 transition-opacity sm:grid-cols-2 xl:grid-cols-4 ${
-            isLoading || awaitingInput ? "opacity-60" : ""
-          }`}
+          className={`grid grid-cols-1 gap-4 transition-opacity sm:grid-cols-2 ${
+            isCommunity ? "xl:grid-cols-5" : "xl:grid-cols-4"
+          } ${isLoading || awaitingInput ? "opacity-60" : ""}`}
         >
           {/* COMMUNITY-only lead tile: the roster headline (a point-in-time
               snapshot — membership isn't range-filtered here, so no delta).
@@ -710,6 +712,30 @@ export function BrandOverviewSection({
                 </span>
                 <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-600 nums dark:text-amber-400">
                   Pending {fmtCurrency(data.payouts?.pending ?? 0)}
+                </span>
+              </div>
+            </OverviewTile>
+          )}
+
+          {/* Payouts — COMMUNITY leader-only: total $ paid to ALL members
+              (owner-requested). Money stays off the member-facing path; this
+              route is leader-gated and the payload only carries `payouts` here. */}
+          {isCommunity && data.payouts && (
+            <OverviewTile
+              label="Payouts"
+              value={fmtCurrency(data.payouts.total)}
+              icon={Wallet}
+              accent={ACCENT.earnings}
+              index={4}
+              delta={null}
+              caption="paid + pending, all members"
+            >
+              <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-600 nums dark:text-emerald-400">
+                  Paid {fmtCurrency(data.payouts.paid)}
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-600 nums dark:text-amber-400">
+                  Pending {fmtCurrency(data.payouts.pending)}
                 </span>
               </div>
             </OverviewTile>
