@@ -1179,6 +1179,9 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
             username: t.connectedAccount.username,
             status: t.status as TargetSummary["status"],
             platformPostId: t.platformPostId,
+            // targetId powers the one-click "Retry this post" link in the
+            // failure email (lib/notifications.ts buildRetryLink).
+            targetId: t.id,
           }));
         const firstName = post.user.name?.split(" ")[0] ?? null;
 

@@ -31,6 +31,7 @@ import {
   emailButton,
   emailFootnote,
 } from "@/lib/email/brand";
+import { signRetryToken } from "@/lib/posts/retry-token";
 
 // ─── Suppression helper ─────────────────────────────────────────────────────
 
@@ -242,6 +243,12 @@ export interface TargetSummary {
   username: string;
   status: "PUBLISHED" | "FAILED" | "CANCELLED" | "PUBLISHING";
   platformPostId: string | null;
+  /**
+   * PostTarget row id — required to mint the one-click retry link in the
+   * failure email. Optional for backwards-compat with existing callers /
+   * tests that don't render a retry button (success email, 2-arg failure).
+   */
+  targetId?: string;
 }
 
 /**
@@ -325,12 +332,38 @@ function esc(s: string): string {
     .replace(/'/g, "&#39;");
 }
 
-function renderTargetRow(t: TargetSummary): string {
+/**
+ * Build the one-click retry URL for a single FAILED target. Returns null when
+ * we can't (no postId context, no targetId, or the target isn't FAILED) so the
+ * caller simply omits the button. The token is HMAC-signed + scoped to this
+ * exact (postId, targetId) and expires in 7 days.
+ */
+export function buildRetryLink(
+  scheduledPostId: string,
+  t: TargetSummary,
+): string | null {
+  if (t.status !== "FAILED" || !t.targetId) return null;
+  const base = process.env.NEXTAUTH_URL ?? "";
+  const token = signRetryToken({ postId: scheduledPostId, targetId: t.targetId });
+  return `${base}/api/posts/${scheduledPostId}/retry-link?token=${encodeURIComponent(token)}`;
+}
+
+/** Small inline "Retry" pill — rendered next to a FAILED target's status. */
+function retryPill(url: string): string {
+  return `<a href="${esc(url)}" style="display:inline-block;margin-top:6px;padding:6px 14px;background:${EMAIL_BRAND.accent};color:#ffffff;text-decoration:none;border-radius:8px;font-weight:600;font-size:13px;">Retry this post</a>`;
+}
+
+// `retryPostId` is only passed for the FAILURE email — when present, each FAILED
+// target gets a one-click "Retry" pill. The success email passes nothing, so
+// its table is unchanged (no extra column, no buttons).
+function renderTargetRow(t: TargetSummary, retryPostId?: string): string {
   const link = buildPostDeepLink(t);
   const status = statusVisual(t.status);
   const usernameCell = link
     ? `<a href="${esc(link)}" style="color:${EMAIL_BRAND.accent};text-decoration:none;font-weight:500;">@${esc(t.username)}</a>`
     : `<span style="color:${EMAIL_BRAND.body};">@${esc(t.username)}</span>`;
+  const retryUrl = retryPostId ? buildRetryLink(retryPostId, t) : null;
+  const retryHtml = retryUrl ? `<div>${retryPill(retryUrl)}</div>` : "";
   return `
     <tr>
       <td style="padding:10px 12px;border-bottom:1px solid ${EMAIL_BRAND.border};color:${EMAIL_BRAND.ink};">
@@ -339,12 +372,13 @@ function renderTargetRow(t: TargetSummary): string {
       <td style="padding:10px 12px;border-bottom:1px solid ${EMAIL_BRAND.border};">${usernameCell}</td>
       <td style="padding:10px 12px;border-bottom:1px solid ${EMAIL_BRAND.border};color:${status.color};white-space:nowrap;">
         <span style="font-weight:600;">${status.glyph} ${status.label}</span>
+        ${retryHtml}
       </td>
     </tr>
   `.trim();
 }
 
-function renderTargetsTable(targets: TargetSummary[]): string {
+function renderTargetsTable(targets: TargetSummary[], retryPostId?: string): string {
   if (targets.length === 0) return "";
   return `
     <table style="width:100%;border-collapse:collapse;background:${EMAIL_BRAND.surface};border:1px solid ${EMAIL_BRAND.border};border-radius:8px;overflow:hidden;font-size:14px;margin-top:8px;">
@@ -355,7 +389,7 @@ function renderTargetsTable(targets: TargetSummary[]): string {
           <th style="padding:8px 12px;text-align:left;font-weight:600;">Status</th>
         </tr>
       </thead>
-      <tbody>${targets.map(renderTargetRow).join("")}</tbody>
+      <tbody>${targets.map((t) => renderTargetRow(t, retryPostId)).join("")}</tbody>
     </table>
   `;
 }
@@ -516,13 +550,19 @@ function renderFailureHtml(
       ? "One or more targets in your scheduled post didn't publish successfully. Open the post in RippleUGC for the detailed logs."
       : `${notLive} of ${targets.length} target${targets.length === 1 ? "" : "s"} in your scheduled post didn't publish successfully. The breakdown is below.`;
 
+  // Per-target one-click retry: pass the scheduledPostId so each FAILED row
+  // gets a token-signed "Retry this post" pill (re-publishes that one target,
+  // no login). Harmless for the TikTok-cap case — the endpoint still surfaces
+  // the cap message on the result page.
+  const hasRetryable = targets.some((t) => t.status === "FAILED" && t.targetId);
+
   return {
     subject,
     html: emailShell(
       `${emailEyebrow("RippleUGC", EMAIL_BRAND.danger)}
        ${emailHeading("Your post had an issue")}
-       <p style="color:${EMAIL_BRAND.body};margin:0 0 16px;line-height:1.55;font-size:15px;">${greeting(options.firstName ?? null)} ${intro}</p>
-       ${renderTargetsTable(targets)}
+       <p style="color:${EMAIL_BRAND.body};margin:0 0 16px;line-height:1.55;font-size:15px;">${greeting(options.firstName ?? null)} ${intro}${hasRetryable ? " You can re-publish a failed account in one click below — no need to log in." : ""}</p>
+       ${renderTargetsTable(targets, scheduledPostId)}
        ${emailButton(esc(url), "View post details and logs")}
        <p style="color:${EMAIL_BRAND.faint};font-size:13px;margin-top:24px;">Post ID: <code style="color:${EMAIL_BRAND.body};font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">${esc(scheduledPostId)}</code></p>
        ${emailFooter()}`,
