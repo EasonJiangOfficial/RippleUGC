@@ -379,6 +379,7 @@ export default function BrandDashboardPage() {
           windowed endpoint keyed by the Overview selector. Cards/rows open the
           creator's detail page. */}
       <WindowedCreatorLeaderboard
+        key={`leaderboard-${refreshNonce}`}
         initialEntries={data.leaderboard}
         endpoint="/api/brand/dashboard-leaderboard"
         period={period}
