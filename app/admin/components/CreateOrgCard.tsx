@@ -15,6 +15,7 @@
  */
 
 import { useState } from "react";
+import { HexColorInput } from "@/components/ui/HexColorInput";
 import {
   Building2,
   Users2,
@@ -188,22 +189,18 @@ export default function CreateOrgCard({
             </label>
             <div className="flex items-center gap-4">
               <div className="flex items-center gap-2">
-                <input
-                  type="color"
+                <HexColorInput
                   value={form.primaryColor}
-                  onChange={(e) => setForm({ ...form, primaryColor: e.target.value })}
-                  className="h-10 w-10 cursor-pointer rounded-lg border border-themed bg-transparent p-0.5"
-                  aria-label="Primary color"
+                  onChange={(hex) => setForm({ ...form, primaryColor: hex })}
+                  ariaLabel="Primary color"
                 />
                 <span className="text-xs text-themed-dim">Primary</span>
               </div>
               <div className="flex items-center gap-2">
-                <input
-                  type="color"
+                <HexColorInput
                   value={form.secondaryColor}
-                  onChange={(e) => setForm({ ...form, secondaryColor: e.target.value })}
-                  className="h-10 w-10 cursor-pointer rounded-lg border border-themed bg-transparent p-0.5"
-                  aria-label="Secondary color"
+                  onChange={(hex) => setForm({ ...form, secondaryColor: hex })}
+                  ariaLabel="Secondary color"
                 />
                 <span className="text-xs text-themed-dim">Secondary</span>
               </div>
