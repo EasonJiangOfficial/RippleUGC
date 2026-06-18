@@ -1,7 +1,9 @@
 /**
- * Tests for admin-recipient resolution: the UNION of ADMIN users (DB) + the
- * ADMIN_ALERT_EMAILS env override, normalised + de-duplicated, with safe
- * degradation when the DB read fails.
+ * Tests for admin-recipient resolution: `ADMIN_ALERT_EMAILS` is the EXCLUSIVE
+ * recipient list when set (other adminRole=ADMIN users are NOT paged), else we
+ * fall back to all ADMIN users (DB). Addresses are normalised + de-duplicated,
+ * with safe degradation when the DB read fails and a hard guard against
+ * CONTACT_EMAIL ever bleeding in.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
@@ -43,17 +45,20 @@ describe("envAdminEmails", () => {
   });
 });
 
-describe("adminRecipients — union", () => {
-  it("unions ADMIN users with the env override, ADMINs first, deduped", async () => {
-    prismaMock.user.findMany.mockResolvedValueOnce([
-      { email: "admin1@x.com" },
-      { email: "Admin2@X.com" },
+describe("adminRecipients — exclusive env override", () => {
+  it("when ADMIN_ALERT_EMAILS is set it is EXCLUSIVE — other ADMIN users are NOT paged", async () => {
+    // A second admin (e.g. Katie) exists in the DB...
+    prismaMock.user.findMany.mockResolvedValue([
+      { email: "owner@x.com" },
+      { email: "katie@x.com" },
     ]);
-    process.env.ADMIN_ALERT_EMAILS = "oncall@x.com, admin1@x.com";
+    // ...but the owner restricted alerts to only their address.
+    process.env.ADMIN_ALERT_EMAILS = "owner@x.com, owner@x.com";
 
     const list = await adminRecipients();
-    // admin1 + admin2 (DB, lowercased) then oncall; admin1 from env deduped.
-    expect(list).toEqual(["admin1@x.com", "admin2@x.com", "oncall@x.com"]);
+    expect(list).toEqual(["owner@x.com"]); // katie excluded, env deduped
+    // Exclusive override short-circuits BEFORE the DB read.
+    expect(prismaMock.user.findMany).not.toHaveBeenCalled();
   });
 
   it("works with zero env config (DB admins only)", async () => {
@@ -109,9 +114,10 @@ describe("adminRecipients — degradation", () => {
   it("never includes CONTACT_EMAIL even alongside real admins", async () => {
     prismaMock.user.findMany.mockResolvedValueOnce([{ email: "admin@x.com" }]);
     process.env.CONTACT_EMAIL = "contact@public.com";
-    process.env.ADMIN_ALERT_EMAILS = "oncall@x.com";
+    // No ADMIN_ALERT_EMAILS → DB admins are the recipients (where a real admin
+    // actually appears); CONTACT_EMAIL must NEVER bleed into the list.
     const list = await adminRecipients();
-    expect(list).toEqual(["admin@x.com", "oncall@x.com"]);
+    expect(list).toEqual(["admin@x.com"]);
     expect(list).not.toContain("contact@public.com");
   });
 });

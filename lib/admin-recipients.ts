@@ -2,15 +2,15 @@
  * Shared admin-recipient resolution for ops alert emails (system-health digest
  * + capacity early-warning).
  *
- * Recipients = the UNION of:
- *   1. Every `User.adminRole === "ADMIN"` email (queried from the DB) — so the
- *      feature works with ZERO configuration the moment an admin exists.
- *   2. An optional `ADMIN_ALERT_EMAILS` env (comma-split) — an override/escape
- *      hatch so ops can add an on-call address or a shared inbox that is not a
- *      registered admin user.
+ * Recipients:
+ *   1. If `ADMIN_ALERT_EMAILS` (comma-split) is SET, it is the EXCLUSIVE list —
+ *      ops/error alerts go ONLY to those addresses, even when other
+ *      adminRole=ADMIN users exist. This is how the owner restricts alerts to a
+ *      specific inbox (e.g. just their own) without every admin getting paged.
+ *   2. Otherwise (env unset), fall back to every `User.adminRole === "ADMIN"`
+ *      email — so the feature still works with ZERO configuration.
  *
- * Addresses are normalised (trim + lowercase) and de-duplicated so a person who
- * is both an ADMIN user and listed in the env only receives one copy. The
+ * Addresses are normalised (trim + lowercase) and de-duplicated. The
  * per-recipient `messageKey` suffix on the sender side keeps EmailOutbox dedupe
  * correct across multiple recipients (see lib/email/admin-alerts.ts).
  *
@@ -66,6 +66,14 @@ export function envAdminEmails(): string[] {
 export async function adminRecipients(): Promise<string[]> {
   const fromEnv = envAdminEmails();
 
+  // EXCLUSIVE override: when `ADMIN_ALERT_EMAILS` is set, it is the AUTHORITATIVE
+  // recipient list — we do NOT union it with every adminRole=ADMIN user. This
+  // lets the owner restrict ops/error alerts to a specific inbox (e.g. only
+  // their own address) even when OTHER admins exist (a second admin should not
+  // automatically receive ops alerts). With no env set we fall back to the
+  // zero-config all-admins default below.
+  if (fromEnv.length > 0) return fromEnv;
+
   let fromDb: string[] = [];
   try {
     const admins = await prisma.user.findMany({
@@ -76,14 +84,15 @@ export async function adminRecipients(): Promise<string[]> {
       .map((u) => normaliseEmail(u.email ?? ""))
       .filter(Boolean);
   } catch (err) {
-    // DB blip — keep the env override working rather than blanking everyone.
+    // DB blip — no env override is set here (we returned above if it were), so
+    // there is no safe fallback; the empty-list path below skips enqueueing.
     console.warn(
-      "[admin-recipients] failed to query ADMIN users — using env override only:",
+      "[admin-recipients] failed to query ADMIN users (no ADMIN_ALERT_EMAILS set):",
       err instanceof Error ? err.message : String(err),
     );
   }
 
-  const union = dedupe([...fromDb, ...fromEnv]);
+  const union = dedupe(fromDb);
   if (union.length > 0) return union;
 
   // Zero ADMIN users AND no ADMIN_ALERT_EMAILS — there is no safe recipient.

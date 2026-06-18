@@ -194,6 +194,15 @@ const popularCreatorEnrichWorker = new Worker<PopularCreatorEnrichJobData>(
         platformVideoId: r.platformVideoId,
         platform: platformById.get(r.id) ?? null,
       }));
+    }, {
+      // The claim does FOR UPDATE SKIP LOCKED + a join lookup + a sentinel write
+      // over the Supabase pooler. Prisma's default 5s interactive-transaction
+      // window is too tight on a slow-pooler moment and closes the tx mid-flight
+      // ("Transaction not found" → ENRICHMENT_BATCH_FAILED). Give it generous
+      // headroom; the claim is normally sub-second + SKIP LOCKED + concurrency:1
+      // keep lock contention low, so a wide ceiling is safe.
+      maxWait: 10_000,
+      timeout: 20_000,
     });
 
     if (pending.length === 0) {
