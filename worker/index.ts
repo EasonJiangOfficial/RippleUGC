@@ -15,7 +15,10 @@ import { createSignedDownloadUrl, uploadBuffer, getPublicUrl, deleteStorageObjec
 import { publishForAccount, syncPostsForAccount } from "@/lib/providers";
 import { type IgTrialReelType } from "@/lib/providers/types";
 import { resolveNonAdminProvider } from "@/lib/providers/registry";
-import { getPostForMePublishStatus } from "@/lib/providers/post-for-me";
+import {
+  getPostForMePublishStatus,
+  PfmPublishPendingError,
+} from "@/lib/providers/post-for-me";
 import {
   getNextScheduleTime,
   parseCustomTimes,
@@ -883,6 +886,7 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
 
       await log("INFO", `[${i + 1}/${post.targets.length}] Publishing to ${label}...`);
 
+      let savedProviderPostId: string | undefined;
       try {
         let platformPostId: string;
 
@@ -917,6 +921,7 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
               where: { id: target.id },
               data: { providerPostId },
             });
+            savedProviderPostId = providerPostId;
           },
           // Instagram Trial Reels: thread the per-target trial flag through
           // to the provider. Unlike TikTok/YouTube there is NO legacy-row
@@ -1013,6 +1018,14 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
         publishedCount++;
         await log("INFO", `[${i + 1}/${post.targets.length}] Published to ${label} — post ID: ${platformPostId}`);
       } catch (err: unknown) {
+        if (err instanceof PfmPublishPendingError && savedProviderPostId) {
+          await log(
+            "WARN",
+            `[publish] PFM still processing after poll window — leaving PUBLISHING for reconciliation cron | providerPostId=${savedProviderPostId}`,
+          );
+          continue;
+        }
+
         anyFailed = true;
         const message = err instanceof Error ? err.message : "Unknown error";
         const isAxiosLike = (e: unknown): e is { response?: { data?: unknown; status?: number } } =>
