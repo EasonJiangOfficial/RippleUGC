@@ -312,6 +312,40 @@ export const PortfolioFormSchema = z.object({
   // Step 10 — contact
   contactEmail: z.string().email().max(254).optional(),
   calendarUrl: httpUrlSchema().optional(),
+
+  // ─── Marketplace profile curation ──────────────────────────────────────────
+  //
+  // The creator's hand-picked selection/ordering for their PUBLIC marketplace
+  // profile (the listed /creators/[slug] view) AND the generated portfolio
+  // site's live sections. Like `liveExamples`, this is OPTIONAL and OMITTED
+  // (not defaulted) so a portfolio that never curated keeps parsing to the exact
+  // same formData JSON — preserving the worker's brief-hash stability (byte-
+  // identical rebuilds + skill-output cache).
+  //
+  // The ids reference the creator's OWN live entities (their PlatformPosts /
+  // ConnectedAccounts). `buildCreatorProfile` re-validates ownership server-side
+  // before honoring them, so a stale or tampered id is silently ignored — never
+  // a way to surface another creator's content. Empty arrays mean "fall back to
+  // the top-by-metric default ordering".
+  profileCuration: z
+    .object({
+      // PlatformPost ids to feature as top videos, in display order.
+      featuredPostIds: z
+        .array(z.string().min(1).max(64))
+        .max(12)
+        .default([]),
+      // ConnectedAccount ids to feature as top accounts, in display order.
+      featuredAccountIds: z
+        .array(z.string().min(1).max(64))
+        .max(PORTFOLIO_LIMITS.maxHandles)
+        .default([]),
+      // Brand keys (formData.brands entry brandId or name) to feature, ordered.
+      featuredBrandIds: z
+        .array(z.string().min(1).max(120))
+        .max(PORTFOLIO_LIMITS.maxBrands)
+        .default([]),
+    })
+    .optional(),
 });
 
 export type PortfolioFormValues = z.infer<typeof PortfolioFormSchema>;

@@ -1,0 +1,144 @@
+/**
+ * Client-safe DTO types for the Creator Marketplace.
+ *
+ * TYPES ONLY — no prisma/server import, so this module is safe to bundle into
+ * client components (the public directory, the public profile page, the in-app
+ * profile editor). The server builders live in `lib/marketplace/profile.ts`
+ * (server-only). Every value here is already serialized (numbers/strings/ISO
+ * dates) — no Prisma.Decimal or Date ever reaches the client.
+ *
+ * SECURITY: a public profile DTO NEVER carries email, contactEmail, payout/
+ * payment figures, OAuth tokens, storage paths, or the internal creator user id
+ * — the public identifier is the portfolio `slug`. See `buildCreatorProfile`.
+ */
+
+/** The four platforms the marketplace surfaces (mirrors OverviewPlatformSplit). */
+export type MarketplacePlatform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK";
+
+/** Per-platform follower split shown under the audience stat. */
+export interface MarketplacePlatformSplit {
+  INSTAGRAM: number;
+  TIKTOK: number;
+  YOUTUBE: number;
+  FACEBOOK: number;
+}
+
+/** One featured piece of work on a public profile (a top-performing post). */
+export interface MarketplaceVideo {
+  /** PlatformPost id — opaque cuid, also the curation key (featuredPostIds). */
+  postId: string;
+  platform: MarketplacePlatform;
+  /** Proxied thumbnail (signed/durable) or null when none is available. */
+  thumbnailUrl: string | null;
+  /** Canonical public permalink to the post, or null. */
+  permalinkUrl: string | null;
+  caption: string | null;
+  views: number;
+  likes: number;
+  comments: number;
+  /** ISO date the post went live. */
+  postedAt: string;
+}
+
+/** One connected social account featured on a public profile. */
+export interface MarketplaceAccount {
+  /** ConnectedAccount id — opaque cuid, the curation key (featuredAccountIds). */
+  id: string;
+  platform: MarketplacePlatform;
+  username: string;
+  displayName: string | null;
+  profilePictureUrl: string | null;
+  followers: number;
+  /** Resolved working public profile URL (via buildProfileUrlMap), or null. */
+  profileUrl: string | null;
+}
+
+/** One brand the creator has worked with (from the curated portfolio brands). */
+export interface MarketplaceBrand {
+  /** Stable key for curation — the admin brandId when matched, else the name. */
+  key: string;
+  name: string;
+  logoUrl: string | null;
+  websiteUrl: string | null;
+}
+
+/**
+ * The PUBLIC creator profile — what /creators/[slug] and the directory card are
+ * built from. Public-safe by construction (no PII, no money, no tokens). Keyed
+ * on `slug`, never the internal user id.
+ */
+export interface CreatorPublicProfile {
+  slug: string;
+  displayName: string;
+  headline: string | null;
+  bio: string | null;
+  location: string | null;
+  avatarUrl: string | null;
+  tags: string[];
+
+  // Live aggregate stats (computed at read time from the creator's content).
+  totalViews: number;
+  /** De-duplicated video count (one cross-posted UnifiedVideo counts once). */
+  videoCount: number;
+  followers: number;
+  followersByPlatform: MarketplacePlatformSplit;
+
+  // Curated content.
+  topVideos: MarketplaceVideo[];
+  topAccounts: MarketplaceAccount[];
+  brands: MarketplaceBrand[];
+
+  /** Link to the bespoke generated portfolio site — only when it is live. */
+  generatedSiteUrl: string | null;
+}
+
+/**
+ * The creator's editable profile settings (their OWN view, session-scoped).
+ * Mirrors the persisted columns + the curated formData subset.
+ */
+export interface CreatorProfileSettings {
+  /** marketplaceListed — opt-in to the public directory. */
+  listed: boolean;
+  tags: string[];
+  headline: string | null;
+  displayName: string;
+  bio: string | null;
+  tagline: string | null;
+  niches: string[];
+  curation: {
+    featuredPostIds: string[];
+    featuredAccountIds: string[];
+    featuredBrandIds: string[];
+  };
+}
+
+/** Whether the creator may flip `listed` on, and what's missing if not. */
+export interface ListingEligibility {
+  canList: boolean;
+  /** Human-readable unmet requirements (empty when canList is true). */
+  reasons: string[];
+}
+
+/**
+ * Full payload for the in-app profile editor (GET /api/portfolio/profile).
+ * Carries current settings, the live preview, eligibility, and the full pools
+ * the creator picks from. Session-scoped to the creator — safe to include their
+ * own content; still never their email/payout data.
+ */
+export interface CreatorProfileEditorData {
+  /** False when the session user has no claimed portfolio to edit. */
+  hasPortfolio: boolean;
+  slug: string | null;
+  /** PortfolioStatus string (e.g. "PAID", "LIVE_TRIAL"), or null. */
+  status: string | null;
+  eligibility: ListingEligibility;
+  settings: CreatorProfileSettings;
+  /** The resolved public profile as it would render with current curation. */
+  preview: CreatorPublicProfile | null;
+  /** The full candidate pools the creator curates from. */
+  pool: {
+    videos: MarketplaceVideo[];
+    accounts: MarketplaceAccount[];
+    brands: MarketplaceBrand[];
+  };
+}
