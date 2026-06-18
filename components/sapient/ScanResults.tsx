@@ -92,38 +92,31 @@ const num = (v: unknown): number | null =>
 const avg = (xs: number[]): number => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
 const mmss = (s: number): string => `${Math.floor(s / 60)}:${String(Math.round(s) % 60).padStart(2, "0")}`;
 
-/**
- * A 0–100 benchmark PERCENTILE → a descriptive band. These readouts are NOT
- * pass/fail grades and NOT view predictions — they describe how the audience
- * brain responds vs Sapient's corpus (see scores.ts honesty contract). So the
- * band reads as "where it sits vs the benchmark", never "needs work" — a video
- * that's below the benchmark here can still go viral on a strong hook.
- */
+/** A 0–100 score → a creator-facing band (higher is always better here). */
 function scoreBand(v: number | null): { word: string; color: string } {
   if (v == null) return { word: "—", color: "#9ca3af" };
-  if (v >= 66) return { word: "top third", color: "#34d399" };
-  if (v >= 34) return { word: "mid-pack", color: "#fbbf24" };
-  return { word: "below benchmark", color: "#94a3b8" };
+  if (v >= 70) return { word: "strong", color: "#34d399" };
+  if (v >= 45) return { word: "solid", color: "#fbbf24" };
+  return { word: "needs work", color: "#fb7185" };
 }
 
-/** Plain-language meaning per headline metric — descriptive (vs the benchmark),
- *  never a verdict on whether the video "worked". */
+/** Plain-language meaning + the lever to pull, per headline metric. */
 const METRIC_COPY: Record<string, { strong: string; weak: string }> = {
-  Attention: {
-    strong: "Holds sustained attention above our benchmark.",
-    weak: "Sustained attention reads below our benchmark — but a sharp hook can still drive huge reach (and may already have). Tighten the first 3s + the dips flagged below to lift watch-through.",
+  Engagement: {
+    strong: "Your hook + pacing hold attention.",
+    weak: "Attention slips — tighten the first 3s and cut the dead spots flagged below.",
   },
   "Buy intent": {
-    strong: "Strong purchase signal vs our benchmark.",
-    weak: "Purchase signal is mild vs our benchmark — make the benefit/offer land harder and sooner.",
+    strong: "Viewers want what you're showing.",
+    weak: "Desire is soft — make the benefit/offer land harder and sooner.",
   },
   Persuasion: {
-    strong: "Strong persuasive pull — exactly what converts.",
-    weak: "Gentle pull vs our benchmark — add proof, a sharper reason-why, and a clear CTA.",
+    strong: "Your content actually moves people to act — exactly what converts.",
+    weak: "Low pull — add proof, a sharper reason-why, and a clear CTA.",
   },
   Overall: {
-    strong: "Strong overall brain response vs our benchmark.",
-    weak: "Mixed brain response — start with the top fix below.",
+    strong: "A high-performing, conversion-ready video.",
+    weak: "Mixed signals — start with the top fix below.",
   },
 };
 
@@ -312,19 +305,12 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
           <Brain3D activations={brainAct} height={300} />
         </div>
         <div className="grid grid-cols-2 content-start gap-3">
-          <Readout label="Attention" value={scan.engagementScore} />
+          <Readout label="Engagement" value={scan.engagementScore} />
           <Readout label="Buy intent" value={scan.buyIntentScore} />
           <Readout label="Persuasion" value={scan.persuasionScore} />
           <Readout label="Overall" value={scan.overallScore} suffix={scan.grade ? ` · ${scan.grade}` : ""} />
         </div>
       </div>
-
-      {/* Honesty: these readouts describe brain response vs a benchmark — they
-          do NOT predict reach (which is hook/share-driven). Keeps a low
-          "Attention" on a video that went viral from reading as "this failed". */}
-      <p className="-mt-1 text-[11px] leading-snug text-[var(--glass-text-dim)]">
-        These four describe how the audience brain responds <span className="font-medium text-[var(--glass-text-muted)]">vs Sapient&apos;s benchmark</span> — not whether it&apos;ll go viral. Reach is hook- and share-driven, so a video can blow up while sustained attention reads lower here. The <span className="font-medium text-[var(--glass-text-muted)]">Performance outlook</span> above is the one reach signal.
-      </p>
 
       {/* Insights */}
       {scan.insights && scan.insights.length > 0 && (
@@ -463,9 +449,7 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
 function Readout({ label, value, suffix = "" }: { label: string; value: number | null; suffix?: string }) {
   const band = scoreBand(value);
   const copy = METRIC_COPY[label];
-  // Percentile median is 50 — above it reads positive, below it gets the
-  // descriptive/contextual line (which reconciles a low score with virality).
-  const meaning = copy ? (value != null && value >= 50 ? copy.strong : copy.weak) : null;
+  const meaning = copy ? (value != null && value >= 70 ? copy.strong : copy.weak) : null;
   return (
     <Card className="!p-4">
       <div className="flex items-baseline justify-between">
