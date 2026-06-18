@@ -214,13 +214,14 @@ export function AnimatedNumber({ value }: { value: number }) {
 // ─── Stat Card ──────────────────────────────────────────────────────────────
 
 /**
- * StatCard — brand-aligned metric tile.
+ * StatCard — editorial metric tile (admin "clean editorial / mono" system).
  *
- * Uses the `surface-card` base from the design system. The accent color is
- * limited to the icon chip (10%-opacity tint behind the icon), keeping the
- * card surface neutral so a grid of stat cards reads as a quiet row instead
- * of a noisy candy strip. Matches the inspiration page's section identity
- * pattern.
+ * Flat bordered card (no glass, no gradient), a mono-tracked uppercase label,
+ * and the number set LARGE in a monospace face with tabular figures — reads
+ * like a printed data sheet, not an AI candy-card. The neutral surface is the
+ * default; `color` is used ONLY for a meaningful status tint on the icon
+ * (red / amber / green), never as decorative per-card accent — a grid of these
+ * stays a quiet, intentional row.
  */
 
 export type StatCardColor =
@@ -233,15 +234,11 @@ export type StatCardColor =
   | "violet"
   | "cyan";
 
-const STAT_ACCENT: Record<StatCardColor, { iconBg: string; icon: string }> = {
-  primary: { iconBg: "bg-blue-500/10", icon: "text-blue-600 dark:text-blue-400" },
-  secondary: { iconBg: "bg-blue-500/10", icon: "text-blue-600 dark:text-blue-400" },
-  blue: { iconBg: "bg-blue-500/10", icon: "text-blue-600 dark:text-blue-400" },
-  green: { iconBg: "bg-emerald-500/10", icon: "text-emerald-600 dark:text-emerald-400" },
-  amber: { iconBg: "bg-amber-500/10", icon: "text-amber-600 dark:text-amber-400" },
-  red: { iconBg: "bg-red-500/10", icon: "text-red-500 dark:text-red-400" },
-  violet: { iconBg: "bg-violet-500/10", icon: "text-violet-600 dark:text-violet-400" },
-  cyan: { iconBg: "bg-cyan-500/10", icon: "text-cyan-600 dark:text-cyan-400" },
+// Only true status colors tint the icon; everything else is neutral ink.
+const STATUS_ICON: Partial<Record<StatCardColor, string>> = {
+  red: "text-red-500",
+  amber: "text-amber-500",
+  green: "text-emerald-500",
 };
 
 export function StatCard({
@@ -257,22 +254,18 @@ export function StatCard({
   color?: StatCardColor;
   suffix?: string;
 }) {
-  const c = STAT_ACCENT[color] ?? STAT_ACCENT.primary;
-
   return (
-    <div className="surface-card flex flex-col gap-3 p-4">
+    <div className="flex flex-col gap-3.5 rounded-xl border border-themed bg-[var(--surface)] p-5">
       <div className="flex items-center justify-between">
-        <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-themed-muted">
+        <span className="font-mono text-[10px] font-medium uppercase tracking-[0.18em] text-themed-muted">
           {label}
         </span>
-        <span className={`flex h-8 w-8 items-center justify-center rounded-lg ${c.iconBg}`}>
-          <Icon className={`h-4 w-4 ${c.icon}`} aria-hidden />
-        </span>
+        <Icon className={`h-4 w-4 ${STATUS_ICON[color] ?? "text-themed-dim"}`} aria-hidden />
       </div>
-      <p className="text-2xl font-bold tabular-nums text-themed">
+      <p className="font-mono text-[28px] font-semibold leading-none tabular-nums tracking-tight text-themed">
         {value}
         {suffix && (
-          <span className="ml-1 text-sm font-normal text-themed-muted">
+          <span className="ml-1.5 font-sans text-sm font-normal text-themed-muted">
             {suffix}
           </span>
         )}
@@ -322,10 +315,11 @@ export function DebugContextPill({ label, value }: { label: string; value: strin
 
 // ─── Recharts tooltip style ─────────────────────────────────────────────────
 
+// Flat editorial tooltip — solid surface + 1px border, no glass blur.
 export const chartTooltipStyle = {
-  background: "var(--glass-bg)",
-  border: "1px solid var(--glass-border)",
-  borderRadius: "0.75rem",
-  backdropFilter: "blur(12px)",
-  color: "var(--glass-text)",
+  background: "var(--surface)",
+  border: "1px solid var(--input-border)",
+  borderRadius: "0.5rem",
+  color: "var(--foreground)",
+  fontSize: "12px",
 };
