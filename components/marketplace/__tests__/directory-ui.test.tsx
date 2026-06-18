@@ -67,11 +67,6 @@ describe("MarketplaceClient", () => {
         Promise.resolve({ ok: true, json: () => Promise.resolve(result()) } as Response),
       ),
     );
-    // jsdom has no history navigation target; replaceState is a no-op shim.
-    if (!window.history.replaceState) {
-      // @ts-expect-error test shim
-      window.history.replaceState = () => {};
-    }
   });
   afterEach(() => vi.unstubAllGlobals());
 
