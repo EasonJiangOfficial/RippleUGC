@@ -679,10 +679,10 @@ export default function AdminPage() {
           transition={{ type: "spring", stiffness: 400, damping: 30 }}
           className="w-full max-w-sm"
         >
-          <div className="glass-panel rounded-2xl p-8">
+          <div className="rounded-2xl border border-themed bg-[var(--surface)] p-8">
             <div className="mb-6 flex flex-col items-center text-center">
-              <span className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-500/10">
-                <Shield className="h-7 w-7 text-blue-600 dark:text-blue-400" />
+              <span className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--surface-secondary)]">
+                <Shield className="h-7 w-7 text-themed" />
               </span>
               <h1 className="text-xl font-bold text-themed [&_em]:font-display [&_em]:italic [&_em]:font-normal">
                 <em>Admin</em> Panel
@@ -700,7 +700,7 @@ export default function AdminPage() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Password"
-                  className="glass-input h-12 w-full pl-10 text-sm"
+                  className="h-12 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 pl-10 text-sm text-themed"
                   autoFocus
                 />
               </div>
@@ -772,8 +772,8 @@ export default function AdminPage() {
         {/* Header — stacks on narrow viewports, splits on wide. */}
         <div className="space-y-4 lg:flex lg:items-start lg:justify-between lg:gap-6 lg:space-y-0">
           <div className="flex items-start gap-3">
-            <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-500/10">
-              <Shield className="h-5 w-5 text-blue-600 dark:text-blue-400" />
+            <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--surface-secondary)]">
+              <Shield className="h-5 w-5 text-themed" />
             </span>
             <div className="min-w-0">
               <h1 className="text-2xl font-bold text-themed [&_em]:font-display [&_em]:italic [&_em]:font-normal">

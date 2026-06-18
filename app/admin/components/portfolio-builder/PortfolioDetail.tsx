@@ -9,7 +9,6 @@ import {
   RefreshCw,
   Sparkles,
 } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
 import { LiveLogStream } from "@/components/portfolio/LiveLogStream";
 import PortfolioEditForm from "./PortfolioEditForm";
 import type { PfPortfolioDetail, PfJob } from "./types";
@@ -143,7 +142,7 @@ export default function PortfolioDetail({
       </div>
 
       {/* Header */}
-      <GlassCard>
+      <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-lg font-semibold text-themed">{data.slug}</h2>
@@ -188,10 +187,10 @@ export default function PortfolioDetail({
             {data.generationError.slice(0, 600)}
           </p>
         )}
-      </GlassCard>
+      </div>
 
       {/* Live Claude Code build log */}
-      <GlassCard>
+      <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
         <h3 className="mb-3 flex items-center gap-2 text-sm font-medium uppercase tracking-wide text-themed-muted">
           <Sparkles className="h-4 w-4 text-blue-500" />
           Claude Code: live build log
@@ -202,10 +201,10 @@ export default function PortfolioDetail({
           // 401/403; let the page recover once the session refreshes.
           stopOnAuthFailure={false}
         />
-      </GlassCard>
+      </div>
 
       {/* Admin regenerate — unlimited */}
-      <GlassCard>
+      <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
         <h3 className="flex items-center gap-2 text-sm font-medium text-themed">
           <Sparkles className="h-4 w-4 text-blue-500" />
           Edit &amp; regenerate (admin, unlimited)
@@ -220,7 +219,7 @@ export default function PortfolioDetail({
           rows={3}
           maxLength={2000}
           placeholder="e.g. Make the hero headline punchier and swap the accent color to teal."
-          className="glass-input mt-3 w-full px-3 py-2 text-sm"
+          className="mt-3 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed"
           disabled={data.status === "GENERATING" || data.status === "PENDING"}
         />
         <div className="mt-3 flex items-center gap-3">
@@ -250,10 +249,10 @@ export default function PortfolioDetail({
             A generation is already in progress.
           </p>
         )}
-      </GlassCard>
+      </div>
 
       {/* Revision / job history */}
-      <GlassCard>
+      <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
         <h3 className="mb-3 text-sm font-medium uppercase tracking-wide text-themed-muted">
           Revision history
         </h3>
@@ -265,17 +264,17 @@ export default function PortfolioDetail({
             <JobHistoryRow key={j.id} job={j} portfolioId={data.id} />
           ))}
         </div>
-      </GlassCard>
+      </div>
 
       {/* Brief */}
-      <GlassCard>
+      <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
         <h3 className="mb-3 text-sm font-medium uppercase tracking-wide text-themed-muted">
           Brief
         </h3>
         <pre className="max-h-96 overflow-auto rounded-lg bg-[var(--surface-secondary)] p-3 text-xs text-themed-muted">
           {JSON.stringify(data.formData, null, 2)}
         </pre>
-      </GlassCard>
+      </div>
     </div>
   );
 }
@@ -435,7 +434,9 @@ function Meta({ label, value }: { label: string; value: string }) {
       <p className="text-[10px] uppercase tracking-wide text-themed-dim">
         {label}
       </p>
-      <p className="text-sm font-medium text-themed">{value}</p>
+      <p className="text-sm font-medium font-mono tabular-nums text-themed">
+        {value}
+      </p>
     </div>
   );
 }

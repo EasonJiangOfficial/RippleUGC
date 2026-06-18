@@ -2,7 +2,6 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { motion } from "framer-motion";
-import { GlassCard } from "@/components/ui/GlassCard";
 import {
   AreaChart,
   Area,
@@ -162,48 +161,42 @@ export default function AdminStatsTab({
           value: `$${usageData.services.s3.estimatedCost.toFixed(2)}`,
           detail: `${usageData.services.s3.estimatedStorageGB.toFixed(1)} GB (${usageData.services.s3.videoCount} videos)`,
           icon: HardDrive,
-          gradient: "from-blue-600/20 to-blue-700/10",
-          iconBg: "bg-gradient-to-br from-blue-500 to-blue-700",
+          iconBg: "bg-[var(--surface-secondary)]",
         },
         {
           title: "Stripe Revenue (est.)",
           value: `$${usageData.services.stripe.estimatedRevenue.toLocaleString()}/mo`,
           detail: `${usageData.services.stripe.proUsers} active PRO subscriber${usageData.services.stripe.proUsers !== 1 ? "s" : ""}`,
           icon: CreditCard,
-          gradient: "from-emerald-500/20 to-emerald-600/10",
-          iconBg: "bg-gradient-to-br from-emerald-500 to-emerald-700",
+          iconBg: "bg-[var(--surface-secondary)]",
         },
         {
           title: "Database",
           value: `${usageData.services.database.totalRows.toLocaleString()} rows`,
           detail: usageData.services.database.estimatedTier,
           icon: Database,
-          gradient: "from-purple-500/20 to-purple-600/10",
-          iconBg: "bg-gradient-to-br from-purple-500 to-purple-700",
+          iconBg: "bg-[var(--surface-secondary)]",
         },
         {
           title: "Redis Queue",
           value: `${usageData.services.redis.queuedJobs}`,
           detail: "Pending + Scheduled jobs",
           icon: Server,
-          gradient: "from-amber-500/20 to-amber-600/10",
-          iconBg: "bg-gradient-to-br from-amber-500 to-amber-700",
+          iconBg: "bg-[var(--surface-secondary)]",
         },
         {
           title: "SMTP / Email",
           value: `$${usageData.services.email.estimatedCost.toFixed(4)}`,
           detail: `${usageData.services.email.usersWithFailedPosts} failure notifications`,
           icon: Mail,
-          gradient: "from-red-500/20 to-red-600/10",
-          iconBg: "bg-gradient-to-br from-red-500 to-red-700",
+          iconBg: "bg-[var(--surface-secondary)]",
         },
         {
           title: "Total Monthly Cost",
           value: `$${usageData.totalMonthlyCost.toFixed(2)}`,
           detail: `Revenue: $${usageData.stripeRevenue.toLocaleString()}`,
           icon: Zap,
-          gradient: "from-cyan-500/20 to-cyan-600/10",
-          iconBg: "bg-gradient-to-br from-cyan-500 to-cyan-700",
+          iconBg: "bg-[var(--surface-secondary)]",
         },
       ]
     : [];
@@ -265,9 +258,9 @@ export default function AdminStatsTab({
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ delay: i * 0.05 }}
                 >
-                  <GlassCard className="flex items-center gap-5 p-5">
+                  <div className="rounded-xl border border-themed bg-[var(--surface)] flex items-center gap-5 p-5">
                     <div
-                      className={`rounded-xl p-3 ${card.iconBg} text-white`}
+                      className={`rounded-xl p-3 ${card.iconBg} text-themed border border-themed`}
                     >
                       <Icon className="h-6 w-6" />
                     </div>
@@ -275,14 +268,14 @@ export default function AdminStatsTab({
                       <p className="text-sm font-medium text-themed-muted">
                         {card.title}
                       </p>
-                      <p className="mt-0.5 text-2xl font-bold tracking-tight text-themed">
+                      <p className="mt-0.5 text-2xl font-bold tracking-tight text-themed font-mono tabular-nums">
                         {card.value}
                       </p>
                       <p className="text-xs text-themed-dim mt-0.5">
                         {card.detail}
                       </p>
                     </div>
-                  </GlassCard>
+                  </div>
                 </motion.div>
               );
             })}
@@ -296,7 +289,7 @@ export default function AdminStatsTab({
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.3 }}
             >
-              <GlassCard>
+              <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
                 <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
                   <Activity className="text-blue-600 dark:text-blue-500 h-5 w-5" />
                   <h3 className="text-lg font-semibold text-themed">
@@ -347,7 +340,7 @@ export default function AdminStatsTab({
                     <span className="text-xs text-themed-muted">Videos Uploaded</span>
                   </div>
                 </div>
-              </GlassCard>
+              </div>
             </motion.div>
 
             {/* Platform Breakdown (BarChart) */}
@@ -356,7 +349,7 @@ export default function AdminStatsTab({
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.35 }}
             >
-              <GlassCard>
+              <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
                 <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
                   <BarChart3 className="text-amber-500 dark:text-amber-400 h-5 w-5" />
                   <h3 className="text-lg font-semibold text-themed">
@@ -392,14 +385,14 @@ export default function AdminStatsTab({
                           <Instagram className="h-4 w-4 text-blue-500" />
                           <span className="text-xs text-themed-muted">Instagram</span>
                         </div>
-                        <p className="text-xl font-bold text-themed">{usageData.apiCalls.instagram}</p>
+                        <p className="text-xl font-bold text-themed font-mono tabular-nums">{usageData.apiCalls.instagram}</p>
                       </div>
                       <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
                         <div className="flex items-center justify-center gap-2 mb-1">
                           <TikTokIcon className="h-4 w-4 text-themed" />
                           <span className="text-xs text-themed-muted">TikTok</span>
                         </div>
-                        <p className="text-xl font-bold text-themed">{usageData.apiCalls.tiktok}</p>
+                        <p className="text-xl font-bold text-themed font-mono tabular-nums">{usageData.apiCalls.tiktok}</p>
                       </div>
                       {(usageData.apiCalls.youtube ?? 0) > 0 && (
                         <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
@@ -407,7 +400,7 @@ export default function AdminStatsTab({
                             <YouTubeIcon className="h-4 w-4 text-red-500" />
                             <span className="text-xs text-themed-muted">YouTube</span>
                           </div>
-                          <p className="text-xl font-bold text-themed">{usageData.apiCalls.youtube ?? 0}</p>
+                          <p className="text-xl font-bold text-themed font-mono tabular-nums">{usageData.apiCalls.youtube ?? 0}</p>
                         </div>
                       )}
                     </div>
@@ -417,7 +410,7 @@ export default function AdminStatsTab({
                     No platform posts in this range
                   </div>
                 )}
-              </GlassCard>
+              </div>
             </motion.div>
           </div>
 
@@ -427,7 +420,7 @@ export default function AdminStatsTab({
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.4 }}
           >
-            <GlassCard>
+            <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
               <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
                 <Users className="text-emerald-500 dark:text-emerald-400 h-5 w-5" />
                 <h3 className="text-lg font-semibold text-themed">
@@ -436,11 +429,11 @@ export default function AdminStatsTab({
                 <div className="ml-auto flex items-center gap-4">
                   <div className="rounded-lg surface-secondary border border-themed px-3 py-1.5">
                     <span className="text-xs text-themed-dim">Active 7d: </span>
-                    <span className="text-sm font-bold text-themed">{usageData.activeUsers.last7d}</span>
+                    <span className="text-sm font-bold text-themed font-mono tabular-nums">{usageData.activeUsers.last7d}</span>
                   </div>
                   <div className="rounded-lg surface-secondary border border-themed px-3 py-1.5">
                     <span className="text-xs text-themed-dim">Active 30d: </span>
-                    <span className="text-sm font-bold text-themed">{usageData.activeUsers.last30d}</span>
+                    <span className="text-sm font-bold text-themed font-mono tabular-nums">{usageData.activeUsers.last30d}</span>
                   </div>
                 </div>
               </div>
@@ -502,7 +495,7 @@ export default function AdminStatsTab({
                   <span className="text-xs text-themed-muted">Total Users (cumulative)</span>
                 </div>
               </div>
-            </GlassCard>
+            </div>
           </motion.div>
 
           {/* DB breakdown detail */}
@@ -511,7 +504,7 @@ export default function AdminStatsTab({
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.45 }}
           >
-            <GlassCard>
+            <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
               <div className="flex items-center gap-3 mb-4 pb-4 border-b border-themed">
                 <Database className="text-purple-500 dark:text-purple-400 h-5 w-5" />
                 <h3 className="text-lg font-semibold text-themed">
@@ -521,12 +514,12 @@ export default function AdminStatsTab({
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                 {Object.entries(usageData.services.database.breakdown).map(([table, count]) => (
                   <div key={table} className="rounded-xl surface-secondary border border-themed p-3 text-center">
-                    <p className="text-lg font-bold text-themed">{count.toLocaleString()}</p>
+                    <p className="text-lg font-bold text-themed font-mono tabular-nums">{count.toLocaleString()}</p>
                     <p className="text-xs text-themed-dim mt-0.5 capitalize">{table}</p>
                   </div>
                 ))}
               </div>
-            </GlassCard>
+            </div>
           </motion.div>
         </>
       ) : null}
@@ -700,7 +693,7 @@ export default function AdminStatsTab({
                 transition={{ delay: 0.5 }}
                 className="mt-4"
               >
-                <GlassCard>
+                <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
                   <h3 className="text-sm font-medium text-themed-muted mb-3">
                     Signups (last 30 days)
                   </h3>
@@ -718,14 +711,14 @@ export default function AdminStatsTab({
                           style={{ height: `${Math.max(pct, 4)}%` }}
                           title={`${d.date}: ${d.count}`}
                         >
-                          <div className="absolute -top-6 left-1/2 -translate-x-1/2 hidden group-hover:block text-xs text-themed bg-zinc-800 px-1.5 py-0.5 rounded whitespace-nowrap">
+                          <div className="absolute -top-6 left-1/2 -translate-x-1/2 hidden group-hover:block text-xs text-themed bg-zinc-800 px-1.5 py-0.5 rounded whitespace-nowrap font-mono tabular-nums">
                             {d.count}
                           </div>
                         </div>
                       );
                     })}
                   </div>
-                </GlassCard>
+                </div>
               </motion.div>
             )}
           </div>
@@ -752,7 +745,7 @@ export default function AdminStatsTab({
                 transition={{ delay: 0.55 }}
                 className="mt-4"
               >
-                <GlassCard>
+                <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
                   <h3 className="text-sm font-medium text-themed-muted mb-3">
                     Top 10 Most Active Users
                   </h3>
@@ -793,11 +786,11 @@ export default function AdminStatsTab({
                         >
                           {togglingOnboardingId === u.id ? "..." : u.onboardingCompleted ? "Onboarded" : "Not onboarded"}
                         </button>
-                        <span className="text-themed-muted tabular-nums">{u.postCount} posts</span>
+                        <span className="text-themed-muted font-mono tabular-nums">{u.postCount} posts</span>
                       </div>
                     ))}
                   </div>
-                </GlassCard>
+                </div>
               </motion.div>
             )}
           </div>
@@ -853,7 +846,7 @@ export default function AdminStatsTab({
                 transition={{ delay: 0.6 }}
                 className="mt-4"
               >
-                <GlassCard>
+                <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
                   <h3 className="text-sm font-medium text-themed-muted mb-3">Brands</h3>
                   <div className="space-y-3">
                     {stats.brands.brandList.map((b) => (
@@ -876,9 +869,9 @@ export default function AdminStatsTab({
                         {b.campaigns.length > 0 && (
                           <div className="mt-2 flex flex-wrap gap-2">
                             {b.campaigns.map((c) => (
-                              <span key={c.id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-300 text-xs">
+                              <span key={c.id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--surface-secondary)] border border-themed text-themed text-xs">
                                 {c.name}
-                                <span className="text-blue-400/60">({c.postCount})</span>
+                                <span className="text-themed-dim font-mono tabular-nums">({c.postCount})</span>
                               </span>
                             ))}
                           </div>
@@ -886,7 +879,7 @@ export default function AdminStatsTab({
                       </div>
                     ))}
                   </div>
-                </GlassCard>
+                </div>
               </motion.div>
             )}
           </div>
@@ -919,18 +912,18 @@ export default function AdminStatsTab({
             )}
 
             {/* Add Creator Form */}
-            <GlassCard className="mb-4">
+            <div className="rounded-xl border border-themed bg-[var(--surface)] p-6 mb-4">
               <h3 className="text-sm font-medium text-themed-muted mb-3">Add Public Creator</h3>
               <div className="flex items-center gap-3">
                 {/* Platform toggle */}
-                <div className="flex rounded-lg overflow-hidden border border-white/10">
+                <div className="flex rounded-lg overflow-hidden border border-themed">
                   <button
                     type="button"
                     onClick={() => onSetAddCreatorPlatform("INSTAGRAM")}
                     className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors ${
                       addCreatorPlatform === "INSTAGRAM"
                         ? "bg-blue-500/30 text-blue-300"
-                        : "bg-white/5 text-themed-muted hover:bg-white/10"
+                        : "bg-[var(--surface-secondary)] text-themed-muted hover:text-themed"
                     }`}
                   >
                     <Instagram className="w-3.5 h-3.5" />
@@ -942,7 +935,7 @@ export default function AdminStatsTab({
                     className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors ${
                       addCreatorPlatform === "TIKTOK"
                         ? "bg-zinc-400/30 text-zinc-200"
-                        : "bg-white/5 text-themed-muted hover:bg-white/10"
+                        : "bg-[var(--surface-secondary)] text-themed-muted hover:text-themed"
                     }`}
                   >
                     <Activity className="w-3.5 h-3.5" />
@@ -958,7 +951,7 @@ export default function AdminStatsTab({
                   onKeyDown={(e) => {
                     if (e.key === "Enter") onAddCreator();
                   }}
-                  className="flex-1 px-3 py-1.5 rounded-lg bg-white/5 border border-white/10 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:border-blue-500/50"
+                  className="flex-1 rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-1.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:border-blue-500/50"
                 />
                 {/* Add button */}
                 <button
@@ -974,7 +967,7 @@ export default function AdminStatsTab({
                   Add
                 </button>
               </div>
-            </GlassCard>
+            </div>
 
             {inspirationStats ? (
               <>
@@ -999,20 +992,18 @@ export default function AdminStatsTab({
                     transition={{ delay: 0.65 }}
                     className="mt-4"
                   >
-                    <GlassCard>
+                    <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
                       <h3 className="text-sm font-medium text-themed-muted mb-3">
                         Public Creators ({inspirationStats.creators.length})
                       </h3>
                       <div className="space-y-2 max-h-80 overflow-y-auto">
                         {inspirationStats.creators.map((c) => (
                           <div key={c.id} className="flex items-center gap-3 text-sm py-1.5">
-                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
-                              c.platform === "INSTAGRAM" ? "bg-blue-500/20 text-blue-300" : "bg-zinc-500/20 text-themed-muted"
-                            }`}>
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase bg-[var(--surface-secondary)] border border-themed text-themed-muted">
                               {c.platform === "INSTAGRAM" ? "IG" : "TT"}
                             </span>
                             <span className="text-themed flex-1 truncate">@{c.username}</span>
-                            <span className="text-themed-muted tabular-nums text-xs">{c.videoCount} videos</span>
+                            <span className="text-themed-muted font-mono tabular-nums text-xs">{c.videoCount} videos</span>
                             <span className="text-themed-dim text-xs">{c.usedByCampaigns} campaign{c.usedByCampaigns !== 1 ? "s" : ""}</span>
                             {c.scrapeError ? (
                               <span title={c.scrapeError ?? undefined}>
@@ -1027,7 +1018,7 @@ export default function AdminStatsTab({
                             <button
                               onClick={() => onSyncCreator(c.id)}
                               disabled={syncingCreatorId === c.id}
-                              className="p-1 rounded hover:bg-white/10 text-themed-muted hover:text-blue-400 transition-colors disabled:opacity-50"
+                              className="p-1 rounded hover:bg-[var(--surface-secondary)] text-themed-muted hover:text-blue-400 transition-colors disabled:opacity-50"
                               title="Sync this creator"
                             >
                               {syncingCreatorId === c.id ? (
@@ -1044,7 +1035,7 @@ export default function AdminStatsTab({
                                 }
                               }}
                               disabled={deletingCreatorId === c.id}
-                              className="p-1 rounded hover:bg-white/10 text-themed-muted hover:text-red-400 transition-colors disabled:opacity-50"
+                              className="p-1 rounded hover:bg-[var(--surface-secondary)] text-themed-muted hover:text-red-400 transition-colors disabled:opacity-50"
                               title="Delete this creator"
                             >
                               {deletingCreatorId === c.id ? (
@@ -1056,7 +1047,7 @@ export default function AdminStatsTab({
                           </div>
                         ))}
                       </div>
-                    </GlassCard>
+                    </div>
                   </motion.div>
                 )}
               </>

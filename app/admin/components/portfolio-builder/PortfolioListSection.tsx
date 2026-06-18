@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { ChevronRight, Loader2, RefreshCw } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
 import PortfolioDetail from "./PortfolioDetail";
 import type { PfPortfolioListItem } from "./types";
 
@@ -95,10 +94,10 @@ export default function PortfolioListSection() {
       ) : (
         <div className="space-y-2">
           {items.map((p) => (
-            <GlassCard
+            <div
               key={p.id}
               onClick={() => setSelectedId(p.id)}
-              className="cursor-pointer !p-4 transition-colors hover:border-blue-500/50"
+              className="cursor-pointer rounded-xl border border-themed bg-[var(--surface)] p-4 transition-colors hover:border-blue-500/50"
             >
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
@@ -106,8 +105,8 @@ export default function PortfolioListSection() {
                     {p.slug}
                   </p>
                   <p className="truncate text-xs text-themed-muted">
-                    {p.email} · {p._count.assets} assets · regen{" "}
-                    {p.regenerationCount}/{p.regenLimit}
+                    {p.email} · <span className="font-mono tabular-nums">{p._count.assets}</span> assets · regen{" "}
+                    <span className="font-mono tabular-nums">{p.regenerationCount}/{p.regenLimit}</span>
                   </p>
                 </div>
                 <div className="flex items-center gap-3">
@@ -117,7 +116,7 @@ export default function PortfolioListSection() {
                   <ChevronRight className="h-4 w-4 text-themed-dim" />
                 </div>
               </div>
-            </GlassCard>
+            </div>
           ))}
         </div>
       )}

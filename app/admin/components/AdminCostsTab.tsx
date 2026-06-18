@@ -20,8 +20,6 @@ import {
   Plus,
   Trash2,
 } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
-
 interface ServiceCost {
   name: string;
   category: "hosting" | "api" | "storage" | "email" | "revenue";
@@ -216,49 +214,49 @@ export default function AdminCostsTab() {
     >
       {/* Summary cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <GlassCard className="p-5">
+        <div className="rounded-xl border border-themed bg-[var(--surface)] p-5">
           <div className="flex items-center gap-3 mb-2">
-            <div className="w-10 h-10 rounded-xl bg-emerald-500/10 flex items-center justify-center">
+            <div className="w-10 h-10 rounded-xl bg-[var(--surface-secondary)] flex items-center justify-center">
               <TrendingUp className="w-5 h-5 text-emerald-500" />
             </div>
             <div>
               <p className="text-xs text-themed-dim uppercase tracking-wider">Monthly Revenue</p>
-              <p className="text-2xl font-bold text-emerald-500">${summary.totalRevenue.toFixed(2)}</p>
+              <p className="text-2xl font-bold font-mono tabular-nums text-emerald-500">${summary.totalRevenue.toFixed(2)}</p>
               {!!summary.totalOneTimeRevenue && (
-                <p className="text-[10px] text-themed-dim">+ ${summary.totalOneTimeRevenue.toFixed(2)} one-time</p>
+                <p className="text-[10px] font-mono tabular-nums text-themed-dim">+ ${summary.totalOneTimeRevenue.toFixed(2)} one-time</p>
               )}
             </div>
           </div>
-        </GlassCard>
+        </div>
 
-        <GlassCard className="p-5">
+        <div className="rounded-xl border border-themed bg-[var(--surface)] p-5">
           <div className="flex items-center gap-3 mb-2">
-            <div className="w-10 h-10 rounded-xl bg-red-500/10 flex items-center justify-center">
+            <div className="w-10 h-10 rounded-xl bg-[var(--surface-secondary)] flex items-center justify-center">
               <TrendingDown className="w-5 h-5 text-red-400" />
             </div>
             <div>
               <p className="text-xs text-themed-dim uppercase tracking-wider">Monthly Costs</p>
-              <p className="text-2xl font-bold text-red-400">${summary.totalMonthlyCost.toFixed(2)}</p>
+              <p className="text-2xl font-bold font-mono tabular-nums text-red-400">${summary.totalMonthlyCost.toFixed(2)}</p>
               {!!summary.totalOneTimeCost && (
-                <p className="text-[10px] text-themed-dim">+ ${summary.totalOneTimeCost.toFixed(2)} one-time</p>
+                <p className="text-[10px] font-mono tabular-nums text-themed-dim">+ ${summary.totalOneTimeCost.toFixed(2)} one-time</p>
               )}
             </div>
           </div>
-        </GlassCard>
+        </div>
 
-        <GlassCard className="p-5">
+        <div className="rounded-xl border border-themed bg-[var(--surface)] p-5">
           <div className="flex items-center gap-3 mb-2">
-            <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${summary.netProfit >= 0 ? "bg-emerald-500/10" : "bg-red-500/10"}`}>
+            <div className="w-10 h-10 rounded-xl bg-[var(--surface-secondary)] flex items-center justify-center">
               <DollarSign className={`w-5 h-5 ${summary.netProfit >= 0 ? "text-emerald-500" : "text-red-400"}`} />
             </div>
             <div>
               <p className="text-xs text-themed-dim uppercase tracking-wider">Net Profit</p>
-              <p className={`text-2xl font-bold ${summary.netProfit >= 0 ? "text-emerald-500" : "text-red-400"}`}>
+              <p className={`text-2xl font-bold font-mono tabular-nums ${summary.netProfit >= 0 ? "text-emerald-500" : "text-red-400"}`}>
                 {summary.netProfit >= 0 ? "+" : ""}${summary.netProfit.toFixed(2)}
               </p>
             </div>
           </div>
-        </GlassCard>
+        </div>
       </div>
 
       {/* Add custom expense + refresh */}
@@ -282,7 +280,7 @@ export default function AdminCostsTab() {
           </button>
         </div>
         {adding && (
-          <GlassCard className="p-4">
+          <div className="rounded-xl border border-themed bg-[var(--surface)] p-4">
             <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
               <input
                 type="text"
@@ -338,7 +336,7 @@ export default function AdminCostsTab() {
                 <X className="w-3 h-3" /> Cancel
               </button>
             </div>
-          </GlassCard>
+          </div>
         )}
       </div>
 
@@ -349,7 +347,7 @@ export default function AdminCostsTab() {
         const Icon = categoryIcons[cat] ?? Zap;
 
         return (
-          <GlassCard key={cat} className="p-5">
+          <div key={cat} className="rounded-xl border border-themed bg-[var(--surface)] p-5">
             <div className="flex items-center gap-2 mb-4">
               <Icon className="w-4 h-4 text-themed-muted" />
               <h3 className="text-sm font-semibold text-themed uppercase tracking-wider">
@@ -479,7 +477,7 @@ export default function AdminCostsTab() {
                     </div>
                     <div className="text-right shrink-0">
                       {service.monthlyCost !== null ? (
-                        <span className={`text-sm font-semibold tabular-nums ${
+                        <span className={`text-sm font-semibold font-mono tabular-nums ${
                           service.category === "revenue" ? "text-emerald-500" : "text-themed"
                         }`}>
                           ${service.monthlyCost.toFixed(2)}
@@ -493,7 +491,7 @@ export default function AdminCostsTab() {
                 );
               })}
             </div>
-          </GlassCard>
+          </div>
         );
       })}
     </motion.div>

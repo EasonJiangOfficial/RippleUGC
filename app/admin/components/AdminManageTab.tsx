@@ -1,7 +1,6 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { GlassCard } from "@/components/ui/GlassCard";
 import { Badge } from "@/components/ui/Badge";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { Users, Building2, Users2, Trash2, Loader2, LogIn } from "lucide-react";
@@ -85,10 +84,10 @@ export default function AdminManageTab({
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-sm font-medium text-themed">{b.brandName || "Unnamed"}</span>
-                  <Badge variant={community ? "default" : "glass"} className={community ? "bg-violet-500/20 text-violet-600 dark:text-violet-300 border-violet-500/30" : undefined}>
+                  <Badge variant="default">
                     {community ? "Community" : "Brand"}
                   </Badge>
-                  <span className="text-xs text-themed-dim">{b.campaignCount} campaign{b.campaignCount !== 1 ? "s" : ""}</span>
+                  <span className="text-xs text-themed-dim"><span className="font-mono tabular-nums">{b.campaignCount}</span> campaign{b.campaignCount !== 1 ? "s" : ""}</span>
                 </div>
                 <span className="text-xs text-themed-dim">{b.email}</span>
               </div>
@@ -138,23 +137,23 @@ export default function AdminManageTab({
         return (
           <>
             {brandsOnly.length > 0 && (
-              <GlassCard>
+              <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
                 <h2 className="text-lg font-semibold text-themed mb-4 flex items-center gap-2">
-                  <Building2 className="w-5 h-5 text-blue-400" />
+                  <Building2 className="w-5 h-5 text-themed-dim" />
                   Brands ({brandsOnly.length})
                 </h2>
                 <div className="space-y-3">{brandsOnly.map(renderRow)}</div>
-              </GlassCard>
+              </div>
             )}
 
             {communities.length > 0 && (
-              <GlassCard>
+              <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
                 <h2 className="text-lg font-semibold text-themed mb-4 flex items-center gap-2">
-                  <Users2 className="w-5 h-5 text-violet-400" />
+                  <Users2 className="w-5 h-5 text-themed-dim" />
                   Communities ({communities.length})
                 </h2>
                 <div className="space-y-3">{communities.map(renderRow)}</div>
-              </GlassCard>
+              </div>
             )}
           </>
         );
@@ -162,9 +161,9 @@ export default function AdminManageTab({
 
       {/* ── Creator List ──────────────────────────────────────── */}
       {stats && stats.posts.topUsers.length > 0 && (
-        <GlassCard>
+        <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
           <h2 className="text-lg font-semibold text-themed mb-4 flex items-center gap-2">
-            <Users className="w-5 h-5 text-blue-400" />
+            <Users className="w-5 h-5 text-themed-dim" />
             Creators ({stats.posts.allUsers.length})
           </h2>
           <div className="space-y-2">
@@ -178,7 +177,7 @@ export default function AdminManageTab({
                   onClick={() => onTogglePlan(u.id, u.plan)}
                   disabled={togglingPlanId === u.id}
                   className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
-                    u.plan === "ADMIN" ? "bg-red-500/20 text-red-300" : u.plan === "MAX" ? "bg-violet-500/20 text-violet-300" : u.plan === "PRO" ? "bg-amber-500/20 text-amber-300" : "bg-zinc-500/20 text-themed-muted"
+                    u.plan === "ADMIN" ? "bg-red-500/20 text-red-300" : u.plan === "MAX" ? "bg-[var(--surface-secondary)] text-themed" : u.plan === "PRO" ? "bg-amber-500/20 text-amber-300" : "bg-zinc-500/20 text-themed-muted"
                   }`}
                   title={`Plan (billing tier). Click to cycle: ${u.plan} → ${u.plan === "FREE" ? "PRO" : u.plan === "PRO" ? "ADMIN" : "FREE"}`}
                 >
@@ -189,7 +188,7 @@ export default function AdminManageTab({
                   disabled={togglingAdminRoleId === u.id}
                   className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
                     u.adminRole === "ADMIN"
-                      ? "bg-purple-500/20 text-purple-300"
+                      ? "bg-[var(--surface-secondary)] text-themed"
                       : "bg-zinc-500/20 text-themed-dim"
                   }`}
                   title={`Admin role (platform permission, separate from plan). Click to flip ${u.adminRole} → ${u.adminRole === "ADMIN" ? "USER" : "ADMIN"}${u.id === currentUserId ? ". WARNING: this is YOUR account. Demoting locks you out of /admin." : ""}`}
@@ -212,7 +211,7 @@ export default function AdminManageTab({
                   }`}
                   title="Click to set trial days"
                 >
-                  {u.trialUser ? `${u.trialDaysLeft}d trial` : "Set trial"}
+                  {u.trialUser ? <><span className="font-mono tabular-nums">{u.trialDaysLeft}</span>d trial</> : "Set trial"}
                 </button>
                 <button
                   onClick={() => onToggleOnboarding(u.id, u.onboardingCompleted)}
@@ -224,7 +223,7 @@ export default function AdminManageTab({
                 >
                   {togglingOnboardingId === u.id ? "..." : u.onboardingCompleted ? "Onboarded" : "Not onboarded"}
                 </button>
-                <span className="text-xs text-themed-muted tabular-nums">{u.postCount} posts</span>
+                <span className="text-xs text-themed-muted font-mono tabular-nums">{u.postCount} posts</span>
                 <button
                   onClick={() => onLoginAs(u.id)}
                   disabled={
@@ -255,7 +254,7 @@ export default function AdminManageTab({
               </div>
             ))}
           </div>
-        </GlassCard>
+        </div>
       )}
     </motion.div>
   );
