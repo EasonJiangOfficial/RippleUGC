@@ -155,6 +155,13 @@ export interface CommunityOverviewData {
   /** Current community roster size — a point-in-time snapshot (membership
    *  history isn't range-filtered here), so it carries no delta. */
   members: { total: number };
+  /**
+   * LEADER-ONLY total payouts across all members (sum of Payment by member
+   * creatorId). The one money figure the community lens surfaces — owner-
+   * requested for the leader dashboard. Still NEVER sent on the member-facing
+   * path. Optional so older callers/tests stay valid.
+   */
+  payouts?: OverviewPayouts;
   /** Trailing-window deltas; null for all-time/custom. */
   deltas: OverviewDeltas | null;
 }
