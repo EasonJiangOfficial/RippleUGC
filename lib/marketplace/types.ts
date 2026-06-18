@@ -92,6 +92,33 @@ export interface CreatorPublicProfile {
   generatedSiteUrl: string | null;
 }
 
+/** One creator card in the public discovery directory (/marketplace). A lean
+ *  slice of the full profile — enough to rank + preview, keyed on slug. */
+export interface MarketplaceDirectoryCard {
+  slug: string;
+  displayName: string;
+  headline: string | null;
+  avatarUrl: string | null;
+  tags: string[];
+  totalViews: number;
+  followers: number;
+  /** De-duplicated video count. */
+  videoCount: number;
+  /** Platforms the creator is active on (for the card's platform glyphs). */
+  platforms: MarketplacePlatform[];
+}
+
+/** Sort options for the directory. `newest` = most-recently-listed. */
+export type MarketplaceSort = "views" | "followers" | "videos" | "newest";
+
+/** A page of directory results + pagination envelope. */
+export interface MarketplaceDirectoryResult {
+  creators: MarketplaceDirectoryCard[];
+  total: number;
+  page: number;
+  limit: number;
+}
+
 /**
  * The creator's editable profile settings (their OWN view, session-scoped).
  * Mirrors the persisted columns + the curated formData subset.

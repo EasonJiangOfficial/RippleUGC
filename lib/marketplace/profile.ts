@@ -73,7 +73,7 @@ function isKnownPlatform(p: string): p is MarketplacePlatform {
  * `getPublicUrl` (the same public CDN URL the rest of the app serves avatars
  * from) and full URLs through the CDN proxy. Never returns the raw stored value.
  */
-function resolveAvatarUrl(image: string | null): string | null {
+export function resolveAvatarUrl(image: string | null): string | null {
   const trimmed = image?.trim();
   if (!trimmed) return null;
   if (/^https?:\/\//i.test(trimmed)) return proxiedThumbUrl(trimmed);
