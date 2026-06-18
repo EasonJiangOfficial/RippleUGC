@@ -1,35 +1,49 @@
 /**
  * Unit tests for the Creator-Marketplace public directory builder
  * (`lib/marketplace/directory.ts` — getMarketplaceDirectory + its internal
- * per-creator stats aggregation).
+ * per-creator stats aggregation + portfolio enrichment).
  *
  * The directory powers GET /api/marketplace/creators and the SSR /marketplace
  * page: it returns lean, ranked, PUBLIC-safe cards (no PII/money/tokens) for
- * every LISTED + claimed + non-deleted portfolio, with text/tag/platform
- * filtering, sorting, and pagination. These tests pin the card-mapping,
- * stats-aggregation (across the three bulk queries), filtering, sorting,
- * pagination, and edge-case invariants the module's docblock promises.
+ * EVERY non-hidden CREATOR-role user — with or without a portfolio. A creator
+ * WITH a (listed/most-recent non-deleted) portfolio inherits its headline,
+ * discovery tags, and slug preference; a creator WITHOUT one still appears
+ * (name + avatar + live stats + platforms, headline null, tags []). These tests
+ * pin the User-based base query, the optional portfolio enrichment, lazy slug
+ * generation, stats aggregation, filtering, sorting, pagination, and the
+ * edge-case invariants the module's docblock promises.
  *
- * Mocked: `@/lib/prisma` (the data boundary — portfolio.findMany,
- * connectedAccount.findMany, platformPost.findMany), plus the two URL helpers
- * `resolveAvatarUrl` reaches (`@/lib/storage` getPublicUrl + the thumbnail
- * proxy). Those are mocked with marker wrappers so a raw storage path is
- * provably transformed (never echoed as the bare key) — the same discipline as
- * profile.test.ts. The REAL `resolveAvatarUrl` runs through them, and the REAL,
- * pure `buildPlatformVideos` (@/lib/community/dashboard/content) runs through
- * the mocked rows — it's the deduped video-count source of truth, so mocking it
- * would weaken the count assertions.
+ * Mocked: `@/lib/prisma` (the data boundary — user.findMany [base],
+ * portfolio.findMany [enrichment], connectedAccount.findMany + platformPost
+ * .findMany [stats]), `@/lib/marketplace/slug` (getOrCreateMarketplaceSlug —
+ * the lazy slug generator), plus the two URL helpers `resolveAvatarUrl` reaches
+ * (`@/lib/storage` getPublicUrl + the thumbnail proxy). Those are mocked with
+ * marker wrappers so a raw storage path is provably transformed (never echoed
+ * as the bare key) — the same discipline as profile.test.ts. The REAL
+ * `resolveAvatarUrl` runs through them, and the REAL, pure `buildPlatformVideos`
+ * (@/lib/community/dashboard/content) runs through the mocked rows — it's the
+ * deduped video-count source of truth, so mocking it would weaken the count
+ * assertions.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // ─── Mocks ─────────────────────────────────────────────────────────────────
 
 const mockPrisma = vi.hoisted(() => ({
+  user: { findMany: vi.fn() },
   portfolio: { findMany: vi.fn() },
   connectedAccount: { findMany: vi.fn() },
   platformPost: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
+
+// getOrCreateMarketplaceSlug: the lazy slug generator. Default returns a
+// deterministic generated slug so "missing slug" cases are observable; tests
+// that care assert the call args / the resulting card slug.
+const mockGetOrCreateSlug = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/marketplace/slug", () => ({
+  getOrCreateMarketplaceSlug: mockGetOrCreateSlug,
+}));
 
 // getPublicUrl: marker wrapper so a raw storage path is provably transformed
 // into the CDN URL (never echoed verbatim as the avatar).
@@ -64,16 +78,28 @@ function baseForm(over: Partial<PortfolioFormValues> = {}): PortfolioFormValues 
   } as PortfolioFormValues;
 }
 
-/** A listed-portfolio row as returned by the directory findMany select. */
-function listedRow(over: Record<string, unknown> = {}) {
+/** A CREATOR-role user row as returned by the directory's base findMany. */
+function userRow(over: Record<string, unknown> = {}) {
+  return {
+    id: "creator-1",
+    name: "Katie Real Name",
+    image: null,
+    marketplaceSlug: "katie",
+    createdAt: new Date("2026-01-01T00:00:00Z"),
+    ...over,
+  };
+}
+
+/** A portfolio enrichment row as returned by the directory's portfolio select. */
+function portfolioRow(over: Record<string, unknown> = {}) {
   return {
     slug: "katie",
     headline: "Top 1% UGC",
+    marketplaceListed: true,
     marketplaceTags: ["beauty"],
     formData: baseForm(),
     userId: "creator-1",
     createdAt: new Date("2026-01-01T00:00:00Z"),
-    user: { name: "Katie Real Name", image: null },
     ...over,
   };
 }
@@ -109,89 +135,128 @@ function postRow(over: Partial<{
 }
 
 /**
- * Wire the three bulk reads getMarketplaceDirectory issues:
- *  1. portfolio.findMany — the listed scan.
- *  2. connectedAccount.findMany — per-creator follower/platform stats.
- *  3. platformPost.findMany — per-creator view + deduped-video stats.
+ * Wire the bulk reads getMarketplaceDirectory issues:
+ *  1. user.findMany — the creator scan (the base).
+ *  2. portfolio.findMany — optional per-creator enrichment.
+ *  3. connectedAccount.findMany — per-creator follower/platform stats.
+ *  4. platformPost.findMany — per-creator view + deduped-video stats.
  */
 function wire(opts: {
-  listed?: ReturnType<typeof listedRow>[];
+  users?: ReturnType<typeof userRow>[];
+  portfolios?: ReturnType<typeof portfolioRow>[];
   accounts?: ReturnType<typeof accountRow>[];
   posts?: ReturnType<typeof postRow>[];
 }) {
-  mockPrisma.portfolio.findMany.mockResolvedValue(opts.listed ?? []);
+  mockPrisma.user.findMany.mockResolvedValue(opts.users ?? []);
+  mockPrisma.portfolio.findMany.mockResolvedValue(opts.portfolios ?? []);
   mockPrisma.connectedAccount.findMany.mockResolvedValue(opts.accounts ?? []);
   mockPrisma.platformPost.findMany.mockResolvedValue(opts.posts ?? []);
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Default: every user already has a slug, so the lazy generator isn't hit.
+  // Tests that drop marketplaceSlug:null assert this fallback fires.
+  mockGetOrCreateSlug.mockImplementation(async (userId: string) => `gen-${userId}`);
   wire({});
 });
 
-// ─── The listed-scan where filter (always public-safe) ───────────────────────
+// ─── The creator-scan where filter (always public-safe) ──────────────────────
 
-describe("getMarketplaceDirectory · listed-scan where filter", () => {
-  it("always scopes to marketplaceListed:true, claimed (userId not null), non-deleted", async () => {
+describe("getMarketplaceDirectory · creator-scan where filter", () => {
+  it("scopes the base query to CREATOR-role, non-hidden users", async () => {
     await getMarketplaceDirectory({});
-    const where = mockPrisma.portfolio.findMany.mock.calls[0][0].where;
-    expect(where.marketplaceListed).toBe(true);
-    expect(where.userId).toEqual({ not: null });
-    expect(where.status).toEqual({ not: "DELETED" });
+    const where = mockPrisma.user.findMany.mock.calls[0][0].where;
+    expect(where.role).toBe("CREATOR");
+    expect(where.marketplaceHidden).toBe(false);
   });
 
-  it("does NOT push a tag filter when no tags are given", async () => {
-    await getMarketplaceDirectory({});
-    const where = mockPrisma.portfolio.findMany.mock.calls[0][0].where;
+  it("does NOT push any tag filter down to the User query", async () => {
+    // Tags live on the optional portfolio, not the user — the filter is applied
+    // in memory, so the base query must stay tag-agnostic.
+    await getMarketplaceDirectory({ tags: ["beauty"] });
+    const where = mockPrisma.user.findMany.mock.calls[0][0].where;
     expect(where.marketplaceTags).toBeUndefined();
   });
 
-  it("pushes the tags filter down as marketplaceTags hasSome (lowercased, trimmed)", async () => {
-    await getMarketplaceDirectory({ tags: ["  Beauty ", "FITNESS", ""] });
+  it("scopes the enrichment query to non-deleted portfolios for the scanned creators", async () => {
+    wire({ users: [userRow({ id: "creator-a" }), userRow({ id: "creator-b" })] });
+    await getMarketplaceDirectory({});
     const where = mockPrisma.portfolio.findMany.mock.calls[0][0].where;
-    // Blank entries are dropped; the rest are trimmed + lowercased.
-    expect(where.marketplaceTags).toEqual({ hasSome: ["beauty", "fitness"] });
+    expect(where.userId).toEqual({ in: ["creator-a", "creator-b"] });
+    expect(where.status).toEqual({ not: "DELETED" });
   });
 
-  it("returns an empty result when there are no listed portfolios", async () => {
-    wire({ listed: [] });
+  it("returns an empty result when there are no creators", async () => {
+    wire({ users: [] });
     const result = await getMarketplaceDirectory({});
     expect(result).toEqual({ creators: [], total: 0, page: 1, limit: 24 });
-    // No listed rows → no stat queries needed (empty id set short-circuits).
+    // No creators → no enrichment / stat queries needed (empty id set short-circuits).
+    expect(mockPrisma.portfolio.findMany).not.toHaveBeenCalled();
     expect(mockPrisma.connectedAccount.findMany).not.toHaveBeenCalled();
     expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
   });
 });
 
-// ─── Card mapping ────────────────────────────────────────────────────────────
+// ─── Creators WITHOUT a portfolio (the all-creators model) ───────────────────
 
-describe("getMarketplaceDirectory · card mapping", () => {
-  it("takes displayName from the parsed formData (not the User account name)", async () => {
+describe("getMarketplaceDirectory · portfolio-less creators", () => {
+  it("lists a creator with NO portfolio: null headline, [] tags, but live stats", async () => {
     wire({
-      listed: [
-        listedRow({
+      users: [userRow({ id: "creator-1", name: "Nora No-Portfolio" })],
+      portfolios: [], // no portfolio at all
+      accounts: [accountRow({ followersCount: 321 })],
+      posts: [postRow({ viewCount: 99 })],
+    });
+    const { creators, total } = await getMarketplaceDirectory({});
+    expect(total).toBe(1);
+    expect(creators[0]).toMatchObject({
+      slug: "katie", // from User.marketplaceSlug
+      displayName: "Nora No-Portfolio", // from User.name (no portfolio formData)
+      headline: null,
+      tags: [],
+      totalViews: 99,
+      followers: 321,
+      videoCount: 1,
+      platforms: ["INSTAGRAM"],
+    });
+  });
+
+  it("displayName falls back to the slug when neither a portfolio nor a User.name exists", async () => {
+    wire({
+      users: [userRow({ id: "creator-1", name: null, marketplaceSlug: "katie" })],
+    });
+    const { creators } = await getMarketplaceDirectory({});
+    expect(creators[0].displayName).toBe("katie");
+  });
+});
+
+// ─── Portfolio enrichment ────────────────────────────────────────────────────
+
+describe("getMarketplaceDirectory · portfolio enrichment", () => {
+  it("applies the portfolio headline + tags + displayName when a portfolio exists", async () => {
+    wire({
+      users: [userRow({ id: "creator-1", name: "Account Name" })],
+      portfolios: [
+        portfolioRow({
+          headline: "Column Headline",
+          marketplaceTags: ["beauty", "skincare"],
           formData: baseForm({ displayName: "Form Name" }),
-          user: { name: "Account Name", image: null },
         }),
       ],
     });
     const { creators } = await getMarketplaceDirectory({});
-    expect(creators[0].displayName).toBe("Form Name");
-  });
-
-  it("uses the headline column when present", async () => {
-    wire({ listed: [listedRow({ headline: "Column Headline" })] });
-    const { creators } = await getMarketplaceDirectory({});
     expect(creators[0].headline).toBe("Column Headline");
+    expect(creators[0].tags).toEqual(["beauty", "skincare"]);
+    // displayName prefers the portfolio formData over the User account name.
+    expect(creators[0].displayName).toBe("Form Name");
   });
 
   it("falls back to formData.tagline for the headline when the column is null", async () => {
     wire({
-      listed: [
-        listedRow({
-          headline: null,
-          formData: baseForm({ tagline: "Tagline fallback" }),
-        }),
+      users: [userRow()],
+      portfolios: [
+        portfolioRow({ headline: null, formData: baseForm({ tagline: "Tagline fallback" }) }),
       ],
     });
     const { creators } = await getMarketplaceDirectory({});
@@ -200,41 +265,80 @@ describe("getMarketplaceDirectory · card mapping", () => {
 
   it("headline is null when both the column AND the tagline are absent", async () => {
     wire({
-      listed: [
-        listedRow({
-          headline: null,
-          formData: baseForm({ tagline: undefined }),
-        }),
+      users: [userRow()],
+      portfolios: [
+        portfolioRow({ headline: null, formData: baseForm({ tagline: undefined }) }),
       ],
     });
     const { creators } = await getMarketplaceDirectory({});
     expect(creators[0].headline).toBeNull();
   });
 
-  it("uses marketplaceTags when present", async () => {
-    wire({ listed: [listedRow({ marketplaceTags: ["beauty", "skincare"] })] });
-    const { creators } = await getMarketplaceDirectory({});
-    expect(creators[0].tags).toEqual(["beauty", "skincare"]);
-  });
-
   it("falls back to formData.niches for tags when marketplaceTags is empty", async () => {
     wire({
-      listed: [
-        listedRow({
-          marketplaceTags: [],
-          formData: baseForm({ niches: ["fitness", "wellness"] }),
-        }),
+      users: [userRow()],
+      portfolios: [
+        portfolioRow({ marketplaceTags: [], formData: baseForm({ niches: ["fitness", "wellness"] }) }),
       ],
     });
     const { creators } = await getMarketplaceDirectory({});
     expect(creators[0].tags).toEqual(["fitness", "wellness"]);
   });
 
+  it("prefers the LISTED portfolio over a newer non-listed one (orderBy contract)", async () => {
+    // The directory orders listed-first, newest-second, and takes the first row
+    // per user. We hand it rows already in that order and assert the first wins.
+    wire({
+      users: [userRow({ id: "creator-1" })],
+      portfolios: [
+        portfolioRow({
+          slug: "listed-one",
+          marketplaceListed: true,
+          headline: "Listed headline",
+        }),
+        portfolioRow({
+          slug: "newer-unlisted",
+          marketplaceListed: false,
+          headline: "Unlisted headline",
+        }),
+      ],
+    });
+    const { creators } = await getMarketplaceDirectory({});
+    expect(creators[0].headline).toBe("Listed headline");
+    // Requests listed-first ordering from the DB.
+    const orderBy = mockPrisma.portfolio.findMany.mock.calls[0][0].orderBy;
+    expect(orderBy).toEqual([
+      { marketplaceListed: "desc" },
+      { createdAt: "desc" },
+    ]);
+  });
+
+  it("uses an invalid-brief portfolio's headline but falls back to [] tags + User.name", async () => {
+    wire({
+      users: [userRow({ id: "creator-1", name: "Real Name" })],
+      portfolios: [
+        portfolioRow({
+          headline: "Still has a headline",
+          marketplaceTags: [], // no DB tags; formData niches unavailable (invalid)
+          formData: { not: "a valid form" },
+        }),
+      ],
+    });
+    const { creators, total } = await getMarketplaceDirectory({});
+    // Creator still appears (the all-creators model never drops a row).
+    expect(total).toBe(1);
+    expect(creators[0].headline).toBe("Still has a headline");
+    expect(creators[0].tags).toEqual([]);
+    expect(creators[0].displayName).toBe("Real Name");
+  });
+});
+
+// ─── Avatar resolution ───────────────────────────────────────────────────────
+
+describe("getMarketplaceDirectory · avatar resolution", () => {
   it("resolves a raw storage-path avatar via getPublicUrl (never the bare key)", async () => {
     const rawPath = "avatars/u1/p.jpg"; // a Supabase storage path, not a URL
-    wire({
-      listed: [listedRow({ user: { name: "Katie", image: rawPath } })],
-    });
+    wire({ users: [userRow({ image: rawPath })] });
     const { creators } = await getMarketplaceDirectory({});
     expect(creators[0].avatarUrl).not.toBe(rawPath);
     expect(creators[0].avatarUrl).toBe(`https://cdn.example.com/${rawPath}`);
@@ -242,22 +346,51 @@ describe("getMarketplaceDirectory · card mapping", () => {
 
   it("routes a full https avatar through the thumbnail proxy", async () => {
     const httpsImage = "https://lh3.googleusercontent.com/a/pic";
-    wire({
-      listed: [listedRow({ user: { name: "Katie", image: httpsImage } })],
-    });
+    wire({ users: [userRow({ image: httpsImage })] });
     const { creators } = await getMarketplaceDirectory({});
     expect(creators[0].avatarUrl).toBe(`proxied::${httpsImage}`);
   });
 
   it("yields a null avatarUrl for a null User.image (no crash, no leak)", async () => {
-    wire({ listed: [listedRow({ user: { name: "Katie", image: null } })] });
+    wire({ users: [userRow({ image: null })] });
     const { creators } = await getMarketplaceDirectory({});
     expect(creators[0].avatarUrl).toBeNull();
   });
+});
 
+// ─── Slug resolution (canonical + lazy gen) ──────────────────────────────────
+
+describe("getMarketplaceDirectory · slug resolution", () => {
+  it("uses User.marketplaceSlug as the canonical card slug (no lazy gen)", async () => {
+    wire({ users: [userRow({ id: "creator-1", marketplaceSlug: "canonical" })] });
+    const { creators } = await getMarketplaceDirectory({});
+    expect(creators[0].slug).toBe("canonical");
+    expect(mockGetOrCreateSlug).not.toHaveBeenCalled();
+  });
+
+  it("lazily generates + persists a slug for a creator missing one", async () => {
+    mockGetOrCreateSlug.mockResolvedValueOnce("freshly-generated");
+    wire({ users: [userRow({ id: "creator-x", marketplaceSlug: null })] });
+    const { creators } = await getMarketplaceDirectory({});
+    expect(mockGetOrCreateSlug).toHaveBeenCalledWith("creator-x");
+    expect(creators[0].slug).toBe("freshly-generated");
+  });
+
+  it("falls back to a synthetic slug when lazy generation returns null", async () => {
+    mockGetOrCreateSlug.mockResolvedValueOnce(null);
+    wire({ users: [userRow({ id: "creator-y", marketplaceSlug: null })] });
+    const { creators } = await getMarketplaceDirectory({});
+    expect(creators[0].slug).toBe("creator-creator-y");
+  });
+});
+
+// ─── Card shape ──────────────────────────────────────────────────────────────
+
+describe("getMarketplaceDirectory · card mapping", () => {
   it("maps the full card shape (slug + all stats keys)", async () => {
     wire({
-      listed: [listedRow({ slug: "katie", userId: "creator-1" })],
+      users: [userRow({ id: "creator-1", marketplaceSlug: "katie" })],
+      portfolios: [portfolioRow()],
       accounts: [accountRow({ followersCount: 500 })],
       posts: [postRow({ viewCount: 42 })],
     });
@@ -273,12 +406,12 @@ describe("getMarketplaceDirectory · card mapping", () => {
   });
 });
 
-// ─── Stats aggregation across the three bulk queries ─────────────────────────
+// ─── Stats aggregation across the bulk queries ───────────────────────────────
 
 describe("getMarketplaceDirectory · stats aggregation", () => {
   it("totalViews sums a creator's post viewCounts", async () => {
     wire({
-      listed: [listedRow()],
+      users: [userRow()],
       posts: [
         postRow({ viewCount: 100 }),
         postRow({ viewCount: 200 }),
@@ -291,7 +424,7 @@ describe("getMarketplaceDirectory · stats aggregation", () => {
 
   it("followers sum the creator's accounts' followersCount (null coalesced to 0)", async () => {
     wire({
-      listed: [listedRow()],
+      users: [userRow()],
       accounts: [
         accountRow({ platform: "INSTAGRAM", followersCount: 1000 }),
         accountRow({ platform: "TIKTOK", followersCount: 250 }),
@@ -304,17 +437,11 @@ describe("getMarketplaceDirectory · stats aggregation", () => {
 
   it("videoCount is DEDUPED — two cross-posts sharing one unifiedVideoId count once", async () => {
     wire({
-      listed: [listedRow()],
+      users: [userRow()],
       posts: [
         // Two copies of one video (cross-posted) share uv-1 → one video.
-        postRow({
-          platform: "INSTAGRAM",
-          unifiedVideoLink: { unifiedVideoId: "uv-1" },
-        }),
-        postRow({
-          platform: "TIKTOK",
-          unifiedVideoLink: { unifiedVideoId: "uv-1" },
-        }),
+        postRow({ platform: "INSTAGRAM", unifiedVideoLink: { unifiedVideoId: "uv-1" } }),
+        postRow({ platform: "TIKTOK", unifiedVideoLink: { unifiedVideoId: "uv-1" } }),
         // A standalone post counts on its own.
         postRow({ platform: "YOUTUBE", unifiedVideoLink: null }),
       ],
@@ -326,7 +453,7 @@ describe("getMarketplaceDirectory · stats aggregation", () => {
 
   it("standalone posts each count toward videoCount", async () => {
     wire({
-      listed: [listedRow()],
+      users: [userRow()],
       posts: [
         postRow({ platform: "INSTAGRAM", unifiedVideoLink: null }),
         postRow({ platform: "TIKTOK", unifiedVideoLink: null }),
@@ -339,7 +466,7 @@ describe("getMarketplaceDirectory · stats aggregation", () => {
 
   it("platforms = the SET of the creator's account platforms (FACEBOOK included)", async () => {
     wire({
-      listed: [listedRow()],
+      users: [userRow()],
       accounts: [
         accountRow({ platform: "INSTAGRAM" }),
         accountRow({ platform: "INSTAGRAM" }), // duplicate → still one entry
@@ -352,7 +479,7 @@ describe("getMarketplaceDirectory · stats aggregation", () => {
 
   it("an unknown account platform doesn't crash and isn't added to platforms", async () => {
     wire({
-      listed: [listedRow()],
+      users: [userRow()],
       accounts: [
         accountRow({ platform: "INSTAGRAM", followersCount: 100 }),
         accountRow({ platform: "PINTEREST", followersCount: 50 }),
@@ -367,7 +494,7 @@ describe("getMarketplaceDirectory · stats aggregation", () => {
 
   it("a creator WITH accounts but NO posts → views 0, videoCount 0, followers summed", async () => {
     wire({
-      listed: [listedRow()],
+      users: [userRow()],
       accounts: [accountRow({ followersCount: 777 })],
       posts: [],
     });
@@ -378,9 +505,8 @@ describe("getMarketplaceDirectory · stats aggregation", () => {
   });
 
   it("a creator ABSENT from both stat queries → all-zero stats (zero fallback)", async () => {
-    // The listed creator has no accounts and no posts in either result set.
     wire({
-      listed: [listedRow({ userId: "creator-lonely" })],
+      users: [userRow({ id: "creator-lonely" })],
       accounts: [],
       posts: [],
     });
@@ -395,9 +521,9 @@ describe("getMarketplaceDirectory · stats aggregation", () => {
 
   it("attributes stats to the right creator across a multi-creator scan", async () => {
     wire({
-      listed: [
-        listedRow({ slug: "a", userId: "creator-a", marketplaceTags: ["x"] }),
-        listedRow({ slug: "b", userId: "creator-b", marketplaceTags: ["x"] }),
+      users: [
+        userRow({ id: "creator-a", marketplaceSlug: "a" }),
+        userRow({ id: "creator-b", marketplaceSlug: "b" }),
       ],
       accounts: [
         accountRow({ userId: "creator-a", platform: "INSTAGRAM", followersCount: 10 }),
@@ -421,7 +547,7 @@ describe("getMarketplaceDirectory · stats aggregation", () => {
 
   it("ignores a post row whose connectedAccount is null (no userId to attribute)", async () => {
     wire({
-      listed: [listedRow()],
+      users: [userRow()],
       posts: [
         postRow({ viewCount: 50, connectedAccount: { userId: "creator-1" } }),
         postRow({ viewCount: 999, connectedAccount: null }),
@@ -432,29 +558,50 @@ describe("getMarketplaceDirectory · stats aggregation", () => {
     expect(creators[0].totalViews).toBe(50);
     expect(creators[0].videoCount).toBe(1);
   });
+
+  it("the post + account stat queries are scoped to the scanned userIds", async () => {
+    wire({
+      users: [userRow({ id: "creator-a" }), userRow({ id: "creator-b" })],
+    });
+    await getMarketplaceDirectory({});
+    const acctWhere = mockPrisma.connectedAccount.findMany.mock.calls[0][0].where;
+    expect(acctWhere.userId).toEqual({ in: ["creator-a", "creator-b"] });
+    expect(acctWhere.disconnectedAt).toBeNull();
+
+    const postWhere = mockPrisma.platformPost.findMany.mock.calls[0][0].where;
+    expect(postWhere.connectedAccount.userId).toEqual({
+      in: ["creator-a", "creator-b"],
+    });
+  });
 });
 
 // ─── Filtering ───────────────────────────────────────────────────────────────
 
 describe("getMarketplaceDirectory · filtering", () => {
+  /** Three portfolio-backed creators with distinct tags/headlines/names. */
   function threeCreators() {
     wire({
-      listed: [
-        listedRow({
+      users: [
+        userRow({ id: "creator-a", marketplaceSlug: "a" }),
+        userRow({ id: "creator-b", marketplaceSlug: "b" }),
+        userRow({ id: "creator-c", marketplaceSlug: "c" }),
+      ],
+      portfolios: [
+        portfolioRow({
           slug: "a",
           userId: "creator-a",
           headline: "Beauty expert",
           marketplaceTags: ["beauty", "skincare"],
           formData: baseForm({ displayName: "Alice" }),
         }),
-        listedRow({
+        portfolioRow({
           slug: "b",
           userId: "creator-b",
           headline: "Fitness coach",
           marketplaceTags: ["fitness"],
           formData: baseForm({ displayName: "Bob" }),
         }),
-        listedRow({
+        portfolioRow({
           slug: "c",
           userId: "creator-c",
           headline: "Travel vlogger",
@@ -501,11 +648,28 @@ describe("getMarketplaceDirectory · filtering", () => {
     expect(creators.map((c) => c.slug)).toEqual(["b"]);
   });
 
-  it("a tags filter is forwarded to the prisma where as marketplaceTags hasSome", async () => {
+  it("a tags filter is applied in memory (matches portfolio-derived tags)", async () => {
     threeCreators();
-    await getMarketplaceDirectory({ tags: ["beauty"] });
-    const where = mockPrisma.portfolio.findMany.mock.calls[0][0].where;
-    expect(where.marketplaceTags).toEqual({ hasSome: ["beauty"] });
+    const { creators, total } = await getMarketplaceDirectory({ tags: ["beauty"] });
+    expect(creators.map((c) => c.slug)).toEqual(["a"]);
+    expect(total).toBe(1);
+  });
+
+  it("a tags filter EXCLUDES portfolio-less creators (they carry no tags)", async () => {
+    // One portfolio-backed creator (tagged), one bare creator (no portfolio).
+    wire({
+      users: [
+        userRow({ id: "creator-a", marketplaceSlug: "a" }),
+        userRow({ id: "creator-bare", marketplaceSlug: "bare" }),
+      ],
+      portfolios: [
+        portfolioRow({ slug: "a", userId: "creator-a", marketplaceTags: ["beauty"] }),
+      ],
+    });
+    const { creators, total } = await getMarketplaceDirectory({ tags: ["beauty"] });
+    // Only the tagged, portfolio-backed creator survives the tag filter.
+    expect(creators.map((c) => c.slug)).toEqual(["a"]);
+    expect(total).toBe(1);
   });
 });
 
@@ -515,25 +679,10 @@ describe("getMarketplaceDirectory · sorting", () => {
   /** Three creators with controllable stats + tied metrics for tiebreak proof. */
   function rankable() {
     wire({
-      listed: [
-        listedRow({
-          slug: "zed",
-          userId: "u-zed",
-          createdAt: new Date("2026-03-01T00:00:00Z"),
-          marketplaceTags: ["x"],
-        }),
-        listedRow({
-          slug: "amy",
-          userId: "u-amy",
-          createdAt: new Date("2026-02-01T00:00:00Z"),
-          marketplaceTags: ["x"],
-        }),
-        listedRow({
-          slug: "bob",
-          userId: "u-bob",
-          createdAt: new Date("2026-01-01T00:00:00Z"),
-          marketplaceTags: ["x"],
-        }),
+      users: [
+        userRow({ id: "u-zed", marketplaceSlug: "zed", createdAt: new Date("2026-03-01T00:00:00Z") }),
+        userRow({ id: "u-amy", marketplaceSlug: "amy", createdAt: new Date("2026-02-01T00:00:00Z") }),
+        userRow({ id: "u-bob", marketplaceSlug: "bob", createdAt: new Date("2026-01-01T00:00:00Z") }),
       ],
       accounts: [
         accountRow({ userId: "u-zed", platform: "INSTAGRAM", followersCount: 50 }),
@@ -572,10 +721,10 @@ describe("getMarketplaceDirectory · sorting", () => {
     expect(creators.map((c) => c.slug)).toEqual(["zed", "amy", "bob"]);
   });
 
-  it("newest sorts by createdAt desc", async () => {
+  it("newest sorts by User.createdAt desc", async () => {
     rankable();
     const { creators } = await getMarketplaceDirectory({ sort: "newest" });
-    // createdAt: zed (Mar) > amy (Feb) > bob (Jan).
+    // User.createdAt: zed (Mar) > amy (Feb) > bob (Jan).
     expect(creators.map((c) => c.slug)).toEqual(["zed", "amy", "bob"]);
   });
 
@@ -589,20 +738,19 @@ describe("getMarketplaceDirectory · sorting", () => {
 // ─── Pagination ──────────────────────────────────────────────────────────────
 
 describe("getMarketplaceDirectory · pagination", () => {
-  /** N listed creators, sortable deterministically by slug (s00..sNN). */
+  /** N creators, sortable deterministically by slug (s00..sNN). */
   function manyCreators(n: number) {
-    const listed = Array.from({ length: n }, (_, i) => {
+    const users = Array.from({ length: n }, (_, i) => {
       const idx = String(i).padStart(3, "0");
-      return listedRow({
-        slug: `s${idx}`,
-        userId: `u${idx}`,
-        marketplaceTags: ["x"],
-        // newest order would be by createdAt; give them all the same view stat
-        // and rely on `views` sort (slug tiebreak) for a deterministic order.
+      return userRow({
+        id: `u${idx}`,
+        marketplaceSlug: `s${idx}`,
+        // All same createdAt → rely on `views` sort (slug tiebreak) for a
+        // deterministic order.
         createdAt: new Date("2026-01-01T00:00:00Z"),
       });
     });
-    wire({ listed, accounts: [], posts: [] });
+    wire({ users, accounts: [], posts: [] });
   }
 
   it("slices the page by page/limit; total is the filtered count BEFORE pagination", async () => {
@@ -659,45 +807,5 @@ describe("getMarketplaceDirectory · pagination", () => {
     expect(result.page).toBe(1);
     expect(result.limit).toBe(24);
     expect(result.creators).toHaveLength(24);
-  });
-});
-
-// ─── Edge cases ──────────────────────────────────────────────────────────────
-
-describe("getMarketplaceDirectory · edge cases", () => {
-  it("SKIPS a row whose stored formData fails PortfolioFormSchema (no crash)", async () => {
-    wire({
-      listed: [
-        listedRow({ slug: "good", userId: "u-good", marketplaceTags: ["x"] }),
-        // Invalid stored brief — must be skipped, not throw.
-        listedRow({
-          slug: "bad",
-          userId: "u-bad",
-          marketplaceTags: ["x"],
-          formData: { not: "a valid form" },
-        }),
-      ],
-    });
-    const { creators, total } = await getMarketplaceDirectory({});
-    expect(creators.map((c) => c.slug)).toEqual(["good"]);
-    expect(total).toBe(1);
-  });
-
-  it("the post + account stat queries are scoped to the listed userIds", async () => {
-    wire({
-      listed: [
-        listedRow({ slug: "a", userId: "creator-a", marketplaceTags: ["x"] }),
-        listedRow({ slug: "b", userId: "creator-b", marketplaceTags: ["x"] }),
-      ],
-    });
-    await getMarketplaceDirectory({});
-    const acctWhere = mockPrisma.connectedAccount.findMany.mock.calls[0][0].where;
-    expect(acctWhere.userId).toEqual({ in: ["creator-a", "creator-b"] });
-    expect(acctWhere.disconnectedAt).toBeNull();
-
-    const postWhere = mockPrisma.platformPost.findMany.mock.calls[0][0].where;
-    expect(postWhere.connectedAccount.userId).toEqual({
-      in: ["creator-a", "creator-b"],
-    });
   });
 });
