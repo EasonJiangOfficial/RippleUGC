@@ -62,8 +62,8 @@ export const PLAN_LIMITS = {
 
 export const PLAN_FEATURES: readonly PlanFeature[] = [
   {
-    feature: "Schedule & auto-post to Instagram, TikTok & YouTube",
-    name: "Schedule & auto-post to Instagram, TikTok & YouTube",
+    feature: "Schedule & auto-post to Instagram, TikTok, YouTube & Facebook",
+    name: "Schedule & auto-post to Instagram, TikTok, YouTube & Facebook",
     free: true,
     pro: true,
     max: true,
@@ -115,6 +115,13 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
   {
     feature: "Research agent",
     name: "Research agent",
+    free: false,
+    pro: false,
+    max: true,
+  },
+  {
+    feature: "AI Video Feedback (brain-response scoring)",
+    name: "AI Video Feedback (brain-response scoring)",
     free: false,
     pro: false,
     max: true,
