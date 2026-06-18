@@ -1,0 +1,97 @@
+/**
+ * GET /marketplace — PUBLIC creator discovery directory.
+ *
+ * Server-rendered first page (SEO) + ISR, hydrated into MarketplaceClient for
+ * interactive search/filter/sort/pagination. No auth (not under a guarded
+ * middleware prefix). Initial filters are read from the query string so a
+ * shared filtered URL renders correctly on first paint.
+ */
+import type { Metadata } from "next";
+import Link from "next/link";
+import { getMarketplaceDirectory } from "@/lib/marketplace/directory";
+import { MarketplaceClient } from "@/components/marketplace/MarketplaceClient";
+import type {
+  MarketplacePlatform,
+  MarketplaceSort,
+} from "@/lib/marketplace/types";
+
+export const revalidate = 120;
+
+export const metadata: Metadata = {
+  title: "Find UGC creators — RippleUGC Marketplace",
+  description:
+    "Browse vetted UGC creators by niche, platform, and reach. View real performance — total views, followers, and recent work — then reach out.",
+  alternates: { canonical: "/marketplace" },
+  openGraph: {
+    title: "Find UGC creators — RippleUGC Marketplace",
+    description:
+      "Browse vetted UGC creators by niche, platform, and reach.",
+    url: "/marketplace",
+    type: "website",
+  },
+};
+
+const SORTS = new Set(["views", "followers", "videos", "newest"]);
+const PLATFORMS = new Set(["INSTAGRAM", "TIKTOK", "YOUTUBE", "FACEBOOK"]);
+
+type SearchParams = {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+};
+
+function first(v: string | string[] | undefined): string | undefined {
+  return Array.isArray(v) ? v[0] : v;
+}
+
+export default async function MarketplacePage({ searchParams }: SearchParams) {
+  const sp = await searchParams;
+  const q = (first(sp.q) ?? "").slice(0, 120);
+  const sortRaw = first(sp.sort);
+  const sort: MarketplaceSort = (sortRaw && SORTS.has(sortRaw) ? sortRaw : "newest") as MarketplaceSort;
+  const platRaw = first(sp.platform);
+  const platform = (platRaw && PLATFORMS.has(platRaw) ? platRaw : null) as MarketplacePlatform | null;
+  const pageNum = Math.max(1, Number.parseInt(first(sp.page) ?? "1", 10) || 1);
+
+  const initial = await getMarketplaceDirectory({
+    q: q || undefined,
+    sort,
+    platform: platform ?? undefined,
+    page: pageNum,
+  });
+
+  return (
+    <main className="min-h-screen bg-[#06070d] text-zinc-200">
+      <nav className="border-b border-zinc-900">
+        <div className="mx-auto flex max-w-6xl items-center justify-between px-5 py-4">
+          <Link href="/" className="font-display text-lg text-white">
+            RippleUGC
+          </Link>
+          <Link
+            href="/login"
+            className="text-sm text-zinc-400 transition hover:text-white"
+          >
+            Sign in
+          </Link>
+        </div>
+      </nav>
+
+      <div className="mx-auto max-w-6xl px-5 py-12 sm:py-16">
+        <header className="max-w-2xl">
+          <h1 className="font-display text-4xl text-white sm:text-5xl">
+            Find your next UGC creator
+          </h1>
+          <p className="mt-3 text-lg text-zinc-400">
+            Browse creators by niche, platform, and real reach. Every profile
+            shows live performance — views, followers, and recent work.
+          </p>
+        </header>
+
+        <div className="mt-10">
+          <MarketplaceClient
+            initial={initial}
+            initialParams={{ q, sort, platform }}
+          />
+        </div>
+      </div>
+    </main>
+  );
+}
