@@ -10,6 +10,8 @@ import { TextField, TextAreaField, TagInput } from "@/components/portfolio/FormF
 import {
   PORTFOLIO_LIMITS,
   EXAMPLE_VIDEO_MAX_BYTES,
+  PORTFOLIO_VIDEO_CATEGORIES,
+  type PortfolioVideoCategory,
 } from "@/lib/portfolio/schema";
 import {
   attachEntryToLibrary,
@@ -37,6 +39,51 @@ export interface StepProps {
    * to the existing portfolio so an edit can never orphan the deployed site.
    */
   editMode?: boolean;
+}
+
+// ─── Video category selector (showcase grouping) ─────────────────────────────
+
+/**
+ * Human-facing label for each showcase category. PURELY a portfolio-display
+ * concept — NOT tied to the app's engagement-bot / warm-up features.
+ */
+const CATEGORY_LABELS: Record<PortfolioVideoCategory, string> = {
+  NORMAL: "Normal",
+  ENGAGEMENT: "Engagement",
+  EXAMPLE: "Example UGC",
+  WARMUP: "Warm-up",
+};
+
+/**
+ * Small dropdown to sort a showcase video into a category. Defaults to Normal.
+ * Shared by manual screenshots, manual clips, and linked-account videos.
+ */
+function CategorySelect({
+  value,
+  onChange,
+  ariaLabel,
+}: {
+  value: PortfolioVideoCategory;
+  onChange: (next: PortfolioVideoCategory) => void;
+  ariaLabel: string;
+}) {
+  return (
+    <label className="flex items-center gap-1.5 text-xs text-[var(--glass-text-muted)]">
+      <span className="shrink-0">Category</span>
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value as PortfolioVideoCategory)}
+        aria-label={ariaLabel}
+        className="rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-2 py-2 text-sm"
+      >
+        {PORTFOLIO_VIDEO_CATEGORIES.map((c) => (
+          <option key={c} value={c}>
+            {CATEGORY_LABELS[c]}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
 }
 
 // ─── Step 1: Identity ────────────────────────────────────────────────────────
@@ -365,6 +412,20 @@ export function ViralStep({ draft, update }: StepProps) {
     update({ exampleVideos: patchMeta(videos, idx, patch) });
   };
 
+  // Set a showcase category on one item. NORMAL is the default ⇒ stored as
+  // `undefined` (omitted) so an un-categorized portfolio's brief stays
+  // byte-identical to the pre-categorization shape.
+  const setCategory = <T extends { category?: PortfolioVideoCategory }>(
+    list: T[],
+    idx: number,
+    next: PortfolioVideoCategory,
+  ): T[] =>
+    list.map((item, i) =>
+      i === idx
+        ? { ...item, category: next === "NORMAL" ? undefined : next }
+        : item,
+    );
+
   return (
     <div className="space-y-4">
       {/* Live path — connected Instagram/TikTok accounts auto-fill the
@@ -375,9 +436,42 @@ export function ViralStep({ draft, update }: StepProps) {
         selectedIds={draft.liveExamples?.accountIds ?? []}
         onChange={(next) =>
           update({
-            liveExamples: next.length > 0 ? { accountIds: next } : undefined,
+            liveExamples:
+              next.length > 0
+                ? {
+                    accountIds: next,
+                    // Preserve any per-video categories already chosen.
+                    ...(draft.liveExamples?.categories
+                      ? { categories: draft.liveExamples.categories }
+                      : {}),
+                  }
+                : undefined,
           })
         }
+        categories={draft.liveExamples?.categories}
+        onCategoryChange={(postId, next) => {
+          // Immutable update of the postId→category map. NORMAL is the default,
+          // so it CLEARS the override (keeps the stored map minimal + the brief
+          // byte-identical when nothing non-default remains).
+          const current = draft.liveExamples;
+          if (!current) return; // no selection yet → nothing to categorize
+          const nextCategories: Record<string, PortfolioVideoCategory> = {
+            ...(current.categories ?? {}),
+          };
+          if (next === "NORMAL") {
+            delete nextCategories[postId];
+          } else {
+            nextCategories[postId] = next;
+          }
+          update({
+            liveExamples: {
+              accountIds: current.accountIds,
+              ...(Object.keys(nextCategories).length > 0
+                ? { categories: nextCategories }
+                : {}),
+            },
+          });
+        }}
         max={PORTFOLIO_LIMITS.maxLiveExampleAccounts}
       />
 
@@ -440,6 +534,15 @@ export function ViralStep({ draft, update }: StepProps) {
                     className="w-full rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2 text-sm sm:w-36"
                   />
                 </div>
+                <CategorySelect
+                  value={shot.category ?? "NORMAL"}
+                  onChange={(next) =>
+                    update({
+                      viralScreenshots: setCategory(screenshots, idx, next),
+                    })
+                  }
+                  ariaLabel={`Category for screenshot ${idx + 1}`}
+                />
               </div>
             );
           })}
@@ -496,6 +599,15 @@ export function ViralStep({ draft, update }: StepProps) {
                     className="w-full rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2 text-sm sm:w-36"
                   />
                 </div>
+                <CategorySelect
+                  value={clip.category ?? "NORMAL"}
+                  onChange={(next) =>
+                    update({
+                      exampleVideos: setCategory(videos, idx, next),
+                    })
+                  }
+                  ariaLabel={`Category for video ${idx + 1}`}
+                />
               </div>
             );
           })}

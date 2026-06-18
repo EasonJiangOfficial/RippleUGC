@@ -161,6 +161,19 @@ export interface LiveExamplesInfo {
   items: LiveExampleItem[];
 }
 
+/**
+ * Portfolio-display CATEGORY a showcase video is sorted into.
+ *
+ *   - NORMAL     — default. Feeds the "Normal" showcase (top-5 by view count).
+ *   - ENGAGEMENT — rendered in the dedicated "Engagement" section.
+ *   - EXAMPLE    — rendered in the dedicated "Example UGC" section.
+ *   - WARMUP     — an ORGANIZATIONAL label only; NEVER published as a section.
+ *
+ * PURELY a portfolio-display concept (not tied to any engagement/warm-up app
+ * feature).
+ */
+export type VideoCategory = "NORMAL" | "ENGAGEMENT" | "EXAMPLE" | "WARMUP";
+
 export interface PortfolioBrief {
   schemaVersion: 1;
   portfolioId: string;
@@ -172,5 +185,33 @@ export interface PortfolioBrief {
   assets: BriefAsset[];
   /** Present ONLY for live-example portfolios. See {@link LiveExamplesInfo}. */
   liveExamples?: LiveExamplesInfo;
+  /**
+   * Per-video CATEGORY overrides keyed by the showcase tile's stable id —
+   * a manual asset's `BriefAsset.id` (VIRAL_SCREENSHOT / EXAMPLE_VIDEO) or a
+   * live tile's `LiveExampleItem.id` (the post id).
+   *
+   * ONLY non-default (non-NORMAL) entries appear; a NORMAL video is never
+   * listed. The whole key is ABSENT when nothing is categorized — in that case
+   * the scaffold renders EXACTLY the classic single Example-UGC showcase (a
+   * manual brief's output must stay byte-identical to a pre-categorization
+   * generation). When present, the scaffold splits the showcase into the three
+   * published groupings (Normal top-5, Engagement, Example UGC) and drops
+   * WARMUP-labelled tiles from the published page entirely.
+   */
+  videoCategories?: Record<string, VideoCategory>;
   trial: TrialInfo;
+}
+
+/**
+ * Resolve a showcase tile's effective category from the brief's
+ * `videoCategories` map. An id not present in the map (or an absent map) ⇒
+ * NORMAL, the effective default. Use this everywhere a tile's category is read
+ * so the "omitted = NORMAL" contract is honored in one place.
+ */
+export function categoryForTile(
+  videoCategories: Record<string, VideoCategory> | undefined,
+  id: string | null | undefined,
+): VideoCategory {
+  if (!videoCategories || !id) return "NORMAL";
+  return videoCategories[id] ?? "NORMAL";
 }

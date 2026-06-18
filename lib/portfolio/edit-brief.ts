@@ -38,6 +38,8 @@ export function assetCreateRows(
     caption: ref.caption ?? null,
     brand: showcaseKind(kind) ? (ref.brand ?? null) : null,
     viewCount: showcaseKind(kind) ? (ref.viewCount ?? null) : null,
+    // Showcase CATEGORY — same showcase-only gating as brand/viewCount.
+    category: showcaseKind(kind) ? (ref.category ?? null) : null,
     sortOrder: idx,
   }));
 }

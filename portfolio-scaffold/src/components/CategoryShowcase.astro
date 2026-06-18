@@ -1,0 +1,156 @@
+---
+/**
+ * CategoryShowcase — a categorized showcase section (Engagement / Example UGC).
+ *
+ * Renders a fixed group of the creator's work (VIRAL_SCREENSHOT images +
+ * EXAMPLE_VIDEO clips + LIVE_EXAMPLE thumbnails) as a 9:16-portrait grid laid
+ * out FOUR ACROSS per row — the dedicated layout for the categorized sections.
+ * Each tile shows, DIRECTLY BELOW the media: its view count ("{viewCount}
+ * views"), the brand the piece was made for, and an optional plain caption.
+ *
+ * This is the STATIC sibling of `ExampleUGC.astro`:
+ *   - `ExampleUGC.astro` renders the "Normal" showcase (a centered 9:16 strip)
+ *     and owns the OPTIONAL live-hydration path.
+ *   - `CategoryShowcase.astro` renders the categorized sections (Engagement,
+ *     Example UGC) as a deterministic four-across grid. It never hydrates —
+ *     categorized live tiles show their build-time snapshot.
+ *
+ * Use ONE instance per published category (skip WARMUP — it is an
+ * organizational label only, never published).
+ *
+ * SKILL CONTRACT (fixed props):
+ *   items   — { src, type?, caption?, brand?, viewCount? }[]
+ *             `src`        public path to the screenshot OR video clip
+ *             `type`       "image" (default) or "video" — video items render
+ *                          as a native <video> player (self-hosted file, never
+ *                          a social embed); image items render as <img>
+ *             `caption`    optional plain caption
+ *             `brand`      optional brand the piece was made for (label BELOW)
+ *             `viewCount`  optional verbatim view count, e.g. "880k+" / "1.2M"
+ *   eyebrow — section kicker
+ *   heading — section title
+ *   lead    — optional supporting line
+ *   sectionId — anchor id (e.g. "engagement", "example-ugc"); defaults to
+ *               "category-showcase". MUST be unique per instance on the page.
+ *
+ * LAYOUT CONTRACT (9:16 four-across grid — do not change the shape):
+ *   - Tiles sit in a CSS grid: 2 columns on mobile, FOUR columns from `sm`.
+ *   - Each tile is a portrait card with an `aspect-[9/16]` media box
+ *     (object-cover). NEVER square, never `aspect-[4/5]`, never full width.
+ *   - View count + brand + caption render in a `<figcaption>` BELOW the media,
+ *     never as an overlay on top of it.
+ *   - The whole section self-hides when `items` is empty.
+ */
+import SectionHeader from "./SectionHeader.astro";
+import Reveal from "./Reveal.tsx";
+
+interface ShowcaseItem {
+  /**
+   * Public path to the screenshot or video clip
+   * (e.g. /assets/viral_screenshot-xxx.jpg or /assets/example_video-xxx.mp4).
+   */
+  src: string;
+  /**
+   * "image" (default) renders an <img>; "video" renders a native <video>
+   * player (self-hosted file — never a social embed).
+   */
+  type?: "image" | "video" | null;
+  caption?: string | null;
+  /** Brand/client this piece was made for. Renders as a label below the tile. */
+  brand?: string | null;
+  /** Verbatim view count, e.g. "880k+" / "1.2M". Renders below the tile. */
+  viewCount?: string | null;
+}
+
+interface Props {
+  items: ShowcaseItem[];
+  eyebrow?: string;
+  heading?: string;
+  lead?: string;
+  /** Unique anchor id for this section. */
+  sectionId?: string;
+}
+
+const {
+  items,
+  eyebrow = "Highlights",
+  heading = "Highlights",
+  lead,
+  sectionId = "category-showcase",
+} = Astro.props;
+---
+
+{
+  items.length > 0 && (
+    <section id={sectionId} class="section bg-surface" aria-label={`${heading} gallery`}>
+      <div class="container-page">
+        <SectionHeader eyebrow={eyebrow} title={heading} lead={lead} />
+
+        <div class="mt-12">
+          {/* FOUR-across grid: 2 cols on mobile, 4 from `sm`. Hard column
+              count (no auto-fit) so a row never blows a tile up to viewport
+              width. Driven by STATIC literal Tailwind grid classes (NOT an
+              inline gridTemplateColumns) so the responsive `sm:` breakpoint
+              actually applies — an inline grid-template-columns would beat the
+              `sm:` class on specificity and pin the grid at 2 columns. The
+              literal `grid grid-cols-2 sm:grid-cols-4` string keeps Tailwind's
+              JIT from pruning the utilities and satisfies the scaffold's
+              Reveal.Group explicit-layout contract. */}
+          <Reveal.Group
+            client:visible
+            stagger={0.06}
+            delay={0.05}
+            class="grid grid-cols-2 gap-4 sm:grid-cols-4"
+          >
+            {items.map((item) => (
+              <Reveal.Item
+                as="figure"
+                direction="up"
+                distance={20}
+                scale={0.97}
+                class="group flex w-full flex-col"
+              >
+                <div class="relative aspect-[9/16] overflow-hidden rounded-card border border-border bg-surface-alt shadow-card transition-transform duration-300 group-hover:-translate-y-1">
+                  {item.type === "video" ? (
+                    <video
+                      src={item.src}
+                      controls
+                      preload="metadata"
+                      playsinline
+                      aria-label={item.caption ?? item.brand ?? "Showcase video"}
+                      class="h-full w-full bg-black object-cover"
+                    />
+                  ) : (
+                    <img
+                      src={item.src}
+                      alt={item.caption ?? item.brand ?? "Showcase screenshot"}
+                      loading="lazy"
+                      class="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                    />
+                  )}
+                </div>
+                {(item.viewCount || item.brand || item.caption) && (
+                  <figcaption class="mt-3 flex flex-col gap-0.5">
+                    {item.viewCount && (
+                      <span class="font-mono text-sm font-bold tracking-tight text-accent">
+                        {item.viewCount} views
+                      </span>
+                    )}
+                    {item.brand && (
+                      <span class="font-display text-xs font-semibold uppercase tracking-wide text-text">
+                        {item.brand}
+                      </span>
+                    )}
+                    {item.caption && (
+                      <span class="text-xs leading-snug text-muted">{item.caption}</span>
+                    )}
+                  </figcaption>
+                )}
+              </Reveal.Item>
+            ))}
+          </Reveal.Group>
+        </div>
+      </div>
+    </section>
+  )
+}

@@ -80,6 +80,44 @@ export const RESERVED_SLUGS = new Set<string>([
   "test",
 ]);
 
+// ─── Video category (portfolio-display only) ─────────────────────────────────
+
+/**
+ * How a showcase video is sorted into the PUBLISHED portfolio's grouped
+ * sections. PURELY a portfolio-display concept — it is NOT tied to the app's
+ * engagement-bot / warm-up features (per the owner). Applies to BOTH manual
+ * uploads (viral screenshots + example-video clips) and the linked
+ * connected-account videos.
+ *
+ *   - NORMAL    — default. Feeds the "Normal" showcase (top-5 by view count).
+ *   - ENGAGEMENT — rendered in the dedicated "Engagement" section.
+ *   - EXAMPLE    — rendered in the dedicated "Example UGC" section.
+ *   - WARMUP     — an ORGANIZATIONAL label only; never published as a section.
+ *
+ * The field is ADDITIVE + OPTIONAL with NORMAL as the effective default: an
+ * omitted `category` means NORMAL. Omitting it (rather than defaulting to a
+ * literal "NORMAL") is deliberate — a portfolio that never categorizes keeps
+ * its stored `formData` (and the worker's brief hash) byte-identical to the
+ * pre-categorization shape. Mirrors how `brand` / `viewCount` / `liveExamples`
+ * are optional + omitted.
+ */
+export const PORTFOLIO_VIDEO_CATEGORIES = [
+  "NORMAL",
+  "ENGAGEMENT",
+  "EXAMPLE",
+  "WARMUP",
+] as const;
+
+export const portfolioVideoCategorySchema = z.enum(
+  PORTFOLIO_VIDEO_CATEGORIES,
+);
+export type PortfolioVideoCategory = z.infer<
+  typeof portfolioVideoCategorySchema
+>;
+
+/** The effective default when a video carries no explicit category. */
+export const DEFAULT_VIDEO_CATEGORY: PortfolioVideoCategory = "NORMAL";
+
 // ─── Sub-schemas ─────────────────────────────────────────────────────────────
 
 /**
@@ -112,6 +150,16 @@ export const assetRefSchema = z.object({
    * Capped at 32 chars to match the previous featuredVideo viewCount cap.
    */
   viewCount: z.string().trim().max(32).optional(),
+  /**
+   * Portfolio-display CATEGORY for the showcase grouping. Only meaningful for
+   * the "best work" video kinds (VIRAL_SCREENSHOT + EXAMPLE_VIDEO) — see
+   * {@link portfolioVideoCategorySchema}. OPTIONAL + OMITTED on purpose:
+   * omitted ⇒ NORMAL (the effective default), so a portfolio that never
+   * categorizes keeps its stored formData byte-identical to the
+   * pre-categorization shape (preserving the worker's brief hash). Other asset
+   * kinds carry no value.
+   */
+  category: portfolioVideoCategorySchema.optional(),
 });
 export type AssetRef = z.infer<typeof assetRefSchema>;
 
@@ -268,10 +316,35 @@ export const PortfolioFormSchema = z.object({
   // the server strips this field before persisting the form JSON.
   liveExamples: z
     .object({
+      // OPTIONAL on purpose: the live SELECTION (account ids) is persisted on
+      // dedicated Portfolio columns, NOT in formData — so the STORED copy of
+      // `liveExamples` carries ONLY `categories` and no `accountIds`. The form
+      // POST still sends `accountIds` (the picker only sets the key when ≥1 is
+      // chosen), and the submit route validates the selection from it. Re-
+      // parsing a stored brief (no accountIds) must therefore still succeed.
       accountIds: z
         .array(z.string().min(1).max(64))
-        .min(1)
-        .max(PORTFOLIO_LIMITS.maxLiveExampleAccounts),
+        .max(PORTFOLIO_LIMITS.maxLiveExampleAccounts)
+        .optional(),
+      /**
+       * Per-video CATEGORY overrides for the linked connected-account videos,
+       * keyed by PlatformPost id (the `postId` the live pick + preview share).
+       * A linked video the creator never re-categorizes is NOT present in this
+       * map ⇒ it defaults to NORMAL. The key itself is OPTIONAL + OMITTED when
+       * empty so a portfolio that never categorizes a linked video keeps its
+       * stored selection byte-identical. NORMAL entries are dropped before
+       * persisting (only non-default categories are stored) for the same
+       * byte-identity reason.
+       *
+       * Unlike `accountIds` (persisted on dedicated Portfolio columns), this
+       * map IS kept inside the stored formData: the worker's `buildBrief`
+       * re-parses formData and applies it to the freshly-picked live videos at
+       * build time. Stale ids (a post no longer in the top pick) are simply
+       * ignored — never a way to surface another creator's content.
+       */
+      categories: z
+        .record(z.string().min(1).max(64), portfolioVideoCategorySchema)
+        .optional(),
     })
     .optional(),
 
