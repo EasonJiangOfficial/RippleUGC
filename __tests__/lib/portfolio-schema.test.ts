@@ -19,6 +19,7 @@ import {
   PortfolioFormSchema,
   assetRefSchema,
   collectAssetRefs,
+  portfolioVideoCategorySchema,
 } from "@/lib/portfolio/schema";
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
@@ -29,6 +30,7 @@ function asset(overrides: Partial<{
   caption: string;
   brand: string;
   viewCount: string;
+  category: string;
 }> = {}) {
   return {
     storagePath:
@@ -38,6 +40,9 @@ function asset(overrides: Partial<{
     caption: overrides.caption,
     brand: overrides.brand,
     viewCount: overrides.viewCount,
+    ...(overrides.category !== undefined
+      ? { category: overrides.category }
+      : {}),
   };
 }
 
@@ -95,6 +100,44 @@ describe("assetRefSchema", () => {
       expect(parsed.data.brand).toBe("TurboAI");
       expect(parsed.data.viewCount).toBe("1.2M");
     }
+  });
+
+  // ─── category (showcase grouping — additive + optional) ────────────────────
+
+  it("accepts an asset ref with NO category (omitted = NORMAL default)", () => {
+    const parsed = assetRefSchema.safeParse(asset());
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      // Omitted, not defaulted — preserves byte-identity for un-categorized
+      // portfolios (the brief hash stays stable).
+      expect("category" in parsed.data).toBe(false);
+      expect(parsed.data.category).toBeUndefined();
+    }
+  });
+
+  it.each(["NORMAL", "ENGAGEMENT", "EXAMPLE", "WARMUP"])(
+    "accepts the %s category",
+    (category) => {
+      const parsed = assetRefSchema.safeParse(asset({ category }));
+      expect(parsed.success).toBe(true);
+      if (parsed.success) expect(parsed.data.category).toBe(category);
+    },
+  );
+
+  it("rejects an unknown category value", () => {
+    const parsed = assetRefSchema.safeParse(asset({ category: "VIRAL" }));
+    expect(parsed.success).toBe(false);
+  });
+});
+
+describe("portfolioVideoCategorySchema", () => {
+  it("exposes exactly the four published+organizational categories", () => {
+    expect(portfolioVideoCategorySchema.options).toEqual([
+      "NORMAL",
+      "ENGAGEMENT",
+      "EXAMPLE",
+      "WARMUP",
+    ]);
   });
 });
 
@@ -163,6 +206,63 @@ describe("PortfolioFormSchema", () => {
     );
     expect(parsed.success).toBe(false);
   });
+
+  it("accepts a per-entry category on viralScreenshots + exampleVideos", () => {
+    const parsed = PortfolioFormSchema.safeParse(
+      formInput({
+        viralScreenshots: [asset({ category: "ENGAGEMENT" })],
+        exampleVideos: [
+          {
+            storagePath: "portfolio-assets/pf-abc/clip-1.mp4",
+            mimeType: "video/mp4",
+            sizeBytes: 1_000_000,
+            category: "EXAMPLE",
+          },
+        ],
+      }),
+    );
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.viralScreenshots[0].category).toBe("ENGAGEMENT");
+      expect(parsed.data.exampleVideos[0].category).toBe("EXAMPLE");
+    }
+  });
+
+  it("accepts liveExamples with a postId→category map (accountIds optional)", () => {
+    // The STORED form copy carries only `categories` (accountIds live on
+    // dedicated columns), so accountIds must be optional and a categories-only
+    // liveExamples object must parse.
+    const parsed = PortfolioFormSchema.safeParse(
+      formInput({
+        liveExamples: { categories: { post_a: "ENGAGEMENT", post_b: "EXAMPLE" } },
+      }),
+    );
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.liveExamples?.categories).toEqual({
+        post_a: "ENGAGEMENT",
+        post_b: "EXAMPLE",
+      });
+      expect(parsed.data.liveExamples?.accountIds).toBeUndefined();
+    }
+  });
+
+  it("rejects an unknown category in the liveExamples map", () => {
+    const parsed = PortfolioFormSchema.safeParse(
+      formInput({ liveExamples: { categories: { post_a: "BOGUS" } } }),
+    );
+    expect(parsed.success).toBe(false);
+  });
+
+  it("still accepts the live SELECTION shape (accountIds present)", () => {
+    const parsed = PortfolioFormSchema.safeParse(
+      formInput({ liveExamples: { accountIds: ["acc1", "acc2"] } }),
+    );
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.liveExamples?.accountIds).toEqual(["acc1", "acc2"]);
+    }
+  });
 });
 
 // ─── PORTFOLIO_LIMITS — featured-video cap removed ───────────────────────────
@@ -193,5 +293,28 @@ describe("collectAssetRefs", () => {
     expect(viral).toBeDefined();
     expect(viral?.ref.brand).toBe("TurboAI");
     expect(viral?.ref.viewCount).toBe("880k+");
+  });
+
+  it("threads the category through VIRAL_SCREENSHOT + EXAMPLE_VIDEO refs", () => {
+    const parsed = PortfolioFormSchema.parse(
+      formInput({
+        viralScreenshots: [asset({ category: "ENGAGEMENT" })],
+        exampleVideos: [
+          {
+            storagePath: "portfolio-assets/pf-abc/clip-1.mp4",
+            mimeType: "video/mp4",
+            sizeBytes: 1_000_000,
+            category: "EXAMPLE",
+          },
+        ],
+      }),
+    );
+    const refs = collectAssetRefs(parsed);
+    expect(
+      refs.find((r) => r.kind === "VIRAL_SCREENSHOT")?.ref.category,
+    ).toBe("ENGAGEMENT");
+    expect(
+      refs.find((r) => r.kind === "EXAMPLE_VIDEO")?.ref.category,
+    ).toBe("EXAMPLE");
   });
 });

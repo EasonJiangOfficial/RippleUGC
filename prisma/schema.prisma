@@ -2399,6 +2399,17 @@ model PortfolioAsset {
    * reasons as `brand` above.
    */
   viewCount   String?
+  /**
+   * Portfolio-display CATEGORY for the showcase grouping — one of
+   * NORMAL | ENGAGEMENT | EXAMPLE | WARMUP. PURELY a display concept (NOT tied
+   * to the engagement-bot / warm-up features). Meaningful for VIRAL_SCREENSHOT
+   * and EXAMPLE_VIDEO kinds only. Nullable: an omitted/null value means NORMAL
+   * (the effective default), and legacy rows persisted before this column
+   * existed read as NULL ⇒ NORMAL, so the worker's brief stays byte-identical
+   * for any portfolio that never categorized a video. Stored verbatim as the
+   * enum string (no DB enum so a future category needs no migration).
+   */
+  category    String?
   sortOrder   Int                @default(0)
   createdAt   DateTime           @default(now())
 

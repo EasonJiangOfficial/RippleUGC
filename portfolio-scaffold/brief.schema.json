@@ -36,6 +36,14 @@
       "items": { "$ref": "#/definitions/BriefAsset" }
     },
     "liveExamples": { "$ref": "#/definitions/LiveExamples" },
+    "videoCategories": {
+      "description": "Per-video CATEGORY overrides for the showcase grouping, keyed by the tile's stable id — a manual asset's BriefAsset.id (VIRAL_SCREENSHOT / EXAMPLE_VIDEO) or a live tile's id (the post id). ONLY non-default (non-NORMAL) entries appear. ABSENT when nothing is categorized — then the scaffold renders the classic single Example-UGC showcase. When present, the scaffold splits the showcase into Normal (top-5 by views), Engagement and Example UGC sections, and drops WARMUP-labelled tiles from the published page.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "enum": ["NORMAL", "ENGAGEMENT", "EXAMPLE", "WARMUP"]
+      }
+    },
     "trial": { "$ref": "#/definitions/TrialInfo" }
   },
   "definitions": {
@@ -95,6 +103,25 @@
           "maxItems": 6,
           "items": { "$ref": "#/definitions/VideoAssetRef" }
         },
+        "liveExamples": {
+          "description": "Re-parsed live-example form selection. The live SELECTION (account ids) is persisted on dedicated columns, NOT in formData, so the stored copy carries ONLY non-default per-video CATEGORY overrides (keyed by post id). PRESENT only on portfolios that categorized ≥1 linked video; the scaffold reads brief.videoCategories (not this), so this is informational.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "accountIds": {
+              "type": "array",
+              "maxItems": 8,
+              "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+            },
+            "categories": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "enum": ["NORMAL", "ENGAGEMENT", "EXAMPLE", "WARMUP"]
+              }
+            }
+          }
+        },
         "brands": {
           "type": "array",
           "maxItems": 30,
@@ -138,6 +165,11 @@
           "description": "Organic view-count display string, kept verbatim. Only meaningful for VIRAL_SCREENSHOT slots.",
           "type": "string",
           "maxLength": 32
+        },
+        "category": {
+          "description": "Showcase grouping category. Only meaningful for VIRAL_SCREENSHOT / EXAMPLE_VIDEO slots; omitted ⇒ NORMAL. The scaffold reads the resolved grouping from brief.videoCategories, not this form-side hint.",
+          "type": "string",
+          "enum": ["NORMAL", "ENGAGEMENT", "EXAMPLE", "WARMUP"]
         }
       }
     },
@@ -174,6 +206,11 @@
           "description": "Organic view-count display string, kept verbatim (e.g. '880k+').",
           "type": "string",
           "maxLength": 32
+        },
+        "category": {
+          "description": "Showcase grouping category for this clip; omitted ⇒ NORMAL. The scaffold reads the resolved grouping from brief.videoCategories.",
+          "type": "string",
+          "enum": ["NORMAL", "ENGAGEMENT", "EXAMPLE", "WARMUP"]
         }
       }
     },

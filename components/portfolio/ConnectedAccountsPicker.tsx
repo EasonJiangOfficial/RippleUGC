@@ -2,6 +2,10 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Check, Instagram, Loader2, Music2, RefreshCw } from "lucide-react";
+import {
+  PORTFOLIO_VIDEO_CATEGORIES,
+  type PortfolioVideoCategory,
+} from "@/lib/portfolio/schema";
 
 /**
  * "Use my connected accounts" — the live Example-UGC affordance.
@@ -41,12 +45,31 @@ interface ConnectedAccountsPickerProps {
   selectedIds: string[];
   onChange: (next: string[]) => void;
   max: number;
+  /**
+   * Per-video showcase categories, keyed by PlatformPost id (the preview
+   * item's `id`). Absent / NORMAL entries mean the default Normal showcase.
+   * Optional so existing callers (and the signed-out / no-account paths)
+   * stay unaffected.
+   */
+  categories?: Record<string, PortfolioVideoCategory>;
+  /** Set a single linked video's category (NORMAL clears the override). */
+  onCategoryChange?: (postId: string, next: PortfolioVideoCategory) => void;
 }
+
+/** Human-facing label per category (mirrors FormSteps). */
+const CATEGORY_LABELS: Record<PortfolioVideoCategory, string> = {
+  NORMAL: "Normal",
+  ENGAGEMENT: "Engagement",
+  EXAMPLE: "Example UGC",
+  WARMUP: "Warm-up",
+};
 
 export function ConnectedAccountsPicker({
   selectedIds,
   onChange,
   max,
+  categories,
+  onCategoryChange,
 }: ConnectedAccountsPickerProps) {
   const [accounts, setAccounts] = useState<ConnectedAccount[] | null>(null);
   const [signedOut, setSignedOut] = useState(false);
@@ -233,11 +256,11 @@ export function ConnectedAccountsPicker({
             </p>
           )}
           {preview.length > 0 && (
-            <ul className="mt-2 space-y-1">
+            <ul className="mt-2 space-y-1.5">
               {preview.map((item) => (
                 <li
                   key={item.id}
-                  className="flex items-center gap-2 text-xs text-[var(--glass-text-muted)]"
+                  className="flex flex-wrap items-center gap-2 text-xs text-[var(--glass-text-muted)]"
                 >
                   <span className="font-mono font-semibold text-[var(--foreground)]">
                     {item.viewsDisplay}
@@ -248,6 +271,25 @@ export function ConnectedAccountsPicker({
                     {" · "}
                     {item.platform === "INSTAGRAM" ? "Instagram" : "TikTok"}
                   </span>
+                  {onCategoryChange && (
+                    <select
+                      value={categories?.[item.id] ?? "NORMAL"}
+                      onChange={(e) =>
+                        onCategoryChange(
+                          item.id,
+                          e.target.value as PortfolioVideoCategory,
+                        )
+                      }
+                      aria-label={`Category for linked video ${item.id}`}
+                      className="ml-auto rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-2 py-1 text-xs"
+                    >
+                      {PORTFOLIO_VIDEO_CATEGORIES.map((c) => (
+                        <option key={c} value={c}>
+                          {CATEGORY_LABELS[c]}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </li>
               ))}
             </ul>

@@ -11,6 +11,7 @@ import { createSignedDownloadUrl } from "@/lib/storage";
 import {
   PortfolioFormSchema,
   type PortfolioFormValues,
+  type PortfolioVideoCategory,
 } from "@/lib/portfolio/schema";
 import {
   buildLiveExamplesUrl,
@@ -121,6 +122,19 @@ export interface PortfolioBrief {
    * Omitted (never null) on manual portfolios — see {@link LiveExamplesBrief}.
    */
   liveExamples?: LiveExamplesBrief;
+  /**
+   * Per-video CATEGORY overrides for the showcase grouping, keyed by the tile's
+   * stable id — a manual asset's `BriefAsset.id` (VIRAL_SCREENSHOT /
+   * EXAMPLE_VIDEO) or a live tile's `LiveExampleBriefItem.id` (the post id).
+   *
+   * ONLY non-default (non-NORMAL) entries appear here; a NORMAL video is never
+   * listed (it is the default). The whole key is OMITTED when nothing is
+   * categorized — so a portfolio that never categorizes keeps its brief
+   * byte-identical to the pre-categorization shape (stable brief hash → cache
+   * hits → byte-identical rebuilds). The scaffold groups the showcase tiles
+   * with this map (absent ⇒ everything NORMAL ⇒ the classic single showcase).
+   */
+  videoCategories?: Record<string, PortfolioVideoCategory>;
   /** Trial banner data baked into the static site. */
   trial: {
     trialEndsAt: string | null;
@@ -272,6 +286,37 @@ export async function buildBrief(params: {
         }
       : undefined;
 
+  // ── Video categories (showcase grouping) ────────────────────────────────
+  //
+  // Collect ONLY non-default (non-NORMAL) categories, keyed by tile id:
+  //   - manual showcase assets → BriefAsset.id (from PortfolioAsset.category)
+  //   - live picks            → the post id (from form.liveExamples.categories)
+  //
+  // The whole `videoCategories` key is OMITTED when nothing is categorized, so
+  // an un-categorized portfolio's brief stays byte-identical (and the worker's
+  // brief hash unchanged). A stale/unknown category string defaults to NORMAL
+  // (dropped) — never a way to inject an unknown grouping into the scaffold.
+  const isShowcaseCategory = (
+    value: string | null | undefined,
+  ): value is Exclude<PortfolioVideoCategory, "NORMAL"> =>
+    value === "ENGAGEMENT" || value === "EXAMPLE" || value === "WARMUP";
+
+  const videoCategories: Record<string, PortfolioVideoCategory> = {};
+  for (const asset of assets) {
+    if (
+      (asset.kind === "VIRAL_SCREENSHOT" || asset.kind === "EXAMPLE_VIDEO") &&
+      isShowcaseCategory(asset.category)
+    ) {
+      videoCategories[asset.id] = asset.category;
+    }
+  }
+  const liveCategoryMap = form.liveExamples?.categories ?? {};
+  for (const pick of livePicks) {
+    const cat = liveCategoryMap[pick.postId];
+    if (isShowcaseCategory(cat)) videoCategories[pick.postId] = cat;
+  }
+  const hasVideoCategories = Object.keys(videoCategories).length > 0;
+
   // Derive paid-ness from the persistent `paidAt`, NOT the transient status:
   // the worker flips status to GENERATING before this runs, so a PAID
   // portfolio being regenerated would otherwise read as unpaid and bake the
@@ -290,6 +335,8 @@ export async function buildBrief(params: {
     // at all (JSON.stringify byte-identity → stable brief hash → cache hits
     // → byte-identical rebuilds for existing portfolios).
     ...(liveExamplesBrief ? { liveExamples: liveExamplesBrief } : {}),
+    // Same byte-identity discipline: present ONLY when ≥1 video is categorized.
+    ...(hasVideoCategories ? { videoCategories } : {}),
     trial: {
       trialEndsAt: portfolio.trialEndsAt?.toISOString() ?? null,
       isPaid,

@@ -31,6 +31,7 @@ import Hero from "../components/Hero.astro";
 import NicheTags from "../components/NicheTags.astro";
 import MetricsBand from "../components/MetricsBand.astro";
 import ExampleUGC from "../components/ExampleUGC.astro";
+import CategoryShowcase from "../components/CategoryShowcase.astro";
 import BrandBreakdown from "../components/BrandBreakdown.astro";
 import BrandsMarquee from "../components/BrandsMarquee.astro";
 import Testimonials from "../components/Testimonials.astro";
@@ -41,6 +42,7 @@ import Footer from "../components/Footer.astro";
 import { loadBrief } from "../lib/brief";
 import { assetsByKind, firstAsset, publicAssetPath } from "../lib/assets";
 import { deriveBrandBreakdown } from "../lib/brands";
+import { categoryForTile } from "../lib/types";
 
 const brief = loadBrief();
 const { form, trial, assets } = brief;
@@ -64,6 +66,7 @@ const liveExampleItems = (brief.liveExamples?.items ?? [])
   // self-hide it rather than referencing a missing file.
   .filter((item) => liveAssetByFile.has(item.localFile))
   .map((item) => ({
+    id: item.id,
     type: "image" as const,
     src: publicAssetPath(liveAssetByFile.get(item.localFile)!),
     caption: item.caption,
@@ -76,9 +79,22 @@ const liveExampleItems = (brief.liveExamples?.items ?? [])
 // item carries a `type` so ExampleUGC renders a native <video>
 // (self-hosted clip) or an <img>; live items also carry `liveId` so the
 // section's client-side hydration can refresh them from the live endpoint.
-const exampleItems = [
+// Each item also carries its stable `id` (manual = BriefAsset.id, live =
+// post id) so the category grouping below can resolve it via
+// `brief.videoCategories`.
+type ShowcaseTile = {
+  id: string;
+  type: "image" | "video";
+  src: string;
+  caption: string | null;
+  brand: string | null;
+  viewCount: string | null;
+  liveId?: string;
+};
+const exampleItems: ShowcaseTile[] = [
   ...liveExampleItems,
   ...videoAssets.map((a) => ({
+    id: a.id,
     type: "video" as const,
     src: publicAssetPath(a),
     caption: a.caption,
@@ -86,6 +102,7 @@ const exampleItems = [
     viewCount: a.viewCount,
   })),
   ...viralAssets.map((a) => ({
+    id: a.id,
     type: "image" as const,
     src: publicAssetPath(a),
     caption: a.caption,
@@ -93,6 +110,56 @@ const exampleItems = [
     viewCount: a.viewCount,
   })),
 ];
+
+// ── Showcase grouping by category (brief.videoCategories) ───────────────────
+//
+// When NO video is categorized the map is ABSENT — every tile resolves to
+// NORMAL and the page renders EXACTLY the classic single Example-UGC showcase
+// (byte-identical to a pre-categorization generation). When present, the
+// showcase splits into the three PUBLISHED groupings; WARMUP-labelled tiles
+// are an organizational label only and are dropped from the published page.
+const videoCategories = brief.videoCategories;
+const categorized = exampleItems.map((tile) => ({
+  ...tile,
+  category: categoryForTile(videoCategories, tile.id),
+}));
+
+// Parse a verbatim view-count display string ("1.2M", "880k+", "12,300") into
+// a sortable number so the Normal showcase can take the TOP 5. Best-effort:
+// an unparseable string sorts as 0 (still shown, just last).
+function viewsToNumber(display: string | null | undefined): number {
+  if (!display) return 0;
+  const m = display.replace(/,/g, "").match(/([\d.]+)\s*([kmb])?/i);
+  if (!m) return 0;
+  const n = parseFloat(m[1]);
+  if (!Number.isFinite(n)) return 0;
+  const mult =
+    m[2]?.toLowerCase() === "b"
+      ? 1_000_000_000
+      : m[2]?.toLowerCase() === "m"
+        ? 1_000_000
+        : m[2]?.toLowerCase() === "k"
+          ? 1_000
+          : 1;
+  return n * mult;
+}
+
+// Normal showcase = TOP 5 by view count across live top-videos + normal manual
+// uploads. Stable sort: views desc, original order as tiebreak (so a stable
+// snapshot stays stable across rebuilds).
+const normalItems = categorized
+  .filter((t) => t.category === "NORMAL")
+  .map((t, i) => ({ t, i }))
+  .sort((a, b) => {
+    const dv = viewsToNumber(b.t.viewCount) - viewsToNumber(a.t.viewCount);
+    return dv !== 0 ? dv : a.i - b.i;
+  })
+  .slice(0, 5)
+  .map(({ t }) => t);
+
+const engagementItems = categorized.filter((t) => t.category === "ENGAGEMENT");
+const exampleUgcItems = categorized.filter((t) => t.category === "EXAMPLE");
+// WARMUP tiles are intentionally NOT collected — organizational label only.
 // Brand breakdown derives per-brand result rows from every branded,
 // view-counted work asset — screenshots, videos AND live examples (the
 // LIVE_EXAMPLE brief assets carry brand + viewCount like the manual kinds).
@@ -130,9 +197,18 @@ const description =
   form.bio?.slice(0, 155) ??
   `${form.displayName} — UGC creator portfolio.`;
 
+// Whether ANY video is categorized. Drives the single-showcase-vs-grouped
+// render below; absent map ⇒ false ⇒ the classic single showcase, unchanged.
+const hasCategories = !!videoCategories && Object.keys(videoCategories).length > 0;
+
 // ── Nav links — only anchor sections that will actually render ──────────────
 const navLinks = [
-  exampleItems.length > 0 && { label: "Work", href: "#example-ugc" },
+  // Single showcase (no categories) → one "Work" anchor at #example-ugc.
+  // Grouped (categories present) → anchor whichever published sections render.
+  !hasCategories && exampleItems.length > 0 && { label: "Work", href: "#example-ugc" },
+  hasCategories && normalItems.length > 0 && { label: "Work", href: "#example-ugc" },
+  hasCategories && engagementItems.length > 0 && { label: "Engagement", href: "#engagement" },
+  hasCategories && exampleUgcItems.length > 0 && { label: "Example UGC", href: "#example-ugc-section" },
   brandBreakdown.length > 0 && {
     label: "Brands",
     href: "#brand-breakdown",
@@ -168,10 +244,41 @@ const navLinks = [
 
   <MetricsBand metrics={form.metrics} />
 
-  <ExampleUGC
-    items={exampleItems}
-    liveEndpoint={brief.liveExamples?.endpoint ?? null}
-  />
+  {
+    /* No categories → the classic single showcase, byte-identical to a
+       pre-categorization generation (live hydration preserved). */
+    !hasCategories && (
+      <ExampleUGC
+        items={exampleItems}
+        liveEndpoint={brief.liveExamples?.endpoint ?? null}
+      />
+    )
+  }
+  {
+    /* Categories in use → three PUBLISHED groupings. The Normal showcase keeps
+       the centered 9:16 strip (ExampleUGC); Engagement + Example UGC use the
+       four-across grid (CategoryShowcase). Live hydration is disabled here
+       (liveEndpoint={null}): the endpoint returns the FULL top pick, so
+       hydrating would re-inject ENGAGEMENT/EXAMPLE-categorized live tiles back
+       into the Normal section — the build-time snapshot is correct instead. */
+    hasCategories && (
+      <>
+        <ExampleUGC items={normalItems} liveEndpoint={null} />
+        <CategoryShowcase
+          items={engagementItems}
+          sectionId="engagement"
+          eyebrow="Engagement"
+          heading="Engagement"
+        />
+        <CategoryShowcase
+          items={exampleUgcItems}
+          sectionId="example-ugc-section"
+          eyebrow="Example UGC"
+          heading="Example UGC"
+        />
+      </>
+    )
+  }
 
   <BrandBreakdown items={brandBreakdown} />
 

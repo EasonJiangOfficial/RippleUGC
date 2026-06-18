@@ -222,3 +222,102 @@ describe("buildBrief — live portfolio", () => {
     expect(brief.assets.some((a) => a.kind === "LIVE_EXAMPLE")).toBe(false);
   });
 });
+
+// ─── Video categories (showcase grouping) ────────────────────────────────────
+
+/** A persisted PortfolioAsset row (the worker passes these to buildBrief). */
+function makeAsset(overrides: Partial<Record<string, unknown>> = {}) {
+  return {
+    id: "a1",
+    kind: "VIRAL_SCREENSHOT",
+    storagePath: "portfolio-assets/pf_live1/a1.jpg",
+    mimeType: "image/jpeg",
+    sizeBytes: 100_000,
+    width: null,
+    height: null,
+    caption: null,
+    brand: null,
+    viewCount: null,
+    category: null,
+    sortOrder: 0,
+    createdAt: new Date("2026-01-01T00:00:00.000Z"),
+    portfolioId: "pf_live1",
+    ...overrides,
+  };
+}
+
+describe("buildBrief — videoCategories (showcase grouping)", () => {
+  it("omits the videoCategories key entirely when nothing is categorized (byte-identity)", async () => {
+    // An asset with category null/NORMAL must NOT introduce the key — this is
+    // the same byte-identity discipline as liveExamples. The brief hash for an
+    // un-categorized portfolio must stay unchanged.
+    const portfolio = makePortfolio() as any; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const brief = await buildBrief({
+      portfolio,
+      assets: [
+        makeAsset({ id: "a1", category: null }) as any, // eslint-disable-line @typescript-eslint/no-explicit-any
+        makeAsset({ id: "a2", category: "NORMAL" }) as any, // eslint-disable-line @typescript-eslint/no-explicit-any
+      ],
+      adminBrands: [],
+    });
+    expect("videoCategories" in brief).toBe(false);
+    expect(JSON.stringify(brief)).not.toContain("videoCategories");
+    // Top-level key order is still the legacy contract.
+    expect(Object.keys(brief)).toEqual([
+      "schemaVersion",
+      "portfolioId",
+      "slug",
+      "briefVersion",
+      "feedback",
+      "form",
+      "assets",
+      "trial",
+    ]);
+  });
+
+  it("emits non-NORMAL manual-asset categories keyed by BriefAsset.id", async () => {
+    const portfolio = makePortfolio() as any; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const brief = await buildBrief({
+      portfolio,
+      assets: [
+        makeAsset({ id: "shot1", category: "ENGAGEMENT" }) as any, // eslint-disable-line @typescript-eslint/no-explicit-any
+        makeAsset({
+          id: "clip1",
+          kind: "EXAMPLE_VIDEO",
+          mimeType: "video/mp4",
+          category: "EXAMPLE",
+        }) as any, // eslint-disable-line @typescript-eslint/no-explicit-any
+        makeAsset({ id: "shot2", category: "NORMAL" }) as any, // eslint-disable-line @typescript-eslint/no-explicit-any
+        // A profile pic with a stray category must be ignored (non-showcase).
+        makeAsset({ id: "pp", kind: "PROFILE_PIC", category: "WARMUP" }) as any, // eslint-disable-line @typescript-eslint/no-explicit-any
+      ],
+      adminBrands: [],
+    });
+    expect(brief.videoCategories).toEqual({
+      shot1: "ENGAGEMENT",
+      clip1: "EXAMPLE",
+    });
+  });
+
+  it("applies the live category map keyed by post id", async () => {
+    const portfolio = makePortfolio({
+      liveExamplesEnabled: true,
+      liveExampleAccountIds: ["acc1"],
+      liveExampleUserId: "user1",
+      publicId: "0123456789abcdef0123456789abcdef",
+      formData: {
+        ...(makePortfolio().formData as Record<string, unknown>),
+        // Stored form copy carries ONLY the non-default per-video categories.
+        liveExamples: { categories: { post_a: "EXAMPLE" } },
+      },
+    }) as any; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const brief = await buildBrief({
+      portfolio,
+      assets: [],
+      adminBrands: [],
+      liveExamples: PICKS, // post_a + post_b
+    });
+    // post_a → EXAMPLE (from the map); post_b unlisted → NORMAL (omitted).
+    expect(brief.videoCategories).toEqual({ post_a: "EXAMPLE" });
+  });
+});

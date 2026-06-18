@@ -97,9 +97,26 @@ export async function POST(req: NextRequest) {
   // Portfolio columns (account ids + live flag + owning user) — NOT inside
   // formData — so there is exactly one source of truth and the stored form
   // JSON stays byte-compatible with manual portfolios.
-  const { liveExamples, ...formForStorage } = form;
+  const { liveExamples, ...formForStorageBase } = form;
+  // The live SELECTION (accountIds) lives on dedicated Portfolio columns, NOT
+  // in formData. But the per-video CATEGORY overrides DO ride in formData
+  // (keyed by postId) — the worker re-parses formData and applies them to the
+  // freshly-picked live videos at build time. Keep ONLY non-default (non-
+  // NORMAL) category entries, and only re-attach the key when something
+  // remains, so a portfolio that never categorized a linked video stores the
+  // byte-identical (no `liveExamples` key) shape it did before.
+  const liveCategoryEntries = Object.entries(
+    liveExamples?.categories ?? {},
+  ).filter(([, cat]) => cat !== "NORMAL");
+  const formForStorage =
+    liveCategoryEntries.length > 0
+      ? {
+          ...formForStorageBase,
+          liveExamples: { categories: Object.fromEntries(liveCategoryEntries) },
+        }
+      : formForStorageBase;
   let liveSelection: { userId: string; accountIds: string[] } | null = null;
-  if (liveExamples && liveExamples.accountIds.length > 0) {
+  if (liveExamples && (liveExamples.accountIds?.length ?? 0) > 0) {
     const session = await getServerSession(authOptions);
     const sessionUserId = (session?.user as { id?: string } | undefined)?.id;
     if (!sessionUserId) {
@@ -111,7 +128,7 @@ export async function POST(req: NextRequest) {
         { status: 401 },
       );
     }
-    const requestedIds = [...new Set(liveExamples.accountIds)];
+    const requestedIds = [...new Set(liveExamples.accountIds ?? [])];
     const owned = await prisma.connectedAccount.findMany({
       where: {
         id: { in: requestedIds },
@@ -194,6 +211,13 @@ export async function POST(req: NextRequest) {
                   viewCount:
                     kind === "VIRAL_SCREENSHOT" || kind === "EXAMPLE_VIDEO"
                       ? ref.viewCount ?? null
+                      : null,
+                  // Showcase CATEGORY — same showcase-only gating as
+                  // brand/viewCount. Omitted ⇒ stored as null (= NORMAL); never
+                  // surfaced on non-showcase kinds.
+                  category:
+                    kind === "VIRAL_SCREENSHOT" || kind === "EXAMPLE_VIDEO"
+                      ? ref.category ?? null
                       : null,
                   sortOrder: idx,
                 })),
