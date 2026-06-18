@@ -2,20 +2,27 @@
  * Creator Marketplace — public discovery directory (server-only).
  *
  * Powers GET /api/marketplace/creators and the SSR /marketplace page. Returns
- * lean, ranked, PUBLIC-safe cards (no PII/money/tokens) for every LISTED +
- * claimed + non-deleted portfolio, with text/tag/platform filtering, sorting,
- * and pagination.
+ * lean, ranked, PUBLIC-safe cards (no PII/money/tokens) for EVERY non-hidden
+ * CREATOR-role user — not just the ones who built a listed portfolio. The
+ * product decision is "literally every creator is discoverable", opt-out via
+ * `User.marketplaceHidden`.
  *
- * SCALE NOTE: this aggregates per-creator stats with three bulk queries (listed
- * portfolios → their accounts → their posts) and groups in memory — correct and
- * cheap at launch scale (opt-in, few listed creators). The scale path is a SQL
- * CTE that aggregates + paginates in one query; swap it in behind this same
- * signature when the listed set grows large. A hard `LISTED_SCAN_CAP` bounds the
- * scan and is logged when hit so the cutover isn't silent.
+ * A creator's card is enriched from their listed (or most-recent non-deleted)
+ * Portfolio when one exists — headline, discovery tags, and the portfolio slug
+ * preference flow from it. A creator WITHOUT a portfolio still appears: name +
+ * avatar + live stats + platforms, headline null, tags [].
+ *
+ * SCALE NOTE: this aggregates per-creator stats with bulk queries (creators →
+ * their accounts → their posts) and groups in memory — correct and cheap at
+ * launch scale. The scale path is a SQL CTE that aggregates + paginates in one
+ * query; swap it in behind this same signature when the creator set grows
+ * large. A hard `CREATOR_SCAN_CAP` bounds the scan and is logged when hit so the
+ * cutover isn't silent.
  */
 import { prisma } from "@/lib/prisma";
 import { PortfolioFormSchema } from "@/lib/portfolio/schema";
 import { buildPlatformVideos } from "@/lib/community/dashboard/content";
+import { getOrCreateMarketplaceSlug } from "./slug";
 import { resolveAvatarUrl } from "./profile";
 import type {
   MarketplaceDirectoryCard,
@@ -24,8 +31,8 @@ import type {
   MarketplaceSort,
 } from "./types";
 
-/** Max listed portfolios scanned per request (launch-scale guard). */
-const LISTED_SCAN_CAP = 2000;
+/** Max creators scanned per request (launch-scale guard). */
+const CREATOR_SCAN_CAP = 2000;
 const DEFAULT_LIMIT = 24;
 const MAX_LIMIT = 60;
 
@@ -146,6 +153,76 @@ const ZERO_STATS: PerCreatorStats = {
   platforms: new Set(),
 };
 
+/** Enrichment a creator may inherit from their listed/most-recent portfolio. */
+interface PortfolioEnrichment {
+  /** Portfolio slug preference (falls back to the user's marketplaceSlug). */
+  slug: string | null;
+  displayName: string | null;
+  headline: string | null;
+  tags: string[];
+}
+
+/**
+ * Batch-load the discovery-relevant portfolio for each creator and key it by
+ * userId. Prefers the LISTED portfolio; falls back to the most-recent
+ * non-deleted one. Rows with an invalid stored brief still contribute their
+ * headline/slug — only the formData-derived fields are skipped.
+ */
+async function loadPortfolioEnrichment(
+  userIds: readonly string[],
+): Promise<Map<string, PortfolioEnrichment>> {
+  const out = new Map<string, PortfolioEnrichment>();
+  if (userIds.length === 0) return out;
+
+  const portfolios = (await prisma.portfolio.findMany({
+    where: {
+      userId: { in: [...userIds] },
+      status: { not: "DELETED" },
+    },
+    select: {
+      slug: true,
+      headline: true,
+      marketplaceListed: true,
+      marketplaceTags: true,
+      formData: true,
+      userId: true,
+      createdAt: true,
+    },
+    // Listed portfolios first, then newest — the first row we see per user wins.
+    orderBy: [{ marketplaceListed: "desc" }, { createdAt: "desc" }],
+  })) as unknown as {
+    slug: string;
+    headline: string | null;
+    marketplaceListed: boolean;
+    marketplaceTags: string[];
+    formData: unknown;
+    userId: string | null;
+    createdAt: Date;
+  }[];
+
+  for (const row of portfolios) {
+    if (!row.userId) continue;
+    if (out.has(row.userId)) continue; // first (best) row per user wins
+
+    const parsed = PortfolioFormSchema.safeParse(row.formData);
+    const form = parsed.success ? parsed.data : null;
+
+    const tags =
+      row.marketplaceTags.length > 0
+        ? row.marketplaceTags
+        : (form?.niches ?? []);
+
+    out.set(row.userId, {
+      slug: row.slug,
+      displayName: form?.displayName ?? null,
+      headline: row.headline ?? form?.tagline ?? null,
+      tags,
+    });
+  }
+
+  return out;
+}
+
 function matchesQuery(card: MarketplaceDirectoryCard, q: string): boolean {
   const needle = q.toLowerCase();
   return (
@@ -191,50 +268,70 @@ export async function getMarketplaceDirectory(
     .map((t) => t.trim().toLowerCase())
     .filter(Boolean);
 
-  // Tag filter pushes down to the DB (indexed array overlap); text + platform
-  // are applied in memory after the card + stats are assembled.
-  const listed = await prisma.portfolio.findMany({
+  // BASE the directory on creators, not portfolios: every non-hidden
+  // CREATOR-role user is discoverable. Tag/text/platform filters are applied in
+  // memory after the card + stats + portfolio enrichment are assembled (the tag
+  // & headline fields live on the optional portfolio, so they can't push down to
+  // this User query the way the old portfolio-based scan did).
+  const creators = (await prisma.user.findMany({
     where: {
-      marketplaceListed: true,
-      userId: { not: null },
-      status: { not: "DELETED" },
-      ...(tagFilter.length > 0 ? { marketplaceTags: { hasSome: tagFilter } } : {}),
+      role: "CREATOR",
+      marketplaceHidden: false,
     },
     select: {
-      slug: true,
-      headline: true,
-      marketplaceTags: true,
-      formData: true,
-      userId: true,
+      id: true,
+      name: true,
+      image: true,
+      marketplaceSlug: true,
       createdAt: true,
-      user: { select: { name: true, image: true } },
     },
-    take: LISTED_SCAN_CAP,
-  });
-  if (listed.length >= LISTED_SCAN_CAP) {
+    take: CREATOR_SCAN_CAP,
+  })) as unknown as {
+    id: string;
+    name: string | null;
+    image: string | null;
+    marketplaceSlug: string | null;
+    createdAt: Date;
+  }[];
+  if (creators.length >= CREATOR_SCAN_CAP) {
     // eslint-disable-next-line no-console
     console.warn(
-      `[marketplace] directory scan hit LISTED_SCAN_CAP=${LISTED_SCAN_CAP}; switch to the SQL CTE path.`,
+      `[marketplace] directory scan hit CREATOR_SCAN_CAP=${CREATOR_SCAN_CAP}; switch to the SQL CTE path.`,
     );
   }
 
-  const userIds = listed.map((r) => r.userId!).filter(Boolean);
-  const statsByUser = await aggregateStats(userIds);
+  const userIds = creators.map((c) => c.id);
+  const [statsByUser, enrichmentByUser] = await Promise.all([
+    aggregateStats(userIds),
+    loadPortfolioEnrichment(userIds),
+  ]);
 
   const createdAtBySlug = new Map<string, number>();
   let cards: MarketplaceDirectoryCard[] = [];
-  for (const row of listed) {
-    const parsed = PortfolioFormSchema.safeParse(row.formData);
-    if (!parsed.success) continue; // skip rows with invalid stored briefs
-    const form = parsed.data;
-    const stats = statsByUser.get(row.userId!) ?? ZERO_STATS;
-    createdAtBySlug.set(row.slug, row.createdAt.getTime());
+  for (const user of creators) {
+    const enrichment = enrichmentByUser.get(user.id) ?? null;
+
+    // Canonical card slug = User.marketplaceSlug, lazily generated + persisted
+    // for any creator still missing one (bounded to the page set). Falls back to
+    // the portfolio slug, then a stable synthetic slug, so a card always has a
+    // key even if generation fails.
+    let slug = user.marketplaceSlug;
+    if (!slug) {
+      slug = await getOrCreateMarketplaceSlug(user.id);
+    }
+    const cardSlug = slug ?? enrichment?.slug ?? `creator-${user.id}`;
+
+    const stats = statsByUser.get(user.id) ?? ZERO_STATS;
+    const displayName =
+      enrichment?.displayName ?? user.name ?? cardSlug;
+
+    createdAtBySlug.set(cardSlug, user.createdAt.getTime());
     cards.push({
-      slug: row.slug,
-      displayName: form.displayName,
-      headline: row.headline ?? form.tagline ?? null,
-      avatarUrl: resolveAvatarUrl(row.user?.image ?? null),
-      tags: row.marketplaceTags.length > 0 ? row.marketplaceTags : form.niches,
+      slug: cardSlug,
+      displayName,
+      headline: enrichment?.headline ?? null,
+      avatarUrl: resolveAvatarUrl(user.image ?? null),
+      tags: enrichment?.tags ?? [],
       totalViews: stats.views,
       followers: stats.followers,
       videoCount: stats.videoCount,
@@ -242,7 +339,12 @@ export async function getMarketplaceDirectory(
     });
   }
 
-  // In-memory filters: free-text + platform.
+  // In-memory filters: tags (portfolio-derived), free-text, platform.
+  if (tagFilter.length > 0) {
+    cards = cards.filter((c) =>
+      c.tags.some((t) => tagFilter.includes(t.toLowerCase())),
+    );
+  }
   if (params.q?.trim()) {
     const q = params.q.trim();
     cards = cards.filter((c) => matchesQuery(c, q));
@@ -254,7 +356,7 @@ export async function getMarketplaceDirectory(
   const total = cards.length;
   const sorted = sortCards(cards, createdAtBySlug, params.sort ?? "newest");
   const start = (page - 1) * limit;
-  const creators = sorted.slice(start, start + limit);
+  const pageCreators = sorted.slice(start, start + limit);
 
-  return { creators, total, page, limit };
+  return { creators: pageCreators, total, page, limit };
 }
