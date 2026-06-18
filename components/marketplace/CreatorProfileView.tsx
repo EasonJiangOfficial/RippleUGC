@@ -12,6 +12,7 @@
 import Link from "next/link";
 import { fmtCompact } from "@/components/leaderboard/shared";
 import { PlatformGlyph } from "./PlatformGlyph";
+import { InquiryForm } from "./InquiryForm";
 import type {
   CreatorPublicProfile,
   MarketplaceAccount,
@@ -251,6 +252,19 @@ export function CreatorProfileView({
           </p>
         </section>
       )}
+
+      {/* Contact */}
+      <section id="contact" className="mt-16 max-w-2xl">
+        <h2 className="font-display text-2xl text-white">
+          Work with {profile.displayName.split(" ")[0]}
+        </h2>
+        <p className="mt-2 text-sm text-zinc-400">
+          Send a message — it goes straight to {profile.displayName.split(" ")[0]}&apos;s inbox.
+        </p>
+        <div className="mt-5">
+          <InquiryForm slug={profile.slug} creatorName={profile.displayName} />
+        </div>
+      </section>
 
       {/* Back to directory */}
       <footer className="mt-16 border-t border-zinc-900 pt-8">
