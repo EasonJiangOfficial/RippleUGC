@@ -111,6 +111,11 @@ export default function CommunityDashboardPage() {
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  // Bumped after a manual refresh so the independently-fetching sections
+  // (Overview band, creator shares, leaderboard, top videos, latest posts)
+  // remount + re-pull their own endpoints — i.e. behave like a page reload,
+  // instead of showing stale data until the user actually reloads.
+  const [refreshNonce, setRefreshNonce] = useState(0);
   const [window, setWindow] = useState<DashboardWindow>("30d");
   const [period, setPeriod] = useState<OverviewPeriod>(
     DEFAULT_OVERVIEW_PERIOD,
@@ -176,6 +181,9 @@ export default function CommunityDashboardPage() {
     } finally {
       setIsRefreshing(false);
       await fetchData(window);
+      // Remount the self-fetching sections so they re-pull the freshly-synced
+      // numbers without a manual page reload.
+      setRefreshNonce((n) => n + 1);
     }
   }, [isRefreshing, isLoading, toast, fetchData, window]);
 
@@ -333,6 +341,7 @@ export default function CommunityDashboardPage() {
           no Payouts). Replaces the fixed all-time HeroKpiRow (brand parity —
           the brand page made the same swap). */}
       <BrandOverviewSection
+        key={`ov-${refreshNonce}`}
         variant="community"
         onPeriodChange={setPeriod}
       />
@@ -354,6 +363,7 @@ export default function CommunityDashboardPage() {
           band. Scoped by the Overview selector; community-scoped server-side
           (money-free payload). */}
       <CreatorShareSection
+        key={`share-${refreshNonce}`}
         endpoint="/api/community/creator-shares"
         period={period}
       />
@@ -365,6 +375,7 @@ export default function CommunityDashboardPage() {
           "View as" — the management action the removed Members table used to
           carry. */}
       <WindowedCreatorLeaderboard
+        key={`lb-${refreshNonce}`}
         initialEntries={data.leaderboard}
         endpoint="/api/community/dashboard-leaderboard"
         period={period}
@@ -377,6 +388,7 @@ export default function CommunityDashboardPage() {
           pagination via /api/community/top-videos; the payload bakes the
           all-time first page. */}
       <BrandTopVideos
+        key={`tv-${refreshNonce}`}
         initialVideos={data.content.topVideos}
         fetchTopVideos={fetchTopVideos}
         scopeLabel="across the community"
@@ -387,6 +399,7 @@ export default function CommunityDashboardPage() {
           section pointed at /api/community/latest-posts with its own
           "View All"/Show-more cursor. */}
       <LatestPostsSection
+        key={`lp-${refreshNonce}`}
         fetchLatestPosts={fetchLatestPosts}
         subtitle="Newest posts across your members · cross-platform copies listed separately"
       />
