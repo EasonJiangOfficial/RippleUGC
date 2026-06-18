@@ -9,6 +9,10 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { getPublicUrl } from "@/lib/storage";
 import { publishForAccount } from "@/lib/providers";
+import {
+  isTikTokRateCapError,
+  TIKTOK_RATE_CAP_MESSAGE,
+} from "@/lib/providers/post-for-me";
 import { type IgTrialReelType } from "@/lib/providers/types";
 import { getPostForMePublishStatus } from "@/lib/providers/post-for-me";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -487,6 +491,16 @@ export async function POST(
         message: fullMessage,
       },
     });
+
+    // TikTok's 24h active-creator cap is a transient platform limit — retrying
+    // before it resets can't succeed. Surface clear, actionable copy + a 429 so
+    // the UI shows "resets within 24h" instead of a generic publish error.
+    if (isTikTokRateCapError(fullMessage)) {
+      return NextResponse.json(
+        { error: TIKTOK_RATE_CAP_MESSAGE, code: "TIKTOK_RATE_CAP" },
+        { status: 429 },
+      );
+    }
 
     return NextResponse.json({ error: message }, { status: 500 });
   }
