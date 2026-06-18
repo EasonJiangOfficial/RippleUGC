@@ -2,8 +2,9 @@
 /**
  * Render + behavior coverage for the creator marketplace ProfileEditor.
  * Network (GET/PUT /api/portfolio/profile) is stubbed; verifies hydration from
- * the editor payload, the no-portfolio state, eligibility-reason display, and
- * that Save PUTs the edited payload (splitting comma lists, preserving curation).
+ * the editor payload, the "Hide me from the marketplace" opt-out toggle (incl.
+ * for a portfolio-less creator), and that Save PUTs the edited payload
+ * (splitting comma lists, preserving curation, sending the hidden flag).
  */
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
@@ -17,8 +18,8 @@ function editorData(over: Partial<CreatorProfileEditorData> = {}): CreatorProfil
     hasPortfolio: true,
     slug: "jane",
     status: "PAID",
-    eligibility: { canList: true, reasons: [] },
     settings: {
+      hidden: false,
       listed: false,
       tags: ["ugc", "beauty"],
       headline: "Beauty UGC",
@@ -77,30 +78,59 @@ describe("ProfileEditor", () => {
     expect(screen.getByText(/Live preview/)).toBeTruthy();
     expect(screen.getByText("Total views")).toBeTruthy();
     expect(screen.getByText("Followers")).toBeTruthy();
+    // The opt-out toggle renders (shown-by-default copy + the Hide toggle).
+    expect(screen.getByText("Hide me from the marketplace")).toBeTruthy();
+    expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("false");
   });
 
-  it("shows the no-portfolio state", async () => {
-    vi.stubGlobal("fetch", mockFetch(editorData({ hasPortfolio: false, preview: null })));
-    render(<ProfileEditor />);
-    await waitFor(() => expect(screen.getByText("No portfolio yet")).toBeTruthy());
-  });
-
-  it("renders eligibility reasons when the creator can't list", async () => {
+  it("renders the Hide toggle + live preview for a portfolio-LESS creator (no dead end)", async () => {
+    // hasPortfolio:false but a preview + hidden state are still present → the
+    // editor must show the toggle, not a "create a portfolio first" wall.
     vi.stubGlobal(
       "fetch",
       mockFetch(
         editorData({
-          eligibility: { canList: false, reasons: ["Add a short bio.", "Connect at least one social account."] },
+          hasPortfolio: false,
+          slug: "jane",
+          status: null,
+          settings: {
+            hidden: false,
+            listed: false,
+            tags: [],
+            headline: null,
+            displayName: "Jane Doe",
+            bio: null,
+            tagline: null,
+            niches: [],
+            curation: { featuredPostIds: [], featuredAccountIds: [], featuredBrandIds: [] },
+          },
         }),
       ),
     );
     render(<ProfileEditor />);
-    await waitFor(() => expect(screen.getByText(/Before you can list/)).toBeTruthy());
-    expect(screen.getByText("Add a short bio.")).toBeTruthy();
-    expect(screen.getByText("Connect at least one social account.")).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.getByText("Hide me from the marketplace")).toBeTruthy(),
+    );
+    // No portfolio → the basics inputs are not shown, but the preview is.
+    expect(screen.queryByPlaceholderText("Your name")).toBeNull();
+    expect(screen.getByText(/Live preview/)).toBeTruthy();
   });
 
-  it("PUTs the edited payload, splitting comma lists and preserving curation", async () => {
+  it("shows a hidden note + no public link when the creator is hidden", async () => {
+    vi.stubGlobal(
+      "fetch",
+      mockFetch(editorData({ settings: { ...editorData().settings, hidden: true } })),
+    );
+    render(<ProfileEditor />);
+    await waitFor(() =>
+      expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("true"),
+    );
+    expect(screen.getByText(/You're hidden/)).toBeTruthy();
+    // The "View your public profile" link is hidden while opted out.
+    expect(screen.queryByText(/View your public profile/)).toBeNull();
+  });
+
+  it("PUTs the edited payload, splitting comma lists, preserving curation, sending hidden", async () => {
     const fetchMock = mockFetch(editorData());
     vi.stubGlobal("fetch", fetchMock);
     render(<ProfileEditor />);
@@ -121,19 +151,40 @@ describe("ProfileEditor", () => {
     const body = JSON.parse((putCall[1] as RequestInit).body as string);
     expect(body.niches).toEqual(["beauty", "fitness"]);
     expect(body.displayName).toBe("Jane Doe");
+    expect(body.hidden).toBe(false);
     expect(body.curation).toEqual({ featuredPostIds: ["p1"], featuredAccountIds: [], featuredBrandIds: [] });
     await waitFor(() => expect(screen.getByText("Profile saved.")).toBeTruthy());
   });
 
-  it("surfaces a 422 eligibility rejection from the server", async () => {
+  it("toggling Hide on PUTs hidden:true", async () => {
+    const fetchMock = mockFetch(editorData());
+    vi.stubGlobal("fetch", fetchMock);
+    render(<ProfileEditor />);
+    await waitFor(() =>
+      expect((screen.getByPlaceholderText("Your name") as HTMLInputElement).value).toBe("Jane Doe"),
+    );
+    // Flip the hide toggle, then save.
+    fireEvent.click(screen.getByRole("switch"));
+    fireEvent.click(screen.getByRole("button", { name: /Save profile/ }));
+
+    await waitFor(() => {
+      const putCall = fetchMock.mock.calls.find((c) => c[1]?.method === "PUT");
+      expect(putCall).toBeTruthy();
+    });
+    const putCall = fetchMock.mock.calls.find((c) => c[1]?.method === "PUT")!;
+    const body = JSON.parse((putCall[1] as RequestInit).body as string);
+    expect(body.hidden).toBe(true);
+  });
+
+  it("surfaces a server error from the save", async () => {
     const fetchMock = vi.fn((url: string, init?: RequestInit) => {
       if (!init || init.method === "GET" || init.method === undefined) {
         return Promise.resolve({ ok: true, json: () => Promise.resolve(editorData()) } as Response);
       }
       return Promise.resolve({
         ok: false,
-        status: 422,
-        json: () => Promise.resolve({ error: "Not eligible to list yet.", reasons: ["Add a short bio."] }),
+        status: 409,
+        json: () => Promise.resolve({ error: "Portfolio data is invalid." }),
       } as Response);
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -142,6 +193,6 @@ describe("ProfileEditor", () => {
       expect((screen.getByPlaceholderText("Your name") as HTMLInputElement).value).toBe("Jane Doe"),
     );
     fireEvent.click(screen.getByRole("button", { name: /Save profile/ }));
-    await waitFor(() => expect(screen.getByText("Not eligible to list yet.")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Portfolio data is invalid.")).toBeTruthy());
   });
 });
