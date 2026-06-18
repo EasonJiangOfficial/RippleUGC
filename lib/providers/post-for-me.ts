@@ -258,6 +258,23 @@ export function pfmFailureDetail(result: PfmSocialPostResult): string {
   return base;
 }
 
+/**
+ * True when a publish error is TikTok's rolling 24-hour active-creator cap
+ * (`reached_active_user_cap`). This is a TRANSIENT TikTok platform limit on the
+ * publishing API client (it applies to audited + unaudited clients and resets
+ * within ~24h) — NOT a content, auth, or RippleUGC error. Retrying before the
+ * window resets cannot succeed; the permanent lift is a TikTok quota-increase
+ * request on the API client. Callers use this to surface an actionable message
+ * + a rate-limit (429) instead of a generic hard failure.
+ */
+export function isTikTokRateCapError(message: string): boolean {
+  return /reached_active_user_cap|active[_ ]user[_ ]cap/i.test(message);
+}
+
+/** User-facing copy for the TikTok daily-cap case. */
+export const TIKTOK_RATE_CAP_MESSAGE =
+  "TikTok's daily posting cap was reached — this is a TikTok limit on the publishing app (not RippleUGC) that resets within ~24 hours. Retrying now won't post; please try again after it resets.";
+
 interface PfmSocialPostResponse {
   id: string;
   status?: "draft" | "scheduled" | "processing" | "processed";
