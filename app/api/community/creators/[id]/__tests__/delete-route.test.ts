@@ -1,7 +1,12 @@
 /**
- * Integration tests for DELETE /api/community/creators/[creatorId] — remove a
- * member from a community roster. Mocks the community-leader auth and the shared
+ * Integration tests for DELETE /api/community/creators/[id] — remove a member
+ * from a community roster. Mocks the community-leader auth and the shared
  * remove-creator engine.
+ *
+ * The DELETE handler lives in the SAME route file as the creator-detail GET
+ * ([id]/route.ts) because Next.js forbids two sibling dynamic folders ([id] and
+ * [creatorId]) resolving the same URL — so this is a separate test file inside
+ * the same __tests__ folder rather than its own route folder.
  *
  * Covers: leader-auth propagation (403 non-community / 401 unauth), IDOR
  * (non-member → 404), self-removal guard, success, and idempotency.
@@ -20,14 +25,14 @@ vi.mock("@/lib/remove-creator", () => ({
   removeCreatorFromOrg: (...args: unknown[]) => mockRemove(...args),
 }));
 
-import { DELETE } from "@/app/api/community/creators/[creatorId]/route";
+import { DELETE } from "@/app/api/community/creators/[id]/route";
 
 const req = () =>
   new NextRequest("http://localhost/api/community/creators/creator-1", {
     method: "DELETE",
   });
-const params = (creatorId: string) => ({
-  params: Promise.resolve({ creatorId }),
+const params = (id: string) => ({
+  params: Promise.resolve({ id }),
 });
 
 const leader = {
@@ -38,7 +43,7 @@ const leader = {
   error: null,
 };
 
-describe("DELETE /api/community/creators/[creatorId]", () => {
+describe("DELETE /api/community/creators/[id]", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockRequireCommunityLeader.mockResolvedValue(leader);
