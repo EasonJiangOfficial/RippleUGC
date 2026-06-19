@@ -136,6 +136,7 @@ import {
   type OptimisticPost,
 } from "@/lib/planner/draft-row";
 import {
+  buildPlaceholderRows,
   isPlaceholderRow,
   placeholderScheduledAt,
 } from "@/lib/planner/placeholder-rows";
@@ -175,6 +176,13 @@ interface ApiCampaign {
    * data always carries the value.
    */
   dailyVideos?: number;
+  /**
+   * Campaign creation timestamp (ISO). GET /api/campaigns returns it (the
+   * route spreads the full row, no narrowing select). It anchors the
+   * accumulating placeholder backlog so we never generate debt for days
+   * before the campaign existed.
+   */
+  createdAt?: string;
   /**
    * "Drive fills your plan": GET /api/campaigns returns the campaign's
    * watch-folder flag (boolean only). An ACTIVE folder switches the
@@ -481,12 +489,41 @@ export function PostPlannerTable({
     return visiblePostsForView(posts as PlannerPost[]);
   }, [posts]);
 
-  // The planner shows only real, DB-backed rows. Videos added to a campaign
-  // (manually or via Google Drive auto-upload) land here as normal rows —
-  // there are no synthetic "Click to fill slot" template/placeholder slots.
+  // Synthetic "Click to fill slot" backlog rows ARE generated again
+  // (re-enabled after PR #173). They're an ACCUMULATING, BOUNDED backlog: for
+  // each campaign with dailyVideos = N, the planner shows N empty NOT_STARTED
+  // rows PER DAY that pile up until filled — oldest unfilled day on top — so a
+  // creator who falls behind sees their running "video debt". They're
+  // client-side only (never persisted) and replaced by a real ScheduledPost on
+  // click. The window is capped by MAX_BACKLOG_DAYS and per campaign by
+  // MAX_PLACEHOLDERS_PER_CAMPAIGN so the table can't explode. The deficit math
+  // counts real posts across all phases, so a filled/posted slot never
+  // re-grows a placeholder.
+  const placeholderRows: PlannerPost[] = useMemo(() => {
+    const targets = (campaigns as ApiCampaign[])
+      .filter((c) => (c.dailyVideos ?? 0) > 0 && !!c.createdAt)
+      .map((c) => ({
+        id: c.id,
+        dailyVideos: c.dailyVideos ?? 0,
+        startDate: c.createdAt,
+      }));
+    if (targets.length === 0) return [];
+    // Feed the generator only real rows (never other placeholders) so the
+    // per-day deficit can't double-count.
+    const realPosts = visiblePosts.filter((p) => !isPlaceholderRow(p.id));
+    return buildPlaceholderRows({
+      today,
+      campaigns: targets,
+      existingPosts: realPosts,
+    });
+  }, [campaigns, visiblePosts, today]);
+
   const grouped: PhaseGroup[] = useMemo(() => {
-    return groupPosts(visiblePosts, campaigns as PlannerCampaign[]);
-  }, [visiblePosts, campaigns]);
+    return groupPosts(
+      [...visiblePosts, ...placeholderRows],
+      campaigns as PlannerCampaign[],
+    );
+  }, [visiblePosts, placeholderRows, campaigns]);
 
   const filtered: PhaseGroup[] = useMemo(() => {
     if (!query.trim()) return grouped;
