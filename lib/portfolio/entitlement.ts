@@ -1,31 +1,45 @@
 /**
  * Portfolio plan-entitlement: who gets the Portfolio Maker for free.
  *
- * MAX-plan and ADMIN users get a portfolio at no cost (no 3-day-trial expiry,
- * no $50 one-time fee). Everyone else gets the 3-day free preview and then pays
- * $50 to keep it. A portfolio is linked to its owner only by `email`, so we
- * resolve the owning User by email and check the effective plan.
+ * Free ONLY for a PAYING MAX subscriber (a real Stripe subscription) or an
+ * ADMIN — NOT a MAX *trial*. Registration grants an immediate MAX trial, so
+ * "effective MAX" would wrongly hand every trialing user a free portfolio; the
+ * owner wants it free only AFTER the trial converts to a paid MAX sub.
+ * Everyone else (trial-MAX, PRO, FREE, lapsed) gets the 3-day free preview and
+ * then pays $50 to keep it — and can apply a Stripe coupon at that checkout
+ * (allow_promotion_codes is on), which is the "unless they have a coupon" path.
+ *
+ * A portfolio is linked to its owner only by `email`, so we resolve the owning
+ * User by email and check the persisted plan + subscription.
  */
 import { prisma } from "@/lib/prisma";
-import { effectivePlan, type Plan } from "@/lib/plan";
+import { isRealStripeSubscriptionId, type Plan } from "@/lib/plan";
 
 /** The minimal owner shape the entitlement decision needs. */
 export interface PortfolioOwnerPlan {
   readonly plan: Plan;
-  readonly trialEndsAt: Date | null;
+  /**
+   * A real Stripe subscription id ("sub_…") iff the owner is a PAYING
+   * subscriber. null (or a non-"sub_" placeholder) for trialing / free users —
+   * which is exactly how we tell a paid MAX apart from a MAX trial.
+   */
+  readonly stripeSubscriptionId: string | null;
   /** UserRole — "ADMIN" is entitled regardless of plan. */
   readonly adminRole: string;
 }
 
 /**
  * Pure decision: is this owner entitled to a free portfolio?
- * True for ADMIN role, or an effective plan of MAX/ADMIN (the registration
- * free-trial resolves to MAX, so trialing users are entitled too).
+ * True for an ADMIN (by role or the internal ADMIN plan tier), or a PAYING MAX
+ * subscriber — i.e. plan MAX backed by a real Stripe subscription. A MAX trial
+ * (no real sub yet) is intentionally NOT free.
  */
 export function isFreePortfolioPlan(owner: PortfolioOwnerPlan): boolean {
-  if (owner.adminRole === "ADMIN") return true;
-  const plan = effectivePlan(owner);
-  return plan === "MAX" || plan === "ADMIN";
+  if (owner.adminRole === "ADMIN" || owner.plan === "ADMIN") return true;
+  return (
+    owner.plan === "MAX" &&
+    isRealStripeSubscriptionId(owner.stripeSubscriptionId)
+  );
 }
 
 /**
@@ -45,7 +59,7 @@ export async function isPortfolioFreeForEmail(email: string): Promise<boolean> {
   // variants are the same person, and we must never wrongly charge a Max user.
   const owners = await prisma.user.findMany({
     where: { email: { equals: email, mode: "insensitive" } },
-    select: { plan: true, trialEndsAt: true, adminRole: true },
+    select: { plan: true, stripeSubscriptionId: true, adminRole: true },
   });
   return owners.some((o) => isFreePortfolioPlan(o as PortfolioOwnerPlan));
 }

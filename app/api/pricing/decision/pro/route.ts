@@ -73,7 +73,8 @@ export async function POST(req: NextRequest) {
     const session = await stripe.checkout.sessions.create({
       customer: customerId,
       mode: "subscription",
-      allow_promotion_codes: parsed.data.interval === "monthly",
+      // Discount/coupon field on every interval (owner-issued codes only).
+      allow_promotion_codes: true,
       line_items: [{ price: priceId, quantity: 1 }],
       success_url: `${process.env.NEXTAUTH_URL}/pricing/decide?status=success`,
       cancel_url: `${process.env.NEXTAUTH_URL}/pricing/decide`,
