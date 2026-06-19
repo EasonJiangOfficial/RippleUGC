@@ -9,7 +9,9 @@
  * body, mono tabular stat numerals, serif reserved for one-word emphasis.
  */
 import Link from "next/link";
-import { fmtCompact } from "@/components/leaderboard/shared";
+// Pure module (no "use client") — this is a SERVER component, so it must import
+// the formatter from a non-client boundary or calling it throws at runtime.
+import { fmtCompact } from "@/components/leaderboard/format";
 import { PlatformGlyph } from "./PlatformGlyph";
 import { InquiryForm } from "./InquiryForm";
 import type {
