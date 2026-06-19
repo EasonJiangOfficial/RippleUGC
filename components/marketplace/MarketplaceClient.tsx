@@ -6,6 +6,14 @@
  * viewer searches / filters / sorts / paginates. Filter state is mirrored into
  * the URL (replaceState, no navigation) so a filtered view is shareable.
  *
+ * Brand shortlist: on mount it fetches GET /api/marketplace/saved/slugs once to
+ * learn which cards this viewer (if a brand) has already saved — that endpoint
+ * returns an empty set for a logged-out / non-brand viewer, so the toggle simply
+ * shows no active state there. The Save toggle on each card is optimistic
+ * (flips immediately, POST/DELETEs, reverts on failure); a 401/403 surfaces a
+ * gentle "sign in as a brand" prompt rather than erroring. An "All / Saved" tab
+ * swaps the grid to GET /api/marketplace/saved (the brand's shortlist).
+ *
  * Provider-independent (no app Button / impersonation context) — it renders on
  * the public surface. Dark editorial styling to match the profile page.
  */
@@ -13,6 +21,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CreatorCard } from "./CreatorCard";
 import { PlatformGlyph } from "./PlatformGlyph";
 import type {
+  MarketplaceDirectoryCard,
   MarketplaceDirectoryResult,
   MarketplacePlatform,
   MarketplaceSort,
@@ -30,6 +39,9 @@ const SORTS: { value: MarketplaceSort; label: string }[] = [
   { value: "followers", label: "Most followers" },
   { value: "videos", label: "Most videos" },
 ];
+
+/** Which view the grid is showing — the full directory or the brand shortlist. */
+type View = "all" | "saved";
 
 export interface MarketplaceClientProps {
   initial: MarketplaceDirectoryResult;
@@ -66,6 +78,13 @@ export function MarketplaceClient({ initial, initialParams }: MarketplaceClientP
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
   const firstRun = useRef(true);
+
+  // Shortlist state.
+  const [view, setView] = useState<View>("all");
+  const [savedSlugs, setSavedSlugs] = useState<Set<string>>(new Set());
+  const [savedCards, setSavedCards] = useState<MarketplaceDirectoryCard[]>([]);
+  const [savedLoading, setSavedLoading] = useState(false);
+  const [signInPrompt, setSignInPrompt] = useState(false);
 
   // Debounce the search box.
   useEffect(() => {
@@ -113,101 +132,243 @@ export function MarketplaceClient({ initial, initialParams }: MarketplaceClientP
     return () => ctrl.abort();
   }, [fetchPage]);
 
+  // Hydrate which cards are already saved (empty for a non-brand viewer).
+  useEffect(() => {
+    const ctrl = new AbortController();
+    void (async () => {
+      try {
+        const res = await fetch("/api/marketplace/saved/slugs", {
+          signal: ctrl.signal,
+        });
+        if (!res.ok) return;
+        const json = (await res.json()) as { slugs?: string[] };
+        setSavedSlugs(new Set(json.slugs ?? []));
+      } catch {
+        // Logged-out / network — leave the saved set empty (no active state).
+      }
+    })();
+    return () => ctrl.abort();
+  }, []);
+
+  // Load the shortlist when the "Saved" tab is opened (and after a toggle while
+  // it's open, so a removal drops out of the list).
+  const loadSaved = useCallback(async (signal?: AbortSignal) => {
+    setSavedLoading(true);
+    try {
+      const res = await fetch("/api/marketplace/saved", { signal });
+      if (res.status === 401 || res.status === 403) {
+        setSignInPrompt(true);
+        setView("all");
+        return;
+      }
+      if (!res.ok) return;
+      const json = (await res.json()) as { creators?: MarketplaceDirectoryCard[] };
+      const creators = json.creators ?? [];
+      setSavedCards(creators);
+      setSavedSlugs(new Set(creators.map((c) => c.slug)));
+    } catch {
+      // Aborted / network — keep the prior shortlist.
+    } finally {
+      setSavedLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (view !== "saved") return;
+    const ctrl = new AbortController();
+    void loadSaved(ctrl.signal);
+    return () => ctrl.abort();
+  }, [view, loadSaved]);
+
+  /** Optimistic Save toggle: flip immediately, POST/DELETE, revert on failure. */
+  const onToggleSave = useCallback(
+    async (slug: string, nextSaved: boolean) => {
+      setSignInPrompt(false);
+      // Optimistic flip of the slug set.
+      setSavedSlugs((prev) => {
+        const next = new Set(prev);
+        if (nextSaved) next.add(slug);
+        else next.delete(slug);
+        return next;
+      });
+      try {
+        const res = await fetch("/api/marketplace/saved", {
+          method: nextSaved ? "POST" : "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ slug }),
+        });
+        if (res.status === 401 || res.status === 403) {
+          setSignInPrompt(true);
+          throw new Error("unauthorized");
+        }
+        if (!res.ok) throw new Error(String(res.status));
+        // Keep the shortlist tab in sync if it's the active view.
+        if (view === "saved") void loadSaved();
+      } catch {
+        // Revert the optimistic flip.
+        setSavedSlugs((prev) => {
+          const next = new Set(prev);
+          if (nextSaved) next.delete(slug);
+          else next.add(slug);
+          return next;
+        });
+      }
+    },
+    [view, loadSaved],
+  );
+
   const totalPages = Math.max(1, Math.ceil(data.total / data.limit));
+  const showingSaved = view === "saved";
+  const gridCards = showingSaved ? savedCards : data.creators;
+  const gridLoading = showingSaved ? savedLoading : loading;
 
   return (
     <div>
-      {/* Filter bar */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <input
-          type="search"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          placeholder="Search creators, niches…"
-          aria-label="Search creators"
-          className="w-full rounded-full border border-gray-300 bg-white px-5 py-2.5 text-sm text-gray-900 placeholder-gray-400 focus:border-gray-400 focus:outline-none sm:max-w-xs"
-        />
-        <div className="flex items-center gap-2">
-          <label htmlFor="mp-sort" className="sr-only">
-            Sort creators
-          </label>
-          <select
-            id="mp-sort"
-            value={sort}
-            onChange={(e) => setSort(e.target.value as MarketplaceSort)}
-            className="rounded-full border border-gray-300 bg-white px-4 py-2.5 text-sm text-gray-700 focus:border-gray-400 focus:outline-none"
-          >
-            {SORTS.map((s) => (
-              <option key={s.value} value={s.value}>
-                {s.label}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      {/* Platform pills */}
-      <div className="mt-4 flex flex-wrap gap-2">
+      {/* View tabs: All creators / Saved */}
+      <div className="mb-5 flex items-center gap-2">
         <button
           type="button"
-          onClick={() => setPlatform(null)}
-          aria-pressed={platform === null}
+          onClick={() => setView("all")}
+          aria-pressed={view === "all"}
           className={`rounded-full border px-4 py-1.5 text-sm transition ${
-            platform === null
+            view === "all"
               ? "border-gray-900 bg-gray-900 text-white"
               : "border-gray-300 text-gray-600 hover:border-gray-400"
           }`}
         >
-          All platforms
+          All creators
         </button>
-        {PLATFORMS.map((p) => {
-          const active = platform === p;
-          return (
+        <button
+          type="button"
+          onClick={() => setView("saved")}
+          aria-pressed={view === "saved"}
+          className={`rounded-full border px-4 py-1.5 text-sm transition ${
+            view === "saved"
+              ? "border-gray-900 bg-gray-900 text-white"
+              : "border-gray-300 text-gray-600 hover:border-gray-400"
+          }`}
+        >
+          Saved
+        </button>
+      </div>
+
+      {signInPrompt && (
+        <div
+          role="status"
+          className="mb-5 flex items-center justify-between gap-3 rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-700"
+        >
+          <span>Sign in as a brand to save creators to a shortlist.</span>
+          <a
+            href="/login"
+            className="shrink-0 rounded-full bg-gray-900 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-gray-700"
+          >
+            Sign in
+          </a>
+        </div>
+      )}
+
+      {/* Filter bar (hidden on the Saved view — the shortlist isn't filtered) */}
+      {!showingSaved && (
+        <>
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <input
+              type="search"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Search creators, niches…"
+              aria-label="Search creators"
+              className="w-full rounded-full border border-gray-300 bg-white px-5 py-2.5 text-sm text-gray-900 placeholder-gray-400 focus:border-gray-400 focus:outline-none sm:max-w-xs"
+            />
+            <div className="flex items-center gap-2">
+              <label htmlFor="mp-sort" className="sr-only">
+                Sort creators
+              </label>
+              <select
+                id="mp-sort"
+                value={sort}
+                onChange={(e) => setSort(e.target.value as MarketplaceSort)}
+                className="rounded-full border border-gray-300 bg-white px-4 py-2.5 text-sm text-gray-700 focus:border-gray-400 focus:outline-none"
+              >
+                {SORTS.map((s) => (
+                  <option key={s.value} value={s.value}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Platform pills */}
+          <div className="mt-4 flex flex-wrap gap-2">
             <button
-              key={p}
               type="button"
-              onClick={() => setPlatform(active ? null : p)}
-              aria-pressed={active}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-4 py-1.5 text-sm capitalize transition ${
-                active
+              onClick={() => setPlatform(null)}
+              aria-pressed={platform === null}
+              className={`rounded-full border px-4 py-1.5 text-sm transition ${
+                platform === null
                   ? "border-gray-900 bg-gray-900 text-white"
                   : "border-gray-300 text-gray-600 hover:border-gray-400"
               }`}
             >
-              <PlatformGlyph platform={p} className="h-3.5 w-3.5" />
-              {p.toLowerCase()}
+              All platforms
             </button>
-          );
-        })}
-      </div>
+            {PLATFORMS.map((p) => {
+              const active = platform === p;
+              return (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => setPlatform(active ? null : p)}
+                  aria-pressed={active}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-4 py-1.5 text-sm capitalize transition ${
+                    active
+                      ? "border-gray-900 bg-gray-900 text-white"
+                      : "border-gray-300 text-gray-600 hover:border-gray-400"
+                  }`}
+                >
+                  <PlatformGlyph platform={p} className="h-3.5 w-3.5" />
+                  {p.toLowerCase()}
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
 
       {/* Results */}
-      <div className="mt-8" aria-live="polite" aria-busy={loading}>
-        {error ? (
+      <div className="mt-8" aria-live="polite" aria-busy={gridLoading}>
+        {!showingSaved && error ? (
           <p className="py-16 text-center text-gray-500">
             Something went wrong loading creators. Please try again.
           </p>
-        ) : data.creators.length === 0 ? (
+        ) : gridCards.length === 0 ? (
           <p className="py-16 text-center text-gray-500">
-            {debouncedQ || platform
-              ? "No creators match those filters yet."
-              : "No creators are listed yet — check back soon."}
+            {showingSaved
+              ? "You haven't saved any creators yet. Tap the bookmark on a card to start a shortlist."
+              : debouncedQ || platform
+                ? "No creators match those filters yet."
+                : "No creators are listed yet — check back soon."}
           </p>
         ) : (
           <div
             className={`grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 ${
-              loading ? "opacity-60" : ""
+              gridLoading ? "opacity-60" : ""
             }`}
           >
-            {data.creators.map((c) => (
-              <CreatorCard key={c.slug} creator={c} />
+            {gridCards.map((c) => (
+              <CreatorCard
+                key={c.slug}
+                creator={c}
+                saved={savedSlugs.has(c.slug)}
+                onToggleSave={onToggleSave}
+              />
             ))}
           </div>
         )}
       </div>
 
-      {/* Pagination */}
-      {totalPages > 1 && (
+      {/* Pagination (directory view only) */}
+      {!showingSaved && totalPages > 1 && (
         <nav
           className="mt-10 flex items-center justify-center gap-2"
           aria-label="Directory pages"
