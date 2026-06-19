@@ -268,7 +268,7 @@ export default function BrandTeamPage() {
                     className="w-10 h-10 rounded-full object-cover"
                   />
                 ) : (
-                  <div className="w-10 h-10 rounded-full bg-gradient-to-br from-blue-600/30 to-cyan-500/30 border border-themed flex items-center justify-center text-sm font-medium text-themed">
+                  <div className="w-10 h-10 rounded-full bg-blue-600/15 border border-themed flex items-center justify-center text-sm font-medium text-themed">
                     {(member.name ?? member.email)[0]?.toUpperCase()}
                   </div>
                 )}

@@ -137,7 +137,7 @@ export function AlertCard({
                 className="h-8 w-8 rounded-full object-cover"
               />
             ) : (
-              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-blue-500/40 to-cyan-500/40 text-xs font-bold text-themed">
+              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-500/30 text-xs font-bold text-themed">
                 {(alert.creatorName ?? "?")[0]?.toUpperCase()}
               </span>
             )}

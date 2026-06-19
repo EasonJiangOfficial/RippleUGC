@@ -1875,7 +1875,7 @@ export default function LandingPage() {
                   </div>
                   <div className="flex items-center justify-between rounded-xl bg-blue-50 border border-blue-200 px-3 py-2.5">
                     <div className="flex items-center gap-2">
-                      <div className="w-5 h-5 rounded-full bg-gradient-to-br from-purple-500 via-pink-500 to-orange-400 flex items-center justify-center">
+                      <div className="w-5 h-5 rounded-full bg-blue-600 flex items-center justify-center">
                         <Instagram className="w-3 h-3 text-white" />
                       </div>
                       <div>
@@ -1941,7 +1941,7 @@ export default function LandingPage() {
                   </div>
                   <div className="flex items-center justify-between rounded-xl bg-blue-50 border border-blue-200 px-3 py-2">
                     <div className="flex items-center gap-2">
-                      <div className="w-5 h-5 rounded-full bg-gradient-to-br from-purple-500 via-pink-500 to-orange-400 flex items-center justify-center">
+                      <div className="w-5 h-5 rounded-full bg-blue-600 flex items-center justify-center">
                         <Instagram className="w-3 h-3 text-white" />
                       </div>
                       <span className="text-xs font-medium text-gray-900">@writingwitheason</span>

@@ -1,0 +1,1049 @@
+{
+  "video": {
+    "band": "1x_3x",
+    "videoId": "cmq44y4jq0031o4119620ftq6",
+    "platform": "TIKTOK",
+    "username": "nik1talks",
+    "views": 651,
+    "creatorMedian": 472.5,
+    "multiple": 1.378,
+    "postedAt": "2026-05-29T04:47:03.000Z",
+    "mediaUrl": "https://www.tiktok.com/@nik1talks/video/7645170710666726676"
+  },
+  "scan": {
+    "scan_id": "mary_run_mqbgz482_z86ij4qs",
+    "status": "complete",
+    "overall_score": 46,
+    "grade": "D",
+    "duration_sec": 12.7,
+    "lenses": [
+      "attention",
+      "purchase_intent",
+      "manipulation",
+      "emotion",
+      "cognitive_effort",
+      "memory",
+      "surprise"
+    ],
+    "timeline": [
+      {
+        "second": 0,
+        "scores": {
+          "attention": 51,
+          "purchase_intent": 50,
+          "manipulation": 47,
+          "emotion": 56,
+          "cognitive_effort": 66,
+          "memory": 53,
+          "surprise": 53
+        },
+        "raw": {
+          "Limbic": 0.15265,
+          "Visual": 0.138863,
+          "Somatomotor": 0.141765,
+          "Default Mode": 0.146461,
+          "Frontoparietal": 0.150381,
+          "Dorsal Attention": 0.140431,
+          "Ventral Attention": 0.145397
+        },
+        "raw_labeled": {
+          "Emotional": 0.15265,
+          "Visual": 0.138863,
+          "Voice": 0.141765,
+          "Memory": 0.146461,
+          "Cognitive": 0.150381,
+          "Attention": 0.140431,
+          "Salience": 0.145397
+        },
+        "benchmark": {
+          "attention": {
+            "percentile": 10.4,
+            "label": "low"
+          },
+          "purchase_intent": {
+            "percentile": 21.1,
+            "label": "below average"
+          },
+          "manipulation": {
+            "percentile": 21.9,
+            "label": "below average"
+          },
+          "emotion": {
+            "percentile": 27.4,
+            "label": "below average"
+          },
+          "cognitive_effort": {
+            "percentile": 21.3,
+            "label": "below average"
+          },
+          "memory": {
+            "percentile": 21.3,
+            "label": "below average"
+          },
+          "surprise": {
+            "percentile": 9.2,
+            "label": "low"
+          }
+        },
+        "reasons": {
+          "attention": "Attention held steady (51) — the emotional pull is rising.",
+          "purchase_intent": "Buy / not buy held steady (50) — the emotional pull is rising.",
+          "manipulation": "Manipulation held steady (47) — the emotional pull is rising.",
+          "emotion": "Emotion held steady (56) — the emotional pull is rising.",
+          "memory": "This stretch is more likely to stick (53) — the brain networks are holding near baseline."
+        }
+      },
+      {
+        "second": 1,
+        "scores": {
+          "attention": 51,
+          "purchase_intent": 50,
+          "manipulation": 47,
+          "emotion": 56,
+          "cognitive_effort": 66,
+          "memory": 53,
+          "surprise": 53
+        },
+        "raw": {
+          "Limbic": 0.15265,
+          "Visual": 0.138863,
+          "Somatomotor": 0.141765,
+          "Default Mode": 0.146461,
+          "Frontoparietal": 0.150381,
+          "Dorsal Attention": 0.140431,
+          "Ventral Attention": 0.145397
+        },
+        "raw_labeled": {
+          "Emotional": 0.15265,
+          "Visual": 0.138863,
+          "Voice": 0.141765,
+          "Memory": 0.146461,
+          "Cognitive": 0.150381,
+          "Attention": 0.140431,
+          "Salience": 0.145397
+        },
+        "benchmark": {
+          "attention": {
+            "percentile": 10.4,
+            "label": "low"
+          },
+          "purchase_intent": {
+            "percentile": 21.1,
+            "label": "below average"
+          },
+          "manipulation": {
+            "percentile": 21.9,
+            "label": "below average"
+          },
+          "emotion": {
+            "percentile": 27.4,
+            "label": "below average"
+          },
+          "cognitive_effort": {
+            "percentile": 21.3,
+            "label": "below average"
+          },
+          "memory": {
+            "percentile": 21.3,
+            "label": "below average"
+          },
+          "surprise": {
+            "percentile": 9.2,
+            "label": "low"
+          }
+        },
+        "reasons": {
+          "attention": "Attention held steady (51) — the emotional pull is rising.",
+          "purchase_intent": "Buy / not buy held steady (50) — the emotional pull is rising.",
+          "manipulation": "Manipulation held steady (47) — the emotional pull is rising.",
+          "emotion": "Emotion held steady (56) — the emotional pull is rising.",
+          "memory": "This stretch is more likely to stick (53) — the brain networks are holding near baseline."
+        }
+      },
+      {
+        "second": 2,
+        "scores": {
+          "attention": 50,
+          "purchase_intent": 50,
+          "manipulation": 46,
+          "emotion": 56,
+          "cognitive_effort": 66,
+          "memory": 52,
+          "surprise": 52
+        },
+        "raw": {
+          "Limbic": 0.150355,
+          "Visual": 0.136902,
+          "Somatomotor": 0.139754,
+          "Default Mode": 0.144364,
+          "Frontoparietal": 0.148261,
+          "Dorsal Attention": 0.138372,
+          "Ventral Attention": 0.14305
+        },
+        "raw_labeled": {
+          "Emotional": 0.150355,
+          "Visual": 0.136902,
+          "Voice": 0.139754,
+          "Memory": 0.144364,
+          "Cognitive": 0.148261,
+          "Attention": 0.138372,
+          "Salience": 0.14305
+        },
+        "benchmark": {
+          "attention": {
+            "percentile": 9.5,
+            "label": "low"
+          },
+          "purchase_intent": {
+            "percentile": 21.1,
+            "label": "below average"
+          },
+          "manipulation": {
+            "percentile": 21.1,
+            "label": "below average"
+          },
+          "emotion": {
+            "percentile": 27.4,
+            "label": "below average"
+          },
+          "cognitive_effort": {
+            "percentile": 21.3,
+            "label": "below average"
+          },
+          "memory": {
+            "percentile": 20.9,
+            "label": "below average"
+          },
+          "surprise": {
+            "percentile": 9.1,
+            "label": "low"
+          }
+        },
+        "reasons": {
+          "attention": "Attention held steady (50) — the emotional pull is rising.",
+          "purchase_intent": "Buy / not buy held steady (50) — the emotional pull is rising.",
+          "manipulation": "Manipulation held steady (46) — the emotional pull is rising.",
+          "emotion": "Emotion held steady (56) — the emotional pull is rising.",
+          "memory": "Memory held steady (52) — the brain networks are holding near baseline."
+        }
+      },
+      {
+        "second": 3,
+        "scores": {
+          "attention": 51,
+          "purchase_intent": 50,
+          "manipulation": 47,
+          "emotion": 56,
+          "cognitive_effort": 66,
+          "memory": 53,
+          "surprise": 54
+        },
+        "raw": {
+          "Limbic": 0.153072,
+          "Visual": 0.138963,
+          "Somatomotor": 0.142058,
+          "Default Mode": 0.146631,
+          "Frontoparietal": 0.150595,
+          "Dorsal Attention": 0.140641,
+          "Ventral Attention": 0.145728
+        },
+        "raw_labeled": {
+          "Emotional": 0.153072,
+          "Visual": 0.138963,
+          "Voice": 0.142058,
+          "Memory": 0.146631,
+          "Cognitive": 0.150595,
+          "Attention": 0.140641,
+          "Salience": 0.145728
+        },
+        "benchmark": {
+          "attention": {
+            "percentile": 10.4,
+            "label": "low"
+          },
+          "purchase_intent": {
+            "percentile": 21.1,
+            "label": "below average"
+          },
+          "manipulation": {
+            "percentile": 21.9,
+            "label": "below average"
+          },
+          "emotion": {
+            "percentile": 27.4,
+            "label": "below average"
+          },
+          "cognitive_effort": {
+            "percentile": 21.3,
+            "label": "below average"
+          },
+          "memory": {
+            "percentile": 21.3,
+            "label": "below average"
+          },
+          "surprise": {
+            "percentile": 9.3,
+            "label": "low"
+          }
+        },
+        "reasons": {
+          "attention": "Attention held steady (51) — the emotional pull is rising.",
+          "purchase_intent": "Buy / not buy held steady (50) — the emotional pull is rising.",
+          "manipulation": "Manipulation held steady (47) — the emotional pull is rising.",
+          "emotion": "Emotion held steady (56) — the emotional pull is rising.",
+          "memory": "This stretch is more likely to stick (53) — the brain networks are holding near baseline."
+        }
+      },
+      {
+        "second": 4,
+        "scores": {
+          "attention": 51,
+          "purchase_intent": 50,
+          "manipulation": 47,
+          "emotion": 56,
+          "cognitive_effort": 65,
+          "memory": 52,
+          "surprise": 53
+        },
+        "raw": {
+          "Limbic": 0.151331,
+          "Visual": 0.137311,
+          "Somatomotor": 0.140473,
+          "Default Mode": 0.144931,
+          "Frontoparietal": 0.148827,
+          "Dorsal Attention": 0.138927,
+          "Ventral Attention": 0.143829
+        },
+        "raw_labeled": {
+          "Emotional": 0.151331,
+          "Visual": 0.137311,
+          "Voice": 0.140473,
+          "Memory": 0.144931,
+          "Cognitive": 0.148827,
+          "Attention": 0.138927,
+          "Salience": 0.143829
+        },
+        "benchmark": {
+          "attention": {
+            "percentile": 10.4,
+            "label": "low"
+          },
+          "purchase_intent": {
+            "percentile": 21.1,
+            "label": "below average"
+          },
+          "manipulation": {
+            "percentile": 21.9,
+            "label": "below average"
+          },
+          "emotion": {
+            "percentile": 27.4,
+            "label": "below average"
+          },
+          "cognitive_effort": {
+            "percentile": 21.2,
+            "label": "below average"
+          },
+          "memory": {
+            "percentile": 20.9,
+            "label": "below average"
+          },
+          "surprise": {
+            "percentile": 9.2,
+            "label": "low"
+          }
+        },
+        "reasons": {
+          "attention": "Attention held steady (51) — the emotional pull is rising.",
+          "purchase_intent": "Buy / not buy held steady (50) — the emotional pull is rising.",
+          "manipulation": "Manipulation held steady (47) — the emotional pull is rising.",
+          "emotion": "Emotion held steady (56) — the emotional pull is rising.",
+          "memory": "Memory held steady (52) — the brain networks are holding near baseline."
+        }
+      },
+      {
+        "second": 5,
+        "scores": {
+          "attention": 51,
+          "purchase_intent": 50,
+          "manipulation": 47,
+          "emotion": 56,
+          "cognitive_effort": 66,
+          "memory": 52,
+          "surprise": 53
+        },
+        "raw": {
+          "Limbic": 0.152895,
+          "Visual": 0.138738,
+          "Somatomotor": 0.141894,
+          "Default Mode": 0.14641,
+          "Frontoparietal": 0.150358,
+          "Dorsal Attention": 0.140401,
+          "Ventral Attention": 0.145453
+        },
+        "raw_labeled": {
+          "Emotional": 0.152895,
+          "Visual": 0.138738,
+          "Voice": 0.141894,
+          "Memory": 0.14641,
+          "Cognitive": 0.150358,
+          "Attention": 0.140401,
+          "Salience": 0.145453
+        },
+        "benchmark": {
+          "attention": {
+            "percentile": 10.4,
+            "label": "low"
+          },
+          "purchase_intent": {
+            "percentile": 21.1,
+            "label": "below average"
+          },
+          "manipulation": {
+            "percentile": 21.9,
+            "label": "below average"
+          },
+          "emotion": {
+            "percentile": 27.4,
+            "label": "below average"
+          },
+          "cognitive_effort": {
+            "percentile": 21.3,
+            "label": "below average"
+          },
+          "memory": {
+            "percentile": 20.9,
+            "label": "below average"
+          },
+          "surprise": {
+            "percentile": 9.2,
+            "label": "low"
+          }
+        },
+        "reasons": {
+          "attention": "Attention held steady (51) — the emotional pull is rising.",
+          "purchase_intent": "Buy / not buy held steady (50) — the emotional pull is rising.",
+          "manipulation": "Manipulation held steady (47) — the emotional pull is rising.",
+          "emotion": "Emotion held steady (56) — the emotional pull is rising.",
+          "memory": "Memory held steady (52) — the brain networks are holding near baseline."
+        }
+      },
+      {
+        "second": 6,
+        "scores": {
+          "attention": 49,
+          "purchase_intent": 50,
+          "manipulation": 46,
+          "emotion": 57,
+          "cognitive_effort": 65,
+          "memory": 51,
+          "surprise": 51
+        },
+        "raw": {
+          "Limbic": 0.147078,
+          "Visual": 0.133876,
+          "Somatomotor": 0.136758,
+          "Default Mode": 0.141179,
+          "Frontoparietal": 0.144915,
+          "Dorsal Attention": 0.135265,
+          "Ventral Attention": 0.139604
+        },
+        "raw_labeled": {
+          "Emotional": 0.147078,
+          "Visual": 0.133876,
+          "Voice": 0.136758,
+          "Memory": 0.141179,
+          "Cognitive": 0.144915,
+          "Attention": 0.135265,
+          "Salience": 0.139604
+        },
+        "benchmark": {
+          "attention": {
+            "percentile": 9.1,
+            "label": "low"
+          },
+          "purchase_intent": {
+            "percentile": 21.1,
+            "label": "below average"
+          },
+          "manipulation": {
+            "percentile": 21.1,
+            "label": "below average"
+          },
+          "emotion": {
+            "percentile": 27.6,
+            "label": "below average"
+          },
+          "cognitive_effort": {
+            "percentile": 21.2,
+            "label": "below average"
+          },
+          "memory": {
+            "percentile": 16.2,
+            "label": "low"
+          },
+          "surprise": {
+            "percentile": 9,
+            "label": "low"
+          }
+        },
+        "reasons": {
+          "attention": "Attention held steady (49) — the emotional pull is rising.",
+          "purchase_intent": "Buy / not buy held steady (50) — the emotional pull is rising.",
+          "manipulation": "Manipulation held steady (46) — the emotional pull is rising.",
+          "emotion": "Emotion held steady (57) — the emotional pull is rising.",
+          "memory": "Memory held steady (51) — the brain networks are holding near baseline."
+        }
+      },
+      {
+        "second": 7,
+        "scores": {
+          "attention": 50,
+          "purchase_intent": 50,
+          "manipulation": 47,
+          "emotion": 57,
+          "cognitive_effort": 66,
+          "memory": 51,
+          "surprise": 52
+        },
+        "raw": {
+          "Limbic": 0.149964,
+          "Visual": 0.136301,
+          "Somatomotor": 0.139291,
+          "Default Mode": 0.143745,
+          "Frontoparietal": 0.147718,
+          "Dorsal Attention": 0.137793,
+          "Ventral Attention": 0.142459
+        },
+        "raw_labeled": {
+          "Emotional": 0.149964,
+          "Visual": 0.136301,
+          "Voice": 0.139291,
+          "Memory": 0.143745,
+          "Cognitive": 0.147718,
+          "Attention": 0.137793,
+          "Salience": 0.142459
+        },
+        "benchmark": {
+          "attention": {
+            "percentile": 9.5,
+            "label": "low"
+          },
+          "purchase_intent": {
+            "percentile": 21.1,
+            "label": "below average"
+          },
+          "manipulation": {
+            "percentile": 21.9,
+            "label": "below average"
+          },
+          "emotion": {
+            "percentile": 27.6,
+            "label": "below average"
+          },
+          "cognitive_effort": {
+            "percentile": 21.3,
+            "label": "below average"
+          },
+          "memory": {
+            "percentile": 16.2,
+            "label": "low"
+          },
+          "surprise": {
+            "percentile": 9.1,
+            "label": "low"
+          }
+        },
+        "reasons": {
+          "attention": "Attention held steady (50) — the emotional pull is rising.",
+          "purchase_intent": "Buy / not buy held steady (50) — the emotional pull is rising.",
+          "manipulation": "Manipulation held steady (47) — the emotional pull is rising.",
+          "emotion": "Emotion held steady (57) — the emotional pull is rising.",
+          "memory": "Memory held steady (51) — the brain networks are holding near baseline."
+        }
+      },
+      {
+        "second": 8,
+        "scores": {
+          "attention": 50,
+          "purchase_intent": 50,
+          "manipulation": 47,
+          "emotion": 56,
+          "cognitive_effort": 65,
+          "memory": 51,
+          "surprise": 52
+        },
+        "raw": {
+          "Limbic": 0.149106,
+          "Visual": 0.135362,
+          "Somatomotor": 0.138485,
+          "Default Mode": 0.142862,
+          "Frontoparietal": 0.146677,
+          "Dorsal Attention": 0.136966,
+          "Ventral Attention": 0.141661
+        },
+        "raw_labeled": {
+          "Emotional": 0.149106,
+          "Visual": 0.135362,
+          "Voice": 0.138485,
+          "Memory": 0.142862,
+          "Cognitive": 0.146677,
+          "Attention": 0.136966,
+          "Salience": 0.141661
+        },
+        "benchmark": {
+          "attention": {
+            "percentile": 9.5,
+            "label": "low"
+          },
+          "purchase_intent": {
+            "percentile": 21.1,
+            "label": "below average"
+          },
+          "manipulation": {
+            "percentile": 21.9,
+            "label": "below average"
+          },
+          "emotion": {
+            "percentile": 27.4,
+            "label": "below average"
+          },
+          "cognitive_effort": {
+            "percentile": 21.2,
+            "label": "below average"
+          },
+          "memory": {
+            "percentile": 16.2,
+            "label": "low"
+          },
+          "surprise": {
+            "percentile": 9.1,
+            "label": "low"
+          }
+        },
+        "reasons": {
+          "attention": "Attention held steady (50) — the emotional pull is rising.",
+          "purchase_intent": "Buy / not buy held steady (50) — the emotional pull is rising.",
+          "manipulation": "Manipulation held steady (47) — the emotional pull is rising.",
+          "emotion": "Emotion held steady (56) — the emotional pull is rising.",
+          "memory": "Memory held steady (51) — the brain networks are holding near baseline."
+        }
+      },
+      {
+        "second": 9,
+        "scores": {
+          "attention": 50,
+          "purchase_intent": 50,
+          "manipulation": 47,
+          "emotion": 56,
+          "cognitive_effort": 65,
+          "memory": 51,
+          "surprise": 52
+        },
+        "raw": {
+          "Limbic": 0.150253,
+          "Visual": 0.136397,
+          "Somatomotor": 0.139544,
+          "Default Mode": 0.143929,
+          "Frontoparietal": 0.1479,
+          "Dorsal Attention": 0.13799,
+          "Ventral Attention": 0.142742
+        },
+        "raw_labeled": {
+          "Emotional": 0.150253,
+          "Visual": 0.136397,
+          "Voice": 0.139544,
+          "Memory": 0.143929,
+          "Cognitive": 0.1479,
+          "Attention": 0.13799,
+          "Salience": 0.142742
+        },
+        "benchmark": {
+          "attention": {
+            "percentile": 9.5,
+            "label": "low"
+          },
+          "purchase_intent": {
+            "percentile": 21.1,
+            "label": "below average"
+          },
+          "manipulation": {
+            "percentile": 21.9,
+            "label": "below average"
+          },
+          "emotion": {
+            "percentile": 27.4,
+            "label": "below average"
+          },
+          "cognitive_effort": {
+            "percentile": 21.2,
+            "label": "below average"
+          },
+          "memory": {
+            "percentile": 16.2,
+            "label": "low"
+          },
+          "surprise": {
+            "percentile": 9.1,
+            "label": "low"
+          }
+        },
+        "reasons": {
+          "attention": "Attention held steady (50) — the emotional pull is rising.",
+          "purchase_intent": "Buy / not buy held steady (50) — the emotional pull is rising.",
+          "manipulation": "Manipulation held steady (47) — the emotional pull is rising.",
+          "emotion": "Emotion held steady (56) — the emotional pull is rising.",
+          "memory": "Memory held steady (51) — the brain networks are holding near baseline."
+        }
+      },
+      {
+        "second": 10,
+        "scores": {
+          "attention": 48,
+          "purchase_intent": 49,
+          "manipulation": 45,
+          "emotion": 57,
+          "cognitive_effort": 65,
+          "memory": 49,
+          "surprise": 49
+        },
+        "raw": {
+          "Limbic": 0.143094,
+          "Visual": 0.13051,
+          "Somatomotor": 0.133368,
+          "Default Mode": 0.13751,
+          "Frontoparietal": 0.141258,
+          "Dorsal Attention": 0.131599,
+          "Ventral Attention": 0.1355
+        },
+        "raw_labeled": {
+          "Emotional": 0.143094,
+          "Visual": 0.13051,
+          "Voice": 0.133368,
+          "Memory": 0.13751,
+          "Cognitive": 0.141258,
+          "Attention": 0.131599,
+          "Salience": 0.1355
+        },
+        "benchmark": {
+          "attention": {
+            "percentile": 9,
+            "label": "low"
+          },
+          "purchase_intent": {
+            "percentile": 21.1,
+            "label": "below average"
+          },
+          "manipulation": {
+            "percentile": 21,
+            "label": "below average"
+          },
+          "emotion": {
+            "percentile": 27.6,
+            "label": "below average"
+          },
+          "cognitive_effort": {
+            "percentile": 21.2,
+            "label": "below average"
+          },
+          "memory": {
+            "percentile": 8.7,
+            "label": "low"
+          },
+          "surprise": {
+            "percentile": 8.8,
+            "label": "low"
+          }
+        },
+        "reasons": {
+          "attention": "Attention slipped here (48) — the emotional pull is rising.",
+          "purchase_intent": "Buy / not buy held steady (49) — the emotional pull is rising.",
+          "manipulation": "It leaned more on plain reasoning here (45) — the emotional pull is rising.",
+          "emotion": "Emotion held steady (57) — the emotional pull is rising.",
+          "memory": "This stretch is less likely to stick (49) — the brain networks are holding near baseline."
+        }
+      },
+      {
+        "second": 11,
+        "scores": {
+          "attention": 50,
+          "purchase_intent": 50,
+          "manipulation": 47,
+          "emotion": 57,
+          "cognitive_effort": 65,
+          "memory": 51,
+          "surprise": 52
+        },
+        "raw": {
+          "Limbic": 0.149061,
+          "Visual": 0.135186,
+          "Somatomotor": 0.138468,
+          "Default Mode": 0.14274,
+          "Frontoparietal": 0.146651,
+          "Dorsal Attention": 0.136763,
+          "Ventral Attention": 0.141429
+        },
+        "raw_labeled": {
+          "Emotional": 0.149061,
+          "Visual": 0.135186,
+          "Voice": 0.138468,
+          "Memory": 0.14274,
+          "Cognitive": 0.146651,
+          "Attention": 0.136763,
+          "Salience": 0.141429
+        },
+        "benchmark": {
+          "attention": {
+            "percentile": 9.5,
+            "label": "low"
+          },
+          "purchase_intent": {
+            "percentile": 21.1,
+            "label": "below average"
+          },
+          "manipulation": {
+            "percentile": 21.9,
+            "label": "below average"
+          },
+          "emotion": {
+            "percentile": 27.6,
+            "label": "below average"
+          },
+          "cognitive_effort": {
+            "percentile": 21.2,
+            "label": "below average"
+          },
+          "memory": {
+            "percentile": 16.2,
+            "label": "low"
+          },
+          "surprise": {
+            "percentile": 9.1,
+            "label": "low"
+          }
+        },
+        "reasons": {
+          "attention": "Attention held steady (50) — the emotional pull is rising.",
+          "purchase_intent": "Buy / not buy held steady (50) — the emotional pull is rising.",
+          "manipulation": "Manipulation held steady (47) — the emotional pull is rising.",
+          "emotion": "Emotion held steady (57) — the emotional pull is rising.",
+          "memory": "Memory held steady (51) — the brain networks are holding near baseline."
+        }
+      },
+      {
+        "second": 12,
+        "scores": {
+          "attention": 48,
+          "purchase_intent": 50,
+          "manipulation": 46,
+          "emotion": 57,
+          "cognitive_effort": 65,
+          "memory": 50,
+          "surprise": 49
+        },
+        "raw": {
+          "Limbic": 0.144271,
+          "Visual": 0.131471,
+          "Somatomotor": 0.134386,
+          "Default Mode": 0.138596,
+          "Frontoparietal": 0.142374,
+          "Dorsal Attention": 0.132651,
+          "Ventral Attention": 0.136633
+        },
+        "raw_labeled": {
+          "Emotional": 0.144271,
+          "Visual": 0.131471,
+          "Voice": 0.134386,
+          "Memory": 0.138596,
+          "Cognitive": 0.142374,
+          "Attention": 0.132651,
+          "Salience": 0.136633
+        },
+        "benchmark": {
+          "attention": {
+            "percentile": 9,
+            "label": "low"
+          },
+          "purchase_intent": {
+            "percentile": 21.1,
+            "label": "below average"
+          },
+          "manipulation": {
+            "percentile": 21.1,
+            "label": "below average"
+          },
+          "emotion": {
+            "percentile": 27.6,
+            "label": "below average"
+          },
+          "cognitive_effort": {
+            "percentile": 21.2,
+            "label": "below average"
+          },
+          "memory": {
+            "percentile": 10.2,
+            "label": "low"
+          },
+          "surprise": {
+            "percentile": 8.8,
+            "label": "low"
+          }
+        },
+        "reasons": {
+          "attention": "Attention slipped here (48) — the emotional pull is rising.",
+          "purchase_intent": "Buy / not buy held steady (50) — the emotional pull is rising.",
+          "manipulation": "Manipulation held steady (46) — the emotional pull is rising.",
+          "emotion": "Emotion held steady (57) — the emotional pull is rising.",
+          "memory": "This stretch is less likely to stick (50) — the brain networks are holding near baseline."
+        }
+      }
+    ],
+    "moments": [
+      {
+        "type": "attention_drop",
+        "lens": "attention",
+        "second": 6,
+        "from": 51,
+        "to": 49,
+        "delta": -2,
+        "z": 1.6,
+        "reason": "Attention held steady (49) — the emotional pull is rising.",
+        "brainReason": "Attention held steady (49) — the emotional pull is rising.",
+        "contentLine": null
+      },
+      {
+        "type": "lens_peak",
+        "lens": "emotion",
+        "second": 6,
+        "from": 56,
+        "to": 57,
+        "delta": 1,
+        "z": 2,
+        "reason": "Emotion held steady (57) — the emotional pull is rising.",
+        "brainReason": "Emotion held steady (57) — the emotional pull is rising.",
+        "contentLine": null
+      },
+      {
+        "type": "lens_drop",
+        "lens": "emotion",
+        "second": 8,
+        "from": 57,
+        "to": 56,
+        "delta": -1,
+        "z": 2,
+        "reason": "Emotion held steady (56) — the emotional pull is rising.",
+        "brainReason": "Emotion held steady (56) — the emotional pull is rising.",
+        "contentLine": null
+      },
+      {
+        "type": "attention_drop",
+        "lens": "attention",
+        "second": 10,
+        "from": 50,
+        "to": 48,
+        "delta": -2,
+        "z": 1.6,
+        "reason": "Attention slipped here (48) — the emotional pull is rising.",
+        "brainReason": "Attention slipped here (48) — the emotional pull is rising.",
+        "contentLine": null
+      },
+      {
+        "type": "lens_drop",
+        "lens": "buy_sell",
+        "second": 10,
+        "from": 50,
+        "to": 49,
+        "delta": -1,
+        "z": 2.4,
+        "reason": "Buy / not buy held steady (49) — the emotional pull is rising.",
+        "brainReason": "Buy / not buy held steady (49) — the emotional pull is rising.",
+        "contentLine": null
+      },
+      {
+        "type": "lens_drop",
+        "lens": "manipulation",
+        "second": 10,
+        "from": 47,
+        "to": 45,
+        "delta": -2,
+        "z": 1.9,
+        "reason": "It leaned more on plain reasoning here (45) — the emotional pull is rising.",
+        "brainReason": "It leaned more on plain reasoning here (45) — the emotional pull is rising.",
+        "contentLine": null
+      },
+      {
+        "type": "lens_peak",
+        "lens": "emotion",
+        "second": 10,
+        "from": 56,
+        "to": 57,
+        "delta": 1,
+        "z": 2,
+        "reason": "Emotion held steady (57) — the emotional pull is rising.",
+        "brainReason": "Emotion held steady (57) — the emotional pull is rising.",
+        "contentLine": null
+      },
+      {
+        "type": "lens_drop",
+        "lens": "memory",
+        "second": 10,
+        "from": 51,
+        "to": 49,
+        "delta": -2,
+        "z": 1.9,
+        "reason": "This stretch is less likely to stick (49) — the brain networks are holding near baseline.",
+        "brainReason": "This stretch is less likely to stick (49) — the brain networks are holding near baseline.",
+        "contentLine": null
+      },
+      {
+        "type": "attention_peak",
+        "lens": "attention",
+        "second": 11,
+        "from": 48,
+        "to": 50,
+        "delta": 2,
+        "z": 1.6,
+        "reason": "Attention held steady (50) — the emotional pull is rising.",
+        "brainReason": "Attention held steady (50) — the emotional pull is rising.",
+        "contentLine": null
+      },
+      {
+        "type": "lens_peak",
+        "lens": "buy_sell",
+        "second": 11,
+        "from": 49,
+        "to": 50,
+        "delta": 1,
+        "z": 2.4,
+        "reason": "Buy / not buy held steady (50) — the emotional pull is rising.",
+        "brainReason": "Buy / not buy held steady (50) — the emotional pull is rising.",
+        "contentLine": null
+      },
+      {
+        "type": "lens_peak",
+        "lens": "manipulation",
+        "second": 11,
+        "from": 45,
+        "to": 47,
+        "delta": 2,
+        "z": 1.9,
+        "reason": "Manipulation held steady (47) — the emotional pull is rising.",
+        "brainReason": "Manipulation held steady (47) — the emotional pull is rising.",
+        "contentLine": null
+      },
+      {
+        "type": "lens_peak",
+        "lens": "memory",
+        "second": 11,
+        "from": 49,
+        "to": 51,
+        "delta": 2,
+        "z": 1.9,
+        "reason": "Memory held steady (51) — the brain networks are holding near baseline.",
+        "brainReason": "Memory held steady (51) — the brain networks are holding near baseline.",
+        "contentLine": null
+      }
+    ],
+    "summary": "Across the clip, all five lens scores sit right around the midpoint, with emotion leading slightly at 56 and the rest — attention, buy/not buy, manipulation, and memory — clustered between 47 and 51. At 0:10, attention slipped to 48 and the ad leaned more on plain reasoning, while that same stretch was flagged as less likely to stick, with brain networks holding near baseline. Through the moments at 0:06, 0:08, 0:10, and 0:11, the emotional pull was noted as rising even as attention, buy/not buy, manipulation, and memory readings held steady. Overall, the analysis found a fairly flat, middle-range performance across all measured dimensions."
+  }
+}

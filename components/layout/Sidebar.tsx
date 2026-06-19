@@ -591,7 +591,7 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
           </div>
           <div className="h-1.5 rounded-full bg-blue-600/10 overflow-hidden">
             <div
-              className="h-full rounded-full bg-gradient-to-r from-blue-600 to-cyan-500 transition-all duration-300"
+              className="h-full rounded-full bg-[var(--color-primary)] transition-all duration-300"
               style={{ width: `${expiryProgress * 100}%` }}
             />
           </div>
@@ -708,7 +708,7 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
               className="h-8 w-8 rounded-lg object-cover border border-themed"
             />
           ) : (
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-blue-600/30 to-cyan-500/30 border border-themed text-xs font-bold text-themed">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600/15 border border-themed text-xs font-bold text-themed">
               {initials}
             </div>
           )}

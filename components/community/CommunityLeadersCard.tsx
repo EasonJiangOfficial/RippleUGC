@@ -269,7 +269,7 @@ export function CommunityLeadersCard() {
                   className="h-10 w-10 rounded-full object-cover"
                 />
               ) : (
-                <div className="flex h-10 w-10 items-center justify-center rounded-full border border-themed bg-gradient-to-br from-blue-600/30 to-cyan-500/30 text-sm font-medium text-themed">
+                <div className="flex h-10 w-10 items-center justify-center rounded-full border border-themed bg-blue-600/15 text-sm font-medium text-themed">
                   {(member.name ?? member.email)[0]?.toUpperCase()}
                 </div>
               )}
