@@ -1,0 +1,131 @@
+/**
+ * Cap-recovery sweep: replay TikTok targets whose auto-retry is due.
+ *
+ * Pairs with lib/posts/cap-retry.ts (the scheduling policy). A target failed
+ * with TikTok's 24h active-creator cap gets an `autoRetryAt` ~24h out; this
+ * sweep — run on a worker cron — finds the ones now due and replays each through
+ * the SAME {@link retryPublishTarget} engine the manual "Post again" button
+ * uses. That engine does its own atomic FAILED→PUBLISHING claim, so a replay can
+ * never double-post a target that already went live.
+ *
+ * Re-deferral on a still-capped target is owned by `retryPublishTarget`'s cap
+ * branch (it calls `scheduleCapRetryIfEligible`), so this sweep does NOT
+ * reschedule itself — it only claims due targets and tallies outcomes.
+ *
+ * DOUBLE-FIRE SAFETY: each target is claimed by atomically clearing its
+ * `autoRetryAt` (due → null) before the replay. Two concurrent cron replicas
+ * race on that single-row update; only the winner (count === 1) proceeds, so a
+ * target is replayed by at most one tick.
+ */
+import { prisma } from "@/lib/prisma";
+import {
+  retryPublishTarget,
+  type RetryPublishResult,
+} from "@/lib/posts/retry-publish";
+
+/** Max targets one sweep tick replays (keeps a backlog from monopolizing a tick). */
+const CAP_SWEEP_BATCH = 50;
+
+export interface CapRetrySweepResult {
+  /** Due targets this tick claimed + replayed. */
+  attempted: number;
+  /** Replays that published the target (cap cleared). */
+  republished: number;
+  /** Replays still blocked by the cap and re-deferred for a later tick. */
+  stillCapped: number;
+  /** Replays still capped but out of auto-retry budget — left FAILED. */
+  gaveUp: number;
+  /** Replays that failed for a non-cap reason (disconnected acct, etc.) — left FAILED. */
+  otherFailure: number;
+  /** Target ids successfully republished (for logging). */
+  republishedTargetIds: string[];
+}
+
+/**
+ * Find cap-deferred targets now due and replay each. Idempotent and safe to run
+ * on every worker tick. `now` is injectable for tests.
+ */
+export async function recoverCapDeferredTargets(
+  now: number = Date.now(),
+): Promise<CapRetrySweepResult> {
+  const dueCutoff = new Date(now);
+  const due = await prisma.postTarget.findMany({
+    where: { status: "FAILED", autoRetryAt: { not: null, lte: dueCutoff } },
+    orderBy: { autoRetryAt: "asc" },
+    take: CAP_SWEEP_BATCH,
+    select: { id: true, scheduledPostId: true },
+  });
+
+  const result: CapRetrySweepResult = {
+    attempted: 0,
+    republished: 0,
+    stillCapped: 0,
+    gaveUp: 0,
+    otherFailure: 0,
+    republishedTargetIds: [],
+  };
+
+  for (const target of due) {
+    // Claim: atomically clear autoRetryAt so a concurrent replica can't also
+    // replay this target. Only the tick that flips due → null proceeds.
+    const claim = await prisma.postTarget.updateMany({
+      where: { id: target.id, status: "FAILED", autoRetryAt: { not: null, lte: dueCutoff } },
+      data: { autoRetryAt: null },
+    });
+    if (claim.count === 0) continue;
+    result.attempted += 1;
+
+    let outcome: RetryPublishResult;
+    try {
+      outcome = await retryPublishTarget({
+        postId: target.scheduledPostId,
+        targetId: target.id,
+      });
+    } catch (err) {
+      // A thrown error is treated like a non-cap failure: leave it FAILED (the
+      // claim already cleared autoRetryAt) and surface it. No reschedule loop.
+      console.error(
+        `[cap-retry] replay threw for target ${target.id}:`,
+        err instanceof Error ? err.message : err,
+      );
+      result.otherFailure += 1;
+      continue;
+    }
+
+    if (outcome.ok) {
+      result.republished += 1;
+      result.republishedTargetIds.push(target.id);
+      continue;
+    }
+
+    if (outcome.code === "TIKTOK_RATE_CAP") {
+      // Still capped. retryPublishTarget's cap branch already re-deferred (or
+      // gave up if the budget is spent) via scheduleCapRetryIfEligible — so we
+      // re-read to tally which happened, without scheduling anything here.
+      const refreshed = await prisma.postTarget.findUnique({
+        where: { id: target.id },
+        select: { autoRetryAt: true },
+      });
+      if (refreshed?.autoRetryAt) result.stillCapped += 1;
+      else result.gaveUp += 1;
+      continue;
+    }
+
+    // Non-cap failure (disconnected account, deleted campaign, validation) —
+    // auto-retry can't fix it; leave FAILED for manual action.
+    result.otherFailure += 1;
+  }
+
+  if (result.attempted > 0) {
+    console.log(
+      `[cap-retry] swept ${result.attempted} due target(s): ` +
+        `${result.republished} republished, ${result.stillCapped} still capped (re-deferred), ` +
+        `${result.gaveUp} gave up, ${result.otherFailure} other failure` +
+        (result.republishedTargetIds.length
+          ? ` | published: ${result.republishedTargetIds.join(", ")}`
+          : ""),
+    );
+  }
+
+  return result;
+}

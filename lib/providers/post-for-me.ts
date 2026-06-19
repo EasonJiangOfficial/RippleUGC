@@ -273,7 +273,7 @@ export function isTikTokRateCapError(message: string): boolean {
 
 /** User-facing copy for the TikTok daily-cap case. */
 export const TIKTOK_RATE_CAP_MESSAGE =
-  "TikTok's daily posting cap was reached — this is a TikTok limit on the publishing app (not RippleUGC) that resets within ~24 hours. Retrying now won't post; please try again after it resets.";
+  "TikTok's daily posting cap was reached — this is a TikTok limit on the publishing app (not RippleUGC) that resets within ~24 hours. We'll automatically retry this post once the cap resets, so you don't need to do anything.";
 
 interface PfmSocialPostResponse {
   id: string;

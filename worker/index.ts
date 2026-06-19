@@ -18,6 +18,7 @@ import { resolveNonAdminProvider } from "@/lib/providers/registry";
 import {
   getPostForMePublishStatus,
   PfmPublishPendingError,
+  isTikTokRateCapError,
 } from "@/lib/providers/post-for-me";
 import {
   getNextScheduleTime,
@@ -80,6 +81,8 @@ import {
   reEnqueueScheduledPublish,
   EARLY_REENQUEUE_BUFFER_MS,
 } from "@/lib/posts/recover-scheduled";
+import { scheduleCapRetryIfEligible } from "@/lib/posts/cap-retry";
+import { recoverCapDeferredTargets } from "@/lib/posts/cap-retry-sweep";
 // Shared Redis connection (architecture P2-1). getWorkerConnection() sets
 // `maxRetriesPerRequest: null`, which BullMQ Workers require — it was missing
 // from this file's old local copy.
@@ -1041,6 +1044,20 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
         });
 
         await log("ERROR", `[${i + 1}/${post.targets.length}] Failed ${label}: ${message} | HTTP ${httpStatus} | API: ${apiResponse}`);
+
+        // TikTok's 24h active-creator cap is transient — schedule an automatic
+        // re-publish for after the window resets instead of stranding the
+        // target FAILED for a manual retry. The cap code lives in the PFM error
+        // body (apiResponse), so match on the full message. Best-effort: a
+        // scheduling hiccup must not abort the publish loop.
+        if (isTikTokRateCapError(`${message} ${apiResponse}`)) {
+          await scheduleCapRetryIfEligible(target.id).catch((e) =>
+            console.error(
+              `[publish] failed to schedule TikTok cap auto-retry for target ${target.id}:`,
+              e instanceof Error ? e.message : e,
+            ),
+          );
+        }
       }
     }
 
@@ -1623,6 +1640,29 @@ if (!PUBLISH_WORKER_DISABLED) {
     });
   });
   console.log("[scheduled-recovery] overdue-SCHEDULED recovery cron registered (every 60s)");
+}
+
+// ─── TikTok cap auto-retry cron ──────────────────────────────────────────────
+//
+// Replays TikTok targets whose 24h active-creator cap retry is now due (their
+// `autoRetryAt` has passed). Each replay runs through the same retryPublishTarget
+// engine as the manual "Post again" button, whose atomic FAILED→PUBLISHING claim
+// makes a duplicate post impossible. The cap window is ~24h, so a 5-minute cadence
+// is plenty; runs on the publish replica only (same gate as the recovery crons).
+if (!PUBLISH_WORKER_DISABLED) {
+  // Boot sweep — replay any targets that came due while this worker was down.
+  void recoverCapDeferredTargets().catch((e) =>
+    console.error(
+      "[cap-retry] boot sweep failed:",
+      e instanceof Error ? e.message : e,
+    ),
+  );
+  cron.schedule("*/5 * * * *", () => {
+    void safeWithCronLock("tiktok-cap-retry", 5 * 60 * 1000, async () => {
+      await recoverCapDeferredTargets();
+    });
+  });
+  console.log("[cap-retry] TikTok cap auto-retry cron registered (every 5m)");
 }
 
 // ─── Engagement worker ───────────────────────────────────────────────────────
