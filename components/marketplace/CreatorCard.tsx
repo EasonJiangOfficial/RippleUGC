@@ -10,7 +10,9 @@
  */
 import Link from "next/link";
 import { Bookmark, BookmarkCheck } from "lucide-react";
-import { fmtCompact } from "@/components/leaderboard/shared";
+// Pure module (no "use client") — this card renders from the SSR shell (server),
+// so the formatter must come from a non-client boundary or it throws when CALLED.
+import { fmtCompact } from "@/components/leaderboard/format";
 import { PlatformGlyph } from "./PlatformGlyph";
 import type { MarketplaceDirectoryCard } from "@/lib/marketplace/types";
 

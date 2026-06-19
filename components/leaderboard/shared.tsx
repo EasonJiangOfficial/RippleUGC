@@ -19,19 +19,13 @@ import {
 import { getPlatformProfileUrl } from "@/lib/platform-display";
 import type { LeaderboardAccount } from "@/lib/community/types";
 
-/**
- * Compact metric formatter (8123456 → "8.1M"). Local copy (mirrors chart-kit's
- * `fmtCompact`) so the leaderboard never drags the recharts-importing chart-kit
- * module into recharts-free pages like /community/leaderboard.
- */
-export function fmtCompact(n: number): string {
-  const v = Number(n ?? 0);
-  if (!Number.isFinite(v)) return "0";
-  const abs = Math.abs(v);
-  if (abs >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
-  if (abs >= 1_000) return `${(v / 1_000).toFixed(1)}K`;
-  return String(Math.round(v));
-}
+// Pure formatters live in ./format (no "use client" boundary) so SERVER
+// components can call them; re-exported here so the many client consumers that
+// import `{ fmtCompact, fmtMoney }` from this module keep working unchanged.
+// SERVER components must import from "./format" directly — importing from this
+// "use client" module yields a client reference that throws when CALLED on the
+// server.
+export { fmtCompact, fmtMoney } from "./format";
 
 /**
  * One creator row the leaderboard renders (cards AND ranked rows). A structural
@@ -57,17 +51,6 @@ export interface CreatorLeaderboardEntry {
 
 /** The Most Views / Most Videos / Top Earning client-side sort key. */
 export type LeaderboardMetric = "views" | "videos" | "earnings";
-
-/** Whole-dollar currency formatter for leaderboard money ("$1,234"). */
-export function fmtMoney(n: number): string {
-  const v = Number(n ?? 0);
-  if (!Number.isFinite(v)) return "$0";
-  return v.toLocaleString("en-US", {
-    style: "currency",
-    currency: "USD",
-    maximumFractionDigits: 0,
-  });
-}
 
 /**
  * One platform-icon + @handle chip (platform-colored). When the platform +
