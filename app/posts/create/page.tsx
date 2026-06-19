@@ -13,6 +13,7 @@ import {
   X,
   Instagram,
   Youtube,
+  Facebook,
   ChevronDown,
   FolderOpen,
   Info,
@@ -1273,6 +1274,8 @@ export default function CreatePostPage() {
                                   <Instagram className="w-3.5 h-3.5 text-blue-400" />
                                 ) : acc.platform.toLowerCase() === "youtube" ? (
                                   <Youtube className="w-3.5 h-3.5 text-red-500" />
+                                ) : acc.platform.toLowerCase() === "facebook" ? (
+                                  <Facebook className="w-3.5 h-3.5 text-[#1877F2]" />
                                 ) : (
                                   <TikTokIcon className="w-3.5 h-3.5 fill-white" />
                                 )}
