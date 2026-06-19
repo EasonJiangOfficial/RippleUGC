@@ -152,11 +152,13 @@ describe("portfolio-scaffold — every Reveal.Group has explicit layout", () => 
     }
 
     // When a component uses `style={...}` on Reveal.Group, the inline
-    // CSSProperties object MUST declare `display: "grid"` (or set
-    // `gridTemplateColumns`) somewhere in the same file. A `style` prop
-    // that only carries unrelated CSS (e.g. `style={{ color: "red" }}`)
-    // wouldn't fix the bug — codex caught that the bare-style check would
-    // false-pass.
+    // CSSProperties object MUST declare an EXPLICIT layout — `display: "grid"`
+    // (or `gridTemplateColumns`) for a grid, OR `display: "flex"` for a strip
+    // (e.g. ExampleUGC's centered, horizontally-scrolling reel row). Both
+    // prevent the bug this test guards: a wrapper that inherits the default
+    // `display: block` and stacks its children at viewport width. A `style`
+    // prop that only carries unrelated CSS (e.g. `style={{ color: "red" }}`)
+    // wouldn't fix it — codex caught that the bare-style check would false-pass.
     //
     // Hardening (codex external audit P1): strip block + line comments
     // before searching, otherwise a `// display: "grid"` reference in a
@@ -164,9 +166,10 @@ describe("portfolio-scaffold — every Reveal.Group has explicit layout", () => 
     const codeOnly = source
       .replace(/\/\*[\s\S]*?\*\//g, "")
       .replace(/\/\/[^\n]*/g, "");
-    const fileDeclaresGridRecipe =
+    const fileDeclaresExplicitLayout =
       /display:\s*["']grid["']/.test(codeOnly) ||
-      /gridTemplateColumns\s*:/.test(codeOnly);
+      /gridTemplateColumns\s*:/.test(codeOnly) ||
+      /display:\s*["']flex["']/.test(codeOnly);
 
     describe(fileName, () => {
       for (let i = 0; i < openings.length; i += 1) {
@@ -176,21 +179,21 @@ describe("portfolio-scaffold — every Reveal.Group has explicit layout", () => 
             ? "the <Reveal.Group> opening tag"
             : `<Reveal.Group> opening tag #${i + 1}`;
 
-        it(`${label} has explicit layout (inline grid style, grid+cols class, or self-laying-out child)`, () => {
+        it(`${label} has explicit layout (inline grid/flex style, grid+cols class, or self-laying-out child)`, () => {
           const passesInlineStyle =
-            opening.hasInlineStyle && fileDeclaresGridRecipe;
+            opening.hasInlineStyle && fileDeclaresExplicitLayout;
           const passes =
             passesInlineStyle ||
             opening.hasGridClass ||
             SELF_LAYOUT_CHILD_ALLOWLIST.has(fileName);
           expect(
             passes,
-            `${fileName} <Reveal.Group> at index ${i} is missing an explicit grid layout signal.\n` +
+            `${fileName} <Reveal.Group> at index ${i} is missing an explicit layout signal.\n` +
               `Tag: ${opening.raw}\n` +
               `Pass one of:\n` +
-              `  1. style={gridStyle} prop, AND declare display: "grid" or ` +
-              `gridTemplateColumns somewhere in the same file (typically as a ` +
-              `CSSProperties const above the markup).\n` +
+              `  1. style={layoutStyle} prop, AND declare display: "grid" / ` +
+              `gridTemplateColumns / display: "flex" somewhere in the same file ` +
+              `(typically as a CSSProperties const above the markup).\n` +
               `  2. class / className with BOTH the literal token "grid" AND ` +
               `column-track classes (grid-cols-N / md:grid-cols-N / repeat(...)).\n` +
               `  3. Wrap a self-laying-out child (e.g. <ul class="flex flex-wrap">) ` +
