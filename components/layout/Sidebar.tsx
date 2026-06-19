@@ -439,7 +439,7 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
       <nav data-tutorial="sidebar-nav" className="flex flex-1 flex-col px-4 pt-4 pb-8 space-y-2 relative">
         <LayoutGroup>
           {navSections.map((section, sIdx) => (
-            <div key={section.label ?? "main"} className="space-y-2">
+            <div key={section.label ?? "main"} className="space-y-1">
               {/* Section divider — only hybrids have labeled sections. */}
               {section.label && (
                 <p
@@ -464,18 +464,28 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
                     href={item.href}
                     onClick={onNavigate}
                     className={cn(
-                      "group relative flex items-center gap-x-3 rounded-lg p-2.5 text-sm font-medium transition-colors duration-150",
+                      "group relative flex items-center gap-x-2.5 rounded-lg px-2.5 py-1.5 text-sm font-medium transition-colors duration-150",
                       isActive
                         ? "text-themed"
                         : "text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed"
                     )}
                   >
                     {isActive && (
-                      <motion.div
-                        layoutId="sidebar-active"
-                        className="absolute inset-0 rounded-lg bg-[var(--surface-secondary)]"
-                        transition={{ type: "spring", stiffness: 350, damping: 30 }}
-                      />
+                      <>
+                        <motion.div
+                          layoutId="sidebar-active"
+                          className="absolute inset-0 rounded-lg bg-[var(--surface-secondary)]"
+                          transition={{ type: "spring", stiffness: 350, damping: 30 }}
+                        />
+                        {/* Blue left-edge indicator — slides between items on
+                            click via the shared layoutId. Sits at the sidebar's
+                            inner edge (nav has px-4, so -left-4 reaches it). */}
+                        <motion.div
+                          layoutId="sidebar-active-bar"
+                          className="absolute -left-4 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-blue-600"
+                          transition={{ type: "spring", stiffness: 350, damping: 30 }}
+                        />
+                      </>
                     )}
                     <item.icon
                       className={cn(
