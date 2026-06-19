@@ -126,7 +126,7 @@ export function ProxyConfigModal({
 
         <div className="surface-secondary border border-themed rounded-lg p-3 text-xs text-themed-muted space-y-1.5">
           <p className="flex items-start gap-1.5">
-            <ShieldCheck className="w-3.5 h-3.5 mt-0.5 shrink-0 text-green-500" />
+            <ShieldCheck className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[var(--color-success)]" />
             <span>
               One IP per account prevents cross-account cluster detection.{" "}
               <strong className="text-themed">Mobile 4G/5G proxies</strong> are safest

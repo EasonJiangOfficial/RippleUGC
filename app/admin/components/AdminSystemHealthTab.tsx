@@ -78,8 +78,8 @@ const SEVERITY_META: Record<
   ERROR: {
     label: "Error",
     icon: AlertOctagon,
-    tone: "text-orange-600 dark:text-orange-400 bg-orange-500/10",
-    ringTone: "ring-orange-500/20",
+    tone: "text-red-600 dark:text-red-400 bg-red-500/10",
+    ringTone: "ring-red-500/20",
   },
   WARN: {
     label: "Warn",

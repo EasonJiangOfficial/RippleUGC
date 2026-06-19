@@ -217,7 +217,7 @@ export default function AdminStatsTab({
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-xl font-bold text-themed flex items-center gap-2">
-            <Zap className="w-5 h-5 text-cyan-500" />
+            <Zap className="w-5 h-5 text-blue-600 dark:text-blue-500" />
             Service &amp; API Usage
           </h2>
           <p className="text-sm text-themed-muted mt-1">
@@ -491,7 +491,7 @@ export default function AdminStatsTab({
                   <span className="text-xs text-themed-muted">New Users / Day</span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="inline-block h-0.5 w-5 bg-indigo-500" style={{ borderBottom: "2px dashed #6366f1" }} />
+                  <span className="inline-block h-0.5 w-5" style={{ borderBottom: "2px dashed var(--color-tiktok-accent)" }} />
                   <span className="text-xs text-themed-muted">Total Users (cumulative)</span>
                 </div>
               </div>
@@ -506,7 +506,7 @@ export default function AdminStatsTab({
           >
             <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
               <div className="flex items-center gap-3 mb-4 pb-4 border-b border-themed">
-                <Database className="text-purple-500 dark:text-purple-400 h-5 w-5" />
+                <Database className="text-blue-600 dark:text-blue-500 h-5 w-5" />
                 <h3 className="text-lg font-semibold text-themed">
                   Database Breakdown
                 </h3>
@@ -532,7 +532,7 @@ export default function AdminStatsTab({
         <div className="flex items-center justify-between mb-4">
           <div>
             <h2 className="text-xl font-bold text-themed flex items-center gap-2">
-              <Server className="w-5 h-5 text-purple-500" />
+              <Server className="w-5 h-5 text-blue-600 dark:text-blue-500" />
               Worker Services
             </h2>
             <p className="text-sm text-themed-muted mt-1">
@@ -758,7 +758,7 @@ export default function AdminStatsTab({
                           onClick={() => onTogglePlan(u.id, u.plan)}
                           disabled={togglingPlanId === u.id}
                           className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
-                            u.plan === "ADMIN" ? "bg-red-500/20 text-red-300" : u.plan === "MAX" ? "bg-violet-500/20 text-violet-300" : u.plan === "PRO" ? "bg-amber-500/20 text-amber-300" : "bg-zinc-500/20 text-themed-muted"
+                            u.plan === "ADMIN" ? "bg-red-500/20 text-red-300" : u.plan === "MAX" ? "bg-blue-500/20 text-blue-400" : u.plan === "PRO" ? "bg-amber-500/20 text-amber-300" : "bg-zinc-500/20 text-themed-muted"
                           }`}
                           title={`Plan (billing tier). Click to cycle: ${u.plan} → ${u.plan === "FREE" ? "PRO" : u.plan === "PRO" ? "ADMIN" : "FREE"}`}
                         >
@@ -769,7 +769,7 @@ export default function AdminStatsTab({
                           disabled={togglingAdminRoleId === u.id}
                           className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
                             u.adminRole === "ADMIN"
-                              ? "bg-purple-500/20 text-purple-300"
+                              ? "bg-blue-500/20 text-blue-400"
                               : "bg-zinc-500/20 text-themed-dim"
                           }`}
                           title={`Admin role (platform permission, separate from plan). Click to flip ${u.adminRole} → ${u.adminRole === "ADMIN" ? "USER" : "ADMIN"}${u.id === currentUserId ? ". WARNING: this is YOUR account. Demoting locks you out of /admin." : ""}`}
@@ -780,7 +780,7 @@ export default function AdminStatsTab({
                           onClick={() => onToggleOnboarding(u.id, u.onboardingCompleted)}
                           disabled={togglingOnboardingId === u.id}
                           className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
-                            u.onboardingCompleted ? "bg-green-500/20 text-green-400" : "bg-orange-500/20 text-orange-400"
+                            u.onboardingCompleted ? "bg-emerald-500/20 text-emerald-400" : "bg-amber-500/20 text-amber-400"
                           }`}
                           title={`Onboarding ${u.onboardingCompleted ? "completed" : "not completed"}. Click to ${u.onboardingCompleted ? "reset" : "mark complete"}`}
                         >
@@ -798,7 +798,7 @@ export default function AdminStatsTab({
           {/* Bot Analytics */}
           <div>
             <h2 className="text-lg font-semibold text-themed mb-3 flex items-center gap-2">
-              <Bot className="w-5 h-5 text-green-400" />
+              <Bot className="w-5 h-5 text-emerald-500 dark:text-emerald-400" />
               Engagement Bot
             </h2>
             <div className="grid grid-cols-3 gap-4">

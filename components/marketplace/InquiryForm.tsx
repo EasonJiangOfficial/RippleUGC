@@ -66,9 +66,9 @@ export function InquiryForm({
 
   if (status === "sent") {
     return (
-      <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-6 text-center">
-        <p className="font-display text-xl text-gray-900">Message sent</p>
-        <p className="mt-1 text-sm text-gray-600">
+      <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-6 text-center">
+        <p className="text-xl font-semibold text-themed">Message sent</p>
+        <p className="mt-1 text-sm text-themed-muted">
           {creatorName.split(" ")[0]} will get back to you by email.
         </p>
       </div>
@@ -76,7 +76,7 @@ export function InquiryForm({
   }
 
   const inputClass =
-    "w-full rounded-xl border border-gray-300 bg-white px-4 py-2.5 text-sm text-gray-900 placeholder-gray-400 focus:border-gray-400 focus:outline-none";
+    "w-full rounded-xl border border-themed surface-card px-4 py-2.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/50";
 
   return (
     <form onSubmit={submit} className="space-y-3" noValidate>
@@ -96,7 +96,7 @@ export function InquiryForm({
 
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
-          <label htmlFor="inq-name" className="mb-1 block text-xs text-gray-500">
+          <label htmlFor="inq-name" className="mb-1 block text-xs text-themed-muted">
             Your name
           </label>
           <input
@@ -110,7 +110,7 @@ export function InquiryForm({
           />
         </div>
         <div>
-          <label htmlFor="inq-email" className="mb-1 block text-xs text-gray-500">
+          <label htmlFor="inq-email" className="mb-1 block text-xs text-themed-muted">
             Email
           </label>
           <input
@@ -126,8 +126,8 @@ export function InquiryForm({
         </div>
       </div>
       <div>
-        <label htmlFor="inq-brand" className="mb-1 block text-xs text-gray-500">
-          Brand / company <span className="text-gray-400">(optional)</span>
+        <label htmlFor="inq-brand" className="mb-1 block text-xs text-themed-muted">
+          Brand / company <span className="text-themed-dim">(optional)</span>
         </label>
         <input
           id="inq-brand"
@@ -139,7 +139,7 @@ export function InquiryForm({
         />
       </div>
       <div>
-        <label htmlFor="inq-msg" className="mb-1 block text-xs text-gray-500">
+        <label htmlFor="inq-msg" className="mb-1 block text-xs text-themed-muted">
           Message
         </label>
         <textarea
@@ -155,12 +155,14 @@ export function InquiryForm({
         />
       </div>
 
-      {status === "error" && <p className="text-sm text-red-600">{errorMsg}</p>}
+      {status === "error" && (
+        <p className="text-sm text-[var(--color-danger)]">{errorMsg}</p>
+      )}
 
       <button
         type="submit"
         disabled={status === "sending"}
-        className="inline-flex items-center gap-2 rounded-full bg-gray-900 px-6 py-2.5 text-sm font-medium text-white transition hover:bg-gray-800 disabled:cursor-not-allowed disabled:opacity-60"
+        className="inline-flex items-center gap-2 rounded-full bg-[var(--color-primary)] px-6 py-2.5 text-sm font-medium text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
       >
         {status === "sending" ? "Sending…" : `Contact ${creatorName.split(" ")[0]}`}
       </button>

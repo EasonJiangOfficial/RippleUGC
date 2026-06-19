@@ -265,10 +265,10 @@ export function BatchLinkCookiesModal({
                     className="flex items-center justify-between p-3 rounded-lg border border-themed surface-secondary"
                   >
                     <div className="flex items-center gap-2">
-                      <Instagram className="w-4 h-4 text-pink-500" />
+                      <Instagram className="w-4 h-4 text-instagram" />
                       <span className="text-sm text-themed">@{account.username}</span>
                       {justLinked ? (
-                        <CheckCircle className="w-4 h-4 text-green-500" />
+                        <CheckCircle className="w-4 h-4 text-[var(--color-success)]" />
                       ) : account.cookieLinked ? (
                         account.cookieExpired ? (
                           <Badge variant="error" className="text-[10px]">Expired</Badge>
@@ -314,7 +314,7 @@ export function BatchLinkCookiesModal({
                       <TikTokIcon className="w-4 h-4 text-themed" />
                       <span className="text-sm text-themed">@{account.username}</span>
                       {justLinked ? (
-                        <CheckCircle className="w-4 h-4 text-green-500" />
+                        <CheckCircle className="w-4 h-4 text-[var(--color-success)]" />
                       ) : account.cookieLinked ? (
                         account.cookieExpired ? (
                           <Badge variant="error" className="text-[10px]">Expired</Badge>

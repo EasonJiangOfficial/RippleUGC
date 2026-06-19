@@ -3,19 +3,18 @@
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-/** Accent identity for an Inspiration section — drives the eyebrow + icon tint. */
-export type SectionAccent = "orange" | "blue" | "amber" | "violet";
+/**
+ * Accent identity for an Inspiration section — drives the eyebrow + icon tint.
+ * Reduced to the on-palette set: blue (primary) + amber (warning) + red
+ * (danger). The legacy `orange`/`violet` values are kept in the union so
+ * existing callsites compile, but both remap to blue — no off-palette tints.
+ */
+export type SectionAccent = "blue" | "amber" | "red" | "orange" | "violet";
 
 const ACCENT: Record<
-  SectionAccent,
+  "blue" | "amber" | "red",
   { text: string; iconBg: string; icon: string; dot: string }
 > = {
-  orange: {
-    text: "text-orange-600 dark:text-orange-400",
-    iconBg: "bg-orange-500/10",
-    icon: "text-orange-500 dark:text-orange-400",
-    dot: "bg-orange-500",
-  },
   blue: {
     text: "text-blue-600 dark:text-blue-400",
     iconBg: "bg-blue-500/10",
@@ -28,13 +27,20 @@ const ACCENT: Record<
     icon: "text-amber-500 dark:text-amber-400",
     dot: "bg-amber-500",
   },
-  violet: {
-    text: "text-violet-600 dark:text-violet-400",
-    iconBg: "bg-violet-500/10",
-    icon: "text-violet-600 dark:text-violet-400",
-    dot: "bg-violet-500",
+  red: {
+    text: "text-red-600 dark:text-red-400",
+    iconBg: "bg-red-500/10",
+    icon: "text-red-500 dark:text-red-400",
+    dot: "bg-red-500",
   },
 };
+
+/** Remap any accent to its on-palette equivalent (orange/violet → blue). */
+function resolveAccent(accent: SectionAccent): "blue" | "amber" | "red" {
+  if (accent === "amber") return "amber";
+  if (accent === "red") return "red";
+  return "blue";
+}
 
 interface SectionHeaderProps {
   /** Short uppercase eyebrow label, e.g. "Live feed". */
@@ -62,7 +68,7 @@ export function SectionHeader({
   accent,
   meta,
 }: SectionHeaderProps) {
-  const a = ACCENT[accent];
+  const a = ACCENT[resolveAccent(accent)];
   return (
     <div className="flex items-start justify-between gap-4">
       <div className="flex items-start gap-3.5 min-w-0">

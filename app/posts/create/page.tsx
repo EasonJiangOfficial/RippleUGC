@@ -1069,7 +1069,7 @@ export default function CreatePostPage() {
                             <p className="text-xs text-themed-dim mt-0.5">
                               Status:{" "}
                               {driveWatch.isActive ? (
-                                <span className="text-green-400">Watching</span>
+                                <span className="text-emerald-500 dark:text-emerald-400">Watching</span>
                               ) : (
                                 <span className="text-amber-400">Paused</span>
                               )}
@@ -1275,7 +1275,7 @@ export default function CreatePostPage() {
                                 ) : acc.platform.toLowerCase() === "youtube" ? (
                                   <Youtube className="w-3.5 h-3.5 text-red-500" />
                                 ) : acc.platform.toLowerCase() === "facebook" ? (
-                                  <Facebook className="w-3.5 h-3.5 text-[#1877F2]" />
+                                  <Facebook className="w-3.5 h-3.5 text-[var(--chart-facebook)]" />
                                 ) : (
                                   <TikTokIcon className="w-3.5 h-3.5 fill-white" />
                                 )}
@@ -1399,7 +1399,7 @@ export default function CreatePostPage() {
                       return (
                         <div className="space-y-2">
                           <div className="flex items-center gap-2">
-                            <Instagram className="w-4 h-4 text-pink-500" />
+                            <Instagram className="w-4 h-4 text-instagram" />
                             <h3 className="text-sm font-medium text-themed-muted">
                               Instagram settings
                             </h3>

@@ -154,9 +154,9 @@ export default function PricingDecidePage() {
       key: "max" as const,
       label: "Ripple Max",
       price: PRICING.max,
-      accent: "text-violet-400",
-      accentBorder: "border-violet-500/50",
-      btn: "bg-violet-600 hover:bg-violet-500 shadow-[0_0_20px_rgba(139,92,246,0.35)] hover:shadow-[0_0_28px_rgba(139,92,246,0.5)]",
+      accent: "text-blue-500",
+      accentBorder: "border-blue-500/50",
+      btn: "bg-blue-600 hover:bg-blue-500",
       badge: "Your trial plan · Recommended",
       icon: Rocket,
       cta: "Keep Max",
@@ -253,7 +253,7 @@ export default function PricingDecidePage() {
                 {/* Recommended badge — floats above card */}
                 {c.badge && (
                   <div className="absolute -top-3.5 inset-x-0 flex justify-center z-10">
-                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold tracking-wide px-4 py-1.5 rounded-full bg-violet-600 text-white whitespace-nowrap shadow-lg shadow-violet-500/30">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold tracking-wide px-4 py-1.5 rounded-full bg-blue-600 text-white whitespace-nowrap shadow-lg shadow-blue-500/30">
                       <Rocket className="w-3 h-3" />
                       {c.badge}
                     </span>
@@ -265,13 +265,13 @@ export default function PricingDecidePage() {
                   className={[
                     "surface-card rounded-3xl flex flex-col h-full p-8",
                     c.highlighted
-                      ? "border-2 border-violet-500/60 shadow-[0_0_40px_rgba(139,92,246,0.18)]"
+                      ? "border-2 border-blue-500/60"
                       : `border ${c.accentBorder}`,
                   ].join(" ")}
                 >
-                  {/* Plan name — serif */}
+                  {/* Plan name */}
                   <h3
-                    className={`font-display text-3xl leading-none ${
+                    className={`text-2xl font-bold leading-none ${
                       c.key === "free" ? "text-themed" : c.accent
                     }`}
                   >
@@ -409,13 +409,13 @@ export default function PricingDecidePage() {
               </div>
 
               {/* Max column header */}
-              <div className="px-3 py-4 border-b border-themed text-center bg-violet-500/[0.05]">
+              <div className="px-3 py-4 border-b border-themed text-center bg-blue-500/[0.05]">
                 <div className="flex flex-col items-center gap-1.5">
-                  <span className="inline-flex items-center gap-1 text-xs font-bold text-violet-600 dark:text-violet-400">
+                  <span className="inline-flex items-center gap-1 text-xs font-bold text-blue-600 dark:text-blue-400">
                     <Rocket className="w-3 h-3" />
                     Max
                   </span>
-                  <div className="w-8 h-0.5 rounded-full bg-violet-500/60" />
+                  <div className="w-8 h-0.5 rounded-full bg-blue-500/60" />
                 </div>
               </div>
 
@@ -447,7 +447,7 @@ function Cell({
   odd,
 }: {
   value: string | boolean;
-  tone: "" | "blue" | "violet";
+  tone: "" | "blue";
   last: boolean;
   odd: boolean;
 }) {
@@ -457,19 +457,10 @@ function Cell({
       ? odd
         ? "bg-blue-500/[0.06]"
         : "bg-blue-500/[0.03]"
-      : tone === "violet"
-      ? odd
-        ? "bg-violet-500/[0.07]"
-        : "bg-violet-500/[0.04]"
       : odd
       ? "bg-[var(--surface-secondary)]"
       : "";
-  const checkColor =
-    tone === "blue"
-      ? "text-blue-500"
-      : tone === "violet"
-      ? "text-violet-500"
-      : "text-themed-dim";
+  const checkColor = tone === "blue" ? "text-blue-500" : "text-themed-dim";
   return (
     <div
       className={`px-3 py-3.5 flex items-center justify-center text-center ${bg} ${border}`}
@@ -505,7 +496,7 @@ function FeatureRow({
       </div>
       <Cell value={feature.free} tone="" last={last} odd={odd} />
       <Cell value={feature.pro} tone="blue" last={last} odd={odd} />
-      <Cell value={feature.max} tone="violet" last={last} odd={odd} />
+      <Cell value={feature.max} tone="blue" last={last} odd={odd} />
     </>
   );
 }

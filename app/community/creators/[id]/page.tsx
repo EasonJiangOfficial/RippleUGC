@@ -249,8 +249,8 @@ export default function CommunityCreatorDetailPage({
 
   // Money-free stat strip: views, videos, platforms, brands (NO earnings).
   const stats = [
-    { label: "Total Views", value: formatNumber(creator.totalViews), icon: Eye, color: "text-cyan-500" },
-    { label: "Total Videos", value: formatNumber(creator.videoCount), icon: Video, color: "text-violet-500" },
+    { label: "Total Views", value: formatNumber(creator.totalViews), icon: Eye, color: "text-blue-500" },
+    { label: "Total Videos", value: formatNumber(creator.videoCount), icon: Video, color: "text-blue-500" },
     { label: "Platforms", value: String(creator.platforms.length), icon: Share2, color: "text-blue-500" },
     { label: "Brands", value: String(creator.brandCount), icon: Building2, color: "text-amber-500" },
   ];
@@ -279,7 +279,7 @@ export default function CommunityCreatorDetailPage({
                 className="h-16 w-16 rounded-full object-cover border border-themed"
               />
             ) : (
-              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-br from-blue-600/30 to-cyan-500/30 border border-themed text-lg font-bold text-themed">
+              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[var(--color-primary)]/15 border border-themed text-lg font-bold text-themed">
                 {initials(creator.name, creator.username)}
               </div>
             )}
@@ -467,7 +467,7 @@ export default function CommunityCreatorDetailPage({
         <SectionHeader
           icon={Share2}
           title="Views Per Platform"
-          iconColor="text-pink-500 dark:text-pink-400"
+          iconColor="text-blue-500 dark:text-blue-400"
         />
         <ResponsiveContainer width="100%" height={240}>
           <BarChart data={platformData}>
@@ -553,7 +553,7 @@ export default function CommunityCreatorDetailPage({
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5 px-2 py-1.5">
-                  <Eye className="h-3 w-3 shrink-0 text-cyan-500" />
+                  <Eye className="h-3 w-3 shrink-0 text-blue-500" />
                   <span className="text-xs font-medium text-themed tabular-nums">
                     {formatNumber(v.views)}
                   </span>

@@ -260,7 +260,7 @@ function PlatformGlyph({ platform, className }: { platform: string; className?: 
     return <Youtube className={`${className ?? ""} text-red-500`} />;
   }
   if (p === "facebook") {
-    return <Facebook className={`${className ?? ""} text-[#1877F2]`} />;
+    return <Facebook className={`${className ?? ""} text-[var(--chart-facebook)]`} />;
   }
   return <TikTokIcon className={`${className ?? ""} fill-white`} />;
 }
@@ -1812,7 +1812,7 @@ export function PlannerSlideout({
               <p className="text-[10px] text-themed-dim">Views</p>
             </div>
             <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
-              <Heart className="w-4 h-4 mx-auto mb-1 text-pink-500" />
+              <Heart className="w-4 h-4 mx-auto mb-1 text-blue-500" />
               <p className="text-lg font-bold text-themed">{fmtNumber(totalLikes)}</p>
               <p className="text-[10px] text-themed-dim">Likes</p>
             </div>
@@ -2186,7 +2186,7 @@ export function PlannerSlideout({
                       <button
                         onClick={() => handleRetryTarget(t.id)}
                         disabled={retryingTargetId === t.id}
-                        className="ml-1 p-1 rounded-md text-orange-500 hover:bg-orange-500/10 transition-colors disabled:opacity-50 shrink-0"
+                        className="ml-1 p-1 rounded-md text-amber-500 dark:text-amber-400 hover:bg-amber-500/10 transition-colors disabled:opacity-50 shrink-0"
                         title="Retry publishing"
                       >
                         <RotateCcw className={`w-3.5 h-3.5 ${retryingTargetId === t.id ? "animate-spin" : ""}`} />
@@ -2945,8 +2945,8 @@ export function PlannerSlideout({
                   schedule submit reuses the persisted videoId. */}
               {!file && persistedVideoId ? (
                 <div className="rounded-xl bg-black/5 dark:bg-black/40 border border-themed p-3 flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-green-700/30 to-green-500/30 flex justify-center items-center border border-themed shrink-0">
-                    <CheckCircle2 className="w-4 h-4 text-green-400" />
+                  <div className="w-8 h-8 rounded-lg bg-emerald-500/10 flex justify-center items-center border border-themed shrink-0">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-500 dark:text-emerald-400" />
                   </div>
                   <div className="flex-1 min-w-0">
                     <p className="text-sm text-themed font-medium truncate">
@@ -3034,7 +3034,7 @@ export function PlannerSlideout({
                   )}
 
                   <div className="relative rounded-xl bg-black/5 dark:bg-black/40 border border-themed p-3 flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-700/30 to-blue-500/30 flex justify-center items-center border border-themed shrink-0">
+                    <div className="w-8 h-8 rounded-lg bg-blue-600/10 flex justify-center items-center border border-themed shrink-0">
                       <VideoIcon className="w-4 h-4 text-themed-muted" />
                     </div>
                     <div className="flex-1 min-w-0">
@@ -3078,7 +3078,7 @@ export function PlannerSlideout({
             <div className="space-y-1.5 mt-2">
               <div className="h-1.5 w-full bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
                 <div
-                  className="h-full bg-gradient-to-r from-blue-600 to-cyan-500 transition-[width] duration-500 ease-out"
+                  className="h-full bg-blue-600 dark:bg-blue-500 transition-[width] duration-500 ease-out"
                   style={{ width: `${uploadProgress}%` }}
                 />
               </div>
@@ -3367,7 +3367,7 @@ export function PlannerSlideout({
 
         {showRecordConfirm && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-            <div className="bg-white dark:bg-gray-800 rounded-xl p-6 max-w-sm mx-4 shadow-xl">
+            <div className="surface-card rounded-xl p-6 max-w-sm mx-4 shadow-xl">
               <h3 className="text-lg font-semibold text-themed mb-2">Enable Warmup Recording?</h3>
               <p className="text-sm text-themed-muted mb-4">
                 This will record the warmup bot scrolling for this post. Recording is intended for testing purposes only and is not recommended for regular use as it increases server load and storage usage.

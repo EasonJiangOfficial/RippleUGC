@@ -485,14 +485,14 @@ function PlatformInline({ platform }: { platform: DashboardPlatform }) {
   const cls = "h-3 w-3";
   if (platform === "TIKTOK") {
     return (
-      <span className="inline-flex items-center gap-1 font-medium text-cyan-600 dark:text-cyan-400">
+      <span className="inline-flex items-center gap-1 font-medium text-[var(--color-tiktok-accent)]">
         <TikTokIcon className={cls} /> TikTok
       </span>
     );
   }
   if (platform === "INSTAGRAM") {
     return (
-      <span className="inline-flex items-center gap-1 font-medium text-pink-600 dark:text-pink-400">
+      <span className="inline-flex items-center gap-1 font-medium text-instagram">
         <InstagramIcon className={cls} /> Instagram
       </span>
     );

@@ -179,13 +179,13 @@ export default function CommunityCreatorsPage() {
       label: "Total Videos",
       value: formatNumber(creators.reduce((s, c) => s + c.videoCount, 0)),
       icon: Video,
-      color: "text-violet-500",
+      color: "text-blue-500",
     },
     {
       label: "Total Views",
       value: formatNumber(creators.reduce((s, c) => s + c.totalViews, 0)),
       icon: Eye,
-      color: "text-cyan-500",
+      color: "text-blue-500",
     },
     {
       label: "Total Earnings",

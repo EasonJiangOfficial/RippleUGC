@@ -260,10 +260,10 @@ export function LatestPostsSection({
 }
 
 /**
- * Platform icon + colored @handle, inline — the same platform-color pattern as
- * the ranked-row PlatformInline / AccountHandle chips (IG pink, TikTok cyan,
- * YT red, FB brand blue). Falls back to the platform NAME for legacy rows
- * with no handle.
+ * Platform icon + colored @handle, inline — the same platform-token pattern as
+ * the ranked-row PlatformInline / AccountHandle chips (IG .text-instagram,
+ * TikTok --color-tiktok-accent, YT red, FB --chart-facebook). Falls back to the
+ * platform NAME for legacy rows with no handle.
  */
 function PlatformHandle({
   platform,
@@ -284,7 +284,7 @@ function PlatformHandle({
           : "YouTube";
   if (platform === "TIKTOK") {
     return (
-      <span className="inline-flex min-w-0 items-center gap-1 font-medium text-cyan-600 dark:text-cyan-400">
+      <span className="inline-flex min-w-0 items-center gap-1 font-medium text-[var(--color-tiktok-accent)]">
         <TikTokIcon className={cls} />
         <span className="truncate">{text}</span>
       </span>
@@ -292,7 +292,7 @@ function PlatformHandle({
   }
   if (platform === "INSTAGRAM") {
     return (
-      <span className="inline-flex min-w-0 items-center gap-1 font-medium text-pink-600 dark:text-pink-400">
+      <span className="inline-flex min-w-0 items-center gap-1 font-medium text-instagram">
         <InstagramIcon className={cls} />
         <span className="truncate">{text}</span>
       </span>

@@ -232,8 +232,8 @@ export function MarketplaceClient({ initial, initialParams }: MarketplaceClientP
           aria-pressed={view === "all"}
           className={`rounded-full border px-4 py-1.5 text-sm transition ${
             view === "all"
-              ? "border-gray-900 bg-gray-900 text-white"
-              : "border-gray-300 text-gray-600 hover:border-gray-400"
+              ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-white"
+              : "border-themed text-themed-muted hover:border-themed"
           }`}
         >
           All creators
@@ -244,8 +244,8 @@ export function MarketplaceClient({ initial, initialParams }: MarketplaceClientP
           aria-pressed={view === "saved"}
           className={`rounded-full border px-4 py-1.5 text-sm transition ${
             view === "saved"
-              ? "border-gray-900 bg-gray-900 text-white"
-              : "border-gray-300 text-gray-600 hover:border-gray-400"
+              ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-white"
+              : "border-themed text-themed-muted hover:border-themed"
           }`}
         >
           Saved
@@ -255,12 +255,12 @@ export function MarketplaceClient({ initial, initialParams }: MarketplaceClientP
       {signInPrompt && (
         <div
           role="status"
-          className="mb-5 flex items-center justify-between gap-3 rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-700"
+          className="mb-5 flex items-center justify-between gap-3 rounded-xl surface-secondary px-4 py-3 text-sm text-themed-muted"
         >
           <span>Sign in as a brand to save creators to a shortlist.</span>
           <a
             href="/login"
-            className="shrink-0 rounded-full bg-gray-900 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-gray-700"
+            className="shrink-0 rounded-full bg-[var(--color-primary)] px-3.5 py-1.5 text-xs font-medium text-white transition hover:opacity-90"
           >
             Sign in
           </a>
@@ -277,7 +277,7 @@ export function MarketplaceClient({ initial, initialParams }: MarketplaceClientP
               onChange={(e) => setQ(e.target.value)}
               placeholder="Search creators, niches…"
               aria-label="Search creators"
-              className="w-full rounded-full border border-gray-300 bg-white px-5 py-2.5 text-sm text-gray-900 placeholder-gray-400 focus:border-gray-400 focus:outline-none sm:max-w-xs"
+              className="w-full rounded-full border border-themed surface-card px-5 py-2.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/50 sm:max-w-xs"
             />
             <div className="flex items-center gap-2">
               <label htmlFor="mp-sort" className="sr-only">
@@ -287,7 +287,7 @@ export function MarketplaceClient({ initial, initialParams }: MarketplaceClientP
                 id="mp-sort"
                 value={sort}
                 onChange={(e) => setSort(e.target.value as MarketplaceSort)}
-                className="rounded-full border border-gray-300 bg-white px-4 py-2.5 text-sm text-gray-700 focus:border-gray-400 focus:outline-none"
+                className="rounded-full border border-themed surface-card px-4 py-2.5 text-sm text-themed-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/50"
               >
                 {SORTS.map((s) => (
                   <option key={s.value} value={s.value}>
@@ -306,8 +306,8 @@ export function MarketplaceClient({ initial, initialParams }: MarketplaceClientP
               aria-pressed={platform === null}
               className={`rounded-full border px-4 py-1.5 text-sm transition ${
                 platform === null
-                  ? "border-gray-900 bg-gray-900 text-white"
-                  : "border-gray-300 text-gray-600 hover:border-gray-400"
+                  ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-white"
+                  : "border-themed text-themed-muted hover:border-themed"
               }`}
             >
               All platforms
@@ -322,8 +322,8 @@ export function MarketplaceClient({ initial, initialParams }: MarketplaceClientP
                   aria-pressed={active}
                   className={`inline-flex items-center gap-1.5 rounded-full border px-4 py-1.5 text-sm capitalize transition ${
                     active
-                      ? "border-gray-900 bg-gray-900 text-white"
-                      : "border-gray-300 text-gray-600 hover:border-gray-400"
+                      ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-white"
+                      : "border-themed text-themed-muted hover:border-themed"
                   }`}
                 >
                   <PlatformGlyph platform={p} className="h-3.5 w-3.5" />
@@ -338,11 +338,11 @@ export function MarketplaceClient({ initial, initialParams }: MarketplaceClientP
       {/* Results */}
       <div className="mt-8" aria-live="polite" aria-busy={gridLoading}>
         {!showingSaved && error ? (
-          <p className="py-16 text-center text-gray-500">
+          <p className="py-16 text-center text-themed-muted">
             Something went wrong loading creators. Please try again.
           </p>
         ) : gridCards.length === 0 ? (
-          <p className="py-16 text-center text-gray-500">
+          <p className="py-16 text-center text-themed-muted">
             {showingSaved
               ? "You haven't saved any creators yet. Tap the bookmark on a card to start a shortlist."
               : debouncedQ || platform
@@ -377,18 +377,18 @@ export function MarketplaceClient({ initial, initialParams }: MarketplaceClientP
             type="button"
             onClick={() => setPage((p) => Math.max(1, p - 1))}
             disabled={page <= 1 || loading}
-            className="rounded-full border border-gray-300 px-4 py-1.5 text-sm text-gray-700 transition hover:border-gray-400 disabled:cursor-not-allowed disabled:opacity-40"
+            className="rounded-full border border-themed px-4 py-1.5 text-sm text-themed-muted transition hover:border-themed disabled:cursor-not-allowed disabled:opacity-40"
           >
             ← Prev
           </button>
-          <span className="px-3 font-mono text-sm tabular-nums text-gray-500">
+          <span className="px-3 font-mono text-sm tabular-nums text-themed-muted">
             {data.page} / {totalPages}
           </span>
           <button
             type="button"
             onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
             disabled={page >= totalPages || loading}
-            className="rounded-full border border-gray-300 px-4 py-1.5 text-sm text-gray-700 transition hover:border-gray-400 disabled:cursor-not-allowed disabled:opacity-40"
+            className="rounded-full border border-themed px-4 py-1.5 text-sm text-themed-muted transition hover:border-themed disabled:cursor-not-allowed disabled:opacity-40"
           >
             Next →
           </button>

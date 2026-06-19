@@ -992,10 +992,10 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                         <motion.div
                           initial={{ opacity: 0, y: 5 }}
                           animate={{ opacity: 1, y: 0 }}
-                          className="space-y-3 p-4 rounded-xl border border-cyan-500/20 bg-cyan-500/5"
+                          className="space-y-3 p-4 rounded-xl border border-blue-500/20 bg-blue-500/5"
                         >
                           <div className="flex items-center gap-2 text-sm font-medium text-themed">
-                            <Video size={16} className="text-cyan-400" />
+                            <Video size={16} className="text-blue-500" />
                             TikTok Settings
                             <span className="text-xs text-themed-muted font-normal">(required for each TikTok account)</span>
                           </div>
@@ -1058,7 +1058,7 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                                         onClick={() => update({ [key]: !s[key] })}
                                         className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs transition-all ${
                                           s[key]
-                                            ? "border-cyan-500/50 bg-cyan-500/20 text-cyan-700 dark:text-cyan-300"
+                                            ? "border-blue-500/50 bg-blue-500/20 text-blue-700 dark:text-blue-300"
                                             : "border-black/10 dark:border-white/10 bg-black/5 dark:bg-white/5 text-themed-muted"
                                         }`}
                                       >
@@ -1086,7 +1086,7 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                                   >
                                     <span className="shrink-0 mt-0.5 text-themed-muted">
                                       {s.disclosureEnabled ? (
-                                        <CheckSquare size={16} className="text-cyan-400" />
+                                        <CheckSquare size={16} className="text-blue-500" />
                                       ) : (
                                         <Square size={16} />
                                       )}
@@ -1108,7 +1108,7 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                                       >
                                         <span className="shrink-0 mt-0.5 text-themed-muted">
                                           {s.isBrandOrganic ? (
-                                            <CheckSquare size={14} className="text-cyan-400" />
+                                            <CheckSquare size={14} className="text-blue-500" />
                                           ) : (
                                             <Square size={14} />
                                           )}
@@ -1136,7 +1136,7 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                                       >
                                         <span className="shrink-0 mt-0.5 text-themed-muted">
                                           {s.isBrandedContent ? (
-                                            <CheckSquare size={14} className="text-cyan-400" />
+                                            <CheckSquare size={14} className="text-blue-500" />
                                           ) : (
                                             <Square size={14} />
                                           )}
@@ -1177,7 +1177,7 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                           </div>
                           <div className="h-2 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
                             <motion.div
-                              className="h-full rounded-full bg-gradient-to-r from-blue-500 to-cyan-400"
+                              className="h-full rounded-full bg-blue-600 dark:bg-blue-500"
                               initial={{ width: 0 }}
                               animate={{ width: `${progressPercent}%` }}
                               transition={{ duration: 0.3 }}

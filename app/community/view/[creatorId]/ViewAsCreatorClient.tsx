@@ -111,7 +111,7 @@ export function ViewAsCreatorClient({ creatorId }: { creatorId: string }) {
 
   const stats: { label: string; value: string; icon: typeof Eye; color: string }[] = [
     { label: "Total Views", value: fmt(data.totalViews), icon: Eye, color: "text-blue-500" },
-    { label: "Videos Posted", value: fmt(data.totalPosted), icon: Video, color: "text-violet-500" },
+    { label: "Videos Posted", value: fmt(data.totalPosted), icon: Video, color: "text-blue-500" },
     { label: "Earnings", value: money(data.totalEarnings), icon: DollarSign, color: "text-emerald-500" },
     { label: "Likes", value: fmt(data.totalLikes), icon: Heart, color: "text-rose-500" },
     { label: "Comments", value: fmt(data.totalComments), icon: MessageCircle, color: "text-amber-500" },

@@ -124,9 +124,9 @@ function Scene({ warmth, idle, vibe }: { warmth: number; idle: boolean; vibe: Vi
     <>
       <ambientLight intensity={0.45} />
       <directionalLight position={[4, 6, 5]} intensity={1.25} />
-      <directionalLight position={[-5, 1, -2]} intensity={0.5} color="#818cf8" />
-      <pointLight position={[0, -3, 4]} intensity={0.5} color="#22d3ee" />
-      <spotLight position={[0, 4, -6]} angle={0.8} penumbra={1} intensity={0.9} color="#a5b4fc" />
+      <directionalLight position={[-5, 1, -2]} intensity={0.5} color="#3b82f6" />
+      <pointLight position={[0, -3, 4]} intensity={0.5} color="#60a5fa" />
+      <spotLight position={[0, 4, -6]} angle={0.8} penumbra={1} intensity={0.9} color="#60a5fa" />
       <Suspense fallback={null}>
         <FittedBrain warmth={warmth} idle={idle} vibe={vibe} />
       </Suspense>
@@ -193,7 +193,7 @@ export default function Brain3D({
           <button
             key={v}
             onClick={() => setVibe(v)}
-            className={`rounded-full px-2 py-0.5 text-[10px] font-medium transition-colors ${vibe === v ? "bg-indigo-500/10 text-indigo-600" : "text-[var(--glass-text-muted)] hover:text-[var(--foreground)]"}`}
+            className={`rounded-full px-2 py-0.5 text-[10px] font-medium transition-colors ${vibe === v ? "bg-blue-500/10 text-blue-600" : "text-[var(--glass-text-muted)] hover:text-[var(--foreground)]"}`}
           >
             {VIBES[v].label}
           </button>
