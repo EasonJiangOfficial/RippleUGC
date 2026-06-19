@@ -2470,7 +2470,7 @@ export default function LandingPage() {
               <motion.div
                 key={card.title}
                 variants={fadeUp}
-                className="bg-white/5 backdrop-blur border border-white/10 rounded-2xl p-8 hover:bg-white/10 transition-colors"
+                className="bg-white/5 border border-white/10 rounded-2xl p-8 hover:bg-white/10 transition-colors"
               >
                 <div className="w-12 h-12 rounded-xl bg-white/10 flex items-center justify-center mb-4">
                   <card.icon className="w-6 h-6 text-white" />
@@ -2636,7 +2636,7 @@ export default function LandingPage() {
                 <motion.div
                   key={m.label}
                   variants={fadeUp}
-                  className="rounded-2xl border border-white/10 bg-white/[0.04] p-5 backdrop-blur-sm"
+                  className="rounded-2xl border border-white/10 bg-white/[0.04] p-5"
                 >
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/45">{m.label}</span>

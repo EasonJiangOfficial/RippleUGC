@@ -13,7 +13,7 @@ export const Badge = React.forwardRef<HTMLDivElement, BadgeProps>(
       success: "bg-emerald-500/20 text-emerald-600 dark:text-emerald-300 border-emerald-500/30",
       warning: "bg-amber-500/20 text-amber-600 dark:text-amber-300 border-amber-500/30",
       error: "bg-red-500/20 text-red-600 dark:text-red-300 border-red-500/30",
-      glass: "bg-black/5 dark:bg-white/5 backdrop-blur-md text-themed border-themed",
+      glass: "bg-black/5 dark:bg-white/5 text-themed border-themed",
     };
 
     return (
