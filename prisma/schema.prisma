@@ -679,6 +679,16 @@ model PostTarget {
   createdAt          DateTime   @default(now())
   updatedAt          DateTime   @updatedAt
 
+  // ─── Auto-retry after a transient TikTok cap (reached_active_user_cap) ──
+  // When a TIKTOK target fails with TikTok's 24h active-creator cap, retrying
+  // before the window resets can't succeed — so instead of leaving it FAILED
+  // for a manual retry, we schedule an automatic re-publish. `autoRetryAt` is
+  // the earliest time the cap-recovery cron may re-attempt this target (null =
+  // none scheduled); `autoRetryCount` bounds it so a persistently-capped target
+  // can't auto-retry forever. See lib/posts/cap-retry.ts.
+  autoRetryAt        DateTime?
+  autoRetryCount     Int        @default(0)
+
   // ─── TikTok Content Posting API compliance fields ──────────────────────
   // Required by TikTok's UX guidelines: user must explicitly set these
   // per-post (no app defaults). All optional in DB but validated at
@@ -724,6 +734,9 @@ model PostTarget {
 
   @@unique([scheduledPostId, connectedAccountId])
   @@index([connectedAccountId])
+  // The cap-recovery cron scans for due retries: status=FAILED AND
+  // autoRetryAt <= now. Index the schedule column so that sweep stays cheap.
+  @@index([autoRetryAt])
 }
 
 // ─── Post Logs ────────────────────────────────────────────────────────────────

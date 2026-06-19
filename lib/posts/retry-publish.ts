@@ -37,6 +37,7 @@ import { trackPublishedPost } from "@/lib/sync/track-published-post";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 import { verifyTargetCampaignIntact } from "@/lib/publish-guard";
 import { publishPostEvent } from "@/lib/redis-pubsub";
+import { scheduleCapRetryIfEligible } from "@/lib/posts/cap-retry";
 
 /** Direct providers publish through OUR platform apps — reviewer-only. */
 const DIRECT_PROVIDERS = ["META_DIRECT", "TIKTOK_DIRECT", "YOUTUBE_DIRECT"];
@@ -433,8 +434,16 @@ export async function retryPublishTarget(params: {
     });
 
     // TikTok's 24h active-creator cap is a transient platform limit — retrying
-    // before it resets can't succeed. Surface clear, actionable copy + a 429.
+    // before it resets can't succeed. Surface clear, actionable copy + a 429,
+    // AND schedule an automatic retry for after the cap window resets so the
+    // creator doesn't have to come back and click retry themselves. This covers
+    // every retry path (manual button, email link, and the cap-recovery cron's
+    // own replays — the cron relies on this branch to re-defer). Best-effort:
+    // a scheduling hiccup must not change the response.
     if (isTikTokRateCapError(fullMessage)) {
+      await scheduleCapRetryIfEligible(targetId).catch((e) =>
+        console.error("[retry-publish] failed to schedule cap auto-retry:", e),
+      );
       return {
         ok: false,
         status: 429,
