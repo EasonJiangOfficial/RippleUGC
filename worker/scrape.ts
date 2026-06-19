@@ -10,9 +10,10 @@
 import "dotenv/config";
 import { execSync } from "child_process";
 import { existsSync } from "fs";
-import { Worker, Job } from "bullmq";
+import { Worker, Job, UnrecoverableError } from "bullmq";
 import { prisma } from "@/lib/prisma";
 import { refreshPublicCreator } from "@/lib/scrape/refresh-public-creator";
+import { Looter2RateLimitError } from "@/lib/scrape/looter2";
 import { transcribeFromMedia } from "@/lib/transcription";
 import type { ScrapeJobData, TranscribeJobData } from "@/lib/queue";
 import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
@@ -97,36 +98,69 @@ setInterval(ensureLatestYtDlp, 24 * 60 * 60 * 1000).unref();
 
 // ─── Worker ──────────────────────────────────────────────────────────────────
 
-const scrapeWorker = new Worker<ScrapeJobData>(
-  "scrape-creator",
-  withWorkerAlerts<ScrapeJobData, void>(
-    {
-      source: ALERT_SOURCES.SCRAPE_CREATOR,
-      code: ALERT_CODES.SCRAPE_FAILED,
-      buildContext: (job) => ({ creatorId: job.data.creatorId }),
-      mapError: (err) => {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (/rate.?limit|429|too many requests/i.test(msg)) {
-          return { code: ALERT_CODES.SCRAPE_RATE_LIMITED, severity: "WARN" };
-        }
-        return;
-      },
-    },
-    async (job: Job<ScrapeJobData>) => {
-      const { creatorId } = job.data;
-      console.log(`[scrape] Processing creator ${creatorId}`);
-
-      const result = await refreshPublicCreator(creatorId);
-
-      if (result.error) {
-        console.error(`[scrape] Failed for @${result.username}: ${result.error}`);
-        throw new Error(result.error);
-      } else {
-        console.log(`[scrape] ${result.platform} @${result.username}: ${result.videosFound} videos`);
+const processScrapeJob = withWorkerAlerts<ScrapeJobData, void>(
+  {
+    source: ALERT_SOURCES.SCRAPE_CREATOR,
+    code: ALERT_CODES.SCRAPE_FAILED,
+    buildContext: (job) => ({ creatorId: job.data.creatorId }),
+    mapError: (err) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/rate.?limit|429|too many requests/i.test(msg)) {
+        return { code: ALERT_CODES.SCRAPE_RATE_LIMITED, severity: "WARN" };
       }
+      return;
     },
-  ),
-  { connection: getRedisConnection(), concurrency: 3, stalledInterval: 5 * 60 * 1000, maxStalledCount: 2 }
+  },
+  async (job: Job<ScrapeJobData>) => {
+    const { creatorId } = job.data;
+    console.log(`[scrape] Processing creator ${creatorId}`);
+
+    const result = await refreshPublicCreator(creatorId);
+
+    if (result.error) {
+      console.error(`[scrape] Failed for @${result.username}: ${result.error}`);
+      throw new Error(result.error);
+    } else {
+      console.log(
+        `[scrape] ${result.platform} @${result.username}: ${result.videosFound} videos`,
+      );
+    }
+  },
+);
+
+let scrapeWorker: Worker<ScrapeJobData>;
+scrapeWorker = new Worker<ScrapeJobData>(
+  "scrape-creator",
+  async (job) => {
+    try {
+      await processScrapeJob(job);
+    } catch (err) {
+      if (!(err instanceof Looter2RateLimitError)) throw err;
+
+      const maxAttempts = job.opts.attempts ?? 1;
+      console.warn(
+        `[scrape] Looter2 429 for creator ${job.data.creatorId}; ` +
+          `retryAfterMs=${err.retryAfterMs} attempt=${job.attemptsStarted}/${maxAttempts}`,
+      );
+
+      if (job.attemptsStarted >= maxAttempts) {
+        throw new UnrecoverableError(err.message);
+      }
+
+      await scrapeWorker.rateLimit(err.retryAfterMs);
+      throw Worker.RateLimitError();
+    }
+  },
+  {
+    connection: getRedisConnection(),
+    concurrency: 3,
+    stalledInterval: 5 * 60 * 1000,
+    maxStalledCount: 2,
+    // Enables BullMQ's manual rate-limit path. The steady-state cap is above
+    // this worker's concurrency, so it only materially pauses work after a
+    // provider 429.
+    limiter: { max: 3, duration: 1_000 },
+  },
 );
 
 attachWorkerEventAlerts(scrapeWorker, ALERT_SOURCES.SCRAPE_CREATOR);
