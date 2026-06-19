@@ -1,0 +1,353 @@
+/**
+ * Tests for lib/posts/ensure-daily-rows.ts — server-side daily generation of
+ * REAL empty draft rows for the planner.
+ *
+ * Two layers:
+ *   1. Pure helpers (no DB): local-day UTC bounds, slot-time conversion,
+ *      eligibility, date parsing.
+ *   2. The DB-backed `ensureDailyRows` engine: deficit math, the MAX_UNFILLED
+ *      bound, idempotency, dailyVideos<=0 skip — with prisma fully mocked.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  prisma: {
+    campaign: { findMany: vi.fn() },
+    scheduledPost: { count: vi.fn(), createMany: vi.fn() },
+    $transaction: vi.fn(),
+  },
+}));
+
+vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
+
+import {
+  ensureDailyRows,
+  localDayWindowUtc,
+  slotLocalHour,
+  slotScheduledAtUtc,
+  parseLocalDate,
+  isCampaignEligibleForDay,
+  MAX_UNFILLED_AUTO_ROWS,
+} from "@/lib/posts/ensure-daily-rows";
+import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
+
+// ─── Pure helper: parseLocalDate ─────────────────────────────────────────────
+
+describe("parseLocalDate", () => {
+  it("parses a valid YYYY-MM-DD", () => {
+    expect(parseLocalDate("2026-06-18")).toEqual({
+      year: 2026,
+      month: 6,
+      day: 18,
+    });
+  });
+
+  it("rejects malformed strings", () => {
+    expect(parseLocalDate("2026-6-18")).toBeNull();
+    expect(parseLocalDate("not-a-date")).toBeNull();
+    expect(parseLocalDate("2026-13-01")).toBeNull();
+    expect(parseLocalDate("2026-06-32")).toBeNull();
+  });
+});
+
+// ─── Pure helper: localDayWindowUtc ──────────────────────────────────────────
+
+describe("localDayWindowUtc", () => {
+  it("UTC offset 0 → window is exactly the UTC calendar day", () => {
+    const w = localDayWindowUtc("2026-06-18", 0)!;
+    expect(w.startUtc.toISOString()).toBe("2026-06-18T00:00:00.000Z");
+    expect(w.endUtc.toISOString()).toBe("2026-06-19T00:00:00.000Z");
+  });
+
+  it("EST (offset 300) → local midnight is 05:00 UTC, spanning into the next UTC day", () => {
+    // local = UTC − offset → UTC = local + 5h. So local 2026-06-18 00:00
+    // is 2026-06-18 05:00 UTC; the window ends 24h later.
+    const w = localDayWindowUtc("2026-06-18", 300)!;
+    expect(w.startUtc.toISOString()).toBe("2026-06-18T05:00:00.000Z");
+    expect(w.endUtc.toISOString()).toBe("2026-06-19T05:00:00.000Z");
+  });
+
+  it("returns null for a malformed date", () => {
+    expect(localDayWindowUtc("garbage", 0)).toBeNull();
+  });
+});
+
+// ─── Pure helper: slotLocalHour ──────────────────────────────────────────────
+
+describe("slotLocalHour", () => {
+  it("N=3 → 09:00, 13:00, 17:00 local", () => {
+    expect(slotLocalHour(0, 3)).toBe(9);
+    expect(slotLocalHour(1, 3)).toBe(13);
+    expect(slotLocalHour(2, 3)).toBe(17);
+  });
+
+  it("N=1 → single slot at 09:00", () => {
+    expect(slotLocalHour(0, 1)).toBe(9);
+  });
+
+  it("clamps to 23 for a high slot index", () => {
+    // perDay=2 → step 6h: slot 0=9, slot 1=15, slot 2=21, slot 3=27→clamp 23.
+    expect(slotLocalHour(3, 2)).toBe(23);
+  });
+});
+
+// ─── Pure helper: slotScheduledAtUtc ─────────────────────────────────────────
+
+describe("slotScheduledAtUtc", () => {
+  it("slot 0, UTC offset 0 → 09:00 UTC", () => {
+    const d = slotScheduledAtUtc("2026-06-18", 0, 3, 0)!;
+    expect(d.toISOString()).toBe("2026-06-18T09:00:00.000Z");
+  });
+
+  it("slot 0 in EST (offset 300) lands at 09:00 LOCAL = 14:00 UTC", () => {
+    const d = slotScheduledAtUtc("2026-06-18", 0, 3, 300)!;
+    expect(d.toISOString()).toBe("2026-06-18T14:00:00.000Z");
+  });
+
+  it("returns null for a malformed date", () => {
+    expect(slotScheduledAtUtc("nope", 0, 1, 0)).toBeNull();
+  });
+});
+
+// ─── Pure helper: isCampaignEligibleForDay ───────────────────────────────────
+
+describe("isCampaignEligibleForDay", () => {
+  const window = localDayWindowUtc("2026-06-18", 0)!;
+
+  it("a campaign created before the window end is eligible", () => {
+    expect(
+      isCampaignEligibleForDay(new Date("2026-06-01T00:00:00Z"), window),
+    ).toBe(true);
+  });
+
+  it("a campaign created today (inside the window) is eligible", () => {
+    expect(
+      isCampaignEligibleForDay(new Date("2026-06-18T12:00:00Z"), window),
+    ).toBe(true);
+  });
+
+  it("a future-day campaign (created at/after window end) is skipped", () => {
+    expect(
+      isCampaignEligibleForDay(new Date("2026-06-19T00:00:00Z"), window),
+    ).toBe(false);
+  });
+});
+
+// ─── Engine: ensureDailyRows ─────────────────────────────────────────────────
+
+/**
+ * Make a `tx` stand-in whose count/createMany delegate to the top-level
+ * scheduledPost mocks, and wire $transaction to invoke the callback with it.
+ */
+function wireTransaction(): void {
+  const tx = {
+    scheduledPost: {
+      count: mocks.prisma.scheduledPost.count,
+      createMany: mocks.prisma.scheduledPost.createMany,
+    },
+  };
+  mocks.prisma.$transaction.mockImplementation(
+    async (fn: (t: typeof tx) => Promise<number>) => fn(tx),
+  );
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  wireTransaction();
+  mocks.prisma.scheduledPost.createMany.mockResolvedValue({ count: 0 });
+});
+
+describe("ensureDailyRows", () => {
+  it("creates the deficit (N − today's count) for a campaign", async () => {
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      {
+        id: "camp-1",
+        dailyVideos: 3,
+        createdAt: new Date("2026-06-01T00:00:00Z"),
+      },
+    ]);
+    // First count = today's slots (1 already exists), second = unfilled drafts.
+    mocks.prisma.scheduledPost.count
+      .mockResolvedValueOnce(1) // today's window count
+      .mockResolvedValueOnce(1); // unfilled drafts (under cap)
+
+    const res = await ensureDailyRows({
+      userId: "u1",
+      today: "2026-06-18",
+      tzOffsetMinutes: 0,
+    });
+
+    expect(res.created).toBe(2); // deficit = 3 − 1
+    expect(mocks.prisma.scheduledPost.createMany).toHaveBeenCalledTimes(1);
+    const arg = mocks.prisma.scheduledPost.createMany.mock.calls[0][0];
+    expect(arg.data).toHaveLength(2);
+    // Every row is an empty publish-safe draft, dated inside today's window.
+    for (const row of arg.data) {
+      expect(row.userId).toBe("u1");
+      expect(row.campaignId).toBe("camp-1");
+      expect(row.description).toBe("");
+      expect(row.status).toBe("SCHEDULED");
+      expect(row.creativePhase).toBe("NOT_STARTED");
+      expect(row.sortOrder).toBeGreaterThanOrEqual(INITIAL_TOP_SORT_ORDER);
+      expect(row.scheduledAt.toISOString().startsWith("2026-06-18")).toBe(true);
+    }
+    // sortOrders are distinct.
+    const orders = arg.data.map((r: { sortOrder: number }) => r.sortOrder);
+    expect(new Set(orders).size).toBe(orders.length);
+  });
+
+  it("non-UTC offset places rows in today's local window (offset 300)", async () => {
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      {
+        id: "camp-1",
+        dailyVideos: 1,
+        createdAt: new Date("2026-06-01T00:00:00Z"),
+      },
+    ]);
+    mocks.prisma.scheduledPost.count
+      .mockResolvedValueOnce(0) // none yet today
+      .mockResolvedValueOnce(0); // no unfilled drafts
+
+    await ensureDailyRows({
+      userId: "u1",
+      today: "2026-06-18",
+      tzOffsetMinutes: 300,
+    });
+
+    const arg = mocks.prisma.scheduledPost.createMany.mock.calls[0][0];
+    // slot 0, 09:00 EST local → 14:00 UTC.
+    expect(arg.data[0].scheduledAt.toISOString()).toBe("2026-06-18T14:00:00.000Z");
+    // The window-count query used the EST window [05:00, next 05:00) UTC.
+    const countArgs = mocks.prisma.scheduledPost.count.mock.calls[0][0];
+    expect(countArgs.where.scheduledAt.gte.toISOString()).toBe(
+      "2026-06-18T05:00:00.000Z",
+    );
+    expect(countArgs.where.scheduledAt.lt.toISOString()).toBe(
+      "2026-06-19T05:00:00.000Z",
+    );
+  });
+
+  it("is idempotent: count == N → creates 0", async () => {
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      {
+        id: "camp-1",
+        dailyVideos: 3,
+        createdAt: new Date("2026-06-01T00:00:00Z"),
+      },
+    ]);
+    mocks.prisma.scheduledPost.count.mockResolvedValueOnce(3); // already full
+
+    const res = await ensureDailyRows({
+      userId: "u1",
+      today: "2026-06-18",
+      tzOffsetMinutes: 0,
+    });
+
+    expect(res.created).toBe(0);
+    expect(mocks.prisma.scheduledPost.createMany).not.toHaveBeenCalled();
+    // Short-circuits before checking the unfilled-draft cap.
+    expect(mocks.prisma.scheduledPost.count).toHaveBeenCalledTimes(1);
+  });
+
+  it("respects the MAX_UNFILLED bound: at the cap → creates 0", async () => {
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      {
+        id: "camp-1",
+        dailyVideos: 3,
+        createdAt: new Date("2026-06-01T00:00:00Z"),
+      },
+    ]);
+    mocks.prisma.scheduledPost.count
+      .mockResolvedValueOnce(0) // deficit = 3
+      .mockResolvedValueOnce(MAX_UNFILLED_AUTO_ROWS); // already at cap
+
+    const res = await ensureDailyRows({
+      userId: "u1",
+      today: "2026-06-18",
+      tzOffsetMinutes: 0,
+    });
+
+    expect(res.created).toBe(0);
+    expect(mocks.prisma.scheduledPost.createMany).not.toHaveBeenCalled();
+  });
+
+  it("caps the day's fill so total unfilled never exceeds MAX_UNFILLED", async () => {
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      {
+        id: "camp-1",
+        dailyVideos: 3,
+        createdAt: new Date("2026-06-01T00:00:00Z"),
+      },
+    ]);
+    mocks.prisma.scheduledPost.count
+      .mockResolvedValueOnce(0) // deficit = 3
+      .mockResolvedValueOnce(MAX_UNFILLED_AUTO_ROWS - 1); // 1 slot of room
+
+    const res = await ensureDailyRows({
+      userId: "u1",
+      today: "2026-06-18",
+      tzOffsetMinutes: 0,
+    });
+
+    expect(res.created).toBe(1); // min(deficit=3, room=1)
+    const arg = mocks.prisma.scheduledPost.createMany.mock.calls[0][0];
+    expect(arg.data).toHaveLength(1);
+  });
+
+  it("skips campaigns with dailyVideos <= 0 (no DB reads for them)", async () => {
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      { id: "camp-0", dailyVideos: 0, createdAt: new Date("2026-06-01T00:00:00Z") },
+      { id: "camp-neg", dailyVideos: -2, createdAt: new Date("2026-06-01T00:00:00Z") },
+    ]);
+
+    const res = await ensureDailyRows({
+      userId: "u1",
+      today: "2026-06-18",
+      tzOffsetMinutes: 0,
+    });
+
+    expect(res.created).toBe(0);
+    expect(mocks.prisma.scheduledPost.count).not.toHaveBeenCalled();
+    expect(mocks.prisma.scheduledPost.createMany).not.toHaveBeenCalled();
+  });
+
+  it("skips future-day campaigns (createdAt after today's window)", async () => {
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      {
+        id: "camp-future",
+        dailyVideos: 3,
+        createdAt: new Date("2026-06-20T00:00:00Z"), // after the 6/18 window
+      },
+    ]);
+
+    const res = await ensureDailyRows({
+      userId: "u1",
+      today: "2026-06-18",
+      tzOffsetMinutes: 0,
+    });
+
+    expect(res.created).toBe(0);
+    expect(mocks.prisma.scheduledPost.count).not.toHaveBeenCalled();
+  });
+
+  it("returns 0 (no DB writes) for a malformed today", async () => {
+    const res = await ensureDailyRows({
+      userId: "u1",
+      today: "garbage",
+      tzOffsetMinutes: 0,
+    });
+    expect(res.created).toBe(0);
+    expect(mocks.prisma.campaign.findMany).not.toHaveBeenCalled();
+  });
+
+  it("returns 0 when the user has no active campaigns", async () => {
+    mocks.prisma.campaign.findMany.mockResolvedValue([]);
+    const res = await ensureDailyRows({
+      userId: "u1",
+      today: "2026-06-18",
+      tzOffsetMinutes: 0,
+    });
+    expect(res.created).toBe(0);
+    expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
+  });
+});
