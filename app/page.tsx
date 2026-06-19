@@ -559,7 +559,7 @@ function HeroImage({ mouseX, mouseY, src, placeholder }: {
         {/* Reflection/glow under the image */}
         <div
           className="absolute -bottom-8 left-[10%] right-[10%] h-32 rounded-full blur-3xl opacity-20"
-          style={{ background: "linear-gradient(90deg, #3b82f6, #8b5cf6, #ec4899)" }}
+          style={{ background: "linear-gradient(90deg, #93c5fd, #3b82f6, #1d4ed8)" }}
         />
         {imgErr ? (
           <ImgPlaceholder
@@ -781,7 +781,7 @@ function ScrollDrawLine({ className = "" }: { className?: string }) {
         ref={fillRef}
         className="absolute inset-0 rounded-full origin-left"
         style={{
-          background: "linear-gradient(90deg, #93c5fd, #3b82f6, #10b981)",
+          background: "linear-gradient(90deg, #93c5fd, #3b82f6, #1d4ed8)",
           transform: "scaleX(0)",
           transition: "transform 0.1s linear",
         }}
@@ -916,7 +916,7 @@ function ScrollTimeline() {
         ref={fillRef}
         className="absolute top-[32px] left-0 right-0 h-0.5 z-[1] origin-left"
         style={{
-          background: "linear-gradient(90deg, #93c5fd, #3b82f6, #10b981)",
+          background: "linear-gradient(90deg, #93c5fd, #3b82f6, #1d4ed8)",
           transform: "scaleX(0)",
         }}
       />
@@ -1232,8 +1232,8 @@ const smallFeatures = [
     desc: "Paste a Drive folder link, scan all videos, and schedule in bulk with auto-spaced times.",
     image: "/features/batch-upload.webp",
     placeholder: "Batch upload videos from Google Drive with auto-spaced scheduling times",
-    iconBg: "bg-violet-50",
-    iconColor: "text-violet-600",
+    iconBg: "bg-blue-50",
+    iconColor: "text-blue-600",
   },
   {
     icon: Library,
@@ -1241,8 +1241,8 @@ const smallFeatures = [
     desc: "Save trending videos to your library and ask the AI research agent what's working: winning formats, hooks, and niches pulled from real creators.",
     image: "/features/inspiration-scraper.webp",
     placeholder: "Inspiration library of saved trending videos with an AI research agent answering what's working",
-    iconBg: "bg-fuchsia-50",
-    iconColor: "text-fuchsia-600",
+    iconBg: "bg-blue-50",
+    iconColor: "text-blue-600",
   },
   // (hidden: auto-warmup feature disabled in UI — "Auto Engagement Warmup Bot"
   // landing feature removed.)
@@ -1999,7 +1999,7 @@ export default function LandingPage() {
                   { label: "Total Earned", value: "$1,847.10", icon: DollarSign, color: "text-emerald-500", bg: "bg-emerald-50" },
                   { label: "This Month", value: "$625.10", icon: BarChart3, color: "text-blue-500", bg: "bg-blue-50" },
                   { label: "Avg per Video", value: "$39.30", icon: DollarSign, color: "text-amber-500", bg: "bg-amber-50" },
-                  { label: "Total Videos", value: "47", icon: CalendarDays, color: "text-violet-500", bg: "bg-violet-50" },
+                  { label: "Total Videos", value: "47", icon: CalendarDays, color: "text-blue-500", bg: "bg-blue-50" },
                 ].map((s) => (
                   <div key={s.label} className="rounded-xl border border-gray-100 bg-gray-50/50 p-3 flex items-center gap-3">
                     <div className={`w-8 h-8 rounded-lg ${s.bg} flex items-center justify-center`}>
@@ -2115,9 +2115,9 @@ export default function LandingPage() {
                 {[
                   { label: "Total Posted", value: "847", icon: CheckCircle2, color: "text-emerald-500", bg: "bg-emerald-50" },
                   { label: "Scheduled", value: "12", icon: CalendarDays, color: "text-blue-500", bg: "bg-blue-50" },
-                  { label: "Total Views", value: "2,483,219", icon: Eye, color: "text-violet-500", bg: "bg-violet-50" },
+                  { label: "Total Views", value: "2,483,219", icon: Eye, color: "text-blue-500", bg: "bg-blue-50" },
                   { label: "Earnings", value: "$18,725", icon: DollarSign, color: "text-amber-500", bg: "bg-amber-50" },
-                  { label: "This Week", value: "23", icon: BarChart3, color: "text-cyan-500", bg: "bg-cyan-50" },
+                  { label: "This Week", value: "23", icon: BarChart3, color: "text-blue-500", bg: "bg-blue-50" },
                   { label: "Failed", value: "1", icon: AlertCircle, color: "text-red-400", bg: "bg-red-50" },
                 ].map((s) => (
                   <div key={s.label} className="rounded-xl border border-gray-100 bg-gray-50/50 p-3 flex items-center gap-2.5">
@@ -2177,7 +2177,7 @@ export default function LandingPage() {
             </ParallaxLayer>
           </motion.div>
           <motion.div variants={fadeUp} className="order-1 lg:order-2">
-            <div className="inline-flex items-center gap-2 bg-violet-50 border border-violet-100 px-3 py-1 rounded-full text-xs text-violet-600 uppercase tracking-widest mb-4">
+            <div className="inline-flex items-center gap-2 bg-blue-50 border border-blue-100 px-3 py-1 rounded-full text-xs text-blue-600 uppercase tracking-widest mb-4">
               AUTO-SCHEDULE
             </div>
             <h2 className="text-fluid-heading font-bold text-gray-900 mb-6">
@@ -2259,8 +2259,8 @@ export default function LandingPage() {
                         {Array.from({length: 28}, (_, i) => (
                           <div key={i} className={`bg-white py-2 text-center ${i === 7 || i === 14 ? "relative" : ""}`}>
                             <span className="text-gray-500">{i + 1}</span>
-                            {(i === 3 || i === 10 || i === 17 || i === 22) && <div className="mx-auto mt-0.5 w-4 h-0.5 rounded-full bg-blue-400" />}
-                            {(i === 5 || i === 12 || i === 19) && <div className="mx-auto mt-0.5 w-4 h-0.5 rounded-full bg-pink-400" />}
+                            {(i === 3 || i === 10 || i === 17 || i === 22) && <div className="mx-auto mt-0.5 w-4 h-0.5 rounded-full bg-blue-500" />}
+                            {(i === 5 || i === 12 || i === 19) && <div className="mx-auto mt-0.5 w-4 h-0.5 rounded-full bg-blue-300" />}
                           </div>
                         ))}
                       </div>
@@ -2275,11 +2275,11 @@ export default function LandingPage() {
                       <div className="grid grid-cols-3 gap-1.5">
                         {[
                           { views: "2.1M", color: "bg-blue-100" },
-                          { views: "847K", color: "bg-pink-100" },
-                          { views: "1.5M", color: "bg-violet-100" },
+                          { views: "847K", color: "bg-gray-100" },
+                          { views: "1.5M", color: "bg-blue-100" },
                           { views: "523K", color: "bg-amber-100" },
                           { views: "3.2M", color: "bg-emerald-100" },
-                          { views: "978K", color: "bg-cyan-100" },
+                          { views: "978K", color: "bg-gray-100" },
                         ].map((v, i) => (
                           <div key={i} className={`${v.color} rounded-lg aspect-[9/16] flex items-end justify-center pb-1.5`}>
                             <span className="text-[8px] font-bold text-gray-600 bg-white/80 px-1 rounded">{v.views}</span>
@@ -2297,7 +2297,7 @@ export default function LandingPage() {
                       <div className="space-y-1.5">
                         {["Morning_Routine.mp4", "GRWM_Skincare.mp4", "Product_Unboxing.mp4", "Day_In_My_Life.mp4"].map((name, i) => (
                           <div key={i} className="flex items-center gap-2 bg-white rounded-lg px-2.5 py-2 border border-gray-100">
-                            <div className={`w-8 h-8 rounded ${["bg-blue-100", "bg-pink-100", "bg-violet-100", "bg-amber-100"][i]} flex items-center justify-center`}>
+                            <div className={`w-8 h-8 rounded ${["bg-blue-100", "bg-gray-100", "bg-blue-100", "bg-amber-100"][i]} flex items-center justify-center`}>
                               <svg className="w-3 h-3 text-gray-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polygon points="5 3 19 12 5 21 5 3" /></svg>
                             </div>
                             <div className="flex-1 min-w-0">
@@ -2337,7 +2337,7 @@ export default function LandingPage() {
                         {["2.4M", "890K", "1.1M"].map((v, i) => (
                           <div
                             key={i}
-                            className="aspect-[9/16] rounded-md bg-gradient-to-br from-fuchsia-100 to-violet-100 flex items-end p-1"
+                            className="aspect-[9/16] rounded-md bg-blue-100 flex items-end p-1"
                           >
                             <span className="text-[8px] font-semibold text-gray-600">{v} views</span>
                           </div>
@@ -2345,7 +2345,7 @@ export default function LandingPage() {
                       </div>
                       <div className="bg-white rounded-lg px-2.5 py-2 border border-gray-100">
                         <div className="flex items-center gap-1.5 mb-1">
-                          <div className="w-3 h-3 rounded-full bg-fuchsia-100 flex items-center justify-center"><span className="text-[6px] font-semibold text-fuchsia-600">AI</span></div>
+                          <div className="w-3 h-3 rounded-full bg-blue-100 flex items-center justify-center"><span className="text-[6px] font-semibold text-blue-600">AI</span></div>
                           <span className="text-[10px] font-medium text-gray-700">Research agent</span>
                         </div>
                         <p className="text-[9px] text-gray-500 leading-snug">
@@ -2558,9 +2558,9 @@ export default function LandingPage() {
       <section id="ai-feedback" className="relative isolate overflow-hidden bg-[#06070d] py-16 md:py-20">
         {/* Atmosphere: neural glows + masked grid */}
         <div aria-hidden className="pointer-events-none absolute inset-0 -z-10">
-          <div className="absolute left-1/2 top-[16%] h-[640px] w-[640px] -translate-x-1/2 rounded-full bg-indigo-600/25 blur-[140px]" />
-          <div className="absolute right-[10%] bottom-[6%] h-[420px] w-[420px] rounded-full bg-cyan-500/15 blur-[120px]" />
-          <div className="absolute left-[6%] top-[10%] h-[320px] w-[320px] rounded-full bg-fuchsia-600/10 blur-[120px]" />
+          <div className="absolute left-1/2 top-[16%] h-[640px] w-[640px] -translate-x-1/2 rounded-full bg-blue-600/25 blur-[140px]" />
+          <div className="absolute right-[10%] bottom-[6%] h-[420px] w-[420px] rounded-full bg-blue-500/15 blur-[120px]" />
+          <div className="absolute left-[6%] top-[10%] h-[320px] w-[320px] rounded-full bg-blue-600/10 blur-[120px]" />
           <div
             className="absolute inset-0 opacity-[0.05]"
             style={{
@@ -2583,7 +2583,7 @@ export default function LandingPage() {
           >
             <motion.span
               variants={fadeUp}
-              className="inline-flex items-center gap-2 rounded-full border border-indigo-400/30 bg-indigo-500/10 px-4 py-1.5 text-[11px] font-semibold uppercase tracking-[0.22em] text-indigo-300 backdrop-blur"
+              className="inline-flex items-center gap-2 rounded-full border border-blue-400/30 bg-blue-500/10 px-4 py-1.5 text-[11px] font-semibold uppercase tracking-[0.22em] text-blue-300 backdrop-blur"
             >
               <Brain className="h-3.5 w-3.5" /> Max · AI Video Feedback
             </motion.span>
@@ -2592,7 +2592,7 @@ export default function LandingPage() {
               className="mx-auto mt-5 max-w-3xl text-4xl md:text-5xl font-extrabold leading-[1.02] tracking-tight text-white"
             >
               See what they{" "}
-              <span className="font-display italic font-normal bg-gradient-to-r from-indigo-300 via-sky-300 to-cyan-200 bg-clip-text text-transparent">
+              <span className="font-display italic font-normal bg-gradient-to-r from-blue-300 via-blue-400 to-blue-200 bg-clip-text text-transparent">
                 feel
               </span>
               , before you post.
@@ -2616,7 +2616,7 @@ export default function LandingPage() {
             >
               <div
                 aria-hidden
-                className="pointer-events-none absolute left-1/2 top-1/2 h-[360px] w-[360px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-indigo-500/20 blur-[80px]"
+                className="pointer-events-none absolute left-1/2 top-1/2 h-[360px] w-[360px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-blue-500/20 blur-[80px]"
               />
               <Brain3D idle height={isMobile ? 260 : 360} defaultVibe="neon" />
             </motion.div>
@@ -2629,9 +2629,9 @@ export default function LandingPage() {
               className="flex flex-col gap-4"
             >
               {[
-                { label: "Hook & Hold", value: 63, hint: "Does it hook + hold attention — the shape that travels.", color: "from-emerald-400 to-teal-300" },
-                { label: "Buy Intent", value: 59, hint: "How strongly viewers want what you're showing.", color: "from-sky-400 to-cyan-300" },
-                { label: "Persuasion", value: 67, hint: "How hard it moves people to act.", color: "from-violet-400 to-fuchsia-300" },
+                { label: "Hook & Hold", value: 63, hint: "Does it hook + hold attention — the shape that travels.", color: "from-emerald-400 to-emerald-300" },
+                { label: "Buy Intent", value: 59, hint: "How strongly viewers want what you're showing.", color: "from-blue-400 to-blue-300" },
+                { label: "Persuasion", value: 67, hint: "How hard it moves people to act.", color: "from-blue-500 to-blue-400" },
               ].map((m) => (
                 <motion.div
                   key={m.label}
@@ -2660,7 +2660,7 @@ export default function LandingPage() {
               <motion.div variants={fadeUp} className="mt-1 flex flex-col items-start gap-3 sm:flex-row sm:items-center">
                 <Link
                   href="/register"
-                  className="group inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-white px-5 py-2.5 text-sm font-semibold text-gray-900 transition hover:bg-indigo-50"
+                  className="group inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-white px-5 py-2.5 text-sm font-semibold text-gray-900 transition hover:bg-blue-50"
                 >
                   Try AI Video Feedback
                   <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
@@ -2713,7 +2713,7 @@ export default function LandingPage() {
           />
           <span className={`text-sm font-medium ${yearly ? "text-gray-900" : "text-gray-500"}`}>
             Yearly
-            <span className="ml-1.5 text-xs text-green-600 font-semibold">Save up to 34%</span>
+            <span className="ml-1.5 text-xs text-emerald-600 font-semibold">Save up to 34%</span>
           </span>
         </div>
 
@@ -2726,7 +2726,7 @@ export default function LandingPage() {
             variants={fadeUp}
             className="relative rounded-3xl border border-gray-200 bg-white p-8 flex flex-col shadow-sm md:mt-6"
           >
-            <h3 className="font-display text-3xl text-gray-900 leading-none">Free</h3>
+            <h3 className="text-3xl font-bold text-gray-900 leading-none">Free</h3>
             <p className="text-sm text-gray-400 mt-2 mb-6">After your 7-day trial ends</p>
             <div className="flex items-baseline">
               <span className="text-6xl font-extrabold text-gray-900 leading-none tracking-tight">$0</span>
@@ -2784,7 +2784,7 @@ export default function LandingPage() {
               <Sparkles className="w-3 h-3" />
               MOST POPULAR
             </div>
-            <h3 className="font-display text-3xl text-blue-700 leading-none">Creator Pro</h3>
+            <h3 className="text-3xl font-bold text-blue-700 leading-none">Creator Pro</h3>
             <p className="text-sm text-gray-400 mt-2 mb-6">For creators scaling real output</p>
             <div className="flex items-baseline">
               <s className="text-2xl font-bold text-gray-400 line-through decoration-gray-400/70 mr-2">
@@ -2796,7 +2796,7 @@ export default function LandingPage() {
               <span className="text-gray-500 text-sm ml-2">/mo</span>
             </div>
             {yearly ? (
-              <p className="text-sm text-green-600 mt-2">${PRICING.pro.yearlyTotal}/year billed annually</p>
+              <p className="text-sm text-emerald-600 mt-2">${PRICING.pro.yearlyTotal}/year billed annually</p>
             ) : (
               <p className="text-sm text-gray-400 mt-2">Billed monthly</p>
             )}
@@ -2830,17 +2830,17 @@ export default function LandingPage() {
             whileInView="visible"
             viewport={{ once: true, amount: 0.2 }}
             variants={fadeUp}
-            className="relative rounded-3xl border border-violet-200 p-8 flex flex-col shadow-sm md:mt-6"
-            style={{ background: "linear-gradient(to bottom, #f5f3ff, #ffffff)" }}
+            className="relative rounded-3xl border border-blue-200 p-8 flex flex-col shadow-sm md:mt-6"
+            style={{ background: "linear-gradient(to bottom, #eff6ff, #ffffff)" }}
           >
             <div
-              className="absolute -top-3.5 left-1/2 -translate-x-1/2 text-white text-[11px] font-bold tracking-wide px-4 py-1.5 rounded-full whitespace-nowrap inline-flex items-center gap-1.5 shadow-lg shadow-violet-500/30"
-              style={{ backgroundColor: "#7c3aed" }}
+              className="absolute -top-3.5 left-1/2 -translate-x-1/2 text-white text-[11px] font-bold tracking-wide px-4 py-1.5 rounded-full whitespace-nowrap inline-flex items-center gap-1.5 shadow-lg shadow-blue-500/30"
+              style={{ backgroundColor: "#2563eb" }}
             >
               <Rocket className="w-3 h-3" />
               POWER CREATOR
             </div>
-            <h3 className="font-display text-3xl text-violet-700 leading-none">Ripple Max</h3>
+            <h3 className="text-3xl font-bold text-blue-700 leading-none">Ripple Max</h3>
             <p className="text-sm text-gray-400 mt-2 mb-6">Maximum reach &amp; the AI research agent</p>
             <div className="flex items-baseline">
               <s className="text-2xl font-bold text-gray-400 line-through decoration-gray-400/70 mr-2">
@@ -2852,7 +2852,7 @@ export default function LandingPage() {
               <span className="text-gray-500 text-sm ml-2">/mo</span>
             </div>
             {yearly ? (
-              <p className="text-sm text-green-600 mt-2">${PRICING.max.yearlyTotal}/year billed annually</p>
+              <p className="text-sm text-emerald-600 mt-2">${PRICING.max.yearlyTotal}/year billed annually</p>
             ) : (
               <p className="text-sm text-gray-400 mt-2">Billed monthly</p>
             )}
@@ -2871,7 +2871,7 @@ export default function LandingPage() {
                 "Priority support",
               ].map((item) => (
                 <li key={item} className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-violet-500 shrink-0" />
+                  <Check className="w-4 h-4 text-blue-500 shrink-0" />
                   {item}
                 </li>
               ))}
@@ -2880,8 +2880,8 @@ export default function LandingPage() {
             <div className="mt-auto pt-6">
               <Link
                 href="/register"
-                className="block text-center py-3.5 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity shadow-lg shadow-violet-500/30"
-                style={{ backgroundColor: "#7c3aed" }}
+                className="block text-center py-3.5 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity shadow-lg shadow-blue-500/30"
+                style={{ backgroundColor: "#2563eb" }}
               >
                 Start free trial
               </Link>
@@ -2897,18 +2897,18 @@ export default function LandingPage() {
             whileInView="visible"
             viewport={{ once: true, amount: 0.2 }}
             variants={fadeUp}
-            className="relative border border-indigo-200 rounded-2xl p-6 md:p-8 flex flex-col md:flex-row md:items-center gap-5 md:gap-8"
-            style={{ background: "linear-gradient(to right, #eef2ff, #ffffff)" }}
+            className="relative border border-blue-200 rounded-2xl p-6 md:p-8 flex flex-col md:flex-row md:items-center gap-5 md:gap-8"
+            style={{ background: "linear-gradient(to right, #eff6ff, #ffffff)" }}
           >
             <div className="flex-1">
               <div
                 className="inline-flex items-center gap-1.5 text-white text-xs font-bold px-3 py-1 rounded-full mb-3"
-                style={{ backgroundColor: "#4f46e5" }}
+                style={{ backgroundColor: "#2563eb" }}
               >
                 <Building2 className="w-3 h-3" />
                 FOR BRANDS
               </div>
-              <h3 className="font-display text-3xl text-gray-900">Brand: Custom Pricing</h3>
+              <h3 className="text-3xl font-bold text-gray-900">Brand: Custom Pricing</h3>
               <p className="text-sm text-gray-500 mt-1 max-w-2xl">
                 Per-seat pricing for your team: campaign management, creator payments, content
                 approval, analytics dashboard, pay cycles, team management, leaderboards &amp;
@@ -2920,7 +2920,7 @@ export default function LandingPage() {
               target="_blank"
               rel="noopener noreferrer"
               className="shrink-0 text-center py-3 px-6 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity"
-              style={{ backgroundColor: "#4f46e5" }}
+              style={{ backgroundColor: "#2563eb" }}
             >
               Contact Sales
             </a>

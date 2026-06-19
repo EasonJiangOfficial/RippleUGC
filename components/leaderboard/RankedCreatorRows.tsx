@@ -7,8 +7,8 @@
  *
  * Each row: rank chip · avatar · name · per-platform @handles · right-aligned
  * primary metric (per the active Most Views / Most Videos sort) with the other
- * metric quiet beneath. Ranks 1/2/3 carry GOLD / SILVER / BRONZE medal-colored
- * chips; the rest are plain numbers. Long lists collapse to `pageSize` rows
+ * metric quiet beneath. Rank #1 carries the gold "top" chip; #2/#3 (and the
+ * rest) are neutral numbered chips. Long lists collapse to `pageSize` rows
  * (~15) with a "Show more" expander — purely client-side, the caller already
  * holds the full roster.
  *
@@ -47,12 +47,11 @@ interface RankedCreatorRowsProps {
 
 const MEDALS = ["gold", "silver", "bronze"] as const;
 
-/** Medal-colored rank chips — gold #1, silver #2, bronze #3, rest neutral. */
+/** Rank chips — gold #1 keeps the deliberate "top" accent; #2/#3 (and the rest)
+ *  are neutralized to the themed surface chip (off-palette silver/bronze tints
+ *  dropped per the single blue + semantic identity). */
 function rankBadgeClass(rank: number): string {
   if (rank === 1) return "border-amber-400 bg-amber-400 text-white";
-  if (rank === 2)
-    return "border-slate-300 bg-slate-300 text-slate-700 dark:border-slate-400 dark:bg-slate-400 dark:text-slate-900";
-  if (rank === 3) return "border-orange-400 bg-orange-400 text-white";
   return "border-themed bg-[var(--surface)] text-themed-muted";
 }
 

@@ -357,10 +357,10 @@ function accountChipParts(platform: TopCreatorAccount["platform"]): {
   tint: string;
 } {
   if (platform === "TIKTOK") {
-    return { Icon: TikTokIcon, tint: "text-cyan-600 dark:text-cyan-400" };
+    return { Icon: TikTokIcon, tint: "text-[var(--color-tiktok-accent)]" };
   }
   if (platform === "INSTAGRAM") {
-    return { Icon: InstagramIcon, tint: "text-pink-600 dark:text-pink-400" };
+    return { Icon: InstagramIcon, tint: "text-instagram" };
   }
   if (platform === "FACEBOOK") {
     return { Icon: FacebookIcon, tint: "text-[var(--chart-facebook)]" };

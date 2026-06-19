@@ -289,6 +289,23 @@
   .bg-instagram { background-color: var(--color-instagram); }
   .bg-tiktok { background-color: var(--color-tiktok); }
 
+  /* ── Flat primary tint ─────────────────────────────────────
+   * One on-palette replacement for the recurring decorative
+   * "bg-gradient-to-br from-blue-…/30 to-cyan-…/30" avatar / icon-chip
+   * gradient. A FLAT --color-primary surface at ~10% alpha (tracks the
+   * theme: blue-600 light / blue-500 dark). Use .bg-primary-tint for the
+   * fill, .text-primary for an on-tint glyph, .border-primary-tint for the
+   * matching hairline. Replaces blue→cyan chip gradients with one solid token. */
+  .bg-primary-tint {
+    background-color: color-mix(in srgb, var(--color-primary) 10%, transparent);
+  }
+  .text-primary {
+    color: var(--color-primary);
+  }
+  .border-primary-tint {
+    border-color: color-mix(in srgb, var(--color-primary) 24%, transparent);
+  }
+
   /* ── Datetime picker styling ─────────────────────────── */
   .glass-input[type="datetime-local"]::-webkit-calendar-picker-indicator {
     filter: invert(0.5) sepia(1) saturate(3) hue-rotate(190deg);

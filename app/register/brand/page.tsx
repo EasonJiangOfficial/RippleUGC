@@ -49,11 +49,7 @@ export default function BrandRegisterPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 relative overflow-hidden bg-gray-50 dark:bg-[var(--background)]">
-      <div className="absolute top-1/4 right-1/4 w-96 h-96 bg-blue-600/40 rounded-full filter blur-[100px] animate-blob" />
-      <div className="absolute bottom-1/3 left-1/4 w-96 h-96 bg-cyan-600/40 rounded-full filter blur-[100px] animate-blob animation-delay-2000" />
-      <div className="absolute top-1/2 left-1/2 w-96 h-96 bg-indigo-600/30 rounded-full filter blur-[100px] animate-blob animation-delay-4000" />
-
+    <div className="min-h-screen flex items-center justify-center p-4 bg-gray-50 dark:bg-[var(--background)]">
       <div className="w-full max-w-md relative z-10">
         <div className="text-center mb-8">
           <h1 className="text-4xl font-extrabold text-themed tracking-tight">
@@ -76,7 +72,7 @@ export default function BrandRegisterPage() {
                 </p>
                 <div className="flex flex-col gap-3">
                   <Link href="/">
-                    <Button variant="primary" className="w-full bg-gradient-to-r from-blue-600 to-cyan-600">
+                    <Button variant="primary" className="w-full">
                       Back to Home
                     </Button>
                   </Link>
@@ -156,7 +152,7 @@ export default function BrandRegisterPage() {
                 <Button
                   type="submit"
                   variant="primary"
-                  className="w-full mt-6 bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-500 hover:to-cyan-500"
+                  className="w-full mt-6"
                   isLoading={status === "sending"}
                 >
                   Send Message

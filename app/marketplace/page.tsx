@@ -59,16 +59,16 @@ export default async function MarketplacePage({ searchParams }: SearchParams) {
   });
 
   return (
-    <main className="min-h-screen bg-white text-gray-700">
-      <nav className="border-b border-gray-200">
+    <main className="min-h-screen bg-[var(--background)] text-themed-muted">
+      <nav className="border-b border-themed">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-5 py-4">
           <Link href="/" aria-label="RippleUGC home">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/logo-black.webp" alt="RippleUGC" className="h-7 w-auto" width={1353} height={341} />
+            <img src="/logo-black.webp" alt="RippleUGC" className="h-7 w-auto dark:invert" width={1353} height={341} />
           </Link>
           <Link
             href="/login"
-            className="text-sm text-gray-500 transition hover:text-gray-900"
+            className="text-sm text-themed-muted transition hover:text-themed"
           >
             Sign in
           </Link>
@@ -77,10 +77,10 @@ export default async function MarketplacePage({ searchParams }: SearchParams) {
 
       <div className="mx-auto max-w-6xl px-5 py-12 sm:py-16">
         <header className="max-w-2xl">
-          <h1 className="font-display text-4xl text-gray-900 sm:text-5xl">
-            Find your next UGC creator
+          <h1 className="text-4xl font-semibold text-themed sm:text-5xl">
+            Find your next UGC <em className="font-display italic text-blue-600 dark:text-blue-500">creator</em>
           </h1>
-          <p className="mt-3 text-lg text-gray-600">
+          <p className="mt-3 text-lg text-themed-muted">
             Browse creators by niche, platform, and real reach. Every profile
             shows live performance — views, followers, and recent work.
           </p>

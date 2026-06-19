@@ -293,7 +293,7 @@ export default function EngagementPage() {
 //       label: "Avg Session Duration",
 //       value: formatDuration(stats.avgDurationMs),
 //       icon: Clock,
-//       color: "text-cyan-500",
+//       color: "text-blue-500",
 //     },
 //     {
 //       label: "This Week",

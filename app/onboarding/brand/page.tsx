@@ -245,7 +245,7 @@ interface BrandDriveStep {
 function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriveStep[] {
   const progressHtml = (desc: string): string => {
     const pct = ((phaseIndex + 1) / BRAND_TOTAL_PHASES) * 100;
-    return `<div style="margin-bottom:8px">${desc}</div><div style="display:flex;align-items:center;gap:8px;margin-top:12px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.1)"><div style="flex:1;height:4px;border-radius:2px;background:rgba(255,255,255,0.1);overflow:hidden"><div style="height:100%;border-radius:2px;background:linear-gradient(to right,#2563eb,#06b6d4);width:${pct}%"></div></div><span style="font-size:11px;color:rgba(255,255,255,0.4);white-space:nowrap">Step ${phaseIndex + 1} of ${BRAND_TOTAL_PHASES}: ${BRAND_PHASE_LABELS[phase]}</span></div>`;
+    return `<div style="margin-bottom:8px">${desc}</div><div style="display:flex;align-items:center;gap:8px;margin-top:12px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.1)"><div style="flex:1;height:4px;border-radius:2px;background:rgba(255,255,255,0.1);overflow:hidden"><div style="height:100%;border-radius:2px;background:#2563eb;width:${pct}%"></div></div><span style="font-size:11px;color:rgba(255,255,255,0.4);white-space:nowrap">Step ${phaseIndex + 1} of ${BRAND_TOTAL_PHASES}: ${BRAND_PHASE_LABELS[phase]}</span></div>`;
   };
 
   switch (phase) {
@@ -553,7 +553,7 @@ function BrandDemoSidebar({ currentPhase }: { currentPhase: BrandTutorialPhase }
       </nav>
       <div className="p-4 mt-auto">
         <div className="flex items-center gap-3 rounded-xl p-3">
-          <div className="h-8 w-8 rounded-lg bg-gradient-to-br from-blue-500 to-cyan-400 flex items-center justify-center text-white text-xs font-bold">
+          <div className="h-8 w-8 rounded-lg bg-[var(--color-primary)] flex items-center justify-center text-white text-xs font-bold">
             A
           </div>
           <div className="flex-1 min-w-0">
@@ -595,8 +595,8 @@ function BrandDashboardView() {
   // Matches the real compact-strip stats exactly: Creators / Videos / Views / Spent / Pending
   const stats = [
     { label: "Creators", value: String(DEMO_CREATORS.length), icon: Users, color: "text-blue-500" },
-    { label: "Videos", value: String(totalVideos), icon: Video, color: "text-violet-500" },
-    { label: "Views", value: totalViews.toLocaleString(), icon: Eye, color: "text-cyan-500" },
+    { label: "Videos", value: String(totalVideos), icon: Video, color: "text-blue-500" },
+    { label: "Views", value: totalViews.toLocaleString(), icon: Eye, color: "text-blue-500" },
     { label: "Spent", value: formatCurrency(totalSpent), icon: DollarSign, color: "text-emerald-500" },
     { label: "Pending", value: formatCurrency(pendingPayments), icon: Clock, color: "text-amber-500" },
   ];
@@ -650,7 +650,7 @@ function BrandDashboardView() {
       <div data-tutorial="dashboard-charts" className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <GlassCard>
           <div className="flex items-center gap-3 mb-4 pb-4 border-b border-themed">
-            <Eye className="h-5 w-5 text-cyan-500 dark:text-cyan-400" />
+            <Eye className="h-5 w-5 text-blue-500 dark:text-blue-400" />
             <div className="min-w-0">
               <h2 className="text-base font-semibold text-themed">Views over time</h2>
               <p className="text-xs text-themed-dim mt-0.5">Platform views, last 90 days</p>
@@ -661,15 +661,15 @@ function BrandDashboardView() {
               <AreaChart data={DASHBOARD_TIME_SERIES} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
                 <defs>
                   <linearGradient id="demoViewsFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#06B6D4" stopOpacity={0.4} />
-                    <stop offset="95%" stopColor="#06B6D4" stopOpacity={0} />
+                    <stop offset="5%" stopColor="var(--chart-views)" stopOpacity={0.4} />
+                    <stop offset="95%" stopColor="var(--chart-views)" stopOpacity={0} />
                   </linearGradient>
                 </defs>
                 <CartesianGrid stroke="var(--glass-border)" strokeDasharray="3 3" vertical={false} />
                 <XAxis dataKey="dateLabel" tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }} axisLine={false} tickLine={false} interval={14} />
                 <YAxis tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v: number) => formatNumber(v)} width={44} />
                 <Tooltip contentStyle={chartTooltipStyle} formatter={(v) => [Number(v ?? 0).toLocaleString(), "Views"]} />
-                <Area type="monotone" dataKey="views" stroke="#06B6D4" strokeWidth={2} fill="url(#demoViewsFill)" />
+                <Area type="monotone" dataKey="views" stroke="var(--chart-views)" strokeWidth={2} fill="url(#demoViewsFill)" />
               </AreaChart>
             </ResponsiveContainer>
           </div>
@@ -677,7 +677,7 @@ function BrandDashboardView() {
 
         <GlassCard>
           <div className="flex items-center gap-3 mb-4 pb-4 border-b border-themed">
-            <Video className="h-5 w-5 text-violet-500 dark:text-violet-400" />
+            <Video className="h-5 w-5 text-blue-500 dark:text-blue-400" />
             <div className="min-w-0">
               <h2 className="text-base font-semibold text-themed">Videos posted</h2>
               <p className="text-xs text-themed-dim mt-0.5">New videos per day, last 90 days</p>
@@ -690,7 +690,7 @@ function BrandDashboardView() {
                 <XAxis dataKey="dateLabel" tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }} axisLine={false} tickLine={false} interval={14} />
                 <YAxis tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }} axisLine={false} tickLine={false} allowDecimals={false} width={30} />
                 <Tooltip contentStyle={chartTooltipStyle} formatter={(v) => [Number(v ?? 0), "Videos"]} />
-                <Bar dataKey="videos" fill="#8B5CF6" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="videos" fill="var(--chart-videos)" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -890,7 +890,7 @@ function BrandCreatorsView() {
   const stats = [
     { label: "Total Creators", value: totalCreators, icon: Users, color: "text-blue-500" },
     { label: "Total Videos", value: totalVideos, icon: Video, color: "text-blue-600" },
-    { label: "Total Views", value: formatNumber(totalViews), icon: Eye, color: "text-cyan-500" },
+    { label: "Total Views", value: formatNumber(totalViews), icon: Eye, color: "text-blue-500" },
     { label: "Total Paid", value: formatCurrency(totalPaid), icon: DollarSign, color: "text-emerald-500" },
   ];
 
@@ -1129,7 +1129,7 @@ function BrandCreatorsView() {
             className="flex items-center gap-3 w-full text-left"
             aria-expanded={inviteExpanded}
           >
-            <Mail className="h-5 w-5 text-cyan-500 dark:text-cyan-400" />
+            <Mail className="h-5 w-5 text-blue-500 dark:text-blue-400" />
             <h2 className="text-base font-semibold text-themed flex-1">
               Invite Creators
             </h2>
@@ -1146,7 +1146,7 @@ function BrandCreatorsView() {
                   Invite Code
                 </label>
                 <div className="flex items-center gap-2">
-                  <code className="flex-1 rounded-lg bg-black/5 dark:bg-white/5 px-4 py-2.5 font-mono text-sm text-cyan-500 dark:text-cyan-300 border border-themed">
+                  <code className="flex-1 rounded-lg bg-black/5 dark:bg-white/5 px-4 py-2.5 font-mono text-sm text-blue-600 dark:text-blue-400 border border-themed">
                     ACME-SUMMER-2026
                   </code>
                   <Button size="sm" variant="secondary">
@@ -1238,15 +1238,15 @@ function BrandCreatorDetailView() {
   });
 
   const platformViews = [
-    { name: "Instagram", views: 287_000, fill: "#E1306C" },
-    { name: "TikTok", views: 171_000, fill: "#6366f1" },
+    { name: "Instagram", views: 287_000, fill: "var(--color-instagram)" },
+    { name: "TikTok", views: 171_000, fill: "var(--color-tiktok-accent)" },
   ];
 
   const topVideoDates = ["Apr 3, 2026", "Mar 28, 2026", "Mar 21, 2026", "Mar 14, 2026"];
 
   const stats = [
-    { label: "Total Views", value: formatNumber(creator.totalViews), icon: Eye, color: "text-cyan-500" },
-    { label: "Total Videos", value: formatNumber(creator.videoCount), icon: Video, color: "text-violet-500" },
+    { label: "Total Views", value: formatNumber(creator.totalViews), icon: Eye, color: "text-blue-500" },
+    { label: "Total Videos", value: formatNumber(creator.videoCount), icon: Video, color: "text-blue-500" },
     { label: "Total Paid", value: formatCurrency(creator.totalPaid), icon: DollarSign, color: "text-emerald-500" },
     { label: "Platforms", value: String(creator.platforms.length), icon: Share2, color: "text-blue-500" },
   ];
@@ -1266,7 +1266,7 @@ function BrandCreatorDetailView() {
       <GlassCard>
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-4">
-            <div className="flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-br from-blue-600/30 to-cyan-500/30 border border-themed text-lg font-bold text-themed">
+            <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[var(--color-primary)]/15 border border-themed text-lg font-bold text-themed">
               SM
             </div>
             <div>
@@ -1387,7 +1387,7 @@ function BrandCreatorDetailView() {
       >
         <GlassCard>
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <Share2 className="h-5 w-5 text-pink-500 dark:text-pink-400" />
+            <Share2 className="h-5 w-5 text-blue-500 dark:text-blue-400" />
             <h2 className="text-base font-semibold text-themed">Views Per Platform</h2>
           </div>
           <ResponsiveContainer width="100%" height={240}>
@@ -1605,7 +1605,7 @@ function BrandTeamView() {
                 key={member.id}
                 className="flex items-center gap-4 p-3 rounded-lg surface-secondary"
               >
-                <div className="w-10 h-10 rounded-full bg-gradient-to-br from-blue-600/30 to-cyan-500/30 border border-themed flex items-center justify-center text-sm font-medium text-themed shrink-0">
+                <div className="w-10 h-10 rounded-full bg-[var(--color-primary)]/15 border border-themed flex items-center justify-center text-sm font-medium text-themed shrink-0">
                   {member.name.charAt(0).toUpperCase()}
                 </div>
                 <div className="flex-1 min-w-0">
@@ -1747,8 +1747,8 @@ function BrandPaymentsView() {
               </div>
             </div>
             <div className="rounded-xl border border-themed surface-secondary p-4 flex items-start gap-3">
-              <div className="h-10 w-10 rounded-lg bg-cyan-500/10 flex items-center justify-center shrink-0">
-                <ArrowRightLeft className="h-5 w-5 text-cyan-500" />
+              <div className="h-10 w-10 rounded-lg bg-blue-500/10 flex items-center justify-center shrink-0">
+                <ArrowRightLeft className="h-5 w-5 text-blue-500" />
               </div>
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-semibold text-themed">Wise</p>
@@ -1793,7 +1793,7 @@ function BrandPaymentsView() {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <GlassCard>
             <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-              <Calendar className="h-5 w-5 text-pink-500 dark:text-pink-400" />
+              <Calendar className="h-5 w-5 text-blue-500 dark:text-blue-400" />
               <h2 className="text-base font-semibold text-themed">Pay Cycle</h2>
             </div>
             <div className="space-y-4">
@@ -2227,7 +2227,7 @@ function BrandSettingsView() {
       <div data-tutorial="settings-colors">
         <GlassCard>
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <Palette className="h-5 w-5 text-cyan-500 dark:text-cyan-400" />
+            <Palette className="h-5 w-5 text-blue-500 dark:text-blue-400" />
             <h2 className="text-base font-semibold text-themed">Brand Colors</h2>
           </div>
           <div className="space-y-5">
@@ -2523,8 +2523,7 @@ export default function BrandOnboardingPage() {
         <div
           className="onboarding-skip-chrome sticky top-0 z-[50] flex items-center justify-between px-4 sm:px-6 py-3 border-b border-white/5"
           style={{
-            background:
-              "linear-gradient(135deg, rgba(37,99,235,0.92) 0%, rgba(6,182,212,0.92) 100%)",
+            background: "var(--color-primary)",
           }}
         >
           <div className="flex items-center gap-4 flex-1 min-w-0">

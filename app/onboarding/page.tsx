@@ -196,7 +196,7 @@ const demoPostActivityData = Array.from({ length: 14 }, (_, i) => ({
 
 function getDemoSteps(phase: DemoPhase, phaseIndex: number) {
   const progressHtml = (desc: string) =>
-    `<div style="margin-bottom:8px">${desc}</div><div style="display:flex;align-items:center;gap:8px;margin-top:12px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.1)"><div style="flex:1;height:4px;border-radius:2px;background:rgba(255,255,255,0.1);overflow:hidden"><div style="height:100%;border-radius:2px;background:linear-gradient(to right,#2563eb,#06b6d4);width:${((phaseIndex + 1) / TOTAL_PHASES) * 100}%"></div></div><span style="font-size:11px;color:rgba(255,255,255,0.4);white-space:nowrap">Step ${phaseIndex + 1} of ${TOTAL_PHASES}: ${PHASE_DISPLAY_NAMES[phase]}</span></div>`;
+    `<div style="margin-bottom:8px">${desc}</div><div style="display:flex;align-items:center;gap:8px;margin-top:12px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.1)"><div style="flex:1;height:4px;border-radius:2px;background:rgba(255,255,255,0.1);overflow:hidden"><div style="height:100%;border-radius:2px;background:#2563eb;width:${((phaseIndex + 1) / TOTAL_PHASES) * 100}%"></div></div><span style="font-size:11px;color:rgba(255,255,255,0.4);white-space:nowrap">Step ${phaseIndex + 1} of ${TOTAL_PHASES}: ${PHASE_DISPLAY_NAMES[phase]}</span></div>`;
 
   switch (phase) {
     case "dashboard":
@@ -584,7 +584,7 @@ function DashboardView() {
         </motion.div>
         <motion.div whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }} transition={{ type: "spring", stiffness: 400, damping: 25 }}>
           <div className="surface-card flex items-center gap-3 p-4 hover:bg-[var(--surface-hover)] transition-colors cursor-pointer">
-            <div className="rounded-lg p-2 bg-purple-500/10 text-purple-600 dark:text-purple-400">
+            <div className="rounded-lg p-2 bg-blue-600/10 text-blue-600 dark:text-blue-400">
               <Share2 className="h-4 w-4" />
             </div>
             <div>
@@ -601,8 +601,8 @@ function DashboardView() {
           {[
             { label: "Posted", value: DEMO_STATS.totalPosted, icon: CheckCircle2, color: "text-emerald-500" },
             { label: "Scheduled", value: DEMO_STATS.scheduled, icon: CalendarClock, color: "text-blue-500" },
-            { label: "This Week", value: DEMO_STATS.publishedThisWeek, icon: TrendingUp, color: "text-cyan-500" },
-            { label: "Videos", value: DEMO_STATS.platformPostCount, icon: VideoIcon, color: "text-violet-500" },
+            { label: "This Week", value: DEMO_STATS.publishedThisWeek, icon: TrendingUp, color: "text-blue-500" },
+            { label: "Videos", value: DEMO_STATS.platformPostCount, icon: VideoIcon, color: "text-blue-500" },
             { label: "Earnings", value: DEMO_STATS.earnings, icon: DollarSign, color: "text-amber-500", prefix: "$" },
             { label: "Failed", value: DEMO_STATS.failed, icon: AlertOctagon, color: DEMO_STATS.failed > 0 ? "text-red-500" : "text-themed-dim" },
           ].map((stat, i) => {
@@ -724,14 +724,14 @@ function DashboardView() {
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <Instagram className="h-4 w-4 text-pink-500" />
+                  <Instagram className="h-4 w-4 text-instagram" />
                   <span className="text-sm text-themed">Instagram</span>
                 </div>
                 <span className="text-sm font-semibold text-themed tabular-nums">{DEMO_STATS.instagramViews.toLocaleString()}</span>
               </div>
               <div className="h-2 rounded-full bg-[var(--surface-secondary)] overflow-hidden">
                 <motion.div
-                  className="h-full rounded-full bg-pink-500 origin-left"
+                  className="h-full rounded-full bg-instagram origin-left"
                   initial={{ scaleX: 0 }}
                   animate={{ scaleX: DEMO_STATS.instagramViews / DEMO_STATS.totalViews }}
                   transition={{ type: "spring", stiffness: 120, damping: 20, delay: 0.3 }}
@@ -746,7 +746,8 @@ function DashboardView() {
               </div>
               <div className="h-2 rounded-full bg-[var(--surface-secondary)] overflow-hidden">
                 <motion.div
-                  className="h-full rounded-full bg-cyan-400 origin-left"
+                  className="h-full rounded-full origin-left"
+                  style={{ backgroundColor: "var(--color-tiktok-accent)" }}
                   initial={{ scaleX: 0 }}
                   animate={{ scaleX: DEMO_STATS.tiktokViews / DEMO_STATS.totalViews }}
                   transition={{ type: "spring", stiffness: 120, damping: 20, delay: 0.3 }}
@@ -867,9 +868,9 @@ function CampaignsView() {
         {/* Stats row */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
           {[
-            { label: "Total Videos", value: totalVideos, color: "text-violet-500", icon: VideoIcon },
+            { label: "Total Videos", value: totalVideos, color: "text-blue-500", icon: VideoIcon },
             { label: "Published", value: totalPublished, color: "text-emerald-500", icon: CheckCircle2 },
-            { label: "Instagram", value: igPosts, color: "text-pink-500", icon: Instagram },
+            { label: "Instagram", value: igPosts, color: "text-instagram", icon: Instagram },
             { label: "TikTok", value: ttPosts, color: "text-themed", icon: TikTokIcon },
           ].map((stat) => {
             const Icon = stat.icon as any;
@@ -1020,7 +1021,7 @@ function CampaignsView() {
                       {accounts.map((account) => (
                         <div key={account.id} className="flex items-center gap-1.5 surface-secondary rounded-full px-2.5 py-1 text-xs text-themed-muted">
                           {account.platform === "instagram" ? (
-                            <Instagram className="w-3 h-3 text-pink-500" />
+                            <Instagram className="w-3 h-3 text-instagram" />
                           ) : (
                             <TikTokIcon className="w-3 h-3" />
                           )}
@@ -1274,8 +1275,8 @@ function CampaignDetailView() {
         <GlassCard className="p-5">
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-3">
-              <div className="p-2 rounded-xl bg-gradient-to-br from-blue-600/20 to-blue-500/20 border border-themed">
-                <Instagram className="w-5 h-5 text-blue-400" />
+              <div className="p-2 rounded-xl bg-blue-600/10 border border-themed">
+                <Instagram className="w-5 h-5 text-instagram" />
               </div>
               <h3 className="font-semibold text-themed">Instagram</h3>
             </div>
@@ -1348,7 +1349,7 @@ function InspirationView() {
       {/* Header */}
       <div>
         <div className="flex items-center gap-2">
-          <Sparkles className="w-5 h-5 text-violet-500" />
+          <Sparkles className="w-5 h-5 text-blue-500" />
           <h1 className="text-2xl font-bold text-themed">Inspiration</h1>
         </div>
         <p className="mt-2 text-themed-muted">
@@ -1364,7 +1365,7 @@ function InspirationView() {
             key={n}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${
               i === 0
-                ? "bg-violet-600 text-white border-violet-600"
+                ? "bg-blue-600 text-white border-blue-600"
                 : "surface-secondary text-themed-muted border-themed"
             }`}
           >
@@ -1416,7 +1417,7 @@ function InspirationView() {
                   key={i}
                   className="aspect-[9/16] rounded-lg surface-secondary border border-themed relative overflow-hidden flex items-end"
                 >
-                  <div className="absolute inset-0 bg-gradient-to-br from-violet-500/10 to-blue-500/10" />
+                  <div className="absolute inset-0 bg-blue-500/10" />
                   <div className="relative flex items-center gap-1 px-2 py-1.5 text-[10px] text-themed-muted">
                     <Eye className="w-3 h-3" />
                     {views}K
@@ -1431,21 +1432,21 @@ function InspirationView() {
       {/* Research agent (Max) */}
       <GlassCard
         data-tutorial="inspiration-research"
-        className="p-5 border-violet-500/30 relative overflow-hidden"
+        className="p-5 border-blue-500/30 relative overflow-hidden"
       >
-        <div className="absolute inset-0 bg-gradient-to-br from-violet-500/5 to-transparent pointer-events-none" />
+        <div className="absolute inset-0 bg-blue-500/5 pointer-events-none" />
         <div className="relative">
           <div className="flex items-center gap-2 mb-3">
-            <Sparkles className="w-4 h-4 text-violet-500" />
+            <Sparkles className="w-4 h-4 text-blue-500" />
             <h3 className="text-sm font-semibold text-themed">Research Agent</h3>
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-violet-600 text-white">
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-600 text-white">
               Max
             </span>
           </div>
           <div className="rounded-xl surface-secondary border border-themed p-3 text-sm text-themed-muted mb-3">
             &ldquo;What hook should I use for a study-routine video this week?&rdquo;
           </div>
-          <div className="rounded-xl bg-violet-500/10 border border-violet-500/20 p-3 text-sm text-themed leading-relaxed">
+          <div className="rounded-xl bg-blue-500/10 border border-blue-500/20 p-3 text-sm text-themed leading-relaxed">
             Based on 142 trending study videos this week, open with a
             pattern-interrupt: &ldquo;POV: it&apos;s 2am and you have a final in 6
             hours.&rdquo; That hook is up 38% in completion vs generic intros.
@@ -1465,7 +1466,7 @@ function CreatePostView() {
   const PHASES = [
     { key: "NOT_STARTED", label: "Not started", pill: "bg-black/5 text-themed-muted dark:bg-white/10" },
     { key: "FILMING", label: "Filming", pill: "bg-blue-500/15 text-blue-700 dark:text-blue-300" },
-    { key: "EDITING", label: "Editing", pill: "bg-purple-500/15 text-purple-700 dark:text-purple-300" },
+    { key: "EDITING", label: "Editing", pill: "bg-blue-500/15 text-blue-700 dark:text-blue-300" },
     { key: "FEEDBACK", label: "Feedback", pill: "bg-amber-500/15 text-amber-700 dark:text-amber-300" },
     { key: "POSTED", label: "Posted", pill: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" },
   ] as const;
@@ -1603,9 +1604,9 @@ function CreatePostView() {
                     <div className="hidden sm:flex items-center gap-1.5 shrink-0">
                       {row.platforms.map((p) => (
                         <span key={p} className="w-5 h-5 flex items-center justify-center">
-                          {p === "ig" && <Instagram className="w-4 h-4 text-[#E1306C]" />}
+                          {p === "ig" && <Instagram className="w-4 h-4 text-instagram" />}
                           {p === "tt" && <TikTokIcon className="w-4 h-4 text-themed" />}
-                          {p === "yt" && <Play className="w-4 h-4 text-red-500" />}
+                          {p === "yt" && <Play className="w-4 h-4" style={{ color: "var(--chart-youtube)" }} />}
                         </span>
                       ))}
                     </div>
@@ -1870,8 +1871,8 @@ function EngagementView() {
         <div className="grid grid-cols-2 lg:grid-cols-4 divide-x divide-[var(--glass-border)]">
           {[
             { label: "Total Sessions", value: "48", icon: Zap, color: "text-blue-500" },
-            { label: "Videos Watched", value: "1,247", icon: Eye, color: "text-cyan-500" },
-            { label: "Avg Duration", value: "5m 42s", icon: Clock, color: "text-violet-500" },
+            { label: "Videos Watched", value: "1,247", icon: Eye, color: "text-blue-500" },
+            { label: "Avg Duration", value: "5m 42s", icon: Clock, color: "text-blue-500" },
             { label: "This Week", value: "12", icon: Calendar, color: "text-emerald-400" },
           ].map((stat, i) => {
             const Icon = stat.icon;
@@ -2229,7 +2230,7 @@ export default function OnboardingPage() {
         {/* Top bar with progress */}
         <div className="sticky top-0 z-[50] flex items-center justify-between px-4 sm:px-6 py-3 border-b border-white/5"
           style={{
-            background: "linear-gradient(135deg, rgba(37,99,235,0.9) 0%, rgba(124,58,237,0.9) 50%, rgba(6,182,212,0.9) 100%)",
+            background: "var(--color-primary)",
           }}
         >
           <div className="flex items-center gap-4 flex-1">

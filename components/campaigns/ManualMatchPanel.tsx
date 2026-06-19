@@ -329,26 +329,35 @@ function PlatformIcon({
 }) {
   const p = platform.toUpperCase();
   if (p === "INSTAGRAM")
-    return <Instagram className={`${className} text-pink-500 shrink-0`} />;
+    return <Instagram className={`${className} text-instagram shrink-0`} />;
   if (p === "YOUTUBE")
-    return <YouTubeIcon className={`${className} text-red-500 shrink-0`} />;
+    // YouTubeIcon paints its own fixed brand fill — no text color needed.
+    return <YouTubeIcon className={`${className} shrink-0`} />;
   if (p === "FACEBOOK")
-    // Facebook brand blue — matches the accounts page tint.
-    return <FacebookIcon className={`${className} text-[#1877F2] shrink-0`} />;
+    // Facebook brand blue — platform token.
+    return (
+      <FacebookIcon className={`${className} text-[var(--chart-facebook)] shrink-0`} />
+    );
   return <TikTokIcon className={`${className} shrink-0`} />;
 }
 
 // ─── Colors ─────────────────────────────────────────────────────────────────
 
+// The match color-code is CATEGORICAL (each in-progress/committed match gets a
+// distinct identity color), so it draws from the shared --chart-* ramp — the
+// same categorical palette the dashboard charts use — instead of ad-hoc
+// off-palette Tailwind hues. color-mix carries the var into the tinted
+// bg/ring; the solid border/dot reference the var directly. Every class is a
+// FULL static literal (no interpolation) so Tailwind's JIT scanner emits them.
 const MATCH_COLORS = [
-  { border: "border-blue-500", bg: "bg-blue-500/15", ring: "ring-blue-500/30", dot: "bg-blue-500" },
-  { border: "border-emerald-500", bg: "bg-emerald-500/15", ring: "ring-emerald-500/30", dot: "bg-emerald-500" },
-  { border: "border-amber-500", bg: "bg-amber-500/15", ring: "ring-amber-500/30", dot: "bg-amber-500" },
-  { border: "border-purple-500", bg: "bg-purple-500/15", ring: "ring-purple-500/30", dot: "bg-purple-500" },
-  { border: "border-rose-500", bg: "bg-rose-500/15", ring: "ring-rose-500/30", dot: "bg-rose-500" },
-  { border: "border-cyan-500", bg: "bg-cyan-500/15", ring: "ring-cyan-500/30", dot: "bg-cyan-500" },
-  { border: "border-orange-500", bg: "bg-orange-500/15", ring: "ring-orange-500/30", dot: "bg-orange-500" },
-  { border: "border-indigo-500", bg: "bg-indigo-500/15", ring: "ring-indigo-500/30", dot: "bg-indigo-500" },
+  { border: "border-[var(--chart-1)]", bg: "bg-[color-mix(in_srgb,var(--chart-1)_15%,transparent)]", ring: "ring-[color-mix(in_srgb,var(--chart-1)_30%,transparent)]", dot: "bg-[var(--chart-1)]" },
+  { border: "border-[var(--chart-2)]", bg: "bg-[color-mix(in_srgb,var(--chart-2)_15%,transparent)]", ring: "ring-[color-mix(in_srgb,var(--chart-2)_30%,transparent)]", dot: "bg-[var(--chart-2)]" },
+  { border: "border-[var(--chart-3)]", bg: "bg-[color-mix(in_srgb,var(--chart-3)_15%,transparent)]", ring: "ring-[color-mix(in_srgb,var(--chart-3)_30%,transparent)]", dot: "bg-[var(--chart-3)]" },
+  { border: "border-[var(--chart-4)]", bg: "bg-[color-mix(in_srgb,var(--chart-4)_15%,transparent)]", ring: "ring-[color-mix(in_srgb,var(--chart-4)_30%,transparent)]", dot: "bg-[var(--chart-4)]" },
+  { border: "border-[var(--chart-5)]", bg: "bg-[color-mix(in_srgb,var(--chart-5)_15%,transparent)]", ring: "ring-[color-mix(in_srgb,var(--chart-5)_30%,transparent)]", dot: "bg-[var(--chart-5)]" },
+  { border: "border-[var(--chart-6)]", bg: "bg-[color-mix(in_srgb,var(--chart-6)_15%,transparent)]", ring: "ring-[color-mix(in_srgb,var(--chart-6)_30%,transparent)]", dot: "bg-[var(--chart-6)]" },
+  { border: "border-[var(--chart-7)]", bg: "bg-[color-mix(in_srgb,var(--chart-7)_15%,transparent)]", ring: "ring-[color-mix(in_srgb,var(--chart-7)_30%,transparent)]", dot: "bg-[var(--chart-7)]" },
+  { border: "border-[var(--chart-8)]", bg: "bg-[color-mix(in_srgb,var(--chart-8)_15%,transparent)]", ring: "ring-[color-mix(in_srgb,var(--chart-8)_30%,transparent)]", dot: "bg-[var(--chart-8)]" },
 ] as const;
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -434,7 +443,7 @@ function SortSelect({
     <select
       value={value}
       onChange={(e) => onChange(e.target.value as PanelSortOption)}
-      className="shrink-0 text-xs bg-white dark:bg-white/10 border border-themed rounded-lg px-3 py-1.5 text-themed font-medium focus:outline-none focus:border-blue-500/50 cursor-pointer"
+      className="shrink-0 text-xs bg-[var(--surface)] border border-themed rounded-lg px-3 py-1.5 text-themed font-medium focus:outline-none focus:border-blue-500/50 cursor-pointer"
       aria-label={ariaLabel}
     >
       {PANEL_SORT_OPTIONS.map((opt) => (
@@ -1425,7 +1434,7 @@ function MatchedPostCard({
   const videoUrl = cardVideoUrl(post);
   return (
     <div
-      className={`flex items-start gap-2.5 min-w-[170px] flex-1 rounded-lg border border-themed bg-white/60 dark:bg-white/5 p-2.5 ${
+      className={`flex items-start gap-2.5 min-w-[170px] flex-1 rounded-lg border border-themed bg-[var(--surface-secondary)] p-2.5 ${
         irrelevant ? "opacity-50" : ""
       }`}
     >
@@ -1551,7 +1560,7 @@ function PlaceholderSlot({
         type="button"
         onClick={open ? onClose : onOpen}
         title={`Add a ${PLATFORM_LABEL[platform]} video to this match`}
-        className="w-full flex items-center gap-2 rounded-lg border border-dashed border-themed/60 bg-white/30 dark:bg-white/[0.03] p-2 hover:border-blue-500/50 hover:bg-blue-500/5 transition-colors"
+        className="w-full flex items-center gap-2 rounded-lg border border-dashed border-themed/60 bg-[var(--surface-secondary)] p-2 hover:border-blue-500/50 hover:bg-blue-500/5 transition-colors"
       >
         <div className="w-10 h-10 rounded-md flex items-center justify-center bg-black/5 dark:bg-white/5 shrink-0">
           <Plus className="w-4 h-4 text-themed/40" />
@@ -1565,7 +1574,7 @@ function PlaceholderSlot({
       </button>
 
       {open && (
-        <div className="absolute z-20 mt-1 left-0 right-0 max-h-72 overflow-y-auto rounded-lg border border-themed bg-white dark:bg-zinc-900 shadow-lg p-2 space-y-1.5">
+        <div className="absolute z-20 mt-1 left-0 right-0 max-h-72 overflow-y-auto rounded-lg border border-themed bg-[var(--surface)] shadow-lg p-2 space-y-1.5">
           <div className="flex items-center justify-between px-1 pb-1">
             <span className="text-[11px] font-medium text-themed-dim">
               Pick a {PLATFORM_LABEL[platform]} video
@@ -1792,7 +1801,7 @@ function UnmatchedTab({
             className={`flex items-center gap-2 px-3 py-1.5 rounded-lg border border-dashed text-xs ${
               draftReady
                 ? `${MATCH_COLORS[selection.committed.length % MATCH_COLORS.length].border} ${MATCH_COLORS[selection.committed.length % MATCH_COLORS.length].bg}`
-                : "border-themed bg-white/40 dark:bg-white/5"
+                : "border-themed bg-[var(--surface-secondary)]"
             }`}
           >
             {draftPlatforms.map((pl, idx) => {
@@ -2197,7 +2206,7 @@ function PostCard({
         className={`w-full rounded-lg border transition-all duration-150 ${
           style
             ? `${style.border} ${style.bg} ring-1 ${style.ring}`
-            : "border-themed hover:border-blue-500/30 bg-white/50 dark:bg-white/5"
+            : "border-themed hover:border-blue-500/30 bg-[var(--surface-secondary)]"
         } ${disabled && !style ? "opacity-40" : ""} ${
           irrelevant ? "opacity-50" : ""
         }`}

@@ -9,10 +9,10 @@
  * - **Top 5** (default): the original card row — header with a trophy +
  *   right-aligned "Most Views" / "Most Videos" segmented toggle, then FIVE
  *   creator cards (5-up desktop → 2-up → 1-up). Each card: large avatar circle
- *   (initial fallback in a distinct hue per rank), a numbered rank chip under
+ *   (initial fallback in a neutral blue hue), a numbered rank chip under
  *   the avatar, the name, per-platform @handles, and the big metric value in
- *   indigo/violet. Rank styling: #1 gold border + soft gold gradient + a crown
- *   above the avatar; #3 a warm orange tint; others neutral.
+ *   blue. Rank styling: #1 keeps the gold border + soft gold gradient + crown
+ *   above the avatar (the deliberate "top" accent); all other ranks neutral.
  * - **All creators** (opt-in via `showAllCreatorsView`): EVERY creator as
  *   ranked ROWS (shared `RankedCreatorRows`) with GOLD / SILVER / BRONZE medal
  *   chips on ranks 1/2/3, ~15 rows then "Show more". Same metric toggle —
@@ -78,20 +78,20 @@ const VIEWS: ReadonlyArray<{ value: LeaderboardView; label: string }> = [
 /** The card view always displays the top FIVE of the active sort. */
 const DISPLAY_COUNT = 5;
 
-/** Distinct initial-avatar hue per rank — #1 gold, #3 warm (reference). */
+/** Distinct initial-avatar hue per rank — #1 gold ("top"), the rest neutral
+ *  blue (off-palette sky/violet/orange/emerald rank tints collapsed to the
+ *  single blue identity accent). */
 const RANK_AVATAR_HUES = [
   "bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300",
-  "bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300",
-  "bg-orange-100 text-orange-700 dark:bg-orange-500/20 dark:text-orange-300",
-  "bg-violet-100 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300",
-  "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300",
+  "bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300",
+  "bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300",
+  "bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300",
+  "bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300",
 ] as const;
 
-/** Rank-chip treatment — gold #1, warm #3, neutral otherwise (reference). */
+/** Rank-chip treatment — gold #1 ("top"), neutral otherwise. */
 function rankChipClass(rank: number): string {
   if (rank === 1) return "border-amber-400 bg-amber-400 text-white";
-  if (rank === 3)
-    return "border-orange-300 bg-orange-100 text-orange-700 dark:border-orange-400/60 dark:bg-orange-500/20 dark:text-orange-300";
   return "border-themed bg-[var(--surface)] text-themed-muted";
 }
 
@@ -172,9 +172,9 @@ function LeaderCard({
         </span>
       )}
 
-      {/* Big metric — indigo/violet, per the reference. */}
+      {/* Big metric — the blue identity accent. */}
       <span className="mt-auto flex flex-col items-center pt-2">
-        <span className="text-2xl font-bold leading-tight tabular-nums text-indigo-600 dark:text-violet-400">
+        <span className="text-2xl font-bold leading-tight tabular-nums text-blue-600 dark:text-blue-400">
           {metric === "earnings"
             ? fmtMoney(entry.totalEarnings ?? 0)
             : metric === "views"

@@ -6,6 +6,7 @@ import { motion } from "framer-motion";
 import { Check, Archive, AlertTriangle, Rocket } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
+import { Button } from "@/components/ui/Button";
 
 interface ReconcileCampaign {
   id: string;
@@ -237,7 +238,7 @@ export default function ReconcilePage() {
                 className={[
                   "w-full text-left rounded-2xl border p-4 flex items-center gap-4 transition-all",
                   selected
-                    ? "border-violet-500/60 bg-violet-500/[0.06] shadow-[0_0_18px_rgba(139,92,246,0.12)]"
+                    ? "border-blue-500/60 bg-blue-500/[0.06] shadow-[0_0_18px_rgba(59,130,246,0.12)]"
                     : atCap
                       ? "border-themed opacity-50 cursor-not-allowed"
                       : "border-themed hover:border-themed-strong hover:bg-[var(--surface-hover)]",
@@ -248,7 +249,7 @@ export default function ReconcilePage() {
                   className={[
                     "shrink-0 w-6 h-6 rounded-md border-2 flex items-center justify-center",
                     selected
-                      ? "bg-violet-600 border-violet-600"
+                      ? "bg-blue-600 border-blue-600"
                       : "border-themed",
                   ].join(" ")}
                 >
@@ -278,7 +279,7 @@ export default function ReconcilePage() {
                   className={[
                     "shrink-0 text-xs font-semibold px-2.5 py-1 rounded-full",
                     selected
-                      ? "bg-violet-500/15 text-violet-600 dark:text-violet-300"
+                      ? "bg-blue-500/15 text-blue-600 dark:text-blue-300"
                       : "bg-[var(--surface-secondary)] text-themed-dim",
                   ].join(" ")}
                 >
@@ -296,24 +297,23 @@ export default function ReconcilePage() {
               ? `You'll keep ${keepCount} and archive ${archiveCount}.`
               : `Select ${limit - keepCount} more to keep the maximum.`}
           </p>
-          <button
+          <Button
             type="button"
+            variant="primary"
             onClick={submit}
-            disabled={submitting || overLimit || keepCount === 0}
-            className="w-full sm:w-auto px-6 py-3 rounded-xl text-sm font-bold text-white bg-violet-600 hover:bg-violet-500 disabled:opacity-60 transition-all flex items-center justify-center gap-2 shadow-[0_0_20px_rgba(139,92,246,0.3)]"
+            isLoading={submitting}
+            disabled={overLimit || keepCount === 0}
+            className="w-full sm:w-auto rounded-xl gap-2"
           >
             {submitting ? (
-              <>
-                <Spinner size="sm" />
-                Saving...
-              </>
+              "Saving..."
             ) : (
               <>
                 <Rocket className="w-4 h-4" />
                 Confirm &amp; continue
               </>
             )}
-          </button>
+          </Button>
         </GlassCard>
       </div>
     </div>

@@ -12,16 +12,22 @@ import { cn } from "@/lib/utils";
  * See docs/DESIGN_SYSTEM.md → "Section Header Pattern".
  */
 
+/**
+ * Reduced to the on-palette set: blue (primary) + amber (warning) + emerald
+ * (success) + red (danger). The legacy `violet`/`cyan` values are kept in the
+ * union so existing callsites compile, but both remap to blue — no off-palette
+ * tints in admin section headers.
+ */
 export type AdminSectionAccent =
   | "blue"
   | "amber"
   | "emerald"
-  | "violet"
   | "red"
+  | "violet"
   | "cyan";
 
 const ACCENT: Record<
-  AdminSectionAccent,
+  "blue" | "amber" | "emerald" | "red",
   { text: string; iconBg: string; icon: string; dot: string }
 > = {
   blue: {
@@ -42,25 +48,23 @@ const ACCENT: Record<
     icon: "text-emerald-600 dark:text-emerald-400",
     dot: "bg-emerald-500",
   },
-  violet: {
-    text: "text-violet-600 dark:text-violet-400",
-    iconBg: "bg-violet-500/10",
-    icon: "text-violet-600 dark:text-violet-400",
-    dot: "bg-violet-500",
-  },
   red: {
     text: "text-red-600 dark:text-red-400",
     iconBg: "bg-red-500/10",
     icon: "text-red-500 dark:text-red-400",
     dot: "bg-red-500",
   },
-  cyan: {
-    text: "text-cyan-600 dark:text-cyan-400",
-    iconBg: "bg-cyan-500/10",
-    icon: "text-cyan-600 dark:text-cyan-400",
-    dot: "bg-cyan-500",
-  },
 };
+
+/** Remap any accent to its on-palette equivalent (violet/cyan → blue). */
+function resolveAccent(
+  accent: AdminSectionAccent,
+): "blue" | "amber" | "emerald" | "red" {
+  if (accent === "amber") return "amber";
+  if (accent === "emerald") return "emerald";
+  if (accent === "red") return "red";
+  return "blue";
+}
 
 interface AdminSectionHeaderProps {
   eyebrow: string;
@@ -81,7 +85,7 @@ export function AdminSectionHeader({
   accent,
   meta,
 }: AdminSectionHeaderProps) {
-  const a = ACCENT[accent];
+  const a = ACCENT[resolveAccent(accent)];
   return (
     <div className="flex flex-wrap items-start justify-between gap-4">
       <div className="flex min-w-0 items-start gap-3.5">

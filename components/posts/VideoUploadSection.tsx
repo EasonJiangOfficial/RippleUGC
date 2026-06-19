@@ -330,7 +330,7 @@ export function VideoUploadSection({
 
               {/* File info */}
               <div className="relative rounded-xl bg-black/5 dark:bg-black/40 border border-themed p-4 flex items-center gap-4">
-                <div className="w-10 h-10 rounded-lg bg-gradient-to-br from-blue-700/30 to-blue-500/30 flex justify-center items-center border border-themed shrink-0">
+                <div className="w-10 h-10 rounded-lg bg-blue-600/10 flex justify-center items-center border border-themed shrink-0">
                   <VideoIcon className="w-5 h-5 text-themed-muted" />
                 </div>
                 <div className="flex-1 min-w-0">
@@ -356,7 +356,7 @@ export function VideoUploadSection({
                 <div className="space-y-1.5">
                   <div className="h-1.5 w-full bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
                     <motion.div
-                      className="h-full bg-gradient-to-r from-blue-600 to-cyan-500"
+                      className="h-full bg-blue-600 dark:bg-blue-500"
                       initial={{ width: 0 }}
                       animate={{ width: `${uploadProgress}%` }}
                     />
@@ -395,7 +395,7 @@ export function VideoUploadSection({
             <div className="space-y-1.5">
               <div className="h-1.5 w-full bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
                 <motion.div
-                  className="h-full bg-gradient-to-r from-blue-600 to-cyan-500"
+                  className="h-full bg-blue-600 dark:bg-blue-500"
                   initial={{ width: 0 }}
                   animate={{ width: `${uploadProgress}%` }}
                   transition={{ duration: 0.4, ease: "easeOut" }}

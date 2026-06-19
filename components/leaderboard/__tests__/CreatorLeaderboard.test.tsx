@@ -137,11 +137,15 @@ describe("CreatorLeaderboard · rank styling hooks", () => {
     expect(screen.getAllByTestId("top5-crown")).toHaveLength(1);
   });
 
-  it("#3 shows the warm/orange chip tint; #2 stays neutral", () => {
+  it("only #1 carries the gold 'top' chip; #2/#3 are neutral", () => {
     render(<CreatorLeaderboard entries={TEN} />);
     const chips = screen.getAllByTestId("top5-rank-chip");
+    expect(chips[0].textContent).toBe("1");
+    expect(chips[0].className).toContain("amber");
+    // #2 and #3 neutralized — no off-palette orange, no amber "top" tint.
     expect(chips[2].textContent).toBe("3");
-    expect(chips[2].className).toContain("orange");
+    expect(chips[2].className).not.toContain("orange");
+    expect(chips[2].className).not.toContain("amber");
     expect(chips[1].className).not.toContain("orange");
     expect(chips[1].className).not.toContain("amber");
   });
@@ -277,19 +281,23 @@ describe("CreatorLeaderboard · Top 5 / All creators view toggle", () => {
 });
 
 describe("CreatorLeaderboard · all-creators medal rows", () => {
-  it("gives ranks 1/2/3 GOLD / SILVER / BRONZE medal chips — and ONLY them", () => {
+  it("keeps the podium data-medal semantics; only #1 gets the amber 'top' hue", () => {
     render(<CreatorLeaderboard entries={TEN} showAllCreatorsView />);
     switchToAllCreators();
 
     const badges = screen.getAllByTestId("lb-rank-badge");
     expect(badges).toHaveLength(10);
+    // Podium semantics (AT labels / data hooks) are preserved…
     expect(badges[0].getAttribute("data-medal")).toBe("gold");
     expect(badges[1].getAttribute("data-medal")).toBe("silver");
     expect(badges[2].getAttribute("data-medal")).toBe("bronze");
-    // Medal hues: gold amber, silver slate, bronze orange.
+    // …but only #1 keeps the deliberate amber "top" hue; #2/#3 are neutralized
+    // (off-palette silver/bronze tints dropped for the single blue identity).
     expect(badges[0].className).toContain("amber");
-    expect(badges[1].className).toContain("slate");
-    expect(badges[2].className).toContain("orange");
+    expect(badges[1].className).not.toContain("slate");
+    expect(badges[1].className).not.toContain("amber");
+    expect(badges[2].className).not.toContain("orange");
+    expect(badges[2].className).not.toContain("amber");
     // Plain numbered chips beyond the podium.
     for (const plain of badges.slice(3)) {
       expect(plain.getAttribute("data-medal")).toBeNull();

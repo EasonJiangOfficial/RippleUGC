@@ -37,10 +37,10 @@ export function CreatorCard({ creator, saved, onToggleSave }: CreatorCardProps) 
     <div className="relative">
       <Link
         href={`/creators/${creator.slug}`}
-        className="group flex flex-col rounded-2xl border border-gray-200 bg-white p-5 transition hover:border-gray-300 hover:shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-400"
+        className="group flex flex-col rounded-2xl surface-card p-5 transition hover:border-themed hover:shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
       >
         <div className="flex items-center gap-3">
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-gray-100 text-sm font-medium text-gray-500 ring-1 ring-gray-200">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl surface-secondary text-sm font-medium text-themed-muted ring-1 ring-[var(--glass-border)]">
             {creator.avatarUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
@@ -54,11 +54,11 @@ export function CreatorCard({ creator, saved, onToggleSave }: CreatorCardProps) 
             )}
           </div>
           <div className="min-w-0 flex-1">
-            <h3 className="truncate font-display text-lg text-gray-900">
+            <h3 className="truncate text-lg font-semibold text-themed">
               {creator.displayName}
             </h3>
             {creator.platforms.length > 0 && (
-              <div className="mt-0.5 flex items-center gap-1.5 text-gray-400">
+              <div className="mt-0.5 flex items-center gap-1.5 text-themed-dim">
                 {creator.platforms.map((p) => (
                   <PlatformGlyph key={p} platform={p} className="h-3.5 w-3.5" />
                 ))}
@@ -68,7 +68,7 @@ export function CreatorCard({ creator, saved, onToggleSave }: CreatorCardProps) 
         </div>
 
         {creator.headline && (
-          <p className="mt-3 line-clamp-2 text-sm text-gray-600">
+          <p className="mt-3 line-clamp-2 text-sm text-themed-muted">
             {creator.headline}
           </p>
         )}
@@ -78,7 +78,7 @@ export function CreatorCard({ creator, saved, onToggleSave }: CreatorCardProps) 
             {creator.tags.slice(0, 3).map((tag) => (
               <li
                 key={tag}
-                className="rounded-full border border-gray-200 bg-gray-50 px-2.5 py-0.5 text-xs text-gray-500"
+                className="rounded-full surface-secondary px-2.5 py-0.5 text-xs text-themed-muted"
               >
                 {tag}
               </li>
@@ -86,7 +86,7 @@ export function CreatorCard({ creator, saved, onToggleSave }: CreatorCardProps) 
           </ul>
         )}
 
-        <div className="mt-4 flex items-center gap-5 border-t border-gray-100 pt-4">
+        <div className="mt-4 flex items-center gap-5 border-t border-themed pt-4">
           <Metric label="views" value={creator.totalViews} />
           <Metric label="followers" value={creator.followers} />
           <Metric label="videos" value={creator.videoCount} />
@@ -100,10 +100,10 @@ export function CreatorCard({ creator, saved, onToggleSave }: CreatorCardProps) 
           aria-pressed={!!saved}
           aria-label={saved ? "Remove from shortlist" : "Save to shortlist"}
           title={saved ? "Saved — click to remove" : "Save creator"}
-          className={`absolute right-3 top-3 inline-flex h-8 w-8 items-center justify-center rounded-full border transition focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-400 ${
+          className={`absolute right-3 top-3 inline-flex h-8 w-8 items-center justify-center rounded-full border transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 ${
             saved
-              ? "border-gray-900 bg-gray-900 text-white"
-              : "border-gray-200 bg-white text-gray-500 hover:border-gray-400 hover:text-gray-900"
+              ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-white"
+              : "border-themed surface-card text-themed-muted hover:border-themed hover:text-themed"
           }`}
         >
           {saved ? (
@@ -120,10 +120,10 @@ export function CreatorCard({ creator, saved, onToggleSave }: CreatorCardProps) 
 function Metric({ label, value }: { label: string; value: number }) {
   return (
     <div className="flex flex-col">
-      <span className="font-mono text-base tabular-nums text-gray-900">
+      <span className="font-mono text-base tabular-nums text-themed">
         {fmtCompact(value)}
       </span>
-      <span className="text-[11px] uppercase tracking-wide text-gray-400">
+      <span className="text-[11px] uppercase tracking-wide text-themed-dim">
         {label}
       </span>
     </div>

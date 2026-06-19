@@ -690,7 +690,7 @@ export default function AccountsPage() {
           </button>
           <button
             data-tutorial="connect-tiktok"
-            className="inline-flex items-center px-4 py-2 rounded-xl text-sm font-medium bg-gray-900 hover:bg-black text-white shadow-md shadow-gray-900/25 hover:shadow-lg hover:shadow-black/30 transition-all duration-200"
+            className="inline-flex items-center px-4 py-2 rounded-xl text-sm font-medium bg-tiktok text-white dark:text-black opacity-95 hover:opacity-100 shadow-md shadow-black/25 hover:shadow-lg hover:shadow-black/30 transition-all duration-200"
             onClick={() => startConnect("tiktok")}
           >
             <svg className="mr-2 h-4 w-4 fill-current" viewBox="0 0 448 512" xmlns="http://www.w3.org/2000/svg">
@@ -700,7 +700,7 @@ export default function AccountsPage() {
           </button>
           <button
             data-tutorial="connect-youtube"
-            className="inline-flex items-center px-4 py-2 rounded-xl text-sm font-medium bg-[#FF0000] hover:bg-[#cc0000] text-white shadow-md shadow-red-500/25 hover:shadow-lg hover:shadow-red-500/30 transition-all duration-200"
+            className="inline-flex items-center px-4 py-2 rounded-xl text-sm font-medium bg-[var(--chart-youtube)] text-white opacity-95 hover:opacity-100 shadow-md shadow-black/15 hover:shadow-lg hover:shadow-black/20 transition-all duration-200"
             onClick={() => startConnect("youtube")}
           >
             <YouTubeIcon className="mr-2 h-4 w-4" />
@@ -708,7 +708,7 @@ export default function AccountsPage() {
           </button>
           <button
             data-tutorial="connect-facebook"
-            className="inline-flex items-center px-4 py-2 rounded-xl text-sm font-medium bg-[#1877F2] hover:bg-[#0f5fc4] text-white shadow-md shadow-blue-500/25 hover:shadow-lg hover:shadow-blue-500/30 transition-all duration-200"
+            className="inline-flex items-center px-4 py-2 rounded-xl text-sm font-medium bg-[var(--chart-facebook)] text-white opacity-95 hover:opacity-100 shadow-md shadow-black/15 hover:shadow-lg hover:shadow-black/20 transition-all duration-200"
             onClick={() => startConnect("facebook")}
           >
             <FacebookIcon className="mr-2 h-4 w-4" />
@@ -754,11 +754,11 @@ export default function AccountsPage() {
                     const platform = account.platform.toUpperCase();
                     const tone =
                       platform === "INSTAGRAM"
-                        ? "text-blue-400"
+                        ? "text-instagram"
                         : platform === "YOUTUBE"
-                          ? "text-red-500"
+                          ? "text-[var(--chart-youtube)]"
                           : platform === "FACEBOOK"
-                            ? "text-[#1877F2]"
+                            ? "text-[var(--chart-facebook)]"
                             : "text-themed";
                     return (
                       <div className={`p-3 rounded-xl surface-secondary border border-themed ${tone}`}>

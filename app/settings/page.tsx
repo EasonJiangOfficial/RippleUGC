@@ -353,7 +353,7 @@ export default function SettingsPage() {
                     className="h-16 w-16 rounded-full object-cover border-2 border-themed"
                   />
                 ) : (
-                  <div className="flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-br from-blue-600/30 to-cyan-500/30 border-2 border-themed text-lg font-bold text-themed">
+                  <div className="flex h-16 w-16 items-center justify-center rounded-full bg-blue-600/20 dark:bg-blue-500/20 border-2 border-themed text-lg font-bold text-themed">
                     {(profile?.name ?? profile?.email ?? "U")
                       .split(" ")
                       .map((w) => w[0])
@@ -463,7 +463,7 @@ export default function SettingsPage() {
             className="relative flex h-10 w-20 items-center rounded-full border border-themed bg-blue-600/10 p-1 transition-colors"
           >
             <div
-              className={`flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-blue-600 to-cyan-500 shadow-md transition-transform duration-300 ${
+              className={`flex h-8 w-8 items-center justify-center rounded-full bg-blue-600 dark:bg-blue-500 shadow-md transition-transform duration-300 ${
                 theme === "light" ? "translate-x-0" : "translate-x-10"
               }`}
             >
@@ -480,7 +480,7 @@ export default function SettingsPage() {
       {/* ── Email Notifications ─────────────────────────────── */}
       <GlassCard data-tutorial="settings-email-notifications">
         <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-xl bg-purple-500/10 border border-themed text-purple-500 dark:text-purple-400">
+          <div className="p-2.5 rounded-xl bg-blue-500/10 border border-themed text-blue-500 dark:text-blue-400">
             <Bell className="h-5 w-5" />
           </div>
           <h2 className="text-lg font-semibold text-themed">Email notifications</h2>
@@ -504,7 +504,7 @@ export default function SettingsPage() {
                 handleToggleEmailPref("emailOnPostSuccess", e.target.checked)
               }
               aria-label="Email on post success"
-              className="h-5 w-5 shrink-0 cursor-pointer accent-purple-500 disabled:opacity-50"
+              className="h-5 w-5 shrink-0 cursor-pointer accent-blue-600 disabled:opacity-50"
             />
           </div>
 
@@ -526,7 +526,7 @@ export default function SettingsPage() {
                 handleToggleEmailPref("emailOnPostFailure", e.target.checked)
               }
               aria-label="Email on post failure"
-              className="h-5 w-5 shrink-0 cursor-pointer accent-purple-500 disabled:opacity-50"
+              className="h-5 w-5 shrink-0 cursor-pointer accent-blue-600 disabled:opacity-50"
             />
           </div>
 
@@ -548,7 +548,7 @@ export default function SettingsPage() {
                 handleToggleEmailPref("emailOnPostReminder", e.target.checked)
               }
               aria-label="Email warm-up reminder before a post goes live"
-              className="h-5 w-5 shrink-0 cursor-pointer accent-purple-500 disabled:opacity-50"
+              className="h-5 w-5 shrink-0 cursor-pointer accent-blue-600 disabled:opacity-50"
             />
           </div>
 
@@ -575,7 +575,7 @@ export default function SettingsPage() {
                   handleToggleEmailPref("emailOnCreatorAlerts", e.target.checked)
                 }
                 aria-label="Creator alert emails"
-                className="h-5 w-5 shrink-0 cursor-pointer accent-purple-500 disabled:opacity-50"
+                className="h-5 w-5 shrink-0 cursor-pointer accent-blue-600 disabled:opacity-50"
               />
             </div>
           )}
@@ -597,7 +597,7 @@ export default function SettingsPage() {
                 handleToggleEmailPref("emailOnPerformance", e.target.checked)
               }
               aria-label="Email performance check-ins and milestone celebrations"
-              className="h-5 w-5 shrink-0 cursor-pointer accent-purple-500 disabled:opacity-50"
+              className="h-5 w-5 shrink-0 cursor-pointer accent-blue-600 disabled:opacity-50"
             />
           </div>
         </div>
@@ -699,7 +699,7 @@ export default function SettingsPage() {
       {/* ── Connected Accounts ──────────────────────────────── */}
       <GlassCard>
         <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-xl bg-green-500/10 border border-themed text-green-500 dark:text-green-400">
+          <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-themed text-emerald-600 dark:text-emerald-400">
             <Share2 className="h-5 w-5" />
           </div>
           <h2 className="text-lg font-semibold text-themed">

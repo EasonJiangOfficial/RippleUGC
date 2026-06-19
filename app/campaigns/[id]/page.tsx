@@ -2168,20 +2168,20 @@ export default function CampaignDetailPage() {
               ) : hasCpm ? (
                 <div className="space-y-1.5">
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-sky-600/10 text-sky-400 border border-sky-600/20">
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-600/10 text-blue-400 border border-blue-600/20">
                       {cpmModeVal === "REPLACE"
                         ? "Replaces base pay, creator gets the higher"
                         : "Adds to base pay"}
                     </span>
                     {cpmMinViewsVal !== null && cpmMinViewsVal > 0 && (
-                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-sky-600/10 text-sky-400 border border-sky-600/20">
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-600/10 text-blue-400 border border-blue-600/20">
                         Starts counting after {fmtViews(cpmMinViewsVal)} views
                       </span>
                     )}
                   </div>
                   {cpmRateVal !== null && cpmRateVal > 0 && (
                     <p className="text-sm text-themed-muted">
-                      <span className="text-sky-400 font-medium">${fmt(cpmRateVal)}</span>
+                      <span className="text-blue-400 font-medium">${fmt(cpmRateVal)}</span>
                       {" "}per {fmtViews(cpmViewUnitVal)} views
                       {cpmCapViewsVal && cpmCapViewsVal > 0
                         ? ` up to ${fmtViews(cpmCapViewsVal)} views`
@@ -2191,11 +2191,11 @@ export default function CampaignDetailPage() {
                   {cpmTiersVal.map((tier, i) => (
                     <div key={i} className="flex items-center gap-3 text-sm">
                       <div className="flex items-center gap-1.5 text-themed-muted">
-                        <Eye className="w-3.5 h-3.5 text-sky-500" />
+                        <Eye className="w-3.5 h-3.5 text-blue-500" />
                         <span>Above {fmtViews(tier.views)} views</span>
                       </div>
                       <span className="text-themed-dim">→</span>
-                      <span className="text-sky-400 font-medium">${fmt(tier.ratePerUnit)} / {fmtViews(cpmViewUnitVal)}</span>
+                      <span className="text-blue-400 font-medium">${fmt(tier.ratePerUnit)} / {fmtViews(cpmViewUnitVal)}</span>
                     </div>
                   ))}
                 </div>
@@ -2350,14 +2350,14 @@ export default function CampaignDetailPage() {
                 {tierSummary.cpmTotal > 0 && (
                   <div className="flex justify-between items-center text-sm">
                     <div className="flex items-center gap-2 text-themed-muted">
-                      <span className="text-xs px-2 py-0.5 rounded-md bg-sky-500/10 border border-sky-500/20 text-sky-400 font-medium">CPM</span>
+                      <span className="text-xs px-2 py-0.5 rounded-md bg-blue-500/10 border border-blue-500/20 text-blue-400 font-medium">CPM</span>
                       <span>
                         {cpmRateVal !== null && cpmRateVal > 0
                           ? `$${fmt(cpmRateVal)} / ${fmtViews(cpmViewUnitVal)} views`
                           : "tiered rate"}
                       </span>
                     </div>
-                    <span className="text-sky-400 font-medium">${fmt(tierSummary.cpmTotal)}</span>
+                    <span className="text-blue-400 font-medium">${fmt(tierSummary.cpmTotal)}</span>
                   </div>
                 )}
               </div>
@@ -2404,12 +2404,12 @@ export default function CampaignDetailPage() {
           </span>
         </div>
       )}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4" data-tutorial="campaign-accounts">
+      <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-4 gap-4" data-tutorial="campaign-accounts">
         {/* Instagram */}
         <GlassCard className="p-5">
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div className="flex items-center gap-3">
-              <div className="p-2 rounded-xl bg-gradient-to-br from-blue-600/20 to-blue-500/20 border border-themed">
+              <div className="p-2 rounded-xl bg-[var(--color-primary)]/10 border border-themed">
                 <Instagram className="w-5 h-5 text-blue-400" />
               </div>
               <h3 className="font-semibold text-themed">Instagram</h3>
@@ -2470,7 +2470,7 @@ export default function CampaignDetailPage() {
 
         {/* TikTok */}
         <GlassCard className="p-5">
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div className="flex items-center gap-3">
               <div className="p-2 rounded-xl bg-black/40 dark:bg-black/40 border border-themed">
                 <TikTokIcon className="w-5 h-5 text-white" />
@@ -2536,14 +2536,14 @@ export default function CampaignDetailPage() {
         {/* YouTube — no Auto Warmup (YouTube uses an API-only flow, no
             browser bot, so warmup never applies). */}
         <GlassCard className="p-5">
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div className="flex items-center gap-3">
-              <div className="p-2 rounded-xl bg-red-600/15 border border-themed">
-                <Youtube className="w-5 h-5 text-red-500" />
+              <div className="p-2 rounded-xl bg-[var(--chart-youtube)]/15 border border-themed">
+                <Youtube className="w-5 h-5 text-[var(--chart-youtube)]" />
               </div>
               <h3 className="font-semibold text-themed">YouTube</h3>
             </div>
-            <button onClick={() => startConnect("youtube")} className="flex items-center gap-1.5 text-xs text-red-400 hover:text-red-300 transition-colors border border-red-500/20 hover:border-red-500/40 rounded-lg px-2.5 py-1.5">
+            <button onClick={() => startConnect("youtube")} className="flex items-center gap-1.5 text-xs text-[var(--chart-youtube)] hover:opacity-80 transition-opacity border border-[var(--chart-youtube)]/20 hover:border-[var(--chart-youtube)]/40 rounded-lg px-2.5 py-1.5">
               <Plus className="w-3.5 h-3.5" />
               Connect
             </button>
@@ -2552,7 +2552,7 @@ export default function CampaignDetailPage() {
           {youtubeAccounts.length === 0 && connectingPlatform !== "YOUTUBE" ? (
             <div className="py-5 text-center border border-dashed border-themed rounded-xl">
               <p className="text-sm text-themed-dim">No YouTube accounts linked</p>
-              <button onClick={() => startConnect("youtube")} className="mt-2 text-xs text-red-400 hover:text-red-300 transition-colors">Connect YouTube →</button>
+              <button onClick={() => startConnect("youtube")} className="mt-2 text-xs text-[var(--chart-youtube)] hover:opacity-80 transition-opacity">Connect YouTube →</button>
             </div>
           ) : (
             <div className="space-y-2">
@@ -2596,10 +2596,10 @@ export default function CampaignDetailPage() {
         {/* Facebook — PFM-managed like Instagram (token lifecycle handled by
             Post-for-Me; no Auto Warmup, same as YouTube). */}
         <GlassCard className="p-5">
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div className="flex items-center gap-3">
-              <div className="p-2 rounded-xl bg-blue-600/15 border border-themed">
-                <FacebookIcon className="w-5 h-5 text-[#1877F2]" />
+              <div className="p-2 rounded-xl bg-[var(--chart-facebook)]/15 border border-themed">
+                <FacebookIcon className="w-5 h-5 text-[var(--chart-facebook)]" />
               </div>
               <h3 className="font-semibold text-themed">Facebook</h3>
             </div>

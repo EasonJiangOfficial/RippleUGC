@@ -80,12 +80,12 @@ export function AccountHandle({ account }: { account: LeaderboardAccount }) {
   const cls = "h-3 w-3 shrink-0";
   const tint =
     account.platform === "TIKTOK"
-      ? "text-cyan-600 dark:text-cyan-400"
+      ? "text-[var(--color-tiktok-accent)]"
       : account.platform === "INSTAGRAM"
-        ? "text-pink-600 dark:text-pink-400"
+        ? "text-instagram"
         : account.platform === "FACEBOOK"
           ? "text-[var(--chart-facebook)]"
-          : "text-red-600 dark:text-red-400";
+          : "text-[var(--chart-youtube)]";
   const Icon =
     account.platform === "TIKTOK"
       ? TikTokIcon

@@ -326,13 +326,13 @@ function PlatformChips({
   return (
     <div className="mt-3 flex flex-wrap items-center gap-1.5">
       <span className={chipCls} aria-label={`Instagram ${format(split.INSTAGRAM)}`}>
-        <InstagramIcon
-          className={`${iconCls} text-pink-600 dark:text-pink-400`}
-        />
+        <InstagramIcon className={`${iconCls} text-instagram`} />
         {format(split.INSTAGRAM)}
       </span>
       <span className={chipCls} aria-label={`TikTok ${format(split.TIKTOK)}`}>
-        <TikTokIcon className={`${iconCls} text-cyan-600 dark:text-cyan-400`} />
+        <TikTokIcon
+          className={`${iconCls} text-[var(--color-tiktok-accent)]`}
+        />
         {format(split.TIKTOK)}
       </span>
       <span className={chipCls} aria-label={`YouTube ${format(split.YOUTUBE)}`}>

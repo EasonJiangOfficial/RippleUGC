@@ -78,8 +78,8 @@ export default function PricingPage() {
       label: "Ripple Max",
       badge: "Power Creator",
       badgeIcon: Rocket,
-      accent: "text-violet-500",
-      btn: "bg-violet-600 hover:bg-violet-500",
+      accent: "text-blue-500",
+      btn: "bg-blue-600 hover:bg-blue-500",
       highlighted: false,
     },
   ];
@@ -153,13 +153,13 @@ export default function PricingPage() {
                 key={c.tier}
                 glowColor={c.highlighted ? "primary" : undefined}
                 className={`p-7 relative flex flex-col ${
-                  c.highlighted ? "border-blue-500/30" : "border-violet-500/30"
+                  c.highlighted ? "border-blue-500/30" : "border-blue-500/20"
                 }`}
               >
                 <div className="absolute -top-3.5 left-1/2 -translate-x-1/2">
                   <span
                     className={`inline-flex items-center gap-1.5 text-xs font-bold px-4 py-1.5 rounded-full text-white whitespace-nowrap ${
-                      c.highlighted ? "bg-blue-600" : "bg-violet-600"
+                      c.highlighted ? "bg-blue-600" : "bg-blue-500"
                     }`}
                   >
                     <BadgeIcon className="w-3 h-3" />
