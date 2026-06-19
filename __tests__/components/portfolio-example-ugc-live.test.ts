@@ -11,9 +11,10 @@
  *    rendered — hoisted/bundled scripts would load on every page).
  *  - Fail-soft hydration: swap only with ≥1 tile (`next.length > 0`), baked
  *    snapshot stays on fetch failure, per-image fallback to the baked copy.
- *  - The live grid repeats the strict-col + per-tile cap recipe (no
- *    auto-fit, no 1fr-bounded minmax, max-w-[220px] mx-auto tiles) and
- *    never replaces manual tiles (hydration region only wraps live tiles).
+ *  - The live strip repeats the manual recipe: a centered flex row
+ *    (`display: flex` + `width: max-content` + `margin-inline: auto`) of
+ *    fixed-width `w-[150px] sm:w-[200px] shrink-0` tiles — and never replaces
+ *    manual tiles (the hydration region only wraps live tiles).
  *  - Live thumbnails must be https — no javascript:/data: src injection.
  *  - index.astro composes live items first with liveId + passes
  *    liveEndpoint, and feeds LIVE_EXAMPLE assets into deriveBrandBreakdown.
@@ -55,26 +56,29 @@ describe("ExampleUGC.astro — live mode gating (byte-identity for manual)", () 
   });
 });
 
-describe("ExampleUGC.astro — live grid repeats the strict-cap recipe", () => {
-  it("live grid uses strict columns keyed on items.length", () => {
-    // The liveGridStyle string must reuse the exact strict-col recipe.
-    const liveStyle = code.match(/const liveGridStyle[\s\S]*?\.join/);
+describe("ExampleUGC.astro — live strip repeats the flex-strip recipe", () => {
+  it("live strip is a centered flex row (max-content + margin-inline auto), not a grid", () => {
+    // The liveRowStyle string must mirror the manual rowStyle: a flex strip,
+    // never a grid / auto-fit / justify-content recipe.
+    const liveStyle = code.match(/const liveRowStyle\s*=\s*["'][\s\S]*?["']/);
     expect(liveStyle).not.toBeNull();
     if (liveStyle) {
-      expect(liveStyle[0]).toContain('repeat(2, 1fr)');
-      expect(liveStyle[0]).toContain('repeat(3, 1fr)');
-      expect(liveStyle[0]).toContain("items.length <= 2");
+      expect(liveStyle[0]).toContain("display: flex");
+      expect(liveStyle[0]).toContain("width: max-content");
+      expect(liveStyle[0]).toContain("margin-inline: auto");
+      expect(liveStyle[0]).not.toContain("grid");
       expect(liveStyle[0]).not.toContain("auto-fit");
       expect(liveStyle[0]).not.toContain("justify-content");
     }
   });
 
-  it("every live <figure> tile carries the max-w-[220px] mx-auto hard cap", () => {
+  it("every live <figure> tile is a fixed-width, non-shrinking strip tile (w-[150px] → sm:w-[200px], shrink-0)", () => {
     const figures = code.match(/<figure\b[\s\S]*?>/g) ?? [];
     expect(figures.length).toBeGreaterThan(0);
     for (const opening of figures) {
-      expect(opening).toContain("max-w-[220px]");
-      expect(opening).toContain("mx-auto");
+      expect(opening).toContain("w-[150px]");
+      expect(opening).toContain("sm:w-[200px]");
+      expect(opening).toContain("shrink-0");
     }
   });
 
@@ -95,8 +99,10 @@ describe("ExampleUGC.astro — fail-soft hydration contract", () => {
   });
 
   it("keeps the baked snapshot on fetch failure (catch is a no-op)", () => {
-    expect(source).toMatch(/\.catch\(\(\) => \{/);
-    expect(source).toContain("baked build-time snapshot stays");
+    // The empty catch IS the fail-soft contract: on any network/shape failure
+    // nothing is swapped, so the server-rendered baked tiles stay in place.
+    expect(source).toContain(".catch(() => {})");
+    expect(source).toMatch(/baked snapshot in place/i);
   });
 
   it("falls back per-image to the baked copy when a CDN thumbnail 404s", () => {

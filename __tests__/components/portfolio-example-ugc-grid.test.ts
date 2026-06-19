@@ -1,37 +1,36 @@
 /**
  * Component contract test for portfolio-scaffold/src/components/ExampleUGC.astro.
  *
- * History (two rounds of bugs this file pins fixes for):
+ * History (the recipes this file's NEGATIVE assertions still guard against):
  *
- *   1. Original `items.length >= 4` branch flipped between a CAPPED grid
+ *   1. An `items.length >= 4` branch once flipped between a CAPPED grid
  *      (`minmax(min(100%, 240px), 320px)`) and a STRETCH grid
  *      (`minmax(min(100%, 240px), 1fr)`). The `1fr` upper bound blew each
- *      tile up to viewport width on a 375px iPhone-SE viewport when N >= 4.
- *      The first fix collapsed the branch and ALWAYS used the capped
- *      auto-fit recipe (`repeat(auto-fit, minmax(min(100%, 240px), 320px))`)
- *      with `justify-content: center` so unused horizontal space lived in
- *      gutters, not inside tiles.
+ *      tile up to viewport width on a 375px iPhone-SE viewport.
+ *   2. An "always-capped" auto-fit recipe (`repeat(auto-fit, minmax(...))`
+ *      + `justify-content: center`) still produced too-big tiles on narrower
+ *      desktop viewports (1-2 huge cols at 500-600px). User-confirmed.
+ *   3. A strict-column grid (`repeat(2|3, 1fr)` + per-tile `max-w-[220px]`
+ *      `mx-auto`) followed — but a 1fr cell still let a screenshot's caption
+ *      wrap awkwardly and the layout never matched the 9:16 reel shape.
  *
- *   2. The "always-capped" auto-fit recipe LOOKED safe but produced too-big
- *      tiles on narrower desktop viewports. At a 900px tablet width, auto-
- *      fit fit exactly 3 tracks of 300px each (each track at its 240-320px
- *      upper bound). At a 500-600px window, 1-2 cols of 240-320px were
- *      HUGE. User-confirmed via screenshot.
- *
- * The CURRENT contract — the strict-cap pattern adopted from About.astro:
- *   - HARD column count via inline CSSProperties (no auto-fit):
- *       * 1-2 items  → `repeat(2, 1fr)`
- *       * 3+ items   → `repeat(3, 1fr)`
- *   - Per-tile HARD cap on each <Reveal.Item>: `max-w-[220px]` + `mx-auto`
- *     so the 1fr cell width is irrelevant — the thumb stays compact and
- *     centered. About uses 200px (lifestyle photos); ExampleUGC uses 220px
- *     (screenshot thumbs need slightly more pixel real estate to keep text
- *     readable).
- *   - NO `justify-content: center` (with strict cols + per-tile mx-auto,
- *     centering is per-cell, not section-wide).
+ * The CURRENT contract — a centered, horizontally-scrolling FLEX STRIP (the
+ * same shape as the live mode below):
+ *   - The strip is an inline-styled flex row: `display: flex` + `gap: 1rem`
+ *     + `width: max-content` + `margin-inline: auto`, inside an
+ *     `overflow-x-auto` parent. `max-content` makes the strip exactly as wide
+ *     as its tiles so `margin-inline: auto` centers it when they fit and the
+ *     parent scrolls them when they don't.
+ *   - Each tile is a FIXED-WIDTH column: `w-[150px]` (mobile) → `sm:w-[200px]`
+ *     (desktop), `shrink-0` so it never squishes. No `max-w` cap needed — the
+ *     width is the cap.
+ *   - The media box is a `aspect-[9/16]` reel-shaped frame with `object-cover`.
+ *   - NO grid, NO auto-fit, NO `1fr` minmax upper bound, NO
+ *     `justify-content: center` — those are the historically-buggy recipes the
+ *     negative assertions below pin out.
  *
  * These grep-style assertions pin the contract so a future refactor can't
- * silently regress to auto-fit / `1fr` upper bounds / removed per-tile cap.
+ * silently regress to a grid / auto-fit / `1fr` upper bounds.
  */
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "fs";
@@ -92,10 +91,10 @@ describe("Reveal.Group — forwards style prop to rendered element", () => {
   });
 });
 
-describe("ExampleUGC.astro — STRICT-column grid (no auto-fit) + per-tile cap", () => {
+describe("ExampleUGC.astro — centered flex strip + fixed-width tiles", () => {
   it("passes an inline style prop to Reveal.Group (not just Tailwind classes)", () => {
     // Mirrors About.astro's contract: the inline style is the strongest
-    // guarantee the grid recipe survives Tailwind JIT pruning and
+    // guarantee the strip recipe survives Tailwind JIT pruning and
     // React-island class-name forwarding edge cases.
     const groupOpening = source.match(/<Reveal\.Group\b[\s\S]*?>/);
     expect(groupOpening, "Reveal.Group opening tag not found").not.toBeNull();
@@ -104,17 +103,19 @@ describe("ExampleUGC.astro — STRICT-column grid (no auto-fit) + per-tile cap",
     }
   });
 
-  it("declares display: grid in the style object", () => {
-    expect(code).toMatch(/display:\s*["']grid["']/);
+  it("declares display: flex in the style object (a strip, not a grid)", () => {
+    expect(code).toMatch(/display:\s*["']flex["']/);
+    // The old grid recipe must be gone from live code.
+    expect(code).not.toMatch(/display:\s*["']grid["']/);
   });
 
-  it("uses a STRICT column count (no auto-fit) — 2 cols for ≤2 items, 3 cols otherwise", () => {
-    // The strict-cap pattern adopted from About.astro. Per-cell centering
-    // via mx-auto on each Reveal.Item; no auto-fit guessing.
-    expect(code).toMatch(/repeat\(\s*3\s*,\s*1fr\s*\)/);
-    expect(code).toMatch(/repeat\(\s*2\s*,\s*1fr\s*\)/);
-    // Belt + braces: the 1-2 item branch must depend on items.length.
-    expect(code).toMatch(/items\.length\s*<=\s*2/);
+  it("centers the strip with width: max-content + margin-inline: auto", () => {
+    // `max-content` sizes the strip to its tiles so `margin-inline: auto`
+    // centers it when they fit; the `overflow-x-auto` parent scrolls them
+    // when they don't. No column count — the strip grows with item count.
+    expect(code).toMatch(/width:\s*["']max-content["']/);
+    expect(code).toMatch(/marginInline:\s*["']auto["']/);
+    expect(code).toMatch(/gap:\s*["']1rem["']/);
   });
 
   it("does NOT use auto-fit anywhere in live code", () => {
@@ -147,12 +148,10 @@ describe("ExampleUGC.astro — STRICT-column grid (no auto-fit) + per-tile cap",
     expect(code).not.toMatch(/justify-content\s*:/);
   });
 
-  it("caps every Reveal.Item at max-w-[220px] with mx-auto so no tile can sprawl", () => {
-    // HARD per-tile cap. Even on a 1500px desktop viewport with each 1fr
-    // cell ~400-500px wide, the tile stays a 220px thumb (centered in its
-    // cell via mx-auto). 220px is slightly larger than About's 200px to
-    // reflect that these are screenshot thumbs with readable text, not
-    // lifestyle photography.
+  it("sizes every Reveal.Item as a fixed-width, non-shrinking tile (w-[150px] → sm:w-[200px], shrink-0)", () => {
+    // The tile width IS the cap — a fixed 150px (mobile) / 200px (desktop)
+    // column that `shrink-0` keeps from squishing inside the flex strip. No
+    // `max-w` cap is needed because the tile can't grow past its set width.
     //
     // Use the comment-stripped `code` (not raw `source`) so a doc-comment
     // mention like `<Reveal.Item>` doesn't get picked up by the opening-
@@ -160,8 +159,9 @@ describe("ExampleUGC.astro — STRICT-column grid (no auto-fit) + per-tile cap",
     const itemOpenings = code.match(/<Reveal\.Item\b[\s\S]*?>/g) ?? [];
     expect(itemOpenings.length).toBeGreaterThan(0);
     for (const opening of itemOpenings) {
-      expect(opening).toContain("max-w-[220px]");
-      expect(opening).toContain("mx-auto");
+      expect(opening).toContain("w-[150px]");
+      expect(opening).toContain("sm:w-[200px]");
+      expect(opening).toContain("shrink-0");
     }
   });
 
@@ -178,10 +178,12 @@ describe("ExampleUGC.astro — STRICT-column grid (no auto-fit) + per-tile cap",
     }
   });
 
-  it("preserves aspect-[4/5] portrait shape on the image wrapper", () => {
-    // Viral screenshots are portrait by shape; the per-tile aspect ratio
-    // ensures a screenshot with extreme proportions can't shove neighbours
-    // off-screen.
-    expect(code).toMatch(/aspect-\[4\/5\]/);
+  it("frames each tile's media as a 9:16 reel shape (aspect-[9/16], object-cover)", () => {
+    // UGC is shot vertical; a fixed `aspect-[9/16]` reel frame with
+    // `object-cover` keeps every tile uniform regardless of the source
+    // screenshot's proportions, so one odd image can't shove neighbours.
+    expect(code).toMatch(/aspect-\[9\/16\]/);
+    expect(code).not.toMatch(/aspect-\[4\/5\]/);
+    expect(code).toContain("object-cover");
   });
 });
