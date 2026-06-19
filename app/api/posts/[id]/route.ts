@@ -1364,10 +1364,57 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       return NextResponse.json({ error: "One or more accounts not found" }, { status: 400 });
     }
 
-    // TikTok compliance — every TIKTOK accountId needs settings.
+    // TikTok compliance — every TIKTOK accountId needs settings. An
+    // accounts-only PATCH (e.g. opening a scheduled post and toggling a YouTube
+    // target ON) resends the existing TikTok accountId in postToAccountIds but
+    // NOT its settings, so fall back to the settings already saved on the
+    // target. Without this, the check below wrongly errors ("requires privacy +
+    // interaction settings") and the delete+recreate would wipe the saved
+    // settings. Mirrors the IG-trial carry-over further down.
+    type TikTokTargetSettings = NonNullable<typeof tiktokSettings>[string];
     const tiktokSettingsMap = tiktokSettings ?? {};
+    const existingTikTokByAccount = new Map(
+      (
+        await prisma.postTarget.findMany({
+          where: { scheduledPostId: id, connectedAccount: { platform: "TIKTOK" } },
+          select: {
+            connectedAccountId: true,
+            tiktokPrivacyLevel: true,
+            tiktokAllowComment: true,
+            tiktokAllowDuet: true,
+            tiktokAllowStitch: true,
+            tiktokIsBrandOrganic: true,
+            tiktokIsBrandedContent: true,
+          },
+        })
+      )
+        // Only rows that actually carry settings (privacyLevel set) count as a
+        // valid prior — a settings-less target can't satisfy the requirement.
+        .filter((t) => t.tiktokPrivacyLevel)
+        .map((t): [string, TikTokTargetSettings] => [
+          t.connectedAccountId,
+          {
+            privacyLevel:
+              t.tiktokPrivacyLevel as TikTokTargetSettings["privacyLevel"],
+            allowComment: t.tiktokAllowComment,
+            allowDuet: t.tiktokAllowDuet,
+            allowStitch: t.tiktokAllowStitch,
+            isBrandOrganic: t.tiktokIsBrandOrganic,
+            isBrandedContent: t.tiktokIsBrandedContent,
+            // Disclosure isn't a stored column — it's on iff a brand flag is.
+            disclosureEnabled:
+              t.tiktokIsBrandOrganic || t.tiktokIsBrandedContent,
+          },
+        ]),
+    );
+    // Body settings win (the user touched the TikTok section); else carry over
+    // the saved ones (the user only changed something else, e.g. YouTube).
+    const effectiveTikTok = (
+      accountId: string,
+    ): TikTokTargetSettings | undefined =>
+      tiktokSettingsMap[accountId] ?? existingTikTokByAccount.get(accountId);
     for (const a of ownedAccounts.filter((x) => x.platform === "TIKTOK")) {
-      const s = tiktokSettingsMap[a.id];
+      const s = effectiveTikTok(a.id);
       if (!s) {
         return NextResponse.json(
           {
@@ -1461,7 +1508,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
 
     const targetRows = ownedAccounts.map((account) => {
       const tiktok =
-        account.platform === "TIKTOK" ? tiktokSettingsMap[account.id] : null;
+        account.platform === "TIKTOK" ? effectiveTikTok(account.id) : null;
       const youtube =
         account.platform === "YOUTUBE" ? youtubeSettingsMap[account.id] : null;
       // Instagram Trial Reels — read for INSTAGRAM accounts only so a

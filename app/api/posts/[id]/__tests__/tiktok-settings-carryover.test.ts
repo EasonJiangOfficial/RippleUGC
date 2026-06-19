@@ -1,0 +1,167 @@
+/**
+ * Regression test for PATCH /api/posts/[id] — TikTok settings carry-over.
+ *
+ * Bug: opening a scheduled post that already has a TikTok target and toggling
+ * another platform on (e.g. enabling YouTube) resends the TikTok accountId in
+ * `postToAccountIds` but NOT its `tiktokSettings`. The target-rebuild validated
+ * settings from the request body only, so it wrongly 400'd with "requires
+ * privacy + interaction settings" and the delete+recreate would have wiped the
+ * saved settings.
+ *
+ * These tests drive the real PATCH handler (heavy deps mocked) and assert that
+ * the settings already saved on the TikTok target are carried over when the
+ * body omits them — and that the recreated rows keep those settings.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+const { requireSessionMock, prismaMock, createManyMock } = vi.hoisted(() => ({
+  requireSessionMock: vi.fn(),
+  createManyMock: vi.fn(),
+  prismaMock: {
+    scheduledPost: { findFirst: vi.fn(), update: vi.fn() },
+    campaign: { findFirst: vi.fn(), findUnique: vi.fn() },
+    connectedAccount: { findMany: vi.fn() },
+    postTarget: { findMany: vi.fn() },
+    $transaction: vi.fn(),
+  },
+}));
+
+vi.mock("@/lib/session", () => ({ requireSession: requireSessionMock }));
+vi.mock("@/lib/community", () => ({ resolveActingUserId: vi.fn() }));
+vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
+vi.mock("@/lib/queue", () => ({
+  postQueue: { add: vi.fn(), remove: vi.fn() },
+  engagementQueue: { add: vi.fn() },
+  cancelWarmupJobs: vi.fn(),
+  cancelPostReminderJob: vi.fn(),
+  enqueuePostReminder: vi.fn(),
+}));
+vi.mock("@/lib/redis-pubsub", () => ({ publishPostEvent: vi.fn() }));
+vi.mock("@/lib/storage", () => ({
+  createSignedDownloadUrl: vi.fn(),
+  deleteStorageObject: vi.fn(),
+  getPublicUrl: vi.fn(),
+}));
+vi.mock("@/lib/plan", () => ({ canCreatePost: vi.fn() }));
+
+import { PATCH } from "@/app/api/posts/[id]/route";
+
+const USER_ID = "user-1";
+const POST_ID = "post-1";
+const TT_ID = "acct-tiktok";
+const YT_ID = "acct-youtube";
+
+function makeReq(body: unknown): NextRequest {
+  return new NextRequest(`http://localhost/api/posts/${POST_ID}`, {
+    method: "PATCH",
+    body: JSON.stringify(body),
+    headers: { "Content-Type": "application/json" },
+  });
+}
+const params = Promise.resolve({ id: POST_ID });
+
+/** A TikTok target row already carrying valid, saved settings. */
+const SAVED_TIKTOK_TARGET = {
+  connectedAccountId: TT_ID,
+  tiktokPrivacyLevel: "PUBLIC_TO_EVERYONE",
+  tiktokAllowComment: true,
+  tiktokAllowDuet: false,
+  tiktokAllowStitch: true,
+  tiktokIsBrandOrganic: false,
+  tiktokIsBrandedContent: false,
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  requireSessionMock.mockResolvedValue({ userId: USER_ID, error: null });
+
+  prismaMock.scheduledPost.findFirst.mockResolvedValue({
+    id: POST_ID,
+    userId: USER_ID,
+    status: "SCHEDULED",
+    description: "a real post",
+    videoId: "vid-1",
+    campaignId: null,
+  });
+  prismaMock.scheduledPost.update.mockResolvedValue({
+    id: POST_ID,
+    userId: USER_ID,
+    status: "SCHEDULED",
+    campaignId: null,
+  });
+
+  // Both accounts are owned by the user.
+  prismaMock.connectedAccount.findMany.mockResolvedValue([
+    { id: TT_ID, platform: "TIKTOK", username: "writingwitheason" },
+    { id: YT_ID, platform: "YOUTUBE", username: "writingwitheason" },
+  ]);
+
+  // The route queries postTarget.findMany twice: once for the TikTok carry-over
+  // (platform TIKTOK) and once for the IG-trial carry-over (platform INSTAGRAM).
+  prismaMock.postTarget.findMany.mockImplementation(
+    async ({ where }: { where: { connectedAccount?: { platform?: string } } }) => {
+      const platform = where?.connectedAccount?.platform;
+      if (platform === "TIKTOK") return [SAVED_TIKTOK_TARGET];
+      return []; // INSTAGRAM (or anything else)
+    },
+  );
+
+  // Run the transaction body against a tx whose createMany we can inspect.
+  prismaMock.$transaction.mockImplementation(
+    async (fn: (tx: unknown) => Promise<unknown>) =>
+      fn({ postTarget: { deleteMany: vi.fn(), createMany: createManyMock } }),
+  );
+});
+
+describe("PATCH /api/posts/[id] — TikTok settings carry-over on an accounts-only edit", () => {
+  it("does NOT 400 when enabling YouTube without re-sending the TikTok settings", async () => {
+    const res = await PATCH(
+      makeReq({ postToAccountIds: [TT_ID, YT_ID] }), // no tiktokSettings
+      { params },
+    );
+    expect(res.status).toBe(200);
+  });
+
+  it("recreates the TikTok target with the previously-saved settings", async () => {
+    await PATCH(makeReq({ postToAccountIds: [TT_ID, YT_ID] }), { params });
+
+    expect(createManyMock).toHaveBeenCalledTimes(1);
+    const rows = createManyMock.mock.calls[0][0].data as Array<{
+      connectedAccountId: string;
+      tiktokPrivacyLevel?: string;
+      tiktokAllowComment?: boolean;
+      tiktokAllowStitch?: boolean;
+    }>;
+    const ttRow = rows.find((r) => r.connectedAccountId === TT_ID);
+    expect(ttRow?.tiktokPrivacyLevel).toBe("PUBLIC_TO_EVERYONE");
+    expect(ttRow?.tiktokAllowComment).toBe(true);
+    expect(ttRow?.tiktokAllowStitch).toBe(true);
+  });
+
+  it("body settings still win when the TikTok section IS edited", async () => {
+    await PATCH(
+      makeReq({
+        postToAccountIds: [TT_ID, YT_ID],
+        tiktokSettings: {
+          [TT_ID]: {
+            privacyLevel: "SELF_ONLY",
+            allowComment: false,
+            allowDuet: false,
+            allowStitch: false,
+            disclosureEnabled: false,
+            isBrandOrganic: false,
+            isBrandedContent: false,
+          },
+        },
+      }),
+      { params },
+    );
+    const rows = createManyMock.mock.calls[0][0].data as Array<{
+      connectedAccountId: string;
+      tiktokPrivacyLevel?: string;
+    }>;
+    const ttRow = rows.find((r) => r.connectedAccountId === TT_ID);
+    expect(ttRow?.tiktokPrivacyLevel).toBe("SELF_ONLY");
+  });
+});
