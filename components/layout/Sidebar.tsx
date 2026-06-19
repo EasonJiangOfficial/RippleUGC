@@ -479,10 +479,14 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
                         />
                         {/* Blue left-edge indicator — slides between items on
                             click via the shared layoutId. Sits at the sidebar's
-                            inner edge (nav has px-4, so -left-4 reaches it). */}
+                            inner edge (nav has px-4, so -left-4 reaches it).
+                            Centered via symmetric inset-y (NOT translate-y): a
+                            framer-motion layoutId element gets its transform
+                            overwritten by the layout animation, so a CSS
+                            -translate-y-1/2 was being dropped → misaligned bar. */}
                         <motion.div
                           layoutId="sidebar-active-bar"
-                          className="absolute -left-4 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-blue-600"
+                          className="absolute -left-4 inset-y-1.5 w-[3px] rounded-r-full bg-blue-600"
                           transition={{ type: "spring", stiffness: 350, damping: 30 }}
                         />
                       </>
