@@ -34,8 +34,8 @@ const PLATFORMS: MarketplacePlatform[] = [
   "FACEBOOK",
 ];
 const SORTS: { value: MarketplaceSort; label: string }[] = [
-  { value: "newest", label: "Newest" },
   { value: "views", label: "Most views" },
+  { value: "newest", label: "Newest" },
   { value: "followers", label: "Most followers" },
   { value: "videos", label: "Most videos" },
 ];
@@ -60,7 +60,9 @@ function buildQuery(p: {
 }): string {
   const sp = new URLSearchParams();
   if (p.q.trim()) sp.set("q", p.q.trim());
-  if (p.sort !== "newest") sp.set("sort", p.sort);
+  // "views" is the default sort — omit it from the URL (added only when the
+  // user picks a non-default sort), so the canonical /marketplace URL is clean.
+  if (p.sort !== "views") sp.set("sort", p.sort);
   if (p.platform) sp.set("platform", p.platform);
   if (p.page > 1) sp.set("page", String(p.page));
   return sp.toString();
