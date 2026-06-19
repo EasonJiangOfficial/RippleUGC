@@ -1,10 +1,48 @@
 /**
- * DELETE /api/admin/users?id=xxx — delete a creator user (admin only)
+ * Admin user actions (admin only):
+ *  - DELETE /api/admin/users?id=xxx — delete a creator user
+ *  - POST   /api/admin/users { userId, action: "restore-trial" } — undo a
+ *    false-positive anti-trial-recycle drop (restore the MAX trial + re-point
+ *    the user's social fingerprints to them).
  */
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
 import { cancelStripeSubscription } from "@/lib/plan";
+import { restoreTrialAndClearFingerprints } from "@/lib/connected-account/trial-restore";
+
+const restoreTrialSchema = z.object({
+  userId: z.string().min(1),
+  action: z.literal("restore-trial"),
+});
+
+export async function POST(req: NextRequest) {
+  const { error } = await requireAdmin();
+  if (error) return error;
+
+  const body = await req.json().catch(() => null);
+  const parsed = restoreTrialSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "userId and a valid action are required." },
+      { status: 400 },
+    );
+  }
+
+  const exists = await prisma.user.findUnique({
+    where: { id: parsed.data.userId },
+    select: { id: true },
+  });
+  if (!exists) {
+    return NextResponse.json({ error: "User not found." }, { status: 404 });
+  }
+
+  const { fingerprintsRepointed } = await restoreTrialAndClearFingerprints(
+    parsed.data.userId,
+  );
+  return NextResponse.json({ ok: true, fingerprintsRepointed });
+}
 
 export async function DELETE(req: NextRequest) {
   const { error } = await requireAdmin();
