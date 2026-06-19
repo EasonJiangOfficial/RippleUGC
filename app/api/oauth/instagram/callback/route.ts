@@ -20,6 +20,7 @@ import { encrypt } from "@/lib/encrypt";
 import { requireSession } from "@/lib/session";
 import { verifyOAuthNonce } from "@/lib/oauth-state";
 import { popupCloseOrRedirect } from "@/lib/oauth-callback";
+import { findConflictingClaim } from "@/lib/connected-account/claim-guard";
 import { isReviewer } from "@/lib/feature-flags";
 import { syncInstagramPosts } from "@/lib/sync/instagram-sync";
 import { syncProfileForAccount } from "@/lib/instagram/profile";
@@ -273,6 +274,18 @@ async function igCallbackHandler(req: NextRequest): Promise<NextResponse> {
       }))
         ? campaignId
         : null;
+
+    // One-account-per-user: block if this Instagram account is already
+    // connected (live) to a DIFFERENT RippleUGC user — they must disconnect it
+    // there first. Reconnects by the same user pass (check excludes userId).
+    const claimConflict = await findConflictingClaim({
+      platform: "INSTAGRAM",
+      platformUserId: igUserId,
+      userId: userId!,
+    });
+    if (claimConflict) {
+      return redirectFail(req, "account_in_use");
+    }
 
     const account = await prisma.connectedAccount.upsert({
       where: {

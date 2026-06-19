@@ -165,6 +165,10 @@ export default function AccountsPage() {
       toast.error(`YouTube connection failed: ${detail ? decodeURIComponent(detail) : "Unknown error"}`);
     } else if (error === "youtube_no_channel") {
       toast.error("No YouTube channel found for that Google account.");
+    } else if (error === "account_in_use") {
+      toast.error(
+        "That account is already connected to another RippleUGC account. Disconnect it there first, then connect it here.",
+      );
     } else if (success === "instagram") {
       toast.success("Instagram connected successfully!");
     } else if (success === "tiktok") {

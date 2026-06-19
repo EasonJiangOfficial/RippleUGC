@@ -17,6 +17,7 @@ import { popupCloseOrRedirect } from "@/lib/oauth-callback";
 import { isReviewer } from "@/lib/feature-flags";
 import { syncBrandInspirationForCreator } from "@/lib/brand-inspiration";
 import { dedupeConnectedAccounts } from "@/lib/connected-account/dedupe";
+import { findConflictingClaim } from "@/lib/connected-account/claim-guard";
 import { withRouteAlerts } from "@/lib/alerts/wrappers";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 
@@ -182,6 +183,23 @@ async function tiktokCallbackHandler(req: NextRequest) {
       }))
         ? campaignId
         : null;
+
+    // One-account-per-user: block if this TikTok account is already connected
+    // (live) to a DIFFERENT RippleUGC user — they must disconnect it there
+    // first. Reconnects by the same user pass (the check excludes userId).
+    const claimConflict = await findConflictingClaim({
+      platform: "TIKTOK",
+      platformUserId: open_id,
+      userId: userId!,
+    });
+    if (claimConflict) {
+      return popupCloseOrRedirect(
+        req,
+        `${process.env.NEXTAUTH_URL}/accounts?error=account_in_use`,
+        "tiktok",
+        false,
+      );
+    }
 
     await prisma.connectedAccount.upsert({
       where: {

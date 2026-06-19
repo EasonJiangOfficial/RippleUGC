@@ -82,6 +82,10 @@ vi.mock("@/lib/matching/migrate-links", () => ({
 vi.mock("@/lib/brand-inspiration", () => ({
   syncBrandInspirationForCreator: vi.fn().mockResolvedValue(undefined),
 }));
+// Happy path: the account is not already claimed by another RippleUGC user.
+vi.mock("@/lib/connected-account/claim-guard", () => ({
+  findConflictingClaim: vi.fn().mockResolvedValue(null),
+}));
 vi.mock("@/lib/connected-account/dedupe", () => ({
   dedupeConnectedAccounts: vi
     .fn()

@@ -16,6 +16,7 @@ import { migrateLinksAfterReconnect } from "@/lib/matching/migrate-links";
 import { requireDefined } from "@/lib/guards";
 import { verifyOAuthNonce } from "@/lib/oauth-state";
 import { popupCloseOrRedirect } from "@/lib/oauth-callback";
+import { findConflictingClaim } from "@/lib/connected-account/claim-guard";
 import { isReviewer } from "@/lib/feature-flags";
 import { syncBrandInspirationForCreator } from "@/lib/brand-inspiration";
 import { withRouteAlerts } from "@/lib/alerts/wrappers";
@@ -169,6 +170,23 @@ async function youtubeCallbackHandler(req: NextRequest) {
 
     const encryptedAccessToken = encrypt(accessToken);
     const encryptedRefreshToken = refreshToken ? encrypt(refreshToken) : null;
+
+    // One-account-per-user: block if this YouTube channel is already connected
+    // (live) to a DIFFERENT RippleUGC user — they must disconnect it there
+    // first. Reconnects by the same user pass (check excludes userId).
+    const claimConflict = await findConflictingClaim({
+      platform: "YOUTUBE",
+      platformUserId: channelId,
+      userId: userId!,
+    });
+    if (claimConflict) {
+      return popupCloseOrRedirect(
+        req,
+        `${process.env.NEXTAUTH_URL}/accounts?error=account_in_use`,
+        "youtube",
+        false,
+      );
+    }
 
     await prisma.connectedAccount.upsert({
       where: {
