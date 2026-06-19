@@ -58,6 +58,38 @@ export async function generateUniqueMarketplaceSlug(
 }
 
 /**
+ * Resolve a public marketplace `slug` to the creator's User id, applying the
+ * SAME visibility rule the public directory + profile use (role=CREATOR and NOT
+ * marketplaceHidden). Mirrors the resolution order in
+ * `lib/marketplace/profile.ts#resolveCreatorBySlug`:
+ *   1. By `User.marketplaceSlug` — the canonical public identifier.
+ *   2. Fall back to a LISTED `Portfolio.slug` (legacy links), re-guarding the
+ *      owner is still a non-hidden creator.
+ * Returns null when nothing resolves (missing / hidden / not a creator) — the
+ * shortlist treats that as a 404, so a brand can never shortlist a private id.
+ */
+export async function resolveCreatorIdBySlug(
+  slug: string,
+): Promise<string | null> {
+  const user = await prisma.user.findFirst({
+    where: { marketplaceSlug: slug, role: "CREATOR", marketplaceHidden: false },
+    select: { id: true },
+  });
+  if (user) return user.id;
+
+  const portfolio = await prisma.portfolio.findFirst({
+    where: {
+      slug,
+      marketplaceListed: true,
+      status: { not: "DELETED" },
+      user: { is: { role: "CREATOR", marketplaceHidden: false } },
+    },
+    select: { userId: true },
+  });
+  return portfolio?.userId ?? null;
+}
+
+/**
  * Return the creator's marketplace slug, generating + persisting one if missing.
  * Returns null when the user doesn't exist. Handles a unique-violation race by
  * regenerating once.

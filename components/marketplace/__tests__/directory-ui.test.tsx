@@ -57,6 +57,29 @@ describe("CreatorCard", () => {
     render(<CreatorCard creator={card({ avatarUrl: null })} />);
     expect(screen.getByText("JD")).toBeTruthy();
   });
+
+  it("renders no Save toggle when onToggleSave is omitted (SSR shell)", () => {
+    render(<CreatorCard creator={card()} />);
+    expect(screen.queryByRole("button", { name: /shortlist/i })).toBeNull();
+  });
+
+  it("renders a Save toggle that reflects the saved state + fires the handler", () => {
+    const onToggleSave = vi.fn();
+    const { rerender } = render(
+      <CreatorCard creator={card()} saved={false} onToggleSave={onToggleSave} />,
+    );
+    const save = screen.getByRole("button", { name: /save to shortlist/i });
+    expect(save.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(save);
+    // Clicking an unsaved card requests a save (nextSaved=true) for its slug.
+    expect(onToggleSave).toHaveBeenCalledWith("jane", true);
+
+    rerender(
+      <CreatorCard creator={card()} saved onToggleSave={onToggleSave} />,
+    );
+    const remove = screen.getByRole("button", { name: /remove from shortlist/i });
+    expect(remove.getAttribute("aria-pressed")).toBe("true");
+  });
 });
 
 describe("MarketplaceClient", () => {
@@ -70,7 +93,7 @@ describe("MarketplaceClient", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it("hydrates from the initial SSR page without fetching on mount", () => {
+  it("hydrates from the initial SSR page without RE-fetching the directory on mount", () => {
     render(
       <MarketplaceClient
         initial={result()}
@@ -78,7 +101,12 @@ describe("MarketplaceClient", () => {
       />,
     );
     expect(screen.getByText("Jane Doe")).toBeTruthy();
-    expect(fetch).not.toHaveBeenCalled();
+    // The SSR-provided first page is reused — no directory refetch fires on mount.
+    // (A one-off /saved/slugs hydration call IS expected — it seeds the Save toggle.)
+    const calls = (fetch as ReturnType<typeof vi.fn>).mock.calls.map(
+      (c) => c[0] as string,
+    );
+    expect(calls.some((u) => u.includes("/api/marketplace/creators"))).toBe(false);
   });
 
   it("renders the search box, sort select, and platform pills", () => {
@@ -108,6 +136,33 @@ describe("MarketplaceClient", () => {
     ).toBe("false");
   });
 
+  it("renders the All / Saved view tabs", () => {
+    render(
+      <MarketplaceClient
+        initial={result()}
+        initialParams={{ q: "", sort: "newest", platform: null }}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "All creators" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Saved" })).toBeTruthy();
+  });
+
+  it("switching to the Saved tab fetches the shortlist endpoint", async () => {
+    render(
+      <MarketplaceClient
+        initial={result()}
+        initialParams={{ q: "", sort: "newest", platform: null }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Saved" }));
+    await vi.waitFor(() => {
+      const urls = (fetch as ReturnType<typeof vi.fn>).mock.calls.map(
+        (c) => c[0] as string,
+      );
+      expect(urls.some((u) => u === "/api/marketplace/saved")).toBe(true);
+    });
+  });
+
   it("shows the empty state when there are no creators", () => {
     render(
       <MarketplaceClient
@@ -126,9 +181,13 @@ describe("MarketplaceClient", () => {
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: /youtube/i }));
-    // The filter-change effect drives a refetch.
-    await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
-    const calledUrl = (fetch as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
-    expect(calledUrl).toContain("platform=YOUTUBE");
+    // The filter-change effect drives a directory refetch (separate from the
+    // mount-time /saved/slugs hydration call), so assert against the creators URL.
+    await vi.waitFor(() => {
+      const urls = (fetch as ReturnType<typeof vi.fn>).mock.calls.map(
+        (c) => c[0] as string,
+      );
+      expect(urls.some((u) => u.includes("platform=YOUTUBE"))).toBe(true);
+    });
   });
 });

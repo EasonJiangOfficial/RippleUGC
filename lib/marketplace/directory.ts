@@ -256,6 +256,110 @@ function sortCards(
   }
 }
 
+/** A visible creator's identity row — the minimal columns a card is built from. */
+interface CreatorIdentityRow {
+  id: string;
+  name: string | null;
+  image: string | null;
+  marketplaceSlug: string | null;
+  createdAt: Date;
+}
+
+const CREATOR_IDENTITY_SELECT = {
+  id: true,
+  name: true,
+  image: true,
+  marketplaceSlug: true,
+  createdAt: true,
+} as const;
+
+/** A built card keyed back to its source userId + creation time, so callers
+ *  (the directory's sort, the shortlist's ordering) can re-key as they need. */
+export interface BuiltDirectoryCard {
+  userId: string;
+  createdAt: number;
+  card: MarketplaceDirectoryCard;
+}
+
+/**
+ * Build directory cards for an EXPLICIT, already-resolved set of visible creator
+ * identity rows. Shared by the public directory scan and the brand shortlist:
+ * both need the identical card shape (stats + portfolio enrichment + lazy slug),
+ * so the assembly lives here once. PURE of filtering/sorting/pagination — the
+ * caller applies those. Order of the returned cards mirrors `creators`.
+ */
+async function buildCardsForCreators(
+  creators: readonly CreatorIdentityRow[],
+): Promise<BuiltDirectoryCard[]> {
+  const userIds = creators.map((c) => c.id);
+  const [statsByUser, enrichmentByUser] = await Promise.all([
+    aggregateStats(userIds),
+    loadPortfolioEnrichment(userIds),
+  ]);
+
+  const out: BuiltDirectoryCard[] = [];
+  for (const user of creators) {
+    const enrichment = enrichmentByUser.get(user.id) ?? null;
+
+    // Canonical card slug = User.marketplaceSlug, lazily generated + persisted
+    // for any creator still missing one (bounded to the page set). Falls back to
+    // the portfolio slug, then a stable synthetic slug, so a card always has a
+    // key even if generation fails.
+    let slug = user.marketplaceSlug;
+    if (!slug) {
+      slug = await getOrCreateMarketplaceSlug(user.id);
+    }
+    const cardSlug = slug ?? enrichment?.slug ?? `creator-${user.id}`;
+
+    const stats = statsByUser.get(user.id) ?? ZERO_STATS;
+    const displayName = enrichment?.displayName ?? user.name ?? cardSlug;
+
+    out.push({
+      userId: user.id,
+      createdAt: user.createdAt.getTime(),
+      card: {
+        slug: cardSlug,
+        displayName,
+        headline: enrichment?.headline ?? null,
+        avatarUrl: resolveAvatarUrl(user.image ?? null),
+        tags: enrichment?.tags ?? [],
+        totalViews: stats.views,
+        followers: stats.followers,
+        videoCount: stats.videoCount,
+        platforms: [...stats.platforms],
+      },
+    });
+  }
+  return out;
+}
+
+/**
+ * Build the public-safe directory cards for a set of creator USER IDS, returning
+ * them keyed by userId. Re-applies the marketplace visibility rule (role=CREATOR
+ * + not hidden) so a since-hidden / non-creator id silently drops out — the
+ * single chokepoint the brand shortlist relies on to omit creators who have gone
+ * private. Order is NOT guaranteed; the caller re-orders from its own list.
+ */
+export async function buildDirectoryCardsByUserId(
+  userIds: readonly string[],
+): Promise<Map<string, MarketplaceDirectoryCard>> {
+  const out = new Map<string, MarketplaceDirectoryCard>();
+  if (userIds.length === 0) return out;
+
+  const creators = (await prisma.user.findMany({
+    where: {
+      id: { in: [...userIds] },
+      role: "CREATOR",
+      marketplaceHidden: false,
+    },
+    select: CREATOR_IDENTITY_SELECT,
+  })) as unknown as CreatorIdentityRow[];
+
+  const built = await buildCardsForCreators(creators);
+  for (const b of built) out.set(b.userId, b.card);
+  return out;
+}
+
 /**
  * Fetch a filtered, sorted, paginated page of the public creator directory.
  */
@@ -278,21 +382,9 @@ export async function getMarketplaceDirectory(
       role: "CREATOR",
       marketplaceHidden: false,
     },
-    select: {
-      id: true,
-      name: true,
-      image: true,
-      marketplaceSlug: true,
-      createdAt: true,
-    },
+    select: CREATOR_IDENTITY_SELECT,
     take: CREATOR_SCAN_CAP,
-  })) as unknown as {
-    id: string;
-    name: string | null;
-    image: string | null;
-    marketplaceSlug: string | null;
-    createdAt: Date;
-  }[];
+  })) as unknown as CreatorIdentityRow[];
   if (creators.length >= CREATOR_SCAN_CAP) {
     // eslint-disable-next-line no-console
     console.warn(
@@ -300,43 +392,13 @@ export async function getMarketplaceDirectory(
     );
   }
 
-  const userIds = creators.map((c) => c.id);
-  const [statsByUser, enrichmentByUser] = await Promise.all([
-    aggregateStats(userIds),
-    loadPortfolioEnrichment(userIds),
-  ]);
+  const built = await buildCardsForCreators(creators);
 
   const createdAtBySlug = new Map<string, number>();
   let cards: MarketplaceDirectoryCard[] = [];
-  for (const user of creators) {
-    const enrichment = enrichmentByUser.get(user.id) ?? null;
-
-    // Canonical card slug = User.marketplaceSlug, lazily generated + persisted
-    // for any creator still missing one (bounded to the page set). Falls back to
-    // the portfolio slug, then a stable synthetic slug, so a card always has a
-    // key even if generation fails.
-    let slug = user.marketplaceSlug;
-    if (!slug) {
-      slug = await getOrCreateMarketplaceSlug(user.id);
-    }
-    const cardSlug = slug ?? enrichment?.slug ?? `creator-${user.id}`;
-
-    const stats = statsByUser.get(user.id) ?? ZERO_STATS;
-    const displayName =
-      enrichment?.displayName ?? user.name ?? cardSlug;
-
-    createdAtBySlug.set(cardSlug, user.createdAt.getTime());
-    cards.push({
-      slug: cardSlug,
-      displayName,
-      headline: enrichment?.headline ?? null,
-      avatarUrl: resolveAvatarUrl(user.image ?? null),
-      tags: enrichment?.tags ?? [],
-      totalViews: stats.views,
-      followers: stats.followers,
-      videoCount: stats.videoCount,
-      platforms: [...stats.platforms],
-    });
+  for (const b of built) {
+    createdAtBySlug.set(b.card.slug, b.createdAt);
+    cards.push(b.card);
   }
 
   // In-memory filters: tags (portfolio-derived), free-text, platform.
