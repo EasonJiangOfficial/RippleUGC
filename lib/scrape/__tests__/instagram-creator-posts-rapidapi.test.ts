@@ -378,6 +378,61 @@ describe("fetchInstagramCreatorPostsViaRapidApi (looter2)", () => {
     expect(videos).toEqual([]);
   });
 
+  it("rejects a malformed HTTP 200 feed payload instead of treating missing items as a genuine empty account", async () => {
+    process.env.RAPIDAPI_KEY = "test-key";
+    mockFindUnique.mockResolvedValueOnce({ id: "x", igUserId: "1" });
+    mockAxiosGet.mockImplementation(
+      routeAxios({
+        "/reels": { data: { status: "ok", attempts: "1" } },
+        "/user-feeds": emptyFeedResponse(),
+      }),
+    );
+
+    const { fetchInstagramCreatorPostsViaRapidApi } = await importHelper();
+    await expect(
+      fetchInstagramCreatorPostsViaRapidApi("malformed-user"),
+    ).rejects.toThrow(/malformed.*\/reels.*items/i);
+  });
+
+  it("rejects when one feed endpoint fails and the other returns 0 items", async () => {
+    process.env.RAPIDAPI_KEY = "test-key";
+    mockFindUnique.mockResolvedValueOnce({ id: "x", igUserId: "1" });
+    mockAxiosGet.mockImplementation((url: unknown) => {
+      const u = String(url ?? "");
+      if (u.endsWith("/reels")) return Promise.reject(new Error("upstream timeout"));
+      if (u.endsWith("/user-feeds")) return Promise.resolve(emptyFeedResponse());
+      return Promise.reject(new Error(`no mock for ${u}`));
+    });
+
+    const { fetchInstagramCreatorPostsViaRapidApi } = await importHelper();
+    await expect(
+      fetchInstagramCreatorPostsViaRapidApi("partial-empty-user"),
+    ).rejects.toThrow(/\/reels failed.*\/user-feeds returned 0 items/i);
+  });
+
+  it("surfaces HTTP 429 as a typed error with Retry-After milliseconds", async () => {
+    process.env.RAPIDAPI_KEY = "test-key";
+    mockFindUnique.mockResolvedValueOnce({ id: "x", igUserId: "1" });
+    const rateLimitResponse = {
+      isAxiosError: true,
+      message: "Request failed with status code 429",
+      response: {
+        status: 429,
+        headers: { "retry-after": "17" },
+        data: { message: "Too Many Requests" },
+      },
+    };
+    mockAxiosGet.mockRejectedValue(rateLimitResponse);
+
+    const { fetchInstagramCreatorPostsViaRapidApi } = await importHelper();
+    await expect(
+      fetchInstagramCreatorPostsViaRapidApi("rate-limited-user"),
+    ).rejects.toMatchObject({
+      name: "Looter2RateLimitError",
+      retryAfterMs: 17_000,
+    });
+  });
+
   it("/reels view counts win when /user-feeds has the same post with a stale play_count", async () => {
     // The merged-fetch contract: when the same platformVideoId appears
     // in BOTH /reels and /user-feeds, the /reels response wins because
@@ -666,5 +721,42 @@ describe("fetchInstagramCreatorPostsViaRapidApi (looter2)", () => {
     expect((reelsCalls[1][1] as { params: { id: string } }).params.id).toBe(
       "11111",
     );
+  });
+
+  it("preserves a typed 429 when stale-ID re-resolution is rate limited", async () => {
+    process.env.RAPIDAPI_KEY = "test-key";
+    mockFindUnique.mockResolvedValueOnce({
+      id: "row",
+      igUserId: "STALE_ID",
+    });
+    mockAxiosGet.mockImplementation((url: unknown) => {
+      const u = String(url ?? "");
+      if (u.endsWith("/reels")) {
+        return Promise.reject(new Error("user not found"));
+      }
+      if (u.endsWith("/id")) {
+        return Promise.reject({
+          isAxiosError: true,
+          message: "Request failed with status code 429",
+          response: {
+            status: 429,
+            headers: { "retry-after": "9" },
+            data: { message: "Too Many Requests" },
+          },
+        });
+      }
+      if (u.endsWith("/user-feeds")) {
+        return Promise.resolve(emptyFeedResponse());
+      }
+      return Promise.reject(new Error(`no mock for ${u}`));
+    });
+
+    const { fetchInstagramCreatorPostsViaRapidApi } = await importHelper();
+    await expect(
+      fetchInstagramCreatorPostsViaRapidApi("recycled-handle"),
+    ).rejects.toMatchObject({
+      name: "Looter2RateLimitError",
+      retryAfterMs: 9_000,
+    });
   });
 });

@@ -1,10 +1,9 @@
 /**
  * Fetch public Instagram profile videos.
  *
- * Priority order:
- *  1. Free web API (rate-limited, needs proxy for reliability)
- *  2. RapidAPI Instagram Scraper (paid fallback — instagram-looter2)
- *  3. Graph API business_discovery (only works for business/creator accounts)
+ * The scrape-creator refresh path uses RapidAPI Instagram Looter2 as its
+ * single provider. The public web helper remains exported for the separate
+ * popular-creator sync path, which still has an active caller.
  *
  * RapidAPI provider note
  * ──────────────────────
@@ -14,8 +13,6 @@
  * helpers below are the public surface — they keep their original names
  * and types so callers (refresh-public-creator.ts, fetch-single-video.ts,
  * tests) don't need to change.
- *
- * Docs: https://developers.facebook.com/docs/instagram-api/guides/business-discovery
  */
 import axios, { isAxiosError } from "axios";
 import { getProxyConfig } from "./proxy";
@@ -31,13 +28,12 @@ import {
   fetchLooter2UserFeed,
   resolveInstagramUserId,
   isUserNotFoundMessage,
+  Looter2RateLimitError,
 } from "./looter2";
 import {
   Looter2BudgetExhaustedError,
   type Looter2Tier,
 } from "./looter2-budget";
-
-const GRAPH = "https://graph.instagram.com/v25.0";
 
 export interface InspirationVideoData {
   platformVideoId: string;
@@ -50,18 +46,6 @@ export interface InspirationVideoData {
   commentCount: number;
   postedAt: Date;
 }
-
-const MEDIA_FIELDS = [
-  "id",
-  "caption",
-  "media_type",
-  "media_url",
-  "thumbnail_url",
-  "timestamp",
-  "like_count",
-  "comments_count",
-  "permalink",
-].join(",");
 
 /**
  * Coerce an IG response field to a finite non-negative count.
@@ -469,7 +453,7 @@ export interface ScrapeIgRapidApiResult {
 }
 
 /**
- * Scrape Instagram videos using RapidAPI as a fallback.
+ * Scrape Instagram videos using the primary RapidAPI provider.
  * Uses instagram-looter2.p.rapidapi.com.
  *
  * Implementation note (fetch strategy, May 2026)
@@ -534,9 +518,8 @@ export async function scrapeInstagramViaRapidApi(
 /**
  * Same as {@link scrapeInstagramViaRapidApi} but returns a structured
  * result so callers can distinguish "cutoff fired, no new content" from
- * "scraper returned empty / failed". Used by the fallback chain in
- * `refreshPublicCreator` to avoid mis-classifying a successful incremental
- * sync with zero new posts as a scrape failure.
+ * a successful provider response with zero videos. Used by
+ * `refreshPublicCreator` to classify empty incremental refreshes correctly.
  */
 export async function scrapeInstagramViaRapidApiWithCutoff(
   targetUsername: string,
@@ -555,7 +538,7 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
   // Eager env check so callers fail loudly (instead of the resolver
   // returning a more cryptic error message a few stack frames in).
   if (!process.env.RAPIDAPI_KEY) {
-    throw new Error("No RAPIDAPI_KEY configured for Instagram fallback scraping.");
+    throw new Error("No RAPIDAPI_KEY configured for Instagram Looter2 scraping.");
   }
 
   const cleanUsername = targetUsername.replace(/^@/, "");
@@ -571,6 +554,7 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
     // Budget exhaustion must propagate UN-wrapped — bulk callers stop their
     // loops on the typed error (instanceof check).
     if (err instanceof Looter2BudgetExhaustedError) throw err;
+    if (err instanceof Looter2RateLimitError) throw err;
     const msg = err instanceof Error ? err.message : String(err);
     throw new Error(`Looter2 user-id resolution failed: ${msg}`);
   }
@@ -626,6 +610,7 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
             });
           } catch (resolveErr) {
             if (resolveErr instanceof Looter2BudgetExhaustedError) throw resolveErr;
+            if (resolveErr instanceof Looter2RateLimitError) throw resolveErr;
             const rm = resolveErr instanceof Error ? resolveErr.message : String(resolveErr);
             throw new Error(
               `Looter2 user-id re-resolution failed for @${cleanUsername}: ${rm}`,
@@ -655,14 +640,17 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
 
   // /reels first — authoritative play_count.
   let reelItems: Array<Record<string, unknown>> = [];
+  let reelsError: Error | null = null;
   try {
     reelItems = await pageThrough("/reels", fetchLooter2Reels, limit);
   } catch (err) {
     // Budget exhausted mid-scrape: /user-feeds would hit the same gate, so
     // continuing only burns a pointless check. Propagate the typed error
-    // now (the creator re-syncs on the next tick / via fallback chains).
+    // now (the creator re-syncs after the worker/provider backoff).
     if (err instanceof Looter2BudgetExhaustedError) throw err;
+    if (err instanceof Looter2RateLimitError) throw err;
     const msg = err instanceof Error ? err.message : String(err);
+    reelsError = err instanceof Error ? err : new Error(msg);
     // /reels is best-effort: if it fails, log and continue with
     // /user-feeds-only. Don't let a reels-endpoint outage block
     // refreshes of creators who have both reels and static posts.
@@ -678,13 +666,13 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
     feedItems = await pageThrough("/user-feeds", fetchLooter2UserFeed, limit);
   } catch (err) {
     if (err instanceof Looter2BudgetExhaustedError) throw err;
+    if (err instanceof Looter2RateLimitError) throw err;
     const msg = err instanceof Error ? err.message : String(err);
     // /user-feeds is the primary path — if it fails AND /reels also
-    // returned nothing, surface the error so the caller can fall
-    // through to the Graph API scraper. If we have /reels data,
-    // continue with what we have.
+    // returned nothing, surface the provider error. If we have /reels
+    // data, continue with what we have.
     if (reelItems.length === 0) {
-      throw new Error(`Looter2 /user-feeds failed (and /reels empty): ${msg}`);
+      throw new Error(`Looter2 /user-feeds failed and /reels returned no data: ${msg}`);
     }
     console.warn(
       `[IG Inspiration] /user-feeds failed for @${cleanUsername}, continuing with /reels-only (${reelItems.length} reels): ${msg}`,
@@ -714,6 +702,11 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
   const rawPosts: Array<Record<string, unknown>> = Array.from(merged.values());
 
   if (rawPosts.length === 0) {
+    if (reelsError) {
+      throw new Error(
+        `Looter2 /reels failed and /user-feeds returned 0 items for @${cleanUsername}: ${reelsError.message}`,
+      );
+    }
     console.warn(`[IG Inspiration] Looter2 returned 0 posts for @${cleanUsername}`);
     return { videos: [], cutoffApplied: false };
   }
@@ -1155,121 +1148,4 @@ export async function fetchInstagramCreatorPostsViaRapidApiWithCutoff(
   incremental?: IncrementalSyncOptions,
 ): Promise<ScrapeIgRapidApiResult> {
   return scrapeInstagramViaRapidApiWithCutoff(handle, limit, incremental);
-}
-
-/**
- * Scrape public videos from an Instagram business/creator account.
- * Uses Graph API business_discovery with cursor-based pagination.
- *
- * @param targetUsername - The IG username to scrape
- * @param accessToken - A valid IG Graph API access token from a connected account
- * @param igUserId - The connected account's IG user ID (needed for business_discovery)
- * @param limit - Max videos to fetch (default 50, fetches in pages of 20)
- */
-export async function scrapeInstagramInspiration(
-  targetUsername: string,
-  accessToken: string,
-  igUserId: string,
-  limit = 50
-): Promise<InspirationVideoData[]> {
-  const cleanUsername = targetUsername.replace(/^@/, "");
-  console.log(`[IG Inspiration] Scraping @${cleanUsername} via business_discovery`);
-
-  const videos: InspirationVideoData[] = [];
-  let cursor: string | null = null;
-  const pageSize = Math.min(limit, 50); // Graph API max per page
-  let pagesRead = 0;
-  const maxPages = 5; // safety cap: 5 pages × 50 = 250 videos max
-
-  while (videos.length < limit && pagesRead < maxPages) {
-    pagesRead++;
-
-    const mediaQuery: string = cursor
-      ? `media.limit(${pageSize}).after(${cursor}){${MEDIA_FIELDS}}`
-      : `media.limit(${pageSize}){${MEDIA_FIELDS}}`;
-
-    try {
-      const res = await axios.get<any>(`${GRAPH}/${igUserId}`, {
-        params: {
-          fields: `business_discovery.fields(username,${mediaQuery})`,
-          access_token: accessToken,
-        },
-        timeout: 15_000,
-      });
-
-      const mediaData: any = res.data?.business_discovery?.media;
-      const items: any[] = mediaData?.data ?? [];
-
-      if (items.length === 0) break;
-
-      for (const item of items) {
-        // Only include video/reel content
-        if (item.media_type !== "VIDEO") continue;
-
-        videos.push({
-          platformVideoId: String(item.id),
-          caption: item.caption ?? null,
-          thumbnailUrl: item.thumbnail_url ?? item.media_url ?? null,
-          mediaUrl: item.media_url ?? null,
-          postUrl:
-            item.permalink ?? `https://www.instagram.com/p/${item.id}/`,
-          viewCount: 0, // business_discovery doesn't return view counts for others' posts
-          likeCount: item.like_count ?? 0,
-          commentCount: item.comments_count ?? 0,
-          postedAt: new Date(item.timestamp),
-        });
-      }
-
-      // Get next page cursor
-      const nextCursor: string | undefined = mediaData?.paging?.cursors?.after;
-      if (!nextCursor || nextCursor === cursor) break;
-      cursor = nextCursor;
-    } catch (err: unknown) {
-      const axErr = isAxiosError(err) ? err : null;
-      const status = axErr?.response?.status;
-      const fbError = axErr?.response?.data?.error;
-
-      if (status === 400) {
-        const subcode = fbError?.error_subcode;
-        const message = fbError?.message ?? "";
-
-        // Common 400 errors with descriptive messages
-        if (
-          message.includes("not a Business") ||
-          message.includes("not a business") ||
-          subcode === 2207013
-        ) {
-          throw new Error(
-            `@${cleanUsername} is a personal account. Instagram only allows scraping business/creator accounts.`
-          );
-        }
-        if (
-          message.includes("does not exist") ||
-          message.includes("Invalid username")
-        ) {
-          throw new Error(
-            `Instagram account @${cleanUsername} was not found. Check the username and try again.`
-          );
-        }
-        // Token expired or invalid
-        if (subcode === 463 || message.includes("expired")) {
-          throw new Error(
-            "Your connected Instagram account's access token has expired. Please reconnect your account."
-          );
-        }
-
-        throw new Error(
-          `Instagram API error for @${cleanUsername}: ${message || "Unknown error (400)"}. The account may be personal (not business/creator).`
-        );
-      }
-
-      // Re-throw other errors
-      throw err;
-    }
-  }
-
-  console.log(
-    `[IG Inspiration] Found ${videos.length} videos for @${cleanUsername} (${pagesRead} pages)`
-  );
-  return videos.slice(0, limit);
 }

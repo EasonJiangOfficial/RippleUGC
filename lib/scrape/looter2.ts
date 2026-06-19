@@ -74,6 +74,22 @@ const LOOTER2_BASE = `https://${LOOTER2_HOST}`;
 
 /** Default network timeout for all looter2 calls. */
 const TIMEOUT_MS = 30_000;
+const DEFAULT_RATE_LIMIT_RETRY_MS = 60_000;
+
+export class Looter2RateLimitError extends Error {
+  readonly statusCode = 429;
+  readonly endpoint: string;
+  readonly retryAfterMs: number;
+
+  constructor(endpoint: string, retryAfterMs: number, providerMessage: string) {
+    super(
+      `Looter2 ${endpoint} rate limited (HTTP 429); retry after ${Math.ceil(retryAfterMs / 1000)}s: ${providerMessage}`,
+    );
+    this.name = "Looter2RateLimitError";
+    this.endpoint = endpoint;
+    this.retryAfterMs = retryAfterMs;
+  }
+}
 
 /**
  * Trim any string-coercible value to a bounded length before logging.
@@ -87,6 +103,67 @@ function truncateForLog(value: unknown, maxLen = 200): string {
   const s = typeof value === "string" ? value : JSON.stringify(value);
   if (s.length <= maxLen) return s;
   return `${s.slice(0, maxLen)}…[${s.length - maxLen} chars elided]`;
+}
+
+function readResponseHeader(headers: unknown, name: string): string | null {
+  if (!headers || typeof headers !== "object") return null;
+
+  const maybeGet = (headers as { get?: unknown }).get;
+  if (typeof maybeGet === "function") {
+    const value = maybeGet.call(headers, name);
+    if (value != null) return String(value);
+  }
+
+  const record = headers as Record<string, unknown>;
+  const value =
+    record[name] ??
+    record[name.toLowerCase()] ??
+    record[name.toUpperCase()];
+  return value == null ? null : String(value);
+}
+
+function retryAfterMsFrom(headers: unknown): number {
+  const raw = readResponseHeader(headers, "retry-after")?.trim();
+  if (!raw) return DEFAULT_RATE_LIMIT_RETRY_MS;
+
+  const seconds = Number(raw);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Math.max(1_000, Math.round(seconds * 1000));
+  }
+
+  const retryAt = Date.parse(raw);
+  if (Number.isFinite(retryAt)) {
+    return Math.max(1_000, retryAt - Date.now());
+  }
+
+  return DEFAULT_RATE_LIMIT_RETRY_MS;
+}
+
+function looter2RequestError(
+  endpoint: string,
+  context: string,
+  err: unknown,
+): Error {
+  const axErr = isAxiosError(err) ? err : null;
+  const status = axErr?.response?.status;
+  const message = truncateForLog(
+    axErr?.response?.data?.message ??
+      axErr?.response?.data?.errorMessage ??
+      (err instanceof Error ? err.message : String(err)),
+  );
+
+  if (status === 429) {
+    const retryAfterMs = retryAfterMsFrom(axErr?.response?.headers);
+    captureRapidApiHeaders(LOOTER2_HOST, axErr?.response?.headers);
+    console.warn(
+      `[Looter2 ${endpoint}] rate limited: status=429 retryAfterMs=${retryAfterMs} ${context}`,
+    );
+    return new Looter2RateLimitError(endpoint, retryAfterMs, message);
+  }
+
+  return new Error(
+    `Looter2 ${endpoint} failed (${context}, status=${status ?? "n/a"}): ${message}`,
+  );
 }
 
 /**
@@ -229,15 +306,7 @@ export async function resolveInstagramUserId(
     // Capture RapidAPI rate-limit headers — authoritative usage when present.
     captureRapidApiHeaders(LOOTER2_HOST, res.headers);
   } catch (err) {
-    const axErr = isAxiosError(err) ? err : null;
-    const status = axErr?.response?.status;
-    const message = truncateForLog(
-      axErr?.response?.data?.message ??
-        (err instanceof Error ? err.message : String(err)),
-    );
-    throw new Error(
-      `Looter2 /id failed for @${cleanHandle} (status=${status ?? "n/a"}): ${message}`,
-    );
+    throw looter2RequestError("/id", `username=@${cleanHandle}`, err);
   }
 
   const payload = unwrapLooterResponse(res.data ?? {});
@@ -542,9 +611,9 @@ export async function fetchLooter2Profile(
  * if present and fall back to 0 for static posts (image/carousel items
  * legitimately have no play_count — there's no view metric for them).
  *
- * Returns the items + pagination cursor. Network/auth errors throw — the
- * creator-feed path uses an explicit try/catch in the caller and treats
- * any throw as "fall through to the next scraper" (Graph API).
+ * Returns the items + pagination cursor. Network/auth errors throw so the
+ * creator-feed path can surface a provider failure instead of misclassifying
+ * it as a genuine empty account.
  */
 export interface LooterFeedPage {
   /** Raw IG media items, untouched — caller maps to InspirationVideoData. */
@@ -577,16 +646,9 @@ export async function fetchLooter2UserFeed(
         ...getProxyConfig(),
       },
     );
+    captureRapidApiHeaders(LOOTER2_HOST, res.headers);
   } catch (err) {
-    const axErr = isAxiosError(err) ? err : null;
-    const status = axErr?.response?.status;
-    const message = truncateForLog(
-      axErr?.response?.data?.message ??
-        (err instanceof Error ? err.message : String(err)),
-    );
-    throw new Error(
-      `Looter2 /user-feeds failed (id=${userId}, status=${status ?? "n/a"}): ${message}`,
-    );
+    throw looter2RequestError("/user-feeds", `id=${userId}`, err);
   }
 
   const data = res.data ?? {};
@@ -607,9 +669,13 @@ export async function fetchLooter2UserFeed(
 
   const payload = unwrapLooterResponse(data);
   const rawItems = payload.items;
-  const items: Array<Record<string, unknown>> = Array.isArray(rawItems)
-    ? (rawItems as Array<Record<string, unknown>>)
-    : [];
+  if (!Array.isArray(rawItems)) {
+    throw new Error(
+      `Looter2 /user-feeds malformed HTTP 200 response: expected items array ` +
+        `(id=${userId}, keys=[${Object.keys(payload).join(",")}])`,
+    );
+  }
+  const items = rawItems as Array<Record<string, unknown>>;
 
   const nextMaxIdRaw = payload.next_max_id;
   const nextMaxId =
@@ -666,16 +732,9 @@ export async function fetchLooter2Reels(
       timeout: TIMEOUT_MS,
       ...getProxyConfig(),
     });
+    captureRapidApiHeaders(LOOTER2_HOST, res.headers);
   } catch (err) {
-    const axErr = isAxiosError(err) ? err : null;
-    const status = axErr?.response?.status;
-    const message = truncateForLog(
-      axErr?.response?.data?.message ??
-        (err instanceof Error ? err.message : String(err)),
-    );
-    throw new Error(
-      `Looter2 /reels failed (id=${userId}, status=${status ?? "n/a"}): ${message}`,
-    );
+    throw looter2RequestError("/reels", `id=${userId}`, err);
   }
 
   const data = res.data ?? {};
@@ -692,26 +751,30 @@ export async function fetchLooter2Reels(
 
   const payload = unwrapLooterResponse(data);
   const rawItems = payload.items;
+  if (!Array.isArray(rawItems)) {
+    throw new Error(
+      `Looter2 /reels malformed HTTP 200 response: expected items array ` +
+        `(id=${userId}, keys=[${Object.keys(payload).join(",")}])`,
+    );
+  }
   // /reels wraps each item in a `media` envelope — unwrap one level so
   // the downstream mapper sees the same field set as /user-feeds.
-  const items: Array<Record<string, unknown>> = Array.isArray(rawItems)
-    ? rawItems
-        .map((it: unknown) => {
-          if (it && typeof it === "object" && !Array.isArray(it)) {
-            const wrapped = it as Record<string, unknown>;
-            if (
-              wrapped.media &&
-              typeof wrapped.media === "object" &&
-              !Array.isArray(wrapped.media)
-            ) {
-              return wrapped.media as Record<string, unknown>;
-            }
-            return wrapped;
-          }
-          return null;
-        })
-        .filter((it): it is Record<string, unknown> => it !== null)
-    : [];
+  const items: Array<Record<string, unknown>> = rawItems
+    .map((it: unknown) => {
+      if (it && typeof it === "object" && !Array.isArray(it)) {
+        const wrapped = it as Record<string, unknown>;
+        if (
+          wrapped.media &&
+          typeof wrapped.media === "object" &&
+          !Array.isArray(wrapped.media)
+        ) {
+          return wrapped.media as Record<string, unknown>;
+        }
+        return wrapped;
+      }
+      return null;
+    })
+    .filter((it): it is Record<string, unknown> => it !== null);
 
   // Pagination uses paging_info.{max_id, more_available} — distinct
   // from /user-feeds' top-level next_max_id / more_available.
