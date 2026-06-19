@@ -23,7 +23,11 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     const isGhost = variant === "ghost";
     const isDanger = variant === "danger";
 
-    const baseStyles = "inline-flex items-center justify-center font-medium transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/20 disabled:pointer-events-none";
+    // whitespace-nowrap: every size is a FIXED height (h-9/h-11/h-14), so a
+    // label that wraps to two lines overflows the button (the squished
+    // "Join / Brand/Community" look at narrow widths). Keep labels on one line;
+    // callers that need wrapping can override via className.
+    const baseStyles = "inline-flex items-center justify-center whitespace-nowrap font-medium transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/20 disabled:pointer-events-none";
 
     const variants = {
       primary: "glass-button-primary text-white font-semibold disabled:opacity-50",

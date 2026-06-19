@@ -515,9 +515,9 @@ export default function CampaignsPage() {
             Track your posts and manage your campaigns.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 sm:justify-end">
           <Button variant="secondary" onClick={() => setShowJoinBrand(true)}>
-            <Link2 className="w-4 h-4 mr-2" />
+            <Link2 className="w-4 h-4 mr-2 shrink-0" />
             Join Brand/Community
           </Button>
           <Button
@@ -531,7 +531,7 @@ export default function CampaignsPage() {
                 : undefined
             }
           >
-            <Plus className="w-4 h-4 mr-2" />
+            <Plus className="w-4 h-4 mr-2 shrink-0" />
             New Campaign
           </Button>
         </div>
