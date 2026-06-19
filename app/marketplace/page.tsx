@@ -46,7 +46,9 @@ export default async function MarketplacePage({ searchParams }: SearchParams) {
   const sp = await searchParams;
   const q = (first(sp.q) ?? "").slice(0, 120);
   const sortRaw = first(sp.sort);
-  const sort: MarketplaceSort = (sortRaw && SORTS.has(sortRaw) ? sortRaw : "newest") as MarketplaceSort;
+  // Default to "Most views" — the most useful default for brands browsing for
+  // reach (overridable via ?sort=newest|followers|videos).
+  const sort: MarketplaceSort = (sortRaw && SORTS.has(sortRaw) ? sortRaw : "views") as MarketplaceSort;
   const platRaw = first(sp.platform);
   const platform = (platRaw && PLATFORMS.has(platRaw) ? platRaw : null) as MarketplacePlatform | null;
   const pageNum = Math.max(1, Number.parseInt(first(sp.page) ?? "1", 10) || 1);
