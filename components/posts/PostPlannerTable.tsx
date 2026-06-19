@@ -136,7 +136,6 @@ import {
   type OptimisticPost,
 } from "@/lib/planner/draft-row";
 import {
-  buildPlaceholderRows,
   isPlaceholderRow,
   placeholderScheduledAt,
 } from "@/lib/planner/placeholder-rows";
@@ -176,13 +175,6 @@ interface ApiCampaign {
    * data always carries the value.
    */
   dailyVideos?: number;
-  /**
-   * Campaign creation timestamp (ISO). GET /api/campaigns returns it (the
-   * route spreads the full row, no narrowing select). It anchors the
-   * accumulating placeholder backlog so we never generate debt for days
-   * before the campaign existed.
-   */
-  createdAt?: string;
   /**
    * "Drive fills your plan": GET /api/campaigns returns the campaign's
    * watch-folder flag (boolean only). An ACTIVE folder switches the
@@ -370,9 +362,40 @@ export function PostPlannerTable({
 
   const fetchSeq = useRef(0);
 
+  /**
+   * Last local day (YYYY-MM-DD) for which we POSTed /api/posts/ensure-daily.
+   * The endpoint is idempotent (deficit-based) but we only need to call it
+   * ONCE per local day per mount-session — not on every 15s poll. Guarding on
+   * the date also makes the call fire again automatically if the planner is
+   * left open across midnight.
+   */
+  const ensuredDayRef = useRef<string | null>(null);
+
   const fetchData = useCallback(async () => {
     const mySeq = ++fetchSeq.current;
     try {
+      // Generate today's REAL empty draft rows BEFORE fetching posts so the
+      // posts list returns them. Best-effort + once per local day: a failure
+      // here must NOT block the posts fetch (catch + continue). We compute the
+      // local day the same way the `today` state is derived.
+      const localToday = format(new Date(), "yyyy-MM-dd");
+      if (ensuredDayRef.current !== localToday) {
+        ensuredDayRef.current = localToday;
+        try {
+          await fetch("/api/posts/ensure-daily", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              today: localToday,
+              tzOffsetMinutes: new Date().getTimezoneOffset(),
+            }),
+          });
+        } catch {
+          // Allow a retry on the next poll if the ensure call failed outright.
+          ensuredDayRef.current = null;
+        }
+      }
+
       const [campaignsRes, postsRes] = await Promise.all([
         fetch("/api/campaigns"),
         fetch("/api/posts"),
@@ -489,41 +512,12 @@ export function PostPlannerTable({
     return visiblePostsForView(posts as PlannerPost[]);
   }, [posts]);
 
-  // Synthetic "Click to fill slot" backlog rows ARE generated again
-  // (re-enabled after PR #173). They're an ACCUMULATING, BOUNDED backlog: for
-  // each campaign with dailyVideos = N, the planner shows N empty NOT_STARTED
-  // rows PER DAY that pile up until filled — oldest unfilled day on top — so a
-  // creator who falls behind sees their running "video debt". They're
-  // client-side only (never persisted) and replaced by a real ScheduledPost on
-  // click. The window is capped by MAX_BACKLOG_DAYS and per campaign by
-  // MAX_PLACEHOLDERS_PER_CAMPAIGN so the table can't explode. The deficit math
-  // counts real posts across all phases, so a filled/posted slot never
-  // re-grows a placeholder.
-  const placeholderRows: PlannerPost[] = useMemo(() => {
-    const targets = (campaigns as ApiCampaign[])
-      .filter((c) => (c.dailyVideos ?? 0) > 0 && !!c.createdAt)
-      .map((c) => ({
-        id: c.id,
-        dailyVideos: c.dailyVideos ?? 0,
-        startDate: c.createdAt,
-      }));
-    if (targets.length === 0) return [];
-    // Feed the generator only real rows (never other placeholders) so the
-    // per-day deficit can't double-count.
-    const realPosts = visiblePosts.filter((p) => !isPlaceholderRow(p.id));
-    return buildPlaceholderRows({
-      today,
-      campaigns: targets,
-      existingPosts: realPosts,
-    });
-  }, [campaigns, visiblePosts, today]);
-
+  // The planner shows only real, DB-backed rows. Videos added to a campaign
+  // (manually or via Google Drive auto-upload) land here as normal rows —
+  // there are no synthetic "Click to fill slot" template/placeholder slots.
   const grouped: PhaseGroup[] = useMemo(() => {
-    return groupPosts(
-      [...visiblePosts, ...placeholderRows],
-      campaigns as PlannerCampaign[],
-    );
-  }, [visiblePosts, placeholderRows, campaigns]);
+    return groupPosts(visiblePosts, campaigns as PlannerCampaign[]);
+  }, [visiblePosts, campaigns]);
 
   const filtered: PhaseGroup[] = useMemo(() => {
     if (!query.trim()) return grouped;
