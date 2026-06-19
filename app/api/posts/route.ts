@@ -131,11 +131,16 @@ export async function POST(req: NextRequest) {
   }
 
   const { videoId, description, script, scheduledAt, accountIds, campaignId, hashtags, firstComment, recordWarmup, runWarmup, postNow } = parsed.data;
-  const scheduledDate = new Date(scheduledAt);
+  // `let` so Post Now can override it to "as soon as possible" below (the UI's
+  // time picker is minute-granular, so without this Post Now waits for the next
+  // whole-minute slot instead of publishing immediately).
+  let scheduledDate = new Date(scheduledAt);
 
   // Sanity: must be in the future at all (more nuanced buffer check happens
-  // after campaign lookup, since warmup requirements affect it).
-  if (scheduledDate.getTime() <= Date.now()) {
+  // after campaign lookup, since warmup requirements affect it). Post Now is
+  // exempt — its time is overridden to now + the minimal buffer below, so the
+  // client may legitimately send the current minute.
+  if (!postNow && scheduledDate.getTime() <= Date.now()) {
     return NextResponse.json(
       { error: "Schedule time must be in the future" },
       { status: 400 }
@@ -243,6 +248,15 @@ export async function POST(req: NextRequest) {
   } else {
     minBufferMs = 30 * 1000;
     minBufferLabel = "30 seconds";
+  }
+  // Post Now = publish as soon as BullMQ can pick the job up. The time picker is
+  // minute-granular, so the UI rounds "now" up to the next whole minute (up to
+  // ~60s away) — overriding to now + the minimal buffer makes it genuinely
+  // immediate. Only when no lead time is required (warmup/approval can't be
+  // skipped). This also means the early "must be in the future" sanity check
+  // never blocks Post Now even if the client sends the current minute.
+  if (postNow && !needsLeadTime) {
+    scheduledDate = new Date(Date.now() + minBufferMs);
   }
   if (scheduledDate.getTime() - Date.now() < minBufferMs) {
     return NextResponse.json(
