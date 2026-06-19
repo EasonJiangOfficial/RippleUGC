@@ -188,11 +188,11 @@
     box-shadow: inset 0 1px 1px var(--glass-highlight);
     border-radius: 1rem;
   }
+  /* Editorial: flat solid input — no backdrop blur (glass is reserved for
+     true overlays: modals, sidebar, popovers). */
   .glass-input {
     background: var(--input-bg);
     border: 1px solid var(--input-border);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
     border-radius: 0.75rem;
     color: var(--input-text);
     transition: all 0.15s;
@@ -204,17 +204,21 @@
     border-color: var(--input-focus-border);
     box-shadow: 0 0 0 1px var(--input-focus-border);
   }
+  /* Editorial: flat solid secondary button — no blur, no inner highlight. */
   .glass-button {
-    @apply relative overflow-hidden backdrop-blur-xl rounded-xl transition-all active:scale-95;
-    background: var(--glass-bg);
+    @apply relative overflow-hidden rounded-xl transition-all active:scale-95;
+    background: var(--surface-secondary);
     border: 1px solid var(--glass-border);
-    box-shadow: inset 0 1px 1px var(--glass-highlight);
   }
   .glass-button:hover {
-    background: var(--glass-hover);
+    background: var(--surface-hover);
   }
+  /* Editorial: flat solid primary button — the blue→blue gradient + blur is a
+     classic "slop" tell; use one solid brand color (matches the light variant
+     + the admin editorial look). */
   .glass-button-primary {
-    @apply relative overflow-hidden bg-gradient-to-r from-blue-700 to-blue-500 hover:from-blue-600 hover:to-blue-400 backdrop-blur-xl border border-white/20 shadow-[inset_0_1px_1px_rgba(255,255,255,0.2)] rounded-xl transition-all active:scale-95;
+    @apply relative overflow-hidden bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] border border-transparent rounded-xl transition-all active:scale-95;
+    color: #ffffff;
   }
   .glass-button-primary:disabled {
     background: rgba(156, 163, 175, 0.4);
