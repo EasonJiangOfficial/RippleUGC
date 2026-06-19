@@ -10,6 +10,7 @@ import {
   TrendingUp,
   CheckCircle2,
   Youtube,
+  Facebook,
   Clock,
 } from "lucide-react";
 import {
@@ -58,6 +59,7 @@ export function PostCard({ id, description, status, video, targets }: PostCardPr
   const igTarget = targets.find((t) => t.connectedAccount.platform.toLowerCase() === "instagram");
   const ttTarget = targets.find((t) => t.connectedAccount.platform.toLowerCase() === "tiktok");
   const ytTarget = targets.find((t) => t.connectedAccount.platform.toLowerCase() === "youtube");
+  const fbTarget = targets.find((t) => t.connectedAccount.platform.toLowerCase() === "facebook");
   const totalViews = targets.reduce((s, t) => s + (t.viewCount ?? 0), 0);
 
   return (
@@ -165,6 +167,17 @@ export function PostCard({ id, description, status, video, targets }: PostCardPr
               {ytTarget.viewCount != null && (
                 <span className="text-themed-dim ml-1 flex items-center gap-0.5">
                   <Eye className="w-3 h-3" />{fmtViews(ytTarget.viewCount)}
+                </span>
+              )}
+            </div>
+          )}
+          {fbTarget && (
+            <div className="flex items-center gap-1 text-xs text-themed-muted">
+              <Facebook className="w-3.5 h-3.5 text-[#1877F2]" />
+              <span>@{fbTarget.connectedAccount.username}</span>
+              {fbTarget.viewCount != null && (
+                <span className="text-themed-dim ml-1 flex items-center gap-0.5">
+                  <Eye className="w-3 h-3" />{fmtViews(fbTarget.viewCount)}
                 </span>
               )}
             </div>
