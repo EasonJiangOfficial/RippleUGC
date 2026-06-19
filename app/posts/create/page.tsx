@@ -53,6 +53,7 @@ import {
 } from "@/components/posts/InstagramPostSettings";
 import { openOAuthPopup } from "@/lib/oauth-popup";
 import { deriveCounterView, type UploadLimit } from "@/lib/planner/upload-counter";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
 
@@ -336,7 +337,12 @@ export default function CreatePostPage() {
         return res.json();
       })
       .then((data: Campaign[]) => {
-        setCampaigns(data);
+        // Communities (owning brand orgType === COMMUNITY) are metrics-only —
+        // you can't post videos "for" a community, so they must never appear in
+        // any campaign picker on this post-creation page (incl. the Drive uploader).
+        setCampaigns(
+          data.filter((c) => c.brand?.orgType !== COMMUNITY_ORG_TYPE),
+        );
       })
       .catch(() => {});
   }, []);

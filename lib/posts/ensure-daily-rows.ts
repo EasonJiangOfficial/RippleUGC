@@ -47,6 +47,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
 /**
  * Cap on accumulated EMPTY unfilled drafts (videoId null AND no targets) per
@@ -204,7 +205,17 @@ export async function ensureDailyRows(
   }
 
   const campaigns = (await prisma.campaign.findMany({
-    where: { userId, archivedAt: null },
+    // Communities (owning brand orgType === COMMUNITY) are metrics-only — you
+    // can't post videos "for" a community, so they must never generate postable
+    // daily rows. Keep own (brandId null) + partnered-brand campaigns.
+    where: {
+      userId,
+      archivedAt: null,
+      OR: [
+        { brandId: null },
+        { brand: { orgType: { not: COMMUNITY_ORG_TYPE } } },
+      ],
+    },
     select: { id: true, dailyVideos: true, createdAt: true },
   })) as ActiveCampaign[];
 
