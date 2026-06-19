@@ -86,6 +86,10 @@ vi.mock("@/lib/brand-inspiration", () => ({
 vi.mock("@/lib/connected-account/claim-guard", () => ({
   findConflictingClaim: vi.fn().mockResolvedValue(null),
 }));
+// Happy path: not a trial-recycle (no fingerprint conflict).
+vi.mock("@/lib/connected-account/trial-fingerprint", () => ({
+  recordFingerprintAndEnforce: vi.fn().mockResolvedValue({ recycled: false }),
+}));
 vi.mock("@/lib/connected-account/dedupe", () => ({
   dedupeConnectedAccounts: vi
     .fn()

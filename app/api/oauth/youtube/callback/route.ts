@@ -17,6 +17,7 @@ import { requireDefined } from "@/lib/guards";
 import { verifyOAuthNonce } from "@/lib/oauth-state";
 import { popupCloseOrRedirect } from "@/lib/oauth-callback";
 import { findConflictingClaim } from "@/lib/connected-account/claim-guard";
+import { recordFingerprintAndEnforce } from "@/lib/connected-account/trial-fingerprint";
 import { isReviewer } from "@/lib/feature-flags";
 import { syncBrandInspirationForCreator } from "@/lib/brand-inspiration";
 import { withRouteAlerts } from "@/lib/alerts/wrappers";
@@ -271,9 +272,19 @@ async function youtubeCallbackHandler(req: NextRequest) {
       });
     }
 
-    const redirect = campaignId
-      ? `/campaigns/${campaignId}?success=youtube`
-      : `/accounts?success=youtube`;
+    // Anti-trial-recycle: record the fingerprint; if recycled from a non-paying
+    // account, the connecting account is dropped to FREE (connect still succeeds).
+    const { recycled } = await recordFingerprintAndEnforce({
+      platform: "YOUTUBE",
+      platformUserId: channelId,
+      userId: userId!,
+    });
+
+    const redirect = recycled
+      ? `/accounts?success=youtube&notice=trial_recycled`
+      : campaignId
+        ? `/campaigns/${campaignId}?success=youtube`
+        : `/accounts?success=youtube`;
     return popupCloseOrRedirect(req, `${process.env.NEXTAUTH_URL}${redirect}`, "youtube", true);
   } catch (err: unknown) {
     const axErr = isAxiosError(err) ? err : null;

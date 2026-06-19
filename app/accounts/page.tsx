@@ -151,6 +151,15 @@ export default function AccountsPage() {
     const detail = searchParams.get("detail");
     const success = searchParams.get("success");
 
+    // Independent of the success/error chain below: the connect succeeded but the
+    // account was recycled from a previous (non-paying) RippleUGC account, so the
+    // fresh trial was revoked. Surfaced alongside the "connected!" toast.
+    if (searchParams.get("notice") === "trial_recycled") {
+      toast.error(
+        "This account was used on a previous RippleUGC account, so your free trial doesn't carry over — you're on the Free plan. Upgrade anytime to unlock Pro/Max.",
+      );
+    }
+
     if (error === "instagram_denied") {
       toast.error("Instagram authorization was denied.");
     } else if (error === "instagram_failed") {

@@ -18,6 +18,7 @@ import { isReviewer } from "@/lib/feature-flags";
 import { syncBrandInspirationForCreator } from "@/lib/brand-inspiration";
 import { dedupeConnectedAccounts } from "@/lib/connected-account/dedupe";
 import { findConflictingClaim } from "@/lib/connected-account/claim-guard";
+import { recordFingerprintAndEnforce } from "@/lib/connected-account/trial-fingerprint";
 import { withRouteAlerts } from "@/lib/alerts/wrappers";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 
@@ -318,9 +319,20 @@ async function tiktokCallbackHandler(req: NextRequest) {
       });
     }
 
-    const redirect = ownedCampaignId
-      ? `/campaigns/${ownedCampaignId}?success=tiktok`
-      : `/accounts?success=tiktok`;
+    // Anti-trial-recycle: record the fingerprint; if this social account was
+    // recycled from a non-paying account, the connecting account is dropped to
+    // FREE. Connect still succeeds — we just surface a notice.
+    const { recycled } = await recordFingerprintAndEnforce({
+      platform: "TIKTOK",
+      platformUserId: open_id,
+      userId: userId!,
+    });
+
+    const redirect = recycled
+      ? `/accounts?success=tiktok&notice=trial_recycled`
+      : ownedCampaignId
+        ? `/campaigns/${ownedCampaignId}?success=tiktok`
+        : `/accounts?success=tiktok`;
     return popupCloseOrRedirect(req, `${process.env.NEXTAUTH_URL}${redirect}`, "tiktok", true);
   } catch (err: unknown) {
     const axErr = isAxiosError(err) ? err : null;
