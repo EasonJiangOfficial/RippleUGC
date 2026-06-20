@@ -556,7 +556,7 @@ export function ViralStep({ draft, update }: StepProps) {
         onChange={(next) => update({ exampleVideos: next })}
         accept="video/mp4,video/quicktime,video/webm"
         maxBytes={EXAMPLE_VIDEO_MAX_BYTES}
-        hint="MP4, MOV or WebM up to 50 MB. Short, compressed clips load fastest"
+        hint="MP4, MOV or WebM up to 100 MB. Short, compressed clips load fastest"
         noun="video"
       />
 

@@ -53,7 +53,7 @@ export const PORTFOLIO_LIMITS = {
 } as const;
 
 /** Max bytes for an uploaded example-video clip — mirrors the upload route. */
-export const EXAMPLE_VIDEO_MAX_BYTES = 50 * 1024 * 1024; // 50 MB
+export const EXAMPLE_VIDEO_MAX_BYTES = 100 * 1024 * 1024; // 100 MB
 
 // ─── Reserved slugs (never assignable as a subdomain label) ──────────────────
 
@@ -185,7 +185,7 @@ export const videoAssetRefSchema = assetRefSchema.extend({
     .number()
     .int()
     .positive()
-    .max(EXAMPLE_VIDEO_MAX_BYTES, "Video exceeds the 50 MB limit"),
+    .max(EXAMPLE_VIDEO_MAX_BYTES, "Video exceeds the 100 MB limit"),
 });
 export type VideoAssetRef = z.infer<typeof videoAssetRefSchema>;
 

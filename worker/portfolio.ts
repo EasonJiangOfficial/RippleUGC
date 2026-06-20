@@ -233,22 +233,22 @@ const PORTFOLIO_SKILL_DIRS = PORTFOLIO_SKILL_NAMES.map((name) =>
 /** Per-asset download timeout. */
 const ASSET_DOWNLOAD_TIMEOUT_MS = 90 * 1000;
 /**
- * Per-asset download size cap. Covers the 50 MB EXAMPLE_VIDEO upload cap with
+ * Per-asset download size cap. Covers the 100 MB EXAMPLE_VIDEO upload cap with
  * slack (images are far smaller). `downloadTo` streams to disk and enforces
  * this with a running byte counter, so a large clip never buffers fully in
  * memory — the cap bounds disk, not RAM.
  */
-const ASSET_MAX_BYTES = 55 * 1024 * 1024;
+const ASSET_MAX_BYTES = 105 * 1024 * 1024;
 /**
  * Caps on the generated `dist/` so a runaway (or video-heavy) build can't
  * blow up the worker or the static bundle. Sized for the EXAMPLE_VIDEO
- * showcase: per-file covers one 50 MB clip; the total covers the
- * `maxExampleVideos` (6 × 50 MB = 300 MB) worst case plus image/JS/CSS
- * headroom, so a valid form never trips the total cap on video alone.
+ * showcase: per-file covers one 100 MB clip; the per-submission 250 MB upload
+ * aggregate (MAX_TOTAL_UPLOAD_BYTES) binds total video bytes well under this
+ * total, leaving image/JS/CSS headroom, so a valid form never trips it.
  */
 const DIST_MAX_FILES = 2000;
-const DIST_MAX_FILE_BYTES = 55 * 1024 * 1024;
-const DIST_MAX_TOTAL_BYTES = 400 * 1024 * 1024;
+const DIST_MAX_FILE_BYTES = 105 * 1024 * 1024;
+const DIST_MAX_TOTAL_BYTES = 500 * 1024 * 1024;
 
 /**
  * Redact anything that looks like a secret from untrusted child-process
