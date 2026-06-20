@@ -7,7 +7,7 @@
  * Backed by /api/community/courses/* (phase 1).
  */
 import { useCallback, useEffect, useState } from "react";
-import { GraduationCap, Plus, Trash2, Upload, Loader2, Eye, EyeOff } from "lucide-react";
+import { GraduationCap, Plus, Trash2, Upload, Loader2, Eye, EyeOff, Pencil } from "lucide-react";
 
 interface Lesson {
   id: string;
@@ -228,6 +228,18 @@ function ModuleBlock({ module: mod, onChange }: { module: CourseModule; onChange
 
 function LessonRow({ lesson, onChange }: { lesson: Lesson; onChange: () => void }) {
   const [uploading, setUploading] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [title, setTitle] = useState(lesson.title);
+  const [desc, setDesc] = useState(lesson.description ?? "");
+
+  async function save() {
+    await api(`/api/community/courses/lessons/${lesson.id}`, "PATCH", {
+      title: title.trim() || lesson.title,
+      description: desc.trim() || null,
+    });
+    setEditing(false);
+    onChange();
+  }
 
   async function uploadVideo(file: File) {
     setUploading(true);
@@ -250,9 +262,50 @@ function LessonRow({ lesson, onChange }: { lesson: Lesson; onChange: () => void 
     }
   }
 
+  if (editing) {
+    return (
+      <li className="space-y-2 rounded-lg surface-secondary p-3">
+        <input
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder="Lesson title"
+          className="w-full rounded-md border border-themed bg-transparent px-2.5 py-1.5 text-sm text-themed focus:outline-none"
+        />
+        <textarea
+          value={desc}
+          onChange={(e) => setDesc(e.target.value)}
+          placeholder="Description (shown to members under the video)"
+          rows={3}
+          className="w-full rounded-md border border-themed bg-transparent px-2.5 py-1.5 text-xs text-themed placeholder:text-themed-dim focus:outline-none"
+        />
+        <div className="flex gap-2">
+          <button onClick={() => void save()} className="rounded-md bg-[var(--color-primary)] px-3 py-1 text-xs font-medium text-white hover:opacity-90">
+            Save
+          </button>
+          <button
+            onClick={() => {
+              setEditing(false);
+              setTitle(lesson.title);
+              setDesc(lesson.description ?? "");
+            }}
+            className="rounded-md surface-card px-3 py-1 text-xs text-themed-muted hover:text-themed"
+          >
+            Cancel
+          </button>
+        </div>
+      </li>
+    );
+  }
+
   return (
     <li className="flex items-center justify-between gap-3 rounded-lg surface-secondary px-3 py-2">
-      <span className="truncate text-sm text-themed">{lesson.title}</span>
+      <button
+        onClick={() => setEditing(true)}
+        className="truncate text-left text-sm text-themed hover:underline"
+        title="Edit lesson"
+      >
+        {lesson.title}
+      </button>
       <div className="flex shrink-0 items-center gap-2">
         <span className="text-xs text-themed-dim">{lesson.videoPath ? "Video ✓" : "No video"}</span>
         <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg surface-card px-2.5 py-1 text-xs text-themed-muted hover:text-themed">
@@ -269,6 +322,13 @@ function LessonRow({ lesson, onChange }: { lesson: Lesson; onChange: () => void 
             }}
           />
         </label>
+        <button
+          onClick={() => setEditing(true)}
+          className="rounded p-1 text-themed-dim hover:text-themed"
+          aria-label="Edit lesson"
+        >
+          <Pencil className="h-3.5 w-3.5" />
+        </button>
         <button
           onClick={async () => {
             if (!confirm("Delete this lesson?")) return;
