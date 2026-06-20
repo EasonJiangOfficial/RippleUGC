@@ -63,6 +63,14 @@ vi.mock("@/lib/sync/youtube-sync", () => ({
 vi.mock("@/lib/queue", () => ({
   matchQueue: { add: (...a: unknown[]) => mocks.matchQueueAdd(...a) },
 }));
+// Happy path: the channel is not already claimed by another RippleUGC user.
+vi.mock("@/lib/connected-account/claim-guard", () => ({
+  findConflictingClaim: vi.fn().mockResolvedValue(null),
+}));
+// Happy path: not a trial-recycle (no fingerprint conflict).
+vi.mock("@/lib/connected-account/trial-fingerprint", () => ({
+  recordFingerprintAndEnforce: vi.fn().mockResolvedValue({ recycled: false }),
+}));
 vi.mock("@/lib/matching/migrate-links", () => ({
   migrateLinksAfterReconnect: (...a: unknown[]) =>
     mocks.migrateLinksAfterReconnect(...a),

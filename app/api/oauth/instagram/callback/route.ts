@@ -20,6 +20,8 @@ import { encrypt } from "@/lib/encrypt";
 import { requireSession } from "@/lib/session";
 import { verifyOAuthNonce } from "@/lib/oauth-state";
 import { popupCloseOrRedirect } from "@/lib/oauth-callback";
+import { findConflictingClaim } from "@/lib/connected-account/claim-guard";
+import { recordFingerprintAndEnforce } from "@/lib/connected-account/trial-fingerprint";
 import { isReviewer } from "@/lib/feature-flags";
 import { syncInstagramPosts } from "@/lib/sync/instagram-sync";
 import { syncProfileForAccount } from "@/lib/instagram/profile";
@@ -274,6 +276,18 @@ async function igCallbackHandler(req: NextRequest): Promise<NextResponse> {
         ? campaignId
         : null;
 
+    // One-account-per-user: block if this Instagram account is already
+    // connected (live) to a DIFFERENT RippleUGC user — they must disconnect it
+    // there first. Reconnects by the same user pass (check excludes userId).
+    const claimConflict = await findConflictingClaim({
+      platform: "INSTAGRAM",
+      platformUserId: igUserId,
+      userId: userId!,
+    });
+    if (claimConflict) {
+      return redirectFail(req, "account_in_use");
+    }
+
     const account = await prisma.connectedAccount.upsert({
       where: {
         userId_platform_platformUserId: {
@@ -378,6 +392,21 @@ async function igCallbackHandler(req: NextRequest): Promise<NextResponse> {
       }
     });
 
+    // Anti-trial-recycle: record the fingerprint; if recycled from a non-paying
+    // account, the connecting account is dropped to FREE (connect still succeeds).
+    const { recycled } = await recordFingerprintAndEnforce({
+      platform: "INSTAGRAM",
+      platformUserId: igUserId,
+      userId: userId!,
+    });
+    if (recycled) {
+      return popupCloseOrRedirect(
+        req,
+        `${process.env.NEXTAUTH_URL}/accounts?success=instagram&notice=trial_recycled`,
+        "instagram",
+        true,
+      );
+    }
     return redirectSuccess(req, ownedCampaignId);
   } catch (err: unknown) {
     let step = "unknown_step";

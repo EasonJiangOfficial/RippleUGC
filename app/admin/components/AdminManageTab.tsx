@@ -3,7 +3,7 @@
 import { motion } from "framer-motion";
 import { Badge } from "@/components/ui/Badge";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
-import { Users, Building2, Users2, Trash2, Loader2, LogIn } from "lucide-react";
+import { Users, Building2, Users2, Trash2, Loader2, LogIn, RotateCcw } from "lucide-react";
 import type { AdminStats } from "./AdminUI";
 import CreateOrgCard from "./CreateOrgCard";
 import type { CreateOrgForm } from "./createOrgForm";
@@ -23,6 +23,8 @@ interface AdminManageTabProps {
   onLoginAs: (id: string) => void;
   onDeleteBrand: (id: string) => void;
   onDeleteUser: (id: string) => void;
+  /** Undo a false-positive anti-trial-recycle drop (restore MAX trial + clear fingerprints). */
+  onRestoreTrial: (id: string) => void;
   onTogglePlan: (userId: string, currentPlan: string) => void;
   onToggleAdminRole: (userId: string, currentRole: string) => void;
   onToggleOnboarding: (userId: string, currentValue: boolean) => void;
@@ -46,6 +48,7 @@ export default function AdminManageTab({
   onLoginAs,
   onDeleteBrand,
   onDeleteUser,
+  onRestoreTrial,
   onTogglePlan,
   onToggleAdminRole,
   onToggleOnboarding,
@@ -242,6 +245,14 @@ export default function AdminManageTab({
                 >
                   {loginAsId === u.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <LogIn className="w-3 h-3" />}
                   Log in as
+                </button>
+                <button
+                  onClick={() => onRestoreTrial(u.id)}
+                  title="Undo a false-positive trial-recycle drop: restore this user's MAX trial and re-point their social fingerprints to them"
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-emerald-400/70 hover:text-emerald-400 hover:bg-emerald-500/10 text-xs font-medium transition-colors"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  Restore trial
                 </button>
                 <button
                   onClick={() => onDeleteUser(u.id)}

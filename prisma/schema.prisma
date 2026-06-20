@@ -505,6 +505,26 @@ model ConnectedAccount {
   @@index([campaignId])
 }
 
+/// Anti-trial-recycle fingerprint. The FIRST time any RippleUGC user connects a
+/// given social account (platform + platformUserId), we record it here. If that
+/// social account later shows up on a DIFFERENT user whose original account is
+/// NOT a paying subscriber, that's the "expire trial → new account → reconnect
+/// → fresh trial" abuse vector, and the new account's trial is revoked to FREE.
+///
+/// `firstUserId` is a BARE id (no FK relation) ON PURPOSE: the fingerprint must
+/// SURVIVE account deletion — deleting the account must not reset the record and
+/// hand the abuser a clean slate. See lib/connected-account/trial-fingerprint.ts.
+model SocialAccountFingerprint {
+  id             String   @id @default(cuid())
+  platform       Platform
+  platformUserId String
+  firstUserId    String
+  firstSeenAt    DateTime @default(now())
+
+  @@unique([platform, platformUserId])
+  @@index([firstUserId])
+}
+
 // ─── Videos ───────────────────────────────────────────────────────────────────
 
 model Video {

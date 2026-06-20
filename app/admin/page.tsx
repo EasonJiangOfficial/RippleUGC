@@ -641,6 +641,37 @@ export default function AdminPage() {
     }
   };
 
+  // Undo a false-positive anti-trial-recycle drop: restore the MAX trial and
+  // re-point the user's social fingerprints to them (see lib/connected-account).
+  const handleRestoreTrial = async (id: string) => {
+    if (
+      !confirm(
+        "Restore this user's MAX trial and re-point their social-account fingerprints to them? Use this to undo a false-positive trial-recycle drop.",
+      )
+    )
+      return;
+    try {
+      const res = await fetch("/api/admin/users", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: id, action: "restore-trial" }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        alert(data.error ?? "Failed to restore trial");
+        return;
+      }
+      setCreatorList((prev) =>
+        prev.map((u) => (u.id === id ? { ...u, plan: "MAX" } : u)),
+      );
+      alert(
+        `Trial restored. ${data.fingerprintsRepointed ?? 0} fingerprint(s) re-pointed.`,
+      );
+    } catch {
+      alert("Failed to restore trial");
+    }
+  };
+
   // ─── Load creator list ────────────────────────────────────────────────────
 
   const loadCreatorList = useCallback(async () => {
@@ -808,6 +839,7 @@ export default function AdminPage() {
               onLoginAs={handleLoginAs}
               onDeleteBrand={handleDeleteBrand}
               onDeleteUser={handleDeleteUser}
+              onRestoreTrial={handleRestoreTrial}
               onTogglePlan={handleTogglePlan}
               onToggleAdminRole={handleToggleAdminRole}
               onToggleOnboarding={handleToggleOnboarding}
