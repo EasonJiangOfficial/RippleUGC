@@ -117,6 +117,7 @@ import type { ServiceName } from "@/lib/worker-heartbeat";
 import { evaluateAllCreatorTrends } from "./creator-trend-alerts";
 import { runCreatorPerformanceEmails } from "./creator-performance-emails";
 import { runPostMilestoneEmails } from "./post-milestone-emails";
+import { runRoadmapReminderEmails } from "./roadmap-reminder-emails";
 
 function effectivePlanForWarmups(user: {
   plan: string;
@@ -2082,6 +2083,20 @@ cron.schedule("30 9 * * *", () => {
         error: err,
       });
     }
+  });
+});
+
+// ─── Community roadmap reminders — daily at 14:00 UTC (~morning US) ───────────
+// Member due-day + overdue nudges and the leader once-daily digest. Idempotent
+// twice over (per-progress bookkeeping fields + outbox messageKey), so a retry
+// or a tighter cadence never double-sends. safeWithCronLock catches/logs errors.
+
+cron.schedule("0 14 * * *", () => {
+  void safeWithCronLock("roadmap-reminder-emails", 10 * 60 * 1000, async () => {
+    const summary = await runRoadmapReminderEmails();
+    console.log(
+      `[cron] roadmap reminders: ${summary.memberEmails} member email(s), ${summary.leaderDigests} leader digest(s)`,
+    );
   });
 });
 
