@@ -36,6 +36,9 @@ const mockPrisma = vi.hoisted(() => ({
   payoutTransfer: {
     createMany: vi.fn(),
     findMany: vi.fn(),
+    update: vi.fn(),
+    updateMany: vi.fn(),
+    create: vi.fn(),
   },
 }));
 
@@ -151,5 +154,14 @@ describe("closePayCycle — Stripe Connect Phase 3 hook", () => {
 
     expect(mockPrisma.payCycleFunding.create).not.toHaveBeenCalled();
     expect(mockPrisma.payoutTransfer.createMany).not.toHaveBeenCalled();
+    // #118: re-closing a funding that has advanced past PENDING must HOLD the
+    // not-yet-fired transfers (PENDING → INELIGIBLE) rather than let the stale
+    // plan pay out — never silently fire on an unverified divergence.
+    expect(mockPrisma.payoutTransfer.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ transferStatus: "PENDING" }),
+        data: expect.objectContaining({ transferStatus: "INELIGIBLE" }),
+      }),
+    );
   });
 });
