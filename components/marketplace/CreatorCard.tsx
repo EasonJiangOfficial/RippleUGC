@@ -39,7 +39,7 @@ export function CreatorCard({ creator, saved, onToggleSave }: CreatorCardProps) 
     <div className="relative">
       <Link
         href={`/creators/${creator.slug}`}
-        className="group flex flex-col rounded-2xl surface-card p-5 transition hover:border-themed hover:shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+        className="group flex flex-col rounded-2xl surface-card p-5 transition hover:-translate-y-0.5 hover:border-[var(--color-primary)]/40 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
       >
         <div className="flex items-center gap-3">
           <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl surface-secondary text-sm font-medium text-themed-muted ring-1 ring-[var(--glass-border)]">
@@ -56,7 +56,7 @@ export function CreatorCard({ creator, saved, onToggleSave }: CreatorCardProps) 
             )}
           </div>
           <div className="min-w-0 flex-1">
-            <h3 className="truncate text-lg font-semibold text-themed">
+            <h3 className="truncate text-lg font-bold text-themed">
               {creator.displayName}
             </h3>
             {creator.platforms.length > 0 && (
@@ -80,7 +80,7 @@ export function CreatorCard({ creator, saved, onToggleSave }: CreatorCardProps) 
             {creator.tags.slice(0, 3).map((tag) => (
               <li
                 key={tag}
-                className="rounded-full surface-secondary px-2.5 py-0.5 text-xs text-themed-muted"
+                className="rounded-full bg-[var(--color-primary)]/10 px-2.5 py-0.5 text-xs font-medium text-[var(--color-primary)]"
               >
                 {tag}
               </li>
@@ -122,7 +122,7 @@ export function CreatorCard({ creator, saved, onToggleSave }: CreatorCardProps) 
 function Metric({ label, value }: { label: string; value: number }) {
   return (
     <div className="flex flex-col">
-      <span className="font-mono text-base tabular-nums text-themed">
+      <span className="text-base font-bold tabular-nums text-themed">
         {fmtCompact(value)}
       </span>
       <span className="text-[11px] uppercase tracking-wide text-themed-dim">
