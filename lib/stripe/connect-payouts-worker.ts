@@ -544,10 +544,35 @@ async function reconcileExistingFundingOnReclose(
           amountChanged,
         },
       });
+
+      // #118: BLOCK transfer execution on the divergence (not just alert). The
+      // brand's debit is already in flight, but the transfers haven't fired —
+      // hold every not-yet-advanced row (PENDING → INELIGIBLE) so the stale plan
+      // can never pay a now-wrong creator/amount. PROCESSING/TRANSFERRED rows are
+      // already in flight and left alone; the operator reconciles by hand (the
+      // alert above) and re-enables the correct rows.
+      await tx.payoutTransfer.updateMany({
+        where: { payCycleId, transferStatus: "PENDING" },
+        data: {
+          transferStatus: "INELIGIBLE",
+          failureReason:
+            "Held: pay cycle re-closed with a changed plan after funding — manual reconcile required (#118)",
+        },
+      });
     }
   } else {
     // Fail closed: if the plan couldn't be recomputed we can't rule out a
-    // divergence on this in-flight funding — alert for manual review. (Codex Q2)
+    // divergence on this in-flight funding — block + alert for manual review.
+    // (Codex Q2) Same hold as the detected-divergence branch: better to strand
+    // the funds than to pay an unverified plan.
+    await tx.payoutTransfer.updateMany({
+      where: { payCycleId, transferStatus: "PENDING" },
+      data: {
+        transferStatus: "INELIGIBLE",
+        failureReason:
+          "Held: pay cycle re-closed past funding; plan could not be verified — manual reconcile required (#118)",
+      },
+    });
     await recordAlert({
       severity: "ERROR",
       source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
