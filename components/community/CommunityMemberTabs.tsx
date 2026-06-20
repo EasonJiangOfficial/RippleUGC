@@ -1,0 +1,48 @@
+"use client";
+
+/**
+ * Tabs for the member-facing community view: Members (the existing leaderboard),
+ * Course (video lessons), and Roadmap (the checklist). Course/Roadmap render
+ * their own empty states when the community hasn't published them.
+ */
+import { useState } from "react";
+import { Users, GraduationCap, Map as MapIcon } from "lucide-react";
+import { MemberLeaderboardClient } from "@/app/community-view/[communityId]/MemberLeaderboardClient";
+import { MemberCourseView } from "./MemberCourseView";
+import { MemberRoadmapView } from "./MemberRoadmapView";
+
+type Tab = "members" | "course" | "roadmap";
+const TABS: { id: Tab; label: string; Icon: typeof Users }[] = [
+  { id: "members", label: "Members", Icon: Users },
+  { id: "course", label: "Course", Icon: GraduationCap },
+  { id: "roadmap", label: "Roadmap", Icon: MapIcon },
+];
+
+export function CommunityMemberTabs({ communityId }: { communityId: string }) {
+  const [tab, setTab] = useState<Tab>("members");
+
+  return (
+    <div>
+      <nav className="mb-6 flex gap-1 border-b border-themed">
+        {TABS.map(({ id, label, Icon }) => (
+          <button
+            key={id}
+            onClick={() => setTab(id)}
+            className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-sm font-medium transition ${
+              tab === id
+                ? "border-[var(--color-primary)] text-themed"
+                : "border-transparent text-themed-muted hover:text-themed"
+            }`}
+          >
+            <Icon className="h-4 w-4" />
+            {label}
+          </button>
+        ))}
+      </nav>
+
+      {tab === "members" && <MemberLeaderboardClient communityId={communityId} />}
+      {tab === "course" && <MemberCourseView communityId={communityId} />}
+      {tab === "roadmap" && <MemberRoadmapView communityId={communityId} />}
+    </div>
+  );
+}

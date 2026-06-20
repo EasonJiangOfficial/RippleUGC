@@ -16,7 +16,7 @@
  * card link (handled during integration) points here. See
  * docs/plans/community-feature.md.
  */
-import { MemberLeaderboardClient } from "./MemberLeaderboardClient";
+import { CommunityMemberTabs } from "@/components/community/CommunityMemberTabs";
 
 interface PageProps {
   params: Promise<{ communityId: string }>;
@@ -27,7 +27,7 @@ export default async function CommunityMemberViewPage({ params }: PageProps) {
 
   return (
     <div className="container mx-auto px-4 py-8">
-      <MemberLeaderboardClient communityId={communityId} />
+      <CommunityMemberTabs communityId={communityId} />
     </div>
   );
 }
