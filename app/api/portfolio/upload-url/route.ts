@@ -35,12 +35,12 @@ const IMAGE_MAX_SIZE = 25 * 1024 * 1024; // 25 MB
 /**
  * Video cap — higher than images because clips are heavier, but deliberately
  * modest so the portfolio's static bundle stays fast-loading and cheap to
- * serve, and the worker's per-job download/bundle stays bounded. 50 MB is
- * ~45-60s of well-compressed 1080p; raw multi-hundred-MB clips would make the
+ * serve, and the worker's per-job download/bundle stays bounded. 100 MB is
+ * ~90-120s of well-compressed 1080p; raw multi-hundred-MB clips would make the
  * generated site slow AND costly on bandwidth, so creators are nudged to
  * upload short, compressed clips. Kept in sync with EXAMPLE_VIDEO_MAX_BYTES.
  */
-const VIDEO_MAX_SIZE = 50 * 1024 * 1024; // 50 MB
+const VIDEO_MAX_SIZE = 100 * 1024 * 1024; // 100 MB
 
 const schema = z.object({
   filename: z.string().min(1).max(255),
@@ -95,7 +95,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error: isVideo
-          ? "Video exceeds the 50 MB limit"
+          ? "Video exceeds the 100 MB limit"
           : "Image exceeds the 25 MB limit",
       },
       { status: 413 },
