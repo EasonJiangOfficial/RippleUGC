@@ -16,6 +16,7 @@ import {
 } from "@/components/campaigns/ManualMatchPanel";
 import { DocumentList } from "@/components/brand/DocumentList";
 import { BrandThemeStyle } from "@/components/brand/BrandThemeStyle";
+import { CreatorPayoutPrompt } from "@/components/creator/CreatorPayoutPrompt";
 import { parseBrandThemeColors } from "@/lib/brand-theme";
 import { PayoutInfoCard } from "@/components/creator/PayoutInfoCard";
 import { CampaignIncomeOutlook } from "@/components/creator/CampaignIncomeOutlook";
@@ -1564,6 +1565,12 @@ export default function CampaignDetailPage() {
           </div>
         </div>
       </div>
+
+      {/* Connect-bank prompt for PAID sponsored brand campaigns. Self-gated:
+          it probes the payout-account endpoint which 404s while
+          STRIPE_CONNECT_ENABLED is off, so it renders nothing + moves no money
+          until the Connect flag is flipped. */}
+      {campaign.brandId && payPerVideo > 0 && <CreatorPayoutPrompt />}
 
       {/* Brand onboarding documents (only for brand campaigns) */}
       {campaign.brandId && <DocumentList campaignId={campaign.id} />}
