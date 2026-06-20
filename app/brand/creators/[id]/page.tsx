@@ -299,7 +299,7 @@ export default function BrandCreatorDetailPage({
                 className="h-16 w-16 rounded-full object-cover border border-themed"
               />
             ) : (
-              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-br from-blue-600/30 to-cyan-500/30 border border-themed text-lg font-bold text-themed">
+              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-blue-600/15 border border-themed text-lg font-bold text-themed">
                 {initials(creator.name, creator.email)}
               </div>
             )}

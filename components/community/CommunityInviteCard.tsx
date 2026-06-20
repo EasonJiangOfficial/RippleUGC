@@ -320,7 +320,7 @@ export function CommunityInviteCard({
                   key={invite.id}
                   className="flex items-center gap-4 rounded-lg surface-secondary p-3"
                 >
-                  <div className="flex h-10 w-10 items-center justify-center rounded-full border border-themed bg-gradient-to-br from-blue-600/30 to-cyan-500/30 text-sm font-medium text-themed">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-full border border-themed bg-blue-600/15 text-sm font-medium text-themed">
                     {invite.email[0]?.toUpperCase()}
                   </div>
                   <div className="min-w-0 flex-1">
