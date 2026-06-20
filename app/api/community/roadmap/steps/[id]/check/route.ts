@@ -1,0 +1,54 @@
+/**
+ * Member checks/unchecks a TODO roadmap step.
+ *  - POST /api/community/roadmap/steps/[id]/check   body: { completed: boolean }
+ *
+ * Only TODO steps are manually toggleable — LESSON steps auto-complete when the
+ * member watches the linked lesson (409 if a member tries to toggle one).
+ * Membership + published checked via the step's community.
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { prisma } from "@/lib/prisma";
+import { requireCommunityMember } from "@/lib/community/member-access";
+import { getStepForMember } from "@/lib/community/roadmap";
+
+const schema = z.object({ completed: z.boolean() });
+
+export async function POST(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  const { id } = await params;
+
+  const step = await getStepForMember(id);
+  if (!step || !step.roadmap.published) {
+    return NextResponse.json({ error: "Step not found" }, { status: 404 });
+  }
+
+  const { memberId, error } = await requireCommunityMember(step.roadmap.brandId);
+  if (error) return error;
+
+  if (step.kind === "LESSON") {
+    return NextResponse.json(
+      { error: "Lesson steps complete automatically when you watch the lesson." },
+      { status: 409 },
+    );
+  }
+
+  const parsed = schema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Invalid input" }, { status: 400 });
+  }
+
+  await prisma.roadmapStepProgress.upsert({
+    where: { stepId_userId: { stepId: id, userId: memberId } },
+    update: { completedAt: parsed.data.completed ? new Date() : null },
+    create: {
+      stepId: id,
+      userId: memberId,
+      completedAt: parsed.data.completed ? new Date() : null,
+    },
+  });
+
+  return NextResponse.json({ completed: parsed.data.completed });
+}
