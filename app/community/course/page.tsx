@@ -1,0 +1,300 @@
+"use client";
+
+/**
+ * Community leader Course builder. Create courses → modules → video lessons,
+ * publish, and upload lesson videos (signed Supabase upload, then PATCH the
+ * lesson with the returned path + duration). Editorial/flat styling.
+ * Backed by /api/community/courses/* (phase 1).
+ */
+import { useCallback, useEffect, useState } from "react";
+import { GraduationCap, Plus, Trash2, Upload, Loader2, Eye, EyeOff } from "lucide-react";
+
+interface Lesson {
+  id: string;
+  title: string;
+  description: string | null;
+  videoPath: string | null;
+  durationSec: number | null;
+  sortOrder: number;
+}
+interface CourseModule {
+  id: string;
+  title: string;
+  summary: string | null;
+  sortOrder: number;
+  lessons: Lesson[];
+}
+interface Course {
+  id: string;
+  title: string;
+  summary: string | null;
+  published: boolean;
+  modules: CourseModule[];
+}
+
+async function api(url: string, method: string, body?: unknown) {
+  const res = await fetch(url, {
+    method,
+    headers: body ? { "Content-Type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.error ?? "Request failed");
+  return res.json();
+}
+
+export default function CourseBuilderPage() {
+  const [courses, setCourses] = useState<Course[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [newCourse, setNewCourse] = useState("");
+
+  const reload = useCallback(async () => {
+    try {
+      const data = await api("/api/community/courses", "GET");
+      setCourses(data.courses ?? []);
+    } catch {
+      /* surfaced inline by individual actions */
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  async function createCourse() {
+    if (!newCourse.trim()) return;
+    await api("/api/community/courses", "POST", { title: newCourse.trim() });
+    setNewCourse("");
+    void reload();
+  }
+
+  if (loading) {
+    return (
+      <div className="flex min-h-[40vh] items-center justify-center">
+        <Loader2 className="h-6 w-6 animate-spin text-themed-dim" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto max-w-4xl px-5 py-8">
+      <header className="mb-6 flex items-center gap-2">
+        <GraduationCap className="h-6 w-6 text-[var(--color-primary)]" />
+        <h1 className="text-2xl font-semibold text-themed">Course</h1>
+      </header>
+
+      <div className="mb-8 flex gap-2 rounded-xl surface-card p-4">
+        <input
+          value={newCourse}
+          onChange={(e) => setNewCourse(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && void createCourse()}
+          placeholder="New course title…"
+          className="flex-1 rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/40"
+        />
+        <button
+          onClick={() => void createCourse()}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-white hover:opacity-90"
+        >
+          <Plus className="h-4 w-4" /> Add course
+        </button>
+      </div>
+
+      {courses.length === 0 && (
+        <p className="text-sm text-themed-muted">No courses yet — create your first one above.</p>
+      )}
+
+      <div className="space-y-6">
+        {courses.map((course) => (
+          <CourseCard key={course.id} course={course} onChange={reload} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function CourseCard({ course, onChange }: { course: Course; onChange: () => void }) {
+  const [newModule, setNewModule] = useState("");
+
+  return (
+    <section className="rounded-2xl surface-card p-5">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-lg font-semibold text-themed">{course.title}</h2>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={async () => {
+              await api(`/api/community/courses/${course.id}`, "PATCH", { published: !course.published });
+              onChange();
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ${
+              course.published
+                ? "bg-emerald-500/15 text-emerald-500"
+                : "surface-secondary text-themed-muted"
+            }`}
+          >
+            {course.published ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+            {course.published ? "Published" : "Draft"}
+          </button>
+          <button
+            onClick={async () => {
+              if (!confirm("Delete this course and all its modules/lessons?")) return;
+              await api(`/api/community/courses/${course.id}`, "DELETE");
+              onChange();
+            }}
+            className="rounded-lg p-1.5 text-red-400/70 hover:bg-red-500/10 hover:text-red-400"
+            aria-label="Delete course"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+
+      <div className="mt-4 space-y-4">
+        {course.modules.map((m) => (
+          <ModuleBlock key={m.id} module={m} onChange={onChange} />
+        ))}
+      </div>
+
+      <div className="mt-4 flex gap-2">
+        <input
+          value={newModule}
+          onChange={(e) => setNewModule(e.target.value)}
+          placeholder="New module / section title…"
+          className="flex-1 rounded-lg border border-themed bg-transparent px-3 py-1.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none"
+        />
+        <button
+          onClick={async () => {
+            if (!newModule.trim()) return;
+            await api("/api/community/courses/modules", "POST", { courseId: course.id, title: newModule.trim() });
+            setNewModule("");
+            onChange();
+          }}
+          className="inline-flex items-center gap-1 rounded-lg surface-secondary px-3 py-1.5 text-sm text-themed-muted hover:text-themed"
+        >
+          <Plus className="h-4 w-4" /> Section
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function ModuleBlock({ module: mod, onChange }: { module: CourseModule; onChange: () => void }) {
+  const [newLesson, setNewLesson] = useState("");
+
+  return (
+    <div className="rounded-xl border border-themed p-4">
+      <div className="flex items-center justify-between">
+        <h3 className="text-sm font-semibold text-themed">{mod.title}</h3>
+        <button
+          onClick={async () => {
+            if (!confirm("Delete this section + its lessons?")) return;
+            await api(`/api/community/courses/modules/${mod.id}`, "DELETE");
+            onChange();
+          }}
+          className="rounded p-1 text-red-400/60 hover:text-red-400"
+          aria-label="Delete section"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      <ul className="mt-3 space-y-2">
+        {mod.lessons.map((l) => (
+          <LessonRow key={l.id} lesson={l} onChange={onChange} />
+        ))}
+      </ul>
+
+      <div className="mt-3 flex gap-2">
+        <input
+          value={newLesson}
+          onChange={(e) => setNewLesson(e.target.value)}
+          placeholder="New lesson title…"
+          className="flex-1 rounded-lg border border-themed bg-transparent px-3 py-1.5 text-xs text-themed placeholder:text-themed-dim focus:outline-none"
+        />
+        <button
+          onClick={async () => {
+            if (!newLesson.trim()) return;
+            await api("/api/community/courses/lessons", "POST", { moduleId: mod.id, title: newLesson.trim() });
+            setNewLesson("");
+            onChange();
+          }}
+          className="inline-flex items-center gap-1 rounded-lg surface-secondary px-2.5 py-1.5 text-xs text-themed-muted hover:text-themed"
+        >
+          <Plus className="h-3.5 w-3.5" /> Lesson
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function LessonRow({ lesson, onChange }: { lesson: Lesson; onChange: () => void }) {
+  const [uploading, setUploading] = useState(false);
+
+  async function uploadVideo(file: File) {
+    setUploading(true);
+    try {
+      const ext = file.name.split(".").pop()?.toLowerCase();
+      const { uploadUrl, videoPath } = await api(
+        `/api/community/courses/lessons/${lesson.id}/upload-url`,
+        "POST",
+        { contentType: file.type || "video/mp4", ext },
+      );
+      const put = await fetch(uploadUrl, { method: "PUT", body: file, headers: { "Content-Type": file.type || "video/mp4" } });
+      if (!put.ok) throw new Error("Upload failed");
+      const durationSec = await readDuration(file).catch(() => null);
+      await api(`/api/community/courses/lessons/${lesson.id}`, "PATCH", { videoPath, durationSec });
+      onChange();
+    } catch (e) {
+      alert(e instanceof Error ? e.message : "Upload failed");
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  return (
+    <li className="flex items-center justify-between gap-3 rounded-lg surface-secondary px-3 py-2">
+      <span className="truncate text-sm text-themed">{lesson.title}</span>
+      <div className="flex shrink-0 items-center gap-2">
+        <span className="text-xs text-themed-dim">{lesson.videoPath ? "Video ✓" : "No video"}</span>
+        <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg surface-card px-2.5 py-1 text-xs text-themed-muted hover:text-themed">
+          {uploading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+          {lesson.videoPath ? "Replace" : "Upload"}
+          <input
+            type="file"
+            accept="video/*"
+            className="hidden"
+            disabled={uploading}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void uploadVideo(f);
+            }}
+          />
+        </label>
+        <button
+          onClick={async () => {
+            if (!confirm("Delete this lesson?")) return;
+            await api(`/api/community/courses/lessons/${lesson.id}`, "DELETE");
+            onChange();
+          }}
+          className="rounded p-1 text-red-400/60 hover:text-red-400"
+          aria-label="Delete lesson"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    </li>
+  );
+}
+
+/** Read a video file's duration in the browser (best-effort). */
+function readDuration(file: File): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const el = document.createElement("video");
+    el.preload = "metadata";
+    el.onloadedmetadata = () => {
+      URL.revokeObjectURL(el.src);
+      resolve(Math.round(el.duration));
+    };
+    el.onerror = () => reject(new Error("metadata"));
+    el.src = URL.createObjectURL(file);
+  });
+}

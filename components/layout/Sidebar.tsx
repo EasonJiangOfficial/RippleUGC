@@ -26,6 +26,8 @@ import {
   Wrench,
   Trophy,
   Brain,
+  GraduationCap,
+  Map,
   PanelLeftClose,
 } from "lucide-react";
 import { useSession } from "next-auth/react";
@@ -74,6 +76,8 @@ const brandNavigation = [
 const communityNavigation = [
   { name: "Dashboard", href: "/community/dashboard", icon: LayoutDashboard },
   { name: "Creators", href: "/community/creators", icon: Users },
+  { name: "Course", href: "/community/course", icon: GraduationCap },
+  { name: "Roadmap", href: "/community/roadmap", icon: Map },
   { name: "Alerts", href: "/community/alerts", icon: AlertCircle },
   { name: "Leaderboard", href: "/community/leaderboard", icon: Trophy },
   { name: "Team", href: "/community/team", icon: UserCog },
