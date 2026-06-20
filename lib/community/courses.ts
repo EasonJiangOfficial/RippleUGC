@@ -98,6 +98,19 @@ export function findOwnedLesson(brandId: string, lessonId: string) {
   });
 }
 
+/** Lesson + its owning community + course-published state — for member playback
+ *  and watch-progress (durationSec drives the >=90% auto-complete threshold). */
+export function getLessonForPlayback(lessonId: string) {
+  return prisma.lesson.findUnique({
+    where: { id: lessonId },
+    select: {
+      videoPath: true,
+      durationSec: true,
+      module: { select: { course: { select: { brandId: true, published: true } } } },
+    },
+  });
+}
+
 /** Next sortOrder for a new module within a course (append to the end). */
 export async function nextModuleSortOrder(courseId: string): Promise<number> {
   const last = await prisma.courseModule.findFirst({

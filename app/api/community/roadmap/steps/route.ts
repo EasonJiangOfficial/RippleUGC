@@ -1,0 +1,61 @@
+/**
+ * Create a roadmap step (leader only).
+ *  - POST /api/community/roadmap/steps
+ *    body: { kind: "LESSON"|"TODO", title, description?, dueDayOffset, lessonId? }
+ *
+ * A LESSON step must reference a lesson owned by this community; a TODO step
+ * carries no lesson.
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { prisma } from "@/lib/prisma";
+import { requireCommunityLeader } from "@/lib/community/auth";
+import { findOwnedLesson } from "@/lib/community/courses";
+import { getOrCreateRoadmap, nextStepSortOrder } from "@/lib/community/roadmap";
+
+const schema = z
+  .object({
+    kind: z.enum(["LESSON", "TODO"]),
+    title: z.string().min(1).max(300),
+    description: z.string().max(2000).optional(),
+    dueDayOffset: z.number().int().min(0).max(3650),
+    lessonId: z.string().optional(),
+  })
+  .refine((d) => (d.kind === "LESSON" ? !!d.lessonId : true), {
+    message: "A lesson step must reference a lesson",
+  });
+
+export async function POST(req: NextRequest) {
+  const { communityId, error } = await requireCommunityLeader();
+  if (error) return error;
+
+  const parsed = schema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues[0]?.message ?? "Invalid input" },
+      { status: 400 },
+    );
+  }
+  const { kind, title, description, dueDayOffset, lessonId } = parsed.data;
+
+  // A LESSON step's lesson must belong to this community; a TODO never links one.
+  if (kind === "LESSON") {
+    if (!(await findOwnedLesson(communityId!, lessonId!))) {
+      return NextResponse.json({ error: "Lesson not found" }, { status: 404 });
+    }
+  }
+
+  const roadmap = await getOrCreateRoadmap(communityId!);
+  const step = await prisma.roadmapStep.create({
+    data: {
+      roadmapId: roadmap.id,
+      kind,
+      title,
+      description: description ?? null,
+      dueDayOffset,
+      lessonId: kind === "LESSON" ? lessonId! : null,
+      sortOrder: await nextStepSortOrder(roadmap.id),
+    },
+  });
+  return NextResponse.json({ step }, { status: 201 });
+}
