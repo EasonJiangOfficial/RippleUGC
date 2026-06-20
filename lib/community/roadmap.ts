@@ -127,6 +127,59 @@ export async function getMemberRoadmapView(
 }
 
 /**
+ * Leader progress dashboard: every member × the published roadmap's steps, with
+ * each step's per-member status (computed from THAT member's join date) and a
+ * per-member rollup. Returns null when there's no published roadmap.
+ */
+export async function getLeaderRoadmapProgress(
+  brandId: string,
+  now: Date = new Date(),
+) {
+  const roadmap = await prisma.roadmap.findUnique({
+    where: { brandId },
+    select: { id: true, title: true, published: true },
+  });
+  if (!roadmap) return null;
+
+  const [steps, members] = await Promise.all([
+    prisma.roadmapStep.findMany({
+      where: { roadmapId: roadmap.id },
+      orderBy: [{ dueDayOffset: "asc" }, { sortOrder: "asc" }],
+      select: { id: true, title: true, kind: true, dueDayOffset: true },
+    }),
+    prisma.brandMembership.findMany({
+      where: { brandId },
+      select: { creatorId: true, joinedAt: true, creator: { select: { name: true } } },
+    }),
+  ]);
+
+  const progressRows = await prisma.roadmapStepProgress.findMany({
+    where: { stepId: { in: steps.map((s) => s.id) }, userId: { in: members.map((m) => m.creatorId) } },
+    select: { stepId: true, userId: true, completedAt: true },
+  });
+  const progress = new Map(progressRows.map((p) => [`${p.stepId}:${p.userId}`, p.completedAt]));
+
+  const memberRows = members.map((m) => {
+    const counts = { done: 0, overdue: 0, due: 0, upcoming: 0 };
+    const cells = steps.map((s) => {
+      const completedAt = progress.get(`${s.id}:${m.creatorId}`) ?? null;
+      const status = stepStatus(dueDateFor(m.joinedAt, s.dueDayOffset), completedAt, now);
+      counts[status]++;
+      return { stepId: s.id, status };
+    });
+    return {
+      memberId: m.creatorId,
+      name: m.creator.name,
+      counts,
+      pct: steps.length ? Math.round((counts.done / steps.length) * 100) : 0,
+      cells,
+    };
+  });
+
+  return { roadmap: { title: roadmap.title, published: roadmap.published }, steps, members: memberRows };
+}
+
+/**
  * Mark every LESSON-linked roadmap step for `lessonId` complete for this member
  * (idempotent). Returns the ids of steps NEWLY completed (so the caller can fire
  * the leader completion notification exactly once). Single source of truth for
