@@ -7,7 +7,7 @@
  * /api/community/roadmap/* (phases 2–3).
  */
 import { useCallback, useEffect, useState } from "react";
-import { Map as MapIcon, Plus, Trash2, Loader2, Eye, EyeOff } from "lucide-react";
+import { Map as MapIcon, Plus, Trash2, Loader2, Eye, EyeOff, Pencil } from "lucide-react";
 
 interface Step {
   id: string;
@@ -190,24 +190,7 @@ export default function RoadmapBuilderPage() {
             <h2 className="mb-2 text-xs font-semibold uppercase tracking-wider text-themed-dim">Week {week}</h2>
             <ul className="space-y-2">
               {ws.map((s) => (
-                <li key={s.id} className="flex items-center justify-between gap-3 rounded-lg surface-card px-4 py-2.5">
-                  <div className="min-w-0">
-                    <span className="text-sm text-themed">{s.title}</span>
-                    <span className="ml-2 text-xs text-themed-dim">
-                      {s.kind === "LESSON" ? "🎬 lesson" : "✓ to-do"} · day {s.dueDayOffset + 1}
-                    </span>
-                  </div>
-                  <button
-                    onClick={async () => {
-                      await api(`/api/community/roadmap/steps/${s.id}`, "DELETE");
-                      void reload();
-                    }}
-                    className="rounded p-1 text-red-400/60 hover:text-red-400"
-                    aria-label="Delete step"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </li>
+                <StepRow key={s.id} step={s} onChange={reload} />
               ))}
             </ul>
           </section>
@@ -235,5 +218,88 @@ export default function RoadmapBuilderPage() {
         </section>
       )}
     </div>
+  );
+}
+
+function StepRow({ step, onChange }: { step: Step; onChange: () => void }) {
+  const [editing, setEditing] = useState(false);
+  const [title, setTitle] = useState(step.title);
+  const [day, setDay] = useState(step.dueDayOffset + 1);
+
+  async function save() {
+    await api(`/api/community/roadmap/steps/${step.id}`, "PATCH", {
+      title: title.trim() || step.title,
+      dueDayOffset: Math.max(0, day - 1),
+    });
+    setEditing(false);
+    onChange();
+  }
+
+  if (editing) {
+    return (
+      <li className="space-y-2 rounded-lg surface-card px-4 py-3">
+        <input
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          className="w-full rounded-md border border-themed bg-transparent px-2.5 py-1.5 text-sm text-themed focus:outline-none"
+        />
+        <label className="flex items-center gap-2 text-xs text-themed-muted">
+          Due day
+          <input
+            type="number"
+            min={1}
+            value={day}
+            onChange={(e) => setDay(Math.max(1, Number(e.target.value) || 1))}
+            className="w-16 rounded-md border border-themed bg-transparent px-2 py-1 text-sm text-themed focus:outline-none"
+          />
+          <span className="text-themed-dim">(week {weekOf(Math.max(0, day - 1))})</span>
+        </label>
+        <div className="flex gap-2">
+          <button onClick={() => void save()} className="rounded-md bg-[var(--color-primary)] px-3 py-1 text-xs font-medium text-white hover:opacity-90">
+            Save
+          </button>
+          <button
+            onClick={() => {
+              setEditing(false);
+              setTitle(step.title);
+              setDay(step.dueDayOffset + 1);
+            }}
+            className="rounded-md surface-secondary px-3 py-1 text-xs text-themed-muted hover:text-themed"
+          >
+            Cancel
+          </button>
+        </div>
+      </li>
+    );
+  }
+
+  return (
+    <li className="flex items-center justify-between gap-3 rounded-lg surface-card px-4 py-2.5">
+      <button onClick={() => setEditing(true)} className="min-w-0 text-left" title="Edit step">
+        <span className="text-sm text-themed hover:underline">{step.title}</span>
+        <span className="ml-2 text-xs text-themed-dim">
+          {step.kind === "LESSON" ? "🎬 lesson" : "✓ to-do"} · day {step.dueDayOffset + 1}
+        </span>
+      </button>
+      <div className="flex shrink-0 items-center gap-1">
+        <button
+          onClick={() => setEditing(true)}
+          className="rounded p-1 text-themed-dim hover:text-themed"
+          aria-label="Edit step"
+        >
+          <Pencil className="h-3.5 w-3.5" />
+        </button>
+        <button
+          onClick={async () => {
+            await api(`/api/community/roadmap/steps/${step.id}`, "DELETE");
+            onChange();
+          }}
+          className="rounded p-1 text-red-400/60 hover:text-red-400"
+          aria-label="Delete step"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    </li>
   );
 }
