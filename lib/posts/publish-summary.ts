@@ -1,0 +1,84 @@
+/**
+ * Pure derivation of the end-of-publish activity-log summary line.
+ *
+ * Kept separate from the worker so it is unit-testable and so the message can
+ * NEVER drift from the post's real outcome. The summary is derived from the
+ * DB-settled PostTarget counts + the computed final post status — NOT from the
+ * publish loop's local `anyFailed` flag. That flag is the historical bug: a PFM
+ * target deferred to the reconciliation cron stays PUBLISHING (the publish loop
+ * `continue`s before tripping `anyFailed`), so an `anyFailed`-keyed message
+ * reported "All target(s) published successfully" for a post that hadn't
+ * actually finished — see the IG-token reconciliation case.
+ */
+
+export type FinalPostStatus =
+  | "PUBLISHED"
+  | "PARTIALLY_PUBLISHED"
+  | "FAILED"
+  | "CANCELLED";
+
+export interface PublishOutcomeCounts {
+  /** Total targets on the post. */
+  total: number;
+  /** Targets confirmed live on-platform. */
+  published: number;
+  /** Targets that failed to publish. */
+  failed: number;
+  /** Targets cancelled (disconnected account / campaign deleted mid-flight). */
+  cancelled: number;
+  /**
+   * Targets still PUBLISHING/SCHEDULED — i.e. deferred to the reconciliation
+   * cron (PFM still processing) and not yet settled.
+   */
+  stillProcessing: number;
+}
+
+export type LogLevel = "INFO" | "WARN" | "ERROR";
+
+export interface PublishSummary {
+  level: LogLevel;
+  message: string;
+}
+
+/**
+ * Build the truthful summary log line for a finished publish run.
+ *
+ * - PUBLISHED → every target live.
+ * - CANCELLED → nothing went live and everything was cancelled.
+ * - otherwise → "{published}/{total} target(s) published" with an explicit
+ *   breakdown of what is still processing / failed / cancelled, so a
+ *   deferred-to-reconciliation target is never reported as a success.
+ */
+export function summarizePublishOutcome(
+  finalStatus: FinalPostStatus,
+  counts: PublishOutcomeCounts,
+): PublishSummary {
+  const { total, published, failed, cancelled, stillProcessing } = counts;
+
+  const level: LogLevel =
+    finalStatus === "PUBLISHED" ? "INFO" : failed > 0 ? "ERROR" : "WARN";
+
+  if (finalStatus === "PUBLISHED") {
+    return { level, message: `All ${total} target(s) published successfully` };
+  }
+
+  if (finalStatus === "CANCELLED") {
+    return {
+      level,
+      message: `No targets published — ${cancelled}/${total} target(s) cancelled (disconnected accounts or campaign deleted mid-flight)`,
+    };
+  }
+
+  const issueParts = [
+    stillProcessing > 0 ? `${stillProcessing} still processing` : null,
+    failed > 0 ? `${failed} failed` : null,
+    cancelled > 0 ? `${cancelled} cancelled` : null,
+  ].filter(Boolean);
+
+  return {
+    level,
+    message: `${published}/${total} target(s) published${
+      issueParts.length ? ` — ${issueParts.join(", ")}` : ""
+    }`,
+  };
+}
