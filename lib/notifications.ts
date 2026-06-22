@@ -32,6 +32,7 @@ import {
   emailFootnote,
 } from "@/lib/email/brand";
 import { signRetryToken } from "@/lib/posts/retry-token";
+import { appUrl } from "@/lib/email/app-url";
 
 // ─── Suppression helper ─────────────────────────────────────────────────────
 
@@ -133,7 +134,7 @@ function renderTokenExpiryHtml(accounts: ExpiringAccount[]): string {
     )
     .join("");
 
-  const url = `${process.env.NEXTAUTH_URL}/accounts`;
+  const url = `${appUrl()}/accounts`;
 
   return emailShell(
     `${emailEyebrow()}
@@ -182,7 +183,7 @@ function renderTrialExpiryHtml(daysLeft: number): {
   subject: string;
   html: string;
 } {
-  const url = `${process.env.NEXTAUTH_URL}/pricing`;
+  const url = `${appUrl()}/pricing`;
 
   const isExpired = daysLeft <= 0;
   const subject = isExpired
@@ -343,7 +344,7 @@ export function buildRetryLink(
   t: TargetSummary,
 ): string | null {
   if (t.status !== "FAILED" || !t.targetId) return null;
-  const base = process.env.NEXTAUTH_URL ?? "";
+  const base = appUrl();
   const token = signRetryToken({ postId: scheduledPostId, targetId: t.targetId });
   return `${base}/api/posts/${scheduledPostId}/retry-link?token=${encodeURIComponent(token)}`;
 }
@@ -399,7 +400,7 @@ function greeting(firstName: string | null): string {
 }
 
 function emailFooter(): string {
-  const settingsUrl = `${process.env.NEXTAUTH_URL ?? ""}/settings`;
+  const settingsUrl = `${appUrl()}/settings`;
   return `
     <p style="color:${EMAIL_BRAND.faint};font-size:12px;margin-top:24px;line-height:1.5;">
       You're receiving this because you have post-publish emails enabled.
@@ -417,7 +418,7 @@ function renderPostSuccessHtml(
   targets: TargetSummary[],
   options: PostEmailOptions,
 ): { subject: string; html: string } {
-  const url = `${process.env.NEXTAUTH_URL ?? ""}/posts/${scheduledPostId}`;
+  const url = `${appUrl()}/posts/${scheduledPostId}`;
   const publishedCount = targets.filter((t) => t.status === "PUBLISHED").length;
   const platformNoun = publishedCount === 1 ? "platform" : "platforms";
   const subject = `Your post is live on ${publishedCount} ${platformNoun}`;
@@ -462,7 +463,7 @@ export interface ReminderAccount {
 }
 
 function reminderFooter(): string {
-  const settingsUrl = `${process.env.NEXTAUTH_URL ?? ""}/settings`;
+  const settingsUrl = `${appUrl()}/settings`;
   return `
     <p style="color:${EMAIL_BRAND.faint};font-size:12px;margin-top:24px;line-height:1.5;">
       You're receiving this because warm-up reminders are enabled.
@@ -493,7 +494,7 @@ function renderWarmupReminderHtml(
   accounts: ReminderAccount[],
   options: PostEmailOptions,
 ): { subject: string; html: string } {
-  const url = `${process.env.NEXTAUTH_URL ?? ""}/posts/${scheduledPostId}`;
+  const url = `${appUrl()}/posts/${scheduledPostId}`;
   const subject = "Warm up your accounts: your post goes live in ~5 min";
   return {
     subject,
@@ -538,7 +539,7 @@ function renderFailureHtml(
   targets: TargetSummary[],
   options: PostEmailOptions,
 ): { subject: string; html: string } {
-  const url = `${process.env.NEXTAUTH_URL ?? ""}/posts/${scheduledPostId}`;
+  const url = `${appUrl()}/posts/${scheduledPostId}`;
   const notLive = targets.filter((t) => t.status !== "PUBLISHED").length;
   const subject =
     targets.length === 0
@@ -609,7 +610,7 @@ export async function sendPaymentFailedEmail(
   // bounced/complained recipient rather than relying solely on the outbox
   // drain's suppression check.
   if (await isSuppressed(to)) return;
-  const settingsUrl = `${process.env.NEXTAUTH_URL}/settings`;
+  const settingsUrl = `${appUrl()}/settings`;
   // Route through the idempotent outbox (like every other notification) so a
   // Stripe webhook redelivery — or any retry — collapses to a SINGLE send via
   // the stable messageKey. Keyed by Stripe invoice id when available, else a
