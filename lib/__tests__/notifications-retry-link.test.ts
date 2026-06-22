@@ -139,4 +139,50 @@ describe("sendFailureEmail — one-click retry link", () => {
     await sendFailureEmail("creator@test.com", "sp_42", targets);
     expect(enqueuedHtml()).not.toContain("Retry this post");
   });
+
+  // ─── Regression: the `x-webdoc://` broken-link bug ──────────────────────────
+  // The post-failure email is sent by the Railway WORKER, which runs on replicas
+  // (Inspiration-Scraper / prepost-warmup) that did NOT have NEXTAUTH_URL set.
+  // The old `process.env.NEXTAUTH_URL ?? ""` fallback then produced a RELATIVE
+  // href (`/api/posts/<id>/retry-link?...`), which Apple Mail rewrites to
+  // `x-webdoc://<uuid>/...` → "there is no application set to open the URL".
+  // Every link in the email MUST be absolute regardless of which replica/env
+  // rendered it.
+  describe("absolute links even when NO base-url env var is set", () => {
+    const FAILED: TargetSummary[] = [
+      {
+        platform: "YOUTUBE",
+        username: "naomi",
+        status: "FAILED",
+        platformPostId: null,
+        targetId: "pt_failed",
+      },
+    ];
+
+    it("retry link is absolute (https), never a relative /api/... path", async () => {
+      delete process.env.NEXTAUTH_URL;
+      delete process.env.NEXT_PUBLIC_APP_URL;
+
+      await sendFailureEmail("creator@test.com", "sp_x", FAILED);
+      const html = enqueuedHtml();
+
+      // The retry button must be a fully-qualified URL …
+      expect(html).toContain(
+        "https://www.rippleugc.com/api/posts/sp_x/retry-link?token=",
+      );
+      // … and there must be NO scheme-less href anywhere (the x-webdoc trigger).
+      expect(html).not.toMatch(/href="\/(?!\/)/);
+      expect(html).not.toContain('href="/api/posts/');
+    });
+
+    it("prefers NEXT_PUBLIC_APP_URL, then NEXTAUTH_URL, over the hardcoded fallback", async () => {
+      delete process.env.NEXTAUTH_URL;
+      process.env.NEXT_PUBLIC_APP_URL = "https://preview.rippleugc.com";
+      await sendFailureEmail("creator@test.com", "sp_y", FAILED);
+      expect(enqueuedHtml()).toContain(
+        "https://preview.rippleugc.com/api/posts/sp_y/retry-link?token=",
+      );
+      delete process.env.NEXT_PUBLIC_APP_URL;
+    });
+  });
 });
