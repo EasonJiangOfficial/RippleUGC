@@ -82,6 +82,7 @@ import {
   EARLY_REENQUEUE_BUFFER_MS,
 } from "@/lib/posts/recover-scheduled";
 import { scheduleCapRetryIfEligible } from "@/lib/posts/cap-retry";
+import { summarizePublishOutcome } from "@/lib/posts/publish-summary";
 import { recoverCapDeferredTargets } from "@/lib/posts/cap-retry-sweep";
 // Shared Redis connection (architecture P2-1). getWorkerConnection() sets
 // `maxRetriesPerRequest: null`, which BullMQ Workers require — it was missing
@@ -724,17 +725,11 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
       ? `${post.description}\n\n${post.hashtags}`
       : post.description;
 
-    let anyFailed = false;
-    // Count targets that are PUBLISHED at the end of this run — including
-    // ones already published by a prior attempt (the `continue` below) — so
-    // the final post status can distinguish a clean publish, a total
-    // failure, and a partial publish (scenarios P1-2).
+    // Count targets that are PUBLISHED at the end of this run — including ones
+    // already published by a prior attempt (the `continue` below). Only used to
+    // gate the auto-link match job below (`publishedCount >= 2`); the final post
+    // status + summary are derived from a fresh DB groupBy, not local counters.
     let publishedCount = 0;
-    // Count targets skipped without publishing or failing — a disconnected
-    // account or a campaign deleted mid-flight (TOCTOU guard). Tracked so the
-    // final post status isn't reported as a clean PUBLISHED when in fact every
-    // target was cancelled and nothing went live.
-    let cancelledCount = 0;
 
     // 3. Publish to each target account
     for (let i = 0; i < post.targets.length; i++) {
@@ -753,7 +748,6 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
           where: { id: target.id },
           data: { status: "CANCELLED" },
         });
-        cancelledCount++;
         continue;
       }
 
@@ -773,7 +767,6 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
         } catch (refreshErr) {
           const msg = refreshErr instanceof Error ? refreshErr.message : "Unknown error";
           await log("ERROR", `Token refresh failed for @${account.username}: ${msg} — reconnect your account`);
-          anyFailed = true;
           await prisma.postTarget.update({
             where: { id: target.id },
             data: { status: "FAILED" },
@@ -853,7 +846,6 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
           "WARN",
           `[${i + 1}/${post.targets.length}] ${label} is already in-flight (PUBLISHING) — skipping to avoid a duplicate post. Verify on-platform and use retry-target if it did not publish.`,
         );
-        anyFailed = true;
         continue;
       }
       if (claimOutcome.kind === "campaign-gone") {
@@ -861,7 +853,6 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
           "WARN",
           `[${i + 1}/${post.targets.length}] ${label}: campaign deleted mid-flight (${claimOutcome.reason}) — cancelling this target, not publishing`,
         );
-        cancelledCount++;
         continue;
       }
 
@@ -876,7 +867,6 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
         DIRECT_PROVIDERS.includes(account.provider) &&
         post.user.adminRole !== "REVIEWER"
       ) {
-        anyFailed = true;
         await prisma.postTarget.update({
           where: { id: target.id },
           data: { status: "FAILED" },
@@ -1030,7 +1020,6 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
           continue;
         }
 
-        anyFailed = true;
         const message = err instanceof Error ? err.message : "Unknown error";
         const isAxiosLike = (e: unknown): e is { response?: { data?: unknown; status?: number } } =>
           typeof e === "object" && e !== null && "response" in e;
@@ -1128,14 +1117,21 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
         : {}),
     });
 
-    await log(
-      anyFailed ? "ERROR" : "INFO",
-      finalStatus === "CANCELLED"
-        ? `No targets published — ${cancelledTargets}/${post.targets.length} target(s) cancelled (disconnected accounts or campaign deleted mid-flight)`
-        : anyFailed || cancelledCount > 0
-          ? `Completed with issues — ${publishedTargets}/${post.targets.length} target(s) published, ${cancelledTargets} cancelled, ${failedTargets} failed`
-          : `All ${post.targets.length} target(s) published successfully`
-    );
+    // Truthful summary — derived from the DB-settled target counts + finalStatus
+    // via the pure helper, NOT the local `anyFailed` flag. A PFM target deferred
+    // to the reconciliation cron stays PUBLISHING (the `PfmPublishPendingError`
+    // path `continue`s before tripping `anyFailed`), so an `anyFailed`-keyed
+    // message would falsely report "all published" for a post that hadn't
+    // actually finished. `unresolvedTargets` (PUBLISHING/SCHEDULED) surfaces as
+    // "still processing".
+    const summary = summarizePublishOutcome(finalStatus, {
+      total: post.targets.length,
+      published: publishedTargets,
+      failed: failedTargets,
+      cancelled: cancelledTargets,
+      stillProcessing: unresolvedTargets,
+    });
+    await log(summary.level, summary.message);
 
     // Auto-link PlatformPosts from this multi-target publish. A partial
     // publish still links the targets that did go live (scenarios P1-2).
