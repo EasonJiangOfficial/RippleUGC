@@ -71,7 +71,9 @@ export function RoadmapNextUpCard() {
 }
 
 function CommunityCard({ summary: s }: { summary: Summary }) {
-  const complete = s.pct >= 100;
+  // Exact completion — NOT the rounded pct (Math.round(99.5) === 100 would
+  // falsely hide the last remaining step).
+  const complete = s.done >= s.total;
   return (
     <div className="rounded-2xl surface-card p-5">
       <div className="mb-4 flex items-center justify-between gap-3">

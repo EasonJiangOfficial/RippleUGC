@@ -307,10 +307,18 @@ export async function getMemberRoadmapSummaries(
     const view = await getMemberRoadmapView(m.brandId, userId, m.joinedAt, now);
     if (!view || view.steps.length === 0) continue; // no published roadmap
 
-    const total = view.steps.length;
-    const done = view.steps.filter((s) => s.completedAt).length;
-    // Next up: the first ≤3 not-done steps in display order (week → day).
-    const nextSteps = view.steps
+    // Order EXACTLY as MemberRoadmapView renders (week → within-week deadline →
+    // start) so the dashboard trail and the member-view trail always agree.
+    const orderedSteps = [...view.steps].sort(
+      (a, b) =>
+        a.week - b.week ||
+        a.dueDayOffset - b.dueDayOffset ||
+        startOffsetOf(a) - startOffsetOf(b),
+    );
+    const total = orderedSteps.length;
+    const done = orderedSteps.filter((s) => s.completedAt).length;
+    // Next up: the first ≤3 not-done steps in display order.
+    const nextSteps = orderedSteps
       .filter((s) => !s.completedAt)
       .slice(0, 3)
       .map((s) => ({
@@ -336,7 +344,7 @@ export async function getMemberRoadmapSummaries(
       done,
       pct: total ? Math.round((done / total) * 100) : 0,
       // Compact node list for the journey track (status per step, in order).
-      trail: view.steps.map((s) => ({
+      trail: orderedSteps.map((s) => ({
         status: s.status,
         completed: !!s.completedAt,
       })),

@@ -17,6 +17,9 @@
  * docs/plans/community-feature.md.
  */
 import { Suspense } from "react";
+import { prisma } from "@/lib/prisma";
+import { parseBrandThemeColors } from "@/lib/brand-theme";
+import { BrandThemeStyle } from "@/components/brand/BrandThemeStyle";
 import { CommunityMemberTabs } from "@/components/community/CommunityMemberTabs";
 
 interface PageProps {
@@ -26,8 +29,18 @@ interface PageProps {
 export default async function CommunityMemberViewPage({ params }: PageProps) {
   const { communityId } = await params;
 
+  // Apply the community's brand theme at the PAGE level so `--color-primary`
+  // covers EVERY tab — the journey trail lives on the Roadmap tab, not Members
+  // (the per-tab mount inside MemberLeaderboardClient only themed Members).
+  const community = await prisma.user.findUnique({
+    where: { id: communityId },
+    select: { brandColors: true },
+  });
+  const theme = parseBrandThemeColors(community?.brandColors ?? null);
+
   return (
     <div className="container mx-auto px-4 py-8">
+      <BrandThemeStyle colors={theme} />
       {/* Suspense boundary: CommunityMemberTabs reads `?tab=` via
           useSearchParams, which Next requires to be wrapped. */}
       <Suspense fallback={null}>
