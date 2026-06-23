@@ -1,12 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { prismaMock } = vi.hoisted(() => ({
+const { prismaMock, recordCompletionMock } = vi.hoisted(() => ({
   prismaMock: {
     roadmapStep: { findMany: vi.fn() },
     roadmapStepProgress: { findUnique: vi.fn(), upsert: vi.fn() },
   },
+  recordCompletionMock: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
+vi.mock("@/lib/community/roadmap-completion", () => ({
+  recordRoadmapCompletion: recordCompletionMock,
+}));
 
 import {
   dueDateFor,
@@ -34,16 +38,16 @@ describe("roadmap due-date + status (join-date relative)", () => {
 describe("autoCompleteLessonStepsForMember (idempotent single-fire)", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("completes not-yet-done linked steps once; skips already-completed", async () => {
+  it("funnels each linked step through the shared completion service; returns only the newly-completed ids", async () => {
     prismaMock.roadmapStep.findMany.mockResolvedValue([{ id: "s1" }, { id: "s2" }]);
-    prismaMock.roadmapStepProgress.findUnique
-      .mockResolvedValueOnce(null) // s1 — not done
-      .mockResolvedValueOnce({ completedAt: new Date() }); // s2 — already done
-    prismaMock.roadmapStepProgress.upsert.mockResolvedValue({});
+    recordCompletionMock
+      .mockResolvedValueOnce({ newlyCompleted: true, is100: false }) // s1 newly done
+      .mockResolvedValueOnce({ newlyCompleted: false, is100: false }); // s2 already done
 
     const newly = await autoCompleteLessonStepsForMember("m1", "lesson1");
 
     expect(newly).toEqual(["s1"]);
-    expect(prismaMock.roadmapStepProgress.upsert).toHaveBeenCalledTimes(1);
+    expect(recordCompletionMock).toHaveBeenCalledWith("s1", "m1", expect.any(Date));
+    expect(recordCompletionMock).toHaveBeenCalledWith("s2", "m1", expect.any(Date));
   });
 });

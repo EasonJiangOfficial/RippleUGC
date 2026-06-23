@@ -1755,6 +1755,10 @@ model BrandTeamMember {
   /// and out on another. The org account's own toggle is
   /// User.emailOnCreatorAlerts. Defaults ON.
   emailOnCreatorAlerts Boolean  @default(true)
+  /// Opt-IN for roadmap manager alerts (instant per-completion + daily
+  /// overdue/inactive). The community OWNER (the org account) is always alerted;
+  /// team members default OFF and opt in here.
+  roadmapAlertsEnabled Boolean  @default(false)
 
   brand User @relation("BrandTeam", fields: [brandId], references: [id], onDelete: Cascade)
   user  User @relation("TeamMemberships", fields: [userId], references: [id], onDelete: Cascade)

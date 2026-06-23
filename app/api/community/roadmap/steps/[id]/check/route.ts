@@ -11,6 +11,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireCommunityMember } from "@/lib/community/member-access";
 import { getStepForMember } from "@/lib/community/roadmap";
+import { recordRoadmapCompletion } from "@/lib/community/roadmap-completion";
 
 const schema = z.object({ completed: z.boolean() });
 
@@ -40,15 +41,17 @@ export async function POST(
     return NextResponse.json({ error: "Invalid input" }, { status: 400 });
   }
 
-  await prisma.roadmapStepProgress.upsert({
-    where: { stepId_userId: { stepId: id, userId: memberId } },
-    update: { completedAt: parsed.data.completed ? new Date() : null },
-    create: {
-      stepId: id,
-      userId: memberId,
-      completedAt: parsed.data.completed ? new Date() : null,
-    },
-  });
+  if (parsed.data.completed) {
+    // Write-once completion + instant manager/client emails (shared service).
+    await recordRoadmapCompletion(id, memberId);
+  } else {
+    // Uncheck — clear the completion only; no emails.
+    await prisma.roadmapStepProgress.upsert({
+      where: { stepId_userId: { stepId: id, userId: memberId } },
+      update: { completedAt: null },
+      create: { stepId: id, userId: memberId, completedAt: null },
+    });
+  }
 
   return NextResponse.json({ completed: parsed.data.completed });
 }

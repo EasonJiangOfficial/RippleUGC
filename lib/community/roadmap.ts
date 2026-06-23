@@ -8,6 +8,7 @@
  * See docs/plans/community-courses-roadmap.md.
  */
 import { prisma } from "@/lib/prisma";
+import { recordRoadmapCompletion } from "./roadmap-completion";
 import {
   dueDateFor,
   stepStatus,
@@ -355,11 +356,11 @@ export async function getMemberRoadmapSummaries(
 }
 
 /**
- * Mark every LESSON-linked roadmap step for `lessonId` complete for this member
- * (idempotent). Returns the ids of steps NEWLY completed (so the caller can fire
- * the leader completion notification exactly once). Single source of truth for
- * completion — both the watch-ping and a manual check funnel through a
- * completedAt transition.
+ * Mark every LESSON-linked roadmap step for `lessonId` complete for this member.
+ * Funnels through the shared `recordRoadmapCompletion` service (the SAME path a
+ * manual TODO check uses) so completion is write-once, published-gated, and fires
+ * the instant manager + client emails exactly once. Returns the ids NEWLY
+ * completed by this call.
  */
 export async function autoCompleteLessonStepsForMember(
   memberId: string,
@@ -372,17 +373,12 @@ export async function autoCompleteLessonStepsForMember(
   });
   const newlyCompleted: string[] = [];
   for (const step of steps) {
-    const existing = await prisma.roadmapStepProgress.findUnique({
-      where: { stepId_userId: { stepId: step.id, userId: memberId } },
-      select: { completedAt: true },
-    });
-    if (existing?.completedAt) continue; // already done — never re-fire
-    await prisma.roadmapStepProgress.upsert({
-      where: { stepId_userId: { stepId: step.id, userId: memberId } },
-      update: { completedAt: now },
-      create: { stepId: step.id, userId: memberId, completedAt: now },
-    });
-    newlyCompleted.push(step.id);
+    const { newlyCompleted: done } = await recordRoadmapCompletion(
+      step.id,
+      memberId,
+      now,
+    );
+    if (done) newlyCompleted.push(step.id);
   }
   return newlyCompleted;
 }
