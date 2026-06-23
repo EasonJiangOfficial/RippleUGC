@@ -30,11 +30,6 @@ export function stepStatus(
   return "upcoming";
 }
 
-/** Week label derived from a day offset (days 0–6 = Week 1, 7–13 = Week 2…). */
-export function weekIndexFor(dayOffset: number): number {
-  return Math.floor(Math.max(0, dayOffset) / 7) + 1;
-}
-
 /** The window START offset for a step — the start, or the deadline if single-day. */
 export function startOffsetOf(step: {
   startDayOffset: number | null;

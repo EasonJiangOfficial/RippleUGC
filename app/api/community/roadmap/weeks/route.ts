@@ -11,7 +11,7 @@ import { requireCommunityLeader } from "@/lib/community/auth";
 import { setRoadmapWeekTitle } from "@/lib/community/roadmap";
 
 const schema = z.object({
-  weekNumber: z.number().int().min(1).max(520),
+  weekNumber: z.number().int().min(1).max(1040),
   title: z.string().max(120).nullable(),
 });
 

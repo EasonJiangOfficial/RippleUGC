@@ -16,7 +16,7 @@ const patchSchema = z
     title: z.string().min(1).max(300).optional(),
     description: z.string().max(2000).nullable().optional(),
     // Week is the primary organizer; day offsets are WITHIN the week (0–6).
-    week: z.number().int().min(1).max(520).optional(),
+    week: z.number().int().min(1).max(1040).optional(),
     dueDayOffset: z.number().int().min(0).max(6).optional(),
     // null clears the window back to a single day; a number sets the start.
     startDayOffset: z.number().int().min(0).max(6).nullable().optional(),

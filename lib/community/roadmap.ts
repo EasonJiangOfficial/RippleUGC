@@ -22,7 +22,6 @@ import {
 export {
   dueDateFor,
   stepStatus,
-  weekIndexFor,
   startOffsetOf,
   formatDayRange,
   canonicalStartOffset,

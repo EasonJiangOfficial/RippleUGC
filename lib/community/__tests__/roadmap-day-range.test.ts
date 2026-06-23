@@ -5,7 +5,6 @@ import {
   canonicalStartOffset,
   dueDateFor,
   stepStatus,
-  weekIndexFor,
 } from "@/lib/community/roadmap-dates";
 
 describe("formatDayRange", () => {
@@ -74,30 +73,3 @@ describe("overdue keys off the END (deadline), not the start", () => {
   });
 });
 
-describe("week grouping uses whichever offset it's given", () => {
-  it("buckets by 7-day weeks, 1-indexed", () => {
-    expect(weekIndexFor(0)).toBe(1);
-    expect(weekIndexFor(6)).toBe(1);
-    expect(weekIndexFor(7)).toBe(2);
-    expect(weekIndexFor(13)).toBe(2);
-  });
-});
-
-describe("ordering by start keeps weeks monotonic (member/builder render guard)", () => {
-  it("sorting steps by startOffsetOf yields non-decreasing weeks", () => {
-    // A long Week-1 range that ENDS after a Week-2 single-day step must still
-    // sort into Week 1 first — the regression that rendered Week 2 above Week 1
-    // because the server orders by deadline while week derives from start.
-    const steps = [
-      { startDayOffset: null, dueDayOffset: 7 }, // Day 8 → week 2
-      { startDayOffset: 0, dueDayOffset: 9 }, // Days 1–10 → week 1
-      { startDayOffset: 14, dueDayOffset: 16 }, // Days 15–17 → week 3
-    ];
-    const ordered = [...steps].sort(
-      (a, b) => startOffsetOf(a) - startOffsetOf(b) || a.dueDayOffset - b.dueDayOffset,
-    );
-    const weeks = ordered.map((s) => weekIndexFor(startOffsetOf(s)));
-    expect(weeks).toEqual([1, 2, 3]);
-    expect(weeks).toEqual([...weeks].sort((a, b) => a - b)); // non-decreasing
-  });
-});
