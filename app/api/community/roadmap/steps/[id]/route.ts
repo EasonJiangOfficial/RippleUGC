@@ -9,13 +9,15 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireCommunityLeader } from "@/lib/community/auth";
-import { findOwnedStep } from "@/lib/community/roadmap";
+import { canonicalStartOffset, findOwnedStep } from "@/lib/community/roadmap";
 
 const patchSchema = z
   .object({
     title: z.string().min(1).max(300).optional(),
     description: z.string().max(2000).nullable().optional(),
     dueDayOffset: z.number().int().min(0).max(3650).optional(),
+    // null clears the window back to a single day; a number sets the start.
+    startDayOffset: z.number().int().min(0).max(3650).nullable().optional(),
     sortOrder: z.number().int().min(0).optional(),
   })
   .refine((d) => Object.keys(d).length > 0, { message: "No fields to update" });
@@ -28,7 +30,13 @@ export async function PATCH(
   if (error) return error;
   const { id } = await params;
 
-  if (!(await findOwnedStep(communityId!, id))) {
+  // Ownership + current window in ONE read — needed to validate a partial range
+  // edit (start-only or end-only) against the stored counterpart.
+  const current = await prisma.roadmapStep.findFirst({
+    where: { id, roadmap: { brandId: communityId! } },
+    select: { id: true, dueDayOffset: true, startDayOffset: true },
+  });
+  if (!current) {
     return NextResponse.json({ error: "Step not found" }, { status: 404 });
   }
 
@@ -40,6 +48,35 @@ export async function PATCH(
     );
   }
 
+  // Resolve the EFFECTIVE window (the incoming value or the stored one) so a
+  // start-only or end-only edit is validated against the real other end. This
+  // read→validate→write isn't a single transaction, but (a) the builder UI always
+  // sends BOTH ends in one PATCH, and (b) the `RoadmapStep_day_window_valid` DB
+  // CHECK makes it impossible for any concurrent partial-edit race to PERSIST an
+  // inverted window — the worst a race can do is a benign last-writer-wins on one
+  // end. So the unguarded path is corruption-proof without a row lock.
+  const effEnd = parsed.data.dueDayOffset ?? current.dueDayOffset;
+  const effStart =
+    parsed.data.startDayOffset !== undefined
+      ? parsed.data.startDayOffset
+      : current.startDayOffset;
+  if (effStart != null && effStart > effEnd) {
+    return NextResponse.json(
+      { error: "Start day can't be after the due day" },
+      { status: 400 },
+    );
+  }
+
+  const data = { ...parsed.data };
+  // Recanonicalize the start whenever either end of the window moved — a single
+  // day stores null, and moving the deadline can collapse a range to one day.
+  if (
+    parsed.data.startDayOffset !== undefined ||
+    parsed.data.dueDayOffset !== undefined
+  ) {
+    data.startDayOffset = canonicalStartOffset(effStart, effEnd);
+  }
+
   // If the deadline moved, clear the reminder bookkeeping so the cron re-evaluates
   // due/overdue against the NEW date (completedAt is preserved).
   if (parsed.data.dueDayOffset !== undefined) {
@@ -49,7 +86,7 @@ export async function PATCH(
     });
   }
 
-  const step = await prisma.roadmapStep.update({ where: { id }, data: parsed.data });
+  const step = await prisma.roadmapStep.update({ where: { id }, data });
   return NextResponse.json({ step });
 }
 

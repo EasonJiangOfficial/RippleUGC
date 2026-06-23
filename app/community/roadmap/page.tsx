@@ -8,6 +8,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { Map as MapIcon, Plus, Trash2, Loader2, Eye, EyeOff, Pencil } from "lucide-react";
+import { formatDayRange, startOffsetOf, weekIndexFor } from "@/lib/community/roadmap-dates";
 
 interface Step {
   id: string;
@@ -15,6 +16,7 @@ interface Step {
   title: string;
   description: string | null;
   dueDayOffset: number;
+  startDayOffset: number | null;
   lesson?: { id: string; title: string } | null;
 }
 interface LessonOpt {
@@ -38,8 +40,6 @@ async function api(url: string, method: string, body?: unknown) {
   return res.json();
 }
 
-const weekOf = (offset: number) => Math.floor(Math.max(0, offset) / 7) + 1;
-
 export default function RoadmapBuilderPage() {
   const [roadmap, setRoadmap] = useState<{ title: string; published: boolean } | null>(null);
   const [steps, setSteps] = useState<Step[]>([]);
@@ -47,10 +47,11 @@ export default function RoadmapBuilderPage() {
   const [progress, setProgress] = useState<ProgressMember[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // New-step form.
+  // New-step form. A step can target a single day or a range (start–end).
   const [kind, setKind] = useState<"LESSON" | "TODO">("TODO");
   const [title, setTitle] = useState("");
-  const [day, setDay] = useState(1);
+  const [dayStart, setDayStart] = useState(1);
+  const [dayEnd, setDayEnd] = useState(1);
   const [lessonId, setLessonId] = useState("");
 
   const reload = useCallback(async () => {
@@ -82,10 +83,13 @@ export default function RoadmapBuilderPage() {
       alert("Pick a lesson for a lesson step.");
       return;
     }
+    const end = Math.max(1, dayEnd);
+    const start = Math.min(Math.max(1, dayStart), end);
     await api("/api/community/roadmap/steps", "POST", {
       kind,
       title: title.trim(),
-      dueDayOffset: Math.max(0, day - 1), // day 1 = offset 0
+      dueDayOffset: end - 1, // day 1 = offset 0; end = the deadline
+      ...(start < end ? { startDayOffset: start - 1 } : {}), // omit for a single day
       ...(kind === "LESSON" ? { lessonId } : {}),
     });
     setTitle("");
@@ -101,10 +105,14 @@ export default function RoadmapBuilderPage() {
     );
   }
 
-  // Group steps by derived week.
+  // Group steps by the week they BEGIN (a "Days 1–3" step lives in week 1),
+  // ordered by start then deadline.
   const byWeek = new Map<number, Step[]>();
-  for (const s of [...steps].sort((a, b) => a.dueDayOffset - b.dueDayOffset)) {
-    const w = weekOf(s.dueDayOffset);
+  const sortedSteps = [...steps].sort(
+    (a, b) => startOffsetOf(a) - startOffsetOf(b) || a.dueDayOffset - b.dueDayOffset,
+  );
+  for (const s of sortedSteps) {
+    const w = weekIndexFor(startOffsetOf(s));
     (byWeek.get(w) ?? byWeek.set(w, []).get(w)!).push(s);
   }
 
@@ -147,15 +155,29 @@ export default function RoadmapBuilderPage() {
             className="min-w-[12rem] flex-1 rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:outline-none"
           />
           <label className="inline-flex items-center gap-1.5 text-sm text-themed-muted">
-            Due day
+            Day
             <input
               type="number"
               min={1}
-              value={day}
-              onChange={(e) => setDay(Math.max(1, Number(e.target.value) || 1))}
-              className="w-16 rounded-lg border border-themed bg-transparent px-2 py-2 text-sm text-themed focus:outline-none"
+              value={dayStart}
+              onChange={(e) => {
+                const v = Math.max(1, Number(e.target.value) || 1);
+                setDayStart(v);
+                if (v > dayEnd) setDayEnd(v);
+              }}
+              aria-label="Start day"
+              className="w-14 rounded-lg border border-themed bg-transparent px-2 py-2 text-sm text-themed focus:outline-none"
             />
-            <span className="text-xs text-themed-dim">(week {weekOf(Math.max(0, day - 1))})</span>
+            <span className="text-xs text-themed-dim">–</span>
+            <input
+              type="number"
+              min={1}
+              value={dayEnd}
+              onChange={(e) => setDayEnd(Math.max(dayStart, Number(e.target.value) || dayStart))}
+              aria-label="End day (deadline)"
+              className="w-14 rounded-lg border border-themed bg-transparent px-2 py-2 text-sm text-themed focus:outline-none"
+            />
+            <span className="text-xs text-themed-dim">(week {weekIndexFor(Math.max(0, dayStart - 1))})</span>
           </label>
         </div>
         {kind === "LESSON" && (
@@ -224,12 +246,16 @@ export default function RoadmapBuilderPage() {
 function StepRow({ step, onChange }: { step: Step; onChange: () => void }) {
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(step.title);
-  const [day, setDay] = useState(step.dueDayOffset + 1);
+  const [dayStart, setDayStart] = useState(startOffsetOf(step) + 1);
+  const [dayEnd, setDayEnd] = useState(step.dueDayOffset + 1);
 
   async function save() {
+    const end = Math.max(1, dayEnd);
+    const start = Math.min(Math.max(1, dayStart), end);
     await api(`/api/community/roadmap/steps/${step.id}`, "PATCH", {
       title: title.trim() || step.title,
-      dueDayOffset: Math.max(0, day - 1),
+      dueDayOffset: end - 1,
+      startDayOffset: start < end ? start - 1 : null, // null collapses to a single day
     });
     setEditing(false);
     onChange();
@@ -244,15 +270,29 @@ function StepRow({ step, onChange }: { step: Step; onChange: () => void }) {
           className="w-full rounded-md border border-themed bg-transparent px-2.5 py-1.5 text-sm text-themed focus:outline-none"
         />
         <label className="flex items-center gap-2 text-xs text-themed-muted">
-          Due day
+          Day
           <input
             type="number"
             min={1}
-            value={day}
-            onChange={(e) => setDay(Math.max(1, Number(e.target.value) || 1))}
-            className="w-16 rounded-md border border-themed bg-transparent px-2 py-1 text-sm text-themed focus:outline-none"
+            value={dayStart}
+            onChange={(e) => {
+              const v = Math.max(1, Number(e.target.value) || 1);
+              setDayStart(v);
+              if (v > dayEnd) setDayEnd(v);
+            }}
+            aria-label="Start day"
+            className="w-14 rounded-md border border-themed bg-transparent px-2 py-1 text-sm text-themed focus:outline-none"
           />
-          <span className="text-themed-dim">(week {weekOf(Math.max(0, day - 1))})</span>
+          <span className="text-themed-dim">–</span>
+          <input
+            type="number"
+            min={1}
+            value={dayEnd}
+            onChange={(e) => setDayEnd(Math.max(dayStart, Number(e.target.value) || dayStart))}
+            aria-label="End day (deadline)"
+            className="w-14 rounded-md border border-themed bg-transparent px-2 py-1 text-sm text-themed focus:outline-none"
+          />
+          <span className="text-themed-dim">(week {weekIndexFor(Math.max(0, dayStart - 1))})</span>
         </label>
         <div className="flex gap-2">
           <button onClick={() => void save()} className="rounded-md bg-[var(--color-primary)] px-3 py-1 text-xs font-medium text-white hover:opacity-90">
@@ -262,7 +302,8 @@ function StepRow({ step, onChange }: { step: Step; onChange: () => void }) {
             onClick={() => {
               setEditing(false);
               setTitle(step.title);
-              setDay(step.dueDayOffset + 1);
+              setDayStart(startOffsetOf(step) + 1);
+              setDayEnd(step.dueDayOffset + 1);
             }}
             className="rounded-md surface-secondary px-3 py-1 text-xs text-themed-muted hover:text-themed"
           >
@@ -278,7 +319,8 @@ function StepRow({ step, onChange }: { step: Step; onChange: () => void }) {
       <button onClick={() => setEditing(true)} className="min-w-0 text-left" title="Edit step">
         <span className="text-sm text-themed hover:underline">{step.title}</span>
         <span className="ml-2 text-xs text-themed-dim">
-          {step.kind === "LESSON" ? "🎬 lesson" : "✓ to-do"} · day {step.dueDayOffset + 1}
+          {step.kind === "LESSON" ? "🎬 lesson" : "✓ to-do"} ·{" "}
+          {formatDayRange(step.startDayOffset, step.dueDayOffset).toLowerCase()}
         </span>
       </button>
       <div className="flex shrink-0 items-center gap-1">

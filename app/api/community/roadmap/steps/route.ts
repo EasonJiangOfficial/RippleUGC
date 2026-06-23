@@ -11,19 +11,30 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireCommunityLeader } from "@/lib/community/auth";
 import { findOwnedLesson } from "@/lib/community/courses";
-import { getOrCreateRoadmap, nextStepSortOrder } from "@/lib/community/roadmap";
+import {
+  canonicalStartOffset,
+  getOrCreateRoadmap,
+  nextStepSortOrder,
+} from "@/lib/community/roadmap";
 
 const schema = z
   .object({
     kind: z.enum(["LESSON", "TODO"]),
     title: z.string().min(1).max(300),
     description: z.string().max(2000).optional(),
+    // dueDayOffset = the END of the window (deadline).
     dueDayOffset: z.number().int().min(0).max(3650),
+    // Optional START of the window; omit (or equal to the end) for a single day.
+    startDayOffset: z.number().int().min(0).max(3650).optional(),
     lessonId: z.string().optional(),
   })
   .refine((d) => (d.kind === "LESSON" ? !!d.lessonId : true), {
     message: "A lesson step must reference a lesson",
-  });
+  })
+  .refine(
+    (d) => d.startDayOffset === undefined || d.startDayOffset <= d.dueDayOffset,
+    { message: "Start day can't be after the due day" },
+  );
 
 export async function POST(req: NextRequest) {
   const { communityId, error } = await requireCommunityLeader();
@@ -36,7 +47,8 @@ export async function POST(req: NextRequest) {
       { status: 400 },
     );
   }
-  const { kind, title, description, dueDayOffset, lessonId } = parsed.data;
+  const { kind, title, description, dueDayOffset, startDayOffset, lessonId } =
+    parsed.data;
 
   // A LESSON step's lesson must belong to this community; a TODO never links one.
   if (kind === "LESSON") {
@@ -53,6 +65,8 @@ export async function POST(req: NextRequest) {
       title,
       description: description ?? null,
       dueDayOffset,
+      // null for a single-day step (start absent or == end).
+      startDayOffset: canonicalStartOffset(startDayOffset, dueDayOffset),
       lessonId: kind === "LESSON" ? lessonId! : null,
       sortOrder: await nextStepSortOrder(roadmap.id),
     },
