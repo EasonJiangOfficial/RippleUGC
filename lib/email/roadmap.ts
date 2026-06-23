@@ -60,46 +60,60 @@ export function buildMemberOverdue(p: MemberStepEmail): {
   return { subject: `Overdue: ${p.stepTitle}`, html: emailShell(inner) };
 }
 
-export interface LeaderDigest {
-  leaderName: string | null;
+// ─── Daily manager sweep (time-based: overdue + inactive) ───────────────────
+// (The legacy leader digest of routine completions was replaced by the instant
+//  per-step manager completion emails below — the sweep now only surfaces the
+//  time-based states a click can't trigger.)
+
+export interface ManagerOverdueEmail {
+  /** The manager being emailed (owner OR an opted-in team member). */
+  recipientName: string | null;
+  memberName: string | null;
+  stepTitle: string;
   communityName: string;
-  completions: { memberName: string | null; stepTitle: string }[];
-  overdue: { memberName: string | null; stepTitle: string; dueDate: Date }[];
+  dueDate: Date;
 }
 
-function row(label: string): string {
-  return `<li style="margin:4px 0;">${escapeHtml(label)}</li>`;
-}
-
-/** Leader: once-daily digest of member completions + who's overdue. */
-export function buildLeaderDigest(p: LeaderDigest): { subject: string; html: string } {
-  const parts: string[] = [`<p>Hi ${escapeHtml(firstName(p.leaderName))},</p>`];
-
-  if (p.completions.length) {
-    parts.push(`<p style="font-weight:600;margin:16px 0 4px;">✅ Completed</p>`);
-    parts.push(
-      `<ul style="padding-left:18px;margin:0;">${p.completions
-        .map((c) => row(`${firstName(c.memberName)} finished “${c.stepTitle}”`))
-        .join("")}</ul>`,
-    );
-  }
-  if (p.overdue.length) {
-    parts.push(`<p style="font-weight:600;color:#b91c1c;margin:16px 0 4px;">⏰ Overdue</p>`);
-    parts.push(
-      `<ul style="padding-left:18px;margin:0;">${p.overdue
-        .map((o) =>
-          row(`${firstName(o.memberName)} — “${o.stepTitle}” (due ${fmtDate(o.dueDate)})`),
-        )
-        .join("")}</ul>`,
-    );
-  }
-  parts.push(
-    `<div style="margin-top:16px;">${emailButton(`${appUrl()}/community/dashboard`, "View community progress")}</div>`,
-  );
-
+/** Manager: a member has fallen behind on a roadmap step (one per step, no grace). */
+export function buildManagerOverdue(p: ManagerOverdueEmail): {
+  subject: string;
+  html: string;
+} {
+  const inner = [
+    `<p>Hi ${escapeHtml(firstName(p.recipientName))},</p>`,
+    `<p><strong>${escapeHtml(firstName(p.memberName))}</strong> has fallen behind on the <strong>${escapeHtml(p.communityName)}</strong> roadmap:</p>`,
+    `<p style="font-size:18px;font-weight:600;margin:12px 0 4px;">${escapeHtml(p.stepTitle)}</p>`,
+    `<p style="color:#b91c1c;margin:0 0 16px;">Was due ${escapeHtml(fmtDate(p.dueDate))}</p>`,
+    emailButton(`${appUrl()}/community/dashboard`, "View progress"),
+  ].join("");
   return {
-    subject: `${p.communityName} roadmap — daily update`,
-    html: emailShell(parts.join("")),
+    subject: `${firstName(p.memberName)} is behind on “${p.stepTitle}”`,
+    html: emailShell(inner),
+  };
+}
+
+export interface ManagerInactiveEmail {
+  /** The manager being emailed (owner OR an opted-in team member). */
+  recipientName: string | null;
+  memberName: string | null;
+  communityName: string;
+  daysInactive: number;
+}
+
+/** Manager: a member has made no roadmap progress in a while (still has steps left). */
+export function buildManagerInactive(p: ManagerInactiveEmail): {
+  subject: string;
+  html: string;
+} {
+  const inner = [
+    `<p>Hi ${escapeHtml(firstName(p.recipientName))},</p>`,
+    `<p><strong>${escapeHtml(firstName(p.memberName))}</strong> hasn't made any progress on the <strong>${escapeHtml(p.communityName)}</strong> roadmap in <strong>${p.daysInactive} days</strong>, and still has steps left to complete.</p>`,
+    `<p style="color:#6b7280;margin:0 0 16px;">A quick nudge might help them get back on track.</p>`,
+    emailButton(`${appUrl()}/community/dashboard`, "View progress"),
+  ].join("");
+  return {
+    subject: `${firstName(p.memberName)} has gone quiet on the roadmap`,
+    html: emailShell(inner),
   };
 }
 

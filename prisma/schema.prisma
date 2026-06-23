@@ -1658,6 +1658,11 @@ model BrandMembership {
   brandId   String
   creatorId String
   joinedAt  DateTime @default(now())
+  // Gates the daily manager "inactive member" alert (no roadmap progress ≥3d
+  // with pending steps). Set after the manager fan-out for an inactive episode;
+  // CLEARED to null on ANY roadmap progress (recordRoadmapCompletion), so the
+  // next inactivity episode can alert again. See worker/roadmap-reminder-emails.ts.
+  roadmapInactiveAlertedAt DateTime?
 
   brand   User @relation("BrandMembers", fields: [brandId], references: [id], onDelete: Cascade)
   creator User @relation("CreatorMemberships", fields: [creatorId], references: [id], onDelete: Cascade)
@@ -2984,6 +2989,11 @@ model Roadmap {
   brandId   String        @unique // one per community in v1
   title     String        @default("Getting started")
   published Boolean       @default(false)
+  // Set when `published` flips false→true (latest publish). The daily manager
+  // sweep suppresses retro overdue/inactive spam by only alerting on states that
+  // arose AFTER this — publishing a roadmap over already-late members must not
+  // blast a historical backlog. See worker/roadmap-reminder-emails.ts.
+  publishedAt DateTime?
   steps     RoadmapStep[]
   weeks     RoadmapWeek[]
   createdAt DateTime      @default(now())

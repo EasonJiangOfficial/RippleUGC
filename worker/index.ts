@@ -2083,15 +2083,16 @@ cron.schedule("30 9 * * *", () => {
 });
 
 // ─── Community roadmap reminders — daily at 14:00 UTC (~morning US) ───────────
-// Member due-day + overdue nudges and the leader once-daily digest. Idempotent
-// twice over (per-progress bookkeeping fields + outbox messageKey), so a retry
-// or a tighter cadence never double-sends. safeWithCronLock catches/logs errors.
+// Member due-day + overdue nudges (client) and manager overdue/inactive alerts
+// (time-based states). Idempotent twice over (per-progress / inactive bookkeeping
+// + outbox messageKey), so a retry or a tighter cadence never double-sends.
+// safeWithCronLock catches/logs errors.
 
 cron.schedule("0 14 * * *", () => {
   void safeWithCronLock("roadmap-reminder-emails", 10 * 60 * 1000, async () => {
     const summary = await runRoadmapReminderEmails();
     console.log(
-      `[cron] roadmap reminders: ${summary.memberEmails} member email(s), ${summary.leaderDigests} leader digest(s)`,
+      `[cron] roadmap reminders: ${summary.memberEmails} member email(s), ${summary.managerEmails} manager email(s)`,
     );
   });
 });

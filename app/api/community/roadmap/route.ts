@@ -38,9 +38,23 @@ export async function PUT(req: NextRequest) {
 
   // Ensure the (single, brandId-unique) roadmap exists, then update it.
   await getOrCreateRoadmap(communityId!);
+
+  // Stamp publishedAt on the false→true transition (the latest publish). The
+  // daily manager sweep uses it as the retro-spam cutoff, so it must reflect
+  // when the roadmap actually went live — not a no-op re-save while already
+  // published (which would shift the cutoff and re-suppress legit alerts).
+  const data: typeof parsed.data & { publishedAt?: Date } = { ...parsed.data };
+  if (parsed.data.published === true) {
+    const current = await prisma.roadmap.findUnique({
+      where: { brandId: communityId! },
+      select: { published: true },
+    });
+    if (!current?.published) data.publishedAt = new Date();
+  }
+
   const roadmap = await prisma.roadmap.update({
     where: { brandId: communityId! },
-    data: parsed.data,
+    data,
   });
   return NextResponse.json({ roadmap });
 }

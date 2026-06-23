@@ -11,6 +11,9 @@
  *    Emails are gated on `published`. (Without this, watching a lesson while its
  *    roadmap is a draft would PERMANENTLY lose that step's progress, because the
  *    watch-ping fires once and never retries after publish.)
+ *  - ANY progress CLEARS the member's `roadmapInactiveAlertedAt` so the daily
+ *    sweep can alert again on a future inactivity episode (D7). Fires from both
+ *    completion paths because both funnel through here.
  *  - The progress write AND the email enqueues happen in ONE short transaction,
  *    but the emails go in via a SINGLE `emailOutbox.createMany({ skipDuplicates:
  *    true })` — i.e. `INSERT … ON CONFLICT DO NOTHING`. That is:
@@ -42,15 +45,13 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { normaliseEmail } from "@/lib/email/outbox";
+import { resolveRoadmapManagers } from "./roadmap-managers";
 import {
   buildStepCompletedClient,
   buildStepCompletedManager,
   buildRoadmapCompletedClient,
   buildRoadmapCompletedManager,
 } from "@/lib/email/roadmap";
-
-/** Bound the manager fan-out per completion (defensive — communities have few staff). */
-const MAX_MANAGER_RECIPIENTS = 25;
 
 export interface CompletionResult {
   /** True only when THIS call transitioned the step from not-done → done. */
@@ -90,6 +91,15 @@ export async function recordRoadmapCompletion(
       create: { stepId, userId: memberId, completedAt: now },
     });
 
+    const brandId = step.roadmap.brandId;
+
+    // Progress = activity → clear any pending "inactive" alert gate so the sweep
+    // can alert again on a future episode. No-op when not set (no write).
+    await tx.brandMembership.updateMany({
+      where: { brandId, creatorId: memberId, roadmapInactiveAlertedAt: { not: null } },
+      data: { roadmapInactiveAlertedAt: null },
+    });
+
     // Emails only for a PUBLISHED roadmap.
     if (!step.roadmap.published) {
       return { newlyCompleted: true, is100: false };
@@ -107,37 +117,10 @@ export async function recordRoadmapCompletion(
     ]);
     const is100 = totalSteps > 0 && doneSteps >= totalSteps;
 
-    const brandId = step.roadmap.brandId;
-    const [member, owner, teamMembers] = await Promise.all([
+    const [member, { communityName, managers }] = await Promise.all([
       tx.user.findUnique({ where: { id: memberId }, select: { email: true, name: true } }),
-      tx.user.findUnique({
-        where: { id: brandId },
-        select: { email: true, name: true, brandName: true },
-      }),
-      tx.brandTeamMember.findMany({
-        where: { brandId, roadmapAlertsEnabled: true },
-        select: { user: { select: { email: true, name: true } } },
-        take: MAX_MANAGER_RECIPIENTS,
-      }),
+      resolveRoadmapManagers(tx, brandId),
     ]);
-
-    const communityName = owner?.brandName ?? owner?.name ?? "your community";
-
-    // Owner (always) + opted-in team members, deduped by normalized email
-    // (owner first → owner's name/casing wins), capped.
-    const seen = new Set<string>();
-    const managers: { email: string; norm: string; name: string | null }[] = [];
-    for (const r of [
-      { email: owner?.email ?? null, name: owner?.name ?? null },
-      ...teamMembers.map((t) => ({ email: t.user.email, name: t.user.name })),
-    ]) {
-      if (!r.email) continue;
-      const norm = normaliseEmail(r.email);
-      if (seen.has(norm)) continue;
-      seen.add(norm);
-      managers.push({ email: r.email, norm, name: r.name });
-      if (managers.length >= MAX_MANAGER_RECIPIENTS) break;
-    }
 
     // Build the outbox rows. First-write-wins on messageKey (the member's own
     // client row is added before any manager row, so a member who is also a
