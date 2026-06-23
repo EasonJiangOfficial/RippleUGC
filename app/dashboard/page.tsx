@@ -59,6 +59,7 @@ import { useImpersonationStatus } from "@/lib/community/use-impersonation";
 // Greeting name selection (creator name while impersonating, else session name).
 // Lives in its own pure module so it is unit-testable without this heavy page.
 import { resolveGreetingName } from "@/lib/dashboard/greeting-name";
+import { RoadmapNextUpCard } from "@/components/community/RoadmapNextUpCard";
 
 interface DashboardData {
   scheduledCount: number;
@@ -503,6 +504,10 @@ export default function DashboardPage() {
       </div>
 
       <Confetti active={showConfetti} onComplete={() => setShowConfetti(false)} />
+
+      {/* Community roadmap "next-up" — self-hides unless the creator is in a
+          community with a published roadmap. */}
+      <RoadmapNextUpCard />
 
       {/* ── Quick Actions (moved to top for discoverability) ── */}
       <div data-tutorial="quick-actions" className="grid grid-cols-1 sm:grid-cols-3 gap-3">

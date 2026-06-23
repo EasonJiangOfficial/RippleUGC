@@ -7,6 +7,7 @@ const { prismaMock } = vi.hoisted(() => ({
     roadmapWeek: { findMany: vi.fn() },
     roadmapStepProgress: { findMany: vi.fn() },
     brandMembership: { findFirst: vi.fn(), findMany: vi.fn() },
+    user: { findUnique: vi.fn() },
   },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
@@ -14,6 +15,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 import {
   getMemberRoadmapProgressForLeader,
   getCommunityRoadmapOverview,
+  getMemberRoadmapSummaries,
 } from "@/lib/community/roadmap";
 
 const JOIN = new Date("2026-06-01T00:00:00.000Z");
@@ -98,6 +100,42 @@ describe("getCommunityRoadmapOverview (aggregate + who's behind)", () => {
     expect(ov?.behindCount).toBe(1);
     expect(ov?.behind).toEqual([
       { memberId: "m2", name: "Bob", overdue: 2, pct: 0 },
+    ]);
+  });
+});
+
+describe("getMemberRoadmapSummaries (creator-dashboard card)", () => {
+  it("returns [] when the creator is in no community", async () => {
+    prismaMock.brandMembership.findMany.mockResolvedValue([]);
+    expect(await getMemberRoadmapSummaries("u1")).toEqual([]);
+  });
+
+  it("summarizes the member's roadmap: pct, next-up steps, and the trail", async () => {
+    prismaMock.brandMembership.findMany.mockResolvedValue([
+      { brandId: "c1", joinedAt: JOIN },
+    ]);
+    // getMemberRoadmapView for c1:
+    prismaMock.roadmap.findUnique.mockResolvedValue({ id: "r1", title: "Onboarding", published: true });
+    prismaMock.roadmapStep.findMany.mockResolvedValue([
+      { id: "s1", kind: "TODO", title: "A", description: null, week: 1, startDayOffset: null, dueDayOffset: 0, progress: [{ completedAt: new Date("2026-06-02") }], lesson: null },
+      { id: "s2", kind: "TODO", title: "B", description: null, week: 1, startDayOffset: null, dueDayOffset: 2, progress: [], lesson: null }, // overdue at NOW
+      { id: "s3", kind: "TODO", title: "C", description: null, week: 15, startDayOffset: null, dueDayOffset: 0, progress: [], lesson: null }, // upcoming
+    ]);
+    prismaMock.user.findUnique.mockResolvedValue({ brandName: "Cool Community", name: null });
+
+    const [summary] = await getMemberRoadmapSummaries("u1", NOW);
+    expect(summary.communityId).toBe("c1");
+    expect(summary.communityName).toBe("Cool Community");
+    expect(summary.total).toBe(3);
+    expect(summary.done).toBe(1);
+    expect(summary.pct).toBe(33);
+    // Next up = the not-done steps (≤3), in order.
+    expect(summary.nextSteps.map((s: { id: string }) => s.id)).toEqual(["s2", "s3"]);
+    // Trail = one node per step, in order, with status + completion.
+    expect(summary.trail).toEqual([
+      { status: "done", completed: true },
+      { status: "overdue", completed: false },
+      { status: "upcoming", completed: false },
     ]);
   });
 });

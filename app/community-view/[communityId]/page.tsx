@@ -16,6 +16,7 @@
  * card link (handled during integration) points here. See
  * docs/plans/community-feature.md.
  */
+import { Suspense } from "react";
 import { CommunityMemberTabs } from "@/components/community/CommunityMemberTabs";
 
 interface PageProps {
@@ -27,7 +28,11 @@ export default async function CommunityMemberViewPage({ params }: PageProps) {
 
   return (
     <div className="container mx-auto px-4 py-8">
-      <CommunityMemberTabs communityId={communityId} />
+      {/* Suspense boundary: CommunityMemberTabs reads `?tab=` via
+          useSearchParams, which Next requires to be wrapped. */}
+      <Suspense fallback={null}>
+        <CommunityMemberTabs communityId={communityId} />
+      </Suspense>
     </div>
   );
 }

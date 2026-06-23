@@ -288,6 +288,65 @@ export async function getCommunityRoadmapOverview(
 }
 
 /**
+ * Every community the creator belongs to that has a PUBLISHED roadmap, with a
+ * compact progress summary for the creator-dashboard "next-up" card. Returns []
+ * when the creator is in no community with a published roadmap.
+ */
+export async function getMemberRoadmapSummaries(
+  userId: string,
+  now: Date = new Date(),
+) {
+  const memberships = await prisma.brandMembership.findMany({
+    where: { creatorId: userId },
+    select: { brandId: true, joinedAt: true },
+  });
+  if (memberships.length === 0) return [];
+
+  const summaries = [];
+  for (const m of memberships) {
+    const view = await getMemberRoadmapView(m.brandId, userId, m.joinedAt, now);
+    if (!view || view.steps.length === 0) continue; // no published roadmap
+
+    const total = view.steps.length;
+    const done = view.steps.filter((s) => s.completedAt).length;
+    // Next up: the first ≤3 not-done steps in display order (week → day).
+    const nextSteps = view.steps
+      .filter((s) => !s.completedAt)
+      .slice(0, 3)
+      .map((s) => ({
+        id: s.id,
+        title: s.title,
+        kind: s.kind,
+        status: s.status,
+        week: s.week,
+        weekTitle: s.weekTitle,
+        startDate: s.startDate,
+        dueDate: s.dueDate,
+      }));
+    const brand = await prisma.user.findUnique({
+      where: { id: m.brandId },
+      select: { brandName: true, name: true },
+    });
+
+    summaries.push({
+      communityId: m.brandId,
+      communityName: brand?.brandName ?? brand?.name ?? "Community",
+      title: view.title,
+      total,
+      done,
+      pct: total ? Math.round((done / total) * 100) : 0,
+      // Compact node list for the journey track (status per step, in order).
+      trail: view.steps.map((s) => ({
+        status: s.status,
+        completed: !!s.completedAt,
+      })),
+      nextSteps,
+    });
+  }
+  return summaries;
+}
+
+/**
  * Mark every LESSON-linked roadmap step for `lessonId` complete for this member
  * (idempotent). Returns the ids of steps NEWLY completed (so the caller can fire
  * the leader completion notification exactly once). Single source of truth for
