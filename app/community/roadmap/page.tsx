@@ -8,7 +8,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { Map as MapIcon, Plus, Trash2, Loader2, Eye, EyeOff, Pencil } from "lucide-react";
-import { formatDayRange, startOffsetOf } from "@/lib/community/roadmap-dates";
+import { formatDayRange, startOffsetOf, weekIndexFor } from "@/lib/community/roadmap-dates";
 
 interface Step {
   id: string;
@@ -39,8 +39,6 @@ async function api(url: string, method: string, body?: unknown) {
   if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.error ?? "Request failed");
   return res.json();
 }
-
-const weekOf = (offset: number) => Math.floor(Math.max(0, offset) / 7) + 1;
 
 export default function RoadmapBuilderPage() {
   const [roadmap, setRoadmap] = useState<{ title: string; published: boolean } | null>(null);
@@ -114,7 +112,7 @@ export default function RoadmapBuilderPage() {
     (a, b) => startOffsetOf(a) - startOffsetOf(b) || a.dueDayOffset - b.dueDayOffset,
   );
   for (const s of sortedSteps) {
-    const w = weekOf(startOffsetOf(s));
+    const w = weekIndexFor(startOffsetOf(s));
     (byWeek.get(w) ?? byWeek.set(w, []).get(w)!).push(s);
   }
 
@@ -179,7 +177,7 @@ export default function RoadmapBuilderPage() {
               aria-label="End day (deadline)"
               className="w-14 rounded-lg border border-themed bg-transparent px-2 py-2 text-sm text-themed focus:outline-none"
             />
-            <span className="text-xs text-themed-dim">(week {weekOf(Math.max(0, dayStart - 1))})</span>
+            <span className="text-xs text-themed-dim">(week {weekIndexFor(Math.max(0, dayStart - 1))})</span>
           </label>
         </div>
         {kind === "LESSON" && (
@@ -294,7 +292,7 @@ function StepRow({ step, onChange }: { step: Step; onChange: () => void }) {
             aria-label="End day (deadline)"
             className="w-14 rounded-md border border-themed bg-transparent px-2 py-1 text-sm text-themed focus:outline-none"
           />
-          <span className="text-themed-dim">(week {weekOf(Math.max(0, dayStart - 1))})</span>
+          <span className="text-themed-dim">(week {weekIndexFor(Math.max(0, dayStart - 1))})</span>
         </label>
         <div className="flex gap-2">
           <button onClick={() => void save()} className="rounded-md bg-[var(--color-primary)] px-3 py-1 text-xs font-medium text-white hover:opacity-90">

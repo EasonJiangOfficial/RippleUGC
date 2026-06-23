@@ -9,6 +9,7 @@
  */
 import { useEffect, useState } from "react";
 import { Loader2, Circle, CheckCircle2 } from "lucide-react";
+import { startOffsetOf } from "@/lib/community/roadmap-dates";
 
 type Status = "done" | "overdue" | "due" | "upcoming";
 interface Step {
@@ -17,6 +18,8 @@ interface Step {
   title: string;
   description: string | null;
   week: number;
+  startDayOffset: number | null;
+  dueDayOffset: number;
   startDate: string | null; // set only for a multi-day window
   dueDate: string;
   completedAt: string | null;
@@ -73,8 +76,14 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
   }
 
   const doneCount = steps.filter((s) => s.completedAt).length;
+  // Order by the day a step BEGINS (then its deadline) before grouping — `week`
+  // is derived from the START, so without this the server's dueDayOffset order
+  // can insert weeks out of sequence for ranges. Mirrors the leader builder.
+  const ordered = [...steps].sort(
+    (a, b) => startOffsetOf(a) - startOffsetOf(b) || a.dueDayOffset - b.dueDayOffset,
+  );
   const byWeek = new Map<number, Step[]>();
-  for (const s of steps) (byWeek.get(s.week) ?? byWeek.set(s.week, []).get(s.week)!).push(s);
+  for (const s of ordered) (byWeek.get(s.week) ?? byWeek.set(s.week, []).get(s.week)!).push(s);
 
   return (
     <div className="mx-auto max-w-2xl">

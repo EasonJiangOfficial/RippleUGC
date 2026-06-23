@@ -49,7 +49,12 @@ export async function PATCH(
   }
 
   // Resolve the EFFECTIVE window (the incoming value or the stored one) so a
-  // start-only or end-only edit is validated against the real other end.
+  // start-only or end-only edit is validated against the real other end. This
+  // read→validate→write isn't a single transaction, but (a) the builder UI always
+  // sends BOTH ends in one PATCH, and (b) the `RoadmapStep_day_window_valid` DB
+  // CHECK makes it impossible for any concurrent partial-edit race to PERSIST an
+  // inverted window — the worst a race can do is a benign last-writer-wins on one
+  // end. So the unguarded path is corruption-proof without a row lock.
   const effEnd = parsed.data.dueDayOffset ?? current.dueDayOffset;
   const effStart =
     parsed.data.startDayOffset !== undefined
