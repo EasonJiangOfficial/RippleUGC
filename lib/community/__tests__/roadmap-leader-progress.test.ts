@@ -1,0 +1,99 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const { prismaMock } = vi.hoisted(() => ({
+  prismaMock: {
+    roadmap: { findUnique: vi.fn() },
+    roadmapStep: { findMany: vi.fn() },
+    roadmapStepProgress: { findMany: vi.fn() },
+    brandMembership: { findFirst: vi.fn(), findMany: vi.fn() },
+  },
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
+
+import {
+  getMemberRoadmapProgressForLeader,
+  getCommunityRoadmapOverview,
+} from "@/lib/community/roadmap";
+
+const JOIN = new Date("2026-06-01T00:00:00.000Z");
+const NOW = new Date("2026-07-21T00:00:00.000Z"); // JOIN + 50 days
+
+beforeEach(() => vi.clearAllMocks());
+
+describe("getMemberRoadmapProgressForLeader (IDOR-guarded single member)", () => {
+  it("returns null when the user is NOT a member of this community (IDOR guard)", async () => {
+    prismaMock.brandMembership.findFirst.mockResolvedValue(null);
+    expect(await getMemberRoadmapProgressForLeader("b1", "stranger")).toBeNull();
+    // Must not even look up the roadmap for a non-member.
+    expect(prismaMock.roadmap.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("computes done / overdue / pct against the member's own join date", async () => {
+    prismaMock.brandMembership.findFirst.mockResolvedValue({
+      joinedAt: JOIN,
+      creator: { name: "Alice" },
+    });
+    prismaMock.roadmap.findUnique.mockResolvedValue({
+      id: "r1",
+      title: "Onboarding",
+      published: true,
+    });
+    prismaMock.roadmapStep.findMany.mockResolvedValue([
+      { id: "s1", kind: "TODO", title: "A", description: null, startDayOffset: null, dueDayOffset: 0, progress: [{ completedAt: new Date("2026-06-05") }], lesson: null },
+      { id: "s2", kind: "TODO", title: "B", description: null, startDayOffset: null, dueDayOffset: 2, progress: [], lesson: null }, // overdue at NOW
+      { id: "s3", kind: "TODO", title: "C", description: null, startDayOffset: null, dueDayOffset: 100, progress: [], lesson: null }, // upcoming
+    ]);
+
+    const p = await getMemberRoadmapProgressForLeader("b1", "m1", NOW);
+    expect(p?.memberName).toBe("Alice");
+    expect(p?.total).toBe(3);
+    expect(p?.done).toBe(1);
+    expect(p?.overdue).toBe(1);
+    expect(p?.pct).toBe(33);
+  });
+
+  it("returns null for an unpublished roadmap (member sees no draft)", async () => {
+    prismaMock.brandMembership.findFirst.mockResolvedValue({ joinedAt: JOIN, creator: { name: "Alice" } });
+    prismaMock.roadmap.findUnique.mockResolvedValue({ id: "r1", title: "Onboarding", published: false });
+    expect(await getMemberRoadmapProgressForLeader("b1", "m1", NOW)).toBeNull();
+  });
+});
+
+describe("getCommunityRoadmapOverview (aggregate + who's behind)", () => {
+  function seedRoadmap(published: boolean) {
+    prismaMock.roadmap.findUnique.mockResolvedValue({ id: "r1", title: "Onboarding", published });
+    prismaMock.roadmapStep.findMany.mockResolvedValue([
+      { id: "s1", title: "A", kind: "TODO", dueDayOffset: 0 },
+      { id: "s2", title: "B", kind: "TODO", dueDayOffset: 2 },
+    ]);
+    prismaMock.brandMembership.findMany.mockResolvedValue([
+      { creatorId: "m1", joinedAt: JOIN, creator: { name: "Alice" } },
+      { creatorId: "m2", joinedAt: JOIN, creator: { name: "Bob" } },
+    ]);
+  }
+
+  it("returns null when the roadmap is unpublished", async () => {
+    seedRoadmap(false);
+    prismaMock.roadmapStepProgress.findMany.mockResolvedValue([]);
+    expect(await getCommunityRoadmapOverview("b1", NOW)).toBeNull();
+  });
+
+  it("computes overall %, on-track vs behind, sorted by overdue", async () => {
+    seedRoadmap(true);
+    // Alice finished both; Bob finished neither (both his steps are overdue at NOW).
+    prismaMock.roadmapStepProgress.findMany.mockResolvedValue([
+      { stepId: "s1", userId: "m1", completedAt: new Date("2026-06-02") },
+      { stepId: "s2", userId: "m1", completedAt: new Date("2026-06-03") },
+    ]);
+
+    const ov = await getCommunityRoadmapOverview("b1", NOW);
+    expect(ov?.memberCount).toBe(2);
+    expect(ov?.stepCount).toBe(2);
+    expect(ov?.overallPct).toBe(50); // 2 done cells of 4
+    expect(ov?.onTrack).toBe(1);
+    expect(ov?.behindCount).toBe(1);
+    expect(ov?.behind).toEqual([
+      { memberId: "m2", name: "Bob", overdue: 2, pct: 0 },
+    ]);
+  });
+});

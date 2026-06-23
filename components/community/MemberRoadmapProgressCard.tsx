@@ -1,0 +1,135 @@
+"use client";
+
+/**
+ * Leader-facing per-member roadmap progress, rendered on the community
+ * creator-detail page (`app/community/creators/[id]`). Read-only — shows exactly
+ * what the member sees (their join-relative dates + status), so the leader can
+ * tell who is on track. Hides itself entirely when there's no published roadmap
+ * or the member has no steps. Backed by /api/community/creators/[id]/roadmap.
+ */
+import { useEffect, useState } from "react";
+import { Map as MapIcon, CheckCircle2, Circle, AlertCircle } from "lucide-react";
+import { GlassCard } from "@/components/ui/GlassCard";
+
+type Status = "done" | "overdue" | "due" | "upcoming";
+interface Step {
+  id: string;
+  kind: "LESSON" | "TODO";
+  title: string;
+  status: Status;
+  startDate: string | null;
+  dueDate: string;
+  completedAt: string | null;
+}
+interface Progress {
+  memberName: string | null;
+  title: string;
+  steps: Step[];
+  total: number;
+  done: number;
+  overdue: number;
+  pct: number;
+}
+
+const fmt = (iso: string) =>
+  new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+
+function StatusIcon({ status, completed }: { status: Status; completed: boolean }) {
+  if (completed) return <CheckCircle2 className="h-4 w-4 text-emerald-500" />;
+  if (status === "overdue") return <AlertCircle className="h-4 w-4 text-red-500" />;
+  if (status === "due") return <Circle className="h-4 w-4 text-amber-500" />;
+  return <Circle className="h-4 w-4 text-themed-dim" />;
+}
+
+export function MemberRoadmapProgressCard({ memberId }: { memberId: string }) {
+  const [progress, setProgress] = useState<Progress | null>(null);
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetch(`/api/community/creators/${memberId}/roadmap`)
+      .then((r) => (r.ok ? r.json() : { progress: null }))
+      .then((d) => {
+        if (active) setProgress(d.progress);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [memberId]);
+
+  // Hide until loaded; hide when no published roadmap / no steps (don't flash an
+  // empty card on a member with nothing to show).
+  if (!loaded || !progress || progress.total === 0) return null;
+
+  return (
+    <GlassCard>
+      <div className="mb-5 flex items-center justify-between gap-3 border-b border-themed pb-4">
+        <div className="flex items-center gap-3">
+          <MapIcon className="h-5 w-5 text-[var(--color-primary)]" />
+          <h2 className="text-base font-semibold text-themed">Roadmap progress</h2>
+        </div>
+        <span className="text-xs text-themed-muted tabular-nums">
+          {progress.done}/{progress.total} done
+          {progress.overdue > 0 && (
+            <span className="ml-2 font-medium text-red-500">
+              {progress.overdue} overdue
+            </span>
+          )}
+        </span>
+      </div>
+
+      <div className="mb-5">
+        <div className="mb-1.5 flex items-center justify-between">
+          <span className="text-xs text-themed-dim">{progress.title}</span>
+          <span className="text-sm font-semibold tabular-nums text-themed">
+            {progress.pct}%
+          </span>
+        </div>
+        <div className="h-2 overflow-hidden rounded-full surface-secondary">
+          <div
+            className="h-full rounded-full bg-[var(--color-primary)] transition-all"
+            style={{ width: `${progress.pct}%` }}
+          />
+        </div>
+      </div>
+
+      <ul className="space-y-2">
+        {progress.steps.map((s) => (
+          <li
+            key={s.id}
+            className="flex items-start gap-3 rounded-lg surface-secondary px-3 py-2.5"
+          >
+            <span className="mt-0.5 shrink-0">
+              <StatusIcon status={s.status} completed={!!s.completedAt} />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p
+                className={`text-sm ${s.completedAt ? "text-themed-dim line-through" : "text-themed"}`}
+              >
+                {s.title}
+              </p>
+              <p className="mt-0.5 text-xs text-themed-dim">
+                {s.kind === "LESSON" ? "🎬 lesson · " : ""}
+                {s.startDate
+                  ? `${fmt(s.startDate)} – ${fmt(s.dueDate)}`
+                  : `Due ${fmt(s.dueDate)}`}
+                {s.status === "overdue" && !s.completedAt && (
+                  <span className="ml-1 font-medium text-red-500">· overdue</span>
+                )}
+                {s.completedAt && (
+                  <span className="ml-1 text-emerald-500">
+                    · done {fmt(s.completedAt)}
+                  </span>
+                )}
+              </p>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </GlassCard>
+  );
+}
