@@ -11,7 +11,6 @@ vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 import {
   dueDateFor,
   stepStatus,
-  weekIndexFor,
   autoCompleteLessonStepsForMember,
 } from "@/lib/community/roadmap";
 
@@ -21,14 +20,6 @@ describe("roadmap due-date + status (join-date relative)", () => {
   it("dueDateFor adds whole days to the member's join date", () => {
     expect(dueDateFor(JOIN, 0).toISOString()).toBe("2026-06-01T00:00:00.000Z");
     expect(dueDateFor(JOIN, 7).toISOString()).toBe("2026-06-08T00:00:00.000Z");
-  });
-
-  it("weekIndexFor groups day offsets into weeks", () => {
-    expect(weekIndexFor(0)).toBe(1);
-    expect(weekIndexFor(6)).toBe(1);
-    expect(weekIndexFor(7)).toBe(2);
-    expect(weekIndexFor(13)).toBe(2);
-    expect(weekIndexFor(14)).toBe(3);
   });
 
   it("stepStatus reflects completion + calendar day", () => {

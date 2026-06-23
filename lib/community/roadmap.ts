@@ -11,8 +11,9 @@ import { prisma } from "@/lib/prisma";
 import {
   dueDateFor,
   stepStatus,
-  weekIndexFor,
   startOffsetOf,
+  stepAbsDueOffset,
+  stepAbsStartOffset,
 } from "./roadmap-dates";
 
 // Re-export the pure date/window helpers so server callers keep importing them
@@ -21,10 +22,13 @@ import {
 export {
   dueDateFor,
   stepStatus,
-  weekIndexFor,
   startOffsetOf,
   formatDayRange,
   canonicalStartOffset,
+  absDayOffset,
+  stepAbsDueOffset,
+  stepAbsStartOffset,
+  DAYS_PER_WEEK,
   type StepStatus,
 } from "./roadmap-dates";
 
@@ -35,15 +39,38 @@ export async function getOrCreateRoadmap(brandId: string) {
   return prisma.roadmap.create({ data: { brandId } });
 }
 
-/** Roadmap + ordered steps for the leader builder (incl. linked lesson titles). */
+/** Roadmap + ordered steps + week titles for the leader builder. Ordered by the
+ *  week, then the within-week deadline, then sortOrder. */
 export async function getRoadmapForLeader(brandId: string) {
   const roadmap = await getOrCreateRoadmap(brandId);
-  const steps = await prisma.roadmapStep.findMany({
-    where: { roadmapId: roadmap.id },
-    orderBy: [{ dueDayOffset: "asc" }, { sortOrder: "asc" }],
-    include: { lesson: { select: { id: true, title: true } } },
+  const [steps, weeks] = await Promise.all([
+    prisma.roadmapStep.findMany({
+      where: { roadmapId: roadmap.id },
+      orderBy: [{ week: "asc" }, { dueDayOffset: "asc" }, { sortOrder: "asc" }],
+      include: { lesson: { select: { id: true, title: true } } },
+    }),
+    prisma.roadmapWeek.findMany({
+      where: { roadmapId: roadmap.id },
+      select: { weekNumber: true, title: true },
+    }),
+  ]);
+  return { roadmap, steps, weeks };
+}
+
+/** Set (or clear) a week's title for this community's roadmap. Upsert keyed on
+ *  (roadmapId, weekNumber). A null/empty title removes the custom label. */
+export async function setRoadmapWeekTitle(
+  brandId: string,
+  weekNumber: number,
+  title: string | null,
+) {
+  const roadmap = await getOrCreateRoadmap(brandId);
+  const clean = title?.trim() ? title.trim() : null;
+  await prisma.roadmapWeek.upsert({
+    where: { roadmapId_weekNumber: { roadmapId: roadmap.id, weekNumber } },
+    update: { title: clean },
+    create: { roadmapId: roadmap.id, weekNumber, title: clean },
   });
-  return { roadmap, steps };
 }
 
 /** A step whose roadmap belongs to this community, or null. */
@@ -89,33 +116,42 @@ export async function getMemberRoadmapView(
   });
   if (!roadmap || !roadmap.published) return null;
 
-  const steps = await prisma.roadmapStep.findMany({
-    where: { roadmapId: roadmap.id },
-    orderBy: [{ dueDayOffset: "asc" }, { sortOrder: "asc" }],
-    include: {
-      lesson: { select: { id: true, title: true, moduleId: true } },
-      progress: { where: { userId: memberId }, select: { completedAt: true } },
-    },
-  });
+  const [steps, weeks] = await Promise.all([
+    prisma.roadmapStep.findMany({
+      where: { roadmapId: roadmap.id },
+      orderBy: [{ week: "asc" }, { dueDayOffset: "asc" }, { sortOrder: "asc" }],
+      include: {
+        lesson: { select: { id: true, title: true, moduleId: true } },
+        progress: { where: { userId: memberId }, select: { completedAt: true } },
+      },
+    }),
+    prisma.roadmapWeek.findMany({
+      where: { roadmapId: roadmap.id },
+      select: { weekNumber: true, title: true },
+    }),
+  ]);
+  const weekTitle = new Map(weeks.map((w) => [w.weekNumber, w.title]));
 
   return {
     title: roadmap.title,
     steps: steps.map((s) => {
       const completedAt = s.progress[0]?.completedAt ?? null;
-      const due = dueDateFor(joinedAt, s.dueDayOffset);
-      // Window start (null ⇒ single-day step). The week + the displayed start
-      // date key off the START so a "Days 1–3" step lives in the week it begins.
-      const startOffset = startOffsetOf(s);
-      const isRange = startOffset !== s.dueDayOffset;
+      // Due date is the member's join + the ABSOLUTE offset derived from the
+      // step's week + within-week deadline day. A single-day step has no start.
+      const due = dueDateFor(joinedAt, stepAbsDueOffset(s));
+      const isRange = startOffsetOf(s) !== s.dueDayOffset;
       return {
         id: s.id,
         kind: s.kind,
         title: s.title,
         description: s.description,
+        week: s.week,
+        weekTitle: weekTitle.get(s.week) ?? null,
         startDayOffset: s.startDayOffset,
         dueDayOffset: s.dueDayOffset,
-        week: weekIndexFor(startOffset),
-        startDate: isRange ? dueDateFor(joinedAt, startOffset).toISOString() : null,
+        startDate: isRange
+          ? dueDateFor(joinedAt, stepAbsStartOffset(s)).toISOString()
+          : null,
         dueDate: due.toISOString(),
         completedAt: completedAt ? completedAt.toISOString() : null,
         status: stepStatus(due, completedAt, now),
@@ -143,8 +179,8 @@ export async function getLeaderRoadmapProgress(
   const [steps, members] = await Promise.all([
     prisma.roadmapStep.findMany({
       where: { roadmapId: roadmap.id },
-      orderBy: [{ dueDayOffset: "asc" }, { sortOrder: "asc" }],
-      select: { id: true, title: true, kind: true, dueDayOffset: true },
+      orderBy: [{ week: "asc" }, { dueDayOffset: "asc" }, { sortOrder: "asc" }],
+      select: { id: true, title: true, kind: true, week: true, dueDayOffset: true },
     }),
     prisma.brandMembership.findMany({
       where: { brandId },
@@ -162,7 +198,8 @@ export async function getLeaderRoadmapProgress(
     const counts = { done: 0, overdue: 0, due: 0, upcoming: 0 };
     const cells = steps.map((s) => {
       const completedAt = progress.get(`${s.id}:${m.creatorId}`) ?? null;
-      const status = stepStatus(dueDateFor(m.joinedAt, s.dueDayOffset), completedAt, now);
+      // Deadline = the member's join + the step's ABSOLUTE offset (week + day).
+      const status = stepStatus(dueDateFor(m.joinedAt, stepAbsDueOffset(s)), completedAt, now);
       counts[status]++;
       return { stepId: s.id, status };
     });

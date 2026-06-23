@@ -30,11 +30,6 @@ export function stepStatus(
   return "upcoming";
 }
 
-/** Week label derived from a day offset (days 0–6 = Week 1, 7–13 = Week 2…). */
-export function weekIndexFor(dayOffset: number): number {
-  return Math.floor(Math.max(0, dayOffset) / 7) + 1;
-}
-
 /** The window START offset for a step — the start, or the deadline if single-day. */
 export function startOffsetOf(step: {
   startDayOffset: number | null;
@@ -69,4 +64,36 @@ export function canonicalStartOffset(
 ): number | null {
   if (startDayOffset == null) return null;
   return startDayOffset < dueDayOffset ? startDayOffset : null;
+}
+
+/** Days in a roadmap week. Weeks are the primary organizer; day offsets reset
+ *  each week (0-indexed within-week, 0–6). */
+export const DAYS_PER_WEEK = 7;
+
+/**
+ * The ABSOLUTE day offset from the member's join date for a (week, within-week
+ * day) pair: `(week − 1) × 7 + dayWithinWeek`. Never stored — derived so the due
+ * date stays correct when the leader edits the week or the day.
+ *   Week 1 day 1 (week 1, offset 0) → 0   ·  Week 2 day 1 (week 2, offset 0) → 7
+ */
+export function absDayOffset(week: number, dayWithinWeek: number): number {
+  return (Math.max(1, week) - 1) * DAYS_PER_WEEK + dayWithinWeek;
+}
+
+/** Absolute deadline offset (from join) for a step = its week + within-week end. */
+export function stepAbsDueOffset(step: {
+  week: number;
+  dueDayOffset: number;
+}): number {
+  return absDayOffset(step.week, step.dueDayOffset);
+}
+
+/** Absolute window-start offset (from join) for a step (start, or the deadline
+ *  for a single-day step). */
+export function stepAbsStartOffset(step: {
+  week: number;
+  startDayOffset: number | null;
+  dueDayOffset: number;
+}): number {
+  return absDayOffset(step.week, startOffsetOf(step));
 }

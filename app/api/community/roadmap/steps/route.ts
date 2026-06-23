@@ -22,10 +22,15 @@ const schema = z
     kind: z.enum(["LESSON", "TODO"]),
     title: z.string().min(1).max(300),
     description: z.string().max(2000).optional(),
-    // dueDayOffset = the END of the window (deadline).
-    dueDayOffset: z.number().int().min(0).max(3650),
-    // Optional START of the window; omit (or equal to the end) for a single day.
-    startDayOffset: z.number().int().min(0).max(3650).optional(),
+    // Week is the primary organizer (1-indexed). Day offsets are WITHIN the week
+    // (0-indexed, 0–6 = day 1–7); dueDayOffset = the within-week deadline.
+    // Max 1040 weeks (~20y) — comfortably above the highest week a legacy
+    // absolute offset (≤3650 days) backfills to (week 522), so migrated steps
+    // stay editable.
+    week: z.number().int().min(1).max(1040).default(1),
+    dueDayOffset: z.number().int().min(0).max(6),
+    // Optional within-week START; omit (or equal to the end) for a single day.
+    startDayOffset: z.number().int().min(0).max(6).optional(),
     lessonId: z.string().optional(),
   })
   .refine((d) => (d.kind === "LESSON" ? !!d.lessonId : true), {
@@ -47,7 +52,7 @@ export async function POST(req: NextRequest) {
       { status: 400 },
     );
   }
-  const { kind, title, description, dueDayOffset, startDayOffset, lessonId } =
+  const { kind, title, description, week, dueDayOffset, startDayOffset, lessonId } =
     parsed.data;
 
   // A LESSON step's lesson must belong to this community; a TODO never links one.
@@ -64,6 +69,7 @@ export async function POST(req: NextRequest) {
       kind,
       title,
       description: description ?? null,
+      week,
       dueDayOffset,
       // null for a single-day step (start absent or == end).
       startDayOffset: canonicalStartOffset(startDayOffset, dueDayOffset),

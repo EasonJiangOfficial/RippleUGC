@@ -51,8 +51,8 @@ describe("runRoadmapReminderEmails", () => {
       {
         brandId: "c1",
         steps: [
-          { id: "sA", title: "A", dueDayOffset: 0 }, // due on join day → overdue
-          { id: "sB", title: "B", dueDayOffset: 5 }, // due 5 days after join → today
+          { id: "sA", title: "A", week: 1, dueDayOffset: 0 }, // due on join day → overdue
+          { id: "sB", title: "B", week: 1, dueDayOffset: 5 }, // due 5 days after join → today
         ],
       },
     ]);
