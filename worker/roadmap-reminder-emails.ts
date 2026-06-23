@@ -102,9 +102,11 @@ export async function runRoadmapReminderEmails(
     // Manager recipients (owner + opted-in team) resolved ONCE per community.
     const { communityName, managers } = await resolveRoadmapManagers(prisma, roadmap.brandId);
     // Manager alerts need a publish cutoff; without one (shouldn't happen post-
-    // backfill) skip manager alerts entirely — never risk a retro blast.
-    const managerCutoffMs = roadmap.publishedAt?.getTime() ?? null;
-    const canAlertManagers = managers.length > 0 && managerCutoffMs !== null;
+    // backfill) skip manager alerts entirely — never risk a retro blast. The
+    // cutoff is DAY-aligned to match the rest of the module (overdue/inactive all
+    // reason in calendar days, not raw instants).
+    const managerCutoffDay = roadmap.publishedAt ? dayIndex(roadmap.publishedAt) : null;
+    const canAlertManagers = managers.length > 0 && managerCutoffDay !== null;
 
     // Batch-load all progress for these steps × members.
     const stepIds = roadmap.steps.map((s) => s.id);
@@ -133,9 +135,15 @@ export async function runRoadmapReminderEmails(
         }
         const { subject, html } = build(m);
         try {
-          await enqueueEmail({ messageKey: keyFor(m), to: m.email, subject, html });
-          managerEmails++;
-          managerEmailsThisCommunity++;
+          const { deduped } = await enqueueEmail({ messageKey: keyFor(m), to: m.email, subject, html });
+          // Count only NEW rows against the caps. A re-run re-walks already-sent
+          // (deduped) keys; counting those would let a community with many
+          // long-standing overdue steps exhaust the cap every run and permanently
+          // starve newer alerts (Codex). Deduped = already delivered → free.
+          if (!deduped) {
+            managerEmails++;
+            managerEmailsThisCommunity++;
+          }
         } catch (err) {
           // One bad recipient must not abort the sweep; leave it to retry.
           complete = false;
@@ -208,8 +216,8 @@ export async function runRoadmapReminderEmails(
         if (
           canAlertManagers &&
           dueDay < todayDay &&
-          managerCutoffMs !== null &&
-          due.getTime() >= managerCutoffMs && // step crossed due AFTER publish
+          managerCutoffDay !== null &&
+          dueDay >= managerCutoffDay && // step's due DAY is on/after the publish day
           managerBudgetLeft()
         ) {
           await fanOut(
@@ -232,14 +240,14 @@ export async function runRoadmapReminderEmails(
         canAlertManagers &&
         hasPending &&
         member.roadmapInactiveAlertedAt === null &&
-        managerCutoffMs !== null &&
+        managerCutoffDay !== null &&
         managerBudgetLeft()
       ) {
-        // The inactivity clock starts no earlier than publish (retro-suppression).
-        const baselineMs = Math.max(lastProgressMs, managerCutoffMs);
-        const daysInactive = Math.floor((now.getTime() - baselineMs) / DAY_MS);
+        // The inactivity clock starts no earlier than publish (retro-suppression),
+        // measured in CALENDAR days to match the overdue model (no rolling-24h skew).
+        const windowStartDay = Math.max(Math.floor(lastProgressMs / DAY_MS), managerCutoffDay);
+        const daysInactive = todayDay - windowStartDay;
         if (daysInactive >= INACTIVE_DAYS) {
-          const windowStartDay = Math.floor(baselineMs / DAY_MS);
           const complete = await fanOut(
             (m) =>
               buildManagerInactive({
@@ -253,6 +261,12 @@ export async function runRoadmapReminderEmails(
           );
           // Stamp ONLY after a clean fan-out, so a partial failure re-detects and
           // the window-keyed messageKeys dedupe the recipients who already got it.
+          // Accepted rare race (Codex): if the member completes a step in the
+          // narrow window between this sweep's snapshot and this stamp, the stamp
+          // can suppress one later inactivity episode until their next completion
+          // clears it. The sweep is once-daily + lock-guarded and the member just
+          // showed activity, so the impact is one delayed nudge that self-heals —
+          // not worth a per-membership progress-version column.
           if (complete) {
             await prisma.brandMembership.update({
               where: { brandId_creatorId: { brandId: roadmap.brandId, creatorId: member.creatorId } },

@@ -15,8 +15,15 @@ import { normaliseEmail } from "@/lib/email/outbox";
 /** Either the global client or a transaction client — both expose the reads we need. */
 type Db = PrismaClient | Prisma.TransactionClient;
 
-/** Bound the manager fan-out (defensive — communities have few staff). */
-export const MAX_MANAGER_RECIPIENTS = 25;
+/** Bound the manager fan-out (defensive — communities have few staff). Set well
+ *  above any realistic opted-in staff count so the cap is a pure runaway guard,
+ *  never a silent drop of a legitimate recipient (which, for the inactive sweep,
+ *  would be permanently suppressed once the membership is stamped — Codex). */
+export const MAX_MANAGER_RECIPIENTS = 50;
+/** Query bound — fetched with headroom over the cap so de-duplication (owner +
+ *  team, and any duplicate team emails) happens over the FULL set before the cap
+ *  applies, rather than the query truncating real recipients first. */
+const MANAGER_QUERY_LIMIT = 200;
 
 export interface RoadmapManager {
   /** Original-case address for the outbox `to` field. */
@@ -46,7 +53,7 @@ export async function resolveRoadmapManagers(
     db.brandTeamMember.findMany({
       where: { brandId, roadmapAlertsEnabled: true },
       select: { user: { select: { email: true, name: true } } },
-      take: MAX_MANAGER_RECIPIENTS,
+      take: MANAGER_QUERY_LIMIT,
     }),
   ]);
 
