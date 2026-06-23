@@ -28,6 +28,7 @@ import {
   Brain,
   GraduationCap,
   Map,
+  Globe,
   PanelLeftClose,
 } from "lucide-react";
 import { useSession } from "next-auth/react";
@@ -50,6 +51,7 @@ const creatorNavigation = [
   { name: "Post Planner", href: "/posts/create", icon: ListVideo },
   { name: "Inspiration", href: "/inspiration", icon: Sparkles },
   { name: "Accounts", href: "/accounts", icon: Share2 },
+  { name: "Portfolio", href: "/dashboard/portfolio", icon: Globe },
   { name: "Finances", href: "/finances", icon: DollarSign },
   // (hidden: auto-warmup feature disabled in UI)
   // { name: "Engagement", href: "/engagement", icon: Zap },
