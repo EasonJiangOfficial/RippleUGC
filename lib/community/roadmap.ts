@@ -179,6 +179,78 @@ export async function getLeaderRoadmapProgress(
 }
 
 /**
+ * ONE member's roadmap progress, from the LEADER's view (for the creator-detail
+ * page). IDOR-guarded: returns null unless `memberId` is a CURRENT member of
+ * `brandId` (Codex). Also null for an unpublished roadmap (members can't see a
+ * draft, so there's no progress to show). Reuses getMemberRoadmapView so the
+ * leader sees exactly what the member sees, scoped to the member's own joinedAt.
+ */
+export async function getMemberRoadmapProgressForLeader(
+  brandId: string,
+  memberId: string,
+  now: Date = new Date(),
+) {
+  const membership = await prisma.brandMembership.findFirst({
+    where: { brandId, creatorId: memberId },
+    select: { joinedAt: true, creator: { select: { name: true } } },
+  });
+  if (!membership) return null; // IDOR guard — not a member of THIS community
+
+  const view = await getMemberRoadmapView(brandId, memberId, membership.joinedAt, now);
+  if (!view) return null; // no PUBLISHED roadmap
+
+  const total = view.steps.length;
+  const done = view.steps.filter((s) => s.completedAt).length;
+  const overdue = view.steps.filter((s) => s.status === "overdue").length;
+  return {
+    memberName: membership.creator.name,
+    title: view.title,
+    steps: view.steps,
+    total,
+    done,
+    overdue,
+    pct: total ? Math.round((done / total) * 100) : 0,
+  };
+}
+
+/**
+ * Aggregate roadmap overview for the leader dashboard: overall completion + a
+ * "who's behind" list. Returns null when there's no PUBLISHED roadmap — Codex:
+ * getLeaderRoadmapProgress returns drafts, so gate on `published` here.
+ */
+export async function getCommunityRoadmapOverview(
+  brandId: string,
+  now: Date = new Date(),
+) {
+  const progress = await getLeaderRoadmapProgress(brandId, now);
+  if (!progress || !progress.roadmap.published) return null;
+
+  const members = progress.members;
+  const memberCount = members.length;
+  const totalCells = memberCount * progress.steps.length;
+  const doneCells = members.reduce((a, m) => a + m.counts.done, 0);
+  const overallPct = totalCells ? Math.round((doneCells / totalCells) * 100) : 0;
+  const behind = members
+    .filter((m) => m.counts.overdue > 0)
+    .sort((a, b) => b.counts.overdue - a.counts.overdue)
+    .map((m) => ({
+      memberId: m.memberId,
+      name: m.name,
+      overdue: m.counts.overdue,
+      pct: m.pct,
+    }));
+  return {
+    title: progress.roadmap.title,
+    memberCount,
+    stepCount: progress.steps.length,
+    overallPct,
+    onTrack: memberCount - behind.length,
+    behindCount: behind.length,
+    behind,
+  };
+}
+
+/**
  * Mark every LESSON-linked roadmap step for `lessonId` complete for this member
  * (idempotent). Returns the ids of steps NEWLY completed (so the caller can fire
  * the leader completion notification exactly once). Single source of truth for

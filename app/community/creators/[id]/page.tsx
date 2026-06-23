@@ -46,6 +46,7 @@ import {
 } from "recharts";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
+import { MemberRoadmapProgressCard } from "@/components/community/MemberRoadmapProgressCard";
 import { ViewProfileButton } from "@/components/marketplace/ViewProfileButton";
 import { getPlatformProfileUrl } from "@/lib/platform-display";
 import { useToast } from "@/lib/toast-context";
@@ -369,6 +370,10 @@ export default function CommunityCreatorDetailPage({
           })}
         </div>
       </div>
+
+      {/* Roadmap progress — renders only when this community has a published
+          roadmap and this member has steps (the component self-hides otherwise). */}
+      <MemberRoadmapProgressCard memberId={creatorId} />
 
       {/* Brands & campaigns this member is in (cross-brand context). */}
       {(creator.brands.length > 0 || creator.campaigns.length > 0) && (

@@ -53,6 +53,7 @@ import {
   type OverviewPeriod,
 } from "@/lib/brand/overview-period";
 import { AlertNotificationStrip } from "@/components/alerts/AlertNotificationStrip";
+import { CommunityRoadmapOverview } from "@/components/community/CommunityRoadmapOverview";
 import { BrandOverviewSection } from "@/app/brand/dashboard/BrandOverviewSection";
 import { BrandTopVideos } from "@/app/brand/dashboard/BrandTopVideosSection";
 import type { FetchTopVideos } from "@/app/brand/dashboard/BrandTopVideosSection";
@@ -382,6 +383,11 @@ export default function CommunityDashboardPage() {
         showAllCreatorsView
         onSelect={viewAs}
       />
+
+      {/* Roadmap overview — overall completion + who's behind (self-fetches
+          /api/community/roadmap/overview; self-hides when no published roadmap).
+          Sits by the leaderboard since both are member-management surfaces. */}
+      <CommunityRoadmapOverview key={`rm-${refreshNonce}`} />
 
       {/* Top Videos — FULL width, interactive (brand parity): owns its
           Day/Week/Month/Custom range tabs, views/recent sort + "Show more"
