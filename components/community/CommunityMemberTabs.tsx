@@ -6,6 +6,7 @@
  * their own empty states when the community hasn't published them.
  */
 import { useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { Users, GraduationCap, Map as MapIcon } from "lucide-react";
 import { MemberLeaderboardClient } from "@/app/community-view/[communityId]/MemberLeaderboardClient";
 import { MemberCourseView } from "./MemberCourseView";
@@ -19,7 +20,13 @@ const TABS: { id: Tab; label: string; Icon: typeof Users }[] = [
 ];
 
 export function CommunityMemberTabs({ communityId }: { communityId: string }) {
-  const [tab, setTab] = useState<Tab>("members");
+  // Deep-linkable: `?tab=roadmap` opens that tab (e.g. the dashboard "View full
+  // roadmap" link). Falls back to Members for anything unrecognized.
+  const requested = useSearchParams().get("tab");
+  const initialTab: Tab = TABS.some((t) => t.id === requested)
+    ? (requested as Tab)
+    : "members";
+  const [tab, setTab] = useState<Tab>(initialTab);
 
   return (
     <div>

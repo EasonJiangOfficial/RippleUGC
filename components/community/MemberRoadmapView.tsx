@@ -10,6 +10,7 @@
 import { useEffect, useState } from "react";
 import { Loader2, Circle, CheckCircle2 } from "lucide-react";
 import { startOffsetOf } from "@/lib/community/roadmap-dates";
+import { RoadmapJourneyTrack } from "./RoadmapJourneyTrack";
 
 type Status = "done" | "overdue" | "due" | "upcoming";
 interface Step {
@@ -94,15 +95,22 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
 
   return (
     <div className="mx-auto max-w-2xl">
-      <div className="mb-5">
-        <h2 className="text-xl font-semibold text-themed">{title}</h2>
+      <div className="mb-6">
+        <div className="flex items-baseline justify-between gap-3">
+          <h2 className="text-xl font-semibold text-themed">{title}</h2>
+          <span className="text-sm font-semibold tabular-nums text-themed">
+            {Math.round((doneCount / steps.length) * 100)}%
+          </span>
+        </div>
         <p className="mt-1 text-sm text-themed-muted">
           {doneCount}/{steps.length} complete
         </p>
-        <div className="mt-2 h-2 overflow-hidden rounded-full surface-secondary">
-          <div
-            className="h-full rounded-full bg-[var(--color-primary)]"
-            style={{ width: `${Math.round((doneCount / steps.length) * 100)}%` }}
+        <div className="mt-3">
+          <RoadmapJourneyTrack
+            trail={ordered.map((s) => ({
+              status: s.status,
+              completed: !!s.completedAt,
+            }))}
           />
         </div>
       </div>
