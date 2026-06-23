@@ -17,6 +17,7 @@ interface Step {
   title: string;
   description: string | null;
   week: number;
+  startDate: string | null; // set only for a multi-day window
   dueDate: string;
   completedAt: string | null;
   status: Status;
@@ -28,6 +29,9 @@ const STATUS_COLOR: Record<Status, string> = {
   due: "text-amber-500",
   upcoming: "text-themed-dim",
 };
+
+const fmtDate = (iso: string) =>
+  new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
 export function MemberRoadmapView({ communityId }: { communityId: string }) {
   const [steps, setSteps] = useState<Step[] | null>(null);
@@ -115,7 +119,9 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
                     )}
                     <p className="mt-1 text-xs text-themed-dim">
                       {s.kind === "LESSON" ? "🎬 Watch in the Course tab · " : ""}
-                      Due {new Date(s.dueDate).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
+                      {s.startDate
+                        ? `${fmtDate(s.startDate)} – ${fmtDate(s.dueDate)}`
+                        : `Due ${fmtDate(s.dueDate)}`}
                       {s.status === "overdue" && !s.completedAt && (
                         <span className="ml-1 font-medium text-red-500">· overdue</span>
                       )}

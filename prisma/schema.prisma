@@ -2996,8 +2996,12 @@ model RoadmapStep {
   kind         RoadmapStepKind
   title        String
   description  String?
-  // Days from the member's join date this is DUE (0 = day 1, 7 = "week 2").
+  // Days from the member's join date this is DUE (0 = day 1, 7 = "week 2"). This
+  // is the END of the window = the deadline (drives overdue).
   dueDayOffset Int                   @default(0)
+  // Optional START of the window (days from join). null ⇒ a single-day step
+  // (start = dueDayOffset). When set, the step renders as a range, e.g. "Days 1–3".
+  startDayOffset Int?
   sortOrder    Int                   @default(0)
   lessonId     String? // set when kind = LESSON
   lesson       Lesson?               @relation(fields: [lessonId], references: [id], onDelete: SetNull)

@@ -8,32 +8,25 @@
  * See docs/plans/community-courses-roadmap.md.
  */
 import { prisma } from "@/lib/prisma";
+import {
+  dueDateFor,
+  stepStatus,
+  weekIndexFor,
+  startOffsetOf,
+} from "./roadmap-dates";
 
-export type StepStatus = "done" | "overdue" | "due" | "upcoming";
-
-/** Due date for a step = the member's join date + dueDayOffset whole days. */
-export function dueDateFor(joinedAt: Date, dueDayOffset: number): Date {
-  return new Date(joinedAt.getTime() + dueDayOffset * 24 * 60 * 60 * 1000);
-}
-
-/** Calendar-day status of a step given its due date + completion. */
-export function stepStatus(
-  due: Date,
-  completedAt: Date | null,
-  now: Date,
-): StepStatus {
-  if (completedAt) return "done";
-  const dueDay = Math.floor(due.getTime() / 86400000);
-  const nowDay = Math.floor(now.getTime() / 86400000);
-  if (dueDay < nowDay) return "overdue";
-  if (dueDay === nowDay) return "due";
-  return "upcoming";
-}
-
-/** Week label derived from the day offset (days 0–6 = Week 1, 7–13 = Week 2…). */
-export function weekIndexFor(dueDayOffset: number): number {
-  return Math.floor(Math.max(0, dueDayOffset) / 7) + 1;
-}
+// Re-export the pure date/window helpers so server callers keep importing them
+// from "@/lib/community/roadmap"; "use client" code imports them straight from
+// ./roadmap-dates (which has no prisma import).
+export {
+  dueDateFor,
+  stepStatus,
+  weekIndexFor,
+  startOffsetOf,
+  formatDayRange,
+  canonicalStartOffset,
+  type StepStatus,
+} from "./roadmap-dates";
 
 /** The community's roadmap (creating an empty one on first access). */
 export async function getOrCreateRoadmap(brandId: string) {
@@ -110,13 +103,19 @@ export async function getMemberRoadmapView(
     steps: steps.map((s) => {
       const completedAt = s.progress[0]?.completedAt ?? null;
       const due = dueDateFor(joinedAt, s.dueDayOffset);
+      // Window start (null ⇒ single-day step). The week + the displayed start
+      // date key off the START so a "Days 1–3" step lives in the week it begins.
+      const startOffset = startOffsetOf(s);
+      const isRange = startOffset !== s.dueDayOffset;
       return {
         id: s.id,
         kind: s.kind,
         title: s.title,
         description: s.description,
+        startDayOffset: s.startDayOffset,
         dueDayOffset: s.dueDayOffset,
-        week: weekIndexFor(s.dueDayOffset),
+        week: weekIndexFor(startOffset),
+        startDate: isRange ? dueDateFor(joinedAt, startOffset).toISOString() : null,
         dueDate: due.toISOString(),
         completedAt: completedAt ? completedAt.toISOString() : null,
         status: stepStatus(due, completedAt, now),
