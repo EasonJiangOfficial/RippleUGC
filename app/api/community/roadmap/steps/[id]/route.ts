@@ -15,9 +15,11 @@ const patchSchema = z
   .object({
     title: z.string().min(1).max(300).optional(),
     description: z.string().max(2000).nullable().optional(),
-    dueDayOffset: z.number().int().min(0).max(3650).optional(),
+    // Week is the primary organizer; day offsets are WITHIN the week (0–6).
+    week: z.number().int().min(1).max(520).optional(),
+    dueDayOffset: z.number().int().min(0).max(6).optional(),
     // null clears the window back to a single day; a number sets the start.
-    startDayOffset: z.number().int().min(0).max(3650).nullable().optional(),
+    startDayOffset: z.number().int().min(0).max(6).nullable().optional(),
     sortOrder: z.number().int().min(0).optional(),
   })
   .refine((d) => Object.keys(d).length > 0, { message: "No fields to update" });
@@ -77,9 +79,10 @@ export async function PATCH(
     data.startDayOffset = canonicalStartOffset(effStart, effEnd);
   }
 
-  // If the deadline moved, clear the reminder bookkeeping so the cron re-evaluates
-  // due/overdue against the NEW date (completedAt is preserved).
-  if (parsed.data.dueDayOffset !== undefined) {
+  // If the deadline moved — the within-week day OR the week itself (both change
+  // the absolute due date) — clear the reminder bookkeeping so the cron
+  // re-evaluates due/overdue against the NEW date (completedAt is preserved).
+  if (parsed.data.dueDayOffset !== undefined || parsed.data.week !== undefined) {
     await prisma.roadmapStepProgress.updateMany({
       where: { stepId: id },
       data: { dueReminderSentAt: null, overdueSentAt: null },

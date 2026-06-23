@@ -16,6 +16,8 @@ interface Step {
   id: string;
   kind: "LESSON" | "TODO";
   title: string;
+  week: number;
+  weekTitle: string | null;
   status: Status;
   startDate: string | null;
   dueDate: string;
@@ -97,8 +99,14 @@ export function MemberRoadmapProgressCard({ memberId }: { memberId: string }) {
         </div>
       </div>
 
-      <ul className="space-y-2">
-        {progress.steps.map((s) => (
+      {groupByWeek(progress.steps).map(({ week, weekTitle, steps }) => (
+        <div key={week} className="mt-4 first:mt-0">
+          <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-themed-dim">
+            Week {week}
+            {weekTitle && <span className="text-themed-muted"> · {weekTitle}</span>}
+          </p>
+          <ul className="space-y-2">
+            {steps.map((s) => (
           <li
             key={s.id}
             className="flex items-start gap-3 rounded-lg surface-secondary px-3 py-2.5"
@@ -127,9 +135,24 @@ export function MemberRoadmapProgressCard({ memberId }: { memberId: string }) {
                 )}
               </p>
             </div>
-          </li>
-        ))}
-      </ul>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
     </GlassCard>
   );
+}
+
+/** Group already-ordered (by week) steps into contiguous week sections. */
+function groupByWeek(
+  steps: Step[],
+): { week: number; weekTitle: string | null; steps: Step[] }[] {
+  const groups: { week: number; weekTitle: string | null; steps: Step[] }[] = [];
+  for (const s of steps) {
+    const last = groups[groups.length - 1];
+    if (last && last.week === s.week) last.steps.push(s);
+    else groups.push({ week: s.week, weekTitle: s.weekTitle, steps: [s] });
+  }
+  return groups;
 }

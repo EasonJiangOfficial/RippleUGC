@@ -2981,8 +2981,23 @@ model Roadmap {
   title     String        @default("Getting started")
   published Boolean       @default(false)
   steps     RoadmapStep[]
+  weeks     RoadmapWeek[]
   createdAt DateTime      @default(now())
   updatedAt DateTime      @updatedAt
+}
+
+// Optional title for a week number ("Week 2 · First posts"). Weeks are the
+// roadmap's primary organizer; a missing row just renders "Week N". Step→week is
+// by NUMBER (RoadmapStep.week), so this row only carries the label.
+model RoadmapWeek {
+  id         String  @id @default(cuid())
+  roadmapId  String
+  weekNumber Int
+  title      String?
+  roadmap    Roadmap @relation(fields: [roadmapId], references: [id], onDelete: Cascade)
+
+  @@unique([roadmapId, weekNumber])
+  @@index([roadmapId])
 }
 
 enum RoadmapStepKind {
@@ -2996,13 +3011,17 @@ model RoadmapStep {
   kind         RoadmapStepKind
   title        String
   description  String?
-  // Days from the member's join date this is DUE (0 = day 1, 7 = "week 2"). This
-  // is the END of the window = the deadline (drives overdue).
+  // Weeks are the PRIMARY organizer (1-indexed). Day offsets below are WITHIN the
+  // week (reset each week), so "Week 2 day 1–3" differs from "Week 1 day 1–3".
+  week         Int                   @default(1)
+  // END day WITHIN the week, 0-indexed (0 = day 1 … 6 = day 7) = the deadline.
+  // The ABSOLUTE offset from the member's join date is DERIVED, never stored:
+  //   absOffset = (week - 1) * 7 + dueDayOffset   (see lib/community/roadmap-dates).
   dueDayOffset Int                   @default(0)
-  // Optional START of the window (days from join). null ⇒ a single-day step
-  // (start = dueDayOffset). When set, the step renders as a range, e.g. "Days 1–3".
+  // Optional START day within the week, 0-indexed. null ⇒ a single-day step.
   // A DB CHECK (RoadmapStep_day_window_valid, see migration) enforces
-  // startDayOffset IS NULL OR startDayOffset < dueDayOffset.
+  // week >= 1, dueDayOffset BETWEEN 0 AND 6, and
+  // startDayOffset IS NULL OR (startDayOffset >= 0 AND startDayOffset < dueDayOffset).
   startDayOffset Int?
   sortOrder    Int                   @default(0)
   lessonId     String? // set when kind = LESSON

@@ -14,7 +14,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import { enqueueEmail } from "@/lib/email/outbox";
-import { dueDateFor } from "@/lib/community/roadmap";
+import { dueDateFor, stepAbsDueOffset } from "@/lib/community/roadmap";
 import {
   buildMemberDueReminder,
   buildMemberOverdue,
@@ -43,7 +43,7 @@ export async function runRoadmapReminderEmails(
     where: { published: true },
     select: {
       brandId: true,
-      steps: { select: { id: true, title: true, dueDayOffset: true } },
+      steps: { select: { id: true, title: true, week: true, dueDayOffset: true } },
     },
   });
 
@@ -86,7 +86,7 @@ export async function runRoadmapReminderEmails(
       for (const step of roadmap.steps) {
         if (memberEmails >= ROADMAP_EMAILS_PER_RUN_CAP) break;
         const prog = progress.get(`${step.id}:${member.creatorId}`);
-        const due = dueDateFor(member.joinedAt, step.dueDayOffset);
+        const due = dueDateFor(member.joinedAt, stepAbsDueOffset(step));
         const dueDay = dayIndex(due);
 
         if (prog?.completedAt) {

@@ -27,8 +27,8 @@ import { NextRequest } from "next/server";
 import {
   formatDayRange,
   canonicalStartOffset,
-  weekIndexFor,
-  startOffsetOf,
+  absDayOffset,
+  stepAbsDueOffset,
 } from "@/lib/community/roadmap-dates";
 
 const { requireLeaderMock, findOwnedLessonMock, prismaMock } = vi.hoisted(
@@ -141,29 +141,40 @@ describe("POST /roadmap/steps — day-range validation + persistence", () => {
     expect(arg.data.startDayOffset).toBeNull();
   });
 
-  it("boundary: max offset 3650 range is accepted", async () => {
+  it("boundary: the full within-week range (day 1–7, offsets 0–6) is accepted", async () => {
     primeCreatePath();
     const res = await createStep(
       jsonReq({
         kind: "TODO",
         title: "x",
-        dueDayOffset: 3650,
-        startDayOffset: 3640,
+        week: 3,
+        dueDayOffset: 6, // day 7 of the week = the deadline
+        startDayOffset: 0, // day 1 of the week
       }),
     );
     expect(res.status).toBe(201);
     const arg = prismaMock.roadmapStep.create.mock.calls[0][0];
-    expect(arg.data.startDayOffset).toBe(3640);
-    expect(arg.data.dueDayOffset).toBe(3650);
+    expect(arg.data.week).toBe(3);
+    expect(arg.data.startDayOffset).toBe(0);
+    expect(arg.data.dueDayOffset).toBe(6);
   });
 
-  it("boundary: offset 3651 is rejected by the schema (max 3650)", async () => {
+  it("boundary: a within-week day offset of 7 (> day 7) is rejected by the schema", async () => {
     primeCreatePath();
     const res = await createStep(
-      jsonReq({ kind: "TODO", title: "x", dueDayOffset: 3651 }),
+      jsonReq({ kind: "TODO", title: "x", dueDayOffset: 7 }),
     );
     expect(res.status).toBe(400);
     expect(prismaMock.roadmapStep.create).not.toHaveBeenCalled();
+  });
+
+  it("defaults the week to 1 when omitted", async () => {
+    primeCreatePath();
+    const res = await createStep(
+      jsonReq({ kind: "TODO", title: "x", dueDayOffset: 2 }),
+    );
+    expect(res.status).toBe(201);
+    expect(prismaMock.roadmapStep.create.mock.calls[0][0].data.week).toBe(1);
   });
 });
 
@@ -198,7 +209,7 @@ describe("PATCH /roadmap/steps/[id] — partial-window validation vs STORED end/
     // stored range days start=4, end=8
     prismaMock.roadmapStep.findFirst.mockResolvedValue({
       id: "step-1",
-      dueDayOffset: 8,
+      dueDayOffset: 6,
       startDayOffset: 4,
     });
     const res = await patchStep(
@@ -214,7 +225,7 @@ describe("PATCH /roadmap/steps/[id] — partial-window validation vs STORED end/
   it("start-only edit that stays within the stored end persists the start", async () => {
     prismaMock.roadmapStep.findFirst.mockResolvedValue({
       id: "step-1",
-      dueDayOffset: 8,
+      dueDayOffset: 6,
       startDayOffset: null,
     });
     echoUpdate();
@@ -231,7 +242,7 @@ describe("PATCH /roadmap/steps/[id] — partial-window validation vs STORED end/
     // stored range start=4, end=8 → move end down to 4 ⇒ single day ⇒ start null
     prismaMock.roadmapStep.findFirst.mockResolvedValue({
       id: "step-1",
-      dueDayOffset: 8,
+      dueDayOffset: 6,
       startDayOffset: 4,
     });
     echoUpdate();
@@ -248,12 +259,12 @@ describe("PATCH /roadmap/steps/[id] — partial-window validation vs STORED end/
   it("a deadline (end) change CLEARS the reminder stamps", async () => {
     prismaMock.roadmapStep.findFirst.mockResolvedValue({
       id: "step-1",
-      dueDayOffset: 8,
+      dueDayOffset: 6,
       startDayOffset: null,
     });
     echoUpdate();
     const res = await patchStep(
-      jsonReq({ dueDayOffset: 10 }, "PATCH"),
+      jsonReq({ dueDayOffset: 5 }, "PATCH"),
       params(),
     );
     expect(res.status).toBe(200);
@@ -266,7 +277,7 @@ describe("PATCH /roadmap/steps/[id] — partial-window validation vs STORED end/
   it("a start-only change does NOT clear the reminder stamps", async () => {
     prismaMock.roadmapStep.findFirst.mockResolvedValue({
       id: "step-1",
-      dueDayOffset: 8,
+      dueDayOffset: 6,
       startDayOffset: null,
     });
     echoUpdate();
@@ -281,7 +292,7 @@ describe("PATCH /roadmap/steps/[id] — partial-window validation vs STORED end/
   it("clearing the start with null (single day) without touching the end leaves stamps alone", async () => {
     prismaMock.roadmapStep.findFirst.mockResolvedValue({
       id: "step-1",
-      dueDayOffset: 8,
+      dueDayOffset: 6,
       startDayOffset: 4,
     });
     echoUpdate();
@@ -308,7 +319,7 @@ describe("PATCH /roadmap/steps/[id] — partial-window validation vs STORED end/
   it("an empty PATCH body is rejected 400 (no fields to update)", async () => {
     prismaMock.roadmapStep.findFirst.mockResolvedValue({
       id: "step-1",
-      dueDayOffset: 8,
+      dueDayOffset: 6,
       startDayOffset: null,
     });
     const res = await patchStep(jsonReq({}, "PATCH"), params());
@@ -317,38 +328,35 @@ describe("PATCH /roadmap/steps/[id] — partial-window validation vs STORED end/
   });
 });
 
-// ──────────────────── boundary/stress: pure label + week math ────────────────────
-describe("boundary/stress: label + week-bucketing for ranges that straddle a week", () => {
-  it("formatDayRange at offset 0 and the max offset", () => {
+// ──────────────────── week + within-week day math ────────────────────
+describe("week + within-week day math (weeks are the primary organizer)", () => {
+  it("formatDayRange labels within-week days, 1-indexed", () => {
     expect(formatDayRange(null, 0)).toBe("Day 1");
     expect(formatDayRange(0, 0)).toBe("Day 1"); // start==end collapses
-    expect(formatDayRange(null, 3650)).toBe("Day 3651");
-    expect(formatDayRange(3640, 3650)).toBe("Days 3641–3651");
+    expect(formatDayRange(0, 6)).toBe("Days 1–7"); // a full week
+    expect(formatDayRange(2, 4)).toBe("Days 3–5");
   });
 
-  it("canonicalStartOffset at the boundaries", () => {
+  it("canonicalStartOffset within the week", () => {
     expect(canonicalStartOffset(0, 0)).toBeNull(); // single Day 1
-    expect(canonicalStartOffset(0, 1)).toBe(0); // genuine 2-day range from Day 1
-    expect(canonicalStartOffset(3640, 3650)).toBe(3640);
-    expect(canonicalStartOffset(3650, 3650)).toBeNull();
+    expect(canonicalStartOffset(0, 1)).toBe(0); // 2-day range from Day 1
+    expect(canonicalStartOffset(0, 6)).toBe(0); // Days 1–7
+    expect(canonicalStartOffset(6, 6)).toBeNull(); // single Day 7
   });
 
-  it("a range straddling the 7-day boundary is bucketed by its START week", () => {
-    // window days 6–9 (offsets 5..8): starts in Week 1, ends in Week 2.
-    const step = { startDayOffset: 5, dueDayOffset: 8 };
-    // The member view + builder bucket by the START offset.
-    expect(startOffsetOf(step)).toBe(5);
-    expect(weekIndexFor(startOffsetOf(step))).toBe(1); // start (offset 5) → Week 1
-    expect(weekIndexFor(step.dueDayOffset)).toBe(2); // end (offset 8) → Week 2
+  it("absDayOffset derives the absolute offset from join: (week-1)*7 + day", () => {
+    expect(absDayOffset(1, 0)).toBe(0); // Week 1 day 1
+    expect(absDayOffset(1, 6)).toBe(6); // Week 1 day 7
+    expect(absDayOffset(2, 0)).toBe(7); // Week 2 day 1 = day 8 absolute
+    expect(absDayOffset(2, 2)).toBe(9); // Week 2 day 3
+    expect(absDayOffset(3, 6)).toBe(20); // Week 3 day 7
   });
 
-  it("a single-day step on the week boundary (offset 7) is Week 2", () => {
-    expect(weekIndexFor(startOffsetOf({ startDayOffset: null, dueDayOffset: 7 }))).toBe(2);
-    expect(weekIndexFor(startOffsetOf({ startDayOffset: null, dueDayOffset: 6 }))).toBe(1);
-  });
-
-  it("formatDayRange labels a week-straddling range across the boundary", () => {
-    // offsets 5..8 → Days 6–9
-    expect(formatDayRange(5, 8)).toBe("Days 6–9");
+  it("the SAME within-week day in different weeks yields DIFFERENT deadlines (owner's example)", () => {
+    const w1 = { week: 1, dueDayOffset: 2 }; // Week 1, day 3
+    const w2 = { week: 2, dueDayOffset: 2 }; // Week 2, day 3
+    expect(stepAbsDueOffset(w1)).toBe(2); // join + 2 days
+    expect(stepAbsDueOffset(w2)).toBe(9); // join + 9 days
+    expect(stepAbsDueOffset(w1)).not.toBe(stepAbsDueOffset(w2));
   });
 });

@@ -4,6 +4,7 @@ const { prismaMock } = vi.hoisted(() => ({
   prismaMock: {
     roadmap: { findUnique: vi.fn() },
     roadmapStep: { findMany: vi.fn() },
+    roadmapWeek: { findMany: vi.fn() },
     roadmapStepProgress: { findMany: vi.fn() },
     brandMembership: { findFirst: vi.fn(), findMany: vi.fn() },
   },
@@ -18,7 +19,10 @@ import {
 const JOIN = new Date("2026-06-01T00:00:00.000Z");
 const NOW = new Date("2026-07-21T00:00:00.000Z"); // JOIN + 50 days
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  prismaMock.roadmapWeek.findMany.mockResolvedValue([]); // no custom week titles
+});
 
 describe("getMemberRoadmapProgressForLeader (IDOR-guarded single member)", () => {
   it("returns null when the user is NOT a member of this community (IDOR guard)", async () => {
@@ -39,9 +43,9 @@ describe("getMemberRoadmapProgressForLeader (IDOR-guarded single member)", () =>
       published: true,
     });
     prismaMock.roadmapStep.findMany.mockResolvedValue([
-      { id: "s1", kind: "TODO", title: "A", description: null, startDayOffset: null, dueDayOffset: 0, progress: [{ completedAt: new Date("2026-06-05") }], lesson: null },
-      { id: "s2", kind: "TODO", title: "B", description: null, startDayOffset: null, dueDayOffset: 2, progress: [], lesson: null }, // overdue at NOW
-      { id: "s3", kind: "TODO", title: "C", description: null, startDayOffset: null, dueDayOffset: 100, progress: [], lesson: null }, // upcoming
+      { id: "s1", kind: "TODO", title: "A", description: null, week: 1, startDayOffset: null, dueDayOffset: 0, progress: [{ completedAt: new Date("2026-06-05") }], lesson: null },
+      { id: "s2", kind: "TODO", title: "B", description: null, week: 1, startDayOffset: null, dueDayOffset: 2, progress: [], lesson: null }, // due JOIN+2 → overdue at NOW
+      { id: "s3", kind: "TODO", title: "C", description: null, week: 15, startDayOffset: null, dueDayOffset: 0, progress: [], lesson: null }, // week 15 → due JOIN+98 → upcoming
     ]);
 
     const p = await getMemberRoadmapProgressForLeader("b1", "m1", NOW);
@@ -63,8 +67,8 @@ describe("getCommunityRoadmapOverview (aggregate + who's behind)", () => {
   function seedRoadmap(published: boolean) {
     prismaMock.roadmap.findUnique.mockResolvedValue({ id: "r1", title: "Onboarding", published });
     prismaMock.roadmapStep.findMany.mockResolvedValue([
-      { id: "s1", title: "A", kind: "TODO", dueDayOffset: 0 },
-      { id: "s2", title: "B", kind: "TODO", dueDayOffset: 2 },
+      { id: "s1", title: "A", kind: "TODO", week: 1, dueDayOffset: 0 },
+      { id: "s2", title: "B", kind: "TODO", week: 1, dueDayOffset: 2 },
     ]);
     prismaMock.brandMembership.findMany.mockResolvedValue([
       { creatorId: "m1", joinedAt: JOIN, creator: { name: "Alice" } },

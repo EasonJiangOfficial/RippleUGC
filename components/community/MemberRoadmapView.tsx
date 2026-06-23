@@ -18,6 +18,7 @@ interface Step {
   title: string;
   description: string | null;
   week: number;
+  weekTitle: string | null;
   startDayOffset: number | null;
   dueDayOffset: number;
   startDate: string | null; // set only for a multi-day window
@@ -76,14 +77,20 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
   }
 
   const doneCount = steps.filter((s) => s.completedAt).length;
-  // Order by the day a step BEGINS (then its deadline) before grouping — `week`
-  // is derived from the START, so without this the server's dueDayOffset order
-  // can insert weeks out of sequence for ranges. Mirrors the leader builder.
+  // Weeks are the primary organizer (explicit `week`); order by week, then the
+  // within-week deadline, then the within-week start. Mirrors the leader builder.
   const ordered = [...steps].sort(
-    (a, b) => startOffsetOf(a) - startOffsetOf(b) || a.dueDayOffset - b.dueDayOffset,
+    (a, b) =>
+      a.week - b.week ||
+      a.dueDayOffset - b.dueDayOffset ||
+      startOffsetOf(a) - startOffsetOf(b),
   );
   const byWeek = new Map<number, Step[]>();
-  for (const s of ordered) (byWeek.get(s.week) ?? byWeek.set(s.week, []).get(s.week)!).push(s);
+  const weekTitle = new Map<number, string | null>();
+  for (const s of ordered) {
+    (byWeek.get(s.week) ?? byWeek.set(s.week, []).get(s.week)!).push(s);
+    if (!weekTitle.has(s.week)) weekTitle.set(s.week, s.weekTitle);
+  }
 
   return (
     <div className="mx-auto max-w-2xl">
@@ -103,7 +110,12 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
       <div className="space-y-6">
         {[...byWeek.entries()].map(([week, ws]) => (
           <section key={week}>
-            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-themed-dim">Week {week}</h3>
+            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-themed-dim">
+              Week {week}
+              {weekTitle.get(week) && (
+                <span className="text-themed-muted"> · {weekTitle.get(week)}</span>
+              )}
+            </h3>
             <ul className="space-y-2">
               {ws.map((s) => (
                 <li key={s.id} className="flex items-start gap-3 rounded-xl surface-card px-4 py-3">
