@@ -6,6 +6,7 @@ const { txMock, prismaMock } = vi.hoisted(() => {
     roadmapStepProgress: { findUnique: vi.fn(), upsert: vi.fn(), count: vi.fn() },
     user: { findUnique: vi.fn() },
     brandTeamMember: { findMany: vi.fn() },
+    brandMembership: { updateMany: vi.fn() },
     emailOutbox: { createMany: vi.fn() },
   };
   return {
@@ -45,6 +46,7 @@ beforeEach(() => {
     return Promise.resolve(null);
   });
   txMock.brandTeamMember.findMany.mockResolvedValue([]); // no opted-in team members
+  txMock.brandMembership.updateMany.mockResolvedValue({ count: 0 });
   txMock.emailOutbox.createMany.mockResolvedValue({ count: 0 });
 });
 
@@ -55,6 +57,29 @@ describe("recordRoadmapCompletion", () => {
     expect(r).toEqual({ newlyCompleted: false, is100: false });
     expect(txMock.roadmapStepProgress.upsert).not.toHaveBeenCalled();
     expect(txMock.emailOutbox.createMany).not.toHaveBeenCalled();
+  });
+
+  it("clears the member's roadmapInactiveAlertedAt on any progress (sweep can re-alert later)", async () => {
+    await recordRoadmapCompletion("step1", "member1", NOW);
+    expect(txMock.brandMembership.updateMany).toHaveBeenCalledWith({
+      where: { brandId: "brand1", creatorId: "member1", roadmapInactiveAlertedAt: { not: null } },
+      data: { roadmapInactiveAlertedAt: null },
+    });
+  });
+
+  it("does NOT clear the inactive stamp on a write-once no-op (already completed)", async () => {
+    txMock.roadmapStepProgress.findUnique.mockResolvedValue({ completedAt: new Date("2026-06-10") });
+    await recordRoadmapCompletion("step1", "member1", NOW);
+    expect(txMock.brandMembership.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("clears the inactive stamp even for a DRAFT roadmap (progress is progress)", async () => {
+    txMock.roadmapStep.findUnique.mockResolvedValue({
+      id: "step1", title: "x", roadmapId: "rm1",
+      roadmap: { brandId: "brand1", published: false },
+    });
+    await recordRoadmapCompletion("step1", "member1", NOW);
+    expect(txMock.brandMembership.updateMany).toHaveBeenCalledOnce();
   });
 
   it("on an UNPUBLISHED roadmap, still RECORDS progress (preserved for publish) but sends NO email", async () => {
