@@ -6,7 +6,7 @@ const { txMock, prismaMock } = vi.hoisted(() => {
     roadmapStepProgress: { findUnique: vi.fn(), upsert: vi.fn(), count: vi.fn() },
     user: { findUnique: vi.fn() },
     brandTeamMember: { findMany: vi.fn() },
-    emailOutbox: { findUnique: vi.fn(), create: vi.fn() },
+    emailOutbox: { createMany: vi.fn() },
   };
   return {
     txMock,
@@ -18,14 +18,12 @@ vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 import { recordRoadmapCompletion } from "@/lib/community/roadmap-completion";
 
 const NOW = new Date("2026-06-20T00:00:00.000Z");
-const ISO = NOW.toISOString();
 
-/** All messageKeys passed to emailOutbox.create, mapped to their recipient. */
+/** All outbox rows inserted across every createMany call, as {key, to}. */
 function enqueued(): { key: string; to: string }[] {
-  return txMock.emailOutbox.create.mock.calls.map((c) => ({
-    key: c[0].data.messageKey as string,
-    to: c[0].data.to as string,
-  }));
+  return txMock.emailOutbox.createMany.mock.calls.flatMap((c) =>
+    (c[0].data as { messageKey: string; to: string }[]).map((d) => ({ key: d.messageKey, to: d.to })),
+  );
 }
 
 beforeEach(() => {
@@ -47,8 +45,7 @@ beforeEach(() => {
     return Promise.resolve(null);
   });
   txMock.brandTeamMember.findMany.mockResolvedValue([]); // no opted-in team members
-  txMock.emailOutbox.findUnique.mockResolvedValue(null); // not deduped
-  txMock.emailOutbox.create.mockResolvedValue({ id: "ob1" });
+  txMock.emailOutbox.createMany.mockResolvedValue({ count: 0 });
 });
 
 describe("recordRoadmapCompletion", () => {
@@ -57,30 +54,39 @@ describe("recordRoadmapCompletion", () => {
     const r = await recordRoadmapCompletion("step1", "member1", NOW);
     expect(r).toEqual({ newlyCompleted: false, is100: false });
     expect(txMock.roadmapStepProgress.upsert).not.toHaveBeenCalled();
-    expect(txMock.emailOutbox.create).not.toHaveBeenCalled();
+    expect(txMock.emailOutbox.createMany).not.toHaveBeenCalled();
   });
 
-  it("is a no-op for an UNPUBLISHED roadmap", async () => {
+  it("on an UNPUBLISHED roadmap, still RECORDS progress (preserved for publish) but sends NO email", async () => {
     txMock.roadmapStep.findUnique.mockResolvedValue({
       id: "step1", title: "x", roadmapId: "rm1",
       roadmap: { brandId: "brand1", published: false },
     });
     const r = await recordRoadmapCompletion("step1", "member1", NOW);
-    expect(r.newlyCompleted).toBe(false);
-    expect(txMock.roadmapStepProgress.upsert).not.toHaveBeenCalled();
-    expect(txMock.emailOutbox.create).not.toHaveBeenCalled();
+    expect(r).toEqual({ newlyCompleted: true, is100: false });
+    expect(txMock.roadmapStepProgress.upsert).toHaveBeenCalledOnce(); // progress preserved
+    expect(txMock.emailOutbox.createMany).not.toHaveBeenCalled(); // but no emails for a draft
   });
 
-  it("on a NEW completion, sets completedAt and enqueues the client + owner per-step emails (recipient-suffixed keys)", async () => {
+  it("on a NEW completion, sets completedAt and enqueues the client + owner per-step emails (stable recipient-suffixed keys)", async () => {
     const r = await recordRoadmapCompletion("step1", "member1", NOW);
     expect(r).toEqual({ newlyCompleted: true, is100: false });
     expect(txMock.roadmapStepProgress.upsert).toHaveBeenCalledOnce();
 
     const keys = enqueued();
     expect(keys).toHaveLength(2); // client + owner; no team opt-ins
-    // recipient-suffixed (the outbox messageKey is globally unique) + normalized.
-    expect(keys).toContainEqual({ key: `roadmap-step-done:step1:member1:${ISO}:member@x.com`, to: "Member@X.com" });
-    expect(keys).toContainEqual({ key: `roadmap-step-done:step1:member1:${ISO}:owner@x.com`, to: "owner@x.com" });
+    // Stable (no completedAt iso) + recipient-suffixed (the outbox messageKey is
+    // globally unique) + normalized → a recipient is notified at most once per step.
+    expect(keys).toContainEqual({ key: `roadmap-step-done:step1:member1:member@x.com`, to: "Member@X.com" });
+    expect(keys).toContainEqual({ key: `roadmap-step-done:step1:member1:owner@x.com`, to: "owner@x.com" });
+  });
+
+  it("inserts the outbox rows in ONE createMany with skipDuplicates (atomic, race-safe ON CONFLICT DO NOTHING)", async () => {
+    await recordRoadmapCompletion("step1", "member1", NOW);
+    expect(txMock.emailOutbox.createMany).toHaveBeenCalledOnce();
+    expect(txMock.emailOutbox.createMany.mock.calls[0][0]).toMatchObject({ skipDuplicates: true });
+    // Done in the SAME transaction as the progress write — not a post-commit step.
+    expect(prismaMock.$transaction).toHaveBeenCalledOnce();
   });
 
   it("on the LAST step, ALSO enqueues the 100% celebration (client + owner)", async () => {
@@ -89,28 +95,42 @@ describe("recordRoadmapCompletion", () => {
     expect(r).toEqual({ newlyCompleted: true, is100: true });
 
     const keys = enqueued().map((k) => k.key);
-    expect(keys).toContain(`roadmap-step-done:step1:member1:${ISO}:member@x.com`);
-    expect(keys).toContain(`roadmap-step-done:step1:member1:${ISO}:owner@x.com`);
-    expect(keys).toContain(`roadmap-complete:brand1:member1:${ISO}:member@x.com`);
-    expect(keys).toContain(`roadmap-complete:brand1:member1:${ISO}:owner@x.com`);
+    expect(keys).toContain(`roadmap-step-done:step1:member1:member@x.com`);
+    expect(keys).toContain(`roadmap-step-done:step1:member1:owner@x.com`);
+    expect(keys).toContain(`roadmap-complete:brand1:member1:member@x.com`);
+    expect(keys).toContain(`roadmap-complete:brand1:member1:owner@x.com`);
     expect(keys).toHaveLength(4);
   });
 
   it("notifies opted-in team members too (owner always + roadmapAlertsEnabled team)", async () => {
     txMock.brandTeamMember.findMany.mockResolvedValue([
-      { user: { email: "coach2@x.com" } },
+      { user: { email: "coach2@x.com", name: "Coach Two" } },
     ]);
     await recordRoadmapCompletion("step1", "member1", NOW);
     const managers = enqueued().filter((k) => k.key.startsWith("roadmap-step-done") && k.to !== "Member@X.com");
     expect(managers.map((m) => m.to).sort()).toEqual(["coach2@x.com", "owner@x.com"]);
   });
 
-  it("skips a manager email already enqueued (dedup on messageKey)", async () => {
-    txMock.emailOutbox.findUnique.mockImplementation(({ where }: { where: { messageKey: string } }) =>
-      Promise.resolve(where.messageKey.endsWith(":owner@x.com") ? { id: "existing" } : null),
-    );
+  it("dedups owner against an opted-in team member with the same email (one manager email)", async () => {
+    txMock.brandTeamMember.findMany.mockResolvedValue([
+      { user: { email: "Owner@X.com", name: "Coach" } }, // same person, different case
+    ]);
     await recordRoadmapCompletion("step1", "member1", NOW);
-    // owner's row already existed → not re-created; only the client row is created.
-    expect(enqueued().map((k) => k.to)).toEqual(["Member@X.com"]);
+    const managerKeys = enqueued()
+      .filter((k) => k.key.startsWith("roadmap-step-done") && k.to !== "Member@X.com")
+      .map((k) => k.key);
+    expect(managerKeys).toEqual([`roadmap-step-done:step1:member1:owner@x.com`]); // deduped
+  });
+
+  it("a member who is also a manager gets the CLIENT copy, not a duplicate manager copy", async () => {
+    // The completing member's email is also an opted-in team member.
+    txMock.brandTeamMember.findMany.mockResolvedValue([
+      { user: { email: "member@x.com", name: "Alice Lee" } },
+    ]);
+    await recordRoadmapCompletion("step1", "member1", NOW);
+    // owner + member's two roles collapse: owner row + ONE member row (client wins).
+    const rows = enqueued().filter((k) => k.key.startsWith("roadmap-step-done"));
+    const memberRows = rows.filter((r) => r.key.endsWith(":member@x.com"));
+    expect(memberRows).toHaveLength(1);
   });
 });

@@ -127,7 +127,9 @@ export function buildStepCompletedClient(p: StepCompletionEmail): {
 }
 
 export interface ManagerCompletionEmail extends StepCompletionEmail {
-  leaderName: string | null;
+  /** The manager being emailed (owner OR an opted-in team member) — greet
+   * THEM, not the community leader, since team members receive this too. */
+  recipientName: string | null;
 }
 
 /** Manager: a member completed a step. */
@@ -136,7 +138,7 @@ export function buildStepCompletedManager(p: ManagerCompletionEmail): {
   html: string;
 } {
   const inner = [
-    `<p>Hi ${escapeHtml(firstName(p.leaderName))},</p>`,
+    `<p>Hi ${escapeHtml(firstName(p.recipientName))},</p>`,
     `<p><strong>${escapeHtml(firstName(p.memberName))}</strong> just completed a roadmap step in <strong>${escapeHtml(p.communityName)}</strong>:</p>`,
     `<p style="font-size:18px;font-weight:600;margin:12px 0 16px;">✓ ${escapeHtml(p.stepTitle)}</p>`,
     emailButton(`${appUrl()}/community/dashboard`, "View progress"),
@@ -166,7 +168,8 @@ export function buildRoadmapCompletedClient(p: RoadmapDoneClient): {
 }
 
 export interface RoadmapDoneManager extends RoadmapDoneClient {
-  leaderName: string | null;
+  /** The manager being emailed (owner OR an opted-in team member) — greet THEM. */
+  recipientName: string | null;
 }
 
 /** Manager: a member finished the entire roadmap. */
@@ -175,7 +178,7 @@ export function buildRoadmapCompletedManager(p: RoadmapDoneManager): {
   html: string;
 } {
   const inner = [
-    `<p>Hi ${escapeHtml(firstName(p.leaderName))},</p>`,
+    `<p>Hi ${escapeHtml(firstName(p.recipientName))},</p>`,
     `<p style="font-size:18px;font-weight:600;margin:12px 0 8px;">🎉 ${escapeHtml(firstName(p.memberName))} finished the whole roadmap!</p>`,
     `<p>Every step on the <strong>${escapeHtml(p.communityName)}</strong> roadmap is complete.</p>`,
     `<div style="margin-top:16px;">${emailButton(`${appUrl()}/community/dashboard`, "View progress")}</div>`,
