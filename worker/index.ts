@@ -119,6 +119,7 @@ import { evaluateAllCreatorTrends } from "./creator-trend-alerts";
 import { runCreatorPerformanceEmails } from "./creator-performance-emails";
 import { runPostMilestoneEmails } from "./post-milestone-emails";
 import { runRoadmapReminderEmails } from "./roadmap-reminder-emails";
+import { runCreatorTodoReminders } from "./creator-todo-reminders";
 
 function effectivePlanForWarmups(user: {
   plan: string;
@@ -2093,6 +2094,11 @@ cron.schedule("0 14 * * *", () => {
     const summary = await runRoadmapReminderEmails();
     console.log(
       `[cron] roadmap reminders: ${summary.memberEmails} member email(s), ${summary.managerEmails} manager email(s)`,
+    );
+    // Personal per-creator to-do reminders run in the same tick (same lock).
+    const todoSummary = await runCreatorTodoReminders();
+    console.log(
+      `[cron] creator-todo reminders: ${todoSummary.memberEmails} member email(s), ${todoSummary.managerEmails} manager email(s)`,
     );
   });
 });
