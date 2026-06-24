@@ -22,8 +22,10 @@ interface Todo {
   status: Status;
 }
 
+// Date-only values are stored at UTC midnight; format in UTC so the displayed
+// day matches the worker/email day-index (else US zones show the prior day).
 const fmt = (iso: string) =>
-  new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 // type="date" value (YYYY-MM-DD, UTC) from an ISO timestamp.
 const toDateInput = (iso: string | null) => (iso ? iso.slice(0, 10) : "");
 

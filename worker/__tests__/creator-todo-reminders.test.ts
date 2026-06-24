@@ -44,20 +44,26 @@ beforeEach(() => {
 });
 
 describe("runCreatorTodoReminders", () => {
-  it("sends a client due reminder for a to-do due today", async () => {
+  // Keys are suffixed with the to-do's dueDay (so moving a deadline re-fires the
+  // reminder); assert by prefix rather than hard-coding the day integer.
+  it("sends a client due reminder for a to-do due today (keyed by dueDay)", async () => {
     await runCreatorTodoReminders(NOW);
-    expect(keys()).toContain("creatortodo-due:t1");
+    expect(keys().some((k) => k.startsWith("creatortodo-due:t1:"))).toBe(true);
   });
 
-  it("sends a client overdue nudge + a manager overdue alert (own deterministic key)", async () => {
+  it("sends a client overdue nudge + a manager overdue alert (dueDay + recipient keyed)", async () => {
     await runCreatorTodoReminders(NOW);
-    expect(keys()).toContain("creatortodo-overdue:t2");
-    expect(keys()).toContain("creatortodo-mgr-overdue:t2:owner@x.com");
+    expect(keys().some((k) => k.startsWith("creatortodo-overdue:t2:"))).toBe(true);
+    expect(
+      keys().some(
+        (k) => k.startsWith("creatortodo-mgr-overdue:t2:") && k.endsWith(":owner@x.com"),
+      ),
+    ).toBe(true);
   });
 
   it("suppresses the MANAGER alert for a back-dated to-do (due before it was created)", async () => {
     await runCreatorTodoReminders(NOW);
-    expect(keys()).toContain("creatortodo-overdue:t3"); // client still nudged
+    expect(keys().some((k) => k.startsWith("creatortodo-overdue:t3:"))).toBe(true); // client still nudged
     expect(keys().some((k) => k.startsWith("creatortodo-mgr-overdue:t3"))).toBe(false);
   });
 

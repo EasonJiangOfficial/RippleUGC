@@ -34,12 +34,21 @@ export async function GET(
   return NextResponse.json({ todos });
 }
 
+// z.coerce.date() coerces null → the 1970 epoch (a valid Date), so a null/blank
+// dueDate would silently become a 1970 "overdue" to-do. Map null/"" → undefined
+// so the required dueDate fails validation instead. (startDate null is legitimate
+// — it means single-day — so it keeps plain .nullable().)
+const requiredDueDate = z.preprocess(
+  (v) => (v === null || v === "" ? undefined : v),
+  z.coerce.date(),
+);
+
 const createSchema = z
   .object({
     title: z.string().trim().min(1).max(200),
     description: z.string().trim().max(2000).optional().nullable(),
     startDate: z.coerce.date().optional().nullable(),
-    dueDate: z.coerce.date(),
+    dueDate: requiredDueDate,
   })
   .refine((d) => !d.startDate || d.startDate.getTime() <= d.dueDate.getTime(), {
     message: "Start date must be on or before the due date",

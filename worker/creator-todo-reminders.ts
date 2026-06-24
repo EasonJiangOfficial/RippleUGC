@@ -12,10 +12,13 @@
  *
  * Idempotency: client nudges gate on the to-do's own dueReminderSentAt /
  * overdueSentAt; the manager alert has no stamp — its deterministic key
- * (`creatortodo-mgr-overdue:{todoId}:{email}`) makes the outbox row the once-ever
- * gate. Retro-spam: a to-do CREATED already past its due date (the leader
- * back-dated it) does NOT alert managers — only to-dos that crossed their
- * deadline AFTER creation (dueDay >= createdAtDay) do.
+ * (`creatortodo-mgr-overdue:{todoId}:{dueDay}:{email}`) makes the outbox row the
+ * once-ever gate. All keys are suffixed with the to-do's dueDay so that MOVING a
+ * to-do's deadline (the leader edits dueDate, which clears the client stamps)
+ * produces fresh keys and re-fires reminders for the new date. Retro-spam: a
+ * to-do CREATED already past its due date (the leader back-dated it) does NOT
+ * alert managers — only to-dos that crossed their deadline AFTER creation
+ * (dueDay >= createdAtDay) do.
  */
 import { prisma } from "@/lib/prisma";
 import { enqueueEmail } from "@/lib/email/outbox";
@@ -105,7 +108,7 @@ export async function runCreatorTodoReminders(
         });
         try {
           const { deduped } = await enqueueEmail({
-            messageKey: `creatortodo-mgr-overdue:${todo.id}:${m.norm}`,
+            messageKey: `creatortodo-mgr-overdue:${todo.id}:${dayIndex(todo.dueDate)}:${m.norm}`,
             to: m.email,
             subject,
             html,
@@ -137,7 +140,7 @@ export async function runCreatorTodoReminders(
             communityName,
             dueDate: todo.dueDate,
           });
-          await enqueueEmail({ messageKey: `creatortodo-due:${todo.id}`, to: email, subject, html });
+          await enqueueEmail({ messageKey: `creatortodo-due:${todo.id}:${dueDay}`, to: email, subject, html });
           await prisma.creatorTodo.update({
             where: { id: todo.id },
             data: { dueReminderSentAt: now },
@@ -150,7 +153,7 @@ export async function runCreatorTodoReminders(
             communityName,
             dueDate: todo.dueDate,
           });
-          await enqueueEmail({ messageKey: `creatortodo-overdue:${todo.id}`, to: email, subject, html });
+          await enqueueEmail({ messageKey: `creatortodo-overdue:${todo.id}:${dueDay}`, to: email, subject, html });
           await prisma.creatorTodo.update({
             where: { id: todo.id },
             data: { overdueSentAt: now, dueReminderSentAt: todo.dueReminderSentAt ?? now },

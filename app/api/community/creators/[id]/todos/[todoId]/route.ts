@@ -11,12 +11,16 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireCommunityLeader } from "@/lib/community/auth";
 
+// z.coerce.date() coerces null → the 1970 epoch; map null/"" → undefined so a
+// null dueDate is rejected rather than silently moving the deadline to 1970.
 const patchSchema = z
   .object({
     title: z.string().trim().min(1).max(200).optional(),
     description: z.string().trim().max(2000).optional().nullable(),
     startDate: z.coerce.date().optional().nullable(),
-    dueDate: z.coerce.date().optional(),
+    dueDate: z
+      .preprocess((v) => (v === null || v === "" ? undefined : v), z.coerce.date())
+      .optional(),
   })
   .refine((d) => Object.keys(d).length > 0, { message: "No fields to update" });
 
@@ -55,6 +59,13 @@ export async function PATCH(
     );
   }
 
+  // Moving the deadline re-opens the reminder bookkeeping so the member gets
+  // due/overdue nudges for the NEW date (the worker keys reminders by dueDay, so
+  // clearing these stamps + the new dueDay together re-fire cleanly).
+  const dueDateChanged =
+    parsed.data.dueDate !== undefined &&
+    parsed.data.dueDate.getTime() !== existing.dueDate.getTime();
+
   await prisma.creatorTodo.update({
     where: { id: todoId },
     data: {
@@ -64,6 +75,7 @@ export async function PATCH(
         : {}),
       ...(parsed.data.startDate !== undefined ? { startDate: parsed.data.startDate } : {}),
       ...(parsed.data.dueDate !== undefined ? { dueDate: parsed.data.dueDate } : {}),
+      ...(dueDateChanged ? { dueReminderSentAt: null, overdueSentAt: null } : {}),
     },
   });
   return NextResponse.json({ ok: true });

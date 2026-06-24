@@ -34,8 +34,10 @@ const STATUS_COLOR: Record<Status, string> = {
   upcoming: "text-themed-dim",
 };
 
+// UTC: date-only values are stored at UTC midnight; format in UTC so the day
+// shown matches the worker/email day-index (US zones would otherwise show -1 day).
 const fmtDate = (iso: string) =>
-  new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
 export function MemberTodoView({ communityId }: { communityId: string }) {
   const [todos, setTodos] = useState<Todo[] | null>(null);

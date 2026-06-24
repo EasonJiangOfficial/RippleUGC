@@ -27,8 +27,10 @@ interface Summary {
   upcoming: Todo[];
 }
 
+// UTC: date-only values are stored at UTC midnight; format in UTC so the day
+// shown matches the worker/email day-index (US zones would otherwise show -1 day).
 const fmtDate = (iso: string) =>
-  new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
 export function CreatorTodoCard() {
   const [summaries, setSummaries] = useState<Summary[] | null>(null);

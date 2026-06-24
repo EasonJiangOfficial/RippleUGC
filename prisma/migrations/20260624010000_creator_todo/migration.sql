@@ -29,3 +29,10 @@ ALTER TABLE "CreatorTodo" ADD CONSTRAINT "CreatorTodo_creatorId_fkey"
 -- Defensive: a range's start can't be after its due (mirrors the roadmap day-window CHECK).
 ALTER TABLE "CreatorTodo" ADD CONSTRAINT "CreatorTodo_date_window_valid"
     CHECK ("startDate" IS NULL OR "startDate" <= "dueDate");
+
+-- Lock the table down to match the public-schema RLS pattern (20260609110000):
+-- the schema-level USAGE revoke already blocks anon/authenticated, but enabling
+-- per-table RLS + revoking grants is defence-in-depth for sensitive member task
+-- data. The Prisma `postgres` owner bypasses RLS, so the app is unaffected.
+ALTER TABLE "CreatorTodo" ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE "CreatorTodo" FROM anon, authenticated;
