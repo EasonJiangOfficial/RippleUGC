@@ -1,0 +1,288 @@
+"use client";
+
+/**
+ * Leader-facing PERSONAL to-do editor for one member, on the community
+ * creator-detail page. The leader assigns to-dos with an optional start→due date
+ * range; the member checks them off on their own dashboard. Backed by
+ * /api/community/creators/[id]/todos(+/[todoId]). Always rendered (the leader
+ * needs an empty state to add the first to-do).
+ */
+import { useEffect, useState } from "react";
+import { ListChecks, Plus, Trash2, Pencil, CheckCircle2, Circle, AlertCircle, X } from "lucide-react";
+import { GlassCard } from "@/components/ui/GlassCard";
+
+type Status = "done" | "overdue" | "due" | "upcoming";
+interface Todo {
+  id: string;
+  title: string;
+  description: string | null;
+  startDate: string | null;
+  dueDate: string;
+  completedAt: string | null;
+  status: Status;
+}
+
+// Date-only values are stored at UTC midnight; format in UTC so the displayed
+// day matches the worker/email day-index (else US zones show the prior day).
+const fmt = (iso: string) =>
+  new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+// type="date" value (YYYY-MM-DD, UTC) from an ISO timestamp.
+const toDateInput = (iso: string | null) => (iso ? iso.slice(0, 10) : "");
+
+function StatusIcon({ status, completed }: { status: Status; completed: boolean }) {
+  if (completed) return <CheckCircle2 className="h-4 w-4 text-emerald-500" />;
+  if (status === "overdue") return <AlertCircle className="h-4 w-4 text-red-500" />;
+  if (status === "due") return <Circle className="h-4 w-4 text-amber-500" />;
+  return <Circle className="h-4 w-4 text-themed-dim" />;
+}
+
+const inputCls =
+  "w-full rounded-lg border border-themed surface-secondary px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:border-[var(--color-primary)] focus:outline-none";
+
+export function CreatorTodoEditor({ memberId }: { memberId: string }) {
+  const [todos, setTodos] = useState<Todo[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+
+  // Add form
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [startDate, setStartDate] = useState("");
+  const [dueDate, setDueDate] = useState("");
+
+  async function reload() {
+    const res = await fetch(`/api/community/creators/${memberId}/todos`);
+    if (res.ok) setTodos((await res.json()).todos ?? []);
+    else setTodos([]);
+  }
+  useEffect(() => {
+    void reload();
+  }, [memberId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function add() {
+    if (!title.trim() || !dueDate || busy) return;
+    setBusy(true);
+    const res = await fetch(`/api/community/creators/${memberId}/todos`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: title.trim(),
+        description: description.trim() || null,
+        startDate: startDate || null,
+        dueDate,
+      }),
+    });
+    setBusy(false);
+    if (res.ok) {
+      setTitle("");
+      setDescription("");
+      setStartDate("");
+      setDueDate("");
+      await reload();
+    }
+  }
+
+  async function remove(id: string) {
+    if (busy) return;
+    setBusy(true);
+    await fetch(`/api/community/creators/${memberId}/todos/${id}`, { method: "DELETE" });
+    setBusy(false);
+    await reload();
+  }
+
+  async function saveEdit(id: string, patch: { title: string; description: string; startDate: string; dueDate: string }) {
+    if (!patch.title.trim() || !patch.dueDate || busy) return;
+    setBusy(true);
+    const res = await fetch(`/api/community/creators/${memberId}/todos/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: patch.title.trim(),
+        description: patch.description.trim() || null,
+        startDate: patch.startDate || null,
+        dueDate: patch.dueDate,
+      }),
+    });
+    setBusy(false);
+    if (res.ok) {
+      setEditingId(null);
+      await reload();
+    }
+  }
+
+  return (
+    <GlassCard>
+      <div className="mb-5 flex items-center gap-3 border-b border-themed pb-4">
+        <ListChecks className="h-5 w-5 text-[var(--color-primary)]" />
+        <h2 className="text-base font-semibold text-themed">Personal to-dos</h2>
+        {todos && todos.length > 0 && (
+          <span className="ml-auto text-xs text-themed-muted tabular-nums">
+            {todos.filter((t) => t.completedAt).length}/{todos.length} done
+          </span>
+        )}
+      </div>
+
+      {todos && todos.length > 0 ? (
+        <ul className="mb-5 space-y-2">
+          {todos.map((t) =>
+            editingId === t.id ? (
+              <TodoEditRow
+                key={t.id}
+                todo={t}
+                busy={busy}
+                onCancel={() => setEditingId(null)}
+                onSave={(patch) => void saveEdit(t.id, patch)}
+              />
+            ) : (
+              <li
+                key={t.id}
+                className="flex items-start gap-3 rounded-lg surface-secondary px-3 py-2.5"
+              >
+                <span className="mt-0.5 shrink-0">
+                  <StatusIcon status={t.status} completed={!!t.completedAt} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className={`text-sm ${t.completedAt ? "text-themed-dim line-through" : "text-themed"}`}>
+                    {t.title}
+                  </p>
+                  {t.description && (
+                    <p className="mt-0.5 text-xs text-themed-muted">{t.description}</p>
+                  )}
+                  <p className="mt-0.5 text-xs text-themed-dim">
+                    {t.startDate ? `${fmt(t.startDate)} – ${fmt(t.dueDate)}` : `Due ${fmt(t.dueDate)}`}
+                    {t.status === "overdue" && !t.completedAt && (
+                      <span className="ml-1 font-medium text-red-500">· overdue</span>
+                    )}
+                    {t.completedAt && (
+                      <span className="ml-1 text-emerald-500">· done {fmt(t.completedAt)}</span>
+                    )}
+                  </p>
+                </div>
+                <div className="flex shrink-0 gap-1">
+                  <button
+                    onClick={() => setEditingId(t.id)}
+                    className="rounded-md p-1.5 text-themed-dim transition hover:text-themed"
+                    aria-label="Edit to-do"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    onClick={() => void remove(t.id)}
+                    className="rounded-md p-1.5 text-themed-dim transition hover:text-red-500"
+                    aria-label="Delete to-do"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </li>
+            ),
+          )}
+        </ul>
+      ) : (
+        <p className="mb-5 text-sm text-themed-muted">
+          No personal to-dos yet. Add one below — it shows up on this creator&apos;s dashboard.
+        </p>
+      )}
+
+      {/* Add form */}
+      <div className="space-y-2 rounded-xl surface-secondary p-3">
+        <input
+          className={inputCls}
+          placeholder="To-do title (e.g. Post 3 reels this week)"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          maxLength={200}
+        />
+        <input
+          className={inputCls}
+          placeholder="Description (optional)"
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          maxLength={2000}
+        />
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <label className="flex-1 text-xs text-themed-dim">
+            Start (optional)
+            <input
+              type="date"
+              className={`${inputCls} mt-1`}
+              value={startDate}
+              onChange={(e) => setStartDate(e.target.value)}
+            />
+          </label>
+          <label className="flex-1 text-xs text-themed-dim">
+            Due
+            <input
+              type="date"
+              className={`${inputCls} mt-1`}
+              value={dueDate}
+              onChange={(e) => setDueDate(e.target.value)}
+            />
+          </label>
+        </div>
+        <button
+          onClick={() => void add()}
+          disabled={!title.trim() || !dueDate || busy}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-2 text-sm font-medium text-white transition hover:opacity-90 disabled:opacity-40"
+        >
+          <Plus className="h-4 w-4" /> Add to-do
+        </button>
+      </div>
+    </GlassCard>
+  );
+}
+
+function TodoEditRow({
+  todo,
+  busy,
+  onCancel,
+  onSave,
+}: {
+  todo: Todo;
+  busy: boolean;
+  onCancel: () => void;
+  onSave: (patch: { title: string; description: string; startDate: string; dueDate: string }) => void;
+}) {
+  const [title, setTitle] = useState(todo.title);
+  const [description, setDescription] = useState(todo.description ?? "");
+  const [startDate, setStartDate] = useState(toDateInput(todo.startDate));
+  const [dueDate, setDueDate] = useState(toDateInput(todo.dueDate));
+
+  return (
+    <li className="space-y-2 rounded-lg border border-[var(--color-primary)] surface-secondary p-3">
+      <input className={inputCls} value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} />
+      <input
+        className={inputCls}
+        placeholder="Description (optional)"
+        value={description}
+        onChange={(e) => setDescription(e.target.value)}
+        maxLength={2000}
+      />
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <label className="flex-1 text-xs text-themed-dim">
+          Start (optional)
+          <input type="date" className={`${inputCls} mt-1`} value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+        </label>
+        <label className="flex-1 text-xs text-themed-dim">
+          Due
+          <input type="date" className={`${inputCls} mt-1`} value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+        </label>
+      </div>
+      <div className="flex gap-2">
+        <button
+          onClick={() => onSave({ title, description, startDate, dueDate })}
+          disabled={!title.trim() || !dueDate || busy}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-sm font-medium text-white transition hover:opacity-90 disabled:opacity-40"
+        >
+          Save
+        </button>
+        <button
+          onClick={onCancel}
+          className="inline-flex items-center gap-1.5 rounded-lg surface-card px-3 py-1.5 text-sm text-themed-muted transition hover:text-themed"
+        >
+          <X className="h-3.5 w-3.5" /> Cancel
+        </button>
+      </div>
+    </li>
+  );
+}

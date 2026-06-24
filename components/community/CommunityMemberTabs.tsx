@@ -7,16 +7,18 @@
  */
 import { useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { Users, GraduationCap, Map as MapIcon } from "lucide-react";
+import { Users, GraduationCap, Map as MapIcon, ListChecks } from "lucide-react";
 import { MemberLeaderboardClient } from "@/app/community-view/[communityId]/MemberLeaderboardClient";
 import { MemberCourseView } from "./MemberCourseView";
 import { MemberRoadmapView } from "./MemberRoadmapView";
+import { MemberTodoView } from "./MemberTodoView";
 
-type Tab = "members" | "course" | "roadmap";
+type Tab = "members" | "course" | "roadmap" | "todos";
 const TABS: { id: Tab; label: string; Icon: typeof Users }[] = [
   { id: "members", label: "Members", Icon: Users },
   { id: "course", label: "Course", Icon: GraduationCap },
   { id: "roadmap", label: "Roadmap", Icon: MapIcon },
+  { id: "todos", label: "To-Dos", Icon: ListChecks },
 ];
 
 export function CommunityMemberTabs({ communityId }: { communityId: string }) {
@@ -50,6 +52,7 @@ export function CommunityMemberTabs({ communityId }: { communityId: string }) {
       {tab === "members" && <MemberLeaderboardClient communityId={communityId} />}
       {tab === "course" && <MemberCourseView communityId={communityId} />}
       {tab === "roadmap" && <MemberRoadmapView communityId={communityId} />}
+      {tab === "todos" && <MemberTodoView communityId={communityId} />}
     </div>
   );
 }

@@ -169,6 +169,8 @@ model User {
   // Brand platform relations
   brandMembers           BrandMembership[]        @relation("BrandMembers")
   creatorMemberships     BrandMembership[]        @relation("CreatorMemberships")
+  communityCreatorTodos  CreatorTodo[]            @relation("CommunityCreatorTodos")
+  assignedCreatorTodos   CreatorTodo[]            @relation("CreatorAssignedTodos")
   brandMonthlyDownloads  BrandMonthlyDownloads[]  @relation("BrandMonthlyDownloads")
   brandInvites           BrandInvite[]            @relation("BrandInvitesCreated")
   brandPayCycles         PayCycle[]               @relation("BrandPayCycles")
@@ -3061,4 +3063,35 @@ model RoadmapStepProgress {
 
   @@unique([stepId, userId])
   @@index([userId])
+}
+
+// A PERSONAL to-do the community leader assigns to ONE specific member (distinct
+// from the shared template Roadmap). Dates are ABSOLUTE (set for a real person at
+// a real time), with an optional startDate..dueDate range. The creator checks it
+// off themselves. Client due/overdue reminders + manager overdue alerts reuse the
+// roadmap notification stamps + the daily sweep (worker/creator-todo-reminders.ts).
+model CreatorTodo {
+  id          String    @id @default(cuid())
+  brandId     String // the community
+  creatorId   String // the assigned member
+  title       String
+  description String?
+  // Absolute window. startDate null ⇒ single-day (start = due). startDate <= dueDate.
+  startDate   DateTime?
+  dueDate     DateTime
+  completedAt DateTime?
+  sortOrder   Int       @default(0)
+  // Client-side nudge bookkeeping (mirrors RoadmapStepProgress; manager overdue is
+  // gated separately by a deterministic recipient-suffixed outbox messageKey).
+  dueReminderSentAt DateTime?
+  overdueSentAt     DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  brand   User @relation("CommunityCreatorTodos", fields: [brandId], references: [id], onDelete: Cascade)
+  creator User @relation("CreatorAssignedTodos", fields: [creatorId], references: [id], onDelete: Cascade)
+
+  @@index([brandId, creatorId])
+  @@index([creatorId])
+  @@index([dueDate])
 }
