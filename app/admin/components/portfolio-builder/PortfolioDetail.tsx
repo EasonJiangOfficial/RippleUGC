@@ -4,14 +4,17 @@ import { useCallback, useEffect, useState } from "react";
 import {
   ArrowLeft,
   ExternalLink,
+  Link2,
   Loader2,
   Pencil,
   RefreshCw,
   Sparkles,
+  Unlink,
+  UserRound,
 } from "lucide-react";
 import { LiveLogStream } from "@/components/portfolio/LiveLogStream";
 import PortfolioEditForm from "./PortfolioEditForm";
-import type { PfPortfolioDetail, PfJob } from "./types";
+import type { PfPortfolioDetail, PfPortfolioOwner, PfJob } from "./types";
 
 /** Portfolio detail view — brief, status, live URL, revision history,
  *  and the admin (unlimited) regenerate control. */
@@ -189,6 +192,14 @@ export default function PortfolioDetail({
         )}
       </div>
 
+      {/* Account owner — link/unlink to a Ripple account */}
+      <OwnerCard
+        portfolioId={data.id}
+        portfolioEmail={data.email}
+        owner={data.owner}
+        onChanged={load}
+      />
+
       {/* Live Claude Code build log */}
       <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
         <h3 className="mb-3 flex items-center gap-2 text-sm font-medium uppercase tracking-wide text-themed-muted">
@@ -288,6 +299,182 @@ function BackBtn({ onBack }: { onBack: () => void }) {
     >
       <ArrowLeft className="h-4 w-4" /> Back to list
     </button>
+  );
+}
+
+/**
+ * Account-owner card — links this portfolio to a Ripple user account, or
+ * unlinks it. Admin override: unlike the self-serve claim flow, the account
+ * email does NOT have to match the portfolio's email. On success it reloads the
+ * detail so the displayed owner reflects the change.
+ */
+function OwnerCard({
+  portfolioId,
+  portfolioEmail,
+  owner,
+  onChanged,
+}: {
+  portfolioId: string;
+  portfolioEmail: string;
+  owner: PfPortfolioOwner | null;
+  onChanged: () => Promise<void> | void;
+}) {
+  const [email, setEmail] = useState("");
+  const [busy, setBusy] = useState<"link" | "unlink" | null>(null);
+  const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(
+    null,
+  );
+
+  const link = async (): Promise<void> => {
+    const target = email.trim();
+    if (target.length < 3 || !target.includes("@")) {
+      setMsg({ kind: "err", text: "Enter the account's email address." });
+      return;
+    }
+    setBusy("link");
+    setMsg(null);
+    try {
+      const res = await fetch(
+        `/api/admin/portfolio-builder/portfolios/${portfolioId}/owner`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: target }),
+        },
+      );
+      const d = (await res.json().catch(() => ({}))) as {
+        owner?: PfPortfolioOwner | null;
+        error?: string;
+      };
+      if (!res.ok) {
+        setMsg({ kind: "err", text: d.error ?? "Could not link account." });
+        return;
+      }
+      setMsg({ kind: "ok", text: `Linked to ${d.owner?.email ?? target}.` });
+      setEmail("");
+      await onChanged();
+    } catch {
+      setMsg({ kind: "err", text: "Connection error." });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const unlink = async (): Promise<void> => {
+    setBusy("unlink");
+    setMsg(null);
+    try {
+      const res = await fetch(
+        `/api/admin/portfolio-builder/portfolios/${portfolioId}/owner`,
+        { method: "DELETE" },
+      );
+      const d = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setMsg({ kind: "err", text: d.error ?? "Could not unlink." });
+        return;
+      }
+      setMsg({ kind: "ok", text: "Owner unlinked." });
+      await onChanged();
+    } catch {
+      setMsg({ kind: "err", text: "Connection error." });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const emailMismatch =
+    owner != null &&
+    owner.email.trim().toLowerCase() !== portfolioEmail.trim().toLowerCase();
+
+  return (
+    <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
+      <h3 className="flex items-center gap-2 text-sm font-medium text-themed">
+        <UserRound className="h-4 w-4 text-blue-500" />
+        Account owner
+      </h3>
+      <p className="mt-1 text-xs text-themed-dim">
+        Link this portfolio to a Ripple account so it shows up in that user’s
+        dashboard and marketplace profile. The account email does not have to
+        match the portfolio email.
+      </p>
+
+      <div className="mt-3 rounded-lg border border-themed bg-[var(--surface-secondary)] p-3 text-sm">
+        {owner ? (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="font-medium text-themed">
+                {owner.name?.trim() || owner.email}
+              </p>
+              {owner.name?.trim() && (
+                <p className="text-xs text-themed-muted">{owner.email}</p>
+              )}
+              {emailMismatch && (
+                <p className="mt-1 text-xs text-amber-500">
+                  Note: linked account email differs from the portfolio email (
+                  {portfolioEmail}).
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={unlink}
+              disabled={busy !== null}
+              className="flex items-center gap-1.5 rounded-lg border border-themed px-3 py-1.5 text-sm text-themed-muted hover:text-themed disabled:opacity-50"
+            >
+              {busy === "unlink" ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Unlink className="h-4 w-4" />
+              )}
+              Unlink
+            </button>
+          </div>
+        ) : (
+          <p className="text-themed-muted">
+            Not linked to any account (unclaimed).
+          </p>
+        )}
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <input
+          type="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void link();
+          }}
+          placeholder={
+            owner ? "Re-link to a different email…" : portfolioEmail
+          }
+          className="min-w-0 flex-1 rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed"
+          disabled={busy !== null}
+        />
+        <button
+          type="button"
+          onClick={link}
+          disabled={busy !== null || email.trim().length === 0}
+          className="flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-600 disabled:opacity-50"
+        >
+          {busy === "link" ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <Link2 className="h-4 w-4" />
+          )}
+          {owner ? "Re-link" : "Link account"}
+        </button>
+      </div>
+
+      {msg && (
+        <p
+          className={`mt-2 text-sm ${
+            msg.kind === "ok" ? "text-emerald-500" : "text-red-500"
+          }`}
+        >
+          {msg.text}
+        </p>
+      )}
+    </div>
   );
 }
 

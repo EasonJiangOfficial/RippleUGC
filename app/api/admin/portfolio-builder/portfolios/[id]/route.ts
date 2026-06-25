@@ -25,6 +25,7 @@ export async function GET(
     include: {
       jobs: { orderBy: { createdAt: "desc" } },
       assets: { orderBy: { sortOrder: "asc" } },
+      user: { select: { id: true, email: true, name: true } },
     },
   });
   if (!portfolio) {
@@ -47,6 +48,15 @@ export async function GET(
       slug: portfolio.slug,
       email: portfolio.email,
       status: portfolio.status,
+      // Linked Ripple account (null until claimed or admin-linked). Drives the
+      // owner card in the admin detail view.
+      owner: portfolio.user
+        ? {
+            id: portfolio.user.id,
+            email: portfolio.user.email,
+            name: portfolio.user.name,
+          }
+        : null,
       formData: portfolio.formData,
       briefVersion: portfolio.briefVersion,
       subdomain: portfolio.subdomain,
