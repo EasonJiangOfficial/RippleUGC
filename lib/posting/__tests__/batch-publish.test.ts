@@ -1,0 +1,525 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ConnectedAccount, Platform } from "@prisma/client";
+import type { DemuxedBatchResult } from "@/lib/providers/pfm-batch";
+
+const mocks = vi.hoisted(() => ({
+  publishBatchPostForMe: vi.fn(),
+  findExistingPfmPostByExternalId: vi.fn(async () => null),
+  refreshAccountToken: vi.fn(),
+  verifyTargetCampaignIntact: vi.fn(),
+  trackPublishedPost: vi.fn(),
+  scheduleCapRetryIfEligible: vi.fn(),
+  store: {
+    targets: [] as any[],
+    accounts: [] as any[],
+  },
+}));
+
+vi.mock("@/lib/providers/post-for-me", () => ({
+  publishBatchPostForMe: (...args: unknown[]) =>
+    mocks.publishBatchPostForMe(...args),
+  findExistingPfmPostByExternalId: (...args: unknown[]) =>
+    mocks.findExistingPfmPostByExternalId(...args),
+  isTikTokRateCapError: (message: string) =>
+    /reached_active_user_cap|active[_ ]user[_ ]cap/i.test(message),
+}));
+
+vi.mock("@/lib/token-refresh", () => ({
+  refreshAccountToken: (...args: unknown[]) =>
+    mocks.refreshAccountToken(...args),
+}));
+
+vi.mock("@/lib/publish-guard", () => ({
+  verifyTargetCampaignIntact: (...args: unknown[]) =>
+    mocks.verifyTargetCampaignIntact(...args),
+}));
+
+vi.mock("@/lib/sync/track-published-post", () => ({
+  trackPublishedPost: (...args: unknown[]) =>
+    mocks.trackPublishedPost(...args),
+}));
+
+vi.mock("@/lib/posts/cap-retry", () => ({
+  scheduleCapRetryIfEligible: (...args: unknown[]) =>
+    mocks.scheduleCapRetryIfEligible(...args),
+}));
+
+vi.mock("@/lib/prisma", () => {
+  const matchesWhere = (target: any, where: any): boolean => {
+    if (!where) return true;
+    if (where.id !== undefined) {
+      if (typeof where.id === "string" && target.id !== where.id) return false;
+      if (where.id.in && !where.id.in.includes(target.id)) return false;
+    }
+    if (where.status !== undefined) {
+      if (typeof where.status === "string" && target.status !== where.status) {
+        return false;
+      }
+      if (where.status.in && !where.status.in.includes(target.status)) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const prisma = {
+    postTarget: {
+      update: async ({ where, data }: any) => {
+        const target = mocks.store.targets.find((t) => t.id === where.id);
+        if (!target) throw new Error(`target ${where.id} not found`);
+        Object.assign(target, data);
+        return target;
+      },
+      updateMany: async ({ where, data }: any) => {
+        const matched = mocks.store.targets.filter((target) =>
+          matchesWhere(target, where),
+        );
+        for (const target of matched) Object.assign(target, data);
+        return { count: matched.length };
+      },
+    },
+    connectedAccount: {
+      update: async ({ where, data }: any) => {
+        const account = mocks.store.accounts.find((a) => a.id === where.id);
+        if (account) Object.assign(account, data);
+        return account;
+      },
+      findUnique: async ({ where }: any) => {
+        const account = mocks.store.accounts.find((a) => a.id === where.id);
+        return account ? { accessToken: account.accessToken } : null;
+      },
+    },
+    $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(prisma),
+  };
+  return { prisma };
+});
+
+import { publishBatchForPost } from "@/lib/posting/batch-publish";
+
+const basePost = {
+  id: "post_1",
+  userId: "user_1",
+  campaignId: null,
+  user: { adminRole: null },
+};
+
+function makeAccount(overrides: Partial<ConnectedAccount> = {}): ConnectedAccount {
+  return {
+    id: "acc_ig",
+    userId: "user_1",
+    campaignId: null,
+    platform: "INSTAGRAM",
+    platformUserId: "platform_user",
+    username: "alice",
+    accessToken: "encrypted-token",
+    refreshToken: null,
+    tokenExpiresAt: null,
+    provider: "POST_FOR_ME",
+    providerAccountId: "sa_ig",
+    displayName: null,
+    profilePictureUrl: null,
+    followersCount: null,
+    followsCount: null,
+    mediaCount: null,
+    biography: null,
+    website: null,
+    profileSyncedAt: null,
+    fbPageId: null,
+    fbPageName: null,
+    pageAccessToken: null,
+    browserCookies: null,
+    cookieLinkedAt: null,
+    cookieExpiresAt: null,
+    autoWarmup: false,
+    proxyUrl: null,
+    fingerprintSeed: null,
+    disconnectedAt: null,
+    createdAt: new Date("2026-06-25T12:00:00Z"),
+    updatedAt: new Date("2026-06-25T12:00:00Z"),
+    ...overrides,
+  } as ConnectedAccount;
+}
+
+function makeTarget(
+  account: ConnectedAccount,
+  overrides: Record<string, unknown> = {},
+) {
+  return {
+    id: `pt_${account.id}`,
+    scheduledPostId: "post_1",
+    connectedAccountId: account.id,
+    connectedAccount: account,
+    platformPostId: null,
+    providerPostId: null,
+    status: "SCHEDULED",
+    publishedAt: null,
+    viewCount: null,
+    createdAt: new Date("2026-06-25T12:00:00Z"),
+    updatedAt: new Date("2026-06-25T12:00:00Z"),
+    autoRetryAt: null,
+    autoRetryCount: 0,
+    tiktokPrivacyLevel: "PUBLIC_TO_EVERYONE",
+    tiktokAllowComment: true,
+    tiktokAllowDuet: false,
+    tiktokAllowStitch: true,
+    tiktokIsBrandOrganic: false,
+    tiktokIsBrandedContent: true,
+    youtubeTitle: "Video title",
+    youtubePrivacy: "public",
+    youtubeCategoryId: "24",
+    youtubeMadeForKids: false,
+    igTrialReelType: null,
+    ...overrides,
+  };
+}
+
+function setupTargets(platforms: Platform[]) {
+  const accounts = platforms.map((platform) =>
+    makeAccount({
+      id: `acc_${platform.toLowerCase()}`,
+      platform,
+      username: platform.toLowerCase(),
+      providerAccountId: `sa_${platform.toLowerCase()}`,
+    }),
+  );
+  const targets = accounts.map((account) => makeTarget(account));
+  mocks.store.accounts = accounts;
+  mocks.store.targets = targets;
+  return { accounts, targets };
+}
+
+function mockBatchResponse(
+  results: Map<string, DemuxedBatchResult>,
+  providerPostId = "pfm_batch_1",
+) {
+  mocks.publishBatchPostForMe.mockImplementationOnce(async (params: any) => {
+    await params.onProviderPostCreated?.(providerPostId);
+    return { providerPostId, results };
+  });
+}
+
+function logFn() {
+  return vi.fn(async () => {});
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.store.targets = [];
+  mocks.store.accounts = [];
+  mocks.refreshAccountToken.mockResolvedValue(undefined);
+  mocks.verifyTargetCampaignIntact.mockResolvedValue({ intact: true });
+  mocks.trackPublishedPost.mockResolvedValue({ platformPostRowId: "pp_1" });
+  mocks.scheduleCapRetryIfEligible.mockResolvedValue({
+    scheduled: true,
+    nextAt: new Date("2026-06-26T12:00:00Z"),
+  });
+});
+
+describe("publishBatchForPost", () => {
+  it("publishes all eligible targets in one PFM batch and tracks each success", async () => {
+    const { targets } = setupTargets(["INSTAGRAM", "TIKTOK", "YOUTUBE"]);
+    targets[0].igTrialReelType = "manual";
+    targets[2].youtubeTitle = "  ";
+    const results = new Map<string, DemuxedBatchResult>([
+      ["sa_instagram", { success: true, platformPostId: "ig_1" }],
+      ["sa_tiktok", { success: true, platformPostId: "tt_1" }],
+      ["sa_youtube", { success: true, platformPostId: "yt_1" }],
+    ]);
+    mockBatchResponse(results, "pfm_batch_success");
+
+    const log = logFn();
+    const output = await publishBatchForPost({
+      post: basePost,
+      targets,
+      videoUrl: "https://cdn.example.com/video.mp4",
+      finalCaption: "Caption\n\n#tags",
+      log,
+    });
+
+    expect(output).toEqual({ publishedCount: 3 });
+    expect(mocks.publishBatchPostForMe).toHaveBeenCalledTimes(1);
+    const call = mocks.publishBatchPostForMe.mock.calls[0][0];
+    expect(call.externalId).toBe("post-batch-post_1");
+    expect(call.caption).toBe("Caption\n\n#tags");
+    expect(call.videoUrl).toBe("https://cdn.example.com/video.mp4");
+    expect(call.targets).toEqual([
+      {
+        providerAccountId: "sa_instagram",
+        platform: "INSTAGRAM",
+        options: { instagram: { trialReelType: "manual" } },
+      },
+      {
+        providerAccountId: "sa_tiktok",
+        platform: "TIKTOK",
+        options: {
+          tiktok: {
+            privacyLevel: "PUBLIC_TO_EVERYONE",
+            allowComment: true,
+            allowDuet: false,
+            allowStitch: true,
+            isBrandOrganic: false,
+            isBrandedContent: true,
+          },
+        },
+      },
+      {
+        providerAccountId: "sa_youtube",
+        platform: "YOUTUBE",
+        options: {
+          youtube: {
+            title: "Caption",
+            privacyStatus: "public",
+            madeForKids: false,
+          },
+        },
+      },
+    ]);
+    expect(targets.map((t) => t.status)).toEqual([
+      "PUBLISHED",
+      "PUBLISHED",
+      "PUBLISHED",
+    ]);
+    expect(targets.map((t) => t.providerPostId)).toEqual([
+      "pfm_batch_success",
+      "pfm_batch_success",
+      "pfm_batch_success",
+    ]);
+    expect(targets.map((t) => t.platformPostId)).toEqual(["ig_1", "tt_1", "yt_1"]);
+    expect(mocks.trackPublishedPost).toHaveBeenCalledTimes(3);
+    expect(mocks.trackPublishedPost).toHaveBeenCalledWith(
+      expect.objectContaining({
+        postTargetId: targets[0].id,
+        platformPostId: "ig_1",
+        mediaUrl: "https://cdn.example.com/video.mp4",
+      }),
+    );
+  });
+
+  it("handles partial batch results: success is published, failure is failed, pending stays PUBLISHING", async () => {
+    const { targets } = setupTargets(["INSTAGRAM", "TIKTOK", "YOUTUBE"]);
+    mockBatchResponse(
+      new Map<string, DemuxedBatchResult>([
+        ["sa_instagram", { success: true, platformPostId: "ig_ok" }],
+        ["sa_tiktok", { success: false, error: "TikTok rejected the video" }],
+        ["sa_youtube", { success: null }],
+      ]),
+      "pfm_batch_partial",
+    );
+
+    const output = await publishBatchForPost({
+      post: basePost,
+      targets,
+      videoUrl: "https://cdn.example.com/video.mp4",
+      finalCaption: "caption",
+      log: logFn(),
+    });
+
+    expect(output).toEqual({ publishedCount: 1 });
+    expect(targets[0]).toMatchObject({
+      status: "PUBLISHED",
+      platformPostId: "ig_ok",
+      providerPostId: "pfm_batch_partial",
+    });
+    expect(targets[1]).toMatchObject({
+      status: "FAILED",
+      providerPostId: "pfm_batch_partial",
+    });
+    expect(targets[2]).toMatchObject({
+      status: "PUBLISHING",
+      providerPostId: "pfm_batch_partial",
+    });
+    expect(mocks.trackPublishedPost).toHaveBeenCalledTimes(1);
+    expect(mocks.scheduleCapRetryIfEligible).not.toHaveBeenCalled();
+  });
+
+  it("skips a claim-lost target and batches the remaining claimed target", async () => {
+    const { targets } = setupTargets(["INSTAGRAM", "TIKTOK"]);
+    targets[0].status = "PUBLISHING";
+    mockBatchResponse(
+      new Map<string, DemuxedBatchResult>([
+        ["sa_tiktok", { success: true, platformPostId: "tt_ok" }],
+      ]),
+    );
+
+    const log = logFn();
+    const output = await publishBatchForPost({
+      post: basePost,
+      targets,
+      videoUrl: "https://cdn.example.com/video.mp4",
+      finalCaption: "caption",
+      log,
+    });
+
+    expect(output).toEqual({ publishedCount: 1 });
+    expect(mocks.publishBatchPostForMe.mock.calls[0][0].targets).toHaveLength(1);
+    expect(mocks.publishBatchPostForMe.mock.calls[0][0].targets[0]).toMatchObject({
+      providerAccountId: "sa_tiktok",
+    });
+    expect(targets[0].status).toBe("PUBLISHING");
+    expect(targets[0].providerPostId).toBeNull();
+    expect(log).toHaveBeenCalledWith(
+      "WARN",
+      expect.stringContaining("already in-flight"),
+    );
+  });
+
+  it("cancels disconnected accounts and excludes them from the batch", async () => {
+    const { targets, accounts } = setupTargets(["INSTAGRAM", "TIKTOK"]);
+    accounts[0].disconnectedAt = new Date("2026-06-25T13:00:00Z");
+    targets[0].connectedAccount = accounts[0];
+    mockBatchResponse(
+      new Map<string, DemuxedBatchResult>([
+        ["sa_tiktok", { success: true, platformPostId: "tt_ok" }],
+      ]),
+    );
+
+    await publishBatchForPost({
+      post: basePost,
+      targets,
+      videoUrl: "https://cdn.example.com/video.mp4",
+      finalCaption: "caption",
+      log: logFn(),
+    });
+
+    expect(targets[0].status).toBe("CANCELLED");
+    expect(mocks.publishBatchPostForMe.mock.calls[0][0].targets).toEqual([
+      expect.objectContaining({ providerAccountId: "sa_tiktok" }),
+    ]);
+  });
+
+  it("fails a TikTok target with missing settings and excludes it from the batch", async () => {
+    const { targets } = setupTargets(["TIKTOK", "INSTAGRAM"]);
+    targets[0].tiktokPrivacyLevel = null;
+    mockBatchResponse(
+      new Map<string, DemuxedBatchResult>([
+        ["sa_instagram", { success: true, platformPostId: "ig_ok" }],
+      ]),
+    );
+
+    const log = logFn();
+    await publishBatchForPost({
+      post: basePost,
+      targets,
+      videoUrl: "https://cdn.example.com/video.mp4",
+      finalCaption: "caption",
+      log,
+    });
+
+    expect(targets[0].status).toBe("FAILED");
+    expect(mocks.publishBatchPostForMe.mock.calls[0][0].targets).toEqual([
+      expect.objectContaining({ providerAccountId: "sa_instagram" }),
+    ]);
+    expect(log).toHaveBeenCalledWith(
+      "ERROR",
+      expect.stringContaining("missing required privacy_level"),
+    );
+  });
+
+  it("leaves all batched targets PUBLISHING when the batch throws a transient error after providerPostId capture", async () => {
+    const { targets } = setupTargets(["INSTAGRAM", "TIKTOK"]);
+    mocks.publishBatchPostForMe.mockImplementationOnce(async (params: any) => {
+      await params.onProviderPostCreated?.("pfm_batch_transient");
+      throw axiosError(500);
+    });
+
+    const output = await publishBatchForPost({
+      post: basePost,
+      targets,
+      videoUrl: "https://cdn.example.com/video.mp4",
+      finalCaption: "caption",
+      log: logFn(),
+    });
+
+    expect(output).toEqual({ publishedCount: 0 });
+    expect(targets.map((t) => t.status)).toEqual(["PUBLISHING", "PUBLISHING"]);
+    expect(targets.map((t) => t.providerPostId)).toEqual([
+      "pfm_batch_transient",
+      "pfm_batch_transient",
+    ]);
+    expect(mocks.trackPublishedPost).not.toHaveBeenCalled();
+  });
+
+  it("marks all batched targets FAILED when the batch throws before providerPostId capture", async () => {
+    const { targets } = setupTargets(["INSTAGRAM", "TIKTOK"]);
+    mocks.publishBatchPostForMe.mockRejectedValueOnce(new Error("create failed"));
+
+    const output = await publishBatchForPost({
+      post: basePost,
+      targets,
+      videoUrl: "https://cdn.example.com/video.mp4",
+      finalCaption: "caption",
+      log: logFn(),
+    });
+
+    expect(output).toEqual({ publishedCount: 0 });
+    expect(targets.map((t) => t.status)).toEqual(["FAILED", "FAILED"]);
+    expect(targets.map((t) => t.providerPostId)).toEqual([null, null]);
+  });
+
+  it("schedules a TikTok cap retry when the demuxed TikTok result has reached_active_user_cap", async () => {
+    const { targets } = setupTargets(["TIKTOK", "INSTAGRAM"]);
+    mockBatchResponse(
+      new Map<string, DemuxedBatchResult>([
+        [
+          "sa_tiktok",
+          {
+            success: false,
+            error: "Failed to post to TikTok (reached_active_user_cap)",
+          },
+        ],
+        ["sa_instagram", { success: true, platformPostId: "ig_ok" }],
+      ]),
+    );
+
+    await publishBatchForPost({
+      post: basePost,
+      targets,
+      videoUrl: "https://cdn.example.com/video.mp4",
+      finalCaption: "caption",
+      log: logFn(),
+    });
+
+    expect(targets[0].status).toBe("FAILED");
+    expect(mocks.scheduleCapRetryIfEligible).toHaveBeenCalledWith(targets[0].id);
+  });
+
+  it("adopts an orphaned batch post on an ambiguous create failure and leaves targets PUBLISHING", async () => {
+    const { targets } = setupTargets(["INSTAGRAM", "TIKTOK"]);
+    // A 5xx on the non-idempotent create is NOT retried, but PFM may have made
+    // the post (response lost) — so providerPostId was never captured. The
+    // catch must adopt the orphan by the BATCH external_id and leave the
+    // targets PUBLISHING (the cron settles each) rather than FAILED — marking
+    // FAILED here would let a retry double-post the live batched video.
+    mocks.publishBatchPostForMe.mockRejectedValueOnce(axiosError(500));
+    mocks.findExistingPfmPostByExternalId.mockResolvedValueOnce(
+      "pfm_batch_orphan",
+    );
+
+    const output = await publishBatchForPost({
+      post: basePost,
+      targets,
+      videoUrl: "https://cdn.example.com/video.mp4",
+      finalCaption: "caption",
+      log: logFn(),
+    });
+
+    expect(output).toEqual({ publishedCount: 0 });
+    expect(mocks.findExistingPfmPostByExternalId).toHaveBeenCalledWith(
+      `post-batch-${basePost.id}`,
+    );
+    expect(targets.map((t) => t.status)).toEqual(["PUBLISHING", "PUBLISHING"]);
+    expect(targets.map((t) => t.providerPostId)).toEqual([
+      "pfm_batch_orphan",
+      "pfm_batch_orphan",
+    ]);
+  });
+});
+
+function axiosError(status: number) {
+  return Object.assign(new Error(`HTTP ${status}`), {
+    isAxiosError: true,
+    name: "AxiosError",
+    response: { status, headers: {}, data: {} },
+    toJSON: () => ({}),
+  });
+}
