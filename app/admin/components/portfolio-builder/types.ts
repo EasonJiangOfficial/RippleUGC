@@ -76,11 +76,19 @@ export interface PfPortfolioListItem {
   _count: { assets: number };
 }
 
+export interface PfPortfolioOwner {
+  id: string;
+  email: string;
+  name: string | null;
+}
+
 export interface PfPortfolioDetail {
   id: string;
   slug: string;
   email: string;
   status: string;
+  /** Linked Ripple account, or null when unclaimed / not yet linked. */
+  owner: PfPortfolioOwner | null;
   formData: unknown;
   briefVersion: number;
   subdomain: string | null;
