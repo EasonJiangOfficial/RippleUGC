@@ -1666,6 +1666,17 @@ model BrandMembership {
   // next inactivity episode can alert again. See worker/roadmap-reminder-emails.ts.
   roadmapInactiveAlertedAt DateTime?
 
+  // ─── Leader-entered personal info (private to the community) ──────────────────
+  // Set by the community leader on the member detail page. meetingTime is a
+  // wall-clock "HH:MM" STRING (NOT a DateTime) so it never day-shifts across
+  // timezones (the UTC bug we hit on dated to-dos); meetingDayOfWeek is 0=Sun..
+  // 6=Sat. portfolioUrl is typed manually or auto-filled from the member's live
+  // Ripple portfolio.
+  phone            String?
+  meetingDayOfWeek Int?
+  meetingTime      String?
+  portfolioUrl     String?
+
   brand   User @relation("BrandMembers", fields: [brandId], references: [id], onDelete: Cascade)
   creator User @relation("CreatorMemberships", fields: [creatorId], references: [id], onDelete: Cascade)
 
