@@ -25,13 +25,15 @@ import { isBatchEligible } from "@/lib/posting/batch-eligibility";
 import { publishBatchForPost } from "@/lib/posting/batch-publish";
 
 /**
- * Batched cross-post (PR2). When ON and a post is batch-eligible (all
- * POST_FOR_ME, each platform at most once), the worker publishes all targets in
- * ONE PFM social_accounts[] call instead of N — eliminating the per-post burst
- * against the 5/sec key. Default OFF: the proven per-target path is unchanged
- * until this is validated + flipped on (PUBLISH_BATCH_ENABLED=true).
+ * Batched cross-post (PR2). ON by default: a batch-eligible post (all
+ * POST_FOR_ME, each platform at most once) publishes all its targets in ONE PFM
+ * social_accounts[] call instead of N — eliminating the per-post burst against
+ * the 5/sec key. Anything not batch-eligible still uses the per-target path.
+ *
+ * Emergency kill-switch: set PUBLISH_BATCH_DISABLED=true on the worker to fall
+ * back to the per-target path everywhere without a redeploy.
  */
-const PUBLISH_BATCH_ENABLED = process.env.PUBLISH_BATCH_ENABLED === "true";
+const PUBLISH_BATCH_ENABLED = process.env.PUBLISH_BATCH_DISABLED !== "true";
 
 /**
  * Minimum spacing between consecutive Post for Me publish calls within one
