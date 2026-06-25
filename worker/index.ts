@@ -21,6 +21,17 @@ import {
   isTikTokRateCapError,
 } from "@/lib/providers/post-for-me";
 import { shouldLeavePublishing } from "@/lib/posts/publish-error";
+import { isBatchEligible } from "@/lib/posting/batch-eligibility";
+import { publishBatchForPost } from "@/lib/posting/batch-publish";
+
+/**
+ * Batched cross-post (PR2). When ON and a post is batch-eligible (all
+ * POST_FOR_ME, each platform at most once), the worker publishes all targets in
+ * ONE PFM social_accounts[] call instead of N — eliminating the per-post burst
+ * against the 5/sec key. Default OFF: the proven per-target path is unchanged
+ * until this is validated + flipped on (PUBLISH_BATCH_ENABLED=true).
+ */
+const PUBLISH_BATCH_ENABLED = process.env.PUBLISH_BATCH_ENABLED === "true";
 
 /**
  * Minimum spacing between consecutive Post for Me publish calls within one
@@ -749,8 +760,38 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
     // before skipped/already-published targets).
     let pfmPublishAttempts = 0;
 
-    // 3. Publish to each target account
-    for (let i = 0; i < post.targets.length; i++) {
+    // Batched cross-post (flag-gated). When every not-yet-published target is
+    // POST_FOR_ME and each platform appears at most once, publish them all in
+    // ONE PFM social_accounts[] call (1 request against the 5/sec key instead
+    // of N). Anything else falls through to the proven per-target loop below.
+    const useBatch =
+      PUBLISH_BATCH_ENABLED &&
+      isBatchEligible(
+        post.targets
+          .filter((t) => t.status !== "PUBLISHED")
+          .map((t) => ({
+            provider: t.connectedAccount.provider,
+            platform: t.connectedAccount.platform,
+          })),
+      );
+    if (useBatch) {
+      const batchResult = await publishBatchForPost({
+        post: {
+          id: post.id,
+          userId: post.userId,
+          campaignId: post.campaignId,
+          user: { adminRole: post.user.adminRole },
+        },
+        targets: post.targets.filter((t) => t.status !== "PUBLISHED"),
+        videoUrl,
+        finalCaption,
+        log,
+      });
+      publishedCount = batchResult.publishedCount;
+    }
+
+    // 3. Publish to each target account (per-target path; skipped when batched)
+    for (let i = 0; i < post.targets.length && !useBatch; i++) {
       const target = post.targets[i];
       if (target.status === "PUBLISHED") {
         publishedCount++;
@@ -1424,12 +1465,18 @@ if (worker) {
 async function recoverStuckPublishingTarget(t: {
   id: string;
   providerPostId: string;
+  providerAccountId: string | null;
   scheduledPostId: string;
   platform: string;
   username: string;
 }): Promise<"published" | "failed" | "pending" | "error"> {
   try {
-    const result = await getPostForMePublishStatus(t.providerPostId);
+    // Pass providerAccountId so a BATCHED post (N targets share one
+    // providerPostId) resolves THIS target's result by social_account_id.
+    const result = await getPostForMePublishStatus(
+      t.providerPostId,
+      t.providerAccountId ?? undefined,
+    );
     if (result.status === "pending") return "pending";
 
     if (result.status === "published") {
@@ -1618,7 +1665,9 @@ async function recoverStuckPublishingTargets(): Promise<void> {
       id: true,
       providerPostId: true,
       scheduledPostId: true,
-      connectedAccount: { select: { platform: true, username: true } },
+      connectedAccount: {
+        select: { platform: true, username: true, providerAccountId: true },
+      },
     },
     take: 50,
   });
@@ -1633,6 +1682,7 @@ async function recoverStuckPublishingTargets(): Promise<void> {
       const outcome = await recoverStuckPublishingTarget({
         id: t.id,
         providerPostId: t.providerPostId,
+        providerAccountId: t.connectedAccount.providerAccountId,
         scheduledPostId: t.scheduledPostId,
         platform: t.connectedAccount.platform,
         username: t.connectedAccount.username ?? "(unknown)",

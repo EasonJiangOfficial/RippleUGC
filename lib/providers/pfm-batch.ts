@@ -1,0 +1,224 @@
+type PfmPlatform = "instagram" | "tiktok" | "youtube" | "facebook";
+
+type PlatformInput =
+  | "INSTAGRAM"
+  | "TIKTOK"
+  | "YOUTUBE"
+  | "FACEBOOK"
+  | PfmPlatform;
+
+type TikTokPrivacyLevel =
+  | "PUBLIC_TO_EVERYONE"
+  | "MUTUAL_FOLLOW_FRIENDS"
+  | "FOLLOWER_OF_CREATOR"
+  | "SELF_ONLY"
+  | "public"
+  | "private";
+
+export interface BatchPublishOptions {
+  instagram?: {
+    trialReelType?: "manual" | "performance" | null;
+  };
+  tiktok?: {
+    privacyLevel: TikTokPrivacyLevel;
+    allowComment?: boolean | null;
+    allowDuet?: boolean | null;
+    allowStitch?: boolean | null;
+    isBrandOrganic?: boolean | null;
+    isBrandedContent?: boolean | null;
+  };
+  youtube?: {
+    title: string;
+    privacyStatus: "public" | "unlisted" | "private";
+    madeForKids: boolean;
+  };
+}
+
+export interface BatchPublishTarget {
+  providerAccountId: string;
+  platform: PlatformInput;
+  options?: BatchPublishOptions;
+}
+
+export interface PfmSocialPostResult {
+  id?: string;
+  social_account_id?: string | null;
+  post_id?: string | null;
+  success?: boolean;
+  error?: unknown;
+  platform_data?: { id?: string | null; url?: string | null } | null;
+  details?: {
+    error?: {
+      message?: string;
+      response?: {
+        data?: { error?: { code?: string; message?: string } };
+      };
+    };
+  } | null;
+}
+
+export type DemuxedBatchResult =
+  | { success: true; platformPostId: string }
+  | { success: false; error: string }
+  | { success: null };
+
+function platformSlug(platform: PlatformInput): PfmPlatform {
+  const normalized = platform.toLowerCase();
+  if (
+    normalized === "instagram" ||
+    normalized === "tiktok" ||
+    normalized === "youtube" ||
+    normalized === "facebook"
+  ) {
+    return normalized;
+  }
+  throw new Error(`POST_FOR_ME does not support platform ${platform}`);
+}
+
+function mapTikTokPrivacy(privacyLevel: TikTokPrivacyLevel): "public" | "private" {
+  return privacyLevel === "SELF_ONLY" || privacyLevel === "private"
+    ? "private"
+    : "public";
+}
+
+function platformConfiguration(
+  target: BatchPublishTarget,
+  caption: string,
+): Record<string, unknown> {
+  const platform = platformSlug(target.platform);
+  const options = target.options ?? {};
+
+  if (platform === "instagram") {
+    const trialReelType = options.instagram?.trialReelType ?? undefined;
+    return {
+      caption,
+      placement: "reels",
+      ...(trialReelType ? { trial_reel_type: trialReelType } : { share_to_feed: true }),
+    };
+  }
+
+  if (platform === "tiktok") {
+    if (!options.tiktok) {
+      throw new Error("TikTok batch publish requires options.tiktok");
+    }
+    return {
+      caption,
+      privacy_status: mapTikTokPrivacy(options.tiktok.privacyLevel),
+      allow_comment: options.tiktok.allowComment,
+      allow_duet: options.tiktok.allowDuet,
+      allow_stitch: options.tiktok.allowStitch,
+      disclose_branded_content: options.tiktok.isBrandedContent,
+      disclose_your_brand: options.tiktok.isBrandOrganic,
+    };
+  }
+
+  if (platform === "youtube") {
+    if (!options.youtube) {
+      throw new Error("YouTube batch publish requires options.youtube");
+    }
+    return {
+      title: options.youtube.title,
+      privacy_status: options.youtube.privacyStatus,
+      made_for_kids: options.youtube.madeForKids,
+    };
+  }
+
+  return {
+    caption,
+    placement: "reels",
+  };
+}
+
+export function buildBatchPublishBody(
+  targets: BatchPublishTarget[],
+  caption: string,
+  videoUrl: string,
+  externalId: string,
+): object {
+  if (targets.length === 0) {
+    throw new Error("Batch publish requires at least one target");
+  }
+
+  const socialAccounts = targets.map((target) => {
+    if (!target.providerAccountId.trim()) {
+      throw new Error("Batch publish target is missing providerAccountId");
+    }
+    return target.providerAccountId;
+  });
+
+  const platform_configurations: Record<PfmPlatform, Record<string, unknown>> =
+    {} as Record<PfmPlatform, Record<string, unknown>>;
+
+  for (const target of targets) {
+    platform_configurations[platformSlug(target.platform)] = platformConfiguration(
+      target,
+      caption,
+    );
+  }
+
+  return {
+    caption,
+    social_accounts: socialAccounts,
+    media: [{ url: videoUrl }],
+    external_id: externalId,
+    platform_configurations,
+  };
+}
+
+function failureDetail(result: PfmSocialPostResult): string {
+  const base =
+    typeof result.error === "string"
+      ? result.error
+      : JSON.stringify(result.error ?? "unknown");
+  const platformErr = result.details?.error?.response?.data?.error;
+  const codeOrMessage = platformErr?.code ?? platformErr?.message;
+  if (codeOrMessage && !base.includes(codeOrMessage)) {
+    return `${base} (${codeOrMessage})`;
+  }
+  const detailMessage = result.details?.error?.message;
+  if (detailMessage && !base.includes(detailMessage)) {
+    return `${base} (${detailMessage})`;
+  }
+  return base;
+}
+
+function demuxOne(result: PfmSocialPostResult): DemuxedBatchResult {
+  if (result.success === false || result.error) {
+    return { success: false, error: failureDetail(result) };
+  }
+
+  const platformPostId = result.platform_data?.id?.trim();
+  if (result.success === true && platformPostId) {
+    return { success: true, platformPostId };
+  }
+
+  return { success: null };
+}
+
+export function demuxBatchResults(
+  results: PfmSocialPostResult[],
+  accountIds: string[],
+): Map<string, DemuxedBatchResult> {
+  const expected = new Set(accountIds);
+  const demuxed = new Map<string, DemuxedBatchResult>(
+    accountIds.map(
+      (accountId): [string, DemuxedBatchResult] => [
+        accountId,
+        { success: null },
+      ],
+    ),
+  );
+
+  for (const result of results) {
+    const accountId = result.social_account_id ?? undefined;
+    if (!accountId || !expected.has(accountId)) continue;
+
+    const next = demuxOne(result);
+    const current = demuxed.get(accountId);
+    if (!current || current.success === null || next.success === false) {
+      demuxed.set(accountId, next);
+    }
+  }
+
+  return demuxed;
+}

@@ -303,9 +303,14 @@ export async function retryPublishTarget(params: {
       // Checking here closes that hole.
       let providerPostId = target.providerPostId ?? null;
       if (!providerPostId) {
-        providerPostId = await findExistingPfmPostByExternalId(
-          `post-target-${target.id}`,
-        );
+        // Check BOTH external_id shapes: a single publish stamps
+        // `post-target-<targetId>`; a batched publish stamps
+        // `post-batch-<scheduledPostId>`. Either could be the orphan of a
+        // lost-response create — adopt it rather than re-posting (which would
+        // duplicate the live video).
+        providerPostId =
+          (await findExistingPfmPostByExternalId(`post-target-${target.id}`)) ??
+          (await findExistingPfmPostByExternalId(`post-batch-${postId}`));
         if (providerPostId) {
           await prisma.postTarget.update({
             where: { id: targetId },
@@ -319,7 +324,12 @@ export async function retryPublishTarget(params: {
         // (our poll just timed out / 429'd), reuse that result. If it's still
         // pending, refuse to re-post to avoid a duplicate live video. Only a
         // confirmed upstream FAILURE is safe to re-publish.
-        const existing = await getPostForMePublishStatus(providerPostId);
+        // Pass providerAccountId so a target that was part of a BATCH (sharing
+        // one providerPostId) resolves ITS own result by social_account_id.
+        const existing = await getPostForMePublishStatus(
+          providerPostId,
+          account.providerAccountId ?? undefined,
+        );
         if (existing.status === "published") {
           result = {
             platformPostId: existing.platformPostId,

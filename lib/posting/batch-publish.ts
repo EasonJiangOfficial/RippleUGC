@@ -1,0 +1,449 @@
+import type { ConnectedAccount, PostTarget } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import { refreshAccountToken } from "@/lib/token-refresh";
+import { verifyTargetCampaignIntact } from "@/lib/publish-guard";
+import { trackPublishedPost } from "@/lib/sync/track-published-post";
+import {
+  isTikTokRateCapError,
+  publishBatchPostForMe,
+  findExistingPfmPostByExternalId,
+} from "@/lib/providers/post-for-me";
+import type {
+  BatchPublishOptions,
+  BatchPublishTarget,
+  DemuxedBatchResult,
+} from "@/lib/providers/pfm-batch";
+import { scheduleCapRetryIfEligible } from "@/lib/posts/cap-retry";
+import { shouldLeavePublishing } from "@/lib/posts/publish-error";
+
+type LogFn = (
+  level: "INFO" | "WARN" | "ERROR",
+  message: string,
+) => Promise<void>;
+
+type TargetWithAccount = PostTarget & { connectedAccount: ConnectedAccount };
+
+interface BatchPostInput {
+  id: string;
+  userId: string;
+  campaignId: string | null;
+  user: { adminRole: string | null };
+}
+
+export interface PublishBatchForPostParams {
+  post: BatchPostInput;
+  targets: TargetWithAccount[];
+  videoUrl: string;
+  finalCaption: string;
+  log: LogFn;
+}
+
+interface ClaimedBatchTarget {
+  target: TargetWithAccount;
+  account: ConnectedAccount;
+  batchTarget: BatchPublishTarget;
+  label: string;
+  position: number;
+  total: number;
+}
+
+type TargetClaim =
+  | { kind: "ok" }
+  | { kind: "claim-lost" }
+  | { kind: "campaign-gone"; reason: string };
+
+export async function publishBatchForPost(
+  params: PublishBatchForPostParams,
+): Promise<{ publishedCount: number }> {
+  const { post, targets, videoUrl, finalCaption, log } = params;
+  let publishedCount = 0;
+  const claimedTargets: ClaimedBatchTarget[] = [];
+
+  for (let i = 0; i < targets.length; i++) {
+    const target = targets[i];
+    const account = target.connectedAccount;
+    const position = i + 1;
+    const total = targets.length;
+    const label = `${account.platform} @${account.username}`;
+
+    if (target.status === "PUBLISHED") {
+      publishedCount++;
+      continue;
+    }
+
+    if (account.disconnectedAt) {
+      await log("WARN", `Account @${account.username} disconnected — skipping target`);
+      await prisma.postTarget.update({
+        where: { id: target.id },
+        data: { status: "CANCELLED" },
+      });
+      continue;
+    }
+
+    const refreshOk = await refreshExpiredTokenIfNeeded(account, log);
+    if (!refreshOk) {
+      await prisma.postTarget.update({
+        where: { id: target.id },
+        data: { status: "FAILED" },
+      });
+      continue;
+    }
+
+    const claimOutcome = await claimTargetForPublishing(
+      post.campaignId,
+      target,
+      account,
+    );
+    if (claimOutcome.kind === "claim-lost") {
+      await log(
+        "WARN",
+        `[${position}/${total}] ${label} is already in-flight (PUBLISHING) — skipping to avoid a duplicate post. Verify on-platform and use retry-target if it did not publish.`,
+      );
+      continue;
+    }
+    if (claimOutcome.kind === "campaign-gone") {
+      await log(
+        "WARN",
+        `[${position}/${total}] ${label}: campaign deleted mid-flight (${claimOutcome.reason}) — cancelling this target, not publishing`,
+      );
+      continue;
+    }
+
+    const batchTarget = await buildClaimedBatchTarget({
+      target,
+      account,
+      finalCaption,
+      log,
+      label,
+      position,
+      total,
+    });
+    if (!batchTarget) continue;
+
+    claimedTargets.push({
+      target,
+      account,
+      batchTarget,
+      label,
+      position,
+      total,
+    });
+  }
+
+  if (claimedTargets.length === 0) {
+    return { publishedCount };
+  }
+
+  let savedProviderPostId: string | undefined;
+  const claimedIds = claimedTargets.map((t) => t.target.id);
+
+  try {
+    const batchResult = await publishBatchPostForMe({
+      targets: claimedTargets.map((t) => t.batchTarget),
+      caption: finalCaption,
+      videoUrl,
+      externalId: `post-batch-${post.id}`,
+      onProviderPostCreated: async (providerPostId) => {
+        savedProviderPostId = providerPostId;
+        await prisma.postTarget.updateMany({
+          where: { id: { in: claimedIds } },
+          data: { providerPostId },
+        });
+      },
+    });
+
+    for (const claimed of claimedTargets) {
+      const result =
+        batchResult.results.get(claimed.batchTarget.providerAccountId) ??
+        ({ success: null } satisfies DemuxedBatchResult);
+      const wasPublished = await applyBatchResult({
+        claimed,
+        result,
+        providerPostId: batchResult.providerPostId,
+        finalCaption,
+        videoUrl,
+        log,
+      });
+      if (wasPublished) publishedCount++;
+    }
+  } catch (err) {
+    // Ambiguous create failure (a 5xx/timeout on the non-idempotent create is
+    // NOT retried — PFM may still have created the batch post while the HTTP
+    // response was lost, so onProviderPostCreated never fired). Adopt the
+    // orphan by the BATCH external_id before deciding: marking these FAILED
+    // would let a retry double-post (the single path is safe because its
+    // external_id matches the retry lookup; the batch external_id differs).
+    if (!savedProviderPostId) {
+      const orphan = await findExistingPfmPostByExternalId(
+        `post-batch-${post.id}`,
+      ).catch(() => null);
+      if (orphan) {
+        savedProviderPostId = orphan;
+        await prisma.postTarget.updateMany({
+          where: { id: { in: claimedIds }, status: "PUBLISHING" },
+          data: { providerPostId: orphan },
+        });
+      }
+    }
+
+    if (shouldLeavePublishing(err, Boolean(savedProviderPostId))) {
+      await log(
+        "WARN",
+        `[publish-batch] left ${claimedTargets.length} target(s) PUBLISHING for reconciliation cron (PFM accepted the batch; transient error while waiting for results) | providerPostId=${savedProviderPostId}`,
+      );
+      return { publishedCount };
+    }
+
+    const message = err instanceof Error ? err.message : "Unknown error";
+    await prisma.postTarget.updateMany({
+      where: { id: { in: claimedIds }, status: "PUBLISHING" },
+      data: { status: "FAILED" },
+    });
+    await log(
+      "ERROR",
+      `[publish-batch] Failed batch publish: ${message} | providerPostId=${savedProviderPostId ?? "none"}`,
+    );
+  }
+
+  return { publishedCount };
+}
+
+async function refreshExpiredTokenIfNeeded(
+  account: ConnectedAccount,
+  log: LogFn,
+): Promise<boolean> {
+  if (!account.tokenExpiresAt || new Date(account.tokenExpiresAt) >= new Date()) {
+    return true;
+  }
+
+  await log("WARN", `Token expired for @${account.username} — attempting refresh...`);
+  try {
+    await refreshAccountToken(account);
+    await prisma.connectedAccount.findUnique({
+      where: { id: account.id },
+      select: { accessToken: true },
+    });
+    await log("INFO", `Token refreshed for @${account.username}`);
+    return true;
+  } catch (refreshErr) {
+    const msg = refreshErr instanceof Error ? refreshErr.message : "Unknown error";
+    await log(
+      "ERROR",
+      `Token refresh failed for @${account.username}: ${msg} — reconnect your account`,
+    );
+    return false;
+  }
+}
+
+async function claimTargetForPublishing(
+  campaignId: string | null,
+  target: TargetWithAccount,
+  account: ConnectedAccount,
+): Promise<TargetClaim> {
+  return prisma.$transaction(async (tx) => {
+    const claim = await tx.postTarget.updateMany({
+      where: { id: target.id, status: { in: ["SCHEDULED", "FAILED"] } },
+      data: { status: "PUBLISHING" },
+    });
+    if (claim.count === 0) return { kind: "claim-lost" };
+
+    await tx.connectedAccount.update({
+      where: { id: account.id },
+      data: { updatedAt: new Date() },
+    });
+
+    const check = await verifyTargetCampaignIntact(campaignId, account.id, tx);
+    if (!check.intact) {
+      await tx.postTarget.update({
+        where: { id: target.id },
+        data: { status: "CANCELLED" },
+      });
+      return {
+        kind: "campaign-gone",
+        reason: check.reason ?? "campaign deleted",
+      };
+    }
+
+    return { kind: "ok" };
+  });
+}
+
+async function buildClaimedBatchTarget(args: {
+  target: TargetWithAccount;
+  account: ConnectedAccount;
+  finalCaption: string;
+  log: LogFn;
+  label: string;
+  position: number;
+  total: number;
+}): Promise<BatchPublishTarget | null> {
+  const { target, account, finalCaption, log, label, position, total } = args;
+
+  if (account.provider !== "POST_FOR_ME" || !account.providerAccountId) {
+    await prisma.postTarget.update({
+      where: { id: target.id },
+      data: { status: "FAILED" },
+    });
+    await log(
+      "ERROR",
+      `[${position}/${total}] ${label}: batch publish requires a Post for Me provider account. Reconnect this account and retry.`,
+    );
+    return null;
+  }
+
+  if (account.platform === "TIKTOK" && !target.tiktokPrivacyLevel) {
+    await prisma.postTarget.update({
+      where: { id: target.id },
+      data: { status: "FAILED" },
+    });
+    await log(
+      "ERROR",
+      `[${position}/${total}] ${label}: TikTok target missing required privacy_level — post was created before the compliant flow shipped, please reschedule.`,
+    );
+    return null;
+  }
+
+  if (
+    account.platform === "YOUTUBE" &&
+    (!target.youtubePrivacy || target.youtubeMadeForKids === null)
+  ) {
+    await prisma.postTarget.update({
+      where: { id: target.id },
+      data: { status: "FAILED" },
+    });
+    await log(
+      "ERROR",
+      `[${position}/${total}] ${label}: YouTube target missing required settings (visibility + made-for-kids) — post was created before the YouTube flow shipped, please reschedule.`,
+    );
+    return null;
+  }
+
+  return {
+    providerAccountId: account.providerAccountId,
+    platform: account.platform,
+    options: batchOptionsForTarget(target, account, finalCaption),
+  };
+}
+
+function batchOptionsForTarget(
+  target: TargetWithAccount,
+  account: ConnectedAccount,
+  finalCaption: string,
+): BatchPublishOptions | undefined {
+  if (account.platform === "INSTAGRAM" && target.igTrialReelType) {
+    return {
+      instagram: {
+        trialReelType: target.igTrialReelType as NonNullable<
+          BatchPublishOptions["instagram"]
+        >["trialReelType"],
+      },
+    };
+  }
+
+  if (account.platform === "TIKTOK") {
+    return {
+      tiktok: {
+        privacyLevel: target.tiktokPrivacyLevel as NonNullable<
+          BatchPublishOptions["tiktok"]
+        >["privacyLevel"],
+        allowComment: target.tiktokAllowComment,
+        allowDuet: target.tiktokAllowDuet,
+        allowStitch: target.tiktokAllowStitch,
+        isBrandOrganic: target.tiktokIsBrandOrganic,
+        isBrandedContent: target.tiktokIsBrandedContent,
+      },
+    };
+  }
+
+  if (account.platform === "YOUTUBE") {
+    return {
+      youtube: {
+        title:
+          target.youtubeTitle?.trim() ||
+          finalCaption.split("\n")[0]?.trim() ||
+          "Untitled",
+        privacyStatus: target.youtubePrivacy as NonNullable<
+          BatchPublishOptions["youtube"]
+        >["privacyStatus"],
+        madeForKids: target.youtubeMadeForKids ?? false,
+      },
+    };
+  }
+
+  return undefined;
+}
+
+async function applyBatchResult(args: {
+  claimed: ClaimedBatchTarget;
+  result: DemuxedBatchResult;
+  providerPostId: string;
+  finalCaption: string;
+  videoUrl: string;
+  log: LogFn;
+}): Promise<boolean> {
+  const { claimed, result, providerPostId, finalCaption, videoUrl, log } = args;
+  const { target, account, label, position, total } = claimed;
+
+  if (result.success === true) {
+    const publishedAt = new Date();
+    await prisma.postTarget.update({
+      where: { id: target.id },
+      data: {
+        status: "PUBLISHED",
+        platformPostId: result.platformPostId,
+        providerPostId,
+        publishedAt,
+      },
+    });
+
+    try {
+      await trackPublishedPost({
+        postTargetId: target.id,
+        connectedAccountId: account.id,
+        platform: account.platform,
+        platformPostId: result.platformPostId,
+        caption: finalCaption,
+        mediaUrl: videoUrl,
+        postedAt: publishedAt,
+      });
+    } catch (trackErr) {
+      await log(
+        "WARN",
+        `[${position}/${total}] Published OK but failed to register PlatformPost for ${label}: ${trackErr instanceof Error ? trackErr.message : String(trackErr)} — feed sync will backfill it.`,
+      );
+    }
+
+    await log(
+      "INFO",
+      `[${position}/${total}] Published to ${label} — post ID: ${result.platformPostId}`,
+    );
+    return true;
+  }
+
+  if (result.success === false) {
+    await prisma.postTarget.update({
+      where: { id: target.id },
+      data: { status: "FAILED" },
+    });
+    await log(
+      "ERROR",
+      `[${position}/${total}] Failed ${label}: ${result.error}`,
+    );
+
+    if (isTikTokRateCapError(result.error)) {
+      await scheduleCapRetryIfEligible(target.id).catch((e) =>
+        console.error(
+          `[publish-batch] failed to schedule TikTok cap auto-retry for target ${target.id}:`,
+          e instanceof Error ? e.message : e,
+        ),
+      );
+    }
+    return false;
+  }
+
+  await log(
+    "WARN",
+    `[${position}/${total}] ${label} still processing — leaving PUBLISHING for reconciliation cron | providerPostId=${providerPostId}`,
+  );
+  return false;
+}

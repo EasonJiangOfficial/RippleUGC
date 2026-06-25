@@ -58,6 +58,13 @@ import type {
 import { pfmRequest } from "./pfm-request";
 import { isRetryablePfmError, isPfm429 } from "./pfm-backoff";
 import { PfmPublishPendingError } from "./pfm-errors";
+import {
+  buildBatchPublishBody,
+  demuxBatchResults,
+  type BatchPublishTarget,
+  type DemuxedBatchResult,
+  type PfmSocialPostResult as PfmBatchResult,
+} from "./pfm-batch";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_BASE = "https://api.postforme.dev";
@@ -774,11 +781,14 @@ export const postForMeProvider: PostingProvider = {
 
 export async function getPostForMePublishStatus(
   socialPostId: string,
+  providerAccountId?: string,
 ): Promise<PostForMePublishStatus> {
-  // One-shot (cron recovery + retry adoption) — make it resilient to a
-  // transient 429/5xx so a rate-limit blip doesn't strand a stuck target.
+  // One-shot (cron recovery + retry adoption) — resilient to a transient
+  // 429/5xx so a rate-limit blip doesn't strand a stuck target. When a
+  // providerAccountId is given (a BATCHED post — N targets share one
+  // social_post_id) it resolves THIS account's row by social_account_id.
   const result = await pfmRequest(() =>
-    fetchPostForMePublishResult(socialPostId),
+    fetchPostForMePublishResult(socialPostId, providerAccountId),
   );
   if (!result) return { status: "pending" };
 
@@ -920,6 +930,7 @@ async function pollPostForMePublish(socialPostId: string): Promise<string> {
 
 async function fetchPostForMePublishResult(
   socialPostId: string,
+  providerAccountId?: string,
 ): Promise<PfmSocialPostResult | null> {
   // PFM filters by `post_id` (not `social_post_id`). The result row
   // exposes success: bool + platform_data.id, not status enum.
@@ -932,10 +943,139 @@ async function fetchPostForMePublishResult(
     },
   );
 
-  return (
-    (resultsRes.data?.data ?? []).find((r) => r.post_id === socialPostId) ??
-    null
+  const rows = (resultsRes.data?.data ?? []).filter(
+    (r) => r.post_id === socialPostId,
   );
+  if (providerAccountId) {
+    const match = rows.find((r) => r.social_account_id === providerAccountId);
+    if (match) return match;
+    // No row for our account yet. If OTHER accounts already have rows, this is
+    // a BATCH and our result simply hasn't landed → pending. Otherwise treat
+    // the lone/unattributed row as ours — covers a SINGLE post whose account
+    // was disconnected+reconnected to a new sa_* after publish (so the result's
+    // social_account_id no longer equals the current providerAccountId), and
+    // results that carry no social_account_id at all. This keeps the flag-OFF
+    // single path backward-compatible while staying correct for batches.
+    const hasOtherAccountRow = rows.some(
+      (r) => r.social_account_id && r.social_account_id !== providerAccountId,
+    );
+    if (hasOtherAccountRow) return null;
+    return rows[0] ?? null;
+  }
+  return rows[0] ?? null;
+}
+
+// ─── Batched cross-post (PR2) ────────────────────────────────────────────────
+//
+// PFM's native cross-post: ONE POST /v1/social-posts with social_accounts:[…]
+// publishes to every account in a single call (it costs 1 against the 5/sec key,
+// not N), and per-account results land on /v1/social-post-results keyed by
+// social_account_id. The worker batches when a ScheduledPost's targets are
+// batch-eligible (all POST_FOR_ME, each platform at most once — see
+// lib/posting/batch-eligibility.ts); otherwise it falls back to per-target.
+
+export interface BatchPublishResult {
+  providerPostId: string;
+  /** Per-providerAccountId outcome (published / failed / still pending). */
+  results: Map<string, DemuxedBatchResult>;
+}
+
+export async function publishBatchPostForMe(params: {
+  targets: BatchPublishTarget[];
+  caption: string;
+  videoUrl: string;
+  externalId: string;
+  onProviderPostCreated?: (providerPostId: string) => Promise<void>;
+}): Promise<BatchPublishResult> {
+  const body = buildBatchPublishBody(
+    params.targets,
+    params.caption,
+    params.videoUrl,
+    params.externalId,
+  );
+
+  // Same non-idempotent create semantics as the single publish: retry ONLY on
+  // 429 (rejected → no post created). A 5xx/timeout is ambiguous and is NOT
+  // retried — the recovery/retry path adopts by external_id instead.
+  const res = await pfmRequest(
+    () =>
+      axios.post<PfmSocialPostResponse>(
+        `${getApiBase()}/v1/social-posts`,
+        body,
+        { headers: pfmHeaders(), timeout: REQUEST_TIMEOUT_MS },
+      ),
+    { shouldRetry: isPfm429 },
+  );
+
+  const postId = res.data?.id;
+  if (!postId) {
+    throw new Error(
+      `POST_FOR_ME batch publish returned no post ID: ${JSON.stringify(res.data)}`,
+    );
+  }
+  // Meter one publish per target (parity with the per-target path's metering).
+  for (let i = 0; i < params.targets.length; i++) meterPostForMePublish();
+  await params.onProviderPostCreated?.(postId);
+
+  const accountIds = params.targets.map((t) => t.providerAccountId);
+  const results = await pollBatchPostForMe(postId, accountIds);
+  return { providerPostId: postId, results };
+}
+
+/**
+ * Poll until EVERY account in the batch has a terminal (success/failure) row,
+ * or the window elapses. Transient poll errors keep polling (the post is
+ * already accepted on PFM). On timeout, returns the partial demux — the caller
+ * leaves still-pending targets PUBLISHING for the reconciliation cron.
+ */
+async function pollBatchPostForMe(
+  socialPostId: string,
+  accountIds: string[],
+): Promise<Map<string, DemuxedBatchResult>> {
+  const POLL_INTERVAL_MS = 5_000;
+  const POLL_MAX_ATTEMPTS = 60; // 5 minutes
+
+  for (let attempt = 0; attempt < POLL_MAX_ATTEMPTS; attempt++) {
+    await sleep(POLL_INTERVAL_MS);
+
+    let rows: PfmBatchResult[];
+    try {
+      rows = await fetchAllPostForMeResults(socialPostId);
+    } catch (err) {
+      // Transient (a 429 from the poll itself) — keep polling; the 5s cadence
+      // is the backoff and the post is already live on PFM.
+      if (isRetryablePfmError(err)) continue;
+      throw err;
+    }
+
+    const demuxed = demuxBatchResults(rows, accountIds);
+    const allResolved = accountIds.every((id) => {
+      const r = demuxed.get(id);
+      return r !== undefined && r.success !== null;
+    });
+    if (allResolved) return demuxed;
+  }
+
+  // Timed out: return whatever resolved (best-effort). Unresolved accounts stay
+  // `{ success: null }` and the caller leaves those targets PUBLISHING.
+  const finalRows = await fetchAllPostForMeResults(socialPostId).catch(
+    () => [] as PfmBatchResult[],
+  );
+  return demuxBatchResults(finalRows, accountIds);
+}
+
+async function fetchAllPostForMeResults(
+  socialPostId: string,
+): Promise<PfmBatchResult[]> {
+  const res = await axios.get<{ data?: PfmBatchResult[] }>(
+    `${getApiBase()}/v1/social-post-results`,
+    {
+      headers: pfmHeaders(),
+      timeout: REQUEST_TIMEOUT_MS,
+      params: { post_id: socialPostId },
+    },
+  );
+  return (res.data?.data ?? []).filter((r) => r.post_id === socialPostId);
 }
 
 async function fetchSocialAccountFeed(
