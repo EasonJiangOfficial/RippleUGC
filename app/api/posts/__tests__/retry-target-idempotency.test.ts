@@ -69,9 +69,12 @@ vi.mock("@/lib/providers", () => ({
 }));
 
 const mockGetPostForMePublishStatus = vi.fn();
+const mockFindExistingPfmPost = vi.fn(async () => null);
 vi.mock("@/lib/providers/post-for-me", () => ({
   getPostForMePublishStatus: (...a: unknown[]) =>
     mockGetPostForMePublishStatus(...a),
+  findExistingPfmPostByExternalId: (...a: unknown[]) =>
+    mockFindExistingPfmPost(...a),
 }));
 
 // ─── Stateful prisma mock ────────────────────────────────────────────────────
@@ -193,6 +196,9 @@ const params = Promise.resolve({ id: "sp_1" });
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Default: no orphaned PFM post for this external_id (dedup guard falls
+  // through to a normal publish).
+  mockFindExistingPfmPost.mockResolvedValue(null);
   mockRequireSession.mockResolvedValue({ userId: "user-1", error: null });
   store.account = {
     id: "acc_1",
@@ -241,7 +247,7 @@ describe("retry-target — (a) adopt an already-live PFM post instead of re-post
     expect(mockTrackPublishedPost).toHaveBeenCalledTimes(1);
   });
 
-  it("when PFM reports the prior attempt still pending, refuses to re-post and re-arms FAILED", async () => {
+  it("when PFM reports the prior attempt still pending, refuses to re-post and leaves it PUBLISHING", async () => {
     store.target = makeTarget({
       status: "FAILED",
       providerPostId: "sp_pfm_pending",
@@ -255,8 +261,10 @@ describe("retry-target — (a) adopt an already-live PFM post instead of re-post
     expect(res.status).toBe(409);
     expect(json.error).toMatch(/still processing/i);
     expect(mockPublishForAccount).not.toHaveBeenCalled();
-    // Left retryable, not stranded in PUBLISHING.
-    expect(store.target.status).toBe("FAILED");
+    // Left PUBLISHING (NOT re-armed FAILED): the recovery cron settles it
+    // against PFM, so a post that goes live is not stranded showing FAILED.
+    // Re-posting a still-pending post would duplicate the live video.
+    expect(store.target.status).toBe("PUBLISHING");
   });
 
   it("when PFM reports the prior attempt failed, DOES re-post (fresh publish)", async () => {

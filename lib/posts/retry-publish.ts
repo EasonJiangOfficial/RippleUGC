@@ -31,6 +31,7 @@ import {
   isTikTokRateCapError,
   TIKTOK_RATE_CAP_MESSAGE,
   getPostForMePublishStatus,
+  findExistingPfmPostByExternalId,
 } from "@/lib/providers/post-for-me";
 import { type IgTrialReelType } from "@/lib/providers/types";
 import { trackPublishedPost } from "@/lib/sync/track-published-post";
@@ -278,41 +279,11 @@ export async function retryPublishTarget(params: {
       });
     };
 
-    let result: { platformPostId: string; providerPostId?: string };
-    if (account.provider === "POST_FOR_ME" && target.providerPostId) {
-      // ADOPT, don't re-post: if PFM actually published the prior attempt
-      // (our poll just timed out), reuse that result. If it's still pending,
-      // refuse to re-post to avoid a duplicate live video.
-      const existing = await getPostForMePublishStatus(target.providerPostId);
-      if (existing.status === "published") {
-        result = {
-          platformPostId: existing.platformPostId,
-          providerPostId: target.providerPostId,
-        };
-      } else if (existing.status === "pending") {
-        await prisma.postTarget.update({
-          where: { id: targetId },
-          data: { status: "FAILED" },
-        });
-        return {
-          ok: false,
-          status: 409,
-          error:
-            "Post for Me is still processing the previous attempt. Wait for it to finish before retrying to avoid a duplicate post.",
-        };
-      } else {
-        result = await publishForAccount(account, {
-          videoUrl,
-          caption: finalCaption,
-          idempotencyKey: target.id,
-          onProviderPostCreated,
-          instagram: instagramOpts,
-          tiktok: tiktokOpts,
-          youtube: youtubeOpts,
-        });
-      }
-    } else {
-      result = await publishForAccount(account, {
+    const doPublish = (): Promise<{
+      platformPostId: string;
+      providerPostId?: string;
+    }> =>
+      publishForAccount(account, {
         videoUrl,
         caption: finalCaption,
         idempotencyKey: target.id,
@@ -321,6 +292,59 @@ export async function retryPublishTarget(params: {
         tiktok: tiktokOpts,
         youtube: youtubeOpts,
       });
+
+    let result: { platformPostId: string; providerPostId?: string };
+    if (account.provider === "POST_FOR_ME") {
+      // Resolve the PFM provider post id before re-posting. Prefer the stored
+      // one; otherwise look it up by external_id. external_id is NOT a
+      // server-side dedupe key (PFM creates a SECOND live post on a repeat
+      // POST), so if a prior attempt's POST succeeded but its HTTP response was
+      // lost (providerPostId never recorded), a blind re-post DOUBLE-POSTS.
+      // Checking here closes that hole.
+      let providerPostId = target.providerPostId ?? null;
+      if (!providerPostId) {
+        providerPostId = await findExistingPfmPostByExternalId(
+          `post-target-${target.id}`,
+        );
+        if (providerPostId) {
+          await prisma.postTarget.update({
+            where: { id: targetId },
+            data: { providerPostId },
+          });
+        }
+      }
+
+      if (providerPostId) {
+        // ADOPT, don't re-post: if PFM actually published the prior attempt
+        // (our poll just timed out / 429'd), reuse that result. If it's still
+        // pending, refuse to re-post to avoid a duplicate live video. Only a
+        // confirmed upstream FAILURE is safe to re-publish.
+        const existing = await getPostForMePublishStatus(providerPostId);
+        if (existing.status === "published") {
+          result = {
+            platformPostId: existing.platformPostId,
+            providerPostId,
+          };
+        } else if (existing.status === "pending") {
+          // Leave the target PUBLISHING (do NOT mark FAILED): the recovery cron
+          // settles it against PFM once it finishes, so a post that goes live
+          // isn't stranded showing FAILED. providerPostId is persisted above, so
+          // the cron (which scans PUBLISHING rows with a providerPostId) finds it.
+          return {
+            ok: false,
+            status: 409,
+            error:
+              "Post for Me is still processing the previous attempt. Wait for it to finish before retrying to avoid a duplicate post.",
+          };
+        } else {
+          result = await doPublish();
+        }
+      } else {
+        // No prior post exists on PFM for this target — safe first publish.
+        result = await doPublish();
+      }
+    } else {
+      result = await doPublish();
     }
     const platformPostId = result.platformPostId;
 
@@ -379,19 +403,21 @@ export async function retryPublishTarget(params: {
       (acc, g) => acc + g._count._all,
       0,
     );
-    const remaining = totalTargets - liveCount - countOf("CANCELLED");
-    if (remaining === 0 && liveCount > 0) {
-      const allLive = liveCount === totalTargets;
-      const finalStatus = allLive ? "PUBLISHED" : "PARTIALLY_PUBLISHED";
-      await prisma.scheduledPost.update({
-        where: { id: postId },
-        data: { status: finalStatus, creativePhase: "POSTED" },
-      });
-      publishPostEvent(postId, {
-        status: finalStatus,
-        creativePhase: "POSTED",
-      });
-    }
+    // This retry just published a target, so at least one is live. ALWAYS
+    // recompute the parent (not only when everything has settled): if other
+    // targets remain FAILED or in-flight, the post is PARTIALLY_PUBLISHED; if
+    // every target is now live, PUBLISHED. The old `remaining === 0` gate left
+    // the parent stuck at a stale FAILED when a sibling target was still failed.
+    const allLive = liveCount === totalTargets;
+    const finalStatus = allLive ? "PUBLISHED" : "PARTIALLY_PUBLISHED";
+    await prisma.scheduledPost.update({
+      where: { id: postId },
+      data: { status: finalStatus, creativePhase: "POSTED" },
+    });
+    publishPostEvent(postId, {
+      status: finalStatus,
+      creativePhase: "POSTED",
+    });
 
     // Auto-link cross-platform PlatformPosts that originated from this same
     // ScheduledPost — mirrors the worker's post-publish linking. Guarded at 2+
