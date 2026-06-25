@@ -14,6 +14,11 @@
 export type FinalPostStatus =
   | "PUBLISHED"
   | "PARTIALLY_PUBLISHED"
+  // No target is live yet but one or more are still in-flight (left PUBLISHING
+  // by the poll-safety path, or SCHEDULED). The post is NOT failed — the
+  // reconciliation cron settles the in-flight targets, then recomputes. This
+  // status deliberately suppresses the premature failure email/notification.
+  | "PUBLISHING"
   | "FAILED"
   | "CANCELLED";
 
@@ -56,10 +61,21 @@ export function summarizePublishOutcome(
   const { total, published, failed, cancelled, stillProcessing } = counts;
 
   const level: LogLevel =
-    finalStatus === "PUBLISHED" ? "INFO" : failed > 0 ? "ERROR" : "WARN";
+    finalStatus === "PUBLISHED" || finalStatus === "PUBLISHING"
+      ? "INFO"
+      : failed > 0
+        ? "ERROR"
+        : "WARN";
 
   if (finalStatus === "PUBLISHED") {
     return { level, message: `All ${total} target(s) published successfully` };
+  }
+
+  if (finalStatus === "PUBLISHING") {
+    return {
+      level,
+      message: `${published}/${total} target(s) published — ${stillProcessing} still processing (finalizing shortly)`,
+    };
   }
 
   if (finalStatus === "CANCELLED") {

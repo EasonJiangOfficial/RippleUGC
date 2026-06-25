@@ -55,6 +55,9 @@ import type {
   SyncOptions,
   SyncResult,
 } from "./types";
+import { pfmRequest } from "./pfm-request";
+import { isRetryablePfmError, isPfm429 } from "./pfm-backoff";
+import { PfmPublishPendingError } from "./pfm-errors";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_BASE = "https://api.postforme.dev";
@@ -285,9 +288,11 @@ export type PostForMePublishStatus =
   | { status: "published"; platformPostId: string }
   | { status: "failed"; error: string };
 
-export class PfmPublishPendingError extends Error {
-  readonly name = "PfmPublishPendingError";
-}
+// PfmPublishPendingError now lives in ./pfm-errors (dependency-free) so the
+// publish classifier (lib/posts/publish-error.ts) can import it without pulling
+// in this whole provider module. Re-exported here (the imported binding above)
+// for existing importers (worker, retry-publish).
+export { PfmPublishPendingError };
 
 function buildExternalId(account: ConnectedAccount, options: PublishOptions): string {
   return options.idempotencyKey
@@ -462,10 +467,21 @@ export const postForMeProvider: PostingProvider = {
       platform_configurations,
     };
 
-    const res = await axios.post<PfmSocialPostResponse>(
-      `${getApiBase()}/v1/social-posts`,
-      body,
-      { headers: pfmHeaders(), timeout: REQUEST_TIMEOUT_MS },
+    // Create is NON-IDEMPOTENT: re-POSTing the same body makes a SECOND live
+    // post (external_id is not a server-side dedupe key). So we retry ONLY on a
+    // 429 — that means PFM rejected the request outright (rate limit), so no
+    // post was created and waiting Retry-After then retrying is safe. A
+    // 5xx/timeout is AMBIGUOUS (PFM may have created it then failed to respond):
+    // we deliberately do NOT auto-retry those here; the target fails and the
+    // manual-retry path adopts any orphaned post via findExistingPfmPostByExternalId.
+    const res = await pfmRequest(
+      () =>
+        axios.post<PfmSocialPostResponse>(
+          `${getApiBase()}/v1/social-posts`,
+          body,
+          { headers: pfmHeaders(), timeout: REQUEST_TIMEOUT_MS },
+        ),
+      { shouldRetry: isPfm429 },
     );
 
     const postId = res.data?.id;
@@ -759,7 +775,11 @@ export const postForMeProvider: PostingProvider = {
 export async function getPostForMePublishStatus(
   socialPostId: string,
 ): Promise<PostForMePublishStatus> {
-  const result = await fetchPostForMePublishResult(socialPostId);
+  // One-shot (cron recovery + retry adoption) — make it resilient to a
+  // transient 429/5xx so a rate-limit blip doesn't strand a stuck target.
+  const result = await pfmRequest(() =>
+    fetchPostForMePublishResult(socialPostId),
+  );
   if (!result) return { status: "pending" };
 
   if (result.success === false || result.error) {
@@ -772,6 +792,42 @@ export async function getPostForMePublishStatus(
   }
 
   return { status: "pending" };
+}
+
+/**
+ * Look up an existing PFM social post by the `external_id` we stamp on every
+ * publish (`post-target-<targetId>`). external_id is NOT a server-side
+ * idempotency key — re-POSTing the same one creates a SECOND live post (PFM
+ * OpenAPI documents no idempotency field; multiple posts may share an
+ * external_id). So a retry whose prior attempt's HTTP response was lost (the
+ * POST succeeded on PFM but we never recorded the providerPostId) MUST check
+ * here before re-posting, or it double-posts. Returns the most-recent matching
+ * social-post id, or null when none exists.
+ */
+export async function findExistingPfmPostByExternalId(
+  externalId: string,
+): Promise<string | null> {
+  const res = await pfmRequest(() =>
+    axios.get<{ data?: { id?: string; created_at?: string }[] }>(
+      `${getApiBase()}/v1/social-posts`,
+      {
+        headers: pfmHeaders(),
+        timeout: REQUEST_TIMEOUT_MS,
+        params: { external_id: externalId },
+      },
+    ),
+  );
+  const items = res.data?.data ?? [];
+  if (items.length === 0) return null;
+  // Most-recent first: prefer created_at, else the lexically-greatest id
+  // (PFM ids share a prefix and sort by creation time).
+  items.sort((a, b) => {
+    const at = a.created_at ?? "";
+    const bt = b.created_at ?? "";
+    if (at && bt && at !== bt) return bt.localeCompare(at);
+    return (b.id ?? "").localeCompare(a.id ?? "");
+  });
+  return items[0]?.id ?? null;
 }
 
 /**
@@ -822,7 +878,20 @@ async function pollPostForMePublish(socialPostId: string): Promise<string> {
   for (let attempt = 0; attempt < POLL_MAX_ATTEMPTS; attempt++) {
     await sleep(POLL_INTERVAL_MS);
 
-    const result = await fetchPostForMePublishResult(socialPostId);
+    let result: PfmSocialPostResult | null;
+    try {
+      result = await fetchPostForMePublishResult(socialPostId);
+    } catch (err) {
+      // A transient error WHILE POLLING (typically a 429 from the poll itself
+      // saturating the shared per-project key) must NOT fail an already-
+      // accepted post — the POST already succeeded, so the post lives on PFM.
+      // The 5s cadence IS the backoff: keep polling. If the whole window is
+      // saturated we fall through to PfmPublishPendingError below and the
+      // reconciliation cron settles it. Marking FAILED here is exactly the
+      // "posted to Instagram but shown FAILED" bug.
+      if (isRetryablePfmError(err)) continue;
+      throw err;
+    }
     if (!result) continue; // not yet recorded — keep polling
 
     if (result.success === false || result.error) {

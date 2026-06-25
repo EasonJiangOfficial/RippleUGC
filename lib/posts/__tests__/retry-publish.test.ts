@@ -35,8 +35,9 @@ vi.mock("@/lib/providers", () => ({
 }));
 
 const mockGetPostForMePublishStatus = vi.fn();
+const mockFindExistingPfmPost = vi.fn();
 vi.mock("@/lib/providers/post-for-me", async () => {
-  // Keep the real cap-detector + message; only stub the status lookup.
+  // Keep the real cap-detector + message; stub the network lookups.
   const actual = await vi.importActual<
     typeof import("@/lib/providers/post-for-me")
   >("@/lib/providers/post-for-me");
@@ -44,6 +45,8 @@ vi.mock("@/lib/providers/post-for-me", async () => {
     ...actual,
     getPostForMePublishStatus: (...a: unknown[]) =>
       mockGetPostForMePublishStatus(...a),
+    findExistingPfmPostByExternalId: (...a: unknown[]) =>
+      mockFindExistingPfmPost(...a),
   };
 });
 
@@ -123,6 +126,9 @@ function makeTarget(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Default: no orphaned PFM post exists for this target's external_id, so the
+  // dedup guard falls through to a normal (re)publish.
+  mockFindExistingPfmPost.mockResolvedValue(null);
   store.account = {
     id: "acc_1",
     platform: "TIKTOK",
@@ -172,15 +178,34 @@ describe("retryPublishTarget — result mapping", () => {
     expect(mockPublishForAccount).not.toHaveBeenCalled();
   });
 
-  it("409 when PFM is still processing the previous attempt", async () => {
+  it("409 when PFM is still processing — leaves the target PUBLISHING (not FAILED)", async () => {
     store.target = makeTarget({ providerPostId: "sp_pfm_pending" });
     mockGetPostForMePublishStatus.mockResolvedValue({ status: "pending" });
     const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
     expect(r).toMatchObject({ ok: false, status: 409 });
     if (!r.ok) expect(r.error).toMatch(/still processing/i);
     expect(mockPublishForAccount).not.toHaveBeenCalled();
-    // Re-armed FAILED so it stays retryable.
-    expect(store.target.status).toBe("FAILED");
+    // NOT re-armed FAILED: left PUBLISHING (the atomic claim moved it there) so
+    // the recovery cron settles it against PFM — a post that goes live must not
+    // be stranded showing FAILED.
+    expect(store.target.status).toBe("PUBLISHING");
+  });
+
+  it("adopts an orphaned PFM post (lost-response) by external_id instead of re-posting", async () => {
+    store.target = makeTarget({ providerPostId: null });
+    // A prior POST succeeded on PFM but its response was lost — we never
+    // recorded the id. The external_id lookup finds it; it is already published
+    // → ADOPT it, never re-post (which would duplicate the live video).
+    mockFindExistingPfmPost.mockResolvedValue("sp_orphan");
+    mockGetPostForMePublishStatus.mockResolvedValue({
+      status: "published",
+      platformPostId: "tt_orphan",
+    });
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+    expect(r).toEqual({ ok: true, platformPostId: "tt_orphan" });
+    expect(mockPublishForAccount).not.toHaveBeenCalled();
+    expect(store.target.providerPostId).toBe("sp_orphan");
+    expect(store.target.status).toBe("PUBLISHED");
   });
 
   it("429 + code TIKTOK_RATE_CAP on the active-creator cap error", async () => {

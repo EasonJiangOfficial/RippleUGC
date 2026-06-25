@@ -20,6 +20,19 @@ import {
   PfmPublishPendingError,
   isTikTokRateCapError,
 } from "@/lib/providers/post-for-me";
+import { shouldLeavePublishing } from "@/lib/posts/publish-error";
+
+/**
+ * Minimum spacing between consecutive Post for Me publish calls within one
+ * job. PFM's shared per-project key allows 5 req/sec; firing a post's 3 targets
+ * back-to-back (plus other concurrent jobs) is what tripped the 429 storm. A
+ * ~1.2s gap keeps a single job comfortably under the ceiling; combined with the
+ * lowered worker concurrency it removes the thundering herd. Env-overridable.
+ */
+const PUBLISH_TARGET_SPACING_MS = (() => {
+  const raw = Number(process.env.PUBLISH_TARGET_SPACING_MS);
+  return Number.isFinite(raw) && raw >= 0 ? raw : 1_200;
+})();
 import {
   getNextScheduleTime,
   parseCustomTimes,
@@ -731,6 +744,10 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
     // gate the auto-link match job below (`publishedCount >= 2`); the final post
     // status + summary are derived from a fresh DB groupBy, not local counters.
     let publishedCount = 0;
+    // Count of actual PFM publish attempts so far in THIS job — drives the
+    // inter-target spacing below (only delay BETWEEN real publishes, never
+    // before skipped/already-published targets).
+    let pfmPublishAttempts = 0;
 
     // 3. Publish to each target account
     for (let i = 0; i < post.targets.length; i++) {
@@ -879,6 +896,18 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
         continue;
       }
 
+      // Space consecutive PFM publish calls to stay under the 5 req/sec
+      // per-project key limit — the 3-targets-fired-back-to-back burst is what
+      // tripped the 429 storm. Only PFM targets draw on that shared key, so
+      // direct-provider publishes don't count toward (or consume) the spacing.
+      const isPfmTarget = account.provider === "POST_FOR_ME";
+      if (isPfmTarget) {
+        if (pfmPublishAttempts > 0 && PUBLISH_TARGET_SPACING_MS > 0) {
+          await new Promise((r) => setTimeout(r, PUBLISH_TARGET_SPACING_MS));
+        }
+        pfmPublishAttempts++;
+      }
+
       await log("INFO", `[${i + 1}/${post.targets.length}] Publishing to ${label}...`);
 
       let savedProviderPostId: string | undefined;
@@ -912,11 +941,15 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
           caption: finalCaption,
           idempotencyKey: target.id,
           onProviderPostCreated: async (providerPostId) => {
+            // Record the id LOCALLY first. PFM has now accepted the post, so
+            // even if the DB write below fails, the catch path must leave the
+            // target PUBLISHING (not FAILED) for the recovery cron / external_id
+            // adoption — never risk a duplicate by re-posting.
+            savedProviderPostId = providerPostId;
             await prisma.postTarget.update({
               where: { id: target.id },
               data: { providerPostId },
             });
-            savedProviderPostId = providerPostId;
           },
           // Instagram Trial Reels: thread the per-target trial flag through
           // to the provider. Unlike TikTok/YouTube there is NO legacy-row
@@ -1013,10 +1046,20 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
         publishedCount++;
         await log("INFO", `[${i + 1}/${post.targets.length}] Published to ${label} — post ID: ${platformPostId}`);
       } catch (err: unknown) {
-        if (err instanceof PfmPublishPendingError && savedProviderPostId) {
+        // Once PFM has accepted the POST (we hold a providerPostId), an
+        // AMBIGUOUS error — poll-window timeout OR a transient 429/5xx/network
+        // blip during polling — must NOT mark the target FAILED: that's the
+        // "live on platform but shown FAILED" bug, and a later manual retry
+        // could double-post. Leave it PUBLISHING; recoverStuckPublishingTargets()
+        // asks PFM the authoritative outcome and settles it.
+        if (shouldLeavePublishing(err, Boolean(savedProviderPostId))) {
           await log(
             "WARN",
-            `[publish] PFM still processing after poll window — leaving PUBLISHING for reconciliation cron | providerPostId=${savedProviderPostId}`,
+            `[publish] left PUBLISHING for reconciliation cron (PFM accepted the post; ${
+              err instanceof PfmPublishPendingError
+                ? "poll window elapsed"
+                : "transient error during poll"
+            }) | providerPostId=${savedProviderPostId}`,
           );
           continue;
         }
@@ -1083,20 +1126,30 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
     // PUBLISHING-stuck rows count as "not live" — they didn't confirm.
     const notLiveTargets = post.targets.length - publishedTargets;
 
-    const finalStatus: "PUBLISHED" | "PARTIALLY_PUBLISHED" | "FAILED" | "CANCELLED" =
+    const finalStatus:
+      | "PUBLISHED"
+      | "PARTIALLY_PUBLISHED"
+      | "PUBLISHING"
+      | "FAILED"
+      | "CANCELLED" =
       publishedTargets > 0
         ? notLiveTargets > 0
           ? "PARTIALLY_PUBLISHED"
           : "PUBLISHED"
-        : failedTargets > 0 || unresolvedTargets > 0
-          ? // No live targets, and at least one failed or stuck PUBLISHING —
-            // FAILED so the user is alerted to retry rather than the post
-            // silently looking done/cancelled.
-            "FAILED"
-          : cancelledTargets > 0
-            ? "CANCELLED"
-            : // Defensive fallback — no targets in any known bucket.
-              "FAILED";
+        : unresolvedTargets > 0
+          ? // No live targets YET, but one or more are still in-flight (left
+            // PUBLISHING by the poll-safety path, or SCHEDULED). Show PUBLISHING,
+            // NOT FAILED — recoverStuckPublishingTargets() settles them against
+            // PFM and recomputes. Critically this suppresses the premature
+            // failure email/notification on a post that is actually going live
+            // (the "posted but shown FAILED" complaint).
+            "PUBLISHING"
+          : failedTargets > 0
+            ? "FAILED"
+            : cancelledTargets > 0
+              ? "CANCELLED"
+              : // Defensive fallback — no targets in any known bucket.
+                "FAILED";
     await prisma.scheduledPost.update({
       where: { id: scheduledPostId },
       data: {
@@ -1140,7 +1193,9 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
     // entire published history on every publish.
     if (
       (finalStatus === "PUBLISHED" || finalStatus === "PARTIALLY_PUBLISHED") &&
-      publishedCount >= 2
+      // Gate on the FRESH DB count, not the per-run local `publishedCount` —
+      // recovery/adoption can make the DB truth differ from this run's tally.
+      publishedTargets >= 2
     ) {
       await linkFromScheduledPosts(post.userId, scheduledPostId).catch((e) =>
         console.error("[worker] Failed to auto-link published posts:", e)
@@ -1322,7 +1377,16 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
   // the job — the user saw "1/2 published" / "skipping to avoid duplicate" on
   // every slow post even though the post WAS live on the platform. The
   // recovery cron below also settles any target that still ends up stuck.
-  { connection: getRedisConnection(), concurrency: 5, stalledInterval: 10 * 60 * 1000, maxStalledCount: 2 }
+  // concurrency 2 (was 5): PFM's shared per-project key allows only 5 req/sec.
+  // 5 parallel jobs × 3 targets each was the thundering herd behind the 429
+  // storm. 2 jobs × spaced targets (PUBLISH_TARGET_SPACING_MS) + Retry-After
+  // backoff keeps us under the ceiling. Env-overridable for ops tuning.
+  {
+    connection: getRedisConnection(),
+    concurrency: Number(process.env.PUBLISH_WORKER_CONCURRENCY) || 2,
+    stalledInterval: 10 * 60 * 1000,
+    maxStalledCount: 2,
+  }
 );
 
 if (worker) {
