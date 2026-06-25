@@ -17,7 +17,7 @@
  *     existing slideout signature.
  */
 
-import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef, createContext, useContext } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   DndContext,
@@ -56,8 +56,17 @@ import {
   GripVertical,
   Clock,
   HardDriveDownload,
+  ArrowDownUp,
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
+import {
+  type PlannerSortMode,
+  PLANNER_SORT_MODES,
+  PLANNER_SORT_LABELS,
+  sortPostsForMode,
+  readPlannerSortMode,
+  writePlannerSortMode,
+} from "@/lib/planner/post-sort";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { FacebookIcon, InstagramIcon, TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
@@ -278,6 +287,16 @@ export function PostPlannerTable({
   const [posts, setPosts] = useState<ApiPost[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [query, setQuery] = useState("");
+  // Row sort mode. Init to the SSR-safe default and hydrate from localStorage on
+  // mount (so server + first client render match — no hydration mismatch).
+  const [sortMode, setSortMode] = useState<PlannerSortMode>("recent");
+  useEffect(() => {
+    setSortMode(readPlannerSortMode());
+  }, []);
+  const handleSortModeChange = useCallback((mode: PlannerSortMode) => {
+    setSortMode(mode);
+    writePlannerSortMode(mode);
+  }, []);
   const [pendingPhase, setPendingPhase] = useState<
     ReadonlyMap<string, CreativePhase>
   >(() => new Map());
@@ -543,9 +562,22 @@ export function PostPlannerTable({
     [filtered],
   );
 
+  // Apply the chosen sort WITHIN each (phase, brand) group. "custom" preserves
+  // the server / drag order untouched; the date modes re-order by scheduledAt.
+  const sorted: PhaseGroup[] = useMemo(() => {
+    if (sortMode === "custom") return filtered;
+    return filtered.map((phaseGroup) => ({
+      ...phaseGroup,
+      brandGroups: phaseGroup.brandGroups.map((brand) => ({
+        ...brand,
+        posts: sortPostsForMode(brand.posts, sortMode),
+      })),
+    }));
+  }, [filtered, sortMode]);
+
   const sections = useMemo(
-    () => buildSections(filtered, query),
-    [filtered, query],
+    () => buildSections(sorted, query),
+    [sorted, query],
   );
 
   /**
@@ -734,6 +766,11 @@ export function PostPlannerTable({
       coordinateGetter: sortableKeyboardCoordinates,
     }),
   );
+  // Drag-to-reorder is only meaningful in "custom" (manual) mode. While a date
+  // sort is active, hand DndContext an empty sensor set so no drag can start —
+  // dragging in a date-sorted list would have nowhere meaningful to land.
+  const noDragSensors = useSensors();
+  const activeSensors = sortMode === "custom" ? sensors : noDragSensors;
 
   /**
    * Build the (phase, campaignId) → ordered real-post-id list. Codex
@@ -1646,8 +1683,9 @@ export function PostPlannerTable({
   }
 
   return (
+    <PlannerDragEnabledContext.Provider value={sortMode === "custom"}>
     <DndContext
-      sensors={sensors}
+      sensors={activeSensors}
       collisionDetection={closestCenter}
       onDragStart={handleDragStart}
       onDragOver={handleDragOver}
@@ -1670,7 +1708,24 @@ export function PostPlannerTable({
             className="w-full pl-9 pr-3 py-2 rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-blue-600/40 transition-all"
           />
         </div>
-        <div className="text-xs text-themed-dim ml-auto">
+        <div className="flex items-center gap-1.5 ml-auto">
+          <ArrowDownUp className="w-4 h-4 text-themed-dim" aria-hidden />
+          <select
+            value={sortMode}
+            onChange={(e) =>
+              handleSortModeChange(e.target.value as PlannerSortMode)
+            }
+            aria-label="Sort posts"
+            className="rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-sm text-themed px-2.5 py-2 focus:outline-none focus:ring-2 focus:ring-blue-600/40 transition-all"
+          >
+            {PLANNER_SORT_MODES.map((m) => (
+              <option key={m} value={m}>
+                {PLANNER_SORT_LABELS[m]}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="text-xs text-themed-dim whitespace-nowrap">
           {totalVisiblePosts} posts
         </div>
       </div>
@@ -1771,6 +1826,7 @@ export function PostPlannerTable({
       />
     )}
     </DndContext>
+    </PlannerDragEnabledContext.Provider>
   );
 }
 
@@ -2175,12 +2231,18 @@ function SortableRow(props: RowProps) {
   // Placeholders aren't reorderable — render the plain Row directly so
   // dnd-kit doesn't attach listeners.
   if (props.isPlaceholder) {
-    return <Row {...props} dragAttrs={null} dragListeners={null} dragRef={null} isDragging={false} />;
+    return <Row {...props} dragAttrs={null} dragListeners={null} dragRef={null} isDragging={false} dragEnabled={false} />;
   }
   return <SortableRowInner {...props} />;
 }
 
+// True only in "Custom order" sort mode. When a date sort is active, rows must
+// not present as draggable (no grab cursor / grip / sortable ARIA), since the
+// empty sensor set already makes dragging a no-op. Provided at the DndContext.
+const PlannerDragEnabledContext = createContext(true);
+
 function SortableRowInner(props: RowProps) {
+  const dragEnabled = useContext(PlannerDragEnabledContext);
   const {
     attributes,
     listeners,
@@ -2188,7 +2250,7 @@ function SortableRowInner(props: RowProps) {
     transform,
     transition,
     isDragging,
-  } = useSortable({ id: props.post.id });
+  } = useSortable({ id: props.post.id, disabled: !dragEnabled });
 
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),
@@ -2207,6 +2269,7 @@ function SortableRowInner(props: RowProps) {
         dragListeners={(listeners as unknown as Record<string, unknown>) ?? null}
         dragRef={null}
         isDragging={isDragging}
+        dragEnabled={dragEnabled}
       />
     </div>
   );
@@ -2217,6 +2280,8 @@ interface RowRenderProps extends RowProps {
   readonly dragListeners: Record<string, unknown> | null;
   readonly dragRef: ((node: HTMLElement | null) => void) | null;
   readonly isDragging: boolean;
+  /** True only in Custom-order mode — gates the drag affordance (cursor/grip). */
+  readonly dragEnabled: boolean;
 }
 
 function Row({
@@ -2233,6 +2298,7 @@ function Row({
   dragAttrs,
   dragListeners,
   isDragging,
+  dragEnabled,
 }: RowRenderProps) {
   const phase: CreativePhase = coerceCreativePhase(post.creativePhase);
   const phasePill = PHASE_PILL_STYLES[phase];
@@ -2289,14 +2355,14 @@ function Row({
       className={`group relative grid grid-cols-[44px_minmax(0,3fr)_minmax(80px,1fr)_minmax(76px,90px)_minmax(72px,90px)_minmax(120px,180px)_minmax(120px,140px)_minmax(60px,80px)] gap-3 px-3 py-3 text-xs items-center rounded-xl transition-all ${
         isPlaceholder
           ? "border border-dashed border-themed/60 bg-transparent hover:bg-black/[0.02] dark:hover:bg-white/[0.04] opacity-70 hover:opacity-100 cursor-pointer"
-          : "border border-themed bg-white dark:bg-white/[0.04] hover:shadow-md hover:bg-black/[0.02] dark:hover:bg-white/[0.07] hover:border-themed cursor-grab active:cursor-grabbing"
+          : `border border-themed bg-white dark:bg-white/[0.04] hover:shadow-md hover:bg-black/[0.02] dark:hover:bg-white/[0.07] hover:border-themed ${dragEnabled ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`
       } ${isDragging ? "shadow-2xl" : ""}`}
       style={{ borderLeft: `3px ${isPlaceholder ? "dashed" : "solid"} ${brandColor}` }}
     >
       {/* Drag-handle visual cue. The actual drag listeners live on the
           row container (above) — this icon is a discoverability + keyboard
           affordance only. */}
-      {!isPlaceholder && (
+      {!isPlaceholder && dragEnabled && (
         <div
           aria-hidden="true"
           className="absolute -left-5 top-1/2 -translate-y-1/2 p-1 text-themed-dim opacity-0 group-hover:opacity-100 pointer-events-none"
