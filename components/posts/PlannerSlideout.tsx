@@ -84,6 +84,7 @@ import {
   buildContextKey,
   readPlannerDraftSync,
 } from "@/lib/hooks/usePlannerDraft";
+import { usePlannerServerDraft } from "@/lib/hooks/usePlannerServerDraft";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -512,6 +513,26 @@ export function PlannerSlideout({
   const [existingPost, setExistingPost] = useState<ExistingPost | null>(null);
   const [loadingPost, setLoadingPost] = useState(false);
 
+  // "Blank-draft mode": the slideout opened on a planner-pre-created draft row
+  // (a real ScheduledPost with no video + no targets), so we render the full
+  // create form. NOT keyed on description — so persisting a caption can't flip
+  // the row out of create-form mode. In this mode the create-form fields are
+  // autosaved to the row (see usePlannerServerDraft below) so closing without
+  // "Schedule" doesn't lose the caption / script / hashtags / campaign.
+  const isBlankDraftMode =
+    !!existingPostId &&
+    !!existingPost &&
+    !existingPost.video &&
+    (existingPost.targets?.length ?? 0) === 0;
+
+  const {
+    queueSave: queueServerDraft,
+    flush: flushServerDraft,
+    setBaseline: seedServerDraftBaseline,
+  } = usePlannerServerDraft(existingPostId ?? null, {
+    enabled: isBlankDraftMode,
+  });
+
   // ─── Reference video (paste-a-link) ────────────────────────────────────────
   // Attaching a reference from a pasted URL is only available on a saved
   // post (it needs a post id), so this lives in the existing-post view. We
@@ -870,6 +891,32 @@ export function PlannerSlideout({
         })
         .then((data: ExistingPost) => {
           setExistingPost(data);
+          // Blank-draft hydration: a video-less, target-less draft renders the
+          // create form. Rehydrate any previously-autosaved fields so reopening
+          // shows them, and SEED the server-draft baseline (synchronously, in
+          // this same load batch) so the hydration can't trigger a redundant
+          // PATCH or accidentally detach the campaign on the first render.
+          const blankDraft =
+            !data.video && (data.targets?.length ?? 0) === 0;
+          if (blankDraft) {
+            // Functional updates: only fill a field the user hasn't started
+            // editing in this session (don't clobber active typing).
+            if (data.description)
+              setDescription((cur) => (cur ? cur : data.description ?? ""));
+            if (data.script)
+              setScript((cur) => (cur ? cur : data.script ?? ""));
+            if (data.hashtags) setHashtags(data.hashtags);
+            if (data.campaign?.id)
+              setSelectedCampaignId((cur) =>
+                cur ? cur : data.campaign?.id ?? "",
+              );
+            seedServerDraftBaseline({
+              description: data.description ?? "",
+              script: data.script ?? null,
+              hashtags: data.hashtags ?? null,
+              campaignId: data.campaign?.id ?? null,
+            });
+          }
         })
         .catch((err) => {
           console.error(err);
@@ -937,6 +984,32 @@ export function PlannerSlideout({
     youtubeSettingsByAccount,
     instagramSettingsByAccount,
     persistDraftFields,
+  ]);
+
+  // ─── Server autosave for the blank-draft create form ──────────────────────
+  // The localStorage net above is hard-disabled once existingPostId is set, so
+  // a planner-pre-created draft's create-form fields would otherwise be lost on
+  // close. Persist the safe fields to the draft ROW via PATCH /api/posts/[id]
+  // (the reference video already PATCHes on pick; this covers caption / script
+  // / hashtags / campaign). queueServerDraft diffs against the hydrated baseline
+  // so no PATCH fires until the user actually changes something. scheduledAt
+  // (past-date 400) and accounts (need targets + compliance) are intentionally
+  // excluded — they persist on the explicit "Schedule" submit.
+  useEffect(() => {
+    if (!isBlankDraftMode) return;
+    queueServerDraft({
+      description,
+      script: script.trim() ? script.trim() : null,
+      hashtags: hashtags.trim() ? hashtags.trim() : null,
+      campaignId: selectedCampaignId || null,
+    });
+  }, [
+    isBlankDraftMode,
+    description,
+    script,
+    hashtags,
+    selectedCampaignId,
+    queueServerDraft,
   ]);
 
   // ─── Real-time updates via SSE ─────────────────────────────────────────────
@@ -1523,14 +1596,11 @@ export function PlannerSlideout({
       // create form (see the SlideoutPanel branch below) and on submit
       // we PATCH that draft row instead of POSTing a new one, otherwise
       // we'd end up with two rows for one user action.
-      const blankDraftId =
-        existingPostId &&
-        existingPost &&
-        !existingPost.video &&
-        (existingPost.targets?.length ?? 0) === 0 &&
-        !existingPost.description
-          ? existingPostId
-          : null;
+      // NOT keyed on description: the create form now autosaves the caption to
+      // the draft row, so a saved caption must NOT flip this to a POST (which
+      // would create a duplicate row). isBlankDraftMode is the single source of
+      // truth for "this is the pre-created draft row → PATCH it".
+      const blankDraftId = isBlankDraftMode ? existingPostId : null;
 
       const postRes = await fetch(
         blankDraftId ? `/api/posts/${blankDraftId}` : "/api/posts",
@@ -3477,9 +3547,13 @@ export function PlannerSlideout({
   // ─── Close handler (flush any pending debounced write) ─────────────────────
 
   const handleClose = () => {
-    if (!existingPostId) {
-      // Force the debounce timer to flush so the very last keystroke is
-      // persisted before the slideout tears down.
+    if (isBlankDraftMode) {
+      // Flush the pending server autosave so the very last keystroke (caption /
+      // script / hashtags / campaign) lands on the draft row before teardown —
+      // otherwise the planner refetches the row and shows stale (empty) fields.
+      flushServerDraft();
+    } else if (!existingPostId) {
+      // Pure-new (no row yet): flush the localStorage debounce.
       flushDraft();
     }
     onClose();
@@ -3506,12 +3580,7 @@ export function PlannerSlideout({
       {(() => {
         if (!existingPostId) return renderCreateForm();
         if (loadingPost) return renderExistingPost();
-        const isBlankDraft =
-          !!existingPost &&
-          !existingPost.video &&
-          (existingPost.targets?.length ?? 0) === 0 &&
-          !existingPost.description;
-        return isBlankDraft ? renderCreateForm() : renderExistingPost();
+        return isBlankDraftMode ? renderCreateForm() : renderExistingPost();
       })()}
     </SlideoutPanel>
   );
