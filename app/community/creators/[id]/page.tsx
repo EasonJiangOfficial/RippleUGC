@@ -48,6 +48,7 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { MemberRoadmapProgressCard } from "@/components/community/MemberRoadmapProgressCard";
 import { CreatorTodoEditor } from "@/components/community/CreatorTodoEditor";
+import { CreatorInfoCard } from "@/components/community/CreatorInfoCard";
 import { ViewProfileButton } from "@/components/marketplace/ViewProfileButton";
 import { getPlatformProfileUrl } from "@/lib/platform-display";
 import { useToast } from "@/lib/toast-context";
@@ -378,6 +379,9 @@ export default function CommunityCreatorDetailPage({
 
       {/* Personal to-dos the leader assigns to THIS member (always shown). */}
       <CreatorTodoEditor memberId={creatorId} />
+
+      {/* Leader-entered personal info (phone, weekly meeting, portfolio link). */}
+      <CreatorInfoCard memberId={creatorId} />
 
       {/* Brands & campaigns this member is in (cross-brand context). */}
       {(creator.brands.length > 0 || creator.campaigns.length > 0) && (
