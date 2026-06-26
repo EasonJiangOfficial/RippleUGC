@@ -50,6 +50,8 @@ import {
   Check,
   Eye,
   Heart,
+  Plus,
+  Loader2,
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import {
@@ -75,12 +77,21 @@ import {
   snapshotFromCard,
   viewOnLabel,
   formatReferenceMetric,
+  decodeSnapshot,
   type InspirationVideoPage,
   type ReferenceVideoCard,
   type ReferenceVideoSnapshot,
   type ReferenceVideoTabFilter,
   type ReferenceVideoType,
 } from "@/lib/planner/reference-video";
+import {
+  normaliseCampaignVideos,
+  isCampaignSourceScraping,
+  buildCampaignAttachBody,
+  type CampaignVideoCard,
+  type CampaignInspirationSourceWire,
+  type CampaignInspirationPlatform,
+} from "@/lib/inspiration/campaign-videos";
 
 // ─── Props ──────────────────────────────────────────────────────────────────
 
@@ -101,7 +112,22 @@ export interface InspirationPickerPanelProps {
    * attached reference (codex-review-pass-3-2).
    */
   readonly onPendingChange?: (postId: string, pending: boolean) => void;
+  /**
+   * The post's campaign id. When set, a "This campaign" tab is shown FIRST —
+   * it browses the campaign's own scraped inspiration videos and lets the user
+   * attach one as a reference (via the from-url route) OR use its transcript.
+   * Null/undefined ⇒ no campaign tab (zero change for campaign-less posts).
+   */
+  readonly campaignId?: string | null;
+  /**
+   * Called when the user picks "Use transcript" on an inspiration video. The
+   * planner slideout uses it to fill the Script field. Omit to hide the action.
+   */
+  readonly onUseTranscript?: (transcript: string, videoId: string) => void;
 }
+
+/** Catalogue tabs PLUS the campaign-only "campaign" tab. */
+type PickerTab = ReferenceVideoTabFilter | "campaign";
 
 const TABS: ReadonlyArray<{ id: ReferenceVideoTabFilter; label: string }> = [
   { id: "all", label: "All" },
@@ -111,6 +137,9 @@ const TABS: ReadonlyArray<{ id: ReferenceVideoTabFilter; label: string }> = [
 
 const PAGE_SIZE = 24;
 const COLUMN_COUNT = 2;
+/** How many campaign videos to show before "Show more" (the endpoint returns
+ *  ALL of them in one response, so we page locally). */
+const CAMPAIGN_PAGE_SIZE = 12;
 
 // ─── Component ──────────────────────────────────────────────────────────────
 
@@ -120,11 +149,24 @@ export function InspirationPickerPanel({
   onClose,
   onPicked,
   onPendingChange,
+  campaignId,
+  onUseTranscript,
 }: InspirationPickerPanelProps) {
   const toast = useToast();
 
-  // Tab + search.
-  const [tab, setTab] = useState<ReferenceVideoTabFilter>("all");
+  const hasCampaignTab = Boolean(campaignId);
+  // Full tab set — "This campaign" first when a campaign is in scope.
+  const tabs: ReadonlyArray<{ id: PickerTab; label: string }> = useMemo(
+    () =>
+      hasCampaignTab
+        ? [{ id: "campaign", label: "This campaign" }, ...TABS]
+        : TABS,
+    [hasCampaignTab],
+  );
+
+  // Tab + search. Default to the campaign tab when present (that's the post's
+  // own inspiration — the most relevant starting point).
+  const [tab, setTab] = useState<PickerTab>(hasCampaignTab ? "campaign" : "all");
   const [query, setQuery] = useState("");
 
   // Listing state — accumulated across pages.
@@ -158,6 +200,216 @@ export function InspirationPickerPanel({
   const fetchSeq = useRef(0);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const observerRef = useRef<IntersectionObserver | null>(null);
+
+  // ─── Campaign inspiration tab state ──────────────────────────────────────
+  const [campaignSources, setCampaignSources] = useState<
+    readonly CampaignInspirationSourceWire[]
+  >([]);
+  const [campaignLoading, setCampaignLoading] = useState(false);
+  const [campaignError, setCampaignError] = useState<string | null>(null);
+  const [campaignVisible, setCampaignVisible] = useState(CAMPAIGN_PAGE_SIZE);
+  const [previewCampaignCard, setPreviewCampaignCard] =
+    useState<CampaignVideoCard | null>(null);
+  // Add-source form (mirrors InspirationSection).
+  const [newUsername, setNewUsername] = useState("");
+  const [newPlatform, setNewPlatform] =
+    useState<CampaignInspirationPlatform>("INSTAGRAM");
+  const [addingSource, setAddingSource] = useState(false);
+  const [addSourceError, setAddSourceError] = useState<string | null>(null);
+  const campaignFetchSeq = useRef(0);
+
+  const campaignCards = useMemo(
+    () => normaliseCampaignVideos(campaignSources),
+    [campaignSources],
+  );
+  const anyScraping = useMemo(
+    () => campaignSources.some((s) => isCampaignSourceScraping(s)),
+    [campaignSources],
+  );
+
+  // Fetch ALL campaign inspiration (the endpoint returns every source's videos
+  // in one response — no cursor). `showSpinner=false` for background polls.
+  const fetchCampaign = useCallback(
+    async (showSpinner: boolean) => {
+      if (!campaignId) return;
+      const mySeq = ++campaignFetchSeq.current;
+      if (showSpinner) setCampaignLoading(true);
+      setCampaignError(null);
+      try {
+        const res = await fetch(`/api/campaigns/${campaignId}/inspiration`);
+        if (mySeq !== campaignFetchSeq.current) return; // stale
+        if (!res.ok) {
+          let msg = "Failed to load campaign inspiration.";
+          try {
+            const eb = (await res.json()) as { error?: string };
+            if (eb?.error) msg = eb.error;
+          } catch {
+            /* ignore */
+          }
+          setCampaignError(msg);
+          return;
+        }
+        const body = (await res.json()) as {
+          sources?: readonly CampaignInspirationSourceWire[];
+        };
+        if (mySeq !== campaignFetchSeq.current) return; // stale
+        setCampaignSources(body.sources ?? []);
+      } catch (err) {
+        if (mySeq !== campaignFetchSeq.current) return;
+        setCampaignError(
+          err instanceof Error
+            ? err.message
+            : "Network error loading inspiration.",
+        );
+      } finally {
+        if (mySeq === campaignFetchSeq.current && showSpinner) {
+          setCampaignLoading(false);
+        }
+      }
+    },
+    [campaignId],
+  );
+
+  // Poll every 4s while any source is still scraping (mirrors InspirationSection).
+  useEffect(() => {
+    if (!open || tab !== "campaign" || !anyScraping) return;
+    const interval = setInterval(() => {
+      void fetchCampaign(false);
+    }, 4000);
+    return () => clearInterval(interval);
+  }, [open, tab, anyScraping, fetchCampaign]);
+
+  // Add an inspiration source (competitor account) to this campaign.
+  const handleAddSource = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      const username = newUsername.trim();
+      if (!username || !campaignId) return;
+      setAddingSource(true);
+      setAddSourceError(null);
+      try {
+        const res = await fetch(`/api/campaigns/${campaignId}/inspiration`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username, platform: newPlatform }),
+        });
+        const data = (await res.json().catch(() => null)) as {
+          error?: string;
+        } | null;
+        if (!res.ok) {
+          setAddSourceError(
+            data && typeof data.error === "string"
+              ? data.error
+              : "Failed to add source.",
+          );
+          return;
+        }
+        setNewUsername("");
+        // Refresh — the new source is still scraping, so the poll kicks in.
+        await fetchCampaign(false);
+      } catch {
+        setAddSourceError("Network error.");
+      } finally {
+        setAddingSource(false);
+      }
+    },
+    [newUsername, newPlatform, campaignId, fetchCampaign],
+  );
+
+  // Attach a campaign inspiration video as a reference — POST its postUrl to
+  // the existing from-url route (no new enum). Reuses the SAME lock + pending
+  // signal as the catalogue attach so rapid clicks can't double-POST.
+  const handleAttachCampaign = useCallback(
+    async (card: CampaignVideoCard) => {
+      const body = buildCampaignAttachBody(card);
+      if (!body) return; // no postUrl → not attachable
+      if (submittingKeyRef.current) return;
+      submittingKeyRef.current = card.id;
+      setSubmittingKey(card.id);
+      const mySeq = ++submitSeq.current;
+      onPendingChange?.(postId, true);
+      try {
+        const res = await fetch(
+          `/api/posts/${postId}/reference-video/from-url`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          },
+        );
+        if (mySeq !== submitSeq.current) return; // superseded
+        if (!res.ok) {
+          if (res.status === 403) {
+            toast.error(
+              "Reference videos are a Pro feature. Upgrade to enable.",
+            );
+          } else if (res.status === 429) {
+            toast.error("Too many attaches — wait a moment and try again.");
+          } else if (res.status === 400) {
+            toast.error("That link can't be attached as a reference.");
+          } else {
+            let msg = "Failed to attach reference video.";
+            try {
+              const eb = (await res.json()) as { error?: string };
+              if (eb?.error) msg = eb.error;
+            } catch {
+              /* ignore */
+            }
+            toast.error(msg);
+          }
+          return;
+        }
+        const data = (await res.json()) as {
+          referenceVideoType?: ReferenceVideoType | null;
+          referenceVideoId?: string | null;
+          referenceVideoSnapshot?: unknown;
+        };
+        if (!data.referenceVideoType || !data.referenceVideoId) {
+          toast.error("Attach failed — please try again.");
+          return;
+        }
+        const snapshot: ReferenceVideoSnapshot =
+          decodeSnapshot(data.referenceVideoSnapshot) ?? {
+            title: card.caption,
+            thumbnailUrl: card.thumbnailUrl,
+            videoUrl: card.postUrl,
+            postUrl: card.postUrl,
+            platform: card.platform,
+            createdAt: new Date().toISOString(),
+          };
+        onPicked({
+          type: data.referenceVideoType,
+          referenceVideoId: data.referenceVideoId,
+          snapshot,
+        });
+      } catch (err) {
+        if (mySeq !== submitSeq.current) return;
+        toast.error(
+          err instanceof Error
+            ? err.message
+            : "Network error attaching reference.",
+        );
+      } finally {
+        if (mySeq === submitSeq.current) {
+          submittingKeyRef.current = null;
+          setSubmittingKey(null);
+        }
+        onPendingChange?.(postId, false);
+      }
+    },
+    [postId, toast, onPicked, onPendingChange],
+  );
+
+  // Use a campaign video's transcript (fills the planner Script field).
+  const handleUseCampaignTranscript = useCallback(
+    (card: CampaignVideoCard) => {
+      if (card.transcript && onUseTranscript) {
+        onUseTranscript(card.transcript, card.id);
+        onClose();
+      }
+    },
+    [onUseTranscript, onClose],
+  );
 
   // ─── Fetch one page ─────────────────────────────────────────────────────
 
@@ -219,13 +471,22 @@ export function InspirationPickerPanel({
 
   useEffect(() => {
     if (!open) return;
+    // Reset BOTH previews on every (re)open / tab switch so a stale preview
+    // from another tab never lingers.
+    setPreviewCard(null);
+    setPreviewCampaignCard(null);
+    if (tab === "campaign") {
+      setCampaignVisible(CAMPAIGN_PAGE_SIZE);
+      void fetchCampaign(true);
+      return;
+    }
     setItems([]);
     setCursor(null);
     setHasMore(true);
     setFocusIndex(0);
-    setPreviewCard(null);
+    // `tab` is narrowed to a catalogue filter here (campaign returned above).
     fetchPage(tab, null, true);
-  }, [open, tab, fetchPage]);
+  }, [open, tab, fetchPage, fetchCampaign]);
 
   // ─── Infinite scroll via IntersectionObserver ────────────────────────────
 
@@ -245,6 +506,10 @@ export function InspirationPickerPanel({
           const entry = entries[0];
           if (!entry?.isIntersecting) return;
           if (loading || !hasMore || loadError) return;
+          // The campaign tab has no keyset pagination (and isn't rendered here),
+          // so never drive the catalogue fetch from it. Also narrows `tab` to a
+          // catalogue filter for fetchPage.
+          if (tab === "campaign") return;
           fetchPage(tab, cursor, false);
         },
         { rootMargin: "200px" },
@@ -441,7 +706,11 @@ export function InspirationPickerPanel({
     <SlideoutPanel
       open={open}
       onClose={onClose}
-      title={previewCard ? "Preview video" : "Pick a reference video"}
+      title={
+        previewCard || previewCampaignCard
+          ? "Preview video"
+          : "Inspiration & references"
+      }
       width="max-w-xl"
       // This panel opens ON TOP of the Post Planner slideout. Without the
       // elevated layer it shares the base z-index and renders BEHIND the
@@ -455,6 +724,17 @@ export function InspirationPickerPanel({
           onBack={() => setPreviewCard(null)}
           onAttach={() => handlePick(previewCard)}
         />
+      ) : previewCampaignCard ? (
+        <CampaignPreview
+          card={previewCampaignCard}
+          attaching={submittingKey === previewCampaignCard.id}
+          canUseTranscript={Boolean(onUseTranscript)}
+          onBack={() => setPreviewCampaignCard(null)}
+          onAttach={() => handleAttachCampaign(previewCampaignCard)}
+          onUseTranscript={() =>
+            handleUseCampaignTranscript(previewCampaignCard)
+          }
+        />
       ) : (
       <div className="space-y-4">
         {/* Tabs */}
@@ -463,7 +743,7 @@ export function InspirationPickerPanel({
           aria-label="Source filter"
           className="inline-flex items-center gap-1 p-1 surface-secondary rounded-lg w-fit"
         >
-          {TABS.map((t) => {
+          {tabs.map((t) => {
             const active = tab === t.id;
             return (
               <button
@@ -484,6 +764,29 @@ export function InspirationPickerPanel({
           })}
         </div>
 
+        {tab === "campaign" ? (
+          <CampaignTabContent
+            cards={campaignCards}
+            loading={campaignLoading}
+            error={campaignError}
+            visible={campaignVisible}
+            scraping={anyScraping}
+            submittingKey={submittingKey}
+            onShowMore={() =>
+              setCampaignVisible((v) => v + CAMPAIGN_PAGE_SIZE)
+            }
+            onRetry={() => void fetchCampaign(true)}
+            onPreview={(c) => setPreviewCampaignCard(c)}
+            username={newUsername}
+            onUsernameChange={setNewUsername}
+            platform={newPlatform}
+            onPlatformChange={setNewPlatform}
+            adding={addingSource}
+            addError={addSourceError}
+            onAddSource={handleAddSource}
+          />
+        ) : (
+          <>
         {/* Search */}
         <div className="relative">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-themed-dim" />
@@ -563,6 +866,8 @@ export function InspirationPickerPanel({
               )}
               <button
                 type="button"
+                // Inside the catalogue branch `tab` is already narrowed to a
+                // catalogue filter (the campaign tab renders a different block).
                 onClick={() => fetchPage(tab, null, true)}
                 className="ml-2 mt-2 text-xs font-medium underline"
               >
@@ -589,6 +894,8 @@ export function InspirationPickerPanel({
             </div>
           )}
         </div>
+          </>
+        )}
       </div>
       )}
     </SlideoutPanel>
@@ -874,6 +1181,392 @@ function PickerPreview({ card, attaching, onBack, onAttach }: PickerPreviewProps
       {transcriptError && (
         <div className="rounded-lg border border-red-500/40 bg-red-500/5 p-3 text-xs text-red-700 dark:text-red-300">
           {transcriptError}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── Campaign tab ─────────────────────────────────────────────────────────────
+//
+// Browses the campaign's OWN scraped inspiration videos (a different source than
+// the catalogue) + an add-source form. Each video → preview → attach as a
+// reference (via from-url) OR use its transcript.
+
+interface CampaignTabContentProps {
+  readonly cards: readonly CampaignVideoCard[];
+  readonly loading: boolean;
+  readonly error: string | null;
+  readonly visible: number;
+  readonly scraping: boolean;
+  readonly submittingKey: string | null;
+  readonly onShowMore: () => void;
+  readonly onRetry: () => void;
+  readonly onPreview: (card: CampaignVideoCard) => void;
+  readonly username: string;
+  readonly onUsernameChange: (v: string) => void;
+  readonly platform: CampaignInspirationPlatform;
+  readonly onPlatformChange: (p: CampaignInspirationPlatform) => void;
+  readonly adding: boolean;
+  readonly addError: string | null;
+  readonly onAddSource: (e: React.FormEvent) => void;
+}
+
+function CampaignTabContent({
+  cards,
+  loading,
+  error,
+  visible,
+  scraping,
+  submittingKey,
+  onShowMore,
+  onRetry,
+  onPreview,
+  username,
+  onUsernameChange,
+  platform,
+  onPlatformChange,
+  adding,
+  addError,
+  onAddSource,
+}: CampaignTabContentProps) {
+  const shown = cards.slice(0, visible);
+  return (
+    <div className="space-y-4">
+      {/* Add an inspiration source */}
+      <form onSubmit={onAddSource} className="space-y-2">
+        <p className="text-[11px] text-themed-dim">
+          Add a creator to pull their recent videos — then attach one as a
+          reference or use its transcript.
+        </p>
+        <div className="flex items-center gap-2">
+          <div className="inline-flex rounded-lg surface-secondary p-0.5 shrink-0">
+            {(["INSTAGRAM", "TIKTOK"] as const).map((p) => (
+              <button
+                key={p}
+                type="button"
+                onClick={() => onPlatformChange(p)}
+                aria-pressed={platform === p}
+                className={`px-2 py-1 rounded-md text-xs font-medium inline-flex items-center gap-1 transition-colors ${
+                  platform === p
+                    ? "bg-[var(--surface)] text-themed shadow-sm"
+                    : "text-themed-dim hover:text-themed-muted"
+                }`}
+              >
+                {p === "INSTAGRAM" ? (
+                  <InstagramIcon className="w-3.5 h-3.5" />
+                ) : (
+                  <TikTokIcon className="w-3.5 h-3.5" />
+                )}
+                {p === "INSTAGRAM" ? "IG" : "TikTok"}
+              </button>
+            ))}
+          </div>
+          <input
+            type="text"
+            value={username}
+            onChange={(e) => onUsernameChange(e.target.value)}
+            placeholder="@username"
+            aria-label="Inspiration creator username"
+            className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-blue-600/40"
+          />
+          <Button
+            type="submit"
+            variant="secondary"
+            disabled={adding || !username.trim()}
+          >
+            {adding ? (
+              <Spinner size="sm" />
+            ) : (
+              <span className="inline-flex items-center gap-1">
+                <Plus className="w-4 h-4" />
+                Add
+              </span>
+            )}
+          </Button>
+        </div>
+        {addError && (
+          <p className="text-[11px] text-red-600 dark:text-red-400">{addError}</p>
+        )}
+      </form>
+
+      {/* Scrape-in-progress hint */}
+      {scraping && (
+        <div className="flex items-center gap-2 text-xs text-themed-dim">
+          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          Fetching the latest videos…
+        </div>
+      )}
+
+      {/* Error */}
+      {error && (
+        <div className="rounded-lg border border-red-500/40 bg-red-500/5 p-3 text-sm text-red-700 dark:text-red-300 flex items-start gap-2">
+          <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
+          <div className="flex-1">
+            {error}
+            <button
+              type="button"
+              onClick={onRetry}
+              className="ml-2 text-xs font-medium underline"
+            >
+              Retry
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Grid */}
+      {shown.length > 0 && (
+        <div
+          role="list"
+          aria-label="Campaign inspiration videos"
+          className="grid grid-cols-2 gap-3"
+        >
+          {shown.map((card) => (
+            <div key={card.id} role="listitem">
+              <CampaignCard
+                card={card}
+                submitting={submittingKey === card.id}
+                onClick={() => onPreview(card)}
+              />
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Show more (local paging — endpoint returns all at once) */}
+      {cards.length > visible && (
+        <div className="flex justify-center">
+          <Button type="button" variant="secondary" onClick={onShowMore}>
+            Show more
+          </Button>
+        </div>
+      )}
+
+      {/* Loading */}
+      {loading && shown.length === 0 && (
+        <div className="py-6 flex justify-center">
+          <Spinner size="sm" />
+        </div>
+      )}
+
+      {/* Empty */}
+      {!loading && !scraping && !error && cards.length === 0 && (
+        <div className="text-center text-sm text-themed-dim py-6">
+          No inspiration videos yet. Add a creator above to browse their recent
+          posts.
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface CampaignCardProps {
+  readonly card: CampaignVideoCard;
+  readonly submitting: boolean;
+  readonly onClick: () => void;
+}
+
+function CampaignCard({ card, submitting, onClick }: CampaignCardProps) {
+  const date = useMemo(() => {
+    try {
+      return format(parseISO(card.postedAt), "MMM d, yyyy");
+    } catch {
+      return "";
+    }
+  }, [card.postedAt]);
+  const views = formatReferenceMetric(card.viewCount);
+  const likes = formatReferenceMetric(card.likeCount);
+  return (
+    <button
+      type="button"
+      aria-label={`Preview ${card.caption?.trim() || "untitled"}`}
+      onClick={onClick}
+      disabled={submitting}
+      className={`group flex flex-col text-left w-full rounded-lg border border-themed overflow-hidden surface-card hover:border-blue-600/40 transition-colors ${
+        submitting ? "opacity-60 cursor-wait" : ""
+      }`}
+    >
+      <div className="aspect-[9/16] bg-black/10 dark:bg-white/5 relative overflow-hidden">
+        {card.thumbnailUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={card.thumbnailUrl}
+            alt=""
+            className="w-full h-full object-cover"
+            loading="lazy"
+          />
+        ) : (
+          <div className="absolute inset-0 flex items-center justify-center text-themed-dim text-[10px]">
+            no preview
+          </div>
+        )}
+        <div className="absolute top-1 left-1 px-1 py-0.5 rounded bg-black/60 backdrop-blur-sm">
+          <PlatformGlyph platform={card.platform} />
+        </div>
+        {views && (
+          <div className="absolute bottom-1 left-1 flex items-center gap-1 rounded bg-black/65 px-1.5 py-0.5 text-[10px] font-medium text-white backdrop-blur-sm">
+            <Eye className="h-2.5 w-2.5" aria-hidden />
+            <span>{views}</span>
+            {likes && (
+              <>
+                <Heart className="ml-0.5 h-2.5 w-2.5" aria-hidden />
+                <span>{likes}</span>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+      <div className="p-2 space-y-0.5">
+        <div className="text-[11px] font-medium text-themed truncate">
+          {card.caption?.trim() || "Untitled"}
+        </div>
+        <div className="text-[10px] text-themed-dim flex items-center gap-1 truncate">
+          <span className="truncate">@{card.sourceUsername}</span>
+          {date && (
+            <>
+              <span>·</span>
+              <span className="shrink-0">{date}</span>
+            </>
+          )}
+        </div>
+      </div>
+    </button>
+  );
+}
+
+// ─── Campaign preview ─────────────────────────────────────────────────────────
+
+interface CampaignPreviewProps {
+  readonly card: CampaignVideoCard;
+  readonly attaching: boolean;
+  readonly canUseTranscript: boolean;
+  readonly onBack: () => void;
+  readonly onAttach: () => void | Promise<void>;
+  readonly onUseTranscript: () => void;
+}
+
+function CampaignPreview({
+  card,
+  attaching,
+  canUseTranscript,
+  onBack,
+  onAttach,
+  onUseTranscript,
+}: CampaignPreviewProps) {
+  const snapshot: ReferenceVideoSnapshot = useMemo(
+    () => ({
+      title: card.caption,
+      thumbnailUrl: card.thumbnailUrl,
+      videoUrl: card.postUrl,
+      postUrl: card.postUrl,
+      platform: card.platform,
+      createdAt: card.postedAt,
+    }),
+    [card],
+  );
+  const effectiveUrl = snapshot.videoUrl ?? snapshot.postUrl;
+  const embed = useMemo(
+    () => deriveEmbed({ platform: snapshot.platform, videoUrl: effectiveUrl }),
+    [snapshot.platform, effectiveUrl],
+  );
+  const externalHref = safeExternalHref(effectiveUrl);
+  const views = formatReferenceMetric(card.viewCount);
+  const likes = formatReferenceMetric(card.likeCount);
+
+  return (
+    <div className="space-y-4">
+      <button
+        type="button"
+        onClick={onBack}
+        className="inline-flex items-center gap-1 text-xs font-medium text-themed-dim hover:text-themed"
+      >
+        <ArrowLeft className="w-3.5 h-3.5" />
+        Back to list
+      </button>
+
+      {/* Playback */}
+      <div className="rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[50vh]">
+        <EmbedFrame embed={embed} snapshot={snapshot} externalUrl={effectiveUrl} />
+      </div>
+
+      {/* Title + platform + metrics + open-original */}
+      <div className="space-y-1">
+        <div className="text-sm font-medium text-themed">
+          {snapshot.title?.trim() || "Untitled"}
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-xs text-themed-dim">
+          <span className="uppercase tracking-wider">
+            {snapshot.platform ?? "-"}
+          </span>
+          {views && (
+            <span className="inline-flex items-center gap-1">
+              <Eye className="w-3 h-3" />
+              {views}
+            </span>
+          )}
+          {likes && (
+            <span className="inline-flex items-center gap-1">
+              <Heart className="w-3 h-3" />
+              {likes}
+            </span>
+          )}
+          {externalHref && (
+            <a
+              href={externalHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 underline"
+            >
+              {viewOnLabel(snapshot.platform)}
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          )}
+        </div>
+      </div>
+
+      {/* Actions — attach OR use transcript */}
+      <div className="flex flex-wrap items-center gap-2">
+        {card.canAttach && (
+          <Button
+            type="button"
+            variant="primary"
+            onClick={() => void onAttach()}
+            disabled={attaching}
+          >
+            {attaching ? (
+              <span className="inline-flex items-center gap-2">
+                <Spinner size="sm" />
+                Attaching…
+              </span>
+            ) : (
+              "Attach as reference"
+            )}
+          </Button>
+        )}
+        {canUseTranscript && card.transcript && (
+          <Button type="button" variant="secondary" onClick={onUseTranscript}>
+            <span className="inline-flex items-center gap-2">
+              <FileText className="w-4 h-4" />
+              Use transcript
+            </span>
+          </Button>
+        )}
+      </div>
+
+      {!card.canAttach && (
+        <p className="text-[11px] text-themed-dim">
+          This video has no shareable link, so it can&apos;t be attached as a
+          reference{card.transcript ? " — but you can use its transcript." : "."}
+        </p>
+      )}
+
+      {/* Transcript */}
+      {card.transcript && (
+        <div className="rounded-lg border border-themed bg-black/5 dark:bg-white/5 p-3 max-h-48 overflow-y-auto">
+          <pre className="text-xs text-themed-muted whitespace-pre-wrap font-sans">
+            {card.transcript}
+          </pre>
         </div>
       )}
     </div>

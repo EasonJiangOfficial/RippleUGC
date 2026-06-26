@@ -3,7 +3,6 @@
 import { useState, useEffect, useRef } from "react";
 import dynamic from "next/dynamic";
 import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
-import { InspirationSection } from "@/components/campaigns/InspirationSection";
 import { ReferenceVideoViewer } from "@/components/posts/ReferenceVideoViewer";
 import {
   type ReferenceVideoSnapshot,
@@ -2025,7 +2024,7 @@ export function PlannerSlideout({
             id here, which the picker needs to attach. */}
         <div className={!isPro ? "pointer-events-none grayscale opacity-50" : ""}>
           <label className="block text-xs font-medium text-themed-dim mb-1.5">
-            Reference video
+            Inspiration &amp; reference video
           </label>
           {attachedReference ? (
             <div className="flex items-center gap-2">
@@ -2071,13 +2070,18 @@ export function PlannerSlideout({
               className="flex items-center gap-2 w-full rounded-xl surface-secondary border border-dashed border-themed p-2.5 text-sm text-themed-muted hover:text-themed hover:border-blue-500 transition-colors"
             >
               <Plus className="w-4 h-4 shrink-0" />
-              Add reference video
+              Browse inspiration · add reference
             </button>
           )}
           <InspirationPickerPanel
             postId={existingPost.id}
             open={referencePickerOpen}
             onClose={() => setReferencePickerOpen(false)}
+            campaignId={campaignId || null}
+            onUseTranscript={(t, videoId) => {
+              setScript(t);
+              setInspirationVideoId(videoId);
+            }}
             onPicked={(update) => {
               setAttachedReference(update);
               setReferencePickerOpen(false);
@@ -2781,25 +2785,11 @@ export function PlannerSlideout({
           </div>
         </div>
 
-        {/* Inspiration section — Pro only. Moved above Script so users can
-            "Use this transcript" → it pre-fills Script directly below. */}
-        <div className={!isPro ? "pointer-events-none grayscale opacity-50" : ""}>
-          {campaignId ? (
-            <InspirationSection
-              campaignId={campaignId}
-              compact
-              usedVideoId={inspirationVideoId}
-              onUseTranscript={(t, videoId) => {
-                setScript(t);
-                setInspirationVideoId(videoId);
-              }}
-            />
-          ) : (
-            <div className="rounded-lg border border-dashed border-themed p-4 text-sm text-themed-dim">
-              Select a campaign above to add inspiration creators and browse their videos.
-            </div>
-          )}
-        </div>
+        {/* Inspiration browsing now lives INSIDE the unified "Inspiration &
+            reference" panel below — its "This campaign" tab browses the
+            campaign's scraped inspiration videos (use a transcript → fills
+            Script, OR attach one as a reference), alongside the trending /
+            creator catalogue and paste-a-link. One slideout, one entry. */}
 
         {/* Script — personal notes, not posted */}
         <div>
@@ -2870,7 +2860,7 @@ export function PlannerSlideout({
           <div className={!isPro ? "pointer-events-none grayscale opacity-50" : ""}>
             <label className="block text-sm font-medium text-themed-muted mb-2 flex items-center gap-2">
               <VideoIcon className="w-4 h-4" />
-              Reference video
+              Inspiration &amp; reference video
             </label>
             {attachedReference ? (
               <div className="flex items-center gap-2">
@@ -2916,13 +2906,18 @@ export function PlannerSlideout({
                 className="flex items-center gap-2 w-full rounded-xl surface-secondary border border-dashed border-themed p-2.5 text-sm text-themed-muted hover:text-themed hover:border-blue-500 transition-colors"
               >
                 <Plus className="w-4 h-4 shrink-0" />
-                Add reference video
+                Browse inspiration · add reference
               </button>
             )}
             <InspirationPickerPanel
               postId={existingPostId}
               open={referencePickerOpen}
               onClose={() => setReferencePickerOpen(false)}
+              campaignId={campaignId || null}
+              onUseTranscript={(t, videoId) => {
+                setScript(t);
+                setInspirationVideoId(videoId);
+              }}
               onPicked={(update) => {
                 setAttachedReference(update);
                 setReferencePickerOpen(false);
