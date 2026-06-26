@@ -708,9 +708,14 @@ export default function CampaignDetailPage() {
         found = !!data?.connectedAccounts?.some(
           (a) => a.platform.toUpperCase() === P,
         );
-        // Wrong-platform connect: PFM has no account on the clicked platform,
-        // so the row will never appear — stop polling early.
-        if (!found && requestedPlatformPresent === false) break;
+        // Wrong-platform / no-account connect: PFM reports no account on the
+        // clicked platform. Don't TRUST that on the first couple of polls —
+        // PFM's /social-accounts list is briefly eventually-consistent right
+        // after a fresh connect, so an account (esp. a Facebook Page) that DID
+        // link can read as absent for a few seconds. Only stop early once it's
+        // been absent across a few attempts (~9s); otherwise keep polling the
+        // full window so a slightly-late account still resolves to success.
+        if (!found && requestedPlatformPresent === false && i >= 2) break;
         if (!found) await new Promise((r) => setTimeout(r, 3000));
       }
       setConnectingPlatform(null);
@@ -722,10 +727,22 @@ export default function CampaignDetailPage() {
         // row hasn't surfaced yet (slow sync), stay quiet — the account will
         // appear on the next reconcile rather than show a false error.
         if (requestedPlatformPresent === false) {
-          const label = resolvePlatformLabel(P);
-          toast.error(
-            `You clicked ${label}, but no ${label} account was linked. Post for Me uses whatever account is signed into this browser. Sign out or use a private/incognito window, then connect again.`,
-          );
+          if (P === "FACEBOOK") {
+            // Facebook only links a PAGE you admin — personal-profile posting
+            // was removed from the Graph API in 2018. The generic "wrong
+            // browser account" tip alone sends people in circles, so lead with
+            // the Page requirement (the #1 real cause). The toast auto-dismisses
+            // in 4s, so keep it tight — the persistent empty-state card below
+            // carries the full step-by-step (Page admin → tick Page → allow all).
+            toast.error(
+              "Couldn't link a Facebook Page. Facebook only posts through a Page you admin — sign in as the Page admin, then tick the Page and allow every permission on Meta's screen.",
+            );
+          } else {
+            const label = resolvePlatformLabel(P);
+            toast.error(
+              `You clicked ${label}, but no ${label} account was linked. Post for Me uses whatever account is signed into this browser. Sign out or use a private/incognito window, then connect again.`,
+            );
+          }
         }
         return;
       }
@@ -2702,6 +2719,9 @@ export default function CampaignDetailPage() {
           {facebookAccounts.length === 0 && connectingPlatform !== "FACEBOOK" ? (
             <div className="py-5 text-center border border-dashed border-themed rounded-xl">
               <p className="text-sm text-themed-dim">No Facebook pages linked</p>
+              <p className="mt-1 mx-auto max-w-xs text-xs text-themed-dim">
+                Facebook connects through a <span className="font-medium">Page you admin</span> — a personal profile won&apos;t work. Sign in as the Page admin, then tick the Page and allow every permission on Meta&apos;s screen.
+              </p>
               <button onClick={() => startConnect("facebook")} className="mt-2 text-xs text-blue-400 hover:text-blue-300 transition-colors">Connect Facebook →</button>
             </div>
           ) : (
