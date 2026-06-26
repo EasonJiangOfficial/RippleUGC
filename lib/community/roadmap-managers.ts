@@ -77,3 +77,44 @@ export async function resolveRoadmapManagers(
     managers,
   };
 }
+
+/**
+ * The FULL community team — the OWNER + EVERY BrandTeamMember, regardless of
+ * their global `roadmapAlertsEnabled` opt-in. Used only for a step the leader
+ * explicitly flagged `notifyTeamOnComplete`: that step's completion should reach
+ * the whole team even if a member never turned on global roadmap alerts. Same
+ * RoadmapManager shape + dedup + cap as `resolveRoadmapManagers`, so a caller
+ * can union the two sets and let the recipient-suffixed messageKey dedupe (a
+ * member in both never gets two emails).
+ */
+export async function resolveRoadmapTeamMembers(
+  db: Db,
+  brandId: string,
+): Promise<RoadmapManager[]> {
+  const [owner, teamMembers] = await Promise.all([
+    db.user.findUnique({
+      where: { id: brandId },
+      select: { email: true, name: true },
+    }),
+    db.brandTeamMember.findMany({
+      where: { brandId },
+      select: { user: { select: { email: true, name: true } } },
+      take: MANAGER_QUERY_LIMIT,
+    }),
+  ]);
+
+  const seen = new Set<string>();
+  const team: RoadmapManager[] = [];
+  for (const r of [
+    { email: owner?.email ?? null, name: owner?.name ?? null },
+    ...teamMembers.map((t) => ({ email: t.user.email, name: t.user.name })),
+  ]) {
+    if (!r.email) continue;
+    const norm = normaliseEmail(r.email);
+    if (seen.has(norm)) continue;
+    seen.add(norm);
+    team.push({ email: r.email, norm, name: r.name });
+    if (team.length >= MAX_MANAGER_RECIPIENTS) break;
+  }
+  return team;
+}

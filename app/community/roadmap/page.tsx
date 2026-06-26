@@ -19,6 +19,7 @@ interface Step {
   week: number;
   dueDayOffset: number;
   startDayOffset: number | null;
+  notifyTeamOnComplete: boolean;
   lesson?: { id: string; title: string } | null;
 }
 interface WeekTitle {
@@ -63,6 +64,7 @@ export default function RoadmapBuilderPage() {
   const [dayStart, setDayStart] = useState(1);
   const [dayEnd, setDayEnd] = useState(1);
   const [lessonId, setLessonId] = useState("");
+  const [notifyTeam, setNotifyTeam] = useState(false);
 
   const reload = useCallback(async () => {
     try {
@@ -104,9 +106,11 @@ export default function RoadmapBuilderPage() {
       dueDayOffset: end - 1, // day 1 of the week = offset 0; end = the deadline
       ...(start < end ? { startDayOffset: start - 1 } : {}), // omit for a single day
       ...(kind === "LESSON" ? { lessonId } : {}),
+      notifyTeamOnComplete: notifyTeam,
     });
     setTitle("");
     setLessonId("");
+    setNotifyTeam(false);
     void reload();
   }
 
@@ -233,6 +237,15 @@ export default function RoadmapBuilderPage() {
             ))}
           </select>
         )}
+        <label className="flex items-center gap-2 text-sm text-themed-muted">
+          <input
+            type="checkbox"
+            checked={notifyTeam}
+            onChange={(e) => setNotifyTeam(e.target.checked)}
+            className="h-4 w-4 rounded border-themed accent-[var(--color-primary)]"
+          />
+          Email the whole team when a member completes this step
+        </label>
         <button
           onClick={() => void addStep()}
           className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-white hover:opacity-90"
@@ -358,6 +371,7 @@ function StepRow({ step, onChange }: { step: Step; onChange: () => void }) {
   const [week, setWeek] = useState(step.week);
   const [dayStart, setDayStart] = useState(startOffsetOf(step) + 1);
   const [dayEnd, setDayEnd] = useState(step.dueDayOffset + 1);
+  const [notifyTeam, setNotifyTeam] = useState(step.notifyTeamOnComplete);
 
   async function save() {
     const w = Math.max(1, week);
@@ -368,6 +382,7 @@ function StepRow({ step, onChange }: { step: Step; onChange: () => void }) {
       week: w,
       dueDayOffset: end - 1,
       startDayOffset: start < end ? start - 1 : null, // null collapses to a single day
+      notifyTeamOnComplete: notifyTeam,
     });
     setEditing(false);
     onChange();
@@ -378,6 +393,7 @@ function StepRow({ step, onChange }: { step: Step; onChange: () => void }) {
     setWeek(step.week);
     setDayStart(startOffsetOf(step) + 1);
     setDayEnd(step.dueDayOffset + 1);
+    setNotifyTeam(step.notifyTeamOnComplete);
   }
 
   if (editing) {
@@ -427,6 +443,15 @@ function StepRow({ step, onChange }: { step: Step; onChange: () => void }) {
             />
           </label>
         </div>
+        <label className="flex items-center gap-2 text-xs text-themed-muted">
+          <input
+            type="checkbox"
+            checked={notifyTeam}
+            onChange={(e) => setNotifyTeam(e.target.checked)}
+            className="h-3.5 w-3.5 rounded border-themed accent-[var(--color-primary)]"
+          />
+          Email the whole team when a member completes this step
+        </label>
         <div className="flex gap-2">
           <button onClick={() => void save()} className="rounded-md bg-[var(--color-primary)] px-3 py-1 text-xs font-medium text-white hover:opacity-90">
             Save
@@ -453,6 +478,14 @@ function StepRow({ step, onChange }: { step: Step; onChange: () => void }) {
           {step.kind === "LESSON" ? "🎬 lesson" : "✓ to-do"} ·{" "}
           {formatDayRange(step.startDayOffset, step.dueDayOffset).toLowerCase()}
         </span>
+        {step.notifyTeamOnComplete && (
+          <span
+            className="ml-2 text-xs text-[var(--color-primary)]"
+            title="The whole team is emailed when a member completes this step"
+          >
+            🔔 team
+          </span>
+        )}
       </button>
       <div className="flex shrink-0 items-center gap-1">
         <button

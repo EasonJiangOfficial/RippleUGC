@@ -21,6 +21,8 @@ const patchSchema = z
     // null clears the window back to a single day; a number sets the start.
     startDayOffset: z.number().int().min(0).max(6).nullable().optional(),
     sortOrder: z.number().int().min(0).optional(),
+    // Per-step "notify the whole team on completion" toggle.
+    notifyTeamOnComplete: z.boolean().optional(),
   })
   .refine((d) => Object.keys(d).length > 0, { message: "No fields to update" });
 

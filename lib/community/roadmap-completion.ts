@@ -45,7 +45,7 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { normaliseEmail } from "@/lib/email/outbox";
-import { resolveRoadmapManagers } from "./roadmap-managers";
+import { resolveRoadmapManagers, resolveRoadmapTeamMembers } from "./roadmap-managers";
 import {
   buildStepCompletedClient,
   buildStepCompletedManager,
@@ -72,6 +72,7 @@ export async function recordRoadmapCompletion(
         id: true,
         title: true,
         roadmapId: true,
+        notifyTeamOnComplete: true,
         roadmap: { select: { brandId: true, published: true } },
       },
     });
@@ -152,7 +153,16 @@ export async function recordRoadmapCompletion(
         buildStepCompletedClient({ memberName, stepTitle: step.title, communityName }),
       );
     }
-    for (const m of managers) {
+    // For a leader-flagged "notify team" step, the step-completion email reaches
+    // the WHOLE team (owner + every team member), even those who never opted into
+    // global roadmap alerts — that's the point of the per-step flag. Otherwise
+    // just the opted-in managers, exactly as before. The messageKey is the same
+    // recipient-suffixed key either way, so a recipient in both sets is deduped
+    // (no double email) and a re-check never re-notifies.
+    const stepRecipients = step.notifyTeamOnComplete
+      ? await resolveRoadmapTeamMembers(tx, brandId)
+      : managers;
+    for (const m of stepRecipients) {
       addRow(
         `roadmap-step-done:${stepId}:${memberId}:${m.norm}`,
         m.email,
