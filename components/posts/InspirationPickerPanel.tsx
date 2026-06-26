@@ -48,6 +48,8 @@ import {
   ExternalLink,
   Link as LinkIcon,
   Check,
+  Eye,
+  Heart,
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import {
@@ -72,6 +74,7 @@ import {
   safeExternalHref,
   snapshotFromCard,
   viewOnLabel,
+  formatReferenceMetric,
   type InspirationVideoPage,
   type ReferenceVideoCard,
   type ReferenceVideoSnapshot,
@@ -628,6 +631,11 @@ function Card({ card, focused, submitting, onClick }: CardProps) {
     }
   }, [card.createdAt]);
 
+  // Views/likes badges so the user can spot high-performers to model.
+  // formatReferenceMetric returns null for absent/zero → badge hidden.
+  const views = formatReferenceMetric(card.viewCount);
+  const likes = formatReferenceMetric(card.likeCount);
+
   return (
     <button
       // Native button — no role override. The visual "focused" state is
@@ -660,6 +668,18 @@ function Card({ card, focused, submitting, onClick }: CardProps) {
         <div className="absolute top-1 left-1 px-1 py-0.5 rounded bg-black/60 backdrop-blur-sm">
           <PlatformGlyph platform={card.platform} />
         </div>
+        {views && (
+          <div className="absolute bottom-1 left-1 flex items-center gap-1 rounded bg-black/65 px-1.5 py-0.5 text-[10px] font-medium text-white backdrop-blur-sm">
+            <Eye className="h-2.5 w-2.5" aria-hidden />
+            <span>{views}</span>
+            {likes && (
+              <>
+                <Heart className="ml-0.5 h-2.5 w-2.5" aria-hidden />
+                <span>{likes}</span>
+              </>
+            )}
+          </div>
+        )}
       </div>
       <div className="p-2 space-y-0.5">
         <div className="text-[11px] font-medium text-themed truncate">

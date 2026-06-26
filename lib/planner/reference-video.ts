@@ -42,6 +42,30 @@ export interface ReferenceVideoCard {
   readonly platform: string;
   /** ISO 8601 — when the source row was created. */
   readonly createdAt: string;
+  /** Total views on the source video (0 when unknown). */
+  readonly viewCount: number;
+  /** Total likes on the source video (0 when unknown). */
+  readonly likeCount: number;
+}
+
+/**
+ * Compact metric label for a picker tile (e.g. 1_200_000 → "1.2M"). Returns
+ * `null` for absent / zero / negative values so the caller HIDES the badge
+ * rather than showing a misleading "0". Pure — kept in lib (no client import).
+ */
+export function formatReferenceMetric(
+  n: number | null | undefined,
+): string | null {
+  if (n == null || !Number.isFinite(n) || n <= 0) return null;
+  const v = Math.round(n);
+  const fmt = (val: number, suffix: string): string => {
+    const s = val.toFixed(1);
+    return (s.endsWith(".0") ? s.slice(0, -2) : s) + suffix;
+  };
+  if (v >= 1_000_000_000) return fmt(v / 1_000_000_000, "B");
+  if (v >= 1_000_000) return fmt(v / 1_000_000, "M");
+  if (v >= 1_000) return fmt(v / 1_000, "K");
+  return String(v);
 }
 
 /**

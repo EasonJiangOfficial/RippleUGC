@@ -42,6 +42,10 @@ export interface InspirationVideoCard {
   readonly platform: string;
   /** ISO 8601. */
   readonly createdAt: string;
+  /** Total views on the source video (0 when unknown). */
+  readonly viewCount: number;
+  /** Total likes on the source video (0 when unknown). */
+  readonly likeCount: number;
 }
 
 export interface InspirationVideoListPage {
@@ -233,6 +237,8 @@ export async function listInspirationVideos(
             mediaUrl: true,
             platform: true,
             createdAt: true,
+            viewCount: true,
+            likeCount: true,
           },
         })
       : Promise.resolve([]),
@@ -247,6 +253,8 @@ export async function listInspirationVideos(
             thumbnailUrl: true,
             mediaUrl: true,
             createdAt: true,
+            viewCount: true,
+            likeCount: true,
             creator: { select: { platform: true } },
           },
         })
@@ -267,6 +275,8 @@ export async function listInspirationVideos(
       videoUrl: v.mediaUrl,
       platform: v.platform,
       createdAt: v.createdAt.toISOString(),
+      viewCount: v.viewCount,
+      likeCount: v.likeCount,
       _createdAt: v.createdAt,
     })),
     ...pcvRows.map((v): NormalisedRow => ({
@@ -281,6 +291,8 @@ export async function listInspirationVideos(
       videoUrl: v.mediaUrl,
       platform: v.creator.platform,
       createdAt: v.createdAt.toISOString(),
+      viewCount: v.viewCount,
+      likeCount: v.likeCount,
       _createdAt: v.createdAt,
     })),
   ];
@@ -312,6 +324,8 @@ export async function listInspirationVideos(
     videoUrl: c.videoUrl,
     platform: c.platform,
     createdAt: c.createdAt,
+    viewCount: c.viewCount,
+    likeCount: c.likeCount,
   }));
 
   return { items, nextCursor };
