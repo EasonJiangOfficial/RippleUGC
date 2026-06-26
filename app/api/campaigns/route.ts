@@ -24,16 +24,19 @@ const createSchema = z.object({
   ),
 });
 
-export async function GET(_req: NextRequest) {
+export async function GET(req: NextRequest) {
   const { actingUserId: userId, error } = await resolveActingUserId();
   if (error) return error;
 
+  // `?archived=1` returns the soft-archived (deactivated) campaigns for the
+  // read-only archive view — their posts/views/earnings stay intact. The
+  // default (active) list still hides archived campaigns from the sidebar /
+  // pickers; archived ones are surfaced only on the dedicated archive view.
+  const archived = req.nextUrl.searchParams.get("archived") === "1";
+
   const campaigns = await prisma.campaign.findMany({
-    // Hide archived campaigns from the normal sidebar/list. Archived campaigns
-    // are a soft, reversible downgrade state — they're surfaced only on the
-    // dedicated /reconcile + archive-management views, never in active use.
-    where: { userId: userId!, archivedAt: null },
-    orderBy: { createdAt: "asc" },
+    where: { userId: userId!, archivedAt: archived ? { not: null } : null },
+    orderBy: archived ? { archivedAt: "desc" } : { createdAt: "asc" },
     include: {
       connectedAccounts: {
         select: {

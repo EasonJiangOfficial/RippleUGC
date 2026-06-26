@@ -133,6 +133,8 @@ interface Campaign {
     brandColors?: unknown;
   } | null;
   createdAt: string;
+  /** Soft-archive (deactivate) timestamp; null = active. */
+  archivedAt: string | null;
   paymentPerVideo: number | null;
   basePayMinViews: number;
   viewBonuses: ViewBonusTier[] | null;
@@ -972,6 +974,55 @@ export default function CampaignDetailPage() {
     }
   };
 
+  // ─── Deactivate / reactivate (soft-archive) ──────────────────────────────────
+  const [togglingActive, setTogglingActive] = useState(false);
+
+  const handleDeactivate = async () => {
+    if (!campaign || togglingActive) return;
+    if (
+      !window.confirm(
+        "Deactivate this campaign? It stops adding new daily planner rows and is hidden from your active surfaces. Your earnings and past posts are kept, and you can reactivate it anytime.",
+      )
+    )
+      return;
+    setTogglingActive(true);
+    try {
+      const res = await fetch(`/api/campaigns/${id}/archive`, { method: "POST" });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        toast.error(d.error ?? "Could not deactivate the campaign.");
+        return;
+      }
+      toast.success("Campaign deactivated.");
+      await fetchCampaign();
+    } catch {
+      toast.error("Could not deactivate the campaign.");
+    } finally {
+      setTogglingActive(false);
+    }
+  };
+
+  const handleReactivate = async () => {
+    if (!campaign || togglingActive) return;
+    setTogglingActive(true);
+    try {
+      const res = await fetch(`/api/campaigns/${id}/archive`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        // 409 carries the plan-cap message ("upgrade or archive another first").
+        toast.error(d.error ?? "Could not reactivate the campaign.");
+        return;
+      }
+      toast.success("Campaign reactivated.");
+      await fetchCampaign();
+    } catch {
+      toast.error("Could not reactivate the campaign.");
+    } finally {
+      setTogglingActive(false);
+    }
+  };
 
   const handleReschedule = async () => {
     if (!reschedulePostId || !rescheduleDate) return;
@@ -1963,6 +2014,38 @@ export default function CampaignDetailPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           {/* Settings */}
           <div className="space-y-4">
+            {/* Campaign status — deactivate (soft-archive) / reactivate */}
+            <div className="rounded-xl border border-themed p-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-themed">
+                    {campaign?.archivedAt ? "Deactivated" : "Active"}
+                  </p>
+                  <p className="text-xs text-themed-dim mt-0.5">
+                    {campaign?.archivedAt
+                      ? "No new daily rows and hidden from active surfaces. Past posts & earnings are kept — reactivate anytime."
+                      : "Deactivating stops new daily planner rows and hides this campaign from active surfaces. Earnings & past posts stay intact; it's reversible."}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={campaign?.archivedAt ? handleReactivate : handleDeactivate}
+                  disabled={togglingActive || !campaign}
+                  className={`shrink-0 text-xs font-semibold px-3 py-1.5 rounded-lg border transition-colors disabled:opacity-50 ${
+                    campaign?.archivedAt
+                      ? "border-blue-600 text-blue-500 hover:bg-blue-600/10"
+                      : "border-amber-500/50 text-amber-500 hover:bg-amber-500/10"
+                  }`}
+                >
+                  {togglingActive
+                    ? "…"
+                    : campaign?.archivedAt
+                      ? "Reactivate"
+                      : "Deactivate"}
+                </button>
+              </div>
+            </div>
+
             <div>
               <label className="text-xs text-themed-dim mb-1.5 block">Base pay per video</label>
               {editingRevenue ? (
