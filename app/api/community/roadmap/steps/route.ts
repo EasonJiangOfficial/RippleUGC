@@ -32,6 +32,8 @@ const schema = z
     // Optional within-week START; omit (or equal to the end) for a single day.
     startDayOffset: z.number().int().min(0).max(6).optional(),
     lessonId: z.string().optional(),
+    // When true, completing this step notifies the whole community team.
+    notifyTeamOnComplete: z.boolean().optional().default(false),
   })
   .refine((d) => (d.kind === "LESSON" ? !!d.lessonId : true), {
     message: "A lesson step must reference a lesson",
@@ -52,8 +54,16 @@ export async function POST(req: NextRequest) {
       { status: 400 },
     );
   }
-  const { kind, title, description, week, dueDayOffset, startDayOffset, lessonId } =
-    parsed.data;
+  const {
+    kind,
+    title,
+    description,
+    week,
+    dueDayOffset,
+    startDayOffset,
+    lessonId,
+    notifyTeamOnComplete,
+  } = parsed.data;
 
   // A LESSON step's lesson must belong to this community; a TODO never links one.
   if (kind === "LESSON") {
@@ -74,6 +84,7 @@ export async function POST(req: NextRequest) {
       // null for a single-day step (start absent or == end).
       startDayOffset: canonicalStartOffset(startDayOffset, dueDayOffset),
       lessonId: kind === "LESSON" ? lessonId! : null,
+      notifyTeamOnComplete,
       sortOrder: await nextStepSortOrder(roadmap.id),
     },
   });

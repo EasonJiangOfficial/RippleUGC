@@ -3052,6 +3052,11 @@ model RoadmapStep {
   // startDayOffset IS NULL OR (startDayOffset >= 0 AND startDayOffset < dueDayOffset).
   startDayOffset Int?
   sortOrder    Int                   @default(0)
+  // When TRUE, completing this step notifies the WHOLE community team (owner +
+  // ALL team members), not just those who opted into global roadmap alerts —
+  // a per-step "tell the team when this milestone is done". Default off, so the
+  // existing instant-completion behaviour is unchanged for unflagged steps.
+  notifyTeamOnComplete Boolean        @default(false)
   lessonId     String? // set when kind = LESSON
   lesson       Lesson?               @relation(fields: [lessonId], references: [id], onDelete: SetNull)
   roadmap      Roadmap               @relation(fields: [roadmapId], references: [id], onDelete: Cascade)
