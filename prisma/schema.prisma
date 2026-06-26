@@ -171,6 +171,7 @@ model User {
   creatorMemberships     BrandMembership[]        @relation("CreatorMemberships")
   communityCreatorTodos  CreatorTodo[]            @relation("CommunityCreatorTodos")
   assignedCreatorTodos   CreatorTodo[]            @relation("CreatorAssignedTodos")
+  selfTodos              SelfTodo[]               @relation("CreatorSelfTodos")
   brandMonthlyDownloads  BrandMonthlyDownloads[]  @relation("BrandMonthlyDownloads")
   brandInvites           BrandInvite[]            @relation("BrandInvitesCreated")
   brandPayCycles         PayCycle[]               @relation("BrandPayCycles")
@@ -3103,6 +3104,33 @@ model CreatorTodo {
   creator User @relation("CreatorAssignedTodos", fields: [creatorId], references: [id], onDelete: Cascade)
 
   @@index([brandId, creatorId])
+  @@index([creatorId])
+  @@index([dueDate])
+}
+
+// A creator's OWN personal to-do — they create and check these off themselves.
+// Deliberately separate from CreatorTodo (which a community leader assigns and
+// whose reminder sweep fans out to managers): a self-todo has no community, no
+// leader, and never emails anyone but its own creator. Keeping it a distinct
+// table leaves the leader-todo schema/queries/RLS/reminder fan-out untouched.
+model SelfTodo {
+  id          String    @id @default(cuid())
+  creatorId   String // the owner — always the signed-in creator
+  title       String
+  description String?
+  // Absolute window. startDate null ⇒ single-day (start = due). startDate <= dueDate.
+  startDate   DateTime?
+  dueDate     DateTime
+  completedAt DateTime?
+  sortOrder   Int       @default(0)
+  // Reserved for a future creator-only reminder sweep (v1 has no self-todo email).
+  dueReminderSentAt DateTime?
+  overdueSentAt     DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  creator User @relation("CreatorSelfTodos", fields: [creatorId], references: [id], onDelete: Cascade)
+
   @@index([creatorId])
   @@index([dueDate])
 }

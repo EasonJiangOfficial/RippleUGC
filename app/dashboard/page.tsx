@@ -61,6 +61,7 @@ import { useImpersonationStatus } from "@/lib/community/use-impersonation";
 import { resolveGreetingName } from "@/lib/dashboard/greeting-name";
 import { RoadmapNextUpCard } from "@/components/community/RoadmapNextUpCard";
 import { CreatorTodoCard } from "@/components/community/CreatorTodoCard";
+import { MyTodosCard } from "@/components/community/MyTodosCard";
 
 interface DashboardData {
   scheduledCount: number;
@@ -513,6 +514,10 @@ export default function DashboardPage() {
       {/* Personal per-creator to-dos assigned by a community leader — self-hides
           unless the creator has assigned to-dos. */}
       <CreatorTodoCard />
+
+      {/* The creator's OWN personal to-dos (self-managed). Always visible so
+          there's an obvious place to add one. */}
+      <MyTodosCard />
 
       {/* ── Quick Actions (moved to top for discoverability) ── */}
       <div data-tutorial="quick-actions" className="grid grid-cols-1 sm:grid-cols-3 gap-3">
