@@ -321,6 +321,9 @@ export default function CampaignsPage() {
   const router = useRouter();
   const toast = useToast();
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
+  // Deactivated (soft-archived) campaigns — shown read-only in their own section
+  // so a creator can still find their past data (and reactivate from the detail).
+  const [archivedCampaigns, setArchivedCampaigns] = useState<Campaign[]>([]);
   const [posts, setPosts] = useState<Post[]>([]);
   const [graphEntries, setGraphEntries] = useState<GraphEntry[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -356,8 +359,15 @@ export default function CampaignsPage() {
       fetch("/api/posts").then((r) => r.json()),
       fetch("/api/posts/graph-data").then((r) => r.json()),
       fetch("/api/campaigns/limit").then((r) => r.json()),
+      fetch("/api/campaigns?archived=1").then((r) => r.json()),
     ])
-      .then(([campaignsResult, postsResult, graphResult, limitResult]) => {
+      .then(([campaignsResult, postsResult, graphResult, limitResult, archivedResult]) => {
+        if (
+          archivedResult.status === "fulfilled" &&
+          Array.isArray(archivedResult.value)
+        ) {
+          setArchivedCampaigns(archivedResult.value);
+        }
         if (
           limitResult.status === "fulfilled" &&
           limitResult.value &&
@@ -730,6 +740,19 @@ export default function CampaignsPage() {
               campaigns={partneredBrands}
               onDeleteRequest={setCampaignToDelete}
             />
+          )}
+
+          {/* Archived — deactivated campaigns. No new daily rows accrue and they
+              drop out of the active pickers, but their posts + earnings are kept;
+              open one to view its data or Reactivate it. */}
+          {archivedCampaigns.length > 0 && (
+            <div className="opacity-75">
+              <CampaignSection
+                title="Archived"
+                campaigns={archivedCampaigns}
+                onDeleteRequest={setCampaignToDelete}
+              />
+            </div>
           )}
         </div>
       )}
