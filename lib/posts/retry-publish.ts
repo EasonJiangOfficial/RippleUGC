@@ -39,6 +39,7 @@ import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 import { verifyTargetCampaignIntact } from "@/lib/publish-guard";
 import { publishPostEvent } from "@/lib/redis-pubsub";
 import { scheduleCapRetryIfEligible } from "@/lib/posts/cap-retry";
+import { buildFinalCaption } from "@/lib/posts/final-caption";
 
 /** Direct providers publish through OUR platform apps — reviewer-only. */
 const DIRECT_PROVIDERS = ["META_DIRECT", "TIKTOK_DIRECT", "YOUTUBE_DIRECT"];
@@ -69,7 +70,12 @@ export async function retryPublishTarget(params: {
   // a signed token scoped to this targetId).
   const post = await prisma.scheduledPost.findFirst({
     where: { id: postId },
-    include: { video: true },
+    include: {
+      video: true,
+      // Campaign default hashtags — publish-time safety net (buildFinalCaption)
+      // so a retry of a null-hashtags post still publishes the campaign default.
+      campaign: { select: { defaultHashtags: true } },
+    },
   });
   if (!post) return { ok: false, status: 404, error: "Post not found" };
 
@@ -230,9 +236,11 @@ export async function retryPublishTarget(params: {
 
   try {
     const videoUrl = getPublicUrl(post.video.storagePath);
-    const finalCaption = post.hashtags
-      ? `${post.description}\n\n${post.hashtags}`
-      : post.description;
+    const finalCaption = buildFinalCaption(
+      post.description,
+      post.hashtags,
+      post.campaign?.defaultHashtags,
+    );
 
     // Per-platform option blocks — shared by both publish call sites below so
     // a failed IG Trial Reel / TikTok / YouTube target retries with the SAME

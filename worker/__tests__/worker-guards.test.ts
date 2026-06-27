@@ -167,10 +167,10 @@ describe("Worker — final status determination", () => {
 
 describe("Worker — caption assembly", () => {
   /**
-   * Mirrors worker logic:
-   *   `const finalCaption = post.hashtags
-   *     ? \`\${post.description}\n\n\${post.hashtags}\`
-   *     : post.description;`
+   * The worker now assembles the caption via `buildFinalCaption` (which adds a
+   * campaign-default-hashtags fallback — see lib/posts/__tests__/final-caption
+   * .test.ts). These cases cover the no-campaign-default arm: description +
+   * the post's own hashtags.
    */
   function buildCaption(description: string, hashtags: string | null): string {
     return hashtags ? `${description}\n\n${hashtags}` : description;

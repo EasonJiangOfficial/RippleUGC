@@ -21,6 +21,7 @@ import {
   isTikTokRateCapError,
 } from "@/lib/providers/post-for-me";
 import { shouldLeavePublishing } from "@/lib/posts/publish-error";
+import { buildFinalCaption } from "@/lib/posts/final-caption";
 import { isBatchEligible } from "@/lib/posting/batch-eligibility";
 import { publishBatchForPost } from "@/lib/posting/batch-publish";
 
@@ -369,6 +370,11 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
       include: {
         video: true,
         targets: { include: { connectedAccount: true } },
+        // Campaign default hashtags — the publish-time safety net so a post
+        // whose own `hashtags` is null (created via a path that didn't stamp
+        // the default) still publishes the campaign's hashtags. See
+        // buildFinalCaption. campaign may be null for uncategorised posts.
+        campaign: { select: { defaultHashtags: true } },
         // adminRole is needed to enforce provider eligibility at publish
         // time — a demoted reviewer must not keep publishing through a
         // direct (unapproved) Meta/TikTok/YouTube app (cross-feature P0-3).
@@ -747,10 +753,14 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
     const videoUrl = getPublicUrl(publishStoragePath);
     await log("INFO", `Video URL ready: ${videoUrl.substring(0, 150)}`);
 
-    // Build final caption = description + hashtags (if any)
-    const finalCaption = post.hashtags
-      ? `${post.description}\n\n${post.hashtags}`
-      : post.description;
+    // Build final caption = description + hashtags, with a campaign-default
+    // fallback when the post's own hashtags are empty (buildFinalCaption) — so
+    // hashtags publish on EVERY platform regardless of how the row was created.
+    const finalCaption = buildFinalCaption(
+      post.description,
+      post.hashtags,
+      post.campaign?.defaultHashtags,
+    );
 
     // Count targets that are PUBLISHED at the end of this run — including ones
     // already published by a prior attempt (the `continue` below). Only used to
