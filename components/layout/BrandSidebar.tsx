@@ -159,7 +159,11 @@ export const BrandSidebar = () => {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 8 }}
               transition={{ duration: 0.15 }}
-              className="absolute bottom-full left-4 right-4 mb-2 glass-panel p-2 shadow-xl rounded-xl"
+              // A floating dropdown needs a SOLID background — `glass-panel` is
+              // translucent (a glass token meant to sit over a blurred backdrop),
+              // so the nav items behind it bled through. Mirror the main Sidebar's
+              // fix: opaque white / near-black + a themed border.
+              className="absolute bottom-full left-4 right-4 mb-2 bg-white dark:bg-[#18181b] border border-themed p-2 shadow-xl rounded-xl"
             >
               <Link
                 href="/brand/settings"
