@@ -4,7 +4,7 @@
  *
  * The in-memory store interprets EXACTLY the arg shapes the lib builds
  * (openSlotQueryArgs / claimSlotUpdateArgs), so the where-clause scoping
- * (campaign+user, videoId null, plannable status, grace window), the
+ * (campaign+user, videoId null, plannable status, optional grace window), the
  * matching tiers (normalized exact, single prefix, ambiguous, none), AND the
  * atomic videoId:null claim guard are all exercised by the same code paths
  * the worker runs against prisma.
@@ -83,7 +83,9 @@ function makeStore(posts: FakePost[]): SlotFillStore & { posts: FakePost[] } {
             p.userId === where.userId &&
             p.videoId === where.videoId &&
             (where.status.in as readonly string[]).includes(p.status) &&
-            p.scheduledAt.getTime() >= where.scheduledAt.gte.getTime(),
+            // Time floor is optional now — when omitted, no schedule filter.
+            (where.scheduledAt === undefined ||
+              p.scheduledAt.getTime() >= where.scheduledAt.gte.getTime()),
         )
         .sort(
           (a, b) =>
@@ -149,20 +151,22 @@ describe("openSlotQueryArgs", () => {
     expect([...PLANNABLE_FILL_STATUSES]).toEqual(["SCHEDULED"]);
   });
 
-  it("applies the 6h grace floor by default", () => {
+  it("applies NO time floor by default (caption match is time-agnostic)", () => {
     const args = openSlotQueryArgs({ campaignId: "c", userId: "u", now: NOW });
-    expect(args.where.scheduledAt.gte.getTime()).toBe(NOW.getTime() - 6 * HOUR);
-    expect(FILL_GRACE_MS).toBe(6 * HOUR);
+    // A past-scheduled awaiting-video row must still be a fill candidate — the
+    // user uploads the matching Drive file whenever; the fill moves it forward.
+    expect(args.where.scheduledAt).toBeUndefined();
   });
 
-  it("honors a custom grace window", () => {
+  it("honors a custom grace window when graceMs is explicitly passed", () => {
     const args = openSlotQueryArgs({
       campaignId: "c",
       userId: "u",
       now: NOW,
       graceMs: HOUR,
     });
-    expect(args.where.scheduledAt.gte.getTime()).toBe(NOW.getTime() - HOUR);
+    expect(args.where.scheduledAt?.gte.getTime()).toBe(NOW.getTime() - HOUR);
+    expect(FILL_GRACE_MS).toBe(6 * HOUR);
   });
 
   it("orders by earliest scheduledAt, then createdAt (deterministic ties)", () => {
@@ -548,10 +552,10 @@ describe("claimMatchingOpenSlot — selection", () => {
     expect(store.posts[0].videoId).toBeNull();
   });
 
-  it("includes a matching just-passed slot EXACTLY at the 6h grace boundary", async () => {
+  it("fills a matching slot scheduled in the past (time-agnostic by default)", async () => {
     const store = makeStore([
       makePost({
-        id: "boundary",
+        id: "just-passed",
         description: "Launch day vibes",
         scheduledAt: new Date(NOW.getTime() - FILL_GRACE_MS),
       }),
@@ -560,20 +564,25 @@ describe("claimMatchingOpenSlot — selection", () => {
       store,
       claimInput("Launch day vibes.mp4"),
     );
-    expect(claimed?.id).toBe("boundary");
+    expect(claimed?.id).toBe("just-passed");
   });
 
-  it("excludes a matching slot 1ms older than the grace boundary", async () => {
+  it("fills a matching slot scheduled LONG in the past — caption match wins, schedule is irrelevant", async () => {
+    // The reported bug: an awaiting-video row whose planned time passed days
+    // ago still shows "Awaiting video", so a matching Drive upload MUST fill it
+    // (the old 6h grace floor wrongly excluded it). The fill reschedules forward.
     const store = makeStore([
       makePost({
-        id: "too-old",
+        id: "old-but-matching",
         description: "Launch day vibes",
-        scheduledAt: new Date(NOW.getTime() - FILL_GRACE_MS - 1),
+        scheduledAt: new Date(NOW.getTime() - 30 * 24 * HOUR),
       }),
     ]);
-    expect(
-      await claimMatchingOpenSlot(store, claimInput("Launch day vibes.mp4")),
-    ).toBeNull();
+    const claimed = await claimMatchingOpenSlot(
+      store,
+      claimInput("Launch day vibes.mp4"),
+    );
+    expect(claimed?.id).toBe("old-but-matching");
   });
 
   it("returns null when there are no open slots at all", async () => {
