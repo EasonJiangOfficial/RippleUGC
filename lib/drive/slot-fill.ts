@@ -55,10 +55,11 @@ export const FILL_OWNED_STATUSES = ["SCHEDULED", "PENDING_APPROVAL"] as const;
 export type FillOwnedStatus = (typeof FILL_OWNED_STATUSES)[number];
 
 /**
- * Grace window for "just passed" slots: a planned row whose scheduledFor is up
- * to 6 hours in the past is still fillable (its time is then moved forward to
- * the Drive scheduler's next slot). Anything older is stale planning debris
- * and is left alone.
+ * Optional past-grace window, in ms. NO LONGER applied by default — the slot
+ * matcher is now time-agnostic (a Drive file fills any open SCHEDULED
+ * awaiting-video row whose caption matches, whenever it's uploaded; the fill
+ * reschedules a past row forward). Retained only for callers that explicitly
+ * pass `graceMs` to bound candidates to a recent window.
  */
 export const FILL_GRACE_MS = 6 * 60 * 60 * 1000;
 
@@ -92,7 +93,12 @@ export interface OpenSlotWhere {
   readonly userId: string;
   readonly videoId: null;
   readonly status: { readonly in: PlannableFillStatus[] };
-  readonly scheduledAt: { readonly gte: Date };
+  // Optional time floor. OMITTED by default so a Drive file fills any open
+  // SCHEDULED awaiting-video row whose CAPTION matches, regardless of when the
+  // row was scheduled — caption match is the real guard, and a filled past row
+  // is rescheduled forward (resolveFillSchedule). Only present when a caller
+  // explicitly passes `graceMs` (kept for callers that still want a window).
+  readonly scheduledAt?: { readonly gte: Date };
 }
 
 export interface OpenSlotQueryArgs {
@@ -115,18 +121,25 @@ export interface OpenSlotQueryArgs {
  * findMany args for "the open planned slots of this campaign+user", earliest
  * scheduledFor first (createdAt breaks ties deterministically). Scope is
  * always same-campaign AND same-user; videoId null + plannable status are the
- * "open" definition; the gte floor implements the grace window. The matcher
- * then picks the slot whose caption matches the Drive file's title.
+ * "open" definition. No time floor by default — the matcher then picks the slot
+ * whose caption matches the Drive file's title, regardless of schedule (pass
+ * `graceMs` to additionally bound candidates to a recent window).
  */
 export function openSlotQueryArgs(input: OpenSlotQueryInput): OpenSlotQueryArgs {
-  const graceMs = input.graceMs ?? FILL_GRACE_MS;
   return {
     where: {
       campaignId: input.campaignId,
       userId: input.userId,
       videoId: null,
       status: { in: [...PLANNABLE_FILL_STATUSES] },
-      scheduledAt: { gte: new Date(input.now.getTime() - graceMs) },
+      // Time-agnostic by default: caption match decides, not the schedule. Only
+      // apply a past-floor when a caller explicitly opts in via `graceMs` (the
+      // Drive watch sweep passes none → an awaiting-video row is fillable by a
+      // matching filename whenever the creator uploads, even if its planned
+      // time already passed; the fill then moves the row forward).
+      ...(input.graceMs !== undefined
+        ? { scheduledAt: { gte: new Date(input.now.getTime() - input.graceMs) } }
+        : {}),
     },
     orderBy: [{ scheduledAt: "asc" }, { createdAt: "asc" }],
     select: {
