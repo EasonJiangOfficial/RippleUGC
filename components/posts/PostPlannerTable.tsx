@@ -127,6 +127,7 @@ import {
   sliceBrandPosts,
 } from "@/lib/planner/brand-row-limit";
 import {
+  buildCustomOrderSeed,
   computeSortOrder,
   rebalanceSortOrders,
   type SortOrderRow,
@@ -766,11 +767,13 @@ export function PostPlannerTable({
       coordinateGetter: sortableKeyboardCoordinates,
     }),
   );
-  // Drag-to-reorder is only meaningful in "custom" (manual) mode. While a date
-  // sort is active, hand DndContext an empty sensor set so no drag can start —
-  // dragging in a date-sorted list would have nowhere meaningful to land.
-  const noDragSensors = useSensors();
-  const activeSensors = sortMode === "custom" ? sensors : noDragSensors;
+  // Drag-to-reorder is enabled in EVERY sort mode. Grabbing a row while a date
+  // sort ("recent"/"earliest") is active transparently switches the planner to
+  // "custom" order (see handleDragStart → seedCustomOrderFromDisplayed), seeded
+  // so the rows don't visibly jump. Previously drag was hard-disabled outside
+  // "custom", which — since the default is "recent" — made dragging silently do
+  // nothing until the user manually changed the dropdown (reported regression).
+  const activeSensors = sensors;
 
   /**
    * Build the (phase, campaignId) → ordered real-post-id list. Codex
@@ -1056,9 +1059,79 @@ export function PostPlannerTable({
     [],
   );
 
-  const handleDragStart = useCallback((evt: DragStartEvent) => {
-    setActiveId(String(evt.active.id));
-  }, []);
+  /**
+   * Seed the manual ("custom") sortOrder from the order the user is CURRENTLY
+   * looking at, so flipping a date sort → custom produces NO visual jump.
+   *
+   * In a date mode the rows are shown by `sortPostsForMode` (scheduledAt), but
+   * custom mode renders strictly by `sortOrder DESC` (groupPosts). If we just
+   * flipped the mode, every section would snap to its old manual order. Instead
+   * we walk the CURRENTLY DISPLAYED order (`sorted`), and for each
+   * (phase, campaignId) section re-stamp descending sortOrders via
+   * `rebalanceSortOrders` so `sortOrder DESC` reproduces exactly what's on
+   * screen. The optimistic `setPosts` runs in the SAME React batch as the
+   * `setSortMode("custom")` in the caller, so the switch is seamless and dnd-kit
+   * keeps tracking the grabbed row. Persist each section best-effort.
+   *
+   * No-op in custom mode (caller-guarded). Placeholder rows never get a
+   * sortOrder. Sections with <2 rows are skipped (a lone row needs no order).
+   */
+  const seedCustomOrderFromDisplayed = useCallback(() => {
+    // Pure: bucket the on-screen order into per-section descending sortOrders.
+    const { byId, sections: sectionsToPersist } = buildCustomOrderSeed(
+      sorted,
+      isPlaceholderRow,
+    );
+    if (byId.size === 0) return;
+
+    // Guard every reseeded id against the poll race (mirrors patchSortOrder):
+    // hold the ids + bump fetchSeq so an in-flight /api/posts poll can't resolve
+    // with the pre-seed sortOrder and snap the rows back mid-switch.
+    for (const id of byId.keys()) pendingSortOrderRef.current.add(id);
+    fetchSeq.current += 1;
+
+    setPosts((prev) =>
+      prev.map((p) =>
+        byId.has(p.id) ? { ...p, sortOrder: byId.get(p.id) } : p,
+      ),
+    );
+
+    void (async () => {
+      try {
+        await Promise.all(
+          sectionsToPersist.map((s) =>
+            fetch("/api/posts/rebalance-sort-order", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                phase: s.phase,
+                campaignId: s.campaignId,
+                sortOrders: s.rows,
+              }),
+            }).catch(() => null),
+          ),
+        );
+      } finally {
+        for (const id of byId.keys()) pendingSortOrderRef.current.delete(id);
+        fetchSeq.current += 1;
+      }
+    })();
+  }, [sorted]);
+
+  const handleDragStart = useCallback(
+    (evt: DragStartEvent) => {
+      setActiveId(String(evt.active.id));
+      // Grabbing a row while a date sort is active means "I want to arrange
+      // these manually" — transparently switch to (and persist) custom order,
+      // seeded from the on-screen order so nothing jumps under the cursor.
+      if (sortMode !== "custom") {
+        seedCustomOrderFromDisplayed();
+        setSortMode("custom");
+        writePlannerSortMode("custom");
+      }
+    },
+    [sortMode, seedCustomOrderFromDisplayed],
+  );
 
   const handleDragOver = useCallback(
     (evt: DragOverEvent) => {
@@ -1683,7 +1756,7 @@ export function PostPlannerTable({
   }
 
   return (
-    <PlannerDragEnabledContext.Provider value={sortMode === "custom"}>
+    <PlannerDragEnabledContext.Provider value={true}>
     <DndContext
       sensors={activeSensors}
       collisionDetection={closestCenter}
@@ -2236,9 +2309,10 @@ function SortableRow(props: RowProps) {
   return <SortableRowInner {...props} />;
 }
 
-// True only in "Custom order" sort mode. When a date sort is active, rows must
-// not present as draggable (no grab cursor / grip / sortable ARIA), since the
-// empty sensor set already makes dragging a no-op. Provided at the DndContext.
+// Whether a row presents as draggable (grab cursor / grip / sortable ARIA).
+// Now always true for REAL rows in every sort mode — grabbing a row in a date
+// sort auto-switches to custom order (handleDragStart). Placeholder rows still
+// pass dragEnabled={false} directly. Provided at the DndContext.
 const PlannerDragEnabledContext = createContext(true);
 
 function SortableRowInner(props: RowProps) {

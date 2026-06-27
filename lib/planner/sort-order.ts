@@ -196,3 +196,74 @@ export function moveRow<T extends { readonly id: string }>(
   out.splice(toIndex, 0, moved);
   return out;
 }
+
+/** One section that needs its sortOrder re-stamped to match the display. */
+export interface SeededSection<P extends string> {
+  readonly phase: P;
+  readonly campaignId: string | null;
+  readonly rows: SortOrderRow[];
+}
+
+/** Result of {@link buildCustomOrderSeed}. */
+export interface CustomOrderSeed<P extends string> {
+  /** postId → new sortOrder, for the optimistic local `setPosts`. */
+  readonly byId: Map<string, number>;
+  /** Per-(phase, campaign) batches to POST to /rebalance-sort-order. */
+  readonly sections: SeededSection<P>[];
+}
+
+/**
+ * Seed the manual ("custom") sortOrder from the order the user is CURRENTLY
+ * looking at, so flipping a date sort → custom produces NO visual jump.
+ *
+ * Custom mode renders strictly by `sortOrder DESC`, so to reproduce a
+ * date-sorted view we walk it IN DISPLAY ORDER and, per (phase, campaignId)
+ * section, re-stamp descending sortOrders via {@link rebalanceSortOrders}
+ * (index 0 = top of the list = largest value). The caller applies `byId`
+ * optimistically and POSTs each `sections` entry to persist.
+ *
+ * Pure. Placeholder rows (per `isPlaceholder`) never get a sortOrder. Sections
+ * with <2 real rows are skipped — a lone row needs no explicit order, and
+ * re-stamping it would be a wasted write.
+ *
+ * @param displayed sections in the EXACT order they are shown on screen
+ * @param isPlaceholder predicate marking synthetic backlog/placeholder rows
+ */
+export function buildCustomOrderSeed<P extends string>(
+  displayed: ReadonlyArray<{
+    readonly phase: P;
+    readonly brandGroups: ReadonlyArray<{
+      readonly posts: ReadonlyArray<{
+        readonly id: string;
+        readonly campaignId?: string | null;
+      }>;
+    }>;
+  }>,
+  isPlaceholder: (id: string) => boolean,
+): CustomOrderSeed<P> {
+  const byId = new Map<string, number>();
+  const sections: SeededSection<P>[] = [];
+
+  for (const phaseGroup of displayed) {
+    // One campaign → one brand group, but bucket defensively by campaignId so
+    // the uncategorised (null) bucket and any shared id never cross sections.
+    const idsByCampaign = new Map<string | null, string[]>();
+    for (const brand of phaseGroup.brandGroups) {
+      for (const post of brand.posts) {
+        if (isPlaceholder(post.id)) continue;
+        const cid = post.campaignId ?? null;
+        const list = idsByCampaign.get(cid);
+        if (list) list.push(post.id);
+        else idsByCampaign.set(cid, [post.id]);
+      }
+    }
+    for (const [campaignId, ids] of idsByCampaign) {
+      if (ids.length < 2) continue;
+      const reseeded = rebalanceSortOrders(ids.map((id) => ({ id, sortOrder: 0 })));
+      for (const r of reseeded) byId.set(r.id, r.sortOrder);
+      sections.push({ phase: phaseGroup.phase, campaignId, rows: reseeded });
+    }
+  }
+
+  return { byId, sections };
+}
