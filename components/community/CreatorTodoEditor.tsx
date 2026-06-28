@@ -10,6 +10,7 @@
 import { useEffect, useState } from "react";
 import { ListChecks, Plus, Trash2, Pencil, CheckCircle2, Circle, AlertCircle, X } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
+import { DateField, todayLocalISODate } from "@/components/ui/DateField";
 
 type Status = "done" | "overdue" | "due" | "upcoming";
 interface Todo {
@@ -26,7 +27,7 @@ interface Todo {
 // day matches the worker/email day-index (else US zones show the prior day).
 const fmt = (iso: string) =>
   new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
-// type="date" value (YYYY-MM-DD, UTC) from an ISO timestamp.
+// DateField value (YYYY-MM-DD, UTC date part) from a stored ISO timestamp.
 const toDateInput = (iso: string | null) => (iso ? iso.slice(0, 10) : "");
 
 function StatusIcon({ status, completed }: { status: Status; completed: boolean }) {
@@ -48,7 +49,8 @@ export function CreatorTodoEditor({ memberId }: { memberId: string }) {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [startDate, setStartDate] = useState("");
-  const [dueDate, setDueDate] = useState("");
+  // Default the due date to today; start stays optional/empty.
+  const [dueDate, setDueDate] = useState(() => todayLocalISODate());
 
   async function reload() {
     const res = await fetch(`/api/community/creators/${memberId}/todos`);
@@ -77,7 +79,7 @@ export function CreatorTodoEditor({ memberId }: { memberId: string }) {
       setTitle("");
       setDescription("");
       setStartDate("");
-      setDueDate("");
+      setDueDate(todayLocalISODate());
       await reload();
     }
   }
@@ -201,24 +203,26 @@ export function CreatorTodoEditor({ memberId }: { memberId: string }) {
           maxLength={2000}
         />
         <div className="flex flex-col gap-2 sm:flex-row">
-          <label className="flex-1 text-xs text-themed-dim">
+          <div className="flex-1 text-xs text-themed-dim">
             Start (optional)
-            <input
-              type="date"
-              className={`${inputCls} mt-1`}
+            <DateField
               value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
+              onChange={setStartDate}
+              size="sm"
+              placeholder="Start date"
+              className="mt-1 w-full"
             />
-          </label>
-          <label className="flex-1 text-xs text-themed-dim">
+          </div>
+          <div className="flex-1 text-xs text-themed-dim">
             Due
-            <input
-              type="date"
-              className={`${inputCls} mt-1`}
+            <DateField
               value={dueDate}
-              onChange={(e) => setDueDate(e.target.value)}
+              onChange={setDueDate}
+              size="sm"
+              placeholder="Due date"
+              className="mt-1 w-full"
             />
-          </label>
+          </div>
         </div>
         <button
           onClick={() => void add()}
@@ -259,14 +263,14 @@ function TodoEditRow({
         maxLength={2000}
       />
       <div className="flex flex-col gap-2 sm:flex-row">
-        <label className="flex-1 text-xs text-themed-dim">
+        <div className="flex-1 text-xs text-themed-dim">
           Start (optional)
-          <input type="date" className={`${inputCls} mt-1`} value={startDate} onChange={(e) => setStartDate(e.target.value)} />
-        </label>
-        <label className="flex-1 text-xs text-themed-dim">
+          <DateField value={startDate} onChange={setStartDate} size="sm" placeholder="Start date" className="mt-1 w-full" />
+        </div>
+        <div className="flex-1 text-xs text-themed-dim">
           Due
-          <input type="date" className={`${inputCls} mt-1`} value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
-        </label>
+          <DateField value={dueDate} onChange={setDueDate} size="sm" placeholder="Due date" className="mt-1 w-full" />
+        </div>
       </div>
       <div className="flex gap-2">
         <button
