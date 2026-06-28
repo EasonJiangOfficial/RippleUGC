@@ -19,6 +19,7 @@ import {
   ResponsiveContainer,
   Cell,
 } from "recharts";
+import { useState } from "react";
 import {
   Film,
   PieChart as PieIcon,
@@ -28,6 +29,7 @@ import {
   ImageOff,
   Clapperboard,
 } from "lucide-react";
+import { loadedTerminalThumbPixel } from "@/lib/inspiration/thumbnail-proxy";
 import type {
   ContentData,
   TopVideo,
@@ -275,15 +277,23 @@ function platformDot(platform: DashboardPlatform): string {
 
 /** One vertical (9:16) thumbnail tile with a views overlay + caption. */
 function TopVideoCard({ video }: TopVideoCardProps) {
+  // /api/thumbnail (the self-heal route the thumbnailUrl now points at) answers
+  // a terminal failure with 200 + a 1×1 GIF, so onError can't catch it — detect
+  // the placeholder pixel in onLoad and flip to the icon fallback.
+  const [broken, setBroken] = useState(false);
   return (
     <div className="group overflow-hidden rounded-xl surface-secondary">
       <div className="relative aspect-[9/16] w-full overflow-hidden bg-[var(--surface-secondary)]">
-        {video.thumbnailUrl ? (
+        {video.thumbnailUrl && !broken ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
             src={video.thumbnailUrl}
             alt={video.caption ?? "Top video"}
             loading="lazy"
+            onError={() => setBroken(true)}
+            onLoad={(e) => {
+              if (loadedTerminalThumbPixel(e.currentTarget)) setBroken(true);
+            }}
             className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
           />
         ) : (

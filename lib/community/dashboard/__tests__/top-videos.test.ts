@@ -24,8 +24,11 @@ const mockPrisma = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 vi.mock("@/lib/inspiration/thumbnail-proxy", () => ({
-  proxiedThumbUrl: (url: string | null | undefined) =>
-    url ? `proxied:${url}` : null,
+  selfHealingThumbUrl: (
+    id: string,
+    type: string,
+    url: string | null | undefined,
+  ) => (url ? `heal:${type}:${id}` : null),
 }));
 
 import {
@@ -49,6 +52,9 @@ interface PostStub {
 }
 function post(stub: PostStub) {
   return {
+    // The PlatformPost PK — keys the self-heal thumbnail url. Distinct column
+    // from platformPostId (the provider's id) in prod; the stub reuses one id.
+    id: stub.id ?? "pp-1",
     platformPostId: stub.id ?? "pp-1",
     platform: stub.platform ?? "INSTAGRAM",
     mediaUrl: stub.mediaUrl ?? null,
@@ -185,7 +191,7 @@ describe("aggregateTopVideos · ranking + dedup", () => {
     expect(page.videos.map((v) => v.platformPostId)).toEqual(["high", "low"]);
     expect(page.videos[0].views).toBe(9000);
     expect(page.videos[0].creatorName).toBe("Solo");
-    expect(page.videos[0].thumbnailUrl).toBe("proxied:https://cdn/high.jpg");
+    expect(page.videos[0].thumbnailUrl).toBe("heal:PLATFORM_POST:high");
   });
 
   it("collapses one UnifiedVideo's cross-platform copies to its highest-view slot", async () => {

@@ -40,7 +40,8 @@ import axios from "axios";
 type ThumbnailSource =
   | "TREND_VIDEO"
   | "PUBLIC_CREATOR_VIDEO"
-  | "TRENDING_FORMAT_EXAMPLE";
+  | "TRENDING_FORMAT_EXAMPLE"
+  | "PLATFORM_POST";
 
 /** Resolved thumbnail row — common shape across all source models. */
 interface ThumbnailRow {
@@ -52,15 +53,21 @@ interface ThumbnailRow {
 function parseSource(raw: string | null): ThumbnailSource {
   if (raw === "TREND_VIDEO") return "TREND_VIDEO";
   if (raw === "TRENDING_FORMAT_EXAMPLE") return "TRENDING_FORMAT_EXAMPLE";
+  if (raw === "PLATFORM_POST") return "PLATFORM_POST";
   // Default for missing/unknown values — back-compat with callers that only
   // pass `id` (e.g. components/campaigns/InspirationCard.tsx).
   return "PUBLIC_CREATOR_VIDEO";
 }
 
-/** Load the thumbnail row for an id from the requested source model. */
+/** Load the thumbnail row for an id from the requested source model.
+ *
+ * `viewerId` is the session user — only consulted for the org-scoped
+ * PLATFORM_POST source (the public inspiration sources are visible to any
+ * session). */
 async function loadRow(
   id: string,
   source: ThumbnailSource,
+  viewerId: string,
 ): Promise<ThumbnailRow | null> {
   if (source === "TREND_VIDEO") {
     const row = await prisma.trendVideo.findUnique({
@@ -83,6 +90,55 @@ async function loadRow(
     return {
       thumbnailUrl: row.thumbnailUrl,
       postUrl: row.postUrl,
+      platform: row.platform,
+    };
+  }
+  if (source === "PLATFORM_POST") {
+    // A creator's published post. The thumbnail lives on `mediaUrl` (an
+    // ephemeral IG/TikTok signed URL) and the post permalink on `permalinkUrl`
+    // — recovery + healing route through the same pipeline as the others.
+    //
+    // VISIBILITY (IDOR guard): unlike the PUBLIC inspiration sources above, a
+    // published post is ORG-SCOPED — it must not be healable by any session that
+    // happens to know a row id. The viewer may load it only when it is THEIRS or
+    // belongs to a creator who shares an org with them — exactly the relationship
+    // that surfaces the post on their community/brand dashboard to begin with:
+    //   • the viewer owns the post, OR
+    //   • the post owner is a member of an org where the viewer is the org User
+    //     itself (a community/brand leader), a team owner/manager, or a co-member
+    //     (the community-leaderboard peer case).
+    // A foreign id fails closed (findFirst → null → 404), no existence leak. This
+    // mirrors the scoped /api/{brand,platform}-posts/[id]/thumbnail routes.
+    const row = await prisma.platformPost.findFirst({
+      where: {
+        id,
+        connectedAccount: {
+          user: {
+            OR: [
+              { id: viewerId },
+              {
+                creatorMemberships: {
+                  some: {
+                    brand: {
+                      OR: [
+                        { id: viewerId },
+                        { brandTeam: { some: { userId: viewerId } } },
+                        { brandMembers: { some: { creatorId: viewerId } } },
+                      ],
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      },
+      select: { mediaUrl: true, permalinkUrl: true, platform: true },
+    });
+    if (!row) return null;
+    return {
+      thumbnailUrl: row.mediaUrl,
+      postUrl: row.permalinkUrl,
       platform: row.platform,
     };
   }
@@ -119,6 +175,11 @@ async function updateRowThumbnail(
     } else if (source === "TRENDING_FORMAT_EXAMPLE") {
       await prisma.trendingFormatExampleVideo
         .update({ where: { id }, data: { thumbnailUrl: url } })
+        .catch(() => {});
+    } else if (source === "PLATFORM_POST") {
+      // The PlatformPost thumbnail lives on `mediaUrl`, not `thumbnailUrl`.
+      await prisma.platformPost
+        .update({ where: { id }, data: { mediaUrl: url } })
         .catch(() => {});
     } else {
       await prisma.publicCreatorVideo
@@ -178,7 +239,7 @@ export async function GET(req: NextRequest) {
   }
   const source = parseSource(req.nextUrl.searchParams.get("type"));
 
-  const video = await loadRow(id, source);
+  const video = await loadRow(id, source, userId!);
 
   if (!video) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });

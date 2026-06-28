@@ -30,9 +30,15 @@ const mockPrisma = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
-// Thumbnail proxy is a pure helper; identity passthrough keeps assertions simple.
+// Thumbnail proxy is a pure helper; a deterministic stub keeps assertions simple.
+// The leaderboard now routes per-video thumbnails through the SELF-HEALING url
+// (keyed by post id + type), not the raw mediaUrl.
 vi.mock("@/lib/inspiration/thumbnail-proxy", () => ({
-  proxiedThumbUrl: (url: string | null) => url,
+  selfHealingThumbUrl: (
+    id: string,
+    _type: string,
+    url: string | null | undefined,
+  ) => (url ? `heal:${id}` : null),
 }));
 
 // Image resolver is a pure helper on the leaderboard path; identity passthrough.
