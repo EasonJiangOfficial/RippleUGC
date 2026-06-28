@@ -9,6 +9,7 @@
  */
 import { useEffect, useState } from "react";
 import { Plus, Trash2, CheckCircle2, Circle, AlertCircle, Loader2 } from "lucide-react";
+import { DateField, todayLocalISODate } from "@/components/ui/DateField";
 
 type Status = "done" | "overdue" | "due" | "upcoming";
 interface Todo {
@@ -36,7 +37,8 @@ const STATUS_COLOR: Record<Status, string> = {
 export function MyTodosCard() {
   const [todos, setTodos] = useState<Todo[] | null>(null);
   const [title, setTitle] = useState("");
-  const [dueDate, setDueDate] = useState("");
+  // Default the due date to today so a creator can add a to-do with just a title.
+  const [dueDate, setDueDate] = useState(() => todayLocalISODate());
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -74,7 +76,7 @@ export function MyTodosCard() {
         return;
       }
       setTitle("");
-      setDueDate("");
+      setDueDate(todayLocalISODate());
       await reload();
     } catch {
       setErr("Couldn't add to-do");
@@ -136,12 +138,11 @@ export function MyTodosCard() {
           maxLength={200}
           className="min-w-0 flex-1 rounded-lg border border-themed bg-transparent px-3 py-1.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
         />
-        <input
-          type="date"
+        <DateField
           value={dueDate}
-          onChange={(e) => setDueDate(e.target.value)}
-          aria-label="Due date"
-          className="rounded-lg border border-themed bg-transparent px-2 py-1.5 text-sm text-themed focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
+          onChange={setDueDate}
+          size="sm"
+          placeholder="Due date"
         />
         <button
           onClick={() => void add()}
