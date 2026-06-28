@@ -1,12 +1,14 @@
 /**
  * GET /api/thumbnail?id=<row id>
- *   &type=<TREND_VIDEO|PUBLIC_CREATOR_VIDEO|TRENDING_FORMAT_EXAMPLE>
+ *   &type=<TREND_VIDEO|PUBLIC_CREATOR_VIDEO|TRENDING_FORMAT_EXAMPLE|PLATFORM_POST>
  *
  * Self-healing proxy for inspiration video thumbnails. Instagram/TikTok CDN
  * URLs are SIGNED and EXPIRE within hours, so this endpoint:
  *   1. Tries the stored thumbnailUrl first (fast if still valid).
- *   2. (Instagram) falls back to fetching a fresh URL via Instagram oEmbed.
- *      NOTE: recovery deliberately uses ONLY the free oEmbed endpoint — it
+ *   2. Falls back to a fresh URL via the platform's PUBLIC oEmbed endpoint —
+ *      Instagram (app-token) and TikTok (no auth). YouTube thumbnails are
+ *      deterministic (i.ytimg.com) and never expire, so they skip this branch.
+ *      NOTE: recovery deliberately uses ONLY the free oEmbed endpoints — it
  *      must never call the paid RapidAPI scrapers, so thumbnail traffic can't
  *      burn scraper quota.
  *   3. Mirrors freshly-fetched bytes to durable storage (media.rippleugc.com)
@@ -219,6 +221,54 @@ async function persistDurable(
 
 const CACHE_SECONDS = 3600; // cache proxied images for 1 hour
 
+/**
+ * Recover a fresh thumbnail via a platform oEmbed endpoint, then mirror it.
+ *
+ * Both Instagram and TikTok publish a public oEmbed endpoint that returns a
+ * `thumbnail_url` for a post permalink — the only durable way to refresh a
+ * signed CDN thumbnail that already expired (the stored URL 403s, so the
+ * fast-path fetch above can't help). On success the freshly-fetched bytes are
+ * persisted to durable storage so the next expiry can't blank the row again.
+ *
+ * Returns the image response on success, or null so the caller can fall through
+ * to the next strategy / the transparent pixel. Never throws.
+ */
+async function recoverThumbnailViaOEmbed(
+  endpoint: string,
+  params: Record<string, string>,
+  id: string,
+  source: ThumbnailSource,
+): Promise<NextResponse | null> {
+  try {
+    const oembedRes = await axios.get(endpoint, { params, timeout: 8_000 });
+    const freshUrl: string | undefined = oembedRes.data?.thumbnail_url;
+    if (!freshUrl) return null;
+
+    // Immediate improvement: store the fresh (still ephemeral) URL.
+    await updateRowThumbnail(id, source, freshUrl);
+
+    const imgRes = await axios.get(freshUrl, {
+      responseType: "arraybuffer",
+      timeout: 8_000,
+    });
+    if (imgRes.status === 200 && imgRes.data) {
+      const ct = imgRes.headers["content-type"] ?? "image/jpeg";
+      // Upgrade to a durable mirror so the freshly-recovered thumbnail can't
+      // expire into a blank again.
+      await persistDurable(id, source, imgRes.data, ct);
+      return new NextResponse(imgRes.data, {
+        headers: {
+          "Content-Type": ct,
+          "Cache-Control": `public, max-age=${CACHE_SECONDS}, stale-while-revalidate=86400`,
+        },
+      });
+    }
+  } catch {
+    // oEmbed failed — caller falls through.
+  }
+  return null;
+}
+
 export async function GET(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
@@ -278,43 +328,37 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  // Fallback: try Instagram oEmbed to get a fresh thumbnail
-  if (video.platform === "INSTAGRAM" && video.postUrl) {
-    try {
-      const oembedRes = await axios.get("https://graph.facebook.com/v25.0/instagram_oembed", {
-        params: {
+  // Fallback: recover a fresh thumbnail via the platform's public oEmbed
+  // endpoint (the only way to refresh a CDN URL that already expired). Both IG
+  // and TikTok expose one; YouTube thumbnails are deterministic (i.ytimg.com)
+  // and don't expire, so they never need this branch.
+  if (video.postUrl) {
+    if (video.platform === "INSTAGRAM") {
+      // IG oEmbed needs an app-token; deliberately the FREE oEmbed endpoint
+      // only (never the paid RapidAPI scrapers) so thumbnail traffic can't burn
+      // scraper quota.
+      const recovered = await recoverThumbnailViaOEmbed(
+        "https://graph.facebook.com/v25.0/instagram_oembed",
+        {
           url: video.postUrl,
           access_token: `${process.env.INSTAGRAM_APP_ID}|${process.env.INSTAGRAM_APP_SECRET}`,
         },
-        timeout: 8_000,
-      });
-
-      const freshUrl: string | undefined = oembedRes.data?.thumbnail_url;
-      if (freshUrl) {
-        // Immediate improvement: store the fresh (still ephemeral) URL.
-        await updateRowThumbnail(id, source, freshUrl);
-
-        // Fetch the fresh image
-        const imgRes = await axios.get(freshUrl, {
-          responseType: "arraybuffer",
-          timeout: 8_000,
-        });
-
-        if (imgRes.status === 200 && imgRes.data) {
-          const ct = imgRes.headers["content-type"] ?? "image/jpeg";
-          // Upgrade to a durable mirror so the freshly-recovered thumbnail
-          // can't expire into a blank again.
-          await persistDurable(id, source, imgRes.data, ct);
-          return new NextResponse(imgRes.data, {
-            headers: {
-              "Content-Type": ct,
-              "Cache-Control": `public, max-age=${CACHE_SECONDS}, stale-while-revalidate=86400`,
-            },
-          });
-        }
-      }
-    } catch {
-      // oEmbed failed too
+        id,
+        source,
+      );
+      if (recovered) return recovered;
+    } else if (video.platform === "TIKTOK") {
+      // TikTok oEmbed is public (no auth/token). Fixes the big share of
+      // inspiration + community/brand thumbnails whose `cover_image_url` signed
+      // CDN URL expired with no other recovery path (the gap that left TikTok
+      // tiles blank on the video-inspo page).
+      const recovered = await recoverThumbnailViaOEmbed(
+        "https://www.tiktok.com/oembed",
+        { url: video.postUrl },
+        id,
+        source,
+      );
+      if (recovered) return recovered;
     }
   }
 
