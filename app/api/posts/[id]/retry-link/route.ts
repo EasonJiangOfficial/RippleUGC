@@ -18,7 +18,8 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { verifyRetryToken } from "@/lib/posts/retry-token";
-import { retryPublishTarget } from "@/lib/posts/retry-publish";
+import { prisma } from "@/lib/prisma";
+import { enqueueRetryTarget } from "@/lib/queue";
 import {
   type RetryResultStatus,
   retryResultUrl,
@@ -32,31 +33,6 @@ function resultRedirect(req: NextRequest, status: RetryResultStatus): NextRespon
   // 303 See Other → the follow-up is always a GET of the result page, even
   // though this handler was reached by a GET (belt-and-braces correctness).
   return NextResponse.redirect(retryResultUrl(base, status), 303);
-}
-
-/**
- * Map the typed retryPublishTarget result to a friendly result-page status.
- * Note: `retryPublishTarget` returns `{ ok: true }` for BOTH a fresh publish
- * AND adoption of an already-live PFM post, so "success" covers both. The
- * "already published" page status is reached when the FAILED guard rejects a
- * target that is now PUBLISHED (replay of a link after a prior success).
- */
-function statusForResult(
-  result: Awaited<ReturnType<typeof retryPublishTarget>>,
-): RetryResultStatus {
-  if (result.ok) return "success";
-  if (result.code === "TIKTOK_RATE_CAP") return "cap";
-  if (result.status === 429) return "cap";
-  // 409 covers: already-published / cancelled / claim-lost, PFM still
-  // processing, campaign deleted, or "this post has no video" — all of which
-  // map to "no retry needed / can't retry right now". Distinguish the two most
-  // useful cases for the creator:
-  if (result.status === 409) {
-    if (/still processing/i.test(result.error)) return "processing";
-    if (/Only FAILED targets/i.test(result.error)) return "already";
-    return "already";
-  }
-  return "failed";
 }
 
 export async function GET(
@@ -78,15 +54,35 @@ export async function GET(
     return resultRedirect(req, "invalid");
   }
 
+  // Light status check for a friendly result page (the worker re-validates
+  // everything authoritatively). Replaying the link after a prior success — or
+  // any non-FAILED state — lands on "already". The publish itself is ENQUEUED
+  // to the worker (no inline 300s exposure), and the FAILED→PUBLISHING claim in
+  // retryPublishTarget makes a re-click / re-enqueue unable to double-post.
+  const target = await prisma.postTarget.findFirst({
+    where: { id: verified.targetId, scheduledPostId: verified.postId },
+    select: { status: true },
+  });
+  if (!target) return resultRedirect(req, "failed");
+  if (target.status === "PUBLISHING") {
+    // A prior retry / the worker is already finishing this one — it's in
+    // flight, not "already published". Don't enqueue a duplicate.
+    return resultRedirect(req, "processing");
+  }
+  if (target.status !== "FAILED") {
+    // PUBLISHED / CANCELLED / etc. — nothing to retry (replaying the link after
+    // a prior success lands here).
+    return resultRedirect(req, "already");
+  }
+
   try {
-    const result = await retryPublishTarget({
-      postId: verified.postId,
-      targetId: verified.targetId,
-    });
-    return resultRedirect(req, statusForResult(result));
+    await enqueueRetryTarget(verified.postId, verified.targetId);
+    // "processing" → the public result page tells the creator we're republishing
+    // and they can close the tab; the post updates itself when the worker lands.
+    return resultRedirect(req, "processing");
   } catch (err) {
     console.error(
-      "[retry-link] retryPublishTarget threw:",
+      "[retry-link] enqueueRetryTarget threw:",
       err instanceof Error ? err.message : String(err),
     );
     return resultRedirect(req, "failed");

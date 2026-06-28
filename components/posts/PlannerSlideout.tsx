@@ -1230,7 +1230,11 @@ export function PlannerSlideout({
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error ?? "Retry failed");
       }
-      toast.success("Published successfully!");
+      // The retry is ENQUEUED to the worker (202), not published inline — the
+      // target moves to PUBLISHING and settles to PUBLISHED/FAILED in the
+      // background. Refetch shows PUBLISHING; the terminal status lands on a
+      // later refetch / SSE event.
+      toast.success("Posting… we'll update the status here shortly.");
       const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
       setExistingPost(updated);
       (onPostUpdated ?? onPostCreated)();

@@ -17,6 +17,35 @@ export const postQueue = new Queue("publish-post", {
 
 export interface PublishJobData {
   scheduledPostId: string;
+  /**
+   * When set, this is a SINGLE-TARGET RETRY job (the "Post again" button / the
+   * email retry link), not a full scheduled publish. The worker routes it to
+   * `retryPublishTarget(scheduledPostId, retryTargetId)` instead of the
+   * publish-all-targets loop, so the slow PFM publish + poll runs in the
+   * long-running worker (no Vercel 300s cap) rather than inline in the request.
+   * retryPublishTarget's atomic FAILED→PUBLISHING claim makes a re-enqueue /
+   * double-click / BullMQ retry unable to double-post.
+   */
+  retryTargetId?: string;
+}
+
+/**
+ * Enqueue a single-target retry to the publish worker and return immediately.
+ * No jobId dedup is needed — the rate limit bounds spam and the atomic
+ * FAILED→PUBLISHING claim in retryPublishTarget makes a duplicate enqueue a
+ * no-op (the loser's claim returns count 0). Kept off the default 3-attempt
+ * backoff: a handled failure is recorded by retryPublishTarget and the job
+ * completes; we don't want BullMQ silently re-running a publish.
+ */
+export async function enqueueRetryTarget(
+  scheduledPostId: string,
+  retryTargetId: string,
+): Promise<void> {
+  await postQueue.add(
+    "publish-post",
+    { scheduledPostId, retryTargetId },
+    { attempts: 1 },
+  );
 }
 
 // ─── Engagement queue ─────────────────────────────────────────────────────────

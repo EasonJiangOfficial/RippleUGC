@@ -1,10 +1,10 @@
 /**
- * Tests for POST /api/posts/[id]/retry-target — the manual "Post again" path.
- *
- * This route is the user's escape hatch when a target shows FAILED. The
- * live-posting hazards it must defend against (user's exact report: "when I
- * hit post again it posts but also posts a duplicate on tiktok / youtube /
- * insta"):
+ * Tests for `retryPublishTarget` — the engine behind the manual "Post again"
+ * button and the email retry link. As of the async-retry change the HTTP route
+ * only ENQUEUES (see retry-target-enqueue.test.ts); the actual guarded publish
+ * runs in the BullMQ worker via this function. The live-posting hazards it must
+ * defend against (user's exact report: "when I hit post again it posts but also
+ * posts a duplicate on tiktok / youtube / insta"):
  *
  *   (a) ADOPT, don't re-post. If PFM's POST actually succeeded but our
  *       blocking poll timed out, the target is marked FAILED while the post
@@ -12,13 +12,12 @@
  *       and, if PFM says "published", adopt that result (PUBLISHED +
  *       platformPostId, trackPublishedPost) instead of POSTing a 2nd live
  *       video. It must also refuse to re-post while PFM says "pending".
- *       (route.ts: getPostForMePublishStatus branch, ~lines 215-234.)
  *
  *   (b) ONE publish under concurrent retries. Two near-simultaneous retries
  *       (double-click, or the same post retried on two platforms/tabs at
  *       once) must not both call the provider. The atomic FAILED→PUBLISHING
- *       updateMany claim (route.ts ~lines 119-126) is the guard: exactly one
- *       caller sees count===1, the loser gets a 409.
+ *       updateMany claim is the guard: exactly one caller sees count===1, the
+ *       loser gets {ok:false,409}.
  *
  * Idempotency note (verified against PFM docs 2026-06-01, "Linking Data with
  * External IDs"): PFM does NOT dedupe on external_id — it is correlation
@@ -27,19 +26,8 @@
  * traceability. That makes path (a) safety-critical, hence this coverage.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { NextRequest } from "next/server";
 
 // ─── Mock surface ────────────────────────────────────────────────────────────
-
-const mockRequireSession = vi.fn();
-vi.mock("@/lib/session", () => ({
-  requireSession: () => mockRequireSession(),
-}));
-
-// Rate limit always allows in these tests.
-vi.mock("@/lib/rate-limit", () => ({
-  checkRateLimit: async () => ({ allowed: true }),
-}));
 
 vi.mock("@/lib/storage", () => ({
   getPublicUrl: (p: string) => `https://cdn.example.com/${p}`,
@@ -75,6 +63,12 @@ vi.mock("@/lib/providers/post-for-me", () => ({
     mockGetPostForMePublishStatus(...a),
   findExistingPfmPostByExternalId: (...a: unknown[]) =>
     mockFindExistingPfmPost(...a),
+  // Pure helpers also imported by retry-publish's catch block. The cap branch
+  // is not exercised in this file (no error here matches the cap pattern), so a
+  // constant-false detector is correct and keeps definitive failures → 500.
+  isTikTokRateCapError: () => false,
+  TIKTOK_RATE_CAP_MESSAGE:
+    "TikTok's daily limit was reached. We'll retry automatically.",
 }));
 
 // ─── Stateful prisma mock ────────────────────────────────────────────────────
@@ -84,7 +78,7 @@ vi.mock("@/lib/providers/post-for-me", () => ({
 // mock: the first caller flips FAILED→PUBLISHING and gets count 1; a second
 // concurrent caller now sees status PUBLISHING, its `where: { status:
 // "FAILED" }` matches nothing, and it gets count 0. This is exactly the
-// Postgres single-statement-update semantics the route relies on.
+// Postgres single-statement-update semantics retryPublishTarget relies on.
 
 interface TargetRow {
   id: string;
@@ -183,23 +177,18 @@ vi.mock("@/lib/prisma", () => {
   return { prisma };
 });
 
-import { POST } from "../[id]/retry-target/route";
+import { retryPublishTarget } from "@/lib/posts/retry-publish";
+// Real (not mocked) — `shouldLeavePublishing` classifies against this exact class.
+import { PfmPublishPendingError } from "@/lib/providers/pfm-errors";
 
-function req(): NextRequest {
-  return new NextRequest("http://localhost/api/posts/sp_1/retry-target", {
-    method: "POST",
-    body: JSON.stringify({ targetId: "pt_1" }),
-  });
-}
-
-const params = Promise.resolve({ id: "sp_1" });
+/** Invoke the engine exactly as the worker does for a retry job. */
+const run = () => retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
 
 beforeEach(() => {
   vi.clearAllMocks();
   // Default: no orphaned PFM post for this external_id (dedup guard falls
   // through to a normal publish).
   mockFindExistingPfmPost.mockResolvedValue(null);
-  mockRequireSession.mockResolvedValue({ userId: "user-1", error: null });
   store.account = {
     id: "acc_1",
     platform: "TIKTOK",
@@ -232,11 +221,11 @@ describe("retry-target — (a) adopt an already-live PFM post instead of re-post
       platformPostId: "tt_live_123",
     });
 
-    const res = await POST(req(), { params });
-    const json = await res.json();
+    const result = await run();
 
-    expect(res.status).toBe(200);
-    expect(json).toMatchObject({ ok: true, platformPostId: "tt_live_123" });
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(`expected ok: ${result.error}`);
+    expect(result.platformPostId).toBe("tt_live_123");
     // The whole point: we must NOT POST a second live video.
     expect(mockPublishForAccount).not.toHaveBeenCalled();
     // We adopted the live post: target is PUBLISHED with the platform id.
@@ -255,11 +244,12 @@ describe("retry-target — (a) adopt an already-live PFM post instead of re-post
     });
     mockGetPostForMePublishStatus.mockResolvedValue({ status: "pending" });
 
-    const res = await POST(req(), { params });
-    const json = await res.json();
+    const result = await run();
 
-    expect(res.status).toBe(409);
-    expect(json.error).toMatch(/still processing/i);
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("expected failure");
+    expect(result.status).toBe(409);
+    expect(result.error).toMatch(/still processing/i);
     expect(mockPublishForAccount).not.toHaveBeenCalled();
     // Left PUBLISHING (NOT re-armed FAILED): the recovery cron settles it
     // against PFM, so a post that goes live is not stranded showing FAILED.
@@ -282,11 +272,11 @@ describe("retry-target — (a) adopt an already-live PFM post instead of re-post
       providerPostId: "sp_pfm_new",
     });
 
-    const res = await POST(req(), { params });
-    const json = await res.json();
+    const result = await run();
 
-    expect(res.status).toBe(200);
-    expect(json.platformPostId).toBe("tt_new_456");
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(`expected ok: ${result.error}`);
+    expect(result.platformPostId).toBe("tt_new_456");
     // A genuinely-dead prior attempt SHOULD be re-published.
     expect(mockPublishForAccount).toHaveBeenCalledTimes(1);
     expect(store.target.status).toBe("PUBLISHED");
@@ -303,8 +293,8 @@ describe("retry-target — (a) adopt an already-live PFM post instead of re-post
       providerPostId: "sp_pfm_first",
     });
 
-    const res = await POST(req(), { params });
-    expect(res.status).toBe(200);
+    const result = await run();
+    expect(result.ok).toBe(true);
     // Never had an upstream post to adopt → no status lookup, just publish.
     expect(mockGetPostForMePublishStatus).not.toHaveBeenCalled();
     expect(mockPublishForAccount).toHaveBeenCalledTimes(1);
@@ -320,7 +310,7 @@ describe("retry-target — (b) concurrent retries of one target publish only onc
       providerPostId: null,
       tiktokPrivacyLevel: "PUBLIC_TO_EVERYONE",
     });
-    // Make the publish slow so both requests are in-flight across the claim.
+    // Make the publish slow so both calls are in-flight across the claim.
     mockPublishForAccount.mockImplementation(
       () =>
         new Promise((resolve) =>
@@ -335,39 +325,39 @@ describe("retry-target — (b) concurrent retries of one target publish only onc
         ),
     );
 
-    const [r1, r2] = await Promise.all([
-      POST(req(), { params }),
-      POST(req(), { params }),
-    ]);
-    const statuses = [r1.status, r2.status].sort();
+    const [r1, r2] = await Promise.all([run(), run()]);
 
-    // One wins (200), one loses the claim (409) — never two publishes.
-    expect(statuses).toEqual([200, 409]);
+    // One wins (ok), one loses the claim (409) — never two publishes.
+    const winners = [r1, r2].filter((r) => r.ok);
+    expect(winners).toHaveLength(1);
     expect(mockPublishForAccount).toHaveBeenCalledTimes(1);
 
-    const loser = r1.status === 409 ? r1 : r2;
-    const loserJson = await loser.json();
-    expect(loserJson.error).toMatch(/no longer be retried/i);
+    const loser = r1.ok ? r2 : r1;
+    expect(loser.ok).toBe(false);
+    if (loser.ok) throw new Error("expected a loser");
+    expect(loser.status).toBe(409);
+    expect(loser.error).toMatch(/no longer be retried/i);
   });
 
   it("a target already PUBLISHING (not FAILED) is rejected outright — no re-post", async () => {
     // Simulates the worker still mid-flight or a prior retry that claimed it.
     store.target = makeTarget({ status: "PUBLISHING" });
 
-    const res = await POST(req(), { params });
-    const json = await res.json();
+    const result = await run();
 
-    expect(res.status).toBe(409);
-    expect(json.error).toMatch(/only FAILED targets can be retried/i);
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("expected failure");
+    expect(result.status).toBe(409);
+    expect(result.error).toMatch(/only FAILED targets can be retried/i);
     expect(mockPublishForAccount).not.toHaveBeenCalled();
   });
 });
 
 describe("retry-target — (c) Instagram Trial Reels survive a retry (Codex review)", () => {
   // The worker threads PostTarget.igTrialReelType into
-  // PublishOptions.instagram (worker/index.ts ~L875). The retry route must
-  // mirror it in BOTH publishForAccount calls, or a failed IG Trial Reel
-  // that the user retries silently goes live as a NORMAL reel.
+  // PublishOptions.instagram. retryPublishTarget must mirror it in BOTH
+  // publishForAccount calls, or a failed IG Trial Reel that the user retries
+  // silently goes live as a NORMAL reel.
   beforeEach(() => {
     store.account = {
       id: "acc_ig",
@@ -389,9 +379,9 @@ describe("retry-target — (c) Instagram Trial Reels survive a retry (Codex revi
       providerPostId: "sp_pfm_ig_1",
     });
 
-    const res = await POST(req(), { params });
+    const result = await run();
 
-    expect(res.status).toBe(200);
+    expect(result.ok).toBe(true);
     expect(mockPublishForAccount).toHaveBeenCalledTimes(1);
     const options = mockPublishForAccount.mock.calls[0][1] as {
       instagram?: { trialReelType?: string };
@@ -414,9 +404,9 @@ describe("retry-target — (c) Instagram Trial Reels survive a retry (Codex revi
       providerPostId: "sp_pfm_ig_2",
     });
 
-    const res = await POST(req(), { params });
+    const result = await run();
 
-    expect(res.status).toBe(200);
+    expect(result.ok).toBe(true);
     expect(mockPublishForAccount).toHaveBeenCalledTimes(1);
     const options = mockPublishForAccount.mock.calls[0][1] as {
       instagram?: { trialReelType?: string };
@@ -435,12 +425,73 @@ describe("retry-target — (c) Instagram Trial Reels survive a retry (Codex revi
       providerPostId: "sp_pfm_ig_3",
     });
 
-    const res = await POST(req(), { params });
+    const result = await run();
 
-    expect(res.status).toBe(200);
+    expect(result.ok).toBe(true);
     const options = mockPublishForAccount.mock.calls[0][1] as {
       instagram?: unknown;
     };
     expect(options.instagram).toBeUndefined();
+  });
+});
+
+describe("retry-target — (d) ambiguous error AFTER PFM accepted the post → leave PUBLISHING (no double-post)", () => {
+  // Once PFM has accepted the POST (we hold a providerPostId via
+  // onProviderPostCreated), an AMBIGUOUS error — a poll-window timeout
+  // (PfmPublishPendingError) or a transient 429/5xx — must NOT mark the target
+  // FAILED: the post EXISTS upstream, so a FAILED would (a) be the "posted but
+  // shows FAILED" bug and (b) let a later manual retry double-post. Leave it
+  // PUBLISHING for recoverStuckPublishingTargets() to settle against PFM.
+  it("PfmPublishPendingError after onProviderPostCreated → target left PUBLISHING (not FAILED), exactly one publish", async () => {
+    store.target = makeTarget({
+      status: "FAILED",
+      providerPostId: null,
+      tiktokPrivacyLevel: "PUBLIC_TO_EVERYONE",
+    });
+    mockFindExistingPfmPost.mockResolvedValue(null); // no orphan → goes to doPublish
+    mockPublishForAccount.mockImplementation(
+      async (_account: unknown, opts: any) => {
+        // PFM accepted the post — we persist its id — then our poll times out.
+        await opts.onProviderPostCreated("pfm_new_99");
+        throw new PfmPublishPendingError("poll window elapsed");
+      },
+    );
+
+    const result = await run();
+
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("expected failure");
+    expect(result.status).toBe(409);
+    // The atomic claim set PUBLISHING; the leave-PUBLISHING path returns WITHOUT
+    // the FAILED update — so the target stays PUBLISHING for the recovery cron.
+    expect(store.target.status).toBe("PUBLISHING");
+    expect(store.target.status).not.toBe("FAILED");
+    // PFM already has the post — never POST a second one.
+    expect(mockPublishForAccount).toHaveBeenCalledTimes(1);
+  });
+
+  it("a DEFINITIVE (non-retryable) error after acceptance → target IS marked FAILED, status 500", async () => {
+    store.target = makeTarget({
+      status: "FAILED",
+      providerPostId: null,
+      tiktokPrivacyLevel: "PUBLIC_TO_EVERYONE",
+    });
+    mockFindExistingPfmPost.mockResolvedValue(null);
+    mockPublishForAccount.mockImplementation(
+      async (_account: unknown, opts: any) => {
+        await opts.onProviderPostCreated("pfm_new_x");
+        // A plain Error is non-axios → isRetryablePfmError=false →
+        // shouldLeavePublishing=false → this is a DEFINITIVE failure → FAILED.
+        throw new Error("hard fail");
+      },
+    );
+
+    const result = await run();
+
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("expected failure");
+    expect(result.status).toBe(500);
+    expect(store.target.status).toBe("FAILED");
+    expect(mockPublishForAccount).toHaveBeenCalledTimes(1);
   });
 });
