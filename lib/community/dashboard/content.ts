@@ -21,7 +21,7 @@
  */
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { proxiedThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
+import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import type {
   ContentData,
   DashboardPlatform,
@@ -343,7 +343,9 @@ function toTopVideo(
     postId: r.id,
     platformPostId: r.platformPostId,
     platform: r.platform,
-    thumbnailUrl: proxiedThumbUrl(r.mediaUrl),
+    // Self-healing: the byte-forward proxy can't re-sign an EXPIRED IG/TikTok
+    // mediaUrl (it 410s → broken icon). /api/thumbnail re-fetches a fresh one.
+    thumbnailUrl: selfHealingThumbUrl(r.id, "PLATFORM_POST", r.mediaUrl),
     permalinkUrl: r.permalinkUrl,
     caption: r.caption,
     views: r.viewCount,

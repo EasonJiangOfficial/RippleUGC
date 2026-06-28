@@ -24,7 +24,7 @@
  */
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { proxiedThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
+import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import type {
   DashboardPlatform,
   LatestPost,
@@ -81,7 +81,9 @@ function toLatestPost(p: RawLatestPostRow): LatestPost {
     platform: p.platform as DashboardPlatform,
     username: p.connectedAccount.username ?? null,
     caption: p.caption,
-    thumbnailUrl: proxiedThumbUrl(p.mediaUrl),
+    // Self-healing (re-fetches an expired IG/TikTok mediaUrl) — not the
+    // byte-forward proxy, which can't re-sign and 410s into a broken icon.
+    thumbnailUrl: selfHealingThumbUrl(p.id, "PLATFORM_POST", p.mediaUrl),
     views: p.viewCount ?? 0,
     likes: p.likeCount ?? 0,
     postedAt: (p.postedAt ?? new Date(0)).toISOString(),

@@ -23,6 +23,7 @@
  * docs/plans/community-feature.md.
  */
 import { prisma } from "@/lib/prisma";
+import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 import { aggregateMemberViewStats } from "@/lib/brand-view-stats";
 import type {
@@ -182,7 +183,9 @@ export async function aggregateMemberLeaderboard(
         video: {
           id: p.id,
           platform: p.platform,
-          thumbnailUrl: p.mediaUrl ?? null,
+          // Self-healing route (re-fetches an expired IG/TikTok mediaUrl).
+          // Was the RAW signed mediaUrl — expired + hotlink-403'd = broken icon.
+          thumbnailUrl: selfHealingThumbUrl(p.id, "PLATFORM_POST", p.mediaUrl),
           caption: p.caption ?? null,
           views,
           likes,

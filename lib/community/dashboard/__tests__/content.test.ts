@@ -24,10 +24,15 @@ const mockPrisma = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
-// Deterministic proxy stub so thumbnail routing is observable.
+// Deterministic stub so thumbnail routing is observable. Top videos now route
+// PlatformPost thumbnails through the SELF-HEALING url (id + type), not the
+// byte-forward proxy.
 vi.mock("@/lib/inspiration/thumbnail-proxy", () => ({
-  proxiedThumbUrl: (url: string | null | undefined) =>
-    url ? `proxied:${url}` : null,
+  selfHealingThumbUrl: (
+    id: string,
+    type: string,
+    url: string | null | undefined,
+  ) => (url ? `heal:${type}:${id}` : null),
 }));
 
 import {
@@ -51,6 +56,9 @@ interface PostStub {
 }
 function post(stub: PostStub) {
   return {
+    // The PlatformPost PK — keys the self-heal thumbnail url. Distinct column
+    // from platformPostId (the provider's id) in prod; the stub reuses one id.
+    id: stub.id ?? "pp-1",
     platformPostId: stub.id ?? "pp-1",
     platform: stub.platform ?? "INSTAGRAM",
     mediaUrl: stub.mediaUrl ?? null,
@@ -154,8 +162,8 @@ describe("aggregateContent · single member, real data", () => {
     const high = data.topVideos[0];
     expect(high.views).toBe(9000);
     expect(high.creatorName).toBe("Solo");
-    // mediaUrl routed through the proxy.
-    expect(high.thumbnailUrl).toBe("proxied:https://cdn/high.jpg");
+    // mediaUrl routed through the self-heal url (keyed by post id + type).
+    expect(high.thumbnailUrl).toBe("heal:PLATFORM_POST:high");
     expect(high.postedAt).toBe("2026-01-05T00:00:00.000Z");
 
     // Query scoped to connected accounts only, never a campaignId.

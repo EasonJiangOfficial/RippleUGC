@@ -20,9 +20,13 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
-// Identity proxy so thumbnail assertions stay readable.
+// Self-heal url keyed by post id; identity-ish stub so assertions stay readable.
 vi.mock("@/lib/inspiration/thumbnail-proxy", () => ({
-  proxiedThumbUrl: (u: string | null) => u,
+  selfHealingThumbUrl: (
+    id: string,
+    _type: string,
+    url: string | null | undefined,
+  ) => (url ? `heal:${id}` : null),
 }));
 
 import { aggregateLatestPosts } from "@/lib/community/dashboard/latest-posts";

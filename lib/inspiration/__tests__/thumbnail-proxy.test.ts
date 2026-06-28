@@ -94,6 +94,20 @@ describe("selfHealingThumbUrl", () => {
     ).toBe("/api/thumbnail?id=pcv-9&type=PUBLIC_CREATOR_VIDEO");
   });
 
+  it("routes a PlatformPost thumbnail through the self-healing id-keyed proxy", () => {
+    // A creator's published post — its (ephemeral, signed) IG/TikTok thumbnail
+    // lives on PlatformPost.mediaUrl. Community Top-Videos + leaderboard + brand
+    // Latest-Posts route it here so an expired CDN url self-heals instead of
+    // 403'ing into a broken icon.
+    expect(
+      selfHealingThumbUrl(
+        "pp-1",
+        "PLATFORM_POST",
+        "https://scontent.cdninstagram.com/v/t51/expired.jpg",
+      ),
+    ).toBe("/api/thumbnail?id=pp-1&type=PLATFORM_POST");
+  });
+
   it("url-encodes the id segment", () => {
     expect(
       selfHealingThumbUrl("a/b c", "TREND_VIDEO", "https://x.cdninstagram.com/y.jpg"),

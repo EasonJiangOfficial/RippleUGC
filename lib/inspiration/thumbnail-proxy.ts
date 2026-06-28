@@ -86,7 +86,11 @@ export function isAllowlistedThumbnailHost(urlHost: string): boolean {
 export type SelfHealingThumbSource =
   | "TREND_VIDEO"
   | "PUBLIC_CREATOR_VIDEO"
-  | "TRENDING_FORMAT_EXAMPLE";
+  | "TRENDING_FORMAT_EXAMPLE"
+  // A creator's own published PlatformPost — used by the community Top-videos +
+  // leaderboard, whose IG/TikTok `mediaUrl` thumbnails are ephemeral signed CDN
+  // URLs that expire. The route heals PlatformPost.mediaUrl like the others.
+  | "PLATFORM_POST";
 
 /**
  * Build the SELF-HEALING thumbnail URL for an inspiration row:
