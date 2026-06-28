@@ -675,7 +675,10 @@ export default function AdminStatsTab({
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
               <StatCard label="Total Users" value={stats.users.total} icon={Users} color="primary" />
               <StatCard label="Free Users" value={stats.users.free} icon={Users} color="blue" />
-              <StatCard label="Pro Users" value={stats.users.pro} icon={Crown} color="amber" />
+              <StatCard label="Paying (Pro/Max)" value={stats.users.pro} icon={Crown} color="amber" />
+              <StatCard label="Trial / non-paying MAX" value={stats.users.nonPayingMax} icon={Users} color="blue" />
+            </div>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-4">
               <StatCard label="Active (7d)" value={stats.users.active7d} icon={Activity} color="green" />
             </div>
 

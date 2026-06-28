@@ -52,76 +52,115 @@ describe("effectivePlan", () => {
   });
   afterEach(() => vi.useRealTimers());
 
+  // Fill the subscription + decision fields effectivePlan now requires; tests
+  // override only what matters per case. Defaults = a fresh, never-paid user.
+  function mk(over: {
+    plan: "FREE" | "PRO" | "MAX" | "ADMIN";
+    trialEndsAt?: Date | null;
+    stripeSubscriptionId?: string | null;
+    trialDecisionMade?: boolean;
+  }) {
+    return {
+      trialEndsAt: null,
+      stripeSubscriptionId: null,
+      trialDecisionMade: false,
+      ...over,
+    };
+  }
+
   it("returns ADMIN regardless of trial state", () => {
+    expect(effectivePlan(mk({ plan: "ADMIN", trialEndsAt: new Date(0) }))).toBe(
+      "ADMIN",
+    );
     expect(
-      effectivePlan({ plan: "ADMIN", trialEndsAt: new Date(0) }),
+      effectivePlan(
+        mk({ plan: "ADMIN", trialEndsAt: new Date("2030-01-01T00:00:00.000Z") }),
+      ),
     ).toBe("ADMIN");
-    expect(
-      effectivePlan({
-        plan: "ADMIN",
-        trialEndsAt: new Date("2030-01-01T00:00:00.000Z"),
-      }),
-    ).toBe("ADMIN");
-    expect(effectivePlan({ plan: "ADMIN", trialEndsAt: null })).toBe("ADMIN");
+    expect(effectivePlan(mk({ plan: "ADMIN", trialEndsAt: null }))).toBe("ADMIN");
   });
 
-  it("upgrades a FREE user with an active future trial to MAX", () => {
+  it("upgrades a user with an active future trial to MAX", () => {
     expect(
-      effectivePlan({
-        plan: "FREE",
-        trialEndsAt: new Date("2026-06-06T12:00:01.000Z"),
-      }),
+      effectivePlan(
+        mk({ plan: "MAX", trialEndsAt: new Date("2026-06-06T12:00:01.000Z") }),
+      ),
     ).toBe("MAX");
   });
 
-  it("falls back to the stored plan when the trial has expired", () => {
+  it("falls back to the stored plan when trialEndsAt is null (decided/paid user)", () => {
     expect(
-      effectivePlan({
-        plan: "FREE",
-        trialEndsAt: new Date("2026-06-06T11:59:59.000Z"),
-      }),
+      effectivePlan(
+        mk({ plan: "PRO", trialEndsAt: null, trialDecisionMade: true }),
+      ),
+    ).toBe("PRO");
+    expect(
+      effectivePlan(
+        mk({ plan: "FREE", trialEndsAt: null, trialDecisionMade: true }),
+      ),
     ).toBe("FREE");
   });
 
-  it("falls back to the stored plan when trialEndsAt is null", () => {
-    expect(effectivePlan({ plan: "PRO", trialEndsAt: null })).toBe("PRO");
-    expect(effectivePlan({ plan: "FREE", trialEndsAt: null })).toBe("FREE");
-  });
-
-  it("treats the exact boundary instant (trialEndsAt === now) as EXPIRED", () => {
-    // isTrialActive uses strict `>` (getTime() > Date.now()), so a trial that
-    // ends at exactly `now` is no longer active. This is intentionally the
-    // OPPOSITE of needsTrialDecision (lib/trial-gate.ts), which uses `<=` and
-    // DOES gate at the boundary — pinning both keeps the two in lockstep at the
-    // edge: the moment the trial ends, the effective plan drops AND the user is
-    // gated to decide. (No grace window where they keep MAX but aren't gated.)
+  // ── THE LEAK FIX ──────────────────────────────────────────────────────────
+  it("downgrades a LAPSED, undecided, unpaid trial to FREE (was the free-MAX leak)", () => {
+    // Registration sets plan="MAX"; the trial expired; the user never decided
+    // and has no real subscription. Previously effectivePlan fell back to
+    // user.plan ("MAX") and handed them free MAX access. Now → FREE.
     expect(
-      effectivePlan({
-        plan: "FREE",
-        trialEndsAt: new Date("2026-06-06T12:00:00.000Z"),
-      }),
+      effectivePlan(
+        mk({
+          plan: "MAX",
+          trialEndsAt: new Date("2020-01-01T00:00:00.000Z"),
+          stripeSubscriptionId: null,
+          trialDecisionMade: false,
+        }),
+      ),
     ).toBe("FREE");
   });
 
-  it("does NOT downgrade a paid MAX user whose trial expired (keeps MAX)", () => {
-    // A genuinely-paid MAX user with an old/expired trialEndsAt stays MAX via
-    // the stored plan, not via the trial branch.
+  it("gates the exact boundary instant (trialEndsAt === now) to FREE", () => {
+    // needsTrialDecision uses `<=`, so the moment the trial ends the lapsed
+    // undecided user drops to FREE.
     expect(
-      effectivePlan({
-        plan: "MAX",
-        trialEndsAt: new Date("2020-01-01T00:00:00.000Z"),
-      }),
+      effectivePlan(
+        mk({ plan: "MAX", trialEndsAt: new Date("2026-06-06T12:00:00.000Z") }),
+      ),
+    ).toBe("FREE");
+  });
+
+  it("does NOT downgrade a PAID MAX user whose trial expired (real sub keeps MAX)", () => {
+    // A genuinely-paid MAX user: stripeSubscriptionId set → needsTrialDecision
+    // is false → falls back to the stored plan ("MAX"), not the trial branch.
+    expect(
+      effectivePlan(
+        mk({
+          plan: "MAX",
+          trialEndsAt: new Date("2020-01-01T00:00:00.000Z"),
+          stripeSubscriptionId: "sub_paid123",
+        }),
+      ),
     ).toBe("MAX");
   });
 
-  it("does NOT downgrade a PRO user whose trial is still active (trial would only ever UP it to MAX)", () => {
-    // The trial branch returns MAX for any active trial regardless of stored
-    // plan — so a PRO user inside an active trial is effectively MAX.
+  it("does NOT downgrade a DECIDED FREE→stayed user (trialDecisionMade keeps stored plan)", () => {
+    // Lapsed trial who explicitly chose to keep a paid plan or was reconciled:
+    // trialDecisionMade=true → not gated → stored plan wins.
     expect(
-      effectivePlan({
-        plan: "PRO",
-        trialEndsAt: new Date("2026-06-13T12:00:00.000Z"),
-      }),
+      effectivePlan(
+        mk({
+          plan: "PRO",
+          trialEndsAt: new Date("2020-01-01T00:00:00.000Z"),
+          trialDecisionMade: true,
+        }),
+      ),
+    ).toBe("PRO");
+  });
+
+  it("does NOT downgrade a user whose trial is still active (active trial → MAX)", () => {
+    expect(
+      effectivePlan(
+        mk({ plan: "PRO", trialEndsAt: new Date("2026-06-13T12:00:00.000Z") }),
+      ),
     ).toBe("MAX");
   });
 });

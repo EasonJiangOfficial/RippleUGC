@@ -12,6 +12,11 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
+import {
+  effectivePlan,
+  EFFECTIVE_PLAN_SELECT,
+  type EffectivePlanUser,
+} from "@/lib/plan";
 import { resolveActingUserId } from "@/lib/community";
 import { prisma } from "@/lib/prisma";
 import { getSiteSettings } from "@/lib/site-settings";
@@ -37,6 +42,11 @@ function platformLabel(platform: string): string {
 async function getRefreshStatus(
   user: {
     plan: string;
+    // Trial/subscription fields so the quota uses effectivePlan — a
+    // lapsed/undecided trial (stored plan="MAX") gets FREE quota, not MAX.
+    stripeSubscriptionId: string | null;
+    trialEndsAt: Date | null;
+    trialDecisionMade: boolean;
     // adminRole gates the "unlimited" cap behaviour — NOT plan. plan is
     // the billing tier (FREE/PRO); adminRole is the platform permission.
     // The previous shape (no adminRole, `plan === "ADMIN"` checks) never
@@ -52,7 +62,7 @@ async function getRefreshStatus(
   now: Date = new Date(),
 ) {
   const settings = await getSiteSettings();
-  const plan = (user.plan ?? "FREE") as string;
+  const plan = effectivePlan(user as EffectivePlanUser);
   const isAdmin = user.adminRole === "ADMIN";
   const maxRefreshes = isAdmin
     ? Number.POSITIVE_INFINITY
@@ -94,7 +104,7 @@ export async function POST(_req: NextRequest, { params }: Params) {
   const user = await prisma.user.findUnique({
     where: { id: userId! },
     select: {
-      plan: true,
+      ...EFFECTIVE_PLAN_SELECT,
       adminRole: true,
       dashboardRefreshCount: true,
       dashboardRefreshDate: true,
@@ -108,13 +118,16 @@ export async function POST(_req: NextRequest, { params }: Params) {
   // Capture `now` ONCE — drives both the UTC-day check below and the
   // atomic claim's row stamp. See `getRefreshStatus` for why this matters.
   const now = new Date();
-  const { maxRefreshes, usedToday, isAdmin } = await getRefreshStatus(user, now);
+  const { plan, maxRefreshes, usedToday, isAdmin } = await getRefreshStatus(
+    user,
+    now,
+  );
 
   if (!isAdmin && usedToday >= maxRefreshes) {
     return NextResponse.json(
       {
         error: `Daily refresh limit reached (${maxRefreshes}/${maxRefreshes}). ${
-          user.plan === "FREE" ? "Upgrade for more daily refreshes." : ""
+          plan === "FREE" ? "Upgrade for more daily refreshes." : ""
         }`,
         refreshesUsed: usedToday,
         refreshesRemaining: 0,
@@ -134,7 +147,7 @@ export async function POST(_req: NextRequest, { params }: Params) {
   const { claimed, count: postClaimCount } = await claimDailyRefresh(
     prisma.user,
     userId!,
-    { plan: user.plan, isAdmin },
+    { plan, isAdmin },
     maxRefreshes,
     now,
   );
@@ -142,7 +155,7 @@ export async function POST(_req: NextRequest, { params }: Params) {
     return NextResponse.json(
       {
         error: `Daily refresh limit reached (${maxRefreshes}/${maxRefreshes}). ${
-          user.plan === "FREE" ? "Upgrade for more daily refreshes." : ""
+          plan === "FREE" ? "Upgrade for more daily refreshes." : ""
         }`,
         refreshesUsed: maxRefreshes,
         refreshesRemaining: 0,
@@ -261,7 +274,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
   const user = await prisma.user.findUnique({
     where: { id: userId! },
     select: {
-      plan: true,
+      ...EFFECTIVE_PLAN_SELECT,
       adminRole: true,
       dashboardRefreshCount: true,
       dashboardRefreshDate: true,

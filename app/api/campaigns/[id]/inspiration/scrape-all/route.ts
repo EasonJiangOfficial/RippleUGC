@@ -2,7 +2,7 @@
  * POST /api/campaigns/[id]/inspiration/scrape-all — refresh all sources in a campaign
  */
 import { NextRequest, NextResponse } from "next/server";
-import { requireSession } from "@/lib/session";
+import { requireProUser } from "@/lib/plan";
 import { prisma } from "@/lib/prisma";
 import { refreshPublicCreator } from "@/lib/scrape/refresh-public-creator";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -11,7 +11,9 @@ import { isSameUtcDay } from "@/lib/date-utc";
 type Params = { params: Promise<{ id: string }> };
 
 export async function POST(_req: NextRequest, { params }: Params) {
-  const { userId, error } = await requireSession();
+  // Inspiration scraping is a paid feature — gate on the EFFECTIVE plan so a
+  // lapsed/undecided trial (stored plan="MAX") can't keep triggering scrapes.
+  const { userId, error } = await requireProUser();
   if (error) return error;
 
   const rl = await checkRateLimit(`scrape-all:${userId}`, { maxRequests: 5, windowSec: 3600 });

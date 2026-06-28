@@ -6,7 +6,11 @@
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { effectivePlan } from "@/lib/plan";
+import {
+  effectivePlan,
+  EFFECTIVE_PLAN_SELECT,
+  type EffectivePlanUser,
+} from "@/lib/plan";
 import { SAPIENT_FEEDBACK_ENABLED } from "@/lib/feature-flags";
 import type { Plan } from "@/lib/plan-features";
 
@@ -48,11 +52,11 @@ export async function requireSapientAccess(): Promise<SapientAccess> {
 
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { plan: true, trialEndsAt: true, adminRole: true },
+    select: { ...EFFECTIVE_PLAN_SELECT, adminRole: true },
   });
   if (!user) return deny(404, "User not found");
 
-  const plan = effectivePlan(user as { plan: Plan; trialEndsAt: Date | null });
+  const plan = effectivePlan(user as EffectivePlanUser);
   const isAdmin = user.adminRole === "ADMIN";
 
   if (!isAdmin && plan !== "MAX") {
