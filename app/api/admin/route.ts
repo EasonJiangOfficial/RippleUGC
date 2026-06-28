@@ -93,6 +93,7 @@ export async function GET(_req: NextRequest) {
     totalUsers,
     freeUsers,
     proUsers,
+    nonPayingMaxUsers,
     adminUsers,
     activeUsers7d,
     newUsersToday,
@@ -122,7 +123,24 @@ export async function GET(_req: NextRequest) {
     // User analytics
     prisma.user.count(),
     prisma.user.count({ where: { plan: "FREE" } }),
-    prisma.user.count({ where: { plan: { in: ["PRO", "MAX"] } } }),
+    // "Pro Users" = genuinely COMMITTED Pro/Max — a real Stripe subscription OR
+    // the admin-override grant. Registration sets plan="MAX" for the 7-day
+    // trial and it is never auto-downgraded, so a plain `plan IN (PRO,MAX)`
+    // count folds in every active + lapsed-undecided trial (stripeSubscriptionId
+    // = null) and badly inflates the "paying" number. Filtering on a non-null
+    // subscription id excludes those non-paying MAX rows. (effectivePlan now
+    // gates their ACCESS to FREE; this fixes the COUNT.)
+    prisma.user.count({
+      where: {
+        plan: { in: ["PRO", "MAX"] },
+        stripeSubscriptionId: { not: null },
+      },
+    }),
+    // Non-paying MAX rows — active OR lapsed trials still on plan=MAX with no
+    // real subscription. Surfaced so the inflation is visible, not hidden.
+    prisma.user.count({
+      where: { plan: { in: ["PRO", "MAX"] }, stripeSubscriptionId: null },
+    }),
     prisma.user.count({ where: { plan: "ADMIN" } }),
     prisma.user.count({
       where: {
@@ -270,6 +288,9 @@ export async function GET(_req: NextRequest) {
       total: totalUsers,
       free: freeUsers,
       pro: proUsers,
+      // Active/lapsed trials still on plan=MAX with no real subscription — NOT
+      // paying. Surfaced so "Pro Users" stays a true paying count.
+      nonPayingMax: nonPayingMaxUsers,
       admin: adminUsers,
       active7d: activeUsers7d,
       newToday: newUsersToday,

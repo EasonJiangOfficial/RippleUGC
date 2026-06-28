@@ -9,6 +9,7 @@ export interface AdminStats {
     total: number;
     free: number;
     pro: number;
+    nonPayingMax: number;
     active7d: number;
     newToday: number;
     newThisWeek: number;

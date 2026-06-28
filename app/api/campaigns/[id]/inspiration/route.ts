@@ -4,10 +4,9 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { requireSession } from "@/lib/session";
+import { requireProUser } from "@/lib/plan";
 import { resolveActingUserId } from "@/lib/community";
 import { prisma } from "@/lib/prisma";
-import { refreshPublicCreator } from "@/lib/scrape/refresh-public-creator";
 import { checkRateLimit } from "@/lib/rate-limit";
 
 const addSourceSchema = z.object({
@@ -75,17 +74,10 @@ export async function GET(_req: NextRequest, { params }: Params) {
 }
 
 export async function POST(req: NextRequest, { params }: Params) {
-  const { userId, error } = await requireSession();
+  // Pro feature — gate on EFFECTIVE plan (effectivePlan returns FREE for a
+  // lapsed/undecided trial, so this no longer leaks to expired-trial MAX rows).
+  const { userId, error } = await requireProUser();
   if (error) return error;
-
-  // Pro feature — check plan
-  const user = await prisma.user.findUnique({
-    where: { id: userId! },
-    select: { plan: true },
-  });
-  if (user?.plan === "FREE") {
-    return NextResponse.json({ error: "Inspiration is a Pro feature. Upgrade to add inspiration sources." }, { status: 403 });
-  }
 
   // Spend guardrail: adding/re-adding a source enqueues a RapidAPI scrape
   // (and an errored creator re-scrapes on every re-add). Cap to 20/hour per

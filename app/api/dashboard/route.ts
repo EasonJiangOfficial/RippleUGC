@@ -9,6 +9,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import {
+  effectivePlan,
+  EFFECTIVE_PLAN_SELECT,
+  type EffectivePlanUser,
+} from "@/lib/plan";
 import { resolveActingUserId } from "@/lib/community";
 import { toNum, toNumOrNull } from "@/lib/money";
 import {
@@ -22,7 +27,6 @@ import { ensureFreshAccountToken } from "@/lib/token-refresh";
 import { syncFollowerCount } from "@/lib/sync/follower-sync";
 import { getSiteSettings } from "@/lib/site-settings";
 import { matchQueue } from "@/lib/queue";
-import { matchByCaption } from "@/lib/matching/caption-match";
 import { generateHashes } from "@/lib/matching/hash";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 import { getPublicUrl } from "@/lib/storage";
@@ -101,7 +105,10 @@ export async function GET(_req: NextRequest) {
     prisma.user.findUnique({
       where: { id: userId! },
       select: {
-        plan: true,
+        // EFFECTIVE_PLAN_SELECT (plan + trial/subscription fields) so the
+        // refresh quota below uses effectivePlan — a lapsed/undecided trial
+        // (stored plan="MAX") gets FREE refresh quota, not MAX.
+        ...EFFECTIVE_PLAN_SELECT,
         // adminRole is the authoritative admin gate — see POST handler.
         adminRole: true,
         dashboardRefreshCount: true,
@@ -251,7 +258,7 @@ export async function GET(_req: NextRequest) {
   ]);
 
   // Calculate refresh limits (siteSettings already resolved above in Promise.all)
-  const plan = (user?.plan ?? "FREE") as string;
+  const plan = user ? effectivePlan(user as EffectivePlanUser) : "FREE";
   // Admin gate is `adminRole === "ADMIN"`, NOT plan. See POST handler for
   // the full rationale (plan = billing, adminRole = platform permission).
   const isAdmin = user?.adminRole === "ADMIN";
@@ -400,7 +407,9 @@ export async function POST(_req: NextRequest) {
   const user = await prisma.user.findUnique({
     where: { id: userId! },
     select: {
-      plan: true,
+      // EFFECTIVE_PLAN_SELECT so the refresh quota uses effectivePlan — a
+      // lapsed/undecided trial (stored plan="MAX") gets FREE quota, not MAX.
+      ...EFFECTIVE_PLAN_SELECT,
       // adminRole is the authoritative admin gate — NOT plan. plan tracks
       // billing tier (FREE/PRO), adminRole tracks platform permission. A
       // typical admin has plan=FREE/PRO but adminRole=ADMIN; the previous
@@ -416,7 +425,7 @@ export async function POST(_req: NextRequest) {
   }
 
   const settings = await getSiteSettings();
-  const plan = user.plan as string;
+  const plan = effectivePlan(user as EffectivePlanUser);
   const isAdmin = user.adminRole === "ADMIN";
   const maxRefreshes = isAdmin
     ? Number.POSITIVE_INFINITY

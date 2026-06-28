@@ -66,8 +66,36 @@ function isTrialActive(trialEndsAt: Date | null): boolean {
   return trialEndsAt.getTime() > Date.now();
 }
 
-export function effectivePlan(user: { plan: Plan; trialEndsAt: Date | null }): Plan {
+/**
+ * The fields `effectivePlan` needs to resolve a user's REAL access tier. The
+ * subscription + decision fields are required so a lapsed trial can't keep MAX
+ * (see effectivePlan). Always `select: EFFECTIVE_PLAN_SELECT` so no call site
+ * silently omits one — an omitted `stripeSubscriptionId` would read as "no sub"
+ * and could wrongly downgrade a PAYING user.
+ */
+export interface EffectivePlanUser {
+  plan: Plan;
+  trialEndsAt: Date | null;
+  stripeSubscriptionId: string | null;
+  trialDecisionMade: boolean;
+}
+
+export const EFFECTIVE_PLAN_SELECT = {
+  plan: true,
+  trialEndsAt: true,
+  stripeSubscriptionId: true,
+  trialDecisionMade: true,
+} as const;
+
+export function effectivePlan(user: EffectivePlanUser): Plan {
   if (user.plan === "ADMIN") return "ADMIN";
+  // Registration sets plan="MAX" and it is NEVER auto-downgraded, so without
+  // this an expired trial would fall through to `user.plan` (= "MAX") and keep
+  // free MAX access everywhere (every gate keys off effectivePlan). A user who
+  // owes a trial decision (trial expired, not decided, no real paid sub) is
+  // defaulted to FREE; paying restores MAX (Stripe `activatePro` writes the
+  // plan + sets trialDecisionMade). Active trials still resolve to MAX below.
+  if (needsTrialDecision(user)) return "FREE";
   return isTrialActive(user.trialEndsAt) ? "MAX" : user.plan;
 }
 
@@ -114,11 +142,11 @@ export async function countWarmupSessionsCreatedToday(
 export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { plan: true, trialEndsAt: true },
+    select: EFFECTIVE_PLAN_SELECT,
   });
   if (!user) return { allowed: false, reason: "User not found" };
 
-  const plan = effectivePlan(user as { plan: Plan; trialEndsAt: Date | null });
+  const plan = effectivePlan(user as EffectivePlanUser);
   const limit = PLAN_LIMITS[plan].postsPerDay;
   if (limit === Infinity) return { allowed: true };
 
@@ -136,11 +164,11 @@ export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
 export async function canCreateCampaign(userId: string): Promise<LimitCheckResult> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { plan: true, trialEndsAt: true },
+    select: EFFECTIVE_PLAN_SELECT,
   });
   if (!user) return { allowed: false, reason: "User not found" };
 
-  const plan = effectivePlan(user as { plan: Plan; trialEndsAt: Date | null });
+  const plan = effectivePlan(user as EffectivePlanUser);
   const limit = PLAN_LIMITS[plan].campaigns;
   if (limit === Infinity) return { allowed: true };
 
@@ -165,11 +193,11 @@ export async function canCreateWarmupSession(
 ): Promise<LimitCheckResult> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { plan: true, trialEndsAt: true },
+    select: EFFECTIVE_PLAN_SELECT,
   });
   if (!user) return { allowed: false, reason: "User not found" };
 
-  const plan = effectivePlan(user as { plan: Plan; trialEndsAt: Date | null });
+  const plan = effectivePlan(user as EffectivePlanUser);
   const limit = PLAN_LIMITS[plan].warmupsPerDay;
   if (limit === Infinity) return { allowed: true };
   if (limit <= 0) {
@@ -207,11 +235,11 @@ export async function getCampaignLimit(
 ): Promise<{ used: number; limit: number | null }> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { plan: true, trialEndsAt: true },
+    select: EFFECTIVE_PLAN_SELECT,
   });
   if (!user) return { used: 0, limit: 0 };
 
-  const plan = effectivePlan(user as { plan: Plan; trialEndsAt: Date | null });
+  const plan = effectivePlan(user as EffectivePlanUser);
   const rawLimit = PLAN_LIMITS[plan].campaigns;
   // Count only ACTIVE campaigns — archived ones don't consume a slot.
   const used = await prisma.campaign.count({
@@ -526,7 +554,7 @@ async function requirePlanAccess(
 
   const user = await prisma.user.findUnique({
     where: { id: userId! },
-    select: { plan: true, trialEndsAt: true },
+    select: EFFECTIVE_PLAN_SELECT,
   });
   if (!user) {
     return {
@@ -535,7 +563,7 @@ async function requirePlanAccess(
     };
   }
 
-  const plan = effectivePlan(user as { plan: Plan; trialEndsAt: Date | null });
+  const plan = effectivePlan(user as EffectivePlanUser);
   if (!allowedPlans.includes(plan)) {
     return {
       userId: null,
@@ -581,13 +609,13 @@ async function redirectIfMissingAccess(allowedPlans: readonly Plan[]): Promise<v
   }
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { plan: true, trialEndsAt: true },
+    select: EFFECTIVE_PLAN_SELECT,
   });
   if (!user) {
     redirect("/login");
     return;
   }
-  const plan = effectivePlan(user as { plan: Plan; trialEndsAt: Date | null });
+  const plan = effectivePlan(user as EffectivePlanUser);
   if (!allowedPlans.includes(plan)) redirect("/billing");
 }
 
@@ -624,7 +652,12 @@ export async function getPlanStatus(userId: string) {
     : 0;
 
   const dbPlan = user.plan as Plan;
-  const plan = effectivePlan({ plan: dbPlan, trialEndsAt: user.trialEndsAt });
+  const plan = effectivePlan({
+    plan: dbPlan,
+    trialEndsAt: user.trialEndsAt,
+    stripeSubscriptionId: user.stripeSubscriptionId,
+    trialDecisionMade: user.trialDecisionMade,
+  });
   const isAdmin = plan === "ADMIN";
   const isPro = plan === "PRO" || plan === "MAX" || isAdmin;
   const isMax = plan === "MAX" || isAdmin;

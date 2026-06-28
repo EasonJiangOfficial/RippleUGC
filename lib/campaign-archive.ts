@@ -22,7 +22,13 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { prisma as defaultPrisma } from "@/lib/prisma";
-import { effectivePlan, PLAN_LIMITS, type Plan } from "@/lib/plan";
+import {
+  effectivePlan,
+  EFFECTIVE_PLAN_SELECT,
+  PLAN_LIMITS,
+  type EffectivePlanUser,
+  type Plan,
+} from "@/lib/plan";
 
 /** Reason an archive was created. */
 export const ARCHIVE_REASON = {
@@ -93,10 +99,10 @@ async function resolvePlanLimit(
 ): Promise<{ plan: Plan; campaignLimit: number } | null> {
   const user = await db.user.findUnique({
     where: { id: userId },
-    select: { plan: true, trialEndsAt: true },
+    select: EFFECTIVE_PLAN_SELECT,
   });
   if (!user) return null;
-  const plan = effectivePlan(user as { plan: Plan; trialEndsAt: Date | null });
+  const plan = effectivePlan(user as EffectivePlanUser);
   return { plan, campaignLimit: PLAN_LIMITS[plan].campaigns };
 }
 
