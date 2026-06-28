@@ -22,6 +22,7 @@ import {
 } from "@/lib/providers/post-for-me";
 import { shouldLeavePublishing } from "@/lib/posts/publish-error";
 import { buildFinalCaption } from "@/lib/posts/final-caption";
+import { retryPublishTarget } from "@/lib/posts/retry-publish";
 import { isBatchEligible } from "@/lib/posting/batch-eligibility";
 import { publishBatchForPost } from "@/lib/posting/batch-publish";
 
@@ -363,6 +364,28 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
     },
     async (job: Job<PublishJobData>) => {
     const { scheduledPostId } = job.data;
+
+    // SINGLE-TARGET RETRY job ("Post again" / email retry link). Runs the exact
+    // same guarded engine as before, but here in the worker (no Vercel 300s cap)
+    // instead of inline in the HTTP request — which was timing out and stranding
+    // targets in PUBLISHING. retryPublishTarget does its OWN atomic
+    // FAILED→PUBLISHING claim, so a double-enqueue / double-click can't
+    // double-post (the loser's claim returns count 0). A handled failure is
+    // recorded inside it (target left FAILED + logged); we complete the job
+    // rather than throw, so BullMQ never silently re-runs a publish.
+    if (job.data.retryTargetId) {
+      const targetId = job.data.retryTargetId;
+      const result = await retryPublishTarget({
+        postId: scheduledPostId,
+        targetId,
+      });
+      if (!result.ok) {
+        console.log(
+          `[worker] retry-target ${targetId} on post ${scheduledPostId} did not publish: ${result.error} (status ${result.status})`,
+        );
+      }
+      return;
+    }
 
     // 1. Load the scheduled post with its targets and video
     const post = await prisma.scheduledPost.findUnique({

@@ -531,7 +531,10 @@ export default function PostDetailPage() {
           const err = await res.json().catch(() => ({}));
           throw new Error(err.error ?? "Retry failed");
         }
-        toast.success("Published successfully!");
+        // Enqueued to the worker (202), not published inline — the target moves
+        // to PUBLISHING and settles in the background; the refetch below shows
+        // the PUBLISHING state.
+        toast.success("Posting… we'll update the status here shortly.");
       } catch (err) {
         toast.error(err instanceof Error ? err.message : "Retry failed");
       } finally {

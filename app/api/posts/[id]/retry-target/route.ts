@@ -1,20 +1,26 @@
 /**
  * POST /api/posts/[id]/retry-target
- * Immediately retry publishing a single failed PostTarget.
- * Skips warmup — goes straight to platform API.
+ * Retry publishing a single failed PostTarget.
  *
- * This route owns SESSION AUTH + OWNERSHIP + RATE LIMITING. The actual guarded
- * publish flow (FAILED guard, atomic claim, PFM still-processing adoption,
- * publish, status recompute, cap handling) lives in the shared
- * `retryPublishTarget` (lib/posts/retry-publish.ts) so the public, token-gated
- * email "Retry" link reuses the EXACT same behavior.
+ * This route owns SESSION AUTH + OWNERSHIP + RATE LIMITING, then ENQUEUES the
+ * retry to the BullMQ publish worker and returns 202 immediately. The actual
+ * guarded publish flow (FAILED guard, atomic claim, PFM still-processing
+ * adoption, publish, status recompute, cap handling) lives in the shared
+ * `retryPublishTarget` (lib/posts/retry-publish.ts) and now runs in the worker
+ * — NOT inline in this request. Running it inline meant the slow PFM publish +
+ * up-to-5-min poll could blow past Vercel's 300s function limit, 504 the
+ * request, and strand the target in PUBLISHING ("post stuck posting"). The
+ * worker has no serverless time cap; the UI reflects PUBLISHING→PUBLISHED/FAILED
+ * via refetch / the post's SSE event stream (retryPublishTarget emits
+ * publishPostEvent). The atomic FAILED→PUBLISHING claim makes a double-enqueue
+ * / double-click unable to double-post.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { retryPublishTarget } from "@/lib/posts/retry-publish";
+import { enqueueRetryTarget } from "@/lib/queue";
 
 const schema = z.object({
   targetId: z.string().min(1),
@@ -41,26 +47,35 @@ export async function POST(
 
   // Ownership check — confirm this post belongs to the session user before
   // touching the target. A non-owner gets 404 (not 403) so we don't leak the
-  // existence of someone else's post. The shared retry fn does NOT re-scope by
-  // user (it trusts the caller to authorize), so this gate is the boundary.
+  // existence of someone else's post.
   const post = await prisma.scheduledPost.findFirst({
     where: { id: postId, userId: userId! },
     select: { id: true },
   });
   if (!post) return NextResponse.json({ error: "Post not found" }, { status: 404 });
 
-  const result = await retryPublishTarget({ postId, targetId });
-
-  if (result.ok) {
-    return NextResponse.json({ ok: true, platformPostId: result.platformPostId });
+  // Light pre-validation for immediate feedback — the worker re-checks every
+  // guard authoritatively (atomic claim, campaign-intact, cap, video present).
+  const target = await prisma.postTarget.findFirst({
+    where: { id: targetId, scheduledPostId: postId },
+    select: { status: true },
+  });
+  if (!target) {
+    return NextResponse.json({ error: "Target not found" }, { status: 404 });
   }
-
-  // Preserve the original response shape: cap responses carry a `code`.
-  if (result.code) {
+  if (target.status !== "FAILED") {
+    // Mirrors retryPublishTarget's guard — only FAILED targets are retryable.
+    // A PUBLISHING target is already (re)posting; accepting it could double-post.
     return NextResponse.json(
-      { error: result.error, code: result.code },
-      { status: result.status },
+      {
+        error: `Target is ${target.status}. Only failed targets can be retried.`,
+      },
+      { status: 409 },
     );
   }
-  return NextResponse.json({ error: result.error }, { status: result.status });
+
+  // Enqueue to the worker and return immediately — no inline publish, no 300s
+  // exposure. The worker's atomic FAILED→PUBLISHING claim guards double-posts.
+  await enqueueRetryTarget(postId, targetId);
+  return NextResponse.json({ ok: true, status: "queued" }, { status: 202 });
 }

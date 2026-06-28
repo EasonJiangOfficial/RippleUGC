@@ -40,6 +40,7 @@ import { verifyTargetCampaignIntact } from "@/lib/publish-guard";
 import { publishPostEvent } from "@/lib/redis-pubsub";
 import { scheduleCapRetryIfEligible } from "@/lib/posts/cap-retry";
 import { buildFinalCaption } from "@/lib/posts/final-caption";
+import { shouldLeavePublishing } from "@/lib/posts/publish-error";
 
 /** Direct providers publish through OUR platform apps — reviewer-only. */
 const DIRECT_PROVIDERS = ["META_DIRECT", "TIKTOK_DIRECT", "YOUTUBE_DIRECT"];
@@ -165,6 +166,17 @@ export async function retryPublishTarget(params: {
     });
     if (claim.count === 0) return { kind: "claim-lost" };
 
+    // Touch the PARENT post's updatedAt so a retry that then strands the target
+    // in PUBLISHING (worker dies mid-publish, or PFM accepted-but-poll-timed-out)
+    // enters the stuck-PUBLISHING recovery window. Recovery scans by
+    // scheduledPost.updatedAt ∈ [now-24h, now-3min]; the claim only mutates the
+    // PostTarget, so WITHOUT this a retry of an OLD post (parent updatedAt > 24h)
+    // would be invisible to recovery and stuck "posting" forever.
+    await tx.scheduledPost.update({
+      where: { id: postId },
+      data: { updatedAt: new Date() },
+    });
+
     // Write-touch the connected account inside this transaction to force
     // serialization with dissolveCampaign()'s connectedAccount.updateMany.
     await tx.connectedAccount.update({
@@ -234,6 +246,12 @@ export async function retryPublishTarget(params: {
     },
   });
 
+  // Declared OUTSIDE the try so the catch can read it. Tracks "PFM accepted the
+  // POST" — set the moment the provider hands us a providerPostId, BEFORE the DB
+  // write, so even if that write fails the catch leaves the target PUBLISHING
+  // (never FAILED) — a re-post would duplicate the live video. Mirrors the worker.
+  let savedProviderPostId: string | undefined;
+
   try {
     const videoUrl = getPublicUrl(post.video.storagePath);
     const finalCaption = buildFinalCaption(
@@ -281,6 +299,7 @@ export async function retryPublishTarget(params: {
         : undefined;
 
     const onProviderPostCreated = async (providerPostId: string) => {
+      savedProviderPostId = providerPostId;
       await prisma.postTarget.update({
         where: { id: targetId },
         data: { providerPostId },
@@ -451,6 +470,31 @@ export async function retryPublishTarget(params: {
 
     return { ok: true, platformPostId };
   } catch (err: unknown) {
+    // PFM accepted the POST (we hold a providerPostId) but polling then hit an
+    // AMBIGUOUS error (poll-window timeout / transient 429/5xx/network). Marking
+    // FAILED here is the "live on platform but shown FAILED" bug, and a later
+    // retry could DOUBLE-POST. Leave the target PUBLISHING — the recovery cron
+    // asks PFM the authoritative outcome and settles it (the claim already
+    // touched scheduledPost.updatedAt so it's in the recovery window). Mirrors
+    // the worker's publish loop.
+    if (shouldLeavePublishing(err, Boolean(savedProviderPostId))) {
+      await prisma.postLog
+        .create({
+          data: {
+            scheduledPostId: postId,
+            level: "WARN",
+            message: `Retry left ${account.platform} @${account.username} PUBLISHING for reconciliation — Post for Me accepted the post but polling didn't confirm it | providerPostId=${savedProviderPostId}`,
+          },
+        })
+        .catch(() => {});
+      return {
+        ok: false,
+        status: 409,
+        error:
+          "Post for Me accepted this post and is still finishing it — it'll settle automatically in the background, no need to retry.",
+      };
+    }
+
     const message = err instanceof Error ? err.message : "Unknown error";
     const isAxiosLike = (
       e: unknown,

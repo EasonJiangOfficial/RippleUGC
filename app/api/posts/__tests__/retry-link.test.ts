@@ -3,22 +3,27 @@
  * (GET /api/posts/[id]/retry-link?token=...).
  *
  * It NEVER trusts the raw [id] in the URL — it re-derives postId + targetId
- * from the verified token. We mock the shared retry core so we can assert the
- * endpoint maps each retry outcome to the right /retry-result redirect:
- *   - missing / forged / expired token → ?status=invalid (no retry runs)
- *   - URL id ≠ signed postId           → ?status=invalid (no retry runs)
- *   - retry ok                          → ?status=success
- *   - retry cap (429 + code)            → ?status=cap
- *   - retry 409 "Only FAILED..."        → ?status=already
- *   - retry 409 "still processing"      → ?status=processing
- *   - retry 500                          → ?status=failed
+ * from the verified token. Since the async-retry change it no longer publishes
+ * inline; it does a light status check then ENQUEUES to the worker and maps to
+ * a /retry-result redirect:
+ *   - missing / forged / expired token → ?status=invalid (no enqueue)
+ *   - URL id ≠ signed postId           → ?status=invalid (no enqueue)
+ *   - target missing                   → ?status=failed  (no enqueue)
+ *   - target not FAILED (replay)       → ?status=already (no enqueue)
+ *   - target FAILED                    → enqueue + ?status=processing
+ *   - enqueue throws                   → ?status=failed
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
-const mockRetryPublishTarget = vi.fn();
-vi.mock("@/lib/posts/retry-publish", () => ({
-  retryPublishTarget: (...a: unknown[]) => mockRetryPublishTarget(...a),
+const store = vi.hoisted(() => ({ target: null as any }));
+vi.mock("@/lib/prisma", () => ({
+  prisma: { postTarget: { findFirst: async () => store.target } },
+}));
+
+const mockEnqueueRetryTarget = vi.fn(async () => {});
+vi.mock("@/lib/queue", () => ({
+  enqueueRetryTarget: (...a: unknown[]) => mockEnqueueRetryTarget(...a),
 }));
 
 import { GET } from "../[id]/retry-link/route";
@@ -43,26 +48,26 @@ beforeEach(() => {
   vi.clearAllMocks();
   process.env.NEXTAUTH_SECRET = SECRET;
   process.env.NEXTAUTH_URL = "https://app.test";
+  store.target = { status: "FAILED" };
 });
 
-describe("retry-link — token gate (no retry runs)", () => {
-  it("missing token → redirect ?status=invalid, never calls retry", async () => {
+describe("retry-link — token gate (no enqueue)", () => {
+  it("missing token → redirect ?status=invalid, never enqueues", async () => {
     const res = await GET(req("sp_1", null), {
       params: Promise.resolve({ id: "sp_1" }),
     });
     const { code, status } = redirectStatus(res);
     expect(code).toBe(303);
     expect(status).toBe("invalid");
-    expect(mockRetryPublishTarget).not.toHaveBeenCalled();
+    expect(mockEnqueueRetryTarget).not.toHaveBeenCalled();
   });
 
-  it("forged token → ?status=invalid, never calls retry", async () => {
+  it("forged token → ?status=invalid, never enqueues", async () => {
     const res = await GET(req("sp_1", "garbage.garbage"), {
       params: Promise.resolve({ id: "sp_1" }),
     });
-    const { status } = redirectStatus(res);
-    expect(status).toBe("invalid");
-    expect(mockRetryPublishTarget).not.toHaveBeenCalled();
+    expect(redirectStatus(res).status).toBe("invalid");
+    expect(mockEnqueueRetryTarget).not.toHaveBeenCalled();
   });
 
   it("expired token → ?status=invalid", async () => {
@@ -71,7 +76,7 @@ describe("retry-link — token gate (no retry runs)", () => {
       params: Promise.resolve({ id: "sp_1" }),
     });
     expect(redirectStatus(res).status).toBe("invalid");
-    expect(mockRetryPublishTarget).not.toHaveBeenCalled();
+    expect(mockEnqueueRetryTarget).not.toHaveBeenCalled();
   });
 
   it("URL id ≠ signed postId → ?status=invalid (tamper guard)", async () => {
@@ -80,7 +85,7 @@ describe("retry-link — token gate (no retry runs)", () => {
       params: Promise.resolve({ id: "sp_OTHER" }),
     });
     expect(redirectStatus(res).status).toBe("invalid");
-    expect(mockRetryPublishTarget).not.toHaveBeenCalled();
+    expect(mockEnqueueRetryTarget).not.toHaveBeenCalled();
   });
 });
 
@@ -90,58 +95,40 @@ describe("retry-link — outcome mapping (valid token)", () => {
     return GET(req("sp_1", token), { params: Promise.resolve({ id: "sp_1" }) });
   }
 
-  it("ok → ?status=success, calls retry with the token's ids", async () => {
-    mockRetryPublishTarget.mockResolvedValue({
-      ok: true,
-      platformPostId: "tt_live",
-    });
+  it("FAILED target → enqueues with the token's ids and ?status=processing", async () => {
+    store.target = { status: "FAILED" };
     const res = await validReq();
-    expect(redirectStatus(res).status).toBe("success");
-    expect(mockRetryPublishTarget).toHaveBeenCalledWith({
-      postId: "sp_1",
-      targetId: "pt_1",
-    });
+    expect(redirectStatus(res).status).toBe("processing");
+    expect(mockEnqueueRetryTarget).toHaveBeenCalledTimes(1);
+    expect(mockEnqueueRetryTarget).toHaveBeenCalledWith("sp_1", "pt_1");
   });
 
-  it("TikTok cap (429 + code) → ?status=cap", async () => {
-    mockRetryPublishTarget.mockResolvedValue({
-      ok: false,
-      status: 429,
-      code: "TIKTOK_RATE_CAP",
-      error: "daily cap",
-    });
-    expect(redirectStatus(await validReq()).status).toBe("cap");
+  it("PUBLISHING target (already in flight) → ?status=processing, no DUPLICATE enqueue", async () => {
+    // A prior retry / the worker is already finishing this one — it's in flight,
+    // not "already published" and must NOT be re-enqueued (would be redundant).
+    store.target = { status: "PUBLISHING" };
+    const res = await validReq();
+    expect(redirectStatus(res).status).toBe("processing");
+    expect(mockEnqueueRetryTarget).not.toHaveBeenCalled();
   });
 
-  it("409 Only FAILED → ?status=already", async () => {
-    mockRetryPublishTarget.mockResolvedValue({
-      ok: false,
-      status: 409,
-      error: "Target is PUBLISHED. Only FAILED targets can be retried",
-    });
-    expect(redirectStatus(await validReq()).status).toBe("already");
+  it("PUBLISHED target (replay after success) → ?status=already, no enqueue", async () => {
+    store.target = { status: "PUBLISHED" };
+    const res = await validReq();
+    expect(redirectStatus(res).status).toBe("already");
+    expect(mockEnqueueRetryTarget).not.toHaveBeenCalled();
   });
 
-  it("409 still processing → ?status=processing", async () => {
-    mockRetryPublishTarget.mockResolvedValue({
-      ok: false,
-      status: 409,
-      error: "Post for Me is still processing the previous attempt.",
-    });
-    expect(redirectStatus(await validReq()).status).toBe("processing");
+  it("target not found → ?status=failed, no enqueue", async () => {
+    store.target = null;
+    const res = await validReq();
+    expect(redirectStatus(res).status).toBe("failed");
+    expect(mockEnqueueRetryTarget).not.toHaveBeenCalled();
   });
 
-  it("500 → ?status=failed", async () => {
-    mockRetryPublishTarget.mockResolvedValue({
-      ok: false,
-      status: 500,
-      error: "boom",
-    });
-    expect(redirectStatus(await validReq()).status).toBe("failed");
-  });
-
-  it("retry throws → ?status=failed (never crashes the public endpoint)", async () => {
-    mockRetryPublishTarget.mockRejectedValue(new Error("db down"));
+  it("enqueue throws → ?status=failed (never crashes the public endpoint)", async () => {
+    store.target = { status: "FAILED" };
+    mockEnqueueRetryTarget.mockRejectedValueOnce(new Error("redis down"));
     expect(redirectStatus(await validReq()).status).toBe("failed");
   });
 });
