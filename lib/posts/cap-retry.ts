@@ -33,12 +33,14 @@ import { prisma } from "@/lib/prisma";
 /**
  * Max number of AUTOMATIC retries for a single capped target. After this many
  * scheduled attempts the target is left FAILED for a manual retry — if the cap
- * hasn't cleared in ~2 days, something beyond the normal 24h window is wrong and
- * a human should look. Overridable via `TIKTOK_CAP_MAX_AUTO_RETRIES`.
+ * hasn't cleared in ~5 days (5 × ~24.5h), something beyond the normal rolling
+ * 24h window is wrong and a human should look. The creator is notified on this
+ * final give-up (see recoverCapDeferredTargets' gaveUp branch). Overridable via
+ * `TIKTOK_CAP_MAX_AUTO_RETRIES`.
  */
 export const MAX_CAP_AUTO_RETRIES = ((): number => {
   const n = Number(process.env.TIKTOK_CAP_MAX_AUTO_RETRIES);
-  return Number.isInteger(n) && n >= 0 ? n : 2;
+  return Number.isInteger(n) && n >= 0 ? n : 5;
 })();
 
 /**

@@ -529,9 +529,22 @@ export async function retryPublishTarget(params: {
     // own replays — the cron relies on this branch to re-defer). Best-effort:
     // a scheduling hiccup must not change the response.
     if (isTikTokRateCapError(fullMessage)) {
-      await scheduleCapRetryIfEligible(targetId).catch((e) =>
-        console.error("[retry-publish] failed to schedule cap auto-retry:", e),
-      );
+      const sched = await scheduleCapRetryIfEligible(targetId).catch((e) => {
+        console.error("[retry-publish] failed to schedule cap auto-retry:", e);
+        return null;
+      });
+      // Plain-English follow-up in the Activity Log so the creator sees the
+      // retry didn't "break" — TikTok's daily limit is still in effect and the
+      // post is queued to auto-retry once it resets.
+      if (sched?.scheduled) {
+        await prisma.postLog.create({
+          data: {
+            scheduledPostId: postId,
+            level: "INFO",
+            message: `TikTok is still over its daily posting limit for @${account.username} — we'll retry automatically after it resets (~24h). No need to keep retrying.`,
+          },
+        });
+      }
       return {
         ok: false,
         status: 429,

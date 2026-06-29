@@ -1161,12 +1161,24 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
         // body (apiResponse), so match on the full message. Best-effort: a
         // scheduling hiccup must not abort the publish loop.
         if (isTikTokRateCapError(`${message} ${apiResponse}`)) {
-          await scheduleCapRetryIfEligible(target.id).catch((e) =>
-            console.error(
-              `[publish] failed to schedule TikTok cap auto-retry for target ${target.id}:`,
-              e instanceof Error ? e.message : e,
-            ),
+          const sched = await scheduleCapRetryIfEligible(target.id).catch(
+            (e) => {
+              console.error(
+                `[publish] failed to schedule TikTok cap auto-retry for target ${target.id}:`,
+                e instanceof Error ? e.message : e,
+              );
+              return null;
+            },
           );
+          // Follow the raw provider error with a plain-English line in the
+          // Activity Log so the creator understands the FAILED TikTok target is
+          // a transient platform limit that auto-recovers — not a broken post.
+          if (sched?.scheduled) {
+            await log(
+              "INFO",
+              `TikTok hit its daily posting limit for ${label} — this is a TikTok limit on the publishing app, not your post. We'll retry automatically after it resets (~24h). No action needed.`,
+            );
+          }
         }
       }
     }
