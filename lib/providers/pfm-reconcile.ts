@@ -269,18 +269,29 @@ export async function reconcilePfmAccounts(args: {
   // `disconnectedAt: null` forever and the matcher/worker keep treating it
   // as live. Mark any active POST_FOR_ME row whose providerAccountId is not
   // in the returned connected set as disconnected.
+  //
+  // BUT NEVER trust an EMPTY list (the "connect defaults to nothing" race): PFM's
+  // /social-accounts is briefly eventually-consistent right after a connect, and
+  // the list can transiently come back empty (or the request degrade to []). The
+  // old `["__none__"]` sentinel turned that into "disconnect EVERY active PFM
+  // account", which could wipe the account a user JUST connected. When the list
+  // is empty we can't distinguish "all disconnected" from "list not ready yet",
+  // so we skip healing this pass — a genuinely-disconnected account is caught on
+  // the next non-empty reconcile.
   const connectedProviderIds = pfmAccounts
     .map((sa) => sa.id)
     .filter((id): id is string => typeof id === "string" && id.length > 0);
-  await prisma.connectedAccount.updateMany({
-    where: {
-      userId,
-      provider: "POST_FOR_ME",
-      disconnectedAt: null,
-      providerAccountId: { notIn: connectedProviderIds.length > 0 ? connectedProviderIds : ["__none__"] },
-    },
-    data: { disconnectedAt: new Date() },
-  });
+  if (connectedProviderIds.length > 0) {
+    await prisma.connectedAccount.updateMany({
+      where: {
+        userId,
+        provider: "POST_FOR_ME",
+        disconnectedAt: null,
+        providerAccountId: { notIn: connectedProviderIds },
+      },
+      data: { disconnectedAt: new Date() },
+    });
+  }
 
   // Sync every account's feed, THEN enqueue the match job — in a single
   // `after()` with sequential awaits (cross-feature P1-5). Previously each

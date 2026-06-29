@@ -709,13 +709,14 @@ export default function CampaignDetailPage() {
           (a) => a.platform.toUpperCase() === P,
         );
         // Wrong-platform / no-account connect: PFM reports no account on the
-        // clicked platform. Don't TRUST that on the first couple of polls —
-        // PFM's /social-accounts list is briefly eventually-consistent right
-        // after a fresh connect, so an account (esp. a Facebook Page) that DID
-        // link can read as absent for a few seconds. Only stop early once it's
-        // been absent across a few attempts (~9s); otherwise keep polling the
-        // full window so a slightly-late account still resolves to success.
-        if (!found && requestedPlatformPresent === false && i >= 2) break;
+        // clicked platform. Don't TRUST that early — PFM's /social-accounts list
+        // is eventually-consistent right after a fresh connect, AND the reliable
+        // bind now happens via the PFM webhook (oauth-pfm-pending-attach), which
+        // can land a few seconds after the popup closes. Breaking at i>=2 (~6s)
+        // surfaced a false "no <platform> account linked" error while the webhook
+        // was still in flight. Hold out almost the full window (i>=4, ~15s) so a
+        // slightly-late account resolves to success instead of a bogus error.
+        if (!found && requestedPlatformPresent === false && i >= 4) break;
         if (!found) await new Promise((r) => setTimeout(r, 3000));
       }
       setConnectingPlatform(null);
