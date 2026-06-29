@@ -23,6 +23,7 @@ import {
   resolveProviderForNewConnection,
 } from "@/lib/providers/registry";
 import { setPfmReturnCookie } from "@/lib/oauth-pfm-return";
+import { setPfmPendingAttach } from "@/lib/oauth-pfm-pending-attach";
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
   const { session, userId, error } = await requireSession();
@@ -69,6 +70,10 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     // cookie it can read instead.
     if (providerName === "POST_FOR_ME") {
       setPfmReturnCookie(res, { platform: "INSTAGRAM", campaignId });
+      // Reliable campaign bind: the PFM webhook (which knows the exact account)
+      // consumes this to attach the just-connected account to the campaign,
+      // instead of racing the client poll. No-op when there's no campaign.
+      await setPfmPendingAttach(userId!, "INSTAGRAM", campaignId);
     }
     return res;
   } catch (err: unknown) {

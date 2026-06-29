@@ -176,3 +176,39 @@ describe("reconcilePfmAccounts — passive reconcile", () => {
     expect(res.requestedPlatformPresent).toBe(false);
   });
 });
+
+describe("reconcilePfmAccounts — heal-disconnect never trusts an empty list", () => {
+  it("does NOT disconnect anything when PFM returns an empty list", async () => {
+    // The "connect defaults to nothing" race: PFM's /social-accounts is briefly
+    // eventually-consistent and can come back empty right after a connect. The
+    // old `["__none__"]` sentinel turned that into "disconnect EVERY active PFM
+    // account" — wiping the account a user just connected. An empty list must
+    // heal NOTHING.
+    mockAxiosGet.mockResolvedValue({ data: { data: [] } });
+
+    await reconcilePfmAccounts({
+      userId: "u1",
+      attachCampaignId: null,
+      connectedPlatform: null,
+    });
+
+    expect(mockUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("disconnects rows NOT in a non-empty list (notIn the real ids, no sentinel)", async () => {
+    mockAxiosGet.mockResolvedValue({ data: { data: [tiktok] } });
+
+    await reconcilePfmAccounts({
+      userId: "u1",
+      attachCampaignId: null,
+      connectedPlatform: null,
+    });
+
+    expect(mockUpdateMany).toHaveBeenCalledTimes(1);
+    const where = (mockUpdateMany.mock.calls[0][0] as {
+      where: { providerAccountId: { notIn: string[] } };
+    }).where;
+    expect(where.providerAccountId.notIn).toEqual(["sa_tt"]);
+    expect(where.providerAccountId.notIn).not.toContain("__none__");
+  });
+});

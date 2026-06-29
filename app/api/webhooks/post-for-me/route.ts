@@ -24,6 +24,7 @@ import { matchQueue, matchJobId } from "@/lib/queue";
 import { postForMeProvider } from "@/lib/providers/post-for-me";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { syncFollowerCount } from "@/lib/sync/follower-sync";
+import { consumePfmPendingAttach } from "@/lib/oauth-pfm-pending-attach";
 import type { Platform } from "@prisma/client";
 
 /**
@@ -156,6 +157,19 @@ async function handleAccountEvent(
   const platformUserId = sa.user_id ?? sa.id;
   const placeholderToken = encrypt(`pfm:${sa.id}`);
 
+  // Was this a brand-NEW local row? Captured BEFORE the upsert so the reliable
+  // campaign-bind below only fires for a genuinely just-connected account — a
+  // later `social.account.updated` (e.g. a token refresh) for a PRE-EXISTING
+  // account must NOT consume an abandoned connect's pending intent and hijack
+  // that account onto the wrong campaign.
+  const priorRow = await prisma.connectedAccount.findUnique({
+    where: {
+      userId_platform_platformUserId: { userId, platform, platformUserId },
+    },
+    select: { id: true },
+  });
+  const wasNew = !priorRow;
+
   const account = await prisma.connectedAccount.upsert({
     where: {
       userId_platform_platformUserId: { userId, platform, platformUserId },
@@ -189,6 +203,56 @@ async function handleAccountEvent(
       disconnectedAt: null,
     },
   });
+
+  // RELIABLE CAMPAIGN BIND (the "connect defaults back to nothing" fix).
+  // The webhook is the dependable "account connected" signal, but it has no
+  // campaign context of its own — so binding the just-connected account to the
+  // campaign the user started from used to depend on a fragile client poll race
+  // (and the reconcile "new account wins the slot" path is gated on `!existing`,
+  // which THIS upsert defeats). Instead, consume the campaign intent recorded at
+  // OAuth-start (keyed by userId+platform) and attach the EXACT account that just
+  // connected, taking the slot from any older account on this platform. GETDEL is
+  // atomic, so a concurrent client-poll reconcile can't double-consume.
+  //
+  // Only for a genuinely NEW account (`wasNew`): a token-refresh `updated` event
+  // for a pre-existing account must not rebind it onto an abandoned connect's
+  // pending campaign. Genuine re-connects of an existing orphaned account still
+  // bind via the client-poll adopt-only fallback (campaignId == null).
+  const pendingCampaignId = wasNew
+    ? await consumePfmPendingAttach(userId, platform)
+    : null;
+  if (pendingCampaignId) {
+    // Re-validate ownership (the intent could be stale / the campaign deleted).
+    const camp = await prisma.campaign.findFirst({
+      where: { id: pendingCampaignId, userId },
+      select: { id: true },
+    });
+    if (camp) {
+      // The just-connected pick wins the campaign's single per-platform slot:
+      // move any OTHER active account on this campaign+platform off it (it stays
+      // connected, just orphaned for reassignment), then bind this one — in ONE
+      // transaction so a concurrent client-poll reconcile never sees an empty
+      // slot (it could otherwise re-adopt the old orphan, leaving BOTH bound).
+      await prisma.$transaction([
+        prisma.connectedAccount.updateMany({
+          where: {
+            campaignId: camp.id,
+            platform,
+            disconnectedAt: null,
+            NOT: { id: account.id },
+          },
+          data: { campaignId: null },
+        }),
+        prisma.connectedAccount.update({
+          where: { id: account.id },
+          data: { campaignId: camp.id },
+        }),
+      ]);
+      console.log(
+        `[pfm-webhook] attached ${platform} account ${account.id} to campaign ${camp.id} for user ${userId}`,
+      );
+    }
+  }
 
   // Pull the feed + run matching in the background so we ack PFM fast.
   after(async () => {

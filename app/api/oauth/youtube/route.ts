@@ -19,6 +19,7 @@ import {
   resolveProviderForNewConnection,
 } from "@/lib/providers/registry";
 import { setPfmReturnCookie } from "@/lib/oauth-pfm-return";
+import { setPfmPendingAttach } from "@/lib/oauth-pfm-pending-attach";
 import crypto from "crypto";
 
 const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -58,6 +59,8 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       // callback gets no query params — stash the return destination in a
       // cookie it can read instead.
       setPfmReturnCookie(res, { platform: "YOUTUBE", campaignId });
+      // Reliable campaign bind via the PFM webhook (see oauth-pfm-pending-attach).
+      await setPfmPendingAttach(userId!, "YOUTUBE", campaignId);
       return res;
     } catch (err: unknown) {
       console.error(

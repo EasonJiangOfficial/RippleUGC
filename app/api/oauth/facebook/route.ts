@@ -23,6 +23,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { getProvider } from "@/lib/providers/registry";
 import { setPfmReturnCookie } from "@/lib/oauth-pfm-return";
+import { setPfmPendingAttach } from "@/lib/oauth-pfm-pending-attach";
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
   const { userId, error } = await requireSession();
@@ -47,6 +48,8 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     // callback gets no query params — stash the return destination in a
     // cookie it can read instead.
     setPfmReturnCookie(res, { platform: "FACEBOOK", campaignId });
+    // Reliable campaign bind via the PFM webhook (see oauth-pfm-pending-attach).
+    await setPfmPendingAttach(userId!, "FACEBOOK", campaignId);
     return res;
   } catch (err: unknown) {
     console.error(
