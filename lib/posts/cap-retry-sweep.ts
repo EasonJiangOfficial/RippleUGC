@@ -22,6 +22,7 @@ import {
   retryPublishTarget,
   type RetryPublishResult,
 } from "@/lib/posts/retry-publish";
+import { notifyCapRetryGaveUp } from "@/lib/notification-service";
 
 /** Max targets one sweep tick replays (keeps a backlog from monopolizing a tick). */
 const CAP_SWEEP_BATCH = 50;
@@ -106,8 +107,31 @@ export async function recoverCapDeferredTargets(
         where: { id: target.id },
         select: { autoRetryAt: true },
       });
-      if (refreshed?.autoRetryAt) result.stillCapped += 1;
-      else result.gaveUp += 1;
+      if (refreshed?.autoRetryAt) {
+        result.stillCapped += 1;
+      } else {
+        // Budget spent — the target stays FAILED for good. The creator was told
+        // of the INITIAL failure, not this give-up, so notify them once that the
+        // auto-retry exhausted and TikTok is still over its limit. Best-effort.
+        result.gaveUp += 1;
+        try {
+          const post = await prisma.scheduledPost.findUnique({
+            where: { id: target.scheduledPostId },
+            select: { userId: true },
+          });
+          if (post?.userId) {
+            await notifyCapRetryGaveUp({
+              userId: post.userId,
+              postId: target.scheduledPostId,
+            });
+          }
+        } catch (err) {
+          console.error(
+            `[cap-retry] give-up notify failed for target ${target.id}:`,
+            err instanceof Error ? err.message : err,
+          );
+        }
+      }
       continue;
     }
 

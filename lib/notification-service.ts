@@ -198,6 +198,28 @@ export async function notifyPostFailed(
   });
 }
 
+/**
+ * The TikTok active-creator cap auto-retry exhausted its budget (~5 days of
+ * ~24h-spaced replays) and the target is left FAILED. The creator was already
+ * told the post failed at initial publish; this is the "we kept trying and
+ * TikTok is still over its limit" follow-up so they know it won't self-heal.
+ * In-app inbox only (skipEmail) — the message is informational, not urgent.
+ */
+export async function notifyCapRetryGaveUp(
+  params: PostNotifyParams,
+): Promise<NotificationResult> {
+  return createNotification({
+    userId: params.userId,
+    type: "POST_FAILED",
+    title: "TikTok post couldn't be published",
+    body:
+      "We retried your TikTok post automatically for ~5 days, but TikTok's " +
+      "publishing app is still over its daily limit. Open the post to try again later.",
+    linkUrl: `/posts/${params.postId}`,
+    skipEmail: true,
+  });
+}
+
 export async function notifyWarmupReminder(
   params: PostNotifyParams & { accountCount: number },
 ): Promise<NotificationResult> {

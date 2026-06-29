@@ -67,6 +67,10 @@ interface PostTarget {
   readonly viewCount: number | null;
   readonly linkId?: string;
   readonly unifiedVideoId?: string;
+  /** When a FAILED target has a cap auto-retry scheduled (TikTok daily-limit),
+   *  this is the next attempt time — the UI shows "Auto-retry scheduled" and
+   *  hides the manual Retry button (manual retries inside the window re-fail). */
+  readonly autoRetryAt?: string | null;
   readonly connectedAccount: {
     readonly platform: string;
     readonly username: string;
@@ -1249,20 +1253,36 @@ export default function PostDetailPage() {
                 {/* Per-target status badge */}
                 <Badge variant={getStatusBadgeVariant(target.status)}>{target.status}</Badge>
 
-                {/* Retry a failed publish (same endpoint as the planner slideout) */}
-                {target.status === "FAILED" && (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled={retryingTargetId === target.id}
-                    onClick={() => handleRetryTarget(target.id)}
-                  >
-                    <RefreshCw
-                      className={`w-3.5 h-3.5 mr-1.5 ${retryingTargetId === target.id ? "animate-spin" : ""}`}
-                    />
-                    {retryingTargetId === target.id ? "Retrying..." : "Retry"}
-                  </Button>
-                )}
+                {/* A FAILED target with a scheduled cap auto-retry (TikTok's
+                    daily limit) shows the next attempt time INSTEAD of a manual
+                    Retry button — a manual retry inside the ~24h cap window
+                    always re-fails, which only confuses creators. The manual
+                    button returns once the auto-retry budget is spent (no
+                    pending autoRetryAt) or for any non-cap failure. */}
+                {target.status === "FAILED" &&
+                  (target.autoRetryAt &&
+                  new Date(target.autoRetryAt).getTime() > Date.now() ? (
+                    <span
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-600 dark:text-amber-400"
+                      title="TikTok hit its daily posting limit — we'll retry automatically when it resets. No action needed."
+                    >
+                      <Clock className="w-3.5 h-3.5" />
+                      Auto-retry {format(new Date(target.autoRetryAt), "MMM d, h:mm a")}
+                    </span>
+                  ) : (
+                    /* Retry a failed publish (same endpoint as the planner slideout) */
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={retryingTargetId === target.id}
+                      onClick={() => handleRetryTarget(target.id)}
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 mr-1.5 ${retryingTargetId === target.id ? "animate-spin" : ""}`}
+                      />
+                      {retryingTargetId === target.id ? "Retrying..." : "Retry"}
+                    </Button>
+                  ))}
 
                 {/* Metrics */}
                 <div className="flex items-center gap-5 ml-auto">

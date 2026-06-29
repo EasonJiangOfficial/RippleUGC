@@ -20,13 +20,20 @@ const mocks = vi.hoisted(() => ({
       updateMany: vi.fn(),
       findUnique: vi.fn(),
     },
+    scheduledPost: {
+      findUnique: vi.fn(),
+    },
   },
   retryPublishTarget: vi.fn(),
+  notifyCapRetryGaveUp: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("@/lib/posts/retry-publish", () => ({
   retryPublishTarget: mocks.retryPublishTarget,
+}));
+vi.mock("@/lib/notification-service", () => ({
+  notifyCapRetryGaveUp: mocks.notifyCapRetryGaveUp,
 }));
 
 import { recoverCapDeferredTargets } from "@/lib/posts/cap-retry-sweep";
@@ -91,7 +98,7 @@ describe("recoverCapDeferredTargets", () => {
     expect(res.gaveUp).toBe(0);
   });
 
-  it("still capped but budget exhausted (autoRetryAt null) → gaveUp", async () => {
+  it("still capped but budget exhausted (autoRetryAt null) → gaveUp + notifies the creator once", async () => {
     due("t1");
     mocks.retryPublishTarget.mockResolvedValue({
       ok: false,
@@ -100,11 +107,35 @@ describe("recoverCapDeferredTargets", () => {
       code: "TIKTOK_RATE_CAP",
     });
     mocks.prisma.postTarget.findUnique.mockResolvedValue({ autoRetryAt: null });
+    mocks.prisma.scheduledPost.findUnique.mockResolvedValue({ userId: "u1" });
 
     const res = await recoverCapDeferredTargets(NOW);
 
     expect(res.gaveUp).toBe(1);
     expect(res.stillCapped).toBe(0);
+    // The creator is told once that the auto-retry exhausted (post id, not target id).
+    expect(mocks.notifyCapRetryGaveUp).toHaveBeenCalledTimes(1);
+    expect(mocks.notifyCapRetryGaveUp).toHaveBeenCalledWith({
+      userId: "u1",
+      postId: "p-t1",
+    });
+  });
+
+  it("a still-capped re-deferral does NOT notify (only the final give-up does)", async () => {
+    due("t1");
+    mocks.retryPublishTarget.mockResolvedValue({
+      ok: false,
+      status: 429,
+      error: "capped",
+      code: "TIKTOK_RATE_CAP",
+    });
+    mocks.prisma.postTarget.findUnique.mockResolvedValue({
+      autoRetryAt: new Date(NOW + 1000),
+    });
+
+    await recoverCapDeferredTargets(NOW);
+
+    expect(mocks.notifyCapRetryGaveUp).not.toHaveBeenCalled();
   });
 
   it("a non-cap failure (e.g. disconnected account) → otherFailure, not re-deferred", async () => {
