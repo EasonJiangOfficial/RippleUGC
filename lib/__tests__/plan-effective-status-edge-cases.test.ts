@@ -285,8 +285,8 @@ describe("getPlanStatus", () => {
     expect(status!.trial.isTrialing).toBe(true);
     expect(status!.trial.daysLeft).toBe(3);
     // limits should be MAX limits (effective plan), not FREE.
-    expect(status!.limits.postsPerDay).toBe(30);
-    expect(status!.posts.limit).toBe(30);
+    expect(status!.limits.postsPerDay).toBe(40);
+    expect(status!.posts.limit).toBe(40);
   });
 
   it("ceil-rounds a sub-24h remaining trial to daysLeft = 1", async () => {

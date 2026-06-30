@@ -40,7 +40,7 @@ describe("PLAN_LIMITS — backend and marketed modules agree", () => {
     expect(MARKETED.free.campaigns).toBe(1);
     expect(MARKETED.pro.postsPerDay).toBe(10);
     expect(MARKETED.pro.campaigns).toBe(3);
-    expect(MARKETED.max.postsPerDay).toBe(30);
+    expect(MARKETED.max.postsPerDay).toBe(40);
     expect(MARKETED.max.campaigns).toBe(10);
   });
 
