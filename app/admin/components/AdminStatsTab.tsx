@@ -740,6 +740,27 @@ export default function AdminStatsTab({
               <StatCard label="Avg / User" value={stats.posts.avgPerUser} icon={TrendingUp} color="amber" />
             </div>
 
+            {/* Publishing health — TikTok app-level posting-cap hit rate. High +
+                rising = PFM's shared TikTok client quota is exhausted (push PFM to
+                raise it, or move to our own audited TikTok app). The reason lives
+                only in PostLog text, so these are matched on `reached_active_user_cap`. */}
+            {stats.publishing && (
+              <div className="mt-4 grid grid-cols-2 md:grid-cols-5 gap-4">
+                <StatCard
+                  label="TikTok cap fails (24h)"
+                  value={stats.publishing.tiktokCapFailures24h}
+                  icon={AlertTriangle}
+                  color={stats.publishing.tiktokCapFailures24h > 0 ? "red" : "green"}
+                />
+                <StatCard
+                  label="TikTok cap fails (7d)"
+                  value={stats.publishing.tiktokCapFailures7d}
+                  icon={AlertTriangle}
+                  color={stats.publishing.tiktokCapFailures7d > 0 ? "amber" : "green"}
+                />
+              </div>
+            )}
+
             {/* Top Users */}
             {stats.posts.topUsers.length > 0 && (
               <motion.div

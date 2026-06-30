@@ -85,6 +85,7 @@ export async function GET(_req: NextRequest) {
   if (error) return error;
 
   const now = new Date();
+  const oneDayAgo = subDays(now, 1);
   const sevenDaysAgo = subDays(now, 7);
   const thirtyDaysAgo = subDays(now, 30);
 
@@ -119,6 +120,9 @@ export async function GET(_req: NextRequest) {
     pendingPayments,
     totalPaymentVolume,
     sentPaymentVolume,
+    // TikTok active-creator cap failures (the reason only lives in PostLog.message).
+    tiktokCapFailures24h,
+    tiktokCapFailures7d,
   ] = await Promise.all([
     // User analytics
     prisma.user.count(),
@@ -272,6 +276,23 @@ export async function GET(_req: NextRequest) {
       where: { status: "SENT" },
       _sum: { amount: true },
     }),
+    // TikTok cap-failure log lines (publishing health). The cap reason is stored
+    // ONLY as free text in PostLog.message, so we match on it; admin-only +
+    // time-windowed so the un-indexed substring scan stays bounded.
+    prisma.postLog.count({
+      where: {
+        level: "ERROR",
+        createdAt: { gte: oneDayAgo },
+        message: { contains: "reached_active_user_cap" },
+      },
+    }),
+    prisma.postLog.count({
+      where: {
+        level: "ERROR",
+        createdAt: { gte: sevenDaysAgo },
+        message: { contains: "reached_active_user_cap" },
+      },
+    }),
   ]);
 
   // Average posts per user
@@ -309,6 +330,13 @@ export async function GET(_req: NextRequest) {
       avgPerUser: avgPostsPerUser,
       topUsers: topUsers.map(mapUserRow),
       allUsers: allUsers.map(mapUserRow),
+    },
+    publishing: {
+      // How often TikTok's app-level posting cap (reached_active_user_cap) is
+      // being hit — the signal for whether PFM's shared TikTok client quota
+      // needs raising (or we move to our own audited TikTok app).
+      tiktokCapFailures24h,
+      tiktokCapFailures7d,
     },
     bot: {
       totalSessions,

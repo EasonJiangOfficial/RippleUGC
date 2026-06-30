@@ -50,6 +50,11 @@ export interface AdminStats {
       trialEndsAt: string | null;
     }[];
   };
+  /** Publishing health — currently the TikTok app-level posting-cap hit rate. */
+  publishing?: {
+    tiktokCapFailures24h: number;
+    tiktokCapFailures7d: number;
+  };
   bot: {
     totalSessions: number;
     completed: number;
