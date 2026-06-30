@@ -4087,6 +4087,9 @@ cron.schedule("0 * * * *", () => {
           some: {
             connectedAccounts: {
               some: {
+                // Skip accounts the user disconnected — syncing them just errors
+                // (no live token/provider link) and inflates the failure count.
+                disconnectedAt: null,
                 OR: [
                   { tokenExpiresAt: { gt: new Date() } },
                   { tokenExpiresAt: null },
@@ -4101,6 +4104,7 @@ cron.schedule("0 * * * *", () => {
           include: {
             connectedAccounts: {
               where: {
+                disconnectedAt: null,
                 OR: [
                   { tokenExpiresAt: { gt: new Date() } },
                   { tokenExpiresAt: null },
@@ -4156,12 +4160,14 @@ cron.schedule("0 * * * *", () => {
 
     const msg = `${totalUsers} users, ${totalSynced} posts synced, ${totalErrors} errors`;
     console.log(`[auto-refresh] Done. ${msg}.`);
-    await heartbeat(
-      "auto-refresh-views",
-      totalErrors > 0 ? "error" : "ok",
-      msg,
-      Date.now() - start,
-    );
+    // Health ≠ "zero errors". A daily best-effort sync over hundreds of accounts
+    // will always hit some transient failures (platform 429s, scraper misses) —
+    // marking the whole service "error" on ANY failure made it read as a constant
+    // outage. It's healthy as long as the run COMPLETED and synced something;
+    // only flag "error" when it synced NOTHING yet errored (genuinely broken).
+    // The error COUNT stays in the message so the admin can still see the volume.
+    const status = totalSynced === 0 && totalErrors > 0 ? "error" : "ok";
+    await heartbeat("auto-refresh-views", status, msg, Date.now() - start);
     } catch (err) {
       console.error("[auto-refresh] Cron error:", err);
       await heartbeat("auto-refresh-views", "error", err instanceof Error ? err.message : "Unknown error");
