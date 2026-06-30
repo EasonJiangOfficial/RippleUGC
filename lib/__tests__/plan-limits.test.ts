@@ -53,7 +53,7 @@ describe("PLAN_LIMITS", () => {
     });
     expect(PLAN_LIMITS.MAX).toEqual({
       campaigns: 10,
-      postsPerDay: 30,
+      postsPerDay: 40,
       refreshesPerDay: 5,
       warmupsPerDay: 25,
     });
