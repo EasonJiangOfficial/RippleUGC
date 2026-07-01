@@ -17,6 +17,7 @@
 import { Prisma, ReferenceVideoType, type ScheduledPost } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
+import { clampScript } from "@/lib/posts/constants";
 
 // ─── Errors ──────────────────────────────────────────────────────────────────
 
@@ -219,10 +220,14 @@ export async function linkReferenceVideo(
   // OR predicate no-ops when the script is non-empty). A null/blank transcript
   // is a no-op. This is what makes "attach a reference → its script appears in
   // the planner's Script field" work.
+  //
+  // clampScript: transcripts are unbounded but the post routes enforce
+  // `script.max(5000)` — an over-limit server write would make every later
+  // autosave/Schedule PATCH 400 on data we wrote ourselves.
   if (transcript && transcript.trim().length > 0) {
     await prisma.scheduledPost.updateMany({
       where: { id: postId, userId, OR: [{ script: null }, { script: "" }] },
-      data: { script: transcript },
+      data: { script: clampScript(transcript) },
     });
   }
 
