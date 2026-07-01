@@ -264,7 +264,7 @@ export default function CreatePostPage() {
   const [driveLinked, setDriveLinked] = useState(true);
 
   useEffect(() => {
-    fetch("/api/user/plan")
+    fetch("/api/user/plan?drive=1")
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data?.uploads) setUploadLimit(data.uploads);

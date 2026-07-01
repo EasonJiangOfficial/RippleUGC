@@ -23,7 +23,7 @@ import {
   syncPlanFromStripe,
 } from "@/lib/plan";
 
-export async function GET(_req: NextRequest) {
+export async function GET(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
 
@@ -55,24 +55,29 @@ export async function GET(_req: NextRequest) {
   const status = await getPlanStatus(userId!);
   if (!status) return NextResponse.json({ error: "User not found" }, { status: 404 });
 
-  // Drive-gate signals for the planner's new-user onboarding gate: signups
-  // after the launch cutoff must link Google Drive before the planner unlocks
-  // (app/posts/create). driveLinked = the user has ANY watch folder with live
-  // tokens. Impersonation views return the plain status above (gate fails
-  // open there — a leader viewing-as must never hit the onboarding wall).
-  const [me, linkedCount] = await Promise.all([
-    prisma.user.findUnique({
-      where: { id: userId! },
-      select: { createdAt: true },
-    }),
-    prisma.driveWatchFolder.count({
-      where: { userId: userId!, driveTokenExpiry: { not: null } },
-    }),
-  ]);
+  // Drive-gate signals for the planner's new-user onboarding gate — OPT-IN
+  // via ?drive=1 (only app/posts/create asks). This endpoint is the hot plan
+  // check the sidebar + gates hit on every page load, so the two extra
+  // queries must not ride along by default (Codex design concern). signups
+  // after the launch cutoff must link Google Drive before the planner
+  // unlocks; driveLinked = the user has ANY watch folder with live tokens.
+  // Impersonation views return the plain status above (gate fails open).
+  if (req.nextUrl.searchParams.get("drive") === "1") {
+    const [me, linkedCount] = await Promise.all([
+      prisma.user.findUnique({
+        where: { id: userId! },
+        select: { createdAt: true },
+      }),
+      prisma.driveWatchFolder.count({
+        where: { userId: userId!, driveTokenExpiry: { not: null } },
+      }),
+    ]);
+    return NextResponse.json({
+      ...status,
+      createdAt: me?.createdAt?.toISOString() ?? null,
+      driveLinked: linkedCount > 0,
+    });
+  }
 
-  return NextResponse.json({
-    ...status,
-    createdAt: me?.createdAt?.toISOString() ?? null,
-    driveLinked: linkedCount > 0,
-  });
+  return NextResponse.json(status);
 }
