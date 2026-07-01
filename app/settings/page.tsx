@@ -28,6 +28,7 @@ import {
   X,
   RotateCcw,
   Bell,
+  Sparkles,
 } from "lucide-react";
 import { format } from "date-fns";
 import { resetTutorial } from "@/lib/tutorial-state";
@@ -45,6 +46,7 @@ interface UserProfile {
   emailOnPostReminder: boolean;
   emailOnCreatorAlerts: boolean;
   emailOnPerformance: boolean;
+  autoLoadTrendingFormats: boolean;
   _count: {
     connectedAccounts: number;
     scheduledPosts: number;
@@ -84,15 +86,16 @@ export default function SettingsPage() {
   const [deleteConfirm, setDeleteConfirm] = useState("");
   const [isDeleting, setIsDeleting] = useState(false);
 
-  // Per-channel email opt-outs. `savingPref` flips for the row currently
-  // being persisted so the user gets immediate visual feedback without
-  // disabling both toggles at once.
+  // Per-channel email opt-outs plus the auto-load-formats automation pref.
+  // `savingPref` flips for the row currently being persisted so the user
+  // gets immediate visual feedback without disabling both toggles at once.
   const [savingPref, setSavingPref] = useState<
     | "emailOnPostSuccess"
     | "emailOnPostFailure"
     | "emailOnPostReminder"
     | "emailOnCreatorAlerts"
     | "emailOnPerformance"
+    | "autoLoadTrendingFormats"
     | null
   >(null);
 
@@ -159,13 +162,16 @@ export default function SettingsPage() {
     }
   };
 
-  const handleToggleEmailPref = async (
+  // Shared by the email-notification checkboxes and the auto-load-formats
+  // automation toggle — all persist through the same PATCH /api/user/profile.
+  const handleTogglePref = async (
     key:
       | "emailOnPostSuccess"
       | "emailOnPostFailure"
       | "emailOnPostReminder"
       | "emailOnCreatorAlerts"
-      | "emailOnPerformance",
+      | "emailOnPerformance"
+      | "autoLoadTrendingFormats",
     next: boolean,
   ) => {
     if (!profile) return;
@@ -190,7 +196,7 @@ export default function SettingsPage() {
         setProfile((p) => (p ? { ...p, [key]: prev } : p));
       }
     } catch (err) {
-      console.error("[Settings] Failed to update email preference:", err);
+      console.error("[Settings] Failed to update preference:", err);
       toast.error("Failed to update preference");
       setProfile((p) => (p ? { ...p, [key]: prev } : p));
     } finally {
@@ -501,7 +507,7 @@ export default function SettingsPage() {
               checked={profile?.emailOnPostSuccess ?? true}
               disabled={savingPref === "emailOnPostSuccess"}
               onChange={(e) =>
-                handleToggleEmailPref("emailOnPostSuccess", e.target.checked)
+                handleTogglePref("emailOnPostSuccess", e.target.checked)
               }
               aria-label="Email on post success"
               className="h-5 w-5 shrink-0 cursor-pointer accent-blue-600 disabled:opacity-50"
@@ -523,7 +529,7 @@ export default function SettingsPage() {
               checked={profile?.emailOnPostFailure ?? true}
               disabled={savingPref === "emailOnPostFailure"}
               onChange={(e) =>
-                handleToggleEmailPref("emailOnPostFailure", e.target.checked)
+                handleTogglePref("emailOnPostFailure", e.target.checked)
               }
               aria-label="Email on post failure"
               className="h-5 w-5 shrink-0 cursor-pointer accent-blue-600 disabled:opacity-50"
@@ -545,7 +551,7 @@ export default function SettingsPage() {
               checked={profile?.emailOnPostReminder ?? true}
               disabled={savingPref === "emailOnPostReminder"}
               onChange={(e) =>
-                handleToggleEmailPref("emailOnPostReminder", e.target.checked)
+                handleTogglePref("emailOnPostReminder", e.target.checked)
               }
               aria-label="Email warm-up reminder before a post goes live"
               className="h-5 w-5 shrink-0 cursor-pointer accent-blue-600 disabled:opacity-50"
@@ -572,7 +578,7 @@ export default function SettingsPage() {
                 checked={profile?.emailOnCreatorAlerts ?? true}
                 disabled={savingPref === "emailOnCreatorAlerts"}
                 onChange={(e) =>
-                  handleToggleEmailPref("emailOnCreatorAlerts", e.target.checked)
+                  handleTogglePref("emailOnCreatorAlerts", e.target.checked)
                 }
                 aria-label="Creator alert emails"
                 className="h-5 w-5 shrink-0 cursor-pointer accent-blue-600 disabled:opacity-50"
@@ -594,12 +600,44 @@ export default function SettingsPage() {
               checked={profile?.emailOnPerformance ?? true}
               disabled={savingPref === "emailOnPerformance"}
               onChange={(e) =>
-                handleToggleEmailPref("emailOnPerformance", e.target.checked)
+                handleTogglePref("emailOnPerformance", e.target.checked)
               }
               aria-label="Email performance check-ins and milestone celebrations"
               className="h-5 w-5 shrink-0 cursor-pointer accent-blue-600 disabled:opacity-50"
             />
           </div>
+        </div>
+      </GlassCard>
+
+      {/* ── Automation ──────────────────────────────────────── */}
+      <GlassCard>
+        <div className="flex items-center gap-3 mb-6">
+          <div className="p-2.5 rounded-xl bg-blue-500/10 border border-themed text-blue-500 dark:text-blue-400">
+            <Sparkles className="h-5 w-5" />
+          </div>
+          <h2 className="text-lg font-semibold text-themed">Automation</h2>
+        </div>
+
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <p className="text-sm font-medium text-themed">
+              Auto-load trending formats
+            </p>
+            <p className="text-xs text-themed-muted mt-0.5">
+              Ripple drops trending formats into your planner automatically
+              (Ultra). Turn off to opt out.
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            checked={profile?.autoLoadTrendingFormats ?? true}
+            disabled={savingPref === "autoLoadTrendingFormats"}
+            onChange={(e) =>
+              handleTogglePref("autoLoadTrendingFormats", e.target.checked)
+            }
+            aria-label="Auto-load trending formats"
+            className="h-5 w-5 shrink-0 cursor-pointer accent-blue-600 disabled:opacity-50"
+          />
         </div>
       </GlassCard>
 
