@@ -330,6 +330,10 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
   const expectedPlan = user.plan;
 
   if (user.plan === "ADMIN") return { success: true };
+  // ULTRA mirrors the webhook policy: operator-granted, Stripe state never
+  // drives it. An Ultra creator holding a legacy real PRO/MAX sub must not be
+  // clobbered back by this sync (agent-flagged residual of the webhook fix).
+  if (user.plan === "ULTRA") return { success: true };
   // A FREE user with NO Stripe customer record has genuinely nothing to sync.
   // But a FREE user WITH a stripeCustomerId may have a real active subscription
   // we missed (dropped/delayed checkout webhook) — fall through to the active-sub
