@@ -2088,6 +2088,13 @@ export function PlannerSlideout({
             }}
             onPicked={(update) => {
               setAttachedReference(update);
+              // The server auto-fills the post's script from the reference's
+              // stored transcript when it was empty — mirror that here so the
+              // Script field updates without waiting for a refetch (never
+              // clobbers text the user already typed).
+              if (update.script) {
+                setScript((cur) => (cur ? cur : update.script ?? ""));
+              }
               setReferencePickerOpen(false);
               toast.success("Reference video attached.");
             }}
@@ -2926,6 +2933,13 @@ export function PlannerSlideout({
               }}
               onPicked={(update) => {
                 setAttachedReference(update);
+                // The server auto-fills the post's script from the reference's
+                // stored transcript when it was empty — mirror that here so the
+                // Script field updates without waiting for a refetch (never
+                // clobbers text the user already typed).
+                if (update.script) {
+                  setScript((cur) => (cur ? cur : update.script ?? ""));
+                }
                 setReferencePickerOpen(false);
                 toast.success("Reference video attached.");
               }}

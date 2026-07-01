@@ -75,6 +75,9 @@ export interface ReferenceVideoCellProps {
       type: ReferenceVideoType | null;
       referenceVideoId: string | null;
       snapshot: ReferenceVideoSnapshot | null;
+      /** Post script after an attach (server may auto-fill it from the
+       *  reference's transcript) — lets the parent mirror it immediately. */
+      script?: string | null;
     },
   ) => void;
   /**
@@ -193,6 +196,7 @@ export function ReferenceVideoCell({
       type: ReferenceVideoType;
       referenceVideoId: string;
       snapshot: ReferenceVideoSnapshot;
+      script?: string | null;
     }) => {
       onChange(post.id, update);
       setPickerOpen(false);

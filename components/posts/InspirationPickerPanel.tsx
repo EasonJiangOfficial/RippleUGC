@@ -103,6 +103,10 @@ export interface InspirationPickerPanelProps {
     type: ReferenceVideoType;
     referenceVideoId: string;
     snapshot: ReferenceVideoSnapshot;
+    /** The post's script AFTER the attach — the server auto-fills it from the
+     *  reference's stored transcript when the script was empty. Parents use it
+     *  to reflect the fill immediately instead of waiting for the next poll. */
+    script?: string | null;
   }) => void;
   /**
    * Optional pending-state signal. Called with `pending=true` when an
@@ -363,6 +367,7 @@ export function InspirationPickerPanel({
           referenceVideoType?: ReferenceVideoType | null;
           referenceVideoId?: string | null;
           referenceVideoSnapshot?: unknown;
+          script?: string | null;
         };
         if (!data.referenceVideoType || !data.referenceVideoId) {
           toast.error("Attach failed — please try again.");
@@ -381,6 +386,7 @@ export function InspirationPickerPanel({
           type: data.referenceVideoType,
           referenceVideoId: data.referenceVideoId,
           snapshot,
+          script: data.script,
         });
       } catch (err) {
         if (mySeq !== submitSeq.current) return;
@@ -596,11 +602,14 @@ export function InspirationPickerPanel({
         // Server returns the canonical snapshot — fall back to the local
         // snapshot if the parse fails (shouldn't happen, but defensive).
         let snapshot: ReferenceVideoSnapshot = snapshotFromCard(card);
+        let script: string | null | undefined;
         try {
           const body = (await res.json()) as {
             referenceVideoSnapshot?: ReferenceVideoSnapshot | null;
+            script?: string | null;
           };
           if (body?.referenceVideoSnapshot) snapshot = body.referenceVideoSnapshot;
+          script = body?.script;
         } catch {
           /* keep local snapshot */
         }
@@ -608,6 +617,7 @@ export function InspirationPickerPanel({
           type: card.type,
           referenceVideoId: card.id,
           snapshot,
+          script,
         });
       } catch (err) {
         if (mySeq !== submitSeq.current) return;

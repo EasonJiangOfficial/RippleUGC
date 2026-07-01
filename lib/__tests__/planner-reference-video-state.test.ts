@@ -58,6 +58,40 @@ describe("applyReferenceVideoChange — attach", () => {
       },
     });
   });
+
+  it("mirrors a server-auto-filled script onto the row, but never clobbers with null/absent", () => {
+    const snapshot = {
+      title: "hi",
+      thumbnailUrl: null,
+      videoUrl: null,
+      postUrl: null,
+      platform: "tiktok",
+      createdAt: "2026-05-01T00:00:00.000Z",
+    };
+    // Attach WITH a filled script → row mirrors it immediately.
+    const withScript = applyReferenceVideoChange(
+      [{ ...post({ id: "a" }), script: "" }],
+      "a",
+      { type: "TREND_VIDEO", referenceVideoId: "T-1", snapshot, script: "hook: …" },
+    );
+    expect(withScript[0].script).toBe("hook: …");
+
+    // Detach (script absent) → the local script survives untouched.
+    const afterDetach = applyReferenceVideoChange(
+      [{ ...post({ id: "a" }), script: "my own words" }],
+      "a",
+      { type: null, referenceVideoId: null, snapshot: null },
+    );
+    expect(afterDetach[0].script).toBe("my own words");
+
+    // Attach with a null script (server filled nothing) → also untouched.
+    const nullScript = applyReferenceVideoChange(
+      [{ ...post({ id: "a" }), script: "my own words" }],
+      "a",
+      { type: "TREND_VIDEO", referenceVideoId: "T-1", snapshot, script: null },
+    );
+    expect(nullScript[0].script).toBe("my own words");
+  });
 });
 
 describe("applyReferenceVideoChange — detach", () => {

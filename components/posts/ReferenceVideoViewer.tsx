@@ -99,15 +99,22 @@ export function ReferenceVideoViewer({
   //
   // The old flow generated the transcript then made the user copy-paste it
   // into the Script field. Now clicking Generate writes it straight in. We
-  // only fill after an EXPLICIT generate click (a ref flag) — never on a
-  // cache-hit re-open — then PATCH `script` and toast. The planner also pulls
-  // `script` from the server on its next refetch, so the field updates even
-  // if the optimistic callback is omitted.
+  // only fill after an EXPLICIT generate click that actually STARTS a
+  // transcription (the ref flag arms only when no transcript exists yet, so a
+  // cache-hit "Show transcript" click can never arm a deferred overwrite),
+  // then PATCH `script` and toast. The planner also pulls `script` from the
+  // server on its next refetch, so the field updates even if the optimistic
+  // callback is omitted.
+  //
+  // SCRIPT_MAX mirrors the PATCH route's zod cap (`script.max(5000)` in
+  // app/api/posts/[id]/route.ts) — an over-limit write would 400.
+  const SCRIPT_MAX = 5000;
   const pendingScriptFill = useRef(false);
   useEffect(() => {
     if (!transcript || !pendingScriptFill.current) return;
     pendingScriptFill.current = false;
-    const text = transcript;
+    const wasClamped = transcript.length > SCRIPT_MAX;
+    const text = transcript.slice(0, SCRIPT_MAX);
     void (async () => {
       try {
         const res = await fetch(`/api/posts/${postId}`, {
@@ -117,19 +124,43 @@ export function ReferenceVideoViewer({
         });
         if (res.ok) {
           onScriptFilled?.(text);
-          toast.info("Transcript added to your script.");
+          toast.info(
+            wasClamped
+              ? "Transcript added to your script (trimmed to the 5000-character limit)."
+              : "Transcript added to your script.",
+          );
+        } else {
+          // Surface the server's reason (e.g. "Only scheduled, pending,
+          // failed, or rejected posts can be edited") — the transcript is
+          // still shown below for manual copy.
+          let msg =
+            "Couldn't add the transcript to your script — copy it below instead.";
+          try {
+            const body = (await res.json()) as { error?: unknown };
+            if (typeof body?.error === "string" && body.error) {
+              msg = `Couldn't add the transcript to your script: ${body.error}`;
+            }
+          } catch {
+            /* non-JSON body — keep the generic message */
+          }
+          toast.error(msg);
         }
       } catch {
-        /* non-fatal — the transcript is still shown below for manual copy */
+        toast.error(
+          "Network error adding the transcript to your script — copy it below instead.",
+        );
       }
     })();
   }, [transcript, postId, toast, onScriptFilled]);
 
   const handleGenerateTranscript = useCallback(() => {
-    // Arm the auto-fill so the effect above writes the result into Script.
-    pendingScriptFill.current = true;
+    // Arm the auto-fill ONLY when this click starts a real transcription.
+    // With a cached transcript this button is just "Show transcript" — arming
+    // then would leave a live flag that a later transcript change could
+    // consume as an unintended script overwrite.
+    if (!transcript) pendingScriptFill.current = true;
     void requestTranscript();
-  }, [requestTranscript]);
+  }, [requestTranscript, transcript]);
 
   // Refs scraped from a pasted URL have no direct CDN media URL — `videoUrl`
   // is null but `postUrl` holds the original permalink. Fall back to it for
