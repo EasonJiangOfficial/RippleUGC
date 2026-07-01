@@ -1,0 +1,177 @@
+/**
+ * joinBrandCampaign — the ONE way a creator gets attached to a brand's master
+ * campaign (campaign overhaul Phase 1b/2; plan:
+ * docs/plans/admin-campaigns-and-join.md).
+ *
+ * Extracted from POST /api/campaigns/connect so every attach path shares the
+ * same semantics: invite-code connect, admin link-creators, the admin
+ * fuzzy-merge group route, and the creator browse-and-join flow.
+ *
+ * Behavior (mirrors the battle-tested connect route):
+ *   1. Creator must be role CREATOR; master must be an unarchived brand row.
+ *   2. If the creator already has an ACTIVE same-name campaign:
+ *        - linked to a DIFFERENT brand → NAME_CONFLICT (never silently
+ *          re-point someone else's brand relationship)
+ *        - else → link it (brandId + masterCampaignId + FULL pay field copy —
+ *          the creator copy is what campaign-pay-snapshot snapshots from, so
+ *          a missing field makes new joiners snapshot defaults; Codex HIGH
+ *          PR #280)
+ *      Otherwise → plan-cap gate (canCreateCampaign) then create the replica.
+ *   3. AWAIT BrandMembership upsert (load-bearing: the brand creators list
+ *      reads it; fire-and-forget was dropped on serverless freeze) + the
+ *      inspiration auto-add + the campaign-niche stamp (both best-effort).
+ */
+import { Prisma, type Campaign } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import { canCreateCampaign } from "@/lib/plan";
+import { autoAddBrandCreatorsAsInspirationSources } from "@/lib/brand-inspiration";
+import { stampCreatorNicheFromCampaign } from "@/lib/campaign/niche-stamp";
+
+export type JoinFailureCode =
+  | "NOT_CREATOR"
+  | "MASTER_NOT_FOUND"
+  | "NAME_CONFLICT"
+  | "PLAN_CAP";
+
+export type JoinResult =
+  | { ok: true; status: "linked" | "created"; campaign: Campaign }
+  | { ok: false; code: JoinFailureCode; message: string };
+
+export interface JoinOptions {
+  creatorId: string;
+  masterCampaignId: string;
+  /**
+   * Copy the master's pay lane onto the creator's campaign. Default true (the
+   * connect-route contract). The admin GROUP flow passes false when the master
+   * is freshly created with blank pay — an unconditional copy would wipe each
+   * creator's existing manual pay settings (audit-corrected assumption).
+   */
+  copyPay?: boolean;
+  /**
+   * Skip the plan-cap gate. Default false. The admin group flow sets true:
+   * grouping RE-POINTS an existing campaign (no new active row), and when it
+   * does create nothing the cap is irrelevant — an admin action must not fail
+   * because a creator is at their plan limit.
+   */
+  bypassPlanCap?: boolean;
+}
+
+export async function joinBrandCampaign({
+  creatorId,
+  masterCampaignId,
+  copyPay = true,
+  bypassPlanCap = false,
+}: JoinOptions): Promise<JoinResult> {
+  const me = await prisma.user.findUnique({
+    where: { id: creatorId },
+    select: { role: true },
+  });
+  if (!me || me.role !== "CREATOR") {
+    return {
+      ok: false,
+      code: "NOT_CREATOR",
+      message: "Only creator accounts can join a brand campaign.",
+    };
+  }
+
+  const master = await prisma.campaign.findFirst({
+    where: { id: masterCampaignId, archivedAt: null, brandId: { not: null } },
+  });
+  if (!master || !master.brandId) {
+    return {
+      ok: false,
+      code: "MASTER_NOT_FOUND",
+      message: "This campaign is no longer active.",
+    };
+  }
+
+  // NB: this object is spread into prisma data OUTSIDE the call expression, so
+  // it doesn't get Prisma's contextual typing — the two Json columns need the
+  // explicit InputJsonValue cast (a read-side JsonValue / Prisma.JsonNull is
+  // what the inline connect-route original passed contextually).
+  const payFields = copyPay
+    ? {
+        paymentPerVideo: master.paymentPerVideo,
+        basePayMinViews: master.basePayMinViews,
+        viewBonuses: (master.viewBonuses ?? Prisma.JsonNull) as Prisma.InputJsonValue,
+        viewBonusMode: master.viewBonusMode,
+        cpmRate: master.cpmRate,
+        cpmViewUnit: master.cpmViewUnit,
+        cpmCapViews: master.cpmCapViews,
+        cpmTiers: (master.cpmTiers ?? Prisma.JsonNull) as Prisma.InputJsonValue,
+        cpmMode: master.cpmMode,
+        cpmMinViews: master.cpmMinViews,
+      }
+    : {};
+
+  // ACTIVE same-name row: link it. A soft-archived same-name campaign is
+  // hidden and excluded from the cap — never auto-relinked (matches the
+  // partial unique on active rows).
+  const existing = await prisma.campaign.findFirst({
+    where: { userId: creatorId, name: master.name, archivedAt: null },
+    select: { id: true, brandId: true },
+  });
+
+  let campaign: Campaign;
+  let status: "linked" | "created";
+
+  if (existing) {
+    if (existing.brandId && existing.brandId !== master.brandId) {
+      return {
+        ok: false,
+        code: "NAME_CONFLICT",
+        message:
+          "You already have a campaign with this name linked to another brand. Rename it first, then join.",
+      };
+    }
+    campaign = await prisma.campaign.update({
+      where: { id: existing.id },
+      data: {
+        brandId: master.brandId,
+        masterCampaignId: master.id,
+        ...payFields,
+      },
+    });
+    status = "linked";
+  } else {
+    if (!bypassPlanCap) {
+      const planCheck = await canCreateCampaign(creatorId);
+      if (!planCheck.allowed) {
+        return {
+          ok: false,
+          code: "PLAN_CAP",
+          message: planCheck.reason ?? "Campaign limit reached.",
+        };
+      }
+    }
+    campaign = await prisma.campaign.create({
+      data: {
+        userId: creatorId,
+        name: master.name,
+        description: master.description,
+        color: master.color,
+        brandId: master.brandId,
+        masterCampaignId: master.id,
+        ...payFields,
+      },
+    });
+    status = "created";
+  }
+
+  // Load-bearing membership FIRST (the brand creators list reads it), then the
+  // best-effort side effects — all awaited (fire-and-forget is dropped when
+  // the serverless function freezes after responding).
+  await prisma.brandMembership.upsert({
+    where: {
+      brandId_creatorId: { brandId: master.brandId, creatorId },
+    },
+    create: { brandId: master.brandId, creatorId },
+    update: {},
+  });
+  await autoAddBrandCreatorsAsInspirationSources(campaign.id, creatorId).catch(
+    (e) => console.error("[join-campaign] inspiration auto-add failed:", e),
+  );
+  await stampCreatorNicheFromCampaign(campaign.id, creatorId);
+
+  return { ok: true, status, campaign };
+}

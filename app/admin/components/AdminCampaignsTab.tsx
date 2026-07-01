@@ -20,6 +20,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Megaphone, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
+import { clusterBySimilarName } from "@/lib/campaign/name-match";
 
 interface MasterRow {
   id: string;
@@ -79,11 +80,6 @@ function inputCls(extra = ""): string {
 
 const labelCls = "block text-[10px] font-medium uppercase tracking-wider text-themed-dim mb-1";
 
-/** Normalize a campaign name for cluster preview (lowercase, strip spacing/punct). */
-function normName(name: string): string {
-  return name.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-}
-
 export default function AdminCampaignsTab() {
   const [masters, setMasters] = useState<MasterRow[]>([]);
   const [ungrouped, setUngrouped] = useState<UngroupedRow[]>([]);
@@ -97,6 +93,11 @@ export default function AdminCampaignsTab() {
   const [newName, setNewName] = useState("");
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
+
+  // Group flow (fuzzy-merge): target brand for "Group into master".
+  const [groupBrandId, setGroupBrandId] = useState("");
+  const [groupingKey, setGroupingKey] = useState<string | null>(null);
+  const [groupMsg, setGroupMsg] = useState<string | null>(null);
 
   // Editor
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -272,20 +273,48 @@ export default function AdminCampaignsTab() {
     [load],
   );
 
-  // Cluster the ungrouped manual campaigns by normalized name — a preview of
-  // what the Phase-1b grouping flow will offer to merge.
-  const clusters = useMemo(() => {
-    const byNorm = new Map<string, UngroupedRow[]>();
-    for (const c of ungrouped) {
-      const key = normName(c.name);
-      const list = byNorm.get(key) ?? [];
-      list.push(c);
-      byNorm.set(key, list);
-    }
-    return [...byNorm.entries()]
-      .filter(([, rows]) => rows.length >= 2)
-      .sort((a, b) => b[1].length - a[1].length);
-  }, [ungrouped]);
+  const handleGroup = useCallback(
+    async (rows: UngroupedRow[]) => {
+      if (!groupBrandId || groupingKey) return;
+      const key = rows[0].id;
+      setGroupingKey(key);
+      setGroupMsg(null);
+      try {
+        const res = await fetch("/api/admin/campaigns/group", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            campaignIds: rows.map((r) => r.id),
+            brandId: groupBrandId,
+            masterName: rows[0].name,
+          }),
+        });
+        const body = (await res.json().catch(() => null)) as
+          | { error?: unknown; grouped?: number }
+          | null;
+        if (!res.ok) {
+          throw new Error(
+            typeof body?.error === "string" ? body.error : "Grouping failed",
+          );
+        }
+        setGroupMsg(`Grouped ${body?.grouped ?? rows.length} campaigns into one master.`);
+        await load();
+      } catch (err) {
+        setGroupMsg(err instanceof Error ? err.message : "Grouping failed");
+      } finally {
+        setGroupingKey(null);
+      }
+    },
+    [groupBrandId, groupingKey, load],
+  );
+
+  // Cluster the ungrouped manual campaigns by NAME SIMILARITY (shared
+  // token-overlap scorer — catches spacing/punctuation/small-word variants,
+  // exactly the owner's "same campaign, slightly different spelling" case).
+  const clusters = useMemo(
+    () => clusterBySimilarName(ungrouped).sort((a, b) => b.length - a.length),
+    [ungrouped],
+  );
 
   if (loading) {
     return (
@@ -649,11 +678,52 @@ export default function AdminCampaignsTab() {
         </p>
         {clusters.length > 0 && (
           <div className="mb-4 space-y-2">
-            {clusters.map(([key, rows]) => (
-              <div key={key} className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-3">
-                <p className="text-xs font-medium text-themed mb-1.5">
-                  &ldquo;{rows[0].name}&rdquo; × {rows.length} creators
-                </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[10px] font-medium uppercase tracking-wider text-themed-dim">
+                Group under brand
+              </span>
+              <select
+                value={groupBrandId}
+                onChange={(e) => setGroupBrandId(e.target.value)}
+                className="rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/40"
+              >
+                <option value="">Select a brand…</option>
+                {brands.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.label}
+                  </option>
+                ))}
+              </select>
+              {groupMsg && (
+                <span
+                  className={`text-xs ${groupMsg.startsWith("Grouped") ? "text-emerald-500" : "text-red-500"}`}
+                >
+                  {groupMsg}
+                </span>
+              )}
+            </div>
+            {clusters.map((rows) => (
+              <div
+                key={rows[0].id}
+                className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-3"
+              >
+                <div className="flex items-center gap-2 mb-1.5">
+                  <p className="text-xs font-medium text-themed">
+                    &ldquo;{rows[0].name}&rdquo; × {rows.length} creators
+                  </p>
+                  <button
+                    onClick={() => void handleGroup(rows)}
+                    disabled={!groupBrandId || groupingKey !== null}
+                    title={
+                      groupBrandId
+                        ? `Re-point these ${rows.length} campaigns under one master (keeps every creator's metrics)`
+                        : "Pick a brand above first"
+                    }
+                    className="ml-auto px-2.5 py-1 rounded-lg bg-blue-600 text-white text-[11px] font-medium disabled:opacity-40 hover:bg-blue-500 transition-colors"
+                  >
+                    {groupingKey === rows[0].id ? "Grouping…" : "Group into master"}
+                  </button>
+                </div>
                 <div className="flex flex-wrap gap-x-4 gap-y-1">
                   {rows.map((r) => (
                     <span key={r.id} className="text-xs text-themed-muted">
