@@ -13,6 +13,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireCommunityLeader } from "@/lib/community/auth";
 import { resolveMemberPortfolioUrl } from "@/lib/community/creator-info";
+import { resolveDigestDiscordStatus } from "@/lib/community/discord-digest";
 
 async function isMember(brandId: string, creatorId: string): Promise<boolean> {
   const m = await prisma.brandMembership.findUnique({
@@ -33,12 +34,19 @@ export async function GET(
     return NextResponse.json({ error: "Not a member of this community" }, { status: 404 });
   }
 
-  const [membership, member] = await Promise.all([
+  const [membership, member, discord] = await Promise.all([
     prisma.brandMembership.findUnique({
       where: { brandId_creatorId: { brandId: communityId!, creatorId: id } },
-      select: { phone: true, meetingDayOfWeek: true, meetingTime: true, portfolioUrl: true },
+      select: {
+        phone: true,
+        meetingDayOfWeek: true,
+        meetingTime: true,
+        portfolioUrl: true,
+        discordDigestEnabled: true,
+      },
     }),
     prisma.user.findUnique({ where: { id }, select: { email: true } }),
+    resolveDigestDiscordStatus(communityId!, id),
   ]);
 
   const suggestedPortfolioUrl = await resolveMemberPortfolioUrl({
@@ -52,9 +60,13 @@ export async function GET(
       meetingDayOfWeek: membership?.meetingDayOfWeek ?? null,
       meetingTime: membership?.meetingTime ?? null,
       portfolioUrl: membership?.portfolioUrl ?? null,
+      discordDigestEnabled: membership?.discordDigestEnabled ?? false,
     },
     email: member?.email ?? null,
     suggestedPortfolioUrl,
+    // Delivery readiness for the daily Discord digest (drives the card's warning
+    // when the toggle is on but Discord isn't connected / no channel is mapped).
+    discord,
   });
 }
 
@@ -81,6 +93,7 @@ const patchSchema = z.object({
     blankToNull,
     z.string().trim().url("Enter a valid URL").nullable().optional(),
   ),
+  discordDigestEnabled: z.boolean().optional(),
 });
 
 export async function PATCH(
@@ -108,12 +121,15 @@ export async function PATCH(
     meetingDayOfWeek?: number | null;
     meetingTime?: string | null;
     portfolioUrl?: string | null;
+    discordDigestEnabled?: boolean;
   } = {};
   if (parsed.data.phone !== undefined) data.phone = parsed.data.phone;
   if (parsed.data.meetingDayOfWeek !== undefined)
     data.meetingDayOfWeek = parsed.data.meetingDayOfWeek;
   if (parsed.data.meetingTime !== undefined) data.meetingTime = parsed.data.meetingTime;
   if (parsed.data.portfolioUrl !== undefined) data.portfolioUrl = parsed.data.portfolioUrl;
+  if (parsed.data.discordDigestEnabled !== undefined)
+    data.discordDigestEnabled = parsed.data.discordDigestEnabled;
 
   await prisma.brandMembership.update({
     where: { brandId_creatorId: { brandId: communityId!, creatorId: id } },

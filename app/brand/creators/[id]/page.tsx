@@ -36,6 +36,7 @@ import { CreatorCadenceSection } from "@/components/charts/CreatorCadenceSection
 import { BrandMatchingLibrary } from "@/components/brand/BrandVideoMatchingSection";
 import { CreatorPayoutInfoCard } from "@/components/brand/CreatorPayoutInfoCard";
 import { CreatorPaymentCustomizeCard } from "@/components/brand/CreatorPaymentCustomizeCard";
+import { CreatorDigestToggleCard } from "@/components/brand/CreatorDigestToggleCard";
 import { useToast } from "@/lib/toast-context";
 
 interface CreatorDetail {
@@ -373,6 +374,9 @@ export default function BrandCreatorDetailPage({
       {/* Customize payment — per-creator override of the campaign deal
           (base pay / CPM / view bonuses, each independently inheritable). */}
       <CreatorPaymentCustomizeCard creatorId={creatorId} />
+
+      {/* Daily Discord digest — opt this creator into the morning rundown. */}
+      <CreatorDigestToggleCard creatorId={creatorId} />
 
       {/* Videos — the matching library IS the whole surface (owner: "the
           matching library should just be that"; the old per-video ledger

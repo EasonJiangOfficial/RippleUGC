@@ -148,6 +148,7 @@ import { runCreatorPerformanceEmails } from "./creator-performance-emails";
 import { runPostMilestoneEmails } from "./post-milestone-emails";
 import { runRoadmapReminderEmails } from "./roadmap-reminder-emails";
 import { runCreatorTodoReminders } from "./creator-todo-reminders";
+import { runDailyDiscordDigest } from "./daily-discord-digest";
 
 function effectivePlanForWarmups(user: {
   plan: string;
@@ -2260,6 +2261,21 @@ cron.schedule("0 14 * * *", () => {
     const todoSummary = await runCreatorTodoReminders();
     console.log(
       `[cron] creator-todo reminders: ${todoSummary.memberEmails} member email(s), ${todoSummary.managerEmails} manager email(s)`,
+    );
+  });
+});
+
+// ─── Daily per-creator Discord digest — daily at 08:00 UTC (~morning US) ─────
+// Sends each opted-in community/brand member their private-channel rundown
+// (views / videos / to-dos / roadmap). Its own lock so a digest failure never
+// aborts the 14:00 reminder tick. Idempotent (per-member dueDay marker + a
+// per-(creator,day) view snapshot), so a retry never double-sends.
+
+cron.schedule("0 8 * * *", () => {
+  void safeWithCronLock("daily-discord-digest", 10 * 60 * 1000, async () => {
+    const summary = await runDailyDiscordDigest();
+    console.log(
+      `[cron] discord digest: ${summary.sent} sent, ${summary.skipped} skipped, ${summary.errors} error(s)`,
     );
   });
 });
