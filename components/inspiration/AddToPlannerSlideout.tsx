@@ -1,0 +1,485 @@
+"use client";
+
+/**
+ * AddToPlannerSlideout — right-side slide-out opened by clicking a Trending
+ * Now tile on the inspiration page. Top to bottom:
+ *
+ *   1. Preview — EmbedFrame renders the platform embed when the permalink is
+ *      embeddable, else the thumbnail + "Watch on <platform>" CTA.
+ *   2. Transcribe — shared useReferenceTranscript hook (PublicCreatorVideo
+ *      only; TrendVideo shows the disabled control with a visible reason).
+ *   3. Add to post planner — pick a campaign, then:
+ *        a. POST  /api/posts/draft { campaignId }            → draft { id }
+ *        b. PATCH /api/posts/[id]/reference-video            → link this video
+ *      The server auto-fills the draft's script from the video's stored
+ *      transcript when one exists; the success toast reflects that.
+ *
+ * Wire:
+ *   * GET   /api/campaigns — fetched once per open; COMMUNITY-org campaigns
+ *     are filtered out (drafts belong to the creator's own/brand campaigns).
+ *   * POST  /api/posts/draft — 410 when the optimistic-drafts flag is off,
+ *     429 when rate-limited; both are toasted verbatim-friendly.
+ *   * PATCH /api/posts/[id]/reference-video — `.strict()` schema: the body is
+ *     EXACTLY { type, referenceVideoId }. 403 = Pro gate → toast the error.
+ *
+ * Error handling: every failure path toasts and leaves the panel open so the
+ * user can retry; the campaign listing has its own inline retry.
+ */
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { ChevronDown, ExternalLink, FileText, Plus } from "lucide-react";
+import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
+import { Button } from "@/components/ui/Button";
+import { Spinner } from "@/components/ui/Spinner";
+import { useToast } from "@/lib/toast-context";
+import { EmbedFrame } from "@/components/posts/ReferenceVideoViewer";
+import { useReferenceTranscript } from "@/components/posts/useReferenceTranscript";
+import {
+  deriveEmbed,
+  safeExternalHref,
+  viewOnLabel,
+  type ReferenceVideoSnapshot,
+} from "@/lib/planner/reference-video";
+import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+import { trendingThumbType, type TrendingItem } from "./TrendingNowSection";
+
+// ─── Props ──────────────────────────────────────────────────────────────────
+
+export interface AddToPlannerSlideoutProps {
+  /** The trending video to act on. Null = the slide-out is closed. */
+  readonly item: TrendingItem | null;
+  readonly onClose: () => void;
+}
+
+// ─── Wire shapes ────────────────────────────────────────────────────────────
+
+/** The subset of GET /api/campaigns rows this panel reads. */
+interface CampaignWire {
+  readonly id: string;
+  readonly name: string;
+  readonly brand?: { readonly orgType?: string | null } | null;
+}
+
+interface CampaignOption {
+  readonly id: string;
+  readonly name: string;
+}
+
+// ─── Panel shell ────────────────────────────────────────────────────────────
+
+export function AddToPlannerSlideout({
+  item,
+  onClose,
+}: AddToPlannerSlideoutProps) {
+  const open = item !== null;
+
+  // Retain the last non-null item so the panel's slide-out EXIT animation
+  // doesn't flash empty — SlideoutPanel keeps the children mounted until the
+  // exit transition finishes, but `item` is already null by then.
+  const [renderedItem, setRenderedItem] = useState<TrendingItem | null>(item);
+  if (item !== null && item !== renderedItem) setRenderedItem(item);
+
+  // Esc support — SlideoutPanel doesn't listen for Escape, so we add it here
+  // (same pattern as InspirationPickerPanel).
+  useEffect(() => {
+    if (!open) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [open, onClose]);
+
+  return (
+    <SlideoutPanel
+      open={open}
+      onClose={onClose}
+      title="Add to post planner"
+      width="max-w-xl"
+    >
+      {renderedItem && (
+        // Keyed by video id so switching tiles resets transcript/campaign
+        // state even if the panel never fully closed in between.
+        <AddToPlannerBody
+          key={renderedItem.id}
+          item={renderedItem}
+          onClose={onClose}
+        />
+      )}
+    </SlideoutPanel>
+  );
+}
+
+// ─── Body (mounted while open) ──────────────────────────────────────────────
+
+function AddToPlannerBody({
+  item,
+  onClose,
+}: {
+  readonly item: TrendingItem;
+  readonly onClose: () => void;
+}) {
+  const toast = useToast();
+
+  // TREND_VIDEO | PUBLIC_CREATOR_VIDEO — the same mapping the tile grid uses
+  // for the self-healing thumbnail; doubles as the reference-video enum.
+  const refType = trendingThumbType(item.source);
+
+  // Snapshot for the embed preview. `videoUrl` is null (the trending feed
+  // carries no direct CDN media URL) so the embed derives from the permalink;
+  // the thumbnail routes through the SELF-HEALING /api/thumbnail so an expired
+  // IG/TikTok CDN URL is recovered instead of rendering blank.
+  const snapshot = useMemo<ReferenceVideoSnapshot>(
+    () => ({
+      title: item.caption,
+      thumbnailUrl: selfHealingThumbUrl(item.id, refType, item.thumbnailUrl),
+      videoUrl: null,
+      postUrl: item.postUrl,
+      platform: item.platform,
+      createdAt: new Date().toISOString(),
+    }),
+    [item, refType],
+  );
+
+  // Effective open-original URL — videoUrl ?? postUrl (mirrors the viewer).
+  const effectiveUrl = snapshot.videoUrl ?? snapshot.postUrl;
+  const embed = useMemo(
+    () => deriveEmbed({ platform: snapshot.platform, videoUrl: effectiveUrl }),
+    [snapshot.platform, effectiveUrl],
+  );
+  const externalHref = safeExternalHref(effectiveUrl);
+
+  const {
+    transcript,
+    transcribing,
+    transcriptError,
+    transcriptStatus,
+    transcriptSupported,
+    requestTranscript,
+  } = useReferenceTranscript({
+    referenceType: refType,
+    referenceVideoId: item.id,
+  });
+
+  // ─── Campaign picker ──────────────────────────────────────────────────────
+
+  const [campaigns, setCampaigns] = useState<readonly CampaignOption[]>([]);
+  const [campaignsLoading, setCampaignsLoading] = useState(true);
+  const [campaignsError, setCampaignsError] = useState<string | null>(null);
+  const [campaignId, setCampaignId] = useState("");
+
+  const fetchCampaigns = useCallback(async () => {
+    setCampaignsLoading(true);
+    setCampaignsError(null);
+    try {
+      const res = await fetch("/api/campaigns");
+      if (!res.ok) throw new Error("Failed to load campaigns");
+      const data = (await res.json()) as readonly CampaignWire[];
+      // COMMUNITY-org campaigns are metrics-only surfaces — drafts can't be
+      // planned into them. The endpoint already omits archived campaigns.
+      const eligible = data
+        .filter((c) => c.brand?.orgType !== COMMUNITY_ORG_TYPE)
+        .map((c) => ({ id: c.id, name: c.name }));
+      setCampaigns(eligible);
+      setCampaignId((prev) => prev || (eligible[0]?.id ?? ""));
+    } catch (err) {
+      setCampaignsError(
+        err instanceof Error ? err.message : "Failed to load campaigns",
+      );
+    } finally {
+      setCampaignsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchCampaigns();
+  }, [fetchCampaigns]);
+
+  const selectedCampaign = useMemo(
+    () => campaigns.find((c) => c.id === campaignId) ?? null,
+    [campaigns, campaignId],
+  );
+
+  // ─── Add flow ─────────────────────────────────────────────────────────────
+
+  // State renders the button's busy label; the REF is the actual lock —
+  // state updates are async and two rapid clicks can both pass a state-only
+  // guard (same submittingKeyRef/submitSeq pattern as InspirationPickerPanel).
+  const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  // Monotonic sequence so a late-arriving response from a superseded request
+  // can't clobber a newer one.
+  const submitSeq = useRef(0);
+
+  const handleAdd = useCallback(async () => {
+    if (!selectedCampaign) return;
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    setSubmitting(true);
+    const mySeq = ++submitSeq.current;
+    try {
+      // Step 1 — create the draft row in the picked campaign.
+      const draftRes = await fetch("/api/posts/draft", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ campaignId: selectedCampaign.id }),
+      });
+      if (mySeq !== submitSeq.current) return; // superseded
+      if (!draftRes.ok) {
+        if (draftRes.status === 410) {
+          toast.error("Planner drafts are temporarily disabled.");
+        } else if (draftRes.status === 429) {
+          toast.error("Too many requests — wait a moment and try again.");
+        } else {
+          let msg = "Failed to create the draft post.";
+          try {
+            const eb = (await draftRes.json()) as { error?: unknown };
+            if (typeof eb?.error === "string") msg = eb.error;
+          } catch {
+            /* ignore */
+          }
+          toast.error(msg);
+        }
+        return;
+      }
+      const draft = (await draftRes.json().catch(() => null)) as {
+        id?: string;
+      } | null;
+      if (mySeq !== submitSeq.current) return;
+      if (!draft?.id) {
+        toast.error("Failed to create the draft post.");
+        return;
+      }
+
+      // Step 2 — attach this video as the draft's reference. `.strict()`
+      // schema: the body must be EXACTLY { type, referenceVideoId }.
+      const patchRes = await fetch(`/api/posts/${draft.id}/reference-video`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type: refType, referenceVideoId: item.id }),
+      });
+      if (mySeq !== submitSeq.current) return;
+      if (!patchRes.ok) {
+        // 403 = Pro gate — surface the server's message when it sends one.
+        let msg =
+          patchRes.status === 403
+            ? "Reference videos are a Pro feature. Upgrade to enable."
+            : "Failed to attach the reference video.";
+        try {
+          const eb = (await patchRes.json()) as { error?: unknown };
+          if (typeof eb?.error === "string") msg = eb.error;
+        } catch {
+          /* ignore */
+        }
+        toast.error(msg);
+        return;
+      }
+      // The link response includes `script` when the server auto-filled the
+      // draft's script from the video's stored transcript.
+      const linked = (await patchRes.json().catch(() => null)) as {
+        script?: unknown;
+      } | null;
+      if (mySeq !== submitSeq.current) return;
+      const scriptFilled =
+        typeof linked?.script === "string" && linked.script.trim().length > 0;
+      toast.success(
+        `Added to ${selectedCampaign.name}${
+          scriptFilled ? " — script auto-filled from the video" : ""
+        }`,
+      );
+      onClose();
+    } catch (err) {
+      if (mySeq !== submitSeq.current) return;
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : "Network error adding to the planner.",
+      );
+    } finally {
+      if (mySeq === submitSeq.current) {
+        submittingRef.current = false;
+        setSubmitting(false);
+      }
+    }
+  }, [selectedCampaign, refType, item.id, toast, onClose]);
+
+  // ─── Render ───────────────────────────────────────────────────────────────
+
+  const noCampaigns =
+    !campaignsLoading && !campaignsError && campaigns.length === 0;
+
+  return (
+    <div className="space-y-5">
+      {/* Playback */}
+      <div className="rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[50vh]">
+        <EmbedFrame
+          embed={embed}
+          snapshot={snapshot}
+          externalUrl={effectiveUrl}
+        />
+      </div>
+
+      {/* Title + creator + open-original */}
+      <div className="space-y-1">
+        <div className="text-sm font-medium text-themed">
+          {snapshot.title?.trim() || "Untitled"}
+        </div>
+        <div className="flex items-center gap-2 text-xs text-themed-dim">
+          <span>@{item.creatorHandle}</span>
+          {externalHref && (
+            <a
+              href={externalHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 underline"
+            >
+              {viewOnLabel(snapshot.platform)}
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          )}
+        </div>
+      </div>
+
+      {/* Transcribe */}
+      <div className="space-y-2">
+        <div className="inline-flex flex-col items-start gap-0.5">
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={requestTranscript}
+            disabled={!transcriptSupported || transcribing}
+            aria-describedby={
+              !transcriptSupported
+                ? "planner-transcript-unsupported"
+                : undefined
+            }
+          >
+            {transcribing ? (
+              <span className="inline-flex items-center gap-2">
+                <Spinner size="sm" />
+                Transcribing…
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-2">
+                <FileText className="w-4 h-4" />
+                {transcript ? "Show transcript" : "Get transcript"}
+              </span>
+            )}
+          </Button>
+          {!transcriptSupported && (
+            <span
+              id="planner-transcript-unsupported"
+              className="text-[10px] text-themed-dim"
+            >
+              Transcripts are only available for creator videos. The post's
+              script still auto-fills on Add when the video has a stored
+              transcript.
+            </span>
+          )}
+          {transcriptSupported && transcriptStatus && (
+            <span
+              className="text-[10px] text-themed-dim"
+              role="status"
+              aria-live="polite"
+            >
+              {transcriptStatus}
+            </span>
+          )}
+        </div>
+
+        {transcript && (
+          <div className="rounded-lg border border-themed bg-black/5 dark:bg-white/5 p-3 max-h-48 overflow-y-auto">
+            <pre className="text-xs text-themed-muted whitespace-pre-wrap font-sans">
+              {transcript}
+            </pre>
+          </div>
+        )}
+        {transcriptError && (
+          <div className="rounded-lg border border-red-500/40 bg-red-500/5 p-3 text-xs text-red-700 dark:text-red-300">
+            {transcriptError}
+          </div>
+        )}
+      </div>
+
+      {/* Campaign picker + Add */}
+      <div className="space-y-2 border-t border-themed pt-4">
+        <label
+          htmlFor="planner-campaign-select"
+          className="block text-xs font-medium text-themed-muted"
+        >
+          Campaign
+        </label>
+        {campaignsError ? (
+          <div className="flex items-center gap-2 text-xs text-red-700 dark:text-red-300">
+            <span>{campaignsError}</span>
+            <button
+              type="button"
+              onClick={() => void fetchCampaigns()}
+              className="font-medium text-themed-muted underline hover:text-themed"
+            >
+              Retry
+            </button>
+          </div>
+        ) : (
+          <div className="relative">
+            <select
+              id="planner-campaign-select"
+              value={campaignId}
+              onChange={(e) => setCampaignId(e.target.value)}
+              disabled={campaignsLoading || campaigns.length === 0}
+              className="w-full appearance-none rounded-xl border border-themed surface-secondary py-2 pl-3 pr-9 text-sm font-medium text-themed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {campaignsLoading ? (
+                <option value="">Loading campaigns…</option>
+              ) : campaigns.length === 0 ? (
+                <option value="">No campaigns yet</option>
+              ) : (
+                campaigns.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))
+              )}
+            </select>
+            <ChevronDown
+              className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-themed-dim"
+              aria-hidden
+            />
+          </div>
+        )}
+
+        <div className="flex flex-col items-start gap-1">
+          <Button
+            type="button"
+            variant="primary"
+            onClick={() => void handleAdd()}
+            disabled={submitting || campaignsLoading || !selectedCampaign}
+          >
+            {submitting ? (
+              <span className="inline-flex items-center gap-2">
+                <Spinner size="sm" />
+                Adding…
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-2">
+                <Plus className="w-4 h-4" />
+                Add to post planner
+              </span>
+            )}
+          </Button>
+          {noCampaigns && (
+            <span className="text-[10px] text-themed-dim">
+              Create a campaign first.
+            </span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
