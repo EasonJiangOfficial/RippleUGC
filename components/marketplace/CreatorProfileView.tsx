@@ -16,6 +16,9 @@ import Link from "next/link";
 import { fmtCompact } from "@/components/leaderboard/format";
 import { PlatformGlyph } from "./PlatformGlyph";
 import { InquiryForm } from "./InquiryForm";
+// Client island: self-heals the (public) marketplace thumbnail and swaps to the
+// glyph fallback on terminal failure instead of a broken-image icon.
+import { PostThumbnail } from "@/components/posts/PostThumbnail";
 import type {
   CreatorPublicProfile,
   MarketplaceAccount,
@@ -53,19 +56,16 @@ function SectionHeading({ children }: { children: React.ReactNode }) {
 function WorkTile({ video }: { video: MarketplaceVideo }) {
   const inner = (
     <div className="group relative aspect-[9/16] overflow-hidden rounded-xl border border-themed surface-secondary">
-      {video.thumbnailUrl ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={video.thumbnailUrl}
-          alt={video.caption ?? "Creator work"}
-          loading="lazy"
-          className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-        />
-      ) : (
-        <div className="flex h-full w-full items-center justify-center text-themed-dim">
-          <PlatformGlyph platform={video.platform} className="h-8 w-8" />
-        </div>
-      )}
+      <PostThumbnail
+        src={video.thumbnailUrl}
+        alt={video.caption ?? "Creator work"}
+        imgClassName="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+        fallback={
+          <div className="flex h-full w-full items-center justify-center text-themed-dim">
+            <PlatformGlyph platform={video.platform} className="h-8 w-8" />
+          </div>
+        }
+      />
       {/* Dark gradient sits over the photo for legibility — intentional. */}
       <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 to-transparent p-3">
         <div className="flex items-center gap-1.5 text-white">

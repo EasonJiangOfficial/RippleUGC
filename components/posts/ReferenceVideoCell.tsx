@@ -322,6 +322,7 @@ export function ReferenceVideoCell({
         <ReferenceVideoViewer
           open={viewerOpen}
           onClose={() => setViewerOpen(false)}
+          postId={post.id}
           snapshot={snapshot}
           referenceType={post.referenceVideoType!}
           referenceVideoId={post.referenceVideoId!}

@@ -2583,6 +2583,8 @@ export function PlannerSlideout({
           <ReferenceVideoViewer
             open={referenceViewerOpen}
             onClose={() => setReferenceViewerOpen(false)}
+            postId={existingPost.id}
+            onScriptFilled={(t) => setScript(t)}
             snapshot={attachedReference.snapshot}
             referenceType={attachedReference.type}
             referenceVideoId={attachedReference.referenceVideoId}
@@ -2932,6 +2934,8 @@ export function PlannerSlideout({
               <ReferenceVideoViewer
                 open={referenceViewerOpen}
                 onClose={() => setReferenceViewerOpen(false)}
+                postId={existingPostId}
+                onScriptFilled={(t) => setScript(t)}
                 snapshot={attachedReference.snapshot}
                 referenceType={attachedReference.type}
                 referenceVideoId={attachedReference.referenceVideoId}

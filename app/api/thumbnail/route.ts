@@ -3,54 +3,28 @@
  *   &type=<TREND_VIDEO|PUBLIC_CREATOR_VIDEO|TRENDING_FORMAT_EXAMPLE|PLATFORM_POST>
  *
  * Self-healing proxy for inspiration video thumbnails. Instagram/TikTok CDN
- * URLs are SIGNED and EXPIRE within hours, so this endpoint:
- *   1. Tries the stored thumbnailUrl first (fast if still valid).
- *   2. Falls back to a fresh URL via the platform's PUBLIC oEmbed endpoint —
- *      Instagram (app-token) and TikTok (no auth). YouTube thumbnails are
- *      deterministic (i.ytimg.com) and never expire, so they skip this branch.
- *      NOTE: recovery deliberately uses ONLY the free oEmbed endpoints — it
- *      must never call the paid RapidAPI scrapers, so thumbnail traffic can't
- *      burn scraper quota.
- *   3. Mirrors freshly-fetched bytes to durable storage (media.rippleugc.com)
- *      and repoints the row at the durable URL, so a once-expiring CDN URL we
- *      successfully fetched never blanks out again.
+ * URLs are SIGNED and EXPIRE within hours. This route resolves the row (with
+ * session + org-scoped visibility) and hands it to the shared heal-serve core
+ * (`serveHealingThumbnail`), which fetches the stored URL, recovers a fresh one
+ * via the platform's FREE oEmbed endpoint when it expired, and mirrors the
+ * bytes to durable storage — so a once-expiring CDN URL never blanks again.
  *
  * `type` selects the source model. It is OPTIONAL and defaults to
  * PUBLIC_CREATOR_VIDEO for backwards compatibility with existing callers that
  * only pass `id` (e.g. components/campaigns/InspirationCard.tsx).
  *
- * Returns the image bytes with content-type headers + caching, or a transparent
- * 1x1 pixel when every recovery strategy fails (so the UI shows an empty frame
- * rather than a browser broken-image glyph).
+ * Returns image bytes, or a transparent 1×1 pixel when every recovery strategy
+ * fails (so the UI shows an empty frame rather than a broken-image glyph).
  */
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
 import { checkRateLimit } from "@/lib/rate-limit";
 import {
-  isDurableThumbnailUrl,
-  mirrorThumbnailBytes,
-} from "@/lib/inspiration/thumbnail-mirror";
-import axios from "axios";
-
-/**
- * Which source model a thumbnail id belongs to. Mirrors
- * `SelfHealingThumbSource` in lib/inspiration/thumbnail-proxy.ts (and through
- * it `InspirationVideoType` in videos-list.ts + `AskCitationSource` in ask.ts)
- * so the wire shapes stay in lockstep.
- */
-type ThumbnailSource =
-  | "TREND_VIDEO"
-  | "PUBLIC_CREATOR_VIDEO"
-  | "TRENDING_FORMAT_EXAMPLE"
-  | "PLATFORM_POST";
-
-/** Resolved thumbnail row — common shape across all source models. */
-interface ThumbnailRow {
-  readonly thumbnailUrl: string | null;
-  readonly postUrl: string | null;
-  readonly platform: string;
-}
+  serveHealingThumbnail,
+  type HealableThumbnailRow,
+  type ThumbnailSource,
+} from "@/lib/inspiration/heal-thumbnail";
 
 function parseSource(raw: string | null): ThumbnailSource {
   if (raw === "TREND_VIDEO") return "TREND_VIDEO";
@@ -70,7 +44,7 @@ async function loadRow(
   id: string,
   source: ThumbnailSource,
   viewerId: string,
-): Promise<ThumbnailRow | null> {
+): Promise<HealableThumbnailRow | null> {
   if (source === "TREND_VIDEO") {
     const row = await prisma.trendVideo.findUnique({
       where: { id },
@@ -97,8 +71,7 @@ async function loadRow(
   }
   if (source === "PLATFORM_POST") {
     // A creator's published post. The thumbnail lives on `mediaUrl` (an
-    // ephemeral IG/TikTok signed URL) and the post permalink on `permalinkUrl`
-    // — recovery + healing route through the same pipeline as the others.
+    // ephemeral IG/TikTok signed URL) and the post permalink on `permalinkUrl`.
     //
     // VISIBILITY (IDOR guard): unlike the PUBLIC inspiration sources above, a
     // published post is ORG-SCOPED — it must not be healable by any session that
@@ -160,115 +133,6 @@ async function loadRow(
   };
 }
 
-/**
- * Repoint a row at a (durable) thumbnail URL. Best-effort — a write failure
- * must never block the image response. Routes to the correct model by source.
- */
-async function updateRowThumbnail(
-  id: string,
-  source: ThumbnailSource,
-  url: string,
-): Promise<void> {
-  try {
-    if (source === "TREND_VIDEO") {
-      await prisma.trendVideo
-        .update({ where: { id }, data: { thumbnailUrl: url } })
-        .catch(() => {});
-    } else if (source === "TRENDING_FORMAT_EXAMPLE") {
-      await prisma.trendingFormatExampleVideo
-        .update({ where: { id }, data: { thumbnailUrl: url } })
-        .catch(() => {});
-    } else if (source === "PLATFORM_POST") {
-      // The PlatformPost thumbnail lives on `mediaUrl`, not `thumbnailUrl`.
-      await prisma.platformPost
-        .update({ where: { id }, data: { mediaUrl: url } })
-        .catch(() => {});
-    } else {
-      await prisma.publicCreatorVideo
-        .update({ where: { id }, data: { thumbnailUrl: url } })
-        .catch(() => {});
-    }
-  } catch {
-    /* best-effort */
-  }
-}
-
-/**
- * Best-effort: persist freshly-fetched thumbnail bytes to durable storage and
- * repoint the row at the durable URL, so an ephemeral Instagram/TikTok CDN URL
- * we just successfully fetched never expires into a blank again (self-healing).
- * Never throws.
- */
-async function persistDurable(
-  id: string,
-  source: ThumbnailSource,
-  data: ArrayBuffer | Buffer,
-  contentType: string,
-): Promise<void> {
-  try {
-    const durable = await mirrorThumbnailBytes(
-      id,
-      Buffer.from(data as ArrayBuffer),
-      contentType,
-    );
-    if (durable) {
-      await updateRowThumbnail(id, source, durable);
-    }
-  } catch {
-    /* best-effort — never block the image response */
-  }
-}
-
-const CACHE_SECONDS = 3600; // cache proxied images for 1 hour
-
-/**
- * Recover a fresh thumbnail via a platform oEmbed endpoint, then mirror it.
- *
- * Both Instagram and TikTok publish a public oEmbed endpoint that returns a
- * `thumbnail_url` for a post permalink — the only durable way to refresh a
- * signed CDN thumbnail that already expired (the stored URL 403s, so the
- * fast-path fetch above can't help). On success the freshly-fetched bytes are
- * persisted to durable storage so the next expiry can't blank the row again.
- *
- * Returns the image response on success, or null so the caller can fall through
- * to the next strategy / the transparent pixel. Never throws.
- */
-async function recoverThumbnailViaOEmbed(
-  endpoint: string,
-  params: Record<string, string>,
-  id: string,
-  source: ThumbnailSource,
-): Promise<NextResponse | null> {
-  try {
-    const oembedRes = await axios.get(endpoint, { params, timeout: 8_000 });
-    const freshUrl: string | undefined = oembedRes.data?.thumbnail_url;
-    if (!freshUrl) return null;
-
-    // Immediate improvement: store the fresh (still ephemeral) URL.
-    await updateRowThumbnail(id, source, freshUrl);
-
-    const imgRes = await axios.get(freshUrl, {
-      responseType: "arraybuffer",
-      timeout: 8_000,
-    });
-    if (imgRes.status === 200 && imgRes.data) {
-      const ct = imgRes.headers["content-type"] ?? "image/jpeg";
-      // Upgrade to a durable mirror so the freshly-recovered thumbnail can't
-      // expire into a blank again.
-      await persistDurable(id, source, imgRes.data, ct);
-      return new NextResponse(imgRes.data, {
-        headers: {
-          "Content-Type": ct,
-          "Cache-Control": `public, max-age=${CACHE_SECONDS}, stale-while-revalidate=86400`,
-        },
-      });
-    }
-  } catch {
-    // oEmbed failed — caller falls through.
-  }
-  return null;
-}
-
 export async function GET(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
@@ -290,88 +154,9 @@ export async function GET(req: NextRequest) {
   const source = parseSource(req.nextUrl.searchParams.get("type"));
 
   const video = await loadRow(id, source, userId!);
-
   if (!video) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
-  // Try fetching the stored thumbnail URL
-  if (video.thumbnailUrl) {
-    try {
-      const res = await axios.get(video.thumbnailUrl, {
-        responseType: "arraybuffer",
-        timeout: 8_000,
-        headers: {
-          "User-Agent":
-            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
-        },
-      });
-
-      if (res.status === 200 && res.data) {
-        const contentType =
-          res.headers["content-type"] ?? "image/jpeg";
-        // Self-heal: if the stored URL is an ephemeral CDN URL (not yet
-        // mirrored), persist these bytes durably so the next expiry can't blank
-        // it. One-time per thumbnail — once durable, this branch is skipped.
-        if (!isDurableThumbnailUrl(video.thumbnailUrl)) {
-          await persistDurable(id, source, res.data, contentType);
-        }
-        return new NextResponse(res.data, {
-          headers: {
-            "Content-Type": contentType,
-            "Cache-Control": `public, max-age=${CACHE_SECONDS}, stale-while-revalidate=86400`,
-          },
-        });
-      }
-    } catch {
-      // URL expired — fall through to fallback
-    }
-  }
-
-  // Fallback: recover a fresh thumbnail via the platform's public oEmbed
-  // endpoint (the only way to refresh a CDN URL that already expired). Both IG
-  // and TikTok expose one; YouTube thumbnails are deterministic (i.ytimg.com)
-  // and don't expire, so they never need this branch.
-  if (video.postUrl) {
-    if (video.platform === "INSTAGRAM") {
-      // IG oEmbed needs an app-token; deliberately the FREE oEmbed endpoint
-      // only (never the paid RapidAPI scrapers) so thumbnail traffic can't burn
-      // scraper quota.
-      const recovered = await recoverThumbnailViaOEmbed(
-        "https://graph.facebook.com/v25.0/instagram_oembed",
-        {
-          url: video.postUrl,
-          access_token: `${process.env.INSTAGRAM_APP_ID}|${process.env.INSTAGRAM_APP_SECRET}`,
-        },
-        id,
-        source,
-      );
-      if (recovered) return recovered;
-    } else if (video.platform === "TIKTOK") {
-      // TikTok oEmbed is public (no auth/token). Fixes the big share of
-      // inspiration + community/brand thumbnails whose `cover_image_url` signed
-      // CDN URL expired with no other recovery path (the gap that left TikTok
-      // tiles blank on the video-inspo page).
-      const recovered = await recoverThumbnailViaOEmbed(
-        "https://www.tiktok.com/oembed",
-        { url: video.postUrl },
-        id,
-        source,
-      );
-      if (recovered) return recovered;
-    }
-  }
-
-  // All strategies failed — return a transparent 1x1 pixel
-  const pixel = Buffer.from(
-    "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
-    "base64"
-  );
-  return new NextResponse(pixel, {
-    status: 200,
-    headers: {
-      "Content-Type": "image/gif",
-      "Cache-Control": "public, max-age=60",
-    },
-  });
+  return serveHealingThumbnail(id, source, video);
 }

@@ -42,6 +42,7 @@ function renderViewer(videoId: string) {
       <ReferenceVideoViewer
         open
         onClose={() => {}}
+        postId="post_test"
         snapshot={snapshot}
         // Transcript is only enabled for PUBLIC_CREATOR_VIDEO.
         referenceType="PUBLIC_CREATOR_VIDEO"
@@ -79,11 +80,13 @@ describe('<ReferenceVideoViewer /> — async transcript polling', () => {
     // First POST → enqueued (202); second POST (after the 5s poll) → ready.
     fetchSpy
       .mockResolvedValueOnce(jsonResponse(202, { status: 'processing' }))
-      .mockResolvedValueOnce(jsonResponse(200, { transcript: 'hello' }));
+      .mockResolvedValueOnce(jsonResponse(200, { transcript: 'hello' }))
+      // 3rd call: the auto-fill PATCH that writes the transcript into Script.
+      .mockResolvedValue(jsonResponse(200, {}));
 
     renderViewer('creator-async-1');
 
-    const btn = screen.getByRole('button', { name: /generate transcript/i });
+    const btn = screen.getByRole('button', { name: /transcribe.*script/i });
 
     // Click → first POST fires and resolves to 202. Flush the microtasks so
     // the component processes the response and schedules the poll.
@@ -116,8 +119,17 @@ describe('<ReferenceVideoViewer /> — async transcript polling', () => {
       await vi.advanceTimersByTimeAsync(5_000);
     });
 
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    // Two transcribe POSTs + the auto-fill PATCH that writes the generated
+    // transcript straight into the post's Script field (no manual copy-paste).
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
     expect(screen.getByText('hello')).toBeInTheDocument();
+    const patchCall = fetchSpy.mock.calls.find(
+      (c) => c[0] === '/api/posts/post_test',
+    );
+    expect(patchCall?.[1]?.method).toBe('PATCH');
+    expect(JSON.parse(patchCall?.[1]?.body as string)).toEqual({
+      script: 'hello',
+    });
 
     // Loop terminated: spinner gone, helper line cleared, button back to the
     // "Show transcript" affordance.
@@ -138,7 +150,7 @@ describe('<ReferenceVideoViewer /> — async transcript polling', () => {
     renderViewer('creator-async-2');
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /generate transcript/i }));
+      fireEvent.click(screen.getByRole('button', { name: /transcribe.*script/i }));
     });
     expect(fetchSpy).toHaveBeenCalledTimes(1);
 
@@ -168,7 +180,7 @@ describe('<ReferenceVideoViewer /> — async transcript polling', () => {
     const view = renderViewer('creator-async-3a');
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /generate transcript/i }));
+      fireEvent.click(screen.getByRole('button', { name: /transcribe.*script/i }));
     });
     expect(fetchSpy).toHaveBeenCalledTimes(1);
 
@@ -179,6 +191,7 @@ describe('<ReferenceVideoViewer /> — async transcript polling', () => {
         <ReferenceVideoViewer
           open
           onClose={() => {}}
+          postId="post_test"
           snapshot={snapshot}
           referenceType="PUBLIC_CREATOR_VIDEO"
           referenceVideoId="creator-async-3b"

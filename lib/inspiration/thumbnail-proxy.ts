@@ -119,6 +119,27 @@ export function selfHealingThumbUrl(
 }
 
 /**
+ * Build the PUBLIC marketplace self-heal thumbnail URL for a creator's
+ * published video: `/api/marketplace/thumbnail?postId=<id>`.
+ *
+ * Unlike `selfHealingThumbUrl` (which points at the session-gated
+ * `/api/thumbnail`), this endpoint is UNAUTHENTICATED — the creator profile
+ * page is public — and scoped server-side to marketplace-visible creators. It
+ * heals + durably mirrors the PlatformPost's expiring IG/TikTok thumbnail so
+ * public "Trending now" / "Top performing" tiles never blank out.
+ *
+ * Returns null when there is no stored media so callers render a platform-glyph
+ * placeholder instead of hitting the endpoint for nothing.
+ */
+export function marketplaceThumbUrl(
+  postId: string,
+  rawMediaUrl: string | null | undefined,
+): string | null {
+  if (!rawMediaUrl || !rawMediaUrl.trim()) return null;
+  return `/api/marketplace/thumbnail?postId=${encodeURIComponent(postId)}`;
+}
+
+/**
  * True when an <img> pointed at /api/thumbnail actually loaded the route's
  * TERMINAL placeholder: total recovery failure answers HTTP 200 with a
  * transparent 1×1 GIF (so feeds never show the browser's broken-image
