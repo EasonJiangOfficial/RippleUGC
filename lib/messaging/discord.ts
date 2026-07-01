@@ -218,6 +218,48 @@ export async function sendInfoMessage(
   return res.id;
 }
 
+// ─── Daily digest (informational embed, reused by the digest worker) ─────────
+
+/** One field in a pre-built embed. */
+export interface DiscordEmbedField {
+  readonly name: string;
+  readonly value: string;
+  readonly inline?: boolean;
+}
+
+/** A pre-built Discord embed (title/description/color/fields/footer). The digest
+ *  worker composes this itself so `sendDigestMessage` stays a dumb transport. */
+export interface DiscordEmbed {
+  readonly title?: string;
+  readonly description?: string;
+  readonly color?: number;
+  readonly fields?: readonly DiscordEmbedField[];
+  readonly footer?: { readonly text: string };
+}
+
+/**
+ * Send a pre-built informational embed to a channel (no buttons). Used by the
+ * daily-digest worker, which composes the embed itself. Only needs a decrypted
+ * bot token + a resolved channel id — no guild/mentions. Returns the message id.
+ */
+export async function sendDigestMessage(
+  config: Pick<DiscordSendConfig, "botAccessToken" | "channelId">,
+  embed: DiscordEmbed,
+): Promise<string> {
+  const res = await httpRequest<{ id: string }>(
+    `${DISCORD_API}/channels/${config.channelId}/messages`,
+    {
+      method: "POST",
+      headers: { ...botAuth(config.botAccessToken), "Content-Type": "application/json" },
+      body: JSON.stringify({ embeds: [embed] }),
+    },
+  );
+  if (!res?.id) {
+    throw new MessagingApiError("Discord create-message returned no message id");
+  }
+  return res.id;
+}
+
 /** The decided-state footer/badge appended after a decision. */
 function decidedEmbedExtra(
   status: "APPROVED" | "REJECTED",

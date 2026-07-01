@@ -8,7 +8,7 @@
  * Backed by /api/community/creators/[id]/info.
  */
 import { useEffect, useState } from "react";
-import { IdCard, Sparkles, Check } from "lucide-react";
+import { IdCard, Sparkles, Check, MessageSquare, AlertTriangle } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 
 interface Info {
@@ -16,6 +16,12 @@ interface Info {
   meetingDayOfWeek: number | null;
   meetingTime: string | null;
   portfolioUrl: string | null;
+  discordDigestEnabled: boolean;
+}
+
+interface DiscordStatus {
+  connected: boolean;
+  channelMapped: boolean;
 }
 
 const DAYS = [
@@ -40,16 +46,25 @@ export function CreatorInfoCard({ memberId }: { memberId: string }) {
   const [day, setDay] = useState<string>(""); // "" = unset
   const [time, setTime] = useState("");
   const [portfolioUrl, setPortfolioUrl] = useState("");
+  const [digestEnabled, setDigestEnabled] = useState(false);
+  const [discord, setDiscord] = useState<DiscordStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [testMsg, setTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     fetch(`/api/community/creators/${memberId}/info`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error("load failed"))))
       .then(
-        (d: { info: Info; email: string | null; suggestedPortfolioUrl: string | null }) => {
+        (d: {
+          info: Info;
+          email: string | null;
+          suggestedPortfolioUrl: string | null;
+          discord?: DiscordStatus;
+        }) => {
           if (cancelled) return;
           setEmail(d.email);
           setSuggestedUrl(d.suggestedPortfolioUrl);
@@ -57,6 +72,8 @@ export function CreatorInfoCard({ memberId }: { memberId: string }) {
           setDay(d.info.meetingDayOfWeek === null ? "" : String(d.info.meetingDayOfWeek));
           setTime(d.info.meetingTime ?? "");
           setPortfolioUrl(d.info.portfolioUrl ?? "");
+          setDigestEnabled(d.info.discordDigestEnabled ?? false);
+          setDiscord(d.discord ?? null);
           setLoaded(true);
         },
       )
@@ -65,6 +82,35 @@ export function CreatorInfoCard({ memberId }: { memberId: string }) {
       cancelled = true;
     };
   }, [memberId]);
+
+  const REASON_MSG: Record<string, string> = {
+    not_connected: "Connect your community's Discord first.",
+    no_channel: "Map a Discord channel for this member first.",
+    send_failed: "Discord didn't accept the message — check the connection.",
+  };
+
+  const sendTest = async () => {
+    setTesting(true);
+    setTestMsg(null);
+    try {
+      const res = await fetch(`/api/community/creators/${memberId}/digest/test`, {
+        method: "POST",
+      });
+      const d = (await res.json().catch(() => ({}))) as { reason?: string };
+      if (res.ok) {
+        setTestMsg({ ok: true, text: "Test digest sent" });
+      } else {
+        setTestMsg({
+          ok: false,
+          text: d.reason ? REASON_MSG[d.reason] ?? "Could not send test" : "Could not send test",
+        });
+      }
+    } catch {
+      setTestMsg({ ok: false, text: "Connection error." });
+    } finally {
+      setTesting(false);
+    }
+  };
 
   const save = async () => {
     setBusy(true);
@@ -79,6 +125,7 @@ export function CreatorInfoCard({ memberId }: { memberId: string }) {
           meetingDayOfWeek: day === "" ? null : Number(day),
           meetingTime: time,
           portfolioUrl: portfolioUrl.trim(),
+          discordDigestEnabled: digestEnabled,
         }),
       });
       const d = (await res.json().catch(() => ({}))) as { error?: string };
@@ -176,6 +223,59 @@ export function CreatorInfoCard({ memberId }: { memberId: string }) {
               placeholder="https://…"
               className={inputCls}
             />
+          </div>
+
+          <div className="border-t border-themed pt-4">
+            <label className="flex items-start gap-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={digestEnabled}
+                onChange={(e) => setDigestEnabled(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-themed accent-[var(--color-primary)]"
+              />
+              <span>
+                <span className="flex items-center gap-1.5 text-sm font-medium text-themed">
+                  <MessageSquare className="h-4 w-4 text-[var(--color-primary)]" />
+                  Daily Discord digest
+                </span>
+                <span className="mt-0.5 block text-xs text-themed-dim">
+                  A morning rundown (views, videos, to-dos, roadmap) sent to this
+                  member&apos;s Discord channel each day.
+                </span>
+              </span>
+            </label>
+            {digestEnabled && discord && !discord.connected && (
+              <p className="mt-2 flex items-center gap-1.5 text-xs text-amber-500">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                Connect your community&apos;s Discord to start sending.
+              </p>
+            )}
+            {digestEnabled && discord?.connected && !discord.channelMapped && (
+              <p className="mt-2 flex items-center gap-1.5 text-xs text-amber-500">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                Map a Discord channel for this member so the digest has somewhere
+                to go.
+              </p>
+            )}
+            {digestEnabled && discord?.connected && discord.channelMapped && (
+              <div className="mt-3 flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={sendTest}
+                  disabled={testing}
+                  className="text-xs font-medium text-[var(--color-primary)] hover:underline disabled:opacity-50"
+                >
+                  {testing ? "Sending…" : "Send test digest now"}
+                </button>
+                {testMsg && (
+                  <span
+                    className={`text-xs ${testMsg.ok ? "text-emerald-500" : "text-red-500"}`}
+                  >
+                    {testMsg.text}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-3">

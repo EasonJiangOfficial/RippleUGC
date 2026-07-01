@@ -169,6 +169,7 @@ model User {
   // Brand platform relations
   brandMembers           BrandMembership[]        @relation("BrandMembers")
   creatorMemberships     BrandMembership[]        @relation("CreatorMemberships")
+  creatorViewSnapshots   CreatorViewSnapshot[]    @relation("CreatorViewSnapshots")
   communityCreatorTodos  CreatorTodo[]            @relation("CommunityCreatorTodos")
   assignedCreatorTodos   CreatorTodo[]            @relation("CreatorAssignedTodos")
   selfTodos              SelfTodo[]               @relation("CreatorSelfTodos")
@@ -1678,11 +1679,47 @@ model BrandMembership {
   meetingTime      String?
   portfolioUrl     String?
 
+  // ─── Daily Discord digest (per-creator, leader-configured) ───────────────────
+  // When enabled, the daily-discord-digest worker DMs this creator's private
+  // channel (resolved via CreatorApprovalChannel) a morning rundown of their
+  // views/videos/to-dos/roadmap. discordDigestSentDay is the dayIndex
+  // (floor(ms/86_400_000)) of the last successful send — the per-day idempotency
+  // marker, stamped ONLY after a clean send (mirrors roadmapInactiveAlertedAt).
+  // See worker/daily-discord-digest.ts.
+  discordDigestEnabled Boolean @default(false)
+  discordDigestSentDay Int?
+
   brand   User @relation("BrandMembers", fields: [brandId], references: [id], onDelete: Cascade)
   creator User @relation("CreatorMemberships", fields: [creatorId], references: [id], onDelete: Cascade)
 
   @@unique([brandId, creatorId])
   @@index([brandId])
+  @@index([creatorId])
+}
+
+// ─── Creator daily view snapshot (day-over-day delta for the Discord digest) ──
+
+/// One row per creator per calendar day holding that creator's CUMULATIVE
+/// lifetime views (PlatformPost.viewCount, summed across all their content) as
+/// captured at digest time. The daily Discord digest diffs today's live total
+/// against the most recent prior snapshot to report "you gained X views
+/// yesterday" — PlatformPost.viewCount is overwritten on each sync and retains
+/// no history, so this is the only place the delta can come from.
+///
+/// Per-CREATOR (global views), NOT per-membership: a creator in multiple orgs
+/// has one snapshot per day; the @@unique([creatorId, day]) makes the digest's
+/// upsert idempotent even when several orgs' digests run the same morning.
+/// `day` = dayIndex = floor(capturedAt_ms / 86_400_000), UTC-aligned.
+model CreatorViewSnapshot {
+  id         String   @id @default(cuid())
+  creatorId  String
+  day        Int
+  totalViews Int
+  capturedAt DateTime @default(now())
+
+  creator User @relation("CreatorViewSnapshots", fields: [creatorId], references: [id], onDelete: Cascade)
+
+  @@unique([creatorId, day])
   @@index([creatorId])
 }
 
