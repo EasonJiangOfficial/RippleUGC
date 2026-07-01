@@ -1,0 +1,132 @@
+# Plan: ULTRA managed creator tier (multi-model synthesis)
+
+> **Planning only — not built.** Synthesized from two parallel drafts: **Codex** (backend: data model, cron, auth, edge cases, tests) + **Gemini** (frontend/UX: dashboards, admin, nav, design tokens), each grounded in the real codebase. Backend follows Codex; frontend follows Gemini; synthesis decisions + owner-facing forks are called out inline.
+
+## Context
+
+A new **ULTRA** tier above MAX — a *managed, done-for-you* service. The creator mostly just reads the daily scripts they need to film; Ripple runs the rest: it drops daily scripts (real transcript + caption of a top brand-inspiration video, attached as reference) into the planner + emails them, external editors edit via Google Drive, Ripple posts on the assigned **VA**'s timezone-aware schedule, and a human **VA** (own Ripple account) warms the account before/after each post (the automated warmup bot is disabled for Ultra). Admin groups creators under brands and assigns creators↔VAs. Ultra is **apply → admin-approved** (capacity-constrained), never on public self-serve checkout. Do **not** change FREE/PRO/MAX.
+
+## Locked owner decisions
+1. Warmup = **human VA only**; automated bot disabled for Ultra.
+2. Scripts = **real transcript/caption** of the brand's top inspiration videos + that video as reference (no AI).
+3. Posts spread **evenly across the VA's timezone-aware working hours**.
+4. **Two Drive folders** — Ripple watches the "ready" one; editors never touch Ripple.
+5. Creator **email-invites the VA** (magic link) **+ admin can assign**.
+6. **Hard cap of 3 creators per VA.**
+7. Reuse existing **Brand accounts + `BrandMembership`**; auto-suggest grouping by campaign-name match + manual.
+8. Ultra availability = **apply/waitlist**.
+
+## Cross-cutting design decisions (⚠ = needs your sign-off)
+- **⚠ VA = a dedicated account.** `AccountRole` is single-valued, so a VA account cannot also be a creator/brand (Codex risk #5). Recommended: VA is its own login (simplest; avoids middleware/JWT ambiguity). Confirm.
+- **⚠ Apply flow: in-app vs Calendly.** The landing + `/pricing/decide` "Apply for Ultra" bands currently bounce to `NEXT_PUBLIC_CALENDLY_URL`. Gemini recommends an **in-app apply page** for authenticated creators (`/dashboard/ultra`) writing `UltraApplication`; keep Calendly for anonymous landing visitors. Recommended: in-app for authed, Calendly fallback for anon.
+- **⚠ Script-drop provenance (fixes the top risk).** `ScheduledPost` has no Ultra marker today, so "count rows created today" would collide with manually-created rows (Codex risk #1; Gemini independently proposed a marker). **Synthesis: add `ScheduledPost.ultraScriptDroppedAt DateTime?`** — the deficit counts only rows with this stamp, and the planner shows a "Script to film" chip on them. This is the single most important correctness fix.
+- **⚠ VA warmup granularity.** Codex's plan notifies the VA **per post** (pre + post). The `docs/plans/warmup-va-economics.md` analysis showed **once-per-account-per-shift is ~5× cheaper**. Confirm per-post vs per-shift before Phase 3.
+- **⚠ Ultra limits/price.** `PLAN_LIMITS.ULTRA` (postsPerDay/campaigns — a number or unlimited?) and the Stripe price amount are yours to set; only the price-ID env wiring is in scope.
+
+## Data model — one additive migration (Codex)
+```prisma
+enum Plan { FREE PRO MAX ULTRA ADMIN }            // + ULTRA
+enum AccountRole { CREATOR BRAND VA }             // + VA
+enum UltraApplicationStatus { PENDING APPROVED REJECTED WAITLISTED }
+
+model User { brandId String? ... }                // creator → assigned brand (SetNull); mirrors BrandMembership grouping
+
+model VaAssignment {                              // VA↔creator; creator has ≤1 VA, VA has ≤3 creators
+  id, vaUserId, creatorUserId @unique, assignedAt, assignedByAdminId?
+  vaTimezone String @default("America/Los_Angeles")
+  vaWorkingHours Json?                            // { days:[1..5], start:"09:00", end:"17:00", prePostScrollMin:15 }
+  @@index([vaUserId])
+}
+model VaInvite { id, token @unique, vaEmail, creatorUserId, expiresAt, acceptedAt? }
+model UltraApplication { id, userId @unique, status, appliedAt, reviewedAt?, reviewedByAdminId?, notes? }
+
+model ScheduledPost { ultraScriptDroppedAt DateTime? ... }   // SYNTHESIS: provenance marker
+model DriveWatchFolder { rawFolderId? rawFolderName? readyFolderId? readyFolderName? ... } // two-folder; ULTRA watches readyFolderId ?? folderId
+```
+
+## Phase 0 — tier + roles + migration (foundation)
+**Backend (Codex):** add `ULTRA` to `enum Plan` + `AccountRole.VA` + the models above (one migration). Wire every enumeration/gate site the `satisfies Record<Plan>` will force: `lib/plan.ts` (`PLAN_LIMITS.ULTRA` = MAX limits but `warmupsPerDay: 0`, postsPerDay/campaigns owner-set; `effectivePlan` returns ULTRA as-is; `requireProUser`/`requireMaxUser` allowlists include ULTRA), `lib/plan-features.ts`, `lib/pricing-display.ts`, `lib/stripe.ts` (`STRIPE_ULTRA_PRICE_ID` in `planForPriceId` for webhook/reconcile **only** — `app/api/stripe/checkout` keeps rejecting self-serve ULTRA), `lib/stripe/reconcile.ts`, `app/api/stripe/webhook`, `app/api/admin/route.ts`, `lib/campaign-archive.ts`, `lib/sapient/access.ts`, `app/api/accounts/[id]/auto-warmup`, `worker/index.ts`. Update the plan/gate tests. **Frontend (Gemini):** add ULTRA to `Sidebar.tsx` `hasProAccess` so Ultra creators keep every Pro/Max nav item.
+
+## Phase 1 — admin brand management + creator↔VA assignment
+**Backend (Codex):** admin routes (`requireAdmin`): `POST/DELETE /api/admin/ultra/va-assignments` (Serializable tx, assert VA role + creator is ULTRA, enforce the **3-cap** before upsert on `creatorUserId @unique`); `PATCH /api/admin/ultra/creators/[id]/brand` (set `User.brandId` + upsert `BrandMembership` in one tx); `GET /api/admin/ultra/brand-suggestions?creatorId` (rank BRAND orgs by campaign-name↔brandName token overlap — **no auto-write**, admin confirms). **Frontend (Gemini):** new admin tab — add slug to `lib/admin/admin-tabs.ts` `ADMIN_TABS`, an `AdminNavItem` in `AdminNav.tsx` (`Building2` icon), and `AdminManagedTab.tsx` wired into `app/admin/page.tsx`'s switch. Three panels (reuse `AdminSectionHeader` + `AdminPrimitives` + the `AdminManageTab` grid pattern): Brands + rosters, assign-brand-to-inspiration-creator, assign creators↔VAs (two-column, "2 of 3 slots used"). Campaign-name auto-suggest = dismissible chips (`surface-secondary` strip) above the manual selector.
+
+## Phase 2 — VA auth + invite + dashboard
+**Backend (Codex):** `lib/va-auth.ts` `requireVaSession()` (re-read DB user, require `role=VA`, load `VaAssignment` → `{vaUserId, creatorIds, assignments}`); load VA role in `lib/auth.ts` JWT/session callback; `middleware.ts` protects `/va` + `/api/va`. Invite: `POST /api/va/invites` (creator, assert ULTRA, `VaInvite` + magic-link `enqueueEmail` keyed `va-invite:${id}`); accept `POST /api/va/invites/[token]/accept` (Serializable: token valid + unexpired + `session.email === invite.vaEmail` + creator still ULTRA + **3-cap**; create `VaAssignment`; guarded `updateMany({acceptedAt:null})`). `GET /api/va/dashboard` + `/api/va/settings` (timezone + hours), scoped to `creatorIds`. **Frontend (Gemini):** `app/va/layout.tsx` (clone `app/brand/layout.tsx` guard, admit `role==='VA'`), `app/va/dashboard/page.tsx` (clone the brand dashboard header/refresh/`DashboardSkeleton`), `components/va/{VaCreatorSection,VaBrandGroup,VaScheduleRow,VaSettingsCard}.tsx`. Each schedule row shows **WARMUP** (`scheduledAt − prePostScrollMin`) + **POSTING** (`scheduledAt`) times, grouped creator→brand, status via the existing creative-phase / `PENDING_APPROVAL` pills. Invite UX clones `app/brand/team/page.tsx` + reuses `lib/team/provision.ts` (auto-provisions the VA account, sets `AccountRole=VA`) + the `app/invites/[token]/page.tsx` accept shell (add a VA branch).
+
+## Phase 3 — automation engine
+**(a) Daily script-drop cron (Codex):** `worker/ultra-script-drop.ts` under `safeWithCronLock("ultra-script-drop", …)` (clone the `trial-end-alerts`/`roadmap-reminder` registration in `worker/index.ts`). For each active ULTRA campaign (`dailyVideos>0`): `deficit = dailyVideos − (ScheduledPost count today WHERE ultraScriptDroppedAt set)`; `rankBrandInspirationVideos` (campaign `InspirationSource` → `PublicCreator.videos`, ranked by `trendScore` from `lib/inspiration/trends.ts`, excluding today's already-used + empty-transcript-and-caption); create videoless `ScheduledPost` rows (`description=caption`, `script=transcript ?? caption`, `ultraScriptDroppedAt=now`, `creativePhase="NOT_STARTED"`) + attach reference via `linkReferenceVideo` (note: it only links metadata — the transcript/caption is copied into the row explicitly); one day-keyed email `ultra-script-drop:${creatorId}:${campaignId}:${yyyyMMdd}`. Fallback chain: campaign sources → admin-configured brand source → no-op + admin notification (there is **no `Campaign.nicheId`** — "niche fallback" means brand/default source). **(b) Bot-warmup disable + VA notify (Codex):** `isBotWarmupAllowed(user) = effectivePlanForWarmups(user) !== "ULTRA"` enforced in `app/api/posts/route.ts`, `lib/posts/warmup-gate.ts`, `worker/index.ts`, and `PATCH /api/accounts/[id]/auto-warmup` (403 on enable for ULTRA — even if `ConnectedAccount.autoWarmup=true`). VA reminder = a **delayed BullMQ job** (`lib/queue.ts` `enqueueVaWarmupReminder(postId, scheduledAt−leadMin)`, jobId `ultra-va-warmup-pre:${postId}`) → `createNotification` to the assigned VA + `enqueueEmail`; plus a post-publish `ultra-va-warmup-post:${postId}`. **(c) Drive VA-schedule (Codex):** for ULTRA, `processDriveWatchFolder` watches `readyFolderId` (raw folder is metadata only, never imported) and schedules via a new `getNextScheduleTimeForVA({workingHours, timezone, dailyVideos})` in `lib/drive/schedule-time.ts` (real TZ math: `wallTimeToUtc` per working day, even interval spacing, skip past/conflicting slots) — non-ULTRA keeps the existing `getNextScheduleTime`. **Frontend (Gemini):** planner "Script to film" provenance chip on `ultraScriptDroppedAt` rows (clone the "Filled from Drive" marker in `PostPlannerTable.tsx`), the Ultra-accent (`#4f46e5`) left border, and a one-time fade-in highlight (existing spring tokens) — same grid template, no layout shift.
+
+## Phase 4 — apply/waitlist
+**Backend (Codex):** `POST /api/ultra/apply` (auth required; upsert `UltraApplication` per `userId @unique`; "received" email); admin `GET/PATCH /api/admin/ultra/applications[/id]` (approve → tx sets `status=APPROVED` + `User.plan=ULTRA` + `trialDecisionMade=true` + status email; reject/waitlist → status + email). Capacity = Σ over VAs of `3 − VaAssignment.count`; waitlist ordered by `appliedAt ASC`; no auto-promotion initially (admin sees a "capacity available" count). Reject application if user is BRAND/VA (Ultra is creator-only). **Frontend (Gemini):** `app/dashboard/ultra/page.tsx` apply + status hub (clone the `app/invites/[token]/page.tsx` state-branch cards: NONE→apply CTA, PENDING→amber `Clock`, APPROVED→green `CheckCircle2` transitions into VA-management, REJECTED→mailto), `components/ultra/{UltraApplyCard,UltraStatusCard,VaInviteCard,AssignedVaCard}.tsx`, plus the sidebar "Apply for Ultra" promo card (clone the Sidebar upgrade-CTA blocks).
+
+## Cross-cutting UI + routing (Gemini)
+- **Sidebar** (`components/layout/Sidebar.tsx`): add `vaNavigation` + a `role==='VA'` branch in `navSections`; Ultra creators keep `creatorNavigation` (with ULTRA in `hasProAccess`) + the Ultra promo/status card. (`BrandSidebar.tsx` is legacy/unused — don't touch; `AppLayout` renders `Sidebar` for all authed users.)
+- **Middleware** (`middleware.ts`): a VA route branch (protect `/va` + `/api/va`, bounce non-VA), and reciprocal redirects (VA hitting creator/brand routes → `/va/dashboard`); keep impersonation exemptions.
+- **Design tokens:** every new surface uses `GlassCard`, `text-themed*`, `glass-input`, `Button`, shared spring transitions, and the creative-phase/pending-approval pills so VA status language matches the creator's planner. Ultra accent = indigo `#4f46e5` / `--color-primary` (matches the shipped Ultra bands).
+
+## Consolidated edge cases
+No VA assigned → planner rows still drop, but no VA warmup + "awaiting VA" state. No brand inspiration sources → brand/default fallback, else no-op + admin notice. Reference video with no transcript → caption only; skip if both empty. Deficit already met → no-op. VA removed mid-stream → future posts revert to creator schedule, warmup job exits without notifying. Ready-folder file with no matching planned row → new scheduled post on VA schedule; raw-folder files never imported. VA at cap / invite expired/accepted/wrong-email → 409/410/403. One-account-per-user claim unchanged (VA never connects socials). Bot-warmup disable is **ULTRA-only** (gate on `effectivePlan==="ULTRA"`).
+
+## Risk ranking (Codex) + mitigations
+1. **Script-drop provenance/idempotency** → mitigated by the new `ultraScriptDroppedAt` marker (deficit counts only dropped rows) + `withCronLock` + day-keyed email.
+2. **VA timezone scheduling** (even spacing, DST, one VA × 3 creators) → dedicated unit tests for `getNextScheduleTimeForVA`.
+3. **Drive two-folder** (never import from raw) → explicit `readyFolderId` watch + tests.
+4. **Brand inspiration semantics** (admin-selected, don't change FREE/PRO/MAX) → scope brand-source selection to ULTRA paths only.
+5. **Single `AccountRole`** → VA = dedicated account (the ⚠ decision above).
+
+## Verification / test strategy
+- **Phase 0:** `tsc` (the `satisfies Record<Plan>` forces every site); plan/gate tests; a test user set to ULTRA gets ULTRA limits; ULTRA Stripe price resolves in webhook/reconcile but public checkout rejects.
+- **Phase 1:** admin approve/reject/waitlist transitions; VA 3-cap under concurrent assignment; brand grouping writes both `User.brandId` + `BrandMembership`; suggestion scoring (exact/partial/no-match).
+- **Phase 2:** `requireVaSession` scoping; one invite email; accept rejects expired/accepted/wrong-email/non-ULTRA/at-cap; dashboard never returns unassigned creators' posts.
+- **Phase 3:** `rankBrandInspirationVideos` + transcript/caption fallback; `getNextScheduleTimeForVA` timezone/DST/even-spacing; cron lock + outbox key prevent duplicate drops/emails; ULTRA never queues bot warmup even with `autoWarmup=true`; ULTRA drive imports the ready folder only; FREE/PRO/MAX scheduling unchanged.
+- **Phase 4:** apply upsert (no duplicates); approve sets `plan=ULTRA`; reject/waitlist preserve plan; status emails once.
+- Env constraints to plan around: local Prisma client is stale (Vercel build is the real typecheck); vitest is unreliable locally → correct-by-construction + Vercel + Codex review.
+
+## Source drafts
+- Codex backend plan — session `019f1ed6-9e78-7253-87a0-d1eab98d581b`.
+- Gemini frontend/UX plan — grounded in `Sidebar.tsx`, `app/brand/{layout,dashboard,team}`, `app/invites/[token]`, `AdminNav`/`admin-tabs`, `PostPlannerTable`.
+
+---
+
+## Audit corrections + Phase-0 exit gate (added 2026-07-01, adversarially verified)
+
+Phase-0 is ~20% done (only the `Plan.ULTRA` + `AccountRole.VA` enum values +
+lib/plan wiring exist, uncommitted). The following are CONFIRMED gaps the
+original doc under-specified — treat as the Phase-0 checklist:
+
+1. **Schema + migration entirely missing**: `VaAssignment`, `VaInvite`,
+   `UltraApplication` (+ status enum), `User.brandId` (SetNull),
+   `ScheduledPost.ultraScriptDroppedAt`, DriveWatchFolder raw/ready columns —
+   AND no migration exists even for the enum values (a `plan='ULTRA'` write
+   would fail at the DB today).
+2. **Stripe webhook clobber (CRITICAL)**: app/api/stripe/webhook/route.ts
+   unconditionally writes `plan: planForPriceId(priceId)` on subscription
+   events — an Ultra user with a legacy MAX/PRO sub gets downgraded on the
+   next renewal. Fix: (a) checkout treats ULTRA like ADMIN (reject self-serve),
+   (b) webhook preserves ULTRA when the price doesn't map to ULTRA, (c) the
+   approve flow cancels/parks the legacy sub or uses ADMIN_OVERRIDE sentinel.
+3. **Sidebar allowlist**: Sidebar.tsx `hasProAccess` (PRO||MAX||ADMIN||trial)
+   omits ULTRA → nav hides /inspiration + /tools while server gates admit
+   (the exact documented MAX regression, again).
+4. **Warmup trial-ordering**: `effectivePlanForWarmups` (worker) and the
+   auto-warmup route check `trialEndsAt > now` BEFORE plan — an in-trial Ultra
+   user resolves to MAX (25 warmups/day) and the bot warms an account a human
+   VA is also warming. Check `plan === "ULTRA" || "ADMIN"` BEFORE the trial
+   branch in both places.
+5. **Admin grant + Sapient**: admin PATCH plan zod enum lacks "ULTRA" (can't
+   even create a test Ultra user); lib/sapient/access.ts `plan !== "MAX"`
+   403s Ultra out of Video Feedback.
+6. **Stripe price wiring 0%**: STRIPE_ULTRA_PRICE_ID env + PLANS entry +
+   planForPriceId branch + lib/stripe.ts's own duplicate `Plan` type (line
+   ~52 still lacks ULTRA). Needs env on Vercel AND Railway worker. If Ultra
+   bills outside Stripe, record that and use the ADMIN_OVERRIDE sentinel.
+7. **Verification claim is FALSE**: `satisfies Record<Plan>` only guards
+   lib/plan.ts. The real Phase-0 exit gate is a line-by-line grep audit of
+   `"MAX"` across lib/app/worker/components + unit tests pinning each gate
+   (requireMaxUser admits ULTRA; sapient allows ULTRA; checkout rejects ULTRA;
+   webhook preserves ULTRA; effectivePlan ULTRA passthrough incl. the
+   expired-trial + needsTrialDecision branch ordering).
+8. **Auto-load-trending-formats toggle (owner ask)**: `User.autoLoadTrendingFormats
+   Boolean @default(true)` beside the existing preference booleans; surfaced on
+   /settings via the existing email-toggle GlassCard pattern + PATCH
+   /api/user/profile. Default ON, no backfill needed.
