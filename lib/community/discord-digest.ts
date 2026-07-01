@@ -173,14 +173,18 @@ export async function resolveDigestDiscordStatus(
   brandId: string,
   creatorId: string,
 ): Promise<{ connected: boolean; channelMapped: boolean }> {
-  const master = await prisma.campaign.findFirst({
-    where: { brandId, userId: brandId },
-    select: { id: true },
-  });
-  if (!master) return { connected: false, channelMapped: false };
-
-  const integration = await prisma.campaignMessaging.findUnique({
-    where: { campaignId_platform: { campaignId: master.id, platform: "DISCORD" } },
+  // Multiplicity-safe join form (matches every other messaging surface, e.g.
+  // app/api/brand/messaging/[platform]/channels): a brand can own SEVERAL
+  // campaigns with userId==brandId, and the DISCORD row hangs off whichever
+  // one saveDiscordConnection picked (the oldest). The previous
+  // campaign.findFirst (no orderBy) + findUnique pair only found the row when
+  // Postgres happened to return that exact campaign first — silently
+  // reporting "not connected" otherwise.
+  const integration = await prisma.campaignMessaging.findFirst({
+    where: {
+      platform: "DISCORD",
+      campaign: { brandId, userId: brandId },
+    },
     select: { id: true, botAccessToken: true, guildId: true },
   });
   const connected = !!(integration?.botAccessToken && integration.guildId);
@@ -219,22 +223,23 @@ export interface OrgDiscordConn {
 export async function resolveOrgDiscordConnection(
   brandId: string,
 ): Promise<OrgDiscordConn | null> {
-  const [master, org] = await Promise.all([
-    prisma.campaign.findFirst({
-      where: { brandId, userId: brandId },
-      select: { id: true },
+  // Multiplicity-safe join form — see resolveDigestDiscordStatus: the DISCORD
+  // row can hang off ANY of the brand's userId==brandId campaigns, so query
+  // the messaging table directly instead of picking an arbitrary campaign
+  // first and requiring the row to live on exactly that one.
+  const [integration, org] = await Promise.all([
+    prisma.campaignMessaging.findFirst({
+      where: {
+        platform: "DISCORD",
+        campaign: { brandId, userId: brandId },
+      },
+      select: { id: true, botAccessToken: true, guildId: true },
     }),
     prisma.user.findUnique({
       where: { id: brandId },
       select: { brandName: true, name: true, orgType: true },
     }),
   ]);
-  if (!master) return null;
-
-  const integration = await prisma.campaignMessaging.findUnique({
-    where: { campaignId_platform: { campaignId: master.id, platform: "DISCORD" } },
-    select: { id: true, botAccessToken: true, guildId: true },
-  });
   if (!integration?.botAccessToken || !integration.guildId) return null;
 
   let botToken: string;
