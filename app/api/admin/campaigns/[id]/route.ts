@@ -191,11 +191,26 @@ export async function PATCH(req: NextRequest, { params }: Params) {
 
   await prisma.campaign.update({ where: { id: campaign.id }, data: updateData });
 
-  // Master row → propagate brand-controlled fields to creator replicas (same
-  // contract + key set as PATCH /api/brand/campaign). nicheId/isJoinable are
-  // master-only concepts and deliberately NOT propagated.
+  // Master row → propagate brand-controlled fields to THIS master's creator
+  // replicas (subset of the PATCH /api/brand/campaign contract — the brand-only
+  // knobs payCycleFrequency/requireApproval/approvalMode aren't editable here).
+  // nicheId/isJoinable are master-only concepts and deliberately NOT propagated.
+  //
+  // Targeting: a brand can own SEVERAL masters (unlike the brand route's
+  // singleton contract), so the where-clause must select only replicas OF THIS
+  // master — exact masterCampaignId link, plus the legacy fallback of unlinked
+  // replicas matching the master's PRE-update name. A plain brandId match
+  // would overwrite the OTHER masters' replicas too.
   const isMaster = campaign.brandId !== null && campaign.userId === campaign.brandId;
   if (isMaster) {
+    const replicaWhere = {
+      brandId: campaign.brandId,
+      NOT: { userId: campaign.brandId! },
+      OR: [
+        { masterCampaignId: campaign.id },
+        { masterCampaignId: null, name: campaign.name },
+      ],
+    } as const;
     const BRAND_CONTROLLED_KEYS = new Set([
       "name",
       "paymentPerVideo",
@@ -220,7 +235,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       if ("name" in propagateData) {
         // Per-row updates so one (userId, name) collision doesn't block the rest.
         const rows = await prisma.campaign.findMany({
-          where: { brandId: campaign.brandId, NOT: { userId: campaign.brandId! } },
+          where: replicaWhere,
           select: { id: true },
         });
         await Promise.all(
@@ -232,7 +247,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
         );
       } else {
         await prisma.campaign.updateMany({
-          where: { brandId: campaign.brandId, NOT: { userId: campaign.brandId! } },
+          where: replicaWhere,
           data: propagateData,
         });
       }
@@ -247,16 +262,47 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
   if (auth.error) return auth.error;
   const { id } = await params;
 
-  // Soft archive — reversible, keeps every post/account/payment intact.
-  const result = await prisma.campaign.updateMany({
+  const campaign = await prisma.campaign.findFirst({
     where: { id, archivedAt: null },
-    data: { archivedAt: new Date(), archiveReason: "MANUAL" },
+    select: { id: true, name: true, userId: true, brandId: true },
   });
-  if (result.count === 0) {
+  if (!campaign) {
     return NextResponse.json(
       { error: "Campaign not found (or already archived)" },
       { status: 404 },
     );
   }
+
+  const now = new Date();
+  const isMaster = campaign.brandId !== null && campaign.userId === campaign.brandId;
+
+  // Soft archive — reversible, keeps every post/account/payment intact.
+  // Archiving a MASTER retires the campaign globally: the master closes to
+  // new joins (isJoinable false; invite-accept + getOrCreateBrandCampaign
+  // also skip archived masters) AND its creator replicas archive with it —
+  // otherwise creators keep posting into a campaign the admin shut down.
+  await prisma.$transaction([
+    prisma.campaign.update({
+      where: { id: campaign.id },
+      data: { archivedAt: now, archiveReason: "MANUAL", isJoinable: false },
+    }),
+    ...(isMaster
+      ? [
+          prisma.campaign.updateMany({
+            where: {
+              brandId: campaign.brandId,
+              archivedAt: null,
+              NOT: { userId: campaign.brandId! },
+              OR: [
+                { masterCampaignId: campaign.id },
+                { masterCampaignId: null, name: campaign.name },
+              ],
+            },
+            data: { archivedAt: now, archiveReason: "MANUAL" },
+          }),
+        ]
+      : []),
+  ]);
+
   return NextResponse.json({ ok: true });
 }

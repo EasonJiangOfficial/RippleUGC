@@ -7,15 +7,17 @@ import { createId } from "@paralleldrive/cuid2";
  */
 export async function getOrCreateBrandCampaign(brandId: string) {
   // Try existing — prefer the one where this brand is both owner and brand
+  // ARCHIVED masters are retired (admin soft-archive) — never resurrect one
+  // as "the" brand campaign; fall through and create a fresh one instead.
   const existing = await prisma.campaign.findFirst({
-    where: { brandId, userId: brandId },
+    where: { brandId, userId: brandId, archivedAt: null },
     orderBy: { createdAt: "asc" },
   });
   if (existing) return existing;
 
   // Fallback: any campaign where brandId matches (brand created but userId differs)
   const brandLinked = await prisma.campaign.findFirst({
-    where: { brandId },
+    where: { brandId, archivedAt: null },
     orderBy: { createdAt: "asc" },
   });
   if (brandLinked) return brandLinked;

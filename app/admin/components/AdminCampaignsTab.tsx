@@ -209,10 +209,15 @@ export default function AdminCampaignsTab() {
       for (const [k, v] of Object.entries(maybe)) {
         if (v !== undefined && !Number.isNaN(v)) payload[k] = v;
       }
-      if (editor.viewBonuses.length > 0) {
-        payload.viewBonuses = editor.viewBonuses.filter(
-          (b) => b.views > 0 && b.bonus >= 0,
-        );
+      // Only send bonuses when at least one VALID row exists — a leftover
+      // blank row must not serialize to [] and silently wipe the campaign's
+      // existing bonus structure (clearing bonuses is not supported from this
+      // editor yet; use the brand-side pay editor).
+      const validBonuses = editor.viewBonuses.filter(
+        (b) => b.views > 0 && b.bonus >= 0,
+      );
+      if (validBonuses.length > 0) {
+        payload.viewBonuses = validBonuses;
       }
       if (editor.defaultHashtags.trim() !== "") {
         payload.defaultHashtags = editor.defaultHashtags.trim();

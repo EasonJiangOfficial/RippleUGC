@@ -34,6 +34,16 @@ export async function POST(
     return NextResponse.json({ error: "Invite not found" }, { status: 404 });
   }
 
+  // A soft-archived (retired) campaign must not accept new joins — otherwise
+  // an old invite link resurrects an active creator replica of a campaign the
+  // admin already shut down.
+  if (invite.campaign?.archivedAt) {
+    return NextResponse.json(
+      { error: "This campaign is no longer active." },
+      { status: 410 },
+    );
+  }
+
   if (invite.status !== "PENDING") {
     return NextResponse.json(
       { error: `Invite is ${invite.status.toLowerCase()}` },

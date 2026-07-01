@@ -34,32 +34,21 @@ export async function GET() {
   const auth = await requireAdmin();
   if (auth.error) return auth.error;
 
-  const [masters, ungrouped, brands] = await Promise.all([
-    // Master rows live on the brand org itself (userId == brandId).
+  const [brandLinked, ungrouped, brands] = await Promise.all([
+    // ALL brand-linked rows at id-level (tiny select, no take: a cap here
+    // could push a master out of the window once a brand accrues enough
+    // newer replicas, hiding it from the admin list entirely). Master rows
+    // live on the brand org itself (userId == brandId) — Prisma can't
+    // compare two columns, so we split in JS.
     prisma.campaign.findMany({
-      where: {
-        brandId: { not: null },
-        archivedAt: null,
-        // Prisma can't compare two columns directly — fetch brand-linked rows
-        // and split master vs replica below (the sets are small; admin-only).
-      },
+      where: { brandId: { not: null }, archivedAt: null },
       select: {
         id: true,
         userId: true,
         brandId: true,
         name: true,
-        description: true,
-        color: true,
-        logo: true,
-        isJoinable: true,
-        nicheId: true,
         masterCampaignId: true,
-        createdAt: true,
-        niche: { select: { id: true, name: true } },
-        brand: { select: { id: true, brandName: true, name: true, email: true, orgType: true } },
       },
-      orderBy: { createdAt: "desc" },
-      take: 500,
     }),
     // Creator-made manual campaigns — group candidates.
     prisma.campaign.findMany({
@@ -85,16 +74,43 @@ export async function GET() {
     }),
   ]);
 
-  const masterRows = masters.filter((c) => c.userId === c.brandId);
+  const masterIdRows = brandLinked.filter((c) => c.userId === c.brandId);
+  const masterIds = new Set(masterIdRows.map((m) => m.id));
   const replicasByMaster = new Map<string, number>();
-  for (const c of masters) {
+  for (const c of brandLinked) {
     if (c.userId === c.brandId) continue;
-    // Prefer the exact master link; fall back to (brandId, name) match.
+    // Exact master link first — but only when it points at a LIVE master (a
+    // stale link to an archived/replaced master must fall through to the
+    // name match so the replacement master's count isn't stuck at 0).
+    const linked =
+      c.masterCampaignId && masterIds.has(c.masterCampaignId)
+        ? c.masterCampaignId
+        : undefined;
     const key =
-      c.masterCampaignId ??
-      masterRows.find((m) => m.brandId === c.brandId && m.name === c.name)?.id;
+      linked ??
+      masterIdRows.find((m) => m.brandId === c.brandId && m.name === c.name)?.id;
     if (key) replicasByMaster.set(key, (replicasByMaster.get(key) ?? 0) + 1);
   }
+
+  // Full details only for the (few) master rows.
+  const masterRows = await prisma.campaign.findMany({
+    where: { id: { in: [...masterIds] } },
+    select: {
+      id: true,
+      brandId: true,
+      name: true,
+      description: true,
+      color: true,
+      logo: true,
+      isJoinable: true,
+      createdAt: true,
+      niche: { select: { id: true, name: true } },
+      brand: {
+        select: { id: true, brandName: true, name: true, email: true, orgType: true },
+      },
+    },
+    orderBy: { createdAt: "desc" },
+  });
 
   return NextResponse.json({
     masters: masterRows.map((m) => ({
