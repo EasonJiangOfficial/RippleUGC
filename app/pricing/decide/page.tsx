@@ -179,7 +179,7 @@ export default function PricingDecidePage() {
 
   return (
     <div className="min-h-screen w-full flex flex-col items-center px-4 py-14">
-      <div className="w-full max-w-5xl">
+      <div className="w-full max-w-6xl">
 
         {/* ── Hero header ────────────────────────────────────────── */}
         <motion.div
@@ -263,7 +263,7 @@ export default function PricingDecidePage() {
                 {/* Card — mirrors the landing pricing card */}
                 <div
                   className={[
-                    "surface-card rounded-3xl flex flex-col h-full p-8",
+                    "surface-card rounded-3xl flex flex-col h-full p-8 lg:p-6 xl:p-8",
                     c.highlighted
                       ? "border-2 border-blue-500/60"
                       : `border ${c.accentBorder}`,
@@ -284,14 +284,14 @@ export default function PricingDecidePage() {
                   {/* Price — sans */}
                   <div className="flex items-baseline">
                     {c.key !== "free" && (
-                      <s className="text-2xl font-bold text-themed-dim line-through decoration-themed-dim/60 mr-2">
+                      <s className="text-2xl lg:text-xl font-bold text-themed-dim line-through decoration-themed-dim/60 mr-2">
                         $
                         {interval === "yearly"
                           ? ANCHOR_PRICING[c.key].yearlyMonthly
                           : ANCHOR_PRICING[c.key].monthly}
                       </s>
                     )}
-                    <span className="text-6xl font-extrabold text-themed leading-none tracking-tight">
+                    <span className="text-6xl lg:text-5xl xl:text-6xl font-extrabold text-themed leading-none tracking-tight">
                       $
                       {c.price
                         ? interval === "yearly"

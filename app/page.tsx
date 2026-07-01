@@ -2787,10 +2787,10 @@ export default function LandingPage() {
             <h3 className="text-3xl font-bold text-blue-700 leading-none">Creator Pro</h3>
             <p className="text-sm text-gray-400 mt-2 mb-6">For creators scaling real output</p>
             <div className="flex items-baseline">
-              <s className="text-2xl font-bold text-gray-400 line-through decoration-gray-400/70 mr-2">
+              <s className="text-lg xl:text-2xl font-bold text-gray-400 line-through decoration-gray-400/70 mr-2">
                 ${yearly ? ANCHOR_PRICING.pro.yearlyMonthly : ANCHOR_PRICING.pro.monthly}
               </s>
-              <span className="text-7xl font-extrabold text-gray-900 leading-none tracking-tight">
+              <span className="text-5xl xl:text-7xl font-extrabold text-gray-900 leading-none tracking-tight">
                 ${yearly ? PRICING.pro.yearlyMonthly : PRICING.pro.monthly}
               </span>
               <span className="text-gray-500 text-sm ml-2">/mo</span>
@@ -2843,10 +2843,10 @@ export default function LandingPage() {
             <h3 className="text-3xl font-bold text-blue-700 leading-none">Ripple Max</h3>
             <p className="text-sm text-gray-400 mt-2 mb-6">Maximum reach &amp; the AI research agent</p>
             <div className="flex items-baseline">
-              <s className="text-2xl font-bold text-gray-400 line-through decoration-gray-400/70 mr-2">
+              <s className="text-lg xl:text-2xl font-bold text-gray-400 line-through decoration-gray-400/70 mr-2">
                 ${yearly ? ANCHOR_PRICING.max.yearlyMonthly : ANCHOR_PRICING.max.monthly}
               </s>
-              <span className="text-7xl font-extrabold text-gray-900 leading-none tracking-tight">
+              <span className="text-5xl xl:text-7xl font-extrabold text-gray-900 leading-none tracking-tight">
                 ${yearly ? PRICING.max.yearlyMonthly : PRICING.max.monthly}
               </span>
               <span className="text-gray-500 text-sm ml-2">/mo</span>
@@ -2908,7 +2908,7 @@ export default function LandingPage() {
             <h3 className="text-3xl font-bold text-indigo-700 leading-none">Ripple Ultra</h3>
             <p className="text-sm text-gray-400 mt-2 mb-6">Done for you — we run your content engine</p>
             <div className="flex items-baseline">
-              <span className="text-4xl font-extrabold text-gray-900 leading-none tracking-tight">
+              <span className="text-3xl xl:text-4xl font-extrabold text-gray-900 leading-none tracking-tight">
                 By application
               </span>
             </div>
