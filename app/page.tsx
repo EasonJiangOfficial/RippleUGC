@@ -2890,6 +2890,46 @@ export default function LandingPage() {
           </motion.div>
         </div>
 
+        {/* Ultra — managed / done-for-you creator tier (by application) */}
+        <div className="max-w-5xl mx-auto mt-6">
+          <motion.div
+            initial={mounted && !isMobile ? "hidden" : false}
+            whileInView="visible"
+            viewport={{ once: true, amount: 0.2 }}
+            variants={fadeUp}
+            className="relative border border-indigo-200 rounded-2xl p-6 md:p-8 flex flex-col md:flex-row md:items-center gap-5 md:gap-8"
+            style={{ background: "linear-gradient(to right, #eef2ff, #ffffff)" }}
+          >
+            <div className="flex-1">
+              <div
+                className="inline-flex items-center gap-1.5 text-white text-xs font-bold px-3 py-1 rounded-full mb-3"
+                style={{ backgroundColor: "#4f46e5" }}
+              >
+                <Sparkles className="w-3 h-3" />
+                MANAGED · BY APPLICATION
+              </div>
+              <h3 className="text-3xl font-bold text-gray-900">Ripple Ultra</h3>
+              <p className="text-sm text-gray-500 mt-1 max-w-2xl">
+                Everything in Max, done for you. We run your whole content engine —
+                daily scripts pulled from your niche, human account warm-ups, pro
+                editing, and auto-posting on your schedule. You just film.
+              </p>
+            </div>
+            <div className="shrink-0 flex flex-col items-start md:items-end gap-2">
+              <span className="text-sm font-semibold text-gray-900">By application</span>
+              <a
+                href={process.env.NEXT_PUBLIC_CALENDLY_URL ?? "#pricing"}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-center py-3 px-6 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity"
+                style={{ backgroundColor: "#4f46e5" }}
+              >
+                Apply for Ultra
+              </a>
+            </div>
+          </motion.div>
+        </div>
+
         {/* Brand / enterprise band */}
         <div className="max-w-5xl mx-auto mt-6">
           <motion.div
