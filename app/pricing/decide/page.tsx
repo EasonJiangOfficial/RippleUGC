@@ -373,6 +373,42 @@ export default function PricingDecidePage() {
           })}
         </div>
 
+        {/* Ultra — managed / done-for-you tier (by application, no checkout) */}
+        <motion.div
+          initial={{ opacity: 0, y: 16 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.4, ease: "easeOut", delay: 0.15 }}
+          className="mt-4"
+        >
+          <div className="surface-card rounded-3xl p-6 md:p-8 flex flex-col md:flex-row md:items-center gap-5 md:gap-8 border border-[var(--color-primary)]/30">
+            <div className="flex-1">
+              <div className="mb-3 inline-flex items-center gap-1.5 rounded-full bg-[var(--color-primary)] px-3 py-1 text-xs font-bold text-white">
+                <Crown className="h-3 w-3" />
+                MANAGED · BY APPLICATION
+              </div>
+              <h3 className="text-2xl font-bold text-themed">Ripple Ultra</h3>
+              <p className="mt-1 max-w-2xl text-sm text-themed-muted">
+                Everything in Max, done for you — daily scripts from your niche,
+                human account warm-ups, pro editing, and auto-posting on your
+                schedule. You just film.
+              </p>
+            </div>
+            <div className="flex shrink-0 flex-col items-start gap-2 md:items-end">
+              <span className="text-sm font-semibold text-themed">By application</span>
+              <button
+                type="button"
+                onClick={() => {
+                  window.location.href =
+                    process.env.NEXT_PUBLIC_CALENDLY_URL ?? "mailto:support@rippleugc.com";
+                }}
+                className="rounded-xl bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-white transition-opacity hover:opacity-90"
+              >
+                Apply for Ultra
+              </button>
+            </div>
+          </div>
+        </motion.div>
+
         {/* ── Feature comparison table ────────────────────────────── */}
         <motion.div
           initial={{ opacity: 0, y: 16 }}
