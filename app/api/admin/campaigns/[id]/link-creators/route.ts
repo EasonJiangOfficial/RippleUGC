@@ -38,11 +38,13 @@ export async function POST(req: NextRequest, { params }: Params) {
     );
   }
 
+  // STRICT master check (Codex #1): userId === brandId — linking creators to
+  // a REPLICA id would write replica-to-replica master links.
   const master = await prisma.campaign.findFirst({
     where: { id, archivedAt: null, brandId: { not: null } },
-    select: { id: true },
+    select: { id: true, userId: true, brandId: true },
   });
-  if (!master) {
+  if (!master || master.userId !== master.brandId) {
     return NextResponse.json(
       { error: "Master campaign not found (or archived)" },
       { status: 404 },

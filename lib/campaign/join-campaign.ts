@@ -77,7 +77,11 @@ export async function joinBrandCampaign({
   const master = await prisma.campaign.findFirst({
     where: { id: masterCampaignId, archivedAt: null, brandId: { not: null } },
   });
-  if (!master || !master.brandId) {
+  // Reject explicit REPLICAS (rows that themselves point at a master): joining
+  // one would write replica-to-replica masterCampaignId links the admin list
+  // neither counts nor manages (Codex #1). Legacy invite-code rows without a
+  // master link keep working as before.
+  if (!master || !master.brandId || master.masterCampaignId) {
     return {
       ok: false,
       code: "MASTER_NOT_FOUND",
@@ -109,7 +113,7 @@ export async function joinBrandCampaign({
   // partial unique on active rows).
   const existing = await prisma.campaign.findFirst({
     where: { userId: creatorId, name: master.name, archivedAt: null },
-    select: { id: true, brandId: true },
+    select: { id: true, brandId: true, masterCampaignId: true },
   });
 
   let campaign: Campaign;
@@ -122,6 +126,20 @@ export async function joinBrandCampaign({
         code: "NAME_CONFLICT",
         message:
           "You already have a campaign with this name linked to another brand. Rename it first, then join.",
+      };
+    }
+    // Same brand, but the row is already grouped under a DIFFERENT master:
+    // silently re-pointing would detach its posts/history from that group and
+    // overwrite its pay with the new master's (Codex #2).
+    if (
+      existing.masterCampaignId &&
+      existing.masterCampaignId !== master.id
+    ) {
+      return {
+        ok: false,
+        code: "NAME_CONFLICT",
+        message:
+          "You already have a campaign with this name in another campaign group. Rename it first, then join.",
       };
     }
     campaign = await prisma.campaign.update({

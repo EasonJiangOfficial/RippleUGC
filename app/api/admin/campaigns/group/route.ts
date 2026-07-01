@@ -111,74 +111,105 @@ export async function POST(req: NextRequest) {
     if (!niche) return NextResponse.json({ error: "Niche not found" }, { status: 404 });
   }
 
-  // Master: reuse the brand's active master with this name, else create it.
   const name = masterName ?? campaigns[0].name;
-  let master = await prisma.campaign.findFirst({
-    where: { brandId, userId: brandId, name, archivedAt: null },
-    select: { id: true },
+
+  // Master-name collision pre-check (Codex #3): a selected creator who ALSO
+  // owns another active campaign with the master's exact name would make any
+  // later master-rename propagation collide with the (userId, name) partial
+  // unique — and that per-replica failure is swallowed. Reject up front.
+  const nameCollisions = await prisma.campaign.findMany({
+    where: {
+      name,
+      archivedAt: null,
+      userId: { in: owners },
+      id: { notIn: campaignIds },
+    },
+    select: { user: { select: { name: true, email: true } } },
   });
-  if (!master) {
-    master = await prisma.campaign.create({
-      data: {
-        userId: brandId,
-        brandId,
-        name,
-        nicheId: nicheId ?? null,
+  if (nameCollisions.length > 0) {
+    const who = nameCollisions
+      .map((c) => c.user.name || c.user.email)
+      .join(", ");
+    return NextResponse.json(
+      {
+        error: `These creators already have another campaign named "${name}": ${who}. Pick a different master name.`,
       },
-      select: { id: true },
-    });
-  } else if (nicheId !== undefined) {
-    await prisma.campaign.update({
-      where: { id: master.id },
-      data: { nicheId },
-    });
+      { status: 409 },
+    );
   }
 
-  // Optional pay copy — from the master onto the grouped rows. OPT-IN: a
-  // freshly-created master has blank pay and copying would wipe each
-  // creator's existing manual pay settings (audit-corrected assumption).
-  const masterFull = copyPay
-    ? await prisma.campaign.findUnique({ where: { id: master.id } })
-    : null;
-
-  // The re-point itself is atomic across all selected campaigns.
-  await prisma.$transaction([
-    ...campaigns.map((c) =>
-      prisma.campaign.update({
-        where: { id: c.id },
+  // Everything — master find/create/update, re-points, memberships — in ONE
+  // interactive transaction (Codex #4: a master created outside the tx
+  // survived a failed re-point as an orphan).
+  const masterId = await prisma.$transaction(async (tx) => {
+    let master = await tx.campaign.findFirst({
+      where: { brandId, userId: brandId, name, archivedAt: null },
+      select: { id: true },
+    });
+    if (!master) {
+      master = await tx.campaign.create({
         data: {
+          userId: brandId,
           brandId,
-          masterCampaignId: master!.id,
-          // Full mirror of the master's pay lane (JsonNull CLEARS a bonus
-          // lane the master doesn't use — `?? undefined` would wrongly keep
-          // the creator's old values on a copy the admin opted into).
-          ...(masterFull
-            ? {
-                paymentPerVideo: masterFull.paymentPerVideo,
-                basePayMinViews: masterFull.basePayMinViews,
-                viewBonuses: (masterFull.viewBonuses ??
-                  Prisma.JsonNull) as Prisma.InputJsonValue,
-                viewBonusMode: masterFull.viewBonusMode,
-                cpmRate: masterFull.cpmRate,
-                cpmViewUnit: masterFull.cpmViewUnit,
-                cpmCapViews: masterFull.cpmCapViews,
-                cpmTiers: (masterFull.cpmTiers ??
-                  Prisma.JsonNull) as Prisma.InputJsonValue,
-                cpmMode: masterFull.cpmMode,
-                cpmMinViews: masterFull.cpmMinViews,
-              }
-            : {}),
+          name,
+          nicheId: nicheId ?? null,
         },
-      }),
-    ),
-    ...campaigns.map((c) =>
-      prisma.brandMembership.upsert({
-        where: { brandId_creatorId: { brandId, creatorId: c.userId } },
-        create: { brandId, creatorId: c.userId },
-        update: {},
-      }),
-    ),
-  ]);
+        select: { id: true },
+      });
+    } else if (nicheId !== undefined) {
+      await tx.campaign.update({
+        where: { id: master.id },
+        data: { nicheId },
+      });
+    }
+
+    // Optional pay copy — from the master onto the grouped rows. OPT-IN: a
+    // freshly-created master has blank pay and copying would wipe each
+    // creator's existing manual pay settings (audit-corrected assumption).
+    const masterFull = copyPay
+      ? await tx.campaign.findUnique({ where: { id: master.id } })
+      : null;
+
+    await Promise.all([
+      ...campaigns.map((c) =>
+        tx.campaign.update({
+          where: { id: c.id },
+          data: {
+            brandId,
+            masterCampaignId: master!.id,
+            // Full mirror of the master's pay lane (JsonNull CLEARS a bonus
+            // lane the master doesn't use — `?? undefined` would wrongly keep
+            // the creator's old values on a copy the admin opted into).
+            ...(masterFull
+              ? {
+                  paymentPerVideo: masterFull.paymentPerVideo,
+                  basePayMinViews: masterFull.basePayMinViews,
+                  viewBonuses: (masterFull.viewBonuses ??
+                    Prisma.JsonNull) as Prisma.InputJsonValue,
+                  viewBonusMode: masterFull.viewBonusMode,
+                  cpmRate: masterFull.cpmRate,
+                  cpmViewUnit: masterFull.cpmViewUnit,
+                  cpmCapViews: masterFull.cpmCapViews,
+                  cpmTiers: (masterFull.cpmTiers ??
+                    Prisma.JsonNull) as Prisma.InputJsonValue,
+                  cpmMode: masterFull.cpmMode,
+                  cpmMinViews: masterFull.cpmMinViews,
+                }
+              : {}),
+          },
+        }),
+      ),
+      ...campaigns.map((c) =>
+        tx.brandMembership.upsert({
+          where: { brandId_creatorId: { brandId, creatorId: c.userId } },
+          create: { brandId, creatorId: c.userId },
+          update: {},
+        }),
+      ),
+    ]);
+
+    return master.id;
+  });
 
   // Post-tx side effects, best-effort per creator: instant mutual inspiration
   // (no lifecycle hook fires on a brandId write; the daily reconcile alone
@@ -191,7 +222,7 @@ export async function POST(req: NextRequest) {
   }
 
   return NextResponse.json({
-    masterId: master.id,
+    masterId,
     grouped: campaigns.length,
   });
 }

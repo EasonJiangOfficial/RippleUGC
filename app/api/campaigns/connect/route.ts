@@ -38,6 +38,20 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // Only creator accounts can join a brand campaign — checked BEFORE the
+  // invite lookup so a non-creator can't distinguish valid codes (403) from
+  // invalid ones (404), matching the pre-refactor response semantics.
+  const me = await prisma.user.findUnique({
+    where: { id: userId! },
+    select: { role: true },
+  });
+  if (!me || me.role !== "CREATOR") {
+    return NextResponse.json(
+      { error: "Only creator accounts can join a brand campaign." },
+      { status: 403 }
+    );
+  }
+
   // Find the brand campaign by invite code.
   const campaign = await prisma.campaign.findUnique({
     where: { inviteCode: parsed.data.inviteCode },
