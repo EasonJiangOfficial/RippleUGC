@@ -1,0 +1,196 @@
+/**
+ * GET  /api/admin/campaigns — admin campaign management list
+ *   Returns two groups:
+ *     masters:   brand master campaigns (userId == brandId) with brand info,
+ *                niche, joinable flag, replica/creator counts
+ *     ungrouped: creator-made MANUAL campaigns (brandId == null) with owner
+ *                info — the raw material for the fuzzy-merge "Group campaigns"
+ *                flow (Phase 1b)
+ * POST /api/admin/campaigns — create a MASTER campaign under a brand org
+ *   { brandId, name, description?, color?, nicheId?, isJoinable? }
+ *
+ * Admin-only (requireAdmin). Plan: docs/plans/admin-campaigns-and-join.md.
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { prisma } from "@/lib/prisma";
+import { requireAdmin } from "@/lib/admin-auth";
+
+const createSchema = z
+  .object({
+    brandId: z.string().min(1),
+    name: z.string().trim().min(1).max(120),
+    description: z.string().max(2000).nullable().optional(),
+    color: z
+      .string()
+      .regex(/^#[0-9a-fA-F]{6}$/, "Must be a valid hex color")
+      .optional(),
+    nicheId: z.string().min(1).nullable().optional(),
+    isJoinable: z.boolean().optional(),
+  })
+  .strict();
+
+export async function GET() {
+  const auth = await requireAdmin();
+  if (auth.error) return auth.error;
+
+  const [masters, ungrouped, brands] = await Promise.all([
+    // Master rows live on the brand org itself (userId == brandId).
+    prisma.campaign.findMany({
+      where: {
+        brandId: { not: null },
+        archivedAt: null,
+        // Prisma can't compare two columns directly — fetch brand-linked rows
+        // and split master vs replica below (the sets are small; admin-only).
+      },
+      select: {
+        id: true,
+        userId: true,
+        brandId: true,
+        name: true,
+        description: true,
+        color: true,
+        logo: true,
+        isJoinable: true,
+        nicheId: true,
+        masterCampaignId: true,
+        createdAt: true,
+        niche: { select: { id: true, name: true } },
+        brand: { select: { id: true, brandName: true, name: true, email: true, orgType: true } },
+      },
+      orderBy: { createdAt: "desc" },
+      take: 500,
+    }),
+    // Creator-made manual campaigns — group candidates.
+    prisma.campaign.findMany({
+      where: { brandId: null, archivedAt: null },
+      select: {
+        id: true,
+        name: true,
+        color: true,
+        createdAt: true,
+        user: { select: { id: true, name: true, email: true } },
+        _count: { select: { scheduledPosts: true, connectedAccounts: true } },
+      },
+      orderBy: { name: "asc" },
+      take: 1000,
+    }),
+    // Brand orgs for the create-form's brand select (community orgs are
+    // metrics-only and can't own campaigns).
+    prisma.user.findMany({
+      where: { role: "BRAND", orgType: { not: "COMMUNITY" } },
+      select: { id: true, brandName: true, name: true, email: true },
+      orderBy: { createdAt: "desc" },
+      take: 200,
+    }),
+  ]);
+
+  const masterRows = masters.filter((c) => c.userId === c.brandId);
+  const replicasByMaster = new Map<string, number>();
+  for (const c of masters) {
+    if (c.userId === c.brandId) continue;
+    // Prefer the exact master link; fall back to (brandId, name) match.
+    const key =
+      c.masterCampaignId ??
+      masterRows.find((m) => m.brandId === c.brandId && m.name === c.name)?.id;
+    if (key) replicasByMaster.set(key, (replicasByMaster.get(key) ?? 0) + 1);
+  }
+
+  return NextResponse.json({
+    masters: masterRows.map((m) => ({
+      id: m.id,
+      brandId: m.brandId,
+      brandLabel: m.brand?.brandName || m.brand?.name || m.brand?.email || "—",
+      orgType: m.brand?.orgType ?? "BRAND",
+      name: m.name,
+      description: m.description,
+      color: m.color,
+      logo: m.logo,
+      isJoinable: m.isJoinable,
+      niche: m.niche,
+      creatorCount: replicasByMaster.get(m.id) ?? 0,
+      createdAt: m.createdAt.toISOString(),
+    })),
+    ungrouped: ungrouped.map((c) => ({
+      id: c.id,
+      name: c.name,
+      color: c.color,
+      owner: { id: c.user.id, label: c.user.name || c.user.email },
+      posts: c._count.scheduledPosts,
+      accounts: c._count.connectedAccounts,
+      createdAt: c.createdAt.toISOString(),
+    })),
+    brands: brands.map((b) => ({
+      id: b.id,
+      label: b.brandName || b.name || b.email,
+    })),
+  });
+}
+
+export async function POST(req: NextRequest) {
+  const auth = await requireAdmin();
+  if (auth.error) return auth.error;
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
+  const parsed = createSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.flatten().fieldErrors },
+      { status: 400 },
+    );
+  }
+  const { brandId, name, description, color, nicheId, isJoinable } = parsed.data;
+
+  // The campaign hangs off a BRAND org (community orgs are metrics-only and
+  // never own postable campaigns — same rule as the planner's exclusion).
+  const brand = await prisma.user.findFirst({
+    where: { id: brandId, role: "BRAND" },
+    select: { id: true, orgType: true },
+  });
+  if (!brand) {
+    return NextResponse.json({ error: "Brand org not found" }, { status: 404 });
+  }
+  if (brand.orgType === "COMMUNITY") {
+    return NextResponse.json(
+      { error: "Community orgs can't own campaigns." },
+      { status: 400 },
+    );
+  }
+
+  if (nicheId) {
+    const niche = await prisma.niche.findUnique({ where: { id: nicheId }, select: { id: true } });
+    if (!niche) return NextResponse.json({ error: "Niche not found" }, { status: 404 });
+  }
+
+  // Active-name uniqueness per owner (mirrors the partial unique index).
+  const dup = await prisma.campaign.findFirst({
+    where: { userId: brandId, name, archivedAt: null },
+    select: { id: true },
+  });
+  if (dup) {
+    return NextResponse.json(
+      { error: "This brand already has an active campaign with that name." },
+      { status: 409 },
+    );
+  }
+
+  const created = await prisma.campaign.create({
+    data: {
+      userId: brandId, // master row lives on the brand org
+      brandId,
+      name,
+      description: description ?? null,
+      color: color ?? "#6366f1",
+      nicheId: nicheId ?? null,
+      isJoinable: isJoinable ?? false,
+    },
+    select: { id: true },
+  });
+
+  return NextResponse.json({ id: created.id }, { status: 201 });
+}
