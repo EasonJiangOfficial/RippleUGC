@@ -145,7 +145,15 @@ export async function GET(_req: NextRequest) {
     }),
 
     prisma.scheduledPost.findMany({
-      where: { userId: userId! },
+      // Exclude empty planner backlog placeholders — the ensure-daily-rows
+      // drafts (videoId null AND no targets, description ""). They're rows to
+      // FILL in the planner, not "recent activity": unfiltered they render as
+      // blank "No description / SCHEDULED" cards and can crowd real posts out of
+      // the 10-most-recent window. Keep any row that has a video OR has targets.
+      where: {
+        userId: userId!,
+        OR: [{ videoId: { not: null } }, { targets: { some: {} } }],
+      },
       orderBy: { scheduledAt: "desc" },
       take: 10,
       include: {
