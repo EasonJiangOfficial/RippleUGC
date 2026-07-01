@@ -29,6 +29,8 @@ export const TRIAL_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
  * runtime that runs checkout / the webhook / Stripe reconcile:
  *   STRIPE_PRICE_MONTHLY, STRIPE_PRICE_YEARLY            (Pro)
  *   STRIPE_PRICE_MAX_MONTHLY, STRIPE_PRICE_MAX_YEARLY    (Max)
+ *   STRIPE_ULTRA_PRICE_ID, STRIPE_ULTRA_YEARLY_PRICE_ID  (Ultra — operator-
+ *   granted, never sold via self-serve checkout; optional in most runtimes)
  * Empty-string fallback keeps types as string and avoids an import-time
  * crash; checkout/webhook surface a clear error if a price id is missing.
  */
@@ -47,11 +49,18 @@ export const PLANS = {
     monthlyPriceId: process.env.STRIPE_PRICE_MAX_MONTHLY ?? "",
     yearlyPriceId: process.env.STRIPE_PRICE_MAX_YEARLY ?? "",
   },
+  ULTRA: {
+    name: "Ultra",
+    maxPosts: Infinity,
+    maxCampaigns: Infinity,
+    monthlyPriceId: process.env.STRIPE_ULTRA_PRICE_ID ?? "",
+    yearlyPriceId: process.env.STRIPE_ULTRA_YEARLY_PRICE_ID ?? "",
+  },
 } as const;
 
-export type Plan = "FREE" | "PRO" | "MAX" | "ADMIN";
+export type Plan = "FREE" | "PRO" | "MAX" | "ULTRA" | "ADMIN";
 
-export function planForPriceId(priceId: string): "PRO" | "MAX" | null {
+export function planForPriceId(priceId: string): "PRO" | "MAX" | "ULTRA" | null {
   // Empty env → empty id; never match a real Stripe price against "".
   if (!priceId) return null;
   if (
@@ -65,6 +74,15 @@ export function planForPriceId(priceId: string): "PRO" | "MAX" | null {
     priceId === PLANS.MAX.yearlyPriceId
   ) {
     return "MAX";
+  }
+  // Ultra is operator-granted; the env ids are usually unset. The `!priceId`
+  // guard above plus these equality checks mean an EMPTY env id can never
+  // match (a real Stripe price is never ""), so unset envs never map.
+  if (
+    priceId === PLANS.ULTRA.monthlyPriceId ||
+    priceId === PLANS.ULTRA.yearlyPriceId
+  ) {
+    return "ULTRA";
   }
   return null;
 }

@@ -378,7 +378,7 @@ export async function GET(_req: NextRequest) {
 
 const updateUserSchema = z.object({
   userId: z.string().min(1),
-  plan: z.enum(["FREE", "PRO", "MAX", "ADMIN"]).optional(),
+  plan: z.enum(["FREE", "PRO", "MAX", "ULTRA", "ADMIN"]).optional(),
   // adminRole is a separate field from `plan`: it controls /admin access AND
   // the posting-gate bypass in canPostForUser(). Flipping plan does NOT
   // change adminRole. Self-demotion is allowed (we don't block the caller
@@ -458,8 +458,15 @@ export async function PATCH(req: NextRequest) {
       updateData.stripeSubscriptionId = null;
       updateData.stripePriceId = null;
       updateData.planExpiresAt = null;
-    } else if (plan === "PRO" || plan === "MAX" || plan === "ADMIN") {
-      // Mark as admin-override so syncPlanFromStripe doesn't downgrade
+    } else if (
+      plan === "PRO" ||
+      plan === "MAX" ||
+      plan === "ULTRA" ||
+      plan === "ADMIN"
+    ) {
+      // Mark as admin-override so syncPlanFromStripe doesn't downgrade.
+      // ULTRA is always an operator comp (apply-approved, never self-serve),
+      // so it takes the exact same sentinel treatment as a PRO/MAX grant.
       updateData.stripeSubscriptionId = ADMIN_OVERRIDE_SUBSCRIPTION_ID;
     }
   }

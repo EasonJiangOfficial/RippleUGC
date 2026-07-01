@@ -16,7 +16,7 @@
  * promise — never silently over- or under-deliver vs. the pricing page.
  */
 
-export type Plan = "FREE" | "PRO" | "MAX" | "ADMIN";
+export type Plan = "FREE" | "PRO" | "MAX" | "ULTRA" | "ADMIN";
 
 export interface PlanFeature {
   feature: string;
@@ -58,7 +58,19 @@ export const PLAN_LIMITS = {
     refreshesPerDay: 5,
     warmupsPerDay: 25,
   },
-} as const satisfies Record<"free" | "pro" | "max", PlanLimit>;
+  // ULTRA is the managed / done-for-you tier (admin-approved, apply-gated). It's
+  // NOT marketed with numbers — the pricing card shows "By application" — so
+  // these are ENFORCEMENT-only, generous caps. warmupsPerDay is 0 because the
+  // automated warmup bot is disabled for Ultra (a human VA warms manually);
+  // Phase-3 gating enforces the real disable. Displayed nowhere, so no pricing
+  // drift.
+  ultra: {
+    campaigns: 25,
+    postsPerDay: 100,
+    refreshesPerDay: 25,
+    warmupsPerDay: 0,
+  },
+} as const satisfies Record<"free" | "pro" | "max" | "ultra", PlanLimit>;
 
 export const PLAN_FEATURES: readonly PlanFeature[] = [
   {
