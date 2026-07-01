@@ -53,7 +53,17 @@ export async function POST(req: NextRequest) {
     // aligned with the lowercased suppression/login/entitlement lookups
     // elsewhere (see lib/email/outbox.ts normaliseEmail and the
     // email-suppression post-mortem) and prevents case-variant duplicate rows.
-    const { email, password, name, role, brandName, brandRole, brandCompanySize, brandSeats } = parsed.data;
+    const { email, password, name, role } = parsed.data;
+
+    // Public registration is creator-only. Brand & community accounts are
+    // provisioned by the team (admin panel), never self-created — reject any
+    // direct role=BRAND POST (the public form no longer offers the choice).
+    if (role === "BRAND") {
+      return NextResponse.json(
+        { error: "Brand accounts are set up by our team. Contact sales to get started." },
+        { status: 403 },
+      );
+    }
 
     const existing = await prisma.user.findUnique({ where: { email } });
     if (existing && existing.emailVerified) {
@@ -80,15 +90,13 @@ export async function POST(req: NextRequest) {
       role,
       plan: "MAX" as const,
       trialEndsAt: new Date(Date.now() + TRIAL_DURATION_MS),
-      // Always (re)set brand fields so switching role away from BRAND clears
-      // them and switching to BRAND populates them consistently.
-      brandName: role === "BRAND" ? brandName || name : null,
-      brandRole: role === "BRAND" ? (brandRole ?? null) : null,
-      brandCompanySize: role === "BRAND" ? (brandCompanySize ?? null) : null,
-      // brandSeats is a non-nullable Int (@default(1)); reset to the default
-      // for non-BRAND so re-registration as CREATOR doesn't keep a stale seat
-      // count from a prior BRAND attempt.
-      brandSeats: role === "BRAND" ? (brandSeats ?? 1) : 1,
+      // Public registration is creator-only (brand accounts are admin-provisioned),
+      // so brand fields are always cleared — this also resets any stale brand
+      // fields from a prior (now-removed) BRAND attempt on the same unverified email.
+      brandName: null,
+      brandRole: null,
+      brandCompanySize: null,
+      brandSeats: 1,
     };
 
     if (existing && !existing.emailVerified) {
