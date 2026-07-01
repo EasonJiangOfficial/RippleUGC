@@ -210,7 +210,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
         { masterCampaignId: campaign.id },
         { masterCampaignId: null, name: campaign.name },
       ],
-    } as const;
+    };
     const BRAND_CONTROLLED_KEYS = new Set([
       "name",
       "paymentPerVideo",
