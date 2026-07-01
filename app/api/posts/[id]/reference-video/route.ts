@@ -94,6 +94,9 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       referenceVideoType: updated.referenceVideoType,
       referenceVideoId: updated.referenceVideoId,
       referenceVideoSnapshot: updated.referenceVideoSnapshot,
+      // The (possibly newly auto-filled) shooting script, so the planner's
+      // Script field updates immediately when the transcript is attached.
+      script: updated.script,
     });
   } catch (err) {
     if (err instanceof PostNotFoundError) {

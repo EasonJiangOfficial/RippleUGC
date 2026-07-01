@@ -145,6 +145,10 @@ export async function linkReferenceVideo(
   // are Pro-gated inspiration content — the route layer enforces that
   // gate before calling us, so we only need to confirm the row exists.
   let snapshot: ReferenceVideoSnapshot;
+  // The reference video's ASR transcript — auto-filled into the post's shooting
+  // `script` below when that script is still empty (never clobbers one the user
+  // already wrote). Both source models carry `transcript` from enrichment.
+  let transcript: string | null = null;
   if (type === ReferenceVideoType.TREND_VIDEO) {
     const trend = await prisma.trendVideo.findUnique({
       where: { id: refId },
@@ -155,6 +159,7 @@ export async function linkReferenceVideo(
         postUrl: true,
         platform: true,
         createdAt: true,
+        transcript: true,
       },
     });
     if (!trend) {
@@ -165,6 +170,7 @@ export async function linkReferenceVideo(
       throw new ReferenceVideoNotFoundError();
     }
     snapshot = snapshotFromTrendVideo(refId, trend);
+    transcript = trend.transcript;
   } else {
     const pcv = await prisma.publicCreatorVideo.findUnique({
       where: { id: refId },
@@ -174,6 +180,7 @@ export async function linkReferenceVideo(
         mediaUrl: true,
         postUrl: true,
         createdAt: true,
+        transcript: true,
         creator: { select: { platform: true } },
       },
     });
@@ -189,6 +196,7 @@ export async function linkReferenceVideo(
       platform: pcv.creator.platform,
       createdAt: pcv.createdAt,
     });
+    transcript = pcv.transcript;
   }
 
   // Atomic ownership-checked update — no TOCTOU window. If the post is
@@ -204,6 +212,19 @@ export async function linkReferenceVideo(
     },
   });
   if (result.count === 0) throw new PostNotFoundError();
+
+  // Auto-fill the shooting SCRIPT from the reference video's transcript — but
+  // ONLY when the post's script is still empty, so attaching a reference never
+  // clobbers a script the user already wrote. Ownership-scoped + atomic (the
+  // OR predicate no-ops when the script is non-empty). A null/blank transcript
+  // is a no-op. This is what makes "attach a reference → its script appears in
+  // the planner's Script field" work.
+  if (transcript && transcript.trim().length > 0) {
+    await prisma.scheduledPost.updateMany({
+      where: { id: postId, userId, OR: [{ script: null }, { script: "" }] },
+      data: { script: transcript },
+    });
+  }
 
   // Read back the row for the response. The route layer only needs the
   // link fields, but returning the full ScheduledPost keeps the helper
