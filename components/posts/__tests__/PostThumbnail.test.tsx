@@ -31,6 +31,17 @@ function renderThumb(props: Partial<React.ComponentProps<typeof PostThumbnail>> 
   );
 }
 
+function setNaturalSize(img: HTMLImageElement, width: number, height: number) {
+  Object.defineProperty(img, "naturalWidth", {
+    configurable: true,
+    value: width,
+  });
+  Object.defineProperty(img, "naturalHeight", {
+    configurable: true,
+    value: height,
+  });
+}
+
 describe("PostThumbnail", () => {
   it("renders the stored src first", () => {
     renderThumb();
@@ -45,6 +56,20 @@ describe("PostThumbnail", () => {
     expect(screen.getByRole("img")).toHaveAttribute("src", HEAL);
 
     fireEvent.error(screen.getByRole("img"));
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+    expect(screen.getByTestId("placeholder")).toBeInTheDocument();
+  });
+
+  it("treats the loaded 1x1 terminal pixel as a failed thumbnail", () => {
+    renderThumb({
+      src: "/api/thumbnail?id=pp-1&type=PLATFORM_POST",
+      healUrl: null,
+    });
+
+    const img = screen.getByRole("img") as HTMLImageElement;
+    setNaturalSize(img, 1, 1);
+    fireEvent.load(img);
+
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
     expect(screen.getByTestId("placeholder")).toBeInTheDocument();
   });

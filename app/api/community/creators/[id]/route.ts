@@ -40,6 +40,7 @@ import {
 import { buildPlatformVideos } from "@/lib/community/dashboard/content";
 import { buildProfileUrlMap } from "@/lib/account-profile-url";
 import { getPublicProfileUrls } from "@/lib/marketplace/public-url";
+import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 import { removeCreatorFromOrg } from "@/lib/remove-creator";
 import type { DashboardPlatform } from "@/lib/community/dashboard-types";
@@ -228,7 +229,7 @@ export async function GET(
     .slice(0, 10)
     .map((pp) => ({
       postId: pp.id,
-      thumbnail: pp.mediaUrl ?? null,
+      thumbnail: selfHealingThumbUrl(pp.id, "PLATFORM_POST", pp.mediaUrl),
       views: pp.viewCount ?? 0,
       platform: pp.platform,
       publishedAt: (pp.postedAt ?? new Date(0)).toISOString(),

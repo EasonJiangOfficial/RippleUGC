@@ -20,6 +20,7 @@
  * fill classes via `imgClassName`.
  */
 import { useState, type ReactNode } from "react";
+import { loadedTerminalThumbPixel } from "@/lib/inspiration/thumbnail-proxy";
 
 interface PostThumbnailProps {
   /** Stored thumbnail URL (raw CDN or proxied). null → straight to the heal
@@ -62,6 +63,10 @@ export function PostThumbnail({
   const current = stage === "stored" ? src : stage === "heal" ? healUrl : null;
   if (!current || stage === "failed") return <>{fallback}</>;
 
+  const failCurrentStage = () => {
+    setStage((prev) => (prev === "stored" && healUrl ? "heal" : "failed"));
+  };
+
   return (
     // eslint-disable-next-line @next/next/no-img-element
     <img
@@ -69,11 +74,10 @@ export function PostThumbnail({
       alt={alt}
       loading="lazy"
       className={imgClassName}
-      onError={() =>
-        setStage((prev) =>
-          prev === "stored" && healUrl ? "heal" : "failed",
-        )
-      }
+      onError={failCurrentStage}
+      onLoad={(e) => {
+        if (loadedTerminalThumbPixel(e.currentTarget)) failCurrentStage();
+      }}
     />
   );
 }
