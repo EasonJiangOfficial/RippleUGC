@@ -317,6 +317,18 @@ function CampaignSection({
   );
 }
 
+interface JoinableCampaign {
+  id: string;
+  name: string;
+  description: string | null;
+  color: string;
+  brandLabel: string;
+  niche: string | null;
+  paymentPerVideo: number | null;
+  cpmRate: number | null;
+  cpmViewUnit: number;
+}
+
 export default function CampaignsPage() {
   const router = useRouter();
   const toast = useToast();
@@ -332,6 +344,12 @@ export default function CampaignsPage() {
   const [inviteCode, setInviteCode] = useState("");
   const [joinLoading, setJoinLoading] = useState(false);
   const [joinMessage, setJoinMessage] = useState("");
+
+  // "New Campaign" modal — Join-vs-Create tabs (campaign overhaul Phase 2).
+  const [createTab, setCreateTab] = useState<"join" | "create">("join");
+  const [joinable, setJoinable] = useState<JoinableCampaign[]>([]);
+  const [joinableLoading, setJoinableLoading] = useState(false);
+  const [joiningId, setJoiningId] = useState<string | null>(null);
 
   // Delete confirmation modal
   const [campaignToDelete, setCampaignToDelete] = useState<Campaign | null>(null);
@@ -352,6 +370,43 @@ export default function CampaignsPage() {
   // so it reflects the user's actual plan (Free 1, Pro 3, Max 10) — never a
   // hardcoded number.
   const [campaignLimit, setCampaignLimit] = useState<number | null>(null);
+
+  // Load the OPEN (admin-flagged joinable) campaigns whenever the New
+  // Campaign modal opens; default back to the Join tab each time.
+  useEffect(() => {
+    if (!showCreate) return;
+    setCreateTab("join");
+    setJoinableLoading(true);
+    fetch("/api/campaigns/joinable")
+      .then((r) => (r.ok ? r.json() : { campaigns: [] }))
+      .then((d) => setJoinable(Array.isArray(d?.campaigns) ? d.campaigns : []))
+      .catch(() => setJoinable([]))
+      .finally(() => setJoinableLoading(false));
+  }, [showCreate]);
+
+  const handleJoinOpenCampaign = async (target: JoinableCampaign) => {
+    if (joiningId) return;
+    setJoiningId(target.id);
+    try {
+      const res = await fetch(`/api/campaigns/joinable/${target.id}/join`, {
+        method: "POST",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data?.error || "Failed to join campaign");
+        return;
+      }
+      toast.success(data?.message || `Joined "${target.name}"`);
+      setShowCreate(false);
+      // Refresh the list so the new (or re-linked) campaign appears at once.
+      const fresh = await fetch("/api/campaigns")
+        .then((r) => r.json())
+        .catch(() => null);
+      if (Array.isArray(fresh)) setCampaigns(fresh);
+    } finally {
+      setJoiningId(null);
+    }
+  };
 
   useEffect(() => {
     Promise.allSettled([
@@ -849,6 +904,90 @@ export default function CampaignsPage() {
                   </button>
                 </div>
 
+                {/* Join-vs-Create tabs (Phase 2): joining an OPEN campaign
+                    needs no invite code — private brand campaigns keep the
+                    separate invite-code modal. */}
+                <div className="flex gap-1 p-1 rounded-xl bg-black/5 dark:bg-white/5 mb-6">
+                  {(
+                    [
+                      ["join", "Join a campaign"],
+                      ["create", "Create your own"],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setCreateTab(key)}
+                      className={`flex-1 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+                        createTab === key
+                          ? "bg-[var(--surface)] text-themed shadow-sm"
+                          : "text-themed-dim hover:text-themed"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                {createTab === "join" ? (
+                  <div className="space-y-3">
+                    {joinableLoading ? (
+                      <p className="text-sm text-themed-dim text-center py-6">
+                        Loading open campaigns…
+                      </p>
+                    ) : joinable.length === 0 ? (
+                      <div className="text-center py-6 space-y-2">
+                        <p className="text-sm text-themed-muted">
+                          No open campaigns right now.
+                        </p>
+                        <p className="text-xs text-themed-dim">
+                          Have an invite code from a brand? Use &ldquo;Join brand
+                          campaign&rdquo; instead — or create your own.
+                        </p>
+                      </div>
+                    ) : (
+                      joinable.map((j) => (
+                        <div
+                          key={j.id}
+                          className="flex items-center gap-3 p-3 rounded-xl border border-themed hover:border-blue-500/40 transition-colors"
+                        >
+                          <span
+                            className="w-3 h-3 rounded-full shrink-0"
+                            style={{ backgroundColor: j.color }}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                              <p className="text-sm font-medium text-themed truncate">
+                                {j.name}
+                              </p>
+                              {j.niche && (
+                                <span className="shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-wide bg-emerald-500/15 text-emerald-500">
+                                  {j.niche}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-themed-dim truncate">
+                              {j.brandLabel}
+                              {j.paymentPerVideo != null &&
+                                ` · $${j.paymentPerVideo}/video`}
+                              {j.cpmRate != null &&
+                                ` · $${j.cpmRate} per ${j.cpmViewUnit.toLocaleString()} views`}
+                            </p>
+                          </div>
+                          <Button
+                            type="button"
+                            variant="primary"
+                            size="sm"
+                            onClick={() => void handleJoinOpenCampaign(j)}
+                            isLoading={joiningId === j.id}
+                          >
+                            Join
+                          </Button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                ) : (
                 <form onSubmit={handleCreate} className="space-y-5">
                   {createError && (
                     <div className="p-3 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-2 text-red-400 text-sm">
@@ -905,6 +1044,7 @@ export default function CampaignsPage() {
                     </Button>
                   </div>
                 </form>
+                )}
               </GlassCard>
             </motion.div>
           </motion.div>
