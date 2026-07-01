@@ -2717,7 +2717,7 @@ export default function LandingPage() {
           </span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 max-w-5xl mx-auto items-stretch">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 max-w-7xl mx-auto items-stretch">
           {/* Free Plan card (left) */}
           <motion.div
             initial={mounted && !isMobile ? "hidden" : false}
@@ -2888,44 +2888,59 @@ export default function LandingPage() {
               <p className="text-center text-xs text-gray-400 mt-3">7-day trial starts on Max. Cancel anytime.</p>
             </div>
           </motion.div>
-        </div>
 
-        {/* Ultra — managed / done-for-you creator tier (by application) */}
-        <div className="max-w-5xl mx-auto mt-6">
+          {/* Ripple Ultra card (managed / done-for-you — by application) */}
           <motion.div
             initial={mounted && !isMobile ? "hidden" : false}
             whileInView="visible"
             viewport={{ once: true, amount: 0.2 }}
             variants={fadeUp}
-            className="relative border border-indigo-200 rounded-2xl p-6 md:p-8 flex flex-col md:flex-row md:items-center gap-5 md:gap-8"
-            style={{ background: "linear-gradient(to right, #eef2ff, #ffffff)" }}
+            className="relative rounded-3xl border border-indigo-200 p-8 flex flex-col shadow-sm md:mt-6"
+            style={{ background: "linear-gradient(to bottom, #eef2ff, #ffffff)" }}
           >
-            <div className="flex-1">
-              <div
-                className="inline-flex items-center gap-1.5 text-white text-xs font-bold px-3 py-1 rounded-full mb-3"
-                style={{ backgroundColor: "#4f46e5" }}
-              >
-                <Sparkles className="w-3 h-3" />
-                MANAGED · BY APPLICATION
-              </div>
-              <h3 className="text-3xl font-bold text-gray-900">Ripple Ultra</h3>
-              <p className="text-sm text-gray-500 mt-1 max-w-2xl">
-                Everything in Max, done for you. We run your whole content engine —
-                daily scripts pulled from your niche, human account warm-ups, pro
-                editing, and auto-posting on your schedule. You just film.
-              </p>
+            <div
+              className="absolute -top-3.5 left-1/2 -translate-x-1/2 text-white text-[11px] font-bold tracking-wide px-4 py-1.5 rounded-full whitespace-nowrap inline-flex items-center gap-1.5 shadow-lg shadow-indigo-500/30"
+              style={{ backgroundColor: "#4f46e5" }}
+            >
+              <Sparkles className="w-3 h-3" />
+              MANAGED
             </div>
-            <div className="shrink-0 flex flex-col items-start md:items-end gap-2">
-              <span className="text-sm font-semibold text-gray-900">By application</span>
+            <h3 className="text-3xl font-bold text-indigo-700 leading-none">Ripple Ultra</h3>
+            <p className="text-sm text-gray-400 mt-2 mb-6">Done for you — we run your content engine</p>
+            <div className="flex items-baseline">
+              <span className="text-4xl font-extrabold text-gray-900 leading-none tracking-tight">
+                By application
+              </span>
+            </div>
+            <p className="text-sm text-gray-400 mt-2">Managed service · limited spots</p>
+
+            <ul className="flex flex-col gap-3 text-sm text-gray-700 mt-8">
+              {[
+                "Everything in Max",
+                "Auto warm-up",
+                "Auto editing",
+                "Auto scripting",
+                "Dedicated VA + done-for-you posting",
+                "Daily scripts from your niche",
+              ].map((item) => (
+                <li key={item} className="flex items-center gap-2.5">
+                  <Check className="w-4 h-4 text-indigo-500 shrink-0" />
+                  {item}
+                </li>
+              ))}
+            </ul>
+
+            <div className="mt-auto pt-6">
               <a
-                href={process.env.NEXT_PUBLIC_CALENDLY_URL ?? "#pricing"}
+                href={process.env.NEXT_PUBLIC_CALENDLY_URL ?? "mailto:support@rippleugc.com?subject=Apply%20for%20Ultra"}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-center py-3 px-6 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity"
+                className="block text-center py-3.5 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity shadow-lg shadow-indigo-500/30"
                 style={{ backgroundColor: "#4f46e5" }}
               >
                 Apply for Ultra
               </a>
+              <p className="text-center text-xs text-gray-400 mt-3">By application. We&apos;ll reach out.</p>
             </div>
           </motion.div>
         </div>
