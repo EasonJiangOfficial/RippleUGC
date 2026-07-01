@@ -15,6 +15,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { requireSession } from "@/lib/session";
+import { prisma } from "@/lib/prisma";
 import { resolveActingUserId } from "@/lib/community";
 import {
   getPlanStatus,
@@ -54,5 +55,24 @@ export async function GET(_req: NextRequest) {
   const status = await getPlanStatus(userId!);
   if (!status) return NextResponse.json({ error: "User not found" }, { status: 404 });
 
-  return NextResponse.json(status);
+  // Drive-gate signals for the planner's new-user onboarding gate: signups
+  // after the launch cutoff must link Google Drive before the planner unlocks
+  // (app/posts/create). driveLinked = the user has ANY watch folder with live
+  // tokens. Impersonation views return the plain status above (gate fails
+  // open there — a leader viewing-as must never hit the onboarding wall).
+  const [me, linkedCount] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: userId! },
+      select: { createdAt: true },
+    }),
+    prisma.driveWatchFolder.count({
+      where: { userId: userId!, driveTokenExpiry: { not: null } },
+    }),
+  ]);
+
+  return NextResponse.json({
+    ...status,
+    createdAt: me?.createdAt?.toISOString() ?? null,
+    driveLinked: linkedCount > 0,
+  });
 }
