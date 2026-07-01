@@ -166,8 +166,11 @@ describe("POST /api/auth/register — re-registration consistency", () => {
     expect(data.passwordHash).toBe("hashed-pw");
   });
 
-  it("populates brand fields when creating a fresh BRAND account", async () => {
-    await POST(
+  // Public registration is creator-only: brand accounts are provisioned by the
+  // team via the admin panel, never self-created. A direct role=BRAND POST
+  // (the public form no longer offers the choice) is rejected outright.
+  it("rejects a fresh role=BRAND registration with 403 and writes nothing", async () => {
+    const res = await POST(
       makeRequest({
         email: "brand@example.com",
         password: "password123",
@@ -179,16 +182,15 @@ describe("POST /api/auth/register — re-registration consistency", () => {
       }),
     );
 
-    expect(userCreateMock).toHaveBeenCalledTimes(1);
-    const data = (userCreateMock.mock.calls[0][0] as { data: Record<string, unknown> }).data;
-    expect(data.role).toBe("BRAND");
-    expect(data.brandName).toBe("Acme");
-    expect(data.brandRole).toBe("CMO");
-    expect(data.brandCompanySize).toBe("11-50");
-    expect(data.brandSeats).toBe(3);
+    expect(res.status).toBe(403);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toMatch(/set up by our team/i);
+    expect(userCreateMock).not.toHaveBeenCalled();
+    expect(userUpdateMock).not.toHaveBeenCalled();
+    expect(sendVerificationEmailMock).not.toHaveBeenCalled();
   });
 
-  it("re-applies BRAND fields when re-registering BRAND over an unverified CREATOR", async () => {
+  it("rejects role=BRAND over an unverified CREATOR with 403 and leaves the row untouched", async () => {
     userFindUniqueMock.mockResolvedValue({
       id: "user-1",
       email: "up@example.com",
@@ -198,7 +200,7 @@ describe("POST /api/auth/register — re-registration consistency", () => {
       brandSeats: 1,
     });
 
-    await POST(
+    const res = await POST(
       makeRequest({
         email: "up@example.com",
         password: "password123",
@@ -208,10 +210,9 @@ describe("POST /api/auth/register — re-registration consistency", () => {
       }),
     );
 
-    expect(userUpdateMock).toHaveBeenCalledTimes(1);
-    const data = (userUpdateMock.mock.calls[0][0] as { data: Record<string, unknown> }).data;
-    expect(data.role).toBe("BRAND");
-    expect(data.brandName).toBe("Beta");
-    expect(data.brandSeats).toBe(4);
+    expect(res.status).toBe(403);
+    expect(userUpdateMock).not.toHaveBeenCalled();
+    expect(userCreateMock).not.toHaveBeenCalled();
+    expect(sendVerificationEmailMock).not.toHaveBeenCalled();
   });
 });
