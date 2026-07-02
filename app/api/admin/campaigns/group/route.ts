@@ -177,13 +177,13 @@ export async function POST(req: NextRequest) {
                 paymentPerVideo: seed.paymentPerVideo,
                 basePayMinViews: seed.basePayMinViews,
                 viewBonuses: (seed.viewBonuses ??
-                  Prisma.JsonNull) as Prisma.InputJsonValue,
+                  Prisma.JsonNull) as unknown as Prisma.InputJsonValue,
                 viewBonusMode: seed.viewBonusMode,
                 cpmRate: seed.cpmRate,
                 cpmViewUnit: seed.cpmViewUnit,
                 cpmCapViews: seed.cpmCapViews,
                 cpmTiers: (seed.cpmTiers ??
-                  Prisma.JsonNull) as Prisma.InputJsonValue,
+                  Prisma.JsonNull) as unknown as Prisma.InputJsonValue,
                 cpmMode: seed.cpmMode,
                 cpmMinViews: seed.cpmMinViews,
               }
