@@ -2945,14 +2945,16 @@ export default function LandingPage() {
                 { label: "Dedicated VA + done-for-you posting", exclusive: false },
                 { label: "Daily scripts from your niche", exclusive: false },
               ].map((item) => (
-                <li key={item.label} className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-indigo-500 shrink-0" />
-                  {item.label}
-                  {item.exclusive && (
-                    <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold tracking-wide text-indigo-700 whitespace-nowrap">
-                      ULTRA ONLY
-                    </span>
-                  )}
+                <li key={item.label} className="flex items-start gap-2.5">
+                  <Check className="w-4 h-4 text-indigo-500 shrink-0 mt-0.5" />
+                  <span className="flex flex-col items-start gap-1">
+                    <span>{item.label}</span>
+                    {item.exclusive && (
+                      <span className="w-fit rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold tracking-wide text-indigo-700 whitespace-nowrap">
+                        ULTRA ONLY
+                      </span>
+                    )}
+                  </span>
                 </li>
               ))}
             </ul>

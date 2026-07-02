@@ -196,10 +196,12 @@ export function ReferenceVideoViewer({
   }, [onUnlink, toast, unlinking]);
 
   return (
-    <Modal isOpen={open} onClose={onClose} title="Reference video">
-      <div className="space-y-4">
+    <Modal isOpen={open} onClose={onClose} title="Reference video" size="3xl">
+      <div className="flex flex-col gap-5 md:flex-row md:items-start">
+        {/* LEFT — portrait video + title (fixed width on desktop) */}
+        <div className="w-full space-y-3 md:w-[300px] md:shrink-0">
         {/* Embed */}
-        <div className="rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[60vh]">
+        <div className="rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[70vh]">
           <EmbedFrame embed={embed} snapshot={snapshot} externalUrl={effectiveUrl} />
         </div>
 
@@ -229,7 +231,11 @@ export function ReferenceVideoViewer({
             })()}
           </div>
         </div>
+        </div>
+        {/* end LEFT column */}
 
+        {/* RIGHT — actions + transcript (fills the remaining width) */}
+        <div className="min-w-0 flex-1 space-y-4">
         {/* Actions */}
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex flex-col items-start gap-0.5">
@@ -315,7 +321,7 @@ export function ReferenceVideoViewer({
 
         {/* Transcript display */}
         {transcript && (
-          <div className="rounded-lg border border-themed bg-black/5 dark:bg-white/5 p-3 max-h-48 overflow-y-auto">
+          <div className="rounded-lg border border-themed bg-black/5 dark:bg-white/5 p-3 max-h-[55vh] overflow-y-auto">
             <pre className="text-xs text-themed-muted whitespace-pre-wrap font-sans">
               {transcript}
             </pre>
@@ -326,6 +332,8 @@ export function ReferenceVideoViewer({
             {transcriptError}
           </div>
         )}
+        </div>
+        {/* end RIGHT column */}
       </div>
     </Modal>
   );

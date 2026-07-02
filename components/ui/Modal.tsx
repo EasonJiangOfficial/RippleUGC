@@ -7,9 +7,19 @@ interface ModalProps {
   onClose: () => void;
   title?: string;
   children: React.ReactNode;
+  /** Max width. Defaults to "lg" (unchanged for existing callers). */
+  size?: "lg" | "xl" | "2xl" | "3xl" | "4xl";
 }
 
-export const Modal = ({ isOpen, onClose, title, children }: ModalProps) => {
+const SIZE_CLASS: Record<NonNullable<ModalProps["size"]>, string> = {
+  lg: "max-w-lg",
+  xl: "max-w-xl",
+  "2xl": "max-w-2xl",
+  "3xl": "max-w-3xl",
+  "4xl": "max-w-4xl",
+};
+
+export const Modal = ({ isOpen, onClose, title, children, size = "lg" }: ModalProps) => {
   
   // Prevent scrolling when modal is open
   useEffect(() => {
@@ -52,7 +62,7 @@ export const Modal = ({ isOpen, onClose, title, children }: ModalProps) => {
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 20 }}
             transition={{ type: "spring", stiffness: 400, damping: 30 }}
-            className="relative w-full max-w-lg glass-panel overflow-hidden shadow-2xl"
+            className={`relative w-full ${SIZE_CLASS[size]} glass-panel overflow-hidden shadow-2xl`}
           >
             {/* Liquid blob in modal background */}
             <div className="absolute top-0 right-0 -mr-16 -mt-16 w-32 h-32 rounded-full bg-blue-600/20 blur-3xl pointer-events-none" />
