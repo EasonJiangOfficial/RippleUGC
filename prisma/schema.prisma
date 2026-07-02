@@ -20,6 +20,10 @@ enum Plan {
   FREE
   PRO
   MAX
+  // ULTRA = managed / done-for-you tier above MAX (apply-approved, not on public
+  // self-serve checkout). Operator-granted; effectivePlan passes it through and
+  // the Stripe webhook/reconciler never downgrade it.
+  ULTRA
   ADMIN
 }
 
@@ -27,6 +31,9 @@ enum Plan {
 enum AccountRole {
   CREATOR
   BRAND
+  // VA = a dedicated virtual-assistant account for the ULTRA managed tier
+  // (manages up to 3 creators' warmup + posting schedules).
+  VA
 }
 
 // Org sub-type for BRAND-role accounts. BRAND = pays creators (full brand
@@ -234,6 +241,20 @@ model User {
   creatorInquiries CreatorInquiry[] @relation("CreatorInquiries")
   savedCreators    SavedCreator[]   @relation("BrandSavedCreators")
   savedByBrands    SavedCreator[]   @relation("SavedByBrands")
+
+  // ─── ULTRA managed tier ────────────────────────────────────────────────
+  // The brand this ULTRA creator is grouped under (admin-set; mirrors a
+  // BrandMembership row). SetNull — deleting a brand never deletes creators.
+  brandId       String?
+  assignedBrand User?   @relation("UltraCreatorBrand", fields: [brandId], references: [id], onDelete: SetNull)
+  ultraCreators User[]  @relation("UltraCreatorBrand")
+
+  ultraApplication UltraApplication?
+  vaAssignments    VaAssignment[] @relation("VaAssignments")
+  managedByVa      VaAssignment?  @relation("ManagedByVa")
+  vaInvites        VaInvite[]     @relation("VaInvites")
+
+  @@index([brandId])
 }
 
 /// Email-code 2FA trusted device.
@@ -673,6 +694,11 @@ model ScheduledPost {
   referenceVideoType     ReferenceVideoType?
   referenceVideoId       String?
   referenceVideoSnapshot Json?
+
+  // ULTRA script-drop provenance: set when the daily ultra worker created this
+  // row (deficit counting + the planner's "Script to film" chip). Null on all
+  // manually-created rows.
+  ultraScriptDroppedAt DateTime?
 
   // ─── Transcript ("Transcribe my video" on the post detail page) ──────────
   // ASR (Groq) transcript of the post's OWN uploaded video, produced on demand
@@ -1596,6 +1622,14 @@ model DriveWatchFolder {
   campaignId String @unique // one watch folder per campaign
   folderId   String // Google Drive folder ID
   folderName String // Display name
+
+  // ULTRA two-folder flow: the creator films into RAW, the VA edits and moves
+  // finished videos into READY; the watcher imports ONLY from readyFolderId
+  // (?? folderId for non-ultra single-folder setups). Raw is metadata-only.
+  rawFolderId     String?
+  rawFolderName   String?
+  readyFolderId   String?
+  readyFolderName String?
 
   lastCheckedAt DateTime?
   isActive      Boolean   @default(true)
@@ -3204,4 +3238,61 @@ model SelfTodo {
 
   @@index([creatorId])
   @@index([dueDate])
+}
+
+
+// ─── ULTRA managed tier ───────────────────────────────────────────────────────
+
+enum UltraApplicationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  WAITLISTED
+}
+
+/// A creator's application to the ULTRA managed tier (one per user). Admin
+/// approves -> plan=ULTRA; capacity-bound waitlist ordered by appliedAt.
+model UltraApplication {
+  id                String                 @id @default(cuid())
+  userId            String                 @unique
+  status            UltraApplicationStatus @default(PENDING)
+  /// Applicant pitch / admin decision notes.
+  notes             String?                @db.Text
+  appliedAt         DateTime               @default(now())
+  reviewedAt        DateTime?
+  reviewedByAdminId String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([status, appliedAt])
+}
+
+/// ULTRA: a VA account managing a creator. A creator holds at most ONE VA
+/// (creatorUserId unique); a VA manages at most 3 creators — the 3-cap is
+/// enforced in the assignment route's serializable tx, not the schema.
+model VaAssignment {
+  id            String   @id @default(cuid())
+  vaUserId      String
+  creatorUserId String   @unique
+  createdAt     DateTime @default(now())
+
+  va      User @relation("VaAssignments", fields: [vaUserId], references: [id], onDelete: Cascade)
+  creator User @relation("ManagedByVa", fields: [creatorUserId], references: [id], onDelete: Cascade)
+
+  @@index([vaUserId])
+}
+
+/// ULTRA: magic-link invite for a creator's dedicated VA account.
+model VaInvite {
+  id            String    @id @default(cuid())
+  token         String    @unique
+  vaEmail       String
+  creatorUserId String
+  expiresAt     DateTime
+  acceptedAt    DateTime?
+  createdAt     DateTime  @default(now())
+
+  creator User @relation("VaInvites", fields: [creatorUserId], references: [id], onDelete: Cascade)
+
+  @@index([creatorUserId])
 }

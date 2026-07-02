@@ -66,7 +66,7 @@ async function getRefreshStatus(
   const isAdmin = user.adminRole === "ADMIN";
   const maxRefreshes = isAdmin
     ? Number.POSITIVE_INFINITY
-    : plan === "MAX"
+    : plan === "MAX" || plan === "ULTRA"
       ? settings.maxMaxRefreshes
       : plan === "PRO"
         ? settings.maxProRefreshes

@@ -215,10 +215,21 @@ async function activatePro(customerId: string, subscription: Stripe.Subscription
     ? new Date(subscription.cancel_at * 1000)
     : null;
 
+  // ULTRA is operator-granted (never priced via a self-serve tier). A user
+  // holding a legacy PRO/MAX Stripe subscription must NOT be clobbered back
+  // to that tier on renewal events — keep the plan, still sync the billing
+  // fields so Stripe state (sub id, price id, expiry) stays accurate.
+  const preserveUltra = user.plan === "ULTRA" && plan !== "ULTRA";
+  if (preserveUltra) {
+    console.log(
+      `[stripe/webhook] user ${user.id} is ULTRA — preserving plan over ${plan} (price ${priceId})`,
+    );
+  }
+
   await prisma.user.update({
     where: { id: user.id },
     data: {
-      plan,
+      ...(preserveUltra ? {} : { plan }),
       stripeSubscriptionId: subscription.id,
       stripePriceId: priceId,
       planExpiresAt,

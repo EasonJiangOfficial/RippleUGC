@@ -227,9 +227,12 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
   // list once missed MAX, so a creator who UPGRADED to Max lost the
   // Inspiration/Tools links while the server gates (requireProUser) would
   // have admitted them fine (live user report).
+  // ULTRA (operator-granted, above MAX) belongs here too — omitting a new
+  // paid tier from this list is the exact regression class described above.
   const hasProAccess =
     planData.plan === "PRO" ||
     planData.plan === "MAX" ||
+    planData.plan === "ULTRA" ||
     planData.plan === "ADMIN" ||
     Boolean(planData.trial?.isTrialing);
   const PRO_ONLY_HREFS = new Set(["/inspiration", "/tools"]);

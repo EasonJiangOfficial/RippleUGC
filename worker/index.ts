@@ -154,7 +154,11 @@ function effectivePlanForWarmups(user: {
   plan: string;
   trialEndsAt: Date | null;
 }): Plan {
-  if (user.plan === "ADMIN") return "ADMIN";
+  // Operator-managed tiers (ULTRA/ADMIN) resolve as-is BEFORE the trial
+  // branch: an in-trial ULTRA user must NOT fall through to MAX (25/day) —
+  // Ultra accounts are warmed by a human VA, and PLAN_LIMITS.ULTRA
+  // .warmupsPerDay = 0 hard-blocks the bot via the existing limit<=0 path.
+  if (user.plan === "ULTRA" || user.plan === "ADMIN") return user.plan as Plan;
   if (user.trialEndsAt && user.trialEndsAt.getTime() > Date.now()) return "MAX";
   return user.plan as Plan;
 }

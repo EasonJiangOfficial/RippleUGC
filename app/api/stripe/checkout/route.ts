@@ -55,6 +55,17 @@ export async function POST(req: NextRequest) {
   }
   if (!user) return NextResponse.json({ error: "User not found" }, { status: 404 });
 
+  // ULTRA is operator-granted (apply-approved, above MAX) and never self-serve.
+  // Like ADMIN, an Ultra user must not reach checkout — a new PRO/MAX sub (or
+  // an in-place upgrade of a legacy sub below) would tangle their managed
+  // billing. Route them to support instead.
+  if (user.plan === "ULTRA") {
+    return NextResponse.json(
+      { error: "Ultra is a managed plan — contact support to change billing." },
+      { status: 400 },
+    );
+  }
+
   // Already at or above the requested paid tier. PRO can still upgrade to MAX.
   if (
     user.plan === "ADMIN" ||

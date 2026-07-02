@@ -70,11 +70,24 @@ export async function PATCH(
 
       const trialActive =
         user.trialEndsAt !== null && user.trialEndsAt.getTime() > Date.now();
-      const plan = trialActive ? "MAX" : (user.plan as Plan);
+      // Operator-managed tiers (ULTRA/ADMIN) resolve as-is BEFORE the trial
+      // check — an in-trial ULTRA user must not resolve to MAX and switch the
+      // bot on for an account their VA already warms by hand.
+      const plan: Plan =
+        user.plan === "ULTRA" || user.plan === "ADMIN"
+          ? (user.plan as Plan)
+          : trialActive
+            ? "MAX"
+            : (user.plan as Plan);
       const limit = PLAN_LIMITS[plan].warmupsPerDay;
       if (limit <= 0) {
         return NextResponse.json(
-          { error: "Auto warmup is available on Pro and Max plans." },
+          {
+            error:
+              user.plan === "ULTRA"
+                ? "Auto warmup on Ultra is handled by your dedicated account manager."
+                : "Auto warmup is available on Pro and Max plans.",
+          },
           { status: 403 },
         );
       }

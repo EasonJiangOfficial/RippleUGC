@@ -19,7 +19,7 @@ import { requireSession } from "@/lib/session";
 import { planForPriceId, stripe } from "@/lib/stripe";
 import { needsTrialDecision } from "@/lib/trial-gate";
 
-export type Plan = "FREE" | "PRO" | "MAX" | "ADMIN";
+export type Plan = "FREE" | "PRO" | "MAX" | "ULTRA" | "ADMIN";
 
 /**
  * Sentinel `stripeSubscriptionId` written by the admin PATCH route when an
@@ -57,6 +57,7 @@ export const PLAN_LIMITS = {
   FREE: MARKETED_PLAN_LIMITS.free,
   PRO: MARKETED_PLAN_LIMITS.pro,
   MAX: MARKETED_PLAN_LIMITS.max,
+  ULTRA: MARKETED_PLAN_LIMITS.ultra,
   ADMIN: ADMIN_LIMIT,
 } as const satisfies Record<Plan, PlanLimit>;
 
@@ -88,7 +89,9 @@ export const EFFECTIVE_PLAN_SELECT = {
 } as const;
 
 export function effectivePlan(user: EffectivePlanUser): Plan {
-  if (user.plan === "ADMIN") return "ADMIN";
+  // ADMIN + ULTRA are operator-granted tiers, never trial-downgraded — pass them
+  // through as-is (ULTRA is apply-approved, not a Stripe self-serve plan).
+  if (user.plan === "ADMIN" || user.plan === "ULTRA") return user.plan;
   // Registration sets plan="MAX" and it is NEVER auto-downgraded, so without
   // this an expired trial would fall through to `user.plan` (= "MAX") and keep
   // free MAX access everywhere (every gate keys off effectivePlan). A user who
@@ -327,6 +330,10 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
   const expectedPlan = user.plan;
 
   if (user.plan === "ADMIN") return { success: true };
+  // ULTRA mirrors the webhook policy: operator-granted, Stripe state never
+  // drives it. An Ultra creator holding a legacy real PRO/MAX sub must not be
+  // clobbered back by this sync (agent-flagged residual of the webhook fix).
+  if (user.plan === "ULTRA") return { success: true };
   // A FREE user with NO Stripe customer record has genuinely nothing to sync.
   // But a FREE user WITH a stripeCustomerId may have a real active subscription
   // we missed (dropped/delayed checkout webhook) — fall through to the active-sub
@@ -581,14 +588,14 @@ export async function requireProUser(): Promise<{
   userId: string | null;
   error: NextResponse | null;
 }> {
-  return requirePlanAccess(["PRO", "MAX", "ADMIN"], "Pro");
+  return requirePlanAccess(["PRO", "MAX", "ULTRA", "ADMIN"], "Pro");
 }
 
 export async function requireMaxUser(): Promise<{
   userId: string | null;
   error: NextResponse | null;
 }> {
-  return requirePlanAccess(["MAX", "ADMIN"], "Max");
+  return requirePlanAccess(["MAX", "ULTRA", "ADMIN"], "Max");
 }
 
 async function redirectIfMissingAccess(allowedPlans: readonly Plan[]): Promise<void> {
@@ -620,11 +627,11 @@ async function redirectIfMissingAccess(allowedPlans: readonly Plan[]): Promise<v
 }
 
 export async function redirectIfNotPro(): Promise<void> {
-  await redirectIfMissingAccess(["PRO", "MAX", "ADMIN"]);
+  await redirectIfMissingAccess(["PRO", "MAX", "ULTRA", "ADMIN"]);
 }
 
 export async function redirectIfNotMax(): Promise<void> {
-  await redirectIfMissingAccess(["MAX", "ADMIN"]);
+  await redirectIfMissingAccess(["MAX", "ULTRA", "ADMIN"]);
 }
 
 /** Returns the user's current plan status — used by the frontend. */
@@ -659,8 +666,10 @@ export async function getPlanStatus(userId: string) {
     trialDecisionMade: user.trialDecisionMade,
   });
   const isAdmin = plan === "ADMIN";
-  const isPro = plan === "PRO" || plan === "MAX" || isAdmin;
-  const isMax = plan === "MAX" || isAdmin;
+  const isUltra = plan === "ULTRA";
+  // ULTRA sits above MAX, so it unlocks every Pro + Max gate.
+  const isPro = plan === "PRO" || plan === "MAX" || isUltra || isAdmin;
+  const isMax = plan === "MAX" || isUltra || isAdmin;
   const trialUser = isTrialing && !user.stripeSubscriptionId;
   const limits = PLAN_LIMITS[plan];
   const postsToday = await countPostsCreatedToday(userId);
@@ -694,6 +703,7 @@ export async function getPlanStatus(userId: string) {
     planExpiresAt: user.planExpiresAt,
     isPro,
     isMax,
+    isUltra,
     isAdmin,
     trialUser,
     trialDecisionMade: user.trialDecisionMade,
