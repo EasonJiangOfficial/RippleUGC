@@ -3302,3 +3302,20 @@ model VaInvite {
 
   @@index([creatorUserId])
 }
+
+/// Ultra application lead — captured from the "Apply for Ultra" modal on the
+/// pricing surfaces. `qualified` is computed at submit time (revenue>5000 AND
+/// videos/day>=5 AND >=1 deal). `userId` set when the applicant is logged in.
+model UltraLead {
+  id             String   @id @default(cuid())
+  email          String
+  monthlyRevenue Int
+  deals          Int
+  videosPerDay   Int
+  qualified      Boolean
+  userId         String?
+  createdAt      DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([qualified])
+}
