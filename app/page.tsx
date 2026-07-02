@@ -14,7 +14,10 @@ const Brain3D = dynamic(() => import("@/components/sapient/Brain3D"), {
 import { useEffect, useState, useRef, useCallback } from "react";
 import { useTheme } from "@/lib/theme-context";
 import { UltraApplyButton } from "@/components/pricing/UltraApplyButton";
-import { CompetitorComparisonTable } from "@/components/CompetitorComparisonTable";
+const CompetitorComparisonTable = dynamic(
+  () => import("@/components/CompetitorComparisonTable").then((m) => m.CompetitorComparisonTable),
+  { ssr: false, loading: () => <div className="min-h-[420px]" /> },
+);
 import { InteractiveDemo } from "@/components/landing/InteractiveDemo";
 import { motion, AnimatePresence, useMotionValue, useSpring } from "framer-motion";
 import {
