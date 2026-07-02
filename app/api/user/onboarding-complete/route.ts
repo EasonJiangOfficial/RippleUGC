@@ -1,11 +1,11 @@
 /**
  * PATCH /api/user/onboarding-complete — set the user's onboarding flag.
  *
- * THE single endpoint that ends onboarding, used by every path out of a tour:
- *   - finishing the creator tour (lib/tutorial-state.ts → completeTutorialWithCleanup)
+ * THE single endpoint that ends onboarding, used by every path out of a flow:
+ *   - finishing the creator first-campaign wizard (app/onboarding/page.tsx)
  *   - finishing the brand/community tour (lib/brand-tutorial-state.ts)
- *   - the "Skip for now" controls on both tours (same helpers as finishing)
- *   - the Settings "Replay Tutorial" action (PATCH { completed: false })
+ *   - the "Skip" controls on both flows (same paths as finishing)
+ *   - the Settings "Replay Setup Guide" action (PATCH { completed: false })
  *
  * Auth: requires a session (401 otherwise). Idempotent: it writes a single
  * boolean on the User row, so repeated calls are safe — skipping or finishing

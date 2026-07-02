@@ -1,0 +1,278 @@
+"use client";
+
+/**
+ * Step 6 — Tour the essentials: a 4-panel animated stepper covering ONLY the
+ * mandatory pages (campaign page, post planner, Google Drive, finances).
+ *
+ * The Drive panel is live, not just informational: it opens the existing
+ * /api/oauth/google-drive flow for this campaign, and absorbs the planner's
+ * new-user Drive gate messaging ("link your Google Drive to unlock the post
+ * planner") — linking here satisfies that gate. Ends with a "Go to your
+ * campaign" CTA.
+ */
+
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import {
+  Sparkles,
+  Folders,
+  CalendarDays,
+  HardDrive,
+  DollarSign,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  type LucideIcon,
+} from "lucide-react";
+import { cn } from "@/lib/utils";
+import { GlassCard } from "@/components/ui/GlassCard";
+import { Button } from "@/components/ui/Button";
+import { Spinner } from "@/components/ui/Spinner";
+import { openOAuthPopup } from "@/lib/oauth-popup";
+import {
+  stepListVariants,
+  stepItemVariants,
+  StepHeading,
+} from "@/components/onboarding/WizardChrome";
+import type { WizardCampaign } from "@/components/onboarding/wizard-core";
+
+interface TourPanel {
+  readonly icon: LucideIcon;
+  readonly title: string;
+  readonly body: string;
+}
+
+const PANELS: readonly TourPanel[] = [
+  {
+    icon: Folders,
+    title: "Your campaign page",
+    body: "Home base for this campaign: connected accounts, scheduled posts, views, and your pay structure all live here. Everything you just set up can be fine-tuned on this page.",
+  },
+  {
+    icon: CalendarDays,
+    title: "The post planner",
+    body: "Your daily posting schedule. The planner builds a slot for each video in your daily limit — attach a video, pick a time, and Ripple posts it to your connected accounts automatically.",
+  },
+  {
+    icon: HardDrive,
+    title: "Google Drive",
+    body: "Link your Google Drive to unlock the post planner: drop videos into a Drive folder and Ripple schedules and posts them for you — hands-free.",
+  },
+  {
+    icon: DollarSign,
+    title: "Finances",
+    body: "Tracks what you've earned: base pay per posted video plus any view bonuses as your videos cross their milestones. Check in here to see your running total per campaign.",
+  },
+];
+
+const DRIVE_PANEL_INDEX = 2;
+const DRIVE_POLL_INTERVAL_MS = 2_000;
+const DRIVE_POLL_MAX_ATTEMPTS = 15;
+
+interface DriveStatus {
+  readonly canConnect: boolean;
+  readonly linked: boolean;
+}
+
+export interface StepTourProps {
+  readonly campaign: WizardCampaign;
+  readonly onFinish: () => void;
+  readonly finishing: boolean;
+  readonly onBack: () => void;
+}
+
+export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProps) {
+  const [panel, setPanel] = useState(0);
+  const [drive, setDrive] = useState<DriveStatus | null>(null);
+  const [driveConnecting, setDriveConnecting] = useState(false);
+  const [driveError, setDriveError] = useState<string | null>(null);
+  const drivePendingRef = useRef(false);
+
+  const fetchDrive = useCallback(async (): Promise<DriveStatus | null> => {
+    try {
+      const res = await fetch("/api/user/plan?drive=1");
+      if (!res.ok) return null;
+      const data = (await res.json()) as {
+        isPro?: boolean;
+        trial?: { isTrialing?: boolean };
+        driveLinked?: boolean;
+      };
+      const status: DriveStatus = {
+        canConnect: Boolean(data.isPro || data.trial?.isTrialing),
+        linked: data.driveLinked === true,
+      };
+      setDrive(status);
+      return status;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchDrive();
+  }, [fetchDrive]);
+
+  // After the Drive OAuth popup signals completion, poll until the
+  // user-level driveLinked flag flips (same signal the planner gate reads).
+  const pollDrive = useCallback(async () => {
+    for (let i = 0; i < DRIVE_POLL_MAX_ATTEMPTS; i++) {
+      const status = await fetchDrive();
+      if (status?.linked) break;
+      await new Promise((r) => setTimeout(r, DRIVE_POLL_INTERVAL_MS));
+    }
+    setDriveConnecting(false);
+  }, [fetchDrive]);
+
+  useEffect(() => {
+    const onSignal = (errorReason?: string | null) => {
+      if (!drivePendingRef.current) return;
+      drivePendingRef.current = false;
+      if (errorReason) {
+        setDriveConnecting(false);
+        setDriveError(
+          "Drive didn't link — you can connect it anytime from the Post Planner.",
+        );
+        return;
+      }
+      void pollDrive();
+    };
+    const messageHandler = (e: MessageEvent) => {
+      if (e.origin !== window.location.origin) return;
+      const d = e.data as { type?: string; platform?: string; errorReason?: string | null };
+      if (d?.type === "oauth_complete" && d.platform === "google-drive") {
+        onSignal(d.errorReason ?? null);
+      }
+    };
+    const focusHandler = () => onSignal(null);
+    window.addEventListener("message", messageHandler);
+    window.addEventListener("focus", focusHandler);
+    return () => {
+      window.removeEventListener("message", messageHandler);
+      window.removeEventListener("focus", focusHandler);
+    };
+  }, [pollDrive]);
+
+  const handleConnectDrive = () => {
+    drivePendingRef.current = true;
+    setDriveError(null);
+    setDriveConnecting(true);
+    openOAuthPopup(`/api/oauth/google-drive?campaignId=${campaign.id}`);
+  };
+
+  const active = PANELS[panel];
+  const isLast = panel === PANELS.length - 1;
+  const Icon = active.icon;
+
+  return (
+    <motion.div variants={stepListVariants} initial="hidden" animate="show">
+      <StepHeading
+        icon={Sparkles}
+        kicker="Step 6"
+        title="Tour the essentials"
+        sub="Four places you'll use every day — that's the whole tour."
+      />
+
+      {/* Panel rail */}
+      <motion.div variants={stepItemVariants} className="flex items-center gap-2 mb-4">
+        {PANELS.map((p, i) => (
+          <button
+            key={p.title}
+            type="button"
+            aria-label={p.title}
+            onClick={() => setPanel(i)}
+            className={cn(
+              "h-2 rounded-full transition-all duration-300",
+              i === panel ? "w-8 bg-blue-500" : "w-2 bg-black/15 dark:bg-white/20 hover:bg-black/25 dark:hover:bg-white/30",
+            )}
+          />
+        ))}
+        <span className="ml-2 text-xs text-themed-dim">
+          {panel + 1} of {PANELS.length}
+        </span>
+      </motion.div>
+
+      <motion.div variants={stepItemVariants}>
+        <GlassCard className="p-0 overflow-hidden">
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={panel}
+              initial={{ opacity: 0, x: 24 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: -24 }}
+              transition={{ duration: 0.25, ease: "easeOut" }}
+              className="p-6 sm:p-8 min-h-[16rem] flex flex-col"
+            >
+              <div className="flex items-center gap-3 mb-3">
+                <div className="p-2.5 rounded-xl bg-blue-500/10 border border-themed text-blue-500 dark:text-blue-400">
+                  <Icon className="h-5 w-5" />
+                </div>
+                <h3 className="text-lg font-semibold text-themed">{active.title}</h3>
+              </div>
+              <p className="text-sm text-themed-muted leading-relaxed max-w-xl">{active.body}</p>
+
+              {/* Drive panel: real connect action */}
+              {panel === DRIVE_PANEL_INDEX && (
+                <div className="mt-5">
+                  {drive?.linked ? (
+                    <span className="inline-flex items-center gap-2 text-sm text-emerald-500 dark:text-emerald-400 font-medium">
+                      <CheckCircle2 className="h-4 w-4" /> Google Drive linked — the planner is unlocked.
+                    </span>
+                  ) : driveConnecting ? (
+                    <span className="inline-flex items-center gap-2 text-sm text-themed-muted">
+                      <Spinner size="sm" /> Waiting for Google… finish in the popup window.
+                    </span>
+                  ) : drive !== null && !drive.canConnect ? (
+                    <p className="text-sm text-themed-dim">
+                      Drive auto-post is a Pro feature — you can link it later from
+                      the Post Planner.
+                    </p>
+                  ) : (
+                    <Button type="button" variant="primary" size="sm" onClick={handleConnectDrive}>
+                      <HardDrive className="h-4 w-4 mr-2" /> Connect Google Drive
+                    </Button>
+                  )}
+                  {driveError && (
+                    <p className="mt-2 text-sm text-amber-500" role="alert">{driveError}</p>
+                  )}
+                </div>
+              )}
+            </motion.div>
+          </AnimatePresence>
+        </GlassCard>
+      </motion.div>
+
+      {/* Navigation */}
+      <motion.div variants={stepItemVariants} className="mt-8 flex items-center gap-3">
+        <Button
+          variant="ghost"
+          size="md"
+          onClick={() => (panel === 0 ? onBack() : setPanel((p) => p - 1))}
+          disabled={finishing}
+        >
+          <ChevronLeft className="mr-1 h-4 w-4" /> Back
+        </Button>
+        {isLast ? (
+          <Button
+            variant="primary"
+            size="md"
+            onClick={onFinish}
+            isLoading={finishing}
+            className="min-w-[12rem]"
+          >
+            Go to your campaign
+            {!finishing && <ChevronRight className="ml-1 h-4 w-4" />}
+          </Button>
+        ) : (
+          <Button
+            variant="primary"
+            size="md"
+            onClick={() => setPanel((p) => p + 1)}
+            className="min-w-[10rem]"
+          >
+            Next <ChevronRight className="ml-1 h-4 w-4" />
+          </Button>
+        )}
+      </motion.div>
+    </motion.div>
+  );
+}

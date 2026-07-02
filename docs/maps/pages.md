@@ -15,7 +15,7 @@ app/finances/video/[campaignId]/[videoId]/page.tsx → GlassCard, Spinner
 app/accounts/page.tsx → GlassCard, Button, Spinner, Badge, BatchLinkCookiesModal
 app/settings/page.tsx → GlassCard, Button, Input, Badge, Spinner
 app/admin/page.tsx → GlassCard, Spinner, AdminFeedbackTab
-app/onboarding/page.tsx → GlassCard, Button, Spinner
+app/onboarding/page.tsx → components/onboarding/* (wizard: WizardChrome, StepCampaign, StepHashtags, StepDailyLimit, StepPay, StepAccounts, StepTour), Spinner
 app/login/page.tsx → GlassCard, Button, Input
 app/register/page.tsx → GlassCard, Button, Input
 app/forgot-password/page.tsx → GlassCard, Button, Input

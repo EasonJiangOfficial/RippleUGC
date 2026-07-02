@@ -1,6 +1,12 @@
 /**
  * POST /api/tutorial/cleanup — Remove all tutorial demo data for the current user.
  *
+ * LEGACY JANITOR. The old simulated demo tour (its seed/fake-post routes are
+ * gone — replaced by the real first-campaign wizard at /onboarding) left
+ * seeded "[Tutorial] " rows on accounts that were mid-demo when it was
+ * removed. The wizard fires this route on finish to purge them; it is a
+ * no-op for everyone else.
+ *
  * Finds all records with the "[Tutorial] " prefix and deletes them.
  * The user's real campaign is preserved — only fake accounts, videos, posts,
  * and platform posts are removed.

@@ -45,7 +45,8 @@ UserAvatar → settings page → /api/user/avatar → S3
 /api/brand/messaging → MessagingIntegrations on /brand/approval (OWNER GET/PATCH, MANAGER GET only, DELETE /[platform] OWNER)
 /api/brand/team (+ /[id]) → brand/team page (staff list/invite/role/remove; invite auto-provisions coaching accounts via lib/team/provision.ts → lib/email/team-credentials.ts)
 /api/community/team (+ /[id]) → community/team page (CommunityLeadersCard — community-flavored staff surface, same provisioning core)
-/api/user/onboarding-complete → onboarding + onboarding/brand (skip "Skip for now" AND normal finish, via lib/tutorial-state + lib/brand-tutorial-state), settings (Replay Tutorial PATCH {completed:false}); post-tour home picked by lib/onboarding/home.ts (creator → /dashboard, brand org → /brand/dashboard, community org → /community/dashboard); per-step popover skip injected by lib/onboarding/popover-skip.ts
+/api/user/onboarding-complete → onboarding (creator first-campaign wizard: skip AND finish; finish also fires the legacy /api/tutorial/cleanup janitor) + onboarding/brand (via lib/brand-tutorial-state), settings (Replay Setup Guide PATCH {completed:false}); post-flow home picked by lib/onboarding/home.ts (creator → /dashboard, brand org → /brand/dashboard, community org → /community/dashboard); brand-tour per-step popover skip injected by lib/onboarding/popover-skip.ts
+/onboarding (creator wizard) → components/onboarding/* (WizardChrome + StepCampaign/StepHashtags/StepDailyLimit/StepPay/StepAccounts/StepTour + wizard-core); writes REAL data via POST /api/campaigns, PATCH /api/campaigns/[id] (defaultHashtags, dailyVideos, paymentPerVideo, viewBonuses), /api/oauth/{instagram,tiktok}?campaignId + /api/accounts/sync-from-pfm, /api/oauth/google-drive?campaignId (+ /api/user/plan?drive=1 driveLinked); resume = existing own campaign (skip step 1) + localStorage step marker
 
 ## Auto Feedback routing
 
