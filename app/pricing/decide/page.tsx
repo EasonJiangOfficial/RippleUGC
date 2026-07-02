@@ -138,7 +138,7 @@ export default function PricingDecidePage() {
     },
     {
       key: "pro" as const,
-      label: "Creator Pro",
+      label: "Pro",
       price: PRICING.pro,
       accent: "text-blue-500",
       accentBorder: "border-blue-500/30",
@@ -152,7 +152,7 @@ export default function PricingDecidePage() {
     },
     {
       key: "max" as const,
-      label: "Ripple Max",
+      label: "Max",
       price: PRICING.max,
       accent: "text-blue-500",
       accentBorder: "border-blue-500/50",
@@ -179,7 +179,7 @@ export default function PricingDecidePage() {
 
   return (
     <div className="min-h-screen w-full flex flex-col items-center px-4 py-14">
-      <div className="w-full max-w-5xl">
+      <div className="w-full max-w-6xl">
 
         {/* ── Hero header ────────────────────────────────────────── */}
         <motion.div
@@ -238,8 +238,8 @@ export default function PricingDecidePage() {
           </span>
         </div>
 
-        {/* ── Three tier cards ────────────────────────────────────── */}
-        <div className="grid gap-4 md:grid-cols-3 mb-12 items-start">
+        {/* ── Tier cards (Free / Pro / Max / Ultra) ──────────────────── */}
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4 mb-12 items-start">
           {cards.map((c, i) => {
             const Icon = c.icon;
             return (
@@ -263,7 +263,7 @@ export default function PricingDecidePage() {
                 {/* Card — mirrors the landing pricing card */}
                 <div
                   className={[
-                    "surface-card rounded-3xl flex flex-col h-full p-8",
+                    "surface-card rounded-3xl flex flex-col h-full p-8 lg:p-6 xl:p-8",
                     c.highlighted
                       ? "border-2 border-blue-500/60"
                       : `border ${c.accentBorder}`,
@@ -284,14 +284,14 @@ export default function PricingDecidePage() {
                   {/* Price — sans */}
                   <div className="flex items-baseline">
                     {c.key !== "free" && (
-                      <s className="text-2xl font-bold text-themed-dim line-through decoration-themed-dim/60 mr-2">
+                      <s className="text-2xl lg:text-xl font-bold text-themed-dim line-through decoration-themed-dim/60 mr-2">
                         $
                         {interval === "yearly"
                           ? ANCHOR_PRICING[c.key].yearlyMonthly
                           : ANCHOR_PRICING[c.key].monthly}
                       </s>
                     )}
-                    <span className="text-6xl font-extrabold text-themed leading-none tracking-tight">
+                    <span className="text-6xl lg:text-5xl xl:text-6xl font-extrabold text-themed leading-none tracking-tight">
                       $
                       {c.price
                         ? interval === "yearly"
@@ -371,43 +371,48 @@ export default function PricingDecidePage() {
               </motion.div>
             );
           })}
-        </div>
 
-        {/* Ultra — managed / done-for-you tier (by application, no checkout) */}
-        <motion.div
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.4, ease: "easeOut", delay: 0.15 }}
-          className="mt-4"
-        >
-          <div className="surface-card rounded-3xl p-6 md:p-8 flex flex-col md:flex-row md:items-center gap-5 md:gap-8 border border-[var(--color-primary)]/30">
-            <div className="flex-1">
-              <div className="mb-3 inline-flex items-center gap-1.5 rounded-full bg-[var(--color-primary)] px-3 py-1 text-xs font-bold text-white">
-                <Crown className="h-3 w-3" />
-                MANAGED · BY APPLICATION
-              </div>
-              <h3 className="text-2xl font-bold text-themed">Ripple Ultra</h3>
-              <p className="mt-1 max-w-2xl text-sm text-themed-muted">
-                Everything in Max, done for you — daily scripts from your niche,
-                human account warm-ups, pro editing, and auto-posting on your
-                schedule. You just film.
-              </p>
+          {/* Ripple Ultra — managed / done-for-you (by application, no checkout) */}
+          <motion.div
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.4, ease: "easeOut", delay: 0.2 }}
+            className="surface-card rounded-3xl p-6 flex flex-col border border-[var(--color-primary)]/40"
+          >
+            <div className="mb-3 inline-flex w-fit items-center gap-1.5 rounded-full bg-[var(--color-primary)] px-3 py-1 text-xs font-bold text-white">
+              <Crown className="h-3 w-3" />
+              MANAGED
             </div>
-            <div className="flex shrink-0 flex-col items-start gap-2 md:items-end">
-              <span className="text-sm font-semibold text-themed">By application</span>
-              <button
-                type="button"
-                onClick={() => {
-                  window.location.href =
-                    process.env.NEXT_PUBLIC_CALENDLY_URL ?? "mailto:support@rippleugc.com";
-                }}
-                className="rounded-xl bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-white transition-opacity hover:opacity-90"
-              >
-                Apply for Ultra
-              </button>
-            </div>
-          </div>
-        </motion.div>
+            <h3 className="text-xl font-bold text-themed">Ultra</h3>
+            <p className="mt-1 text-sm text-themed-muted">Done for you — we run your content engine</p>
+            <div className="mt-4 text-3xl font-extrabold text-themed">By application</div>
+            <p className="mt-1 text-xs text-themed-dim">Managed service · limited spots</p>
+            <ul className="mt-6 flex flex-col gap-2.5 text-sm text-themed-muted">
+              {[
+                "Everything in Max",
+                "Auto warm-up",
+                "Auto editing",
+                "Auto scripting",
+                "Dedicated VA + done-for-you posting",
+              ].map((f) => (
+                <li key={f} className="flex items-center gap-2">
+                  <Check className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />
+                  {f}
+                </li>
+              ))}
+            </ul>
+            <button
+              type="button"
+              onClick={() => {
+                window.location.href =
+                  process.env.NEXT_PUBLIC_CALENDLY_URL ?? "mailto:support@rippleugc.com?subject=Apply%20for%20Ultra";
+              }}
+              className="mt-6 rounded-xl bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-white transition-opacity hover:opacity-90"
+            >
+              Apply for Ultra
+            </button>
+          </motion.div>
+        </div>
 
         {/* ── Feature comparison table ────────────────────────────── */}
         <motion.div
