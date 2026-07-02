@@ -35,12 +35,6 @@ import {
   Legend,
 } from "recharts";
 import { format, isSameDay, subDays } from "date-fns";
-import {
-  isTutorialActive,
-  setTutorialCampaignId,
-  advancePhase,
-  getCurrentPhase,
-} from "@/lib/tutorial-state";
 import { useToast } from "@/lib/toast-context";
 import { categorizeCampaigns } from "@/lib/campaign-categories";
 
@@ -505,28 +499,6 @@ export default function CampaignsPage() {
       // reset
       setName(""); setColor(CAMPAIGN_COLORS[0]);
       setShowCreate(false);
-
-      // If in tutorial mode, seed demo data into this campaign and advance
-      if (isTutorialActive() && getCurrentPhase() === "campaigns") {
-        setTutorialCampaignId(data.id);
-        // Seed fake accounts, videos, posts into the new campaign
-        fetch("/api/tutorial/seed", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ campaignId: data.id }),
-        })
-          .then((r) => r.json())
-          .then(() => {
-            // Advance to campaign-detail phase and navigate
-            advancePhase();
-            router.push(`/campaigns/${data.id}`);
-          })
-          .catch(() => {
-            // Still navigate even if seed fails
-            advancePhase();
-            router.push(`/campaigns/${data.id}`);
-          });
-      }
     } catch (err: any) {
       setCreateError(err.message);
       toast.error(err.message || "Failed to create campaign");

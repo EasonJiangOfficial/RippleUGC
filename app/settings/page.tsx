@@ -30,7 +30,6 @@ import {
   Bell,
 } from "lucide-react";
 import { format } from "date-fns";
-import { resetTutorial } from "@/lib/tutorial-state";
 
 interface UserProfile {
   id: string;
@@ -777,28 +776,28 @@ export default function SettingsPage() {
           page. */}
       {profile?.role !== "BRAND" && <ConnectPayoutsCard />}
 
-      {/* ── Tutorial ────────────────────────────────────────── */}
+      {/* ── Setup guide ─────────────────────────────────────── */}
       <GlassCard data-tutorial="replay-tutorial">
         <div className="flex items-center gap-3 mb-6">
           <div className="p-2.5 rounded-xl bg-blue-500/10 border border-themed text-blue-500 dark:text-blue-400">
             <RotateCcw className="h-5 w-5" />
           </div>
-          <h2 className="text-lg font-semibold text-themed">Tutorial</h2>
+          <h2 className="text-lg font-semibold text-themed">Setup Guide</h2>
         </div>
         <div className="flex items-center justify-between">
           <div>
-            <p className="text-sm font-medium text-themed">Replay Tutorial</p>
+            <p className="text-sm font-medium text-themed">Replay Setup Guide</p>
             <p className="text-xs text-themed-muted mt-0.5">
-              Walk through the guided tour of all features again.
+              Walk through the guided campaign setup again.
             </p>
           </div>
           <Button
             variant="secondary"
             size="sm"
-            onClick={() => {
-              resetTutorial();
-              // Mark onboarding as incomplete so the demo runs again
-              fetch("/api/user/onboarding-complete", {
+            onClick={async () => {
+              // Re-arm the flag BEFORE routing — the wizard bounces
+              // already-onboarded visitors home, so this must land first.
+              await fetch("/api/user/onboarding-complete", {
                 method: "PATCH",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ completed: false }),
