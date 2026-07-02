@@ -19,11 +19,13 @@ import {
   selfHealingThumbUrl,
   type SelfHealingThumbSource,
 } from "@/lib/inspiration/thumbnail-proxy";
+import type { ReferenceVideoType } from "@/lib/planner/reference-video";
 import { SectionHeader } from "./SectionHeader";
 import { EmptyState } from "./EmptyState";
 import { SkeletonGrid } from "./SkeletonGrid";
 import { ErrorRetry } from "./ErrorRetry";
 import { CopyLinkButton } from "./CopyLinkButton";
+import { AddToPlannerSlideout } from "./AddToPlannerSlideout";
 import { formatCompact } from "./format";
 
 const PAGE_SIZE = 10;
@@ -34,10 +36,15 @@ const PAGE_SIZE = 10;
  * PublicCreatorVideos (getTrendingFeed); the thumbnail route resolves the id
  * against the model named by `type`, so a padded row MUST be resolved as
  * PUBLIC_CREATOR_VIDEO or it 404s into a blank tile. Exported for direct test.
+ *
+ * The return type is the INTERSECTION of the thumbnail-source union and the
+ * reference-video enum: the two values this mapper produces are members of
+ * both, so the one mapping doubles as the `type` for the reference-video
+ * PATCH + transcript hook (AddToPlannerSlideout) without a cast.
  */
 export function trendingThumbType(
   source: "TREND_VIDEO" | "PUBLIC_CREATOR",
-): SelfHealingThumbSource {
+): SelfHealingThumbSource & ReferenceVideoType {
   return source === "PUBLIC_CREATOR" ? "PUBLIC_CREATOR_VIDEO" : "TREND_VIDEO";
 }
 
@@ -53,7 +60,7 @@ const RECENCY_DAYS: Record<RecencyRange, number | null> = {
   all: null,
 };
 
-interface TrendingItem {
+export interface TrendingItem {
   id: string;
   platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
   creatorHandle: string;
@@ -105,6 +112,9 @@ export function TrendingNowSection({
   // Time-range filter — defaults to "weekly". "all" omits recencyDays so the
   // server applies its default lookback window.
   const [recencyRange, setRecencyRange] = useState<RecencyRange>("weekly");
+  // Tile click → the add-to-planner slide-out (preview / transcribe / create
+  // a draft post with this video as the reference). Null = closed.
+  const [activeItem, setActiveItem] = useState<TrendingItem | null>(null);
   const pageCount = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
   const visibleItems = useMemo(
     () => items.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
@@ -228,6 +238,7 @@ export function TrendingNowSection({
                 key={item.id}
                 item={item}
                 rank={(page - 1) * PAGE_SIZE + i + 1}
+                onSelect={setActiveItem}
               />
             ))}
           </div>
@@ -258,6 +269,14 @@ export function TrendingNowSection({
           )}
         </>
       )}
+
+      {/* Tile click → preview / transcribe / add-to-planner slide-out.
+          Portalled to document.body by SlideoutPanel, so placement here is
+          purely logical. */}
+      <AddToPlannerSlideout
+        item={activeItem}
+        onClose={() => setActiveItem(null)}
+      />
     </section>
   );
 }
@@ -271,9 +290,12 @@ function formatVelocity(v: number): string {
 function TrendingVideoCard({
   item,
   rank,
+  onSelect,
 }: {
   item: TrendingItem;
   rank: number;
+  /** Tile click → open the add-to-planner slide-out for this video. */
+  onSelect: (item: TrendingItem) => void;
 }) {
   const [broken, setBroken] = useState(false);
   // Signed IG/TikTok CDN URLs expire — route through the SELF-HEALING
@@ -288,8 +310,9 @@ function TrendingVideoCard({
   );
   return (
     <GlassCard className="group relative flex flex-col overflow-hidden !p-0">
-      {/* Copy-link sits OUTSIDE the anchor (a <button> can't nest in an <a>),
-          absolutely positioned over the thumbnail. Reveals on card hover/focus. */}
+      {/* Copy-link sits OUTSIDE the tile button (a <button> can't nest inside
+          another <button>), absolutely positioned over the thumbnail. Reveals
+          on card hover/focus. */}
       <div className="absolute right-1.5 top-1.5 z-10">
         <CopyLinkButton
           postUrl={item.postUrl}
@@ -297,12 +320,14 @@ function TrendingVideoCard({
           className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white opacity-0 pointer-events-none backdrop-blur-sm transition-opacity hover:bg-black/80 focus-visible:opacity-100 focus-visible:pointer-events-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 group-hover:opacity-100 group-hover:pointer-events-auto"
         />
       </div>
-      <a
-        href={item.postUrl}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="relative block aspect-[9/16] surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
-        aria-label={`Open ${item.hook ?? item.caption ?? "trending video"} by @${item.creatorHandle}`}
+      {/* The tile opens the in-app add-to-planner slide-out (preview /
+          transcribe / draft). Opening the original post moved to the
+          slide-out's "Watch on <platform>" link + the copy-link overlay. */}
+      <button
+        type="button"
+        onClick={() => onSelect(item)}
+        className="relative block w-full aspect-[9/16] surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+        aria-label={`Preview ${item.hook ?? item.caption ?? "trending video"} by @${item.creatorHandle}`}
       >
         {proxied && !broken ? (
           // eslint-disable-next-line @next/next/no-img-element
@@ -349,7 +374,7 @@ function TrendingVideoCard({
             {formatVelocity(item.velocity)}
           </span>
         </div>
-      </a>
+      </button>
 
       <div className="flex flex-col gap-1.5 p-2.5">
         <p className="truncate text-xs font-medium text-themed">
