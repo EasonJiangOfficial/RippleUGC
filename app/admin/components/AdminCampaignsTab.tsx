@@ -201,7 +201,16 @@ export default function AdminCampaignsTab() {
         if (!res.ok) throw new Error();
         const d = (await res.json()) as MasterDetail;
         if (openSeq.current !== seq) return; // switched cards mid-flight
-        const src = d.groupPay?.pay ?? d.master;
+        // Prefer the MASTER's own saved pay so edits persist on reopen (owner
+        // bug 2026-07-02: it was showing the creators' consensus and hiding a
+        // just-saved value). Fall back to the group consensus ONLY when the
+        // master is still blank — that's the "most popular pay as the default
+        // on first create" behavior the owner wants.
+        const masterHasPay =
+          d.master.paymentPerVideo != null ||
+          d.master.cpmRate != null ||
+          (d.master.viewBonuses != null && d.master.viewBonuses.length > 0);
+        const src = masterHasPay ? d.master : (d.groupPay?.pay ?? d.master);
         const str = (v: number | null) => (v == null ? "" : String(v));
         const bonuses = src.viewBonuses ?? [];
         const filled = {

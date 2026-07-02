@@ -58,14 +58,28 @@ export async function GET() {
   const joinedMasterIds = new Set(
     mine.map((c) => c.masterCampaignId).filter(Boolean) as string[],
   );
-  const myNames = new Set(mine.map((c) => c.name));
+  // Only hide a master whose same name is ALREADY grouped under some master.
+  // An UNLINKED same-name campaign must still surface the open master so
+  // joining can LINK it (join-campaign relinks a same-name active row) — the
+  // common case, since a group is built FROM existing same-name campaigns.
+  // (Was: any same-name campaign hid the master, so a creator who made their
+  // own "Lift Off" never saw it in browse-to-join. Owner report 2026-07-02.)
+  const linkedNames = new Set(
+    mine.filter((c) => c.masterCampaignId).map((c) => c.name),
+  );
 
   const campaigns = openMasters
     // Branded masters live on the brand org; standalone masters carry isMaster.
     .filter((m) => m.isMaster || (m.brandId !== null && m.userId === m.brandId))
-    // Skip ones the creator already holds (exact link or same-name active row
-    // — joining again would just relink, confusing UX).
-    .filter((m) => !joinedMasterIds.has(m.id) && !myNames.has(m.name))
+    // Skip masters the creator already holds (exact link), already grouped a
+    // same-name campaign into, or OWNS themselves (admins own standalone
+    // masters — joining your own master would relink it to itself).
+    .filter(
+      (m) =>
+        m.userId !== userId &&
+        !joinedMasterIds.has(m.id) &&
+        !linkedNames.has(m.name),
+    )
     .map((m) => ({
       id: m.id,
       name: m.name,
