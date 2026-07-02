@@ -2938,23 +2938,16 @@ export default function LandingPage() {
             </div>
             <ul className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2.5 text-sm text-gray-700">
               {[
-                { label: "Everything in Max", exclusive: false },
-                { label: "Auto warm-up", exclusive: true },
-                { label: "Auto editing", exclusive: true },
-                { label: "Auto scripting", exclusive: true },
-                { label: "Dedicated VA + done-for-you posting", exclusive: false },
-                { label: "Daily scripts from your niche", exclusive: false },
+                "Everything in Max",
+                "Auto warm-up",
+                "Auto editing",
+                "Auto scripting",
+                "Dedicated VA + done-for-you posting",
+                "Daily scripts from your niche",
               ].map((item) => (
-                <li key={item.label} className="flex items-start gap-2.5">
+                <li key={item} className="flex items-start gap-2.5">
                   <Check className="w-4 h-4 text-indigo-500 shrink-0 mt-0.5" />
-                  <span className="flex flex-col items-start gap-1">
-                    <span>{item.label}</span>
-                    {item.exclusive && (
-                      <span className="w-fit rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold tracking-wide text-indigo-700 whitespace-nowrap">
-                        ULTRA ONLY
-                      </span>
-                    )}
-                  </span>
+                  <span>{item}</span>
                 </li>
               ))}
             </ul>

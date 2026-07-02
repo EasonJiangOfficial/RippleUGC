@@ -406,23 +406,16 @@ export default function PricingDecidePage() {
           </div>
           <ul className="grid flex-1 grid-cols-1 gap-x-8 gap-y-2.5 text-sm text-themed-muted sm:grid-cols-2">
             {[
-              { label: "Everything in Max", exclusive: false },
-              { label: "Auto warm-up", exclusive: true },
-              { label: "Auto editing", exclusive: true },
-              { label: "Auto scripting", exclusive: true },
-              { label: "Dedicated VA + done-for-you posting", exclusive: false },
-              { label: "Daily scripts from your niche", exclusive: false },
+              "Everything in Max",
+              "Auto warm-up",
+              "Auto editing",
+              "Auto scripting",
+              "Dedicated VA + done-for-you posting",
+              "Daily scripts from your niche",
             ].map((f) => (
-              <li key={f.label} className="flex items-start gap-2">
+              <li key={f} className="flex items-start gap-2">
                 <Check className="h-4 w-4 shrink-0 text-[var(--color-primary)] mt-0.5" />
-                <span className="flex flex-col items-start gap-1">
-                  <span>{f.label}</span>
-                  {f.exclusive && (
-                    <span className="w-fit whitespace-nowrap rounded-full bg-[var(--color-primary)]/15 px-2 py-0.5 text-[10px] font-bold tracking-wide text-[var(--color-primary)]">
-                      ULTRA ONLY
-                    </span>
-                  )}
-                </span>
+                <span>{f}</span>
               </li>
             ))}
           </ul>
