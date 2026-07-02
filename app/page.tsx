@@ -833,9 +833,8 @@ function ParallaxLayer({ children, speed = 0.05, className = "" }: { children: R
 const TIMELINE_STEPS = [
   { step: "Finding Inspiration", icon: Sparkles, automated: true },
   { step: "Filming", icon: Play, automated: false },
-  { step: "Editing", icon: LayoutGrid, automated: false },
-  // (hidden: auto-warmup feature disabled in UI)
-  // { step: "Warming Up Account", icon: Zap, automated: true },
+  { step: "Editing", icon: LayoutGrid, automated: true, note: "On the Ultra plan" },
+  { step: "Warming Up Account", icon: Zap, automated: true, note: "On the Ultra plan" },
   { step: "Posting", icon: CloudUpload, automated: true, note: "Doesn't affect views" },
   { step: "Tracking Payment", icon: DollarSign, automated: true },
 ];
@@ -921,7 +920,7 @@ function ScrollTimeline() {
         }}
       />
 
-      <div className="grid grid-cols-5 gap-0 relative z-10">
+      <div className="grid grid-cols-6 gap-0 relative z-10">
         {TIMELINE_STEPS.map((item, i) => {
           const Icon = item.icon;
           return (
@@ -1644,7 +1643,7 @@ export default function LandingPage() {
             {/* Stats row */}
             <div className="grid grid-cols-3 gap-2">
               <div className="bg-white rounded-xl border border-gray-200 px-2 py-3 text-center shadow-sm">
-                <p className="text-lg font-bold text-gray-900"><AnimatedCounter value={5} /> of 7</p>
+                <p className="text-lg font-bold text-gray-900"><AnimatedCounter value={5} /> of 6</p>
                 <p className="text-[9px] text-gray-500">automated</p>
               </div>
               <div className="bg-white rounded-xl border border-gray-200 px-2 py-3 text-center shadow-sm">
@@ -1669,9 +1668,8 @@ export default function LandingPage() {
                 {[
                   { step: "Finding Inspiration", icon: Sparkles, automated: true },
                   { step: "Filming", icon: Play, automated: false },
-                  { step: "Editing", icon: LayoutGrid, automated: false },
-                  // (hidden: auto-warmup feature disabled in UI)
-                  // { step: "Warming Up Account", icon: Zap, automated: true },
+                  { step: "Editing", icon: LayoutGrid, automated: true, note: "On the Ultra plan" },
+                  { step: "Warming Up Account", icon: Zap, automated: true, note: "On the Ultra plan" },
                   { step: "Posting", icon: CloudUpload, automated: true, note: "Doesn't affect views" },
                   { step: "Tracking Payment", icon: DollarSign, automated: true },
                 ].map((item) => {
@@ -1708,7 +1706,7 @@ export default function LandingPage() {
           <motion.div variants={fadeUp} className="hidden md:block mt-14">
             <div className="flex items-center justify-center gap-3">
               <div className="bg-white rounded-2xl border border-gray-200 px-6 py-5 text-center shadow-sm hover:shadow-lg hover:-translate-y-2 transition-all duration-300 conic-border">
-                <p className="text-4xl font-bold text-gray-900"><AnimatedCounter value={5} /> of 7</p>
+                <p className="text-4xl font-bold text-gray-900"><AnimatedCounter value={5} /> of 6</p>
                 <p className="text-sm text-gray-500 mt-1">steps automated</p>
               </div>
               <div className="bg-white rounded-2xl border border-gray-200 px-6 py-5 text-center shadow-sm hover:shadow-lg hover:-translate-y-2 transition-all duration-300 conic-border">
