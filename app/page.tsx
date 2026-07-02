@@ -13,6 +13,7 @@ const Brain3D = dynamic(() => import("@/components/sapient/Brain3D"), {
 });
 import { useEffect, useState, useRef, useCallback } from "react";
 import { useTheme } from "@/lib/theme-context";
+import { UltraApplyButton } from "@/components/pricing/UltraApplyButton";
 import { CompetitorComparisonTable } from "@/components/CompetitorComparisonTable";
 import { InteractiveDemo } from "@/components/landing/InteractiveDemo";
 import { motion, AnimatePresence, useMotionValue, useSpring } from "framer-motion";
@@ -2975,15 +2976,10 @@ export default function LandingPage() {
               ))}
             </ul>
             <div className="shrink-0 flex flex-col items-stretch lg:items-center">
-              <a
-                href={process.env.NEXT_PUBLIC_CALENDLY_URL ?? "mailto:support@rippleugc.com?subject=Apply%20for%20Ultra"}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-center py-3 px-6 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity shadow-lg shadow-indigo-500/30"
-                style={{ backgroundColor: "#4f46e5" }}
-              >
-                Apply for Ultra
-              </a>
+              <UltraApplyButton
+                label="Apply for Ultra"
+                className="text-center py-3 px-6 rounded-xl text-sm font-semibold text-white bg-[#4f46e5] hover:opacity-90 transition-opacity shadow-lg shadow-indigo-500/30"
+              />
               <p className="text-xs text-gray-400 mt-2 text-center">By application. We&apos;ll reach out.</p>
             </div>
           </motion.div>

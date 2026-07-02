@@ -8,6 +8,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { Toggle } from "@/components/ui/Toggle";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
 import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
+import { UltraApplyButton } from "@/components/pricing/UltraApplyButton";
 import { PRICING, UGC_VIDEO_RATE, vidsForPrice } from "@/lib/pricing-display";
 import { Check, X, Crown, Rocket, Timer } from "lucide-react";
 
@@ -419,16 +420,10 @@ export default function PricingDecidePage() {
               </li>
             ))}
           </ul>
-          <button
-            type="button"
-            onClick={() => {
-              window.location.href =
-                process.env.NEXT_PUBLIC_CALENDLY_URL ?? "mailto:support@rippleugc.com?subject=Apply%20for%20Ultra";
-            }}
+          <UltraApplyButton
+            label="Apply for Ultra"
             className="shrink-0 rounded-xl bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-white transition-opacity hover:opacity-90"
-          >
-            Apply for Ultra
-          </button>
+          />
         </motion.div>
 
         {/* ── Feature comparison table ────────────────────────────── */}
