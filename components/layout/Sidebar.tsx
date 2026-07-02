@@ -29,6 +29,7 @@ import {
   Map,
   Globe,
   PanelLeftClose,
+  Shield,
 } from "lucide-react";
 import { useSession } from "next-auth/react";
 import { fullLogout } from "@/lib/auth/logout";
@@ -320,6 +321,18 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
                   : []),
               ]
             : [{ label: null, items: creatorItems }];
+
+  // Admin panel link — shown for any account whose adminRole is ADMIN, but
+  // never while acting-as / impersonating another user (owner ask 2026-07-02).
+  const isAdmin =
+    !impersonating &&
+    (session?.user as { adminRole?: string })?.adminRole === "ADMIN";
+  if (isAdmin) {
+    navSections.push({
+      label: navSections.some((sec) => sec.label !== null) ? "Admin" : null,
+      items: [{ name: "Admin", href: "/admin", icon: Shield }],
+    });
+  }
 
   // While impersonating, the brand logo/name must NOT render (it would show the
   // leader's "Creator Catalyst" branding over the creator's app). Suppress it so
