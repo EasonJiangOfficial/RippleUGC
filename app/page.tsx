@@ -2429,7 +2429,7 @@ export default function LandingPage() {
               className="group relative overflow-hidden bg-white border border-gray-200 rounded-2xl p-6 hover:shadow-xl hover:-translate-y-1 hover:border-blue-300 transition-all duration-300"
             >
               <div className="pointer-events-none absolute -top-10 -right-10 w-28 h-28 rounded-full bg-blue-500/5 blur-2xl group-hover:bg-blue-500/10 transition-colors" />
-              <div className="relative w-11 h-11 rounded-xl bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center mb-4 shadow-lg shadow-blue-500/20 group-hover:scale-110 transition-transform duration-300">
+              <div className="relative w-11 h-11 rounded-xl flex items-center justify-center mb-4 shadow-lg shadow-blue-500/20 group-hover:scale-110 transition-transform duration-300" style={{ background: "linear-gradient(135deg,#3b82f6,#2563eb)" }}>
                 <f.icon className="w-5 h-5 text-white" />
               </div>
               <h3 className="relative font-semibold text-base text-gray-900 mb-1.5">{f.title}</h3>
@@ -2647,9 +2647,9 @@ export default function LandingPage() {
               className="flex flex-col gap-4"
             >
               {[
-                { label: "Hook & Hold", value: 63, hint: "Does it hook + hold attention — the shape that travels.", color: "from-emerald-400 to-emerald-300" },
-                { label: "Buy Intent", value: 59, hint: "How strongly viewers want what you're showing.", color: "from-blue-400 to-blue-300" },
-                { label: "Persuasion", value: 67, hint: "How hard it moves people to act.", color: "from-blue-500 to-blue-400" },
+                { label: "Hook & Hold", value: 63, hint: "Does it hook + hold attention — the shape that travels.", color: "linear-gradient(90deg,#34d399,#6ee7b7)" },
+                { label: "Buy Intent", value: 59, hint: "How strongly viewers want what you're showing.", color: "linear-gradient(90deg,#60a5fa,#93c5fd)" },
+                { label: "Persuasion", value: 67, hint: "How hard it moves people to act.", color: "linear-gradient(90deg,#3b82f6,#60a5fa)" },
               ].map((m) => (
                 <motion.div
                   key={m.label}
@@ -2665,7 +2665,8 @@ export default function LandingPage() {
                   </div>
                   <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
                     <motion.div
-                      className={`h-full rounded-full bg-gradient-to-r ${m.color}`}
+                      className="h-full rounded-full"
+                      style={{ backgroundImage: m.color }}
                       initial={{ width: 0 }}
                       whileInView={{ width: `${m.value}%` }}
                       viewport={{ once: true }}
