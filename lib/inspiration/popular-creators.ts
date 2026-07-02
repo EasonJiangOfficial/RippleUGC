@@ -25,9 +25,15 @@ export const setPopularSchema = z
     isPopular: z.boolean(),
     popularNicheId: z.string().min(1).nullable().optional(),
     popularRank: z.number().int().min(0).optional(),
+    // Optional shortcut: assign the creator to an OPEN campaign instead of
+    // hand-picking a niche. The campaign's niche is derived server-side and
+    // written as popularNicheId, so the campaign's members — who inherit its
+    // niche when they connect accounts — surface this creator automatically,
+    // reusing the existing niche→member inspiration channel. (Owner 2026-07-02.)
+    campaignId: z.string().min(1).nullable().optional(),
   })
-  .refine((d) => !d.isPopular || !!d.popularNicheId, {
-    message: "popularNicheId is required when isPopular is true",
+  .refine((d) => !d.isPopular || !!d.popularNicheId || !!d.campaignId, {
+    message: "popularNicheId or campaignId is required when isPopular is true",
     path: ["popularNicheId"],
   });
 
@@ -209,11 +215,20 @@ export async function setCreatorPopular(input: SetPopularInput) {
   });
   if (!creator) throw new Error("Creator not found");
 
+  // Assigning to a campaign DERIVES the niche from that campaign (server-side
+  // and authoritative, even if the client is stale). Everything downstream is
+  // the ordinary niche path — so a campaign's members automatically surface
+  // this creator, no per-campaign link required.
+  let nicheId = input.popularNicheId ?? null;
+  if (input.isPopular && input.campaignId) {
+    nicheId = await resolveCampaignNiche(input.campaignId);
+  }
+
   // Validate the niche exists before writing — an unknown id would otherwise
   // fall through to a raw Prisma FK violation surfacing as an opaque 500.
-  if (input.isPopular && input.popularNicheId) {
+  if (input.isPopular && nicheId) {
     const niche = await prisma.niche.findUnique({
-      where: { id: input.popularNicheId },
+      where: { id: nicheId },
       select: { id: true },
     });
     if (!niche) throw new Error("Niche not found");
@@ -224,7 +239,7 @@ export async function setCreatorPopular(input: SetPopularInput) {
     data: input.isPopular
       ? {
           isPopular: true,
-          popularNicheId: input.popularNicheId ?? null,
+          popularNicheId: nicheId,
           popularRank: input.popularRank ?? 0,
         }
       : {
@@ -233,6 +248,33 @@ export async function setCreatorPopular(input: SetPopularInput) {
           popularRank: 0,
         },
   });
+}
+
+/**
+ * Resolve the niche a campaign belongs to — its own `nicheId`, or its master's
+ * when the row is a replica. Throws a friendly error when the campaign is
+ * missing or has no niche so the admin knows to set one first.
+ */
+async function resolveCampaignNiche(campaignId: string): Promise<string> {
+  const campaign = await prisma.campaign.findUnique({
+    where: { id: campaignId },
+    select: { nicheId: true, masterCampaignId: true },
+  });
+  if (!campaign) throw new Error("Campaign not found");
+  let resolved = campaign.nicheId;
+  if (!resolved && campaign.masterCampaignId) {
+    const master = await prisma.campaign.findUnique({
+      where: { id: campaign.masterCampaignId },
+      select: { nicheId: true },
+    });
+    resolved = master?.nicheId ?? null;
+  }
+  if (!resolved) {
+    throw new Error(
+      "This campaign has no niche yet — set a niche on the campaign first, then assign creators to it.",
+    );
+  }
+  return resolved;
 }
 
 // ─── Remove from the inspiration list ────────────────────────────────────────

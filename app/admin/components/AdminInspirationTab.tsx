@@ -323,6 +323,12 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
 
+  // Open campaigns (masters with a niche) for the "assign to campaign"
+  // shortcut. Loaded once; an empty list simply hides the dropdown.
+  const [campaigns, setCampaigns] = useState<
+    { id: string; name: string; nicheName: string | null }[]
+  >([]);
+
   const load = useCallback(async (q: string) => {
     setLoading(true);
     setLoadError(null);
@@ -345,6 +351,37 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
   useEffect(() => {
     load("");
   }, [load]);
+
+  // Load open campaigns once for the assign-to-campaign shortcut. Only OPEN
+  // masters that HAVE a niche qualify — the shortcut derives the niche from the
+  // campaign, so a niche-less one can't be used.
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await fetch("/api/admin/campaigns");
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          masters?: {
+            id: string;
+            name: string;
+            isJoinable: boolean;
+            niche: { id: string; name: string } | null;
+          }[];
+        };
+        setCampaigns(
+          (data.masters ?? [])
+            .filter((m) => m.isJoinable && m.niche)
+            .map((m) => ({
+              id: m.id,
+              name: m.name,
+              nicheName: m.niche?.name ?? null,
+            })),
+        );
+      } catch {
+        // Non-fatal — the dropdown just stays hidden.
+      }
+    })();
+  }, []);
 
   // ── Add a new creator (by URL or @handle + platform) ──
   const addCreator = async () => {
@@ -431,6 +468,50 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
           ),
         );
       }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  // ── Assign a creator to an OPEN campaign (derives + sets the niche) ──
+  //
+  // A shortcut for the niche dropdown: pick the campaign and the server sets
+  // popularNicheId from it. The campaign's members inherit that niche when they
+  // connect, so they surface this creator automatically. The dropdown is
+  // action-only (a creator isn't persistently bound to one campaign).
+  const assignToCampaign = async (creator: AdminCreator, campaignId: string) => {
+    if (!campaignId) return;
+    setBusyId(creator.id);
+    try {
+      const res = await fetch("/api/admin/inspiration/popular", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          creatorId: creator.id,
+          isPopular: true,
+          campaignId,
+        }),
+      });
+      const data = await readAdminApiResponse<{
+        creator?: { popularNicheId: string | null };
+      }>(res);
+      const popularNicheId =
+        data?.creator?.popularNicheId ?? creator.popularNicheId;
+      setCreators((prev) =>
+        prev.map((c) =>
+          c.id === creator.id ? { ...c, isPopular: true, popularNicheId } : c,
+        ),
+      );
+      const camp = campaigns.find((x) => x.id === campaignId);
+      toast.success(
+        `@${creator.username} now inspires ${camp?.name ?? "the campaign"}${
+          camp?.nicheName ? ` (niche: ${camp.nicheName})` : ""
+        }. Its members will see them automatically.`,
+      );
+    } catch (err) {
+      toast.error(
+        `Couldn't assign @${creator.username}: ${describeAdminApiError(err)}`,
+      );
     } finally {
       setBusyId(null);
     }
@@ -645,6 +726,22 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                     {formatLastScraped(c.lastScrapedAt)}
                   </span>
                 </div>
+                {campaigns.length > 0 && (
+                  <select
+                    value=""
+                    onChange={(e) => assignToCampaign(c, e.target.value)}
+                    disabled={busyId === c.id}
+                    title="Assign to an open campaign — sets the niche from that campaign so its members surface this creator automatically"
+                    className="surface-secondary border border-themed rounded-lg px-2 py-1.5 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+                  >
+                    <option value="">Assign to campaign…</option>
+                    {campaigns.map((cp) => (
+                      <option key={cp.id} value={cp.id}>
+                        {cp.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <select
                   value={c.popularNicheId ?? ""}
                   onChange={(e) =>
