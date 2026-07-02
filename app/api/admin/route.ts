@@ -38,6 +38,9 @@ interface UserRowInput {
 export interface UserAffiliations {
   communities: string[];
   brands: string[];
+  /** Org names where the user holds a TEAM SEAT (BrandTeamMember) — staff of
+   *  a community/brand rather than (or in addition to) a creator member. */
+  staff: string[];
 }
 
 function mapUserRow(
@@ -69,6 +72,7 @@ function mapUserRow(
     trialEndsAt: u.trialEndsAt?.toISOString() ?? null,
     communities: aff?.communities ?? [],
     brands: aff?.brands ?? [],
+    staff: aff?.staff ?? [],
   };
 }
 
@@ -339,17 +343,21 @@ export async function GET(_req: NextRequest) {
   const addAffiliation = (
     userId: string,
     org: { orgType: string; brandName: string | null; name: string | null; email: string },
+    opts?: { staff?: boolean },
   ) => {
     const entry =
-      affiliationsByUser.get(userId) ?? { communities: [], brands: [] };
+      affiliationsByUser.get(userId) ?? { communities: [], brands: [], staff: [] };
     const label = org.brandName || org.name || org.email;
     const bucket =
       org.orgType === COMMUNITY_ORG_TYPE ? entry.communities : entry.brands;
     if (!bucket.includes(label)) bucket.push(label);
+    // Team seats additionally mark the account as STAFF of that org (distinct
+    // from being one of its creators — owner ask 2026-07-01).
+    if (opts?.staff && !entry.staff.includes(label)) entry.staff.push(label);
     affiliationsByUser.set(userId, entry);
   };
   for (const m of allMemberships) addAffiliation(m.creatorId, m.brand);
-  for (const t of allTeamSeats) addAffiliation(t.userId, t.brand);
+  for (const t of allTeamSeats) addAffiliation(t.userId, t.brand, { staff: true });
 
   // Average posts per user
   const avgPostsPerUser =

@@ -37,6 +37,8 @@ export interface AdminStats {
       communities: string[];
       /** Names of BRAND orgs this account belongs to / leads. */
       brands: string[];
+      /** Org names where this account holds a team seat (staff). */
+      staff: string[];
     }[];
     /** Full creator list (newest first, capped at 500). Same shape as
      *  topUsers — used by the Manage tab's "Creators" section so the
@@ -54,6 +56,7 @@ export interface AdminStats {
       trialEndsAt: string | null;
       communities: string[];
       brands: string[];
+      staff: string[];
     }[];
   };
   /** Publishing health — currently the TikTok app-level posting-cap hit rate. */

@@ -195,6 +195,14 @@ export default function AdminManageTab({
                       Brand
                     </span>
                   )}
+                  {u.staff.length > 0 && (
+                    <span
+                      className="shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-wide bg-amber-500/15 text-amber-600 dark:text-amber-300"
+                      title={`Staff (team seat) at: ${u.staff.join(", ")}`}
+                    >
+                      Staff
+                    </span>
+                  )}
                 </span>
                 <span className="text-xs text-themed-dim">{u.email}</span>
                 <button
