@@ -284,7 +284,7 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
   await prisma.$transaction([
     prisma.campaign.update({
       where: { id: campaign.id },
-      data: { archivedAt: now, archiveReason: "MANUAL", isJoinable: false },
+      data: { archivedAt: now, archiveReason: "ADMIN_RETIRED", isJoinable: false },
     }),
     ...(isMaster
       ? [
@@ -298,7 +298,7 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
                 { masterCampaignId: null, name: campaign.name },
               ],
             },
-            data: { archivedAt: now, archiveReason: "MANUAL" },
+            data: { archivedAt: now, archiveReason: "ADMIN_RETIRED" },
           }),
         ]
       : []),

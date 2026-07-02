@@ -142,12 +142,18 @@ export async function joinBrandCampaign({
           "You already have a campaign with this name in another campaign group. Rename it first, then join.",
       };
     }
+    // Idempotent re-join (verification-sweep HIGH): a row ALREADY linked to
+    // this master keeps its pay untouched — the group flow deliberately
+    // preserves creators' manual pay (copyPay=false), and a later invite-code
+    // re-paste or admin link must not blow it away with the master's (often
+    // blank) lane. Pay copies only on the FIRST link.
+    const alreadyLinked = existing.masterCampaignId === master.id;
     campaign = await prisma.campaign.update({
       where: { id: existing.id },
       data: {
         brandId: master.brandId,
         masterCampaignId: master.id,
-        ...payFields,
+        ...(alreadyLinked ? {} : payFields),
       },
     });
     status = "linked";
