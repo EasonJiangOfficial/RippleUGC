@@ -15,6 +15,7 @@ import {
   CheckCircle2,
   Circle,
   AlertCircle,
+  X,
 } from "lucide-react";
 import { RoadmapJourneyTrack, type TrailNode } from "./RoadmapJourneyTrack";
 
@@ -74,6 +75,30 @@ function CommunityCard({ summary: s }: { summary: Summary }) {
   // Exact completion — NOT the rounded pct (Math.round(99.5) === 100 would
   // falsely hide the last remaining step).
   const complete = s.done >= s.total;
+  // localStorage-backed dismissal — null until the client-side check runs
+  // (SSR-safe: never touch localStorage during render).
+  const dismissKey = `ripple:roadmapCardDismissed:${s.communityId}`;
+  const [dismissed, setDismissed] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    try {
+      setDismissed(window.localStorage.getItem(dismissKey) !== null);
+    } catch {
+      setDismissed(false); // localStorage unavailable → just show the card
+    }
+  }, [dismissKey]);
+
+  if (dismissed !== false) return null; // dismissed, or check not run yet
+
+  const dismiss = () => {
+    setDismissed(true);
+    try {
+      window.localStorage.setItem(dismissKey, "1");
+    } catch {
+      // localStorage unavailable — dismissal won't persist across reloads
+    }
+  };
+
   return (
     <div className="rounded-2xl surface-card p-5">
       <div className="mb-4 flex items-center justify-between gap-3">
@@ -84,9 +109,19 @@ function CommunityCard({ summary: s }: { summary: Summary }) {
             <span className="font-normal text-themed-dim"> · {s.communityName}</span>
           </h3>
         </div>
-        <span className="shrink-0 text-sm font-bold tabular-nums text-themed">
-          {s.pct}%
-        </span>
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="text-sm font-bold tabular-nums text-themed">
+            {s.pct}%
+          </span>
+          <button
+            type="button"
+            onClick={dismiss}
+            aria-label="Dismiss roadmap card"
+            className="rounded p-0.5 text-themed-dim transition hover:text-themed"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
       </div>
 
       <RoadmapJourneyTrack trail={s.trail} />
