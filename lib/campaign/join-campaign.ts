@@ -33,6 +33,7 @@ import { stampCreatorNicheFromCampaign } from "@/lib/campaign/niche-stamp";
 export type JoinFailureCode =
   | "NOT_CREATOR"
   | "MASTER_NOT_FOUND"
+  | "OWN_CAMPAIGN"
   | "NAME_CONFLICT"
   | "PLAN_CAP";
 
@@ -95,6 +96,20 @@ export async function joinBrandCampaign({
       ok: false,
       code: "MASTER_NOT_FOUND",
       message: "This campaign is no longer active.",
+    };
+  }
+
+  // A creator can't join a master they OWN (admins own the standalone masters
+  // they create). Without this, the same-name "existing" row below IS the
+  // master itself, and linking it would set masterCampaignId to its own id —
+  // corrupting the master. The joinable list now shows own masters (so the
+  // owner sees their open campaigns); this guard stops the self-join cleanly.
+  if (master.userId === creatorId) {
+    return {
+      ok: false,
+      code: "OWN_CAMPAIGN",
+      message:
+        "This is a campaign you created — it's already yours. To test joining, use a different creator account.",
     };
   }
 

@@ -70,6 +70,8 @@ interface PayShape {
 interface MasterDetail {
   master: PayShape & { dailyVideos: number | null; defaultHashtags: string | null };
   groupPay: { total: number; matching: number; uniform: boolean; pay: PayShape } | null;
+  /** Most-common non-empty hashtags among the group's creators (seed default). */
+  groupHashtags: string | null;
 }
 
 /** String-form snapshot of what the editor was pre-filled with — pay fields
@@ -221,7 +223,12 @@ export default function AdminCampaignsTab() {
             src.cpmRate != null && src.cpmViewUnit ? String(src.cpmViewUnit) : "",
           cpmCapViews: str(src.cpmCapViews),
           dailyVideos: d.master.dailyVideos ? String(d.master.dailyVideos) : "",
-          defaultHashtags: d.master.defaultHashtags ?? "",
+          // Master's own tags win; blank master seeds the group's most-common
+          // hashtags (owner 2026-07-02).
+          defaultHashtags:
+            d.master.defaultHashtags && d.master.defaultHashtags.trim()
+              ? d.master.defaultHashtags
+              : (d.groupHashtags ?? ""),
         };
         setEditor((prev) =>
           prev ? { ...prev, ...filled, viewBonuses: bonuses } : prev,

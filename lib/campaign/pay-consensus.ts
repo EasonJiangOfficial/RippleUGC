@@ -119,15 +119,33 @@ export interface PayConsensus {
   pay: PaySnapshot;
 }
 
+/** True when a snapshot carries any REAL pay (not just an empty lane). */
+function hasPaySignal(s: PaySnapshot): boolean {
+  return (
+    (s.paymentPerVideo != null && s.paymentPerVideo > 0) ||
+    (s.cpmRate != null && s.cpmRate > 0) ||
+    (s.viewBonuses != null && s.viewBonuses.length > 0) ||
+    (s.cpmTiers != null && s.cpmTiers.length > 0)
+  );
+}
+
 /**
  * Uniform → that structure; mixed → the mode (ties broken by canonical
  * signature so the result is deterministic). Empty input → null.
+ *
+ * Creators with NO pay set are excluded from the mode so they can't bury the
+ * group's actual structure (owner 2026-07-02: 5 of 6 blank creators made the
+ * consensus render blank — the one real pay should win). Only when NOBODY has
+ * any pay do we fall back to the full (blank) set.
  */
 export function payConsensus(rows: readonly PayLaneRow[]): PayConsensus | null {
   if (rows.length === 0) return null;
+  const snaps = rows.map((r) => paySnapshot(r));
+  const withPay = snaps.filter(hasPaySignal);
+  const pool = withPay.length > 0 ? withPay : snaps;
+
   const counts = new Map<string, { n: number; pay: PaySnapshot }>();
-  for (const row of rows) {
-    const snap = paySnapshot(row);
+  for (const snap of pool) {
     const sig = JSON.stringify(snap);
     const entry = counts.get(sig);
     if (entry) {
@@ -147,7 +165,8 @@ export function payConsensus(rows: readonly PayLaneRow[]): PayConsensus | null {
   return {
     total: rows.length,
     matching: (best as { n: number; pay: PaySnapshot }).n,
-    uniform: counts.size === 1,
+    // Uniform only when EVERY creator (not just those with pay) shares it.
+    uniform: counts.size === 1 && pool.length === rows.length,
     pay: (best as { n: number; pay: PaySnapshot }).pay,
   };
 }

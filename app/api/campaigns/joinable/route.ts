@@ -104,15 +104,13 @@ export async function GET() {
   const visible = openMasters
     // Branded masters live on the brand org; standalone masters carry isMaster.
     .filter((m) => m.isMaster || (m.brandId !== null && m.userId === m.brandId))
-    // Skip masters the creator already holds (exact link), already grouped a
-    // same-name campaign into, or OWNS themselves (admins own standalone
-    // masters — joining your own master would relink it to itself).
-    .filter(
-      (m) =>
-        m.userId !== userId &&
-        !joinedMasterIds.has(m.id) &&
-        !linkedNames.has(m.name),
-    );
+    // Skip only masters the creator already holds (exact link) or already
+    // grouped a same-name campaign into. We do NOT hide masters the viewer
+    // OWNS here — that hid every open campaign from the admin/owner who created
+    // them (owner report 2026-07-02: "no open campaigns show up"). Self-joins
+    // are instead rejected at join-time (join-campaign OWN_CAMPAIGN guard),
+    // which prevents the self-relink without making the list look empty.
+    .filter((m) => !joinedMasterIds.has(m.id) && !linkedNames.has(m.name));
 
   // Sign logos in parallel so browse cards can render the master's logo, then
   // shape the picker payload (name + logo + payment + view-bonus blocks —
