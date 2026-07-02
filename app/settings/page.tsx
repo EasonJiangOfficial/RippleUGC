@@ -620,6 +620,7 @@ export default function SettingsPage() {
               variant={
                 profile?.plan === "PRO" ||
                 profile?.plan === "MAX" ||
+                profile?.plan === "ULTRA" ||
                 profile?.plan === "ADMIN"
                   ? "success"
                   : "default"
@@ -630,6 +631,8 @@ export default function SettingsPage() {
             <span className="text-sm text-themed-muted">
               {profile?.plan === "ADMIN"
                 ? "Admin: unlimited access to all features."
+                : profile?.plan === "ULTRA"
+                ? "Ultra: managed plan with full access — contact support to change billing."
                 : profile?.plan === "PRO" || profile?.plan === "MAX"
                 ? "You have full access to all features."
                 : "Upgrade to PRO for unlimited features."}
@@ -640,6 +643,7 @@ export default function SettingsPage() {
               sidebar's missing-MAX gate). */}
           {profile?.plan === "PRO" ||
           profile?.plan === "MAX" ||
+          profile?.plan === "ULTRA" ||
           profile?.plan === "ADMIN" ? (
             <Button
               variant="secondary"

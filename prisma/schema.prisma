@@ -114,6 +114,12 @@ model User {
   /// Settings and honored by both worker senders.
   emailOnPerformance   Boolean @default(true)
 
+  /// ULTRA auto-load trending formats: consumed by the ULTRA daily
+  /// script-drop / auto-load-formats worker, which drops trending formats
+  /// into the creator's planner automatically. Defaults ON; creators opt
+  /// out in /settings (the worker skips users with this false).
+  autoLoadTrendingFormats Boolean @default(true)
+
   /// Delivery status from Resend / SES bounce + complaint webhooks.
   /// "ok"         — no delivery problems recorded
   /// "bounced"    — hard bounce (mailbox full / does-not-exist / blocked)
