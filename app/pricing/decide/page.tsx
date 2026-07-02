@@ -8,9 +8,8 @@ import { Spinner } from "@/components/ui/Spinner";
 import { Toggle } from "@/components/ui/Toggle";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
 import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
-import { PRICING, ANCHOR_PRICING } from "@/lib/pricing-display";
-import { EarlyBirdSpotsLeft } from "@/components/pricing/EarlyBirdSpotsLeft";
-import { Check, X, Crown, Rocket, Timer , Zap } from "lucide-react";
+import { PRICING, UGC_VIDEO_RATE, vidsForPrice } from "@/lib/pricing-display";
+import { Check, X, Crown, Rocket, Timer } from "lucide-react";
 
 type Interval = "monthly" | "yearly";
 type Action = "free" | "pro" | "max" | null;
@@ -201,11 +200,6 @@ export default function PricingDecidePage() {
             or continue on Free.{" "}
             <span className="text-themed font-medium">No charge until you pick a paid plan.</span>
           </p>
-          <p className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-amber-600 dark:text-amber-400">
-            <Zap className="w-3 h-3" />
-            Early bird pricing: lock in today&apos;s rates before they go up.
-          </p>
-          <EarlyBirdSpotsLeft variant="themed" className="mt-1.5" />
         </motion.div>
 
         {/* ── Error banner ───────────────────────────────────────── */}
@@ -233,7 +227,7 @@ export default function PricingDecidePage() {
           <span className={`text-sm font-medium transition-colors ${interval === "yearly" ? "text-themed" : "text-themed-dim"}`}>
             Yearly
             <span className="ml-2 text-xs text-emerald-500 font-bold bg-emerald-500/10 px-2 py-0.5 rounded-full">
-              Save up to 34%
+              Save up to 29%
             </span>
           </span>
         </div>
@@ -281,42 +275,43 @@ export default function PricingDecidePage() {
                     {CARD_TAGLINE[c.tierCol]}
                   </p>
 
-                  {/* Price — sans */}
-                  <div className="flex items-baseline">
-                    {c.key !== "free" && (
-                      <s className="text-2xl lg:text-xl font-bold text-themed-dim line-through decoration-themed-dim/60 mr-2">
-                        $
-                        {interval === "yearly"
-                          ? ANCHOR_PRICING[c.key].yearlyMonthly
-                          : ANCHOR_PRICING[c.key].monthly}
-                      </s>
-                    )}
-                    <span className="text-6xl lg:text-5xl xl:text-6xl font-extrabold text-themed leading-none tracking-tight">
-                      $
-                      {c.price
-                        ? interval === "yearly"
-                          ? c.price.yearlyMonthly
-                          : c.price.monthly
-                        : 0}
-                    </span>
-                    <span className="text-themed-muted text-sm ml-2">
-                      {c.price ? "/mo" : "/forever"}
-                    </span>
-                  </div>
+                  {/* Price — framed in UGC videos, math below */}
                   {c.price ? (
-                    interval === "yearly" ? (
-                      <p className="text-sm text-emerald-500 mt-2">
-                        ${c.price.yearlyTotal}/year billed annually
-                      </p>
-                    ) : (
+                    <>
+                      <div className="flex items-baseline">
+                        <span className="text-5xl xl:text-6xl font-extrabold text-themed leading-none tracking-tight">
+                          {vidsForPrice(interval === "yearly" ? c.price.yearlyMonthly : c.price.monthly)}
+                        </span>
+                        <span className="ml-2 text-lg font-bold text-themed">
+                          UGC videos<span className="text-sm font-medium text-themed-dim"> /mo</span>
+                        </span>
+                      </div>
                       <p className="text-sm text-themed-dim mt-2">
-                        Billed monthly. Cancel anytime.
+                        ${interval === "yearly" ? c.price.yearlyMonthly : c.price.monthly}/mo — the price of{" "}
+                        {vidsForPrice(interval === "yearly" ? c.price.yearlyMonthly : c.price.monthly)} UGC videos at ${UGC_VIDEO_RATE} each
                       </p>
-                    )
+                      {interval === "yearly" ? (
+                        <p className="text-sm text-emerald-500 mt-1">
+                          ${c.price.yearlyTotal}/year billed annually
+                        </p>
+                      ) : (
+                        <p className="text-sm text-themed-dim mt-1">
+                          Billed monthly. Cancel anytime.
+                        </p>
+                      )}
+                    </>
                   ) : (
-                    <p className="text-sm text-themed-dim mt-2">
-                      Free forever after your trial.
-                    </p>
+                    <>
+                      <div className="flex items-baseline">
+                        <span className="text-6xl lg:text-5xl xl:text-6xl font-extrabold text-themed leading-none tracking-tight">
+                          $0
+                        </span>
+                        <span className="text-themed-muted text-sm ml-2">/forever</span>
+                      </div>
+                      <p className="text-sm text-themed-dim mt-2">
+                        Free forever after your trial.
+                      </p>
+                    </>
                   )}
 
                   {/* Earnings — same potential-income badge as landing */}

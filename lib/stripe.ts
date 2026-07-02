@@ -29,8 +29,6 @@ export const TRIAL_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
  * runtime that runs checkout / the webhook / Stripe reconcile:
  *   STRIPE_PRICE_MONTHLY, STRIPE_PRICE_YEARLY            (Pro)
  *   STRIPE_PRICE_MAX_MONTHLY, STRIPE_PRICE_MAX_YEARLY    (Max)
- *   STRIPE_ULTRA_PRICE_ID, STRIPE_ULTRA_YEARLY_PRICE_ID  (Ultra — operator-
- *   granted, never sold via self-serve checkout; optional in most runtimes)
  * Empty-string fallback keeps types as string and avoids an import-time
  * crash; checkout/webhook surface a clear error if a price id is missing.
  */
@@ -49,40 +47,41 @@ export const PLANS = {
     monthlyPriceId: process.env.STRIPE_PRICE_MAX_MONTHLY ?? "",
     yearlyPriceId: process.env.STRIPE_PRICE_MAX_YEARLY ?? "",
   },
-  ULTRA: {
-    name: "Ultra",
-    maxPosts: Infinity,
-    maxCampaigns: Infinity,
-    monthlyPriceId: process.env.STRIPE_ULTRA_PRICE_ID ?? "",
-    yearlyPriceId: process.env.STRIPE_ULTRA_YEARLY_PRICE_ID ?? "",
-  },
 } as const;
 
-export type Plan = "FREE" | "PRO" | "MAX" | "ULTRA" | "ADMIN";
+export type Plan = "FREE" | "PRO" | "MAX" | "ADMIN";
 
-export function planForPriceId(priceId: string): "PRO" | "MAX" | "ULTRA" | null {
+/**
+ * LEGACY price ids — when prices rotate (e.g. the 2026-07 raise), existing
+ * subscribers keep renewing on the OLD Stripe prices. Move the retired ids
+ * into these comma-separated env vars so webhooks/plan-sync keep mapping
+ * those renewals to the right tier instead of alerting "unmapped price id".
+ */
+function parseLegacyIds(raw: string | undefined): string[] {
+  return (raw ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+const LEGACY_PRO_IDS = parseLegacyIds(process.env.STRIPE_PRICE_LEGACY_PRO);
+const LEGACY_MAX_IDS = parseLegacyIds(process.env.STRIPE_PRICE_LEGACY_MAX);
+
+export function planForPriceId(priceId: string): "PRO" | "MAX" | null {
   // Empty env → empty id; never match a real Stripe price against "".
   if (!priceId) return null;
   if (
     priceId === PLANS.PRO.monthlyPriceId ||
-    priceId === PLANS.PRO.yearlyPriceId
+    priceId === PLANS.PRO.yearlyPriceId ||
+    LEGACY_PRO_IDS.includes(priceId)
   ) {
     return "PRO";
   }
   if (
     priceId === PLANS.MAX.monthlyPriceId ||
-    priceId === PLANS.MAX.yearlyPriceId
+    priceId === PLANS.MAX.yearlyPriceId ||
+    LEGACY_MAX_IDS.includes(priceId)
   ) {
     return "MAX";
-  }
-  // Ultra is operator-granted; the env ids are usually unset. The `!priceId`
-  // guard above plus these equality checks mean an EMPTY env id can never
-  // match (a real Stripe price is never ""), so unset envs never map.
-  if (
-    priceId === PLANS.ULTRA.monthlyPriceId ||
-    priceId === PLANS.ULTRA.yearlyPriceId
-  ) {
-    return "ULTRA";
   }
   return null;
 }

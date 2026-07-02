@@ -45,15 +45,8 @@ import {
 } from "lucide-react";
 import { useInView } from "framer-motion";
 import { Toggle } from "@/components/ui/Toggle";
-import {
-  computePlanEarnings,
-  formatUSD,
-  EARNINGS_ASSUMPTIONS,
-  PRICING,
-  ANCHOR_PRICING,
-} from "@/lib/pricing-display";
+import { PRICING, EARNINGS_ASSUMPTIONS, computePlanEarnings, UGC_VIDEO_RATE, vidsForPrice } from "@/lib/pricing-display";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
-import { EarlyBirdSpotsLeft } from "@/components/pricing/EarlyBirdSpotsLeft";
 
 /* ─── Animation helpers ─────────────────────────────────────────── */
 const fadeUp = {
@@ -2684,11 +2677,6 @@ export default function LandingPage() {
               <Sparkles className="w-3 h-3" />
               7-day free trial included
             </span>
-            <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-amber-50 border border-amber-200 text-amber-600 text-xs font-semibold">
-              <Zap className="w-3 h-3" />
-              Early bird pricing: rates go up after launch
-            </span>
-            <EarlyBirdSpotsLeft variant="light" className="w-full" />
           </motion.div>
           <motion.h2 variants={fadeUp} className="text-4xl md:text-6xl font-bold text-gray-900 tracking-tight mb-4">
             Pricing, <span className="font-display italic font-normal text-shimmer">made simple</span>
@@ -2711,7 +2699,7 @@ export default function LandingPage() {
           />
           <span className={`text-sm font-medium ${yearly ? "text-gray-900" : "text-gray-500"}`}>
             Yearly
-            <span className="ml-1.5 text-xs text-emerald-600 font-semibold">Save up to 34%</span>
+            <span className="ml-1.5 text-xs text-emerald-600 font-semibold">Save up to 29%</span>
           </span>
         </div>
 
@@ -2785,18 +2773,21 @@ export default function LandingPage() {
             <h3 className="text-3xl font-bold text-blue-700 leading-none">Pro</h3>
             <p className="text-sm text-gray-400 mt-2 mb-6">For creators scaling real output</p>
             <div className="flex items-baseline">
-              <s className="text-lg xl:text-2xl font-bold text-gray-400 line-through decoration-gray-400/70 mr-2">
-                ${yearly ? ANCHOR_PRICING.pro.yearlyMonthly : ANCHOR_PRICING.pro.monthly}
-              </s>
-              <span className="text-5xl xl:text-7xl font-extrabold text-gray-900 leading-none tracking-tight">
-                ${yearly ? PRICING.pro.yearlyMonthly : PRICING.pro.monthly}
+              <span className="text-5xl xl:text-6xl font-extrabold text-gray-900 leading-none tracking-tight">
+                {vidsForPrice(yearly ? PRICING.pro.yearlyMonthly : PRICING.pro.monthly)}
               </span>
-              <span className="text-gray-500 text-sm ml-2">/mo</span>
+              <span className="ml-2 text-xl font-bold text-gray-700">
+                UGC videos<span className="text-sm font-medium text-gray-400"> /mo</span>
+              </span>
             </div>
+            <p className="text-sm text-gray-500 mt-2">
+              ${yearly ? PRICING.pro.yearlyMonthly : PRICING.pro.monthly}/mo — the price of{" "}
+              {vidsForPrice(yearly ? PRICING.pro.yearlyMonthly : PRICING.pro.monthly)} UGC videos at ${UGC_VIDEO_RATE} each
+            </p>
             {yearly ? (
-              <p className="text-sm text-emerald-600 mt-2">${PRICING.pro.yearlyTotal}/year billed annually</p>
+              <p className="text-sm text-emerald-600 mt-1">${PRICING.pro.yearlyTotal}/year billed annually</p>
             ) : (
-              <p className="text-sm text-gray-400 mt-2">Billed monthly</p>
+              <p className="text-sm text-gray-400 mt-1">Billed monthly</p>
             )}
             <PlanEarningsBadge plan="pro" variant="light" className="mt-3" />
 
@@ -2855,18 +2846,21 @@ export default function LandingPage() {
             <h3 className="text-3xl font-bold text-blue-700 leading-none">Max</h3>
             <p className="text-sm text-gray-400 mt-2 mb-6">Maximum reach &amp; the AI research agent</p>
             <div className="flex items-baseline">
-              <s className="text-lg xl:text-2xl font-bold text-gray-400 line-through decoration-gray-400/70 mr-2">
-                ${yearly ? ANCHOR_PRICING.max.yearlyMonthly : ANCHOR_PRICING.max.monthly}
-              </s>
-              <span className="text-5xl xl:text-7xl font-extrabold text-gray-900 leading-none tracking-tight">
-                ${yearly ? PRICING.max.yearlyMonthly : PRICING.max.monthly}
+              <span className="text-5xl xl:text-6xl font-extrabold text-gray-900 leading-none tracking-tight">
+                {vidsForPrice(yearly ? PRICING.max.yearlyMonthly : PRICING.max.monthly)}
               </span>
-              <span className="text-gray-500 text-sm ml-2">/mo</span>
+              <span className="ml-2 text-xl font-bold text-gray-700">
+                UGC videos<span className="text-sm font-medium text-gray-400"> /mo</span>
+              </span>
             </div>
+            <p className="text-sm text-gray-500 mt-2">
+              ${yearly ? PRICING.max.yearlyMonthly : PRICING.max.monthly}/mo — the price of{" "}
+              {vidsForPrice(yearly ? PRICING.max.yearlyMonthly : PRICING.max.monthly)} UGC videos at ${UGC_VIDEO_RATE} each
+            </p>
             {yearly ? (
-              <p className="text-sm text-emerald-600 mt-2">${PRICING.max.yearlyTotal}/year billed annually</p>
+              <p className="text-sm text-emerald-600 mt-1">${PRICING.max.yearlyTotal}/year billed annually</p>
             ) : (
-              <p className="text-sm text-gray-400 mt-2">Billed monthly</p>
+              <p className="text-sm text-gray-400 mt-1">Billed monthly</p>
             )}
             <PlanEarningsBadge plan="max" variant="light" className="mt-3" />
 
