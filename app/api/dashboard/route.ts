@@ -177,8 +177,9 @@ export async function GET(_req: NextRequest) {
     }),
 
     prisma.campaign.findMany({
-      // Active dashboard view — archived (downgrade-dropped) campaigns hidden.
-      where: { userId: userId!, archivedAt: null },
+      // Active dashboard view — archived hidden; isMaster group templates
+      // (admin-owned) excluded so they never show as a creator campaign.
+      where: { userId: userId!, isMaster: false, archivedAt: null },
       orderBy: { createdAt: "asc" },
       select: {
         id: true,
