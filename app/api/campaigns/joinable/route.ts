@@ -11,6 +11,35 @@ import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { toNumOrNull } from "@/lib/money";
+import { createSignedDownloadUrl } from "@/lib/storage";
+
+/** Coerce the Json viewBonuses column into a clean [{views,bonus}] array. */
+function parseViewBonuses(raw: unknown): { views: number; bonus: number }[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((r) => {
+      const o = (r ?? {}) as Record<string, unknown>;
+      return { views: Number(o.views) || 0, bonus: Number(o.bonus) || 0 };
+    })
+    .filter((t) => t.views > 0 && t.bonus > 0)
+    .sort((a, b) => a.views - b.views);
+}
+
+/**
+ * Sign a campaign logo path so a BROWSING creator (who doesn't own the master)
+ * can render it — the admin logo GET is admin-only, so join cards need a
+ * ready-to-use URL. Full http(s) logos pass through; failures fall back to null
+ * (the card shows the color dot instead). Best-effort, never throws.
+ */
+async function signLogo(logo: string | null): Promise<string | null> {
+  if (!logo) return null;
+  if (logo.startsWith("http://") || logo.startsWith("https://")) return logo;
+  try {
+    return await createSignedDownloadUrl(logo);
+  } catch {
+    return null;
+  }
+}
 
 export async function GET() {
   const { userId, error } = await requireSession();
@@ -40,9 +69,13 @@ export async function GET() {
         name: true,
         description: true,
         color: true,
+        logo: true,
         paymentPerVideo: true,
+        basePayMinViews: true,
+        viewBonuses: true,
         cpmRate: true,
         cpmViewUnit: true,
+        cpmCapViews: true,
         niche: { select: { id: true, name: true } },
         brand: { select: { brandName: true, name: true } },
       },
@@ -58,26 +91,50 @@ export async function GET() {
   const joinedMasterIds = new Set(
     mine.map((c) => c.masterCampaignId).filter(Boolean) as string[],
   );
-  const myNames = new Set(mine.map((c) => c.name));
+  // Only hide a master whose same name is ALREADY grouped under some master.
+  // An UNLINKED same-name campaign must still surface the open master so
+  // joining can LINK it (join-campaign relinks a same-name active row) — the
+  // common case, since a group is built FROM existing same-name campaigns.
+  // (Was: any same-name campaign hid the master, so a creator who made their
+  // own "Lift Off" never saw it in browse-to-join. Owner report 2026-07-02.)
+  const linkedNames = new Set(
+    mine.filter((c) => c.masterCampaignId).map((c) => c.name),
+  );
 
-  const campaigns = openMasters
+  const visible = openMasters
     // Branded masters live on the brand org; standalone masters carry isMaster.
     .filter((m) => m.isMaster || (m.brandId !== null && m.userId === m.brandId))
-    // Skip ones the creator already holds (exact link or same-name active row
-    // — joining again would just relink, confusing UX).
-    .filter((m) => !joinedMasterIds.has(m.id) && !myNames.has(m.name))
-    .map((m) => ({
+    // Skip masters the creator already holds (exact link), already grouped a
+    // same-name campaign into, or OWNS themselves (admins own standalone
+    // masters — joining your own master would relink it to itself).
+    .filter(
+      (m) =>
+        m.userId !== userId &&
+        !joinedMasterIds.has(m.id) &&
+        !linkedNames.has(m.name),
+    );
+
+  // Sign logos in parallel so browse cards can render the master's logo, then
+  // shape the picker payload (name + logo + payment + view-bonus blocks —
+  // owner 2026-07-02: the join cards were bare name + one-line summary).
+  const campaigns = await Promise.all(
+    visible.map(async (m) => ({
       id: m.id,
       name: m.name,
       description: m.description,
       color: m.color,
+      logoUrl: await signLogo(m.logo),
       brandLabel: m.brand?.brandName || m.brand?.name || "Ripple campaign",
       niche: m.niche?.name ?? null,
-      // Pay summary for the picker card (Decimal → number at the boundary).
+      // Pay lane for the picker card (Decimal → number at the boundary).
       paymentPerVideo: toNumOrNull(m.paymentPerVideo),
+      basePayMinViews: m.basePayMinViews ?? 0,
       cpmRate: toNumOrNull(m.cpmRate),
       cpmViewUnit: m.cpmViewUnit,
-    }));
+      cpmCapViews: m.cpmCapViews ?? null,
+      viewBonuses: parseViewBonuses(m.viewBonuses),
+    })),
+  );
 
   return NextResponse.json({ campaigns });
 }
