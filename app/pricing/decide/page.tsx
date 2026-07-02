@@ -138,7 +138,7 @@ export default function PricingDecidePage() {
     },
     {
       key: "pro" as const,
-      label: "Creator Pro",
+      label: "Pro",
       price: PRICING.pro,
       accent: "text-blue-500",
       accentBorder: "border-blue-500/30",
@@ -152,7 +152,7 @@ export default function PricingDecidePage() {
     },
     {
       key: "max" as const,
-      label: "Ripple Max",
+      label: "Max",
       price: PRICING.max,
       accent: "text-blue-500",
       accentBorder: "border-blue-500/50",
@@ -383,7 +383,7 @@ export default function PricingDecidePage() {
               <Crown className="h-3 w-3" />
               MANAGED
             </div>
-            <h3 className="text-xl font-bold text-themed">Ripple Ultra</h3>
+            <h3 className="text-xl font-bold text-themed">Ultra</h3>
             <p className="mt-1 text-sm text-themed-muted">Done for you — we run your content engine</p>
             <div className="mt-4 text-3xl font-extrabold text-themed">By application</div>
             <p className="mt-1 text-xs text-themed-dim">Managed service · limited spots</p>

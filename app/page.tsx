@@ -2784,7 +2784,7 @@ export default function LandingPage() {
               <Sparkles className="w-3 h-3" />
               MOST POPULAR
             </div>
-            <h3 className="text-3xl font-bold text-blue-700 leading-none">Creator Pro</h3>
+            <h3 className="text-3xl font-bold text-blue-700 leading-none">Pro</h3>
             <p className="text-sm text-gray-400 mt-2 mb-6">For creators scaling real output</p>
             <div className="flex items-baseline">
               <s className="text-lg xl:text-2xl font-bold text-gray-400 line-through decoration-gray-400/70 mr-2">
@@ -2840,7 +2840,7 @@ export default function LandingPage() {
               <Rocket className="w-3 h-3" />
               POWER CREATOR
             </div>
-            <h3 className="text-3xl font-bold text-blue-700 leading-none">Ripple Max</h3>
+            <h3 className="text-3xl font-bold text-blue-700 leading-none">Max</h3>
             <p className="text-sm text-gray-400 mt-2 mb-6">Maximum reach &amp; the AI research agent</p>
             <div className="flex items-baseline">
               <s className="text-lg xl:text-2xl font-bold text-gray-400 line-through decoration-gray-400/70 mr-2">
@@ -2905,7 +2905,7 @@ export default function LandingPage() {
               <Sparkles className="w-3 h-3" />
               MANAGED
             </div>
-            <h3 className="text-3xl font-bold text-indigo-700 leading-none">Ripple Ultra</h3>
+            <h3 className="text-3xl font-bold text-indigo-700 leading-none">Ultra</h3>
             <p className="text-sm text-gray-400 mt-2 mb-6">Done for you — we run your content engine</p>
             <div className="flex items-baseline">
               <span className="text-3xl xl:text-4xl font-extrabold text-gray-900 leading-none tracking-tight">
