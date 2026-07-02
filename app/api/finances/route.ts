@@ -248,14 +248,50 @@ async function buildProjection(opts: {
             campaign: { brandId: { in: brandIds } },
           },
           orderBy: { createdAt: "asc" },
-          include: { campaign: { select: { brandId: true } } },
+          include: {
+            campaign: { select: { id: true, brandId: true, name: true } },
+          },
         })
       : [];
-  const overrideByBrand = new Map<string, (typeof overrides)[number]>();
+  // Keyed by the override's OWN campaign id (its master row) plus a
+  // brand+name fallback — brands can now own several masters, so a plain
+  // brand-wide pick could price one master's campaigns with another's
+  // override (verification-sweep HIGH; mirrors campaign-pay-snapshot).
+  const overrideByCampaignId = new Map<string, (typeof overrides)[number]>();
+  const overrideByBrandName = new Map<string, (typeof overrides)[number]>();
+  const overridesByBrand = new Map<string, (typeof overrides)[number][]>();
   for (const o of overrides) {
+    if (!overrideByCampaignId.has(o.campaignId)) {
+      overrideByCampaignId.set(o.campaignId, o);
+    }
     const b = o.campaign.brandId;
-    if (b && !overrideByBrand.has(b)) overrideByBrand.set(b, o);
+    if (b) {
+      const nameKey = `${b}::${o.campaign.name}`;
+      if (!overrideByBrandName.has(nameKey)) overrideByBrandName.set(nameKey, o);
+      const list = overridesByBrand.get(b) ?? [];
+      list.push(o);
+      overridesByBrand.set(b, list);
+    }
   }
+  const resolveOverride = (c: {
+    id: string;
+    brandId: string | null;
+    masterCampaignId?: string | null;
+    name: string;
+  }) => {
+    if (!c.brandId) return null;
+    return (
+      overrideByCampaignId.get(c.id) ??
+      (c.masterCampaignId
+        ? overrideByCampaignId.get(c.masterCampaignId)
+        : null) ??
+      overrideByBrandName.get(`${c.brandId}::${c.name}`) ??
+      // Brand-wide only when unambiguous (single override for the brand).
+      ((overridesByBrand.get(c.brandId)?.length ?? 0) === 1
+        ? overridesByBrand.get(c.brandId)![0]
+        : null)
+    );
+  };
 
   const byCampaign: ProjectionCampaignLine[] = [];
   // Per-campaign inputs for the chart's per-bucket projected series — filled
@@ -279,7 +315,7 @@ async function buildProjection(opts: {
         cpmMode: c.cpmMode ?? "ADD",
         cpmMinViews: c.cpmMinViews ?? null,
       },
-      c.brandId ? overrideByBrand.get(c.brandId) : null,
+      resolveOverride(c),
     );
     const basePay = effective.paymentPerVideo;
 
@@ -405,6 +441,7 @@ export async function GET(req: NextRequest) {
     select: {
       id: true,
       name: true,
+      masterCampaignId: true,
       paymentPerVideo: true,
       basePayMinViews: true,
       viewBonuses: true,

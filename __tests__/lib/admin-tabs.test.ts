@@ -36,6 +36,7 @@ describe("ADMIN_TABS allowlist", () => {
     const expected = [
       "stats",
       "manage",
+      "campaigns",
       "settings",
       "debug",
       "feedback",

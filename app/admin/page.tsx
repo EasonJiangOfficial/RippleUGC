@@ -16,6 +16,7 @@ import {
   Sparkles,
   LayoutTemplate,
   AlertOctagon,
+  Megaphone,
 } from "lucide-react";
 import type {
   AdminStats,
@@ -26,6 +27,7 @@ import type {
 } from "./components/AdminUI";
 import AdminStatsTab from "./components/AdminStatsTab";
 import AdminManageTab from "./components/AdminManageTab";
+import AdminCampaignsTab from "./components/AdminCampaignsTab";
 import AdminSettingsTab from "./components/AdminSettingsTab";
 import AdminDebugTab from "./components/AdminDebugTab";
 import AdminCostsTab from "./components/AdminCostsTab";
@@ -766,6 +768,7 @@ export default function AdminPage() {
   const navItems: AdminNavItem[] = [
     { id: "stats", label: "Stats", icon: BarChart3 },
     { id: "manage", label: "Manage", icon: Users },
+    { id: "campaigns", label: "Campaigns", icon: Megaphone },
     { id: "settings", label: "Settings", icon: Settings },
     {
       id: "debug",
@@ -878,6 +881,8 @@ export default function AdminPage() {
               onToggleAdminRole={handleToggleAdminRole}
               onToggleOnboarding={handleToggleOnboarding}
             />
+          ) : activeTab === "campaigns" ? (
+            <AdminCampaignsTab />
           ) : activeTab === "settings" ? (
             <AdminSettingsTab
               settingsForm={settingsForm}

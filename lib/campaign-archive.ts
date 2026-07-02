@@ -338,6 +338,20 @@ export async function restoreCampaign(
     }
   }
 
+  // Admin-retired campaigns (the admin archived the brand MASTER, cascading
+  // to replicas) must not be resurrected by the creator's one-click restore —
+  // the retirement was the brand/admin's decision, not the creator's.
+  const target = await db.campaign.findFirst({
+    where: { id: campaignId, userId, archivedAt: { not: null } },
+    select: { archiveReason: true },
+  });
+  if (target?.archiveReason === "ADMIN_RETIRED") {
+    return {
+      ok: false,
+      error: "This campaign was retired by the brand and can't be reactivated.",
+    };
+  }
+
   const { count } = await db.campaign.updateMany({
     where: { id: campaignId, userId, archivedAt: { not: null } },
     data: { archivedAt: null, archiveReason: null },
