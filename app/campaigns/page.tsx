@@ -179,7 +179,7 @@ function CampaignCard({
 
   return (
     <div
-      className="relative z-0"
+      className="relative z-0 h-full"
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
     >
@@ -200,7 +200,7 @@ function CampaignCard({
       </AnimatePresence>
 
       <GlassCard
-        className="h-full flex flex-col p-6 transition-colors cursor-pointer"
+        className="h-full min-h-[220px] flex flex-col p-6 transition-colors cursor-pointer"
         style={
           campaign.brand?.brandColors?.primary
             ? {
@@ -299,12 +299,13 @@ function CampaignSection({
     <section>
       <h2 className="text-lg font-semibold text-themed-muted mb-4">{title}</h2>
       <div
-        className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"
+        className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 items-stretch gap-6"
         {...gridProps}
       >
         {campaigns.map((campaign, i) => (
           <motion.div
             key={campaign.id}
+            className="h-full"
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
             transition={{ delay: i * 0.05 }}
