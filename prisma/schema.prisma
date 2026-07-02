@@ -313,6 +313,23 @@ model Campaign {
   inviteCode        String? @unique // shareable invite link code
   payCycleFrequency String? // WEEKLY | BIWEEKLY | MONTHLY | DAYS_OF_MONTH (null = no auto pay cycles)
 
+  // ─── Admin campaign-management (campaign overhaul Phase 0) ────────────────
+  // Campaign display logo (Supabase storage URL) — set from the admin editor.
+  logo             String?
+  // Whether creators can BROWSE + JOIN this campaign without an invite code.
+  // Meaningful only on a master campaign (userId == brandId): OPEN join =
+  // isJoinable true; CODE join = the existing inviteCode path.
+  isJoinable       Boolean @default(false)
+  // For replica rows (a creator's copy of a brand campaign): the exact master
+  // campaign this replica was created from / grouped under. Written by the
+  // join flow + the admin group route; null on masters + ungrouped manual
+  // rows. No FK — a deleted master must never cascade into creators' rows.
+  masterCampaignId String?
+  // The campaign's content niche — creators who connect accounts to this
+  // campaign inherit it onto their PublicCreator rows (fill-if-null stamping;
+  // see docs/plans/admin-campaigns-and-join.md Phase 1c).
+  nicheId          String?
+
   // Auto pay-cycle anchor (consumed by autoCreatePayCycles, lib/pay-cycle-service.ts).
   // payCycleAnchorDay:     MONTHLY only — UTC day-of-month the cycle starts (1-28).
   // payCycleAnchorWeekday: WEEKLY/BIWEEKLY only — UTC weekday the cycle starts
@@ -416,6 +433,7 @@ model Campaign {
   brandInvites          BrandInvite[]
   messagingIntegrations CampaignMessaging[]
   paymentOverrides      CreatorPaymentOverride[]
+  niche                 Niche?                   @relation(fields: [nicheId], references: [id], onDelete: SetNull)
 
   // Name uniqueness is scoped to ACTIVE campaigns only. A PARTIAL unique index
   // on (userId, name) WHERE "archivedAt" IS NULL is created via raw SQL
@@ -429,6 +447,10 @@ model Campaign {
   // Hot path: "active campaigns for this user" (count + list) filters
   // archivedAt IS NULL scoped by userId — index it so gating stays cheap.
   @@index([userId, archivedAt])
+  // Join picker: "joinable master campaigns for these brands".
+  @@index([brandId, isJoinable])
+  // Group/replica lookups: "all replicas of this master".
+  @@index([masterCampaignId])
 }
 
 // ─── Connected Social Accounts ───────────────────────────────────────────────
@@ -1127,6 +1149,7 @@ model Niche {
   popularCreators      PublicCreator[]       @relation("PopularCreatorNiche")
   trendingFormatNiches TrendingFormatNiche[]
   trendVideos          TrendVideo[]
+  campaigns            Campaign[]
 
   @@index([sortOrder])
 }
