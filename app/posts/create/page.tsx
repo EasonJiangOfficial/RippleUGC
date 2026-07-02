@@ -22,7 +22,6 @@ import {
   Play,
   Save,
   Unlink,
-  FlaskConical,
   ListVideo,
   CalendarDays,
 } from "lucide-react";
@@ -258,13 +257,20 @@ export default function CreatePostPage() {
   // ─── Plan status state ─────────────────────────────────────────────────────
   const [uploadLimit, setUploadLimit] = useState<UploadLimit | null>(null);
   const [isPro, setIsPro] = useState(false);
+  // Drive-gate signals (new-user onboarding gate — see mustLinkDrive below).
+  // driveLinked defaults TRUE so the gate fails OPEN until /api/user/plan
+  // answers (no planner flash-hide for users who are already linked).
+  const [userCreatedAt, setUserCreatedAt] = useState<string | null>(null);
+  const [driveLinked, setDriveLinked] = useState(true);
 
   useEffect(() => {
-    fetch("/api/user/plan")
+    fetch("/api/user/plan?drive=1")
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data?.uploads) setUploadLimit(data.uploads);
         setIsPro(data?.isPro || data?.trial?.isTrialing || false);
+        if (typeof data?.createdAt === "string") setUserCreatedAt(data.createdAt);
+        setDriveLinked(data?.driveLinked !== false);
       })
       .catch(() => {});
   }, []);
@@ -298,6 +304,28 @@ export default function CreatePostPage() {
   const [driveFolders, setDriveFolders] = useState<DriveFolder[]>([]);
   const [driveFoldersLoading, setDriveFoldersLoading] = useState(false);
   const [showFolderPicker, setShowFolderPicker] = useState(false);
+
+  // ─── New-user Drive gate ───────────────────────────────────────────────
+  // Signups after the cutoff must link Google Drive before the planner
+  // unlocks (Drive IS the onboarding step). Existing users always pass
+  // (created before the cutoff); Free users pass (Drive is Pro-gated —
+  // never dead-end them in a flow they can't finish); zero-campaign users
+  // pass (the connect flow needs a campaign to bind to). ISO strings
+  // compare lexicographically.
+  const DRIVE_GATE_CUTOFF = "2026-07-02T00:00:00.000Z";
+  const mustLinkDrive =
+    isPro &&
+    !driveLinked &&
+    userCreatedAt !== null &&
+    userCreatedAt > DRIVE_GATE_CUTOFF &&
+    campaigns.length > 0;
+
+  // Lift the gate the moment the selected campaign reports connected — the
+  // OAuth popup listeners refetch drive-watch; this mirrors it user-level
+  // without another /api/user/plan round trip.
+  useEffect(() => {
+    if (driveWatch?.driveConnected) setDriveLinked(true);
+  }, [driveWatch?.driveConnected]);
   const [selectedFolderId, setSelectedFolderId] = useState("");
   const [selectedFolderName, setSelectedFolderName] = useState("");
   const [folderLinkInput, setFolderLinkInput] = useState("");
@@ -847,157 +875,36 @@ export default function CreatePostPage() {
         <PostCalendar />
       ) : (
         <>
-      {/* ─── Performance Graph ─────────────────────────────────────────── */}
-      <PerformanceGraph />
-
-      {/* ─── Post Planner (Notion-style database table) ─────────────────── */}
-      <div data-tutorial="post-planner">
-        <PostPlannerTable
-          refreshKey={plannerKey}
-          onRowClick={(campaignId, date, postId, slotIndex) => {
-            setSlideoutCampaignId(campaignId);
-            setSlideoutDate(date);
-            setSlideoutPostId(postId);
-            setSlideoutSlotIndex(slotIndex ?? 0);
-            setSlideoutOpen(true);
-          }}
-        />
-      </div>
-
-      {/* Planner Slideout */}
-      {slideoutOpen && (() => {
-        const campaign = slideoutCampaignId
-          ? campaigns.find((c) => c.id === slideoutCampaignId)
-          : null;
-        return (
-          <PlannerSlideout
-            open={slideoutOpen}
-            onClose={() => {
-              setSlideoutOpen(false);
-              // Bump plannerKey so the table refetches in case a post was
-              // edited but the user dismissed instead of saving (the
-              // ripple:planner-refresh event fires only on explicit changes).
-              setPlannerKey((k) => k + 1);
-            }}
-            campaignId={campaign?.id ?? ""}
-            campaignName={campaign?.name ?? ""}
-            campaignColor={campaign?.color ?? "#6366f1"}
-            campaignDefaultHashtags={campaign?.defaultHashtags ?? undefined}
-            campaignAccounts={(campaign?.connectedAccounts ?? []).map((a) => ({
-              id: a.id,
-              platform: a.platform,
-              username: a.username,
-              tokenExpiresAt: a.tokenExpiresAt,
-              provider: a.provider ?? null,
-            }))}
-            campaigns={campaigns.map((c) => ({
-              id: c.id,
-              name: c.name,
-              color: c.color ?? "#6366f1",
-              defaultHashtags: c.defaultHashtags ?? undefined,
-              connectedAccounts: (c.connectedAccounts ?? []).map((a) => ({
-                id: a.id,
-                platform: a.platform,
-                username: a.username,
-                tokenExpiresAt: a.tokenExpiresAt,
-                provider: a.provider ?? null,
-              })),
-              brandId: c.brandId ?? null,
-              brandName: c.brand?.brandName ?? c.brand?.name ?? null,
-              // Forward the owning brand's orgType so the slideout can filter
-              // out COMMUNITY programs (metrics-only, not postable) from the
-              // "Campaign" picker.
-              brand: c.brand ? { orgType: c.brand.orgType ?? null } : null,
-            }))}
-            prefillDate={slideoutDate}
-            existingPostId={slideoutPostId}
-            slotIndex={slideoutSlotIndex}
-            onPostCreated={() => {
-              setSlideoutOpen(false);
-              setPlannerKey((k) => k + 1);
-            }}
-            onPostUpdated={() => {
-              setPlannerKey((k) => k + 1);
-            }}
-          />
-        );
-      })()}
-
-      {/* ─── Batch Upload from Drive (Pro) ───────────────────────────────── */}
-      {/* Drive batch import is Pro-only. The button is gated here AND the API
-          (requireProUser on /api/videos/from-drive-batch + folder routes) — a
-          Free user gets an upgrade prompt, never a silent bypass. */}
-      <div className="flex justify-end">
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => {
-            if (isPro) {
-              setBatchModalOpen(true);
-            } else {
-              window.location.href = "/billing?feature=drive-batch";
-            }
-          }}
-          title={isPro ? undefined : "Google Drive batch import is a Pro feature"}
-        >
-          <FolderOpen className="w-4 h-4 mr-2" />
-          Batch Upload from Drive Folder
-          {!isPro && (
-            <span className="ml-2 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-500 border border-amber-500/25">
-              Pro
-            </span>
-          )}
-        </Button>
-      </div>
-
-      <BatchDriveModal
-        open={batchModalOpen}
-        onClose={() => setBatchModalOpen(false)}
-        campaigns={campaigns.map((c) => ({
-          id: c.id,
-          name: c.name,
-          color: c.color ?? "#3b82f6",
-          defaultHashtags: c.defaultHashtags ?? undefined,
-          connectedAccounts: (c.connectedAccounts ?? []).map((a) => ({
-            id: a.id,
-            platform: a.platform,
-            username: a.username,
-            tokenExpiresAt: a.tokenExpiresAt ?? null,
-          })),
-        }))}
-        onBatchComplete={() => {
-          setBatchModalOpen(false);
-          setPlannerKey((k) => k + 1);
-        }}
-      />
-
       {/* ─── Google Drive Auto-Post Section — Pro only ─────────────────── */}
       <div className={!isPro ? "pointer-events-none grayscale opacity-50" : ""}>
-        <GlassCard className="p-6">
-            {/* Section header */}
-            <div className="flex items-center justify-between mb-6">
-              <h2 className="text-lg font-semibold text-themed flex items-center gap-2">
-                <HardDrive className="w-5 h-5 text-blue-500" />
+        <GlassCard className="p-6 sm:p-8">
+            {/* Hero header — Drive auto-post is the page's primary flow. */}
+            <div className="flex flex-col items-center text-center mb-6">
+              <div className="w-12 h-12 rounded-2xl bg-blue-600/10 flex items-center justify-center mb-3">
+                <HardDrive className="w-6 h-6 text-blue-500" />
+              </div>
+              <h2 className="text-2xl font-bold text-themed tracking-tight">
                 Google Drive Auto-Post
-                <span className="relative group">
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-semibold bg-amber-500/15 text-amber-500 border border-amber-500/25 cursor-help">
-                    <FlaskConical className="w-3 h-3" />
-                    Experimental
-                  </span>
-                  <span className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-64 p-2.5 rounded-lg bg-gray-900 text-white text-[11px] leading-relaxed opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity z-30 shadow-lg">
-                    Autoposting works but you&apos;ll see a warning from Google when connecting. Just click &quot;Advanced&quot; then &quot;Go to app&quot; to continue. All data is confidential and won&apos;t be shared.
-                  </span>
-                </span>
               </h2>
+              <p className="mt-1 text-sm text-themed-muted max-w-md">
+                Drop videos into a Drive folder and Ripple schedules and posts
+                them for you — hands-free.
+              </p>
               <button
                 type="button"
                 onClick={() => setShowInstructions(true)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed bg-black/5 dark:bg-white/5 border border-themed hover:bg-black/10 dark:hover:bg-white/10 transition-all"
+                className="mt-3 flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed bg-black/5 dark:bg-white/5 border border-themed hover:bg-black/10 dark:hover:bg-white/10 transition-all"
               >
                 <Info className="w-3.5 h-3.5" />
                 How it works
               </button>
             </div>
+
+            {mustLinkDrive && (
+              <p className="mb-5 text-center text-xs font-medium text-blue-500 bg-blue-500/10 border border-blue-500/20 rounded-lg px-3 py-2">
+                Link your Google Drive below to unlock the post planner.
+              </p>
+            )}
 
             {/* Campaign selector */}
             <div className="mb-5">
@@ -1468,6 +1375,138 @@ export default function CreatePostPage() {
             )}
           </GlassCard>
       </div>
+
+      {/* Planner cluster — hidden for gated new signups until Drive is
+          linked (mustLinkDrive); the Drive hero above is the whole page
+          in that state. */}
+      {!mustLinkDrive && (
+        <>
+      {/* ─── Performance Graph ─────────────────────────────────────────── */}
+      <PerformanceGraph />
+
+      {/* ─── Post Planner (Notion-style database table) ─────────────────── */}
+      <div data-tutorial="post-planner">
+        <PostPlannerTable
+          refreshKey={plannerKey}
+          onRowClick={(campaignId, date, postId, slotIndex) => {
+            setSlideoutCampaignId(campaignId);
+            setSlideoutDate(date);
+            setSlideoutPostId(postId);
+            setSlideoutSlotIndex(slotIndex ?? 0);
+            setSlideoutOpen(true);
+          }}
+        />
+      </div>
+
+      {/* Planner Slideout */}
+      {slideoutOpen && (() => {
+        const campaign = slideoutCampaignId
+          ? campaigns.find((c) => c.id === slideoutCampaignId)
+          : null;
+        return (
+          <PlannerSlideout
+            open={slideoutOpen}
+            onClose={() => {
+              setSlideoutOpen(false);
+              // Bump plannerKey so the table refetches in case a post was
+              // edited but the user dismissed instead of saving (the
+              // ripple:planner-refresh event fires only on explicit changes).
+              setPlannerKey((k) => k + 1);
+            }}
+            campaignId={campaign?.id ?? ""}
+            campaignName={campaign?.name ?? ""}
+            campaignColor={campaign?.color ?? "#6366f1"}
+            campaignDefaultHashtags={campaign?.defaultHashtags ?? undefined}
+            campaignAccounts={(campaign?.connectedAccounts ?? []).map((a) => ({
+              id: a.id,
+              platform: a.platform,
+              username: a.username,
+              tokenExpiresAt: a.tokenExpiresAt,
+              provider: a.provider ?? null,
+            }))}
+            campaigns={campaigns.map((c) => ({
+              id: c.id,
+              name: c.name,
+              color: c.color ?? "#6366f1",
+              defaultHashtags: c.defaultHashtags ?? undefined,
+              connectedAccounts: (c.connectedAccounts ?? []).map((a) => ({
+                id: a.id,
+                platform: a.platform,
+                username: a.username,
+                tokenExpiresAt: a.tokenExpiresAt,
+                provider: a.provider ?? null,
+              })),
+              brandId: c.brandId ?? null,
+              brandName: c.brand?.brandName ?? c.brand?.name ?? null,
+              // Forward the owning brand's orgType so the slideout can filter
+              // out COMMUNITY programs (metrics-only, not postable) from the
+              // "Campaign" picker.
+              brand: c.brand ? { orgType: c.brand.orgType ?? null } : null,
+            }))}
+            prefillDate={slideoutDate}
+            existingPostId={slideoutPostId}
+            slotIndex={slideoutSlotIndex}
+            onPostCreated={() => {
+              setSlideoutOpen(false);
+              setPlannerKey((k) => k + 1);
+            }}
+            onPostUpdated={() => {
+              setPlannerKey((k) => k + 1);
+            }}
+          />
+        );
+      })()}
+
+      {/* ─── Batch Upload from Drive (Pro) ───────────────────────────────── */}
+      {/* Drive batch import is Pro-only. The button is gated here AND the API
+          (requireProUser on /api/videos/from-drive-batch + folder routes) — a
+          Free user gets an upgrade prompt, never a silent bypass. */}
+      <div className="flex justify-end">
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => {
+            if (isPro) {
+              setBatchModalOpen(true);
+            } else {
+              window.location.href = "/billing?feature=drive-batch";
+            }
+          }}
+          title={isPro ? undefined : "Google Drive batch import is a Pro feature"}
+        >
+          <FolderOpen className="w-4 h-4 mr-2" />
+          Batch Upload from Drive Folder
+          {!isPro && (
+            <span className="ml-2 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-500 border border-amber-500/25">
+              Pro
+            </span>
+          )}
+        </Button>
+      </div>
+
+      <BatchDriveModal
+        open={batchModalOpen}
+        onClose={() => setBatchModalOpen(false)}
+        campaigns={campaigns.map((c) => ({
+          id: c.id,
+          name: c.name,
+          color: c.color ?? "#3b82f6",
+          defaultHashtags: c.defaultHashtags ?? undefined,
+          connectedAccounts: (c.connectedAccounts ?? []).map((a) => ({
+            id: a.id,
+            platform: a.platform,
+            username: a.username,
+            tokenExpiresAt: a.tokenExpiresAt ?? null,
+          })),
+        }))}
+        onBatchComplete={() => {
+          setBatchModalOpen(false);
+          setPlannerKey((k) => k + 1);
+        }}
+      />
+        </>
+      )}
+
 
       {/* ─── Instructions Modal ─────────────────────────────────────────── */}
       <AnimatePresence>
