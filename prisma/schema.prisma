@@ -352,6 +352,12 @@ model Campaign {
   // join flow + the admin group route; null on masters + ungrouped manual
   // rows. No FK — a deleted master must never cascade into creators' rows.
   masterCampaignId String?
+  // TRUE for admin-created MASTER campaigns — the grouping anchor replicas
+  // point at via masterCampaignId. A master may be brand-linked (brandId set,
+  // legacy shape userId==brandId) or STANDALONE (brandId null, owned by the
+  // admin who created it) — most real-world brands aren't on Ripple, so the
+  // brand attachment is optional (owner directive 2026-07-01).
+  isMaster         Boolean @default(false)
   // The campaign's content niche — creators who connect accounts to this
   // campaign inherit it onto their PublicCreator rows (fill-if-null stamping;
   // see docs/plans/admin-campaigns-and-join.md Phase 1c).

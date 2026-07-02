@@ -23,6 +23,11 @@ import {
   hasUniqueViewThresholds,
   violatesBonusExclusivity,
 } from "@/lib/pay-validation";
+import {
+  PAY_LANE_SELECT,
+  paySnapshot,
+  payConsensus,
+} from "@/lib/campaign/pay-consensus";
 
 const viewBonusSchema = z.object({
   views: z.number().int().positive().max(MAX_PAY_VIEWS),
@@ -69,6 +74,71 @@ const patchSchema = z
 
 type Params = { params: Promise<{ id: string }> };
 
+/**
+ * GET — master detail for the admin editor: the master's own stored pay lane
+ * plus the GROUP's live pay consensus. Creators in a group can legitimately
+ * run different pay (grouping never rewrites theirs — owner 2026-07-01), so
+ * the editor defaults to the shared structure when uniform, otherwise the
+ * most common one, with matching/total counts so the admin sees the spread.
+ */
+export async function GET(_req: NextRequest, { params }: Params) {
+  const auth = await requireAdmin();
+  if (auth.error) return auth.error;
+  const { id } = await params;
+
+  const campaign = await prisma.campaign.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      userId: true,
+      brandId: true,
+      isMaster: true,
+      name: true,
+      dailyVideos: true,
+      defaultHashtags: true,
+      ...PAY_LANE_SELECT,
+    },
+  });
+  if (!campaign) {
+    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+  }
+
+  const isMaster =
+    campaign.isMaster ||
+    (campaign.brandId !== null && campaign.userId === campaign.brandId);
+
+  let groupPay: ReturnType<typeof payConsensus> = null;
+  if (isMaster) {
+    // Same replica targeting as PATCH propagation / DELETE cascade: exact
+    // link for standalone masters; brand-linked adds the legacy same-name
+    // fallback for unlinked rows.
+    const replicas = await prisma.campaign.findMany({
+      where: campaign.brandId
+        ? {
+            brandId: campaign.brandId,
+            archivedAt: null,
+            NOT: { userId: campaign.brandId },
+            OR: [
+              { masterCampaignId: campaign.id },
+              { masterCampaignId: null, name: campaign.name },
+            ],
+          }
+        : { masterCampaignId: campaign.id, archivedAt: null },
+      select: PAY_LANE_SELECT,
+    });
+    groupPay = payConsensus(replicas);
+  }
+
+  return NextResponse.json({
+    master: {
+      ...paySnapshot(campaign),
+      dailyVideos: campaign.dailyVideos,
+      defaultHashtags: campaign.defaultHashtags,
+    },
+    groupPay,
+  });
+}
+
 export async function PATCH(req: NextRequest, { params }: Params) {
   const auth = await requireAdmin();
   if (auth.error) return auth.error;
@@ -95,6 +165,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       id: true,
       userId: true,
       brandId: true,
+      isMaster: true,
       name: true,
       viewBonuses: true,
       cpmRate: true,
@@ -201,16 +272,27 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   // master — exact masterCampaignId link, plus the legacy fallback of unlinked
   // replicas matching the master's PRE-update name. A plain brandId match
   // would overwrite the OTHER masters' replicas too.
-  const isMaster = campaign.brandId !== null && campaign.userId === campaign.brandId;
-  if (isMaster) {
-    const replicaWhere = {
-      brandId: campaign.brandId,
-      NOT: { userId: campaign.brandId! },
-      OR: [
-        { masterCampaignId: campaign.id },
-        { masterCampaignId: null, name: campaign.name },
-      ],
-    };
+  const isMaster =
+    campaign.isMaster ||
+    (campaign.brandId !== null && campaign.userId === campaign.brandId);
+  // STANDALONE masters are a SEED, not a controller (owner 2026-07-01):
+  // grouping/joining copies the master's values once, but creators keep full
+  // ownership of their pay afterwards — different creators in one group can
+  // run different rates. So master edits propagate ONLY for brand-linked
+  // masters (the existing brand-controlled contract).
+  if (isMaster && campaign.brandId) {
+    // Standalone masters (no brand) target replicas by the exact link only;
+    // branded masters keep the legacy same-name fallback for unlinked rows.
+    const replicaWhere = campaign.brandId
+      ? {
+          brandId: campaign.brandId,
+          NOT: { userId: campaign.brandId },
+          OR: [
+            { masterCampaignId: campaign.id },
+            { masterCampaignId: null, name: campaign.name },
+          ],
+        }
+      : { masterCampaignId: campaign.id };
     const BRAND_CONTROLLED_KEYS = new Set([
       "name",
       "paymentPerVideo",
@@ -264,7 +346,7 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
 
   const campaign = await prisma.campaign.findFirst({
     where: { id, archivedAt: null },
-    select: { id: true, name: true, userId: true, brandId: true },
+    select: { id: true, name: true, userId: true, brandId: true, isMaster: true },
   });
   if (!campaign) {
     return NextResponse.json(
@@ -274,7 +356,9 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
   }
 
   const now = new Date();
-  const isMaster = campaign.brandId !== null && campaign.userId === campaign.brandId;
+  const isMaster =
+    campaign.isMaster ||
+    (campaign.brandId !== null && campaign.userId === campaign.brandId);
 
   // Soft archive — reversible, keeps every post/account/payment intact.
   // Archiving a MASTER retires the campaign globally: the master closes to
@@ -289,15 +373,17 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
     ...(isMaster
       ? [
           prisma.campaign.updateMany({
-            where: {
-              brandId: campaign.brandId,
-              archivedAt: null,
-              NOT: { userId: campaign.brandId! },
-              OR: [
-                { masterCampaignId: campaign.id },
-                { masterCampaignId: null, name: campaign.name },
-              ],
-            },
+            where: campaign.brandId
+              ? {
+                  brandId: campaign.brandId,
+                  archivedAt: null,
+                  NOT: { userId: campaign.brandId },
+                  OR: [
+                    { masterCampaignId: campaign.id },
+                    { masterCampaignId: null, name: campaign.name },
+                  ],
+                }
+              : { masterCampaignId: campaign.id, archivedAt: null },
             data: { archivedAt: now, archiveReason: "ADMIN_RETIRED" },
           }),
         ]

@@ -18,7 +18,7 @@
  * Style: admin editorial — flat bordered cards, mono numerals, status-only
  * color (see the admin design notes).
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Megaphone, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
 import { clusterBySimilarName } from "@/lib/campaign/name-match";
 
@@ -55,6 +55,35 @@ interface NicheRow {
 interface ViewBonusRow {
   views: number;
   bonus: number;
+}
+
+/** Pay lane returned by GET /api/admin/campaigns/[id] (plain numbers). */
+interface PayShape {
+  paymentPerVideo: number | null;
+  basePayMinViews: number;
+  viewBonuses: ViewBonusRow[] | null;
+  cpmRate: number | null;
+  cpmViewUnit: number;
+  cpmCapViews: number | null;
+}
+
+interface MasterDetail {
+  master: PayShape & { dailyVideos: number | null; defaultHashtags: string | null };
+  groupPay: { total: number; matching: number; uniform: boolean; pay: PayShape } | null;
+}
+
+/** String-form snapshot of what the editor was pre-filled with — pay fields
+ *  are PATCHed only when they differ, so opening + saving never rewrites
+ *  (and, for brand-linked masters, never propagates) untouched pay. */
+interface LoadedPay {
+  paymentPerVideo: string;
+  basePayMinViews: string;
+  cpmRate: string;
+  cpmViewUnit: string;
+  cpmCapViews: string;
+  dailyVideos: string;
+  viewBonuses: string; // JSON of the valid rows
+  defaultHashtags: string;
 }
 
 /** Editable field state for one master's editor. */
@@ -104,6 +133,10 @@ export default function AdminCampaignsTab() {
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
+  // Group-pay context for the expanded master (loaded by openEditor).
+  const [payNote, setPayNote] = useState<string | null>(null);
+  const [loadedPay, setLoadedPay] = useState<LoadedPay | null>(null);
+  const openSeq = useRef(0);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -138,10 +171,11 @@ export default function AdminCampaignsTab() {
   }, [load]);
 
   const openEditor = useCallback((m: MasterRow) => {
+    const seq = ++openSeq.current;
     setExpandedId(m.id);
     setSaveMsg(null);
-    // Pay fields load lazily from defaults — the list endpoint keeps its
-    // payload light; the editor PATCHes only what the admin touches here.
+    setPayNote(null);
+    setLoadedPay(null);
     setEditor({
       name: m.name,
       description: m.description ?? "",
@@ -157,17 +191,62 @@ export default function AdminCampaignsTab() {
       dailyVideos: "",
       defaultHashtags: "",
     });
+    // Load the group's pay so the admin SEES it: uniform → the shared
+    // structure; mixed → the most common one (creators keep their own rates
+    // either way — this is display + the default for new joiners).
+    void (async () => {
+      try {
+        const res = await fetch(`/api/admin/campaigns/${m.id}`);
+        if (!res.ok) throw new Error();
+        const d = (await res.json()) as MasterDetail;
+        if (openSeq.current !== seq) return; // switched cards mid-flight
+        const src = d.groupPay?.pay ?? d.master;
+        const str = (v: number | null) => (v == null ? "" : String(v));
+        const bonuses = src.viewBonuses ?? [];
+        const filled = {
+          paymentPerVideo: str(src.paymentPerVideo),
+          basePayMinViews: src.basePayMinViews > 0 ? String(src.basePayMinViews) : "",
+          cpmRate: str(src.cpmRate),
+          cpmViewUnit:
+            src.cpmRate != null && src.cpmViewUnit ? String(src.cpmViewUnit) : "",
+          cpmCapViews: str(src.cpmCapViews),
+          dailyVideos: d.master.dailyVideos ? String(d.master.dailyVideos) : "",
+          defaultHashtags: d.master.defaultHashtags ?? "",
+        };
+        setEditor((prev) =>
+          prev ? { ...prev, ...filled, viewBonuses: bonuses } : prev,
+        );
+        setLoadedPay({
+          ...filled,
+          viewBonuses: JSON.stringify(bonuses.filter((b) => b.views > 0 && b.bonus >= 0)),
+        });
+        const g = d.groupPay;
+        setPayNote(
+          !g
+            ? "No creators in this group yet — master defaults shown (new joiners copy these)."
+            : g.uniform
+              ? `All ${g.total} creator${g.total === 1 ? "" : "s"} in this group use this pay structure.`
+              : `Most common pay shown (${g.matching} of ${g.total} creators) — the others set their own rates.`,
+        );
+      } catch {
+        if (openSeq.current === seq)
+          setPayNote("Couldn't load the group's current pay — blank fields stay unchanged on save.");
+      }
+    })();
   }, []);
 
   const handleCreate = useCallback(async () => {
-    if (!newBrandId || !newName.trim() || creating) return;
+    if (!newName.trim() || creating) return;
     setCreating(true);
     setCreateError(null);
     try {
       const res = await fetch("/api/admin/campaigns", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ brandId: newBrandId, name: newName.trim() }),
+        body: JSON.stringify({
+          brandId: newBrandId || null,
+          name: newName.trim(),
+        }),
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
@@ -199,16 +278,22 @@ export default function AdminCampaignsTab() {
         isJoinable: editor.isJoinable,
       };
       const num = (s: string) => (s.trim() === "" ? undefined : Number(s));
-      const maybe = {
-        paymentPerVideo: num(editor.paymentPerVideo),
-        basePayMinViews: num(editor.basePayMinViews),
-        cpmRate: num(editor.cpmRate),
-        cpmViewUnit: num(editor.cpmViewUnit),
-        cpmCapViews: num(editor.cpmCapViews),
-        dailyVideos: num(editor.dailyVideos),
-      } as const;
-      for (const [k, v] of Object.entries(maybe)) {
-        if (v !== undefined && !Number.isNaN(v)) payload[k] = v;
+      // Pre-filled fields (group consensus) are skipped unless the admin
+      // actually edited them — saving a name tweak must never rewrite (or,
+      // for brand-linked masters, propagate) the pay lane.
+      const NUM_KEYS = [
+        "paymentPerVideo",
+        "basePayMinViews",
+        "cpmRate",
+        "cpmViewUnit",
+        "cpmCapViews",
+        "dailyVideos",
+      ] as const;
+      for (const k of NUM_KEYS) {
+        const v = num(editor[k]);
+        if (v === undefined || Number.isNaN(v)) continue;
+        if (loadedPay && editor[k] === loadedPay[k]) continue; // untouched pre-fill
+        payload[k] = v;
       }
       // Only send bonuses when at least one VALID row exists — a leftover
       // blank row must not serialize to [] and silently wipe the campaign's
@@ -217,10 +302,16 @@ export default function AdminCampaignsTab() {
       const validBonuses = editor.viewBonuses.filter(
         (b) => b.views > 0 && b.bonus >= 0,
       );
-      if (validBonuses.length > 0) {
+      if (
+        validBonuses.length > 0 &&
+        (!loadedPay || JSON.stringify(validBonuses) !== loadedPay.viewBonuses)
+      ) {
         payload.viewBonuses = validBonuses;
       }
-      if (editor.defaultHashtags.trim() !== "") {
+      if (
+        editor.defaultHashtags.trim() !== "" &&
+        (!loadedPay || editor.defaultHashtags !== loadedPay.defaultHashtags)
+      ) {
         payload.defaultHashtags = editor.defaultHashtags.trim();
       }
       try {
@@ -245,7 +336,7 @@ export default function AdminCampaignsTab() {
         setSaving(false);
       }
     },
-    [editor, saving, load],
+    [editor, saving, load, loadedPay],
   );
 
   const handleArchive = useCallback(
@@ -275,7 +366,7 @@ export default function AdminCampaignsTab() {
 
   const handleGroup = useCallback(
     async (rows: UngroupedRow[]) => {
-      if (!groupBrandId || groupingKey) return;
+      if (groupingKey) return;
       const key = rows[0].id;
       setGroupingKey(key);
       setGroupMsg(null);
@@ -285,7 +376,7 @@ export default function AdminCampaignsTab() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             campaignIds: rows.map((r) => r.id),
-            brandId: groupBrandId,
+            brandId: groupBrandId || null,
             masterName: rows[0].name,
           }),
         });
@@ -347,7 +438,7 @@ export default function AdminCampaignsTab() {
               onChange={(e) => setNewBrandId(e.target.value)}
               className={inputCls()}
             >
-              <option value="">Select a brand…</option>
+              <option value="">Standalone (no brand)</option>
               {brands.map((b) => (
                 <option key={b.id} value={b.id}>
                   {b.label}
@@ -366,7 +457,7 @@ export default function AdminCampaignsTab() {
           </div>
           <button
             onClick={() => void handleCreate()}
-            disabled={!newBrandId || !newName.trim() || creating}
+            disabled={!newName.trim() || creating}
             className="px-4 py-1.5 rounded-lg bg-blue-600 text-white text-sm font-medium disabled:opacity-40 hover:bg-blue-500 transition-colors"
           >
             {creating ? "Creating…" : "Create"}
@@ -482,9 +573,12 @@ export default function AdminCampaignsTab() {
 
                   {/* Pay lane — leave a field blank to keep the current value. */}
                   <div>
-                    <p className="text-[10px] font-medium uppercase tracking-wider text-themed-dim mb-2">
+                    <p className="text-[10px] font-medium uppercase tracking-wider text-themed-dim mb-1">
                       Pay structure (blank = unchanged; view bonuses and CPM are mutually exclusive)
                     </p>
+                    {payNote && (
+                      <p className="text-[11px] text-themed-muted mb-2">{payNote}</p>
+                    )}
                     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
                       <div>
                         <label className={labelCls}>Base $/video</label>
@@ -680,14 +774,14 @@ export default function AdminCampaignsTab() {
           <div className="mb-4 space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[10px] font-medium uppercase tracking-wider text-themed-dim">
-                Group under brand
+                Group under brand (optional)
               </span>
               <select
                 value={groupBrandId}
                 onChange={(e) => setGroupBrandId(e.target.value)}
                 className="rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/40"
               >
-                <option value="">Select a brand…</option>
+                <option value="">Standalone (no brand)</option>
                 {brands.map((b) => (
                   <option key={b.id} value={b.id}>
                     {b.label}
@@ -713,12 +807,8 @@ export default function AdminCampaignsTab() {
                   </p>
                   <button
                     onClick={() => void handleGroup(rows)}
-                    disabled={!groupBrandId || groupingKey !== null}
-                    title={
-                      groupBrandId
-                        ? `Re-point these ${rows.length} campaigns under one master (keeps every creator's metrics)`
-                        : "Pick a brand above first"
-                    }
+                    disabled={groupingKey !== null}
+                    title={`Group these ${rows.length} campaigns under one master (keeps every creator's metrics)${groupBrandId ? "" : " — standalone, no brand"}`}
                     className="ml-auto px-2.5 py-1 rounded-lg bg-blue-600 text-white text-[11px] font-medium disabled:opacity-40 hover:bg-blue-500 transition-colors"
                   >
                     {groupingKey === rows[0].id ? "Grouping…" : "Group into master"}

@@ -30,12 +30,13 @@ export async function GET() {
       where: {
         isJoinable: true,
         archivedAt: null,
-        brandId: { not: null },
+        OR: [{ brandId: { not: null } }, { isMaster: true }],
       },
       select: {
         id: true,
         userId: true,
         brandId: true,
+        isMaster: true,
         name: true,
         description: true,
         color: true,
@@ -60,8 +61,8 @@ export async function GET() {
   const myNames = new Set(mine.map((c) => c.name));
 
   const campaigns = openMasters
-    // Masters live on the brand org itself.
-    .filter((m) => m.userId === m.brandId)
+    // Branded masters live on the brand org; standalone masters carry isMaster.
+    .filter((m) => m.isMaster || (m.brandId !== null && m.userId === m.brandId))
     // Skip ones the creator already holds (exact link or same-name active row
     // — joining again would just relink, confusing UX).
     .filter((m) => !joinedMasterIds.has(m.id) && !myNames.has(m.name))
@@ -70,7 +71,7 @@ export async function GET() {
       name: m.name,
       description: m.description,
       color: m.color,
-      brandLabel: m.brand?.brandName || m.brand?.name || "Brand",
+      brandLabel: m.brand?.brandName || m.brand?.name || "Ripple campaign",
       niche: m.niche?.name ?? null,
       // Pay summary for the picker card (Decimal → number at the boundary).
       paymentPerVideo: toNumOrNull(m.paymentPerVideo),

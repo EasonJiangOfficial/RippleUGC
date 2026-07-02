@@ -18,7 +18,9 @@ import { requireAdmin } from "@/lib/admin-auth";
 
 const createSchema = z
   .object({
-    brandId: z.string().min(1),
+    // Optional: most real-world brands aren't on Ripple — a master can be
+    // STANDALONE (owned by the creating admin, brandId null).
+    brandId: z.string().min(1).nullable().optional(),
     name: z.string().trim().min(1).max(120),
     description: z.string().max(2000).nullable().optional(),
     color: z
@@ -41,18 +43,23 @@ export async function GET() {
     // live on the brand org itself (userId == brandId) — Prisma can't
     // compare two columns, so we split in JS.
     prisma.campaign.findMany({
-      where: { brandId: { not: null }, archivedAt: null },
+      // Brand-linked rows AND standalone masters (isMaster, brandId null).
+      where: {
+        OR: [{ brandId: { not: null } }, { isMaster: true }],
+        archivedAt: null,
+      },
       select: {
         id: true,
         userId: true,
         brandId: true,
         name: true,
         masterCampaignId: true,
+        isMaster: true,
       },
     }),
     // Creator-made manual campaigns — group candidates.
     prisma.campaign.findMany({
-      where: { brandId: null, archivedAt: null },
+      where: { brandId: null, archivedAt: null, isMaster: false },
       select: {
         id: true,
         name: true,
@@ -74,11 +81,13 @@ export async function GET() {
     }),
   ]);
 
-  const masterIdRows = brandLinked.filter((c) => c.userId === c.brandId);
+  const masterIdRows = brandLinked.filter(
+    (c) => c.isMaster || (c.brandId !== null && c.userId === c.brandId),
+  );
   const masterIds = new Set(masterIdRows.map((m) => m.id));
   const replicasByMaster = new Map<string, number>();
   for (const c of brandLinked) {
-    if (c.userId === c.brandId) continue;
+    if (masterIds.has(c.id)) continue; // never count a master as its own replica
     // Exact master link first — but only when it points at a LIVE master (a
     // stale link to an archived/replaced master must fall through to the
     // name match so the replacement master's count isn't stuck at 0).
@@ -113,11 +122,17 @@ export async function GET() {
   });
 
   return NextResponse.json({
-    masters: masterRows.map((m) => ({
+    masters: masterRows
+      // Communities are metrics-only orgs — their auto-created "UGC Program"
+      // rows must never show as brand campaigns (owner report 2026-07-01).
+      .filter((m) => m.brand?.orgType !== "COMMUNITY")
+      .map((m) => ({
       id: m.id,
       brandId: m.brandId,
-      brandLabel: m.brand?.brandName || m.brand?.name || m.brand?.email || "—",
-      orgType: m.brand?.orgType ?? "BRAND",
+      brandLabel: m.brand
+        ? m.brand.brandName || m.brand.name || m.brand.email
+        : "Standalone",
+      orgType: m.brand?.orgType ?? "NONE",
       name: m.name,
       description: m.description,
       color: m.color,
@@ -162,20 +177,23 @@ export async function POST(req: NextRequest) {
   }
   const { brandId, name, description, color, nicheId, isJoinable } = parsed.data;
 
-  // The campaign hangs off a BRAND org (community orgs are metrics-only and
-  // never own postable campaigns — same rule as the planner's exclusion).
-  const brand = await prisma.user.findFirst({
-    where: { id: brandId, role: "BRAND" },
-    select: { id: true, orgType: true },
-  });
-  if (!brand) {
-    return NextResponse.json({ error: "Brand org not found" }, { status: 404 });
-  }
-  if (brand.orgType === "COMMUNITY") {
-    return NextResponse.json(
-      { error: "Community orgs can't own campaigns." },
-      { status: 400 },
-    );
+  // With a brand: the master hangs off the BRAND org (legacy shape). Without:
+  // a STANDALONE master owned by the creating admin — brands mostly aren't on
+  // Ripple, so the attachment is optional.
+  if (brandId) {
+    const brand = await prisma.user.findFirst({
+      where: { id: brandId, role: "BRAND" },
+      select: { id: true, orgType: true },
+    });
+    if (!brand) {
+      return NextResponse.json({ error: "Brand org not found" }, { status: 404 });
+    }
+    if (brand.orgType === "COMMUNITY") {
+      return NextResponse.json(
+        { error: "Community orgs can't own campaigns." },
+        { status: 400 },
+      );
+    }
   }
 
   if (nicheId) {
@@ -183,22 +201,25 @@ export async function POST(req: NextRequest) {
     if (!niche) return NextResponse.json({ error: "Niche not found" }, { status: 404 });
   }
 
+  const ownerId = brandId ?? auth.userId!;
+
   // Active-name uniqueness per owner (mirrors the partial unique index).
   const dup = await prisma.campaign.findFirst({
-    where: { userId: brandId, name, archivedAt: null },
+    where: { userId: ownerId, name, archivedAt: null },
     select: { id: true },
   });
   if (dup) {
     return NextResponse.json(
-      { error: "This brand already has an active campaign with that name." },
+      { error: "There is already an active campaign with that name." },
       { status: 409 },
     );
   }
 
   const created = await prisma.campaign.create({
     data: {
-      userId: brandId, // master row lives on the brand org
-      brandId,
+      userId: ownerId, // brand org for branded masters; the admin for standalone
+      brandId: brandId ?? null,
+      isMaster: true,
       name,
       description: description ?? null,
       color: color ?? "#6366f1",

@@ -25,13 +25,18 @@ import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
-import { syncBrandInspirationForCreator } from "@/lib/brand-inspiration";
+import {
+  syncBrandInspirationForCreator,
+  syncGroupInspirationForCreator,
+} from "@/lib/brand-inspiration";
 import { stampCreatorNicheFromCampaign } from "@/lib/campaign/niche-stamp";
+import { PAY_LANE_SELECT, payConsensus } from "@/lib/campaign/pay-consensus";
 
 const schema = z
   .object({
     campaignIds: z.array(z.string().min(1)).min(1).max(100),
-    brandId: z.string().min(1),
+    // Optional — a group can be STANDALONE (no brand org on Ripple).
+    brandId: z.string().min(1).nullable().optional(),
     masterName: z.string().trim().min(1).max(120).optional(),
     nicheId: z.string().min(1).nullable().optional(),
     copyPay: z.boolean().optional(),
@@ -57,25 +62,30 @@ export async function POST(req: NextRequest) {
   }
   const { campaignIds, brandId, masterName, nicheId, copyPay } = parsed.data;
 
-  const brand = await prisma.user.findFirst({
-    where: { id: brandId, role: "BRAND" },
-    select: { id: true, orgType: true },
-  });
-  if (!brand) {
-    return NextResponse.json({ error: "Brand org not found" }, { status: 404 });
-  }
-  if (brand.orgType === "COMMUNITY") {
-    return NextResponse.json(
-      { error: "Community orgs can't own campaigns." },
-      { status: 400 },
-    );
+  if (brandId) {
+    const brand = await prisma.user.findFirst({
+      where: { id: brandId, role: "BRAND" },
+      select: { id: true, orgType: true },
+    });
+    if (!brand) {
+      return NextResponse.json({ error: "Brand org not found" }, { status: 404 });
+    }
+    if (brand.orgType === "COMMUNITY") {
+      return NextResponse.json(
+        { error: "Community orgs can't own campaigns." },
+        { status: 400 },
+      );
+    }
   }
 
   // Only ACTIVE MANUAL campaigns are groupable — a brand-linked row already
   // belongs to another group and must be un-linked deliberately first.
   const campaigns = await prisma.campaign.findMany({
     where: { id: { in: campaignIds }, archivedAt: null },
-    select: { id: true, name: true, userId: true, brandId: true },
+    // Pay lane included to seed a NEW master with the group's consensus pay
+    // (uniform → shared structure, mixed → most common). Member rows are
+    // NEVER rewritten — creators legitimately run different rates.
+    select: { id: true, name: true, userId: true, brandId: true, ...PAY_LANE_SELECT },
   });
   if (campaigns.length !== campaignIds.length) {
     return NextResponse.json(
@@ -141,18 +151,43 @@ export async function POST(req: NextRequest) {
   // Everything — master find/create/update, re-points, memberships — in ONE
   // interactive transaction (Codex #4: a master created outside the tx
   // survived a failed re-point as an orphan).
+  const masterOwnerId = brandId ?? auth.userId!;
   const masterId = await prisma.$transaction(async (tx) => {
     let master = await tx.campaign.findFirst({
-      where: { brandId, userId: brandId, name, archivedAt: null },
+      where: brandId
+        ? { brandId, userId: brandId, name, archivedAt: null }
+        : { userId: masterOwnerId, isMaster: true, brandId: null, name, archivedAt: null },
       select: { id: true },
     });
     if (!master) {
+      // Seed the fresh master's pay lane with the group's consensus (the
+      // default the admin sees + what future joiners copy). Members keep
+      // their own values regardless of copyPay.
+      const consensus = payConsensus(campaigns);
+      const seed = consensus?.pay;
       master = await tx.campaign.create({
         data: {
-          userId: brandId,
-          brandId,
+          userId: masterOwnerId,
+          brandId: brandId ?? null,
+          isMaster: true,
           name,
           nicheId: nicheId ?? null,
+          ...(seed
+            ? {
+                paymentPerVideo: seed.paymentPerVideo,
+                basePayMinViews: seed.basePayMinViews,
+                viewBonuses: (seed.viewBonuses ??
+                  Prisma.JsonNull) as unknown as Prisma.InputJsonValue,
+                viewBonusMode: seed.viewBonusMode,
+                cpmRate: seed.cpmRate,
+                cpmViewUnit: seed.cpmViewUnit,
+                cpmCapViews: seed.cpmCapViews,
+                cpmTiers: (seed.cpmTiers ??
+                  Prisma.JsonNull) as unknown as Prisma.InputJsonValue,
+                cpmMode: seed.cpmMode,
+                cpmMinViews: seed.cpmMinViews,
+              }
+            : {}),
         },
         select: { id: true },
       });
@@ -175,7 +210,7 @@ export async function POST(req: NextRequest) {
         tx.campaign.update({
           where: { id: c.id },
           data: {
-            brandId,
+            brandId: brandId ?? null,
             masterCampaignId: master!.id,
             // Full mirror of the master's pay lane (JsonNull CLEARS a bonus
             // lane the master doesn't use — `?? undefined` would wrongly keep
@@ -199,13 +234,15 @@ export async function POST(req: NextRequest) {
           },
         }),
       ),
-      ...campaigns.map((c) =>
-        tx.brandMembership.upsert({
-          where: { brandId_creatorId: { brandId, creatorId: c.userId } },
-          create: { brandId, creatorId: c.userId },
-          update: {},
-        }),
-      ),
+      ...(brandId
+        ? campaigns.map((c) =>
+            tx.brandMembership.upsert({
+              where: { brandId_creatorId: { brandId, creatorId: c.userId } },
+              create: { brandId, creatorId: c.userId },
+              update: {},
+            }),
+          )
+        : []),
     ]);
 
     return master.id;
@@ -215,9 +252,13 @@ export async function POST(req: NextRequest) {
   // (no lifecycle hook fires on a brandId write; the daily reconcile alone
   // would lag ~24h) + niche inheritance.
   for (const c of campaigns) {
-    await syncBrandInspirationForCreator(brandId, c.userId).catch((e) =>
-      console.error("[campaigns/group] inspiration sync failed:", e),
-    );
+    if (brandId) {
+      await syncBrandInspirationForCreator(brandId, c.userId).catch((e) =>
+        console.error("[campaigns/group] inspiration sync failed:", e),
+      );
+    } else {
+      await syncGroupInspirationForCreator(masterId, c.userId);
+    }
     await stampCreatorNicheFromCampaign(c.id, c.userId);
   }
 
