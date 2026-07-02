@@ -67,6 +67,7 @@ interface Campaign {
   id: string;
   name: string;
   color: string | null;
+  logo?: string | null;
   description: string | null;
   createdAt: string;
   brandId: string | null;
@@ -225,10 +226,19 @@ function CampaignCard({
               <p className="text-sm text-themed-dim mt-1 line-clamp-2">{campaign.description}</p>
             )}
           </div>
-          <div
-            className="w-3 h-3 rounded-full shrink-0 mt-1.5"
-            style={{ backgroundColor: campaign.color ?? "#2563eb" }}
-          />
+          {campaign.logo ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={`/api/campaigns/${campaign.id}/logo`}
+              alt=""
+              className="w-9 h-9 rounded-lg object-cover shrink-0 border border-themed"
+            />
+          ) : (
+            <div
+              className="w-3 h-3 rounded-full shrink-0 mt-1.5"
+              style={{ backgroundColor: campaign.color ?? "#2563eb" }}
+            />
+          )}
         </div>
 
         <div className="flex-1 space-y-3">
