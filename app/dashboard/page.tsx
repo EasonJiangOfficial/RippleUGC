@@ -879,6 +879,8 @@ export default function DashboardPage() {
                   status={post.status}
                   video={post.video}
                   targets={post.targets ?? []}
+                  campaign={post.campaign ?? null}
+                  scheduledAt={post.scheduledAt ?? null}
                 />
               ))
             )}
