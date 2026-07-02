@@ -23,6 +23,11 @@ import {
   hasUniqueViewThresholds,
   violatesBonusExclusivity,
 } from "@/lib/pay-validation";
+import {
+  PAY_LANE_SELECT,
+  paySnapshot,
+  payConsensus,
+} from "@/lib/campaign/pay-consensus";
 
 const viewBonusSchema = z.object({
   views: z.number().int().positive().max(MAX_PAY_VIEWS),
@@ -68,6 +73,71 @@ const patchSchema = z
   .strict();
 
 type Params = { params: Promise<{ id: string }> };
+
+/**
+ * GET — master detail for the admin editor: the master's own stored pay lane
+ * plus the GROUP's live pay consensus. Creators in a group can legitimately
+ * run different pay (grouping never rewrites theirs — owner 2026-07-01), so
+ * the editor defaults to the shared structure when uniform, otherwise the
+ * most common one, with matching/total counts so the admin sees the spread.
+ */
+export async function GET(_req: NextRequest, { params }: Params) {
+  const auth = await requireAdmin();
+  if (auth.error) return auth.error;
+  const { id } = await params;
+
+  const campaign = await prisma.campaign.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      userId: true,
+      brandId: true,
+      isMaster: true,
+      name: true,
+      dailyVideos: true,
+      defaultHashtags: true,
+      ...PAY_LANE_SELECT,
+    },
+  });
+  if (!campaign) {
+    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+  }
+
+  const isMaster =
+    campaign.isMaster ||
+    (campaign.brandId !== null && campaign.userId === campaign.brandId);
+
+  let groupPay: ReturnType<typeof payConsensus> = null;
+  if (isMaster) {
+    // Same replica targeting as PATCH propagation / DELETE cascade: exact
+    // link for standalone masters; brand-linked adds the legacy same-name
+    // fallback for unlinked rows.
+    const replicas = await prisma.campaign.findMany({
+      where: campaign.brandId
+        ? {
+            brandId: campaign.brandId,
+            archivedAt: null,
+            NOT: { userId: campaign.brandId },
+            OR: [
+              { masterCampaignId: campaign.id },
+              { masterCampaignId: null, name: campaign.name },
+            ],
+          }
+        : { masterCampaignId: campaign.id, archivedAt: null },
+      select: PAY_LANE_SELECT,
+    });
+    groupPay = payConsensus(replicas);
+  }
+
+  return NextResponse.json({
+    master: {
+      ...paySnapshot(campaign),
+      dailyVideos: campaign.dailyVideos,
+      defaultHashtags: campaign.defaultHashtags,
+    },
+    groupPay,
+  });
+}
 
 export async function PATCH(req: NextRequest, { params }: Params) {
   const auth = await requireAdmin();

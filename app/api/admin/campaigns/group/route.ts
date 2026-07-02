@@ -30,6 +30,7 @@ import {
   syncGroupInspirationForCreator,
 } from "@/lib/brand-inspiration";
 import { stampCreatorNicheFromCampaign } from "@/lib/campaign/niche-stamp";
+import { PAY_LANE_SELECT, payConsensus } from "@/lib/campaign/pay-consensus";
 
 const schema = z
   .object({
@@ -81,7 +82,10 @@ export async function POST(req: NextRequest) {
   // belongs to another group and must be un-linked deliberately first.
   const campaigns = await prisma.campaign.findMany({
     where: { id: { in: campaignIds }, archivedAt: null },
-    select: { id: true, name: true, userId: true, brandId: true },
+    // Pay lane included to seed a NEW master with the group's consensus pay
+    // (uniform → shared structure, mixed → most common). Member rows are
+    // NEVER rewritten — creators legitimately run different rates.
+    select: { id: true, name: true, userId: true, brandId: true, ...PAY_LANE_SELECT },
   });
   if (campaigns.length !== campaignIds.length) {
     return NextResponse.json(
@@ -156,6 +160,11 @@ export async function POST(req: NextRequest) {
       select: { id: true },
     });
     if (!master) {
+      // Seed the fresh master's pay lane with the group's consensus (the
+      // default the admin sees + what future joiners copy). Members keep
+      // their own values regardless of copyPay.
+      const consensus = payConsensus(campaigns);
+      const seed = consensus?.pay;
       master = await tx.campaign.create({
         data: {
           userId: masterOwnerId,
@@ -163,6 +172,22 @@ export async function POST(req: NextRequest) {
           isMaster: true,
           name,
           nicheId: nicheId ?? null,
+          ...(seed
+            ? {
+                paymentPerVideo: seed.paymentPerVideo,
+                basePayMinViews: seed.basePayMinViews,
+                viewBonuses: (seed.viewBonuses ??
+                  Prisma.JsonNull) as Prisma.InputJsonValue,
+                viewBonusMode: seed.viewBonusMode,
+                cpmRate: seed.cpmRate,
+                cpmViewUnit: seed.cpmViewUnit,
+                cpmCapViews: seed.cpmCapViews,
+                cpmTiers: (seed.cpmTiers ??
+                  Prisma.JsonNull) as Prisma.InputJsonValue,
+                cpmMode: seed.cpmMode,
+                cpmMinViews: seed.cpmMinViews,
+              }
+            : {}),
         },
         select: { id: true },
       });
