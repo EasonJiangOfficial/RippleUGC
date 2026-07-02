@@ -125,6 +125,7 @@ export default function AdminCampaignsTab() {
 
   // Group flow (fuzzy-merge): target brand for "Group into master".
   const [groupBrandId, setGroupBrandId] = useState("");
+  const [groupColor, setGroupColor] = useState("#6366f1");
   const [groupingKey, setGroupingKey] = useState<string | null>(null);
   const [groupMsg, setGroupMsg] = useState<string | null>(null);
 
@@ -378,6 +379,7 @@ export default function AdminCampaignsTab() {
             campaignIds: rows.map((r) => r.id),
             brandId: groupBrandId || null,
             masterName: rows[0].name,
+            color: groupColor,
           }),
         });
         const body = (await res.json().catch(() => null)) as
@@ -396,7 +398,7 @@ export default function AdminCampaignsTab() {
         setGroupingKey(null);
       }
     },
-    [groupBrandId, groupingKey, load],
+    [groupBrandId, groupColor, groupingKey, load],
   );
 
   // Cluster the ungrouped manual campaigns by NAME SIMILARITY (shared
@@ -788,6 +790,17 @@ export default function AdminCampaignsTab() {
                   </option>
                 ))}
               </select>
+              <span className="text-[10px] font-medium uppercase tracking-wider text-themed-dim">
+                Default color
+              </span>
+              <input
+                type="color"
+                value={groupColor}
+                onChange={(e) => setGroupColor(e.target.value)}
+                aria-label="Default master campaign color"
+                title="Default color for the new master campaign"
+                className="h-6 w-8 cursor-pointer rounded border border-themed bg-transparent p-0.5"
+              />
               {groupMsg && (
                 <span
                   className={`text-xs ${groupMsg.startsWith("Grouped") ? "text-emerald-500" : "text-red-500"}`}
