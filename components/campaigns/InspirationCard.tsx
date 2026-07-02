@@ -18,6 +18,8 @@ import {
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
+import { AddToPlannerSlideout } from "@/components/inspiration/AddToPlannerSlideout";
+import type { TrendingItem } from "@/components/inspiration/TrendingNowSection";
 import { useToast } from "@/lib/toast-context";
 import { format } from "date-fns";
 import { timeAgo } from "@/lib/relative-time";
@@ -66,6 +68,9 @@ export function InspirationCard({
 
   // Detail slideout state
   const [detailOpen, setDetailOpen] = useState(false);
+  // Standalone inspiration (no planner-transcript callback) → open the same
+  // add-to-planner slide-out the Trending grid uses (owner 2026-07-02).
+  const [plannerItem, setPlannerItem] = useState<TrendingItem | null>(null);
 
   // Transcript state
   const [transcript, setTranscript] = useState<string | null>(
@@ -148,7 +153,25 @@ export function InspirationCard({
     <>
       {/* ── Compact Card ──────────────────────────────────────────── */}
       <div
-        onClick={() => setDetailOpen(true)}
+        onClick={() =>
+          onUseTranscript
+            ? setDetailOpen(true)
+            : setPlannerItem({
+                id,
+                platform,
+                creatorHandle: "",
+                caption,
+                hook: null,
+                format: null,
+                thumbnailUrl,
+                postUrl,
+                viewCount,
+                velocity: 0,
+                trendScore: 0,
+                direction: "steady",
+                source: "PUBLIC_CREATOR",
+              })
+        }
         className={`rounded-xl border transition-colors group cursor-pointer ${
           usedAsInspiration
             ? "border-emerald-400 bg-emerald-50 dark:bg-emerald-900/20 ring-1 ring-emerald-400/30"
@@ -480,6 +503,7 @@ export function InspirationCard({
           </AnimatePresence>,
           document.body,
         )}
+      <AddToPlannerSlideout item={plannerItem} onClose={() => setPlannerItem(null)} />
     </>
   );
 }
