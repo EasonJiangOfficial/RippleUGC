@@ -183,8 +183,12 @@ export async function resolveDigestDiscordStatus(
   const integration = await prisma.campaignMessaging.findFirst({
     where: {
       platform: "DISCORD",
-      campaign: { brandId, userId: brandId },
+      campaign: { brandId, userId: brandId, archivedAt: null },
     },
+    // Deterministic + mirrors the WRITE path's pick (saveDiscordConnection ->
+    // getOrCreateBrandCampaign = oldest live master), so the row we read is
+    // the row the connect flow writes to (verification-sweep finding).
+    orderBy: { campaign: { createdAt: "asc" } },
     select: { id: true, botAccessToken: true, guildId: true },
   });
   const connected = !!(integration?.botAccessToken && integration.guildId);
@@ -231,8 +235,10 @@ export async function resolveOrgDiscordConnection(
     prisma.campaignMessaging.findFirst({
       where: {
         platform: "DISCORD",
-        campaign: { brandId, userId: brandId },
+        campaign: { brandId, userId: brandId, archivedAt: null },
       },
+      // Same deterministic oldest-live-master pick as resolveDigestDiscordStatus.
+      orderBy: { campaign: { createdAt: "asc" } },
       select: { id: true, botAccessToken: true, guildId: true },
     }),
     prisma.user.findUnique({
