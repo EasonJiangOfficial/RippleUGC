@@ -146,13 +146,20 @@ export async function GET(_req: NextRequest) {
 
     prisma.scheduledPost.findMany({
       // Exclude empty planner backlog placeholders — the ensure-daily-rows
-      // drafts (videoId null AND no targets, description ""). They're rows to
-      // FILL in the planner, not "recent activity": unfiltered they render as
-      // blank "No description / SCHEDULED" cards and can crowd real posts out of
-      // the 10-most-recent window. Keep any row that has a video OR has targets.
+      // drafts. Exact inverse of lib/planner/orphan-filter.ts isOrphanDraft:
+      // hide a row ONLY when it has no video AND no targets AND no typed
+      // description AND an untouched creative phase. Anything the user has
+      // actually worked on (typed a caption, moved to FILMING, …) stays in
+      // Recent Activity even before a video/target is attached — the previous
+      // video-or-targets test wrongly hid those in-progress drafts.
       where: {
         userId: userId!,
-        OR: [{ videoId: { not: null } }, { targets: { some: {} } }],
+        NOT: {
+          videoId: null,
+          targets: { none: {} },
+          description: "",
+          creativePhase: "NOT_STARTED",
+        },
       },
       orderBy: { scheduledAt: "desc" },
       take: 10,
