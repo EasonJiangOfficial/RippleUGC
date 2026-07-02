@@ -515,6 +515,66 @@ async function upsertInspirationSource(
     });
 }
 
+/**
+ * GROUP-scoped inspiration sync — the brandless-master analogue of
+ * syncBrandInspirationForCreator. Members of one master campaign group (rows
+ * with masterCampaignId = the master) become each other's inspiration sources
+ * even when no brand org exists (standalone masters, owner 2026-07-01).
+ * Idempotent + bidirectional; errors never block the caller.
+ */
+export async function syncGroupInspirationForCreator(
+  masterCampaignId: string,
+  creatorId: string,
+): Promise<void> {
+  try {
+    const members = await prisma.campaign.findMany({
+      where: { masterCampaignId, archivedAt: null },
+      select: { id: true, userId: true },
+    });
+    const memberIds = [...new Set(members.map((m) => m.userId))];
+    if (!memberIds.includes(creatorId) || memberIds.length < 2) return;
+    const otherIds = memberIds.filter((id) => id !== creatorId);
+
+    const [mine, theirs] = await Promise.all([
+      prisma.connectedAccount.findMany({
+        where: { userId: creatorId, disconnectedAt: null },
+        select: { platform: true, username: true },
+      }),
+      prisma.connectedAccount.findMany({
+        where: { userId: { in: otherIds }, disconnectedAt: null },
+        select: { platform: true, username: true },
+      }),
+    ]);
+    const myAccounts = dedupeAccounts(mine);
+    const otherAccounts = dedupeAccounts(theirs);
+    const pcMap = await upsertPublicCreators(
+      dedupeAccounts([...myAccounts, ...otherAccounts]),
+    );
+
+    const myCampaignIds = members
+      .filter((m) => m.userId === creatorId)
+      .map((m) => m.id);
+    const otherCampaignIds = members
+      .filter((m) => m.userId !== creatorId)
+      .map((m) => m.id);
+
+    for (const campaignId of otherCampaignIds) {
+      for (const acc of myAccounts) {
+        const pc = pcMap.get(accountKey(acc.platform, acc.username));
+        if (pc) await upsertInspirationSource(campaignId, pc.id, acc.platform, acc.username);
+      }
+    }
+    for (const campaignId of myCampaignIds) {
+      for (const acc of otherAccounts) {
+        const pc = pcMap.get(accountKey(acc.platform, acc.username));
+        if (pc) await upsertInspirationSource(campaignId, pc.id, acc.platform, acc.username);
+      }
+    }
+  } catch (err) {
+    console.error("[brand-inspiration] syncGroupInspirationForCreator failed:", err);
+  }
+}
+
 // ─── Backwards compatibility ──────────────────────────────────────────────
 
 /**

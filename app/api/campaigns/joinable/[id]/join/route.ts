@@ -21,18 +21,25 @@ export async function POST(_req: NextRequest, { params }: Params) {
   // OPEN-join gate: only an admin-flagged joinable master accepts codeless
   // joins — a private brand campaign must keep requiring its invite code.
   const master = await prisma.campaign.findFirst({
-    where: { id, isJoinable: true, archivedAt: null, brandId: { not: null } },
+    where: {
+      id,
+      isJoinable: true,
+      archivedAt: null,
+      OR: [{ brandId: { not: null } }, { isMaster: true }],
+    },
     select: {
       id: true,
       name: true,
       userId: true,
       brandId: true,
+      isMaster: true,
       brand: { select: { brandName: true, name: true } },
     },
   });
   // Strict master check — a replica must never be open-joinable even if its
-  // isJoinable bit was somehow set (Codex #1 hardening).
-  if (!master || master.userId !== master.brandId) {
+  // isJoinable bit was somehow set (Codex #1 hardening). Standalone masters
+  // qualify via isMaster.
+  if (!master || !(master.isMaster || master.userId === master.brandId)) {
     return NextResponse.json(
       { error: "This campaign is not open for joining." },
       { status: 404 },
@@ -60,7 +67,7 @@ export async function POST(_req: NextRequest, { params }: Params) {
     );
   }
 
-  const brandLabel = master.brand?.brandName || master.brand?.name || "the brand";
+  const brandLabel = master.brand?.brandName || master.brand?.name || "Ripple";
   return NextResponse.json(
     {
       message: `Joined "${master.name}" by ${brandLabel}`,

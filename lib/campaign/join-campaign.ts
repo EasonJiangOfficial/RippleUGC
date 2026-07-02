@@ -24,7 +24,10 @@
 import { Prisma, type Campaign } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { canCreateCampaign } from "@/lib/plan";
-import { autoAddBrandCreatorsAsInspirationSources } from "@/lib/brand-inspiration";
+import {
+  autoAddBrandCreatorsAsInspirationSources,
+  syncGroupInspirationForCreator,
+} from "@/lib/brand-inspiration";
 import { stampCreatorNicheFromCampaign } from "@/lib/campaign/niche-stamp";
 
 export type JoinFailureCode =
@@ -74,14 +77,20 @@ export async function joinBrandCampaign({
     };
   }
 
+  // Masters may be brand-linked (legacy invite-code rows included) OR
+  // STANDALONE (isMaster, brandId null — owner 2026-07-01).
   const master = await prisma.campaign.findFirst({
-    where: { id: masterCampaignId, archivedAt: null, brandId: { not: null } },
+    where: {
+      id: masterCampaignId,
+      archivedAt: null,
+      OR: [{ brandId: { not: null } }, { isMaster: true }],
+    },
   });
   // Reject explicit REPLICAS (rows that themselves point at a master): joining
   // one would write replica-to-replica masterCampaignId links the admin list
   // neither counts nor manages (Codex #1). Legacy invite-code rows without a
   // master link keep working as before.
-  if (!master || !master.brandId || master.masterCampaignId) {
+  if (!master || master.masterCampaignId) {
     return {
       ok: false,
       code: "MASTER_NOT_FOUND",
@@ -185,16 +194,21 @@ export async function joinBrandCampaign({
   // Load-bearing membership FIRST (the brand creators list reads it), then the
   // best-effort side effects — all awaited (fire-and-forget is dropped when
   // the serverless function freezes after responding).
-  await prisma.brandMembership.upsert({
-    where: {
-      brandId_creatorId: { brandId: master.brandId, creatorId },
-    },
-    create: { brandId: master.brandId, creatorId },
-    update: {},
-  });
-  await autoAddBrandCreatorsAsInspirationSources(campaign.id, creatorId).catch(
-    (e) => console.error("[join-campaign] inspiration auto-add failed:", e),
-  );
+  if (master.brandId) {
+    await prisma.brandMembership.upsert({
+      where: {
+        brandId_creatorId: { brandId: master.brandId, creatorId },
+      },
+      create: { brandId: master.brandId, creatorId },
+      update: {},
+    });
+    await autoAddBrandCreatorsAsInspirationSources(campaign.id, creatorId).catch(
+      (e) => console.error("[join-campaign] inspiration auto-add failed:", e),
+    );
+  } else {
+    // Standalone group: mutual inspiration among the master's members.
+    await syncGroupInspirationForCreator(master.id, creatorId);
+  }
   await stampCreatorNicheFromCampaign(campaign.id, creatorId);
 
   return { ok: true, status, campaign };

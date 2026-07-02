@@ -160,14 +160,17 @@ export default function AdminCampaignsTab() {
   }, []);
 
   const handleCreate = useCallback(async () => {
-    if (!newBrandId || !newName.trim() || creating) return;
+    if (!newName.trim() || creating) return;
     setCreating(true);
     setCreateError(null);
     try {
       const res = await fetch("/api/admin/campaigns", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ brandId: newBrandId, name: newName.trim() }),
+        body: JSON.stringify({
+          brandId: newBrandId || null,
+          name: newName.trim(),
+        }),
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
@@ -275,7 +278,7 @@ export default function AdminCampaignsTab() {
 
   const handleGroup = useCallback(
     async (rows: UngroupedRow[]) => {
-      if (!groupBrandId || groupingKey) return;
+      if (groupingKey) return;
       const key = rows[0].id;
       setGroupingKey(key);
       setGroupMsg(null);
@@ -285,7 +288,7 @@ export default function AdminCampaignsTab() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             campaignIds: rows.map((r) => r.id),
-            brandId: groupBrandId,
+            brandId: groupBrandId || null,
             masterName: rows[0].name,
           }),
         });
@@ -347,7 +350,7 @@ export default function AdminCampaignsTab() {
               onChange={(e) => setNewBrandId(e.target.value)}
               className={inputCls()}
             >
-              <option value="">Select a brand…</option>
+              <option value="">Standalone (no brand)</option>
               {brands.map((b) => (
                 <option key={b.id} value={b.id}>
                   {b.label}
@@ -366,7 +369,7 @@ export default function AdminCampaignsTab() {
           </div>
           <button
             onClick={() => void handleCreate()}
-            disabled={!newBrandId || !newName.trim() || creating}
+            disabled={!newName.trim() || creating}
             className="px-4 py-1.5 rounded-lg bg-blue-600 text-white text-sm font-medium disabled:opacity-40 hover:bg-blue-500 transition-colors"
           >
             {creating ? "Creating…" : "Create"}
@@ -680,14 +683,14 @@ export default function AdminCampaignsTab() {
           <div className="mb-4 space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[10px] font-medium uppercase tracking-wider text-themed-dim">
-                Group under brand
+                Group under brand (optional)
               </span>
               <select
                 value={groupBrandId}
                 onChange={(e) => setGroupBrandId(e.target.value)}
                 className="rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/40"
               >
-                <option value="">Select a brand…</option>
+                <option value="">Standalone (no brand)</option>
                 {brands.map((b) => (
                   <option key={b.id} value={b.id}>
                     {b.label}
@@ -713,12 +716,8 @@ export default function AdminCampaignsTab() {
                   </p>
                   <button
                     onClick={() => void handleGroup(rows)}
-                    disabled={!groupBrandId || groupingKey !== null}
-                    title={
-                      groupBrandId
-                        ? `Re-point these ${rows.length} campaigns under one master (keeps every creator's metrics)`
-                        : "Pick a brand above first"
-                    }
+                    disabled={groupingKey !== null}
+                    title={`Group these ${rows.length} campaigns under one master (keeps every creator's metrics)${groupBrandId ? "" : " — standalone, no brand"}`}
                     className="ml-auto px-2.5 py-1 rounded-lg bg-blue-600 text-white text-[11px] font-medium disabled:opacity-40 hover:bg-blue-500 transition-colors"
                   >
                     {groupingKey === rows[0].id ? "Grouping…" : "Group into master"}
