@@ -272,7 +272,7 @@ export async function GET(_req: NextRequest) {
   const isAdmin = user?.adminRole === "ADMIN";
   const maxRefreshes = isAdmin
     ? Number.POSITIVE_INFINITY
-    : plan === "MAX"
+    : plan === "MAX" || plan === "ULTRA"
       ? siteSettings.maxMaxRefreshes
       : plan === "PRO"
         ? siteSettings.maxProRefreshes
@@ -437,7 +437,7 @@ export async function POST(_req: NextRequest) {
   const isAdmin = user.adminRole === "ADMIN";
   const maxRefreshes = isAdmin
     ? Number.POSITIVE_INFINITY
-    : plan === "MAX"
+    : plan === "MAX" || plan === "ULTRA"
       ? settings.maxMaxRefreshes
       : plan === "PRO"
         ? settings.maxProRefreshes
