@@ -85,6 +85,33 @@ export async function POST(req: NextRequest, { params }: Params) {
     data: { logo: storagePath },
   });
 
+  // Propagate the logo to this master's creator replicas — the brand mark is
+  // the ONE thing shared with existing members when a master's logo is set
+  // (owner 2026-07-02). Replicas store the master's storage path, resolved by
+  // the owner-scoped GET /api/campaigns/[id]/logo.
+  const master = await prisma.campaign.findUnique({
+    where: { id },
+    select: { isMaster: true, brandId: true, userId: true, name: true },
+  });
+  if (
+    master &&
+    (master.isMaster || (master.brandId !== null && master.userId === master.brandId))
+  ) {
+    await prisma.campaign.updateMany({
+      where: master.brandId
+        ? {
+            brandId: master.brandId,
+            NOT: { userId: master.brandId },
+            OR: [
+              { masterCampaignId: id },
+              { masterCampaignId: null, name: master.name },
+            ],
+          }
+        : { masterCampaignId: id },
+      data: { logo: storagePath },
+    });
+  }
+
   // Cache-busting display URL for the admin UI.
   return NextResponse.json({
     imageUrl: `/api/admin/campaigns/${id}/logo?v=${Date.now()}`,
