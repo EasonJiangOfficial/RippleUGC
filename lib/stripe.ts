@@ -60,18 +60,35 @@ export const PLANS = {
 
 export type Plan = "FREE" | "PRO" | "MAX" | "ULTRA" | "ADMIN";
 
+/**
+ * LEGACY price ids — when prices rotate (e.g. the 2026-07 raise), existing
+ * subscribers keep renewing on the OLD Stripe prices. Move the retired ids
+ * into these comma-separated env vars so webhooks/plan-sync keep mapping
+ * those renewals to the right tier instead of alerting "unmapped price id".
+ */
+function parseLegacyIds(raw: string | undefined): string[] {
+  return (raw ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+const LEGACY_PRO_IDS = parseLegacyIds(process.env.STRIPE_PRICE_LEGACY_PRO);
+const LEGACY_MAX_IDS = parseLegacyIds(process.env.STRIPE_PRICE_LEGACY_MAX);
+
 export function planForPriceId(priceId: string): "PRO" | "MAX" | "ULTRA" | null {
   // Empty env → empty id; never match a real Stripe price against "".
   if (!priceId) return null;
   if (
     priceId === PLANS.PRO.monthlyPriceId ||
-    priceId === PLANS.PRO.yearlyPriceId
+    priceId === PLANS.PRO.yearlyPriceId ||
+    LEGACY_PRO_IDS.includes(priceId)
   ) {
     return "PRO";
   }
   if (
     priceId === PLANS.MAX.monthlyPriceId ||
-    priceId === PLANS.MAX.yearlyPriceId
+    priceId === PLANS.MAX.yearlyPriceId ||
+    LEGACY_MAX_IDS.includes(priceId)
   ) {
     return "MAX";
   }

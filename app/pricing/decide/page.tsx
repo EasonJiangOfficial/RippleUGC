@@ -8,9 +8,8 @@ import { Spinner } from "@/components/ui/Spinner";
 import { Toggle } from "@/components/ui/Toggle";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
 import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
-import { PRICING, ANCHOR_PRICING } from "@/lib/pricing-display";
-import { EarlyBirdSpotsLeft } from "@/components/pricing/EarlyBirdSpotsLeft";
-import { Check, X, Crown, Rocket, Timer , Zap } from "lucide-react";
+import { PRICING, UGC_VIDEO_RATE, vidsForPrice } from "@/lib/pricing-display";
+import { Check, X, Crown, Rocket, Timer } from "lucide-react";
 
 type Interval = "monthly" | "yearly";
 type Action = "free" | "pro" | "max" | null;
@@ -201,11 +200,6 @@ export default function PricingDecidePage() {
             or continue on Free.{" "}
             <span className="text-themed font-medium">No charge until you pick a paid plan.</span>
           </p>
-          <p className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-amber-600 dark:text-amber-400">
-            <Zap className="w-3 h-3" />
-            Early bird pricing: lock in today&apos;s rates before they go up.
-          </p>
-          <EarlyBirdSpotsLeft variant="themed" className="mt-1.5" />
         </motion.div>
 
         {/* ── Error banner ───────────────────────────────────────── */}
@@ -233,13 +227,13 @@ export default function PricingDecidePage() {
           <span className={`text-sm font-medium transition-colors ${interval === "yearly" ? "text-themed" : "text-themed-dim"}`}>
             Yearly
             <span className="ml-2 text-xs text-emerald-500 font-bold bg-emerald-500/10 px-2 py-0.5 rounded-full">
-              Save up to 34%
+              Save up to 29%
             </span>
           </span>
         </div>
 
         {/* ── Tier cards (Free / Pro / Max / Ultra) ──────────────────── */}
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4 mb-12 items-start">
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3 mb-6 items-start">
           {cards.map((c, i) => {
             const Icon = c.icon;
             return (
@@ -281,42 +275,43 @@ export default function PricingDecidePage() {
                     {CARD_TAGLINE[c.tierCol]}
                   </p>
 
-                  {/* Price — sans */}
-                  <div className="flex items-baseline">
-                    {c.key !== "free" && (
-                      <s className="text-2xl lg:text-xl font-bold text-themed-dim line-through decoration-themed-dim/60 mr-2">
-                        $
-                        {interval === "yearly"
-                          ? ANCHOR_PRICING[c.key].yearlyMonthly
-                          : ANCHOR_PRICING[c.key].monthly}
-                      </s>
-                    )}
-                    <span className="text-6xl lg:text-5xl xl:text-6xl font-extrabold text-themed leading-none tracking-tight">
-                      $
-                      {c.price
-                        ? interval === "yearly"
-                          ? c.price.yearlyMonthly
-                          : c.price.monthly
-                        : 0}
-                    </span>
-                    <span className="text-themed-muted text-sm ml-2">
-                      {c.price ? "/mo" : "/forever"}
-                    </span>
-                  </div>
+                  {/* Price — framed in UGC videos, math below */}
                   {c.price ? (
-                    interval === "yearly" ? (
-                      <p className="text-sm text-emerald-500 mt-2">
-                        ${c.price.yearlyTotal}/year billed annually
-                      </p>
-                    ) : (
+                    <>
+                      <div className="flex items-baseline">
+                        <span className="text-5xl xl:text-6xl font-extrabold text-themed leading-none tracking-tight">
+                          {vidsForPrice(interval === "yearly" ? c.price.yearlyMonthly : c.price.monthly)}
+                        </span>
+                        <span className="ml-2 text-lg font-bold text-themed">
+                          UGC videos<span className="text-sm font-medium text-themed-dim"> /mo</span>
+                        </span>
+                      </div>
                       <p className="text-sm text-themed-dim mt-2">
-                        Billed monthly. Cancel anytime.
+                        ${interval === "yearly" ? c.price.yearlyMonthly : c.price.monthly}/mo — the price of{" "}
+                        {vidsForPrice(interval === "yearly" ? c.price.yearlyMonthly : c.price.monthly)} UGC videos at ${UGC_VIDEO_RATE} each
                       </p>
-                    )
+                      {interval === "yearly" ? (
+                        <p className="text-sm text-emerald-500 mt-1">
+                          ${c.price.yearlyTotal}/year billed annually
+                        </p>
+                      ) : (
+                        <p className="text-sm text-themed-dim mt-1">
+                          Billed monthly. Cancel anytime.
+                        </p>
+                      )}
+                    </>
                   ) : (
-                    <p className="text-sm text-themed-dim mt-2">
-                      Free forever after your trial.
-                    </p>
+                    <>
+                      <div className="flex items-baseline">
+                        <span className="text-6xl lg:text-5xl xl:text-6xl font-extrabold text-themed leading-none tracking-tight">
+                          $0
+                        </span>
+                        <span className="text-themed-muted text-sm ml-2">/forever</span>
+                      </div>
+                      <p className="text-sm text-themed-dim mt-2">
+                        Free forever after your trial.
+                      </p>
+                    </>
                   )}
 
                   {/* Earnings — same potential-income badge as landing */}
@@ -343,6 +338,24 @@ export default function PricingDecidePage() {
                       </li>
                     ))}
                   </ul>
+
+                  {/* Ultra-exclusive callout — warm-up/editing/scripting are NOT
+                      in any self-serve tier (owner: people must not confuse this) */}
+                  {c.key !== "free" && (
+                    <div className="-mt-4 mb-8 border-t border-white/10 pt-4">
+                      <p className="mb-2.5 text-xs font-medium uppercase tracking-wider text-themed-dim">
+                        Not included — <span className="font-bold text-[var(--color-primary)]">Ultra only</span>
+                      </p>
+                      <ul className="flex flex-col gap-1.5 text-xs text-themed-dim">
+                        {["Auto warm-up", "Auto editing", "Auto scripting"].map((f) => (
+                          <li key={f} className="flex items-center gap-2">
+                            <X className="h-3 w-3 shrink-0 opacity-60" />
+                            {f}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
 
                   {/* CTA button */}
                   <button
@@ -372,47 +385,56 @@ export default function PricingDecidePage() {
             );
           })}
 
-          {/* Ripple Ultra — managed / done-for-you (by application, no checkout) */}
-          <motion.div
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.4, ease: "easeOut", delay: 0.2 }}
-            className="surface-card rounded-3xl p-6 flex flex-col border border-[var(--color-primary)]/40"
-          >
+        </div>
+
+        {/* ── Ripple Ultra — managed / done-for-you (by application, no checkout) ── */}
+        <motion.div
+          initial={{ opacity: 0, y: 16 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.4, ease: "easeOut", delay: 0.2 }}
+          className="surface-card mb-12 flex flex-col gap-6 rounded-3xl border border-[var(--color-primary)]/40 p-6 md:p-8 lg:flex-row lg:items-center lg:gap-10"
+        >
+          <div className="shrink-0 lg:max-w-xs">
             <div className="mb-3 inline-flex w-fit items-center gap-1.5 rounded-full bg-[var(--color-primary)] px-3 py-1 text-xs font-bold text-white">
               <Crown className="h-3 w-3" />
               MANAGED
             </div>
-            <h3 className="text-xl font-bold text-themed">Ultra</h3>
+            <h3 className="text-2xl font-bold text-themed">Ultra</h3>
             <p className="mt-1 text-sm text-themed-muted">Done for you — we run your content engine</p>
-            <div className="mt-4 text-3xl font-extrabold text-themed">By application</div>
+            <div className="mt-3 text-2xl font-extrabold text-themed">By application</div>
             <p className="mt-1 text-xs text-themed-dim">Managed service · limited spots</p>
-            <ul className="mt-6 flex flex-col gap-2.5 text-sm text-themed-muted">
-              {[
-                "Everything in Max",
-                "Auto warm-up",
-                "Auto editing",
-                "Auto scripting",
-                "Dedicated VA + done-for-you posting",
-              ].map((f) => (
-                <li key={f} className="flex items-center gap-2">
-                  <Check className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />
-                  {f}
-                </li>
-              ))}
-            </ul>
-            <button
-              type="button"
-              onClick={() => {
-                window.location.href =
-                  process.env.NEXT_PUBLIC_CALENDLY_URL ?? "mailto:support@rippleugc.com?subject=Apply%20for%20Ultra";
-              }}
-              className="mt-6 rounded-xl bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-white transition-opacity hover:opacity-90"
-            >
-              Apply for Ultra
-            </button>
-          </motion.div>
-        </div>
+          </div>
+          <ul className="grid flex-1 grid-cols-1 gap-x-8 gap-y-2.5 text-sm text-themed-muted sm:grid-cols-2">
+            {[
+              { label: "Everything in Max", exclusive: false },
+              { label: "Auto warm-up", exclusive: true },
+              { label: "Auto editing", exclusive: true },
+              { label: "Auto scripting", exclusive: true },
+              { label: "Dedicated VA + done-for-you posting", exclusive: false },
+              { label: "Daily scripts from your niche", exclusive: false },
+            ].map((f) => (
+              <li key={f.label} className="flex items-center gap-2">
+                <Check className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />
+                {f.label}
+                {f.exclusive && (
+                  <span className="whitespace-nowrap rounded-full bg-[var(--color-primary)]/15 px-2 py-0.5 text-[10px] font-bold tracking-wide text-[var(--color-primary)]">
+                    ULTRA ONLY
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+          <button
+            type="button"
+            onClick={() => {
+              window.location.href =
+                process.env.NEXT_PUBLIC_CALENDLY_URL ?? "mailto:support@rippleugc.com?subject=Apply%20for%20Ultra";
+            }}
+            className="shrink-0 rounded-xl bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-white transition-opacity hover:opacity-90"
+          >
+            Apply for Ultra
+          </button>
+        </motion.div>
 
         {/* ── Feature comparison table ────────────────────────────── */}
         <motion.div

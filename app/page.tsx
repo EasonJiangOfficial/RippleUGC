@@ -45,15 +45,8 @@ import {
 } from "lucide-react";
 import { useInView } from "framer-motion";
 import { Toggle } from "@/components/ui/Toggle";
-import {
-  computePlanEarnings,
-  formatUSD,
-  EARNINGS_ASSUMPTIONS,
-  PRICING,
-  ANCHOR_PRICING,
-} from "@/lib/pricing-display";
+import { PRICING, EARNINGS_ASSUMPTIONS, computePlanEarnings, UGC_VIDEO_RATE, vidsForPrice } from "@/lib/pricing-display";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
-import { EarlyBirdSpotsLeft } from "@/components/pricing/EarlyBirdSpotsLeft";
 
 /* ─── Animation helpers ─────────────────────────────────────────── */
 const fadeUp = {
@@ -833,9 +826,8 @@ function ParallaxLayer({ children, speed = 0.05, className = "" }: { children: R
 const TIMELINE_STEPS = [
   { step: "Finding Inspiration", icon: Sparkles, automated: true },
   { step: "Filming", icon: Play, automated: false },
-  { step: "Editing", icon: LayoutGrid, automated: false },
-  // (hidden: auto-warmup feature disabled in UI)
-  // { step: "Warming Up Account", icon: Zap, automated: true },
+  { step: "Editing", icon: LayoutGrid, automated: true, note: "On the Ultra plan" },
+  { step: "Warming Up Account", icon: Zap, automated: true, note: "On the Ultra plan" },
   { step: "Posting", icon: CloudUpload, automated: true, note: "Doesn't affect views" },
   { step: "Tracking Payment", icon: DollarSign, automated: true },
 ];
@@ -921,7 +913,7 @@ function ScrollTimeline() {
         }}
       />
 
-      <div className="grid grid-cols-5 gap-0 relative z-10">
+      <div className="grid grid-cols-6 gap-0 relative z-10">
         {TIMELINE_STEPS.map((item, i) => {
           const Icon = item.icon;
           return (
@@ -1644,7 +1636,7 @@ export default function LandingPage() {
             {/* Stats row */}
             <div className="grid grid-cols-3 gap-2">
               <div className="bg-white rounded-xl border border-gray-200 px-2 py-3 text-center shadow-sm">
-                <p className="text-lg font-bold text-gray-900"><AnimatedCounter value={5} /> of 7</p>
+                <p className="text-lg font-bold text-gray-900"><AnimatedCounter value={5} /> of 6</p>
                 <p className="text-[9px] text-gray-500">automated</p>
               </div>
               <div className="bg-white rounded-xl border border-gray-200 px-2 py-3 text-center shadow-sm">
@@ -1669,9 +1661,8 @@ export default function LandingPage() {
                 {[
                   { step: "Finding Inspiration", icon: Sparkles, automated: true },
                   { step: "Filming", icon: Play, automated: false },
-                  { step: "Editing", icon: LayoutGrid, automated: false },
-                  // (hidden: auto-warmup feature disabled in UI)
-                  // { step: "Warming Up Account", icon: Zap, automated: true },
+                  { step: "Editing", icon: LayoutGrid, automated: true, note: "On the Ultra plan" },
+                  { step: "Warming Up Account", icon: Zap, automated: true, note: "On the Ultra plan" },
                   { step: "Posting", icon: CloudUpload, automated: true, note: "Doesn't affect views" },
                   { step: "Tracking Payment", icon: DollarSign, automated: true },
                 ].map((item) => {
@@ -1708,7 +1699,7 @@ export default function LandingPage() {
           <motion.div variants={fadeUp} className="hidden md:block mt-14">
             <div className="flex items-center justify-center gap-3">
               <div className="bg-white rounded-2xl border border-gray-200 px-6 py-5 text-center shadow-sm hover:shadow-lg hover:-translate-y-2 transition-all duration-300 conic-border">
-                <p className="text-4xl font-bold text-gray-900"><AnimatedCounter value={5} /> of 7</p>
+                <p className="text-4xl font-bold text-gray-900"><AnimatedCounter value={5} /> of 6</p>
                 <p className="text-sm text-gray-500 mt-1">steps automated</p>
               </div>
               <div className="bg-white rounded-2xl border border-gray-200 px-6 py-5 text-center shadow-sm hover:shadow-lg hover:-translate-y-2 transition-all duration-300 conic-border">
@@ -2686,11 +2677,6 @@ export default function LandingPage() {
               <Sparkles className="w-3 h-3" />
               7-day free trial included
             </span>
-            <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-amber-50 border border-amber-200 text-amber-600 text-xs font-semibold">
-              <Zap className="w-3 h-3" />
-              Early bird pricing: rates go up after launch
-            </span>
-            <EarlyBirdSpotsLeft variant="light" className="w-full" />
           </motion.div>
           <motion.h2 variants={fadeUp} className="text-4xl md:text-6xl font-bold text-gray-900 tracking-tight mb-4">
             Pricing, <span className="font-display italic font-normal text-shimmer">made simple</span>
@@ -2713,11 +2699,11 @@ export default function LandingPage() {
           />
           <span className={`text-sm font-medium ${yearly ? "text-gray-900" : "text-gray-500"}`}>
             Yearly
-            <span className="ml-1.5 text-xs text-emerald-600 font-semibold">Save up to 34%</span>
+            <span className="ml-1.5 text-xs text-emerald-600 font-semibold">Save up to 29%</span>
           </span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 max-w-7xl mx-auto items-stretch">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 max-w-6xl mx-auto items-stretch">
           {/* Free Plan card (left) */}
           <motion.div
             initial={mounted && !isMobile ? "hidden" : false}
@@ -2787,18 +2773,21 @@ export default function LandingPage() {
             <h3 className="text-3xl font-bold text-blue-700 leading-none">Pro</h3>
             <p className="text-sm text-gray-400 mt-2 mb-6">For creators scaling real output</p>
             <div className="flex items-baseline">
-              <s className="text-lg xl:text-2xl font-bold text-gray-400 line-through decoration-gray-400/70 mr-2">
-                ${yearly ? ANCHOR_PRICING.pro.yearlyMonthly : ANCHOR_PRICING.pro.monthly}
-              </s>
-              <span className="text-5xl xl:text-7xl font-extrabold text-gray-900 leading-none tracking-tight">
-                ${yearly ? PRICING.pro.yearlyMonthly : PRICING.pro.monthly}
+              <span className="text-5xl xl:text-6xl font-extrabold text-gray-900 leading-none tracking-tight">
+                {vidsForPrice(yearly ? PRICING.pro.yearlyMonthly : PRICING.pro.monthly)}
               </span>
-              <span className="text-gray-500 text-sm ml-2">/mo</span>
+              <span className="ml-2 text-xl font-bold text-gray-700">
+                UGC videos<span className="text-sm font-medium text-gray-400"> /mo</span>
+              </span>
             </div>
+            <p className="text-sm text-gray-500 mt-2">
+              ${yearly ? PRICING.pro.yearlyMonthly : PRICING.pro.monthly}/mo — the price of{" "}
+              {vidsForPrice(yearly ? PRICING.pro.yearlyMonthly : PRICING.pro.monthly)} UGC videos at ${UGC_VIDEO_RATE} each
+            </p>
             {yearly ? (
-              <p className="text-sm text-emerald-600 mt-2">${PRICING.pro.yearlyTotal}/year billed annually</p>
+              <p className="text-sm text-emerald-600 mt-1">${PRICING.pro.yearlyTotal}/year billed annually</p>
             ) : (
-              <p className="text-sm text-gray-400 mt-2">Billed monthly</p>
+              <p className="text-sm text-gray-400 mt-1">Billed monthly</p>
             )}
             <PlanEarningsBadge plan="pro" variant="light" className="mt-3" />
 
@@ -2817,6 +2806,20 @@ export default function LandingPage() {
                 </li>
               ))}
             </ul>
+
+            <div className="mt-6 border-t border-gray-100 pt-4">
+              <p className="text-xs font-medium uppercase tracking-wider text-gray-400 mb-2.5">
+                Not included — <span className="font-bold text-indigo-600">Ultra only</span>
+              </p>
+              <ul className="flex flex-col gap-1.5 text-xs text-gray-400">
+                {["Auto warm-up", "Auto editing", "Auto scripting"].map((item) => (
+                  <li key={item} className="flex items-center gap-2">
+                    <X className="w-3 h-3 text-gray-300 shrink-0" />
+                    {item}
+                  </li>
+                ))}
+              </ul>
+            </div>
 
             <div className="mt-auto pt-6 flex items-center gap-2 text-xs font-medium text-blue-600">
               <Sparkles className="w-3.5 h-3.5 shrink-0" />
@@ -2843,18 +2846,21 @@ export default function LandingPage() {
             <h3 className="text-3xl font-bold text-blue-700 leading-none">Max</h3>
             <p className="text-sm text-gray-400 mt-2 mb-6">Maximum reach &amp; the AI research agent</p>
             <div className="flex items-baseline">
-              <s className="text-lg xl:text-2xl font-bold text-gray-400 line-through decoration-gray-400/70 mr-2">
-                ${yearly ? ANCHOR_PRICING.max.yearlyMonthly : ANCHOR_PRICING.max.monthly}
-              </s>
-              <span className="text-5xl xl:text-7xl font-extrabold text-gray-900 leading-none tracking-tight">
-                ${yearly ? PRICING.max.yearlyMonthly : PRICING.max.monthly}
+              <span className="text-5xl xl:text-6xl font-extrabold text-gray-900 leading-none tracking-tight">
+                {vidsForPrice(yearly ? PRICING.max.yearlyMonthly : PRICING.max.monthly)}
               </span>
-              <span className="text-gray-500 text-sm ml-2">/mo</span>
+              <span className="ml-2 text-xl font-bold text-gray-700">
+                UGC videos<span className="text-sm font-medium text-gray-400"> /mo</span>
+              </span>
             </div>
+            <p className="text-sm text-gray-500 mt-2">
+              ${yearly ? PRICING.max.yearlyMonthly : PRICING.max.monthly}/mo — the price of{" "}
+              {vidsForPrice(yearly ? PRICING.max.yearlyMonthly : PRICING.max.monthly)} UGC videos at ${UGC_VIDEO_RATE} each
+            </p>
             {yearly ? (
-              <p className="text-sm text-emerald-600 mt-2">${PRICING.max.yearlyTotal}/year billed annually</p>
+              <p className="text-sm text-emerald-600 mt-1">${PRICING.max.yearlyTotal}/year billed annually</p>
             ) : (
-              <p className="text-sm text-gray-400 mt-2">Billed monthly</p>
+              <p className="text-sm text-gray-400 mt-1">Billed monthly</p>
             )}
             <PlanEarningsBadge plan="max" variant="light" className="mt-3" />
 
@@ -2877,6 +2883,20 @@ export default function LandingPage() {
               ))}
             </ul>
 
+            <div className="mt-6 border-t border-gray-100 pt-4">
+              <p className="text-xs font-medium uppercase tracking-wider text-gray-400 mb-2.5">
+                Not included — <span className="font-bold text-indigo-600">Ultra only</span>
+              </p>
+              <ul className="flex flex-col gap-1.5 text-xs text-gray-400">
+                {["Auto warm-up", "Auto editing", "Auto scripting"].map((item) => (
+                  <li key={item} className="flex items-center gap-2">
+                    <X className="w-3 h-3 text-gray-300 shrink-0" />
+                    {item}
+                  </li>
+                ))}
+              </ul>
+            </div>
+
             <div className="mt-auto pt-6">
               <Link
                 href="/register"
@@ -2889,58 +2909,64 @@ export default function LandingPage() {
             </div>
           </motion.div>
 
-          {/* Ripple Ultra card (managed / done-for-you — by application) */}
+        </div>
+
+        {/* Ripple Ultra band (managed / done-for-you — by application) */}
+        <div className="max-w-6xl mx-auto mt-6">
           <motion.div
             initial={mounted && !isMobile ? "hidden" : false}
             whileInView="visible"
             viewport={{ once: true, amount: 0.2 }}
             variants={fadeUp}
-            className="relative rounded-3xl border border-indigo-200 p-8 flex flex-col shadow-sm md:mt-6"
-            style={{ background: "linear-gradient(to bottom, #eef2ff, #ffffff)" }}
+            className="relative border border-indigo-200 rounded-2xl p-6 md:p-8 flex flex-col lg:flex-row lg:items-center gap-6 lg:gap-10"
+            style={{ background: "linear-gradient(to right, #eef2ff, #ffffff)" }}
           >
-            <div
-              className="absolute -top-3.5 left-1/2 -translate-x-1/2 text-white text-[11px] font-bold tracking-wide px-4 py-1.5 rounded-full whitespace-nowrap inline-flex items-center gap-1.5 shadow-lg shadow-indigo-500/30"
-              style={{ backgroundColor: "#4f46e5" }}
-            >
-              <Sparkles className="w-3 h-3" />
-              MANAGED
+            <div className="lg:max-w-xs shrink-0">
+              <div
+                className="inline-flex items-center gap-1.5 text-white text-xs font-bold px-3 py-1 rounded-full mb-3"
+                style={{ backgroundColor: "#4f46e5" }}
+              >
+                <Sparkles className="w-3 h-3" />
+                MANAGED
+              </div>
+              <h3 className="text-3xl font-bold text-indigo-700">Ultra</h3>
+              <p className="text-sm text-gray-500 mt-1">
+                Done for you — we run your content engine.
+              </p>
+              <p className="text-lg font-extrabold text-gray-900 mt-3">By application</p>
+              <p className="text-xs text-gray-400 mt-0.5">Managed service · limited spots</p>
             </div>
-            <h3 className="text-3xl font-bold text-indigo-700 leading-none">Ultra</h3>
-            <p className="text-sm text-gray-400 mt-2 mb-6">Done for you — we run your content engine</p>
-            <div className="flex items-baseline">
-              <span className="text-3xl xl:text-4xl font-extrabold text-gray-900 leading-none tracking-tight">
-                By application
-              </span>
-            </div>
-            <p className="text-sm text-gray-400 mt-2">Managed service · limited spots</p>
-
-            <ul className="flex flex-col gap-3 text-sm text-gray-700 mt-8">
+            <ul className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2.5 text-sm text-gray-700">
               {[
-                "Everything in Max",
-                "Auto warm-up",
-                "Auto editing",
-                "Auto scripting",
-                "Dedicated VA + done-for-you posting",
-                "Daily scripts from your niche",
+                { label: "Everything in Max", exclusive: false },
+                { label: "Auto warm-up", exclusive: true },
+                { label: "Auto editing", exclusive: true },
+                { label: "Auto scripting", exclusive: true },
+                { label: "Dedicated VA + done-for-you posting", exclusive: false },
+                { label: "Daily scripts from your niche", exclusive: false },
               ].map((item) => (
-                <li key={item} className="flex items-center gap-2.5">
+                <li key={item.label} className="flex items-center gap-2.5">
                   <Check className="w-4 h-4 text-indigo-500 shrink-0" />
-                  {item}
+                  {item.label}
+                  {item.exclusive && (
+                    <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold tracking-wide text-indigo-700 whitespace-nowrap">
+                      ULTRA ONLY
+                    </span>
+                  )}
                 </li>
               ))}
             </ul>
-
-            <div className="mt-auto pt-6">
+            <div className="shrink-0 flex flex-col items-stretch lg:items-center">
               <a
                 href={process.env.NEXT_PUBLIC_CALENDLY_URL ?? "mailto:support@rippleugc.com?subject=Apply%20for%20Ultra"}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="block text-center py-3.5 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity shadow-lg shadow-indigo-500/30"
+                className="text-center py-3 px-6 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity shadow-lg shadow-indigo-500/30"
                 style={{ backgroundColor: "#4f46e5" }}
               >
                 Apply for Ultra
               </a>
-              <p className="text-center text-xs text-gray-400 mt-3">By application. We&apos;ll reach out.</p>
+              <p className="text-xs text-gray-400 mt-2 text-center">By application. We&apos;ll reach out.</p>
             </div>
           </motion.div>
         </div>

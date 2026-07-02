@@ -6,11 +6,11 @@
  * sends { tier, interval } and Stripe bills the real amount. Keep these in
  * sync with the Stripe dashboard prices.
  *
- * Confirmed by product:
- *   - Pro   monthly  $29
- *   - Pro   yearly   $19/mo  ($228/yr)
- *   - Max   monthly  $49
- *   - Max   yearly   $39/mo  ($468/yr)
+ * Confirmed by product (2026-07-02 price raise):
+ *   - Pro   monthly  $69
+ *   - Pro   yearly   $49/mo  ($588/yr)
+ *   - Max   monthly  $99
+ *   - Max   yearly   $79/mo  ($948/yr)
  */
 import { PLAN_LIMITS } from "./plan-features";
 
@@ -23,24 +23,21 @@ export interface TierDisplayPrice {
 }
 
 export const PRICING: Record<"pro" | "max", TierDisplayPrice> = {
-  pro: { monthly: 29, yearlyMonthly: 19, yearlyTotal: 228 },
-  max: { monthly: 49, yearlyMonthly: 39, yearlyTotal: 468 },
+  pro: { monthly: 69, yearlyMonthly: 49, yearlyTotal: 588 },
+  max: { monthly: 99, yearlyMonthly: 79, yearlyTotal: 948 },
 };
 
 /**
- * Post-launch "anchor" prices, shown struck-through next to the live
- * early-bird prices on every pricing surface (landing #pricing, /pricing,
- * /pricing/decide). Display-only — nothing ever bills these numbers.
- *
- * Confirmed by product: Pro goes to $49/mo, Max to $79/mo after launch.
- * The yearly presentation mirrors how the live prices are presented:
- * yearly billing takes $10 off the per-month rate (29→19, 49→39), so the
- * anchors do the same (49→39, 79→69) and yearlyTotal = yearlyMonthly × 12.
+ * Pricing surfaces frame subscriptions in UGC videos, not dollars: a UGC
+ * video runs ~$25, so "Max = 4 UGC videos/mo" (owner directive 2026-07-02).
  */
-export const ANCHOR_PRICING: Record<"pro" | "max", TierDisplayPrice> = {
-  pro: { monthly: 49, yearlyMonthly: 39, yearlyTotal: 468 },
-  max: { monthly: 79, yearlyMonthly: 69, yearlyTotal: 828 },
-};
+export const UGC_VIDEO_RATE = 25;
+
+/** Whole-video equivalent of a monthly price ("$99 ≈ 4 UGC videos"). */
+export function vidsForPrice(monthlyPrice: number): number {
+  return Math.max(1, Math.round(monthlyPrice / UGC_VIDEO_RATE));
+}
+
 
 /**
  * Earning-potential estimate shown on the pricing cards + landing page.

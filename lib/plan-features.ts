@@ -104,11 +104,13 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     max: `${PLAN_LIMITS.max.refreshesPerDay} / day`,
   },
   {
-    feature: "Auto-warmups",
-    name: "Auto-warmups",
+    // Warm-up is exclusively part of the managed Ultra tier (owner directive
+    // 2026-07-01) — no self-serve plan includes it, so all three render ✗.
+    feature: "Auto warm-up (Ultra only)",
+    name: "Auto warm-up (Ultra only)",
     free: false,
-    pro: `${PLAN_LIMITS.pro.warmupsPerDay} / day`,
-    max: `${PLAN_LIMITS.max.warmupsPerDay} / day`,
+    pro: false,
+    max: false,
   },
   {
     feature: "Google Drive batch auto-import",
