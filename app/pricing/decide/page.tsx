@@ -413,14 +413,16 @@ export default function PricingDecidePage() {
               { label: "Dedicated VA + done-for-you posting", exclusive: false },
               { label: "Daily scripts from your niche", exclusive: false },
             ].map((f) => (
-              <li key={f.label} className="flex items-center gap-2">
-                <Check className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />
-                {f.label}
-                {f.exclusive && (
-                  <span className="whitespace-nowrap rounded-full bg-[var(--color-primary)]/15 px-2 py-0.5 text-[10px] font-bold tracking-wide text-[var(--color-primary)]">
-                    ULTRA ONLY
-                  </span>
-                )}
+              <li key={f.label} className="flex items-start gap-2">
+                <Check className="h-4 w-4 shrink-0 text-[var(--color-primary)] mt-0.5" />
+                <span className="flex flex-col items-start gap-1">
+                  <span>{f.label}</span>
+                  {f.exclusive && (
+                    <span className="w-fit whitespace-nowrap rounded-full bg-[var(--color-primary)]/15 px-2 py-0.5 text-[10px] font-bold tracking-wide text-[var(--color-primary)]">
+                      ULTRA ONLY
+                    </span>
+                  )}
+                </span>
               </li>
             ))}
           </ul>
