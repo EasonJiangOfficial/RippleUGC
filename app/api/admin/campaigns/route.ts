@@ -45,7 +45,12 @@ export async function GET() {
     prisma.campaign.findMany({
       // Brand-linked rows AND standalone masters (isMaster, brandId null).
       where: {
-        OR: [{ brandId: { not: null } }, { isMaster: true }],
+        OR: [
+          { brandId: { not: null } },
+          { isMaster: true },
+          // Standalone replicas keep brandId null; they link via masterCampaignId.
+          { masterCampaignId: { not: null } },
+        ],
         archivedAt: null,
       },
       select: {
@@ -59,7 +64,9 @@ export async function GET() {
     }),
     // Creator-made manual campaigns — group candidates.
     prisma.campaign.findMany({
-      where: { brandId: null, archivedAt: null, isMaster: false },
+      // Groupable = truly loose manual campaigns: no brand, not a master, and
+      // NOT already re-pointed into a standalone group (masterCampaignId null).
+      where: { brandId: null, archivedAt: null, isMaster: false, masterCampaignId: null },
       select: {
         id: true,
         name: true,
