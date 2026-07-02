@@ -108,6 +108,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
     (campaign.brandId !== null && campaign.userId === campaign.brandId);
 
   let groupPay: ReturnType<typeof payConsensus> = null;
+  let groupHashtags: string | null = null;
   if (isMaster) {
     // Same replica targeting as PATCH propagation / DELETE cascade: exact
     // link for standalone masters; brand-linked adds the legacy same-name
@@ -124,9 +125,12 @@ export async function GET(_req: NextRequest, { params }: Params) {
             ],
           }
         : { masterCampaignId: campaign.id, archivedAt: null },
-      select: PAY_LANE_SELECT,
+      select: { ...PAY_LANE_SELECT, defaultHashtags: true },
     });
     groupPay = payConsensus(replicas);
+    // Most-common NON-EMPTY hashtags among the group's creators, so a blank
+    // master pre-fills the group's prevailing tags (owner 2026-07-02).
+    groupHashtags = mostCommonHashtags(replicas);
   }
 
   return NextResponse.json({
@@ -136,7 +140,29 @@ export async function GET(_req: NextRequest, { params }: Params) {
       defaultHashtags: campaign.defaultHashtags,
     },
     groupPay,
+    groupHashtags,
   });
+}
+
+/** Most-common non-empty defaultHashtags among a group's creators (ties → the
+ *  lexicographically-smaller string, for determinism). Null when none set. */
+function mostCommonHashtags(
+  rows: readonly { defaultHashtags: string | null }[],
+): string | null {
+  const counts = new Map<string, number>();
+  for (const r of rows) {
+    const h = (r.defaultHashtags ?? "").trim();
+    if (h) counts.set(h, (counts.get(h) ?? 0) + 1);
+  }
+  let best: string | null = null;
+  let bestN = 0;
+  for (const [h, n] of counts) {
+    if (n > bestN || (n === bestN && best !== null && h < best)) {
+      best = h;
+      bestN = n;
+    }
+  }
+  return best;
 }
 
 export async function PATCH(req: NextRequest, { params }: Params) {
