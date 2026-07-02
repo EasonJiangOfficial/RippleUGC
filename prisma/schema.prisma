@@ -3071,18 +3071,29 @@ model CourseModule {
   @@index([courseId])
 }
 
+// A lesson can be a video, an uploaded PDF, or written text (owner 2026-07-02).
+enum LessonContentType {
+  VIDEO
+  PDF
+  TEXT
+}
+
 model Lesson {
-  id           String           @id @default(cuid())
+  id           String            @id @default(cuid())
   moduleId     String
   title        String
   description  String?
-  // Supabase Storage object path (private); playback via short-lived signed URL.
+  contentType  LessonContentType @default(VIDEO)
+  // Supabase Storage object paths (private); served via short-lived signed URL.
   videoPath    String?
+  pdfPath      String?
+  // Written-lesson body (markdown/plain) for TEXT lessons.
+  textContent  String?           @db.Text
   durationSec  Int?
   resources    Json? // [{label, url}]
-  sortOrder    Int              @default(0)
-  createdAt    DateTime         @default(now())
-  module       CourseModule     @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  sortOrder    Int               @default(0)
+  createdAt    DateTime          @default(now())
+  module       CourseModule      @relation(fields: [moduleId], references: [id], onDelete: Cascade)
   progress     LessonProgress[]
   roadmapSteps RoadmapStep[]
 

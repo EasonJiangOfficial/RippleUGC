@@ -17,7 +17,10 @@ const schema = z.object({
   contentType: z
     .string()
     .max(100)
-    .regex(/^video\//, "Only video/* uploads are allowed"),
+    .regex(
+      /^(video\/|application\/pdf$)/,
+      "Only video/* or application/pdf uploads are allowed",
+    ),
   ext: z
     .string()
     .max(10)
@@ -45,11 +48,14 @@ export async function POST(
     );
   }
 
-  const ext = parsed.data.ext ?? parsed.data.contentType.split("/")[1] ?? "mp4";
+  const isPdf = parsed.data.contentType === "application/pdf";
+  const ext = parsed.data.ext ?? (isPdf ? "pdf" : parsed.data.contentType.split("/")[1] ?? "mp4");
   // Namespaced by community + lesson; a fresh uuid per upload so re-uploads
   // never collide and the old object can be cleaned up on PATCH.
-  const videoPath = `community-courses/${communityId}/${id}/${randomUUID()}.${ext}`;
-  const uploadUrl = await createSignedUploadUrl(videoPath, parsed.data.contentType);
+  const path = `community-courses/${communityId}/${id}/${randomUUID()}.${ext}`;
+  const uploadUrl = await createSignedUploadUrl(path, parsed.data.contentType);
 
-  return NextResponse.json({ uploadUrl, videoPath });
+  // `path` is the generic name; `videoPath` kept for backward compatibility with
+  // existing video-upload callers.
+  return NextResponse.json({ uploadUrl, path, videoPath: path });
 }

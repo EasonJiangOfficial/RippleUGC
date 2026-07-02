@@ -18,13 +18,17 @@ export async function GET(
   const { id } = await params;
 
   const lesson = await getLessonForPlayback(id);
-  if (!lesson || !lesson.module.course.published || !lesson.videoPath) {
+  // Serve whichever stored asset matches the lesson's content type (PDF lessons
+  // sign pdfPath, video lessons sign videoPath). TEXT lessons carry no stored
+  // asset — their body is returned inline in the member course tree.
+  const path = lesson?.contentType === "PDF" ? lesson.pdfPath : lesson?.videoPath;
+  if (!lesson || !lesson.module.course.published || !path) {
     return NextResponse.json({ error: "Lesson not found" }, { status: 404 });
   }
 
   const { error } = await requireCommunityMember(lesson.module.course.brandId);
   if (error) return error;
 
-  const url = await createSignedDownloadUrl(lesson.videoPath);
-  return NextResponse.json({ url });
+  const url = await createSignedDownloadUrl(path);
+  return NextResponse.json({ url, contentType: lesson.contentType });
 }
