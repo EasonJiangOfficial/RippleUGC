@@ -205,7 +205,12 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   const isMaster =
     campaign.isMaster ||
     (campaign.brandId !== null && campaign.userId === campaign.brandId);
-  if (isMaster) {
+  // STANDALONE masters are a SEED, not a controller (owner 2026-07-01):
+  // grouping/joining copies the master's values once, but creators keep full
+  // ownership of their pay afterwards — different creators in one group can
+  // run different rates. So master edits propagate ONLY for brand-linked
+  // masters (the existing brand-controlled contract).
+  if (isMaster && campaign.brandId) {
     // Standalone masters (no brand) target replicas by the exact link only;
     // branded masters keep the legacy same-name fallback for unlinked rows.
     const replicaWhere = campaign.brandId
