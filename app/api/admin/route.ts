@@ -14,6 +14,7 @@ import { ADMIN_OVERRIDE_SUBSCRIPTION_ID, cancelStripeSubscription } from "@/lib/
 import { z } from "zod";
 import { PRICING } from "@/lib/pricing-display";
 import { PLANS } from "@/lib/stripe";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
 // ─── User row → response shape ─────────────────────────────────────────────
 // Shared by the Stats-tab leaderboard (topUsers) and the Manage-tab full
@@ -32,7 +33,17 @@ interface UserRowInput {
   _count: { scheduledPosts: number };
 }
 
-function mapUserRow(u: UserRowInput) {
+/** Org affiliations derived from BrandMembership + BrandTeamMember rows —
+ *  accounts can hold several at once (e.g. community leader + brand creator). */
+export interface UserAffiliations {
+  communities: string[];
+  brands: string[];
+}
+
+function mapUserRow(
+  u: UserRowInput,
+  affiliations?: Map<string, UserAffiliations>,
+) {
   const isTrialUser =
     (u.plan === "PRO" || u.plan === "MAX") &&
     !u.stripeSubscriptionId &&
@@ -44,6 +55,7 @@ function mapUserRow(u: UserRowInput) {
         Math.ceil((u.trialEndsAt.getTime() - Date.now()) / (1000 * 60 * 60 * 24)),
       )
     : 0;
+  const aff = affiliations?.get(u.id);
   return {
     id: u.id,
     email: u.email,
@@ -55,6 +67,8 @@ function mapUserRow(u: UserRowInput) {
     trialUser: !!isTrialUser,
     trialDaysLeft: isTrialUser ? trialDaysLeft : null,
     trialEndsAt: u.trialEndsAt?.toISOString() ?? null,
+    communities: aff?.communities ?? [],
+    brands: aff?.brands ?? [],
   };
 }
 
@@ -123,6 +137,9 @@ export async function GET(_req: NextRequest) {
     // TikTok active-creator cap failures (the reason only lives in PostLog.message).
     tiktokCapFailures24h,
     tiktokCapFailures7d,
+    // Affiliation badges (Manage tab)
+    allMemberships,
+    allTeamSeats,
   ] = await Promise.all([
     // User analytics
     prisma.user.count(),
@@ -293,7 +310,46 @@ export async function GET(_req: NextRequest) {
         message: { contains: "reached_active_user_cap" },
       },
     }),
+    // Affiliation badges: every creator-side org membership and every org-team
+    // seat, with the org's kind + display name. Joined onto the user lists
+    // below so the Manage tab can badge accounts as COMMUNITY / BRAND (e.g. a
+    // free creator who is a community leader still reads as "community").
+    prisma.brandMembership.findMany({
+      select: {
+        creatorId: true,
+        brand: {
+          select: { orgType: true, brandName: true, name: true, email: true },
+        },
+      },
+    }),
+    prisma.brandTeamMember.findMany({
+      select: {
+        userId: true,
+        brand: {
+          select: { orgType: true, brandName: true, name: true, email: true },
+        },
+      },
+    }),
   ]);
+
+  // Fold memberships + team seats into per-user affiliation badge lists.
+  // Dedupe org names per user (a leader who is also a member of the same org
+  // gets one badge, not two).
+  const affiliationsByUser = new Map<string, UserAffiliations>();
+  const addAffiliation = (
+    userId: string,
+    org: { orgType: string; brandName: string | null; name: string | null; email: string },
+  ) => {
+    const entry =
+      affiliationsByUser.get(userId) ?? { communities: [], brands: [] };
+    const label = org.brandName || org.name || org.email;
+    const bucket =
+      org.orgType === COMMUNITY_ORG_TYPE ? entry.communities : entry.brands;
+    if (!bucket.includes(label)) bucket.push(label);
+    affiliationsByUser.set(userId, entry);
+  };
+  for (const m of allMemberships) addAffiliation(m.creatorId, m.brand);
+  for (const t of allTeamSeats) addAffiliation(t.userId, t.brand);
 
   // Average posts per user
   const avgPostsPerUser =
@@ -328,8 +384,8 @@ export async function GET(_req: NextRequest) {
       published: publishedPosts,
       failed: failedPosts,
       avgPerUser: avgPostsPerUser,
-      topUsers: topUsers.map(mapUserRow),
-      allUsers: allUsers.map(mapUserRow),
+      topUsers: topUsers.map((u) => mapUserRow(u, affiliationsByUser)),
+      allUsers: allUsers.map((u) => mapUserRow(u, affiliationsByUser)),
     },
     publishing: {
       // How often TikTok's app-level posting cap (reached_active_user_cap) is

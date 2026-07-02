@@ -172,8 +172,29 @@ export default function AdminManageTab({
           <div className="space-y-2">
             {stats.posts.allUsers.map((u) => (
               <div key={u.id} className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-black/[0.03] dark:hover:bg-white/[0.03] transition-colors">
-                <span className="flex-1 text-sm text-themed truncate">
-                  {u.name || u.email}
+                <span className="flex-1 min-w-0 flex items-center gap-1.5">
+                  <span className="text-sm text-themed truncate">
+                    {u.name || u.email}
+                  </span>
+                  {/* Affiliation badges — derived from org memberships/team
+                      seats, NOT a stored account type. An account can hold
+                      several at once (community leader + brand creator). */}
+                  {u.communities.length > 0 && (
+                    <span
+                      className="shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-wide bg-violet-500/15 text-violet-500 dark:text-violet-300"
+                      title={`Community: ${u.communities.join(", ")}`}
+                    >
+                      Community
+                    </span>
+                  )}
+                  {u.brands.length > 0 && (
+                    <span
+                      className="shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-wide bg-sky-500/15 text-sky-600 dark:text-sky-300"
+                      title={`Brand: ${u.brands.join(", ")}`}
+                    >
+                      Brand
+                    </span>
+                  )}
                 </span>
                 <span className="text-xs text-themed-dim">{u.email}</span>
                 <button

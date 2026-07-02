@@ -33,6 +33,10 @@ export interface AdminStats {
       trialUser: boolean;
       trialDaysLeft: number | null;
       trialEndsAt: string | null;
+      /** Names of COMMUNITY orgs this account belongs to / leads. */
+      communities: string[];
+      /** Names of BRAND orgs this account belongs to / leads. */
+      brands: string[];
     }[];
     /** Full creator list (newest first, capped at 500). Same shape as
      *  topUsers — used by the Manage tab's "Creators" section so the
@@ -48,6 +52,8 @@ export interface AdminStats {
       trialUser: boolean;
       trialDaysLeft: number | null;
       trialEndsAt: string | null;
+      communities: string[];
+      brands: string[];
     }[];
   };
   /** Publishing health — currently the TikTok app-level posting-cap hit rate. */
