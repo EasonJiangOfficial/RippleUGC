@@ -344,6 +344,24 @@ export default function PricingDecidePage() {
                     ))}
                   </ul>
 
+                  {/* Ultra-exclusive callout — warm-up/editing/scripting are NOT
+                      in any self-serve tier (owner: people must not confuse this) */}
+                  {c.key !== "free" && (
+                    <div className="-mt-4 mb-8 border-t border-white/10 pt-4">
+                      <p className="mb-2.5 text-xs font-medium uppercase tracking-wider text-themed-dim">
+                        Not included — <span className="font-bold text-[var(--color-primary)]">Ultra only</span>
+                      </p>
+                      <ul className="flex flex-col gap-1.5 text-xs text-themed-dim">
+                        {["Auto warm-up", "Auto editing", "Auto scripting"].map((f) => (
+                          <li key={f} className="flex items-center gap-2">
+                            <X className="h-3 w-3 shrink-0 opacity-60" />
+                            {f}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
                   {/* CTA button */}
                   <button
                     onClick={c.onClick}
@@ -393,16 +411,21 @@ export default function PricingDecidePage() {
           </div>
           <ul className="grid flex-1 grid-cols-1 gap-x-8 gap-y-2.5 text-sm text-themed-muted sm:grid-cols-2">
             {[
-              "Everything in Max",
-              "Auto warm-up",
-              "Auto editing",
-              "Auto scripting",
-              "Dedicated VA + done-for-you posting",
-              "Daily scripts from your niche",
+              { label: "Everything in Max", exclusive: false },
+              { label: "Auto warm-up", exclusive: true },
+              { label: "Auto editing", exclusive: true },
+              { label: "Auto scripting", exclusive: true },
+              { label: "Dedicated VA + done-for-you posting", exclusive: false },
+              { label: "Daily scripts from your niche", exclusive: false },
             ].map((f) => (
-              <li key={f} className="flex items-center gap-2">
+              <li key={f.label} className="flex items-center gap-2">
                 <Check className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />
-                {f}
+                {f.label}
+                {f.exclusive && (
+                  <span className="whitespace-nowrap rounded-full bg-[var(--color-primary)]/15 px-2 py-0.5 text-[10px] font-bold tracking-wide text-[var(--color-primary)]">
+                    ULTRA ONLY
+                  </span>
+                )}
               </li>
             ))}
           </ul>
