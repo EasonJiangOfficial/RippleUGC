@@ -317,11 +317,36 @@ interface JoinableCampaign {
   name: string;
   description: string | null;
   color: string;
+  logoUrl: string | null;
   brandLabel: string;
   niche: string | null;
   paymentPerVideo: number | null;
+  basePayMinViews: number;
   cpmRate: number | null;
   cpmViewUnit: number;
+  cpmCapViews: number | null;
+  viewBonuses: { views: number; bonus: number }[];
+}
+
+/** Compact view count for join-card pay blocks (100000 → 100K). */
+function fmtJoinViews(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, "")}K`;
+  return String(n);
+}
+
+/** One-line payment summary for a joinable campaign's Payment block. */
+function joinPaySummary(j: JoinableCampaign): string {
+  if (j.cpmRate != null) {
+    const cap = j.cpmCapViews ? ` · cap ${fmtJoinViews(j.cpmCapViews)}` : "";
+    return `$${j.cpmRate} per ${fmtJoinViews(j.cpmViewUnit)} views${cap}`;
+  }
+  if (j.paymentPerVideo != null) {
+    const min =
+      j.basePayMinViews > 0 ? ` · min ${fmtJoinViews(j.basePayMinViews)} views` : "";
+    return `$${j.paymentPerVideo}/video${min}`;
+  }
+  return "No base pay set";
 }
 
 export default function CampaignsPage() {
@@ -922,40 +947,79 @@ export default function CampaignsPage() {
                       joinable.map((j) => (
                         <div
                           key={j.id}
-                          className="flex items-center gap-3 p-3 rounded-xl border border-themed hover:border-blue-500/40 transition-colors"
+                          className="p-3 rounded-xl border border-themed hover:border-blue-500/40 transition-colors space-y-2.5"
                         >
-                          <span
-                            className="w-3 h-3 rounded-full shrink-0"
-                            style={{ backgroundColor: j.color }}
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2">
-                              <p className="text-sm font-medium text-themed truncate">
-                                {j.name}
+                          <div className="flex items-center gap-3">
+                            {/* Logo block (falls back to the color dot) */}
+                            {j.logoUrl ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={j.logoUrl}
+                                alt=""
+                                className="w-9 h-9 rounded-lg object-cover shrink-0 border border-themed"
+                              />
+                            ) : (
+                              <span
+                                className="w-9 h-9 rounded-lg shrink-0 flex items-center justify-center text-sm font-semibold text-white"
+                                style={{ backgroundColor: j.color }}
+                              >
+                                {j.name.charAt(0).toUpperCase()}
+                              </span>
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-2">
+                                <p className="text-sm font-medium text-themed truncate">
+                                  {j.name}
+                                </p>
+                                {j.niche && (
+                                  <span className="shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-wide bg-emerald-500/15 text-emerald-500">
+                                    {j.niche}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs text-themed-dim truncate">
+                                {j.brandLabel}
                               </p>
-                              {j.niche && (
-                                <span className="shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-wide bg-emerald-500/15 text-emerald-500">
-                                  {j.niche}
-                                </span>
+                            </div>
+                            <Button
+                              type="button"
+                              variant="primary"
+                              size="sm"
+                              onClick={() => void handleJoinOpenCampaign(j)}
+                              isLoading={joiningId === j.id}
+                            >
+                              Join
+                            </Button>
+                          </div>
+
+                          {/* Payment + View-bonus blocks */}
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <div className="rounded-lg border border-themed px-2.5 py-1.5">
+                              <p className="text-[10px] uppercase tracking-wide text-themed-dim">
+                                Payment
+                              </p>
+                              <p className="text-xs text-themed">
+                                {joinPaySummary(j)}
+                              </p>
+                            </div>
+                            <div className="rounded-lg border border-themed px-2.5 py-1.5">
+                              <p className="text-[10px] uppercase tracking-wide text-themed-dim">
+                                View bonuses
+                              </p>
+                              {j.viewBonuses.length > 0 ? (
+                                <p className="text-xs text-themed">
+                                  {j.viewBonuses
+                                    .map(
+                                      (b) =>
+                                        `${fmtJoinViews(b.views)} → +$${b.bonus}`,
+                                    )
+                                    .join(" · ")}
+                                </p>
+                              ) : (
+                                <p className="text-xs text-themed-dim">None</p>
                               )}
                             </div>
-                            <p className="text-xs text-themed-dim truncate">
-                              {j.brandLabel}
-                              {j.paymentPerVideo != null &&
-                                ` · $${j.paymentPerVideo}/video`}
-                              {j.cpmRate != null &&
-                                ` · $${j.cpmRate} per ${j.cpmViewUnit.toLocaleString()} views`}
-                            </p>
                           </div>
-                          <Button
-                            type="button"
-                            variant="primary"
-                            size="sm"
-                            onClick={() => void handleJoinOpenCampaign(j)}
-                            isLoading={joiningId === j.id}
-                          >
-                            Join
-                          </Button>
                         </div>
                       ))
                     )}
