@@ -511,11 +511,14 @@ export default function FinancesPage() {
             id: c.id,
             paymentPerVideo:
               typeof c.paymentPerVideo === "number" ? c.paymentPerVideo : null,
+            basePayMinViews:
+              typeof c.basePayMinViews === "number" ? c.basePayMinViews : 0,
             viewBonuses: Array.isArray(c.viewBonuses) ? c.viewBonuses : [],
             viewBonusMode: c.viewBonusMode === "ADD" ? "ADD" : "REPLACE",
-            hasCpm:
-              (cpmRate !== null && cpmRate > 0) ||
-              (Array.isArray(c.cpmTiers) && c.cpmTiers.length > 0),
+            cpmRate,
+            cpmViewUnit: typeof c.cpmViewUnit === "number" ? c.cpmViewUnit : 1000,
+            cpmCapViews: c.cpmCapViews == null ? null : Number(c.cpmCapViews),
+            cpmMinViews: c.cpmMinViews == null ? null : Number(c.cpmMinViews),
             brandName: c.brandId ? (c.brand?.brandName ?? "brand") : null,
           };
         }
