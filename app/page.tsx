@@ -15,7 +15,7 @@ import { useEffect, useState, useRef, useCallback } from "react";
 import { useTheme } from "@/lib/theme-context";
 import { CompetitorComparisonTable } from "@/components/CompetitorComparisonTable";
 import { InteractiveDemo } from "@/components/landing/InteractiveDemo";
-import { motion, AnimatePresence, useMotionValue, useSpring } from "framer-motion";
+import { motion, AnimatePresence, useMotionValue, useSpring, useScroll, useTransform } from "framer-motion";
 import {
   CalendarDays,
   LayoutGrid,
@@ -2672,6 +2672,9 @@ export default function LandingPage() {
         </div>
       </section>
 
+      {/* ── Team — scroll-pinned sequential intro ─────────────────── */}
+      <TeamScrollSection />
+
       {/* ── Pricing ────────────────────────────────────────────────── */}
       <section id="pricing" className="w-[90vw] max-w-[1200px] mx-auto py-[6vh] md:py-[10vh]">
         <motion.div
@@ -3148,5 +3151,75 @@ export default function LandingPage() {
         </div>
       )}
     </div>
+  );
+}
+
+// ─── Team section ─────────────────────────────────────────────────────────────
+//
+// Scroll-pinned sequential intro (owner spec 2026-07-01): a tall scroll track
+// with a sticky viewport — as you scroll, Aman fades in then out, then Eason
+// fades in then out, then the page releases to the next section. One member
+// visible at a time, never both.
+
+const TEAM = [
+  {
+    name: "Aman",
+    role: "Co-founder",
+    initials: "A",
+    bio: "Building the systems that keep thousands of creator posts flowing every day.",
+  },
+  {
+    name: "Eason Jiang",
+    role: "Founder",
+    initials: "EJ",
+    bio: "Creator-turned-builder. Making UGC posting effortless for every creator on Ripple.",
+  },
+] as const;
+
+function TeamScrollSection() {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const { scrollYProgress } = useScroll({
+    target: trackRef,
+    offset: ["start start", "end end"],
+  });
+
+  // Member A owns the first half of the track, member B the second; each
+  // fades in, holds, and fades out before the other appears.
+  const aOpacity = useTransform(scrollYProgress, [0.02, 0.15, 0.35, 0.48], [0, 1, 1, 0]);
+  const aY = useTransform(scrollYProgress, [0.02, 0.15], [40, 0]);
+  const bOpacity = useTransform(scrollYProgress, [0.52, 0.65, 0.85, 0.98], [0, 1, 1, 0]);
+  const bY = useTransform(scrollYProgress, [0.52, 0.65], [40, 0]);
+
+  const members = [
+    { ...TEAM[0], opacity: aOpacity, y: aY },
+    { ...TEAM[1], opacity: bOpacity, y: bY },
+  ];
+
+  return (
+    <section ref={trackRef} className="relative h-[300vh]">
+      <div className="sticky top-0 h-screen flex flex-col items-center justify-center overflow-hidden">
+        <p className="text-xs font-semibold tracking-[0.2em] uppercase text-blue-600 mb-10">
+          Meet the team
+        </p>
+        <div className="relative w-[90vw] max-w-xl h-72">
+          {members.map((m) => (
+            <motion.div
+              key={m.name}
+              style={{ opacity: m.opacity, y: m.y }}
+              className="absolute inset-0 flex flex-col items-center text-center"
+            >
+              <div className="w-24 h-24 rounded-full bg-blue-600/10 border border-blue-600/20 flex items-center justify-center mb-6">
+                <span className="text-3xl font-bold text-blue-700">{m.initials}</span>
+              </div>
+              <h3 className="text-3xl font-bold text-gray-900">{m.name}</h3>
+              <p className="mt-1 text-sm font-medium text-blue-600 uppercase tracking-wider">
+                {m.role}
+              </p>
+              <p className="mt-4 text-gray-500 max-w-md leading-relaxed">{m.bio}</p>
+            </motion.div>
+          ))}
+        </div>
+      </div>
+    </section>
   );
 }
