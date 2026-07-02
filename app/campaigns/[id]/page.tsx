@@ -49,6 +49,7 @@ import {
   type ViewBonusTier,
   type CpmTier,
 } from "@/lib/campaign-earnings";
+import { seedViewBonusTiers } from "@/lib/pay-tier-seeds";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   ChevronLeft,
@@ -1289,8 +1290,10 @@ export default function CampaignDetailPage() {
       const body: Record<string, any> = {
         paymentPerVideo: isNaN(payment) ? null : payment,
         basePayMinViews: isNaN(minViews) ? 0 : minViews,
+        // Both fields must be filled for a tier to persist — this also drops
+        // untouched pre-seeded rows (threshold filled, bonus left blank).
         viewBonuses: bonusesSelected
-          ? draftTiers.filter((t) => t.views > 0 || t.bonus > 0)
+          ? draftTiers.filter((t) => t.views > 0 && t.bonus > 0)
           : [],
         viewBonusMode: draftBonusMode,
         cpmRate: cpmSelected && !isNaN(cpmRate) ? cpmRate : null,
@@ -2131,7 +2134,19 @@ export default function CampaignDetailPage() {
                     <button
                       key={value}
                       type="button"
-                      onClick={() => setDraftBonusType(value)}
+                      onClick={() => {
+                        setDraftBonusType(value);
+                        // Picking view bonuses with NO tiers yet pre-seeds the
+                        // five common thresholds so the user only types the pay
+                        // amounts. Rows left with a blank/0 bonus are dropped on
+                        // save (handleSaveRevenue); existing tiers are never
+                        // overwritten.
+                        if (value === "VIEW_BONUSES") {
+                          setDraftTiers((tiers) =>
+                            tiers.length === 0 ? seedViewBonusTiers() : tiers,
+                          );
+                        }
+                      }}
                       aria-pressed={draftBonusType === value}
                       className={`text-xs px-2.5 py-1 rounded-md transition-colors ${draftBonusType === value ? "bg-blue-600 text-white" : "text-themed-muted hover:text-themed border border-themed"}`}
                     >
