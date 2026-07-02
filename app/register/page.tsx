@@ -7,7 +7,7 @@ import Link from "next/link";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { Mail, Lock, User, AlertCircle, ShieldCheck, Video, Building2 } from "lucide-react";
+import { Mail, Lock, User, AlertCircle, ShieldCheck } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
 export default function RegisterPage() {
@@ -30,7 +30,9 @@ export default function RegisterPage() {
       // noop
     }
   }, []);
-  const [role, setRole] = useState<"CREATOR" | "BRAND">("CREATOR");
+  // Public sign-up is creator-only — brand & community accounts are provisioned
+  // by the team (admin panel), never self-created.
+  const [role] = useState<"CREATOR" | "BRAND">("CREATOR");
   const [error, setError] = useState("");
   const [emailTaken, setEmailTaken] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
@@ -162,9 +164,7 @@ export default function RegisterPage() {
           : null;
       const safeCb =
         cb && cb.startsWith("/") && !cb.startsWith("//") ? cb : null;
-      router.push(
-        role === "BRAND" ? "/onboarding/brand" : safeCb ?? "/dashboard",
-      );
+      router.push(safeCb ?? "/dashboard");
     } catch (err: any) {
       setError(err.message || "An unexpected error occurred");
     } finally {
@@ -219,33 +219,6 @@ export default function RegisterPage() {
                       <p>{error}</p>
                     </motion.div>
                   )}
-
-                  <div className="grid grid-cols-2 gap-3 mb-2">
-                    <button
-                      type="button"
-                      onClick={() => setRole("CREATOR")}
-                      className={`flex flex-col items-center gap-2 p-4 rounded-xl border transition-all duration-200 ${
-                        role === "CREATOR"
-                          ? "border-blue-600 bg-blue-600/10 text-blue-600 dark:text-blue-300 shadow-[0_0_12px_rgba(37,99,235,0.15)]"
-                          : "border-themed bg-black/5 dark:bg-white/5 text-themed-muted hover:border-blue-600/50"
-                      }`}
-                    >
-                      <Video size={24} />
-                      <span className="text-sm font-semibold">I&apos;m a Creator</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setRole("BRAND")}
-                      className={`flex flex-col items-center gap-2 p-4 rounded-xl border transition-all duration-200 ${
-                        role === "BRAND"
-                          ? "border-blue-500 bg-blue-500/10 text-blue-500 dark:text-blue-300 shadow-[0_0_12px_rgba(59,130,246,0.15)]"
-                          : "border-themed bg-black/5 dark:bg-white/5 text-themed-muted hover:border-blue-500/50"
-                      }`}
-                    >
-                      <Building2 size={24} />
-                      <span className="text-sm font-semibold">I&apos;m a Brand</span>
-                    </button>
-                  </div>
 
                   <div className="space-y-4">
                     <Input
