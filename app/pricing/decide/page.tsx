@@ -239,7 +239,7 @@ export default function PricingDecidePage() {
         </div>
 
         {/* ── Tier cards (Free / Pro / Max / Ultra) ──────────────────── */}
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4 mb-12 items-start">
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3 mb-6 items-start">
           {cards.map((c, i) => {
             const Icon = c.icon;
             return (
@@ -372,47 +372,51 @@ export default function PricingDecidePage() {
             );
           })}
 
-          {/* Ripple Ultra — managed / done-for-you (by application, no checkout) */}
-          <motion.div
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.4, ease: "easeOut", delay: 0.2 }}
-            className="surface-card rounded-3xl p-6 flex flex-col border border-[var(--color-primary)]/40"
-          >
+        </div>
+
+        {/* ── Ripple Ultra — managed / done-for-you (by application, no checkout) ── */}
+        <motion.div
+          initial={{ opacity: 0, y: 16 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.4, ease: "easeOut", delay: 0.2 }}
+          className="surface-card mb-12 flex flex-col gap-6 rounded-3xl border border-[var(--color-primary)]/40 p-6 md:p-8 lg:flex-row lg:items-center lg:gap-10"
+        >
+          <div className="shrink-0 lg:max-w-xs">
             <div className="mb-3 inline-flex w-fit items-center gap-1.5 rounded-full bg-[var(--color-primary)] px-3 py-1 text-xs font-bold text-white">
               <Crown className="h-3 w-3" />
               MANAGED
             </div>
-            <h3 className="text-xl font-bold text-themed">Ultra</h3>
+            <h3 className="text-2xl font-bold text-themed">Ultra</h3>
             <p className="mt-1 text-sm text-themed-muted">Done for you — we run your content engine</p>
-            <div className="mt-4 text-3xl font-extrabold text-themed">By application</div>
+            <div className="mt-3 text-2xl font-extrabold text-themed">By application</div>
             <p className="mt-1 text-xs text-themed-dim">Managed service · limited spots</p>
-            <ul className="mt-6 flex flex-col gap-2.5 text-sm text-themed-muted">
-              {[
-                "Everything in Max",
-                "Auto warm-up",
-                "Auto editing",
-                "Auto scripting",
-                "Dedicated VA + done-for-you posting",
-              ].map((f) => (
-                <li key={f} className="flex items-center gap-2">
-                  <Check className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />
-                  {f}
-                </li>
-              ))}
-            </ul>
-            <button
-              type="button"
-              onClick={() => {
-                window.location.href =
-                  process.env.NEXT_PUBLIC_CALENDLY_URL ?? "mailto:support@rippleugc.com?subject=Apply%20for%20Ultra";
-              }}
-              className="mt-6 rounded-xl bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-white transition-opacity hover:opacity-90"
-            >
-              Apply for Ultra
-            </button>
-          </motion.div>
-        </div>
+          </div>
+          <ul className="grid flex-1 grid-cols-1 gap-x-8 gap-y-2.5 text-sm text-themed-muted sm:grid-cols-2">
+            {[
+              "Everything in Max",
+              "Auto warm-up",
+              "Auto editing",
+              "Auto scripting",
+              "Dedicated VA + done-for-you posting",
+              "Daily scripts from your niche",
+            ].map((f) => (
+              <li key={f} className="flex items-center gap-2">
+                <Check className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />
+                {f}
+              </li>
+            ))}
+          </ul>
+          <button
+            type="button"
+            onClick={() => {
+              window.location.href =
+                process.env.NEXT_PUBLIC_CALENDLY_URL ?? "mailto:support@rippleugc.com?subject=Apply%20for%20Ultra";
+            }}
+            className="shrink-0 rounded-xl bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-white transition-opacity hover:opacity-90"
+          >
+            Apply for Ultra
+          </button>
+        </motion.div>
 
         {/* ── Feature comparison table ────────────────────────────── */}
         <motion.div

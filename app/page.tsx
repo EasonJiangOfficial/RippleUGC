@@ -2717,7 +2717,7 @@ export default function LandingPage() {
           </span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 max-w-7xl mx-auto items-stretch">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 max-w-6xl mx-auto items-stretch">
           {/* Free Plan card (left) */}
           <motion.div
             initial={mounted && !isMobile ? "hidden" : false}
@@ -2889,32 +2889,34 @@ export default function LandingPage() {
             </div>
           </motion.div>
 
-          {/* Ripple Ultra card (managed / done-for-you — by application) */}
+        </div>
+
+        {/* Ripple Ultra band (managed / done-for-you — by application) */}
+        <div className="max-w-6xl mx-auto mt-6">
           <motion.div
             initial={mounted && !isMobile ? "hidden" : false}
             whileInView="visible"
             viewport={{ once: true, amount: 0.2 }}
             variants={fadeUp}
-            className="relative rounded-3xl border border-indigo-200 p-8 flex flex-col shadow-sm md:mt-6"
-            style={{ background: "linear-gradient(to bottom, #eef2ff, #ffffff)" }}
+            className="relative border border-indigo-200 rounded-2xl p-6 md:p-8 flex flex-col lg:flex-row lg:items-center gap-6 lg:gap-10"
+            style={{ background: "linear-gradient(to right, #eef2ff, #ffffff)" }}
           >
-            <div
-              className="absolute -top-3.5 left-1/2 -translate-x-1/2 text-white text-[11px] font-bold tracking-wide px-4 py-1.5 rounded-full whitespace-nowrap inline-flex items-center gap-1.5 shadow-lg shadow-indigo-500/30"
-              style={{ backgroundColor: "#4f46e5" }}
-            >
-              <Sparkles className="w-3 h-3" />
-              MANAGED
+            <div className="lg:max-w-xs shrink-0">
+              <div
+                className="inline-flex items-center gap-1.5 text-white text-xs font-bold px-3 py-1 rounded-full mb-3"
+                style={{ backgroundColor: "#4f46e5" }}
+              >
+                <Sparkles className="w-3 h-3" />
+                MANAGED
+              </div>
+              <h3 className="text-3xl font-bold text-indigo-700">Ultra</h3>
+              <p className="text-sm text-gray-500 mt-1">
+                Done for you — we run your content engine.
+              </p>
+              <p className="text-lg font-extrabold text-gray-900 mt-3">By application</p>
+              <p className="text-xs text-gray-400 mt-0.5">Managed service · limited spots</p>
             </div>
-            <h3 className="text-3xl font-bold text-indigo-700 leading-none">Ultra</h3>
-            <p className="text-sm text-gray-400 mt-2 mb-6">Done for you — we run your content engine</p>
-            <div className="flex items-baseline">
-              <span className="text-3xl xl:text-4xl font-extrabold text-gray-900 leading-none tracking-tight">
-                By application
-              </span>
-            </div>
-            <p className="text-sm text-gray-400 mt-2">Managed service · limited spots</p>
-
-            <ul className="flex flex-col gap-3 text-sm text-gray-700 mt-8">
+            <ul className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2.5 text-sm text-gray-700">
               {[
                 "Everything in Max",
                 "Auto warm-up",
@@ -2929,18 +2931,17 @@ export default function LandingPage() {
                 </li>
               ))}
             </ul>
-
-            <div className="mt-auto pt-6">
+            <div className="shrink-0 flex flex-col items-stretch lg:items-center">
               <a
                 href={process.env.NEXT_PUBLIC_CALENDLY_URL ?? "mailto:support@rippleugc.com?subject=Apply%20for%20Ultra"}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="block text-center py-3.5 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity shadow-lg shadow-indigo-500/30"
+                className="text-center py-3 px-6 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity shadow-lg shadow-indigo-500/30"
                 style={{ backgroundColor: "#4f46e5" }}
               >
                 Apply for Ultra
               </a>
-              <p className="text-center text-xs text-gray-400 mt-3">By application. We&apos;ll reach out.</p>
+              <p className="text-xs text-gray-400 mt-2 text-center">By application. We&apos;ll reach out.</p>
             </div>
           </motion.div>
         </div>
