@@ -38,6 +38,10 @@ vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 vi.mock("@/lib/inspiration/thumbnail-proxy", () => ({
   proxiedThumbUrl: (url: string | null | undefined) =>
     url ? `proxied::${url}` : null,
+  // Mirrors the real null-contract: no stored media → null (placeholder),
+  // otherwise the PUBLIC self-heal endpoint keyed by post id.
+  marketplaceThumbUrl: (postId: string, url: string | null | undefined) =>
+    url && url.trim() ? `/api/marketplace/thumbnail?postId=${postId}` : null,
 }));
 
 // buildProfileUrlMap is async + returns a Map keyed by account id. The builder
@@ -687,7 +691,7 @@ describe("getPublicCreatorProfile · SECURITY (no PII / tokens / raw paths)", ()
     expect(profile!.avatarUrl).toBeNull();
   });
 
-  it("video thumbnails are proxied (never the raw stored mediaUrl)", async () => {
+  it("video thumbnails use the public self-heal endpoint (never the raw stored mediaUrl)", async () => {
     const rawMedia = "https://scontent.cdninstagram.com/raw.jpg";
     mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
     wireReads({
@@ -696,7 +700,13 @@ describe("getPublicCreatorProfile · SECURITY (no PII / tokens / raw paths)", ()
       display: [displayPost({ mediaUrl: rawMedia })],
     });
     const profile = await getPublicCreatorProfile("katie");
-    expect(profile!.topVideos[0].thumbnailUrl).toBe(`proxied::${rawMedia}`);
+    // The self-heal proxy (recovers + durably mirrors expired IG/TikTok CDN
+    // URLs), NOT the raw signed URL and NOT the pass-through byte forwarder.
+    expect(profile!.topVideos[0].thumbnailUrl).toBe(
+      "/api/marketplace/thumbnail?postId=post-1",
+    );
+    // Leak canary: the raw signed CDN URL must never appear anywhere in the
+    // public payload.
     expect(JSON.stringify(profile)).not.toContain(`"${rawMedia}"`);
   });
 });

@@ -18,6 +18,14 @@ export interface ReferenceVideoChange {
   readonly type: ReferenceVideoType | null;
   readonly referenceVideoId: string | null;
   readonly snapshot: ReferenceVideoSnapshot | null;
+  /**
+   * The post's script AFTER an attach — the server auto-fills it from the
+   * reference's stored transcript when the script was empty. When present
+   * (non-empty), the reducer mirrors it onto the row so the planner's Script
+   * cell reflects the fill immediately instead of waiting for the next poll.
+   * Absent/null on detaches and on attaches that didn't fill anything.
+   */
+  readonly script?: string | null;
 }
 
 /** Minimal shape of a post the reducer needs to touch. */
@@ -26,6 +34,7 @@ export interface ReferenceVideoPostLike {
   readonly referenceVideoType?: ReferenceVideoType | null;
   readonly referenceVideoId?: string | null;
   readonly referenceVideoSnapshot?: unknown;
+  readonly script?: string | null;
 }
 
 /**
@@ -50,6 +59,10 @@ export function applyReferenceVideoChange<P extends ReferenceVideoPostLike>(
       referenceVideoType: change.type,
       referenceVideoId: change.referenceVideoId,
       referenceVideoSnapshot: change.snapshot,
+      // Mirror the server's transcript auto-fill onto the row, but never
+      // clobber a local script with null/"" (detaches and no-fill attaches
+      // leave the script untouched).
+      ...(change.script ? { script: change.script } : {}),
     };
   });
   return hit ? next : posts;

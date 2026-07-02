@@ -2088,6 +2088,13 @@ export function PlannerSlideout({
             }}
             onPicked={(update) => {
               setAttachedReference(update);
+              // The server auto-fills the post's script from the reference's
+              // stored transcript when it was empty — mirror that here so the
+              // Script field updates without waiting for a refetch (never
+              // clobbers text the user already typed).
+              if (update.script) {
+                setScript((cur) => (cur ? cur : update.script ?? ""));
+              }
               setReferencePickerOpen(false);
               toast.success("Reference video attached.");
             }}
@@ -2583,6 +2590,13 @@ export function PlannerSlideout({
           <ReferenceVideoViewer
             open={referenceViewerOpen}
             onClose={() => setReferenceViewerOpen(false)}
+            postId={existingPost.id}
+            onScriptFilled={(t) => {
+              setScript(t);
+              // Edit mode renders existingPost.script (read-only view) — mirror
+              // the confirmed fill there too or the display stays stale.
+              setExistingPost((p) => (p ? { ...p, script: t } : p));
+            }}
             snapshot={attachedReference.snapshot}
             referenceType={attachedReference.type}
             referenceVideoId={attachedReference.referenceVideoId}
@@ -2924,6 +2938,13 @@ export function PlannerSlideout({
               }}
               onPicked={(update) => {
                 setAttachedReference(update);
+                // The server auto-fills the post's script from the reference's
+                // stored transcript when it was empty — mirror that here so the
+                // Script field updates without waiting for a refetch (never
+                // clobbers text the user already typed).
+                if (update.script) {
+                  setScript((cur) => (cur ? cur : update.script ?? ""));
+                }
                 setReferencePickerOpen(false);
                 toast.success("Reference video attached.");
               }}
@@ -2932,6 +2953,13 @@ export function PlannerSlideout({
               <ReferenceVideoViewer
                 open={referenceViewerOpen}
                 onClose={() => setReferenceViewerOpen(false)}
+                postId={existingPostId}
+                onScriptFilled={(t) => {
+              setScript(t);
+              // Edit mode renders existingPost.script (read-only view) — mirror
+              // the confirmed fill there too or the display stays stale.
+              setExistingPost((p) => (p ? { ...p, script: t } : p));
+            }}
                 snapshot={attachedReference.snapshot}
                 referenceType={attachedReference.type}
                 referenceVideoId={attachedReference.referenceVideoId}

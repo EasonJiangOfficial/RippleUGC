@@ -26,7 +26,10 @@ import {
   type PortfolioFormValues,
 } from "@/lib/portfolio/schema";
 import { buildPlatformVideos } from "@/lib/community/dashboard/content";
-import { proxiedThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
+import {
+  marketplaceThumbUrl,
+  proxiedThumbUrl,
+} from "@/lib/inspiration/thumbnail-proxy";
 import { buildProfileUrlMap } from "@/lib/account-profile-url";
 import { getPublicUrl } from "@/lib/storage";
 import type {
@@ -320,7 +323,10 @@ function toVideo(p: PostRow): MarketplaceVideo {
   return {
     postId: p.id,
     platform: isKnownPlatform(p.platform) ? p.platform : "INSTAGRAM",
-    thumbnailUrl: proxiedThumbUrl(p.mediaUrl),
+    // Public self-heal (NOT the byte-forwarder): the profile page is
+    // unauthenticated, so an expiring IG/TikTok mediaUrl would blank out. This
+    // route recovers + durably mirrors it. See marketplaceThumbUrl.
+    thumbnailUrl: marketplaceThumbUrl(p.id, p.mediaUrl),
     permalinkUrl: p.permalinkUrl,
     caption: p.caption,
     views: p.viewCount,

@@ -26,12 +26,12 @@
  *     itself when the PATCH resolves true (codex-review-2: the old sync
  *     "fire and toast" pattern showed a green toast on a 4xx).
  */
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
-import { ExternalLink, FileText, Trash2 } from "lucide-react";
+import { ExternalLink, FileText, Play, Trash2, Video } from "lucide-react";
 import {
   deriveEmbed,
   safeExternalHref,
@@ -41,12 +41,16 @@ import {
   viewOnLabel,
 } from "@/lib/planner/reference-video";
 import { useReferenceTranscript } from "@/components/posts/useReferenceTranscript";
+import { PostThumbnail } from "@/components/posts/PostThumbnail";
 
 // ─── Props ──────────────────────────────────────────────────────────────────
 
 export interface ReferenceVideoViewerProps {
   readonly open: boolean;
   readonly onClose: () => void;
+  /** The planner post this reference is attached to — used to write the
+   *  generated transcript straight into the post's Script field. */
+  readonly postId: string;
   readonly snapshot: ReferenceVideoSnapshot;
   readonly referenceType: ReferenceVideoType;
   readonly referenceVideoId: string;
@@ -56,6 +60,13 @@ export interface ReferenceVideoViewerProps {
    * and closes itself when this resolves true (codex-review-2).
    */
   readonly onUnlink: () => Promise<boolean>;
+  /**
+   * Called after the generated transcript is written into the post's
+   * Script field, so the planner row can reflect it immediately without
+   * waiting for the next poll. Optional — the write still persists
+   * server-side even when omitted.
+   */
+  readonly onScriptFilled?: (script: string) => void;
 }
 
 // ─── Component ──────────────────────────────────────────────────────────────
@@ -63,10 +74,12 @@ export interface ReferenceVideoViewerProps {
 export function ReferenceVideoViewer({
   open,
   onClose,
+  postId,
   snapshot,
   referenceType,
   referenceVideoId,
   onUnlink,
+  onScriptFilled,
 }: ReferenceVideoViewerProps) {
   const toast = useToast();
   const [confirmUnlink, setConfirmUnlink] = useState(false);
@@ -82,6 +95,73 @@ export function ReferenceVideoViewer({
     requestTranscript,
   } = useReferenceTranscript({ referenceType, referenceVideoId });
 
+  // ─── "Generate transcript" → auto-fill the post's Script ──────────────────
+  //
+  // The old flow generated the transcript then made the user copy-paste it
+  // into the Script field. Now clicking Generate writes it straight in. We
+  // only fill after an EXPLICIT generate click that actually STARTS a
+  // transcription (the ref flag arms only when no transcript exists yet, so a
+  // cache-hit "Show transcript" click can never arm a deferred overwrite),
+  // then PATCH `script` and toast. The planner also pulls `script` from the
+  // server on its next refetch, so the field updates even if the optimistic
+  // callback is omitted.
+  //
+  // SCRIPT_MAX mirrors the PATCH route's zod cap (`script.max(5000)` in
+  // app/api/posts/[id]/route.ts) — an over-limit write would 400.
+  const SCRIPT_MAX = 5000;
+  const pendingScriptFill = useRef(false);
+  useEffect(() => {
+    if (!transcript || !pendingScriptFill.current) return;
+    pendingScriptFill.current = false;
+    const wasClamped = transcript.length > SCRIPT_MAX;
+    const text = transcript.slice(0, SCRIPT_MAX);
+    void (async () => {
+      try {
+        const res = await fetch(`/api/posts/${postId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ script: text }),
+        });
+        if (res.ok) {
+          onScriptFilled?.(text);
+          toast.info(
+            wasClamped
+              ? "Transcript added to your script (trimmed to the 5000-character limit)."
+              : "Transcript added to your script.",
+          );
+        } else {
+          // Surface the server's reason (e.g. "Only scheduled, pending,
+          // failed, or rejected posts can be edited") — the transcript is
+          // still shown below for manual copy.
+          let msg =
+            "Couldn't add the transcript to your script — copy it below instead.";
+          try {
+            const body = (await res.json()) as { error?: unknown };
+            if (typeof body?.error === "string" && body.error) {
+              msg = `Couldn't add the transcript to your script: ${body.error}`;
+            }
+          } catch {
+            /* non-JSON body — keep the generic message */
+          }
+          toast.error(msg);
+        }
+      } catch {
+        toast.error(
+          "Network error adding the transcript to your script — copy it below instead.",
+        );
+      }
+    })();
+  }, [transcript, postId, toast, onScriptFilled]);
+
+  const handleGenerateTranscript = useCallback(() => {
+    // Arm the auto-fill ONLY when this click starts a real transcription.
+    // With a cached transcript this button is just "Show transcript" — arming
+    // then would leave a live flag that a later transcript change could
+    // consume as an unintended script overwrite.
+    if (!transcript) pendingScriptFill.current = true;
+    void requestTranscript();
+  }, [requestTranscript, transcript]);
+
   // Refs scraped from a pasted URL have no direct CDN media URL — `videoUrl`
   // is null but `postUrl` holds the original permalink. Fall back to it for
   // both the embed and the "open original" link so those refs aren't silently
@@ -94,9 +174,12 @@ export function ReferenceVideoViewer({
   );
 
   // Reset the unlink-confirm toggle when the underlying video changes (the
-  // hook owns transcript-state reset + poll teardown).
+  // hook owns transcript-state reset + poll teardown). Also disarm any pending
+  // auto-fill so a cached transcript for the NEW video can't write itself into
+  // the script unprompted.
   useEffect(() => {
     setConfirmUnlink(false);
+    pendingScriptFill.current = false;
   }, [referenceType, referenceVideoId]);
 
   const handleConfirmUnlink = useCallback(async () => {
@@ -153,7 +236,7 @@ export function ReferenceVideoViewer({
             <Button
               type="button"
               variant="secondary"
-              onClick={requestTranscript}
+              onClick={handleGenerateTranscript}
               disabled={!transcriptSupported || transcribing}
               aria-describedby={
                 !transcriptSupported ? "transcript-unsupported" : undefined
@@ -167,7 +250,7 @@ export function ReferenceVideoViewer({
               ) : (
                 <span className="inline-flex items-center gap-2">
                   <FileText className="w-4 h-4" />
-                  {transcript ? "Show transcript" : "Generate transcript"}
+                  {transcript ? "Show transcript" : "Transcribe → Script"}
                 </span>
               )}
             </Button>
@@ -260,34 +343,17 @@ export function EmbedFrame({
   /** Effective open-original URL — videoUrl ?? postUrl (codex MEDIUM-3). */
   externalUrl: string | null;
 }) {
+  // Only YouTube's privacy-enhanced iframe and a direct video file play
+  // reliably inline. TikTok/Instagram cross-site embeds are blocked or blank
+  // far too often (owner: "0% of the time it loads"), so those fall through to
+  // a self-healing thumbnail + a "Watch on <platform>" CTA that opens the real
+  // video where it actually plays.
   if (embed.kind === "youtube") {
     return (
       <iframe
         src={embed.embedUrl}
         title="YouTube video player"
         allow="accelerometer; clipboard-write; encrypted-media; picture-in-picture"
-        allowFullScreen
-        className="w-full h-full"
-      />
-    );
-  }
-  if (embed.kind === "tiktok") {
-    return (
-      <iframe
-        src={embed.embedUrl}
-        title="TikTok video player"
-        allow="encrypted-media; picture-in-picture"
-        allowFullScreen
-        className="w-full h-full"
-      />
-    );
-  }
-  if (embed.kind === "instagram") {
-    return (
-      <iframe
-        src={embed.embedUrl}
-        title="Instagram video player"
-        allow="encrypted-media; picture-in-picture"
         allowFullScreen
         className="w-full h-full"
       />
@@ -303,35 +369,41 @@ export function EmbedFrame({
       />
     );
   }
-  // thumbnail-fallback
+
+  // tiktok · instagram · unknown/no-media → reliable self-healing thumbnail
+  // (never a broken-image icon: /api/thumbnail re-fetches expired CDN URLs and
+  // PostThumbnail swaps to `fallback` on terminal failure) + a Watch CTA.
+  const href = safeExternalHref(externalUrl);
   return (
-    <div className="w-full h-full relative flex items-center justify-center">
-      {snapshot.thumbnailUrl ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={snapshot.thumbnailUrl}
-          alt={snapshot.title ?? ""}
-          className="w-full h-full object-contain"
-        />
-      ) : (
-        <div className="text-themed-dim text-xs">No preview available</div>
-      )}
-      {(() => {
-        // Same gate as the title-row link — render anchor only for
-        // parseable http(s) URLs (codex-review-pass-2).
-        const href = safeExternalHref(externalUrl);
-        return href ? (
-          <a
-            href={href}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="absolute bottom-3 right-3 px-3 py-1.5 rounded-lg bg-white/90 text-black text-xs font-medium inline-flex items-center gap-1.5"
-          >
+    <div className="relative h-full w-full">
+      <PostThumbnail
+        src={snapshot.thumbnailUrl}
+        alt={snapshot.title ?? ""}
+        imgClassName="h-full w-full object-cover"
+        fallback={
+          <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-neutral-900 text-white/50">
+            <Video className="h-9 w-9" />
+            <span className="text-xs">Preview unavailable</span>
+          </div>
+        }
+      />
+      {/* Scrim keeps the CTA legible over any thumbnail; non-interactive so the
+       *  full-bleed anchor below still receives the click. */}
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-black/20" />
+      {href && (
+        <a
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="group absolute inset-0 flex items-center justify-center"
+          aria-label={viewOnLabel(snapshot.platform)}
+        >
+          <span className="inline-flex items-center gap-2 rounded-full bg-white/95 px-5 py-2.5 text-sm font-semibold text-black shadow-lg transition-transform duration-200 group-hover:scale-105">
+            <Play className="h-4 w-4 fill-black" />
             {viewOnLabel(snapshot.platform)}
-            <ExternalLink className="w-3 h-3" />
-          </a>
-        ) : null;
-      })()}
+          </span>
+        </a>
+      )}
     </div>
   );
 }
