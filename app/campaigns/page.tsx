@@ -67,7 +67,6 @@ interface Campaign {
   id: string;
   name: string;
   color: string | null;
-  logo?: string | null;
   description: string | null;
   createdAt: string;
   brandId: string | null;
@@ -226,19 +225,10 @@ function CampaignCard({
               <p className="text-sm text-themed-dim mt-1 line-clamp-2">{campaign.description}</p>
             )}
           </div>
-          {campaign.logo ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={`/api/campaigns/${campaign.id}/logo`}
-              alt=""
-              className="w-9 h-9 rounded-lg object-cover shrink-0 border border-themed"
-            />
-          ) : (
-            <div
-              className="w-3 h-3 rounded-full shrink-0 mt-1.5"
-              style={{ backgroundColor: campaign.color ?? "#2563eb" }}
-            />
-          )}
+          <div
+            className="w-3 h-3 rounded-full shrink-0 mt-1.5"
+            style={{ backgroundColor: campaign.color ?? "#2563eb" }}
+          />
         </div>
 
         <div className="flex-1 space-y-3">
@@ -873,7 +863,7 @@ export default function CampaignsPage() {
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 10 }}
               transition={{ duration: 0.2 }}
-              className="w-full max-w-lg"
+              className="w-full max-w-2xl"
             >
               <GlassCard glowColor="primary" className="p-8 max-h-[90vh] overflow-y-auto">
                 <div className="flex items-center justify-between mb-6">
