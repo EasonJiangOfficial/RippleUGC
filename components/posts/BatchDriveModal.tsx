@@ -85,6 +85,24 @@ interface TikTokSettings {
   isBrandedContent: boolean;
 }
 
+/**
+ * Fresh-account defaults for the batch TikTok settings card. Privacy defaults
+ * to Public — the common, zero-click intent (mirrors DEFAULT_TIKTOK_SETTINGS
+ * in TikTokPostSettings); the user can still pick a narrower level. Seeded
+ * into tiktokSettingsMap for every selected TikTok account (see the effect in
+ * the component) so the pre-selected value is REAL state — submit validation
+ * and the wire payload read the map, not the render fallback.
+ */
+const DEFAULT_BATCH_TIKTOK_SETTINGS: TikTokSettings = {
+  privacyLevel: "PUBLIC_TO_EVERYONE",
+  allowComment: true,
+  allowDuet: false,
+  allowStitch: false,
+  disclosureEnabled: false,
+  isBrandOrganic: false,
+  isBrandedContent: false,
+};
+
 type YouTubePrivacy = "public" | "unlisted" | "private";
 
 interface YouTubeSettings {
@@ -309,6 +327,30 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
   );
   const hasYouTube = selectedYouTubeAccounts.length > 0;
   const hasTikTok = selectedTikTokAccounts.length > 0;
+
+  // Seed defaults (privacy = Public) for newly selected TikTok accounts so
+  // the pre-selected value is REAL state — handleSubmit's validation and the
+  // wire payload read tiktokSettingsMap, not the render fallback. Keyed on a
+  // stable id string (the filtered array is a fresh identity every render)
+  // and returns the same reference when nothing is missing, so this never
+  // loops. Never overwrites settings the user already touched.
+  const selectedTikTokIdsKey = selectedTikTokAccounts
+    .map((a) => a.id)
+    .join(",");
+  useEffect(() => {
+    if (!selectedTikTokIdsKey) return;
+    setTiktokSettingsMap((prev) => {
+      const missing = selectedTikTokIdsKey
+        .split(",")
+        .filter((id) => !prev[id]);
+      if (missing.length === 0) return prev;
+      const next = { ...prev };
+      for (const id of missing) {
+        next[id] = { ...DEFAULT_BATCH_TIKTOK_SETTINGS };
+      }
+      return next;
+    });
+  }, [selectedTikTokIdsKey]);
 
   /* ── Per-video meta helpers ─────────────────────────────────────────────────── */
 
@@ -1000,15 +1042,11 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                             <span className="text-xs text-themed-muted font-normal">(required for each TikTok account)</span>
                           </div>
                           {selectedTikTokAccounts.map((account) => {
-                            const s = tiktokSettingsMap[account.id] ?? {
-                              privacyLevel: "" as TikTokPrivacyLevel,
-                              allowComment: true,
-                              allowDuet: false,
-                              allowStitch: false,
-                              disclosureEnabled: false,
-                              isBrandOrganic: false,
-                              isBrandedContent: false,
-                            };
+                            // First-paint fallback only — the seeding effect
+                            // above writes these defaults into the map.
+                            const s =
+                              tiktokSettingsMap[account.id] ??
+                              DEFAULT_BATCH_TIKTOK_SETTINGS;
                             const update = (patch: Partial<TikTokSettings>) =>
                               setTiktokSettingsMap((prev) => ({ ...prev, [account.id]: { ...s, ...patch } }));
                             // CSG Point 3: branded content cannot be SELF_ONLY.

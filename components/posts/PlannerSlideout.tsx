@@ -53,6 +53,7 @@ import {
   type TikTokPrivacyLevel,
 } from "@/components/posts/TikTokPostSettings";
 import { TikTokPreviewCard } from "@/components/posts/TikTokPreviewCard";
+import { SetDefaultHashtagsPrompt } from "@/components/posts/SetDefaultHashtagsPrompt";
 import {
   YouTubePostSettings,
   DEFAULT_YOUTUBE_SETTINGS,
@@ -501,8 +502,27 @@ export function PlannerSlideout({
   const campaignId = selectedCampaignId || initialCampaignId;
   const campaignName = activeCampaign?.name ?? initialCampaignName;
   const campaignColor = activeCampaign?.color ?? initialCampaignColor;
-  const campaignDefaultHashtags = activeCampaign?.defaultHashtags ?? initialDefaultHashtags;
+  // Defaults saved through the inline "Set default hashtags" prompt this
+  // session — the campaigns prop is a stale snapshot, so freshly-saved values
+  // win the empty case until the parent refetches.
+  const [savedDefaultHashtags, setSavedDefaultHashtags] = useState<
+    Record<string, string>
+  >({});
+  const campaignDefaultHashtags =
+    savedDefaultHashtags[campaignId] ??
+    activeCampaign?.defaultHashtags ??
+    initialDefaultHashtags;
   const campaignAccounts = activeCampaign?.connectedAccounts ?? initialAccounts;
+
+  // Inline "Set default hashtags for this campaign" touchpoint: only for the
+  // creator's OWN campaigns (brand campaigns own defaultHashtags — the
+  // campaign PATCH strips it server-side) that have no default yet.
+  const hashtagPromptCampaign = allCampaigns?.find((c) => c.id === campaignId);
+  const canSetCampaignDefaultHashtags =
+    !!campaignId &&
+    !campaignDefaultHashtags &&
+    !!hashtagPromptCampaign &&
+    !hashtagPromptCampaign.brandId;
 
   // Place the campaign-picker gate AFTER `existingPost` is declared so we
   // can read its loaded campaign. See the JSX below for the picker.
@@ -1726,6 +1746,14 @@ export function PlannerSlideout({
     const canEdit = existingPost.status === "SCHEDULED";
     const canReschedule = existingPost.status === "FAILED" || canEdit;
 
+    // Shared by the "Edit" button AND the tap-to-edit caption/hashtags text
+    // below — clicking the text of an editable post opens the same editor.
+    const startEditingCaption = () => {
+      setEditCaption(existingPost.description ?? "");
+      setEditHashtags(existingPost.hashtags ?? "");
+      setIsEditingCaption(true);
+    };
+
     return (
       <div className="space-y-5">
         {/* Header: Campaign + Status + Actions */}
@@ -1944,11 +1972,7 @@ export function PlannerSlideout({
             </label>
             {canEdit && !isEditingCaption && (
               <button
-                onClick={() => {
-                  setEditCaption(existingPost.description ?? "");
-                  setEditHashtags(existingPost.hashtags ?? "");
-                  setIsEditingCaption(true);
-                }}
+                onClick={startEditingCaption}
                 className="text-xs text-blue-500 hover:text-blue-400 transition-colors"
               >
                 Edit
@@ -1990,6 +2014,25 @@ export function PlannerSlideout({
                 </button>
               </div>
             </div>
+          ) : canEdit ? (
+            /* Tap-to-edit: clicking the caption text opens the same editor
+               as the "Edit" button (kept above). Published/locked posts fall
+               through to the plain read-only block below. */
+            <div
+              role="button"
+              tabIndex={0}
+              title="Click to edit caption"
+              onClick={startEditingCaption}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  startEditingCaption();
+                }
+              }}
+              className="surface-secondary border border-themed rounded-xl p-4 text-sm text-themed whitespace-pre-wrap cursor-pointer hover:border-blue-500/40 hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+            >
+              {existingPost.description || "No caption"}
+            </div>
           ) : (
             <div className="surface-secondary border border-themed rounded-xl p-4 text-sm text-themed whitespace-pre-wrap">
               {existingPost.description || "No caption"}
@@ -2015,9 +2058,29 @@ export function PlannerSlideout({
             <label className="block text-xs font-medium text-themed-dim mb-1.5">
               Hashtags
             </label>
-            <div className="surface-secondary border border-themed rounded-xl p-4 text-sm text-blue-500">
-              {existingPost.hashtags}
-            </div>
+            {canEdit ? (
+              /* Tap-to-edit: hashtags share the caption editor, so clicking
+                 the hashtags text opens that same edit mode. */
+              <div
+                role="button"
+                tabIndex={0}
+                title="Click to edit hashtags"
+                onClick={startEditingCaption}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    startEditingCaption();
+                  }
+                }}
+                className="surface-secondary border border-themed rounded-xl p-4 text-sm text-blue-500 cursor-pointer hover:border-blue-500/40 hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+              >
+                {existingPost.hashtags}
+              </div>
+            ) : (
+              <div className="surface-secondary border border-themed rounded-xl p-4 text-sm text-blue-500">
+                {existingPost.hashtags}
+              </div>
+            )}
           </div>
         )}
 
@@ -2865,6 +2928,24 @@ export function PlannerSlideout({
               {(hashtags.match(/#\S+/g) ?? []).length} / {MAX_HASHTAGS}
             </span>
           </div>
+          {canSetCampaignDefaultHashtags && (
+            <div className="mt-2">
+              <SetDefaultHashtagsPrompt
+                campaignId={campaignId}
+                campaignName={campaignName}
+                suggestedValue={hashtags}
+                onSaved={(value) => {
+                  setSavedDefaultHashtags((prev) => ({
+                    ...prev,
+                    [campaignId]: value,
+                  }));
+                  // Fill the current draft too when its hashtags box is still
+                  // empty — new drafts pick the default up as they already do.
+                  if (!hashtags.trim()) setHashtags(value);
+                }}
+              />
+            </div>
+          )}
         </div>
 
         {/* Reference video — the SAME chooser as the planner row's "Add

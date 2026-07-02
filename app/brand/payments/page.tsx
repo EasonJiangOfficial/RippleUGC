@@ -38,6 +38,7 @@ import {
   type PayCycleCreateFrequency,
 } from "@/lib/pay-cycle-dates";
 import { useToast } from "@/lib/toast-context";
+import { seedViewBonusTiers } from "@/lib/pay-tier-seeds";
 import { PayNowModal, type PayNowPaymentRecord } from "@/components/brand/PayNowModal";
 import { BrandFundingSection } from "@/components/brand/BrandFundingSection";
 import { PaymentsCreatorRoster } from "@/components/brand/PaymentsCreatorRoster";
@@ -519,9 +520,11 @@ export default function BrandCreatorPaymentsPage() {
       const body = {
         paymentPerVideo: paymentSettings.paymentPerVideo ?? null,
         basePayMinViews: paymentSettings.basePayMinViews ?? 0,
+        // Both fields must be filled for a tier to persist — this also drops
+        // untouched pre-seeded rows (threshold filled, bonus left blank).
         viewBonuses: bonusesSelected
           ? paymentSettings.viewBonuses.filter(
-              (vb) => vb.views > 0 || vb.bonus > 0,
+              (vb) => vb.views > 0 && vb.bonus > 0,
             )
           : [],
         viewBonusMode: paymentSettings.viewBonusMode,
@@ -1069,7 +1072,21 @@ export default function BrandCreatorPaymentsPage() {
                       <button
                         key={value}
                         type="button"
-                        onClick={() => setBonusType(value)}
+                        onClick={() => {
+                          setBonusType(value);
+                          // Picking view bonuses with NO tiers yet pre-seeds
+                          // the five common thresholds so the brand only types
+                          // the pay amounts. Rows left with a blank/0 bonus are
+                          // dropped on save (savePaymentSettings); existing
+                          // tiers are never overwritten.
+                          if (value === "VIEW_BONUSES") {
+                            setPaymentSettings((prev) =>
+                              prev.viewBonuses.length === 0
+                                ? { ...prev, viewBonuses: seedViewBonusTiers() }
+                                : prev,
+                            );
+                          }
+                        }}
                         aria-pressed={bonusType === value}
                         className={`text-xs px-3 py-1.5 rounded-lg border transition-colors ${
                           bonusType === value

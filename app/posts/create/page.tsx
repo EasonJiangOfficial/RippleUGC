@@ -132,10 +132,14 @@ interface DriveFolder {
  * Map a saved Drive watch folder's TikTok columns onto the UI's TikTokSettings
  * shape. The DB has no `disclosureEnabled` column (it's a UI-only master
  * toggle), so we derive it: disclosure is "on" iff either brand flag is set.
+ * A folder whose privacy was never configured (null column) defaults to
+ * Public — the common, zero-click intent (mirrors DEFAULT_TIKTOK_SETTINGS);
+ * TikTokPostSettings' load-time clamp still re-checks it against the
+ * account's real creator_info options before anything is saved.
  */
 function tiktokSettingsFromWatch(data: DriveWatchConfig): TikTokSettings {
   return {
-    privacyLevel: data.tiktokPrivacyLevel ?? "",
+    privacyLevel: data.tiktokPrivacyLevel ?? "PUBLIC_TO_EVERYONE",
     privacyLevelOptions: [],
     allowComment: data.tiktokAllowComment,
     allowDuet: data.tiktokAllowDuet,

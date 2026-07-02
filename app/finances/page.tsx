@@ -1,8 +1,12 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useCallback, useEffect, useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { GlassCard } from "@/components/ui/GlassCard";
+import {
+  CampaignPayEditor,
+  type CampaignPayInfo,
+} from "@/components/finances/CampaignPayEditor";
 import { Spinner } from "@/components/ui/Spinner";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
@@ -330,8 +334,21 @@ function ProjectionBySummary({
  * Per-campaign earnings summary. Consumes the route's `campaignEarnings`
  * aggregates directly — the bonus is the ONE aggregate tier per campaign
  * (lib/pay-aggregate.ts), which the client cannot derive from per-row sums.
+ *
+ * Each row also exposes the campaign's pay structure inline (base $/video +
+ * view bonuses) with an Edit affordance — CampaignPayEditor PATCHes the
+ * existing /api/campaigns/[id] pay API. Brand-linked campaigns show a
+ * read-only "Set by <brand>" note instead.
  */
-function BrandEarningsSummary({ lines }: { lines: CampaignEarningsLine[] }) {
+function BrandEarningsSummary({
+  lines,
+  payInfo,
+  onPaySaved,
+}: {
+  lines: CampaignEarningsLine[];
+  payInfo: Record<string, CampaignPayInfo>;
+  onPaySaved: () => void;
+}) {
   const brandSummaries = useMemo(
     () => lines.filter((l) => l.totalEarned > 0 || l.videoCount > 0),
     [lines],
@@ -347,28 +364,36 @@ function BrandEarningsSummary({ lines }: { lines: CampaignEarningsLine[] }) {
       </h2>
       <div className="space-y-3">
         {brandSummaries.map((s) => (
-          <div key={s.campaignId} className="flex items-center justify-between p-3 rounded-xl surface-secondary">
-            <div className="min-w-0">
-              <p className="text-sm font-medium text-themed truncate">{s.campaignName}</p>
-              <div className="flex items-center gap-3 text-xs text-themed-muted mt-0.5">
-                <span className="flex items-center gap-1">
-                  <VideoIcon className="w-3 h-3" /> {s.videoCount} videos
-                </span>
-                <span className="flex items-center gap-1">
-                  <Eye className="w-3 h-3" /> {fmtViews(s.totalViews)}
-                </span>
+          <div key={s.campaignId} className="p-3 rounded-xl surface-secondary">
+            <div className="flex items-center justify-between">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-themed truncate">{s.campaignName}</p>
+                <div className="flex items-center gap-3 text-xs text-themed-muted mt-0.5">
+                  <span className="flex items-center gap-1">
+                    <VideoIcon className="w-3 h-3" /> {s.videoCount} videos
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <Eye className="w-3 h-3" /> {fmtViews(s.totalViews)}
+                  </span>
+                </div>
+              </div>
+              <div className="text-right">
+                <p className="text-sm font-bold text-themed">{fmtMoney(s.totalEarned)}</p>
+                {s.bonus > 0 && (s.bonusMode === "ADD" || s.bonus > s.basePay) && (
+                  <p className="text-xs text-emerald-400">
+                    {s.bonusMode === "REPLACE"
+                      ? `${fmtMoney(s.bonus)} bonus (replaces base)`
+                      : `+${fmtMoney(s.bonus)} bonus`}
+                  </p>
+                )}
               </div>
             </div>
-            <div className="text-right">
-              <p className="text-sm font-bold text-themed">{fmtMoney(s.totalEarned)}</p>
-              {s.bonus > 0 && (s.bonusMode === "ADD" || s.bonus > s.basePay) && (
-                <p className="text-xs text-emerald-400">
-                  {s.bonusMode === "REPLACE"
-                    ? `${fmtMoney(s.bonus)} bonus (replaces base)`
-                    : `+${fmtMoney(s.bonus)} bonus`}
-                </p>
-              )}
-            </div>
+            {payInfo[s.campaignId] && (
+              <CampaignPayEditor
+                info={payInfo[s.campaignId]}
+                onSaved={onPaySaved}
+              />
+            )}
           </div>
         ))}
       </div>
@@ -461,6 +486,50 @@ export default function FinancesPage() {
       })
       .finally(() => setIsLoading(false));
   };
+
+  // ── Per-campaign pay structure (inline editing) ────────────────────────
+  //
+  // The finances payload only carries earnings aggregates; the pay structure
+  // (base $/video, view bonuses, brand ownership) comes from the campaigns
+  // list. Keyed by campaign id for the "Earnings by Campaign" rows.
+  const [payInfoByCampaign, setPayInfoByCampaign] = useState<
+    Record<string, CampaignPayInfo>
+  >({});
+
+  const fetchCampaignPayInfo = useCallback(() => {
+    fetch("/api/campaigns")
+      .then((r) => (r.ok ? r.json() : []))
+      .then((rows) => {
+        if (!Array.isArray(rows)) return;
+        const next: Record<string, CampaignPayInfo> = {};
+        for (const c of rows) {
+          if (!c || typeof c.id !== "string") continue;
+          // cpmRate is a Prisma Decimal (serialized as a string) — Number()
+          // both shapes; paymentPerVideo is already a plain number/null.
+          const cpmRate = c.cpmRate == null ? null : Number(c.cpmRate);
+          next[c.id] = {
+            id: c.id,
+            paymentPerVideo:
+              typeof c.paymentPerVideo === "number" ? c.paymentPerVideo : null,
+            viewBonuses: Array.isArray(c.viewBonuses) ? c.viewBonuses : [],
+            viewBonusMode: c.viewBonusMode === "ADD" ? "ADD" : "REPLACE",
+            hasCpm:
+              (cpmRate !== null && cpmRate > 0) ||
+              (Array.isArray(c.cpmTiers) && c.cpmTiers.length > 0),
+            brandName: c.brandId ? (c.brand?.brandName ?? "brand") : null,
+          };
+        }
+        setPayInfoByCampaign(next);
+      })
+      .catch(() => {
+        // Non-fatal: the earnings rows still render, just without the
+        // inline pay editor.
+      });
+  }, []);
+
+  useEffect(() => {
+    fetchCampaignPayInfo();
+  }, [fetchCampaignPayInfo]);
 
   const handleRefreshViews = async () => {
     setIsRefreshing(true);
@@ -1023,7 +1092,16 @@ export default function FinancesPage() {
       {/* Brand Campaign Summary — swaps to the projection lines on the
           Projected lens (same campaigns, display-only math). */}
       {incomeView === "current" ? (
-        <BrandEarningsSummary lines={data.campaignEarnings ?? []} />
+        <BrandEarningsSummary
+          lines={data.campaignEarnings ?? []}
+          payInfo={payInfoByCampaign}
+          onPaySaved={() => {
+            // Repull the pay structures AND the earnings — bonus tiers feed
+            // the server-side aggregate lines.
+            fetchCampaignPayInfo();
+            fetchFinances();
+          }}
+        />
       ) : (
         <ProjectionBySummary projection={projection} />
       )}
