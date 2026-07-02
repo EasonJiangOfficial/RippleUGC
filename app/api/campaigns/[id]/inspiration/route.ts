@@ -97,23 +97,15 @@ export async function POST(req: NextRequest, { params }: Params) {
 
   const campaign = await prisma.campaign.findFirst({
     where: { id, userId: userId! },
-    select: { id: true, _count: { select: { inspirationSources: true } } },
+    select: { id: true },
   });
   if (!campaign) {
     return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
   }
 
-  // Check inspiration source limit (5 per campaign for all plans)
-  const MAX_INSPIRATION_SOURCES = 5;
-  const currentCount = campaign._count.inspirationSources;
-  if (currentCount >= MAX_INSPIRATION_SOURCES) {
-    return NextResponse.json(
-      {
-        error: `Maximum ${MAX_INSPIRATION_SOURCES} inspiration sources per campaign.`,
-      },
-      { status: 403 }
-    );
-  }
+  // No hard per-campaign cap on inspiration sources — a campaign can track as
+  // many competitor accounts as it needs. The 20/hour rate-limit above still
+  // guards against a runaway loop forcing unbounded on-demand scrapes.
 
   const body = await req.json();
   const parsed = addSourceSchema.safeParse(body);
