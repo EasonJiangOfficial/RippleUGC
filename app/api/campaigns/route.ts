@@ -35,7 +35,10 @@ export async function GET(req: NextRequest) {
   const archived = req.nextUrl.searchParams.get("archived") === "1";
 
   const campaigns = await prisma.campaign.findMany({
-    where: { userId: userId!, archivedAt: archived ? { not: null } : null },
+    // isMaster campaigns are admin-owned group TEMPLATES, never a creator's
+    // working campaign — exclude them so a master an admin creates doesn't
+    // leak into their own creator campaign list (owner report 2026-07-02).
+    where: { userId: userId!, isMaster: false, archivedAt: archived ? { not: null } : null },
     orderBy: archived ? { archivedAt: "desc" } : { createdAt: "asc" },
     include: {
       connectedAccounts: {
