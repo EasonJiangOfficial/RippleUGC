@@ -52,9 +52,22 @@ export interface PostCardProps {
   status: string;
   video?: { id?: string; filename: string; thumbnailUrl?: string } | null;
   targets: PostCardTarget[];
+  /** Self-sourced context for not-yet-published posts: scheduled rows have no
+   *  platform data yet, so the card shows its OWN campaign + date instead of
+   *  rendering an empty void (owner report 2026-07-01). */
+  campaign?: { name: string; color?: string | null } | null;
+  scheduledAt?: string | null;
 }
 
-export function PostCard({ id, description, status, video, targets }: PostCardProps) {
+export function PostCard({
+  id,
+  description,
+  status,
+  video,
+  targets,
+  campaign,
+  scheduledAt,
+}: PostCardProps) {
   const router = useRouter();
   const igTarget = targets.find((t) => t.connectedAccount.platform.toLowerCase() === "instagram");
   const ttTarget = targets.find((t) => t.connectedAccount.platform.toLowerCase() === "tiktok");
@@ -85,7 +98,15 @@ export function PostCard({ id, description, status, video, targets }: PostCardPr
       <div className="flex-1 min-w-0">
         <div className="flex items-start justify-between gap-3 mb-3">
           <p className="text-themed text-sm leading-relaxed line-clamp-2">
-            {description || <span className="text-themed-dim italic">No description</span>}
+            {description?.trim() ? (
+              description
+            ) : (
+              <span className="text-themed-dim italic">
+                {status === "SCHEDULED"
+                  ? "Planned post — caption not written yet"
+                  : "No description"}
+              </span>
+            )}
           </p>
           {isPendingApproval(status) ? (
             // Held for brand approval (Auto Feedback) — distinct, dark-mode-correct
@@ -118,12 +139,40 @@ export function PostCard({ id, description, status, video, targets }: PostCardPr
         </div>
 
         <div className="flex items-center gap-4 flex-wrap">
-          {/* Video filename + links */}
-          <div className="flex items-center gap-1.5 text-xs text-themed-dim">
-            <VideoIcon className="w-3.5 h-3.5 text-blue-500/70" />
-            <span className="truncate max-w-[140px]">{video?.filename}</span>
-            <VideoLinks filename={video?.filename} targets={targets} />
-          </div>
+          {/* Video filename + links — only when a video is actually attached
+              (an empty icon+blank row read as broken; owner report). */}
+          {video?.filename && (
+            <div className="flex items-center gap-1.5 text-xs text-themed-dim">
+              <VideoIcon className="w-3.5 h-3.5 text-blue-500/70" />
+              <span className="truncate max-w-[140px]">{video.filename}</span>
+              <VideoLinks filename={video.filename} targets={targets} />
+            </div>
+          )}
+
+          {/* Self-sourced context: campaign chip + scheduled date — the only
+              real info a not-yet-published post has. */}
+          {campaign && (
+            <div className="flex items-center gap-1.5 text-xs text-themed-muted">
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ backgroundColor: campaign.color ?? "#6366f1" }}
+              />
+              <span className="truncate max-w-[140px]">{campaign.name}</span>
+            </div>
+          )}
+          {scheduledAt && status === "SCHEDULED" && (
+            <div className="flex items-center gap-1 text-xs text-themed-dim">
+              <Clock className="w-3 h-3" />
+              <span>
+                {new Date(scheduledAt).toLocaleString(undefined, {
+                  month: "short",
+                  day: "numeric",
+                  hour: "numeric",
+                  minute: "2-digit",
+                })}
+              </span>
+            </div>
+          )}
 
           {/* Platform badges */}
           {igTarget && (

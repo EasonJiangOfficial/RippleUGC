@@ -23,7 +23,6 @@ import {
   AlertTriangle,
   Users,
   UserCog,
-  Wrench,
   Trophy,
   Brain,
   GraduationCap,
@@ -61,7 +60,6 @@ const creatorNavigation = [
   ...(process.env.NEXT_PUBLIC_SAPIENT_FEEDBACK_ENABLED === "true"
     ? [{ name: "AI Video Feedback", href: "/video-feedback", icon: Brain }]
     : []),
-  { name: "Tools", href: "/tools", icon: Wrench },
 ];
 
 const brandNavigation = [
@@ -235,7 +233,7 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
     planData.plan === "ULTRA" ||
     planData.plan === "ADMIN" ||
     Boolean(planData.trial?.isTrialing);
-  const PRO_ONLY_HREFS = new Set(["/inspiration", "/tools"]);
+  const PRO_ONLY_HREFS = new Set(["/inspiration"]);
   // Coach-ONLY nav (provisioned coaching accounts with no creator life): the
   // org workspace nav everywhere — the org IS their home. The flavor pick is
   // the SAME deterministic home rule as the /login landing
