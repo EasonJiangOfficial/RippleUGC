@@ -39,6 +39,10 @@ const schema = z
     brandId: z.string().min(1).nullable().optional(),
     masterName: z.string().trim().min(1).max(120).optional(),
     nicheId: z.string().min(1).nullable().optional(),
+    color: z
+      .string()
+      .regex(/^#[0-9a-fA-F]{6}$/, "Must be a valid hex color")
+      .optional(),
     copyPay: z.boolean().optional(),
   })
   .strict();
@@ -60,7 +64,7 @@ export async function POST(req: NextRequest) {
       { status: 400 },
     );
   }
-  const { campaignIds, brandId, masterName, nicheId, copyPay } = parsed.data;
+  const { campaignIds, brandId, masterName, nicheId, color, copyPay } = parsed.data;
 
   if (brandId) {
     const brand = await prisma.user.findFirst({
@@ -185,6 +189,7 @@ export async function POST(req: NextRequest) {
           isMaster: true,
           name,
           nicheId: nicheId ?? null,
+          color: color ?? "#6366f1",
           ...(seed
             ? {
                 paymentPerVideo: seed.paymentPerVideo,
