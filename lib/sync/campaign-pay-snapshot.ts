@@ -88,7 +88,10 @@ export async function loadCampaignPaySnapshot(
       userId: true,
       campaign: {
         select: {
+          id: true,
+          name: true,
           brandId: true,
+          masterCampaignId: true,
           paymentPerVideo: true,
           basePayMinViews: true,
           viewBonuses: true,
@@ -109,17 +112,53 @@ export async function loadCampaignPaySnapshot(
 
   // Brand campaigns only: pull this creator's override (if any) and resolve
   // per-field. Overrides are a brand-side feature; creator-own campaigns
-  // (brandId null) never have one. Looked up brand-wide (see module
-  // docstring) — each brand has exactly ONE campaign, keyed on its master
-  // row; orderBy keeps the pick deterministic if data ever drifts.
+  // (brandId null) never have one.
+  //
+  // SCOPED lookup (verification-sweep HIGH): brands can now own SEVERAL
+  // masters (admin Campaigns tab / group flow), so the old brand-wide match
+  // could stamp master A's override onto master B's posts. Resolution order:
+  //   1. exact chain — an override on THIS campaign row or its master;
+  //   2. legacy replicas without a master link — the brand's same-name master;
+  //   3. brand-wide ONLY when the brand still has a single master (the
+  //      pre-multi-master invariant, where brand-wide was always correct).
   const override = campaign.brandId
-    ? await prisma.creatorPaymentOverride.findFirst({
-        where: {
-          creatorId: account.userId,
-          campaign: { brandId: campaign.brandId },
-        },
-        orderBy: { createdAt: "asc" },
-      })
+    ? await (async () => {
+        const chainIds = [campaign.id, campaign.masterCampaignId].filter(
+          (v): v is string => Boolean(v),
+        );
+        const exact = await prisma.creatorPaymentOverride.findFirst({
+          where: { creatorId: account.userId, campaignId: { in: chainIds } },
+          orderBy: { createdAt: "asc" },
+        });
+        if (exact) return exact;
+        const byName = await prisma.creatorPaymentOverride.findFirst({
+          where: {
+            creatorId: account.userId,
+            campaign: {
+              brandId: campaign.brandId,
+              userId: campaign.brandId!,
+              name: campaign.name,
+            },
+          },
+          orderBy: { createdAt: "asc" },
+        });
+        if (byName) return byName;
+        const masterCount = await prisma.campaign.count({
+          where: {
+            brandId: campaign.brandId,
+            userId: campaign.brandId!,
+            archivedAt: null,
+          },
+        });
+        if (masterCount > 1) return null;
+        return prisma.creatorPaymentOverride.findFirst({
+          where: {
+            creatorId: account.userId,
+            campaign: { brandId: campaign.brandId },
+          },
+          orderBy: { createdAt: "asc" },
+        });
+      })()
     : null;
 
   const effective: CampaignPayFields = resolveEffectivePayFields(

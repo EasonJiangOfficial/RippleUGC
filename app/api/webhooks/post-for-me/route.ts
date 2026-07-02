@@ -25,6 +25,8 @@ import { postForMeProvider } from "@/lib/providers/post-for-me";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { syncFollowerCount } from "@/lib/sync/follower-sync";
 import { consumePfmPendingAttach } from "@/lib/oauth-pfm-pending-attach";
+import { stampCreatorNicheFromCampaign } from "@/lib/campaign/niche-stamp";
+import { syncBrandInspirationForCreator } from "@/lib/brand-inspiration";
 import type { Platform } from "@prisma/client";
 
 /**
@@ -225,7 +227,7 @@ async function handleAccountEvent(
     // Re-validate ownership (the intent could be stale / the campaign deleted).
     const camp = await prisma.campaign.findFirst({
       where: { id: pendingCampaignId, userId },
-      select: { id: true },
+      select: { id: true, brandId: true },
     });
     if (camp) {
       // The just-connected pick wins the campaign's single per-platform slot:
@@ -251,6 +253,18 @@ async function handleAccountEvent(
       console.log(
         `[pfm-webhook] attached ${platform} account ${account.id} to campaign ${camp.id} for user ${userId}`,
       );
+      // Campaign side effects off the ack path (amended plan Phase 2.5 —
+      // this webhook is the PRIMARY connect path and previously fired
+      // NEITHER): inherit the campaign's niche onto the creator's
+      // PublicCreator rows, and for brand campaigns run the mutual
+      // inspiration sync immediately instead of waiting for the daily
+      // reconcile. Both helpers swallow their own errors.
+      after(async () => {
+        await stampCreatorNicheFromCampaign(camp.id, userId);
+        if (camp.brandId) {
+          await syncBrandInspirationForCreator(camp.brandId, userId);
+        }
+      });
     }
   }
 

@@ -24,6 +24,7 @@
 export const ADMIN_TABS = [
   "stats",
   "manage",
+  "campaigns",
   "settings",
   "debug",
   "feedback",
