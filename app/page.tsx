@@ -2389,7 +2389,7 @@ export default function LandingPage() {
           <div className="inline-flex items-center gap-2 bg-blue-50 border border-blue-200 px-3 py-1 rounded-full text-xs text-blue-600 uppercase tracking-widest mb-4">
             FOR BRANDS
           </div>
-          <h2 className="text-fluid-heading font-bold text-gray-900 max-w-3xl mx-auto">
+          <h2 className="text-fluid-heading font-bold text-gray-900 max-w-3xl mx-auto [text-wrap:balance]">
             Built for brands that scale UGC
           </h2>
           <p className="mt-4 text-sm md:text-base text-gray-500 max-w-2xl mx-auto">
@@ -2580,10 +2580,10 @@ export default function LandingPage() {
             </motion.span>
             <motion.h2
               variants={fadeUp}
-              className="mx-auto mt-5 max-w-3xl text-4xl md:text-5xl font-extrabold leading-[1.02] tracking-tight text-white"
+              className="mx-auto mt-5 max-w-3xl text-4xl md:text-5xl font-extrabold leading-[1.12] tracking-tight text-white [text-wrap:balance]"
             >
               See what they{" "}
-              <span className="font-display italic font-normal bg-gradient-to-r from-blue-300 via-blue-400 to-blue-200 bg-clip-text text-transparent">
+              <span className="font-display italic font-normal bg-gradient-to-r from-blue-300 via-blue-400 to-blue-200 bg-clip-text text-transparent inline-block pr-[0.08em]">
                 feel
               </span>
               , before you post.
@@ -3018,12 +3018,9 @@ export default function LandingPage() {
           variants={stagger}
           className="w-[90vw] max-w-[900px] mx-auto text-center"
         >
-          <motion.h2 variants={fadeUp} className="text-fluid-heading font-bold text-gray-900 mb-4">
-            <div className="flex flex-wrap items-baseline justify-center gap-x-[0.25em] md:whitespace-nowrap">
-              <span>Ready to stop posting</span>
-              <span className="font-display italic text-shimmer text-[1.12em]">manually</span>
-              <span>?</span>
-            </div>
+          <motion.h2 variants={fadeUp} className="text-fluid-heading font-bold text-gray-900 mb-4 [text-wrap:balance]">
+            Ready to stop posting{" "}
+            <span className="font-display italic text-shimmer text-[1.12em]">manually</span>?
           </motion.h2>
           <motion.p variants={fadeUp} className="text-sm md:text-base text-gray-500 mx-auto mb-10 md:whitespace-nowrap">
             Join creators automating their UGC content pipeline with&nbsp;RippleUGC.
@@ -3031,7 +3028,7 @@ export default function LandingPage() {
           <motion.div variants={fadeUp}>
             <MagneticButton
               href="/register"
-              className="inline-block px-10 py-4 text-lg font-semibold rounded-xl text-white bg-gray-900 hover:bg-gray-800 transition-colors"
+              className="inline-block px-10 py-4 text-lg font-semibold rounded-full text-white bg-gray-900 hover:bg-gray-800 transition-colors"
             >
               Get started free
             </MagneticButton>
