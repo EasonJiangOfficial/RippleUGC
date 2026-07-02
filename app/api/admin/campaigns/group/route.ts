@@ -30,7 +30,7 @@ import {
   syncGroupInspirationForCreator,
 } from "@/lib/brand-inspiration";
 import { stampCreatorNicheFromCampaign } from "@/lib/campaign/niche-stamp";
-import { PAY_LANE_SELECT, payConsensus } from "@/lib/campaign/pay-consensus";
+import { PAY_LANE_SELECT, payConsensus, paySnapshot } from "@/lib/campaign/pay-consensus";
 
 const schema = z
   .object({
@@ -85,7 +85,7 @@ export async function POST(req: NextRequest) {
     // Pay lane included to seed a NEW master with the group's consensus pay
     // (uniform → shared structure, mixed → most common). Member rows are
     // NEVER rewritten — creators legitimately run different rates.
-    select: { id: true, name: true, userId: true, brandId: true, ...PAY_LANE_SELECT },
+    select: { id: true, name: true, userId: true, brandId: true, masterCampaignId: true, ...PAY_LANE_SELECT },
   });
   if (campaigns.length !== campaignIds.length) {
     return NextResponse.json(
@@ -98,6 +98,17 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error: `Already brand-linked: ${alreadyLinked.map((c) => c.name).join(", ")}. Only manual campaigns can be grouped.`,
+      },
+      { status: 409 },
+    );
+  }
+  // A standalone group keeps brandId null, so the brand-linked guard above
+  // can't catch a campaign that's already in a group — check the master link.
+  const alreadyGrouped = campaigns.filter((c) => c.masterCampaignId !== null);
+  if (alreadyGrouped.length > 0) {
+    return NextResponse.json(
+      {
+        error: `Already in a group: ${alreadyGrouped.map((c) => c.name).join(", ")}. These are already grouped under a master.`,
       },
       { status: 409 },
     );
@@ -157,14 +168,16 @@ export async function POST(req: NextRequest) {
       where: brandId
         ? { brandId, userId: brandId, name, archivedAt: null }
         : { userId: masterOwnerId, isMaster: true, brandId: null, name, archivedAt: null },
-      select: { id: true },
+      select: { id: true, ...PAY_LANE_SELECT },
     });
+
+    // Group pay consensus (uniform → shared; mixed → most common). This only
+    // ever fills the MASTER's own lane — member rows are never rewritten.
+    const seed = payConsensus(campaigns)?.pay;
+
     if (!master) {
-      // Seed the fresh master's pay lane with the group's consensus (the
-      // default the admin sees + what future joiners copy). Members keep
-      // their own values regardless of copyPay.
-      const consensus = payConsensus(campaigns);
-      const seed = consensus?.pay;
+      // New master: seed its pay lane so the admin sees the group's pay and
+      // future joiners copy it instead of blanks.
       master = await tx.campaign.create({
         data: {
           userId: masterOwnerId,
@@ -189,13 +202,44 @@ export async function POST(req: NextRequest) {
               }
             : {}),
         },
-        select: { id: true },
+        select: { id: true, ...PAY_LANE_SELECT },
       });
-    } else if (nicheId !== undefined) {
-      await tx.campaign.update({
-        where: { id: master.id },
-        data: { nicheId },
-      });
+    } else {
+      // Existing master (created via the admin form, or a re-group): fill its
+      // pay from the consensus ONLY when the lane is still blank — never
+      // clobber a structure the admin set on purpose. Owner report 2026-07-02:
+      // grouping into a form-made master left it with just a color/no pay.
+      const cur = paySnapshot(master);
+      const masterBlank =
+        cur.paymentPerVideo == null &&
+        cur.cpmRate == null &&
+        !cur.viewBonuses &&
+        !cur.cpmTiers;
+      const fill = masterBlank ? seed : undefined;
+      if (nicheId !== undefined || fill) {
+        await tx.campaign.update({
+          where: { id: master.id },
+          data: {
+            ...(nicheId !== undefined ? { nicheId } : {}),
+            ...(fill
+              ? {
+                  paymentPerVideo: fill.paymentPerVideo,
+                  basePayMinViews: fill.basePayMinViews,
+                  viewBonuses: (fill.viewBonuses ??
+                    Prisma.JsonNull) as unknown as Prisma.InputJsonValue,
+                  viewBonusMode: fill.viewBonusMode,
+                  cpmRate: fill.cpmRate,
+                  cpmViewUnit: fill.cpmViewUnit,
+                  cpmCapViews: fill.cpmCapViews,
+                  cpmTiers: (fill.cpmTiers ??
+                    Prisma.JsonNull) as unknown as Prisma.InputJsonValue,
+                  cpmMode: fill.cpmMode,
+                  cpmMinViews: fill.cpmMinViews,
+                }
+              : {}),
+          },
+        });
+      }
     }
 
     // Optional pay copy — from the master onto the grouped rows. OPT-IN: a
