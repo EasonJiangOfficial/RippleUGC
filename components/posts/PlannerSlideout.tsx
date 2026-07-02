@@ -2591,7 +2591,12 @@ export function PlannerSlideout({
             open={referenceViewerOpen}
             onClose={() => setReferenceViewerOpen(false)}
             postId={existingPost.id}
-            onScriptFilled={(t) => setScript(t)}
+            onScriptFilled={(t) => {
+              setScript(t);
+              // Edit mode renders existingPost.script (read-only view) — mirror
+              // the confirmed fill there too or the display stays stale.
+              setExistingPost((p) => (p ? { ...p, script: t } : p));
+            }}
             snapshot={attachedReference.snapshot}
             referenceType={attachedReference.type}
             referenceVideoId={attachedReference.referenceVideoId}
@@ -2949,7 +2954,12 @@ export function PlannerSlideout({
                 open={referenceViewerOpen}
                 onClose={() => setReferenceViewerOpen(false)}
                 postId={existingPostId}
-                onScriptFilled={(t) => setScript(t)}
+                onScriptFilled={(t) => {
+              setScript(t);
+              // Edit mode renders existingPost.script (read-only view) — mirror
+              // the confirmed fill there too or the display stays stale.
+              setExistingPost((p) => (p ? { ...p, script: t } : p));
+            }}
                 snapshot={attachedReference.snapshot}
                 referenceType={attachedReference.type}
                 referenceVideoId={attachedReference.referenceVideoId}
