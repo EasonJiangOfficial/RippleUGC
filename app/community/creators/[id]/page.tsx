@@ -46,6 +46,7 @@ import {
 } from "recharts";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
+import { PostThumbnail } from "@/components/posts/PostThumbnail";
 import { MemberRoadmapProgressCard } from "@/components/community/MemberRoadmapProgressCard";
 import { CreatorTodoEditor } from "@/components/community/CreatorTodoEditor";
 import { CreatorInfoCard } from "@/components/community/CreatorInfoCard";
@@ -548,19 +549,16 @@ export default function CommunityCreatorDetailPage({
                 className="group relative overflow-hidden rounded-lg surface-secondary border border-themed"
               >
                 <div className="relative aspect-[9/16] w-full bg-[var(--surface)]">
-                  {v.thumbnail ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={v.thumbnail}
-                      alt=""
-                      className="h-full w-full object-cover"
-                      loading="lazy"
-                    />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center">
-                      <Video className="h-6 w-6 text-themed-dim" />
-                    </div>
-                  )}
+                  <PostThumbnail
+                    src={v.thumbnail}
+                    alt=""
+                    imgClassName="h-full w-full object-cover"
+                    fallback={
+                      <div className="flex h-full w-full items-center justify-center">
+                        <Video className="h-6 w-6 text-themed-dim" />
+                      </div>
+                    }
+                  />
                   <span className="absolute left-1.5 top-1.5">
                     <PlatformGlyph platform={v.platform} className="h-4 w-4" />
                   </span>

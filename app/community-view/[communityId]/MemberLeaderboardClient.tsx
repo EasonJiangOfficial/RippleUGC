@@ -17,6 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
+import { PostThumbnail } from "@/components/posts/PostThumbnail";
 import { BrandThemeStyle } from "@/components/brand/BrandThemeStyle";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -190,18 +191,16 @@ function VideoCard({ video }: { video: MemberVideo }) {
   return (
     <div className="surface-secondary rounded-lg overflow-hidden flex flex-col">
       <div className="aspect-[9/16] bg-[var(--surface-secondary)] relative">
-        {video.thumbnailUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={video.thumbnailUrl}
-            alt={video.caption ?? "Video"}
-            className="absolute inset-0 w-full h-full object-cover"
-          />
-        ) : (
-          <div className="absolute inset-0 flex items-center justify-center">
-            <Video className="w-6 h-6 text-themed-dim" />
-          </div>
-        )}
+        <PostThumbnail
+          src={video.thumbnailUrl}
+          alt={video.caption ?? "Video"}
+          imgClassName="absolute inset-0 w-full h-full object-cover"
+          fallback={
+            <div className="absolute inset-0 flex items-center justify-center">
+              <Video className="w-6 h-6 text-themed-dim" />
+            </div>
+          }
+        />
         <span className="absolute top-1.5 left-1.5 rounded bg-black/55 px-1.5 py-0.5 text-[10px] font-medium text-white">
           {video.platform}
         </span>
