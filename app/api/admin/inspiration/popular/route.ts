@@ -59,8 +59,17 @@ export async function PATCH(req: NextRequest) {
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Failed to update creator";
-    if (message === "Creator not found" || message === "Niche not found") {
+    if (
+      message === "Creator not found" ||
+      message === "Niche not found" ||
+      message === "Campaign not found"
+    ) {
       return NextResponse.json({ error: message }, { status: 404 });
+    }
+    // A campaign with no niche is a setup issue the admin can fix — surface it
+    // as a 400 with the guidance message rather than an opaque 500.
+    if (message.includes("no niche yet")) {
+      return NextResponse.json({ error: message }, { status: 400 });
     }
     return NextResponse.json({ error: message }, { status: 500 });
   }
