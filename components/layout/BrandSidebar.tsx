@@ -163,7 +163,7 @@ export const BrandSidebar = () => {
               // translucent (a glass token meant to sit over a blurred backdrop),
               // so the nav items behind it bled through. Mirror the main Sidebar's
               // fix: opaque white / near-black + a themed border.
-              className="absolute bottom-full left-4 right-4 mb-2 bg-white dark:bg-[#18181b] border border-themed p-2 shadow-xl rounded-xl"
+              className="absolute bottom-full left-4 right-4 mb-2 z-50 bg-white dark:bg-[#18181b] border border-themed p-2 shadow-xl rounded-xl"
             >
               <Link
                 href="/brand/settings"
