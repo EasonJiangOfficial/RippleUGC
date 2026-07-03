@@ -19,8 +19,12 @@ const patchSchema = z
     description: z.string().max(10000).nullable().optional(),
     resources: resourceSchema.nullable().optional(),
     sortOrder: z.number().int().min(0).optional(),
+    // A lesson is a video, an uploaded PDF, or written text.
+    contentType: z.enum(["VIDEO", "PDF", "TEXT"]).optional(),
     // Set after the browser PUTs the file to the signed upload URL.
     videoPath: z.string().max(1024).nullable().optional(),
+    pdfPath: z.string().max(1024).nullable().optional(),
+    textContent: z.string().max(100000).nullable().optional(),
     durationSec: z.number().int().min(0).max(86400).nullable().optional(),
   })
   .refine((d) => Object.keys(d).length > 0, { message: "No fields to update" });
@@ -46,13 +50,21 @@ export async function PATCH(
     );
   }
 
-  // Replacing the video → best-effort delete the old object so we don't orphan it.
+  // Replacing the video or PDF → best-effort delete the old object so we don't
+  // orphan it in storage.
   if (
     parsed.data.videoPath !== undefined &&
     owned.videoPath &&
     owned.videoPath !== parsed.data.videoPath
   ) {
     await deleteStorageObject(owned.videoPath).catch(() => {});
+  }
+  if (
+    parsed.data.pdfPath !== undefined &&
+    owned.pdfPath &&
+    owned.pdfPath !== parsed.data.pdfPath
+  ) {
+    await deleteStorageObject(owned.pdfPath).catch(() => {});
   }
 
   const data = {
@@ -77,6 +89,7 @@ export async function DELETE(
   }
 
   if (owned.videoPath) await deleteStorageObject(owned.videoPath).catch(() => {});
+  if (owned.pdfPath) await deleteStorageObject(owned.pdfPath).catch(() => {});
   await prisma.lesson.delete({ where: { id } });
   return NextResponse.json({ ok: true });
 }

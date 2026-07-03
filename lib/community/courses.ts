@@ -20,7 +20,10 @@ const LESSON_SELECT = {
   id: true,
   title: true,
   description: true,
+  contentType: true,
   videoPath: true,
+  pdfPath: true,
+  textContent: true,
   durationSec: true,
   resources: true,
   sortOrder: true,
@@ -58,21 +61,30 @@ export async function getPublishedCoursesForMember(brandId: string) {
               id: true,
               title: true,
               description: true,
+              contentType: true,
               durationSec: true,
               resources: true,
               sortOrder: true,
               videoPath: true,
+              pdfPath: true,
+              textContent: true,
             },
           },
         },
       },
     },
   });
+  // Strip raw storage paths (members fetch a signed URL via the play route);
+  // expose only hasVideo/hasPdf flags. Text is safe to inline.
   return courses.map((c) => ({
     ...c,
     modules: c.modules.map((m) => ({
       ...m,
-      lessons: m.lessons.map(({ videoPath, ...l }) => ({ ...l, hasVideo: !!videoPath })),
+      lessons: m.lessons.map(({ videoPath, pdfPath, ...l }) => ({
+        ...l,
+        hasVideo: !!videoPath,
+        hasPdf: !!pdfPath,
+      })),
     })),
   }));
 }
@@ -94,7 +106,7 @@ export function findOwnedModule(brandId: string, moduleId: string) {
 export function findOwnedLesson(brandId: string, lessonId: string) {
   return prisma.lesson.findFirst({
     where: { id: lessonId, module: { course: { brandId } } },
-    select: { id: true, videoPath: true },
+    select: { id: true, videoPath: true, pdfPath: true },
   });
 }
 
@@ -104,7 +116,9 @@ export function getLessonForPlayback(lessonId: string) {
   return prisma.lesson.findUnique({
     where: { id: lessonId },
     select: {
+      contentType: true,
       videoPath: true,
+      pdfPath: true,
       durationSec: true,
       module: { select: { course: { select: { brandId: true, published: true } } } },
     },

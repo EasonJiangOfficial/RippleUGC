@@ -7,14 +7,25 @@
  * /api/community/courses/lessons/[id]/play + /progress.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2, PlayCircle, CheckCircle2 } from "lucide-react";
+import { Loader2, PlayCircle, FileText, CheckCircle2 } from "lucide-react";
 
+type LessonContentType = "VIDEO" | "PDF" | "TEXT";
 interface Lesson {
   id: string;
   title: string;
   description: string | null;
+  contentType: LessonContentType;
+  textContent: string | null;
   durationSec: number | null;
   hasVideo: boolean;
+  hasPdf: boolean;
+}
+
+/** True when the lesson has playable/readable content of its declared type. */
+function hasContent(l: Lesson): boolean {
+  if (l.contentType === "PDF") return l.hasPdf;
+  if (l.contentType === "TEXT") return !!l.textContent;
+  return l.hasVideo;
 }
 interface Module {
   id: string;
@@ -79,15 +90,19 @@ export function MemberCourseView({ communityId }: { communityId: string }) {
                   {m.lessons.map((l) => (
                     <li key={l.id}>
                       <button
-                        onClick={() => l.hasVideo && setActive(l)}
-                        disabled={!l.hasVideo}
+                        onClick={() => hasContent(l) && setActive(l)}
+                        disabled={!hasContent(l)}
                         className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition ${
                           active?.id === l.id
                             ? "surface-secondary text-themed"
                             : "text-themed-muted hover:text-themed disabled:opacity-50"
                         }`}
                       >
-                        <PlayCircle className="h-4 w-4 shrink-0" />
+                        {l.contentType === "TEXT" ? (
+                          <FileText className="h-4 w-4 shrink-0" />
+                        ) : (
+                          <PlayCircle className="h-4 w-4 shrink-0" />
+                        )}
                         <span className="truncate">{l.title}</span>
                       </button>
                     </li>
@@ -105,16 +120,20 @@ export function MemberCourseView({ communityId }: { communityId: string }) {
 function LessonPlayer({ lesson }: { lesson: Lesson }) {
   const [url, setUrl] = useState<string | null>(null);
   const [done, setDone] = useState(false);
+  const [marking, setMarking] = useState(false);
   const lastSent = useRef(0);
+  // Video + PDF need a signed asset URL; text is inlined in the lesson tree.
+  const needsAsset = lesson.contentType !== "TEXT";
 
   useEffect(() => {
     setUrl(null);
     setDone(false);
+    if (!needsAsset) return;
     void (async () => {
       const res = await fetch(`/api/community/courses/lessons/${lesson.id}/play`);
       if (res.ok) setUrl((await res.json()).url);
     })();
-  }, [lesson.id]);
+  }, [lesson.id, needsAsset]);
 
   const report = useCallback(
     async (positionSec: number, completed = false) => {
@@ -129,6 +148,12 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
     [lesson.id],
   );
 
+  async function markComplete() {
+    setMarking(true);
+    await report(0, true);
+    setMarking(false);
+  }
+
   return (
     <div className="rounded-2xl surface-card p-4">
       <div className="mb-3 flex items-center justify-between gap-2">
@@ -139,28 +164,62 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
           </span>
         )}
       </div>
-      {url ? (
-        <video
-          src={url}
-          controls
-          className="aspect-video w-full rounded-lg bg-black"
-          onTimeUpdate={(e) => {
-            const v = e.currentTarget;
-            // Throttle progress pings to ~every 15s.
-            if (v.currentTime - lastSent.current >= 15) {
-              lastSent.current = v.currentTime;
-              void report(v.currentTime);
-            }
-          }}
-          onEnded={(e) => void report(e.currentTarget.duration, true)}
-        />
-      ) : (
-        <div className="flex aspect-video items-center justify-center rounded-lg surface-secondary">
-          <Loader2 className="h-6 w-6 animate-spin text-themed-dim" />
+
+      {lesson.contentType === "VIDEO" &&
+        (url ? (
+          <video
+            src={url}
+            controls
+            className="aspect-video w-full rounded-lg bg-black"
+            onTimeUpdate={(e) => {
+              const v = e.currentTarget;
+              // Throttle progress pings to ~every 15s.
+              if (v.currentTime - lastSent.current >= 15) {
+                lastSent.current = v.currentTime;
+                void report(v.currentTime);
+              }
+            }}
+            onEnded={(e) => void report(e.currentTarget.duration, true)}
+          />
+        ) : (
+          <div className="flex aspect-video items-center justify-center rounded-lg surface-secondary">
+            <Loader2 className="h-6 w-6 animate-spin text-themed-dim" />
+          </div>
+        ))}
+
+      {lesson.contentType === "PDF" &&
+        (url ? (
+          <iframe
+            src={url}
+            title={lesson.title}
+            className="h-[70vh] w-full rounded-lg border border-themed bg-white"
+          />
+        ) : (
+          <div className="flex h-[70vh] items-center justify-center rounded-lg surface-secondary">
+            <Loader2 className="h-6 w-6 animate-spin text-themed-dim" />
+          </div>
+        ))}
+
+      {lesson.contentType === "TEXT" && (
+        <div className="whitespace-pre-line rounded-lg surface-secondary p-4 text-sm leading-relaxed text-themed">
+          {lesson.textContent || "No content yet."}
         </div>
       )}
+
       {lesson.description && (
         <p className="mt-3 whitespace-pre-line text-sm text-themed-muted">{lesson.description}</p>
+      )}
+
+      {/* Video auto-completes at ≥90% watched; PDF/text complete on demand. */}
+      {lesson.contentType !== "VIDEO" && !done && (
+        <button
+          onClick={() => void markComplete()}
+          disabled={marking}
+          className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"
+        >
+          {marking ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+          Mark complete
+        </button>
       )}
     </div>
   );
