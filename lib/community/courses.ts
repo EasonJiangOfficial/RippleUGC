@@ -21,7 +21,10 @@ const LESSON_SELECT = {
   id: true,
   title: true,
   description: true,
+  contentType: true,
   videoPath: true,
+  pdfPath: true,
+  textContent: true,
   durationSec: true,
   resources: true,
   sortOrder: true,
@@ -42,17 +45,18 @@ export function getCoursesForLeader(brandId: string) {
 }
 
 /**
- * Published course tree for a MEMBER. Strips the raw `videoPath` and instead
- * exposes:
- *   - `hasVideo`      — whether the lesson has an uploaded video
- *   - `previewUrl`    — a short-lived signed URL for VIDEO lessons only, used to
- *                       render a muted first-frame row thumbnail (there is no
- *                       thumbnail column in the schema). Best-effort: `null` if
- *                       signing fails.
- *   - `watched`       — whether `viewerId` has completed the lesson (checkmarks)
+ * Published course tree for a MEMBER (Whop-style viewer). Strips the raw storage
+ * paths — members get a signed URL instead — and exposes, per lesson:
+ *   - `hasVideo` / `hasPdf` flags + `contentType`,
+ *   - `textContent` (inline body for TEXT lessons),
+ *   - `previewUrl` (short-lived signed URL — first-frame row thumbnail + inline
+ *     player for VIDEO lessons),
+ *   - `pdfUrl` (short-lived signed URL for PDF lessons),
+ *   - `watched` (this viewer's progress → the row checkmark).
  *
- * The main player still fetches a fresh signed URL from the /play route (which
- * re-checks membership), so playback behaviour is unchanged.
+ * Signing is best-effort + parallel; a failure just yields a null URL (the view
+ * falls back to an icon tile / the /play route). `viewerId` is optional so an
+ * unauthenticated/anonymous preview still renders (no watched flags).
  */
 export async function getPublishedCoursesForMember(brandId: string, viewerId?: string) {
   const courses = await prisma.course.findMany({
@@ -69,12 +73,12 @@ export async function getPublishedCoursesForMember(brandId: string, viewerId?: s
               title: true,
               description: true,
               contentType: true,
-              textContent: true,
               durationSec: true,
               resources: true,
               sortOrder: true,
               videoPath: true,
               pdfPath: true,
+              textContent: true,
             },
           },
         },
@@ -98,12 +102,10 @@ export async function getPublishedCoursesForMember(brandId: string, viewerId?: s
     for (const p of progress) watchedIds.add(p.lessonId);
   }
 
-  // Sign one short-lived URL per stored asset: VIDEO lessons get a first-frame
-  // preview (row thumb + inline player), PDF lessons get a viewable/download
-  // URL. Best-effort + parallel; a failure just falls back to an icon tile.
-  // TEXT lessons carry no stored asset — their body is `textContent`, returned
-  // inline below.
-  const previewEntries = await Promise.all(
+  // Sign one short-lived URL per stored asset: VIDEO → first-frame preview
+  // (row thumb + inline player), PDF → viewable/download URL. Best-effort +
+  // parallel; a failure falls back to an icon tile. TEXT carries no asset.
+  const signedEntries = await Promise.all(
     allLessons
       .map((l) => ({ id: l.id, path: l.videoPath ?? l.pdfPath }))
       .filter((l) => l.path)
@@ -112,7 +114,7 @@ export async function getPublishedCoursesForMember(brandId: string, viewerId?: s
         return [l.id, url] as const;
       }),
   );
-  const signedById = new Map(previewEntries);
+  const signedById = new Map(signedEntries);
 
   return courses.map((c) => ({
     ...c,
@@ -149,7 +151,7 @@ export function findOwnedModule(brandId: string, moduleId: string) {
 export function findOwnedLesson(brandId: string, lessonId: string) {
   return prisma.lesson.findFirst({
     where: { id: lessonId, module: { course: { brandId } } },
-    select: { id: true, videoPath: true },
+    select: { id: true, videoPath: true, pdfPath: true },
   });
 }
 
@@ -159,9 +161,6 @@ export function getLessonForPlayback(lessonId: string) {
   return prisma.lesson.findUnique({
     where: { id: lessonId },
     select: {
-      // contentType + pdfPath are needed by the play route, which signs
-      // pdfPath for PDF lessons and videoPath otherwise (Lesson gained the
-      // PDF/TEXT content types in the course-content feature).
       contentType: true,
       videoPath: true,
       pdfPath: true,
