@@ -28,7 +28,7 @@ import { cn } from "@/lib/utils";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
-import { openOAuthPopup } from "@/lib/oauth-popup";
+import { openOAuthPopup, watchPopupClosed } from "@/lib/oauth-popup";
 import {
   stepListVariants,
   stepItemVariants,
@@ -87,6 +87,8 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
   const [driveConnecting, setDriveConnecting] = useState(false);
   const [driveError, setDriveError] = useState<string | null>(null);
   const drivePendingRef = useRef(false);
+  // Disposer for the popup-closed poller of the in-flight Drive connect.
+  const driveCloseWatchRef = useRef<(() => void) | null>(null);
 
   const fetchDrive = useCallback(async (): Promise<DriveStatus | null> => {
     try {
@@ -127,6 +129,10 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
     const onSignal = (errorReason?: string | null) => {
       if (!drivePendingRef.current) return;
       drivePendingRef.current = false;
+      // A completion signal arrived — stop watching the popup so a later
+      // close can't reset a flow that already finished.
+      driveCloseWatchRef.current?.();
+      driveCloseWatchRef.current = null;
       if (errorReason) {
         setDriveConnecting(false);
         setDriveError(
@@ -152,11 +158,34 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
     };
   }, [pollDrive]);
 
+  // Stop polling the popup on unmount so the interval never outlives us.
+  useEffect(() => {
+    return () => {
+      driveCloseWatchRef.current?.();
+      driveCloseWatchRef.current = null;
+    };
+  }, []);
+
   const handleConnectDrive = () => {
+    // A new attempt supersedes any previous popup watcher.
+    driveCloseWatchRef.current?.();
+    driveCloseWatchRef.current = null;
     drivePendingRef.current = true;
     setDriveError(null);
     setDriveConnecting(true);
-    openOAuthPopup(`/api/oauth/google-drive?campaignId=${campaign.id}`);
+    const popup = openOAuthPopup(`/api/oauth/google-drive?campaignId=${campaign.id}`);
+    // Detect the user closing/cancelling the popup. The Drive connect had NO
+    // spinner cap at all, so a close with no completion signal (the
+    // postMessage / focus fallbacks can BOTH miss — window.opener severed by
+    // COOP, or focus never returning to this tab) left "Waiting for Google…"
+    // spinning forever. Polling `popup.closed` clears it. A real success is
+    // handled first by the message/focus signal, which cancels this watcher.
+    driveCloseWatchRef.current = watchPopupClosed(popup, () => {
+      driveCloseWatchRef.current = null;
+      if (!drivePendingRef.current) return;
+      drivePendingRef.current = false;
+      setDriveConnecting(false);
+    });
   };
 
   const active = PANELS[panel];

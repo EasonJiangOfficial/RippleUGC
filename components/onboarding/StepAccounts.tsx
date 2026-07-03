@@ -18,7 +18,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
 import { useConnectWithWarning } from "@/lib/hooks/useConnectWithWarning";
-import { startOAuthFlow } from "@/lib/oauth-popup";
+import { startOAuthFlow, watchPopupClosed } from "@/lib/oauth-popup";
 import {
   stepListVariants,
   stepItemVariants,
@@ -65,6 +65,8 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
   const pendingRef = useRef(false);
   const pollingRef = useRef(false);
   const timersRef = useRef<number[]>([]);
+  // Disposer for the popup-closed poller of the in-flight connect (or null).
+  const closeWatchRef = useRef<(() => void) | null>(null);
 
   const refreshAccounts = useCallback(async (): Promise<
     readonly ConnectedAccount[]
@@ -117,6 +119,10 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
     const onSignal = () => {
       if (!pendingRef.current) return;
       pendingRef.current = false;
+      // A real completion signal arrived — stop watching the popup so a
+      // later close can't reset a flow that already finished.
+      closeWatchRef.current?.();
+      closeWatchRef.current = null;
       void runPolling();
     };
     const messageHandler = (e: MessageEvent) => {
@@ -139,20 +145,42 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
     };
   }, [runPolling]);
 
-  // Clear any watchdog timers on unmount.
+  // Clear any watchdog timers + the popup-closed poller on unmount.
   useEffect(() => {
-    const timers = timersRef.current;
-    return () => timers.forEach((t) => window.clearTimeout(t));
+    return () => {
+      timersRef.current.forEach((t) => window.clearTimeout(t));
+      closeWatchRef.current?.();
+      closeWatchRef.current = null;
+    };
   }, []);
 
   const runConnect = useCallback(
     (platform: "instagram" | "tiktok" | "youtube" | "facebook") => {
       if (platform !== "instagram" && platform !== "tiktok") return;
+      // A new attempt supersedes any previous popup watcher.
+      closeWatchRef.current?.();
+      closeWatchRef.current = null;
       pendingRef.current = true;
       setConnecting(platform);
       const launch = startOAuthFlow(`/api/oauth/${platform}?campaignId=${campaign.id}`);
       if (launch.mode === "redirect") return; // page navigates away (mobile)
-      // Watchdog: never trap the step in a spinner if no signal ever arrives.
+
+      // Primary watchdog: the user closed/cancelled the popup. A cancel emits
+      // NO OAuth signal, so — unless a signal has already started the reconcile
+      // poll — clear the "Connecting…" spinner the instant the popup closes,
+      // rather than stranding it until the focus fallback or the 90s cap.
+      // Polling `popup.closed` is the only close signal the opener reliably
+      // gets (cross-origin COOP severs window.opener). A genuine success is
+      // handled first by onSignal, which cancels this watcher.
+      closeWatchRef.current = watchPopupClosed(launch.window, () => {
+        closeWatchRef.current = null;
+        if (pollingRef.current || !pendingRef.current) return;
+        pendingRef.current = false;
+        setConnecting(null);
+      });
+
+      // Backstop watchdog: never trap the step in a spinner if the popup is
+      // never closed AND no signal ever arrives.
       const cap = window.setTimeout(() => {
         if (!pollingRef.current) {
           pendingRef.current = false;
