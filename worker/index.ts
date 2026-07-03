@@ -2852,6 +2852,66 @@ cron.schedule("*/30 * * * *", () => {
   });
 });
 
+// ─── Alert rollup — runs every 5 min (Phase C anomaly detector) ────────────
+// Folds each recently-touched SystemAlert's delta occurrences into the current
+// UTC hour's AlertRollup bucket + advances its lastRolledCount cursor. Idempotent
+// (a re-run adds 0). Feeds the anomaly-check baseline. Body in lib/alerts/rollup.ts.
+
+cron.schedule("*/5 * * * *", () => {
+  // 4 min TTL — well under the 5-min cadence.
+  void safeWithCronLock("alert-rollup", 4 * 60 * 1000, async () => {
+    try {
+      const { runAlertRollup } = await import("@/lib/alerts/rollup");
+      const r = await runAlertRollup();
+      if (r.rolled > 0 || r.baselined > 0) {
+        console.log(
+          `[cron] Alert rollup: ${r.rolled} rolled (+${r.addedOccurrences} occ), ${r.baselined} baselined, ${r.scanned} scanned`,
+        );
+      }
+    } catch (err) {
+      console.error("[cron] Alert rollup error:", err);
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.INTERNAL_ANOMALY,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: `Alert rollup failed: ${err instanceof Error ? err.message : String(err)}`,
+        error: err,
+      });
+    }
+  });
+});
+
+// ─── Anomaly check — runs every 10 min (Phase C anomaly detector) ──────────
+// Reads AlertRollup history, computes per-source baselines (same-hour median
+// over prior 7 days, fallback trailing-24h mean) and fires INFLUX / SPIKE /
+// OUTAGE anomalies via recordAlert (CRITICAL/ERROR → the existing health digest
+// pages the owner). Auto-resolves cleared anomalies (hysteresis). Pure detector
+// in lib/alerts/anomaly.ts; driver in lib/alerts/anomaly-check.ts.
+
+cron.schedule("*/10 * * * *", () => {
+  // 5 min TTL — well under the 10-min cadence.
+  void safeWithCronLock("anomaly-check", 5 * 60 * 1000, async () => {
+    try {
+      const { runAnomalyCheck } = await import("@/lib/alerts/anomaly-check");
+      const r = await runAnomalyCheck();
+      if (r.fired > 0 || r.resolved > 0) {
+        console.log(
+          `[cron] Anomaly check: ${r.fired} fired, ${r.resolved} resolved (${r.scannedBuckets} buckets)`,
+        );
+      }
+    } catch (err) {
+      console.error("[cron] Anomaly check error:", err);
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.INTERNAL_ANOMALY,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: `Anomaly check failed: ${err instanceof Error ? err.message : String(err)}`,
+        error: err,
+      });
+    }
+  });
+});
+
 // ─── Inspiration cron — refreshes all public creators daily ─────────────────
 
 cron.schedule("0 * * * *", () => {

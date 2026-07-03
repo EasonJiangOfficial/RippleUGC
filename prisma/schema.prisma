@@ -2918,6 +2918,16 @@ model SystemAlert {
    */
   lastDigestedAt    DateTime?
   /**
+   * Rollup cursor (Phase C anomaly detector). The last `occurrenceCount` value
+   * that `runAlertRollup` folded into an AlertRollup hour bucket. The per-tick
+   * delta is `occurrenceCount - lastRolledCount` (never-rolled rows are
+   * baselined to the current count on first sight — add 0 — so a pre-existing
+   * alert's accumulated history is NOT dumped into one hour bucket). NULL =
+   * never rolled yet. Advancing this makes the rollup idempotent (a re-run adds
+   * 0).
+   */
+  lastRolledCount   Int?
+  /**
    * Optional pointer for entity-scoped filtering (ScheduledPost / Campaign / etc.).
    */
   entityType        String?
@@ -2927,6 +2937,38 @@ model SystemAlert {
   @@index([resolvedAt, severity])
   @@index([entityType, entityId])
   @@index([source, code])
+}
+
+/**
+ * Hourly rollup of SystemAlert occurrences (Phase C anomaly/spike/outage
+ * detector). One row per (hourBucket, fingerprint). `runAlertRollup` (every
+ * ~5 min) folds each open alert's delta occurrences into the current UTC hour
+ * bucket; `runAnomalyCheck` (every ~10 min) reads these buckets to compute
+ * per-source baselines (same-hour median over the prior 7 days, fallback
+ * trailing-24h mean) and fires INFLUX / SPIKE / OUTAGE anomalies.
+ *
+ * Money-safety: carries only source/code/counts — NO PII, earnings, or
+ * user-identifying context.
+ */
+model AlertRollup {
+  id            String   @id @default(cuid())
+  /** UTC hour bucket "YYYY-MM-DD-HH" (lexicographically sortable). */
+  hourBucket    String
+  /** Registry source label (denormalised from the underlying SystemAlert). */
+  source        String
+  /** Registry code (nullable for source-only aggregates). */
+  code          String?
+  /** sha256 fingerprint of the underlying SystemAlert (nullable). */
+  fingerprint   String?
+  count         Int      @default(0)
+  /** Reserved for distinct-user HLL cardinality (Phase D); 0 for now. */
+  distinctUsers Int      @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([hourBucket, fingerprint])
+  @@index([source, hourBucket])
+  @@index([hourBucket])
 }
 
 /**

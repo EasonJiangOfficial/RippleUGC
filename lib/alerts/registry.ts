@@ -72,6 +72,9 @@ export const ALERT_SOURCES = {
   INTERNAL_NOTIFICATIONS: "internal/notifications",
   INTERNAL_ALERTS: "internal/alerts",
   INTERNAL_PLAN_SYNC: "internal/plan-sync",
+  // Anomaly detector (Phase C) — lib/alerts/anomaly-check.ts records
+  // influx/spike/outage anomalies under this source.
+  INTERNAL_ANOMALY: "internal/anomaly",
   // Client-side observability — automatic browser error capture, ingested via
   // app/api/client-errors/route.ts. CLIENT_RUNTIME = window.onerror /
   // window.onunhandledrejection (components/observability/ClientErrorReporter.tsx);
@@ -166,6 +169,12 @@ export const ALERT_CODES = {
   CLIENT_UNHANDLED_REJECTION: "CLIENT_UNHANDLED_REJECTION",
   CLIENT_RENDER_CRASH: "CLIENT_RENDER_CRASH",
   CLIENT_CHUNK_LOAD_ERROR: "CLIENT_CHUNK_LOAD_ERROR",
+  // Anomaly detector (Phase C). Filed under ALERT_SOURCES.INTERNAL_ANOMALY —
+  // recorded when the failure-rate detector trips. INFLUX = global surge,
+  // SPIKE = one source over its baseline, OUTAGE = sustained CRITICAL area.
+  ANOMALY_INFLUX: "ANOMALY_INFLUX",
+  ANOMALY_SPIKE: "ANOMALY_SPIKE",
+  ANOMALY_OUTAGE: "ANOMALY_OUTAGE",
 } as const;
 
 export type AlertCode = (typeof ALERT_CODES)[keyof typeof ALERT_CODES];
