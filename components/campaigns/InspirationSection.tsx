@@ -18,6 +18,12 @@ import { Badge } from "@/components/ui/Badge";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import { InspirationCard } from "./InspirationCard";
 import { timeAgo } from "@/lib/relative-time";
+import {
+  partitionInspirationSourcesByOrigin,
+  visibleAccountSlice,
+  hiddenAccountCount,
+  type InspirationOrigin,
+} from "@/lib/inspiration/partition-by-origin";
 
 interface InspirationVideo {
   id: string;
@@ -34,6 +40,8 @@ interface InspirationVideo {
 
 interface InspirationSourceData {
   id: string;
+  /** MANUAL = creator-added; CAMPAIGN = auto-synced campaign-mate. Omitted → CAMPAIGN. */
+  origin?: InspirationOrigin;
   platform: "INSTAGRAM" | "TIKTOK";
   username: string;
   lastScrapedAt: string | null;
@@ -51,6 +59,86 @@ interface InspirationSectionProps {
   usedVideoId?: string | null;
 }
 
+function renderSourceChip(
+  source: InspirationSourceData,
+  opts: {
+    scrapingSourceIds: Set<string>;
+    deletingSourceId: string | null;
+    onDelete?: (id: string) => void;
+  },
+) {
+  const { scrapingSourceIds, deletingSourceId, onDelete } = opts;
+  return (
+    <div
+      key={source.id}
+      className="flex items-center gap-2 surface-secondary border border-themed rounded-full px-3 py-1.5"
+    >
+      {source.platform === "INSTAGRAM" ? (
+        <Instagram className="w-3.5 h-3.5 text-blue-400" />
+      ) : (
+        <TikTokIcon className="w-3.5 h-3.5 text-themed" />
+      )}
+      <span className="text-sm text-themed">@{source.username}</span>
+      {scrapingSourceIds.has(source.id) ? (
+        <span className="flex items-center gap-1 text-[10px] text-blue-400">
+          <Loader2 className="w-3 h-3 animate-spin" />
+          Fetching videos…
+        </span>
+      ) : (
+        <span className="text-[10px] text-themed/40">{source.videos.length} videos</span>
+      )}
+      {source.scrapeError && !scrapingSourceIds.has(source.id) && (
+        <span title={source.scrapeError}>
+          <AlertCircle className="w-3 h-3 text-red-400" />
+        </span>
+      )}
+      {onDelete && (
+        <button
+          type="button"
+          onClick={() => onDelete(source.id)}
+          disabled={deletingSourceId === source.id}
+          className="text-themed/40 hover:text-red-400 disabled:cursor-not-allowed transition-colors"
+          title="Remove source"
+        >
+          {deletingSourceId === source.id ? (
+            <Loader2 className="w-3 h-3 animate-spin" />
+          ) : (
+            <Trash2 className="w-3 h-3" />
+          )}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function renderShowMoreToggle(
+  total: number,
+  hidden: number,
+  showAll: boolean,
+  onToggle: () => void,
+) {
+  if (total <= 5) return null;
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      className="flex items-center gap-1 surface-secondary border border-themed rounded-full px-3 py-1.5 text-xs font-medium text-themed/60 hover:text-themed transition-colors"
+      aria-expanded={showAll}
+    >
+      {showAll ? (
+        <>
+          <ChevronUp className="w-3 h-3" />
+          Show less
+        </>
+      ) : (
+        <>
+          <ChevronDown className="w-3 h-3" />
+          Show {hidden} more
+        </>
+      )}
+    </button>
+  );
+}
 export function InspirationSection({ campaignId, compact = false, onUseTranscript, usedVideoId }: InspirationSectionProps) {
   const [expanded, setExpanded] = useState(true);
   const [sources, setSources] = useState<InspirationSourceData[]>([]);
@@ -67,10 +155,9 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
   const [scrapingSourceIds, setScrapingSourceIds] = useState<Set<string>>(new Set());
   const [deletingSourceId, setDeletingSourceId] = useState<string | null>(null);
 
-  // Tracked-accounts list collapse — show the first few pills, hide the rest
-  // behind a "Show more" toggle so dozens of tracked accounts don't flood the
-  // panel. Purely client-side display state; never touches the fetched data.
-  const [showAllAccounts, setShowAllAccounts] = useState(false);
+  // Per-section collapse (#191) — manual vs same-campaign lists collapse independently.
+  const [showAllManual, setShowAllManual] = useState(false);
+  const [showAllCampaign, setShowAllCampaign] = useState(false);
   const VISIBLE_ACCOUNTS = 5;
 
   // Filter, sort & pagination
@@ -227,11 +314,12 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
     .sort()
     .pop();
 
-  // Tracked-account pills to render — collapsed to the first few unless expanded.
-  const visibleSources = showAllAccounts
-    ? sources
-    : sources.slice(0, VISIBLE_ACCOUNTS);
-  const hiddenAccountCount = sources.length - VISIBLE_ACCOUNTS;
+  const { manual: manualSources, campaign: campaignSources } =
+    partitionInspirationSourcesByOrigin(sources);
+  const visibleManual = visibleAccountSlice(manualSources, showAllManual, VISIBLE_ACCOUNTS);
+  const visibleCampaign = visibleAccountSlice(campaignSources, showAllCampaign, VISIBLE_ACCOUNTS);
+  const hiddenManualCount = hiddenAccountCount(manualSources.length, VISIBLE_ACCOUNTS);
+  const hiddenCampaignCount = hiddenAccountCount(campaignSources.length, VISIBLE_ACCOUNTS);
 
   return (
     <GlassCard className="!p-0 overflow-hidden">
@@ -318,84 +406,63 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                 <p className="text-xs text-red-400">{addError}</p>
               )}
 
-              {/* Sources list */}
-              {sources.length > 0 && (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <p className="text-xs text-themed/50 font-medium uppercase tracking-wider">
-                      Tracked Accounts
-                    </p>
-                    {lastUpdated && (
-                      <span className="flex items-center gap-1 text-[10px] text-themed/40">
-                        <Clock className="w-3 h-3" />
-                        Updated {timeAgo(lastUpdated)}
-                      </span>
+              {/* Tracked Creators — manually added only (#190) */}
+              {(manualSources.length > 0 || campaignSources.length > 0) && lastUpdated && (
+                <div className="flex justify-end">
+                  <span className="flex items-center gap-1 text-[10px] text-themed/40">
+                    <Clock className="w-3 h-3" />
+                    Updated {timeAgo(lastUpdated)}
+                  </span>
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <p className="text-xs text-themed/50 font-medium uppercase tracking-wider">
+                  Tracked Creators
+                </p>
+                {manualSources.length === 0 ? (
+                  <p className="text-xs text-themed/40">
+                    Add a competitor username above — your campaign-mates appear below.
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {visibleManual.map((source) =>
+                      renderSourceChip(source, {
+                        scrapingSourceIds,
+                        deletingSourceId,
+                        onDelete: handleDeleteSource,
+                      }),
+                    )}
+                    {renderShowMoreToggle(
+                      manualSources.length,
+                      hiddenManualCount,
+                      showAllManual,
+                      () => setShowAllManual((v) => !v),
                     )}
                   </div>
+                )}
+              </div>
 
+              {campaignSources.length > 0 && (
+                <div className="space-y-2">
+                  <p className="text-xs text-themed/50 font-medium uppercase tracking-wider">
+                    Same-Campaign Creators
+                  </p>
+                  <p className="text-[10px] text-themed/40">
+                    Auto-synced from creators in your campaign — managed by sync, not removable here.
+                  </p>
                   <div className="flex flex-wrap gap-2">
-                    {visibleSources.map((source) => (
-                      <div
-                        key={source.id}
-                        className="flex items-center gap-2 surface-secondary border border-themed rounded-full px-3 py-1.5"
-                      >
-                        {source.platform === "INSTAGRAM" ? (
-                          <Instagram className="w-3.5 h-3.5 text-blue-400" />
-                        ) : (
-                          <TikTokIcon className="w-3.5 h-3.5 text-themed" />
-                        )}
-                        <span className="text-sm text-themed">
-                          @{source.username}
-                        </span>
-                        {scrapingSourceIds.has(source.id) ? (
-                          <span className="flex items-center gap-1 text-[10px] text-blue-400">
-                            <Loader2 className="w-3 h-3 animate-spin" />
-                            Fetching videos…
-                          </span>
-                        ) : (
-                          <span className="text-[10px] text-themed/40">
-                            {source.videos.length} videos
-                          </span>
-                        )}
-                        {source.scrapeError && !scrapingSourceIds.has(source.id) && (
-                          <span title={source.scrapeError}>
-                            <AlertCircle className="w-3 h-3 text-red-400" />
-                          </span>
-                        )}
-                        <button
-                        type="button"
-                          onClick={() => handleDeleteSource(source.id)}
-                          disabled={deletingSourceId === source.id}
-                          className="text-themed/40 hover:text-red-400 disabled:cursor-not-allowed transition-colors"
-                          title="Remove source"
-                        >
-                          {deletingSourceId === source.id ? (
-                            <Loader2 className="w-3 h-3 animate-spin" />
-                          ) : (
-                            <Trash2 className="w-3 h-3" />
-                          )}
-                        </button>
-                      </div>
-                    ))}
-                    {sources.length > VISIBLE_ACCOUNTS && (
-                      <button
-                        type="button"
-                        onClick={() => setShowAllAccounts((v) => !v)}
-                        className="flex items-center gap-1 surface-secondary border border-themed rounded-full px-3 py-1.5 text-xs font-medium text-themed/60 hover:text-themed transition-colors"
-                        aria-expanded={showAllAccounts}
-                      >
-                        {showAllAccounts ? (
-                          <>
-                            <ChevronUp className="w-3 h-3" />
-                            Show less
-                          </>
-                        ) : (
-                          <>
-                            <ChevronDown className="w-3 h-3" />
-                            Show {hiddenAccountCount} more
-                          </>
-                        )}
-                      </button>
+                    {visibleCampaign.map((source) =>
+                      renderSourceChip(source, {
+                        scrapingSourceIds,
+                        deletingSourceId,
+                      }),
+                    )}
+                    {renderShowMoreToggle(
+                      campaignSources.length,
+                      hiddenCampaignCount,
+                      showAllCampaign,
+                      () => setShowAllCampaign((v) => !v),
                     )}
                   </div>
                 </div>

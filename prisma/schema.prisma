@@ -1190,10 +1190,17 @@ model PublicCreatorVideo {
 
 // ─── Competitor Video Inspiration (per-campaign links to PublicCreator) ──────
 
+// Whether an InspirationSource row was manually added or auto-synced (#190).
+enum InspirationOrigin {
+  MANUAL
+  CAMPAIGN
+}
+
 model InspirationSource {
   id              String    @id @default(cuid())
   campaignId      String
   publicCreatorId String? // shared creator reference (nullable during migration)
+  origin          InspirationOrigin @default(CAMPAIGN)
   // Legacy fields kept temporarily for data migration
   platform        Platform?
   username        String?

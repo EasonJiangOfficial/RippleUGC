@@ -51,6 +51,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
   // Map to frontend-friendly shape
   const mapped = sources.map((s) => ({
     id: s.id,
+    origin: s.origin,
     platform: s.publicCreator!.platform,
     username: s.publicCreator!.username,
     lastScrapedAt: s.publicCreator!.lastScrapedAt,
@@ -175,6 +176,7 @@ export async function POST(req: NextRequest, { params }: Params) {
     data: {
       campaignId: id,
       publicCreatorId: creator.id,
+      origin: "MANUAL",
     },
     include: {
       publicCreator: {
@@ -186,6 +188,7 @@ export async function POST(req: NextRequest, { params }: Params) {
   // Map to frontend shape
   const mapped = {
     id: source.id,
+    origin: source.origin,
     platform: source.publicCreator!.platform,
     username: source.publicCreator!.username,
     lastScrapedAt: source.publicCreator!.lastScrapedAt,
