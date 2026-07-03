@@ -7,7 +7,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireCommunityLeader } from "@/lib/community/auth";
+import { requireOrgLeader } from "@/lib/community/auth";
 import { findOwnedCourse, nextModuleSortOrder } from "@/lib/community/courses";
 
 const schema = z.object({
@@ -17,7 +17,7 @@ const schema = z.object({
 });
 
 export async function POST(req: NextRequest) {
-  const { communityId, error } = await requireCommunityLeader();
+  const { orgId, error } = await requireOrgLeader();
   if (error) return error;
 
   const parsed = schema.safeParse(await req.json().catch(() => null));
@@ -28,7 +28,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  if (!(await findOwnedCourse(communityId!, parsed.data.courseId))) {
+  if (!(await findOwnedCourse(orgId!, parsed.data.courseId))) {
     return NextResponse.json({ error: "Course not found" }, { status: 404 });
   }
 

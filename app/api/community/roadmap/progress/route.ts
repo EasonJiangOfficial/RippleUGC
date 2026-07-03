@@ -6,12 +6,12 @@
  * Each member's step status is computed from THEIR join date.
  */
 import { NextResponse } from "next/server";
-import { requireCommunityLeader } from "@/lib/community/auth";
+import { requireOrgLeader } from "@/lib/community/auth";
 import { getLeaderRoadmapProgress } from "@/lib/community/roadmap";
 
 export async function GET() {
-  const { communityId, error } = await requireCommunityLeader();
+  const { orgId, error } = await requireOrgLeader();
   if (error) return error;
-  const progress = await getLeaderRoadmapProgress(communityId!);
+  const progress = await getLeaderRoadmapProgress(orgId!);
   return NextResponse.json({ progress });
 }

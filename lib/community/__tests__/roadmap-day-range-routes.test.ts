@@ -48,7 +48,7 @@ const { requireLeaderMock, findOwnedLessonMock, prismaMock } = vi.hoisted(
 );
 
 vi.mock("@/lib/community/auth", () => ({
-  requireCommunityLeader: requireLeaderMock,
+  requireOrgLeader: requireLeaderMock,
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 vi.mock("@/lib/community/courses", () => ({
@@ -80,7 +80,7 @@ function primeCreatePath() {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  requireLeaderMock.mockResolvedValue({ communityId: "comm-1", error: null });
+  requireLeaderMock.mockResolvedValue({ orgId: "comm-1", error: null });
 });
 
 // ───────────────────────────── POST ─────────────────────────────

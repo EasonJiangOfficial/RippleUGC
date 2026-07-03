@@ -30,7 +30,7 @@ vi.mock("@/lib/brand-auth", () => ({
 }));
 
 // ── Imports (after mocks) ──────────────────────────────────────────────────
-import { requireCommunityLeader } from "@/lib/community/auth";
+import { requireCommunityLeader, requireOrgLeader } from "@/lib/community/auth";
 
 function seedOrgSession(
   brandId = "comm-1",
@@ -163,5 +163,88 @@ describe("lib/community/auth — requireCommunityLeader", () => {
 
     expect(result.error).not.toBeNull();
     expect(result.error!.status).toBe(403);
+  });
+});
+
+describe("lib/community/auth — requireOrgLeader (shared Course/Roadmap guard)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("resolves the org WITHOUT an org-kind filter (brand-preferred, mirrors home workspace)", async () => {
+    seedOrgSession("org-1", "owner-1");
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      orgType: "BRAND",
+      brandName: "Acme",
+    });
+
+    const result = await requireOrgLeader();
+
+    // No orgKind argument — admits a brand OR a community org alike.
+    expect(mocks.requireOrgSession).toHaveBeenCalledWith();
+    expect(result.error).toBeNull();
+    expect(result).toMatchObject({
+      userId: "owner-1",
+      orgId: "org-1",
+      orgName: "Acme",
+      orgType: "BRAND",
+      teamRole: "OWNER",
+    });
+  });
+
+  it("ADMITS a standard BRAND org (does NOT require orgType === COMMUNITY)", async () => {
+    seedOrgSession("brand-1", "brand-1");
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      orgType: "BRAND",
+      brandName: "Acme",
+    });
+
+    const result = await requireOrgLeader();
+
+    expect(result.error).toBeNull();
+    expect(result.orgId).toBe("brand-1");
+    expect(result.orgType).toBe("BRAND");
+  });
+
+  it("ADMITS a COMMUNITY org too (shared surface)", async () => {
+    seedOrgSession("comm-1", "comm-1");
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      orgType: "COMMUNITY",
+      brandName: "Creator Catalyst",
+    });
+
+    const result = await requireOrgLeader();
+
+    expect(result.error).toBeNull();
+    expect(result.orgId).toBe("comm-1");
+    expect(result.orgType).toBe("COMMUNITY");
+  });
+
+  it("propagates the 401/403 from requireOrgSession (no DB lookup)", async () => {
+    mocks.requireOrgSession.mockResolvedValue({
+      userId: null,
+      brandId: null,
+      teamRole: null,
+      error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
+    });
+
+    const result = await requireOrgLeader();
+
+    expect(result.orgId).toBeNull();
+    expect(result.error).not.toBeNull();
+    expect(result.error!.status).toBe(401);
+    expect(mocks.prisma.user.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("defaults orgType to BRAND when the org row is missing (never rejects on sub-type)", async () => {
+    seedOrgSession("org-x", "org-x");
+    mocks.prisma.user.findUnique.mockResolvedValue(null);
+
+    const result = await requireOrgLeader();
+
+    expect(result.error).toBeNull();
+    expect(result.orgId).toBe("org-x");
+    expect(result.orgType).toBe("BRAND");
+    expect(result.orgName).toBeNull();
   });
 });

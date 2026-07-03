@@ -5,12 +5,12 @@
  * is behind). Leader-only. Returns { overview: null } when no PUBLISHED roadmap.
  */
 import { NextResponse } from "next/server";
-import { requireCommunityLeader } from "@/lib/community/auth";
+import { requireOrgLeader } from "@/lib/community/auth";
 import { getCommunityRoadmapOverview } from "@/lib/community/roadmap";
 
 export async function GET() {
-  const { communityId, error } = await requireCommunityLeader();
+  const { orgId, error } = await requireOrgLeader();
   if (error) return error;
-  const overview = await getCommunityRoadmapOverview(communityId!);
+  const overview = await getCommunityRoadmapOverview(orgId!);
   return NextResponse.json({ overview });
 }

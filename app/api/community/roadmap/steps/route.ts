@@ -9,7 +9,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireCommunityLeader } from "@/lib/community/auth";
+import { requireOrgLeader } from "@/lib/community/auth";
 import { findOwnedLesson } from "@/lib/community/courses";
 import {
   canonicalStartOffset,
@@ -44,7 +44,7 @@ const schema = z
   );
 
 export async function POST(req: NextRequest) {
-  const { communityId, error } = await requireCommunityLeader();
+  const { orgId, error } = await requireOrgLeader();
   if (error) return error;
 
   const parsed = schema.safeParse(await req.json().catch(() => null));
@@ -67,12 +67,12 @@ export async function POST(req: NextRequest) {
 
   // A LESSON step's lesson must belong to this community; a TODO never links one.
   if (kind === "LESSON") {
-    if (!(await findOwnedLesson(communityId!, lessonId!))) {
+    if (!(await findOwnedLesson(orgId!, lessonId!))) {
       return NextResponse.json({ error: "Lesson not found" }, { status: 404 });
     }
   }
 
-  const roadmap = await getOrCreateRoadmap(communityId!);
+  const roadmap = await getOrCreateRoadmap(orgId!);
   const step = await prisma.roadmapStep.create({
     data: {
       roadmapId: roadmap.id,

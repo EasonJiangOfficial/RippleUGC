@@ -9,7 +9,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { randomUUID } from "crypto";
-import { requireCommunityLeader } from "@/lib/community/auth";
+import { requireOrgLeader } from "@/lib/community/auth";
 import { findOwnedLesson } from "@/lib/community/courses";
 import { createSignedUploadUrl } from "@/lib/storage";
 
@@ -32,11 +32,11 @@ export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { communityId, error } = await requireCommunityLeader();
+  const { orgId, error } = await requireOrgLeader();
   if (error) return error;
   const { id } = await params;
 
-  if (!(await findOwnedLesson(communityId!, id))) {
+  if (!(await findOwnedLesson(orgId!, id))) {
     return NextResponse.json({ error: "Lesson not found" }, { status: 404 });
   }
 
@@ -52,7 +52,7 @@ export async function POST(
   const ext = parsed.data.ext ?? (isPdf ? "pdf" : parsed.data.contentType.split("/")[1] ?? "mp4");
   // Namespaced by community + lesson; a fresh uuid per upload so re-uploads
   // never collide and the old object can be cleaned up on PATCH.
-  const path = `community-courses/${communityId}/${id}/${randomUUID()}.${ext}`;
+  const path = `community-courses/${orgId}/${id}/${randomUUID()}.${ext}`;
   const uploadUrl = await createSignedUploadUrl(path, parsed.data.contentType);
 
   // `path` is the generic name; `videoPath` kept for backward compatibility with

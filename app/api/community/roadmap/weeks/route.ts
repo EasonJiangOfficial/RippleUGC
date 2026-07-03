@@ -7,7 +7,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { requireCommunityLeader } from "@/lib/community/auth";
+import { requireOrgLeader } from "@/lib/community/auth";
 import { setRoadmapWeekTitle } from "@/lib/community/roadmap";
 
 const schema = z.object({
@@ -16,7 +16,7 @@ const schema = z.object({
 });
 
 export async function PUT(req: NextRequest) {
-  const { communityId, error } = await requireCommunityLeader();
+  const { orgId, error } = await requireOrgLeader();
   if (error) return error;
 
   const parsed = schema.safeParse(await req.json().catch(() => null));
@@ -27,6 +27,6 @@ export async function PUT(req: NextRequest) {
     );
   }
 
-  await setRoadmapWeekTitle(communityId!, parsed.data.weekNumber, parsed.data.title);
+  await setRoadmapWeekTitle(orgId!, parsed.data.weekNumber, parsed.data.title);
   return NextResponse.json({ ok: true });
 }

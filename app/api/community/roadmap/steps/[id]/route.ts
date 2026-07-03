@@ -8,7 +8,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireCommunityLeader } from "@/lib/community/auth";
+import { requireOrgLeader } from "@/lib/community/auth";
 import { canonicalStartOffset, findOwnedStep } from "@/lib/community/roadmap";
 
 const patchSchema = z
@@ -30,14 +30,14 @@ export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { communityId, error } = await requireCommunityLeader();
+  const { orgId, error } = await requireOrgLeader();
   if (error) return error;
   const { id } = await params;
 
   // Ownership + current window in ONE read — needed to validate a partial range
   // edit (start-only or end-only) against the stored counterpart.
   const current = await prisma.roadmapStep.findFirst({
-    where: { id, roadmap: { brandId: communityId! } },
+    where: { id, roadmap: { brandId: orgId! } },
     select: { id: true, dueDayOffset: true, startDayOffset: true },
   });
   if (!current) {
@@ -99,11 +99,11 @@ export async function DELETE(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { communityId, error } = await requireCommunityLeader();
+  const { orgId, error } = await requireOrgLeader();
   if (error) return error;
   const { id } = await params;
 
-  if (!(await findOwnedStep(communityId!, id))) {
+  if (!(await findOwnedStep(orgId!, id))) {
     return NextResponse.json({ error: "Step not found" }, { status: 404 });
   }
 

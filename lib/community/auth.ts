@@ -91,3 +91,77 @@ export async function requireCommunityLeader(): Promise<CommunityLeaderResult> {
     error: null,
   };
 }
+
+/* -------------------------------------------------------------------------- */
+/* Org-leader guard (Courses + Roadmap — shared by COMMUNITY and BRAND orgs)   */
+/* -------------------------------------------------------------------------- */
+
+export interface OrgLeaderSuccess {
+  userId: string;
+  /** The acting org id (the `brandId` FK the Course/Roadmap models are keyed by). */
+  orgId: string;
+  orgName: string | null;
+  /** DB-authoritative org sub-type ("BRAND" | "COMMUNITY"). */
+  orgType: string;
+  teamRole: TeamRole;
+  error: null;
+}
+
+export interface OrgLeaderError {
+  userId: null;
+  orgId: null;
+  orgName: null;
+  orgType: null;
+  teamRole: null;
+  error: NextResponse;
+}
+
+export type OrgLeaderResult = OrgLeaderSuccess | OrgLeaderError;
+
+function orgLeaderError(error: NextResponse): OrgLeaderError {
+  return {
+    userId: null,
+    orgId: null,
+    orgName: null,
+    orgType: null,
+    teamRole: null,
+    error,
+  };
+}
+
+/**
+ * Resolve the acting org-leader for the SHARED Course + Roadmap surfaces, which
+ * are available to BOTH community and brand orgs.
+ *
+ * Unlike {@link requireCommunityLeader}, this does NOT hard-require
+ * `orgType === "COMMUNITY"` — it admits a COMMUNITY org OR a standard BRAND org
+ * alike. The org id is resolved SERVER-SIDE via `requireOrgSession()` (owners
+ * are their own org; team managers resolve their membership, brand-preferred —
+ * mirroring the app-wide home-workspace rule in lib/team/workspace.ts), so a
+ * leader can only ever act on an org they genuinely belong to — a client can
+ * never supply the org id. The org sub-type is re-read from the DB (the token
+ * may be stale) and returned for callers that need it, but never used to reject.
+ *
+ * Course/Roadmap rows are keyed by `brandId` (the org), so scoping every read
+ * and write to the returned `orgId` keeps each org isolated to its own content.
+ */
+export async function requireOrgLeader(): Promise<OrgLeaderResult> {
+  const org = await requireOrgSession();
+  if (org.error) {
+    return orgLeaderError(org.error);
+  }
+
+  const row = await prisma.user.findUnique({
+    where: { id: org.brandId },
+    select: { orgType: true, brandName: true },
+  });
+
+  return {
+    userId: org.userId,
+    orgId: org.brandId,
+    orgName: row?.brandName ?? null,
+    orgType: row?.orgType ?? "BRAND",
+    teamRole: org.teamRole,
+    error: null,
+  };
+}

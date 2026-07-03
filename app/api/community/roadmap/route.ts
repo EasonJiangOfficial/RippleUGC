@@ -7,13 +7,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireCommunityLeader } from "@/lib/community/auth";
+import { requireOrgLeader } from "@/lib/community/auth";
 import { getRoadmapForLeader, getOrCreateRoadmap } from "@/lib/community/roadmap";
 
 export async function GET() {
-  const { communityId, error } = await requireCommunityLeader();
+  const { orgId, error } = await requireOrgLeader();
   if (error) return error;
-  const { roadmap, steps } = await getRoadmapForLeader(communityId!);
+  const { roadmap, steps } = await getRoadmapForLeader(orgId!);
   return NextResponse.json({ roadmap, steps });
 }
 
@@ -25,7 +25,7 @@ const putSchema = z
   .refine((d) => Object.keys(d).length > 0, { message: "No fields to update" });
 
 export async function PUT(req: NextRequest) {
-  const { communityId, error } = await requireCommunityLeader();
+  const { orgId, error } = await requireOrgLeader();
   if (error) return error;
 
   const parsed = putSchema.safeParse(await req.json().catch(() => null));
@@ -37,7 +37,7 @@ export async function PUT(req: NextRequest) {
   }
 
   // Ensure the (single, brandId-unique) roadmap exists, then update it.
-  await getOrCreateRoadmap(communityId!);
+  await getOrCreateRoadmap(orgId!);
 
   // Stamp publishedAt ATOMICALLY on the false→true transition only. The
   // `published: false` guard means a no-op re-save while already published can't
@@ -46,13 +46,13 @@ export async function PUT(req: NextRequest) {
   // manager sweep uses publishedAt as the retro-spam cutoff.
   if (parsed.data.published === true) {
     await prisma.roadmap.updateMany({
-      where: { brandId: communityId!, published: false },
+      where: { brandId: orgId!, published: false },
       data: { publishedAt: new Date() },
     });
   }
 
   const roadmap = await prisma.roadmap.update({
-    where: { brandId: communityId! },
+    where: { brandId: orgId! },
     data: parsed.data,
   });
   return NextResponse.json({ roadmap });
