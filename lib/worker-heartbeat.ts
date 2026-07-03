@@ -115,6 +115,28 @@ export async function writeWorkerStarted(): Promise<void> {
   await redis.expire(HEARTBEAT_KEY, HEARTBEAT_TTL_SECONDS);
 }
 
+/**
+ * Read a single service's heartbeat, or `null` if it has never written one /
+ * the stored value is corrupt. Cheaper than `readAllHeartbeats` (one `HGET`
+ * vs `HGETALL`) for callers that only need one service — e.g. the
+ * auto-refresh-views cron checking whether today's run already completed so it
+ * can catch up a missed target-hour tick. A genuine Redis connection error
+ * propagates to the caller (which decides how to degrade).
+ */
+export async function readHeartbeat(
+  service: ServiceName,
+): Promise<ServiceHeartbeat | null> {
+  const redis = getRedis();
+  const value = await redis.hget(HEARTBEAT_KEY, service);
+  if (!value) return null;
+  try {
+    return JSON.parse(value) as ServiceHeartbeat;
+  } catch {
+    // Corrupted entry — treat as "no heartbeat".
+    return null;
+  }
+}
+
 /** Read all heartbeats (called by the admin API). */
 export async function readAllHeartbeats(): Promise<AllHeartbeats> {
   const redis = getRedis();
