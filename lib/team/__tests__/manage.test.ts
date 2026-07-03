@@ -168,6 +168,32 @@ describe("changeTeamRole", () => {
     expect(mocks.prisma.brandTeamMember.findFirst).not.toHaveBeenCalled();
     expect(mocks.prisma.brandTeamMember.update).toHaveBeenCalledTimes(1);
   });
+
+  it.each(["EDITOR", "VA"] as const)(
+    "assigns %s as a PLAIN staff update — never runs the OWNER-demote lookup",
+    async (role) => {
+      mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
+        brandId: ORG_ID,
+      });
+      mocks.prisma.brandTeamMember.update.mockResolvedValue({
+        id: "m-2",
+        userId: "u-2",
+        role,
+        user: { name: "Staff", email: "s@example.com", image: null },
+      });
+
+      const result = await changeTeamRole(ORG_ID, "m-2", role);
+
+      expect(result.status).toBe("updated");
+      if (result.status === "updated") expect(result.member.role).toBe(role);
+      // Only the OWNER branch queries the current owner — EDITOR/VA must not.
+      expect(mocks.prisma.brandTeamMember.findFirst).not.toHaveBeenCalled();
+      expect(mocks.prisma.brandTeamMember.update).toHaveBeenCalledTimes(1);
+      expect(mocks.prisma.brandTeamMember.update).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: "m-2" }, data: { role } }),
+      );
+    },
+  );
 });
 
 describe("setTeamMemberAlertEmailPref", () => {
