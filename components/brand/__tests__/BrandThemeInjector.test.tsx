@@ -5,6 +5,9 @@
  *
  * Pins the brand-login theming contract across the lib/brand-theme refactor:
  *  - BRAND sessions fetch /api/brand/settings and inject the brand CSS,
+ *  - a team-member MANAGER (session role CREATOR + a matching membership) of
+ *    the managed org is themed too — the endpoint resolves their org,
+ *  - the "community" workspace hits /api/community/settings instead,
  *  - non-BRAND (creator) sessions inject NOTHING and never call the API,
  *  - `brand-colors-updated` events re-fetch so settings saves apply live,
  *  - unmount removes the injected style,
@@ -33,6 +36,23 @@ const styleEl = () => document.querySelector("style[data-brand-theme]");
 function sessionWithRole(role: string | undefined) {
   mockUseSession.mockReturnValue({
     data: { user: { id: "u1", role } },
+    status: "authenticated",
+  });
+}
+
+/**
+ * A creator-role session that ALSO manages an org via a team membership of the
+ * given org kind — the manager path the session role==="BRAND" gate missed.
+ */
+function sessionWithManagedOrg(orgType: "BRAND" | "COMMUNITY") {
+  mockUseSession.mockReturnValue({
+    data: {
+      user: {
+        id: "u1",
+        role: "CREATOR",
+        teamMemberships: [{ orgType }],
+      },
+    },
     status: "authenticated",
   });
 }
@@ -89,7 +109,7 @@ describe("BrandThemeInjector", () => {
     sessionWithRole("BRAND");
     const f = mockSettingsFetch({ primary: "#ff0066", background: "#101820" });
 
-    render(<BrandThemeInjector />);
+    render(<BrandThemeInjector workspace="brand" />);
 
     await waitFor(() => expect(styleEl()).toBeTruthy());
     expect(f).toHaveBeenCalledWith("/api/brand/settings");
@@ -101,9 +121,48 @@ describe("BrandThemeInjector", () => {
     sessionWithRole("CREATOR");
     const f = mockSettingsFetch({ primary: "#ff0066" });
 
-    const { container } = render(<BrandThemeInjector />);
+    const { container } = render(<BrandThemeInjector workspace="brand" />);
 
     // Effect flush: give any (wrong) fetch a chance to fire.
+    await new Promise((r) => setTimeout(r, 0));
+    expect(f).not.toHaveBeenCalled();
+    expect(styleEl()).toBeNull();
+    expect(container.innerHTML).toBe("");
+  });
+
+  it("themes a team-member MANAGER of a brand (session role CREATOR)", async () => {
+    // The bug: a creator who MANAGES an org was left unthemed because the gate
+    // keyed off session role === "BRAND". The membership must admit them; the
+    // endpoint resolves their managed org server-side.
+    sessionWithManagedOrg("BRAND");
+    const f = mockSettingsFetch({ primary: "#ff0066" });
+
+    render(<BrandThemeInjector workspace="brand" />);
+
+    await waitFor(() => expect(styleEl()).toBeTruthy());
+    expect(f).toHaveBeenCalledWith("/api/brand/settings");
+    expect(styleEl()!.textContent).toContain("--color-primary: #ff0066");
+  });
+
+  it("themes the community workspace from /api/community/settings", async () => {
+    sessionWithManagedOrg("COMMUNITY");
+    const f = mockSettingsFetch({ primary: "#00cc88" });
+
+    render(<BrandThemeInjector workspace="community" />);
+
+    await waitFor(() => expect(styleEl()).toBeTruthy());
+    expect(f).toHaveBeenCalledWith("/api/community/settings");
+    expect(styleEl()!.textContent).toContain("--color-primary: #00cc88");
+  });
+
+  it("does NOT theme a brand-only manager on the community workspace", async () => {
+    // Membership kind must match the workspace — a brand manager viewing a
+    // community page (mismatched mount) gets nothing, never a cross-org theme.
+    sessionWithManagedOrg("BRAND");
+    const f = mockSettingsFetch({ primary: "#ff0066" });
+
+    const { container } = render(<BrandThemeInjector workspace="community" />);
+
     await new Promise((r) => setTimeout(r, 0));
     expect(f).not.toHaveBeenCalled();
     expect(styleEl()).toBeNull();
@@ -114,7 +173,7 @@ describe("BrandThemeInjector", () => {
     sessionWithRole("BRAND");
     const f = mockSettingsFetch(null);
 
-    render(<BrandThemeInjector />);
+    render(<BrandThemeInjector workspace="brand" />);
 
     await waitFor(() => expect(f).toHaveBeenCalled());
     await new Promise((r) => setTimeout(r, 0));
@@ -133,7 +192,7 @@ describe("BrandThemeInjector", () => {
     } as Response);
     vi.stubGlobal("fetch", f);
 
-    render(<BrandThemeInjector />);
+    render(<BrandThemeInjector workspace="brand" />);
     await waitFor(() =>
       expect(styleEl()?.textContent).toContain("--color-primary: #ff0066"),
     );
@@ -149,7 +208,7 @@ describe("BrandThemeInjector", () => {
     sessionWithRole("BRAND");
     mockSettingsFetch({ primary: "#ff0066" });
 
-    const { unmount } = render(<BrandThemeInjector />);
+    const { unmount } = render(<BrandThemeInjector workspace="brand" />);
     await waitFor(() => expect(styleEl()).toBeTruthy());
 
     unmount();
@@ -167,7 +226,7 @@ describe("BrandThemeInjector", () => {
         background: "#101820",
       });
 
-      render(<BrandThemeInjector />);
+      render(<BrandThemeInjector workspace="brand" />);
 
       await waitFor(() => expect(styleEl()).toBeTruthy());
       // Same guarded endpoint a real org login uses; the server resolves the
@@ -182,7 +241,7 @@ describe("BrandThemeInjector", () => {
       actingAsTarget("CREATOR");
       const f = mockSettingsFetch({ primary: "#ff0066" });
 
-      const { container } = render(<BrandThemeInjector />);
+      const { container } = render(<BrandThemeInjector workspace="brand" />);
 
       await new Promise((r) => setTimeout(r, 0));
       expect(f).not.toHaveBeenCalled();
@@ -199,7 +258,7 @@ describe("BrandThemeInjector", () => {
       });
       const f = mockSettingsFetch({ primary: "#ff0066" });
 
-      render(<BrandThemeInjector />);
+      render(<BrandThemeInjector workspace="brand" />);
 
       await new Promise((r) => setTimeout(r, 0));
       expect(f).not.toHaveBeenCalled();
@@ -211,13 +270,13 @@ describe("BrandThemeInjector", () => {
       actingAsTarget("BRAND");
       mockSettingsFetch({ primary: "#ff0066", background: "#101820" });
 
-      const { rerender } = render(<BrandThemeInjector />);
+      const { rerender } = render(<BrandThemeInjector workspace="brand" />);
       await waitFor(() => expect(styleEl()).toBeTruthy());
 
       // The exit route stamps the audit row; the status hook re-resolves to
       // "not impersonating" — the injected style must disappear immediately.
       noActAs();
-      rerender(<BrandThemeInjector />);
+      rerender(<BrandThemeInjector workspace="brand" />);
       expect(styleEl()).toBeNull();
     });
 
@@ -232,7 +291,7 @@ describe("BrandThemeInjector", () => {
       });
       mockSettingsFetch({ primary: "#00cc88" });
 
-      render(<BrandThemeInjector />);
+      render(<BrandThemeInjector workspace="brand" />);
 
       await waitFor(() =>
         expect(styleEl()?.textContent).toContain("--color-primary: #00cc88"),

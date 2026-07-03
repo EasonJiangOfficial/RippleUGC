@@ -197,9 +197,31 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
     image: impersonatedImage,
   } = useImpersonationStatus();
 
-  // Fetch brand logo (only for brand users) — re-fetches on "brand-logo-updated"
+  // Managed-org logo: show the org's custom logo (fallback: the Ripple logo)
+  // on the /brand + /community sections for anyone who may MANAGE that org
+  // here — the role-BRAND owner OR a TEAM-MEMBER MANAGER (session role
+  // CREATOR) carrying a matching membership. Path-scoped so a hybrid
+  // creator+coach keeps the Ripple logo on their own creator pages. Never
+  // while impersonating (that path is the creator's own app). The
+  // /api/brand/settings + /api/brand/logo reads resolve the managed org
+  // SERVER-SIDE (requireBrandSession maps a team member to their org row), so
+  // no client-supplied org id is trusted.
+  const onBrandSection = pathname.startsWith("/brand");
+  const onCommunitySection = pathname.startsWith("/community");
+  const canShowOrgLogo =
+    !impersonating &&
+    (isBrand ||
+      (onBrandSection && hasBrandMembership(teamMemberships)) ||
+      (onCommunitySection && hasCommunityMembership(teamMemberships)));
+
+  // Fetch brand logo — re-fetches on "brand-logo-updated" and whenever the
+  // managed-org eligibility changes (e.g. a hybrid coach crossing into an org
+  // section).
   useEffect(() => {
-    if (!isBrand) return;
+    if (!canShowOrgLogo) {
+      setBrandLogoUrl(null);
+      return;
+    }
 
     const loadLogo = () => {
       fetch("/api/brand/settings")
@@ -219,7 +241,7 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
     const handler = () => loadLogo();
     window.addEventListener("brand-logo-updated", handler);
     return () => window.removeEventListener("brand-logo-updated", handler);
-  }, [isBrand]);
+  }, [canShowOrgLogo]);
   // Pro-only nav links. Free creators get them filtered out — the pages
   // also enforce server-side so a direct URL hit redirects to /billing.
   // MUST mirror lib/plan.ts `isPro` (PRO | MAX | ADMIN; trial counts): this
@@ -411,7 +433,7 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
     <>
       <div className="flex h-16 shrink-0 items-center gap-2 px-5">
         <Link href={impersonating ? "/dashboard" : coachOnlyNav ? coachOnlyNav[0].href : isCommunity ? "/community/dashboard" : isBrand ? "/brand/dashboard" : "/dashboard"} className="flex items-center min-w-0 flex-1">
-          {isBrand && brandLogoUrl && !impersonating ? (
+          {canShowOrgLogo && brandLogoUrl ? (
             <>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
