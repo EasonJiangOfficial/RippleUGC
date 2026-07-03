@@ -67,6 +67,13 @@ interface Campaign {
   id: string;
   name: string;
   color: string | null;
+  /**
+   * The campaign's OWN logo (Campaign.logo, set in the admin editor), resolved
+   * server-side by GET /api/campaigns to a renderable URL. Shown as a
+   * rounded-square brand mark on the card in place of the color dot. Null /
+   * undefined → the card falls back to the color dot.
+   */
+  logoUrl?: string | null;
   description: string | null;
   createdAt: string;
   brandId: string | null;
@@ -225,10 +232,26 @@ function CampaignCard({
               <p className="text-sm text-themed-dim mt-1 line-clamp-2">{campaign.description}</p>
             )}
           </div>
-          <div
-            className="w-3 h-3 rounded-full shrink-0 mt-1.5"
-            style={{ backgroundColor: campaign.color ?? "#2563eb" }}
-          />
+          {/* Logo block (falls back to the color dot). The campaign's own logo
+              is the admin-set brand mark; when absent we keep the color dot so
+              the card is never mark-less. */}
+          {campaign.logoUrl ? (
+            <img
+              src={campaign.logoUrl}
+              alt={`${campaign.name} logo`}
+              className="w-10 h-10 rounded-lg shrink-0 object-contain shadow-sm ring-1 ring-black/5 dark:ring-white/10"
+              onError={(e) => {
+                // Signed URL expired / storage hiccup — hide the broken image
+                // gracefully rather than showing a torn-image glyph.
+                (e.currentTarget as HTMLImageElement).style.display = "none";
+              }}
+            />
+          ) : (
+            <div
+              className="w-3 h-3 rounded-full shrink-0 mt-1.5"
+              style={{ backgroundColor: campaign.color ?? "#2563eb" }}
+            />
+          )}
         </div>
 
         <div className="flex-1 space-y-3">

@@ -10,6 +10,7 @@ import { prisma } from "@/lib/prisma";
 import { canCreateCampaign, incrementCampaignUsage } from "@/lib/plan";
 import { requireNonEmptyString } from "@/lib/guards";
 import { toNumOrNull } from "@/lib/money";
+import { resolveDisplayImage } from "@/lib/resolve-image";
 
 const createSchema = z.object({
   name: z.string().min(1).max(80),
@@ -81,9 +82,23 @@ export async function GET(req: NextRequest) {
 
   // paymentPerVideo is a Decimal money column — a raw Decimal JSON-stringifies
   // to a quoted string and breaks clients that expect a number (audit P1-8).
-  return NextResponse.json(
-    campaigns.map((c) => ({ ...c, paymentPerVideo: toNumOrNull(c.paymentPerVideo) })),
+  //
+  // logoUrl: the campaign's OWN logo (Campaign.logo — a Supabase storage path
+  // set in the admin campaigns editor, propagated to replicas) resolved to a
+  // renderable URL so the creator-facing card can show the brand mark instead
+  // of the color dot. The admin GET is admin-only, so the card can't fetch the
+  // logo itself — we sign it here. Signing is scoped to the acting user's OWN
+  // campaigns (the findMany above is `where: { userId }`), so no cross-tenant
+  // signed URL ever leaks. Null-safe: no logo / signing failure → null and the
+  // card falls back to the color dot. Signed in parallel to keep the list fast.
+  const serialized = await Promise.all(
+    campaigns.map(async (c) => ({
+      ...c,
+      paymentPerVideo: toNumOrNull(c.paymentPerVideo),
+      logoUrl: await resolveDisplayImage(c.logo),
+    })),
   );
+  return NextResponse.json(serialized);
 }
 
 export async function POST(req: NextRequest) {

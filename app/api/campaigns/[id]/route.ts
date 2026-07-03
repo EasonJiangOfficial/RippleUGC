@@ -149,6 +149,13 @@ export async function GET(_req: NextRequest, { params }: Params) {
     };
   });
 
+  // The campaign's OWN logo (Campaign.logo — a Supabase storage path set in the
+  // admin campaigns editor and propagated to replicas). This is the most
+  // specific brand mark for the campaign, so the creator-facing header prefers
+  // it over the sponsoring brand's generic logo. Resolved to a renderable URL
+  // (signed storage URL or passthrough https); null-safe. Scoped to the acting
+  // user's own campaign (the findFirst above), so no cross-tenant URL leaks.
+  const campaignLogoUrl = await resolveDisplayImage(campaign.logo);
   // Compute cookie status fields for connected accounts. paymentPerVideo is a
   // Decimal money column — serialize to a plain number (audit P1-8).
   // Sponsoring brand's logo → renderable URL (signed storage URL or passthrough
@@ -182,6 +189,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
   }
   const enrichedCampaign = {
     ...campaign,
+    campaignLogoUrl,
     brandLogoUrl,
     brandLogoName,
     paymentPerVideo: toNumOrNull(campaign.paymentPerVideo),

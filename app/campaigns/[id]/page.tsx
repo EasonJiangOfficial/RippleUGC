@@ -134,6 +134,13 @@ interface Campaign {
     brandColors?: unknown;
   } | null;
   /**
+   * The campaign's OWN uploaded logo (Campaign.logo, set in the admin campaigns
+   * editor), resolved server-side to a renderable URL. Preferred over
+   * brandLogoUrl in the header so the admin-set campaign brand mark shows.
+   * Null when none set / signing failed.
+   */
+  campaignLogoUrl?: string | null;
+  /**
    * Sponsoring brand's uploaded logo, resolved server-side to a renderable URL
    * (signed storage URL or passthrough https). Shown beside the brand's
    * campaign in the creator-facing header. Null when no brand/logo.
@@ -1550,6 +1557,10 @@ export default function CampaignDetailPage() {
   // Owning-org name for the logo alt text and the generated-monogram fallback.
   const headerOrgName =
     campaign.brandLogoName ?? campaign.brand?.brandName ?? campaign.name ?? "";
+  // Prefer the campaign's OWN admin-set logo (Campaign.logo) over the sponsoring
+  // brand's generic logo; fall back to the generated monogram when neither
+  // resolves — so the header is never logo-less.
+  const headerLogoUrl = campaign.campaignLogoUrl ?? campaign.brandLogoUrl ?? null;
   // 1–2 letter initials for the generated monogram shown when no logo resolves.
   const headerMonogram =
     headerOrgName
@@ -1584,9 +1595,9 @@ export default function CampaignDetailPage() {
                   server-side via the master's owning org). When no logo
                   resolves, show a GENERATED monogram on the accent color so the
                   header is never logo-less. */}
-              {campaign.brandLogoUrl ? (
+              {headerLogoUrl ? (
                 <img
-                  src={campaign.brandLogoUrl}
+                  src={headerLogoUrl}
                   alt={`${headerOrgName || "Brand"} logo`}
                   className="h-11 w-11 shrink-0 rounded-xl object-contain shadow-sm ring-1 ring-black/5 dark:ring-white/10"
                   onError={(e) => {
