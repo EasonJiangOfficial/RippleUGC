@@ -70,8 +70,14 @@ export interface InviteTeamMemberParams {
   email: string;
   /** Optional display name; falls back to the email local-part. */
   name?: string;
-  /** Membership role for the new member. Invites only mint MANAGER today. */
-  role?: "MANAGER";
+  /**
+   * Membership role for the new member. MANAGER = a delegated org manager; VA
+   * = a virtual-assistant staff seat confined to the /va workspace (managed
+   * creators via VaAssignment); EDITOR = a video-editor staff seat confined to
+   * the /editor workspace (assigned students via EditorAssignment). All are
+   * provisioned as coaching accounts.
+   */
+  role?: "MANAGER" | "VA" | "EDITOR";
 }
 
 /** Public, password-free summary of the resulting membership row. */

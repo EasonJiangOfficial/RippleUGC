@@ -83,7 +83,7 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
   // only a loading spinner before being redirected to /login (the deployed
   // portfolio's "Keep this site live" button visitor is almost never
   // logged into Ripple).
-  const { isPublicPage, isOnboarding, isPortfolioMaker, isPortfolioRelay, isMarketplace } =
+  const { isPublicPage, isOnboarding, isPortfolioMaker, isPortfolioRelay, isMarketplace, isVaWorkspace, isEditor } =
     classifyRoute(pathname);
 
   useEffect(() => {
@@ -168,7 +168,7 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
   // /portfolio/[id]/keep relay stays shell-less for EVERY visitor — see
   // lib/route-classification.ts for the full rule set.
   const isShellLessPage = isShellLessRoute(
-    { isPublicPage, isOnboarding, isPortfolioMaker, isPortfolioRelay, isMarketplace },
+    { isPublicPage, isOnboarding, isPortfolioMaker, isPortfolioRelay, isMarketplace, isVaWorkspace, isEditor },
     status,
   );
 

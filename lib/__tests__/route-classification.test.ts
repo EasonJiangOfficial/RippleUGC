@@ -171,6 +171,23 @@ describe("isShellLessRoute — sidebar visibility", () => {
     }
   });
 
+  describe("/va (VA workspace) is auth-required but always shell-less", () => {
+    for (const pathname of ["/va", "/va/creators"]) {
+      const route = classifyRoute(pathname);
+      // Auth-required: NOT a public page (unauthenticated visitors get
+      // bounced to /login by the layout + middleware).
+      it(`${pathname} is not public`, () => {
+        expect(route.isPublicPage).toBe(false);
+        expect(route.isVaWorkspace).toBe(true);
+      });
+      for (const status of statuses) {
+        it(`${pathname} status=${status} → shell-less`, () => {
+          expect(isShellLessRoute(route, status)).toBe(true);
+        });
+      }
+    }
+  });
+
   describe("marketing root behaves like a public page", () => {
     const route = classifyRoute("/");
     for (const status of statuses) {

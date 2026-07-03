@@ -1,0 +1,290 @@
+"use client";
+
+/**
+ * Leader-facing editor management: invite video-editor staff and assign org
+ * students to them. Mirrors components/va/VaManager.tsx.
+ *
+ * Shared by the brand (/brand/team/editors) and community
+ * (/community/team/editors) leader pages — only the invite endpoint differs
+ * (editor invites route through the org's own team-invite API, which
+ * auto-provisions the coaching account). The editor↔student assignment API
+ * (/api/brand/team/editor-assignments) is org-scoped server-side via
+ * requireBrandOwner and serves BOTH org kinds.
+ *
+ * Unlike VAs (one creator → one VA, capped at 3), the editor↔student
+ * relationship is MANY↔MANY: a student may have several editors and an editor
+ * several students. There is no cap.
+ *
+ * MONEY-FREE: shows only names/emails — never pay/payout.
+ */
+import { useCallback, useEffect, useState } from "react";
+import { Plus, X, UserPlus } from "lucide-react";
+import { GlassCard } from "@/components/ui/GlassCard";
+import { Spinner } from "@/components/ui/Spinner";
+
+interface Person {
+  userId: string;
+  name: string | null;
+  email: string;
+}
+
+interface Assignment {
+  editorUserId: string;
+  creatorUserId: string;
+}
+
+interface EditorData {
+  editors: Person[];
+  students: Person[];
+  assignments: Assignment[];
+}
+
+const ASSIGN_ENDPOINT = "/api/brand/team/editor-assignments";
+
+export function EditorManager({ inviteEndpoint }: { inviteEndpoint: string }) {
+  const [data, setData] = useState<EditorData | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteName, setInviteName] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch(ASSIGN_ENDPOINT);
+      if (!res.ok) throw new Error(`Failed to load (${res.status})`);
+      setData(await res.json());
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Something went wrong");
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const inviteEditor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inviteEmail.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(inviteEndpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: inviteEmail.trim(),
+          name: inviteName.trim() || undefined,
+          role: "EDITOR",
+        }),
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(payload.error ?? "Could not invite editor");
+      setInviteEmail("");
+      setInviteName("");
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not invite editor");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const assign = async (editorUserId: string, creatorUserId: string) => {
+    if (!creatorUserId) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(ASSIGN_ENDPOINT, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ editorUserId, creatorUserId }),
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(payload.error ?? "Could not assign");
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not assign");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const unassign = async (editorUserId: string, creatorUserId: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(ASSIGN_ENDPOINT, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ editorUserId, creatorUserId }),
+      });
+      if (!res.ok) {
+        const payload = await res.json().catch(() => ({}));
+        throw new Error(payload.error ?? "Could not unassign");
+      }
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not unassign");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (data === null && !error) {
+    return (
+      <div className="flex min-h-[30vh] items-center justify-center">
+        <Spinner />
+      </div>
+    );
+  }
+
+  const studentById = new Map((data?.students ?? []).map((c) => [c.userId, c]));
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold text-themed">Video editors</h1>
+        <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
+          Invite an editor and assign the students whose editing videos they
+          work on. An editor only ever sees their assigned students&apos; videos
+          in the editing phase — never money.
+        </p>
+      </div>
+
+      {error && (
+        <div className="rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/5 px-4 py-2 text-sm text-[var(--color-danger)]">
+          {error}
+        </div>
+      )}
+
+      {/* Invite */}
+      <GlassCard className="space-y-3">
+        <h2 className="flex items-center gap-1.5 text-sm font-semibold text-themed">
+          <UserPlus className="h-4 w-4" /> Invite an editor
+        </h2>
+        <form onSubmit={inviteEditor} className="flex flex-col gap-2 sm:flex-row">
+          <input
+            type="email"
+            required
+            placeholder="editor@email.com"
+            value={inviteEmail}
+            onChange={(e) => setInviteEmail(e.target.value)}
+            className="flex-1 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed outline-none focus:border-[var(--color-primary)]"
+          />
+          <input
+            type="text"
+            placeholder="Name (optional)"
+            value={inviteName}
+            onChange={(e) => setInviteName(e.target.value)}
+            className="rounded-xl border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed outline-none focus:border-[var(--color-primary)] sm:w-48"
+          />
+          <button
+            type="submit"
+            disabled={busy}
+            className="rounded-xl bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+          >
+            Invite
+          </button>
+        </form>
+      </GlassCard>
+
+      {/* Editor roster + assignments */}
+      {(data?.editors ?? []).length === 0 ? (
+        <GlassCard className="py-8 text-center">
+          <p className="text-sm text-[var(--glass-text-muted)]">
+            No editors yet. Invite one above to get started.
+          </p>
+        </GlassCard>
+      ) : (
+        <div className="space-y-4">
+          {data!.editors.map((editor) => {
+            const myStudentIds = data!.assignments
+              .filter((a) => a.editorUserId === editor.userId)
+              .map((a) => a.creatorUserId);
+            const assignedSet = new Set(myStudentIds);
+            // Many↔many: a student is available for THIS editor if not already
+            // assigned to this editor (they may be assigned to others too).
+            const availableStudents = (data?.students ?? []).filter(
+              (c) => !assignedSet.has(c.userId),
+            );
+            return (
+              <GlassCard key={editor.userId} className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-themed">
+                      {editor.name ?? editor.email}
+                    </p>
+                    <p className="truncate text-xs text-[var(--glass-text-muted)]">
+                      {editor.email}
+                    </p>
+                  </div>
+                  <span className="text-xs text-[var(--glass-text-dim)]">
+                    {myStudentIds.length} student
+                    {myStudentIds.length === 1 ? "" : "s"}
+                  </span>
+                </div>
+
+                {/* Assigned students */}
+                <div className="flex flex-wrap gap-2">
+                  {myStudentIds.length === 0 ? (
+                    <span className="text-xs text-[var(--glass-text-muted)]">
+                      No students assigned.
+                    </span>
+                  ) : (
+                    myStudentIds.map((sid) => {
+                      const s = studentById.get(sid);
+                      return (
+                        <span
+                          key={sid}
+                          className="flex items-center gap-1 rounded-lg bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed"
+                        >
+                          {s?.name ?? s?.email ?? sid}
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => unassign(editor.userId, sid)}
+                            className="text-[var(--glass-text-dim)] hover:text-[var(--color-danger)] disabled:opacity-50"
+                            aria-label="Unassign student"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </span>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* Add a student */}
+                {availableStudents.length > 0 && (
+                  <div className="flex items-center gap-2">
+                    <Plus className="h-3.5 w-3.5 text-[var(--glass-text-muted)]" />
+                    <select
+                      disabled={busy}
+                      defaultValue=""
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        e.target.value = "";
+                        if (v) void assign(editor.userId, v);
+                      }}
+                      className="rounded-lg border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed outline-none"
+                    >
+                      <option value="" disabled>
+                        Assign a student…
+                      </option>
+                      {availableStudents.map((c) => (
+                        <option key={c.userId} value={c.userId}>
+                          {c.name ?? c.email}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </GlassCard>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,118 @@
+/**
+ * VA (virtual-assistant) workspace authentication + assignment scoping.
+ *
+ * A VA is ORG TEAM STAFF — a `BrandTeamMember` row whose `role === "VA"` under
+ * a community/brand org (brandId). The account type is rooted in that
+ * membership (DB truth), NOT the global `User.role`. A VA manages the warmup +
+ * posting schedules of specific CREATORS who are members (BrandMembership) of
+ * the SAME org, linked one-to-one via VaAssignment (creatorUserId is UNIQUE).
+ *
+ * SECURITY BOUNDARY — org + assignment scoping (DOUBLE scope):
+ *   `requireVa()` resolves the acting VA's org (brandId) from their VA
+ *   BrandTeamMember row, then the exact creators they are assigned to
+ *   INTERSECTED with that org's membership. A VA can therefore only ever see
+ *   creators that are BOTH (a) assigned to them AND (b) members of their org —
+ *   never another VA's creators, never an unassigned creator, never a creator
+ *   outside their org (IDOR guard). The middleware /va gate is the coarse
+ *   session check; THIS is the per-creator authorization layer.
+ *
+ * MONEY SAFETY: a VA manages posting/warmup, NOT money. Consumers must never
+ * select or return earnings / pay / payout / Stripe fields for a managed
+ * creator. There is deliberately no pay helper in this module.
+ *
+ * Mirrors the discriminated success/error union shape of lib/brand-auth.ts /
+ * lib/community/auth.ts. Server-only (imports next-auth + prisma).
+ */
+import { getServerSession } from "next-auth";
+import { NextResponse } from "next/server";
+import { authOptions } from "@/lib/auth";
+import { prisma } from "@/lib/prisma";
+
+/** BrandTeamMember.role value marking a virtual-assistant staff seat. */
+export const VA_ROLE = "VA" as const;
+
+/** The VA workspace landing route. */
+export const VA_HOME = "/va" as const;
+
+/** Hard cap on creators a single VA manages (enforced at assignment time). */
+export const VA_MAX_CREATORS = 3;
+
+export interface VaSessionSuccess {
+  /** The acting VA's user id (BrandTeamMember.userId). */
+  vaUserId: string;
+  /** The org (brandId) this VA staffs. */
+  brandId: string;
+  /** The creatorUserIds this VA is assigned to WITHIN this org (0..VA_MAX). */
+  creatorIds: string[];
+  error: null;
+}
+
+export interface VaSessionError {
+  vaUserId: null;
+  brandId: null;
+  creatorIds: null;
+  error: NextResponse;
+}
+
+export type VaSessionResult = VaSessionSuccess | VaSessionError;
+
+function vaError(status: 401 | 403, message: string): VaSessionError {
+  return {
+    vaUserId: null,
+    brandId: null,
+    creatorIds: null,
+    error: NextResponse.json({ error: message }, { status }),
+  };
+}
+
+/**
+ * Resolve the acting VA (org + assigned creatorIds) from the session.
+ *
+ * - Unauthenticated → 401.
+ * - No `BrandTeamMember` row with role "VA" → 403 (a creator/manager/owner is
+ *   NOT a VA). Re-asserted from the DB, so a stale token cannot keep access.
+ * - Otherwise → success with the org's `brandId` and the assignment-scoped
+ *   `creatorIds` (possibly empty — a freshly invited, not-yet-assigned VA).
+ *
+ * A VA who somehow staffs more than one org resolves their OLDEST VA
+ * membership deterministically (invitedAt asc). VaAssignment rows are always
+ * intersected against THAT org's membership, so a cross-org assignment can
+ * never leak.
+ */
+export async function requireVa(): Promise<VaSessionResult> {
+  const session = await getServerSession(authOptions);
+  const sessionUser = session?.user as { id?: string } | undefined;
+
+  if (!sessionUser?.id) {
+    return vaError(401, "Unauthorized");
+  }
+
+  const membership = await prisma.brandTeamMember.findFirst({
+    where: { userId: sessionUser.id, role: VA_ROLE },
+    select: { brandId: true },
+    orderBy: { invitedAt: "asc" },
+  });
+
+  if (!membership) {
+    return vaError(403, "VA access required");
+  }
+
+  const brandId = membership.brandId;
+
+  // DOUBLE scope: assigned to this VA AND a member of this VA's org.
+  const assignments = await prisma.vaAssignment.findMany({
+    where: {
+      vaUserId: sessionUser.id,
+      creator: { creatorMemberships: { some: { brandId } } },
+    },
+    select: { creatorUserId: true },
+    orderBy: { createdAt: "asc" },
+  });
+
+  return {
+    vaUserId: sessionUser.id,
+    brandId,
+    creatorIds: assignments.map((a) => a.creatorUserId),
+    error: null,
+  };
+}
