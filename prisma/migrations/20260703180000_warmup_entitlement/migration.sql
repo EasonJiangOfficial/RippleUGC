@@ -22,6 +22,11 @@ CREATE TABLE "WarmupEntitlement" (
     "stripeSubscriptionId" TEXT,
     "stripePriceId" TEXT,
     "currentPeriodEnd" TIMESTAMP(3),
+    -- FRESHNESS KEY for the out-of-order activate guard (the Stripe subscription
+    -- `created` timestamp). A newer sub always has a later `created`, regardless
+    -- of billing interval — so a stale older-annual activate can't overwrite a
+    -- live newer-monthly sub id and later trigger a spurious single-winner revoke.
+    "subscriptionCreatedAt" TIMESTAMP(3),
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
     CONSTRAINT "WarmupEntitlement_pkey" PRIMARY KEY ("id")

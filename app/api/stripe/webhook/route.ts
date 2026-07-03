@@ -384,6 +384,10 @@ async function handleWarmupSubscriptionEvent(
         stripeSubscriptionId: subscription.id,
         stripePriceId: priceId as string,
         currentPeriodEnd: subscriptionPeriodEnd(subscription),
+        // FRESHNESS KEY for the out-of-order guard — the sub's `created` (Unix
+        // seconds, always present on Stripe.Subscription) is interval-safe where
+        // currentPeriodEnd is not (an older annual sub can outlast a newer monthly).
+        subscriptionCreatedAt: new Date(subscription.created * 1000),
       });
     } else {
       console.warn(

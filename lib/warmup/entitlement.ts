@@ -28,6 +28,14 @@ export interface WarmupEntitlementActivation {
   stripeSubscriptionId: string;
   stripePriceId: string;
   currentPeriodEnd: Date | null;
+  /**
+   * The incoming Stripe subscription's `created` timestamp (Unix seconds → Date).
+   * FRESHNESS KEY for the out-of-order guard: a genuinely newer subscription
+   * always has a later `created`, regardless of billing interval. `null` when
+   * unknown — a null-created activation can't be proven newer, so it never
+   * displaces a live sub.
+   */
+  subscriptionCreatedAt: Date | null;
 }
 
 /**
@@ -146,13 +154,21 @@ async function resolveOrgForCustomer(
  * that OLD sub's cancellation lands. So when the row is ALREADY ACTIVE on a
  * DIFFERENT sub, we only adopt the incoming sub when it is newer-or-equal.
  *
- * ORDERING KEY = `currentPeriodEnd`. The subscription `created` timestamp is not
- * persisted on WarmupEntitlement (no column, and this is a no-migration fix), so
- * we order by the period-end we already capture: a genuinely newer subscription
- * has a later current-period end than the stale one it replaces. A `null`
- * incoming period-end can't be proven newer, so it never displaces a live sub.
- * (Deactivate nulls the stored period-end, so an INACTIVE row is always freely
- * re-activatable by the next real subscription — the normal resubscribe path.)
+ * ORDERING KEY = `subscriptionCreatedAt` (the Stripe subscription's `created`
+ * timestamp). Period-end is the WRONG key: a stale OLDER *annual* sub can have a
+ * later-or-equal `currentPeriodEnd` than a LIVE newer *monthly* sub, so ordering
+ * by period-end would let a late activate for the old annual sub overwrite the
+ * live sub id — after which that old sub's delete/unpaid event revokes a PAYING
+ * org. A genuinely newer subscription ALWAYS has a later `created`, regardless of
+ * billing interval, so `created` is interval-safe. We still persist
+ * currentPeriodEnd for display/audit, but it is no longer the freshness key.
+ *
+ * NULL handling (fail-closed for the live sub): a `null` incoming created can't
+ * be proven newer, so it never displaces a live sub on a DIFFERENT id. A `null`
+ * stored created (older row / never stamped) is treated as unknown-oldest, so any
+ * non-null incoming created is adopted. (Deactivate nulls the stored period-end
+ * and leaves this row inactive, so an INACTIVE row is always freely re-activatable
+ * by the next real subscription — the normal resubscribe path.)
  */
 export async function activateWarmupEntitlement(
   customerId: string,
@@ -166,7 +182,7 @@ export async function activateWarmupEntitlement(
     select: {
       active: true,
       stripeSubscriptionId: true,
-      currentPeriodEnd: true,
+      subscriptionCreatedAt: true,
     },
   });
 
@@ -178,14 +194,17 @@ export async function activateWarmupEntitlement(
     existing.stripeSubscriptionId !== null &&
     existing.stripeSubscriptionId !== activation.stripeSubscriptionId
   ) {
-    const incoming = activation.currentPeriodEnd;
-    const current = existing.currentPeriodEnd;
+    const incoming = activation.subscriptionCreatedAt;
+    const current = existing.subscriptionCreatedAt;
+    // Adopt the incoming sub ONLY when it is provably newer-or-equal by created:
+    // a non-null incoming, and either the stored created is unknown (null →
+    // oldest) or incoming >= stored. A null incoming can never displace a live sub.
     const incomingIsNewerOrEqual =
       incoming !== null &&
       (current === null || incoming.getTime() >= current.getTime());
     if (!incomingIsNewerOrEqual) {
       console.warn(
-        `[warmup/entitlement] activate skipped — incoming sub ${activation.stripeSubscriptionId} is not newer than the live sub ${existing.stripeSubscriptionId} for customer ${customerId} (out-of-order redelivery); keeping the live subscription to avoid a spurious single-winner revoke`,
+        `[warmup/entitlement] activate skipped — incoming sub ${activation.stripeSubscriptionId} is not newer (by created) than the live sub ${existing.stripeSubscriptionId} for customer ${customerId} (out-of-order redelivery); keeping the live subscription to avoid a spurious single-winner revoke`,
       );
       return;
     }
@@ -199,12 +218,14 @@ export async function activateWarmupEntitlement(
       stripeSubscriptionId: activation.stripeSubscriptionId,
       stripePriceId: activation.stripePriceId,
       currentPeriodEnd: activation.currentPeriodEnd,
+      subscriptionCreatedAt: activation.subscriptionCreatedAt,
     },
     update: {
       active: true,
       stripeSubscriptionId: activation.stripeSubscriptionId,
       stripePriceId: activation.stripePriceId,
       currentPeriodEnd: activation.currentPeriodEnd,
+      subscriptionCreatedAt: activation.subscriptionCreatedAt,
     },
   });
 }

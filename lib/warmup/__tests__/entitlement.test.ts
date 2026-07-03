@@ -24,6 +24,7 @@ const store = vi.hoisted(() => ({
       botRunEnabled: boolean;
       stripeSubscriptionId: string | null;
       currentPeriodEnd: Date | null;
+      subscriptionCreatedAt: Date | null;
     }
   >(),
   // stripeCustomerId -> user ids
@@ -62,6 +63,7 @@ const mockPrisma = vi.hoisted(() => ({
               botRunEnabled: false,
               stripeSubscriptionId: null,
               currentPeriodEnd: null,
+              subscriptionCreatedAt: null,
               ...create,
             };
         store.entitlements.set(where.brandId, row as never);
@@ -138,6 +140,7 @@ function seed(
     botRunEnabled: boolean;
     stripeSubscriptionId: string | null;
     currentPeriodEnd: Date | null;
+    subscriptionCreatedAt: Date | null;
   }> = {},
 ) {
   store.entitlements.set(brandId, {
@@ -146,6 +149,7 @@ function seed(
     botRunEnabled: partial.botRunEnabled ?? false,
     stripeSubscriptionId: partial.stripeSubscriptionId ?? "sub_1",
     currentPeriodEnd: partial.currentPeriodEnd ?? null,
+    subscriptionCreatedAt: partial.subscriptionCreatedAt ?? null,
   });
 }
 
@@ -208,6 +212,7 @@ describe("activateWarmupEntitlement (webhook-only)", () => {
       stripeSubscriptionId: "sub_new",
       stripePriceId: "price_warmup",
       currentPeriodEnd: null,
+      subscriptionCreatedAt: null,
     });
     expect(store.entitlements.get("orgX")?.active).toBe(true);
     expect(store.entitlements.get("orgX")?.stripeSubscriptionId).toBe("sub_new");
@@ -222,6 +227,7 @@ describe("activateWarmupEntitlement (webhook-only)", () => {
       stripeSubscriptionId: "sub_old",
       stripePriceId: "price_warmup",
       currentPeriodEnd: null,
+      subscriptionCreatedAt: null,
     });
     expect(store.entitlements.get("orgX")?.active).toBe(true);
     expect(store.entitlements.get("orgX")?.botRunEnabled).toBe(true);
@@ -233,6 +239,7 @@ describe("activateWarmupEntitlement (webhook-only)", () => {
       stripeSubscriptionId: "sub_x",
       stripePriceId: "price_warmup",
       currentPeriodEnd: null,
+      subscriptionCreatedAt: null,
     });
     expect(store.entitlements.size).toBe(0);
     expect(recordAlert).toHaveBeenCalledOnce();
@@ -243,6 +250,7 @@ describe("activateWarmupEntitlement (webhook-only)", () => {
       stripeSubscriptionId: "sub_x",
       stripePriceId: "price_warmup",
       currentPeriodEnd: null,
+      subscriptionCreatedAt: null,
     });
     expect(store.entitlements.size).toBe(0);
   });
@@ -281,88 +289,105 @@ describe("shouldActivateWarmupEntitlement — Finding 1 money-gate predicate", (
   });
 });
 
-describe("activateWarmupEntitlement — Finding 2 out-of-order guard", () => {
-  const OLD = new Date("2026-01-01T00:00:00Z");
-  const NEW = new Date("2026-02-01T00:00:00Z");
+describe("activateWarmupEntitlement — Finding 2 out-of-order guard (ordered by created, NOT period-end)", () => {
+  // created timestamps: OLDER sub was created first, NEWER sub created later.
+  const CREATED_OLD = new Date("2026-01-01T00:00:00Z");
+  const CREATED_NEW = new Date("2026-02-01T00:00:00Z");
+  // period-end timestamps: deliberately INVERTED relative to created for the bug
+  // case — the older ANNUAL sub's period-end is LATER than the newer MONTHLY sub's.
+  const PERIOD_EARLY = new Date("2026-03-01T00:00:00Z"); // newer monthly's period-end
+  const PERIOD_LATE = new Date("2026-12-01T00:00:00Z"); // older annual's period-end
 
-  it("a STALE activate for an OLDER sub does NOT replace the newer live sub id", async () => {
+  it("THE BUG: a stale OLDER-created ANNUAL sub (LATER period-end) does NOT replace a live NEWER-created MONTHLY sub", async () => {
     store.usersByCustomer.set("cus_1", ["orgX"]);
-    // Live entitlement on the NEW sub.
+    // Org is LIVE on a newer MONTHLY sub: later `created`, but EARLIER period-end.
     seed("orgX", {
       active: true,
-      stripeSubscriptionId: "sub_new",
-      currentPeriodEnd: NEW,
+      stripeSubscriptionId: "sub_monthly_new",
+      subscriptionCreatedAt: CREATED_NEW,
+      currentPeriodEnd: PERIOD_EARLY,
     });
-    // A late/out-of-order activate for the OLD (canceled) sub arrives.
+    // A late/out-of-order activate for the OLDER ANNUAL sub arrives: earlier
+    // `created`, but LATER period-end. Under the OLD period-end ordering this would
+    // wrongly win and overwrite the live id — then the annual sub's later
+    // delete/unpaid event would revoke this PAYING org.
     await activateWarmupEntitlement("cus_1", {
-      stripeSubscriptionId: "sub_old",
+      stripeSubscriptionId: "sub_annual_old",
       stripePriceId: "price_warmup",
-      currentPeriodEnd: OLD,
+      subscriptionCreatedAt: CREATED_OLD,
+      currentPeriodEnd: PERIOD_LATE,
     });
-    // Live id preserved → a later single-winner deactivate for sub_old can't revoke.
-    expect(store.entitlements.get("orgX")?.stripeSubscriptionId).toBe("sub_new");
+    // Ordering by `created` keeps the genuinely-live monthly sub. (Proves
+    // period-end is no longer the freshness key.)
+    expect(store.entitlements.get("orgX")?.stripeSubscriptionId).toBe("sub_monthly_new");
     expect(store.entitlements.get("orgX")?.active).toBe(true);
   });
 
-  it("a stale activate with a NULL period cannot displace a live sub", async () => {
+  it("a stale activate with a NULL created cannot displace a live sub", async () => {
     store.usersByCustomer.set("cus_1", ["orgX"]);
     seed("orgX", {
       active: true,
       stripeSubscriptionId: "sub_new",
-      currentPeriodEnd: NEW,
+      subscriptionCreatedAt: CREATED_NEW,
     });
     await activateWarmupEntitlement("cus_1", {
       stripeSubscriptionId: "sub_stale",
       stripePriceId: "price_warmup",
-      currentPeriodEnd: null,
+      subscriptionCreatedAt: null,
+      currentPeriodEnd: PERIOD_LATE, // even a later period-end can't rescue a null created
     });
     expect(store.entitlements.get("orgX")?.stripeSubscriptionId).toBe("sub_new");
   });
 
-  it("a NEWER activate DOES update the live sub id (real upgrade/resub)", async () => {
+  it("a NEWER-created activate DOES update the live sub id (real upgrade/resub)", async () => {
     store.usersByCustomer.set("cus_1", ["orgX"]);
     seed("orgX", {
       active: true,
       stripeSubscriptionId: "sub_old",
-      currentPeriodEnd: OLD,
+      subscriptionCreatedAt: CREATED_OLD,
     });
     await activateWarmupEntitlement("cus_1", {
       stripeSubscriptionId: "sub_new",
       stripePriceId: "price_warmup",
-      currentPeriodEnd: NEW,
+      subscriptionCreatedAt: CREATED_NEW,
+      currentPeriodEnd: PERIOD_EARLY,
     });
     expect(store.entitlements.get("orgX")?.stripeSubscriptionId).toBe("sub_new");
-    expect(store.entitlements.get("orgX")?.currentPeriodEnd).toEqual(NEW);
+    expect(store.entitlements.get("orgX")?.subscriptionCreatedAt).toEqual(CREATED_NEW);
   });
 
-  it("same-sub re-activation is an idempotent refresh (period restamped)", async () => {
+  it("same-sub re-activation is an idempotent refresh (period + created restamped)", async () => {
     store.usersByCustomer.set("cus_1", ["orgX"]);
     seed("orgX", {
       active: true,
       stripeSubscriptionId: "sub_live",
-      currentPeriodEnd: OLD,
+      subscriptionCreatedAt: CREATED_OLD,
+      currentPeriodEnd: PERIOD_EARLY,
     });
     await activateWarmupEntitlement("cus_1", {
       stripeSubscriptionId: "sub_live",
       stripePriceId: "price_warmup",
-      currentPeriodEnd: NEW,
+      subscriptionCreatedAt: CREATED_OLD,
+      currentPeriodEnd: PERIOD_LATE,
     });
     expect(store.entitlements.get("orgX")?.stripeSubscriptionId).toBe("sub_live");
-    expect(store.entitlements.get("orgX")?.currentPeriodEnd).toEqual(NEW);
+    expect(store.entitlements.get("orgX")?.currentPeriodEnd).toEqual(PERIOD_LATE);
   });
 
   it("an INACTIVE row (deactivated → null period) is freely re-activated by a real resub", async () => {
     store.usersByCustomer.set("cus_1", ["orgX"]);
-    // Post-deactivate state: inactive, period nulled, stale id retained.
+    // Post-deactivate state: inactive, period nulled, stale id/created retained.
     seed("orgX", {
       active: false,
       stripeSubscriptionId: "sub_old",
+      subscriptionCreatedAt: CREATED_OLD,
       currentPeriodEnd: null,
     });
     await activateWarmupEntitlement("cus_1", {
       stripeSubscriptionId: "sub_new",
       stripePriceId: "price_warmup",
-      currentPeriodEnd: NEW,
+      subscriptionCreatedAt: CREATED_NEW,
+      currentPeriodEnd: PERIOD_EARLY,
     });
     expect(store.entitlements.get("orgX")?.active).toBe(true);
     expect(store.entitlements.get("orgX")?.stripeSubscriptionId).toBe("sub_new");

@@ -3548,7 +3548,14 @@ model WarmupEntitlement {
   /// The Stripe warmup price id (webhook-set) — the add-on's own price.
   stripePriceId        String?
   /// Current billing-period end from Stripe (webhook-set), for display/audit.
+  /// NOT the out-of-order freshness key (an older annual sub can outlast a newer
+  /// monthly one) — see subscriptionCreatedAt.
   currentPeriodEnd     DateTime?
+  /// The Stripe subscription's `created` timestamp (webhook-set). FRESHNESS KEY
+  /// for the out-of-order activate guard: a genuinely newer subscription always
+  /// has a later `created`, regardless of billing interval. Nullable (older rows
+  /// / a null incoming created can't be proven newer → never displaces a live sub).
+  subscriptionCreatedAt DateTime?
   createdAt            DateTime  @default(now())
   updatedAt            DateTime  @updatedAt
 
