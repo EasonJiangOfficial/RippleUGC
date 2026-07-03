@@ -277,6 +277,11 @@ model User {
   managedByEditor     EditorAssignment[] @relation("ManagedByEditor")
   editorAssignmentOrg EditorAssignment[] @relation("EditorAssignmentOrg")
 
+  // Paid VA-warmup add-on entitlement for this org (VA product, #172). One row
+  // per org (this brand/community User), created/toggled ACTIVE only by the
+  // Stripe webhook — server-authoritative. See model WarmupEntitlement.
+  warmupEntitlement WarmupEntitlement? @relation("WarmupEntitlementOrg")
+
   @@index([brandId])
 }
 
@@ -3509,6 +3514,54 @@ enum WarmupTaskStatus {
   DONE
   QA_PASSED
   QA_FAILED
+}
+
+/// Paid VA-warmup ADD-ON entitlement for one org (VA product, #172).
+///
+/// The warmup product is sold as a SEPARATE Stripe subscription (its own price,
+/// STRIPE_WARMUP_PRICE_ID) on the org's existing Stripe customer — distinct from
+/// the org account's plan subscription. This row is the org-scoped entitlement
+/// the rest of the app gates on: the daily human warmup queue only generates for
+/// orgs whose entitlement is ACTIVE, and the (shelved) warmup bot only runs for
+/// an org that is BOTH active AND has opted in via `botRunEnabled`.
+///
+/// MONEY-SAFETY — SERVER-AUTHORITATIVE. `active`, `stripeSubscriptionId`,
+/// `stripePriceId` and `currentPeriodEnd` are written EXCLUSIVELY by the Stripe
+/// webhook (subscription created/updated/deleted + invoice.paid). No user-facing
+/// route ever sets `active` — a leader can only toggle `botRunEnabled`, and that
+/// flag is inert unless `active` is true (so a leader can never grant themselves
+/// warmup without the paid subscription, and a VA can never grant it at all).
+///
+/// Keyed unique on `brandId` (the org User id): one entitlement per org.
+model WarmupEntitlement {
+  id                   String    @id @default(cuid())
+  /// The org (brand/community User) that purchased the add-on. UNIQUE.
+  brandId              String    @unique
+  /// TRUE only while the Stripe warmup subscription is active/trialing.
+  /// Webhook-written ONLY — never set by a user-facing route.
+  active               Boolean   @default(false)
+  /// Leader opt-IN for the automated warmup bot assist. Inert unless `active`
+  /// AND the global WARMUP_FEATURE_ENABLED kill-switch is on. Defaults OFF.
+  botRunEnabled        Boolean   @default(false)
+  /// The Stripe warmup subscription id backing this entitlement (webhook-set).
+  stripeSubscriptionId String?
+  /// The Stripe warmup price id (webhook-set) — the add-on's own price.
+  stripePriceId        String?
+  /// Current billing-period end from Stripe (webhook-set), for display/audit.
+  /// NOT the out-of-order freshness key (an older annual sub can outlast a newer
+  /// monthly one) — see subscriptionCreatedAt.
+  currentPeriodEnd     DateTime?
+  /// The Stripe subscription's `created` timestamp (webhook-set). FRESHNESS KEY
+  /// for the out-of-order activate guard: a genuinely newer subscription always
+  /// has a later `created`, regardless of billing interval. Nullable (older rows
+  /// / a null incoming created can't be proven newer → never displaces a live sub).
+  subscriptionCreatedAt DateTime?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  brand User @relation("WarmupEntitlementOrg", fields: [brandId], references: [id], onDelete: Cascade)
+
+  @@index([active])
 }
 
 /// ULTRA: magic-link invite for a creator's dedicated VA account.

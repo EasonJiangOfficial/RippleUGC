@@ -20,6 +20,10 @@ const mocks = vi.hoisted(() => ({
     user: {
       findUnique: vi.fn(),
     },
+    // Used by the REAL canManageTeamInvites raw-role helper (requireOrgManager).
+    brandTeamMember: {
+      findFirst: vi.fn(),
+    },
   },
   requireOrgSession: vi.fn(),
 }));
@@ -28,9 +32,20 @@ vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("@/lib/brand-auth", () => ({
   requireOrgSession: mocks.requireOrgSession,
 }));
+// Keep the REAL invite-link-http (so canManageTeamInvites runs for real), but
+// stub its data-layer dependency so the module loads without heavy imports.
+vi.mock("@/lib/team/invite-link", () => ({
+  createOrRotateTeamInvite: vi.fn(),
+  listTeamInvites: vi.fn(),
+  revokeTeamInvite: vi.fn(),
+}));
 
 // ── Imports (after mocks) ──────────────────────────────────────────────────
-import { requireCommunityLeader, requireOrgLeader } from "@/lib/community/auth";
+import {
+  requireCommunityLeader,
+  requireOrgLeader,
+  requireOrgManager,
+} from "@/lib/community/auth";
 
 function seedOrgSession(
   brandId = "comm-1",
@@ -246,5 +261,82 @@ describe("lib/community/auth — requireOrgLeader (shared Course/Roadmap guard)"
     expect(result.orgId).toBe("org-x");
     expect(result.orgType).toBe("BRAND");
     expect(result.orgName).toBeNull();
+  });
+});
+
+/**
+ * requireOrgManager — the STRICTER raw-role guard behind the money-/QA-sensitive
+ * warmup routes (checkout, QA GET, QA verdict POST, bot-toggle). It re-checks the
+ * acting user's TRUE BrandTeamMember.role via the REAL canManageTeamInvites, so a
+ * VA or EDITOR — which requireOrgSession collapses to teamRole "MANAGER" — is
+ * DENIED (the collapse-bypass this closes), while a true OWNER/MANAGER and the
+ * org-account owner are admitted.
+ */
+describe("lib/community/auth — requireOrgManager (raw-role warmup guard)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    // Default org row so requireOrgLeader resolves; role decision is separate.
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      orgType: "COMMUNITY",
+      brandName: "Creator Catalyst",
+    });
+  });
+
+  it("ADMITS the org ACCOUNT owner (userId === orgId) without a membership lookup", async () => {
+    seedOrgSession("org-1", "org-1", "OWNER");
+    const result = await requireOrgManager();
+    expect(result.error).toBeNull();
+    expect(result.orgId).toBe("org-1");
+    // canManageTeamInvites short-circuits on userId===orgId — no role query.
+    expect(mocks.prisma.brandTeamMember.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("ADMITS a true OWNER membership", async () => {
+    seedOrgSession("org-1", "u-owner", "OWNER");
+    mocks.prisma.brandTeamMember.findFirst.mockResolvedValue({ role: "OWNER" });
+    const result = await requireOrgManager();
+    expect(result.error).toBeNull();
+    expect(result.orgId).toBe("org-1");
+  });
+
+  it("ADMITS a true MANAGER membership", async () => {
+    seedOrgSession("org-1", "u-mgr", "MANAGER");
+    mocks.prisma.brandTeamMember.findFirst.mockResolvedValue({ role: "MANAGER" });
+    const result = await requireOrgManager();
+    expect(result.error).toBeNull();
+    expect(result.orgId).toBe("org-1");
+  });
+
+  it.each(["VA", "EDITOR"])(
+    "DENIES a raw %s with 403 (session teamRole collapsed them to MANAGER)",
+    async (role) => {
+      // requireOrgSession collapses VA/EDITOR → "MANAGER" — the bypass we close.
+      seedOrgSession("org-1", "u-staff", "MANAGER");
+      mocks.prisma.brandTeamMember.findFirst.mockResolvedValue({ role });
+      const result = await requireOrgManager();
+      expect(result.orgId).toBeNull();
+      expect(result.error).not.toBeNull();
+      expect(result.error!.status).toBe(403);
+      expect((await result.error!.json()).error).toMatch(/owner or manager/i);
+    },
+  );
+
+  it("DENIES a non-member (no BrandTeamMember row) with 403", async () => {
+    seedOrgSession("org-1", "stranger", "MANAGER");
+    mocks.prisma.brandTeamMember.findFirst.mockResolvedValue(null);
+    const result = await requireOrgManager();
+    expect(result.error!.status).toBe(403);
+  });
+
+  it("propagates the upstream 401 (no role lookup, no leak)", async () => {
+    mocks.requireOrgSession.mockResolvedValue({
+      userId: null,
+      brandId: null,
+      teamRole: null,
+      error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
+    });
+    const result = await requireOrgManager();
+    expect(result.error!.status).toBe(401);
+    expect(mocks.prisma.brandTeamMember.findFirst).not.toHaveBeenCalled();
   });
 });
