@@ -18,6 +18,7 @@
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
 import * as discord from "@/lib/messaging/discord";
+import { describeDiscordSendError } from "./discord-error";
 import { TREND_ALERT_GROUP } from "./creator-trends/catalog";
 import { alertChipText } from "./creator-trends/chip";
 import type { CreatorTrendAlertType } from "./creator-trends/types";
@@ -125,8 +126,12 @@ export async function pingAlertToDiscord(
   try {
     await discord.sendDigestMessage({ botAccessToken: token, channelId }, embed);
     return { ok: true };
-  } catch {
-    return { ok: false, status: 502, error: "Discord rejected the message" };
+  } catch (err) {
+    // Surface the REAL reason (the caught error carries Discord's HTTP status).
+    // The common case is a 403 on a PRIVATE channel the bot can't access — map
+    // it to actionable copy instead of a generic "Discord rejected" (owner-hit).
+    const { status, error } = describeDiscordSendError(err);
+    return { ok: false, status, error };
   }
 }
 

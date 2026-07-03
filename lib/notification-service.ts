@@ -10,6 +10,8 @@ import {
   emailFootnote,
 } from "@/lib/email/brand";
 import { escapeHtml } from "@/lib/email/video-card";
+import { creatorAlertTypeForNotification } from "@/lib/alerts/alert-routing";
+import { autoPingCreatorAlert, autoPingWin } from "@/lib/alerts/auto-ping";
 
 interface CreateNotificationParams {
   userId: string;
@@ -90,6 +92,24 @@ export async function createNotification(
     return { ok: false, error: message };
   }
 
+  // Best-effort creator-directed Discord auto-ping (Phase 2 alert routing).
+  // Only routable creator types (roadmap/todo/campaign changes) map to a real
+  // alert type; everything else short-circuits with ZERO extra work (no lookups)
+  // via the null map result. The bodies for these types are MONEY-FREE by
+  // construction (campaign/step name — never an earnings amount), so a creator
+  // channel (or shared) ping leaks nothing. Never throws — a Discord problem
+  // can't break the notification.
+  const creatorAlertType = creatorAlertTypeForNotification(type);
+  if (creatorAlertType) {
+    await autoPingCreatorAlert({
+      recipientUserId: userId,
+      alertType: creatorAlertType,
+      title,
+      body,
+      linkUrl,
+    }).catch(() => {});
+  }
+
   // Inbox-only events (already emailed via the outbox) skip the side-channel.
   if (skipEmail) {
     return { ok: true, notificationId };
@@ -142,6 +162,14 @@ interface PayoutNotifyParams {
   creatorName?: string;
   reason?: string;
   linkUrl?: string;
+  /**
+   * The paying org's id (brandId == its master-campaign userId). When set, a
+   * "got paid" WIN is auto-pinged to that org's shared Wins channel (subject to
+   * its alert routing). MONEY-SAFE: the shared-channel WIN names the creator +
+   * "got paid" and NEVER the amount (the amount only appears in the creator's
+   * OWN private notification/inbox row). Omitted → no WIN ping.
+   */
+  brandId?: string;
 }
 
 function formatAmount(amount: number, currency: string): string {
@@ -154,13 +182,28 @@ export async function notifyPayoutSent(
   params: PayoutNotifyParams,
 ): Promise<NotificationResult> {
   const brand = params.brandName ?? "the brand";
-  return createNotification({
+  const result = await createNotification({
     userId: params.userId,
     type: "PAYOUT_SENT",
     title: "Payout on the way",
     body: `Your payout of ${formatAmount(params.amount, params.currency ?? "USD")} from ${brand} is on the way!`,
     linkUrl: params.linkUrl ?? "/creator/earnings",
   });
+
+  // Best-effort "got paid" WIN to the org's SHARED Wins channel — the amount is
+  // deliberately absent (only the creator's own inbox row above carries it), so
+  // no earnings leak to a channel other creators can read. Never throws.
+  if (params.brandId) {
+    const who = params.creatorName ?? "A creator";
+    await autoPingWin({
+      orgId: params.brandId,
+      alertType: "payout-sent",
+      title: "A creator got paid 🎉",
+      body: `${who} just got paid. Nice work!`,
+    }).catch(() => {});
+  }
+
+  return result;
 }
 
 export async function notifyPayoutConfirmed(

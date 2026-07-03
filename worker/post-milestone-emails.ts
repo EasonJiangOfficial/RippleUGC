@@ -26,6 +26,7 @@ import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { enqueueEmail } from "@/lib/email/outbox";
 import { buildPostMilestoneEmail } from "@/lib/email/post-milestone";
 import { getPlatformPostUrl } from "@/lib/platform-display";
+import { autoPingCreatorWin } from "@/lib/alerts/auto-ping";
 import {
   MILESTONE_TIERS,
   selectMilestoneSends,
@@ -166,6 +167,11 @@ export async function runPostMilestoneEmails(
         // doesn't unleash stale congrats for long-ago milestones.
         await markTierEmailed(post.id, send.tier);
         summary.optedOut += 1;
+        // The org-level WIN ping is independent of the creator's personal
+        // performance-email opt-out — still celebrate the milestone in the
+        // org's shared Wins channel (money-free). Dedupe rides the advanced
+        // column above: this tier won't be re-selected next run.
+        await pingMilestoneWin(post, user, send.tier);
         continue;
       }
 
@@ -199,6 +205,9 @@ export async function runPostMilestoneEmails(
       if (result.deduped) summary.deduped += 1;
       else summary.emailed += 1;
       await markTierEmailed(post.id, send.tier);
+      // Best-effort org WIN ping (money-free) — after the column advance so a
+      // re-run can't re-fire it. Never throws.
+      await pingMilestoneWin(post, user, send.tier);
     } catch (err) {
       summary.errors += 1;
       console.error(
@@ -221,4 +230,31 @@ export async function runPostMilestoneEmails(
     `[post-milestone-emails] scanned=${summary.scanned} selected=${summary.selected} emailed=${summary.emailed} deduped=${summary.deduped} optedOut=${summary.optedOut} overflow=${summary.overflow} errors=${summary.errors}`,
   );
   return summary;
+}
+
+/**
+ * Celebrate a newly-crossed view milestone in the shared Wins channel of every
+ * org the creator belongs to that auto-pings the "view-milestone" alert.
+ * MONEY-FREE (tier + platform only, never pay). Best-effort — `autoPingCreatorWin`
+ * never throws; this wrapper additionally guards so a bad row can't break the
+ * sweep. Dedup is inherited from the advanced `milestoneEmailedViews` column
+ * (the caller pings only after the tier is stamped), so a given tier pings once.
+ */
+async function pingMilestoneWin(
+  post: { platform: string },
+  user: { id: string; name: string | null },
+  tier: MilestoneTier,
+): Promise<void> {
+  try {
+    const who = user.name ?? "A creator";
+    const views = tier.toLocaleString("en-US");
+    await autoPingCreatorWin({
+      creatorUserId: user.id,
+      alertType: "view-milestone",
+      title: `${who} hit ${views} views 🎉`,
+      body: `A post just crossed ${views} views on ${post.platform}. Nice milestone!`,
+    });
+  } catch {
+    // best-effort — a WIN ping must never break the milestone sweep
+  }
 }
