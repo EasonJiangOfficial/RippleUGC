@@ -2,7 +2,7 @@
 
 import React from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { X, CheckCircle, AlertTriangle, AlertCircle, Info, Flag } from "lucide-react";
+import { X, CheckCircle, AlertTriangle, AlertCircle, Info } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useToast, type ToastItem } from "@/lib/toast-context";
 
@@ -40,10 +40,9 @@ const typeConfig = {
 interface ToastItemProps {
   readonly toast: ToastItem;
   readonly onDismiss: (id: string) => void;
-  readonly onReport: (toast: ToastItem) => void;
 }
 
-function ToastItemComponent({ toast, onDismiss, onReport }: ToastItemProps) {
+function ToastItemComponent({ toast, onDismiss }: ToastItemProps) {
   const config = typeConfig[toast.type];
   const Icon = config.icon;
 
@@ -67,15 +66,6 @@ function ToastItemComponent({ toast, onDismiss, onReport }: ToastItemProps) {
       <p className="flex-1 text-sm text-themed">{toast.message}</p>
 
       <div className="flex items-center gap-1 shrink-0">
-        {toast.type === "error" && (
-          <button
-            onClick={() => onReport(toast)}
-            className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-red-600 dark:text-red-300 hover:bg-red-500/20 transition-colors"
-          >
-            <Flag className="h-3 w-3" />
-            Report
-          </button>
-        )}
         <button
           onClick={() => onDismiss(toast.id)}
           className="rounded-lg p-1 text-themed-muted hover:text-themed bg-themed-hover transition-colors"
@@ -87,11 +77,7 @@ function ToastItemComponent({ toast, onDismiss, onReport }: ToastItemProps) {
   );
 }
 
-interface ToastContainerProps {
-  readonly onReport: (toast: ToastItem) => void;
-}
-
-export function ToastContainer({ onReport }: ToastContainerProps) {
+export function ToastContainer() {
   const { toasts, dismiss } = useToast();
 
   return (
@@ -102,7 +88,6 @@ export function ToastContainer({ onReport }: ToastContainerProps) {
             key={toast.id}
             toast={toast}
             onDismiss={dismiss}
-            onReport={onReport}
           />
         ))}
       </AnimatePresence>
