@@ -82,6 +82,15 @@ const FROM_DEFAULT = "RippleUGC <noreply@rippleugc.com>";
  * silently breaking ALL outbound email even though rippleugc.com is a verified
  * domain. We ignore such a value and fall back to the verified default so a
  * stale env var can't take email down again.
+ *
+ * We ALSO reject an obviously-malformed `RESEND_FROM` (no parseable
+ * `local@domain.tld`): Resend answers that with an "Invalid `from` field" 4xx,
+ * which the outbox classifies as SYSTEMIC and then silently falls back to SES
+ * on EVERY send (task #182 — Resend→SES for ~97% of mail). Catching the typo
+ * here keeps a correctly-intentioned deploy from quietly routing all mail
+ * through the fallback. Full RFC-5322 validation is Resend's job; we only
+ * require that a domain-shaped address is present so both
+ * `Name <local@domain.tld>` and bare `local@domain.tld` pass.
  */
 export function resolveFromAddress(): string {
   const env = process.env.RESEND_FROM?.trim();
@@ -89,6 +98,12 @@ export function resolveFromAddress(): string {
   if (/@resend\.dev\b/i.test(env)) {
     console.warn(
       `[email] RESEND_FROM is the Resend sandbox sender (${env}) — it only delivers to the account owner. Ignoring it and using ${FROM_DEFAULT}. Set RESEND_FROM to an address on your verified domain.`,
+    );
+    return FROM_DEFAULT;
+  }
+  if (!/[^\s@]+@[^\s@]+\.[^\s@]+/.test(env)) {
+    console.warn(
+      `[email] RESEND_FROM (${env}) has no valid email address — Resend would reject it on every send ("Invalid \`from\` field") and silently fall back to SES. Ignoring it and using ${FROM_DEFAULT}. Set RESEND_FROM to an address on your verified domain.`,
     );
     return FROM_DEFAULT;
   }
