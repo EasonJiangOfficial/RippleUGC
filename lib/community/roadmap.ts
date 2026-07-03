@@ -122,7 +122,17 @@ export async function getMemberRoadmapView(
       where: { roadmapId: roadmap.id },
       orderBy: [{ week: "asc" }, { dueDayOffset: "asc" }, { sortOrder: "asc" }],
       include: {
-        lesson: { select: { id: true, title: true, moduleId: true } },
+        // videoPath is used server-side only (to sign a first-frame preview);
+        // it is stripped from the returned lesson object below.
+        lesson: {
+          select: {
+            id: true,
+            title: true,
+            moduleId: true,
+            contentType: true,
+            videoPath: true,
+          },
+        },
         progress: { where: { userId: memberId }, select: { completedAt: true } },
       },
     }),
@@ -133,6 +143,27 @@ export async function getMemberRoadmapView(
   ]);
   const weekTitle = new Map(weeks.map((w) => [w.weekNumber, w.title]));
 
+  // Sign a short-lived first-frame preview per LESSON step that links a VIDEO
+  // lesson, so the roadmap row can render a thumbnail + deep-link. Best-effort +
+  // parallel; a signing failure (or a non-video / deleted lesson) falls back to
+  // an icon tile. Keyed by stepId (two steps may link the same lesson). The
+  // storage module (AWS SDK) is imported lazily so it's only pulled in when
+  // there's actually a video to sign.
+  const videoSteps = steps.filter((s) => s.kind === "LESSON" && s.lesson?.videoPath);
+  const thumbByStep = new Map<string, string | null>();
+  if (videoSteps.length > 0) {
+    const { createSignedDownloadUrl } = await import("@/lib/storage");
+    const signedThumbs = await Promise.all(
+      videoSteps.map(async (s) => {
+        const url = await createSignedDownloadUrl(
+          s.lesson!.videoPath as string,
+        ).catch(() => null);
+        return [s.id, url] as const;
+      }),
+    );
+    for (const [id, url] of signedThumbs) thumbByStep.set(id, url);
+  }
+
   return {
     title: roadmap.title,
     steps: steps.map((s) => {
@@ -141,6 +172,20 @@ export async function getMemberRoadmapView(
       // step's week + within-week deadline day. A single-day step has no start.
       const due = dueDateFor(joinedAt, stepAbsDueOffset(s));
       const isRange = startOffsetOf(s) !== s.dueDayOffset;
+      // Enriched, path-stripped lesson: title + contentType + a signed video
+      // first-frame thumbnail (null when no video or signing failed) + hasVideo.
+      const lesson = s.lesson
+        ? {
+            id: s.lesson.id,
+            title: s.lesson.title,
+            moduleId: s.lesson.moduleId,
+            contentType: s.lesson.contentType,
+            hasVideo: !!s.lesson.videoPath,
+            thumbnailUrl: s.lesson.videoPath
+              ? thumbByStep.get(s.id) ?? null
+              : null,
+          }
+        : null;
       return {
         id: s.id,
         kind: s.kind,
@@ -156,7 +201,7 @@ export async function getMemberRoadmapView(
         dueDate: due.toISOString(),
         completedAt: completedAt ? completedAt.toISOString() : null,
         status: stepStatus(due, completedAt, now),
-        lesson: s.lesson,
+        lesson,
       };
     }),
   };

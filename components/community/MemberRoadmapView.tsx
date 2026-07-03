@@ -3,16 +3,27 @@
 /**
  * Member-facing roadmap: the shared checklist with due dates derived from the
  * member's join date, grouped by week. TODO steps toggle via the check route;
- * LESSON steps complete automatically when watched (shown read-only with a
- * pointer to the Course tab). Backed by /api/community/member/roadmap +
- * /api/community/roadmap/steps/[id]/check.
+ * LESSON steps complete automatically when watched. A LESSON step linking a
+ * live lesson renders a clickable row (video first-frame thumbnail + deep-link
+ * into the Course tab with that lesson pre-selected); a deleted lesson falls
+ * back to the read-only "Watch in the Course tab" text. Backed by
+ * /api/community/member/roadmap + /api/community/roadmap/steps/[id]/check.
  */
 import { useEffect, useState } from "react";
-import { Loader2, Circle, CheckCircle2 } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import { Loader2, Circle, CheckCircle2, PlayCircle } from "lucide-react";
 import { startOffsetOf } from "@/lib/community/roadmap-dates";
 import { RoadmapJourneyTrack } from "./RoadmapJourneyTrack";
 
 type Status = "done" | "overdue" | "due" | "upcoming";
+interface StepLesson {
+  id: string;
+  title: string;
+  moduleId: string;
+  contentType: "VIDEO" | "PDF" | "TEXT";
+  hasVideo: boolean;
+  thumbnailUrl: string | null; // signed first-frame preview (video only)
+}
 interface Step {
   id: string;
   kind: "LESSON" | "TODO";
@@ -26,6 +37,33 @@ interface Step {
   dueDate: string;
   completedAt: string | null;
   status: Status;
+  lesson: StepLesson | null; // set for LESSON steps that still link a lesson
+}
+
+/** Left tile for a linkable LESSON row: the video first-frame with a play
+ *  overlay, or a PlayCircle icon tile when there's no video / signing failed. */
+function LessonThumb({ lesson }: { lesson: StepLesson }) {
+  if (lesson.hasVideo && lesson.thumbnailUrl) {
+    return (
+      <div className="relative mt-0.5 h-12 w-16 shrink-0 overflow-hidden rounded-lg bg-black/10">
+        <video
+          src={`${lesson.thumbnailUrl}#t=0.1`}
+          preload="metadata"
+          muted
+          playsInline
+          className="h-full w-full object-cover"
+        />
+        <span className="absolute inset-0 flex items-center justify-center">
+          <PlayCircle className="h-5 w-5 text-white drop-shadow" />
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div className="mt-0.5 flex h-12 w-16 shrink-0 items-center justify-center rounded-lg border border-themed surface-card">
+      <PlayCircle className="h-5 w-5 text-themed-dim" />
+    </div>
+  );
 }
 
 const STATUS_COLOR: Record<Status, string> = {
@@ -42,6 +80,15 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
   const [steps, setSteps] = useState<Step[] | null>(null);
   const [title, setTitle] = useState("Roadmap");
   const [loading, setLoading] = useState(true);
+  const router = useRouter();
+  const pathname = usePathname();
+
+  // Deep-link a LESSON step into the Course tab with that lesson pre-selected.
+  // CommunityMemberTabs syncs its tab from `?tab`; MemberCourseView selects the
+  // lesson from `?lesson`.
+  function openLesson(lessonId: string) {
+    router.push(`${pathname}?tab=course&lesson=${lessonId}`);
+  }
 
   async function reload() {
     const res = await fetch(`/api/community/member/roadmap?communityId=${communityId}`);
@@ -125,39 +172,72 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
               )}
             </h3>
             <ul className="space-y-2">
-              {ws.map((s) => (
-                <li key={s.id} className="flex items-start gap-3 rounded-xl surface-card px-4 py-3">
-                  <button
-                    onClick={() => void toggle(s)}
-                    disabled={s.kind === "LESSON"}
-                    className={`mt-0.5 shrink-0 ${s.kind === "LESSON" ? "cursor-default" : ""}`}
-                    aria-label={s.completedAt ? "Mark incomplete" : "Mark complete"}
+              {ws.map((s) => {
+                // A LESSON step that still links a live lesson is a clickable
+                // row that deep-links into the Course tab. A TODO (or a LESSON
+                // whose lesson was deleted → lesson null) keeps the old layout.
+                const lesson = s.kind === "LESSON" ? s.lesson : null;
+                const linkable = !!lesson;
+                return (
+                  <li
+                    key={s.id}
+                    className={`flex items-start gap-3 rounded-xl surface-card px-4 py-3 ${
+                      linkable ? "cursor-pointer transition hover:brightness-95" : ""
+                    }`}
+                    onClick={linkable ? () => openLesson(lesson!.id) : undefined}
+                    role={linkable ? "button" : undefined}
+                    tabIndex={linkable ? 0 : undefined}
+                    onKeyDown={
+                      linkable
+                        ? (e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              openLesson(lesson!.id);
+                            }
+                          }
+                        : undefined
+                    }
                   >
-                    {s.completedAt ? (
-                      <CheckCircle2 className="h-5 w-5 text-emerald-500" />
-                    ) : (
-                      <Circle className={`h-5 w-5 ${STATUS_COLOR[s.status]}`} />
-                    )}
-                  </button>
-                  <div className="min-w-0 flex-1">
-                    <p className={`text-sm ${s.completedAt ? "text-themed-dim line-through" : "text-themed"}`}>
-                      {s.title}
-                    </p>
-                    {s.description && (
-                      <p className="mt-0.5 text-xs text-themed-muted">{s.description}</p>
-                    )}
-                    <p className="mt-1 text-xs text-themed-dim">
-                      {s.kind === "LESSON" ? "🎬 Watch in the Course tab · " : ""}
-                      {s.startDate
-                        ? `${fmtDate(s.startDate)} – ${fmtDate(s.dueDate)}`
-                        : `Due ${fmtDate(s.dueDate)}`}
-                      {s.status === "overdue" && !s.completedAt && (
-                        <span className="ml-1 font-medium text-red-500">· overdue</span>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void toggle(s);
+                      }}
+                      disabled={s.kind === "LESSON"}
+                      className={`mt-0.5 shrink-0 ${s.kind === "LESSON" ? "cursor-default" : ""}`}
+                      aria-label={s.completedAt ? "Mark incomplete" : "Mark complete"}
+                    >
+                      {s.completedAt ? (
+                        <CheckCircle2 className="h-5 w-5 text-emerald-500" />
+                      ) : (
+                        <Circle className={`h-5 w-5 ${STATUS_COLOR[s.status]}`} />
                       )}
-                    </p>
-                  </div>
-                </li>
-              ))}
+                    </button>
+                    {linkable && <LessonThumb lesson={lesson!} />}
+                    <div className="min-w-0 flex-1">
+                      <p className={`text-sm ${s.completedAt ? "text-themed-dim line-through" : "text-themed"}`}>
+                        {s.title}
+                      </p>
+                      {s.description && (
+                        <p className="mt-0.5 text-xs text-themed-muted">{s.description}</p>
+                      )}
+                      <p className="mt-1 text-xs text-themed-dim">
+                        {s.kind === "LESSON"
+                          ? linkable
+                            ? "🎬 Watch lesson · "
+                            : "🎬 Watch in the Course tab · "
+                          : ""}
+                        {s.startDate
+                          ? `${fmtDate(s.startDate)} – ${fmtDate(s.dueDate)}`
+                          : `Due ${fmtDate(s.dueDate)}`}
+                        {s.status === "overdue" && !s.completedAt && (
+                          <span className="ml-1 font-medium text-red-500">· overdue</span>
+                        )}
+                      </p>
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           </section>
         ))}

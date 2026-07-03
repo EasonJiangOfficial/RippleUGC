@@ -15,6 +15,7 @@
  * play + /progress.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { Loader2, PlayCircle, CheckCircle2, FileText, FileType2, VideoOff, LinkIcon } from "lucide-react";
 
 type LessonContentType = "VIDEO" | "PDF" | "TEXT";
@@ -74,6 +75,8 @@ export function MemberCourseView({ communityId }: { communityId: string }) {
   const [courses, setCourses] = useState<Course[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeId, setActiveId] = useState<string | null>(null);
+  // Deep-link target from the roadmap: `?lesson=<id>` pre-selects that lesson.
+  const focusLessonId = useSearchParams().get("lesson");
 
   useEffect(() => {
     void (async () => {
@@ -94,6 +97,13 @@ export function MemberCourseView({ communityId }: { communityId: string }) {
   useEffect(() => {
     if (!activeId && allLessons.length > 0) setActiveId(allLessons[0].id);
   }, [activeId, allLessons]);
+  // Honor the `?lesson=` deep-link once lessons load (and if it changes). Wins
+  // over the first-lesson default; falls through silently if the id is unknown.
+  useEffect(() => {
+    if (focusLessonId && allLessons.some((l) => l.id === focusLessonId)) {
+      setActiveId(focusLessonId);
+    }
+  }, [focusLessonId, allLessons]);
 
   const active = allLessons.find((l) => l.id === activeId) ?? null;
 
