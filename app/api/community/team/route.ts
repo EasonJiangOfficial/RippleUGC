@@ -38,7 +38,7 @@ const inviteSchema = z.object({
   // Canonicalise at the boundary — mirrors /api/brand/team and register.
   email: z.string().trim().toLowerCase().email(),
   name: z.string().trim().min(1).max(100).optional(),
-  role: z.enum(["MANAGER"]).optional().default("MANAGER"),
+  role: z.enum(["MANAGER", "VA", "EDITOR"]).optional().default("MANAGER"),
 });
 
 /** Map a provisioning result to the route's HTTP response. */

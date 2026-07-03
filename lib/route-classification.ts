@@ -37,6 +37,19 @@ export interface RouteClassification {
    * to the outside world, so it never wears the app sidebar.
    */
   isMarketplace: boolean;
+  /**
+   * `/editor` — the editor dashboard. An EDITOR account's ONLY surface. Always
+   * shell-less: editors must never see the creator sidebar/nav. Auth is
+   * enforced by middleware (bounces non-editors) + the page's requireEditor.
+   */
+  isEditor: boolean;
+  /**
+   * `/va` (+ `/va/*`) — the virtual-assistant workspace. Auth-required (NOT
+   * public) but always shell-less: a VA never wears the creator/brand sidebar
+   * (its nav must show ONLY the VA workspace). The middleware /va gate is the
+   * security boundary; this only controls chrome.
+   */
+  isVaWorkspace: boolean;
 }
 
 export function classifyRoute(pathname: string): RouteClassification {
@@ -84,6 +97,11 @@ export function classifyRoute(pathname: string): RouteClassification {
   const isRetryResult = pathname === "/retry-result";
   const isOnboarding =
     pathname === "/onboarding" || pathname === "/onboarding/brand";
+  // The editor dashboard — always shell-less (see isEditor doc above).
+  const isEditor =
+    pathname === "/editor" || pathname.startsWith("/editor/");
+  // The VA workspace — auth-required but shell-less (see isVaWorkspace doc).
+  const isVaWorkspace = pathname === "/va" || pathname.startsWith("/va/");
 
   const isPublicPage =
     pathname === "/" ||
@@ -104,6 +122,8 @@ export function classifyRoute(pathname: string): RouteClassification {
     isPortfolioMaker,
     isPortfolioRelay,
     isMarketplace,
+    isEditor,
+    isVaWorkspace,
   };
 }
 
@@ -127,6 +147,8 @@ export function isShellLessRoute(
       !(route.isPortfolioMaker && status === "authenticated")) ||
     route.isPortfolioRelay ||
     route.isMarketplace ||
+    route.isVaWorkspace ||
+    route.isEditor ||
     route.isOnboarding ||
     status === "unauthenticated"
   );

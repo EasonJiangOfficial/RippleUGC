@@ -1,0 +1,123 @@
+/**
+ * Editor dashboard data — assigned students + their EDITING-phase videos.
+ *
+ * MONEY-SAFETY: this projection deliberately selects ONLY production fields
+ * (description, script, campaign name, schedule, the uploaded video). It never
+ * touches pay, earnings, payouts, targets, or any other student's data. Every
+ * query here is scoped to the caller's assigned `creatorUserIds`.
+ */
+import { prisma } from "@/lib/prisma";
+import { getPublicUrl } from "@/lib/storage";
+
+export interface EditorVideoRow {
+  id: string;
+  description: string;
+  /** Personal script notes (not posted). */
+  script: string | null;
+  scheduledAt: string;
+  campaign: { id: string; name: string } | null;
+  video: {
+    id: string;
+    filename: string;
+    durationSec: number | null;
+    /** Public CDN/S3 URL for the uploaded video (server-derived). */
+    url: string | null;
+    /** Public URL for the stored thumbnail, if one exists. */
+    thumbnailUrl: string | null;
+  } | null;
+}
+
+export interface EditorStudent {
+  id: string;
+  name: string | null;
+  email: string;
+  image: string | null;
+  videos: EditorVideoRow[];
+}
+
+/** Safely derive a public URL for a storage path (never throws). */
+function safePublicUrl(path: string | null | undefined): string | null {
+  if (!path) return null;
+  try {
+    return getPublicUrl(path);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolve the editor's assigned students, each with their ScheduledPosts in the
+ * EDITING creative phase. Returns an empty array when the editor has no
+ * assignments. Students with no EDITING videos are STILL returned (empty
+ * `videos`) so the dashboard can render the per-student empty state.
+ */
+export async function getEditorStudents(
+  creatorUserIds: string[],
+): Promise<EditorStudent[]> {
+  if (creatorUserIds.length === 0) return [];
+
+  const [students, posts] = await Promise.all([
+    prisma.user.findMany({
+      where: { id: { in: creatorUserIds } },
+      select: { id: true, name: true, email: true, image: true },
+      orderBy: [{ name: "asc" }, { email: "asc" }],
+    }),
+    prisma.scheduledPost.findMany({
+      // creativePhase filter is a string literal to avoid depending on the
+      // generated enum type; EDITING is an existing CreativePhase value.
+      where: {
+        userId: { in: creatorUserIds },
+        creativePhase: "EDITING",
+      },
+      select: {
+        id: true,
+        userId: true,
+        description: true,
+        script: true,
+        scheduledAt: true,
+        campaign: { select: { id: true, name: true } },
+        video: {
+          select: {
+            id: true,
+            filename: true,
+            durationSec: true,
+            storagePath: true,
+            thumbnailPath: true,
+          },
+        },
+      },
+      orderBy: { scheduledAt: "asc" },
+    }),
+  ]);
+
+  const rowsByStudent = new Map<string, EditorVideoRow[]>();
+  for (const p of posts) {
+    const row: EditorVideoRow = {
+      id: p.id,
+      description: p.description,
+      script: p.script,
+      scheduledAt: p.scheduledAt.toISOString(),
+      campaign: p.campaign,
+      video: p.video
+        ? {
+            id: p.video.id,
+            filename: p.video.filename,
+            durationSec: p.video.durationSec,
+            url: safePublicUrl(p.video.storagePath),
+            thumbnailUrl: safePublicUrl(p.video.thumbnailPath),
+          }
+        : null,
+    };
+    const list = rowsByStudent.get(p.userId) ?? [];
+    list.push(row);
+    rowsByStudent.set(p.userId, list);
+  }
+
+  return students.map((s) => ({
+    id: s.id,
+    name: s.name,
+    email: s.email,
+    image: s.image,
+    videos: rowsByStudent.get(s.id) ?? [],
+  }));
+}

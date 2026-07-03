@@ -263,6 +263,13 @@ model User {
   managedByVa      VaAssignment?  @relation("ManagedByVa")
   vaInvites        VaInvite[]     @relation("VaInvites")
 
+  // EDITOR team-staff workflow (org-scoped): as an editor (a BrandTeamMember
+  // with role="EDITOR"), the students this account edits for; as a student, the
+  // editors assigned to this account. Many↔many, always within one org.
+  editorAssignments   EditorAssignment[] @relation("EditorAssignments")
+  managedByEditor     EditorAssignment[] @relation("ManagedByEditor")
+  editorAssignmentOrg EditorAssignment[] @relation("EditorAssignmentOrg")
+
   @@index([brandId])
 }
 
@@ -3350,6 +3357,31 @@ model VaInvite {
 
   creator User @relation("VaInvites", fields: [creatorUserId], references: [id], onDelete: Cascade)
 
+  @@index([creatorUserId])
+}
+
+/// Links a team-staff EDITOR (a BrandTeamMember with role="EDITOR") to a
+/// specific STUDENT (a creator who is a BrandMembership of the SAME org). The
+/// relationship is many↔many within the org: a student may have several
+/// editors and an editor may serve several students, so the row is unique on
+/// the [editor, student] PAIR. `brandId` scopes every assignment to its org —
+/// requireEditor and the leader-driven assignment routes both filter on it so
+/// an editor never crosses org boundaries. Cascade on all three FKs — deleting
+/// the editor, the student, or the org drops the link.
+model EditorAssignment {
+  id            String   @id @default(cuid())
+  brandId       String
+  editorUserId  String
+  creatorUserId String
+  createdAt     DateTime @default(now())
+
+  brand   User @relation("EditorAssignmentOrg", fields: [brandId], references: [id], onDelete: Cascade)
+  editor  User @relation("EditorAssignments", fields: [editorUserId], references: [id], onDelete: Cascade)
+  creator User @relation("ManagedByEditor", fields: [creatorUserId], references: [id], onDelete: Cascade)
+
+  @@unique([editorUserId, creatorUserId])
+  @@index([brandId])
+  @@index([editorUserId])
   @@index([creatorUserId])
 }
 

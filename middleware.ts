@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getToken } from "next-auth/jwt";
 import { assertNotImpersonatingMutation } from "@/lib/community/mutation-guard";
+import { sessionIsEditor } from "@/lib/editor/session";
+import { sessionIsVa } from "@/lib/va/session";
 import { IMPERSONATION_COOKIE } from "@/lib/community/cookie";
 import { ADMIN_IMPERSONATION_COOKIE } from "@/lib/admin/impersonation-cookie";
 
@@ -145,6 +147,118 @@ export async function middleware(req: NextRequest) {
         { error: `Too many login attempts. Try again in ${retryAfterSec} seconds.` },
         { status: 429, headers: { "Retry-After": String(retryAfterSec) } },
       );
+    }
+  }
+
+  // ── Editor route protection ─────────────────────────────────────────────────
+  // Video-EDITOR staff accounts (a BrandTeamMember with role="EDITOR") see ONLY
+  // the editor dashboard. Identity is derived from the JWT's `teamMemberships`
+  // claim, NOT a global role. This is the security boundary — the editor
+  // page/APIs additionally enforce org + assignment scoping server-side
+  // (lib/editor/auth.ts).
+  //
+  //  - An editor anywhere OTHER than the editor surface is bounced to /editor
+  //    (pages) or 403'd (APIs). NextAuth routes stay reachable so they can log
+  //    out / refresh the session.
+  //  - A NON-editor hitting the editor surface is redirected to /dashboard
+  //    (page) or 403'd (API); anonymous page hits go to /login.
+  const isEditorPage = pathname === "/editor" || pathname.startsWith("/editor/");
+  const isEditorApi = pathname.startsWith("/api/editor");
+  {
+    const token = await getToken({
+      req,
+      secret: process.env.NEXTAUTH_SECRET,
+    });
+    const isEditor = sessionIsEditor(
+      token
+        ? {
+            role: token.role as string | undefined,
+            teamMemberships: token.teamMemberships as
+              | { orgType?: string; role?: string }[]
+              | undefined,
+          }
+        : undefined,
+    );
+
+    if (isEditor) {
+      const isEditorSurface = isEditorPage || isEditorApi;
+      const isAuthApi = pathname.startsWith("/api/auth");
+      if (!isEditorSurface && !isAuthApi) {
+        if (pathname.startsWith("/api/")) {
+          return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+        }
+        return NextResponse.redirect(new URL("/editor", req.url));
+      }
+    } else if (isEditorPage || isEditorApi) {
+      // Non-editor reaching the editor surface.
+      if (!token) {
+        if (isEditorPage) {
+          const loginUrl = new URL("/login", req.url);
+          loginUrl.searchParams.set("callbackUrl", req.url);
+          return NextResponse.redirect(loginUrl);
+        }
+        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      }
+      if (isEditorPage) {
+        return NextResponse.redirect(new URL("/dashboard", req.url));
+      }
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+  }
+
+  // ── VA (virtual-assistant) route protection ─────────────────────────────────
+  // VA staff accounts (a BrandTeamMember with role="VA") see ONLY the VA
+  // workspace. Identity is derived from the JWT's `teamMemberships` claim, NOT
+  // a global role (VAs are provisioned as coaching accounts, global role
+  // CREATOR). This is the security boundary — the VA page/APIs additionally
+  // enforce org + assignment scoping server-side (lib/va/auth.ts requireVa).
+  //
+  //  - A VA anywhere OTHER than the VA surface is bounced to /va (pages) or
+  //    403'd (APIs). NextAuth routes stay reachable so they can log out /
+  //    refresh the session.
+  //  - A NON-VA hitting the VA surface is redirected to /dashboard (page) or
+  //    403'd (API); anonymous page hits go to /login.
+  const isVaPage = pathname === "/va" || pathname.startsWith("/va/");
+  const isVaApi = pathname.startsWith("/api/va");
+  {
+    const token = await getToken({
+      req,
+      secret: process.env.NEXTAUTH_SECRET,
+    });
+    const isVa = sessionIsVa(
+      token
+        ? {
+            role: token.role as string | undefined,
+            teamMemberships: token.teamMemberships as
+              | { orgType?: string; role?: string }[]
+              | undefined,
+          }
+        : undefined,
+    );
+
+    if (isVa) {
+      const isVaSurface = isVaPage || isVaApi;
+      const isAuthApi = pathname.startsWith("/api/auth");
+      if (!isVaSurface && !isAuthApi) {
+        if (pathname.startsWith("/api/")) {
+          return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+        }
+        return NextResponse.redirect(new URL("/va", req.url));
+      }
+    } else if (isVaPage || isVaApi) {
+      // Non-VA reaching the VA surface.
+      if (!token) {
+        if (isVaPage) {
+          const loginUrl = new URL("/login", req.url);
+          loginUrl.searchParams.set("callbackUrl", req.url);
+          return NextResponse.redirect(loginUrl);
+        }
+        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      }
+      if (isVaPage) {
+        return NextResponse.redirect(new URL("/dashboard", req.url));
+      }
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
   }
 

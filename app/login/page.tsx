@@ -14,6 +14,8 @@ import {
   resolveHomeWorkspace,
   workspaceDashboard,
 } from "@/lib/team/workspace";
+import { sessionIsVa } from "@/lib/va/session";
+import { sessionIsEditor } from "@/lib/editor/session";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -73,6 +75,28 @@ export default function LoginPage() {
         "This is the creator login. Sign in at /login/brand with your brand account."
       );
       setIsLoading(false);
+      return;
+    }
+
+    // VA (virtual-assistant) staff accounts are org team staff confined to the
+    // /va workspace. Their VA-ness lives in a team-membership claim (role
+    // "VA"), NOT the global role — so land them on /va regardless of any
+    // callbackUrl deep link into a creator/brand page (middleware would bounce
+    // them there anyway; this skips the extra hop). See lib/va/session.ts.
+    if (sessionIsVa(session?.user)) {
+      router.push("/va");
+      router.refresh();
+      return;
+    }
+
+    // EDITOR staff accounts are org team staff confined to the /editor
+    // workspace. Like VAs, their editor-ness lives in a team-membership claim
+    // (role "EDITOR"), NOT the global role — so land them on /editor regardless
+    // of any callbackUrl deep link (middleware would bounce them there anyway;
+    // this skips the extra hop). See lib/editor/session.ts.
+    if (sessionIsEditor(session?.user)) {
+      router.push("/editor");
+      router.refresh();
       return;
     }
 

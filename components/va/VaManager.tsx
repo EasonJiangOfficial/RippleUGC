@@ -1,0 +1,293 @@
+"use client";
+
+/**
+ * Leader-facing VA management: invite VA staff and assign org creators to them.
+ *
+ * Shared by the brand (/brand/team/va) and community (/community/team/va)
+ * leader pages — only the invite endpoint differs (VA invites route through the
+ * org's own team-invite API, which auto-provisions the coaching account). The
+ * VA↔creator assignment API (/api/brand/team/va-assignments) is org-scoped
+ * server-side via requireBrandOwner and serves BOTH org kinds.
+ *
+ * MONEY-FREE: shows only names/emails — never pay/payout.
+ */
+import { useCallback, useEffect, useState } from "react";
+import { Plus, X, UserPlus } from "lucide-react";
+import { GlassCard } from "@/components/ui/GlassCard";
+import { Spinner } from "@/components/ui/Spinner";
+
+interface Person {
+  userId: string;
+  name: string | null;
+  email: string;
+  image: string | null;
+}
+
+interface Assignment {
+  vaUserId: string;
+  creatorUserId: string;
+}
+
+interface VaData {
+  vas: Person[];
+  creators: Person[];
+  assignments: Assignment[];
+  maxPerVa: number;
+}
+
+const ASSIGN_ENDPOINT = "/api/brand/team/va-assignments";
+
+export function VaManager({ inviteEndpoint }: { inviteEndpoint: string }) {
+  const [data, setData] = useState<VaData | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteName, setInviteName] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch(ASSIGN_ENDPOINT);
+      if (!res.ok) throw new Error(`Failed to load (${res.status})`);
+      setData(await res.json());
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Something went wrong");
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const inviteVa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inviteEmail.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(inviteEndpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: inviteEmail.trim(),
+          name: inviteName.trim() || undefined,
+          role: "VA",
+        }),
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(payload.error ?? "Could not invite VA");
+      setInviteEmail("");
+      setInviteName("");
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not invite VA");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const assign = async (vaUserId: string, creatorUserId: string) => {
+    if (!creatorUserId) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(ASSIGN_ENDPOINT, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ vaUserId, creatorUserId }),
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(payload.error ?? "Could not assign");
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not assign");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const unassign = async (creatorUserId: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(ASSIGN_ENDPOINT, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ creatorUserId }),
+      });
+      if (!res.ok) {
+        const payload = await res.json().catch(() => ({}));
+        throw new Error(payload.error ?? "Could not unassign");
+      }
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not unassign");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (data === null && !error) {
+    return (
+      <div className="flex min-h-[30vh] items-center justify-center">
+        <Spinner />
+      </div>
+    );
+  }
+
+  const creatorById = new Map((data?.creators ?? []).map((c) => [c.userId, c]));
+  // A creator is available to assign only if not already linked to ANY VA
+  // (creatorUserId is globally unique — one VA per creator).
+  const assignedCreatorIds = new Set(
+    (data?.assignments ?? []).map((a) => a.creatorUserId),
+  );
+  const availableCreators = (data?.creators ?? []).filter(
+    (c) => !assignedCreatorIds.has(c.userId),
+  );
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold text-themed">Virtual assistants</h1>
+        <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
+          Invite a VA and assign the creators whose posting &amp; warmup
+          schedules they manage. A VA only ever sees their assigned creators —
+          never money.
+        </p>
+      </div>
+
+      {error && (
+        <div className="rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/5 px-4 py-2 text-sm text-[var(--color-danger)]">
+          {error}
+        </div>
+      )}
+
+      {/* Invite */}
+      <GlassCard className="space-y-3">
+        <h2 className="flex items-center gap-1.5 text-sm font-semibold text-themed">
+          <UserPlus className="h-4 w-4" /> Invite a VA
+        </h2>
+        <form onSubmit={inviteVa} className="flex flex-col gap-2 sm:flex-row">
+          <input
+            type="email"
+            required
+            placeholder="va@email.com"
+            value={inviteEmail}
+            onChange={(e) => setInviteEmail(e.target.value)}
+            className="flex-1 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed outline-none focus:border-[var(--color-primary)]"
+          />
+          <input
+            type="text"
+            placeholder="Name (optional)"
+            value={inviteName}
+            onChange={(e) => setInviteName(e.target.value)}
+            className="rounded-xl border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed outline-none focus:border-[var(--color-primary)] sm:w-48"
+          />
+          <button
+            type="submit"
+            disabled={busy}
+            className="rounded-xl bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+          >
+            Invite
+          </button>
+        </form>
+      </GlassCard>
+
+      {/* VA roster + assignments */}
+      {(data?.vas ?? []).length === 0 ? (
+        <GlassCard className="py-8 text-center">
+          <p className="text-sm text-[var(--glass-text-muted)]">
+            No VAs yet. Invite one above to get started.
+          </p>
+        </GlassCard>
+      ) : (
+        <div className="space-y-4">
+          {data!.vas.map((va) => {
+            const myCreatorIds = data!.assignments
+              .filter((a) => a.vaUserId === va.userId)
+              .map((a) => a.creatorUserId);
+            const atCap = myCreatorIds.length >= data!.maxPerVa;
+            return (
+              <GlassCard key={va.userId} className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-themed">
+                      {va.name ?? va.email}
+                    </p>
+                    <p className="truncate text-xs text-[var(--glass-text-muted)]">
+                      {va.email}
+                    </p>
+                  </div>
+                  <span className="text-xs text-[var(--glass-text-dim)]">
+                    {myCreatorIds.length}/{data!.maxPerVa} creators
+                  </span>
+                </div>
+
+                {/* Assigned creators */}
+                <div className="flex flex-wrap gap-2">
+                  {myCreatorIds.length === 0 ? (
+                    <span className="text-xs text-[var(--glass-text-muted)]">
+                      No creators assigned.
+                    </span>
+                  ) : (
+                    myCreatorIds.map((cid) => {
+                      const c = creatorById.get(cid);
+                      return (
+                        <span
+                          key={cid}
+                          className="flex items-center gap-1 rounded-lg bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed"
+                        >
+                          {c?.name ?? c?.email ?? cid}
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => unassign(cid)}
+                            className="text-[var(--glass-text-dim)] hover:text-[var(--color-danger)] disabled:opacity-50"
+                            aria-label="Unassign creator"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </span>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* Add a creator */}
+                {!atCap && availableCreators.length > 0 && (
+                  <div className="flex items-center gap-2">
+                    <Plus className="h-3.5 w-3.5 text-[var(--glass-text-muted)]" />
+                    <select
+                      disabled={busy}
+                      defaultValue=""
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        e.target.value = "";
+                        if (v) void assign(va.userId, v);
+                      }}
+                      className="rounded-lg border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed outline-none"
+                    >
+                      <option value="" disabled>
+                        Assign a creator…
+                      </option>
+                      {availableCreators.map((c) => (
+                        <option key={c.userId} value={c.userId}>
+                          {c.name ?? c.email}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                {atCap && (
+                  <p className="text-xs text-[var(--glass-text-dim)]">
+                    At the {data!.maxPerVa}-creator limit.
+                  </p>
+                )}
+              </GlassCard>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

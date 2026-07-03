@@ -1,0 +1,126 @@
+/**
+ * Leader-driven editor↔student assignment, shared by the brand
+ * (`/api/brand/editor-assignments`) and community
+ * (`/api/community/editor-assignments`) surfaces. The two routes differ only in
+ * HOW they authorise (requireBrandSession vs requireCommunityLeader); the org
+ * scoping + validation live here.
+ *
+ * Both parties MUST belong to the SAME org (`brandId`):
+ *   - the editor is a BrandTeamMember of the org with role="EDITOR";
+ *   - the student is a BrandMembership creator of the org.
+ * Every mutation re-verifies this so a guessed id can never cross orgs.
+ */
+import { prisma } from "@/lib/prisma";
+import { EDITOR_TEAM_ROLE } from "@/lib/editor/session";
+
+export interface OrgAccount {
+  userId: string;
+  name: string | null;
+  email: string;
+}
+
+export interface OrgEditorAssignmentRow {
+  id: string;
+  editorUserId: string;
+  creatorUserId: string;
+}
+
+export interface OrgEditorData {
+  editors: OrgAccount[];
+  students: OrgAccount[];
+  assignments: OrgEditorAssignmentRow[];
+}
+
+/** List the org's editors, students, and existing editor↔student links. */
+export async function getOrgEditorData(brandId: string): Promise<OrgEditorData> {
+  const [editorRows, studentRows, assignmentRows] = await Promise.all([
+    prisma.brandTeamMember.findMany({
+      where: { brandId, role: EDITOR_TEAM_ROLE },
+      select: {
+        userId: true,
+        user: { select: { name: true, email: true } },
+      },
+      orderBy: { invitedAt: "asc" },
+    }),
+    prisma.brandMembership.findMany({
+      where: { brandId },
+      select: {
+        creatorId: true,
+        creator: { select: { name: true, email: true } },
+      },
+      orderBy: { joinedAt: "asc" },
+    }),
+    prisma.editorAssignment.findMany({
+      where: { brandId },
+      select: { id: true, editorUserId: true, creatorUserId: true },
+    }),
+  ]);
+
+  return {
+    editors: editorRows.map((r) => ({
+      userId: r.userId,
+      name: r.user.name,
+      email: r.user.email,
+    })),
+    students: studentRows.map((r) => ({
+      userId: r.creatorId,
+      name: r.creator.name,
+      email: r.creator.email,
+    })),
+    assignments: assignmentRows,
+  };
+}
+
+export type AssignEditorResult =
+  | { status: "ok"; id: string }
+  | { status: "invalid-editor" }
+  | { status: "invalid-student" };
+
+/**
+ * Link an editor to a student within `brandId`. Validates both memberships in
+ * the org before the (idempotent) upsert.
+ */
+export async function assignEditorToStudent(
+  brandId: string,
+  editorUserId: string,
+  creatorUserId: string,
+): Promise<AssignEditorResult> {
+  const [editorMembership, studentMembership] = await Promise.all([
+    prisma.brandTeamMember.findFirst({
+      where: { brandId, userId: editorUserId, role: EDITOR_TEAM_ROLE },
+      select: { id: true },
+    }),
+    prisma.brandMembership.findFirst({
+      where: { brandId, creatorId: creatorUserId },
+      select: { id: true },
+    }),
+  ]);
+
+  if (!editorMembership) return { status: "invalid-editor" };
+  if (!studentMembership) return { status: "invalid-student" };
+
+  const row = await prisma.editorAssignment.upsert({
+    where: {
+      editorUserId_creatorUserId: { editorUserId, creatorUserId },
+    },
+    create: { brandId, editorUserId, creatorUserId },
+    update: {},
+    select: { id: true },
+  });
+
+  return { status: "ok", id: row.id };
+}
+
+/**
+ * Remove the editor↔student link within this org (IDOR guard via brandId).
+ * Idempotent — removing an already-gone / cross-org pair is a no-op.
+ */
+export async function unassignEditor(
+  brandId: string,
+  editorUserId: string,
+  creatorUserId: string,
+): Promise<void> {
+  await prisma.editorAssignment
+    .deleteMany({ where: { brandId, editorUserId, creatorUserId } })
+    .catch(() => null);
+}
