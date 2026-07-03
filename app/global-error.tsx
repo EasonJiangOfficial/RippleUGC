@@ -1,5 +1,9 @@
 "use client";
 
+import { useEffect } from "react";
+import { reportClientError } from "@/lib/client-report";
+import { isChunkLoadError } from "@/lib/alerts/client-noise";
+
 export default function GlobalError({
   error,
   reset,
@@ -7,6 +11,14 @@ export default function GlobalError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  useEffect(() => {
+    // Root-level render crash — reported automatically to the alerts subsystem
+    // (deduped + noise-filtered inside reportClientError).
+    reportClientError("render", error);
+  }, [error]);
+
+  const chunk = isChunkLoadError(error.name, error.message);
+
   return (
     <html>
       <body className="flex min-h-screen items-center justify-center bg-gray-50 dark:bg-gray-950 p-6">
@@ -17,16 +29,18 @@ export default function GlobalError({
             </svg>
           </div>
           <h2 className="text-lg font-semibold text-gray-900 dark:text-white mb-2">
-            Something went wrong
+            {chunk ? "A new version is available" : "Something went wrong"}
           </h2>
           <p className="text-sm text-gray-500 dark:text-gray-400 mb-6">
-            An unexpected error occurred. Please try again.
+            {chunk
+              ? "The app was updated in the background. Reload to get the latest version."
+              : "This glitch was reported to us automatically — there's nothing you need to do."}
           </p>
           <button
-            onClick={reset}
+            onClick={chunk ? () => window.location.reload() : reset}
             className="rounded-xl bg-blue-600 px-6 py-2.5 text-sm font-medium text-white hover:bg-blue-700 transition-colors"
           >
-            Try Again
+            {chunk ? "Reload" : "Try Again"}
           </button>
         </div>
       </body>

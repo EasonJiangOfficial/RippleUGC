@@ -1,0 +1,89 @@
+import { describe, expect, it } from "vitest";
+import {
+  isChunkLoadError,
+  isClientNoise,
+  normalizeErrorSignature,
+  normalizeRoute,
+} from "@/lib/alerts/client-noise";
+
+describe("isClientNoise", () => {
+  it("flags ResizeObserver loop warnings", () => {
+    expect(
+      isClientNoise("Error", "ResizeObserver loop limit exceeded"),
+    ).toBe(true);
+  });
+
+  it("flags browser-extension stack frames", () => {
+    expect(
+      isClientNoise("TypeError", "boom", "at f (chrome-extension://abc/x.js:1:1)"),
+    ).toBe(true);
+  });
+
+  it("flags cross-origin opaque 'Script error.'", () => {
+    expect(isClientNoise("Error", "Script error.")).toBe(true);
+  });
+
+  it("flags AbortError / navigation aborts", () => {
+    expect(isClientNoise("AbortError", "The operation was aborted")).toBe(true);
+  });
+
+  it("does NOT flag a real app TypeError", () => {
+    expect(
+      isClientNoise("TypeError", "Cannot read properties of undefined (reading 'id')"),
+    ).toBe(false);
+  });
+});
+
+describe("isChunkLoadError", () => {
+  it("detects webpack ChunkLoadError", () => {
+    expect(isChunkLoadError("ChunkLoadError", "Loading chunk 42 failed.")).toBe(true);
+  });
+  it("detects dynamic import failures", () => {
+    expect(
+      isChunkLoadError("TypeError", "Failed to fetch dynamically imported module: /x.js"),
+    ).toBe(true);
+  });
+  it("ignores unrelated errors", () => {
+    expect(isChunkLoadError("TypeError", "x is not a function")).toBe(false);
+  });
+});
+
+describe("normalizeRoute", () => {
+  it("strips query strings and hashes", () => {
+    expect(normalizeRoute("/posts/abc?tab=stats#top")).toBe("/posts/abc");
+  });
+
+  it("collapses UUID + numeric + long-id segments to :id", () => {
+    expect(
+      normalizeRoute("/campaigns/9f1c8b2a-1234-4abc-9def-0123456789ab/edit"),
+    ).toBe("/campaigns/:id/edit");
+    expect(normalizeRoute("/users/12345")).toBe("/users/:id");
+    expect(normalizeRoute("/posts/clab1234567890xyz")).toBe("/posts/:id");
+  });
+
+  it("keeps short human-readable segments", () => {
+    expect(normalizeRoute("/dashboard/settings")).toBe("/dashboard/settings");
+  });
+
+  it("reduces a full URL to its path", () => {
+    expect(normalizeRoute("https://rippleugc.com/posts/abc?x=1")).toBe("/posts/abc");
+  });
+});
+
+describe("normalizeErrorSignature", () => {
+  it("collapses per-request numbers, ids, and URLs so the same crash dedups", () => {
+    const a = normalizeErrorSignature(
+      "Failed to load https://cdn.example.com/v/9f1c8b2a-1234-4abc-9def-0123456789ab.mp4 (status 503)",
+    );
+    const b = normalizeErrorSignature(
+      "Failed to load https://cdn.example.com/v/00000000-0000-0000-0000-000000000000.mp4 (status 404)",
+    );
+    expect(a).toBe(b);
+  });
+
+  it("keeps distinct messages distinct", () => {
+    expect(normalizeErrorSignature("x is not a function")).not.toBe(
+      normalizeErrorSignature("y is undefined"),
+    );
+  });
+});

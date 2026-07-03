@@ -72,6 +72,13 @@ export const ALERT_SOURCES = {
   INTERNAL_NOTIFICATIONS: "internal/notifications",
   INTERNAL_ALERTS: "internal/alerts",
   INTERNAL_PLAN_SYNC: "internal/plan-sync",
+  // Client-side observability — automatic browser error capture, ingested via
+  // app/api/client-errors/route.ts. CLIENT_RUNTIME = window.onerror /
+  // window.onunhandledrejection (components/observability/ClientErrorReporter.tsx);
+  // CLIENT_RENDER = React render crashes caught by the App Router error
+  // boundaries (app/error.tsx, app/global-error.tsx).
+  CLIENT_RUNTIME: "client/runtime",
+  CLIENT_RENDER: "client/render",
 } as const;
 
 export type AlertSource = (typeof ALERT_SOURCES)[keyof typeof ALERT_SOURCES];
@@ -149,6 +156,16 @@ export const ALERT_CODES = {
   // API routes
   ROUTE_UNHANDLED_ERROR: "ROUTE_UNHANDLED_ERROR",
   ROUTE_VALIDATION_FAILED: "ROUTE_VALIDATION_FAILED",
+  // Client-side (browser) errors — ingested via /api/client-errors. The alert
+  // `code` is one of these STABLE failure-mode literals; the route path + error
+  // name are folded into the alert's entityType/entityId so the same failure on
+  // the same page dedups into ONE SystemAlert row. The (variable) message is
+  // NOT part of the fingerprint. Severity: RENDER_CRASH + CHUNK_LOAD_ERROR are
+  // white-screen class → ERROR; the other two default to WARN.
+  CLIENT_UNHANDLED_ERROR: "CLIENT_UNHANDLED_ERROR",
+  CLIENT_UNHANDLED_REJECTION: "CLIENT_UNHANDLED_REJECTION",
+  CLIENT_RENDER_CRASH: "CLIENT_RENDER_CRASH",
+  CLIENT_CHUNK_LOAD_ERROR: "CLIENT_CHUNK_LOAD_ERROR",
 } as const;
 
 export type AlertCode = (typeof ALERT_CODES)[keyof typeof ALERT_CODES];

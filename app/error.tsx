@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect } from "react";
+import { reportClientError } from "@/lib/client-report";
+import { isChunkLoadError } from "@/lib/alerts/client-noise";
 
 export default function Error({
   error,
@@ -11,7 +13,14 @@ export default function Error({
 }) {
   useEffect(() => {
     console.error("[error-boundary]", error);
+    // Automatic capture — this React render crash is reported to the alerts
+    // subsystem so the user never has to file a bug (deduped + noise-filtered
+    // inside reportClientError).
+    reportClientError("route-error", error);
   }, [error]);
+
+  // A stale-deploy chunk-load failure needs a hard reload, not a soft reset.
+  const chunk = isChunkLoadError(error.name, error.message);
 
   return (
     <div className="flex min-h-[60vh] items-center justify-center p-6">
@@ -22,20 +31,22 @@ export default function Error({
           </svg>
         </div>
         <h2 className="text-lg font-semibold text-gray-900 dark:text-white mb-2">
-          Something went wrong
+          {chunk ? "A new version is available" : "Something went wrong"}
         </h2>
         <p className="text-sm text-gray-500 dark:text-gray-400 mb-6">
-          {error.message || "An unexpected error occurred. Please try again."}
+          {chunk
+            ? "The app was updated in the background. Reload to get the latest version."
+            : "This glitch was reported to us automatically — there's nothing you need to do. Try again, or head back to your dashboard."}
         </p>
         <div className="flex gap-3 justify-center">
           <button
-            onClick={reset}
+            onClick={chunk ? () => window.location.reload() : reset}
             className="rounded-xl bg-blue-600 px-6 py-2.5 text-sm font-medium text-white hover:bg-blue-700 transition-colors"
           >
-            Try Again
+            {chunk ? "Reload" : "Try Again"}
           </button>
           <button
-            onClick={() => window.location.href = "/dashboard"}
+            onClick={() => (window.location.href = "/dashboard")}
             className="rounded-xl border border-gray-200 dark:border-gray-700 px-6 py-2.5 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
           >
             Go to Dashboard
