@@ -48,7 +48,10 @@ export async function getRoadmapForLeader(brandId: string) {
     prisma.roadmapStep.findMany({
       where: { roadmapId: roadmap.id },
       orderBy: [{ week: "asc" }, { dueDayOffset: "asc" }, { sortOrder: "asc" }],
-      include: { lesson: { select: { id: true, title: true } } },
+      include: {
+        lesson: { select: { id: true, title: true } },
+        module: { select: { id: true, title: true } },
+      },
     }),
     prisma.roadmapWeek.findMany({
       where: { roadmapId: roadmap.id },
@@ -133,6 +136,21 @@ export async function getMemberRoadmapView(
             videoPath: true,
           },
         },
+        // A MODULE step's attached module + its published lessons. We select the
+        // course's `published` flag so we can gate the projection below: a member
+        // NEVER sees a module whose course is unpublished. No storage paths are
+        // selected — the member click-throughs to the course tab to actually watch.
+        module: {
+          select: {
+            id: true,
+            title: true,
+            course: { select: { published: true } },
+            lessons: {
+              orderBy: { sortOrder: "asc" },
+              select: { id: true, title: true, contentType: true },
+            },
+          },
+        },
         progress: { where: { userId: memberId }, select: { completedAt: true } },
       },
     }),
@@ -186,6 +204,22 @@ export async function getMemberRoadmapView(
               : null,
           }
         : null;
+      // A MODULE step resolves to its module + published lesson list — but ONLY
+      // when the module's course is PUBLISHED (members never see draft content).
+      // An unpublished / deleted module falls back to null (plain step text),
+      // mirroring the deleted-lesson fallback. No storage paths are ever exposed.
+      const stepModule =
+        s.module && s.module.course.published
+          ? {
+              id: s.module.id,
+              title: s.module.title,
+              lessons: s.module.lessons.map((l) => ({
+                id: l.id,
+                title: l.title,
+                contentType: l.contentType,
+              })),
+            }
+          : null;
       return {
         id: s.id,
         kind: s.kind,
@@ -202,6 +236,7 @@ export async function getMemberRoadmapView(
         completedAt: completedAt ? completedAt.toISOString() : null,
         status: stepStatus(due, completedAt, now),
         lesson,
+        module: stepModule,
       };
     }),
   };

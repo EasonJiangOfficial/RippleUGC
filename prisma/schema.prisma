@@ -3239,6 +3239,9 @@ model CourseModule {
   sortOrder Int      @default(0)
   lessons   Lesson[]
   course    Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  // Roadmap steps that attach this WHOLE module ("complete this module"). Unlinked
+  // (SetNull), not cascaded — deleting a module never deletes a roadmap step.
+  roadmapSteps RoadmapStep[]
 
   @@index([courseId])
 }
@@ -3320,6 +3323,10 @@ model RoadmapWeek {
 enum RoadmapStepKind {
   LESSON
   TODO
+  // A step that attaches a WHOLE course module (a group of lessons) — "complete
+  // this module". Member-checkable (they watch the module's lessons via the
+  // course tab, then mark the step done); the module link is `moduleId` below.
+  MODULE
 }
 
 model RoadmapStep {
@@ -3348,11 +3355,17 @@ model RoadmapStep {
   notifyTeamOnComplete Boolean        @default(false)
   lessonId     String? // set when kind = LESSON
   lesson       Lesson?               @relation(fields: [lessonId], references: [id], onDelete: SetNull)
+  // set when kind = MODULE — attaches a WHOLE course module (a group of lessons).
+  // A step links a lesson OR a module OR neither (TODO). onDelete SetNull mirrors
+  // the lesson link: deleting the module just unlinks the step, never deletes it.
+  moduleId     String?
+  module       CourseModule?         @relation(fields: [moduleId], references: [id], onDelete: SetNull)
   roadmap      Roadmap               @relation(fields: [roadmapId], references: [id], onDelete: Cascade)
   progress     RoadmapStepProgress[]
 
   @@index([roadmapId])
   @@index([lessonId])
+  @@index([moduleId])
 }
 
 // Per-member per-step state. Due date is DERIVED (join + offset); we persist the

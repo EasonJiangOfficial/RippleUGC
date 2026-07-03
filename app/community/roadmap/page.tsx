@@ -13,7 +13,7 @@ import { formatDayRange, startOffsetOf } from "@/lib/community/roadmap-dates";
 
 interface Step {
   id: string;
-  kind: "LESSON" | "TODO";
+  kind: "LESSON" | "TODO" | "MODULE";
   title: string;
   description: string | null;
   week: number;
@@ -21,6 +21,7 @@ interface Step {
   startDayOffset: number | null;
   notifyTeamOnComplete: boolean;
   lesson?: { id: string; title: string } | null;
+  module?: { id: string; title: string } | null;
 }
 interface WeekTitle {
   weekNumber: number;
@@ -29,6 +30,11 @@ interface WeekTitle {
 interface LessonOpt {
   id: string;
   title: string;
+}
+interface ModuleOpt {
+  id: string;
+  title: string;
+  courseTitle: string;
 }
 interface ProgressMember {
   memberId: string;
@@ -54,16 +60,18 @@ export default function RoadmapBuilderPage() {
   const [steps, setSteps] = useState<Step[]>([]);
   const [weekTitles, setWeekTitles] = useState<WeekTitle[]>([]);
   const [lessons, setLessons] = useState<LessonOpt[]>([]);
+  const [modules, setModules] = useState<ModuleOpt[]>([]);
   const [progress, setProgress] = useState<ProgressMember[]>([]);
   const [loading, setLoading] = useState(true);
 
   // New-step form: a week + a day-range (1–7) WITHIN that week.
-  const [kind, setKind] = useState<"LESSON" | "TODO">("TODO");
+  const [kind, setKind] = useState<"LESSON" | "TODO" | "MODULE">("TODO");
   const [title, setTitle] = useState("");
   const [week, setWeek] = useState(1);
   const [dayStart, setDayStart] = useState(1);
   const [dayEnd, setDayEnd] = useState(1);
   const [lessonId, setLessonId] = useState("");
+  const [moduleId, setModuleId] = useState("");
   const [notifyTeam, setNotifyTeam] = useState(false);
 
   const reload = useCallback(async () => {
@@ -76,9 +84,14 @@ export default function RoadmapBuilderPage() {
       setRoadmap(rm.roadmap);
       setSteps(rm.steps ?? []);
       setWeekTitles(rm.weeks ?? []);
-      setLessons(
-        (courseData.courses ?? []).flatMap((c: { modules: { lessons: LessonOpt[] }[] }) =>
-          c.modules.flatMap((m) => m.lessons),
+      const courses = (courseData.courses ?? []) as {
+        title: string;
+        modules: { id: string; title: string; lessons: LessonOpt[] }[];
+      }[];
+      setLessons(courses.flatMap((c) => c.modules.flatMap((m) => m.lessons)));
+      setModules(
+        courses.flatMap((c) =>
+          c.modules.map((m) => ({ id: m.id, title: m.title, courseTitle: c.title })),
         ),
       );
       setProgress(prog.progress?.members ?? []);
@@ -96,6 +109,10 @@ export default function RoadmapBuilderPage() {
       alert("Pick a lesson for a lesson step.");
       return;
     }
+    if (kind === "MODULE" && !moduleId) {
+      alert("Pick a module for a module step.");
+      return;
+    }
     const w = Math.max(1, week);
     const end = clampDay(dayEnd);
     const start = Math.min(clampDay(dayStart), end);
@@ -106,10 +123,12 @@ export default function RoadmapBuilderPage() {
       dueDayOffset: end - 1, // day 1 of the week = offset 0; end = the deadline
       ...(start < end ? { startDayOffset: start - 1 } : {}), // omit for a single day
       ...(kind === "LESSON" ? { lessonId } : {}),
+      ...(kind === "MODULE" ? { moduleId } : {}),
       notifyTeamOnComplete: notifyTeam,
     });
     setTitle("");
     setLessonId("");
+    setModuleId("");
     setNotifyTeam(false);
     void reload();
   }
@@ -173,16 +192,23 @@ export default function RoadmapBuilderPage() {
         <div className="flex flex-wrap items-center gap-2">
           <select
             value={kind}
-            onChange={(e) => setKind(e.target.value as "LESSON" | "TODO")}
+            onChange={(e) => setKind(e.target.value as "LESSON" | "TODO" | "MODULE")}
             className="rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed focus:outline-none"
           >
             <option value="TODO">To-do</option>
             <option value="LESSON">Watch a lesson</option>
+            <option value="MODULE">Complete a module</option>
           </select>
           <input
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder={kind === "LESSON" ? "Step title (e.g. Watch: Intro)" : "To-do (e.g. Post your first video)"}
+            placeholder={
+              kind === "LESSON"
+                ? "Step title (e.g. Watch: Intro)"
+                : kind === "MODULE"
+                  ? "Step title (e.g. Complete: Week 1 module)"
+                  : "To-do (e.g. Post your first video)"
+            }
             className="min-w-[12rem] flex-1 rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:outline-none"
           />
           <label className="inline-flex items-center gap-1.5 text-sm text-themed-muted">
@@ -233,6 +259,20 @@ export default function RoadmapBuilderPage() {
             {lessons.map((l) => (
               <option key={l.id} value={l.id}>
                 {l.title}
+              </option>
+            ))}
+          </select>
+        )}
+        {kind === "MODULE" && (
+          <select
+            value={moduleId}
+            onChange={(e) => setModuleId(e.target.value)}
+            className="w-full rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed focus:outline-none"
+          >
+            <option value="">Pick a module…</option>
+            {modules.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.courseTitle} · {m.title}
               </option>
             ))}
           </select>
@@ -475,7 +515,12 @@ function StepRow({ step, onChange }: { step: Step; onChange: () => void }) {
       <button onClick={() => setEditing(true)} className="min-w-0 text-left" title="Edit step">
         <span className="text-sm text-themed hover:underline">{step.title}</span>
         <span className="ml-2 text-xs text-themed-dim">
-          {step.kind === "LESSON" ? "🎬 lesson" : "✓ to-do"} ·{" "}
+          {step.kind === "LESSON"
+            ? "🎬 lesson"
+            : step.kind === "MODULE"
+              ? "📦 module"
+              : "✓ to-do"}{" "}
+          ·{" "}
           {formatDayRange(step.startDayOffset, step.dueDayOffset).toLowerCase()}
         </span>
         {step.notifyTeamOnComplete && (
