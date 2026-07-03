@@ -12,8 +12,20 @@
  * a refresh. Pure client component — server-side filtering lives in the
  * API route.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { ReactElement } from "react";
 import { motion } from "framer-motion";
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 import {
   AlertOctagon,
   AlertTriangle,
@@ -31,7 +43,16 @@ import {
   Plug,
   Server,
   Layers,
+  LayoutDashboard,
+  ListFilter,
+  Flame,
+  Activity,
+  BarChart3,
+  ArrowUpDown,
 } from "lucide-react";
+import { StatCard, chartTooltipStyle } from "./AdminUI";
+import { AdminSubViewTabs, AdminSegmented } from "./AdminPrimitives";
+import type { SubViewItem, SegmentedOption } from "./AdminPrimitives";
 
 type Severity = "INFO" | "WARN" | "ERROR" | "CRITICAL";
 
@@ -121,7 +142,536 @@ function formatRelative(iso: string): string {
   return `${days}d ago`;
 }
 
+// ─── Overview sub-view ──────────────────────────────────────────────────────
+
+type SubView = "overview" | "feed";
+type TimeWindow = "24h" | "7d" | "30d";
+
+/** Filters the Overview can push into the Feed sub-view (deep-links). */
+interface DrillOpts {
+  severity?: Severity[];
+  sources?: string[];
+  state?: "open" | "resolved" | "all";
+  q?: string;
+  expandFingerprint?: string;
+}
+
+interface AnomalyRow {
+  id: string;
+  code: string;
+  severity: Severity;
+  message: string;
+  entityType: string | null;
+  entityId: string | null;
+  context: unknown;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  occurrenceCount: number;
+}
+
+interface SummaryResponse {
+  open: { info: number; warn: number; error: number; critical: number };
+  new24h: number;
+  resolved24h: number;
+  openCritical: number;
+  openError: number;
+  openWarn: number;
+  anomalies: AnomalyRow[];
+  activeAnomalyCount: number;
+  activeOutageCount: number;
+}
+
+interface TypeRow {
+  fingerprint: string;
+  source: string;
+  code: string;
+  severity: Severity;
+  message: string;
+  count: number;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  resolved: boolean;
+}
+
+interface AggregateResponse {
+  window: TimeWindow;
+  since: string;
+  bySource: { source: string; count: number }[];
+  byType: TypeRow[];
+}
+
+interface RatesResponse {
+  window: TimeWindow;
+  hours: string[];
+  series: { hour: string; count: number }[];
+  byFingerprint: Record<string, number[]>;
+}
+
+const SUBVIEW_ITEMS: readonly SubViewItem<SubView>[] = [
+  { id: "overview", label: "Overview", icon: LayoutDashboard },
+  { id: "feed", label: "Feed", icon: ListFilter },
+];
+
+const WINDOW_OPTIONS: readonly SegmentedOption<TimeWindow>[] = [
+  { value: "24h", label: "24h" },
+  { value: "7d", label: "7d" },
+  { value: "30d", label: "30d" },
+];
+
+/** Severity → chart/sparkline hex (severity is the only colour we spend). */
+const SEVERITY_HEX: Record<Severity, string> = {
+  CRITICAL: "#dc2626",
+  ERROR: "#ef4444",
+  WARN: "#f59e0b",
+  INFO: "#3b82f6",
+};
+
+/** One-line description of an anomaly for the banner headline. */
+function describeAnomaly(a: AnomalyRow): string {
+  const ctx = (a.context ?? {}) as Record<string, unknown>;
+  const num = (v: unknown): number | null =>
+    typeof v === "number" && Number.isFinite(v) ? v : null;
+  const area = a.entityId ?? "system";
+  if (a.code === "ANOMALY_SPIKE") {
+    const last = num(ctx.lastHourCount);
+    const base = num(ctx.baseline);
+    if (last !== null && base !== null && base > 0) {
+      return `${area} — ${(last / base).toFixed(1)}× baseline`;
+    }
+    return `${area} — spike`;
+  }
+  if (a.code === "ANOMALY_OUTAGE") return `${area} — sustained outage`;
+  if (a.code === "ANOMALY_INFLUX") {
+    const total = num(ctx.total);
+    const mean = num(ctx.hourlyMean24h);
+    if (total !== null && mean !== null && mean > 0) {
+      return `global influx — ${(total / mean).toFixed(1)}× hourly mean`;
+    }
+    return "global alert influx";
+  }
+  return a.message;
+}
+
+/** Format an "YYYY-MM-DD-HH" bucket key for an x-axis tick. */
+function formatHourTick(hour: string, win: TimeWindow): string {
+  if (!hour || hour.length < 13) return hour;
+  return win === "24h" ? `${hour.slice(11, 13)}:00` : hour.slice(5, 10);
+}
+
+/** Tiny inline SVG sparkline (cheaper than a recharts instance per table row). */
+function Sparkline({ values, color }: { values: number[]; color: string }): ReactElement {
+  const w = 72;
+  const h = 20;
+  if (values.length === 0) return <svg width={w} height={h} aria-hidden />;
+  const max = Math.max(1, ...values);
+  const step = values.length > 1 ? w / (values.length - 1) : w;
+  const points = values
+    .map((v, i) => `${(i * step).toFixed(1)},${(h - (v / max) * (h - 2) - 1).toFixed(1)}`)
+    .join(" ");
+  return (
+    <svg width={w} height={h} aria-hidden className="overflow-visible">
+      <polyline
+        points={points}
+        fill="none"
+        stroke={color}
+        strokeWidth={1.25}
+        strokeLinejoin="round"
+        strokeLinecap="round"
+        opacity={0.9}
+      />
+    </svg>
+  );
+}
+
+function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): ReactElement {
+  const [timeWindow, setTimeWindow] = useState<TimeWindow>("24h");
+  const [summary, setSummary] = useState<SummaryResponse | null>(null);
+  const [aggregate, setAggregate] = useState<AggregateResponse | null>(null);
+  const [rates, setRates] = useState<RatesResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [typeSort, setTypeSort] = useState<"count" | "lastSeenAt">("count");
+
+  const load = useCallback(
+    async (opts: { quiet?: boolean } = {}): Promise<void> => {
+      if (!opts.quiet) setLoading(true);
+      try {
+        const [sRes, aRes, rRes] = await Promise.all([
+          fetch("/api/admin/alerts/summary"),
+          fetch(`/api/admin/alerts/aggregate?window=${timeWindow}`),
+          fetch(`/api/admin/alerts/rates?window=${timeWindow}`),
+        ]);
+        if (!sRes.ok || !aRes.ok || !rRes.ok) {
+          throw new Error(`HTTP ${sRes.status}/${aRes.status}/${rRes.status}`);
+        }
+        setSummary((await sRes.json()) as SummaryResponse);
+        setAggregate((await aRes.json()) as AggregateResponse);
+        setRates((await rRes.json()) as RatesResponse);
+        setError(null);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed to load overview");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [timeWindow],
+  );
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  useEffect(() => {
+    const tick = (): void => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void load({ quiet: true });
+    };
+    const iv = window.setInterval(tick, POLL_MS);
+    const onVisible = (): void => {
+      if (document.visibilityState === "visible") tick();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(iv);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [load]);
+
+  const topSources = useMemo(
+    () => (aggregate?.bySource ?? []).slice(0, 8),
+    [aggregate],
+  );
+
+  const sortedTypes = useMemo(() => {
+    const list = [...(aggregate?.byType ?? [])];
+    list.sort((a, b) =>
+      typeSort === "count"
+        ? b.count - a.count
+        : new Date(b.lastSeenAt).getTime() - new Date(a.lastSeenAt).getTime(),
+    );
+    return list;
+  }, [aggregate, typeSort]);
+
+  const worst = summary?.anomalies?.[0] ?? null;
+  const hasRed =
+    (summary?.openCritical ?? 0) > 0 || (summary?.activeOutageCount ?? 0) > 0;
+  const hasAmber = (summary?.activeAnomalyCount ?? 0) > 0;
+  const showBanner = hasRed || hasAmber;
+
+  const rateHasData = (rates?.series ?? []).some((p) => p.count > 0);
+
+  if (loading && !summary) {
+    return (
+      <div className="flex items-center justify-center py-16">
+        <Loader2 className="h-5 w-5 animate-spin text-themed-dim" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {/* Time-range control */}
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <p className="text-xs text-themed-muted">
+          Windowed error observability. Rates + areas + types below span the
+          selected range.
+        </p>
+        <AdminSegmented
+          options={WINDOW_OPTIONS}
+          value={timeWindow}
+          onChange={setTimeWindow}
+          ariaLabel="Overview time range"
+          size="sm"
+        />
+      </div>
+
+      {error && (
+        <div className="rounded-xl border border-themed bg-[var(--surface)] p-4 text-xs text-red-500">
+          {error}
+        </div>
+      )}
+
+      {/* "What's on fire now" banner */}
+      {showBanner && summary && (
+        <div
+          className={`rounded-xl border border-themed bg-[var(--surface)] p-4 border-l-4 ${
+            hasRed ? "border-l-red-500" : "border-l-amber-500"
+          }`}
+        >
+          <div className="flex items-start gap-3">
+            <span
+              className={`inline-flex items-center justify-center h-8 w-8 rounded-md ${
+                hasRed
+                  ? "bg-red-500/10 text-red-600 dark:text-red-400"
+                  : "bg-amber-500/10 text-amber-600 dark:text-amber-400"
+              }`}
+            >
+              <Flame className="h-4 w-4" />
+            </span>
+            <div className="flex-1 min-w-0">
+              <div className="text-sm font-semibold text-themed">
+                {hasRed ? "Active incident" : "Anomaly detected"}
+              </div>
+              {worst && (
+                <div className="text-xs text-themed-muted mt-0.5">
+                  Worst:{" "}
+                  <span className="font-mono">{describeAnomaly(worst)}</span>
+                  {" · started "}
+                  {formatRelative(worst.firstSeenAt)}
+                </div>
+              )}
+              <div className="flex flex-wrap items-center gap-2 mt-2">
+                <button
+                  onClick={() =>
+                    onDrill({ severity: ["CRITICAL"], sources: [], state: "open" })
+                  }
+                  className="text-[11px] inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-red-500/10 text-red-600 dark:text-red-400 hover:bg-red-500/20 transition font-mono tabular-nums"
+                >
+                  <AlertOctagon className="h-3 w-3" />
+                  {summary.openCritical} open critical
+                </button>
+                <button
+                  onClick={() =>
+                    onDrill({
+                      sources: ["internal/anomaly"],
+                      severity: [],
+                      state: "open",
+                    })
+                  }
+                  className="text-[11px] inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-amber-500/10 text-amber-600 dark:text-amber-400 hover:bg-amber-500/20 transition font-mono tabular-nums"
+                >
+                  <Activity className="h-3 w-3" />
+                  {summary.activeAnomalyCount} active{" "}
+                  {summary.activeAnomalyCount === 1 ? "anomaly" : "anomalies"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Severity stat strip */}
+      {summary && (
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+          <StatCard
+            label="Open Critical"
+            value={summary.openCritical}
+            icon={AlertOctagon}
+            color="red"
+          />
+          <StatCard
+            label="Open Error"
+            value={summary.openError}
+            icon={AlertOctagon}
+            color="red"
+          />
+          <StatCard
+            label="Open Warn"
+            value={summary.openWarn}
+            icon={AlertTriangle}
+            color="amber"
+          />
+          <StatCard label="New (24h)" value={summary.new24h} icon={Activity} />
+          <StatCard
+            label="Resolved (24h)"
+            value={summary.resolved24h}
+            icon={CheckCircle2}
+            color="green"
+          />
+        </div>
+      )}
+
+      {/* Error RATE over time */}
+      <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
+        <div className="flex items-center gap-2 mb-4">
+          <Activity className="h-4 w-4 text-red-500" />
+          <h3 className="text-sm font-semibold text-themed">Error rate</h3>
+          <span className="text-[11px] text-themed-dim">occurrences / hour</span>
+        </div>
+        {rateHasData ? (
+          <ResponsiveContainer width="100%" height={220}>
+            <AreaChart data={rates?.series ?? []}>
+              <defs>
+                <linearGradient id="alertRateGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#ef4444" stopOpacity={0.35} />
+                  <stop offset="100%" stopColor="#ef4444" stopOpacity={0} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
+              <XAxis
+                dataKey="hour"
+                tickFormatter={(h: string) => formatHourTick(h, timeWindow)}
+                tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }}
+                axisLine={{ stroke: "var(--glass-border)" }}
+                tickLine={false}
+                minTickGap={40}
+              />
+              <YAxis
+                tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }}
+                axisLine={{ stroke: "var(--glass-border)" }}
+                tickLine={false}
+                allowDecimals={false}
+                width={32}
+              />
+              <Tooltip
+                contentStyle={chartTooltipStyle}
+                labelFormatter={(label) => formatHourTick(String(label), timeWindow)}
+              />
+              <Area
+                type="monotone"
+                dataKey="count"
+                name="Occurrences"
+                stroke="#ef4444"
+                fill="url(#alertRateGrad)"
+                strokeWidth={2}
+                dot={false}
+              />
+            </AreaChart>
+          </ResponsiveContainer>
+        ) : (
+          <div className="flex flex-col items-center justify-center py-12 text-xs text-themed-dim gap-2">
+            <ShieldCheck className="h-6 w-6 text-emerald-500" />
+            No occurrences recorded in this window yet.
+          </div>
+        )}
+      </div>
+
+      {/* Error AREAS (by source) */}
+      <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
+        <div className="flex items-center gap-2 mb-4">
+          <BarChart3 className="h-4 w-4 text-themed-dim" />
+          <h3 className="text-sm font-semibold text-themed">Error areas</h3>
+          <span className="text-[11px] text-themed-dim">by source · click to filter the feed</span>
+        </div>
+        {topSources.length > 0 ? (
+          <ResponsiveContainer width="100%" height={Math.max(140, topSources.length * 34)}>
+            <BarChart data={topSources} layout="vertical" margin={{ left: 8, right: 16 }}>
+              <CartesianGrid horizontal={false} strokeDasharray="3 3" stroke="var(--glass-border)" />
+              <XAxis
+                type="number"
+                tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }}
+                axisLine={{ stroke: "var(--glass-border)" }}
+                tickLine={false}
+                allowDecimals={false}
+              />
+              <YAxis
+                type="category"
+                dataKey="source"
+                width={150}
+                tick={{ fill: "var(--glass-text-muted)", fontSize: 10 }}
+                axisLine={false}
+                tickLine={false}
+              />
+              <Tooltip contentStyle={chartTooltipStyle} cursor={{ fill: "var(--surface-secondary)" }} />
+              <Bar
+                dataKey="count"
+                name="Occurrences"
+                fill="#94a3b8"
+                radius={[0, 4, 4, 0]}
+                className="cursor-pointer"
+                onClick={(data) => {
+                  const src = (data as { source?: string } | undefined)?.source;
+                  if (src) onDrill({ sources: [src], state: "open" });
+                }}
+              />
+            </BarChart>
+          </ResponsiveContainer>
+        ) : (
+          <div className="text-center py-10 text-xs text-themed-dim">No data yet.</div>
+        )}
+      </div>
+
+      {/* Error TYPES (by code / fingerprint) */}
+      <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
+        <div className="flex items-center justify-between gap-2 mb-4 flex-wrap">
+          <div className="flex items-center gap-2">
+            <Layers className="h-4 w-4 text-themed-dim" />
+            <h3 className="text-sm font-semibold text-themed">Error types</h3>
+            <span className="text-[11px] text-themed-dim">click a row to drill into the feed</span>
+          </div>
+          <button
+            onClick={() => setTypeSort((s) => (s === "count" ? "lastSeenAt" : "count"))}
+            className="text-[11px] inline-flex items-center gap-1.5 px-2 py-1 rounded-md border border-[var(--glass-border)] text-themed-muted hover:text-themed transition"
+          >
+            <ArrowUpDown className="h-3 w-3" />
+            Sort: {typeSort === "count" ? "Count" : "Last seen"}
+          </button>
+        </div>
+        {sortedTypes.length > 0 ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-[10px] uppercase tracking-wide text-themed-dim border-b border-[var(--glass-border)]">
+                  <th className="text-left font-medium py-2 pr-3">Source · Code</th>
+                  <th className="text-left font-medium py-2 pr-3">Sev</th>
+                  <th className="text-right font-medium py-2 pr-3">Count</th>
+                  <th className="text-left font-medium py-2 pr-3">First</th>
+                  <th className="text-left font-medium py-2 pr-3">Last</th>
+                  <th className="text-left font-medium py-2">Trend</th>
+                </tr>
+              </thead>
+              <tbody>
+                {sortedTypes.map((t) => {
+                  const meta = SEVERITY_META[t.severity] ?? SEVERITY_META.INFO;
+                  return (
+                    <tr
+                      key={t.fingerprint}
+                      onClick={() =>
+                        onDrill({
+                          sources: [t.source],
+                          state: "all",
+                          expandFingerprint: t.fingerprint,
+                        })
+                      }
+                      className={`border-b border-[var(--glass-border)] last:border-0 cursor-pointer hover:bg-[var(--surface-secondary)] transition ${
+                        t.resolved ? "opacity-60" : ""
+                      }`}
+                    >
+                      <td className="py-2 pr-3">
+                        <div className="font-mono text-themed-dim">{t.source}</div>
+                        <div className="font-mono text-[10px] uppercase tracking-wide text-themed-dim">
+                          {t.code}
+                        </div>
+                      </td>
+                      <td className="py-2 pr-3">
+                        <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${meta.tone}`}>
+                          {meta.label}
+                        </span>
+                      </td>
+                      <td className="py-2 pr-3 text-right font-mono tabular-nums text-themed">
+                        {t.count.toLocaleString()}
+                      </td>
+                      <td className="py-2 pr-3 text-themed-dim whitespace-nowrap">
+                        {formatRelative(t.firstSeenAt)}
+                      </td>
+                      <td className="py-2 pr-3 text-themed-dim whitespace-nowrap">
+                        {formatRelative(t.lastSeenAt)}
+                      </td>
+                      <td className="py-2">
+                        <Sparkline
+                          values={rates?.byFingerprint?.[t.fingerprint] ?? []}
+                          color={SEVERITY_HEX[t.severity] ?? SEVERITY_HEX.INFO}
+                        />
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="text-center py-10 text-xs text-themed-dim">
+            No error types recorded in this window yet.
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function AdminSystemHealthTab() {
+  const [subView, setSubView] = useState<SubView>("overview");
+  const [pendingExpandFp, setPendingExpandFp] = useState<string | null>(null);
   const [rows, setRows] = useState<AlertRow[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -243,6 +793,29 @@ export default function AdminSystemHealthTab() {
 
   const sourceOptions = knownSources;
 
+  // Deep-link from the Overview into the Feed, pre-filtered. Resets pagination
+  // and switches sub-view in one shot.
+  const goToFeed = useCallback((opts: DrillOpts): void => {
+    setOffset(0);
+    if (opts.severity !== undefined) setSeverityFilter(opts.severity);
+    if (opts.sources !== undefined) setSourceFilter(opts.sources);
+    if (opts.state !== undefined) setStateFilter(opts.state);
+    if (opts.q !== undefined) setQ(opts.q);
+    setExpandedId(null);
+    setPendingExpandFp(opts.expandFingerprint ?? null);
+    setSubView("feed");
+  }, []);
+
+  // Once the deep-linked rows land, auto-expand the requested fingerprint.
+  useEffect(() => {
+    if (!pendingExpandFp) return;
+    const match = rows.find((r) => r.fingerprint === pendingExpandFp);
+    if (match) {
+      setExpandedId(match.id);
+      setPendingExpandFp(null);
+    }
+  }, [rows, pendingExpandFp]);
+
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const currentPage = Math.floor(offset / PAGE_SIZE) + 1;
 
@@ -253,6 +826,16 @@ export default function AdminSystemHealthTab() {
       transition={{ duration: 0.2 }}
       className="space-y-4"
     >
+      <AdminSubViewTabs
+        items={SUBVIEW_ITEMS}
+        active={subView}
+        onChange={setSubView}
+        ariaLabel="System health view"
+      />
+
+      {subView === "overview" ? (
+        <AlertsOverview onDrill={goToFeed} />
+      ) : (
       <div className="rounded-xl border border-themed bg-[var(--surface)] p-5">
         <div className="flex items-start justify-between gap-3 mb-4 flex-wrap">
           <div>
@@ -528,6 +1111,7 @@ export default function AdminSystemHealthTab() {
           </div>
         )}
       </div>
+      )}
     </motion.div>
   );
 }
