@@ -14,6 +14,7 @@ import { Worker, Job, UnrecoverableError } from "bullmq";
 import { prisma } from "@/lib/prisma";
 import { refreshPublicCreator } from "@/lib/scrape/refresh-public-creator";
 import { Looter2RateLimitError } from "@/lib/scrape/looter2";
+import { classifyScrapeError } from "@/lib/scrape/scrape-alert-severity";
 import { transcribeFromMedia } from "@/lib/transcription";
 import type { ScrapeJobData, TranscribeJobData } from "@/lib/queue";
 import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
@@ -103,13 +104,11 @@ const processScrapeJob = withWorkerAlerts<ScrapeJobData, void>(
     source: ALERT_SOURCES.SCRAPE_CREATOR,
     code: ALERT_CODES.SCRAPE_FAILED,
     buildContext: (job) => ({ creatorId: job.data.creatorId }),
-    mapError: (err) => {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (/rate.?limit|429|too many requests/i.test(msg)) {
-        return { code: ALERT_CODES.SCRAPE_RATE_LIMITED, severity: "WARN" };
-      }
-      return;
-    },
+    // Downgrade EXPECTED scrape failures (provider 429s + terminal
+    // private/personal/deleted accounts where every strategy failed) from the
+    // ERROR default to WARN so they stop flooding the ERROR tier + the influx
+    // detector. Unexpected failures fall through to the ERROR default.
+    mapError: (err) => classifyScrapeError(err),
   },
   async (job: Job<ScrapeJobData>) => {
     const { creatorId } = job.data;
@@ -163,7 +162,13 @@ scrapeWorker = new Worker<ScrapeJobData>(
   },
 );
 
-attachWorkerEventAlerts(scrapeWorker, ALERT_SOURCES.SCRAPE_CREATOR);
+// The processor above (processScrapeJob) already records ONE domain-specific
+// alert (SCRAPE_FAILED / SCRAPE_RATE_LIMITED) for every terminal throw. Skip
+// the failed-event WORKER_JOB_FAILED alert so one failed scrape = ONE alert,
+// not a second differently-fingerprinted row. Stalled alerts still fire.
+attachWorkerEventAlerts(scrapeWorker, ALERT_SOURCES.SCRAPE_CREATOR, {
+  skipFailedAlert: true,
+});
 
 scrapeWorker.on("failed", (job, err) => {
   console.error(`[scrape] Job ${job?.id} failed:`, err.message);
@@ -206,7 +211,13 @@ const transcribeWorker = new Worker<TranscribeJobData>(
   },
 );
 
-attachWorkerEventAlerts(transcribeWorker, ALERT_SOURCES.SCRAPE_CREATOR);
+// The processor wrapper above already records WORKER_JOB_FAILED for every
+// terminal throw. Skip the failed-event alert so the same failure isn't
+// double-counted on the shared WORKER_JOB_FAILED fingerprint. Stalled alerts
+// still fire (a stall happens outside the processor).
+attachWorkerEventAlerts(transcribeWorker, ALERT_SOURCES.SCRAPE_CREATOR, {
+  skipFailedAlert: true,
+});
 
 transcribeWorker.on("failed", (job, err) => {
   console.error(`[transcribe] Job ${job?.id} failed:`, err.message);
