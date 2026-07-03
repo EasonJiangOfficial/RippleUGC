@@ -1,0 +1,13 @@
+-- Ops-alert recipients (task #183): move the ops-alert recipient control off the
+-- ADMIN_ALERT_EMAILS env var and into a DB-backed, admin-managed setting.
+--
+-- Additive + nullable: a plain nullable TEXT column on the single-row
+-- SiteSettings table. No backfill required — NULL is the "unset" state, which
+-- lib/admin-recipients.ts treats identically to the previous behaviour (fall
+-- back to ADMIN_ALERT_EMAILS env, then every adminRole=ADMIN user). Existing
+-- rows therefore keep their current recipient resolution until an admin sets
+-- the value from the dashboard.
+--
+-- IF NOT EXISTS so a manual patch / re-run is idempotent (matches the repo's
+-- existing additive-migration convention, e.g. add_max_plan).
+ALTER TABLE "SiteSettings" ADD COLUMN IF NOT EXISTS "opsAlertEmails" TEXT;
