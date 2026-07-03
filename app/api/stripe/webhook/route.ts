@@ -26,6 +26,7 @@ import { prisma } from "@/lib/prisma";
 import {
   activateWarmupEntitlement,
   deactivateWarmupEntitlement,
+  shouldActivateWarmupEntitlement,
 } from "@/lib/warmup/entitlement";
 import { restoreCampaignsOnUpgrade } from "@/lib/campaign-archive";
 import type Stripe from "stripe";
@@ -362,19 +363,39 @@ async function handleWarmupSubscriptionEvent(
   customerId: string,
   subscription: Stripe.Subscription,
   intent: "activate" | "deactivate",
+  opts?: { fromCheckout?: { paymentStatus: Stripe.Checkout.Session["payment_status"] } },
 ): Promise<boolean> {
   const priceId = subscriptionPriceId(subscription);
   if (!isWarmupPriceId(priceId)) return false;
 
   if (intent === "activate") {
-    await activateWarmupEntitlement(customerId, {
-      stripeSubscriptionId: subscription.id,
-      stripePriceId: priceId as string,
-      currentPeriodEnd: subscriptionPeriodEnd(subscription),
-    });
+    // MONEY-SAFETY: only ACTIVATE the entitlement for a genuinely LIVE, settled
+    // subscription. The predicate (see shouldActivateWarmupEntitlement) rejects
+    // an incomplete/incomplete_expired/unpaid/past_due sub and an unsettled
+    // async checkout — flipping the entitlement ON for any of those would hand
+    // out unpaid warmup.
+    if (
+      shouldActivateWarmupEntitlement(
+        subscription.status,
+        opts?.fromCheckout?.paymentStatus,
+      )
+    ) {
+      await activateWarmupEntitlement(customerId, {
+        stripeSubscriptionId: subscription.id,
+        stripePriceId: priceId as string,
+        currentPeriodEnd: subscriptionPeriodEnd(subscription),
+      });
+    } else {
+      console.warn(
+        `[stripe/webhook] warmup activate SKIPPED for customer ${customerId} sub ${subscription.id} — status=${subscription.status}, checkoutPaymentStatus=${opts?.fromCheckout?.paymentStatus ?? "n/a"} (not a live, settled subscription)`,
+      );
+    }
   } else {
     await deactivateWarmupEntitlement(customerId, subscription.id);
   }
+  // ALWAYS true for a warmup price so the caller SKIPS the plan path — even when
+  // we intentionally did NOT activate. A warmup price must never fall through to
+  // activatePro (nor fire an "unmapped price id" alert).
   return true;
 }
 
@@ -468,12 +489,15 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
       const subscription = await stripe.subscriptions.retrieve(
         session.subscription as string,
       );
-      // VA-warmup add-on checkout → entitlement, NOT a plan change.
+      // VA-warmup add-on checkout → entitlement, NOT a plan change. Pass the
+      // session payment_status so a not-yet-settled async checkout can't
+      // activate the entitlement before the money lands.
       if (
         await handleWarmupSubscriptionEvent(
           session.customer as string,
           subscription,
           "activate",
+          { fromCheckout: { paymentStatus: session.payment_status } },
         )
       ) {
         break;
@@ -508,6 +532,7 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
           session.customer as string,
           subscription,
           "activate",
+          { fromCheckout: { paymentStatus: session.payment_status } },
         )
       ) {
         break;

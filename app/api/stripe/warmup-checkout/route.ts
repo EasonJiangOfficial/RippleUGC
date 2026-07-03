@@ -6,8 +6,10 @@
  * subscription (its own price, STRIPE_WARMUP_PRICE_ID) billed on the ORG's
  * Stripe customer, distinct from the org's plan subscription.
  *
- * AUTHZ: org-leader ONLY (requireOrgLeader → OWNER/MANAGER of a brand/community
- * org). The subscription is bound to the resolved ORG id server-side — a client
+ * AUTHZ: org OWNER/MANAGER ONLY (requireOrgManager → the acting user's TRUE
+ * BrandTeamMember.role, so a VA/EDITOR collapsed to teamRole "MANAGER" can NOT
+ * initiate paid checkout against the org's Stripe customer). The subscription is
+ * bound to the resolved ORG id server-side — a client
  * can never supply the org. MONEY-SAFETY: this route only OPENS checkout; it
  * NEVER writes `WarmupEntitlement.active`. The entitlement flips ACTIVE solely
  * from the signature-verified Stripe webhook once payment settles, so a leader
@@ -15,7 +17,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { requireOrgLeader } from "@/lib/community/auth";
+import { requireOrgManager } from "@/lib/community/auth";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import { stripe, WARMUP_ADDON } from "@/lib/stripe";
@@ -29,7 +31,10 @@ const schema = z.object({
 });
 
 export async function POST(req: NextRequest) {
-  const { orgId, error } = await requireOrgLeader();
+  // Raw-role gate: a VA/EDITOR staff member must NOT be able to initiate paid
+  // checkout against the org's Stripe customer (session teamRole collapses them
+  // to MANAGER — requireOrgManager re-checks the true BrandTeamMember.role).
+  const { orgId, error } = await requireOrgManager();
   if (error) return error;
 
   // Billing mutations are blocked while an admin is acting-as this account.
@@ -71,8 +76,8 @@ export async function POST(req: NextRequest) {
   }
 
   // The add-on bills the ORG, so resolve the ORG account's Stripe customer
-  // (NOT the acting team member's). requireOrgLeader already proved this user
-  // leads `orgId`.
+  // (NOT the acting team member's). requireOrgManager already proved this user
+  // is a true OWNER/MANAGER of `orgId`.
   const org = await prisma.user.findUnique({
     where: { id: orgId },
     select: { id: true, email: true, name: true, stripeCustomerId: true },

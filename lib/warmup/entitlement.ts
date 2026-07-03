@@ -31,6 +31,32 @@ export interface WarmupEntitlementActivation {
 }
 
 /**
+ * MONEY-GATE predicate (pure, no I/O — unit-testable without the webhook route,
+ * which can't always load in vitest). May a warmup ACTIVATE event flip the
+ * entitlement ON?
+ *
+ *  - The subscription must be genuinely LIVE: status `active` or `trialing`
+ *    (mirrors activatePro). An incomplete / incomplete_expired / unpaid /
+ *    past_due sub must NOT grant the entitlement.
+ *  - For a CHECKOUT-originated event, the session must also not be an unsettled
+ *    async payment: `payment_status === "unpaid"` is rejected. `"paid"` and
+ *    `"no_payment_required"` (a valid trial checkout with no immediate charge)
+ *    are accepted. Non-checkout callers pass `undefined`/`null` → no gate.
+ */
+export function shouldActivateWarmupEntitlement(
+  subscriptionStatus: string,
+  checkoutPaymentStatus?: string | null,
+): boolean {
+  const statusActive =
+    subscriptionStatus === "active" || subscriptionStatus === "trialing";
+  const checkoutSettled =
+    checkoutPaymentStatus === undefined ||
+    checkoutPaymentStatus === null ||
+    checkoutPaymentStatus !== "unpaid";
+  return statusActive && checkoutSettled;
+}
+
+/**
  * Is this org entitled to the paid VA-warmup product (active add-on sub)?
  * The single billing gate for the human warmup queue. FAIL-CLOSED: any error /
  * missing row → not entitled.
@@ -110,6 +136,23 @@ async function resolveOrgForCustomer(
  * the Stripe linkage. `botRunEnabled` is NOT touched — a re-activation must
  * preserve the leader's earlier opt-in choice (and a brand-new row defaults it
  * OFF, so the bot stays off until the leader explicitly opts in).
+ *
+ * OUT-OF-ORDER GUARD (money-safety): Stripe redelivers events for up to 3 days
+ * and can deliver them out of order, so a LATE `activate` for an OLD (already
+ * canceled) warmup subscription can arrive AFTER the org resubscribed on a NEWER
+ * sub. Blindly overwriting `stripeSubscriptionId` with the stale one would
+ * (a) mis-link the entitlement to a dead sub and (b) let the single-winner
+ * `deactivateWarmupEntitlement` guard REVOKE the resubscribed (paying) org when
+ * that OLD sub's cancellation lands. So when the row is ALREADY ACTIVE on a
+ * DIFFERENT sub, we only adopt the incoming sub when it is newer-or-equal.
+ *
+ * ORDERING KEY = `currentPeriodEnd`. The subscription `created` timestamp is not
+ * persisted on WarmupEntitlement (no column, and this is a no-migration fix), so
+ * we order by the period-end we already capture: a genuinely newer subscription
+ * has a later current-period end than the stale one it replaces. A `null`
+ * incoming period-end can't be proven newer, so it never displaces a live sub.
+ * (Deactivate nulls the stored period-end, so an INACTIVE row is always freely
+ * re-activatable by the next real subscription — the normal resubscribe path.)
  */
 export async function activateWarmupEntitlement(
   customerId: string,
@@ -117,6 +160,36 @@ export async function activateWarmupEntitlement(
 ): Promise<void> {
   const org = await resolveOrgForCustomer(customerId, "activate");
   if (!org) return;
+
+  const existing = await prisma.warmupEntitlement.findUnique({
+    where: { brandId: org.id },
+    select: {
+      active: true,
+      stripeSubscriptionId: true,
+      currentPeriodEnd: true,
+    },
+  });
+
+  // Guard ONLY the dangerous case: a live entitlement on a DIFFERENT sub id.
+  // Same-sub re-activation is an idempotent refresh; an inactive row has no live
+  // sub to protect (resubscribe). A brand-new row (no existing) just creates.
+  if (
+    existing?.active === true &&
+    existing.stripeSubscriptionId !== null &&
+    existing.stripeSubscriptionId !== activation.stripeSubscriptionId
+  ) {
+    const incoming = activation.currentPeriodEnd;
+    const current = existing.currentPeriodEnd;
+    const incomingIsNewerOrEqual =
+      incoming !== null &&
+      (current === null || incoming.getTime() >= current.getTime());
+    if (!incomingIsNewerOrEqual) {
+      console.warn(
+        `[warmup/entitlement] activate skipped — incoming sub ${activation.stripeSubscriptionId} is not newer than the live sub ${existing.stripeSubscriptionId} for customer ${customerId} (out-of-order redelivery); keeping the live subscription to avoid a spurious single-winner revoke`,
+      );
+      return;
+    }
+  }
 
   await prisma.warmupEntitlement.upsert({
     where: { brandId: org.id },

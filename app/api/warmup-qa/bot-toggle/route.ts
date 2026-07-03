@@ -2,7 +2,8 @@
  * POST /api/warmup-qa/bot-toggle — leader opts the automated warmup BOT in/out.
  * Body: { enabled: boolean }.
  *
- * AUTHZ: org-leader ONLY (requireOrgLeader → OWNER/MANAGER). NOT under /api/va
+ * AUTHZ: org OWNER/MANAGER ONLY (requireOrgManager → TRUE BrandTeamMember.role,
+ * so a VA/EDITOR collapsed to "MANAGER" is 403'd). NOT under /api/va
  * (VA-confined). MONEY-SAFETY: this writes ONLY `WarmupEntitlement.botRunEnabled`,
  * and only when the org already holds an ACTIVE (paid) entitlement —
  * setBotRunEnabled's `active` guard means a leader without the paid add-on
@@ -15,13 +16,16 @@
  */
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireOrgLeader } from "@/lib/community/auth";
+import { requireOrgManager } from "@/lib/community/auth";
 import { setBotRunEnabled } from "@/lib/warmup/entitlement";
 
 const schema = z.object({ enabled: z.boolean() });
 
 export async function POST(req: Request) {
-  const { orgId, error } = await requireOrgLeader();
+  // Raw-role gate — a VA/EDITOR must not arm/disarm the warmup bot (session
+  // teamRole collapses them to MANAGER; requireOrgManager re-checks the real
+  // BrandTeamMember.role).
+  const { orgId, error } = await requireOrgManager();
   if (error) return error;
 
   const body = await req.json().catch(() => null);

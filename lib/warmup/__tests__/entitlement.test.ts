@@ -121,6 +121,7 @@ import {
   activateWarmupEntitlement,
   deactivateWarmupEntitlement,
   setBotRunEnabled,
+  shouldActivateWarmupEntitlement,
 } from "@/lib/warmup/entitlement";
 
 beforeEach(() => {
@@ -136,6 +137,7 @@ function seed(
     active: boolean;
     botRunEnabled: boolean;
     stripeSubscriptionId: string | null;
+    currentPeriodEnd: Date | null;
   }> = {},
 ) {
   store.entitlements.set(brandId, {
@@ -143,7 +145,7 @@ function seed(
     active: partial.active ?? false,
     botRunEnabled: partial.botRunEnabled ?? false,
     stripeSubscriptionId: partial.stripeSubscriptionId ?? "sub_1",
-    currentPeriodEnd: null,
+    currentPeriodEnd: partial.currentPeriodEnd ?? null,
   });
 }
 
@@ -243,6 +245,127 @@ describe("activateWarmupEntitlement (webhook-only)", () => {
       currentPeriodEnd: null,
     });
     expect(store.entitlements.size).toBe(0);
+  });
+});
+
+describe("shouldActivateWarmupEntitlement — Finding 1 money-gate predicate", () => {
+  it("activates only for a LIVE subscription status", () => {
+    expect(shouldActivateWarmupEntitlement("active")).toBe(true);
+    expect(shouldActivateWarmupEntitlement("trialing")).toBe(true);
+  });
+
+  it.each([
+    "incomplete",
+    "incomplete_expired",
+    "unpaid",
+    "past_due",
+    "canceled",
+  ])("does NOT activate for a non-live status: %s", (status) => {
+    expect(shouldActivateWarmupEntitlement(status)).toBe(false);
+  });
+
+  it("checkout: rejects an UNPAID (not-yet-settled async) session even when active", () => {
+    expect(shouldActivateWarmupEntitlement("active", "unpaid")).toBe(false);
+  });
+
+  it("checkout: accepts a paid session, and a trial's no_payment_required", () => {
+    expect(shouldActivateWarmupEntitlement("active", "paid")).toBe(true);
+    expect(shouldActivateWarmupEntitlement("trialing", "no_payment_required")).toBe(
+      true,
+    );
+  });
+
+  it("a non-live status is rejected regardless of a paid checkout session", () => {
+    // A paid session but an incomplete sub must still NOT grant the entitlement.
+    expect(shouldActivateWarmupEntitlement("incomplete", "paid")).toBe(false);
+  });
+});
+
+describe("activateWarmupEntitlement — Finding 2 out-of-order guard", () => {
+  const OLD = new Date("2026-01-01T00:00:00Z");
+  const NEW = new Date("2026-02-01T00:00:00Z");
+
+  it("a STALE activate for an OLDER sub does NOT replace the newer live sub id", async () => {
+    store.usersByCustomer.set("cus_1", ["orgX"]);
+    // Live entitlement on the NEW sub.
+    seed("orgX", {
+      active: true,
+      stripeSubscriptionId: "sub_new",
+      currentPeriodEnd: NEW,
+    });
+    // A late/out-of-order activate for the OLD (canceled) sub arrives.
+    await activateWarmupEntitlement("cus_1", {
+      stripeSubscriptionId: "sub_old",
+      stripePriceId: "price_warmup",
+      currentPeriodEnd: OLD,
+    });
+    // Live id preserved → a later single-winner deactivate for sub_old can't revoke.
+    expect(store.entitlements.get("orgX")?.stripeSubscriptionId).toBe("sub_new");
+    expect(store.entitlements.get("orgX")?.active).toBe(true);
+  });
+
+  it("a stale activate with a NULL period cannot displace a live sub", async () => {
+    store.usersByCustomer.set("cus_1", ["orgX"]);
+    seed("orgX", {
+      active: true,
+      stripeSubscriptionId: "sub_new",
+      currentPeriodEnd: NEW,
+    });
+    await activateWarmupEntitlement("cus_1", {
+      stripeSubscriptionId: "sub_stale",
+      stripePriceId: "price_warmup",
+      currentPeriodEnd: null,
+    });
+    expect(store.entitlements.get("orgX")?.stripeSubscriptionId).toBe("sub_new");
+  });
+
+  it("a NEWER activate DOES update the live sub id (real upgrade/resub)", async () => {
+    store.usersByCustomer.set("cus_1", ["orgX"]);
+    seed("orgX", {
+      active: true,
+      stripeSubscriptionId: "sub_old",
+      currentPeriodEnd: OLD,
+    });
+    await activateWarmupEntitlement("cus_1", {
+      stripeSubscriptionId: "sub_new",
+      stripePriceId: "price_warmup",
+      currentPeriodEnd: NEW,
+    });
+    expect(store.entitlements.get("orgX")?.stripeSubscriptionId).toBe("sub_new");
+    expect(store.entitlements.get("orgX")?.currentPeriodEnd).toEqual(NEW);
+  });
+
+  it("same-sub re-activation is an idempotent refresh (period restamped)", async () => {
+    store.usersByCustomer.set("cus_1", ["orgX"]);
+    seed("orgX", {
+      active: true,
+      stripeSubscriptionId: "sub_live",
+      currentPeriodEnd: OLD,
+    });
+    await activateWarmupEntitlement("cus_1", {
+      stripeSubscriptionId: "sub_live",
+      stripePriceId: "price_warmup",
+      currentPeriodEnd: NEW,
+    });
+    expect(store.entitlements.get("orgX")?.stripeSubscriptionId).toBe("sub_live");
+    expect(store.entitlements.get("orgX")?.currentPeriodEnd).toEqual(NEW);
+  });
+
+  it("an INACTIVE row (deactivated → null period) is freely re-activated by a real resub", async () => {
+    store.usersByCustomer.set("cus_1", ["orgX"]);
+    // Post-deactivate state: inactive, period nulled, stale id retained.
+    seed("orgX", {
+      active: false,
+      stripeSubscriptionId: "sub_old",
+      currentPeriodEnd: null,
+    });
+    await activateWarmupEntitlement("cus_1", {
+      stripeSubscriptionId: "sub_new",
+      stripePriceId: "price_warmup",
+      currentPeriodEnd: NEW,
+    });
+    expect(store.entitlements.get("orgX")?.active).toBe(true);
+    expect(store.entitlements.get("orgX")?.stripeSubscriptionId).toBe("sub_new");
   });
 });
 

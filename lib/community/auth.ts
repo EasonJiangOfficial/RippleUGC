@@ -18,6 +18,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireOrgSession } from "@/lib/brand-auth";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/gating";
+import { canManageTeamInvites } from "@/lib/team/invite-link-http";
 
 type TeamRole = "OWNER" | "MANAGER";
 
@@ -164,4 +165,40 @@ export async function requireOrgLeader(): Promise<OrgLeaderResult> {
     teamRole: org.teamRole,
     error: null,
   };
+}
+
+/**
+ * STRICTER org-leader guard for MONEY- / QA-sensitive warmup surfaces (checkout,
+ * QA queue read + verdict, bot opt-in). Unlike {@link requireOrgLeader}, this
+ * gates on the acting user's TRUE `BrandTeamMember.role` — a real OWNER or
+ * MANAGER — not the session `teamRole`.
+ *
+ * WHY: `requireOrgSession` COLLAPSES every non-owner membership (MANAGER, VA,
+ * EDITOR) down to `teamRole === "MANAGER"`, so `requireOrgLeader` alone would
+ * admit a VA or EDITOR staff member who hits these APIs directly (they can't
+ * see the UI, but the route is reachable). Reuses the raw-role helper
+ * `canManageTeamInvites` (#590), which is authoritative: the org ACCOUNT itself
+ * (`userId === orgId`) is always allowed; any other caller must hold an
+ * OWNER/MANAGER membership on THIS org; a VA/EDITOR (or non-member) is denied.
+ *
+ * The org id is still resolved SERVER-SIDE (via requireOrgLeader) — a client can
+ * never supply it. Returns the same {@link OrgLeaderResult} shape so callers
+ * swap `requireOrgLeader` → `requireOrgManager` with no other change.
+ */
+export async function requireOrgManager(): Promise<OrgLeaderResult> {
+  const leader = await requireOrgLeader();
+  if (leader.error) {
+    return leader;
+  }
+
+  if (!(await canManageTeamInvites(leader.orgId, leader.userId))) {
+    return orgLeaderError(
+      NextResponse.json(
+        { error: "Owner or manager access required" },
+        { status: 403 },
+      ),
+    );
+  }
+
+  return leader;
 }
