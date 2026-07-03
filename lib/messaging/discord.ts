@@ -235,29 +235,81 @@ export interface DiscordEmbed {
   readonly color?: number;
   readonly fields?: readonly DiscordEmbedField[];
   readonly footer?: { readonly text: string };
+  /** Large embed image (a still) — a publicly-fetchable https URL Discord loads. */
+  readonly image?: { readonly url: string };
+}
+
+/**
+ * An optional media file uploaded alongside a digest embed via multipart.
+ * Discord bot uploads are capped (~8 MB unboosted); the CALLER must size-guard
+ * `bytes` before passing — this transport blindly uploads what it's handed.
+ */
+export interface DiscordFileAttachment {
+  /** Attachment filename (extension drives Discord's inline playback, e.g. .mp4). */
+  readonly filename: string;
+  readonly bytes: Uint8Array;
+  /** MIME type (e.g. "video/mp4"); defaults to application/octet-stream. */
+  readonly contentType?: string;
 }
 
 /**
  * Send a pre-built informational embed to a channel (no buttons). Used by the
- * daily-digest worker, which composes the embed itself. Only needs a decrypted
- * bot token + a resolved channel id — no guild/mentions. Returns the message id.
+ * daily-digest worker + the alert "Ping Discord" path, which compose the embed
+ * themselves. Only needs a decrypted bot token + a resolved channel id — no
+ * guild/mentions. Returns the message id.
+ *
+ * When `file` is supplied the message is sent as MULTIPART (`payload_json` +
+ * `files[0]`) so an attached video plays INLINE; otherwise it stays the plain
+ * JSON embed path (unchanged). A thumbnail-only card uses `embed.image.url` on
+ * the JSON path — no file needed.
  */
 export async function sendDigestMessage(
   config: Pick<DiscordSendConfig, "botAccessToken" | "channelId">,
   embed: DiscordEmbed,
+  file?: DiscordFileAttachment,
 ): Promise<string> {
+  const auth = botAuth(config.botAccessToken);
+  const init: RequestInit = file
+    ? {
+        method: "POST",
+        // NO Content-Type: fetch derives the multipart boundary from FormData.
+        headers: auth,
+        body: buildDiscordMultipartBody({ embeds: [embed] }, file),
+      }
+    : {
+        method: "POST",
+        headers: { ...auth, "Content-Type": "application/json" },
+        body: JSON.stringify({ embeds: [embed] }),
+      };
   const res = await httpRequest<{ id: string }>(
     `${DISCORD_API}/channels/${config.channelId}/messages`,
-    {
-      method: "POST",
-      headers: { ...botAuth(config.botAccessToken), "Content-Type": "application/json" },
-      body: JSON.stringify({ embeds: [embed] }),
-    },
+    init,
   );
   if (!res?.id) {
     throw new MessagingApiError("Discord create-message returned no message id");
   }
   return res.id;
+}
+
+/**
+ * Build a Discord `multipart/form-data` body: a `payload_json` part carrying the
+ * message JSON + one file part (`files[0]`). fetch sets the Content-Type +
+ * boundary from the FormData, so callers must NOT set Content-Type themselves.
+ */
+function buildDiscordMultipartBody(
+  payload: unknown,
+  file: DiscordFileAttachment,
+): FormData {
+  const form = new FormData();
+  form.append("payload_json", JSON.stringify(payload));
+  // Cast the Uint8Array to BlobPart: TS's newer typed-array generic
+  // (Uint8Array<ArrayBufferLike>) isn't structurally a BlobPart even though the
+  // runtime accepts it. A copy-free view keeps the bytes intact.
+  const blob = new Blob([file.bytes as unknown as BlobPart], {
+    type: file.contentType || "application/octet-stream",
+  });
+  form.append("files[0]", blob, file.filename);
+  return form;
 }
 
 /** The decided-state footer/badge appended after a decision. */

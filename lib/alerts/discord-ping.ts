@@ -19,6 +19,7 @@ import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
 import * as discord from "@/lib/messaging/discord";
 import { describeDiscordSendError } from "./discord-error";
+import { extractAlertPostId, resolveAlertPostMedia } from "./post-media";
 import { TREND_ALERT_GROUP } from "./creator-trends/catalog";
 import { alertChipText } from "./creator-trends/chip";
 import type { CreatorTrendAlertType } from "./creator-trends/types";
@@ -123,8 +124,35 @@ export async function pingAlertToDiscord(
     footer: { text: "RippleUGC alert" },
   };
 
+  // Post-referencing alerts (BREAKOUT_POST stores context.postId) carry the
+  // post's OWN preview media: a playable source video when we have one under
+  // Discord's upload cap, else the post thumbnail, else nothing. MONEY-FREE
+  // (media is the post's own video/thumbnail; the embed already shows
+  // views/multiplier only — no earnings) and BEST-EFFORT (resolveAlertPostMedia
+  // never throws, so media never gates the send).
+  const postId = extractAlertPostId(alert.context);
+  const media = postId
+    ? await resolveAlertPostMedia(postId, orgId)
+    : ({ kind: "none" } as const);
+
+  let embedToSend = embed;
+  let file: discord.DiscordFileAttachment | undefined;
+  if (media.kind === "video") {
+    file = {
+      filename: media.filename,
+      bytes: media.bytes,
+      contentType: media.contentType,
+    };
+  } else if (media.kind === "thumbnail") {
+    embedToSend = { ...embed, image: { url: media.imageUrl } };
+  }
+
   try {
-    await discord.sendDigestMessage({ botAccessToken: token, channelId }, embed);
+    await discord.sendDigestMessage(
+      { botAccessToken: token, channelId },
+      embedToSend,
+      file,
+    );
     return { ok: true };
   } catch (err) {
     // Surface the REAL reason (the caught error carries Discord's HTTP status).
