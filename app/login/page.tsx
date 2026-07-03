@@ -4,7 +4,7 @@ import { useState } from "react";
 import { signIn, signOut } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { AuthShell } from "@/components/auth/AuthShell";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Mail, Lock, AlertCircle, ShieldCheck } from "lucide-react";
@@ -17,6 +17,14 @@ import {
 import { sessionIsVa } from "@/lib/va/session";
 import { sessionIsEditor } from "@/lib/editor/session";
 
+/**
+ * TASK #192 redesign: the sign-in form now lives in the compact LEFT column
+ * of AuthShell, with the blue water-ripple field filling the rest of the
+ * viewport (stacked band on mobile). ALL auth behavior below (2FA start /
+ * verify, credential signIn, brand-role bounce, VA / editor / coaching
+ * landings, callbackUrl handling, error + loading states, links) is unchanged
+ * from the previous centered-card layout.
+ */
 export default function LoginPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -178,97 +186,81 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
-      <div className="w-full max-w-sm relative z-10">
-        <div className="text-center mb-8">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src="/logo-black.webp"
-            alt="RippleUGC"
-            className="h-8 mx-auto mb-6 dark:hidden"
-          />
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src="/logo-white.webp"
-            alt="RippleUGC"
-            className="h-8 mx-auto mb-6 hidden dark:block"
-          />
-        </div>
-        <GlassCard className="p-8">
-          {twoFactor ? (
-            <>
-              <div className="text-center mb-6">
-                <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-blue-500/10 border border-blue-500/20 mb-4">
-                  <ShieldCheck size={24} className="text-blue-400" />
-                </div>
-                <h1 className="text-2xl font-bold text-themed tracking-tight">
-                  Enter your code
-                </h1>
-                <p className="text-themed-muted mt-1 text-sm">
-                  We emailed a 6-digit code{emailHint ? ` to ${emailHint}` : ""}.
-                  It expires in 10 minutes.
-                </p>
-                {codeDelayed && (
-                  <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">
-                    We&apos;re having trouble sending email right now, so your
-                    code may take a minute or two to arrive.
-                  </p>
-                )}
-              </div>
-
-              <form onSubmit={handleVerifyCode} className="space-y-5">
-                {error && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className="p-3 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-2 text-red-400 text-sm"
-                  >
-                    <AlertCircle size={16} />
-                    <p>{error}</p>
-                  </motion.div>
-                )}
-
-                <Input
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={6}
-                  placeholder="6-digit code"
-                  aria-label="6-digit code"
-                  icon={ShieldCheck}
-                  value={code}
-                  onChange={(e) =>
-                    setCode(e.target.value.replace(/\D/g, "").slice(0, 6))
-                  }
-                  required
-                />
-
-                <Button
-                  type="submit"
-                  variant="primary"
-                  className="w-full"
-                  isLoading={isLoading}
-                  disabled={code.length !== 6}
-                >
-                  Verify and sign in
-                </Button>
-              </form>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setTwoFactor(false);
-                  setCode("");
-                  setError("");
-                }}
-                className="mt-4 w-full text-center text-xs text-themed-dim hover:text-themed-muted transition-colors"
-              >
-                Use a different account
-              </button>
-            </>
-          ) : (
-            <>
+    <AuthShell>
+      {twoFactor ? (
+        <>
           <div className="text-center mb-6">
+            <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-blue-500/10 border border-blue-500/20 mb-4">
+              <ShieldCheck size={24} className="text-blue-400" />
+            </div>
+            <h1 className="text-2xl font-bold text-themed tracking-tight">
+              Enter your code
+            </h1>
+            <p className="text-themed-muted mt-1 text-sm">
+              We emailed a 6-digit code{emailHint ? ` to ${emailHint}` : ""}.
+              It expires in 10 minutes.
+            </p>
+            {codeDelayed && (
+              <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">
+                We&apos;re having trouble sending email right now, so your
+                code may take a minute or two to arrive.
+              </p>
+            )}
+          </div>
+
+          <form onSubmit={handleVerifyCode} className="space-y-5">
+            {error && (
+              <motion.div
+                initial={{ opacity: 0, y: -10 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="p-3 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-2 text-red-400 text-sm"
+              >
+                <AlertCircle size={16} />
+                <p>{error}</p>
+              </motion.div>
+            )}
+
+            <Input
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              placeholder="6-digit code"
+              aria-label="6-digit code"
+              icon={ShieldCheck}
+              value={code}
+              onChange={(e) =>
+                setCode(e.target.value.replace(/\D/g, "").slice(0, 6))
+              }
+              required
+            />
+
+            <Button
+              type="submit"
+              variant="primary"
+              className="w-full"
+              isLoading={isLoading}
+              disabled={code.length !== 6}
+            >
+              Verify and sign in
+            </Button>
+          </form>
+
+          <button
+            type="button"
+            onClick={() => {
+              setTwoFactor(false);
+              setCode("");
+              setError("");
+            }}
+            className="mt-4 w-full text-center text-xs text-themed-dim hover:text-themed-muted transition-colors"
+          >
+            Use a different account
+          </button>
+        </>
+      ) : (
+        <>
+          <div className="text-center lg:text-left mb-6">
             <h1 className="text-2xl font-bold text-themed tracking-tight">
               Welcome back
             </h1>
@@ -334,7 +326,9 @@ export default function LoginPage() {
               <div className="w-full border-t border-themed" />
             </div>
             <div className="relative flex justify-center text-xs">
-              <span className="bg-[var(--surface)] px-3 text-themed-dim">or</span>
+              <span className="bg-[var(--background)] px-3 text-themed-dim">
+                or
+              </span>
             </div>
           </div>
 
@@ -368,10 +362,8 @@ export default function LoginPage() {
               Looking for Brand login?
             </Link>
           </div>
-            </>
-          )}
-        </GlassCard>
-      </div>
-    </div>
+        </>
+      )}
+    </AuthShell>
   );
 }
