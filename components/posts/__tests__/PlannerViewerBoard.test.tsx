@@ -1,0 +1,164 @@
+// @vitest-environment jsdom
+/**
+ * PlannerViewerBoard — the reused planner in RESTRICTED (read-mostly) mode.
+ *
+ * Money-safety is enforced by NEGATIVE assertions: even when the wire payload
+ * is deliberately poisoned with a `hashtags` field and a `targets` array
+ * carrying an account @handle, NONE of it may reach the DOM — the board never
+ * reads those fields.
+ *
+ * Pinned:
+ *  - SHOWS reference video + caption + script (read-only).
+ *  - HIDES hashtags + connected-account handles + every posting control.
+ *  - EDITOR: gets the video link + Start/Finish edit action; clicking Start
+ *    PATCHes /api/editor/videos/[id] and advances the row to "Finish".
+ *  - VA: read-only — NO Start/Finish, NO raw-video link.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { PlannerViewerBoard } from "@/components/posts/PlannerViewerBoard";
+
+// VideoThumbnail fetches a signed URL — stub it out.
+vi.mock("@/components/posts/VideoThumbnail", () => ({
+  VideoThumbnail: () => null,
+}));
+
+function plannerPayload(overrideVideoUrl: string | null) {
+  return {
+    campaigns: [
+      { id: "camp-1", name: "Summer Campaign", color: "#ff0000", brandId: null, brand: null },
+    ],
+    posts: [
+      {
+        id: "post-1",
+        status: "SCHEDULED",
+        creativePhase: "EDITING",
+        description: "Buy our SUMMER sale now",
+        script: "Open with a hook about the heat",
+        scheduledAt: "2026-07-03T09:00:00.000Z",
+        campaignId: "camp-1",
+        sortOrder: 1,
+        editorState: "NOT_STARTED",
+        video: {
+          id: "vid-1",
+          filename: "clip.mp4",
+          durationSec: 30,
+          thumbnailUrl: null,
+          url: overrideVideoUrl,
+        },
+        referenceVideoType: "TREND_VIDEO",
+        referenceVideoId: "ref-1",
+        referenceVideoSnapshot: {
+          title: "Viral dance clip",
+          thumbnailUrl: null,
+          videoUrl: null,
+          postUrl: "https://www.tiktok.com/@x/video/123",
+          platform: "tiktok",
+          createdAt: "2026-07-01T00:00:00.000Z",
+        },
+        // ── POISON — must NEVER render: hashtags + connected-account handle ──
+        hashtags: "#leaktag #secret",
+        targets: [
+          { connectedAccount: { username: "secret_handle", platform: "instagram" } },
+        ],
+      },
+    ],
+  };
+}
+
+function mockFetchOnceWith(payload: unknown) {
+  const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+    // Editor Start/Finish PATCH resolves ok.
+    if (typeof url === "string" && url.startsWith("/api/editor/videos/")) {
+      return Promise.resolve({ ok: true, json: async () => ({}) } as Response);
+    }
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      json: async () => payload,
+    } as Response);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe("PlannerViewerBoard — EDITOR", () => {
+  it("shows reference + caption + script, and HIDES hashtags + account handle", async () => {
+    mockFetchOnceWith(plannerPayload("https://cdn.example.com/clip.mp4"));
+    render(<PlannerViewerBoard dataEndpoint="/api/editor/planner" viewerRole="EDITOR" />);
+
+    // Shown (read-only)
+    expect(await screen.findByTestId("viewer-caption")).toHaveTextContent(
+      "Buy our SUMMER sale now",
+    );
+    expect(screen.getByTestId("viewer-script")).toHaveTextContent(
+      "Open with a hook about the heat",
+    );
+    const ref = screen.getByTestId("viewer-reference");
+    expect(ref).toHaveTextContent("Viral dance clip");
+    expect(ref).toHaveAttribute("href", "https://www.tiktok.com/@x/video/123");
+
+    // HIDDEN — the poisoned hashtag + account handle never reach the DOM.
+    expect(screen.queryByText(/leaktag/i)).toBeNull();
+    expect(screen.queryByText(/secret_handle/)).toBeNull();
+    expect(screen.queryByText(/#secret/)).toBeNull();
+
+    // No posting controls at all.
+    expect(
+      screen.queryByRole("button", { name: /publish|schedule|post now|submit for/i }),
+    ).toBeNull();
+  });
+
+  it("gives editors the raw video link + a Start editing action", async () => {
+    const fetchMock = mockFetchOnceWith(plannerPayload("https://cdn.example.com/clip.mp4"));
+    render(<PlannerViewerBoard dataEndpoint="/api/editor/planner" viewerRole="EDITOR" />);
+
+    const link = await screen.findByTestId("viewer-video-link");
+    expect(link).toHaveAttribute("href", "https://cdn.example.com/clip.mp4");
+
+    const start = screen.getByRole("button", { name: /start editing/i });
+    fireEvent.click(start);
+
+    // PATCHes the editor workflow route with START.
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/editor/videos/post-1",
+        expect.objectContaining({
+          method: "PATCH",
+          body: JSON.stringify({ action: "START" }),
+        }),
+      );
+    });
+    // Row advances to the Finish state.
+    expect(
+      await screen.findByRole("button", { name: /finish · send to feedback/i }),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("PlannerViewerBoard — VA", () => {
+  it("is fully read-only: no Start/Finish action and no raw-video link", async () => {
+    mockFetchOnceWith(plannerPayload(null));
+    render(<PlannerViewerBoard dataEndpoint="/api/va/planner" viewerRole="VA" />);
+
+    // Still shows the read fields.
+    expect(await screen.findByTestId("viewer-caption")).toHaveTextContent(
+      "Buy our SUMMER sale now",
+    );
+    expect(screen.getByTestId("viewer-script")).toHaveTextContent(
+      "Open with a hook about the heat",
+    );
+
+    // No edit actions, no video file access, no posting.
+    expect(screen.queryByRole("button", { name: /start editing/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /finish/i })).toBeNull();
+    expect(screen.queryByTestId("viewer-video-link")).toBeNull();
+    expect(screen.queryByText(/secret_handle/)).toBeNull();
+    expect(screen.queryByText(/leaktag/i)).toBeNull();
+  });
+});

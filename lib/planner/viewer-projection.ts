@@ -1,0 +1,175 @@
+/**
+ * Shared server projection for the restricted (read-mostly) planner.
+ *
+ * ONE source of truth for the money- and account-safe SELECT + row mapper used
+ * by BOTH the editor planner (lib/editor/planner.ts) and the VA planner
+ * (lib/va/planner.ts). Keeping the select here means neither route can
+ * accidentally widen the payload to leak hashtags, connected accounts/tokens,
+ * or pay — the projection simply never reads those columns.
+ *
+ * Server-only (imports storage). The row mapper `projectViewerPost` is pure and
+ * exported so it can be unit-tested with plain objects.
+ */
+import { Prisma } from "@prisma/client";
+import { getPublicUrl } from "@/lib/storage";
+import type {
+  ViewerEditorState,
+  ViewerPlanner,
+  ViewerPlannerCampaign,
+  ViewerPlannerPost,
+} from "@/lib/planner/viewer-post";
+
+/**
+ * Prisma `select` for a restricted planner row. Deliberately OMITS:
+ *   - `hashtags`, `firstComment` (posting metadata the creator owns)
+ *   - `targets` / any `connectedAccount` field (account identity + tokens)
+ *   - every pay / earnings / payout column
+ *
+ * Widening this object is the one way to leak — treat additions as a security
+ * change. The reference-video columns and the creator's OWN uploaded video are
+ * intentionally included (both are safe production context an editor needs).
+ */
+export const VIEWER_POST_SELECT = {
+  id: true,
+  userId: true,
+  status: true,
+  creativePhase: true,
+  description: true,
+  script: true,
+  scheduledAt: true,
+  campaignId: true,
+  sortOrder: true,
+  editorState: true,
+  referenceVideoType: true,
+  referenceVideoId: true,
+  referenceVideoSnapshot: true,
+  video: {
+    select: {
+      id: true,
+      filename: true,
+      durationSec: true,
+      storagePath: true,
+      thumbnailPath: true,
+    },
+  },
+  campaign: {
+    select: {
+      id: true,
+      name: true,
+      color: true,
+      brandId: true,
+      brand: { select: { id: true, brandName: true } },
+    },
+  },
+} satisfies Prisma.ScheduledPostSelect;
+
+/** Structural shape of a row selected with `VIEWER_POST_SELECT`. */
+export interface ProjectableScheduledPost {
+  id: string;
+  userId: string;
+  status: string;
+  creativePhase: string;
+  description: string | null;
+  script: string | null;
+  scheduledAt: Date;
+  campaignId: string | null;
+  sortOrder: number | null;
+  editorState: string;
+  referenceVideoType: "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO" | null;
+  referenceVideoId: string | null;
+  referenceVideoSnapshot: unknown;
+  video: {
+    id: string;
+    filename: string | null;
+    durationSec: number | null;
+    storagePath: string | null;
+    thumbnailPath: string | null;
+  } | null;
+  campaign: {
+    id: string;
+    name: string;
+    color: string | null;
+    brandId: string | null;
+    brand: { id: string; brandName: string | null } | null;
+  } | null;
+}
+
+/** Safely derive a public URL for a storage path (never throws). */
+function safePublicUrl(path: string | null | undefined): string | null {
+  if (!path) return null;
+  try {
+    return getPublicUrl(path);
+  } catch {
+    return null;
+  }
+}
+
+function coerceEditorState(raw: string): ViewerEditorState {
+  return raw === "IN_PROGRESS" || raw === "DONE" ? raw : "NOT_STARTED";
+}
+
+/**
+ * Map ONE selected row to the wire shape. Pure + total.
+ *
+ * @param includeVideoUrl when true (editors), populate the raw video `url`
+ *   (they download the file to edit). VAs pass false — they only ever see the
+ *   thumbnail, never the raw asset.
+ */
+export function projectViewerPost(
+  row: ProjectableScheduledPost,
+  includeVideoUrl: boolean,
+): ViewerPlannerPost {
+  return {
+    id: row.id,
+    status: row.status,
+    creativePhase: row.creativePhase,
+    description: row.description,
+    script: row.script,
+    scheduledAt: row.scheduledAt.toISOString(),
+    campaignId: row.campaignId,
+    sortOrder: row.sortOrder,
+    editorState: coerceEditorState(row.editorState),
+    video: row.video
+      ? {
+          id: row.video.id,
+          filename: row.video.filename,
+          durationSec: row.video.durationSec,
+          thumbnailUrl: safePublicUrl(row.video.thumbnailPath),
+          url: includeVideoUrl ? safePublicUrl(row.video.storagePath) : null,
+        }
+      : null,
+    referenceVideoType: row.referenceVideoType,
+    referenceVideoId: row.referenceVideoId,
+    referenceVideoSnapshot: row.referenceVideoSnapshot ?? null,
+  };
+}
+
+/**
+ * Build the full `{ campaigns, posts }` payload from selected rows. Campaigns
+ * are derived from the rows' OWN `campaign` relation (deduped) — never a
+ * separate campaign query — so a staff session can only ever see the campaigns
+ * their assigned creators' visible posts belong to.
+ */
+export function buildViewerPlanner(
+  rows: ReadonlyArray<ProjectableScheduledPost>,
+  includeVideoUrl: boolean,
+): ViewerPlanner {
+  const posts = rows.map((r) => projectViewerPost(r, includeVideoUrl));
+
+  const campaignsById = new Map<string, ViewerPlannerCampaign>();
+  for (const r of rows) {
+    if (!r.campaign) continue;
+    if (campaignsById.has(r.campaign.id)) continue;
+    campaignsById.set(r.campaign.id, {
+      id: r.campaign.id,
+      name: r.campaign.name,
+      color: r.campaign.color,
+      brandId: r.campaign.brandId,
+      brand: r.campaign.brand
+        ? { id: r.campaign.brand.id, brandName: r.campaign.brand.brandName }
+        : null,
+    });
+  }
+
+  return { campaigns: [...campaignsById.values()], posts };
+}

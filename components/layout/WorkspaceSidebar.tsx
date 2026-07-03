@@ -1,0 +1,281 @@
+"use client";
+
+/**
+ * Shared sidebar for the ORG-STAFF workspaces (/editor + /va).
+ *
+ * It reuses the SAME visual language as the creator {@link Sidebar} — Ripple
+ * logo header, the rounded nav items with the framer-motion active pill + blue
+ * left-edge indicator, and the bottom profile menu (theme toggle + sign out) —
+ * so editors/VAs get the app shell chrome instead of a bare top bar. It is a
+ * deliberately SEPARATE component from the creator Sidebar because:
+ *
+ *   - MONEY-SAFETY: editors/VAs must NEVER see earnings/pay. The creator
+ *     Sidebar fetches /api/user/plan, renders Finances, upgrade CTAs and plan
+ *     countdowns; NONE of that may leak here. This component fetches nothing
+ *     money-related and takes a fixed, caller-provided nav — every href is
+ *     vetted by the /editor + /va layouts (no Finances, no Payments, no
+ *     connected-account handles).
+ *   - The nav is role-scoped and passed in as `navItems`, with a `roleLabel`
+ *     pill acting as the role indicator beside the logo.
+ *
+ * Auth/role is enforced server-side (middleware.ts + requireEditor/requireVa);
+ * this only draws chrome.
+ */
+
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { signOut, useSession } from "next-auth/react";
+import { cn } from "@/lib/utils";
+import {
+  ChevronUp,
+  LogOut,
+  Moon,
+  PanelLeftClose,
+  Sun,
+  type LucideIcon,
+} from "lucide-react";
+import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
+import { useTheme } from "@/lib/theme-context";
+
+export interface WorkspaceNavItem {
+  name: string;
+  href: string;
+  icon: LucideIcon;
+}
+
+interface WorkspaceSidebarContentProps {
+  /** Role indicator shown as a pill beside the logo (e.g. "Editor", "VA"). */
+  roleLabel: string;
+  /** Landing route the logo links to (e.g. "/editor", "/va"). */
+  homeHref: string;
+  /** Role-scoped nav — MUST be money-free (no earnings/pay/handles/publish). */
+  navItems: readonly WorkspaceNavItem[];
+  onNavigate?: () => void;
+  onCollapse?: () => void;
+}
+
+export const WorkspaceSidebarContent = ({
+  roleLabel,
+  homeHref,
+  navItems,
+  onNavigate,
+  onCollapse,
+}: WorkspaceSidebarContentProps) => {
+  const pathname = usePathname();
+  const { data: session } = useSession();
+  const { theme, toggle } = useTheme();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  const userName =
+    session?.user?.name || session?.user?.email || "Staff";
+  const userEmail = session?.user?.email ?? "";
+  const userImage = session?.user?.image ?? null;
+  const initials = userName
+    .split(" ")
+    .map((w) => w[0])
+    .join("")
+    .toUpperCase()
+    .slice(0, 2);
+
+  // Close menu on outside click
+  useEffect(() => {
+    const handleClick = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    if (menuOpen) document.addEventListener("mousedown", handleClick);
+    return () => document.removeEventListener("mousedown", handleClick);
+  }, [menuOpen]);
+
+  return (
+    <>
+      <div className="flex h-16 shrink-0 items-center gap-2 px-5">
+        <Link href={homeHref} className="flex items-center min-w-0">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/logo-black.webp"
+            alt="RippleUGC logo"
+            data-logo-variant="dark"
+            className="h-8 dark:hidden"
+          />
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/logo-white.webp"
+            alt="RippleUGC logo"
+            data-logo-variant="light"
+            className="h-8 hidden dark:block"
+          />
+        </Link>
+        {/* Role indicator — mirrors the workspace pill from the old bare header. */}
+        <span
+          data-testid="workspace-role-badge"
+          className="rounded-md bg-[var(--surface-secondary)] px-2 py-0.5 text-[11px] font-medium text-themed-muted"
+        >
+          {roleLabel}
+        </span>
+        {onCollapse && (
+          <button
+            type="button"
+            onClick={onCollapse}
+            aria-label="Collapse sidebar"
+            className="hidden lg:inline-flex ml-auto shrink-0 p-1.5 rounded-lg text-themed-dim hover:bg-[var(--surface-hover)] hover:text-themed transition-colors"
+          >
+            <PanelLeftClose className="h-4 w-4" />
+          </button>
+        )}
+      </div>
+
+      <nav
+        data-tutorial="workspace-nav"
+        className="flex flex-1 flex-col px-4 pt-4 pb-8 space-y-1 relative"
+      >
+        <LayoutGroup>
+          {navItems.map((item) => {
+            // The landing route matches EXACTLY (so /va does not stay active on
+            // /va/warmup); every other item matches by prefix.
+            const isActive =
+              item.href === homeHref
+                ? pathname === item.href
+                : pathname.startsWith(item.href);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                onClick={onNavigate}
+                aria-current={isActive ? "page" : undefined}
+                className={cn(
+                  "group relative flex items-center gap-x-2.5 rounded-lg px-2.5 py-1.5 text-sm font-medium transition-colors duration-150",
+                  isActive
+                    ? "text-themed"
+                    : "text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed",
+                )}
+              >
+                {isActive && (
+                  <>
+                    <motion.div
+                      layoutId="workspace-active"
+                      className="absolute inset-0 rounded-lg bg-[var(--surface-secondary)]"
+                      transition={{ type: "spring", stiffness: 350, damping: 30 }}
+                    />
+                    <motion.div
+                      layoutId="workspace-active-bar"
+                      className="absolute -left-4 inset-y-1.5 w-[3px] rounded-r-full bg-blue-600"
+                      transition={{ type: "spring", stiffness: 350, damping: 30 }}
+                    />
+                  </>
+                )}
+                <item.icon
+                  className={cn(
+                    "relative z-10 h-[18px] w-[18px] shrink-0 transition-colors",
+                    isActive
+                      ? "text-themed"
+                      : "text-themed-dim group-hover:text-themed-muted",
+                  )}
+                  aria-hidden="true"
+                />
+                <span className="relative z-10">{item.name}</span>
+              </Link>
+            );
+          })}
+        </LayoutGroup>
+      </nav>
+
+      {/* Profile menu — theme toggle + sign out ONLY. No plan / billing /
+          settings entries (org-staff accounts have none). */}
+      <div className="p-4 mt-auto relative" ref={menuRef}>
+        <AnimatePresence>
+          {menuOpen && (
+            <motion.div
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 8 }}
+              transition={{ duration: 0.15 }}
+              // Opaque background: --surface is only 6% opacity in dark mode
+              // (a glass token meant to sit over a blurred backdrop), so this
+              // floating menu needs a solid surface in both themes.
+              className="absolute bottom-full left-4 right-4 mb-2 z-50 bg-white dark:bg-[#18181b] border border-themed p-2 shadow-xl rounded-lg"
+            >
+              <button
+                onClick={toggle}
+                className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-themed-muted hover:bg-themed-hover hover:text-themed transition-colors"
+              >
+                {theme === "dark" ? (
+                  <Sun className="h-4 w-4" />
+                ) : (
+                  <Moon className="h-4 w-4" />
+                )}
+                {theme === "dark" ? "Light Mode" : "Dark Mode"}
+              </button>
+              <div className="my-1 border-t border-themed" />
+              <button
+                onClick={() => signOut({ callbackUrl: "/login" })}
+                className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-red-500 dark:text-red-300/80 hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-300 transition-colors"
+              >
+                <LogOut className="h-4 w-4" />
+                Sign out
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <button
+          onClick={() => setMenuOpen((p) => !p)}
+          aria-label="User menu"
+          aria-expanded={menuOpen}
+          className="group flex w-full items-center gap-3 rounded-xl p-3 text-sm font-medium text-themed-muted hover:bg-themed-hover hover:text-themed transition-all duration-200"
+        >
+          {userImage ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={userImage}
+              alt="User profile picture"
+              className="h-8 w-8 rounded-lg object-cover border border-themed"
+            />
+          ) : (
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600/15 border border-themed text-xs font-bold text-themed">
+              {initials}
+            </div>
+          )}
+          <div className="flex-1 text-left min-w-0">
+            <p className="truncate text-sm font-medium text-themed">{userName}</p>
+            <p className="truncate text-xs text-themed-dim">{userEmail}</p>
+          </div>
+          <ChevronUp
+            className={cn(
+              "h-4 w-4 text-themed-dim transition-transform duration-200",
+              menuOpen && "rotate-180",
+            )}
+          />
+        </button>
+      </div>
+    </>
+  );
+};
+
+interface WorkspaceSidebarProps {
+  roleLabel: string;
+  homeHref: string;
+  navItems: readonly WorkspaceNavItem[];
+  onCollapse?: () => void;
+}
+
+export const WorkspaceSidebar = ({
+  roleLabel,
+  homeHref,
+  navItems,
+  onCollapse,
+}: WorkspaceSidebarProps) => {
+  return (
+    <aside className="flex h-full w-60 flex-col bg-[var(--surface)] border-r border-themed relative z-20">
+      <WorkspaceSidebarContent
+        roleLabel={roleLabel}
+        homeHref={homeHref}
+        navItems={navItems}
+        onCollapse={onCollapse}
+      />
+    </aside>
+  );
+};
