@@ -24,6 +24,23 @@ import { uploadBuffer, getPublicUrl } from "@/lib/storage";
 const MAX_THUMBNAIL_BYTES = 5 * 1024 * 1024;
 
 /**
+ * Browser-realistic User-Agent for the ingest-time CDN fetch.
+ *
+ * ROOT CAUSE this fixes: Instagram's `scontent.cdninstagram.com` (and some
+ * TikTok CDN zones) return 403 to bot-looking User-Agents. The mirror used to
+ * send `Mozilla/5.0 (compatible; RippleUGC/1.0)`, so the fetch 403'd, this
+ * helper fell back to returning the ORIGINAL ephemeral signed URL, and the row
+ * was persisted pointing at a CDN URL that expires within hours — blanking the
+ * tile forever (the exact symptom: metadata/views populated but thumbnail
+ * blank). This is the SAME iPhone Safari UA the self-heal cores
+ * (lib/inspiration/heal-thumbnail.ts, lib/platform-posts/thumbnail-heal.ts)
+ * already use for their proven CDN fetch, so the ingest mirror now succeeds and
+ * the thumbnail becomes durable (media.rippleugc.com) on first ingest.
+ */
+const CDN_FETCH_USER_AGENT =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15";
+
+/**
  * Download a thumbnail and mirror it to durable storage under
  * `inspiration/example-videos/<key>.<ext>`, returning the durable public URL.
  *
@@ -42,7 +59,7 @@ export async function mirrorThumbnailToStorage(
   if (!thumbnailUrl) return null;
   try {
     const res = await fetch(thumbnailUrl, {
-      headers: { "User-Agent": "Mozilla/5.0 (compatible; RippleUGC/1.0)" },
+      headers: { "User-Agent": CDN_FETCH_USER_AGENT },
       signal: AbortSignal.timeout(20_000),
     });
     if (!res.ok) {
