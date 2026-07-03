@@ -88,7 +88,7 @@ export default function BrandLayout({
 
   return (
     <>
-      <BrandThemeInjector />
+      <BrandThemeInjector workspace="brand" />
       {children}
     </>
   );

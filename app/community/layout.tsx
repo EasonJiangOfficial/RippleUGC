@@ -92,7 +92,7 @@ export default function CommunityLayout({
 
   return (
     <>
-      <BrandThemeInjector />
+      <BrandThemeInjector workspace="community" />
       {children}
     </>
   );
