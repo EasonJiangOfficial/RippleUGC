@@ -167,6 +167,40 @@ export async function POST(req: NextRequest) {
   // interactive transaction (Codex #4: a master created outside the tx
   // survived a failed re-point as an orphan).
   const masterOwnerId = brandId ?? auth.userId!;
+
+  // STANDALONE master-owner name collision (owner report 2026-07-02, root
+  // cause of "Grouping failed"). A standalone master is CREATED under the
+  // admin (masterOwnerId = auth.userId) with this exact name — but the tx
+  // create below reuses an existing master ONLY when it's a standalone master
+  // (isMaster + brandId null). If the admin ALREADY holds any OTHER active
+  // campaign with this name (e.g. the cluster name in rows[0] is the admin's
+  // OWN manual campaign, so it's one of the rows being grouped), the create
+  // hits the (userId, name) partial unique → P2002 aborts the WHOLE tx → a
+  // 500 and NOTHING gets grouped. The nameCollisions pre-check above only
+  // scans the grouped creators (and excludes campaignIds), so it misses the
+  // master owner. Turn that guaranteed crash into a clear 409 up front. Brand
+  // masters are unaffected: their reuse query has no isMaster filter, so a
+  // brand-owned same-name row is reused instead of colliding.
+  if (!brandId) {
+    const ownerConflict = await prisma.campaign.findFirst({
+      where: {
+        userId: masterOwnerId,
+        name,
+        archivedAt: null,
+        NOT: { isMaster: true, brandId: null }, // the reusable standalone master never collides
+      },
+      select: { id: true },
+    });
+    if (ownerConflict) {
+      return NextResponse.json(
+        {
+          error: `You already have an active campaign named "${name}". Archive it (or pass a different master name) before grouping this cluster standalone.`,
+        },
+        { status: 409 },
+      );
+    }
+  }
+
   const masterId = await prisma.$transaction(async (tx) => {
     let master = await tx.campaign.findFirst({
       where: brandId
@@ -306,9 +340,16 @@ export async function POST(req: NextRequest) {
         console.error("[campaigns/group] inspiration sync failed:", e),
       );
     } else {
-      await syncGroupInspirationForCreator(masterId, c.userId);
+      // Best-effort, same as the brandId branch: the tx already committed the
+      // grouping, so a post-tx side-effect throw must NEVER 500 the request
+      // (that surfaced as "Grouping failed" on an already-grouped cluster).
+      await syncGroupInspirationForCreator(masterId, c.userId).catch((e) =>
+        console.error("[campaigns/group] group inspiration sync failed:", e),
+      );
     }
-    await stampCreatorNicheFromCampaign(c.id, c.userId);
+    await stampCreatorNicheFromCampaign(c.id, c.userId).catch((e) =>
+      console.error("[campaigns/group] niche stamp failed:", e),
+    );
   }
 
   return NextResponse.json({
