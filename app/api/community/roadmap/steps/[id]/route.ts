@@ -83,7 +83,16 @@ export async function PATCH(
     }
   }
 
-  const data = { ...parsed.data };
+  const data = {
+    ...parsed.data,
+    // XOR invariant (module vs lesson): attaching a module makes this a MODULE
+    // step and clears any lesson link — a PATCH must never leave a LESSON/TODO
+    // step also carrying a moduleId (Codex). `moduleId: null` (clear) leaves the
+    // kind untouched; the member view falls back to null for an empty target.
+    ...(parsed.data.moduleId != null
+      ? { kind: "MODULE" as const, lessonId: null }
+      : {}),
+  };
   // Recanonicalize the start whenever either end of the window moved — a single
   // day stores null, and moving the deadline can collapse a range to one day.
   if (
