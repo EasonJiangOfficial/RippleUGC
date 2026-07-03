@@ -26,7 +26,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const mocks = vi.hoisted(() => ({
   getServerSession: vi.fn(),
   hash: vi.fn(async (pw: string) => `hashed:${pw}`),
-  sendVerificationEmail: vi.fn(async () => {}),
+  sendVerificationEmail: vi.fn(async (_to: string, _code: string) => {}),
   tx: {
     teamInvite: {
       findUnique: vi.fn(),
@@ -38,6 +38,13 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 
+// Run Next's post-response `after(fn)` callback synchronously so the
+// verification-email side effect (moved out-of-band to close a timing oracle)
+// is observable in tests — while preserving the real NextRequest/NextResponse.
+vi.mock("next/server", async (orig) => {
+  const actual = (await orig()) as Record<string, unknown>;
+  return { ...actual, after: (fn: () => unknown) => fn() };
+});
 vi.mock("next-auth", () => ({ getServerSession: mocks.getServerSession }));
 vi.mock("@/lib/auth", () => ({ authOptions: { providers: [] } }));
 vi.mock("bcryptjs", () => ({ default: { hash: mocks.hash } }));
@@ -150,7 +157,7 @@ describe("logged-out, new email → unverified coaching account + code", () => {
       params(),
     );
     expect(mocks.tx.user.create).toHaveBeenCalledTimes(1);
-    const data = mocks.tx.user.create.mock.calls[0][0].data;
+    const data = mocks.tx.user.create.mock.calls[0]![0].data;
     expect(data.email).toBe("new@example.com");
     expect(data.name).toBe("Val");
     // Password hashed BEFORE the transaction (see timing test below).
@@ -170,15 +177,15 @@ describe("logged-out, new email → unverified coaching account + code", () => {
   it("sends the verification email to the typed address with the created code", async () => {
     await POST(req({ email: "new@example.com", password: "password1" }), params());
     expect(mocks.sendVerificationEmail).toHaveBeenCalledTimes(1);
-    const [toEmail, code] = mocks.sendVerificationEmail.mock.calls[0];
+    const [toEmail, code] = mocks.sendVerificationEmail.mock.calls[0]!;
     expect(toEmail).toBe("new@example.com");
     expect(code).toMatch(/^\d{6}$/);
-    expect(code).toBe(mocks.tx.user.create.mock.calls[0][0].data.verificationCode);
+    expect(code).toBe(mocks.tx.user.create.mock.calls[0]![0].data.verificationCode);
   });
 
   it("derives the display name from the email local-part when name omitted", async () => {
     await POST(req({ email: "coach@example.com", password: "password1" }), params());
-    expect(mocks.tx.user.create.mock.calls[0][0].data.name).toBe("coach");
+    expect(mocks.tx.user.create.mock.calls[0]![0].data.name).toBe("coach");
   });
 
   it("410s (no account) for a dead token even on the logged-out path", async () => {
@@ -241,7 +248,7 @@ describe("role escalation is impossible — body role is ignored", () => {
     loggedIn("joiner-1");
     stubInvite({ role: "EDITOR" });
     await POST(req({ role: "OWNER", brandId: "other-org" }), params());
-    const data = mocks.tx.brandTeamMember.create.mock.calls[0][0].data;
+    const data = mocks.tx.brandTeamMember.create.mock.calls[0]![0].data;
     expect(data.role).toBe("EDITOR");
     expect(data.brandId).toBe(BRAND_ID); // brandId from token, never body
     expect(data.userId).toBe("joiner-1");
@@ -261,10 +268,10 @@ describe("logged-in join", () => {
       redirectTo: "/brand/dashboard",
     });
     expect(mocks.tx.user.create).not.toHaveBeenCalled();
-    expect(mocks.tx.brandTeamMember.create.mock.calls[0][0].data.role).toBe("MANAGER");
+    expect(mocks.tx.brandTeamMember.create.mock.calls[0]![0].data.role).toBe("MANAGER");
     // Unlimited link still increments atomically under a revoke/expiry guard.
     expect(mocks.tx.teamInvite.updateMany).toHaveBeenCalledTimes(1);
-    const where = mocks.tx.teamInvite.updateMany.mock.calls[0][0].where;
+    const where = mocks.tx.teamInvite.updateMany.mock.calls[0]![0].where;
     expect(where).toMatchObject({ id: "ti-1", revokedAt: null });
     expect(where.OR).toBeTruthy(); // expiry re-asserted for unlimited links
   });
@@ -383,6 +390,29 @@ describe("maxUses cap — concurrency-safe consumption", () => {
     expect((await res.json()).reason).toBe("exhausted");
     // (membership create was attempted but the throw rolls the txn back in a
     // real DB — not observable against a plain mock; see report note.)
+  });
+
+  it("CAPPED link: expiry landing between validation and the guarded write → 410, no auto-revoke", async () => {
+    // The capped branch now re-asserts the expiry OR-clause in its WHERE, so an
+    // expiry that passes between the teamInviteState('valid') read and the
+    // guarded updateMany makes the claim match 0 rows → InviteExhaustedError.
+    // A future expiresAt keeps teamInviteState 'valid' at read time; the 0-count
+    // updateMany simulates the expiry (or a concurrent revoke) landing first.
+    stubInvite({
+      maxUses: 5,
+      useCount: 0,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    mocks.tx.teamInvite.updateMany.mockResolvedValue({ count: 0 });
+    const res = await POST(req(), params());
+    expect(res.status).toBe(410);
+    expect((await res.json()).reason).toBe("exhausted");
+    // The WHERE must carry BOTH the cap guard AND the expiry OR-clause.
+    const where = mocks.tx.teamInvite.updateMany.mock.calls[0]![0].where;
+    expect(where).toMatchObject({ id: "ti-1", revokedAt: null, useCount: { lt: 5 } });
+    expect(where.OR).toBeTruthy();
+    // Guard rejected → no auto-revoke write (cap was never actually reached).
+    expect(mocks.tx.teamInvite.update).not.toHaveBeenCalled();
   });
 
   it("410s an unlimited link REVOKED between the validity read and the write", async () => {
