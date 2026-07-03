@@ -62,7 +62,11 @@ describe("dedupVideos", () => {
     // Best platform (TikTok) drives the representative fields.
     expect(v.platform).toBe("TIKTOK");
     expect(v.views).toBe(8000);
-    expect(v.thumbnail).toBe("tt.jpg");
+    // Thumbnail routes through the self-heal /api/thumbnail proxy, keyed by the
+    // best platform's PlatformPost id — never the raw expiring CDN URL.
+    expect(v.thumbnail).toBe(
+      "/api/thumbnail?id=pp-tt&type=PLATFORM_POST",
+    );
     // Engagement sums across BOTH platforms: 50+5 + 200+20 = 275.
     expect(v.engagement).toBe(275);
     // Both platforms listed, best-first.

@@ -20,6 +20,10 @@ import {
   TrendingUp,
   Youtube,
 } from "lucide-react";
+import {
+  selfHealingThumbUrl,
+  loadedTerminalThumbPixel,
+} from "@/lib/inspiration/thumbnail-proxy";
 
 const TikTokIcon = ({ className }: { className?: string }) => (
   <svg className={className} viewBox="0 0 448 512" fill="currentColor">
@@ -88,6 +92,7 @@ export default function VideoDetailPage() {
   const [video, setVideo] = useState<VideoDetail | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [thumbBroken, setThumbBroken] = useState(false);
 
   // Earnings from query params
   const basePay = parseFloat(searchParams.get("base") ?? "0");
@@ -125,7 +130,13 @@ export default function VideoDetailPage() {
     );
   }
 
-  const thumbnailUrl = video.posts.find((p) => p.mediaUrl)?.mediaUrl;
+  // Route the thumbnail through the self-heal /api/thumbnail proxy: a post's
+  // mediaUrl is an ephemeral IG/TikTok CDN URL that expires in hours. Key the
+  // heal by the PlatformPost id carrying the media.
+  const thumbPost = video.posts.find((p) => p.mediaUrl) ?? null;
+  const thumbnailUrl = thumbPost
+    ? selfHealingThumbUrl(thumbPost.id, "PLATFORM_POST", thumbPost.mediaUrl)
+    : null;
 
   return (
     <div className="max-w-4xl mx-auto space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
@@ -168,10 +179,15 @@ export default function VideoDetailPage() {
         {/* Thumbnail */}
         <GlassCard className="!p-0 overflow-hidden md:col-span-1">
           <div className="aspect-[9/16] bg-black/20 dark:bg-white/5 relative">
-            {thumbnailUrl ? (
+            {thumbnailUrl && !thumbBroken ? (
               <img
                 src={thumbnailUrl}
                 alt="Video thumbnail"
+                onError={() => setThumbBroken(true)}
+                onLoad={(e) => {
+                  if (loadedTerminalThumbPixel(e.currentTarget))
+                    setThumbBroken(true);
+                }}
                 className="w-full h-full object-cover"
               />
             ) : (

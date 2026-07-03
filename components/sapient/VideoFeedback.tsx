@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import { ScanResults, type ScanResultsData } from "./ScanResults";
+import { loadedTerminalThumbPixel } from "@/lib/inspiration/thumbnail-proxy";
 
 // r3f can't SSR — the draggable 3D brain loads client-only.
 const Brain3D = dynamic(() => import("./Brain3D"), {
@@ -46,6 +47,35 @@ interface MyVideo {
 
 function platformAbbrev(p: string): string {
   return p === "INSTAGRAM" ? "IG" : p === "TIKTOK" ? "TT" : p === "YOUTUBE" ? "YT" : p === "FACEBOOK" ? "FB" : p.slice(0, 2).toUpperCase();
+}
+
+/**
+ * One picker thumbnail. thumbnailUrl points at the self-heal /api/thumbnail
+ * route, which answers total recovery failure with HTTP 404 (→ onError) or a
+ * 200 1×1 GIF placeholder (→ onLoad pixel check) — flip to a Clapperboard glyph
+ * in both cases so an unhealable post never shows a broken-image icon.
+ */
+function MyVideoThumb({ thumbnailUrl }: { thumbnailUrl: string | null }) {
+  const [broken, setBroken] = useState(false);
+  if (thumbnailUrl && !broken) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={thumbnailUrl}
+        alt=""
+        onError={() => setBroken(true)}
+        onLoad={(e) => {
+          if (loadedTerminalThumbPixel(e.currentTarget)) setBroken(true);
+        }}
+        className="aspect-[9/16] w-full object-cover"
+      />
+    );
+  }
+  return (
+    <div className="flex aspect-[9/16] w-full items-center justify-center bg-[var(--surface-secondary)]">
+      <Clapperboard className="h-5 w-5 text-[var(--glass-text-dim)]" />
+    </div>
+  );
 }
 
 const OUTLOOK_LABEL: Record<string, string> = {
@@ -284,8 +314,7 @@ function InputPanel(props: {
                 {props.myVideos.map((v) => (
                   <button key={v.id} onClick={() => props.onPickVideo(v)}
                     className="group relative overflow-hidden rounded-lg border border-[var(--input-border)] bg-[var(--surface-secondary)] text-left transition-colors hover:border-blue-400">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    {v.thumbnailUrl ? <img src={v.thumbnailUrl} alt="" className="aspect-[9/16] w-full object-cover" /> : <div className="aspect-[9/16] w-full bg-[var(--surface-secondary)]" />}
+                    <MyVideoThumb thumbnailUrl={v.thumbnailUrl} />
                     <div className="absolute left-1 top-1 flex gap-0.5">
                       {v.platforms.map((p) => (<span key={p} className="rounded bg-black/65 px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-white backdrop-blur-sm">{platformAbbrev(p)}</span>))}
                     </div>

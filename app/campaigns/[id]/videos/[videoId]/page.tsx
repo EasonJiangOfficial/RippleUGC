@@ -11,6 +11,10 @@ import { format } from "date-fns";
 import { UnlinkButton } from "@/components/campaigns/UnlinkButton";
 import { getPlatformPostUrl, platformStyles } from "@/lib/platform-display";
 import {
+  selfHealingThumbUrl,
+  loadedTerminalThumbPixel,
+} from "@/lib/inspiration/thumbnail-proxy";
+import {
   ArrowLeft,
   Eye,
   Heart,
@@ -101,6 +105,7 @@ export default function PostedVideoDetailPage() {
 
   const [video, setVideo] = useState<VideoDetail | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [thumbBroken, setThumbBroken] = useState(false);
 
   const fetchVideo = useCallback(async () => {
     if (!campaignId || !videoId) return;
@@ -132,6 +137,20 @@ export default function PostedVideoDetailPage() {
 
   if (!video) return null;
 
+  // Route the thumbnail through the self-heal /api/thumbnail proxy: the
+  // representative post's mediaUrl is an ephemeral IG/TikTok CDN URL that
+  // expires in hours. Key the heal by a real PlatformPost id (video.id can be a
+  // UnifiedVideo id for matched videos, so derive from the post carrying media).
+  const thumbPost =
+    video.posts.find((p) => p.mediaUrl === video.mediaUrl) ??
+    video.posts.find((p) => p.mediaUrl) ??
+    null;
+  const healedThumbUrl = selfHealingThumbUrl(
+    thumbPost?.id ?? video.id,
+    "PLATFORM_POST",
+    thumbPost?.mediaUrl ?? video.mediaUrl,
+  );
+
   return (
     <div className="max-w-4xl mx-auto space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
       {/* Back + Header */}
@@ -159,10 +178,15 @@ export default function PostedVideoDetailPage() {
         {/* Video thumbnail */}
         <GlassCard className="!p-0 overflow-hidden md:col-span-1">
           <div className="aspect-[9/16] bg-black/20 dark:bg-white/5 relative">
-            {video.mediaUrl ? (
+            {healedThumbUrl && !thumbBroken ? (
               <img
-                src={video.mediaUrl}
+                src={healedThumbUrl}
                 alt={video.caption || "Video thumbnail"}
+                onError={() => setThumbBroken(true)}
+                onLoad={(e) => {
+                  if (loadedTerminalThumbPixel(e.currentTarget))
+                    setThumbBroken(true);
+                }}
                 className="w-full h-full object-cover"
               />
             ) : (

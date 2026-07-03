@@ -285,7 +285,11 @@ describe("aggregateCampaignCreatorLeaderboard — metric correctness", () => {
     expect(vids.map((v) => v.id)).toEqual(["new", "old"]); // newest first
     const oldVid = vids.find((v) => v.id === "old")!;
     expect(oldVid.engagementRate).toBeCloseTo(0.1, 6); // (50+50)/1000
-    expect(oldVid.thumbnailUrl).toBe("https://t/old.jpg");
+    // Thumbnail routes through the self-heal /api/thumbnail proxy (keyed by the
+    // PlatformPost id) — never the raw expiring CDN URL.
+    expect(oldVid.thumbnailUrl).toBe(
+      "/api/thumbnail?id=old&type=PLATFORM_POST",
+    );
     const newVid = vids.find((v) => v.id === "new")!;
     expect(newVid.engagementRate).toBe(0);
   });

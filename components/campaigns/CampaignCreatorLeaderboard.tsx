@@ -35,6 +35,7 @@ import type {
   CampaignCreatorVideo,
   CampaignLeaderboardResponse,
 } from "@/lib/campaigns/creator-leaderboard/types";
+import { loadedTerminalThumbPixel } from "@/lib/inspiration/thumbnail-proxy";
 
 function fmtNum(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -113,14 +114,22 @@ function MetricChip({
 }
 
 function VideoCard({ video }: { video: CampaignCreatorVideo }) {
+  // thumbnailUrl now points at the self-heal /api/thumbnail route. Total
+  // recovery failure answers HTTP 404 (broken-image → onError) OR a 200 1×1
+  // GIF placeholder (onLoad pixel check) — flip to the Video glyph in both.
+  const [broken, setBroken] = useState(false);
   return (
     <div className="surface-secondary rounded-lg overflow-hidden flex flex-col">
       <div className="aspect-[9/16] bg-[var(--surface-secondary)] relative">
-        {video.thumbnailUrl ? (
+        {video.thumbnailUrl && !broken ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
             src={video.thumbnailUrl}
             alt={video.caption ?? "Video"}
+            onError={() => setBroken(true)}
+            onLoad={(e) => {
+              if (loadedTerminalThumbPixel(e.currentTarget)) setBroken(true);
+            }}
             className="absolute inset-0 w-full h-full object-cover"
           />
         ) : (

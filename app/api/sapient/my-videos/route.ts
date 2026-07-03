@@ -9,6 +9,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSapientAccess } from "@/lib/sapient/access";
+import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 
 export async function GET() {
   const access = await requireSapientAccess();
@@ -57,7 +58,11 @@ export async function GET() {
       id: rep.id,
       platforms,
       caption: rep.caption?.slice(0, 120) ?? null,
-      thumbnailUrl: rep.mediaUrl,
+      // Display thumbnail routes through the self-heal /api/thumbnail proxy —
+      // rep.mediaUrl is an ephemeral IG/TikTok CDN URL that expires in hours.
+      // (videoUrl below still uses the raw mediaUrl — that's the scan input,
+      // not a rendered thumbnail.)
+      thumbnailUrl: selfHealingThumbUrl(rep.id, "PLATFORM_POST", rep.mediaUrl),
       // Prefer the canonical permalink; fall back to the media URL.
       videoUrl: rep.permalinkUrl ?? rep.mediaUrl,
       viewCount,
