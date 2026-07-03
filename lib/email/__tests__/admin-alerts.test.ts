@@ -18,10 +18,13 @@ import {
   buildDigestEmail,
   buildCriticalEmail,
   buildCapacityEmail,
+  buildAnomalyEmail,
   sendHealthAlertDigest,
   sendCriticalAlert,
   sendCapacityWarning,
+  sendAnomalyAlert,
   type HealthAlertRow,
+  type AnomalyEmailInput,
 } from "../admin-alerts";
 import type { CapacityFinding, FindingsSummary } from "@/lib/capacity/evaluate";
 
@@ -246,5 +249,124 @@ describe("sendCapacityWarning", () => {
       { to: "a@x.com", deduped: false },
       { to: "b@x.com", deduped: true },
     ]);
+  });
+});
+
+// ─── Phase D: loud anomaly email ─────────────────────────────────────────────
+
+function anomalyInput(
+  overrides: Partial<AnomalyEmailInput> = {},
+): AnomalyEmailInput {
+  return {
+    code: "ANOMALY_SPIKE",
+    severity: "ERROR",
+    area: "worker/publish-post",
+    sourceParam: "worker/publish-post",
+    current: 40,
+    baseline: 10,
+    multiplier: 4,
+    topCode: "PUBLISH_FAILED",
+    startedAt: new Date("2026-07-02T14:05:00Z"),
+    spark: [2, 3, 5, 8, 20, 40],
+    ...overrides,
+  };
+}
+
+const NOW = new Date("2026-07-02T15:10:00Z");
+
+describe("buildAnomalyEmail", () => {
+  it("spike subject names source + Nx baseline", () => {
+    const { subject } = buildAnomalyEmail(anomalyInput(), NOW);
+    expect(subject).toBe(
+      "[RippleUGC] ⚠ Spike: worker/publish-post 4x baseline",
+    );
+  });
+
+  it("new-error-surge spike (null multiplier) uses the surge subject", () => {
+    const { subject } = buildAnomalyEmail(
+      anomalyInput({ multiplier: null, baseline: 0 }),
+      NOW,
+    );
+    expect(subject).toBe(
+      "[RippleUGC] ⚠ Spike: worker/publish-post — new error surge",
+    );
+  });
+
+  it("influx subject names Nx normal + area count", () => {
+    const { subject } = buildAnomalyEmail(
+      anomalyInput({
+        code: "ANOMALY_INFLUX",
+        area: "all sources",
+        sourceParam: null,
+        multiplier: 5,
+        areaCount: 3,
+      }),
+      NOW,
+    );
+    expect(subject).toBe("[RippleUGC] ⚠ Error influx — 5x normal (3 areas)");
+  });
+
+  it("outage subject is the loud CRITICAL variant", () => {
+    const { subject } = buildAnomalyEmail(
+      anomalyInput({ code: "ANOMALY_OUTAGE", severity: "CRITICAL", multiplier: null }),
+      NOW,
+    );
+    expect(subject).toBe(
+      "[RippleUGC] 🔴 OUTAGE: worker/publish-post — sustained CRITICAL",
+    );
+  });
+
+  it("CTA deep-links into the pre-filtered System Health tab", () => {
+    const { html } = buildAnomalyEmail(anomalyInput(), NOW);
+    // URLSearchParams encodes '/' → %2F; escapeHtml turns '&' → '&amp;'.
+    expect(html).toContain("tab=system-health");
+    expect(html).toContain("source=worker%2Fpublish-post");
+    expect(html).toContain("severity=ERROR");
+    expect(html).toContain("/admin?");
+  });
+
+  it("outage CTA carries severity=CRITICAL", () => {
+    const { html } = buildAnomalyEmail(
+      anomalyInput({ code: "ANOMALY_OUTAGE", severity: "CRITICAL", multiplier: null }),
+      NOW,
+    );
+    expect(html).toContain("severity=CRITICAL");
+  });
+
+  it("renders a unicode sparkline (no image) + the how-bad line", () => {
+    const { html } = buildAnomalyEmail(anomalyInput(), NOW);
+    expect(html).toContain("▇"); // peak tick
+    expect(html).toContain("4x baseline · 40 in last hr vs ~10 normal");
+    expect(html).toContain("last 6h");
+  });
+
+  it("escapes HTML in the area label", () => {
+    const { html } = buildAnomalyEmail(
+      anomalyInput({ area: "<b>x</b>", sourceParam: null }),
+      NOW,
+    );
+    expect(html).not.toContain("<b>x</b>");
+    expect(html).toContain("&lt;b&gt;x&lt;/b&gt;");
+  });
+});
+
+describe("sendAnomalyAlert", () => {
+  it("enqueues per recipient with the anomaly:code:entity:window:recipient key", async () => {
+    await sendAnomalyAlert(anomalyInput(), "2026-07-02-14");
+    const keys = enqueueMock.mock.calls.map((c) => c[0].messageKey);
+    expect(keys).toEqual([
+      "anomaly:ANOMALY_SPIKE:worker/publish-post:2026-07-02-14:a@x.com",
+      "anomaly:ANOMALY_SPIKE:worker/publish-post:2026-07-02-14:b@x.com",
+    ]);
+  });
+
+  it("influx (no sourceParam) keys on the area label", async () => {
+    await sendAnomalyAlert(
+      anomalyInput({ code: "ANOMALY_INFLUX", area: "all sources", sourceParam: null }),
+      "2026-07-02-14",
+    );
+    expect(enqueueMock.mock.calls[0][0].messageKey).toBe(
+      "anomaly:ANOMALY_INFLUX:all sources:2026-07-02-14:a@x.com",
+    );
   });
 });

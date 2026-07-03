@@ -4,8 +4,13 @@
  * Runs every ~10 min (see worker/index.ts). Reads the AlertRollup history +
  * open anomaly rows, runs the PURE detector (`lib/alerts/anomaly.ts`), then:
  *   - FIRE  → records the anomaly through `recordAlert` (so it inherits dedup /
- *             throttle / redact / digest). ERROR/CRITICAL anomalies email the
- *             owner via the EXISTING health digest — no bespoke email here.
+ *             throttle / redact / digest). Anomalies also inform the owner via
+ *             the routine health digest.
+ *             Phase D: a NEWLY-opened anomaly ALSO sends a dedicated, LOUDER
+ *             `sendAnomalyAlert` email (best-effort; never breaks the cron).
+ *             The "newly-opened" gate reads the SystemAlert's pre-existing state
+ *             BEFORE recordAlert mutates it — an ongoing anomaly that keeps
+ *             re-ticking is NOT re-emailed; only a first-seen / reopened one is.
  *   - RESOLVE → clears the open anomaly SystemAlert (resolvedAt) so it can
  *             re-open later (hysteresis).
  *
@@ -20,9 +25,16 @@ import {
   detectAnomalies,
   hourBucketKey,
   lastCompletedHourKey,
+  type Anomaly,
+  type Baseline,
   type OpenAnomalyRef,
   type RollupBucket,
 } from "./anomaly";
+import {
+  sendAnomalyAlert,
+  type AnomalyEmailInput,
+  type AnomalyKind,
+} from "@/lib/email/admin-alerts";
 
 /** Baseline needs the same hour over the prior 7 days → fetch an 8-day window. */
 export const ANOMALY_HISTORY_MS = 8 * 24 * 60 * 60 * 1000;
@@ -98,6 +110,43 @@ export async function runAnomalyCheck(
   const baseline = computeBaseline(rollups, now, openAnomalies);
   const anomalies = detectAnomalies(rollups, baseline, now);
 
+  // ── Phase D: prior-state snapshot for the "newly-opened" email gate ─────────
+  // Read each fire target's CURRENT SystemAlert state BEFORE recordAlert mutates
+  // it. A row already open (resolvedAt == null) is an ONGOING anomaly re-ticking
+  // → no email. A missing row (first-seen) or a resolved row about to reopen →
+  // a fresh incident → email.
+  const fireAnomalies = anomalies.filter((a) => a.action === "fire");
+  const priorOpenByFp = new Map<string, boolean>();
+  if (fireAnomalies.length > 0) {
+    const fps = fireAnomalies.map((a) =>
+      computeFingerprint(
+        ALERT_SOURCES.INTERNAL_ANOMALY,
+        a.code,
+        a.entityType,
+        a.entityId,
+      ),
+    );
+    const existing = await prisma.systemAlert.findMany({
+      where: { fingerprint: { in: fps } },
+      select: { fingerprint: true, resolvedAt: true },
+    });
+    for (const e of existing) {
+      priorOpenByFp.set(e.fingerprint, e.resolvedAt === null);
+    }
+  }
+
+  // Rollup aggregations for the anomaly email sparkline + top-code (built once).
+  const globalByBucket = new Map<string, number>();
+  const sourceByBucket = new Map<string, number>();
+  for (const r of rollups) {
+    globalByBucket.set(
+      r.hourBucket,
+      (globalByBucket.get(r.hourBucket) ?? 0) + r.count,
+    );
+    const sk = `${r.source}|${r.hourBucket}`;
+    sourceByBucket.set(sk, (sourceByBucket.get(sk) ?? 0) + r.count);
+  }
+
   let fired = 0;
   let resolved = 0;
 
@@ -113,6 +162,36 @@ export async function runAnomalyCheck(
         entityId: a.entityId,
       });
       fired++;
+
+      // Phase D: a NEWLY-opened anomaly also gets the dedicated LOUD email.
+      // Best-effort — a send failure must never break the cron.
+      const fp = computeFingerprint(
+        ALERT_SOURCES.INTERNAL_ANOMALY,
+        a.code,
+        a.entityType,
+        a.entityId,
+      );
+      const wasOpen = priorOpenByFp.get(fp) === true;
+      if (!wasOpen) {
+        try {
+          await sendAnomalyAlert(
+            toAnomalyEmailInput(
+              a,
+              lastHour,
+              globalByBucket,
+              sourceByBucket,
+              rollups,
+              baseline,
+            ),
+            lastHour,
+          );
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          console.error(
+            `[anomaly] alert email failed (${a.code}:${a.entityId}): ${msg}`,
+          );
+        }
+      }
     } else {
       // Resolve the exact open anomaly row (matched by its dedup fingerprint).
       const fingerprint = computeFingerprint(
@@ -130,4 +209,111 @@ export async function runAnomalyCheck(
   }
 
   return { scannedBuckets: rollups.length, fired, resolved };
+}
+
+// ─── Phase D: anomaly → email-input mapping (display telemetry only) ─────────
+
+/** Window-start Date for an "YYYY-MM-DD-HH" bucket key. */
+function hourWindowStart(bucket: string): Date {
+  return new Date(
+    `${bucket.slice(0, 10)}T${bucket.slice(11, 13)}:00:00.000Z`,
+  );
+}
+
+/** The `n` hour-bucket keys ending at (and including) `lastHour`, oldest→newest. */
+function bucketKeysEndingAt(lastHour: string, n: number): string[] {
+  const start = hourWindowStart(lastHour);
+  const keys: string[] = [];
+  for (let i = n - 1; i >= 0; i--) {
+    keys.push(hourBucketKey(new Date(start.getTime() - i * 3_600_000)));
+  }
+  return keys;
+}
+
+/** Dominant code (highest count) in a window, optionally scoped to one source. */
+function topCodeInWindow(
+  rollups: RollupBucket[],
+  hourBucket: string,
+  source: string | null,
+): string | null {
+  const byCode = new Map<string, number>();
+  for (const r of rollups) {
+    if (r.hourBucket !== hourBucket) continue;
+    if (source !== null && r.source !== source) continue;
+    if (!r.code) continue;
+    byCode.set(r.code, (byCode.get(r.code) ?? 0) + r.count);
+  }
+  let top: string | null = null;
+  let best = -1;
+  for (const [code, count] of byCode) {
+    if (count > best) {
+      best = count;
+      top = code;
+    }
+  }
+  return top;
+}
+
+/** Distinct sources with a positive count in `hourBucket`. */
+function distinctSourcesInHour(
+  rollups: RollupBucket[],
+  hourBucket: string,
+): number {
+  const set = new Set<string>();
+  for (const r of rollups) {
+    if (r.hourBucket === hourBucket && r.count > 0) set.add(r.source);
+  }
+  return set.size;
+}
+
+/**
+ * Map a fired `Anomaly` + the rollup aggregations into the email display
+ * payload. Carries ONLY source/code/count telemetry — never earnings/PII.
+ */
+function toAnomalyEmailInput(
+  a: Anomaly,
+  lastHour: string,
+  globalByBucket: Map<string, number>,
+  sourceByBucket: Map<string, number>,
+  rollups: RollupBucket[],
+  baseline: Baseline,
+): AnomalyEmailInput {
+  const sparkKeys = bucketKeysEndingAt(lastHour, 6);
+  const startedAt = hourWindowStart(lastHour);
+
+  if (a.code === ALERT_CODES.ANOMALY_INFLUX) {
+    const current = globalByBucket.get(lastHour) ?? 0;
+    const base = baseline.globalHourlyMean;
+    return {
+      code: "ANOMALY_INFLUX",
+      severity: a.severity,
+      area: "all sources",
+      sourceParam: null,
+      current,
+      baseline: base,
+      multiplier: base > 0 ? Math.round(current / base) : null,
+      topCode: topCodeInWindow(rollups, lastHour, null),
+      areaCount: distinctSourcesInHour(rollups, lastHour),
+      startedAt,
+      spark: sparkKeys.map((k) => globalByBucket.get(k) ?? 0),
+    };
+  }
+
+  const source = a.entityId;
+  const current = sourceByBucket.get(`${source}|${lastHour}`) ?? 0;
+  const base = baseline.perSource[source] ?? 0;
+  const isOutage = a.code === ALERT_CODES.ANOMALY_OUTAGE;
+  const code: AnomalyKind = isOutage ? "ANOMALY_OUTAGE" : "ANOMALY_SPIKE";
+  return {
+    code,
+    severity: a.severity,
+    area: source,
+    sourceParam: source,
+    current,
+    baseline: base,
+    multiplier: isOutage || base <= 0 ? null : Math.round(current / base),
+    topCode: topCodeInWindow(rollups, lastHour, source),
+    startedAt,
+    spark: sparkKeys.map((k) => sourceByBucket.get(`${source}|${k}`) ?? 0),
+  };
 }
