@@ -8,9 +8,8 @@ import { Spinner } from "@/components/ui/Spinner";
 import { Toggle } from "@/components/ui/Toggle";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
 import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
-import { UltraApplyButton } from "@/components/pricing/UltraApplyButton";
 import { PRICING, UGC_VIDEO_RATE, vidsForPrice } from "@/lib/pricing-display";
-import { Check, X, Crown, Rocket, Timer } from "lucide-react";
+import { Check, X, Crown, Rocket, Timer, Sparkles } from "lucide-react";
 
 type Interval = "monthly" | "yearly";
 type Action = "free" | "pro" | "max" | null;
@@ -407,23 +406,34 @@ export default function PricingDecidePage() {
           </div>
           <ul className="grid flex-1 grid-cols-1 gap-x-8 gap-y-2.5 text-sm text-themed-muted sm:grid-cols-2">
             {[
-              "Everything in Max",
-              "Auto warm-up",
-              "Auto editing",
-              "Auto scripting",
-              "Dedicated VA + done-for-you posting",
-              "Daily scripts from your niche",
+              { label: "Everything in Max", exclusive: false },
+              { label: "Auto warm-up", exclusive: true },
+              { label: "Auto editing", exclusive: true },
+              { label: "Auto scripting", exclusive: true },
+              { label: "Dedicated VA + done-for-you posting", exclusive: false },
+              { label: "Daily scripts from your niche", exclusive: false },
             ].map((f) => (
-              <li key={f} className="flex items-start gap-2">
-                <Check className="h-4 w-4 shrink-0 text-[var(--color-primary)] mt-0.5" />
-                <span>{f}</span>
+              <li key={f.label} className="flex items-center gap-2">
+                <Check className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />
+                {f.label}
+                {f.exclusive && (
+                  <span className="whitespace-nowrap rounded-full bg-[var(--color-primary)]/15 px-2 py-0.5 text-[10px] font-bold tracking-wide text-[var(--color-primary)]">
+                    ULTRA ONLY
+                  </span>
+                )}
               </li>
             ))}
           </ul>
-          <UltraApplyButton
-            label="Apply for Ultra"
+          <button
+            type="button"
+            onClick={() => {
+              window.location.href =
+                process.env.NEXT_PUBLIC_CALENDLY_URL ?? "mailto:support@rippleugc.com?subject=Apply%20for%20Ultra";
+            }}
             className="shrink-0 rounded-xl bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-white transition-opacity hover:opacity-90"
-          />
+          >
+            Apply for Ultra
+          </button>
         </motion.div>
 
         {/* ── Feature comparison table ────────────────────────────── */}
@@ -434,7 +444,7 @@ export default function PricingDecidePage() {
         >
           <GlassCard className="p-0 overflow-hidden">
             {/* Table header */}
-            <div className="grid grid-cols-[2fr_1fr_1fr_1fr]">
+            <div className="grid grid-cols-[2fr_1fr_1fr_1fr_1fr]">
               {/* Feature column header */}
               <div className="px-5 py-4 border-b border-themed">
                 <span className="text-xs font-bold uppercase tracking-widest text-themed-dim">
@@ -472,6 +482,18 @@ export default function PricingDecidePage() {
                 </div>
               </div>
 
+              {/* Ultra column header — the managed / by-application top tier.
+                  Amber accent distinguishes it from the blue self-serve tiers. */}
+              <div className="px-3 py-4 border-b border-themed text-center bg-amber-500/[0.06]">
+                <div className="flex flex-col items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-600 dark:text-amber-400">
+                    <Sparkles className="w-3 h-3" />
+                    Ultra
+                  </span>
+                  <div className="w-8 h-0.5 rounded-full bg-amber-500/60" />
+                </div>
+              </div>
+
               {/* Feature rows */}
               {PLAN_FEATURES.map((feature, i) => (
                 <FeatureRow
@@ -500,7 +522,7 @@ function Cell({
   odd,
 }: {
   value: string | boolean;
-  tone: "" | "blue";
+  tone: "" | "blue" | "amber";
   last: boolean;
   odd: boolean;
 }) {
@@ -510,10 +532,19 @@ function Cell({
       ? odd
         ? "bg-blue-500/[0.06]"
         : "bg-blue-500/[0.03]"
+      : tone === "amber"
+      ? odd
+        ? "bg-amber-500/[0.07]"
+        : "bg-amber-500/[0.035]"
       : odd
       ? "bg-[var(--surface-secondary)]"
       : "";
-  const checkColor = tone === "blue" ? "text-blue-500" : "text-themed-dim";
+  const checkColor =
+    tone === "blue"
+      ? "text-blue-500"
+      : tone === "amber"
+      ? "text-amber-500"
+      : "text-themed-dim";
   return (
     <div
       className={`px-3 py-3.5 flex items-center justify-center text-center ${bg} ${border}`}
@@ -550,6 +581,7 @@ function FeatureRow({
       <Cell value={feature.free} tone="" last={last} odd={odd} />
       <Cell value={feature.pro} tone="blue" last={last} odd={odd} />
       <Cell value={feature.max} tone="blue" last={last} odd={odd} />
+      <Cell value={feature.ultra} tone="amber" last={last} odd={odd} />
     </>
   );
 }

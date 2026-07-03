@@ -25,6 +25,13 @@ export interface PlanFeature {
   free: string | boolean;
   pro: string | boolean;
   max: string | boolean;
+  /**
+   * ULTRA is the managed / done-for-you tier (apply-gated). Its enforcement
+   * caps (PLAN_LIMITS.ultra) are deliberately NOT marketed as numbers — the
+   * pricing card says "By application" — so numeric rows show "Custom" here
+   * rather than a hard figure that would promise a specific cap.
+   */
+  ultra: string | boolean;
 }
 
 export interface PlanLimit {
@@ -79,13 +86,17 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     free: true,
     pro: true,
     max: true,
+    ultra: true,
   },
   {
+    // ULTRA is managed / done-for-you (apply-gated) — numeric caps show
+    // "Custom" so the table never promises a hard figure (see PlanFeature).
     feature: "Campaigns",
     name: "Campaigns",
     free: `${PLAN_LIMITS.free.campaigns} campaign`,
     pro: `${PLAN_LIMITS.pro.campaigns} campaigns`,
     max: `${PLAN_LIMITS.max.campaigns} campaigns`,
+    ultra: "Custom",
   },
   {
     feature: "Posts per day",
@@ -93,6 +104,7 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     free: `${PLAN_LIMITS.free.postsPerDay} / day`,
     pro: `${PLAN_LIMITS.pro.postsPerDay} / day`,
     max: `${PLAN_LIMITS.max.postsPerDay} / day`,
+    ultra: "Custom",
   },
   {
     // Refresh is a paid feature — free is enforced at 0 (see PLAN_LIMITS.free
@@ -102,15 +114,17 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     free: false,
     pro: `${PLAN_LIMITS.pro.refreshesPerDay} / day`,
     max: `${PLAN_LIMITS.max.refreshesPerDay} / day`,
+    ultra: "Custom",
   },
   {
     // Warm-up is exclusively part of the managed Ultra tier (owner directive
-    // 2026-07-01) — no self-serve plan includes it, so all three render ✗.
+    // 2026-07-01) — no self-serve plan includes it, so only Ultra is ✓.
     feature: "Auto warm-up (Ultra only)",
     name: "Auto warm-up (Ultra only)",
     free: false,
     pro: false,
     max: false,
+    ultra: true,
   },
   {
     feature: "Google Drive batch auto-import",
@@ -118,6 +132,7 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     free: false,
     pro: true,
     max: true,
+    ultra: true,
   },
   {
     feature: "Video inspiration scraper",
@@ -125,6 +140,7 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     free: false,
     pro: true,
     max: true,
+    ultra: true,
   },
   {
     feature: "Research agent",
@@ -132,6 +148,7 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     free: false,
     pro: false,
     max: true,
+    ultra: true,
   },
   {
     feature: "AI Video Feedback (brain-response scoring)",
@@ -139,6 +156,7 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     free: false,
     pro: false,
     max: true,
+    ultra: true,
   },
   {
     feature: "Auto-feedback via Discord & Slack",
@@ -146,14 +164,17 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     free: false,
     pro: true,
     max: true,
+    ultra: true,
   },
   {
     // Portfolio Maker is a standalone $50 one-time product for Free/Pro, but
-    // it's included free for Max (and Admin) — see lib/portfolio/entitlement.ts.
+    // it's included free for Max, Ultra (and Admin) — see
+    // lib/portfolio/entitlement.ts.
     feature: "Creator portfolio website",
     name: "Creator portfolio website",
     free: "$50 one-time",
     pro: "$50 one-time",
     max: "Included free",
+    ultra: "Included free",
   },
 ] as const;
