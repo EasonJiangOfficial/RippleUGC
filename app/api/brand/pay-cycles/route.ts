@@ -39,6 +39,12 @@ function serializePayCycle<
       cpmPay?: unknown;
       totalPay: unknown;
     }[];
+    viewSnapshots?: {
+      id: string;
+      capturedAt: Date;
+      totalViews: number;
+      totalOwed: unknown;
+    }[];
   },
 >(
   pc: T,
@@ -85,10 +91,25 @@ function serializePayCycle<
       ? liveEntries.reduce((sum, e) => sum + e.totalPay, 0)
       : toNum(pc.totalAmount as Parameters<typeof toNum>[0]);
 
+  // Surface only the latest snapshot (Decimal → number) as a flat field the
+  // card can read directly; drop the raw relation array from the payload.
+  const latest = pc.viewSnapshots?.[0];
+  const latestViewSnapshot = latest
+    ? {
+        id: latest.id,
+        capturedAt: latest.capturedAt,
+        totalViews: latest.totalViews,
+        totalOwed: toNum(latest.totalOwed as Parameters<typeof toNum>[0]),
+      }
+    : null;
+  const { viewSnapshots: _drop, ...rest } = pc;
+  void _drop;
+
   return {
-    ...pc,
+    ...rest,
     totalAmount: displayTotal,
     totalOwed,
+    latestViewSnapshot,
     ...(entries ? { entries } : {}),
   };
 }
@@ -164,6 +185,19 @@ export async function GET(req: NextRequest) {
       },
       entries: {
         include: { creator: { select: { name: true, image: true } } },
+      },
+      // Most-recent "Snapshot views now" freeze — the card shows "Views last
+      // counted <ts>" without a second round-trip. Full history lives at
+      // GET /api/brand/pay-cycles/[id]/snapshot.
+      viewSnapshots: {
+        orderBy: { capturedAt: "desc" },
+        take: 1,
+        select: {
+          id: true,
+          capturedAt: true,
+          totalViews: true,
+          totalOwed: true,
+        },
       },
     },
     orderBy: { periodEnd: "desc" },

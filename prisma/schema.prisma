@@ -1971,11 +1971,37 @@ model PayCycle {
   payments        Payment[]
   funding         PayCycleFunding?
   payoutTransfers PayoutTransfer[]
+  viewSnapshots   PayCycleViewSnapshot[]
 
   @@unique([campaignId, periodStart])
   @@index([campaignId])
   @@index([brandId])
   @@index([status])
+}
+
+/**
+ * An immutable, timestamped freeze of exactly what views/owed were counted for
+ * a pay cycle at the moment the brand pressed "Snapshot views now". Brands
+ * count views on pay day; creators often gain more views afterward and dispute
+ * the amount — this row is the proof of what was true when they were paid.
+ *
+ * `entries` is the frozen per-creator breakdown (JSON):
+ *   [{ creatorId, name, videoCount, totalViews, totalPay }]
+ * stored as a blob (not child rows) because it is a point-in-time RECORD, never
+ * re-queried relationally — only read back verbatim for the dispute audit.
+ */
+model PayCycleViewSnapshot {
+  id           String   @id @default(cuid())
+  payCycleId   String
+  capturedAt   DateTime @default(now())
+  capturedById String? // the brand user (owner/manager) who pressed the button
+  totalViews   Int      @default(0)
+  totalOwed    Decimal  @default(0) @db.Decimal(12, 2)
+  entries      Json     @default("[]")
+
+  payCycle PayCycle @relation(fields: [payCycleId], references: [id], onDelete: Cascade)
+
+  @@index([payCycleId])
 }
 
 model PayCycleEntry {
