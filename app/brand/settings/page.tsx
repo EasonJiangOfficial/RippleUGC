@@ -9,7 +9,6 @@ import { Input } from "@/components/ui/Input";
 import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
 import { ApprovalModeCard } from "@/components/brand/approval/ApprovalModeCard";
-import { MessagingSettingsCard } from "@/components/brand/messaging/MessagingSettingsCard";
 import { CreatorAlertEmailCard } from "@/components/settings/CreatorAlertEmailCard";
 import {
   cadenceEnumToLabel,
@@ -847,8 +846,8 @@ export default function BrandSettingsPage() {
       {/* ── Post Approval (Auto Feedback) ──────────────────────────── */}
       <ApprovalModeCard />
 
-      {/* ── Messaging Integrations (Discord / Slack) ───────────────── */}
-      <MessagingSettingsCard />
+      {/* Messaging Integrations (Discord / Slack) moved to the Alerts page,
+          where alert routing now lives. */}
 
       {/* ── Email Notifications (creator alert digest) ─────────────── */}
       <CreatorAlertEmailCard />

@@ -17,7 +17,6 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Spinner } from "@/components/ui/Spinner";
 import { CreatorAlertEmailCard } from "@/components/settings/CreatorAlertEmailCard";
-import { MessagingIntegrationCard } from "@/components/brand/messaging/MessagingIntegrationCard";
 import { useToast } from "@/lib/toast-context";
 import {
   Building2,
@@ -27,7 +26,6 @@ import {
   Palette,
   Save,
   User,
-  MessageSquare,
 } from "lucide-react";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -581,21 +579,8 @@ export default function CommunitySettingsPage() {
         </div>
       </GlassCard>
 
-      {/* ── Discord (daily digest delivery) ────────────────────────── */}
-      <GlassCard>
-        <div className="flex items-center gap-3 mb-2 pb-4 border-b border-themed">
-          <MessageSquare className="h-5 w-5 text-indigo-500 dark:text-indigo-400" />
-          <h2 className="text-base font-semibold text-themed">Discord</h2>
-        </div>
-        <p className="text-sm text-themed-muted mb-4">
-          Connect your community&apos;s Discord to send members their{" "}
-          <span className="font-medium text-themed">daily digest</span> — a
-          morning rundown of their views, videos, to-dos, and roadmap. Map each
-          member to their own channel below, then turn the digest on per member
-          from their profile.
-        </p>
-        <MessagingIntegrationCard platform="DISCORD" />
-      </GlassCard>
+      {/* Discord (daily digest + alert routing) moved to the Alerts page,
+          where alert routing now lives. */}
 
       {/* ── Email Notifications (creator alert digest) ─────────────── */}
       <CreatorAlertEmailCard />

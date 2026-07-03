@@ -6,12 +6,14 @@
  * chip is derived from the stored `context` snapshot. Money-free by
  * construction — the DTO carries no pay data on either lens.
  */
+import { useState } from "react";
 import Link from "next/link";
 import {
   Activity,
   Check,
   CheckCircle2,
   Clock,
+  Send,
   TrendingDown,
   TrendingUp,
   X,
@@ -24,7 +26,13 @@ import type {
   CreatorTrendAlertDTO,
   CreatorTrendAlertType,
 } from "@/lib/alerts/creator-trends/types";
+import { alertChipText } from "@/lib/alerts/creator-trends/chip";
+import type { AvailableChannel } from "@/lib/approval/messaging-types";
 import type { AlertsVariant } from "./useUnreadAlerts";
+
+// Re-exported so existing importers (and tests) keep resolving it from here
+// while the money-free implementation lives in the shared chip module.
+export { alertChipText };
 
 const TYPE_ICON: Record<CreatorTrendAlertType, LucideIcon> = {
   MOMENTUM_DECLINE: TrendingDown,
@@ -38,55 +46,17 @@ const TYPE_ICON: Record<CreatorTrendAlertType, LucideIcon> = {
   CONSISTENCY_MILESTONE: CheckCircle2,
 };
 
-/** Metric-delta chip text per type, from the context snapshot. */
-export function alertChipText(alert: CreatorTrendAlertDTO): string | null {
-  const ctx = alert.context ?? {};
-  const num = (k: string): number | null =>
-    typeof ctx[k] === "number" ? (ctx[k] as number) : null;
-  const signed = (n: number) => `${n > 0 ? "+" : ""}${n}`;
-
-  switch (alert.alertType) {
-    case "MOMENTUM_SURGE":
-    case "MOMENTUM_DECLINE": {
-      const d = num("deltaPct");
-      return d === null ? null : `${signed(d)}% views`;
-    }
-    case "AVG_VIEWS_DECLINE": {
-      const d = num("deltaPct");
-      return d === null ? null : `${signed(d)}% avg views`;
-    }
-    case "ENGAGEMENT_SURGE":
-    case "ENGAGEMENT_DECLINE": {
-      const d = num("deltaPct");
-      return d === null ? null : `${signed(d)}% engagement`;
-    }
-    case "CADENCE_COLLAPSE": {
-      const prior = num("priorPosts");
-      const recent = num("recentPosts");
-      return prior === null || recent === null
-        ? null
-        : `${prior} → ${recent} posts/wk`;
-    }
-    case "GOING_DORMANT": {
-      const d = num("daysSinceLast");
-      return d === null ? null : `${d}d quiet`;
-    }
-    case "BREAKOUT_POST": {
-      const m = num("multiplier");
-      return m === null ? null : `${m}x avg`;
-    }
-    case "CONSISTENCY_MILESTONE": {
-      const s = num("streakDays");
-      return s === null ? null : `${s}-day streak`;
-    }
-  }
-}
-
 export interface AlertCardProps {
   alert: CreatorTrendAlertDTO;
   variant: AlertsVariant;
   onMarkRead: (id: string) => void;
   onDismiss: (id: string) => void;
+  /** True when the org has a Discord connection (shows the Ping button). */
+  discordConnected?: boolean;
+  /** The connected guild's channels, for the ping picker. */
+  discordChannels?: readonly AvailableChannel[];
+  /** Post this alert to a chosen channel. Resolves on success/failure alike. */
+  onPing?: (id: string, channelId: string) => Promise<void>;
 }
 
 export function AlertCard({
@@ -94,10 +64,31 @@ export function AlertCard({
   variant,
   onMarkRead,
   onDismiss,
+  discordConnected = false,
+  discordChannels = [],
+  onPing,
 }: AlertCardProps) {
   const isWin = alert.group === "WINS";
   const Icon = TYPE_ICON[alert.alertType] ?? Zap;
   const chip = alertChipText(alert);
+
+  // Manual "Ping Discord" (Phase-1 fallback): pick a channel, post the alert.
+  const canPing = discordConnected && typeof onPing === "function";
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pingChannelId, setPingChannelId] = useState("");
+  const [pinging, setPinging] = useState(false);
+
+  const handlePing = async () => {
+    if (!onPing || !pingChannelId) return;
+    setPinging(true);
+    try {
+      await onPing(alert.id, pingChannelId);
+      setPickerOpen(false);
+      setPingChannelId("");
+    } finally {
+      setPinging(false);
+    }
+  };
   const creatorHref =
     variant === "brand"
       ? `/brand/creators/${alert.creatorId}`
@@ -192,7 +183,49 @@ export function AlertCard({
               <X className="h-3.5 w-3.5" aria-hidden="true" />
               Dismiss
             </button>
+
+            {canPing && (
+              <button
+                type="button"
+                aria-label="Ping this alert to Discord"
+                aria-expanded={pickerOpen}
+                onClick={() => setPickerOpen((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-3 py-1.5 text-xs font-medium text-indigo-600 transition-colors hover:bg-[var(--surface-hover)] focus:outline-none focus:ring-2 focus:ring-indigo-500/20 dark:text-indigo-300"
+              >
+                <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                Ping Discord
+              </button>
+            )}
           </div>
+
+          {/* Inline channel picker for the manual Discord ping */}
+          {canPing && pickerOpen && (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Discord channel to ping"
+                value={pingChannelId}
+                disabled={pinging}
+                onChange={(e) => setPingChannelId(e.target.value)}
+                className="glass-input max-w-[220px] rounded-lg px-3 py-1.5 text-xs disabled:opacity-50"
+              >
+                <option value="">Choose a channel…</option>
+                {discordChannels.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={handlePing}
+                disabled={!pingChannelId || pinging}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 disabled:opacity-50"
+              >
+                <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                {pinging ? "Sending…" : "Send"}
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </article>
