@@ -20,15 +20,23 @@
  * snapshot). The alert copy itself already shows views/multiplier only — this
  * adds the post's own video/thumbnail and no numbers.
  *
- * ORG-SCOPED: the post must belong to a creator who is a member of `orgId`
- * (defense-in-depth — the postId originates from the org's own trend scan, but
- * a scoped lookup means a foreign/tampered id resolves to `none`, never leaks).
+ * CREATOR-SCOPED (primary guard): the post must be OWNED by the alert's OWN
+ * subject creator (`creatorUserId` == the resolved PlatformPost's
+ * `connectedAccount.userId`). Without this, a tampered `context.postId` that
+ * points at ANOTHER creator's post IN THE SAME ORG would attach that other
+ * creator's video/thumbnail — a within-org cross-creator media leak. A post
+ * that isn't the alert-creator's own resolves to `none`. If the caller has no
+ * reliable creator id, the lookup resolves to `none` (never any-org-member).
+ *
+ * ORG-SCOPED (defense-in-depth): the owning creator must ALSO be a member of
+ * `orgId` — the postId originates from the org's own trend scan, but a scoped
+ * lookup means a foreign/tampered id resolves to `none`, never leaks.
  *
  * BEST-EFFORT: every failure resolves to `{ kind: "none" }` and NEVER throws, so
  * a missing / oversized / unreadable video can never break the alert send.
  */
 import { prisma } from "@/lib/prisma";
-import { downloadFile } from "@/lib/storage";
+import { downloadFile, headObject } from "@/lib/storage";
 import { resolvePublicThumbnailUrl } from "@/lib/platform-posts/thumbnail-heal";
 
 /**
@@ -71,18 +79,26 @@ function videoAttachmentName(mimeType: string | null): string {
 export async function resolveAlertPostMedia(
   postId: string,
   orgId: string,
+  creatorUserId: string,
 ): Promise<AlertPostMedia> {
   try {
     if (typeof postId !== "string" || postId.trim().length === 0) {
       return { kind: "none" };
     }
+    // No reliable subject-creator id → refuse rather than fall back to an
+    // any-org-member lookup (that would reopen the cross-creator leak).
+    if (typeof creatorUserId !== "string" || creatorUserId.trim().length === 0) {
+      return { kind: "none" };
+    }
 
-    // MONEY-FREE, ORG-SCOPED select: post identity + media only, and only when
-    // the post belongs to a creator who is a member of this org.
+    // MONEY-FREE select, CREATOR-SCOPED then ORG-SCOPED: post identity + media
+    // only, and only when the post is OWNED by the alert's own subject creator
+    // (`connectedAccount.userId`) AND that creator is a member of this org.
     const post = await prisma.platformPost.findFirst({
       where: {
         id: postId,
         connectedAccount: {
+          userId: creatorUserId,
           user: { creatorMemberships: { some: { brandId: orgId } } },
         },
       },
@@ -125,24 +141,41 @@ export async function resolveAlertPostMedia(
         !Number.isFinite(declaredSize) || // unknown size → let the byte check decide
         (declaredSize > 0 && declaredSize <= MAX_DISCORD_UPLOAD_BYTES);
       if (withinCapByDeclared) {
+        // Enforce the cap on the REAL object size BEFORE buffering any bytes: a
+        // HEAD preflight (Content-Length) catches an oversized object whose
+        // declared Video.sizeBytes was small/missing, so we never pull a huge
+        // body into memory only to discard it. A HEAD failure leaves realSize
+        // null and lets the post-download byte check below be the backstop.
+        let realSize: number | null = null;
         try {
-          const blob = await downloadFile(video.storagePath);
-          const bytes = new Uint8Array(await blob.arrayBuffer());
-          if (
-            bytes.byteLength > 0 &&
-            bytes.byteLength <= MAX_DISCORD_UPLOAD_BYTES
-          ) {
-            return {
-              kind: "video",
-              filename: videoAttachmentName(video.mimeType),
-              bytes,
-              contentType: video.mimeType || "video/mp4",
-            };
-          }
-          // oversized-once-downloaded → fall through to the thumbnail
+          const head = await headObject(video.storagePath);
+          realSize = head?.contentLength ?? null;
         } catch {
-          // download failure → fall through to the thumbnail
+          realSize = null;
         }
+        const withinCapByReal =
+          realSize == null || realSize <= MAX_DISCORD_UPLOAD_BYTES;
+        if (withinCapByReal) {
+          try {
+            const blob = await downloadFile(video.storagePath);
+            const bytes = new Uint8Array(await blob.arrayBuffer());
+            if (
+              bytes.byteLength > 0 &&
+              bytes.byteLength <= MAX_DISCORD_UPLOAD_BYTES
+            ) {
+              return {
+                kind: "video",
+                filename: videoAttachmentName(video.mimeType),
+                bytes,
+                contentType: video.mimeType || "video/mp4",
+              };
+            }
+            // oversized-once-downloaded → fall through to the thumbnail
+          } catch {
+            // download failure → fall through to the thumbnail
+          }
+        }
+        // real object size over cap → fall through to the thumbnail
       }
     }
 

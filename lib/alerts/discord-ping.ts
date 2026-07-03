@@ -63,6 +63,9 @@ export async function pingAlertToDiscord(
       title: true,
       message: true,
       context: true,
+      // `creatorId` is the alert's SUBJECT creator — used to scope any
+      // post-preview media to that creator's OWN post (no cross-creator leak).
+      creatorId: true,
       creator: { select: { name: true } },
     },
   });
@@ -132,7 +135,7 @@ export async function pingAlertToDiscord(
   // never throws, so media never gates the send).
   const postId = extractAlertPostId(alert.context);
   const media = postId
-    ? await resolveAlertPostMedia(postId, orgId)
+    ? await resolveAlertPostMedia(postId, orgId, alert.creatorId)
     : ({ kind: "none" } as const);
 
   let embedToSend = embed;
