@@ -402,6 +402,7 @@ export async function PATCH(req: NextRequest) {
           })),
           campaignId: campaign.id,
           campaignName: (updateData.name as string | undefined) ?? campaign.name,
+          orgId: brandId,
         });
       } catch (err) {
         console.error(

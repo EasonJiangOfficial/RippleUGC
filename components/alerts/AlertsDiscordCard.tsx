@@ -10,14 +10,17 @@
  * Community: the Discord connection card (its per-member digest routing).
  *
  * Both variants also get the WinsChannelPicker — the Discord celebration
- * channel for win-type alerts (which self-hides until Discord is connected).
- * The per-alert manual "Ping Discord" lives on each AlertCard.
+ * channel for win-type alerts (which self-hides until Discord is connected) —
+ * and the AlertRoutingMatrix, the Phase-2 per-alert-type auto-ping grid (also
+ * self-hiding until Discord is connected). The per-alert manual "Ping Discord"
+ * lives on each AlertCard.
  */
 import { MessageSquare } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { MessagingSettingsCard } from "@/components/brand/messaging/MessagingSettingsCard";
 import { MessagingIntegrationCard } from "@/components/brand/messaging/MessagingIntegrationCard";
 import { WinsChannelPicker } from "./WinsChannelPicker";
+import { AlertRoutingMatrix } from "./AlertRoutingMatrix";
 import type { AlertsVariant } from "./useUnreadAlerts";
 
 interface AlertsDiscordCardProps {
@@ -45,6 +48,7 @@ export function AlertsDiscordCard({ variant }: AlertsDiscordCardProps) {
       )}
 
       <WinsChannelPicker />
+      <AlertRoutingMatrix />
     </div>
   );
 }

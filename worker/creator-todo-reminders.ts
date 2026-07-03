@@ -153,6 +153,7 @@ export async function runCreatorTodoReminders(
             dueDay,
             title: todo.title,
             overdue: false,
+            orgId: brandId,
           });
           memberEmails++;
         } else if (dueDay < todayDay && !todo.overdueSentAt) {
@@ -173,6 +174,7 @@ export async function runCreatorTodoReminders(
             dueDay,
             title: todo.title,
             overdue: true,
+            orgId: brandId,
           });
           memberEmails++;
         }

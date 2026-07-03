@@ -197,6 +197,7 @@ export async function runRoadmapReminderEmails(
               stepId: step.id,
               stepTitle: step.title,
               overdue: false,
+              orgId: roadmap.brandId,
             });
             memberEmails++;
           } else if (dueDay < todayDay && !prog?.overdueSentAt) {
@@ -221,6 +222,7 @@ export async function runRoadmapReminderEmails(
               stepId: step.id,
               stepTitle: step.title,
               overdue: true,
+              orgId: roadmap.brandId,
             });
             memberEmails++;
           }
