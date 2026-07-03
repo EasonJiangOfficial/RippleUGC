@@ -8,6 +8,7 @@ import { getSiteSettings, invalidateSettingsCache } from "@/lib/site-settings";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
 import { toNum } from "@/lib/money";
+import { normaliseEmail } from "@/lib/email/outbox";
 
 /**
  * Ops-alert recipients (task #183): a comma-separated list of email addresses
@@ -27,32 +28,56 @@ import { toNum } from "@/lib/money";
  * de-dupe, single ", " separator) so the stored DB state is unambiguous and
  * read-side parsing can never disagree with what the admin saw.
  */
-const OPS_RECIPIENT_RE = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*\.[A-Za-z]{2,}$/;
+/** ASCII control chars + DEL, plus common header-injection / smuggling delimiters. */
+const FORBIDDEN_OPS_TOKEN_RE = /[\x00-\x1f\x7f;<>]/;
+/** Zero-width / format chars that can hide extra recipients after canonicalization. */
+const FORBIDDEN_OPS_UNICODE_RE = /[\u200B-\u200D\uFEFF\u00AD\u2060]/;
+
+/** Strict allow-list for a single canonicalised (lowercase) ops-alert address. */
+const OPS_RECIPIENT_RE =
+  /^[a-z0-9._%+-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,}$/;
+
+const OPS_ALERT_EMAIL_ERROR =
+  "Each ops-alert recipient must be a valid email address";
+
+function rawOpsTokenIsValid(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return true; // empty comma-slot — dropped on canonicalize
+  if (FORBIDDEN_OPS_TOKEN_RE.test(raw) || FORBIDDEN_OPS_UNICODE_RE.test(raw)) {
+    return false;
+  }
+  const email = normaliseEmail(trimmed);
+  return OPS_RECIPIENT_RE.test(email);
+}
 
 const opsAlertEmailsSchema = z
   .string()
   .max(2000)
   .nullish()
+  // Validate each RAW comma-token BEFORE canonicalization so CR/LF, semicolons,
+  // angle brackets, and zero-width unicode cannot slip through a post-hoc regex.
+  .superRefine((v, ctx) => {
+    if (v == null) return;
+    for (const raw of v.split(",")) {
+      if (!rawOpsTokenIsValid(raw)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: OPS_ALERT_EMAIL_ERROR });
+        return;
+      }
+    }
+  })
   .transform((v) => {
     if (v == null) return v; // null clears / undefined leaves untouched
-    // Canonicalize: split, trim, drop empties, lowercase, de-dupe (stable).
+    // Canonicalize on write: trim, lowercase (normaliseEmail), de-dupe, ", " separator.
     const seen = new Set<string>();
     const out: string[] = [];
     for (const raw of v.split(",")) {
-      const entry = raw.trim().toLowerCase();
+      const entry = normaliseEmail(raw);
       if (!entry || seen.has(entry)) continue;
       seen.add(entry);
       out.push(entry);
     }
     return out.join(", "); // whitespace-only input canonicalizes to "" (clear)
-  })
-  .refine(
-    (v) => {
-      if (!v) return true; // null / "" clears the override
-      return v.split(", ").every((e) => OPS_RECIPIENT_RE.test(e));
-    },
-    { message: "Each ops-alert recipient must be a valid email address" },
-  );
+  });
 
 const patchSchema = z.object({
   prePostScrollMin: z.number().int().min(1).max(60).optional(),
