@@ -5,6 +5,9 @@
  *   - an admin can persist a comma-separated recipient list
  *   - an admin can clear it (empty string) to restore env/admin fallback
  *   - an invalid email in the list is rejected with 400 (no DB write)
+ *   - ADVERSARIAL: header-injection (CR/LF), angle brackets, semicolons,
+ *     zero-width unicode, and whitespace-only inputs can never be stored;
+ *     values are canonicalized (trim/lowercase/de-dupe) on write
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
@@ -92,13 +95,12 @@ describe("GET /api/admin/settings — auth", () => {
 });
 
 describe("PATCH /api/admin/settings — ops-alert recipients", () => {
-  it("admin persists a comma-separated recipient list (stored raw)", async () => {
+  it("admin persists a comma-separated recipient list (stored canonicalized)", async () => {
     asAdmin();
     const res = await PATCH(
       patchReq({ opsAlertEmails: "you@x.com, oncall@x.com" }),
     );
     expect(res.status).toBe(200);
-    // Persisted verbatim — normalisation happens at read time in adminRecipients.
     expect(upsert).toHaveBeenCalledTimes(1);
     expect(upsert.mock.calls[0][0].update.opsAlertEmails).toBe(
       "you@x.com, oncall@x.com",
@@ -107,6 +109,17 @@ describe("PATCH /api/admin/settings — ops-alert recipients", () => {
     expect(siteSettingsMock.invalidateSettingsCache).toHaveBeenCalledTimes(1);
     const json = await res.json();
     expect(json.opsAlertEmails).toBe("you@x.com, oncall@x.com");
+  });
+
+  it("canonicalizes on write: trims, lowercases, de-dupes, normalizes separators", async () => {
+    asAdmin();
+    const res = await PATCH(
+      patchReq({ opsAlertEmails: "  You@X.com ,you@x.com,, ONCALL@x.com  " }),
+    );
+    expect(res.status).toBe(200);
+    expect(upsert.mock.calls[0][0].update.opsAlertEmails).toBe(
+      "you@x.com, oncall@x.com",
+    );
   });
 
   it("admin can CLEAR the override with '' (restores env/admin fallback)", async () => {
@@ -126,6 +139,42 @@ describe("PATCH /api/admin/settings — ops-alert recipients", () => {
     expect(upsert).not.toHaveBeenCalled();
     const json = await res.json();
     expect(json.error.opsAlertEmails).toBeTruthy();
+  });
+
+  it("whitespace-only value canonicalizes to '' (clears, never stored ambiguous)", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq({ opsAlertEmails: "   \t " }));
+    expect(res.status).toBe(200);
+    expect(upsert.mock.calls[0][0].update.opsAlertEmails).toBe("");
+  });
+
+  it("null clears the override", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq({ opsAlertEmails: null }));
+    expect(res.status).toBe(200);
+    expect(upsert.mock.calls[0][0].update.opsAlertEmails).toBeNull();
+  });
+
+  // These addresses flow into provider `to:` fields for emails carrying
+  // sensitive operational detail — every delimiter/control/space trick must
+  // be a hard 400, never stored.
+  it.each([
+    ["CR/LF header injection", "a@x.com\r\nbcc: evil@e.com"],
+    ["encoded newline entry", "a@x.com, b@x.com\nevil@e.com"],
+    ["angle-bracket display form", "Ops <a@x.com>"],
+    ["angle brackets in local part", "a<evil>@x.com"],
+    ["semicolon smuggling a second host", "a@x.com;evil.com"],
+    ["zero-width space inside", "a@x\u200b.com"],
+    ["space inside local part", "a b@x.com"],
+    ["double @", "a@@x.com"],
+    ["missing TLD", "a@x"],
+    ["trailing dot domain", "a@x.com."],
+    ["leading dash domain label", "a@-x.com"],
+  ])("rejects %s → 400, no DB write", async (_name, value) => {
+    asAdmin();
+    const res = await PATCH(patchReq({ opsAlertEmails: value }));
+    expect(res.status).toBe(400);
+    expect(upsert).not.toHaveBeenCalled();
   });
 
   it("does not touch opsAlertEmails when the field is omitted", async () => {
