@@ -1,7 +1,7 @@
 /**
  * Tests for POST /api/admin/campaigns/group — the admin fuzzy-merge grouping
- * route, focused on the two production fixes for the owner's "Grouping failed"
- * report (2026-07-02):
+ * route. Covers the corrected "Grouping failed" behavior (owner report
+ * 2026-07-02/03):
  *
  *   1. Post-tx side effects are BEST-EFFORT. The grouping tx has already
  *      committed by the time syncGroupInspirationForCreator /
@@ -10,16 +10,15 @@
  *      fact, already grouped). Both branches (standalone + brand) and the niche
  *      stamp must swallow-and-continue.
  *
- *   2. Standalone master-owner name collision returns a clean 409, NOT a 500.
- *      A standalone master is created under the admin (userId = auth.userId).
- *      If the admin already holds an active campaign with the master name (e.g.
- *      the cluster name is the admin's OWN manual campaign, so it's one of the
- *      rows being grouped), the create hits the (userId, name) partial unique →
- *      P2002 aborts the WHOLE tx → 500 and nothing gets grouped. The route must
- *      reject up front with a 409 and never enter the transaction.
- *
- * These are negative tests: with the fixes reverted, case 1/2 reject out of
- * POST (unhandled) and case 3 falls through to a 200, so each FAILS loudly.
+ *   2. Masters are EXEMPT from the same-name block. A standalone master is
+ *      created under the admin (userId = auth.userId), and the admin is
+ *      frequently ONE OF THE GROUPED CREATORS — so they already own an active
+ *      campaign with the master name. That is EXPECTED (it's how a cluster
+ *      forms) and must NOT block grouping. The DB now exempts masters from the
+ *      active (userId, name) partial unique (migration 20260703120000), and the
+ *      wrong app-level 409 precheck has been REMOVED — grouping just proceeds.
+ *      (The earlier 409 build blocked the owner's real use case; this asserts it
+ *      is gone.)
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -64,8 +63,6 @@ const cfg = vi.hoisted(() => ({
   campaigns: [] as Camp[],
   // rows returned by the nameCollisions scan (grouped-creator conflicts)
   nameCollisions: [] as Array<{ user: { name: string | null; email: string } }>,
-  // the standalone master-owner precheck findFirst result (null = no conflict)
-  ownerConflict: null as { id: string } | null,
   // brand lookup result (brand-path only)
   brand: { id: "brand-1", orgType: "STANDARD" } as { id: string; orgType: string } | null,
   masterId: "master-1",
@@ -89,9 +86,10 @@ vi.mock("@/lib/prisma", () => ({
         if (where?.name) return cfg.nameCollisions;
         return [];
       }),
-      // Only the standalone master-owner precheck hits prisma.campaign.findFirst
-      // (the in-tx lookup uses the tx client, and the tx callback is stubbed).
-      findFirst: vi.fn(async () => cfg.ownerConflict),
+      // The route must NOT call a top-level owner-name precheck anymore (the
+      // in-tx master lookup uses the tx client, and the tx callback is stubbed).
+      // Kept as a spy so tests can assert it's never consulted.
+      findFirst: vi.fn(async () => null),
     },
     // Never invoke the callback — we assert on post-tx behavior only, and the
     // committed grouping is represented by the returned masterId.
@@ -119,7 +117,6 @@ beforeEach(() => {
   requireAdminMock.mockResolvedValue({ userId: "admin-1", error: null });
   cfg.campaigns = STANDALONE_CLUSTER.map((c) => ({ ...c }));
   cfg.nameCollisions = [];
-  cfg.ownerConflict = null;
   cfg.brand = { id: "brand-1", orgType: "STANDARD" };
   cfg.masterId = "master-1";
   txMock.mockResolvedValue("master-1");
@@ -185,41 +182,38 @@ describe("POST /api/admin/campaigns/group — post-tx side effects are best-effo
   });
 });
 
-describe("POST /api/admin/campaigns/group — standalone master-owner name collision", () => {
-  it("returns 409 (NOT 500) and never enters the transaction when the admin already owns that name", async () => {
-    // The admin (masterOwnerId) already holds an active campaign named "Liftoff"
-    // — the create would P2002 the (userId, name) partial unique and roll back
-    // the whole grouping. Reject up front instead.
-    cfg.ownerConflict = { id: "admin-own-liftoff" };
-
-    const res = await POST(
-      makeReq({ campaignIds: ["camp-a", "camp-b"], brandId: null, masterName: "Liftoff" }),
-    );
-
-    expect(res.status).toBe(409);
-    const json = await res.json();
-    expect(String(json.error)).toContain("Liftoff");
-    // Crucially: the tx never ran, and no side effects fired.
-    expect(txMock).not.toHaveBeenCalled();
-    expect(syncGroupInspirationMock).not.toHaveBeenCalled();
-    expect(stampNicheMock).not.toHaveBeenCalled();
-  });
-
-  it("does NOT apply the owner-name precheck on the BRAND path (brand reuse handles same-name rows)", async () => {
-    // Even with a conflicting row configured, a brand grouping must proceed:
-    // the precheck is gated on `!brandId`, and prisma.campaign.findFirst must
-    // never be consulted for the brand path.
-    cfg.ownerConflict = { id: "would-conflict" };
+describe("POST /api/admin/campaigns/group — masters are exempt from the same-name block", () => {
+  it("PROCEEDS (200 + enters the tx) for a standalone group even though the admin/creators own that active name", async () => {
+    // The admin (masterOwnerId=admin-1) and the grouped creators all legitimately
+    // hold an active "Liftoff" campaign — that's how the cluster is formed. There
+    // must be NO app-level owner-name precheck blocking it; the DB exempts masters
+    // from the active (userId,name) unique (migration 20260703120000).
     const { prisma } = (await import("@/lib/prisma")) as unknown as {
       prisma: { campaign: { findFirst: ReturnType<typeof vi.fn> } };
     };
 
     const res = await POST(
-      makeReq({ campaignIds: ["camp-a", "camp-b"], brandId: "brand-1", masterName: "Liftoff" }),
+      makeReq({ campaignIds: ["camp-a", "camp-b"], brandId: null, masterName: "Liftoff" }),
     );
 
     expect(res.status).toBe(200);
-    expect(prisma.campaign.findFirst).not.toHaveBeenCalled();
+    const json = await res.json();
+    expect(json.masterId).toBe("master-1");
+    expect(json.grouped).toBe(2);
+    // The transaction ran (grouping proceeded) and NO owner-name precheck fired.
     expect(txMock).toHaveBeenCalledTimes(1);
+    expect(prisma.campaign.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("brand grouping also proceeds (200 + tx), unchanged", async () => {
+    const { prisma } = (await import("@/lib/prisma")) as unknown as {
+      prisma: { campaign: { findFirst: ReturnType<typeof vi.fn> } };
+    };
+    const res = await POST(
+      makeReq({ campaignIds: ["camp-a", "camp-b"], brandId: "brand-1", masterName: "Liftoff" }),
+    );
+    expect(res.status).toBe(200);
+    expect(txMock).toHaveBeenCalledTimes(1);
+    expect(prisma.campaign.findFirst).not.toHaveBeenCalled();
   });
 });

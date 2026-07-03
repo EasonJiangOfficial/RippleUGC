@@ -168,38 +168,17 @@ export async function POST(req: NextRequest) {
   // survived a failed re-point as an orphan).
   const masterOwnerId = brandId ?? auth.userId!;
 
-  // STANDALONE master-owner name collision (owner report 2026-07-02, root
-  // cause of "Grouping failed"). A standalone master is CREATED under the
-  // admin (masterOwnerId = auth.userId) with this exact name — but the tx
-  // create below reuses an existing master ONLY when it's a standalone master
-  // (isMaster + brandId null). If the admin ALREADY holds any OTHER active
-  // campaign with this name (e.g. the cluster name in rows[0] is the admin's
-  // OWN manual campaign, so it's one of the rows being grouped), the create
-  // hits the (userId, name) partial unique → P2002 aborts the WHOLE tx → a
-  // 500 and NOTHING gets grouped. The nameCollisions pre-check above only
-  // scans the grouped creators (and excludes campaignIds), so it misses the
-  // master owner. Turn that guaranteed crash into a clear 409 up front. Brand
-  // masters are unaffected: their reuse query has no isMaster filter, so a
-  // brand-owned same-name row is reused instead of colliding.
-  if (!brandId) {
-    const ownerConflict = await prisma.campaign.findFirst({
-      where: {
-        userId: masterOwnerId,
-        name,
-        archivedAt: null,
-        NOT: { isMaster: true, brandId: null }, // the reusable standalone master never collides
-      },
-      select: { id: true },
-    });
-    if (ownerConflict) {
-      return NextResponse.json(
-        {
-          error: `You already have an active campaign named "${name}". Archive it (or pass a different master name) before grouping this cluster standalone.`,
-        },
-        { status: 409 },
-      );
-    }
-  }
+  // A standalone master is created under the admin (masterOwnerId = auth.userId)
+  // with the cluster's name, and the admin may LEGITIMATELY be one of the grouped
+  // creators — i.e. already own an active campaign with that exact name. That is
+  // EXPECTED and how a cluster forms; it must NOT block grouping. Masters are
+  // therefore EXEMPT from the active (userId, name) uniqueness: the partial index
+  // Campaign_userId_name_active_key is scoped `WHERE ... AND "isMaster" = false`
+  // (migration 20260703120000_campaign_master_name_exemption), so the master
+  // create below COEXISTS with the admin's (and everyone's) regular same-name
+  // campaign instead of hitting a P2002. Grouping never touches the members'
+  // own campaigns except brandId/masterCampaignId (+ opt-in pay), so nothing
+  // changes on the creators' end.
 
   const masterId = await prisma.$transaction(async (tx) => {
     let master = await tx.campaign.findFirst({
