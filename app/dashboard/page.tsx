@@ -51,7 +51,6 @@ import {
   MousePointerClick,
 } from "lucide-react";
 import { PostCard } from "@/components/posts/PostCard";
-import { NotificationInbox } from "@/components/notifications/NotificationInbox";
 // Direct module import (NOT the @/lib/community barrel) — this hook is
 // client-safe by construction and the barrel would drag Prisma/ioredis into
 // the browser bundle. Same import the Sidebar uses.
@@ -469,7 +468,7 @@ export default function DashboardPage() {
           </p>
         </div>
         <div className="flex items-center gap-3">
-          <NotificationInbox />
+          {/* Bell moved to the global AppLayout header (owner 2026-07-02). */}
           <div className="relative">
             <Button
               variant="ghost"

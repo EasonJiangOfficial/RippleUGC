@@ -13,6 +13,7 @@ import { Menu, X, PanelLeft } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import Link from "next/link";
 import { HelpWidget } from "@/components/help/HelpWidget";
+import { NotificationInbox } from "@/components/notifications/NotificationInbox";
 import { ImpersonationBanner } from "@/components/ImpersonationBanner";
 import { AdminImpersonationBanner } from "@/components/AdminImpersonationBanner";
 import { classifyRoute, isShellLessRoute } from "@/lib/route-classification";
@@ -193,6 +194,12 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
       <AdminImpersonationBanner />
       <ImpersonationBanner>
       <div className="flex h-screen overflow-hidden flex-col">
+        {/* Global notification bell — fixed top-right so it appears on EVERY
+            creator page, not just the dashboard (owner 2026-07-02). z-40 sits
+            above page content but below the mobile slide-out menu (z-50). */}
+        <div className="fixed top-2.5 right-3 z-40">
+          <NotificationInbox />
+        </div>
         {/* Mobile top bar — visible below lg */}
         <div className="flex items-center gap-3 px-4 h-14 shrink-0 glass-panel border-b border-themed lg:hidden">
           <button
