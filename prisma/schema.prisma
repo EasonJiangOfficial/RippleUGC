@@ -105,6 +105,15 @@ model User {
   // success emails reach everyone unless they explicitly disable them.
   emailOnPostSuccess   Boolean @default(true)
   emailOnPostFailure   Boolean @default(true)
+  /// Account-health alerts (a connected social account was disconnected and
+  /// posting to it will fail). Default ON.
+  emailOnAccountAlerts Boolean @default(true)
+  /// Earnings + payout alerts (a pay cycle closed with your pay ready, payout
+  /// sent/failed). Scoped to YOUR earnings only. Default ON.
+  emailOnEarnings      Boolean @default(true)
+  /// Campaign/brand change alerts (added to or removed from a campaign, pay
+  /// terms changed). Default ON.
+  emailOnCampaignUpdates Boolean @default(true)
   /// Warm-up reminder email, sent ~5 min before a scheduled post goes live,
   /// telling the user to warm up the accounts the post will publish to.
   /// Defaults ON; users can disable it in Settings.
@@ -2256,6 +2265,10 @@ model Notification {
   body      String   @db.Text
   linkUrl   String?
   read      Boolean  @default(false)
+  /// Per-event idempotency marker (e.g. `account-disconnected:<id>:<day>`). A
+  /// retry with the same key is a no-op. Nullable so ad-hoc notifications with
+  /// no natural key still work — Postgres keeps multiple NULLs under @unique.
+  dedupeKey String?  @unique
   createdAt DateTime @default(now())
 
   user User @relation("UserNotifications", fields: [userId], references: [id], onDelete: Cascade)
