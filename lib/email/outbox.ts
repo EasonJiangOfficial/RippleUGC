@@ -26,6 +26,13 @@
  *     have already accepted the message; an SES retry would double-send.
  *     A human resolves UNKNOWN rows via the admin reconciliation path.
  *
+ * Silent-fallback watchdog (task #182): when the PRIMARY provider (Resend)
+ * returns a SYSTEMIC definite-failure but a FALLBACK (SES) delivers the row,
+ * email still goes out — so NO EMAIL_PROVIDER_DOWN fires — yet Resend is
+ * effectively down and ~100% of mail is quietly riding SES. `processOutboxRow`
+ * raises a throttled WARN (EMAIL_PRIMARY_PROVIDER_DEGRADED) in exactly that
+ * case so the degradation can't stay silent again.
+ *
  * Suppression: if the recipient's `User.emailDeliveryStatus` is
  * "bounced" or "complained" (set by the Resend webhook in
  * `app/api/resend/webhook/route.ts`), the row is marked FAILED with
@@ -310,6 +317,45 @@ async function maybeAlertOutboxStarvation(): Promise<void> {
   }
 }
 
+// Throttle the "primary systemically failed, delivered via fallback" WARN so a
+// steady stream of fallback sends can't hammer recordAlert every 60s drain.
+let lastPrimaryDegradedAlertAt = 0;
+const PRIMARY_DEGRADED_ALERT_THROTTLE_MS = 10 * 60 * 1000;
+
+/**
+ * WARN that the PRIMARY email provider systemically failed but a FALLBACK
+ * delivered the message (task #182). Because a provider DID send, no
+ * EMAIL_PROVIDER_DOWN fires — so without this the ~100%-fallback state stays
+ * completely silent. Throttled + best-effort (never throws on the drain path).
+ * The systemic reason (e.g. "domain is not verified") is carried through so the
+ * fix — verify the Resend domain + point RESEND_FROM at it — is obvious from
+ * the alert itself.
+ */
+async function maybeAlertPrimaryProviderDegraded(
+  primaryName: string,
+  fallbackName: string,
+  attempts: AttemptRecord[],
+): Promise<void> {
+  const now = Date.now();
+  if (now - lastPrimaryDegradedAlertAt < PRIMARY_DEGRADED_ALERT_THROTTLE_MS) {
+    return;
+  }
+  lastPrimaryDegradedAlertAt = now;
+  const systemic = attempts.filter(
+    (a) => a.status === "definite-failure" && a.failureKind === "systemic",
+  );
+  try {
+    await recordAlert({
+      severity: "WARN",
+      source: ALERT_SOURCES.INTERNAL_NOTIFICATIONS,
+      code: ALERT_CODES.EMAIL_PRIMARY_PROVIDER_DEGRADED,
+      message: `Primary email provider (${primaryName}) is systemically failing — mail is silently falling back to ${fallbackName}. Verify the Resend domain is verified and RESEND_FROM points at it. Cause: ${describeSystemicChain(systemic)}`,
+    });
+  } catch {
+    /* alerting is best-effort — never block/throw the drain path */
+  }
+}
+
 async function resolveEmailProviderDownAfterSuccessfulSend(): Promise<void> {
   try {
     await prisma.systemAlert.updateMany({
@@ -415,6 +461,28 @@ async function processOutboxRow(
           attempts: toJsonValue(attempts),
         },
       });
+      // Silent-fallback watchdog (task #182): if we ONLY delivered because an
+      // EARLIER (primary) provider SYSTEMICALLY failed, Resend is effectively
+      // down and every send is quietly riding the SES fallback. No
+      // EMAIL_PROVIDER_DOWN fires (a provider DID send), so surface a throttled
+      // WARN. A recipient-specific earlier failure (bad address that the
+      // fallback happened to accept) is NOT a degradation and must not alert —
+      // hence the `failureKind === "systemic"` gate.
+      if (i > 0) {
+        const primarySystemic = attempts
+          .slice(0, -1)
+          .some(
+            (a) =>
+              a.status === "definite-failure" && a.failureKind === "systemic",
+          );
+        if (primarySystemic) {
+          await maybeAlertPrimaryProviderDegraded(
+            providers[0]?.name ?? "resend",
+            provider.name,
+            attempts,
+          );
+        }
+      }
       return "sent";
     }
 

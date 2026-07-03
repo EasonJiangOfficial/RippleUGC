@@ -154,6 +154,12 @@ export const ALERT_CODES = {
   // address is bad. Quieter, entity-scoped (deduped per recipient), WARN.
   EMAIL_RECIPIENT_REJECTED: "EMAIL_RECIPIENT_REJECTED",
   EMAIL_OUTBOX_DRAIN_FAILED: "EMAIL_OUTBOX_DRAIN_FAILED",
+  // DEGRADED (task #182): the PRIMARY provider (Resend) SYSTEMICALLY failed but
+  // a FALLBACK (SES) delivered the message. Mail still went out, so this is a
+  // WARN, not an outage — but it must NOT stay silent: left unwatched, ~100% of
+  // mail silently rides the fallback (the incident: Resend→SES for ~97% of
+  // sends while the Resend dashboard showed a fraction of actual volume).
+  EMAIL_PRIMARY_PROVIDER_DEGRADED: "EMAIL_PRIMARY_PROVIDER_DEGRADED",
   // Capacity early-warning (system-health/capacity feature)
   CAPACITY_NEAR_LIMIT: "CAPACITY_NEAR_LIMIT",
   // API routes
