@@ -82,6 +82,13 @@ export interface DiscordManualSaveResponse {
   readonly channelId: string | null;
 }
 
+/** DELETE /api/brand/messaging/discord/manual success response. */
+export interface DiscordManualDisconnectResponse {
+  readonly ok: true;
+  /** True when a connection existed and was removed; false when already gone. */
+  readonly removed: boolean;
+}
+
 /**
  * POST /api/brand/messaging/discord/manual error body (4xx/5xx).
  * `inviteUrl` is present only on the bot-not-in-guild 422 so the UI can offer

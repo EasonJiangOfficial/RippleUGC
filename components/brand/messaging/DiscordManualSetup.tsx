@@ -24,6 +24,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ChevronDown, ChevronUp, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import type {
+  DiscordManualDisconnectResponse,
   DiscordManualErrorResponse,
   DiscordManualSaveResponse,
   DiscordManualSetupInfo,
@@ -60,6 +61,12 @@ export function DiscordManualSetup({
   const [channelIdInput, setChannelIdInput] = useState("");
   const [saving, setSaving] = useState(false);
   const [inlineError, setInlineError] = useState<InlineError | null>(null);
+  // Disconnect: a two-step inline confirm (NEVER window.confirm — it blocks the
+  // event loop and freezes the app). First click arms `confirmingDisconnect`;
+  // the second click actually deletes.
+  const [confirmingDisconnect, setConfirmingDisconnect] = useState(false);
+  const [disconnecting, setDisconnecting] = useState(false);
+  const [disconnectError, setDisconnectError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -152,6 +159,41 @@ export function DiscordManualSetup({
     }
   }, [guildIdInput, channelIdInput, onConnected]);
 
+  const handleDisconnect = useCallback(async () => {
+    setDisconnecting(true);
+    setDisconnectError(null);
+    try {
+      const res = await fetch(MANUAL_PATH, { method: "DELETE" });
+      const data = (await res.json().catch(() => null)) as
+        | DiscordManualDisconnectResponse
+        | DiscordManualErrorResponse
+        | null;
+
+      if (!res.ok || !data || !("ok" in data)) {
+        const err = data as DiscordManualErrorResponse | null;
+        setDisconnectError(
+          err?.error ?? "Couldn't disconnect. Please try again.",
+        );
+        return;
+      }
+
+      // Success: clear the local connection (immutable update), close the form,
+      // reset the confirm/change state, and let the parent reload — the card
+      // flips back to the disconnected "Connect Discord" CTA.
+      setInfo((prev) => (prev ? { ...prev, connection: null } : prev));
+      setConfirmingDisconnect(false);
+      setOpen(false);
+      setInlineError(null);
+      onConnected();
+    } catch {
+      setDisconnectError(
+        "Couldn't disconnect. Please check your connection and try again.",
+      );
+    } finally {
+      setDisconnecting(false);
+    }
+  }, [onConnected]);
+
   const configured = info?.configured ?? false;
   const Chevron = open ? ChevronUp : ChevronDown;
 
@@ -170,15 +212,68 @@ export function DiscordManualSetup({
         </p>
       )}
 
-      <button
-        type="button"
-        data-testid="discord-manual-toggle"
-        onClick={() => setOpen((o) => !o)}
-        className="inline-flex items-center gap-1 text-xs text-themed-dim hover:text-themed transition-colors"
-      >
-        <Chevron className="h-3.5 w-3.5" />
-        {connected ? "Change server" : "Set up manually"}
-      </button>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+        <button
+          type="button"
+          data-testid="discord-manual-toggle"
+          onClick={() => setOpen((o) => !o)}
+          className="inline-flex items-center gap-1 text-xs text-themed-dim hover:text-themed transition-colors"
+        >
+          <Chevron className="h-3.5 w-3.5" />
+          {connected ? "Change server" : "Set up manually"}
+        </button>
+
+        {connected &&
+          (confirmingDisconnect ? (
+            <span className="inline-flex items-center gap-2 text-xs">
+              <span data-testid="discord-disconnect-confirm-label" className="text-themed-dim">
+                Disconnect Discord?
+              </span>
+              <button
+                type="button"
+                data-testid="discord-disconnect-confirm"
+                onClick={() => void handleDisconnect()}
+                disabled={disconnecting}
+                className="font-medium text-red-500 dark:text-red-400 hover:underline disabled:opacity-50"
+              >
+                {disconnecting ? "Disconnecting…" : "Yes, disconnect"}
+              </button>
+              <button
+                type="button"
+                data-testid="discord-disconnect-cancel"
+                onClick={() => {
+                  setConfirmingDisconnect(false);
+                  setDisconnectError(null);
+                }}
+                disabled={disconnecting}
+                className="text-themed-dim hover:text-themed disabled:opacity-50"
+              >
+                Cancel
+              </button>
+            </span>
+          ) : (
+            <button
+              type="button"
+              data-testid="discord-disconnect"
+              onClick={() => {
+                setConfirmingDisconnect(true);
+                setDisconnectError(null);
+              }}
+              className="inline-flex items-center gap-1 text-xs font-medium text-red-500 dark:text-red-400 hover:underline transition-colors"
+            >
+              Disconnect
+            </button>
+          ))}
+      </div>
+
+      {disconnectError && (
+        <p
+          data-testid="discord-disconnect-error"
+          className="mt-1.5 text-xs text-red-500 dark:text-red-400"
+        >
+          {disconnectError}
+        </p>
+      )}
 
       {open && (
         <div
