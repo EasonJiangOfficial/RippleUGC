@@ -90,9 +90,28 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     });
   }
 
-  const updated = await prisma.scheduledPost.update({
-    where: { id },
+  // Compare-and-set: the write only lands if the row is STILL in the exact
+  // (editorState, creativePhase) the transition was planned from. This enforces
+  // the state machine at WRITE time, so two concurrent/stale FINISH requests
+  // can't both apply the patch and overwrite `editDoneAt` — the second's guard
+  // no longer matches (row already moved to DONE), so it writes nothing. Under
+  // READ COMMITTED the second updateMany blocks on the first's row lock, then
+  // re-evaluates against the committed state → count 0. (Codex HIGH.)
+  const claim = await prisma.scheduledPost.updateMany({
+    where: {
+      id,
+      editorState: post.editorState,
+      creativePhase: post.creativePhase as string,
+    },
     data: plan.patch,
+  });
+
+  // Return the AUTHORITATIVE current row whether we won the compare-and-set
+  // (claim.count === 1) or a concurrent request already applied the transition
+  // (claim.count === 0) — either way the exactly-once guarantee holds and the
+  // caller gets the true state.
+  const current = await prisma.scheduledPost.findUnique({
+    where: { id },
     select: {
       id: true,
       editorState: true,
@@ -102,5 +121,9 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     },
   });
 
-  return NextResponse.json(updated);
+  if (!current) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
+  return NextResponse.json(current);
 }
