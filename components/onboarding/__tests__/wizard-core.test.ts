@@ -2,7 +2,7 @@
 /**
  * Unit tests for the first-campaign onboarding wizard's pure core:
  * step clamping, campaign parsing/resume selection, hashtag counting,
- * pay-tier seeding/serialization, and the localStorage resume marker.
+ * the pay-editor value mapping, and the localStorage resume marker.
  */
 import { describe, it, expect, beforeEach } from "vitest";
 import {
@@ -11,12 +11,7 @@ import {
   parseWizardCampaign,
   pickResumeCampaign,
   countHashtags,
-  DEFAULT_BONUS_VIEWS,
-  seedTierRows,
-  withRowBonus,
-  tierRowsToPayload,
-  parseBasePay,
-  viewsLabel,
+  wizardCampaignToPayValues,
   readStoredStep,
   storeStep,
   clearStoredStep,
@@ -32,7 +27,13 @@ const CAMPAIGN: WizardCampaign = {
   defaultHashtags: null,
   dailyVideos: 1,
   paymentPerVideo: null,
+  basePayMinViews: 0,
   viewBonuses: null,
+  viewBonusMode: "REPLACE",
+  cpmRate: null,
+  cpmViewUnit: 1000,
+  cpmCapViews: null,
+  cpmMinViews: null,
 };
 
 beforeEach(() => {
@@ -58,7 +59,13 @@ describe("parseWizardCampaign", () => {
       defaultHashtags: "#fyp #study",
       dailyVideos: 3,
       paymentPerVideo: 25,
+      basePayMinViews: 1000,
       viewBonuses: [{ views: 10_000, bonus: 50 }],
+      viewBonusMode: "ADD",
+      cpmRate: 2.5,
+      cpmViewUnit: 1000,
+      cpmCapViews: 500_000,
+      cpmMinViews: 1000,
       extraField: "ignored",
     });
     expect(parsed).not.toBeNull();
@@ -66,7 +73,13 @@ describe("parseWizardCampaign", () => {
     expect(parsed?.defaultHashtags).toBe("#fyp #study");
     expect(parsed?.dailyVideos).toBe(3);
     expect(parsed?.paymentPerVideo).toBe(25);
+    expect(parsed?.basePayMinViews).toBe(1000);
     expect(parsed?.viewBonuses).toEqual([{ views: 10_000, bonus: 50 }]);
+    expect(parsed?.viewBonusMode).toBe("ADD");
+    expect(parsed?.cpmRate).toBe(2.5);
+    expect(parsed?.cpmViewUnit).toBe(1000);
+    expect(parsed?.cpmCapViews).toBe(500_000);
+    expect(parsed?.cpmMinViews).toBe(1000);
   });
 
   it("defaults malformed/missing optional fields and rejects junk", () => {
@@ -78,6 +91,34 @@ describe("parseWizardCampaign", () => {
     expect(sparse?.paymentPerVideo).toBeNull();
     expect(sparse?.brandId).toBeNull();
     expect(sparse?.viewBonuses).toBeNull();
+    expect(sparse?.basePayMinViews).toBe(0);
+    expect(sparse?.viewBonusMode).toBe("REPLACE");
+    expect(sparse?.cpmRate).toBeNull();
+    expect(sparse?.cpmViewUnit).toBe(1000);
+    expect(sparse?.cpmCapViews).toBeNull();
+    expect(sparse?.cpmMinViews).toBeNull();
+  });
+
+  it("accepts a Decimal-serialized cpmRate string (GET /api/campaigns list shape)", () => {
+    const parsed = parseWizardCampaign({ id: "a", name: "b", cpmRate: "2.5" });
+    expect(parsed?.cpmRate).toBe(2.5);
+  });
+
+  it("rejects junk pay fields instead of propagating them", () => {
+    const parsed = parseWizardCampaign({
+      id: "a",
+      name: "b",
+      basePayMinViews: -50,
+      viewBonusMode: "SOMETHING_ELSE",
+      cpmRate: "abc",
+      cpmViewUnit: 0,
+      cpmCapViews: "junk",
+    });
+    expect(parsed?.basePayMinViews).toBe(0);
+    expect(parsed?.viewBonusMode).toBe("REPLACE");
+    expect(parsed?.cpmRate).toBeNull();
+    expect(parsed?.cpmViewUnit).toBe(1000);
+    expect(parsed?.cpmCapViews).toBeNull();
   });
 
   it("drops malformed bonus tiers", () => {
@@ -109,69 +150,55 @@ describe("countHashtags", () => {
   });
 });
 
-describe("pay tiers", () => {
-  it("seeds the 5 default thresholds blank", () => {
-    const rows = seedTierRows(null);
-    expect(rows.map((r) => r.views)).toEqual([...DEFAULT_BONUS_VIEWS]);
-    expect(rows.every((r) => r.bonus === "")).toBe(true);
+describe("wizardCampaignToPayValues", () => {
+  it("keeps the wizard's ADD semantics for a fresh campaign with no tiers", () => {
+    // A fresh campaign carries the DB default viewBonusMode REPLACE, but the
+    // wizard's pay copy promises "bonuses on top of base" — the mapping must
+    // pin ADD so onboarding saves don't silently change what the campaign pays.
+    const values = wizardCampaignToPayValues(CAMPAIGN);
+    expect(values.viewBonusMode).toBe("ADD");
+    expect(values.viewBonuses).toEqual([]);
+    expect(values.paymentPerVideo).toBeNull();
+    expect(values.basePayMinViews).toBe(0);
+    expect(values.cpmRate).toBeNull();
+    expect(values.cpmViewUnit).toBe(1000);
   });
 
-  it("pre-fills saved bonuses and appends non-default thresholds sorted", () => {
-    const rows = seedTierRows([
-      { views: 50_000, bonus: 75 },
-      { views: 25_000, bonus: 10 },
-    ]);
-    expect(rows.map((r) => r.views)).toEqual([
-      10_000, 25_000, 50_000, 100_000, 500_000, 1_000_000,
-    ]);
-    expect(rows.find((r) => r.views === 50_000)?.bonus).toBe("75");
-    expect(rows.find((r) => r.views === 25_000)?.bonus).toBe("10");
-    expect(rows.find((r) => r.views === 10_000)?.bonus).toBe("");
+  it("preserves the persisted mode when the campaign resumes with saved tiers", () => {
+    const resumed: WizardCampaign = {
+      ...CAMPAIGN,
+      viewBonuses: [{ views: 10_000, bonus: 50 }],
+      viewBonusMode: "REPLACE",
+    };
+    const values = wizardCampaignToPayValues(resumed);
+    expect(values.viewBonusMode).toBe("REPLACE");
+    expect(values.viewBonuses).toEqual([{ views: 10_000, bonus: 50 }]);
   });
 
-  it("withRowBonus replaces immutably", () => {
-    const rows = seedTierRows(null);
-    const next = withRowBonus(rows, 10_000, "50");
-    expect(next.find((r) => r.views === 10_000)?.bonus).toBe("50");
-    expect(rows.find((r) => r.views === 10_000)?.bonus).toBe("");
-    expect(next).not.toBe(rows);
+  it("copies tiers instead of aliasing the campaign's readonly array", () => {
+    const resumed: WizardCampaign = {
+      ...CAMPAIGN,
+      viewBonuses: [{ views: 10_000, bonus: 50 }],
+    };
+    const values = wizardCampaignToPayValues(resumed);
+    values.viewBonuses[0].bonus = 999;
+    expect(resumed.viewBonuses?.[0].bonus).toBe(50);
   });
 
-  it("tierRowsToPayload saves only non-empty positive tiers", () => {
-    const rows = [
-      { views: 10_000, bonus: "" },
-      { views: 50_000, bonus: "75" },
-      { views: 100_000, bonus: "0" },
-      { views: 500_000, bonus: "abc" },
-      { views: 1_000_000, bonus: "250.5" },
-    ];
-    expect(tierRowsToPayload(rows)).toEqual([
-      { views: 50_000, bonus: 75 },
-      { views: 1_000_000, bonus: 250.5 },
-    ]);
-  });
-});
-
-describe("parseBasePay", () => {
-  it("parses blanks to null and rejects negatives/junk", () => {
-    expect(parseBasePay("")).toBeNull();
-    expect(parseBasePay("  ")).toBeNull();
-    expect(parseBasePay("25")).toBe(25);
-    expect(parseBasePay("25.50")).toBe(25.5);
-    expect(parseBasePay("-3")).toBeNull();
-    expect(parseBasePay("abc")).toBeNull();
-  });
-});
-
-describe("viewsLabel", () => {
-  it("renders compact thresholds", () => {
-    expect(viewsLabel(10_000)).toBe("10K");
-    expect(viewsLabel(50_000)).toBe("50K");
-    expect(viewsLabel(100_000)).toBe("100K");
-    expect(viewsLabel(500_000)).toBe("500K");
-    expect(viewsLabel(1_000_000)).toBe("1M");
-    expect(viewsLabel(500)).toBe("500");
-    expect(viewsLabel(1_500_000)).toBe("1.5M");
+  it("passes the CPM lane through for a resumed CPM campaign", () => {
+    const resumed: WizardCampaign = {
+      ...CAMPAIGN,
+      cpmRate: 2.5,
+      cpmViewUnit: 1000,
+      cpmCapViews: 500_000,
+      cpmMinViews: 1000,
+      basePayMinViews: 100,
+    };
+    const values = wizardCampaignToPayValues(resumed);
+    expect(values.cpmRate).toBe(2.5);
+    expect(values.cpmCapViews).toBe(500_000);
+    expect(values.cpmMinViews).toBe(1000);
+    expect(values.basePayMinViews).toBe(100);
   });
 });
 

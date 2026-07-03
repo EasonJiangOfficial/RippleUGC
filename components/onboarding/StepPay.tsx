@@ -1,17 +1,24 @@
 "use client";
 
 /**
- * Step 4 — Pay structure: base $/video + view bonuses.
+ * Step 4 — Pay structure.
  *
- * The creator is tracking their own earnings, so the copy stays simple.
- * Five tier rows come pre-seeded at 10K/50K/100K/500K/1M views with blank
- * bonuses — only rows with a non-empty bonus are saved. Bonuses save with
- * viewBonusMode "ADD" (paid on top of the base rate), matching the copy.
+ * Renders the SAME campaign pay editor the rest of the app uses
+ * (components/campaigns/PayStructureForm, shared with the Finances page's
+ * inline editor): base $/video, minimum views for base pay, and view-bonus
+ * tiers XOR CPM (rate / per-unit / cap / min). Saves through the wizard's
+ * shared onSave → PATCH /api/campaigns/[id], the same route the campaign
+ * page and Finances editor use, so the server-side zod pay validation
+ * applies unchanged.
+ *
+ * New campaigns keep the wizard's historical "bonuses ADD on top of base
+ * pay" semantics (wizardCampaignToPayValues); campaigns resumed with saved
+ * tiers keep whatever viewBonusMode they already persisted.
  */
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { motion } from "framer-motion";
-import { DollarSign, Eye } from "lucide-react";
+import { DollarSign } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import {
   stepListVariants,
@@ -21,13 +28,10 @@ import {
   StepError,
 } from "@/components/onboarding/WizardChrome";
 import {
-  seedTierRows,
-  withRowBonus,
-  tierRowsToPayload,
-  parseBasePay,
-  viewsLabel,
+  wizardCampaignToPayValues,
   type WizardCampaign,
 } from "@/components/onboarding/wizard-core";
+import { PayStructureForm } from "@/components/campaigns/PayStructureForm";
 
 export interface StepPayProps {
   readonly campaign: WizardCampaign;
@@ -39,38 +43,21 @@ export interface StepPayProps {
 }
 
 export function StepPay({ campaign, onSave, onNext, onBack }: StepPayProps) {
-  const [basePay, setBasePay] = useState(
-    campaign.paymentPerVideo !== null ? String(campaign.paymentPerVideo) : "",
-  );
-  const [rows, setRows] = useState(() => seedTierRows(campaign.viewBonuses));
+  // Snapshot the editor's initial values once per campaign — the form owns
+  // its drafts after mount, so re-renders from parent state churn must not
+  // rebuild this object.
+  const initial = useMemo(() => wizardCampaignToPayValues(campaign), [campaign]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const baseInvalid = basePay.trim() !== "" && parseBasePay(basePay) === null;
-  const anyTierInvalid = rows.some(
-    (r) =>
-      r.bonus.trim() !== "" &&
-      (!Number.isFinite(Number(r.bonus)) || Number(r.bonus) < 0),
-  );
-
-  const handleContinue = async () => {
-    if (saving || baseInvalid || anyTierInvalid) return;
-    const bonuses = tierRowsToPayload(rows);
-    const payload: Record<string, unknown> = {
-      paymentPerVideo: parseBasePay(basePay),
-    };
-    // Only non-empty tiers save. When at least one tier is set, bonuses ADD
-    // on top of base pay — the simple model the step's copy promises.
-    if (bonuses.length > 0) {
-      payload.viewBonuses = bonuses;
-      payload.viewBonusMode = "ADD";
-    } else if ((campaign.viewBonuses?.length ?? 0) > 0) {
-      // Resume case: previously-saved tiers were all blanked out → clear them.
-      payload.viewBonuses = [];
-    }
+  // The form only calls this once its client-side sanity checks pass; the
+  // server's zod schema on PATCH /api/campaigns/[id] remains the authority
+  // and any rejection surfaces through the returned message.
+  const handleSubmit = async (body: Record<string, unknown>) => {
+    if (saving) return;
     setSaving(true);
     setError(null);
-    const msg = await onSave(payload);
+    const msg = await onSave(body);
     setSaving(false);
     if (msg) {
       setError(msg);
@@ -85,94 +72,30 @@ export function StepPay({ campaign, onSave, onNext, onBack }: StepPayProps) {
         icon={DollarSign}
         kicker="Step 4"
         title="Pay structure"
-        sub="Track what you earn per video. Set your base rate, and add view bonuses that pay extra when a video crosses a milestone. Leave anything blank to skip it."
+        sub="Track what you earn per video — this is the same pay editor you'll find on your campaign later. Set your base rate, then add view bonuses or CPM pay on top. Leave anything blank to skip it."
       />
 
-      {/* Base pay */}
       <motion.div variants={stepItemVariants}>
         <GlassCard className="p-6">
-          <label htmlFor="wizard-base-pay" className="block text-sm font-medium text-themed-muted mb-2">
-            Base pay per video <span className="text-themed-dim">(optional)</span>
-          </label>
-          <div className="relative max-w-xs">
-            <span className="absolute left-4 top-1/2 -translate-y-1/2 text-themed-dim text-sm">$</span>
-            <input
-              id="wizard-base-pay"
-              type="number"
-              min="0"
-              step="0.01"
-              inputMode="decimal"
-              value={basePay}
-              onChange={(e) => setBasePay(e.target.value)}
-              placeholder="25.00"
-              className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-500/50 rounded-xl pl-8 pr-4 py-3 text-themed text-sm focus:outline-none transition-all"
-            />
-          </div>
-          <p className="mt-2 text-xs text-themed-dim">
-            What you're paid for each video you post, before bonuses.
-          </p>
+          <PayStructureForm
+            initial={initial}
+            saving={saving}
+            onSubmit={handleSubmit}
+            renderActions={({ submit, invalid }) => (
+              <>
+                <StepError message={error} />
+                <StepActions
+                  primaryLabel="Continue"
+                  onPrimary={submit}
+                  primaryDisabled={invalid}
+                  loading={saving}
+                  onBack={onBack}
+                />
+              </>
+            )}
+          />
         </GlassCard>
       </motion.div>
-
-      {/* View bonuses */}
-      <motion.div variants={stepItemVariants} className="mt-4">
-        <GlassCard className="p-6">
-          <div className="flex items-center gap-2 mb-1">
-            <Eye className="h-4 w-4 text-emerald-500 dark:text-emerald-400" />
-            <h3 className="text-sm font-semibold text-themed">View bonuses</h3>
-          </div>
-          <p className="text-xs text-themed-dim mb-4">
-            Extra pay on top of your base rate when a video passes a view
-            milestone. Only the rows you fill in are saved.
-          </p>
-          <div className="space-y-2">
-            {rows.map((row) => (
-              <div
-                key={row.views}
-                className="flex items-center justify-between gap-4 rounded-xl border border-themed bg-black/5 dark:bg-white/5 px-4 py-2.5"
-              >
-                <div className="flex items-center gap-3">
-                  <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 min-w-[3.5rem] text-center">
-                    {viewsLabel(row.views)}+
-                  </span>
-                  <span className="text-sm text-themed-muted hidden sm:inline">views</span>
-                </div>
-                <div className="relative w-32">
-                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-themed-dim text-sm">+$</span>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    inputMode="decimal"
-                    aria-label={`Bonus at ${viewsLabel(row.views)} views`}
-                    value={row.bonus}
-                    onChange={(e) =>
-                      setRows((prev) => withRowBonus(prev, row.views, e.target.value))
-                    }
-                    placeholder="—"
-                    className="w-full bg-transparent border border-themed focus:border-emerald-500/50 rounded-lg pl-8 pr-3 py-2 text-themed text-sm focus:outline-none transition-all"
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
-        </GlassCard>
-      </motion.div>
-
-      {(baseInvalid || anyTierInvalid) && (
-        <p className="mt-4 text-sm text-amber-500" role="alert">
-          Amounts must be positive numbers.
-        </p>
-      )}
-      <StepError message={error} />
-
-      <StepActions
-        primaryLabel="Continue"
-        onPrimary={() => void handleContinue()}
-        primaryDisabled={baseInvalid || anyTierInvalid}
-        loading={saving}
-        onBack={onBack}
-      />
     </motion.div>
   );
 }
