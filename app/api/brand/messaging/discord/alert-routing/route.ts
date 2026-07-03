@@ -161,15 +161,22 @@ export async function PATCH(req: NextRequest): Promise<NextResponse> {
         { status: 400 },
       );
     }
-    if (!TARGET_SENTINELS.has(norm.target)) {
-      rawChannelTargets.add(norm.target);
-    }
     merged[key as RoutableAlertType] = norm;
   }
 
-  // Guild-scoped channel validation: every raw channel id in the patch must be
-  // one of the bot-visible channels in THIS connection's own guild. Reject the
-  // whole patch (400) otherwise — never persist a cross-guild / unknown channel.
+  // Collect raw channel-id targets from the FULL merged blob — BOTH the patched
+  // entries AND the preserved-existing ones. A partial PATCH that only touches
+  // sentinel entries must NOT let a pre-existing (or stale cross-guild) raw
+  // channel target survive into the persisted config unvalidated (IDOR).
+  for (const entry of Object.values(merged)) {
+    if (!TARGET_SENTINELS.has(entry.target)) {
+      rawChannelTargets.add(entry.target);
+    }
+  }
+
+  // Guild-scoped channel validation: every raw channel id in the merged config
+  // must be one of the bot-visible channels in THIS connection's own guild.
+  // Reject (400) otherwise — never persist a cross-guild / unknown channel.
   if (rawChannelTargets.size > 0) {
     if (!connection.botAccessToken || !connection.guildId) {
       return NextResponse.json(
