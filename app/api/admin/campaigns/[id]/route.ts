@@ -394,6 +394,9 @@ export async function PATCH(req: NextRequest, { params }: Params) {
             })),
             campaignId: campaign.id,
             campaignName: (updateData.name as string | undefined) ?? campaign.name,
+            // Inside `if (isMaster && campaign.brandId)` → brandId is the org
+            // (?? undefined guards TS property-narrowing loss across awaits).
+            orgId: campaign.brandId ?? undefined,
           });
         } catch (err) {
           console.error(
@@ -494,6 +497,8 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
         })),
         campaignId: campaign.id,
         campaignName: campaign.name,
+        // Standalone (brand-less) masters have no org Discord → undefined = no ping.
+        orgId: campaign.brandId ?? undefined,
       });
     } catch (err) {
       console.error(

@@ -95,8 +95,11 @@ export function defaultTargetFor(alertType: RoutableAlertType): AlertTarget {
  *
  * Defensive against arbitrary JSON: a non-object blob, a missing key, or a
  * malformed entry all fall back to `{ autoPing: false, target: <default> }`.
- * `autoPing` is true ONLY on a literal `true` (never truthy-coerced); `target`
- * must be a non-empty string or the default is kept.
+ * A result auto-pings ONLY when the entry has BOTH a literal `autoPing: true`
+ * (never truthy-coerced) AND a valid non-empty string `target` — an
+ * `autoPing:true` entry with a missing/invalid target is malformed and sends
+ * NOTHING (falls back to the safe base), so a garbage config can never
+ * auto-send.
  */
 export function resolveAlertTarget(
   alertRouting: unknown,
@@ -123,13 +126,18 @@ export function resolveAlertTarget(
   }
 
   const entry = raw as Record<string, unknown>;
-  const autoPing = entry.autoPing === true;
-  const target =
-    typeof entry.target === "string" && entry.target.trim().length > 0
-      ? (entry.target.trim() as AlertTarget)
-      : base.target;
+  // A MALFORMED entry must send NOTHING (safe base, autoPing:false). Malformed =
+  // `autoPing` is not literally `true` (no truthy coercion), OR `target` is
+  // missing / not a non-empty string. Previously an `autoPing:true` entry with a
+  // bad target still auto-sent to the DEFAULT target — a garbage config could
+  // therefore auto-send. Now any such entry falls back to the safe base.
+  const hasValidTarget =
+    typeof entry.target === "string" && entry.target.trim().length > 0;
+  if (entry.autoPing !== true || !hasValidTarget) {
+    return base;
+  }
 
-  return { autoPing, target };
+  return { autoPing: true, target: (entry.target as string).trim() as AlertTarget };
 }
 
 /**

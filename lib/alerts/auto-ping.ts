@@ -7,9 +7,11 @@
  * money-safe:
  *
  *   - `autoPingCreatorAlert` — a creator-directed alert (roadmap/todo/campaign
- *     change) fans out to EACH org the creator belongs to whose routing
- *     auto-pings that type, landing in the creator's OWN channel (or the
- *     configured channel). The creator only ever sees their own data.
+ *     change) posts to the ONE source org the entity belongs to (never the
+ *     creator's other orgs), and ONLY into that creator's own per-creator
+ *     channel. No source org, no per-creator channel, or a shared-channel target
+ *     ⇒ it sends nothing. A creator's private alert never leaves their own
+ *     channel and never crosses into an unrelated org.
  *   - `autoPingWin` — a WIN (view milestone, "got paid") posts to ONE org's
  *     shared "Wins" channel. Shared-channel sends carry alert content ONLY —
  *     NEVER an earnings/pay amount (the payout WIN names the creator + "got
@@ -210,6 +212,14 @@ function winTargetChannel(
 export interface AutoPingCreatorAlertParams {
   /** The recipient creator's User id. */
   recipientUserId: string;
+  /**
+   * The SOURCE org (brand/community) the alerted entity belongs to — the
+   * roadmap's/todo's/campaign's owning brandId. REQUIRED to send: the ping
+   * resolves ONLY this org's Discord + this org's per-creator channel. When
+   * ABSENT we send NOTHING (fail safe) rather than fanning the alert out to
+   * EVERY org the creator is in (which would leak an org-A alert into org B).
+   */
+  orgId?: string;
   alertType: RoutableAlertType;
   /** Embed title — MONEY-FREE for the supported creator types. */
   title: string;
@@ -219,71 +229,82 @@ export interface AutoPingCreatorAlertParams {
 }
 
 /**
- * Fan a creator-directed alert out to every org the creator belongs to whose
- * routing auto-pings that type. Each send lands in that creator's OWN channel
- * (per-creator mapping → org fallback channel → the routing's explicit
- * channel), so the creator only ever sees their own data and no cross-creator
- * data leaks. Best-effort per org; returns the number of orgs pinged.
+ * Post a creator-directed alert (roadmap/todo/campaign change) into the SOURCE
+ * org's per-creator Discord channel — and ONLY there. Isolation guarantees:
+ *
+ *   - SOURCE-ORG ONLY: resolves the single `orgId` the entity belongs to (never
+ *     the creator's other orgs), after verifying the creator is a member of it.
+ *     No `orgId` → sends nothing (an org-A alert can never reach org B).
+ *   - OWN-CHANNEL ONLY: lands strictly in the creator's own per-creator channel
+ *     (a `CreatorApprovalChannel` mapping). With no mapping — or a routing
+ *     target of a shared/explicit channel — it skips (never falls back to the
+ *     Wins channel, the org default channel, or any shared channel), so a
+ *     creator's private alert never leaks to a channel other creators can read.
+ *
+ * Best-effort / never throws. Returns 1 when a message was sent, else 0.
  */
 export async function autoPingCreatorAlert(
   params: AutoPingCreatorAlertParams,
 ): Promise<number> {
-  let pinged = 0;
+  // FAIL SAFE: without a source org we don't know which org's Discord this
+  // alert belongs to — do NOT fan out to every org the creator is a member of.
+  if (!params.orgId) return 0;
   try {
-    const memberships = await prisma.brandMembership.findMany({
-      where: { creatorId: params.recipientUserId },
+    // The creator must actually be a member of the SOURCE org (own-data scope).
+    const membership = await prisma.brandMembership.findFirst({
+      where: { brandId: params.orgId, creatorId: params.recipientUserId },
       select: { brandId: true },
-      take: MAX_CREATOR_ORGS,
     });
-    if (!memberships || memberships.length === 0) return 0;
+    if (!membership) return 0;
+
+    const connection = await orgDiscordConnection(params.orgId);
+    if (!connection || !connection.guildId || !connection.botAccessToken) {
+      return 0;
+    }
+    const route = resolveAlertTarget(connection.alertRouting, params.alertType);
+    if (!route || !route.autoPing) return 0;
+
+    const channelId = await creatorTargetChannel(
+      route,
+      connection,
+      params.recipientUserId,
+    );
+    if (!channelId) return 0;
 
     const linkNote = params.linkUrl
       ? [{ name: "Open", value: clamp(params.linkUrl, 1024), inline: false }]
       : undefined;
 
-    for (const m of memberships) {
-      const connection = await orgDiscordConnection(m.brandId);
-      if (!connection || !connection.guildId || !connection.botAccessToken) {
-        continue;
-      }
-      const route = resolveAlertTarget(connection.alertRouting, params.alertType);
-      if (!route || !route.autoPing) continue;
-
-      const channelId = await creatorTargetChannel(
-        route,
-        connection,
-        params.recipientUserId,
-      );
-      if (!channelId) continue;
-
-      const embed: discord.DiscordEmbed = {
-        title: clamp(params.title, 256),
-        description: clamp(params.body, 4096),
-        color: CREATOR_COLOR,
-        ...(linkNote ? { fields: linkNote } : {}),
-        footer: { text: "RippleUGC alert" },
-      };
-      if (await send(connection, channelId, embed)) pinged += 1;
-    }
+    const embed: discord.DiscordEmbed = {
+      title: clamp(params.title, 256),
+      description: clamp(params.body, 4096),
+      color: CREATOR_COLOR,
+      ...(linkNote ? { fields: linkNote } : {}),
+      footer: { text: "RippleUGC alert" },
+    };
+    return (await send(connection, channelId, embed)) ? 1 : 0;
   } catch {
     // best-effort — swallow everything
+    return 0;
   }
-  return pinged;
 }
 
 /**
- * Resolve the destination channel for a creator-directed alert:
- *   "creators" → the creator's per-creator channel, else the org fallback
- *   "wins"     → the org's Wins channel (unusual, but money-free copy is safe)
- *   <id>       → the explicitly configured channel
+ * Resolve the destination channel for a creator-directed alert. It is ONLY ever
+ * the creator's OWN per-creator channel — a `CreatorApprovalChannel` mapping for
+ * this creator on this org's connection. A routing target of the shared Wins
+ * channel ("wins") or an explicit channel id is a SHARED channel, so it is
+ * rejected (returns null) — a creator's private alert must never leave their own
+ * channel. No per-creator mapping ⇒ null (skip; no org-default fallback).
  */
 async function creatorTargetChannel(
   route: AlertRouteConfig,
   connection: OrgDiscordConnection,
   creatorUserId: string,
 ): Promise<string | null> {
-  if (route.target === "wins") return connection.winsChannelId ?? null;
-  if (route.target !== "creators") return route.target || null;
+  // Only the "creators" (per-creator) target is a private destination; any
+  // shared/explicit target is disallowed for creator-directed alerts.
+  if (route.target !== "creators") return null;
 
   const mapping = await prisma.creatorApprovalChannel.findUnique({
     where: {
@@ -294,5 +315,5 @@ async function creatorTargetChannel(
     },
     select: { channelId: true },
   });
-  return mapping?.channelId ?? connection.channelId ?? null;
+  return mapping?.channelId ?? null;
 }

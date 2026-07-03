@@ -68,17 +68,30 @@ describe("resolveAlertTarget", () => {
     expect(resolveAlertTarget(routing, "todo-due")?.autoPing).toBe(false);
   });
 
-  it("keeps the default target when the stored target is empty/invalid", () => {
-    const routing = {
-      "view-milestone": { autoPing: true, target: "" },
-      "roadmap-due": { autoPing: true, target: 42 },
-    };
-    expect(resolveAlertTarget(routing, "view-milestone")).toEqual({
-      autoPing: true,
+  it("a malformed entry (autoPing:true but bad/missing target) sends NOTHING", () => {
+    // autoPing:true + empty-string target → malformed → safe base (autoPing:false).
+    expect(resolveAlertTarget({ "view-milestone": { autoPing: true, target: "" } }, "view-milestone")).toEqual({
+      autoPing: false,
       target: "wins",
     });
-    expect(resolveAlertTarget(routing, "roadmap-due")).toEqual({
-      autoPing: true,
+    // autoPing:true + non-string (invalid) target → malformed → autoPing:false.
+    expect(resolveAlertTarget({ "roadmap-due": { autoPing: true, target: 42 } }, "roadmap-due")).toEqual({
+      autoPing: false,
+      target: "creators",
+    });
+    // autoPing:true + MISSING target → malformed → autoPing:false.
+    expect(resolveAlertTarget({ "todo-due": { autoPing: true } }, "todo-due")).toEqual({
+      autoPing: false,
+      target: "creators",
+    });
+    // autoPing:true + whitespace-only target → malformed → autoPing:false.
+    expect(resolveAlertTarget({ "todo-overdue": { autoPing: true, target: "   " } }, "todo-overdue")).toEqual({
+      autoPing: false,
+      target: "creators",
+    });
+    // autoPing:true + null target → malformed → autoPing:false.
+    expect(resolveAlertTarget({ "campaign-retired": { autoPing: true, target: null } }, "campaign-retired")).toEqual({
+      autoPing: false,
       target: "creators",
     });
   });

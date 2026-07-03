@@ -32,6 +32,14 @@ interface CreateNotificationParams {
    * the email side-channel is skipped on the collision. Use `event:id[:day]`.
    */
   dedupeKey?: string;
+  /**
+   * SOURCE org (brand/community) that owns the alerted entity — its brandId.
+   * Threaded into the creator-directed Discord auto-ping so it resolves ONLY
+   * that org's Discord + per-creator channel. ABSENT ⇒ no creator Discord ping
+   * (fail safe: never fan an org-scoped alert out to the creator's other orgs).
+   * Only relevant for the creator-directed routable types; ignored otherwise.
+   */
+  orgId?: string;
 }
 
 /**
@@ -62,7 +70,8 @@ export interface NotificationResult {
 export async function createNotification(
   params: CreateNotificationParams,
 ): Promise<NotificationResult> {
-  const { userId, type, title, body, linkUrl, skipEmail, dedupeKey } = params;
+  const { userId, type, title, body, linkUrl, skipEmail, dedupeKey, orgId } =
+    params;
 
   let notificationId: string | undefined;
   try {
@@ -96,13 +105,15 @@ export async function createNotification(
   // Only routable creator types (roadmap/todo/campaign changes) map to a real
   // alert type; everything else short-circuits with ZERO extra work (no lookups)
   // via the null map result. The bodies for these types are MONEY-FREE by
-  // construction (campaign/step name — never an earnings amount), so a creator
-  // channel (or shared) ping leaks nothing. Never throws — a Discord problem
-  // can't break the notification.
+  // construction (campaign/step name — never an earnings amount). The ping is
+  // scoped to the SOURCE `orgId` (never the creator's other orgs) and lands only
+  // in the creator's OWN channel — with no `orgId` it sends nothing (fail safe).
+  // Never throws — a Discord problem can't break the notification.
   const creatorAlertType = creatorAlertTypeForNotification(type);
   if (creatorAlertType) {
     await autoPingCreatorAlert({
       recipientUserId: userId,
+      orgId,
       alertType: creatorAlertType,
       title,
       body,
@@ -323,8 +334,10 @@ export async function notifyRoadmapStepReminder(params: {
   stepId: string;
   stepTitle: string;
   overdue: boolean;
+  /** The roadmap's owning community/brand id — scopes the Discord auto-ping. */
+  orgId?: string;
 }): Promise<NotificationResult> {
-  const { userId, stepId, stepTitle, overdue } = params;
+  const { userId, stepId, stepTitle, overdue, orgId } = params;
   return createNotification({
     userId,
     type: overdue ? "ROADMAP_STEP_OVERDUE" : "ROADMAP_STEP_DUE",
@@ -335,6 +348,7 @@ export async function notifyRoadmapStepReminder(params: {
     linkUrl: "/community/roadmap",
     skipEmail: true,
     dedupeKey: `roadmap-${overdue ? "overdue" : "due"}:${stepId}:${userId}`,
+    orgId,
   });
 }
 
@@ -344,8 +358,10 @@ export async function notifyTodoReminder(params: {
   dueDay: number;
   title: string;
   overdue: boolean;
+  /** The to-do's owning community/brand id — scopes the Discord auto-ping. */
+  orgId?: string;
 }): Promise<NotificationResult> {
-  const { userId, todoId, dueDay, title, overdue } = params;
+  const { userId, todoId, dueDay, title, overdue, orgId } = params;
   return createNotification({
     userId,
     type: overdue ? "TODO_OVERDUE" : "TODO_DUE",
@@ -356,6 +372,7 @@ export async function notifyTodoReminder(params: {
     linkUrl: "/community/dashboard",
     skipEmail: true,
     dedupeKey: `todo-${overdue ? "overdue" : "due"}:${todoId}:${dueDay}`,
+    orgId,
   });
 }
 
@@ -377,6 +394,8 @@ export async function notifyCampaignPayUpdated(params: {
   campaignId: string;
   campaignName: string;
   now?: Date;
+  /** The campaign's owning brand/community id — scopes the Discord auto-ping. */
+  orgId?: string;
 }): Promise<void> {
   const day = Math.floor((params.now ?? new Date()).getTime() / DAY_MS);
   for (const r of params.recipients) {
@@ -390,6 +409,7 @@ export async function notifyCampaignPayUpdated(params: {
       linkUrl: "/campaigns",
       skipEmail: !r.emailOnCampaignUpdates,
       dedupeKey: `campaign-pay:${params.campaignId}:${r.userId}:${day}`,
+      orgId: params.orgId,
     });
   }
 }
@@ -398,6 +418,8 @@ export async function notifyCampaignRetired(params: {
   recipients: ReadonlyArray<CampaignChangeRecipient>;
   campaignId: string;
   campaignName: string;
+  /** The campaign's owning brand/community id — scopes the Discord auto-ping. */
+  orgId?: string;
 }): Promise<void> {
   for (const r of params.recipients) {
     await createNotification({
@@ -408,6 +430,7 @@ export async function notifyCampaignRetired(params: {
       linkUrl: "/campaigns",
       skipEmail: !r.emailOnCampaignUpdates,
       dedupeKey: `campaign-retired:${params.campaignId}:${r.userId}`,
+      orgId: params.orgId,
     });
   }
 }

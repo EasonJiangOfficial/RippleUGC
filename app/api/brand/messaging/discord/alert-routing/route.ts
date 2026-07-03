@@ -49,6 +49,9 @@ async function resolveDiscordConnection(brandId: string) {
 
 const ROUTABLE_SET: ReadonlySet<string> = new Set(ROUTABLE_ALERT_TYPES);
 
+/** Routing sentinels that are NOT raw channel ids (need no guild validation). */
+const TARGET_SENTINELS: ReadonlySet<string> = new Set(["wins", "creators"]);
+
 export async function GET(): Promise<NextResponse> {
   const { brandId, error } = await requireBrandSession();
   if (error) return error;
@@ -138,6 +141,12 @@ export async function PATCH(req: NextRequest): Promise<NextResponse> {
     }
   }
 
+  // Raw channel-id targets (anything that isn't a sentinel) must be validated
+  // against THIS org's own guild before persisting — otherwise a crafted target
+  // could route this org's alerts to any channel the bot can reach, even in a
+  // different guild (IDOR). Collected here, verified once below.
+  const rawChannelTargets = new Set<string>();
+
   for (const [key, value] of Object.entries(patch as Record<string, unknown>)) {
     if (!ROUTABLE_SET.has(key)) {
       return NextResponse.json(
@@ -152,7 +161,50 @@ export async function PATCH(req: NextRequest): Promise<NextResponse> {
         { status: 400 },
       );
     }
+    if (!TARGET_SENTINELS.has(norm.target)) {
+      rawChannelTargets.add(norm.target);
+    }
     merged[key as RoutableAlertType] = norm;
+  }
+
+  // Guild-scoped channel validation: every raw channel id in the patch must be
+  // one of the bot-visible channels in THIS connection's own guild. Reject the
+  // whole patch (400) otherwise — never persist a cross-guild / unknown channel.
+  if (rawChannelTargets.size > 0) {
+    if (!connection.botAccessToken || !connection.guildId) {
+      return NextResponse.json(
+        {
+          error:
+            "Cannot target a specific channel until Discord is fully connected",
+        },
+        { status: 400 },
+      );
+    }
+    let ownChannelIds: ReadonlySet<string>;
+    try {
+      const channels = await discord.fetchChannels(
+        decrypt(connection.botAccessToken),
+        connection.guildId,
+      );
+      ownChannelIds = new Set(channels.map((c) => c.id));
+    } catch (err) {
+      console.error(
+        "[brand/messaging/discord/alert-routing] channel validation failed:",
+        err,
+      );
+      return NextResponse.json(
+        { error: "Could not verify the target channel — try again" },
+        { status: 502 },
+      );
+    }
+    for (const target of rawChannelTargets) {
+      if (!ownChannelIds.has(target)) {
+        return NextResponse.json(
+          { error: `Channel ${target} is not in this workspace` },
+          { status: 400 },
+        );
+      }
+    }
   }
 
   await prisma.campaignMessaging.update({
