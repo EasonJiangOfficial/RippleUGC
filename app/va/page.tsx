@@ -8,6 +8,7 @@
  * earnings/pay/payout fields, so nothing money-related can render here.
  */
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { CalendarClock, Flame, Link2Off, Users } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
@@ -143,12 +144,21 @@ export default function VaDashboardPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-themed">Your creators</h1>
-        <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
-          Manage the posting &amp; warmup schedules for the creators assigned to
-          you.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-themed">Your creators</h1>
+          <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
+            Manage the posting &amp; warmup schedules for the creators assigned
+            to you.
+          </p>
+        </div>
+        <Link
+          href="/va/warmup"
+          className="flex shrink-0 items-center gap-1.5 rounded-xl bg-[var(--color-warning)]/10 px-3 py-2 text-sm font-medium text-[var(--color-warning)] transition-colors hover:bg-[var(--color-warning)]/20"
+        >
+          <Flame className="h-4 w-4" />
+          Today&apos;s warmup queue
+        </Link>
       </div>
 
       {creators.length === 0 ? (

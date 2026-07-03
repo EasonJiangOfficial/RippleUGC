@@ -263,6 +263,12 @@ model User {
   managedByVa      VaAssignment?  @relation("ManagedByVa")
   vaInvites        VaInvite[]     @relation("VaInvites")
 
+  // HUMAN-in-the-loop daily warmup queue (VA product, #172). As a VA, the
+  // warmup tasks assigned to me; as a creator, the tasks a VA works on my
+  // accounts. See model WarmupTask.
+  warmupTasksAsVa      WarmupTask[] @relation("WarmupTaskVa")
+  warmupTasksAsCreator WarmupTask[] @relation("WarmupTaskCreator")
+
   // EDITOR team-staff workflow (org-scoped): as an editor (a BrandTeamMember
   // with role="EDITOR"), the students this account edits for; as a student, the
   // editors assigned to this account. Many↔many, always within one org.
@@ -574,6 +580,7 @@ model ConnectedAccount {
   scheduledPosts     PostTarget[]
   platformPosts      PlatformPost[]
   engagementSessions EngagementSession[]
+  warmupTasks        WarmupTask[]
 
   @@unique([userId, platform, platformUserId])
   @@index([userId, disconnectedAt])
@@ -3343,6 +3350,51 @@ model VaAssignment {
   creator User @relation("ManagedByVa", fields: [creatorUserId], references: [id], onDelete: Cascade)
 
   @@index([vaUserId])
+}
+
+/// HUMAN-in-the-loop DAILY warmup queue (VA product, #172). DISTINCT from the
+/// automated engagement bot (EngagementSession + worker/warmup.ts + warmupQueue):
+/// this is a checklist a VA works through BY HAND each day — one row per
+/// (connectedAccount, dayIndex). `day` is the UTC day index
+/// (floor(epochMs / 86_400_000)); @@unique([connectedAccountId, day]) makes the
+/// daily generation idempotent (createMany skipDuplicates upserts once per
+/// account per day, so a re-run or a second replica winning the cron-lock race
+/// never double-creates).
+///
+/// Lifecycle: PENDING → CLAIMED (a VA takes it, stamps claimedAt) → DONE (VA
+/// finished, stamps completedAt) → QA_PASSED | QA_FAILED (leader/owner review,
+/// a follow-up UI). MONEY-FREE: warmup only, never earnings.
+///
+/// `vaUserId` is deterministic: VaAssignment.creatorUserId is UNIQUE, so each
+/// creator (hence each of its accounts) maps to exactly one VA at generation
+/// time.
+model WarmupTask {
+  id                 String           @id @default(cuid())
+  vaUserId           String
+  creatorUserId      String
+  connectedAccountId String
+  day                Int // UTC day index = floor(epochMs / 86_400_000)
+  status             WarmupTaskStatus @default(PENDING)
+  claimedAt          DateTime?
+  completedAt        DateTime?
+  notes              String?          @db.Text
+  createdAt          DateTime         @default(now())
+
+  va               User             @relation("WarmupTaskVa", fields: [vaUserId], references: [id], onDelete: Cascade)
+  creator          User             @relation("WarmupTaskCreator", fields: [creatorUserId], references: [id], onDelete: Cascade)
+  connectedAccount ConnectedAccount @relation(fields: [connectedAccountId], references: [id], onDelete: Cascade)
+
+  @@unique([connectedAccountId, day])
+  @@index([vaUserId, day])
+  @@index([creatorUserId])
+}
+
+enum WarmupTaskStatus {
+  PENDING
+  CLAIMED
+  DONE
+  QA_PASSED
+  QA_FAILED
 }
 
 /// ULTRA: magic-link invite for a creator's dedicated VA account.
