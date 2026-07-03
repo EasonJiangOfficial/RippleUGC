@@ -22,6 +22,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import { enqueueEmail } from "@/lib/email/outbox";
+import { notifyTodoReminder } from "@/lib/notification-service";
 import { resolveRoadmapManagers, type RoadmapManager } from "@/lib/community/roadmap-managers";
 import {
   buildTodoDueReminder,
@@ -145,6 +146,14 @@ export async function runCreatorTodoReminders(
             where: { id: todo.id },
             data: { dueReminderSentAt: now },
           });
+          // Matching in-app inbox row (email already sent above → skipEmail).
+          await notifyTodoReminder({
+            userId: todo.creatorId,
+            todoId: todo.id,
+            dueDay,
+            title: todo.title,
+            overdue: false,
+          });
           memberEmails++;
         } else if (dueDay < todayDay && !todo.overdueSentAt) {
           const { subject, html } = buildTodoOverdue({
@@ -157,6 +166,13 @@ export async function runCreatorTodoReminders(
           await prisma.creatorTodo.update({
             where: { id: todo.id },
             data: { overdueSentAt: now, dueReminderSentAt: todo.dueReminderSentAt ?? now },
+          });
+          await notifyTodoReminder({
+            userId: todo.creatorId,
+            todoId: todo.id,
+            dueDay,
+            title: todo.title,
+            overdue: true,
           });
           memberEmails++;
         }

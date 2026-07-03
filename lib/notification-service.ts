@@ -264,6 +264,111 @@ export async function notifyWarmupReminder(
   });
 }
 
+// ─── Roadmap / to-do reminder inbox rows ──────────────────────────────────
+// The daily community sweeps (worker/roadmap-reminder-emails.ts +
+// worker/creator-todo-reminders.ts) ALREADY send the member email directly via
+// the outbox. These helpers add the matching in-app inbox row ONLY (skipEmail)
+// so the two channels stay unified. Both carry a dedupeKey so a sweep re-run (or
+// a crash between the email enqueue and the client stamp) never double-writes
+// the row. Overdue/due are distinct keys; the to-do key carries dueDay so moving
+// a deadline (which re-fires the email) also re-fires a fresh inbox row.
+
+const DAY_MS = 86_400_000;
+
+export async function notifyRoadmapStepReminder(params: {
+  userId: string;
+  stepId: string;
+  stepTitle: string;
+  overdue: boolean;
+}): Promise<NotificationResult> {
+  const { userId, stepId, stepTitle, overdue } = params;
+  return createNotification({
+    userId,
+    type: overdue ? "ROADMAP_STEP_OVERDUE" : "ROADMAP_STEP_DUE",
+    title: overdue ? "Roadmap step overdue" : "Roadmap step due today",
+    body: overdue
+      ? `"${stepTitle}" is past due — open your roadmap to complete it.`
+      : `"${stepTitle}" is due today — open your roadmap to complete it.`,
+    linkUrl: "/community/roadmap",
+    skipEmail: true,
+    dedupeKey: `roadmap-${overdue ? "overdue" : "due"}:${stepId}:${userId}`,
+  });
+}
+
+export async function notifyTodoReminder(params: {
+  userId: string;
+  todoId: string;
+  dueDay: number;
+  title: string;
+  overdue: boolean;
+}): Promise<NotificationResult> {
+  const { userId, todoId, dueDay, title, overdue } = params;
+  return createNotification({
+    userId,
+    type: overdue ? "TODO_OVERDUE" : "TODO_DUE",
+    title: overdue ? "To-do overdue" : "To-do due today",
+    body: overdue
+      ? `Your to-do "${title}" is past due — open your dashboard to complete it.`
+      : `Your to-do "${title}" is due today — open your dashboard to complete it.`,
+    linkUrl: "/community/dashboard",
+    skipEmail: true,
+    dedupeKey: `todo-${overdue ? "overdue" : "due"}:${todoId}:${dueDay}`,
+  });
+}
+
+// ─── Campaign-change alerts (a brand/admin edited a campaign the creator is in) ─
+// Fired at the existing brand/admin mutation points that propagate to a creator's
+// campaign replica. MONEY-SAFETY: each recipient is the OWNER of a replica and the
+// body carries NO cross-creator earnings/views — only the campaign name. The email
+// side-channel is gated per-recipient on emailOnCampaignUpdates; the in-app row is
+// always written. dedupeKey bounds spam: pay changes collapse to one alert per
+// campaign/creator/day; retirement is once-ever per campaign/creator.
+
+export interface CampaignChangeRecipient {
+  userId: string;
+  emailOnCampaignUpdates: boolean;
+}
+
+export async function notifyCampaignPayUpdated(params: {
+  recipients: ReadonlyArray<CampaignChangeRecipient>;
+  campaignId: string;
+  campaignName: string;
+  now?: Date;
+}): Promise<void> {
+  const day = Math.floor((params.now ?? new Date()).getTime() / DAY_MS);
+  for (const r of params.recipients) {
+    // createNotification is non-throwing (best-effort) — a bad row must not
+    // abort the fan-out to the remaining creators.
+    await createNotification({
+      userId: r.userId,
+      type: "CAMPAIGN_PAY_UPDATED",
+      title: "Campaign pay terms updated",
+      body: `The pay terms for "${params.campaignName}" were updated. Open the campaign to review your earnings terms.`,
+      linkUrl: "/campaigns",
+      skipEmail: !r.emailOnCampaignUpdates,
+      dedupeKey: `campaign-pay:${params.campaignId}:${r.userId}:${day}`,
+    });
+  }
+}
+
+export async function notifyCampaignRetired(params: {
+  recipients: ReadonlyArray<CampaignChangeRecipient>;
+  campaignId: string;
+  campaignName: string;
+}): Promise<void> {
+  for (const r of params.recipients) {
+    await createNotification({
+      userId: r.userId,
+      type: "CAMPAIGN_RETIRED",
+      title: "Campaign retired",
+      body: `"${params.campaignName}" has been retired. Your existing posts, views and earnings stay intact, but it's no longer accepting new posts.`,
+      linkUrl: "/campaigns",
+      skipEmail: !r.emailOnCampaignUpdates,
+      dedupeKey: `campaign-retired:${params.campaignId}:${r.userId}`,
+    });
+  }
+}
+
 /**
  * Enqueue a notification email onto the OUTBOX (worker/email-outbox.ts drains
  * every 60s — fine for notification latency). Throws only on an enqueue (DB)

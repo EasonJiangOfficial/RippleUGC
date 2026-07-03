@@ -38,6 +38,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import { enqueueEmail } from "@/lib/email/outbox";
+import { notifyRoadmapStepReminder } from "@/lib/notification-service";
 import { dueDateFor, stepAbsDueOffset } from "@/lib/community/roadmap";
 import { resolveRoadmapManagers, type RoadmapManager } from "@/lib/community/roadmap-managers";
 import {
@@ -190,6 +191,13 @@ export async function runRoadmapReminderEmails(
               html,
             });
             await stamp(step.id, member.creatorId, { dueReminderSentAt: now });
+            // Matching in-app inbox row (email already sent above → skipEmail).
+            await notifyRoadmapStepReminder({
+              userId: member.creatorId,
+              stepId: step.id,
+              stepTitle: step.title,
+              overdue: false,
+            });
             memberEmails++;
           } else if (dueDay < todayDay && !prog?.overdueSentAt) {
             const { subject, html } = buildMemberOverdue({
@@ -207,6 +215,12 @@ export async function runRoadmapReminderEmails(
             await stamp(step.id, member.creatorId, {
               overdueSentAt: now,
               dueReminderSentAt: prog?.dueReminderSentAt ?? now,
+            });
+            await notifyRoadmapStepReminder({
+              userId: member.creatorId,
+              stepId: step.id,
+              stepTitle: step.title,
+              overdue: true,
             });
             memberEmails++;
           }
