@@ -15,6 +15,7 @@
  */
 import { enqueueEmail } from "@/lib/email/outbox";
 import { adminRecipients } from "@/lib/admin-recipients";
+import { appUrl } from "@/lib/email/app-url";
 import type { CapacityFinding, FindingsSummary } from "@/lib/capacity/evaluate";
 
 const ACCENT = "#2563eb";
@@ -22,7 +23,12 @@ const CRIT_COLOR = "#dc2626";
 const WARN_COLOR = "#d97706";
 const UNKNOWN_COLOR = "#6b7280";
 
-const APP_URL = process.env.NEXT_PUBLIC_APP_URL ?? "https://rippleugc.com";
+// Absolute base URL for every email link. MUST be `appUrl()` (not a raw
+// `process.env.NEXT_PUBLIC_APP_URL ?? …`): these emails are sent by the Railway
+// WORKER, whose replicas often lack NEXT_PUBLIC_APP_URL — `appUrl()` falls
+// through to NEXTAUTH_URL then a hardcoded canonical host so a link is never
+// relative (a relative href becomes an unopenable `x-webdoc://` in Apple Mail).
+const APP_URL = appUrl();
 
 function escapeHtml(value: string): string {
   return value
@@ -342,6 +348,189 @@ export async function sendCapacityWarning(
   for (const to of recipients) {
     const res = await enqueueEmail({
       messageKey: `capacity:${dayKey}:${to}`,
+      to,
+      subject,
+      html,
+    });
+    out.push({ to, deduped: res.deduped });
+  }
+  return out;
+}
+
+// ─── Phase D: anomaly alert (LOUDER than the routine digest) ─────────────────
+//
+// A dedicated, phone-notification-friendly email for the Phase C anomaly signals
+// (INFLUX / SPIKE / OUTAGE). Scannable subject, a <10s-triage flat table, a
+// UNICODE sparkline (no image → survives image-blocking), and one prominent CTA
+// deep-linking into the pre-filtered System Health tab. Separate from — and
+// louder than — `buildDigestEmail`; the routine digest still runs alongside it.
+
+/** The three anomaly signals this email renders (Phase C ALERT_CODES). */
+export type AnomalyKind = "ANOMALY_INFLUX" | "ANOMALY_SPIKE" | "ANOMALY_OUTAGE";
+
+/**
+ * Display payload for one fired anomaly. Deliberately decoupled from Prisma +
+ * the detector's `Anomaly` type so the email is trivially unit-testable. Carries
+ * ONLY source/code/count telemetry — never creator earnings or PII.
+ */
+export interface AnomalyEmailInput {
+  code: AnomalyKind;
+  severity: string; // ERROR | CRITICAL
+  /** Human area label — a source name, or "all sources" for a global influx. */
+  area: string;
+  /** `?source=` deep-link filter. `null` for a global influx (no single source). */
+  sourceParam: string | null;
+  /** Occurrences in the last COMPLETED hour. */
+  current: number;
+  /** ~normal expected count (per-source baseline / 24h global mean). */
+  baseline: number;
+  /** Pre-rounded `current / baseline`. `null` when baseline is 0 / N/A. */
+  multiplier: number | null;
+  /** Dominant error code in the window, if known. */
+  topCode: string | null;
+  /** Distinct sources contributing (INFLUX only). */
+  areaCount?: number;
+  /** When the incident window started (relative label computed vs `now`). */
+  startedAt: Date;
+  /** Last-6-hours occurrence counts, oldest→newest, for the sparkline. */
+  spark: ReadonlyArray<number>;
+}
+
+/** Unicode block ticks — low→high. Rendered instead of an image so the
+ *  sparkline survives Gmail/Apple-Mail image blocking. */
+const SPARK_TICKS = ["▁", "▂", "▃", "▅", "▇"] as const;
+
+function sparkline(counts: ReadonlyArray<number>): string {
+  if (counts.length === 0) return "";
+  const max = Math.max(...counts.map((c) => (Number.isFinite(c) ? c : 0)), 0);
+  if (max <= 0) return SPARK_TICKS[0].repeat(counts.length);
+  return counts
+    .map((c) => {
+      const v = Number.isFinite(c) && c > 0 ? c : 0;
+      const idx = Math.min(
+        SPARK_TICKS.length - 1,
+        Math.round((v / max) * (SPARK_TICKS.length - 1)),
+      );
+      return SPARK_TICKS[idx];
+    })
+    .join("");
+}
+
+/** Coarse relative label ("just now" / "12m ago" / "3h ago" / "2d ago"). */
+function relativeFromNow(then: Date, now: Date): string {
+  const ms = now.getTime() - then.getTime();
+  if (!Number.isFinite(ms) || ms < 60_000) return "just now";
+  const mins = Math.round(ms / 60_000);
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.round(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  return `${Math.round(hrs / 24)}d ago`;
+}
+
+function anomalySubject(input: AnomalyEmailInput): string {
+  if (input.code === "ANOMALY_INFLUX") {
+    const areas = input.areaCount ?? 1;
+    const areaLabel = `${areas} area${areas === 1 ? "" : "s"}`;
+    const nLabel =
+      input.multiplier === null ? "sharp rise vs" : `${input.multiplier}x`;
+    return `[RippleUGC] ⚠ Error influx — ${nLabel} normal (${areaLabel})`;
+  }
+  if (input.code === "ANOMALY_SPIKE") {
+    return input.multiplier === null
+      ? `[RippleUGC] ⚠ Spike: ${input.area} — new error surge`
+      : `[RippleUGC] ⚠ Spike: ${input.area} ${input.multiplier}x baseline`;
+  }
+  return `[RippleUGC] 🔴 OUTAGE: ${input.area} — sustained CRITICAL`;
+}
+
+function anomalyHeadline(input: AnomalyEmailInput): string {
+  if (input.code === "ANOMALY_INFLUX") return "Error influx across the platform";
+  if (input.code === "ANOMALY_SPIKE") return `Error spike in ${input.area}`;
+  return `Outage — ${input.area} is hard-down`;
+}
+
+/** One-line "what this usually means" triage hint. */
+function anomalyHint(code: AnomalyKind): string {
+  if (code === "ANOMALY_INFLUX")
+    return "A broad influx across areas often means a bad deploy just went out.";
+  if (code === "ANOMALY_OUTAGE")
+    return "A sustained outage is usually a provider/token failure or a subsystem being down.";
+  return "A spike in one area usually means a new bug, a bad input batch, or a flaky dependency.";
+}
+
+function anomalyRow(label: string, value: string, valueColor?: string): string {
+  return `
+    <tr style="border-top:1px solid #f4f4f5;">
+      <td style="padding:8px 8px;color:#a1a1aa;font-size:12px;text-transform:uppercase;letter-spacing:0.04em;width:120px;vertical-align:top;">${escapeHtml(label)}</td>
+      <td style="padding:8px 8px;font-size:14px;color:${valueColor ?? "#3f3f46"};font-weight:600;">${value}</td>
+    </tr>`;
+}
+
+/**
+ * Build the anomaly email HTML + subject. Pure — exported so tests assert the
+ * subject + CTA deep-link without the DB/outbox. `now` is injectable for
+ * deterministic relative-time tests.
+ */
+export function buildAnomalyEmail(
+  input: AnomalyEmailInput,
+  now: Date = new Date(),
+): { subject: string; html: string } {
+  const subject = anomalySubject(input);
+  const color = severityColor(input.severity);
+  const spark = sparkline(input.spark);
+
+  const nx = input.multiplier === null ? "—" : `${input.multiplier}x`;
+  const howBad =
+    input.code === "ANOMALY_OUTAGE"
+      ? `sustained CRITICAL · ${input.current} in last hr`
+      : `${nx} baseline · ${input.current} in last hr vs ~${Math.round(input.baseline)} normal`;
+
+  // Deep link into the pre-filtered System Health tab. severity mirrors the
+  // anomaly's own severity so the filtered view actually surfaces the incident.
+  const params = new URLSearchParams({ tab: "system-health" });
+  if (input.sourceParam) params.set("source", input.sourceParam);
+  params.set("severity", input.severity === "CRITICAL" ? "CRITICAL" : "ERROR");
+  const href = `${appUrl()}/admin?${params.toString()}`;
+
+  const html = shell(`
+    <div style="display:inline-block;padding:4px 12px;border-radius:8px;background:${color};color:#fff;font-size:12px;font-weight:700;letter-spacing:0.05em;">${escapeHtml(input.severity)} · ANOMALY</div>
+    <h1 style="font-size:21px;margin:12px 0 2px;color:${color};">${escapeHtml(anomalyHeadline(input))}</h1>
+    <p style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:24px;line-height:1;letter-spacing:4px;margin:10px 0 16px;color:${color};" aria-label="last 6 hours">${spark}<span style="font-size:11px;letter-spacing:0;color:#a1a1aa;font-family:Inter,Arial,sans-serif;margin-left:10px;">last 6h</span></p>
+    <table style="width:100%;border-collapse:collapse;">
+      <tbody>
+        ${anomalyRow("Area", escapeHtml(input.area))}
+        ${anomalyRow("How bad", escapeHtml(howBad), color)}
+        ${anomalyRow("Top code", escapeHtml(input.topCode ?? "—"))}
+        ${anomalyRow("Started", escapeHtml(relativeFromNow(input.startedAt, now)))}
+      </tbody>
+    </table>
+    <p style="color:#71717a;font-size:13px;margin:16px 0 0;line-height:1.6;">${escapeHtml(anomalyHint(input.code))}</p>
+    <div style="text-align:center;margin:24px 0 4px;">
+      <a href="${escapeHtml(href)}" style="display:inline-block;background:${color};color:#fff;padding:13px 26px;border-radius:10px;text-decoration:none;font-weight:700;font-size:15px;">Open System Health →</a>
+    </div>
+  `);
+  return { subject, html };
+}
+
+/**
+ * Enqueue the LOUD anomaly email, one per admin recipient, deduped on
+ * `anomaly:<code>:<entityId>:<windowKey>:<recipient>`. A given anomaly window
+ * therefore emails EXACTLY once per recipient even if two replicas race or the
+ * ~10-min cron re-ticks within the same hour. The DRIVER additionally gates the
+ * call on a newly-opened incident (first-seen / reopened SystemAlert), so an
+ * ongoing anomaly that persists across hours is NOT re-emailed each hour.
+ */
+export async function sendAnomalyAlert(
+  input: AnomalyEmailInput,
+  windowKey: string,
+): Promise<Array<{ to: string; deduped: boolean }>> {
+  const { subject, html } = buildAnomalyEmail(input);
+  const recipients = await adminRecipients();
+  const entityId = input.sourceParam ?? input.area;
+  const out: Array<{ to: string; deduped: boolean }> = [];
+  for (const to of recipients) {
+    const res = await enqueueEmail({
+      messageKey: `anomaly:${input.code}:${entityId}:${windowKey}:${to}`,
       to,
       subject,
       html,
