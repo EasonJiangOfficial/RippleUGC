@@ -685,7 +685,14 @@ export default function CampaignDetailPage() {
       // non-PFM (YOUTUBE_DIRECT reviewer flow) the endpoint just no-ops.
       // 6 attempts × 3s = ~18s ceiling — enough for PFM to surface a
       // YouTube channel via its hosted OAuth.
-      const maxAttempts = 6;
+      // Facebook Page ingestion in PFM lags IG/TikTok (Page-token exchange +
+      // Page metadata), so a genuinely-successful Page can be absent from PFM's
+      // list at ~15s and land via the webhook a few seconds later. Give FB a
+      // longer window and only declare "no account" at the very end, so a
+      // slightly-late-but-successful Page connect resolves to success instead
+      // of a bogus "Couldn't link a Facebook Page" (owner 2026-07-02).
+      const maxAttempts = P === "FACEBOOK" ? 10 : 6;
+      const earlyBreakAt = P === "FACEBOOK" ? maxAttempts - 1 : 4;
       let found = false;
       // PFM's answer to "did the platform you clicked actually come back?".
       // false ⇒ a wrong-platform connect (e.g. clicked TikTok but a Google/
@@ -717,7 +724,8 @@ export default function CampaignDetailPage() {
         // surfaced a false "no <platform> account linked" error while the webhook
         // was still in flight. Hold out almost the full window (i>=4, ~15s) so a
         // slightly-late account resolves to success instead of a bogus error.
-        if (!found && requestedPlatformPresent === false && i >= 4) break;
+        if (!found && requestedPlatformPresent === false && i >= earlyBreakAt)
+          break;
         if (!found) await new Promise((r) => setTimeout(r, 3000));
       }
       setConnectingPlatform(null);
@@ -733,12 +741,15 @@ export default function CampaignDetailPage() {
             // Facebook only links a PAGE you admin — personal-profile posting
             // was removed from the Graph API in 2018. The generic "wrong
             // browser account" tip alone sends people in circles, so lead with
-            // the Page requirement (the #1 real cause). The toast auto-dismisses
-            // in 4s, so keep it tight — the persistent empty-state card below
-            // carries the full step-by-step (Page admin → tick Page → allow all).
-            toast.error(
-              "Couldn't link a Facebook Page. Facebook only posts through a Page you admin — sign in as the Page admin, then tick the Page and allow every permission on Meta's screen.",
-            );
+            // the Page requirement (the #1 real cause). Skip the hard error when
+            // a Page is already linked to this campaign (a re-connect that
+            // raced) — that reads as a scary failure on a working setup. The
+            // persistent empty-state card below carries the full step-by-step.
+            if (facebookAccounts.length === 0) {
+              toast.error(
+                "Couldn't link a Facebook Page. Facebook only posts through a Page you admin — open Connect in a private/incognito window, sign in as the Page admin, tick the Page, and turn ON every permission on Meta's screen.",
+              );
+            }
           } else {
             const label = resolvePlatformLabel(P);
             toast.error(

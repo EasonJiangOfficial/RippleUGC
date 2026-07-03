@@ -130,6 +130,22 @@ export async function reconcilePfmAccounts(args: {
     pfmAccounts.some(
       (sa) => PLATFORM_SLUG_TO_ENUM[sa.platform] === connectedPlatform,
     );
+
+  // DIAGNOSTIC (owner 2026-07-02, "Couldn't link a Facebook Page"): FB connect
+  // runs through PFM's shared Meta app, so when a typed FACEBOOK connect yields
+  // no facebook account we have no idea WHY. Log exactly what PFM returned so we
+  // can tell an empty /me/accounts (no Page admin / dev-mode app → needs PFM
+  // White Label) from a wrong-browser-account connect from a slow-ingest race.
+  // Cheap; only fires on the failure branch. Read via Vercel runtime logs.
+  if (connectedPlatform === "FACEBOOK" && !requestedPlatformPresent) {
+    console.warn(
+      "[pfm-reconcile] FACEBOOK connect returned no facebook account — " +
+        `pfmCount=${pfmAccounts.length} ` +
+        `platforms=${JSON.stringify(pfmAccounts.map((sa) => sa.platform))} ` +
+        `statuses=${JSON.stringify(pfmAccounts.map((sa) => sa.status))} ` +
+        `user=${userId}`,
+    );
+  }
   const created: ReconciledRow[] = [];
   const updated: ReconciledRow[] = [];
   // Accounts whose feed must be synced after the response — collected so the
