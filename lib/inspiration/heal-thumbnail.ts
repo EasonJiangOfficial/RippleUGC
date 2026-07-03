@@ -146,6 +146,75 @@ async function recoverThumbnailViaOEmbed(
   return null;
 }
 
+/**
+ * Extract the YouTube video id from a watch / youtu.be / shorts / embed URL.
+ * Returns null when the URL isn't a recognisable YouTube video URL. YouTube
+ * thumbnails on `i.ytimg.com` are DETERMINISTIC and never expire, so once we
+ * have the id we can reconstruct a fresh thumbnail with zero API calls — the
+ * same strategy the PlatformPost heal core uses.
+ */
+function extractYouTubeVideoId(url: string): string | null {
+  try {
+    const u = new URL(url);
+    const host = u.hostname.toLowerCase().replace(/^www\./, "");
+    if (host === "youtu.be") {
+      const id = u.pathname.split("/").filter(Boolean)[0];
+      return id || null;
+    }
+    if (host === "youtube.com" || host === "m.youtube.com") {
+      const v = u.searchParams.get("v");
+      if (v) return v;
+      // /shorts/<id>, /embed/<id>, /v/<id>
+      const parts = u.pathname.split("/").filter(Boolean);
+      if (
+        parts.length >= 2 &&
+        (parts[0] === "shorts" || parts[0] === "embed" || parts[0] === "v")
+      ) {
+        return parts[1] || null;
+      }
+    }
+  } catch {
+    /* unparseable — no id */
+  }
+  return null;
+}
+
+/**
+ * Recover a YouTube thumbnail deterministically from the post URL: no API, no
+ * oEmbed, no expiry. Fetches `i.ytimg.com/vi/<id>/hqdefault.jpg`, mirrors it
+ * durably, and repoints the row. Returns the image response or null so the
+ * caller falls through to the transparent pixel. Never throws.
+ */
+async function recoverYouTubeThumbnail(
+  postUrl: string,
+  id: string,
+  source: ThumbnailSource,
+): Promise<NextResponse | null> {
+  const videoId = extractYouTubeVideoId(postUrl);
+  if (!videoId) return null;
+  const freshUrl = `https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/hqdefault.jpg`;
+  try {
+    await updateRowThumbnail(id, source, freshUrl);
+    const imgRes = await axios.get(freshUrl, {
+      responseType: "arraybuffer",
+      timeout: 8_000,
+    });
+    if (imgRes.status === 200 && imgRes.data) {
+      const ct = imgRes.headers["content-type"] ?? "image/jpeg";
+      await persistDurable(id, source, imgRes.data, ct);
+      return new NextResponse(imgRes.data, {
+        headers: {
+          "Content-Type": ct,
+          "Cache-Control": `public, max-age=${CACHE_SECONDS}, stale-while-revalidate=86400`,
+        },
+      });
+    }
+  } catch {
+    // i.ytimg fetch failed — caller falls through.
+  }
+  return null;
+}
+
 /** A transparent 1×1 GIF — the terminal placeholder so feeds never show the
  *  browser's broken-image glyph (detected client-side via
  *  `loadedTerminalThumbPixel`). */
@@ -205,9 +274,14 @@ export async function serveHealingThumbnail(
     }
   }
 
-  // 2. Recover a fresh thumbnail via the platform's public oEmbed endpoint (the
-  //    only way to refresh a CDN URL that already expired). YouTube thumbnails
-  //    are deterministic (i.ytimg.com) and don't expire, so they skip this.
+  // 2. Recover a fresh thumbnail per platform (the only way to refresh a CDN
+  //    URL that already expired):
+  //      - Instagram → free IG oEmbed via the app token.
+  //      - TikTok    → free TikTok oEmbed.
+  //      - YouTube   → DETERMINISTIC i.ytimg.com reconstruction (no API). A
+  //        YouTube stored URL rarely expires, but a legacy/odd row can point at
+  //        a dead variant — before this branch it fell straight to the blank
+  //        pixel; now it self-repairs like the PlatformPost heal core.
   if (row.postUrl) {
     if (row.platform === "INSTAGRAM") {
       const recovered = await recoverThumbnailViaOEmbed(
@@ -227,6 +301,9 @@ export async function serveHealingThumbnail(
         id,
         source,
       );
+      if (recovered) return recovered;
+    } else if (row.platform === "YOUTUBE") {
+      const recovered = await recoverYouTubeThumbnail(row.postUrl, id, source);
       if (recovered) return recovered;
     }
   }
