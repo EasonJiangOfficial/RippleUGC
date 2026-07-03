@@ -22,6 +22,7 @@ import {
   Calendar,
   ChevronDown,
   ChevronUp,
+  Camera,
   Download,
   Lock,
   Plus,
@@ -122,6 +123,16 @@ interface PayCycleData {
   closedAt: string | null;
   campaign: { name: string; color: string };
   entries: unknown[];
+  /**
+   * Most-recent "Snapshot views now" freeze — proof of the views counted at
+   * pay time. null until the brand presses the button on this cycle.
+   */
+  latestViewSnapshot: {
+    id: string;
+    capturedAt: string;
+    totalViews: number;
+    totalOwed: number;
+  } | null;
 }
 
 interface CampaignOption {
@@ -207,9 +218,28 @@ function fmtMoneyShort(n: number): string {
   return n.toLocaleString("en-US", { style: "currency", currency: "USD" });
 }
 
+/**
+ * Format a pay-cycle boundary WITHOUT timezone drift.
+ *
+ * periodStart / periodEnd are stored as UTC midnights — auto cycles via
+ * `Date.UTC(...)` (lib/pay-cycle-dates.ts) and custom cycles via
+ * `new Date("yyyy-MM-dd")` (also UTC midnight). date-fns `format` renders in
+ * the browser's LOCAL timezone, so a viewer west of UTC (e.g. US Eastern) saw
+ * the 10th's UTC-midnight land on the 9th — which is exactly why the Axle
+ * cycles read "Jun 29 to Jul 9" instead of the configured "Jun 30 to Jul 10"
+ * paydays. Re-anchor the UTC calendar Y/M/D onto local midnight before
+ * formatting so the intended DAYS_OF_MONTH anchor (10th/20th/30th) shows
+ * exactly, regardless of the viewer's timezone.
+ */
+function formatUtcCalendarDate(iso: string, fmtStr: string): string {
+  const d = new Date(iso);
+  const local = new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  return format(local, fmtStr);
+}
+
 function formatCycleRange(cycle: Pick<PayCycleData, "periodStart" | "periodEnd">): string {
-  return `${format(new Date(cycle.periodStart), "MMM d")} to ${format(
-    new Date(cycle.periodEnd),
+  return `${formatUtcCalendarDate(cycle.periodStart, "MMM d")} to ${formatUtcCalendarDate(
+    cycle.periodEnd,
     "MMM d, yyyy",
   )}`;
 }
@@ -731,6 +761,30 @@ export default function BrandCreatorPaymentsPage() {
 
   const handleExport = (payCycleId: string) => {
     window.open(`/api/brand/export?type=pay-cycle&id=${payCycleId}`, "_blank");
+  };
+
+  // "Snapshot views now" — freeze the counted views for this cycle with a
+  // timestamp so a creator's later view gains can't dispute what was paid.
+  const [snapshottingId, setSnapshottingId] = useState<string | null>(null);
+  const handleSnapshotViews = async (payCycleId: string) => {
+    setSnapshottingId(payCycleId);
+    try {
+      const res = await fetch(
+        `/api/brand/pay-cycles/${payCycleId}/snapshot`,
+        { method: "POST" },
+      );
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        toast.error(data.error ?? "Failed to snapshot views");
+        return;
+      }
+      toast.success("Views snapshotted — timestamped for your records");
+      fetchPayCycles();
+    } catch {
+      toast.error("Failed to snapshot views");
+    } finally {
+      setSnapshottingId(null);
+    }
   };
 
   // ── Loading state (both tabs loading on first mount) ────────────────────
@@ -1536,26 +1590,58 @@ export default function BrandCreatorPaymentsPage() {
                       >
                         <PaymentsCreatorRoster cycle={cycle} />
 
-                        <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-themed">
-                          {cycle.status === "OPEN" && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-t border-themed">
+                          {/* Proof-of-count: when the brand last froze the views
+                              for this cycle. Left side = the audit line; right =
+                              actions. capturedAt is a real instant → local time. */}
+                          <p className="text-[11px] text-themed-dim">
+                            {cycle.latestViewSnapshot ? (
+                              <>
+                                Views counted{" "}
+                                <span className="font-medium text-themed-muted">
+                                  {format(
+                                    new Date(cycle.latestViewSnapshot.capturedAt),
+                                    "MMM d, yyyy 'at' h:mm a",
+                                  )}
+                                </span>{" "}
+                                · {cycle.latestViewSnapshot.totalViews.toLocaleString()} views ·{" "}
+                                {fmtMoneyShort(cycle.latestViewSnapshot.totalOwed)}
+                              </>
+                            ) : (
+                              "Views not yet counted for this cycle"
+                            )}
+                          </p>
+                          <div className="flex items-center gap-2">
                             <Button
                               size="sm"
-                              variant="secondary"
-                              onClick={() => setConfirmCloseCycle(cycle)}
-                              isLoading={closingId === cycle.id}
+                              variant="ghost"
+                              onClick={() => handleSnapshotViews(cycle.id)}
+                              isLoading={snapshottingId === cycle.id}
+                              title="Freeze the views counted right now, with a timestamp, as proof of what was paid"
                             >
-                              <Lock className="w-3.5 h-3.5 mr-1.5" />
-                              Close Pay Cycle &amp; Pay
+                              <Camera className="w-3.5 h-3.5 mr-1.5" />
+                              Snapshot views now
                             </Button>
-                          )}
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => handleExport(cycle.id)}
-                          >
-                            <Download className="w-3.5 h-3.5 mr-1.5" />
-                            Export CSV
-                          </Button>
+                            {cycle.status === "OPEN" && (
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                onClick={() => setConfirmCloseCycle(cycle)}
+                                isLoading={closingId === cycle.id}
+                              >
+                                <Lock className="w-3.5 h-3.5 mr-1.5" />
+                                Close Pay Cycle &amp; Pay
+                              </Button>
+                            )}
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => handleExport(cycle.id)}
+                            >
+                              <Download className="w-3.5 h-3.5 mr-1.5" />
+                              Export CSV
+                            </Button>
+                          </div>
                         </div>
                       </motion.div>
                     )}
