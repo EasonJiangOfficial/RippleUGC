@@ -20,6 +20,7 @@ import {
   Loader2,
   Youtube,
   Video,
+  Info,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -810,6 +811,14 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                   {/* ─── Step 1: Folder Input ─────────────────────────────────── */}
                   <div className="space-y-3">
                     <label className="text-sm font-medium text-themed">Google Drive Folder Link</label>
+                    <p className="flex items-start gap-1.5 text-xs text-themed-dim leading-relaxed">
+                      <Info className="w-3.5 h-3.5 mt-0.5 flex-shrink-0 text-blue-400" />
+                      <span>
+                        Tip: name each Drive file after its caption. You can set
+                        each video&apos;s caption below, and in Drive Auto-Post
+                        the file name becomes the caption automatically.
+                      </span>
+                    </p>
                     <div className="flex gap-3">
                       <div className="flex-1">
                         <Input
