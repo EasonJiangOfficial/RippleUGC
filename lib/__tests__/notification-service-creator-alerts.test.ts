@@ -72,7 +72,7 @@ beforeEach(() => {
 });
 
 describe("notifyRoadmapStepReminder — inbox-only + scoped Discord", () => {
-  it("writes skipEmail inbox row with dedupeKey scoped to step+user", async () => {
+  it("writes inbox row with dedupeKey scoped to step+user; no email side-channel", async () => {
     await notifyRoadmapStepReminder({
       userId: "u1",
       stepId: "step-9",
@@ -84,6 +84,7 @@ describe("notifyRoadmapStepReminder — inbox-only + scoped Discord", () => {
     const data = lastCreateData();
     expect(data.type).toBe("ROADMAP_STEP_DUE");
     expect(enqueueMock).not.toHaveBeenCalled();
+    expect(userMock).not.toHaveBeenCalled();
     expect(data.dedupeKey).toBe("roadmap-due:step-9:u1");
     expect(data.body).toContain("Post 3 videos");
     expect(data.body).not.toMatch(MONEY_LEAK);
@@ -120,6 +121,7 @@ describe("notifyTodoReminder — dueDay in dedupeKey", () => {
     expect(lastCreateData().body).toContain("Reply to brand");
     expect(lastCreateData().body).not.toMatch(MONEY_LEAK);
     expect(enqueueMock).not.toHaveBeenCalled();
+    expect(userMock).not.toHaveBeenCalled();
   });
 
   it("overdue key is distinct and still money-free", async () => {
@@ -140,6 +142,10 @@ describe("notifyCampaignPayUpdated — fan-out + email pref + money-safety", () 
   const dayBucket = Math.floor(fixedNow.getTime() / 86_400_000);
 
   it("always writes in-app rows; emails only when emailOnCampaignUpdates=true", async () => {
+    createMock
+      .mockResolvedValueOnce({ id: "notif-a" })
+      .mockResolvedValueOnce({ id: "notif-b" });
+
     await notifyCampaignPayUpdated({
       recipients: [
         { userId: "creator-a", emailOnCampaignUpdates: true },
@@ -152,15 +158,15 @@ describe("notifyCampaignPayUpdated — fan-out + email pref + money-safety", () 
     });
 
     expect(createMock).toHaveBeenCalledTimes(2);
+    expect(createMock.mock.calls[0][0].data.userId).toBe("creator-a");
+    expect(createMock.mock.calls[1][0].data.userId).toBe("creator-b");
 
-    const aCall = createMock.mock.calls[0][0].data;
-    const bCall = createMock.mock.calls[1][0].data;
-
-    expect(aCall.userId).toBe("creator-a");
-    expect(bCall.userId).toBe("creator-b");
-    expect(aCall.skipEmail).toBe(false);
-    expect(bCall.skipEmail).toBe(true);
-
+    // skipEmail=false path looks up the user + enqueues once; skipEmail=true short-circuits.
+    expect(userMock).toHaveBeenCalledOnce();
+    expect(userMock).toHaveBeenCalledWith({
+      where: { id: "creator-a" },
+      select: { email: true },
+    });
     expect(enqueueMock).toHaveBeenCalledOnce();
   });
 
@@ -234,6 +240,10 @@ describe("notifyCampaignPayUpdated — fan-out + email pref + money-safety", () 
 
 describe("notifyCampaignRetired — once-ever dedupe + money-safe copy", () => {
   it("uses a stable dedupeKey and respects emailOnCampaignUpdates", async () => {
+    createMock
+      .mockResolvedValueOnce({ id: "notif-a" })
+      .mockResolvedValueOnce({ id: "notif-b" });
+
     await notifyCampaignRetired({
       recipients: [
         { userId: "creator-a", emailOnCampaignUpdates: true },
@@ -248,7 +258,7 @@ describe("notifyCampaignRetired — once-ever dedupe + money-safe copy", () => {
     expect(createMock.mock.calls[0][0].data.dedupeKey).toBe(
       "campaign-retired:camp-9:creator-a",
     );
-    expect(createMock.mock.calls[1][0].data.skipEmail).toBe(true);
+    expect(userMock).toHaveBeenCalledOnce();
     expect(enqueueMock).toHaveBeenCalledOnce();
   });
 
