@@ -32,6 +32,26 @@ describe("isClientNoise", () => {
       isClientNoise("TypeError", "Cannot read properties of undefined (reading 'id')"),
     ).toBe(false);
   });
+
+  it("flags the un-actionable WebGL context-creation failure (device/GPU noise)", () => {
+    // three.js WebGLRenderer's exact throw when a device can't grant a context —
+    // surfaces as an async rejection from the landing Brain3D; page still works.
+    expect(isClientNoise("Error", "Error creating WebGL context.")).toBe(true);
+  });
+
+  it("matches the WebGL noise case-insensitively and inside a longer message", () => {
+    expect(
+      isClientNoise("Error", "THREE.WebGLRenderer: Error creating WebGL context."),
+    ).toBe(true);
+  });
+
+  it("does NOT over-match a DIFFERENT, actionable WebGL error", () => {
+    // Only the specific "error creating webgl context" string is noise; a real
+    // context-loss bug must still be captured, not silently dropped.
+    expect(isClientNoise("Error", "WebGL context lost while rendering the chart")).toBe(
+      false,
+    );
+  });
 });
 
 describe("isChunkLoadError", () => {
