@@ -68,6 +68,13 @@ export interface MemberLeaderboardRow {
 export interface MemberViewResponse {
   communityName: string;
   /**
+   * The community leader's uploaded logo, resolved to a browser-renderable URL
+   * (signed storage URL or passthrough https). Shown beside the community name
+   * in the creator-facing header. Null when the leader set no logo (or the
+   * value failed to resolve) → the header falls back to name-only.
+   */
+  communityLogo: string | null;
+  /**
    * The community's brand theme (validated colors only — NO logo): the member
    * view re-skins itself with these for the duration of the page while the
    * sidebar keeps the RIPPLE logo, unlike the community-leader login

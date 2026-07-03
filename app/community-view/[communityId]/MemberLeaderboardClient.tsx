@@ -474,9 +474,23 @@ export function MemberLeaderboardClient({
         <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-blue-600 dark:text-blue-400">
           Community analytics
         </p>
-        <h1 className="text-3xl sm:text-4xl font-bold leading-[1.05] tracking-tight text-themed">
-          {data.communityName}
-        </h1>
+        {/* Leader-uploaded logo beside the org name (mirrors BrandSidebar's
+            brandLogo chip). Absent/failed logo → name-only fallback. */}
+        <div className="flex items-center gap-3">
+          {data.communityLogo && (
+            <img
+              src={data.communityLogo}
+              alt={`${data.communityName} logo`}
+              className="h-11 w-11 shrink-0 rounded-xl object-contain shadow-sm ring-1 ring-black/5 dark:ring-white/10"
+              onError={(e) => {
+                (e.currentTarget as HTMLImageElement).style.display = "none";
+              }}
+            />
+          )}
+          <h1 className="text-3xl sm:text-4xl font-bold leading-[1.05] tracking-tight text-themed">
+            {data.communityName}
+          </h1>
+        </div>
         <p className="mt-1.5 text-sm text-themed-muted">
           See how you rank against other creators in this community.
           {data.viewerRank != null && (

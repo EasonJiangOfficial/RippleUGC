@@ -172,6 +172,7 @@ function sampleResponse(
 ): MemberViewResponse {
   return {
     communityName: "The Pod",
+    communityLogo: null,
     theme,
     totalMembers: 3,
     totalVideos: 4,

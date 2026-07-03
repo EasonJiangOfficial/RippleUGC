@@ -40,6 +40,7 @@ import {
 } from "@/lib/community/member-view/aggregate";
 import { buildMemberDashboard } from "@/lib/community/member-view/dashboard";
 import { parseBrandThemeColors } from "@/lib/brand-theme";
+import { resolveDisplayImage } from "@/lib/resolve-image";
 import type { DashboardWindow } from "@/lib/community/dashboard-types";
 import type { MemberViewResponse } from "@/lib/community/member-view/types";
 
@@ -83,6 +84,10 @@ export async function GET(
       brandName: true,
       name: true,
       brandColors: true,
+      // brandLogo: the leader's uploaded logo (storage path or https URL).
+      // Resolved to a renderable URL below and shown beside the community name
+      // in the creator-facing header.
+      brandLogo: true,
     },
   });
 
@@ -113,6 +118,10 @@ export async function GET(
   // Ripple logo). Invalid/absent brandColors → null → members see the default
   // app styling.
   const theme = parseBrandThemeColors(community.brandColors);
+  // Leader's uploaded logo → renderable URL (signed storage URL or passthrough
+  // https). Null-safe: an unset logo or a signing failure yields null and the
+  // header falls back to name-only.
+  const communityLogo = await resolveDisplayImage(community.brandLogo);
   const window: DashboardWindow = windowSchema.parse(
     req.nextUrl.searchParams.get("window") ?? "30d",
   );
@@ -122,6 +131,7 @@ export async function GET(
   if (memberIds.length === 0) {
     const empty: MemberViewResponse = {
       communityName,
+      communityLogo,
       theme,
       totalMembers: 0,
       totalVideos: 0,
@@ -159,6 +169,7 @@ export async function GET(
 
   const response: MemberViewResponse = {
     communityName,
+    communityLogo,
     theme,
     totalMembers: memberIds.length,
     totalVideos,
