@@ -114,7 +114,16 @@ export async function middleware(req: NextRequest) {
   const isDevEnv = process.env.NODE_ENV === "development";
   const csp = [
     "default-src 'self'",
-    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDevEnv ? " 'unsafe-eval'" : ""}`,
+    // 'wasm-unsafe-eval' permits WebAssembly.instantiate() (NOT general eval —
+    // that stays gated behind dev-only 'unsafe-eval'). Required because the
+    // landing route ('/') mounts the react-three-fiber Brain3D
+    // (components/sapient/Brain3D.tsx → drei useGLTF), and drei ALWAYS wires up
+    // three-stdlib's MeshoptDecoder, whose factory eagerly calls
+    // WebAssembly.instantiate() the moment the GLTF loader is created — even
+    // though brain.glb is uncompressed. Without this, prod CSP refused that
+    // compile → recurring "WebAssembly.instantiate() … violates … CSP" /
+    // "Refused to compile … WebAssembly" CLIENT_UNHANDLED_REJECTIONs on '/'.
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' 'wasm-unsafe-eval'${isDevEnv ? " 'unsafe-eval'" : ""}`,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: https:",
     "media-src 'self' https: blob:",

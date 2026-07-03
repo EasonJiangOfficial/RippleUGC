@@ -18,9 +18,16 @@
  *   - *-extension:// : errors thrown by the user's browser extensions.
  *   - "Script error." : cross-origin opaque error with zero actionable detail.
  *   - AbortError / "load failed" / nav-abort: user navigated away mid-request.
+ *   - "error creating webgl context": three.js WebGLRenderer's exact throw when
+ *     the device/browser can't grant a WebGL context (headless, GPU disabled/
+ *     blocklisted, or an extension interfering). Un-actionable device-capability
+ *     noise — surfaces as an async CLIENT_UNHANDLED_REJECTION from the landing
+ *     route's react-three-fiber Brain3D. The page keeps working (the brain just
+ *     doesn't paint), so there is nothing to fix in our code.
  */
 export const CLIENT_NOISE_SUBSTRINGS: readonly string[] = [
   "resizeobserver loop",
+  "error creating webgl context",
   "chrome-extension://",
   "moz-extension://",
   "safari-extension://",
