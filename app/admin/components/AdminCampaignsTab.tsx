@@ -122,6 +122,12 @@ export default function AdminCampaignsTab() {
   // Create form
   const [newBrandId, setNewBrandId] = useState("");
   const [newName, setNewName] = useState("");
+  // Open-join at creation time: a master defaults to isJoinable=false and is
+  // therefore INVISIBLE in the creator "Join a campaign" tab until flagged.
+  // Exposing the toggle here lets an admin publish an open campaign in one step
+  // instead of create → expand → tick "open join" → save (an easy step to miss
+  // that leaves the join tab empty — owner report "no open campaigns show up").
+  const [newIsJoinable, setNewIsJoinable] = useState(false);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
@@ -263,6 +269,7 @@ export default function AdminCampaignsTab() {
         body: JSON.stringify({
           brandId: newBrandId || null,
           name: newName.trim(),
+          isJoinable: newIsJoinable,
         }),
       });
       if (!res.ok) {
@@ -272,13 +279,14 @@ export default function AdminCampaignsTab() {
         );
       }
       setNewName("");
+      setNewIsJoinable(false);
       await load();
     } catch (err) {
       setCreateError(err instanceof Error ? err.message : "Create failed");
     } finally {
       setCreating(false);
     }
-  }, [newBrandId, newName, creating, load]);
+  }, [newBrandId, newName, newIsJoinable, creating, load]);
 
   const handleSave = useCallback(
     async (id: string) => {
@@ -473,6 +481,18 @@ export default function AdminCampaignsTab() {
               className={inputCls()}
             />
           </div>
+          <label
+            className="inline-flex items-center gap-2 pb-1.5 text-sm text-themed-muted cursor-pointer select-none"
+            title="Open join: creators can browse and join this campaign without an invite code. Otherwise the campaign stays code-only and is hidden from the Join a campaign tab."
+          >
+            <input
+              type="checkbox"
+              checked={newIsJoinable}
+              onChange={(e) => setNewIsJoinable(e.target.checked)}
+              className="h-4 w-4 rounded border-themed accent-blue-600"
+            />
+            Open join
+          </label>
           <button
             onClick={() => void handleCreate()}
             disabled={!newName.trim() || creating}
