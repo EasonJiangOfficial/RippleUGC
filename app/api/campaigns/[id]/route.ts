@@ -153,11 +153,37 @@ export async function GET(_req: NextRequest, { params }: Params) {
   // Decimal money column — serialize to a plain number (audit P1-8).
   // Sponsoring brand's logo → renderable URL (signed storage URL or passthrough
   // https). Null-safe: no brand / no logo / signing failure → null, and the
-  // creator-facing header falls back to no logo.
-  const brandLogoUrl = await resolveDisplayImage(campaign.brand?.brandLogo);
+  // creator-facing header falls back to a generated monogram.
+  let brandLogoUrl = await resolveDisplayImage(campaign.brand?.brandLogo);
+  let brandLogoName: string | null =
+    campaign.brand?.brandName ?? campaign.brand?.name ?? null;
+  // COMMUNITY-PROGRAM campaigns are STANDALONE-master replicas: brandId is null
+  // (communities own campaigns as standalone masters, not brand-linked), so
+  // campaign.brand is null and its logo can't resolve above. Fall back to the
+  // master campaign's OWNING ORG — a BRAND-role User (the community) whose
+  // uploaded logo lives on brandLogo. One extra query, only when the primary
+  // logo is missing AND a master link exists. Money-safe: logo + name only.
+  if (!brandLogoUrl && campaign.masterCampaignId) {
+    const master = await prisma.campaign.findUnique({
+      where: { id: campaign.masterCampaignId },
+      select: {
+        name: true,
+        // Prefer the brand relation (brand-linked master); else the master's
+        // owner (the community org that created the program).
+        brand: { select: { brandLogo: true, brandName: true } },
+        user: { select: { brandLogo: true, brandName: true } },
+      },
+    });
+    const ownerLogo = master?.brand?.brandLogo ?? master?.user?.brandLogo ?? null;
+    const ownerName =
+      master?.brand?.brandName ?? master?.user?.brandName ?? master?.name ?? null;
+    brandLogoUrl = await resolveDisplayImage(ownerLogo);
+    if (!brandLogoName) brandLogoName = ownerName;
+  }
   const enrichedCampaign = {
     ...campaign,
     brandLogoUrl,
+    brandLogoName,
     paymentPerVideo: toNumOrNull(campaign.paymentPerVideo),
     cpmRate: toNumOrNull(campaign.cpmRate),
     scheduledPosts: postsWithThumbnails,

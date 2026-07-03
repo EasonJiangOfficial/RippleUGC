@@ -462,6 +462,18 @@ export function MemberLeaderboardClient({
 
   const dashboard = data.dashboard;
 
+  // 1–2 letter initials for the generated monogram shown when the community
+  // org has no uploaded logo, so the header is never logo-less.
+  const communityMonogram =
+    (data.communityName ?? "")
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((w) => w.charAt(0))
+      .join("")
+      .toUpperCase() || "?";
+
   return (
     <div className="space-y-10 animate-in fade-in slide-in-from-bottom-4 duration-500 max-w-6xl mx-auto">
       {/* Community brand theme (colors only — the sidebar keeps the RIPPLE
@@ -477,7 +489,7 @@ export function MemberLeaderboardClient({
         {/* Leader-uploaded logo beside the org name (mirrors BrandSidebar's
             brandLogo chip). Absent/failed logo → name-only fallback. */}
         <div className="flex items-center gap-3">
-          {data.communityLogo && (
+          {data.communityLogo ? (
             <img
               src={data.communityLogo}
               alt={`${data.communityName} logo`}
@@ -486,6 +498,14 @@ export function MemberLeaderboardClient({
                 (e.currentTarget as HTMLImageElement).style.display = "none";
               }}
             />
+          ) : (
+            <div
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--primary)] text-lg font-bold text-white shadow-sm ring-1 ring-black/5 dark:ring-white/10"
+              role="img"
+              aria-label={`${data.communityName} logo`}
+            >
+              {communityMonogram}
+            </div>
           )}
           <h1 className="text-3xl sm:text-4xl font-bold leading-[1.05] tracking-tight text-themed">
             {data.communityName}
