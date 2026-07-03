@@ -440,7 +440,7 @@ async function reconcileOneBrand(
               publicCreatorId: row.publicCreatorId,
             },
           },
-          create: row,
+          create: { ...row, origin: "CAMPAIGN" },
           update: {},
         })
         .catch(() => {
@@ -507,7 +507,7 @@ async function upsertInspirationSource(
       where: {
         campaignId_publicCreatorId: { campaignId, publicCreatorId },
       },
-      create: { campaignId, publicCreatorId, platform, username },
+      create: { campaignId, publicCreatorId, platform, username, origin: "CAMPAIGN" },
       update: {},
     })
     .catch(() => {
