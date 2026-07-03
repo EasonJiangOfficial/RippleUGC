@@ -115,6 +115,9 @@ export interface SiteSettingsData {
   inspirationMaxScrapePerRun: number;
   autoRefreshEnabled: boolean;
   autoRefreshHour: number;
+  // Ops-alert recipients — comma-separated override (task #183). Nullable: the
+  // GET returns null when unset (fall back to ADMIN_ALERT_EMAILS env → admins).
+  opsAlertEmails: string | null;
 }
 
 export interface InspirationStats {
@@ -312,6 +315,35 @@ export function SettingField({
         }}
         className="w-full rounded-lg border border-themed bg-[var(--surface-secondary)] h-10 px-3 text-sm text-themed"
         min={0}
+      />
+    </div>
+  );
+}
+
+// ─── Setting Text Field ──────────────────────────────────────────────────────
+
+// String-valued sibling of SettingField (e.g. the ops-alert recipients list).
+// Same themed input styling so the settings form stays visually consistent.
+export function SettingTextField({
+  label,
+  value,
+  onChange,
+  placeholder,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  placeholder?: string;
+}) {
+  return (
+    <div>
+      <label className="block text-xs text-themed-muted mb-1.5">{label}</label>
+      <input
+        type="text"
+        value={value}
+        placeholder={placeholder}
+        onChange={(e) => onChange(e.target.value)}
+        className="w-full rounded-lg border border-themed bg-[var(--surface-secondary)] h-10 px-3 text-sm text-themed"
       />
     </div>
   );

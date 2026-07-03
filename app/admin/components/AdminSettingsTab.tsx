@@ -11,8 +11,13 @@ import {
   Clock,
   Bot,
   Power,
+  Mail,
 } from "lucide-react";
-import { SettingField, type SiteSettingsData } from "./AdminUI";
+import {
+  SettingField,
+  SettingTextField,
+  type SiteSettingsData,
+} from "./AdminUI";
 import { AdminSectionHeader } from "./AdminSectionHeader";
 import { AdminToggle } from "./AdminPrimitives";
 
@@ -227,6 +232,34 @@ export default function AdminSettingsTab({
                   })
                 }
               />
+            </SettingsGroup>
+
+            <SettingsGroup
+              icon={Mail}
+              iconBg="bg-[var(--surface-secondary)]"
+              iconColor="text-themed-muted"
+              title="Ops-alert recipients"
+              hint="Who receives system-health, capacity & anomaly alerts"
+              className="lg:col-span-2"
+            >
+              <SettingTextField
+                label="Recipient emails (comma-separated)"
+                value={settingsForm.opsAlertEmails ?? ""}
+                onChange={(v) =>
+                  onSetSettingsForm({ ...settingsForm, opsAlertEmails: v })
+                }
+                placeholder="you@yourdomain.com, oncall@yourdomain.com"
+              />
+              <p className="text-xs text-themed-muted">
+                When set, ops-alert emails go{" "}
+                <span className="font-medium text-themed">only</span> to these
+                addresses. Leave empty to fall back to the{" "}
+                <code className="rounded bg-[var(--surface-secondary)] px-1 py-0.5">
+                  ADMIN_ALERT_EMAILS
+                </code>{" "}
+                env var, then all admin users. Applies to both the app and the
+                background worker.
+              </p>
             </SettingsGroup>
 
             <SettingsGroup

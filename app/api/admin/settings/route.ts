@@ -9,6 +9,51 @@ import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
 import { toNum } from "@/lib/money";
 
+/**
+ * Ops-alert recipients (task #183): a comma-separated list of email addresses
+ * that receive ops / system-health alert emails. When non-empty this becomes
+ * the AUTHORITATIVE recipient list (see lib/admin-recipients.ts). Accepts:
+ *   - `undefined` — field omitted, leaves the stored value untouched.
+ *   - `null` / `""` / whitespace-only — clears the override, falling back to
+ *     ADMIN_ALERT_EMAILS env then adminRole=ADMIN users.
+ *   - a comma-separated list — every non-empty entry must pass a STRICT email
+ *     shape check before storage.
+ *
+ * Validation is deliberately strict (charset allow-list, not just "has an @"):
+ * these addresses flow verbatim into provider `to:` fields for emails carrying
+ * sensitive operational detail, so angle brackets, semicolons, control chars
+ * (CR/LF header-injection), and zero-width unicode are all rejected — not
+ * merely tolerated. The value is also CANONICALIZED on write (trim, lowercase,
+ * de-dupe, single ", " separator) so the stored DB state is unambiguous and
+ * read-side parsing can never disagree with what the admin saw.
+ */
+const OPS_RECIPIENT_RE = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*\.[A-Za-z]{2,}$/;
+
+const opsAlertEmailsSchema = z
+  .string()
+  .max(2000)
+  .nullish()
+  .transform((v) => {
+    if (v == null) return v; // null clears / undefined leaves untouched
+    // Canonicalize: split, trim, drop empties, lowercase, de-dupe (stable).
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const raw of v.split(",")) {
+      const entry = raw.trim().toLowerCase();
+      if (!entry || seen.has(entry)) continue;
+      seen.add(entry);
+      out.push(entry);
+    }
+    return out.join(", "); // whitespace-only input canonicalizes to "" (clear)
+  })
+  .refine(
+    (v) => {
+      if (!v) return true; // null / "" clears the override
+      return v.split(", ").every((e) => OPS_RECIPIENT_RE.test(e));
+    },
+    { message: "Each ops-alert recipient must be a valid email address" },
+  );
+
 const patchSchema = z.object({
   prePostScrollMin: z.number().int().min(1).max(60).optional(),
   postPostScrollMin: z.number().int().min(1).max(60).optional(),
@@ -27,6 +72,8 @@ const patchSchema = z.object({
   // Brand billing settings
   brandSeatPriceUsd: z.number().min(0).optional(),
   brandCalendlyUrl: z.string().url().max(2048).nullish(),
+  // Ops-alert recipients (admin-managed override; see schema above)
+  opsAlertEmails: opsAlertEmailsSchema,
 });
 
 // ─── GET ─────────────────────────────────────────────────────────────────────
