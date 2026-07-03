@@ -139,6 +139,14 @@ interface Campaign {
    * campaign in the creator-facing header. Null when no brand/logo.
    */
   brandLogoUrl?: string | null;
+  /**
+   * Owning org's display name (sponsoring brand, or — for community programs —
+   * the community that owns the master). Used for the logo alt text and the
+   * generated-monogram fallback. Null when unknown.
+   */
+  brandLogoName?: string | null;
+  /** Set on replica rows (brand campaigns + community programs); null on self-serve. */
+  masterCampaignId?: string | null;
   createdAt: string;
   /** Soft-archive (deactivate) timestamp; null = active. */
   archivedAt: string | null;
@@ -1535,6 +1543,24 @@ export default function CampaignDetailPage() {
     ? parseBrandThemeColors(campaign.brand?.brandColors)
     : null;
 
+  // Program campaigns (sponsoring brand OR community program — both are replicas
+  // with a master) render an org logo in the header; genuinely self-serve
+  // campaigns (no brand, no master) keep the click-to-recolor accent swatch.
+  const isProgramCampaign = !!(campaign.brandId || campaign.masterCampaignId);
+  // Owning-org name for the logo alt text and the generated-monogram fallback.
+  const headerOrgName =
+    campaign.brandLogoName ?? campaign.brand?.brandName ?? campaign.name ?? "";
+  // 1–2 letter initials for the generated monogram shown when no logo resolves.
+  const headerMonogram =
+    headerOrgName
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((w) => w.charAt(0))
+      .join("")
+      .toUpperCase() || "?";
+
   return (
     <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
       {/* Brand theme mount — scoped to this page's lifetime; unmounting on
@@ -1549,20 +1575,33 @@ export default function CampaignDetailPage() {
         <div className="flex items-center gap-4">
           {/* Color accent — click to recolor (self-serve campaigns only;
               brand campaigns own their color, stripped server-side). */}
-          {campaign.brandId ? (
+          {isProgramCampaign ? (
             <div className="flex items-center gap-3">
               <div className="w-4 h-12 rounded-full shrink-0" style={{ backgroundColor: accentColor }} />
-              {/* Sponsoring brand's uploaded logo beside the campaign title
-                  (creator-facing). Absent/failed logo → accent bar only. */}
-              {campaign.brandLogoUrl && (
+              {/* Owning org's logo beside the campaign title (creator-facing).
+                  For sponsoring brands this is their uploaded logo; for
+                  community programs it's the community org's logo (resolved
+                  server-side via the master's owning org). When no logo
+                  resolves, show a GENERATED monogram on the accent color so the
+                  header is never logo-less. */}
+              {campaign.brandLogoUrl ? (
                 <img
                   src={campaign.brandLogoUrl}
-                  alt={`${campaign.brand?.brandName ?? "Brand"} logo`}
+                  alt={`${headerOrgName || "Brand"} logo`}
                   className="h-11 w-11 shrink-0 rounded-xl object-contain shadow-sm ring-1 ring-black/5 dark:ring-white/10"
                   onError={(e) => {
                     (e.currentTarget as HTMLImageElement).style.display = "none";
                   }}
                 />
+              ) : (
+                <div
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-lg font-bold text-white shadow-sm ring-1 ring-black/5 dark:ring-white/10"
+                  style={{ backgroundColor: accentColor }}
+                  role="img"
+                  aria-label={`${headerOrgName || "Program"} logo`}
+                >
+                  {headerMonogram}
+                </div>
               )}
             </div>
           ) : (
