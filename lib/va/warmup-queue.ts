@@ -21,6 +21,10 @@
  * MONEY-FREE: warmup scheduling only. No earnings/pay/payout is read or written.
  */
 import { prisma } from "@/lib/prisma";
+import { activeWarmupBrandIds } from "@/lib/warmup/entitlement";
+// Client-safe constant (NO next-auth import) — this module is pulled into the
+// worker bundle via worker/index.ts, which must never import server-auth code.
+import { VA_TEAM_ROLE } from "@/lib/va/session";
 
 /**
  * Platforms surfaced in the human warmup queue. Mirrors the bot's
@@ -65,11 +69,35 @@ export async function generateDailyWarmupTasks(
 ): Promise<GenerateWarmupSummary> {
   const day = warmupDayIndex(now);
 
-  // TODO: gate on the warmup add-on subscription — once billing lands, only
-  // generate for assignments whose org/creator has an ACTIVE warmup add-on
-  // (Stripe). No billing today, so every active assignment generates.
-  const assignments = await prisma.vaAssignment.findMany({
+  const allAssignments = await prisma.vaAssignment.findMany({
     select: { vaUserId: true, creatorUserId: true },
+  });
+
+  if (allAssignments.length === 0) {
+    return { day, assignments: 0, eligibleAccounts: 0, created: 0 };
+  }
+
+  // BILLING GATE (money-safe): the human warmup queue is a PAID product. Only
+  // generate for assignments whose ORG holds an ACTIVE warmup add-on
+  // entitlement. Resolve each VA's org (its oldest VA-role BrandTeamMember row —
+  // the same deterministic rule requireVa uses), then keep only assignments in
+  // an actively-entitled org. An org with no active add-on generates nothing.
+  const vaUserIds = [...new Set(allAssignments.map((a) => a.vaUserId))];
+  const vaMemberships = await prisma.brandTeamMember.findMany({
+    where: { userId: { in: vaUserIds }, role: VA_TEAM_ROLE },
+    select: { userId: true, brandId: true },
+    orderBy: { invitedAt: "asc" },
+  });
+  const orgByVa = new Map<string, string>();
+  for (const m of vaMemberships) {
+    if (!orgByVa.has(m.userId)) orgByVa.set(m.userId, m.brandId); // oldest wins
+  }
+  const entitledBrandIds = await activeWarmupBrandIds([
+    ...new Set(orgByVa.values()),
+  ]);
+  const assignments = allAssignments.filter((a) => {
+    const org = orgByVa.get(a.vaUserId);
+    return org !== undefined && entitledBrandIds.has(org);
   });
 
   if (assignments.length === 0) {

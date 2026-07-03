@@ -32,6 +32,10 @@ const state = vi.hoisted(() => ({
   accounts: [] as Account[],
   // Keyed by `${connectedAccountId}:${day}` to model the composite @@unique.
   warmupTasks: new Map<string, WarmupRow>(),
+  // vaUserId -> brandId (VA-role BrandTeamMember org).
+  vaOrg: new Map<string, string>(),
+  // brandIds whose warmup add-on entitlement is ACTIVE.
+  activeBrandIds: new Set<string>(),
 }));
 
 const mockPrisma = vi.hoisted(() => ({
@@ -41,6 +45,26 @@ const mockPrisma = vi.hoisted(() => ({
         vaUserId: a.vaUserId,
         creatorUserId: a.creatorUserId,
       })),
+    ),
+  },
+  brandTeamMember: {
+    findMany: vi.fn(
+      async ({ where }: { where: { userId: { in: string[] }; role: string } }) =>
+        where.userId.in
+          .filter((uid) => state.vaOrg.has(uid))
+          .map((uid) => ({ userId: uid, brandId: state.vaOrg.get(uid)! })),
+    ),
+  },
+  warmupEntitlement: {
+    findMany: vi.fn(
+      async ({
+        where,
+      }: {
+        where: { brandId: { in: string[] }; active: boolean };
+      }) =>
+        where.brandId.in
+          .filter((b) => where.active && state.activeBrandIds.has(b))
+          .map((b) => ({ brandId: b })),
     ),
   },
   connectedAccount: {
@@ -90,6 +114,8 @@ const mockPrisma = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
+// Avoid pulling the next-auth chain in @/lib/va/auth — we only need VA_ROLE.
+vi.mock("@/lib/va/auth", () => ({ VA_ROLE: "VA" }));
 
 import { generateDailyWarmupTasks, warmupDayIndex } from "@/lib/va/warmup-queue";
 
@@ -111,6 +137,12 @@ describe("generateDailyWarmupTasks", () => {
       { id: "accB1", userId: "creatorB", disconnectedAt: null, platform: "INSTAGRAM" },
     ];
     state.warmupTasks = new Map();
+    // Both VAs staff org "orgEntitled", which holds an ACTIVE warmup add-on.
+    state.vaOrg = new Map([
+      ["va1", "orgEntitled"],
+      ["va2", "orgEntitled"],
+    ]);
+    state.activeBrandIds = new Set(["orgEntitled"]);
     vi.clearAllMocks();
   });
 
@@ -143,5 +175,38 @@ describe("generateDailyWarmupTasks", () => {
     const summary = await generateDailyWarmupTasks(NOW);
     expect(summary.created).toBe(0);
     expect(mockPrisma.warmupTask.createMany).not.toHaveBeenCalled();
+  });
+
+  // ── Billing gate (money-sensitive) ─────────────────────────────────────────
+
+  it("NO active warmup entitlement → generates nothing (paid product)", async () => {
+    state.activeBrandIds = new Set(); // no org has the add-on
+    const summary = await generateDailyWarmupTasks(NOW);
+    expect(summary.assignments).toBe(0);
+    expect(summary.created).toBe(0);
+    expect(mockPrisma.warmupTask.createMany).not.toHaveBeenCalled();
+  });
+
+  it("only ENTITLED orgs generate — an unentitled VA's creators are skipped", async () => {
+    // va2 staffs a DIFFERENT org that has NOT purchased the add-on.
+    state.vaOrg = new Map([
+      ["va1", "orgEntitled"],
+      ["va2", "orgUnpaid"],
+    ]);
+    state.activeBrandIds = new Set(["orgEntitled"]);
+    const summary = await generateDailyWarmupTasks(NOW);
+    // Only creatorA's accounts (accA1, accA2) — creatorB (via va2/orgUnpaid) skipped.
+    expect(summary.assignments).toBe(1);
+    expect(summary.created).toBe(2);
+    const day = warmupDayIndex(NOW);
+    expect(state.warmupTasks.has(`accB1:${day}`)).toBe(false);
+  });
+
+  it("a VA with no resolvable org is skipped (no entitlement to prove)", async () => {
+    state.vaOrg = new Map([["va1", "orgEntitled"]]); // va2 unmapped
+    state.activeBrandIds = new Set(["orgEntitled"]);
+    const summary = await generateDailyWarmupTasks(NOW);
+    expect(summary.assignments).toBe(1);
+    expect(summary.created).toBe(2);
   });
 });

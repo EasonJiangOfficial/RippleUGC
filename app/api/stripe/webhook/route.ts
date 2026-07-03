@@ -21,8 +21,12 @@
  *     same code path — the event was never authenticated).
  */
 import { NextRequest, NextResponse } from "next/server";
-import { planForPriceId, stripe } from "@/lib/stripe";
+import { planForPriceId, isWarmupPriceId, stripe } from "@/lib/stripe";
 import { prisma } from "@/lib/prisma";
+import {
+  activateWarmupEntitlement,
+  deactivateWarmupEntitlement,
+} from "@/lib/warmup/entitlement";
 import { restoreCampaignsOnUpgrade } from "@/lib/campaign-archive";
 import type Stripe from "stripe";
 import { markPaid, markPortfolioPaidFree } from "@/lib/portfolio/lifecycle";
@@ -322,6 +326,58 @@ async function deactivatePro(customerId: string, subscriptionId: string) {
   }
 }
 
+/** The first price id on a subscription (single-price subs, as we create them). */
+function subscriptionPriceId(subscription: Stripe.Subscription): string | null {
+  return subscription.items.data[0]?.price.id ?? null;
+}
+
+/**
+ * Current-period-end from a subscription, across API shapes. In clover 2026+
+ * the field lives on the subscription item; older shapes carry it on the
+ * subscription. Best-effort — null when neither is present (display/audit only).
+ */
+function subscriptionPeriodEnd(subscription: Stripe.Subscription): Date | null {
+  const item = subscription.items.data[0] as
+    | (Stripe.SubscriptionItem & { current_period_end?: number })
+    | undefined;
+  const raw =
+    item?.current_period_end ??
+    (subscription as Stripe.Subscription & { current_period_end?: number })
+      .current_period_end ??
+    null;
+  return typeof raw === "number" ? new Date(raw * 1000) : null;
+}
+
+/**
+ * If this subscription is the VA-warmup ADD-ON (its price === STRIPE_WARMUP_PRICE_ID),
+ * apply the entitlement side effect and return true so the caller SKIPS the plan
+ * path (activatePro/deactivatePro map plan tiers only — a warmup price is never a
+ * plan and must never touch the org's plan, nor fire an "unmapped price id" alert).
+ * Returns false for a normal plan subscription (caller proceeds as before).
+ *
+ * `intent` selects activate (created/updated-active/invoice.paid) vs deactivate
+ * (updated-canceled/unpaid, deleted).
+ */
+async function handleWarmupSubscriptionEvent(
+  customerId: string,
+  subscription: Stripe.Subscription,
+  intent: "activate" | "deactivate",
+): Promise<boolean> {
+  const priceId = subscriptionPriceId(subscription);
+  if (!isWarmupPriceId(priceId)) return false;
+
+  if (intent === "activate") {
+    await activateWarmupEntitlement(customerId, {
+      stripeSubscriptionId: subscription.id,
+      stripePriceId: priceId as string,
+      currentPeriodEnd: subscriptionPeriodEnd(subscription),
+    });
+  } else {
+    await deactivateWarmupEntitlement(customerId, subscription.id);
+  }
+  return true;
+}
+
 function appStripeLivemode(): boolean {
   return process.env.STRIPE_SECRET_KEY?.startsWith("sk_live_") === true;
 }
@@ -412,6 +468,16 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
       const subscription = await stripe.subscriptions.retrieve(
         session.subscription as string,
       );
+      // VA-warmup add-on checkout → entitlement, NOT a plan change.
+      if (
+        await handleWarmupSubscriptionEvent(
+          session.customer as string,
+          subscription,
+          "activate",
+        )
+      ) {
+        break;
+      }
       await activatePro(session.customer as string, subscription);
       break;
     }
@@ -437,6 +503,15 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
       const subscription = await stripe.subscriptions.retrieve(
         session.subscription as string,
       );
+      if (
+        await handleWarmupSubscriptionEvent(
+          session.customer as string,
+          subscription,
+          "activate",
+        )
+      ) {
+        break;
+      }
       await activatePro(session.customer as string, subscription);
       break;
     }
@@ -453,6 +528,15 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
         subscription.status === "active" ||
         subscription.status === "trialing"
       ) {
+        if (
+          await handleWarmupSubscriptionEvent(
+            subscription.customer as string,
+            subscription,
+            "activate",
+          )
+        ) {
+          break;
+        }
         await activatePro(subscription.customer as string, subscription);
       }
       break;
@@ -497,12 +581,44 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
         );
         break;
       }
+      // Warmup add-on renewal → refresh the entitlement, not the plan.
+      if (
+        await handleWarmupSubscriptionEvent(
+          invoice.customer as string,
+          subscription,
+          "activate",
+        )
+      ) {
+        break;
+      }
       await activatePro(invoice.customer as string, subscription);
       break;
     }
 
     case "customer.subscription.updated": {
       const subscription = event.data.object as Stripe.Subscription;
+      // VA-warmup add-on: route to the entitlement, never the plan. Canceled/
+      // unpaid → deactivate; active/trialing → (re)activate; past_due falls
+      // through untouched (mirrors the plan-sub dunning policy below).
+      if (isWarmupPriceId(subscriptionPriceId(subscription))) {
+        if (["canceled", "unpaid"].includes(subscription.status)) {
+          await handleWarmupSubscriptionEvent(
+            subscription.customer as string,
+            subscription,
+            "deactivate",
+          );
+        } else if (
+          subscription.status === "active" ||
+          subscription.status === "trialing"
+        ) {
+          await handleWarmupSubscriptionEvent(
+            subscription.customer as string,
+            subscription,
+            "activate",
+          );
+        }
+        break;
+      }
       // `past_due` is a DUNNING state — Stripe is still retrying the card.
       // Downgrading here (architecture P1-12 / scenarios P1-9) instantly
       // drops a paying customer to FREE on the FIRST failed retry, before
@@ -525,6 +641,16 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
 
     case "customer.subscription.deleted": {
       const subscription = event.data.object as Stripe.Subscription;
+      // VA-warmup add-on cancellation → revoke the entitlement, not the plan.
+      if (
+        await handleWarmupSubscriptionEvent(
+          subscription.customer as string,
+          subscription,
+          "deactivate",
+        )
+      ) {
+        break;
+      }
       await deactivatePro(subscription.customer as string, subscription.id);
       break;
     }

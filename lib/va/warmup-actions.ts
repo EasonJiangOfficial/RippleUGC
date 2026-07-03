@@ -51,9 +51,15 @@ export async function claimWarmupTask(
     return { ok: false, status: 409, message: "Task was already claimed" };
   }
 
-  // TODO: optionally enqueue the automated warmup bot here (warmupQueue) so a
-  // claim can kick off / assist the browser-bot session. Deferred — MVP is
-  // purely human. See lib/queue.ts `warmupQueue`.
+  // BOT-RUN GATE (kept OFF by default): a claim MAY optionally kick off the
+  // automated browser-bot assist (lib/queue.ts `warmupQueue`), but ONLY behind
+  // `warmupBotEnabledForOrg(brandId)` from lib/warmup/entitlement.ts — the
+  // single gate that requires ALL of: an ACTIVE paid warmup entitlement, the
+  // leader's explicit opt-in (`botRunEnabled`), AND the global
+  // WARMUP_FEATURE_ENABLED kill-switch. That kill-switch is the shelved bot's
+  // hard OFF, so no global auto-run is enabled here. Left un-enqueued in the
+  // human MVP; when the bot is un-shelved, this is the ONE place to enqueue and
+  // the gate above is the ONLY predicate that may unlock it.
 
   return { ok: true };
 }
