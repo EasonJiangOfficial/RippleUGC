@@ -53,8 +53,7 @@ export async function GET(_req: NextRequest) {
   const creatorIds = memberships.map((m) => m.creatorId);
 
   // Fetch per-creator aggregates in parallel
-  const [connectedAccounts, viewStats, viewAggs, paidAggs] =
-    await Promise.all([
+  const [connectedAccounts, viewStats, paidAggs] = await Promise.all([
       prisma.connectedAccount.findMany({
         where: {
           userId: { in: creatorIds },
@@ -64,21 +63,9 @@ export async function GET(_req: NextRequest) {
         select: { userId: true, platform: true, username: true },
       }),
       // Per-creator views/videos from PlatformPost (the real metrics store),
-      // across each member's connected accounts — replaces the old
-      // scheduledPost.targets.viewCount sum, which read the empty/vestigial
-      // PostTarget.viewCount and always produced 0.
+      // across each member's connected accounts — NOT PostTarget.viewCount
+      // (vestigial, near-always zero).
       aggregateMemberViewStats(creatorIds, undefined, brandId),
-      prisma.postTarget.groupBy({
-        by: ["connectedAccountId"],
-        _sum: { viewCount: true },
-        where: {
-          scheduledPost: {
-            campaign: { brandId },
-            status: "PUBLISHED",
-            userId: { in: creatorIds },
-          },
-        },
-      }),
       prisma.payment.groupBy({
         by: ["creatorId"],
         _sum: { amount: true },
@@ -89,9 +76,6 @@ export async function GET(_req: NextRequest) {
         },
       }),
     ]);
-
-  // viewAggs currently unused at creator-level (we sum from publishedPosts.targets) — keep to avoid duplicate scans if we need later
-  void viewAggs;
 
   // Build lookup maps
   const accountsByCreator = new Map<

@@ -8,19 +8,8 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { createSignedDownloadUrl } from "@/lib/storage";
+import { resolveBrandLogo } from "@/lib/brand-logo";
 import { toNumOrNull } from "@/lib/money";
-
-async function resolveBrandLogo(stored: string | null): Promise<string | null> {
-  if (!stored) return null;
-  if (stored.startsWith("http://") || stored.startsWith("https://")) return stored;
-  try {
-    return await createSignedDownloadUrl(stored, 3600);
-  } catch (err) {
-    console.error("[invite] Failed to sign brand logo URL:", err);
-    return null;
-  }
-}
 
 export async function GET(
   _req: NextRequest,
