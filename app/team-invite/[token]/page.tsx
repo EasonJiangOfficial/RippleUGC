@@ -8,9 +8,12 @@
  * invitee choose it. Mirrors the visual shape of app/invites/[token]/page.tsx
  * (the creator magic-link accept) so the auth flow feels consistent.
  *
- * Logged OUT → a register form (name, email, password + confirm); on success
- * we auto-sign-in with the just-chosen credentials and land them in their
- * workspace. Logged IN → a single "Join" button.
+ * Logged OUT → a two-step flow: (1) a register form (name, email, password +
+ * confirm) provisions an UNVERIFIED account and emails a 6-digit code; (2) a
+ * verify step takes the code, signs the person in, and joins them. The API's
+ * step-1 response is uniform for new AND existing emails, so the page never
+ * reveals whether an account already existed. Logged IN → a single "Join"
+ * button. Membership is only ever attached for an authenticated session.
  */
 import { useEffect, useState, use } from "react";
 import { useSession, signIn } from "next-auth/react";
@@ -49,12 +52,18 @@ export default function TeamInviteAcceptPage({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [needsLogin, setNeedsLogin] = useState(false);
+  // Logged-out flow is two steps: "register" (choose creds) → "verify" (enter
+  // the emailed code, sign in, then join). The API's pending-verification
+  // response is deliberately uniform for new AND existing emails, so BOTH land
+  // on the verify step — no branch reveals whether the account already existed.
+  const [step, setStep] = useState<"register" | "verify">("register");
+  const [pendingMessage, setPendingMessage] = useState<string | null>(null);
 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [code, setCode] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -107,7 +116,10 @@ export default function TeamInviteAcceptPage({
     }
   };
 
-  // Logged-out register + join, then auto-sign-in with the chosen password.
+  // Step 1 (logged-out): provision the account. The API creates an UNVERIFIED
+  // account for a new email (and mails a code) or no-ops for an existing one —
+  // returning the SAME pending-verification response either way. We never join
+  // here; we just advance to the verify step.
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     if (password !== confirm) {
@@ -115,7 +127,6 @@ export default function TeamInviteAcceptPage({
       return;
     }
     setSubmitting(true);
-    setNeedsLogin(false);
     try {
       const res = await fetch(`/api/team-invite/${token}/accept`, {
         method: "POST",
@@ -128,33 +139,77 @@ export default function TeamInviteAcceptPage({
       });
       const data = await res.json();
       if (!res.ok) {
-        toast.error(data.error ?? "Could not join");
+        toast.error(data.error ?? "Could not continue");
         return;
       }
-      if (data.needsLogin) {
-        // Non-enumerating: the email may already have an account.
-        setNeedsLogin(true);
+      // Uniform outcome: whether the email is new or already registered, move
+      // to the verify/sign-in step. No branch here can leak account existence.
+      setPendingMessage(typeof data.message === "string" ? data.message : null);
+      setStep("verify");
+    } catch {
+      toast.error("Could not continue");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // The logged-in accept call — attaches membership for the authenticated user
+  // and consumes one invite use (server-guarded). Shared by the verify step and
+  // the plain logged-in "Join" button.
+  const joinAsAuthenticatedUser = async (): Promise<boolean> => {
+    const res = await fetch(`/api/team-invite/${token}/accept`, {
+      method: "POST",
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      toast.error(data.error ?? "Could not join");
+      return false;
+    }
+    toast.success(`Welcome to ${orgName}!`);
+    router.push(data.redirectTo ?? "/");
+    router.refresh();
+    return true;
+  };
+
+  // Step 2 (logged-out): verify the emailed code, then sign in, then join.
+  // verify-email proves ownership AND establishes this device's trust +
+  // 2fa-passed state, so the credential sign-in below clears the 2FA gate
+  // without a second emailed code. If sign-in still doesn't complete, we hand
+  // off to /login (which handles the full 2FA flow) rather than dead-ending.
+  const handleVerify = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmitting(true);
+    try {
+      const verifyRes = await fetch("/api/auth/verify-email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: email.trim().toLowerCase(), code: code.trim() }),
+      });
+      if (!verifyRes.ok) {
+        const vd = await verifyRes.json().catch(() => ({}));
+        toast.error(
+          vd.error ??
+            "Incorrect or expired code. If you already have an account, log in instead.",
+        );
         return;
       }
-      // Fresh coaching account created — sign them in with what they just set.
+
       const signInRes = await signIn("credentials", {
         email: email.trim().toLowerCase(),
         password,
         redirect: false,
       });
       if (signInRes?.error) {
-        // Account exists and is reachable; fall back to the login page.
-        toast.success(`Joined ${orgName}! Please log in.`);
+        toast.success("Account verified — please log in to finish joining.");
         router.push(
-          `/login?callbackUrl=${encodeURIComponent(data.redirectTo ?? "/")}`,
+          `/login?callbackUrl=${encodeURIComponent(`/team-invite/${token}`)}`,
         );
         return;
       }
-      toast.success(`Welcome to ${orgName}!`);
-      router.push(data.redirectTo ?? "/");
-      router.refresh();
+
+      await joinAsAuthenticatedUser();
     } catch {
-      toast.error("Could not join");
+      toast.error("Could not verify");
     } finally {
       setSubmitting(false);
     }
@@ -232,26 +287,52 @@ export default function TeamInviteAcceptPage({
                 </p>
               )}
             </div>
-          ) : needsLogin ? (
-            <div className="space-y-3">
-              <div className="surface-card p-4 rounded-xl text-left">
+          ) : step === "verify" ? (
+            <form onSubmit={handleVerify} className="space-y-3 text-left">
+              <div className="surface-card p-4 rounded-xl">
                 <p className="text-sm text-themed">
-                  This email may already have an account. Log in, then reopen
-                  this link to join {orgName}.
+                  {pendingMessage ??
+                    "Almost there. If this is a new account, check your email for a 6-digit code to verify it. Already have an account? Log in instead."}
                 </p>
               </div>
-              <Button
-                onClick={() =>
-                  router.push(
-                    `/login?callbackUrl=${encodeURIComponent(`/team-invite/${token}`)}`,
-                  )
+              <input
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                pattern="[0-9]*"
+                maxLength={6}
+                required
+                placeholder="6-digit code"
+                value={code}
+                onChange={(e) =>
+                  setCode(e.target.value.replace(/\D/g, "").slice(0, 6))
                 }
+                className="glass-input h-11 w-full px-3 text-sm tracking-[0.3em] text-center"
+                aria-label="Email verification code"
+              />
+              <Button
+                type="submit"
+                isLoading={submitting}
+                disabled={code.length < 6}
                 className="w-full"
               >
-                <LogIn className="w-4 h-4 mr-2" />
-                Log in
+                Verify &amp; join {orgName}
               </Button>
-            </div>
+              <div className="text-center">
+                <button
+                  type="button"
+                  onClick={() =>
+                    router.push(
+                      `/login?callbackUrl=${encodeURIComponent(`/team-invite/${token}`)}`,
+                    )
+                  }
+                  className="text-xs text-themed-muted hover:text-themed underline inline-flex items-center gap-1"
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  Already have an account? Log in instead
+                </button>
+              </div>
+            </form>
           ) : (
             <form onSubmit={handleRegister} className="space-y-3 text-left">
               <input

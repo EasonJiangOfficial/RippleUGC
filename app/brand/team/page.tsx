@@ -371,7 +371,9 @@ export default function BrandTeamPage() {
         )}
       </GlassCard>
 
-      {isBrandOwner && <ShareableInviteLink apiBase="/api/brand/team" />}
+      {/* Owners AND managers may manage shareable links (the API widens link
+          management to managers too) — gate on canInvite, not owner-only. */}
+      {canInvite && <ShareableInviteLink apiBase="/api/brand/team" />}
 
       {/* Editor↔student and VA↔creator ASSIGNMENT management, folded in from
           the former /brand/team/editors and /brand/team/va pages (now

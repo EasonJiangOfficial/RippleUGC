@@ -5,31 +5,63 @@
  *
  * Two paths:
  *   - LOGGED IN  → the session user is the joiner (any body creds ignored).
- *                  If they are the org OWNER → 400.
- *   - LOGGED OUT → require {name, email, password}. If the email already has
- *                  an account, return a non-enumerating "log in and reopen"
- *                  response (never confirm/deny existence). Otherwise
- *                  auto-provision a COACHING account (emailVerified:true, no
- *                  trial/plan, bcrypt-hashed CHOSEN password) — the exact
- *                  account shape lib/team/provision.ts creates, minus the
- *                  emailed random password.
+ *                  If they are the org OWNER → 400. The membership attaches and
+ *                  ONE invite use is consumed here, under a guarded increment.
+ *   - LOGGED OUT → require {name, email, password}. This path NEVER attaches
+ *                  membership and NEVER consumes a use — it only PROVISIONS an
+ *                  account so the person can sign in and then join. Crucially it
+ *                  is NON-ENUMERATING: whether the email is brand-new or already
+ *                  registered, the response is byte-for-byte identical
+ *                  (`{ pendingVerification: true, email, message }`). A holder of
+ *                  a valid link therefore cannot probe which emails have accounts.
+ *
+ * WHY the logged-out path does not join directly (security posture):
+ *   1. Non-enumeration (Codex HIGH): if a new email got a "joined" response and
+ *      an existing email got a "log in" response, the shapes would differ and
+ *      leak account existence. Returning the SAME pending-verification outcome
+ *      for both closes the oracle.
+ *   2. Unproven ownership (Codex HIGH): the typed email is unproven, so a new
+ *      account is created with `emailVerified: false` + a verification code is
+ *      emailed — EXACTLY the posture of /api/auth/register (which also creates
+ *      unverified accounts and mails a 6-digit code). We never mint a
+ *      verified-email account for an address the registrant may not own, and we
+ *      never silently attach an existing account to the org.
+ *   The actual join happens on the LOGGED-IN path once the person has verified
+ *   their email and signed in (the accept page walks them through verify → sign
+ *   in → join without leaving the page). This also means a use is only ever
+ *   spent by a real authenticated join, not by probing arbitrary emails.
  *
  * The token is re-validated (revoked/expired/maxUses) INSIDE the transaction,
- * and useCount is incremented under a `useCount < maxUses` guard so a reusable
- * link can never be spent past its cap under concurrency. MONEY-FREE: the flow
- * only grants a BrandTeamMember staff seat.
+ * and on the logged-in join useCount is incremented under a `useCount < maxUses`
+ * guard so a reusable link can never be spent past its cap under concurrency.
+ * MONEY-FREE: the flow only grants a BrandTeamMember staff seat.
  */
 import { NextRequest, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
+import { randomInt } from "crypto";
 import { z } from "zod";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { sendVerificationEmail } from "@/lib/notifications";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { teamInviteState } from "@/lib/team/invite-link";
 
 /** Same bcrypt cost as register + provision.ts — keep in lockstep. */
 const BCRYPT_COST = 12;
+
+/** Verification-code lifetime — mirrors /api/auth/register (15 minutes). */
+const VERIFICATION_TTL_MS = 15 * 60 * 1000;
+
+/**
+ * One uniform, non-enumerating message for the logged-out path. It must read
+ * sensibly whether the account was just created (needs email verification) OR
+ * already existed (just needs to sign in), because the caller must not be able
+ * to tell which case they hit.
+ */
+const PENDING_VERIFICATION_MESSAGE =
+  "Almost there. If this is a new account, check your email for a 6-digit code " +
+  "to verify it, then finish joining. If you already have an account, just sign in.";
 
 const credsSchema = z.object({
   email: z.string().trim().toLowerCase().email(),
@@ -80,6 +112,21 @@ export async function POST(
     creds = parsed.data;
   }
 
+  // Pre-compute the (potential) password hash + verification code OUTSIDE the
+  // transaction for the logged-out path. Two reasons:
+  //   - bcrypt is ~expensive; doing it while holding an open DB transaction
+  //     would pin a connection for the whole hash.
+  //   - We hash unconditionally (before we know if the email exists), so the
+  //     brand-new and already-registered branches do the SAME up-front work —
+  //     this keeps the response-time profile from becoming a coarse
+  //     existence oracle on top of the identical response body.
+  let preHash: string | null = null;
+  let preVerificationCode: string | null = null;
+  if (!loggedInUserId && creds) {
+    preHash = await bcrypt.hash(creds.password, BCRYPT_COST);
+    preVerificationCode = randomInt(100000, 1000000).toString();
+  }
+
   try {
     const result = await prisma.$transaction(async (tx) => {
       const invite = await tx.teamInvite.findUnique({
@@ -108,48 +155,58 @@ export async function POST(
       const orgType = invite.brand.orgType ?? "BRAND";
       const redirectTo = redirectForRole(invite.role, orgType);
 
-      // ── Resolve the joiner ────────────────────────────────────────────
-      let joinerId: string;
-      let createdAccount = false;
-
-      if (loggedInUserId) {
-        if (loggedInUserId === invite.brandId) {
-          return { kind: "already-owner" as const };
-        }
-        joinerId = loggedInUserId;
-      } else {
+      // ── LOGGED-OUT: provision only, never join, never leak existence ─────
+      if (!loggedInUserId) {
         const email = creds!.email;
         const existing = await tx.user.findUnique({
           where: { email },
           select: { id: true },
         });
-        if (existing) {
-          // Non-enumerating: never confirm/deny; steer them to log in and
-          // reopen the link (their existing session then joins with no creds).
-          return { kind: "needs-login" as const, email };
+
+        // Only a BRAND-NEW email results in an account being created. An
+        // existing email is a deliberate no-op: we neither reveal it, nor
+        // touch its record, nor attach it to the org (silently attaching a
+        // stranger's account to the inviter's org would be an account-takeover
+        // vector). Either way the RESPONSE below is identical.
+        let verificationCodeToSend: string | null = null;
+        if (!existing) {
+          const displayName = creds!.name || email.split("@")[0] || email;
+          await tx.user.create({
+            data: {
+              email,
+              name: displayName,
+              passwordHash: preHash!,
+              // Ownership of this address is UNPROVEN (anyone with the link can
+              // type any email), so we do NOT assert a verified email. This
+              // mirrors /api/auth/register, which likewise creates the account
+              // unverified and emails a code the real owner must enter. The
+              // credentials login gate (verifyCredentials) blocks sign-in until
+              // the code is entered, so an unowned address cannot be used.
+              emailVerified: false,
+              verificationCode: preVerificationCode!,
+              verificationExpiry: new Date(Date.now() + VERIFICATION_TTL_MS),
+              onboardingCompleted: true,
+              isCoachingAccount: true,
+              // Deliberately NO plan/trial fields: FREE default, null trial —
+              // the trial gate never fires, no plan tier consumed.
+            },
+          });
+          verificationCodeToSend = preVerificationCode!;
         }
-        const passwordHash = await bcrypt.hash(creds!.password, BCRYPT_COST);
-        const displayName = creds!.name || email.split("@")[0] || email;
-        const created = await tx.user.create({
-          data: {
-            email,
-            name: displayName,
-            passwordHash,
-            // Credentials chosen by the invitee themselves — receiving the
-            // link + setting a password IS the verification.
-            emailVerified: true,
-            onboardingCompleted: true,
-            isCoachingAccount: true,
-            // Deliberately NO plan/trial fields: FREE default, null trial —
-            // the trial gate never fires, no plan tier consumed.
-          },
-          select: { id: true },
-        });
-        joinerId = created.id;
-        createdAccount = true;
+
+        return {
+          kind: "pending-verification" as const,
+          email,
+          verificationCodeToSend,
+        };
       }
 
-      // ── Attach membership (idempotent; never downgrade an existing role) ─
+      // ── LOGGED-IN: the session user joins; ONE use consumed under guard ──
+      if (loggedInUserId === invite.brandId) {
+        return { kind: "already-owner" as const };
+      }
+      const joinerId = loggedInUserId;
+
       const existingMember = await tx.brandTeamMember.findUnique({
         where: {
           brandId_userId: { brandId: invite.brandId, userId: joinerId },
@@ -167,8 +224,10 @@ export async function POST(
         });
 
         // Consume ONE use, guarded so we can't exceed maxUses under
-        // concurrency. count===0 means another joiner just took the last
-        // slot → roll the whole transaction back (account + membership).
+        // concurrency AND so a revoke landing between the validity check above
+        // and this write still wins. The WHERE re-asserts EVERY validity
+        // condition; count===0 means the token is no longer spendable → roll
+        // the whole transaction back (membership included).
         if (invite.maxUses != null) {
           const claim = await tx.teamInvite.updateMany({
             where: {
@@ -189,10 +248,20 @@ export async function POST(
             });
           }
         } else {
-          await tx.teamInvite.update({
-            where: { id: invite.id },
+          // Unlimited link: still re-assert revoked/expiry atomically so a
+          // concurrent revoke between the check and the write can't slip a
+          // join through. count===0 → token was revoked/expired concurrently.
+          const claim = await tx.teamInvite.updateMany({
+            where: {
+              id: invite.id,
+              revokedAt: null,
+              OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+            },
             data: { useCount: { increment: 1 } },
           });
+          if (claim.count === 0) {
+            throw new InviteExhaustedError();
+          }
         }
       }
       // else: already a member — idempotent success, no use consumed, role
@@ -201,10 +270,21 @@ export async function POST(
       return {
         kind: "joined" as const,
         redirectTo,
-        createdAccount,
         role: invite.role,
       };
     });
+
+    // Side effects (email) run AFTER the transaction commits.
+    if (result.kind === "pending-verification" && result.verificationCodeToSend) {
+      try {
+        await sendVerificationEmail(result.email, result.verificationCodeToSend);
+      } catch (emailErr) {
+        // Non-fatal: the account exists and the code can be re-sent via the
+        // normal resend-verification flow. Never surface this to the caller
+        // (it would break the uniform, non-enumerating response).
+        console.error("[team-invite/accept] verification email failed", emailErr);
+      }
+    }
 
     switch (result.kind) {
       case "not-found":
@@ -225,19 +305,18 @@ export async function POST(
           { error: "You already own this organization." },
           { status: 400 },
         );
-      case "needs-login":
-        // 200 (not 409): uniform, non-enumerating. The page shows a "please
-        // log in and reopen this link" state either way.
+      case "pending-verification":
+        // 200, UNIFORM for both brand-new and already-registered emails: the
+        // caller cannot tell which case occurred (non-enumerating). The page
+        // shows a "enter your code / or sign in" step from here.
         return NextResponse.json({
-          needsLogin: true,
+          pendingVerification: true,
           email: result.email,
-          message:
-            "Please log in with this email, then reopen this link to join the team.",
+          message: PENDING_VERIFICATION_MESSAGE,
         });
       case "joined":
         return NextResponse.json({
           success: true,
-          createdAccount: result.createdAccount,
           role: result.role,
           redirectTo: result.redirectTo,
         });

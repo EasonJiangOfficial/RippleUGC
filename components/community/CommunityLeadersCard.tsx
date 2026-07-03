@@ -371,7 +371,9 @@ export function CommunityLeadersCard() {
       )}
     </GlassCard>
 
-      {isOwner && <ShareableInviteLink apiBase="/api/community/team" />}
+      {/* Owners AND managers may manage shareable links (the API widens link
+          management to managers too) — gate on canInvite, not owner-only. */}
+      {canInvite && <ShareableInviteLink apiBase="/api/community/team" />}
     </div>
   );
 }

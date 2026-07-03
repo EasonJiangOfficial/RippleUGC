@@ -6,10 +6,11 @@
  * resolved server-side by the link API; this component only needs the API base
  * ("/api/brand/team" or "/api/community/team") and appends "/invite-link".
  *
- * OWNER-only (the link routes gate on the OWNER seat). Lets the owner generate
- * one reusable link per role (Manager / Editor / VA), copy it, see its use
- * count + expiry, and revoke it. Regenerating a role's link revokes the prior
- * one server-side. MONEY-FREE: a link only grants a staff seat.
+ * OWNER or MANAGER only (the link routes gate on requireTeamInviteManager —
+ * the true OWNER or a real MANAGER membership). Lets them generate one reusable
+ * link per role (Manager / Editor / VA), copy it, see its use count + expiry,
+ * and revoke it. Regenerating a role's link revokes the prior one server-side.
+ * MONEY-FREE: a link only grants a staff seat.
  */
 import { useCallback, useEffect, useState } from "react";
 import { GlassCard } from "@/components/ui/GlassCard";
