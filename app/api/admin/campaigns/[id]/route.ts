@@ -28,6 +28,25 @@ import {
   paySnapshot,
   payConsensus,
 } from "@/lib/campaign/pay-consensus";
+import {
+  notifyCampaignPayUpdated,
+  notifyCampaignRetired,
+} from "@/lib/notification-service";
+
+// Propagated fields whose change warrants alerting the creator (the pay lane
+// only — silent for name/color/hashtag edits).
+const PAY_KEYS = [
+  "paymentPerVideo",
+  "basePayMinViews",
+  "viewBonuses",
+  "viewBonusMode",
+  "cpmRate",
+  "cpmViewUnit",
+  "cpmCapViews",
+  "cpmTiers",
+  "cpmMode",
+  "cpmMinViews",
+] as const;
 
 const viewBonusSchema = z.object({
   views: z.number().int().positive().max(MAX_PAY_VIEWS),
@@ -359,6 +378,30 @@ export async function PATCH(req: NextRequest, { params }: Params) {
           data: propagateData,
         });
       }
+
+      // Alert the affected creators when their PAY terms changed. Best-effort:
+      // a notification hiccup must never fail the admin's edit.
+      if (PAY_KEYS.some((k) => k in propagateData)) {
+        try {
+          const replicas = await prisma.campaign.findMany({
+            where: replicaWhere,
+            select: { userId: true, user: { select: { emailOnCampaignUpdates: true } } },
+          });
+          await notifyCampaignPayUpdated({
+            recipients: replicas.map((r) => ({
+              userId: r.userId,
+              emailOnCampaignUpdates: r.user.emailOnCampaignUpdates,
+            })),
+            campaignId: campaign.id,
+            campaignName: (updateData.name as string | undefined) ?? campaign.name,
+          });
+        } catch (err) {
+          console.error(
+            "[admin/campaigns] pay-change notify failed:",
+            err instanceof Error ? err.message : err,
+          );
+        }
+      }
     }
   }
 
@@ -385,6 +428,30 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
   const isMaster =
     campaign.isMaster ||
     (campaign.brandId !== null && campaign.userId === campaign.brandId);
+
+  // Replica creators that are ABOUT to be archived with this master — captured
+  // BEFORE the transaction stamps archivedAt (the where-clause targets active
+  // rows). Only these creators get the "campaign retired" alert.
+  const retireWhere =
+    isMaster && campaign.brandId
+      ? {
+          brandId: campaign.brandId,
+          archivedAt: null,
+          NOT: { userId: campaign.brandId },
+          OR: [
+            { masterCampaignId: campaign.id },
+            { masterCampaignId: null, name: campaign.name },
+          ],
+        }
+      : isMaster
+        ? { masterCampaignId: campaign.id, archivedAt: null }
+        : null;
+  const retireRecipients = retireWhere
+    ? await prisma.campaign.findMany({
+        where: retireWhere,
+        select: { userId: true, user: { select: { emailOnCampaignUpdates: true } } },
+      })
+    : [];
 
   // Soft archive — reversible, keeps every post/account/payment intact.
   // Archiving a MASTER retires the campaign globally: the master closes to
@@ -415,6 +482,26 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
         ]
       : []),
   ]);
+
+  // Alert the affected creators their campaign was retired. Best-effort — the
+  // archive already succeeded; a notification failure must not 500 the admin.
+  if (retireRecipients.length > 0) {
+    try {
+      await notifyCampaignRetired({
+        recipients: retireRecipients.map((r) => ({
+          userId: r.userId,
+          emailOnCampaignUpdates: r.user.emailOnCampaignUpdates,
+        })),
+        campaignId: campaign.id,
+        campaignName: campaign.name,
+      });
+    } catch (err) {
+      console.error(
+        "[admin/campaigns] retire notify failed:",
+        err instanceof Error ? err.message : err,
+      );
+    }
+  }
 
   return NextResponse.json({ ok: true });
 }

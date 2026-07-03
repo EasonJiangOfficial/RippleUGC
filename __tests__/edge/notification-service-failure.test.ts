@@ -14,6 +14,7 @@
  * successfully even if notifications throw.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { Prisma } from "@prisma/client";
 
 // ── Outbox mock (throws on demand) ──────────────────────────────────────────
 const outboxState = vi.hoisted(() => ({
@@ -243,6 +244,61 @@ describe("Notification service — email-outbox failure tolerance", () => {
     // Payment row still transitioned — handler swallowed the notification failure.
     const row = state.payments.get("pay-nf-1") as { status: string };
     expect(row.status).toBe("CONFIRMED");
+  });
+
+  // ── dedupeKey idempotency (worker sweeps + webhook retries) ───────────────
+  it("createNotification: a dedupeKey P2002 collision is a no-op success (no row, no email)", async () => {
+    // Second write of the same logical event → unique violation on
+    // Notification.dedupeKey. The service must treat it as already-delivered.
+    mockPrisma.notification.create.mockImplementationOnce(async () => {
+      throw new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
+        code: "P2002",
+        clientVersion: "test",
+      });
+    });
+    const result = await createNotification({
+      userId: "creator-1",
+      type: "ROADMAP_STEP_DUE",
+      title: "Roadmap step due today",
+      body: "x",
+      skipEmail: true,
+      dedupeKey: "roadmap-due:step-1:creator-1",
+    });
+    expect(result.ok).toBe(true);
+    // No inbox row persisted and no email side-channel fired on the redelivery.
+    expect(state.notifications).toHaveLength(0);
+    expect(outboxState.enqueued).toHaveLength(0);
+  });
+
+  it("createNotification: a P2002 WITHOUT a dedupeKey is still a real DB failure (ok=false)", async () => {
+    // Guard: the swallow is scoped to intentional dedupe — an unexpected unique
+    // violation elsewhere must still surface.
+    mockPrisma.notification.create.mockImplementationOnce(async () => {
+      throw new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
+        code: "P2002",
+        clientVersion: "test",
+      });
+    });
+    const result = await createNotification({
+      userId: "creator-1",
+      type: "PAYOUT_SENT",
+      title: "x",
+      body: "y",
+    });
+    expect(result.ok).toBe(false);
+  });
+
+  it("createNotification: forwards dedupeKey into the persisted row", async () => {
+    await createNotification({
+      userId: "creator-1",
+      type: "TODO_DUE",
+      title: "To-do due today",
+      body: "x",
+      skipEmail: true,
+      dedupeKey: "todo-due:todo-1:42",
+    });
+    expect(state.notifications).toHaveLength(1);
+    expect(state.notifications[0]).toMatchObject({ dedupeKey: "todo-due:todo-1:42" });
   });
 
   /**

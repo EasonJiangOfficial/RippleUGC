@@ -17,6 +17,22 @@ import {
   BONUS_EXCLUSIVITY_MESSAGE,
 } from "@/lib/pay-validation";
 import { sanitizeAnchorDays } from "@/lib/pay-cycle-dates";
+import { notifyCampaignPayUpdated } from "@/lib/notification-service";
+
+// Propagated fields whose change is worth alerting the creator about: the pay
+// lane only. Name/color/hashtag edits propagate silently.
+const PAY_KEYS = [
+  "paymentPerVideo",
+  "basePayMinViews",
+  "viewBonuses",
+  "viewBonusMode",
+  "cpmRate",
+  "cpmViewUnit",
+  "cpmCapViews",
+  "cpmTiers",
+  "cpmMode",
+  "cpmMinViews",
+] as const;
 
 // .finite()/.max() + the unique-thresholds refine: see lib/pay-validation.ts
 // (Infinity/1e300 500s at the Decimal write; duplicate thresholds pay
@@ -368,6 +384,31 @@ export async function PATCH(req: NextRequest) {
         },
         data: propagateData,
       });
+    }
+
+    // Alert the affected creators when their PAY terms changed (a color/name/
+    // hashtag edit is not worth a notification). Best-effort, non-blocking:
+    // never fail the brand's save on a notification hiccup.
+    if (PAY_KEYS.some((k) => k in propagateData)) {
+      try {
+        const replicas = await prisma.campaign.findMany({
+          where: { brandId, NOT: { userId: brandId } },
+          select: { userId: true, user: { select: { emailOnCampaignUpdates: true } } },
+        });
+        await notifyCampaignPayUpdated({
+          recipients: replicas.map((r) => ({
+            userId: r.userId,
+            emailOnCampaignUpdates: r.user.emailOnCampaignUpdates,
+          })),
+          campaignId: campaign.id,
+          campaignName: (updateData.name as string | undefined) ?? campaign.name,
+        });
+      } catch (err) {
+        console.error(
+          "[brand/campaign] pay-change notify failed:",
+          err instanceof Error ? err.message : err,
+        );
+      }
     }
   }
 
