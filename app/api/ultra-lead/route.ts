@@ -89,6 +89,8 @@ export async function POST(req: NextRequest) {
         update: userId ? { userId } : {},
       });
       waitlisted = true;
+      // Best-effort marketing sync — Postgres waitlist row above is authoritative.
+      await syncUltraWaitlistToResend({ email: waitlistEmail, userId });
     } catch {
       /* best-effort — UltraLead is the source of truth */
     }

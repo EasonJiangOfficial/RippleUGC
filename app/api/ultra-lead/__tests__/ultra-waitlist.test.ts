@@ -26,8 +26,31 @@ const mockLeadCreate = vi.fn(async () => ({}));
 const mockWaitlistUpsert = vi.fn(async () => {
   if (store.waitlistThrows) throw new Error("db down");
   return {};
+  it("qualified waitlist syncs email to Resend segment (best-effort)", async () => {
+    const res = await POST(req(QUALIFIED));
+    const data = await res.json();
+    expect(data.waitlisted).toBe(true);
+    expect(mockResendSync).toHaveBeenCalledTimes(1);
+    expect(mockResendSync.mock.calls[0][0]).toEqual({
+      email: "big@creator.com",
+      userId: null,
+    });
+  });
+
+  it("does NOT sync to Resend when unqualified", async () => {
+    await POST(req({ ...QUALIFIED, monthlyRevenue: 100 }));
+    expect(mockResendSync).not.toHaveBeenCalled();
+  });
+
+  it("does NOT sync to Resend when waitlist DB upsert fails", async () => {
+    store.waitlistThrows = true;
+    await POST(req(QUALIFIED));
+    expect(mockResendSync).not.toHaveBeenCalled();
+  });
+
 });
 const mockCampaignCount = vi.fn(async () => store.campaignCount);
+const mockResendSync = vi.fn(async () => ({ synced: true }));
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -41,6 +64,10 @@ vi.mock("next-auth", () => ({
   getServerSession: async () => store.session,
 }));
 vi.mock("@/lib/auth", () => ({ authOptions: {} }));
+
+vi.mock("@/lib/email/resend-waitlist", () => ({
+  syncUltraWaitlistToResend: (...a: unknown[]) => mockResendSync(...a),
+}));
 
 import { POST } from "../route";
 
@@ -64,6 +91,7 @@ beforeEach(() => {
   store.session = null;
   store.campaignCount = 0;
   store.waitlistThrows = false;
+  mockResendSync.mockResolvedValue({ synced: true });
 });
 
 describe("ultra-lead → waitlist", () => {
