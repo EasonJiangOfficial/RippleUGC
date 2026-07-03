@@ -5,7 +5,7 @@
  * Course (video lessons), and Roadmap (the checklist). Course/Roadmap render
  * their own empty states when the community hasn't published them.
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Users, GraduationCap, Map as MapIcon, ListChecks } from "lucide-react";
 import { MemberLeaderboardClient } from "@/app/community-view/[communityId]/MemberLeaderboardClient";
@@ -29,6 +29,13 @@ export function CommunityMemberTabs({ communityId }: { communityId: string }) {
     ? (requested as Tab)
     : "members";
   const [tab, setTab] = useState<Tab>(initialTab);
+  // Stay in sync when the query param changes after mount (e.g. a roadmap
+  // LESSON row deep-links to `?tab=course&lesson=<id>` via router.push).
+  useEffect(() => {
+    if (requested && TABS.some((t) => t.id === requested)) {
+      setTab(requested as Tab);
+    }
+  }, [requested]);
 
   return (
     <div>
