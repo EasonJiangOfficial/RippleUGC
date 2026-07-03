@@ -10,6 +10,7 @@ import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community";
 import { prisma } from "@/lib/prisma";
 import { getPublicUrl } from "@/lib/storage";
+import { resolveDisplayImage } from "@/lib/resolve-image";
 import { toNumOrNull } from "@/lib/money";
 import { dissolveCampaign, CampaignDeleteBlockedError } from "@/lib/campaign-delete";
 import {
@@ -90,7 +91,16 @@ export async function GET(_req: NextRequest, { params }: Params) {
         // brandColors: the sponsoring brand's theme JSON — the creator-facing
         // campaign page re-skins itself with the brand's colors (Ripple logo
         // kept). Colors only; validated client-side via parseBrandThemeColors.
-        select: { id: true, brandName: true, name: true, brandColors: true },
+        // brandLogo: the sponsoring brand's uploaded logo (storage path or
+        // https URL). Resolved to `brandLogoUrl` below so the creator-facing
+        // campaign header can show it beside the brand's campaign.
+        select: {
+          id: true,
+          brandName: true,
+          name: true,
+          brandColors: true,
+          brandLogo: true,
+        },
       },
       connectedAccounts: {
         select: {
@@ -141,8 +151,13 @@ export async function GET(_req: NextRequest, { params }: Params) {
 
   // Compute cookie status fields for connected accounts. paymentPerVideo is a
   // Decimal money column — serialize to a plain number (audit P1-8).
+  // Sponsoring brand's logo → renderable URL (signed storage URL or passthrough
+  // https). Null-safe: no brand / no logo / signing failure → null, and the
+  // creator-facing header falls back to no logo.
+  const brandLogoUrl = await resolveDisplayImage(campaign.brand?.brandLogo);
   const enrichedCampaign = {
     ...campaign,
+    brandLogoUrl,
     paymentPerVideo: toNumOrNull(campaign.paymentPerVideo),
     cpmRate: toNumOrNull(campaign.cpmRate),
     scheduledPosts: postsWithThumbnails,

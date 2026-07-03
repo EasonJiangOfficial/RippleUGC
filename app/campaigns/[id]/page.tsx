@@ -133,6 +133,12 @@ interface Campaign {
     /** Sponsoring brand's theme JSON (raw — validated via parseBrandThemeColors). */
     brandColors?: unknown;
   } | null;
+  /**
+   * Sponsoring brand's uploaded logo, resolved server-side to a renderable URL
+   * (signed storage URL or passthrough https). Shown beside the brand's
+   * campaign in the creator-facing header. Null when no brand/logo.
+   */
+  brandLogoUrl?: string | null;
   createdAt: string;
   /** Soft-archive (deactivate) timestamp; null = active. */
   archivedAt: string | null;
@@ -1544,7 +1550,21 @@ export default function CampaignDetailPage() {
           {/* Color accent — click to recolor (self-serve campaigns only;
               brand campaigns own their color, stripped server-side). */}
           {campaign.brandId ? (
-            <div className="w-4 h-12 rounded-full shrink-0" style={{ backgroundColor: accentColor }} />
+            <div className="flex items-center gap-3">
+              <div className="w-4 h-12 rounded-full shrink-0" style={{ backgroundColor: accentColor }} />
+              {/* Sponsoring brand's uploaded logo beside the campaign title
+                  (creator-facing). Absent/failed logo → accent bar only. */}
+              {campaign.brandLogoUrl && (
+                <img
+                  src={campaign.brandLogoUrl}
+                  alt={`${campaign.brand?.brandName ?? "Brand"} logo`}
+                  className="h-11 w-11 shrink-0 rounded-xl object-contain shadow-sm ring-1 ring-black/5 dark:ring-white/10"
+                  onError={(e) => {
+                    (e.currentTarget as HTMLImageElement).style.display = "none";
+                  }}
+                />
+              )}
+            </div>
           ) : (
             <div className="relative shrink-0">
               <button
