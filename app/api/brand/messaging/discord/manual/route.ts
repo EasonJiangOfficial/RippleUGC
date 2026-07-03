@@ -28,7 +28,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireBrandSession } from "@/lib/brand-auth";
-import { saveDiscordConnection } from "@/lib/messaging/connect";
+import { saveDiscordConnection, removeDiscordConnection } from "@/lib/messaging/connect";
 import { httpRequest, MessagingApiError } from "@/lib/messaging/http";
 
 export const runtime = "nodejs";
@@ -214,6 +214,27 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   }
 
   return NextResponse.json({ ok: true, guildId, guildName, channelId });
+}
+
+/**
+ * DELETE /api/brand/messaging/discord/manual — disconnect the brand's Discord.
+ *
+ * Drops the DISCORD CampaignMessaging row (and its per-creator channel mappings,
+ * via cascade) for the brand's OWN master campaign. Same IDOR-safe org
+ * resolution as GET/POST: requireBrandSession pins the brandId server-side.
+ * Idempotent — disconnecting an already-disconnected brand still returns 200.
+ */
+export async function DELETE(): Promise<NextResponse> {
+  const { brandId, error } = await requireBrandSession();
+  if (error) return error;
+
+  try {
+    const { removed } = await removeDiscordConnection(brandId);
+    return NextResponse.json({ ok: true, removed });
+  } catch (err) {
+    console.error("[messaging/discord/manual] failed to disconnect:", err);
+    return jsonError(500, "Couldn't disconnect Discord. Please try again.");
+  }
 }
 
 /** Map a failed GET /guilds/{id} to a user-facing response (token never echoed). */

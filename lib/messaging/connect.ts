@@ -100,6 +100,32 @@ export async function saveDiscordConnection(params: {
   return row;
 }
 
+/**
+ * Remove a brand's Discord connection (Auto Feedback disconnect).
+ *
+ * Deletes the DISCORD CampaignMessaging row hung off the brand's OWN master
+ * campaign (same IDOR-safe scoping as saveDiscordConnection: the brandId comes
+ * from the session, never from the request). The per-creator
+ * CreatorApprovalChannel rows keyed to this connection cascade-delete via the
+ * `onDelete: Cascade` relation in the schema, so no orphans survive.
+ *
+ * Idempotent: if the brand has no Discord row (never connected, or already
+ * disconnected) this is a no-op that returns `{ removed: false }`.
+ */
+export async function removeDiscordConnection(
+  brandId: string,
+): Promise<{ removed: boolean }> {
+  const campaign = await getOrCreateBrandCampaign(brandId);
+
+  // deleteMany (not delete) so an absent row is a graceful no-op rather than a
+  // throw. Children (CreatorApprovalChannel) cascade on the FK relation.
+  const { count } = await prisma.campaignMessaging.deleteMany({
+    where: { campaignId: campaign.id, platform: "DISCORD" },
+  });
+
+  return { removed: count > 0 };
+}
+
 /** Store a Slack workspace connection (team + encrypted bot token) for a brand. */
 export async function saveSlackConnection(params: {
   brandId: string;

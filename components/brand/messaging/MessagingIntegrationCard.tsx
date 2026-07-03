@@ -20,9 +20,10 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, MessageSquare, Hash, Link2 } from "lucide-react";
+import { CheckCircle2, MessageSquare, Hash, Link2, Send } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
+import { useToast } from "@/lib/toast-context";
 import { ChannelMappingTable } from "@/components/brand/messaging/ChannelMappingTable";
 import { DiscordManualSetup } from "@/components/brand/messaging/DiscordManualSetup";
 import { SharedFeedbackChannelPicker } from "@/components/brand/messaging/SharedFeedbackChannelPicker";
@@ -63,8 +64,10 @@ export function MessagingIntegrationCard({
   const meta = META[platform];
   const Icon = meta.icon;
   const slug = platform.toLowerCase();
+  const toast = useToast();
 
   const [loading, setLoading] = useState(true);
+  const [sendingDigest, setSendingDigest] = useState(false);
   const [connected, setConnected] = useState(false);
   const [creators, setCreators] = useState<readonly MessagingCreator[]>([]);
   const [mappings, setMappings] = useState<readonly ChannelMapping[]>([]);
@@ -125,6 +128,35 @@ export function MessagingIntegrationCard({
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Fire the daily-digest sweep for THIS org right now (force=true → re-sends
+  // even for creators already sent today). Backend scopes to the caller's org.
+  const sendDigestNow = useCallback(async () => {
+    setSendingDigest(true);
+    try {
+      const res = await fetch("/api/brand/messaging/discord/send-digest-now", {
+        method: "POST",
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        sent?: number;
+      };
+      if (res.ok && data.ok) {
+        const n = data.sent ?? 0;
+        toast.success(
+          n === 0
+            ? "No creators had anything to send right now"
+            : `Digest sent to ${n} creator${n === 1 ? "" : "s"}`,
+        );
+      } else {
+        toast.error("Could not send digests — check the Discord connection");
+      }
+    } catch {
+      toast.error("Could not send digests");
+    } finally {
+      setSendingDigest(false);
+    }
+  }, [toast]);
 
   return (
     <div className="surface-card border border-themed rounded-2xl p-5">
@@ -194,6 +226,33 @@ export function MessagingIntegrationCard({
             feedbackChannelName={feedbackChannelName}
             onChanged={load}
           />
+        </div>
+      )}
+
+      {!loading && connected && platform === "DISCORD" && (
+        <div className="mt-5 pt-5 border-t border-themed">
+          <p className="text-xs uppercase tracking-wider text-themed-dim mb-3">
+            Daily digest
+          </p>
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-xs text-themed-dim">
+              Send every opted-in creator their rundown now, instead of waiting
+              for the 8 AM delivery.
+            </p>
+            <Button
+              variant="secondary"
+              size="sm"
+              type="button"
+              onClick={sendDigestNow}
+              isLoading={sendingDigest}
+              disabled={sendingDigest}
+              className="shrink-0"
+              data-testid="discord-send-digest-now"
+            >
+              {!sendingDigest && <Send className="h-4 w-4 mr-1.5" />}
+              Send digest now
+            </Button>
+          </div>
         </div>
       )}
     </div>
