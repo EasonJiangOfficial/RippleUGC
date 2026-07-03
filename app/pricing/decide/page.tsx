@@ -7,6 +7,7 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { Toggle } from "@/components/ui/Toggle";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
+import { UltraApplyButton } from "@/components/pricing/UltraApplyButton";
 import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
 import { PRICING, UGC_VIDEO_RATE, vidsForPrice } from "@/lib/pricing-display";
 import { Check, X, Crown, Rocket, Timer, Sparkles } from "lucide-react";
@@ -424,6 +425,10 @@ export default function PricingDecidePage() {
               </li>
             ))}
           </ul>
+          {/* Ultra apply → qualification modal → WAITLIST. Was a direct Calendly
+              redirect; owner will re-wire Calendly in a few weeks. The old
+              redirect is preserved (commented) below and in /api/ultra-lead. */}
+          {/* TODO(owner, Calendly — ~few weeks): restore the direct Calendly redirect:
           <button
             type="button"
             onClick={() => {
@@ -434,6 +439,11 @@ export default function PricingDecidePage() {
           >
             Apply for Ultra
           </button>
+          */}
+          <UltraApplyButton
+            label="Apply for Ultra"
+            className="shrink-0 rounded-xl bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-white transition-opacity hover:opacity-90"
+          />
         </motion.div>
 
         {/* ── Feature comparison table ────────────────────────────── */}
