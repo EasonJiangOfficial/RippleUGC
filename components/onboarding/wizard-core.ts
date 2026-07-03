@@ -12,6 +12,8 @@
  * state = existing campaign data + a localStorage step marker.
  */
 
+import type { PayStructureValues } from "@/components/campaigns/PayStructureForm";
+
 // ─── Steps ──────────────────────────────────────────────────────────────────
 
 export type WizardStepId =
@@ -52,7 +54,12 @@ export interface ViewBonusTier {
   readonly bonus: number;
 }
 
-/** The slice of a campaign the wizard reads/writes. */
+/**
+ * The slice of a campaign the wizard reads/writes. Carries the FULL pay
+ * structure (base pay + min-views gate, view-bonus tiers XOR CPM) so the pay
+ * step can render the same shared editor the Finances page uses and resume
+ * correctly onto previously-saved values.
+ */
 export interface WizardCampaign {
   readonly id: string;
   readonly name: string;
@@ -61,7 +68,29 @@ export interface WizardCampaign {
   readonly defaultHashtags: string | null;
   readonly dailyVideos: number;
   readonly paymentPerVideo: number | null;
+  readonly basePayMinViews: number;
   readonly viewBonuses: readonly ViewBonusTier[] | null;
+  readonly viewBonusMode: "REPLACE" | "ADD";
+  readonly cpmRate: number | null;
+  readonly cpmViewUnit: number;
+  readonly cpmCapViews: number | null;
+  readonly cpmMinViews: number | null;
+}
+
+/**
+ * Money fields arrive as plain numbers from PATCH responses but as
+ * Decimal-serialized STRINGS from the GET /api/campaigns list (cpmRate is a
+ * raw Prisma Decimal there) — accept both, reject junk.
+ */
+function toFiniteNumberOrNull(raw: unknown): number | null {
+  const n = typeof raw === "string" && raw.trim() !== "" ? Number(raw) : raw;
+  return typeof n === "number" && Number.isFinite(n) ? n : null;
+}
+
+/** Integer view-count field; anything malformed → null. */
+function toViewsOrNull(raw: unknown): number | null {
+  const n = toFiniteNumberOrNull(raw);
+  return n === null ? null : Math.round(n);
 }
 
 /** Validate + narrow an API campaign payload into the wizard's shape. */
@@ -78,6 +107,7 @@ export function parseWizardCampaign(raw: unknown): WizardCampaign | null {
           typeof (t as ViewBonusTier).bonus === "number",
       )
     : null;
+  const cpmViewUnit = toViewsOrNull(r.cpmViewUnit);
   return {
     id: r.id,
     name: r.name,
@@ -94,7 +124,13 @@ export function parseWizardCampaign(raw: unknown): WizardCampaign | null {
       Number.isFinite(r.paymentPerVideo)
         ? r.paymentPerVideo
         : null,
+    basePayMinViews: Math.max(0, toViewsOrNull(r.basePayMinViews) ?? 0),
     viewBonuses: bonuses,
+    viewBonusMode: r.viewBonusMode === "ADD" ? "ADD" : "REPLACE",
+    cpmRate: toFiniteNumberOrNull(r.cpmRate),
+    cpmViewUnit: cpmViewUnit !== null && cpmViewUnit > 0 ? cpmViewUnit : 1000,
+    cpmCapViews: toViewsOrNull(r.cpmCapViews),
+    cpmMinViews: toViewsOrNull(r.cpmMinViews),
   };
 }
 
@@ -139,78 +175,31 @@ export const MAX_DAILY_VIDEOS = 10;
 
 // ─── Step 4: pay structure ──────────────────────────────────────────────────
 
-/** Pre-seeded view-bonus thresholds shown as blank rows on the pay step. */
-export const DEFAULT_BONUS_VIEWS: readonly number[] = [
-  10_000, 50_000, 100_000, 500_000, 1_000_000,
-];
-
-/** One editable tier row: fixed threshold + free-text bonus amount. */
-export interface BonusTierRow {
-  readonly views: number;
-  readonly bonus: string;
-}
-
-/** Compact label for a view threshold (10000 → "10K", 1000000 → "1M"). */
-export function viewsLabel(views: number): string {
-  if (views >= 1_000_000) {
-    const m = views / 1_000_000;
-    return `${Number.isInteger(m) ? m : m.toFixed(1)}M`;
-  }
-  if (views >= 1_000) {
-    const k = views / 1_000;
-    return `${Number.isInteger(k) ? k : k.toFixed(1)}K`;
-  }
-  return String(views);
-}
-
 /**
- * Build the pay step's tier rows: the 5 default thresholds (blank bonus),
- * pre-filled from any bonuses already saved on the campaign, plus any extra
- * saved thresholds appended so a resume never hides existing tiers.
+ * Map the wizard campaign onto the shared pay editor's initial values
+ * (components/campaigns/PayStructureForm — the same editor the Finances
+ * page renders).
+ *
+ * viewBonusMode: campaigns with NO saved tiers keep the wizard's historical
+ * "bonuses ADD on top of base pay" semantics (the step copy promises that;
+ * the DB column default is REPLACE, which would silently change what a
+ * fresh onboarding campaign pays). Campaigns resuming with saved tiers keep
+ * whatever mode they already persisted.
  */
-export function seedTierRows(
-  existing: readonly ViewBonusTier[] | null,
-): readonly BonusTierRow[] {
-  const saved = existing ?? [];
-  const defaults = DEFAULT_BONUS_VIEWS.map((views) => {
-    const match = saved.find((t) => t.views === views);
-    return { views, bonus: match ? String(match.bonus) : "" };
-  });
-  const extras = saved
-    .filter((t) => !DEFAULT_BONUS_VIEWS.includes(t.views))
-    .map((t) => ({ views: t.views, bonus: String(t.bonus) }));
-  return [...defaults, ...extras].sort((a, b) => a.views - b.views);
-}
-
-/** Replace one row's bonus text, immutably. */
-export function withRowBonus(
-  rows: readonly BonusTierRow[],
-  views: number,
-  bonus: string,
-): readonly BonusTierRow[] {
-  return rows.map((r) => (r.views === views ? { ...r, bonus } : r));
-}
-
-/**
- * Convert the edited rows into the API payload: only rows with a non-empty,
- * valid, positive bonus save; blank rows are simply omitted.
- */
-export function tierRowsToPayload(
-  rows: readonly BonusTierRow[],
-): readonly ViewBonusTier[] {
-  return rows
-    .filter((r) => r.bonus.trim() !== "")
-    .map((r) => ({ views: r.views, bonus: Number(r.bonus) }))
-    .filter((t) => Number.isFinite(t.bonus) && t.bonus > 0)
-    .sort((a, b) => a.views - b.views);
-}
-
-/** Parse the base-pay input; null = blank/unset, NaN-safe. */
-export function parseBasePay(value: string): number | null {
-  const trimmed = value.trim();
-  if (trimmed === "") return null;
-  const n = Number(trimmed);
-  return Number.isFinite(n) && n >= 0 ? n : null;
+export function wizardCampaignToPayValues(
+  campaign: WizardCampaign,
+): PayStructureValues {
+  const tiers = (campaign.viewBonuses ?? []).map((t) => ({ ...t }));
+  return {
+    paymentPerVideo: campaign.paymentPerVideo,
+    basePayMinViews: campaign.basePayMinViews,
+    viewBonuses: tiers,
+    viewBonusMode: tiers.length > 0 ? campaign.viewBonusMode : "ADD",
+    cpmRate: campaign.cpmRate,
+    cpmViewUnit: campaign.cpmViewUnit,
+    cpmCapViews: campaign.cpmCapViews,
+    cpmMinViews: campaign.cpmMinViews,
+  };
 }
 
 // ─── Resume progress (localStorage, no new columns) ─────────────────────────
