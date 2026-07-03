@@ -23,9 +23,17 @@
  * Hysteresis: an open SPIKE/OUTAGE auto-resolves when its source's rate falls
  * back to ≤ RESOLVE_MULTIPLIER× baseline (SPIKE) / no CRITICAL in the last
  * window (OUTAGE). Fire at ≥3×, clear at ≤1.5× — the dead band prevents flapping.
+ *
+ * Self-exclusion: rollup buckets the detector ITSELF produced (source
+ * "internal/anomaly") and explicit synthetic self-test probe ticks are dropped
+ * from ALL counting + baseline math (see `isSelfGeneratedRollup`). Without this
+ * the detector re-detects its own INFLUX/SPIKE/OUTAGE output on the next sweep
+ * (a self-referential feedback loop) and the alert-health probe inflates the
+ * influx counts. Real service signals (WORKER_STALLED heartbeats, real outages)
+ * are NOT self-generated and always count.
  */
 import type { AlertCode, AlertSeverity } from "./registry";
-import { ALERT_CODES } from "./registry";
+import { ALERT_CODES, ALERT_SOURCES } from "./registry";
 
 // ── Thresholds (exported so tests assert against the exact constants) ────────
 export const INFLUX_MULTIPLIER = 3;
@@ -51,6 +59,12 @@ export interface RollupBucket {
   count: number;
   /** Severity of the underlying SystemAlert (recent windows only). */
   severity?: AlertSeverity;
+  /**
+   * Driver-set marker: this bucket is the synthetic alert-health probe tick
+   * (its underlying SystemAlert carries `context.synthetic === true`). Excluded
+   * from all counting/baseline math — see `isSelfGeneratedRollup`.
+   */
+  synthetic?: boolean;
 }
 
 /** An open anomaly SystemAlert the detector may decide to auto-resolve. */
@@ -111,6 +125,33 @@ function median(values: number[]): number {
 
 // ── Indexing ─────────────────────────────────────────────────────────────────
 
+/**
+ * Sources the anomaly detector emits its OWN output under. Rollup buckets from
+ * these are EXCLUDED from all counting + baseline math so the detector never
+ * raises anomalies ABOUT its own alerts (a self-referential feedback loop where
+ * an INFLUX/SPIKE/OUTAGE alert gets rolled up and re-detected as fresh influx on
+ * the next sweep). Only the detector's OWN source belongs here — real
+ * worker/cron/API/provider sources are genuine signals and must keep counting.
+ */
+export const SELF_GENERATED_SOURCES: readonly string[] = [
+  ALERT_SOURCES.INTERNAL_ANOMALY,
+];
+
+/**
+ * True when a rollup bucket is self-generated noise the detector must ignore:
+ *   - its own anomaly output (source ∈ SELF_GENERATED_SOURCES), or
+ *   - an explicit synthetic self-test probe tick (`synthetic === true`, set by
+ *     the driver from the probe row's `context.synthetic === true` marker).
+ * PURE — used to skip these buckets in indexing, baseline and detection.
+ */
+export function isSelfGeneratedRollup(b: {
+  source: string;
+  synthetic?: boolean;
+}): boolean {
+  if (b.synthetic === true) return true;
+  return SELF_GENERATED_SOURCES.includes(b.source);
+}
+
 interface RollupIndex {
   /** bucket → total count across all sources. */
   globalByBucket: Map<string, number>;
@@ -124,6 +165,7 @@ function indexRollups(rollups: RollupBucket[]): RollupIndex {
   const sourceByBucket = new Map<string, number>();
   const sources = new Set<string>();
   for (const r of rollups) {
+    if (isSelfGeneratedRollup(r)) continue;
     const c = Number.isFinite(r.count) ? r.count : 0;
     globalByBucket.set(r.hourBucket, (globalByBucket.get(r.hourBucket) ?? 0) + c);
     const sk = `${r.source}|${r.hourBucket}`;
@@ -186,6 +228,7 @@ export function computeBaseline(
 
   const knownFingerprints = new Set<string>();
   for (const r of rollups) {
+    if (isSelfGeneratedRollup(r)) continue;
     if (r.fingerprint && r.hourBucket < lastHour) knownFingerprints.add(r.fingerprint);
   }
 
@@ -234,6 +277,7 @@ export function detectAnomalies(
   // Brand-new ERROR fingerprints repeating ≥ NEW_FINGERPRINT_MIN× in lastHour.
   const newErrorSpikeSources = new Set<string>();
   for (const r of rollups) {
+    if (isSelfGeneratedRollup(r)) continue;
     if (
       r.hourBucket === lastHour &&
       r.severity === "ERROR" &&
@@ -281,6 +325,7 @@ export function detectAnomalies(
     { source: string; last: number; prev: number }
   >();
   for (const r of rollups) {
+    if (isSelfGeneratedRollup(r)) continue;
     if (r.severity !== "CRITICAL" || !r.fingerprint) continue;
     if (r.hourBucket !== lastHour && r.hourBucket !== prevHour) continue;
     const entry = criticalFp.get(r.fingerprint) ?? {
@@ -335,6 +380,7 @@ export function detectAnomalies(
       // Recovered when the last completed window has no CRITICAL count for it.
       let stillCritical = false;
       for (const r of rollups) {
+        if (isSelfGeneratedRollup(r)) continue;
         if (
           r.source === source &&
           r.hourBucket === lastHour &&

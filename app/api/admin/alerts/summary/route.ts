@@ -17,6 +17,7 @@ import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+import { SYNTHETIC_PROBE_FINGERPRINT } from "@/lib/alerts/synthetic-health";
 
 const DAY_MS = 24 * 3_600_000;
 
@@ -30,7 +31,10 @@ export async function GET(): Promise<NextResponse> {
   const [severityGroups, new24h, resolved24h, anomalyRows] = await Promise.all([
     prisma.systemAlert.groupBy({
       by: ["severity"],
-      where: { resolvedAt: null },
+      // Exclude the synthetic alert-health self-test probe (a perpetually-open
+      // INFO tick, context.synthetic === true) so the open severity strip
+      // reflects only real incidents, not the pipeline-liveness heartbeat.
+      where: { resolvedAt: null, fingerprint: { not: SYNTHETIC_PROBE_FINGERPRINT } },
       _count: { _all: true },
     }),
     prisma.systemAlert.count({ where: { firstSeenAt: { gte: dayAgo } } }),

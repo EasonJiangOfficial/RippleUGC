@@ -21,13 +21,31 @@
  *   - detection latency (alert pipeline outages should surface in < 1 h)
  *   - cost (the probe DB write is cheap but not free; 48/day is OK)
  */
-import { recordAlert } from "./record";
+import { recordAlert, computeFingerprint } from "./record";
 import { ALERT_CODES, ALERT_SOURCES } from "./registry";
 
 export const SYNTHETIC_PROBE_FINGERPRINT_CODE = ALERT_CODES.ALERT_RECORD_DROPPED;
 // ↑ reusing the existing INTERNAL_ALERTS code — the synthetic probe uses a
 // distinct source + a marker in context so the admin UI can filter it
 // from real ALERT_RECORD_DROPPED rows.
+
+/**
+ * Deterministic dedup fingerprint of the synthetic alert-health probe row.
+ *
+ * The probe always records under the same (source, code) with NO entity, so it
+ * collapses into a SINGLE SystemAlert with this stable fingerprint (the row
+ * carrying `context.synthetic === true`). Consumers use it to keep the self-test
+ * tick OUT of the real-signal surfaces:
+ *   - the anomaly detector excludes it from influx/spike counting + baseline
+ *     (lib/alerts/anomaly-check.ts — no self-test inflation of influx), and
+ *   - the admin open-alert list / open counts filter it out so it never clutters
+ *     the "what's on fire now" feed (app/api/admin/alerts/*).
+ * It equals `recordAlert`'s fingerprint for the same (source, code) exactly.
+ */
+export const SYNTHETIC_PROBE_FINGERPRINT = computeFingerprint(
+  ALERT_SOURCES.INTERNAL_ALERTS,
+  SYNTHETIC_PROBE_FINGERPRINT_CODE,
+);
 
 export async function runSyntheticAlertHealth(): Promise<void> {
   const tickAt = new Date();

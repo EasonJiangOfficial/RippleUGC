@@ -20,6 +20,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
+import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+import { SYNTHETIC_PROBE_FINGERPRINT } from "@/lib/alerts/synthetic-health";
 
 const VALID_SEVERITIES = new Set(["INFO", "WARN", "ERROR", "CRITICAL"]);
 const VALID_STATES = new Set(["open", "resolved", "all"]);
@@ -67,6 +69,18 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   if (q) where.message = { contains: q, mode: "insensitive" };
   if (state === "open") where.resolvedAt = null;
   else if (state === "resolved") where.resolvedAt = { not: null };
+
+  // Suppress the synthetic alert-health self-test probe (context.synthetic ===
+  // true → one stable fingerprint) from the general feed — it is a write-only
+  // pipeline-liveness tick, not a real incident, and would otherwise clutter the
+  // default open list forever. It stays fully inspectable when explicitly
+  // filtered by its own source or code (e.g. the "Last synthetic" header check).
+  const explicitlyRequestingSynthetic =
+    codeFilter === ALERT_CODES.ALERT_RECORD_DROPPED ||
+    sources.includes(ALERT_SOURCES.INTERNAL_ALERTS);
+  if (!explicitlyRequestingSynthetic) {
+    where.fingerprint = { not: SYNTHETIC_PROBE_FINGERPRINT };
+  }
 
   const [rows, total] = await Promise.all([
     prisma.systemAlert.findMany({
