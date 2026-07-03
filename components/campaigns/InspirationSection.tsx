@@ -67,6 +67,12 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
   const [scrapingSourceIds, setScrapingSourceIds] = useState<Set<string>>(new Set());
   const [deletingSourceId, setDeletingSourceId] = useState<string | null>(null);
 
+  // Tracked-accounts list collapse — show the first few pills, hide the rest
+  // behind a "Show more" toggle so dozens of tracked accounts don't flood the
+  // panel. Purely client-side display state; never touches the fetched data.
+  const [showAllAccounts, setShowAllAccounts] = useState(false);
+  const VISIBLE_ACCOUNTS = 5;
+
   // Filter, sort & pagination
   const [filterCreator, setFilterCreator] = useState<string>("all");
   const [sortBy, setSortBy] = useState<"recent" | "views">("recent");
@@ -221,6 +227,12 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
     .sort()
     .pop();
 
+  // Tracked-account pills to render — collapsed to the first few unless expanded.
+  const visibleSources = showAllAccounts
+    ? sources
+    : sources.slice(0, VISIBLE_ACCOUNTS);
+  const hiddenAccountCount = sources.length - VISIBLE_ACCOUNTS;
+
   return (
     <GlassCard className="!p-0 overflow-hidden">
       {/* Header */}
@@ -322,7 +334,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                   </div>
 
                   <div className="flex flex-wrap gap-2">
-                    {sources.map((source) => (
+                    {visibleSources.map((source) => (
                       <div
                         key={source.id}
                         className="flex items-center gap-2 surface-secondary border border-themed rounded-full px-3 py-1.5"
@@ -365,6 +377,26 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                         </button>
                       </div>
                     ))}
+                    {sources.length > VISIBLE_ACCOUNTS && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllAccounts((v) => !v)}
+                        className="flex items-center gap-1 surface-secondary border border-themed rounded-full px-3 py-1.5 text-xs font-medium text-themed/60 hover:text-themed transition-colors"
+                        aria-expanded={showAllAccounts}
+                      >
+                        {showAllAccounts ? (
+                          <>
+                            <ChevronUp className="w-3 h-3" />
+                            Show less
+                          </>
+                        ) : (
+                          <>
+                            <ChevronDown className="w-3 h-3" />
+                            Show {hiddenAccountCount} more
+                          </>
+                        )}
+                      </button>
+                    )}
                   </div>
                 </div>
               )}
