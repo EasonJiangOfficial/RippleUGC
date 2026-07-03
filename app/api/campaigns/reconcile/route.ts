@@ -37,11 +37,13 @@ export async function GET(_req: NextRequest) {
     return NextResponse.json({ error: "User not found" }, { status: 404 });
   }
 
-  // Enrich the user's ACTIVE campaigns with the signal a creator needs to
+  // Enrich the user's OWN active campaigns with the signal a creator needs to
   // decide which to keep: how many posts, when they last posted, and which
-  // accounts are connected. Keeps the chooser concrete, not just names.
+  // accounts are connected. Only own campaigns are keep-candidates — joined
+  // brand/community program replicas (masterCampaignId set) don't count toward
+  // the cap and must never appear here (owner bug 2026-07-02).
   const campaigns = await prisma.campaign.findMany({
-    where: { userId: userId!, archivedAt: null },
+    where: { userId: userId!, archivedAt: null, masterCampaignId: null },
     orderBy: { createdAt: "asc" },
     select: {
       id: true,
