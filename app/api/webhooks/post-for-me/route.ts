@@ -26,6 +26,7 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { syncFollowerCount } from "@/lib/sync/follower-sync";
 import { consumePfmPendingAttach } from "@/lib/oauth-pfm-pending-attach";
 import { stampCreatorNicheFromCampaign } from "@/lib/campaign/niche-stamp";
+import { createNotification } from "@/lib/notification-service";
 import { syncBrandInspirationForCreator } from "@/lib/brand-inspiration";
 import type { Platform } from "@prisma/client";
 
@@ -144,6 +145,27 @@ async function handleAccountEvent(
     console.log(
       `[pfm-webhook] disconnected ${platform} account ${sa.id} for user ${userId} — ${updated.count} row(s) marked`,
     );
+    // Alert the creator so their scheduled posts don't silently fail. In-app
+    // row always; email gated on emailOnAccountAlerts. The day-suffixed
+    // dedupeKey re-arms for a LATER distinct disconnect but collapses
+    // same-episode webhook retries. Awaited (not fire-and-forget) so a
+    // serverless freeze after the response can't drop it.
+    if (userId && updated.count > 0) {
+      const u = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { emailOnAccountAlerts: true },
+      });
+      const day = Math.floor(Date.now() / 86_400_000);
+      await createNotification({
+        userId,
+        type: "ACCOUNT_DISCONNECTED",
+        title: `${platform} account disconnected`,
+        body: `Your ${platform} account was disconnected from RippleUGC. Reconnect it so your scheduled posts keep publishing.`,
+        linkUrl: "/campaigns",
+        dedupeKey: `account-disconnected:${sa.id}:${day}`,
+        skipEmail: u ? !u.emailOnAccountAlerts : false,
+      }).catch(() => {});
+    }
     return NextResponse.json({ ok: true, disconnected: updated.count });
   }
 

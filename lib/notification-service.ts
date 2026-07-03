@@ -24,6 +24,12 @@ interface CreateNotificationParams {
    * a duplicate Resend email.
    */
   skipEmail?: boolean;
+  /**
+   * Per-event idempotency key. When set, a redelivery (worker/webhook retry)
+   * that produces the same key is a no-op — the in-app row is unique on it and
+   * the email side-channel is skipped on the collision. Use `event:id[:day]`.
+   */
+  dedupeKey?: string;
 }
 
 /**
@@ -47,21 +53,35 @@ export interface NotificationResult {
   notificationId?: string;
   error?: string;
   emailError?: string;
+  /** True when a dedupeKey collision made this an idempotent no-op. */
+  deduped?: boolean;
 }
 
 export async function createNotification(
   params: CreateNotificationParams,
 ): Promise<NotificationResult> {
-  const { userId, type, title, body, linkUrl, skipEmail } = params;
+  const { userId, type, title, body, linkUrl, skipEmail, dedupeKey } = params;
 
   let notificationId: string | undefined;
   try {
     const created = await prisma.notification.create({
-      data: { userId, type, title, body, linkUrl },
+      data: { userId, type, title, body, linkUrl, dedupeKey },
       select: { id: true },
     });
     notificationId = created.id;
   } catch (err) {
+    // A dedupeKey collision (P2002) means this exact event was already
+    // notified — treat as an idempotent no-op success and skip the email (it
+    // was enqueued on the first pass). Makes the whole helper safe under
+    // worker/webhook redelivery.
+    if (
+      dedupeKey &&
+      typeof err === "object" &&
+      err !== null &&
+      (err as { code?: string }).code === "P2002"
+    ) {
+      return { ok: true, deduped: true };
+    }
     // Visible failure — log type + userId but NEVER the body (may contain PII).
     const message = err instanceof Error ? err.message : "unknown error";
     console.error(
