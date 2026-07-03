@@ -42,8 +42,24 @@ export interface DailyDiscordDigestSummary {
   errors: number;
 }
 
+export interface RunDailyDiscordDigestOptions {
+  /**
+   * Bypass the per-day idempotency skip (discordDigestSentDay === today) so a
+   * manual "send now" actually re-delivers even after the cron already sent
+   * today. The snapshot + sentDay stamp are still written. Default false → the
+   * cron's once-a-day behavior is preserved byte-for-byte.
+   */
+  force?: boolean;
+  /**
+   * Scope the sweep to a SINGLE org (used by the manual per-org trigger so one
+   * caller can never fan out sends across other orgs). Omit → all orgs (cron).
+   */
+  brandId?: string;
+}
+
 export async function runDailyDiscordDigest(
   now: Date = new Date(),
+  { force = false, brandId: scopeToBrandId }: RunDailyDiscordDigestOptions = {},
 ): Promise<DailyDiscordDigestSummary> {
   const todayDay = dayIndex(now);
   let sent = 0;
@@ -51,7 +67,10 @@ export async function runDailyDiscordDigest(
   let errors = 0;
 
   const memberships = await prisma.brandMembership.findMany({
-    where: { discordDigestEnabled: true },
+    where: {
+      discordDigestEnabled: true,
+      ...(scopeToBrandId ? { brandId: scopeToBrandId } : {}),
+    },
     // Least-recently-served first (never-sent = null sorts first): under sustained
     // per-run-cap pressure this guarantees eventual delivery instead of always
     // starving the tail of an arbitrary order.
@@ -88,7 +107,9 @@ export async function runDailyDiscordDigest(
     const scopeBrandId = conn.isCommunity ? undefined : brandId;
 
     for (const m of list) {
-      if (m.discordDigestSentDay === todayDay) {
+      // `force` (manual "send now") bypasses the once-a-day skip so an already-
+      // sent creator re-delivers; the cron leaves force=false → unchanged.
+      if (!force && m.discordDigestSentDay === todayDay) {
         skipped++;
         continue;
       }
@@ -138,10 +159,16 @@ export async function runDailyDiscordDigest(
           where: {
             brandId,
             creatorId: m.creatorId,
-            OR: [
-              { discordDigestSentDay: null },
-              { discordDigestSentDay: { not: todayDay } },
-            ],
+            // `force` claims regardless of today's marker (a manual re-send is
+            // intentional); the cron keeps the once-a-day NULL-safe guard.
+            ...(force
+              ? {}
+              : {
+                  OR: [
+                    { discordDigestSentDay: null },
+                    { discordDigestSentDay: { not: todayDay } },
+                  ],
+                }),
           },
           data: { discordDigestSentDay: todayDay },
         });
