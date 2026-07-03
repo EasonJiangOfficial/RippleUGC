@@ -10,8 +10,11 @@
  * IG+TikTok video counts as ONE post in the cadence calendar and ONE row in the
  * filtered list — never double-counted.
  *
- * NO Prisma / Next imports — leaf module, fully unit-testable.
+ * NO Prisma / Next imports — leaf module, fully unit-testable. (The one import,
+ * `selfHealingThumbUrl`, is a pure string helper — no Prisma/Next either.)
  */
+
+import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 
 /** A raw PlatformPost row as selected by the route (only the fields we need). */
 export interface RawPlatformPost {
@@ -81,7 +84,10 @@ export function dedupVideos(rows: readonly RawPlatformPost[]): DedupedVideo[] {
       platform: best.platform,
       views: best.viewCount,
       engagement,
-      thumbnail: best.mediaUrl ?? null,
+      // Route through the self-heal /api/thumbnail proxy (keyed by the best
+      // platform's PlatformPost id) — best.mediaUrl is an ephemeral IG/TikTok
+      // CDN URL that expires in hours, so never emit it raw.
+      thumbnail: selfHealingThumbUrl(best.id, "PLATFORM_POST", best.mediaUrl),
       postedAt: best.postedAt,
       platforms: sorted.map((r) => r.platform),
       members: list.map((r) => r.postedAt),

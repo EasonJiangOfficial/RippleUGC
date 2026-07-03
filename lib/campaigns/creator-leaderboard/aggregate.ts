@@ -25,6 +25,7 @@
 import { prisma } from "@/lib/prisma";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 import { aggregateMemberViewStats } from "@/lib/brand-view-stats";
+import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import type {
   CampaignCreatorRow,
   CampaignCreatorVideo,
@@ -155,7 +156,10 @@ export async function aggregateCampaignCreatorLeaderboard(
         video: {
           id: p.id,
           platform: p.platform,
-          thumbnailUrl: p.mediaUrl ?? null,
+          // Route through the self-heal proxy: PlatformPost.mediaUrl is an
+          // ephemeral IG/TikTok CDN URL that expires in hours, so emit
+          // /api/thumbnail (heals + durably mirrors) instead of the raw URL.
+          thumbnailUrl: selfHealingThumbUrl(p.id, "PLATFORM_POST", p.mediaUrl),
           caption: p.caption ?? null,
           views,
           likes,

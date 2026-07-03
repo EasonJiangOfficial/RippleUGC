@@ -42,6 +42,7 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { PostingCadenceCalendar } from "@/components/charts/PostingCadenceCalendar";
 import type { CadenceData, DateRangePreset } from "@/lib/brand/creator-cadence";
+import { loadedTerminalThumbPixel } from "@/lib/inspiration/thumbnail-proxy";
 
 interface CadenceVideo {
   videoId: string;
@@ -105,6 +106,34 @@ function fmtDate(iso: string): string {
  */
 function todayUtcKey(): string {
   return new Date().toISOString().slice(0, 10);
+}
+
+/**
+ * One cadence-row thumbnail. `thumbnail` now points at the self-heal
+ * /api/thumbnail route, which answers total recovery failure with either HTTP
+ * 404 (→ onError) or a 200 1×1 GIF placeholder (→ onLoad pixel check) — flip to
+ * the Video glyph in both cases so an unhealable post never shows a broken img.
+ */
+function CadenceVideoThumb({ thumbnail }: { thumbnail: string | null }) {
+  const [broken, setBroken] = useState(false);
+  return (
+    <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg surface-secondary">
+      {thumbnail && !broken ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={thumbnail}
+          alt=""
+          onError={() => setBroken(true)}
+          onLoad={(e) => {
+            if (loadedTerminalThumbPixel(e.currentTarget)) setBroken(true);
+          }}
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        <Video className="h-5 w-5 text-themed-dim" />
+      )}
+    </div>
+  );
 }
 
 export function CreatorCadenceSection({ creatorId }: { creatorId: string }) {
@@ -313,18 +342,7 @@ export function CreatorCadenceSection({ creatorId }: { creatorId: string }) {
                     key={v.videoId}
                     className="flex items-center gap-3 rounded-lg border border-themed p-2.5 hover:bg-[var(--surface-hover)] transition-colors"
                   >
-                    <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg surface-secondary">
-                      {v.thumbnail ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={v.thumbnail}
-                          alt=""
-                          className="h-full w-full object-cover"
-                        />
-                      ) : (
-                        <Video className="h-5 w-5 text-themed-dim" />
-                      )}
-                    </div>
+                    <CadenceVideoThumb thumbnail={v.thumbnail} />
                     {/* Exhaustive platform glyphs — the old binary
                         IG-else-TikTok branch rendered YouTube and Facebook
                         posts with a TikTok icon. */}
