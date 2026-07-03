@@ -303,6 +303,53 @@ export async function servePlatformPostThumbnail(
   return imageResponse(outcome);
 }
 
+/**
+ * Resolve a PUBLICLY-FETCHABLE https thumbnail URL for an already-authorized
+ * PlatformPost — for surfaces that hand a bare URL to an external fetcher
+ * (Discord/Slack embeds) which cannot pass a session to the byte-serving
+ * `/api/thumbnail` route. Prefers the stored `mediaUrl` when it still loads,
+ * else recovers a fresh URL via the SAME free per-platform strategies and
+ * best-effort persists it (self-heal, exactly like the view path). Returns null
+ * when nothing loadable is found. NEVER throws (best-effort by contract).
+ *
+ * AUTH IS THE CALLER'S JOB — same contract as {@link servePlatformPostThumbnail}.
+ */
+export async function resolvePublicThumbnailUrl(
+  post: HealablePost,
+): Promise<string | null> {
+  try {
+    // 1. Stored URL first — return it only if it still loads (a dead signed
+    //    CDN URL handed to Discord would just render an empty frame).
+    if (post.mediaUrl && /^https:\/\//i.test(post.mediaUrl)) {
+      const stored = await fetchImage(post.mediaUrl);
+      if (stored) return post.mediaUrl;
+    }
+
+    // 2. Recover a fresh URL via the free per-platform strategies; persist it
+    //    back to the row so the next view (and next alert) starts from a live URL.
+    const fresh = await fetchFreshThumbnail(post);
+    if (fresh?.thumbnailUrl && /^https:\/\//i.test(fresh.thumbnailUrl)) {
+      try {
+        await prisma.platformPost.update({
+          where: { id: post.id },
+          data: {
+            mediaUrl: fresh.thumbnailUrl,
+            ...(fresh.permalinkUrl && !post.permalinkUrl
+              ? { permalinkUrl: fresh.permalinkUrl }
+              : {}),
+          },
+        });
+      } catch {
+        // best-effort persist — still return the fresh URL
+      }
+      return fresh.thumbnailUrl;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 function imageResponse(outcome: HealOutcome): NextResponse {
   return new NextResponse(outcome.data, {
     headers: {
