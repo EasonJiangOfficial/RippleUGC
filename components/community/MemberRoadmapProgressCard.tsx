@@ -14,7 +14,7 @@ import { GlassCard } from "@/components/ui/GlassCard";
 type Status = "done" | "overdue" | "due" | "upcoming";
 interface Step {
   id: string;
-  kind: "LESSON" | "TODO";
+  kind: "LESSON" | "TODO" | "MODULE";
   title: string;
   week: number;
   weekTitle: string | null;
@@ -122,6 +122,7 @@ export function MemberRoadmapProgressCard({ memberId }: { memberId: string }) {
               </p>
               <p className="mt-0.5 text-xs text-themed-dim">
                 {s.kind === "LESSON" ? "🎬 lesson · " : ""}
+                {s.kind === "MODULE" ? "📦 module · " : ""}
                 {s.startDate
                   ? `${fmt(s.startDate)} – ${fmt(s.dueDate)}`
                   : `Due ${fmt(s.dueDate)}`}

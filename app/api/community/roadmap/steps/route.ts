@@ -1,16 +1,19 @@
 /**
  * Create a roadmap step (leader only).
  *  - POST /api/community/roadmap/steps
- *    body: { kind: "LESSON"|"TODO", title, description?, dueDayOffset, lessonId? }
+ *    body: { kind: "LESSON"|"TODO"|"MODULE", title, description?, dueDayOffset,
+ *            lessonId?, moduleId? }
  *
- * A LESSON step must reference a lesson owned by this community; a TODO step
- * carries no lesson.
+ * A LESSON step must reference a lesson owned by this community; a MODULE step
+ * must reference a whole course module owned by this community; a TODO step
+ * carries neither. The lesson/module link is IDOR-guarded (must belong to the
+ * acting org's own course).
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireOrgLeader } from "@/lib/community/auth";
-import { findOwnedLesson } from "@/lib/community/courses";
+import { findOwnedLesson, findOwnedModule } from "@/lib/community/courses";
 import {
   canonicalStartOffset,
   getOrCreateRoadmap,
@@ -19,7 +22,7 @@ import {
 
 const schema = z
   .object({
-    kind: z.enum(["LESSON", "TODO"]),
+    kind: z.enum(["LESSON", "TODO", "MODULE"]),
     title: z.string().min(1).max(300),
     description: z.string().max(2000).optional(),
     // Week is the primary organizer (1-indexed). Day offsets are WITHIN the week
@@ -32,11 +35,15 @@ const schema = z
     // Optional within-week START; omit (or equal to the end) for a single day.
     startDayOffset: z.number().int().min(0).max(6).optional(),
     lessonId: z.string().optional(),
+    moduleId: z.string().optional(),
     // When true, completing this step notifies the whole community team.
     notifyTeamOnComplete: z.boolean().optional().default(false),
   })
   .refine((d) => (d.kind === "LESSON" ? !!d.lessonId : true), {
     message: "A lesson step must reference a lesson",
+  })
+  .refine((d) => (d.kind === "MODULE" ? !!d.moduleId : true), {
+    message: "A module step must reference a module",
   })
   .refine(
     (d) => d.startDayOffset === undefined || d.startDayOffset <= d.dueDayOffset,
@@ -62,13 +69,20 @@ export async function POST(req: NextRequest) {
     dueDayOffset,
     startDayOffset,
     lessonId,
+    moduleId,
     notifyTeamOnComplete,
   } = parsed.data;
 
-  // A LESSON step's lesson must belong to this community; a TODO never links one.
+  // A LESSON step's lesson / a MODULE step's module must belong to THIS community
+  // (IDOR guard — a leader can never attach another org's content); a TODO links
+  // neither.
   if (kind === "LESSON") {
     if (!(await findOwnedLesson(orgId!, lessonId!))) {
       return NextResponse.json({ error: "Lesson not found" }, { status: 404 });
+    }
+  } else if (kind === "MODULE") {
+    if (!(await findOwnedModule(orgId!, moduleId!))) {
+      return NextResponse.json({ error: "Module not found" }, { status: 404 });
     }
   }
 
@@ -84,6 +98,7 @@ export async function POST(req: NextRequest) {
       // null for a single-day step (start absent or == end).
       startDayOffset: canonicalStartOffset(startDayOffset, dueDayOffset),
       lessonId: kind === "LESSON" ? lessonId! : null,
+      moduleId: kind === "MODULE" ? moduleId! : null,
       notifyTeamOnComplete,
       sortOrder: await nextStepSortOrder(roadmap.id),
     },

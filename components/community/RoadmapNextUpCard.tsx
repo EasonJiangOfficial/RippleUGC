@@ -23,7 +23,7 @@ type Status = "done" | "overdue" | "due" | "upcoming";
 interface NextStep {
   id: string;
   title: string;
-  kind: "LESSON" | "TODO";
+  kind: "LESSON" | "TODO" | "MODULE";
   status: Status;
   startDate: string | null;
   dueDate: string;

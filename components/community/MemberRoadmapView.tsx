@@ -2,16 +2,18 @@
 
 /**
  * Member-facing roadmap: the shared checklist with due dates derived from the
- * member's join date, grouped by week. TODO steps toggle via the check route;
- * LESSON steps complete automatically when watched. A LESSON step linking a
- * live lesson renders a clickable row (video first-frame thumbnail + deep-link
+ * member's join date, grouped by week. TODO + MODULE steps toggle via the check
+ * route; LESSON steps complete automatically when watched. A LESSON step linking
+ * a live lesson renders a clickable row (video first-frame thumbnail + deep-link
  * into the Course tab with that lesson pre-selected); a deleted lesson falls
- * back to the read-only "Watch in the Course tab" text. Backed by
- * /api/community/member/roadmap + /api/community/roadmap/steps/[id]/check.
+ * back to the read-only "Watch in the Course tab" text. A MODULE step renders the
+ * module's published lesson list (each a deep-link into the Course tab), and the
+ * member marks the whole module done themselves once they've worked through it.
+ * Backed by /api/community/member/roadmap + /api/community/roadmap/steps/[id]/check.
  */
 import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { Loader2, Circle, CheckCircle2, PlayCircle } from "lucide-react";
+import { Loader2, Circle, CheckCircle2, PlayCircle, Layers } from "lucide-react";
 import { startOffsetOf } from "@/lib/community/roadmap-dates";
 import { RoadmapJourneyTrack } from "./RoadmapJourneyTrack";
 
@@ -24,9 +26,19 @@ interface StepLesson {
   hasVideo: boolean;
   thumbnailUrl: string | null; // signed first-frame preview (video only)
 }
+interface StepModuleLesson {
+  id: string;
+  title: string;
+  contentType: "VIDEO" | "PDF" | "TEXT";
+}
+interface StepModule {
+  id: string;
+  title: string;
+  lessons: StepModuleLesson[]; // PUBLISHED lessons only (never raw storage paths)
+}
 interface Step {
   id: string;
-  kind: "LESSON" | "TODO";
+  kind: "LESSON" | "TODO" | "MODULE";
   title: string;
   description: string | null;
   week: number;
@@ -38,6 +50,7 @@ interface Step {
   completedAt: string | null;
   status: Status;
   lesson: StepLesson | null; // set for LESSON steps that still link a lesson
+  module: StepModule | null; // set for MODULE steps whose module's course is published
 }
 
 /** Left tile for a linkable LESSON row: the video first-frame with a play
@@ -178,6 +191,9 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
                 // whose lesson was deleted → lesson null) keeps the old layout.
                 const lesson = s.kind === "LESSON" ? s.lesson : null;
                 const linkable = !!lesson;
+                // A MODULE step renders its published lesson list inline (each a
+                // deep-link into the Course tab); the whole row stays checkable.
+                const stepModule = s.kind === "MODULE" ? s.module : null;
                 return (
                   <li
                     key={s.id}
@@ -221,12 +237,42 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
                       {s.description && (
                         <p className="mt-0.5 text-xs text-themed-muted">{s.description}</p>
                       )}
+                      {stepModule && (
+                        <div className="mt-2">
+                          <p className="flex items-center gap-1 text-xs font-medium text-themed-muted">
+                            <Layers className="h-3.5 w-3.5" />
+                            {stepModule.title}
+                            <span className="text-themed-dim">
+                              · {stepModule.lessons.length}{" "}
+                              {stepModule.lessons.length === 1 ? "lesson" : "lessons"}
+                            </span>
+                          </p>
+                          {stepModule.lessons.length > 0 && (
+                            <ul className="mt-1 space-y-0.5">
+                              {stepModule.lessons.map((l) => (
+                                <li key={l.id}>
+                                  <button
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openLesson(l.id);
+                                    }}
+                                    className="text-left text-xs text-themed-dim hover:text-themed hover:underline"
+                                  >
+                                    {l.title}
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      )}
                       <p className="mt-1 text-xs text-themed-dim">
                         {s.kind === "LESSON"
                           ? linkable
                             ? "🎬 Watch lesson · "
                             : "🎬 Watch in the Course tab · "
                           : ""}
+                        {stepModule ? "📦 Complete module · " : ""}
                         {s.startDate
                           ? `${fmtDate(s.startDate)} – ${fmtDate(s.dueDate)}`
                           : `Due ${fmtDate(s.dueDate)}`}

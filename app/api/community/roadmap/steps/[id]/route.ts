@@ -9,6 +9,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireOrgLeader } from "@/lib/community/auth";
+import { findOwnedModule } from "@/lib/community/courses";
 import { canonicalStartOffset, findOwnedStep } from "@/lib/community/roadmap";
 
 const patchSchema = z
@@ -23,6 +24,9 @@ const patchSchema = z
     sortOrder: z.number().int().min(0).optional(),
     // Per-step "notify the whole team on completion" toggle.
     notifyTeamOnComplete: z.boolean().optional(),
+    // Retarget (or clear, with null) the attached course module. Ownership-checked
+    // below against the acting org (IDOR guard, same as the create route).
+    moduleId: z.string().nullable().optional(),
   })
   .refine((d) => Object.keys(d).length > 0, { message: "No fields to update" });
 
@@ -71,7 +75,24 @@ export async function PATCH(
     );
   }
 
-  const data = { ...parsed.data };
+  // A non-null moduleId retarget must belong to THIS community (IDOR guard).
+  // null clears the link; undefined leaves it untouched.
+  if (parsed.data.moduleId != null) {
+    if (!(await findOwnedModule(orgId!, parsed.data.moduleId))) {
+      return NextResponse.json({ error: "Module not found" }, { status: 404 });
+    }
+  }
+
+  const data = {
+    ...parsed.data,
+    // XOR invariant (module vs lesson): attaching a module makes this a MODULE
+    // step and clears any lesson link — a PATCH must never leave a LESSON/TODO
+    // step also carrying a moduleId (Codex). `moduleId: null` (clear) leaves the
+    // kind untouched; the member view falls back to null for an empty target.
+    ...(parsed.data.moduleId != null
+      ? { kind: "MODULE" as const, lessonId: null }
+      : {}),
+  };
   // Recanonicalize the start whenever either end of the window moved — a single
   // day stores null, and moving the deadline can collapse a range to one day.
   if (
