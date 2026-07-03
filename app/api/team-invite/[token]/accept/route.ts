@@ -36,7 +36,7 @@
  * guard so a reusable link can never be spent past its cap under concurrency.
  * MONEY-FREE: the flow only grants a BrandTeamMember staff seat.
  */
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import bcrypt from "bcryptjs";
 import { randomInt } from "crypto";
 import { z } from "zod";
@@ -234,6 +234,10 @@ export async function POST(
               id: invite.id,
               revokedAt: null,
               useCount: { lt: invite.maxUses },
+              // Re-assert expiry too (the unlimited branch already does) — an
+              // expiry landing between the validity check and this write must
+              // NOT let a capped-link join slip through.
+              OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
             },
             data: { useCount: { increment: 1 } },
           });
@@ -274,16 +278,23 @@ export async function POST(
       };
     });
 
-    // Side effects (email) run AFTER the transaction commits.
+    // Send the verification email AFTER the response is sent (Next `after`), so
+    // the response latency is IDENTICAL whether the email was brand-new (a code
+    // to send) or already-registered (nothing to send). Awaiting a live
+    // Resend/SES call in-band ONLY on the new-account path would otherwise open
+    // a ~hundreds-of-ms timing oracle (Codex). `after` still guarantees the send
+    // runs post-response; failures are non-fatal (the code can be re-sent via
+    // the normal resend-verification flow) and never surface to the caller.
     if (result.kind === "pending-verification" && result.verificationCodeToSend) {
-      try {
-        await sendVerificationEmail(result.email, result.verificationCodeToSend);
-      } catch (emailErr) {
-        // Non-fatal: the account exists and the code can be re-sent via the
-        // normal resend-verification flow. Never surface this to the caller
-        // (it would break the uniform, non-enumerating response).
-        console.error("[team-invite/accept] verification email failed", emailErr);
-      }
+      const emailToVerify = result.email;
+      const codeToSend = result.verificationCodeToSend;
+      after(async () => {
+        try {
+          await sendVerificationEmail(emailToVerify, codeToSend);
+        } catch (emailErr) {
+          console.error("[team-invite/accept] verification email failed", emailErr);
+        }
+      });
     }
 
     switch (result.kind) {
