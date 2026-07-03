@@ -149,6 +149,7 @@ import { runPostMilestoneEmails } from "./post-milestone-emails";
 import { runRoadmapReminderEmails } from "./roadmap-reminder-emails";
 import { runCreatorTodoReminders } from "./creator-todo-reminders";
 import { runDailyDiscordDigest } from "./daily-discord-digest";
+import { generateDailyWarmupTasks } from "@/lib/va/warmup-queue";
 
 function effectivePlanForWarmups(user: {
   plan: string;
@@ -2281,6 +2282,32 @@ cron.schedule("0 8 * * *", () => {
     console.log(
       `[cron] discord digest: ${summary.sent} sent, ${summary.skipped} skipped, ${summary.errors} error(s)`,
     );
+  });
+});
+
+// ─── VA daily warmup queue — runs daily at 08:15 UTC ─────────────────────────
+// Generates the day's HUMAN-in-the-loop warmup checklist: one WarmupTask per
+// (assigned creator's IG/TikTok account, UTC day). Idempotent — createMany
+// skipDuplicates against @@unique([connectedAccountId, day]) means a re-run, or
+// a second worker replica winning the cron-lock race, never double-creates.
+//
+// DISTINCT from the automated engagement bot (warmupQueue / worker/warmup.ts):
+// this queue is worked by a human VA in the /va/warmup workspace.
+//
+// TODO: gate on the warmup add-on subscription once billing lands — see the
+// same TODO in lib/va/warmup-queue.ts. No billing today; generate for all
+// active assignments.
+cron.schedule("15 8 * * *", () => {
+  void safeWithCronLock("va-warmup-queue", 10 * 60 * 1000, async () => {
+    try {
+      const summary = await generateDailyWarmupTasks();
+      console.log(
+        `[cron] va-warmup-queue: day ${summary.day} — ${summary.created} task(s) created ` +
+          `(${summary.assignments} assignment(s), ${summary.eligibleAccounts} eligible account(s))`,
+      );
+    } catch (err) {
+      console.error("[cron] va-warmup-queue error:", err);
+    }
   });
 });
 
