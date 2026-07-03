@@ -68,10 +68,13 @@ export async function getPublishedCoursesForMember(brandId: string, viewerId?: s
               id: true,
               title: true,
               description: true,
+              contentType: true,
+              textContent: true,
               durationSec: true,
               resources: true,
               sortOrder: true,
               videoPath: true,
+              pdfPath: true,
             },
           },
         },
@@ -95,26 +98,34 @@ export async function getPublishedCoursesForMember(brandId: string, viewerId?: s
     for (const p of progress) watchedIds.add(p.lessonId);
   }
 
-  // Sign one short-lived preview URL per VIDEO lesson (row first-frame thumb).
-  // Best-effort + parallel; a failure just falls back to a play-icon tile.
+  // Sign one short-lived URL per stored asset: VIDEO lessons get a first-frame
+  // preview (row thumb + inline player), PDF lessons get a viewable/download
+  // URL. Best-effort + parallel; a failure just falls back to an icon tile.
+  // TEXT lessons carry no stored asset — their body is `textContent`, returned
+  // inline below.
   const previewEntries = await Promise.all(
     allLessons
-      .filter((l) => l.videoPath)
+      .map((l) => ({ id: l.id, path: l.videoPath ?? l.pdfPath }))
+      .filter((l) => l.path)
       .map(async (l) => {
-        const url = await createSignedDownloadUrl(l.videoPath as string).catch(() => null);
+        const url = await createSignedDownloadUrl(l.path as string).catch(() => null);
         return [l.id, url] as const;
       }),
   );
-  const previewById = new Map(previewEntries);
+  const signedById = new Map(previewEntries);
 
   return courses.map((c) => ({
     ...c,
     modules: c.modules.map((m) => ({
       ...m,
-      lessons: m.lessons.map(({ videoPath, ...l }) => ({
+      // Strip the raw storage paths; expose only signed URLs + the flags the
+      // member view needs to render per content type (VIDEO / PDF / TEXT).
+      lessons: m.lessons.map(({ videoPath, pdfPath, ...l }) => ({
         ...l,
         hasVideo: !!videoPath,
-        previewUrl: videoPath ? previewById.get(l.id) ?? null : null,
+        hasPdf: !!pdfPath,
+        previewUrl: videoPath ? signedById.get(l.id) ?? null : null,
+        pdfUrl: pdfPath ? signedById.get(l.id) ?? null : null,
         watched: watchedIds.has(l.id),
       })),
     })),
@@ -148,7 +159,12 @@ export function getLessonForPlayback(lessonId: string) {
   return prisma.lesson.findUnique({
     where: { id: lessonId },
     select: {
+      // contentType + pdfPath are needed by the play route, which signs
+      // pdfPath for PDF lessons and videoPath otherwise (Lesson gained the
+      // PDF/TEXT content types in the course-content feature).
+      contentType: true,
       videoPath: true,
+      pdfPath: true,
       durationSec: true,
       module: { select: { course: { select: { brandId: true, published: true } } } },
     },

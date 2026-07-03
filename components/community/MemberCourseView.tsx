@@ -15,7 +15,9 @@
  * play + /progress.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Loader2, PlayCircle, CheckCircle2, FileText, VideoOff, LinkIcon } from "lucide-react";
+import { Loader2, PlayCircle, CheckCircle2, FileText, FileType2, VideoOff, LinkIcon } from "lucide-react";
+
+type LessonContentType = "VIDEO" | "PDF" | "TEXT";
 
 interface Resource {
   label: string;
@@ -25,9 +27,13 @@ interface Lesson {
   id: string;
   title: string;
   description: string | null;
+  contentType: LessonContentType;
+  textContent: string | null;
   durationSec: number | null;
   hasVideo: boolean;
+  hasPdf: boolean;
   previewUrl: string | null;
+  pdfUrl: string | null;
   watched: boolean;
   resources: Resource[] | null;
 }
@@ -190,15 +196,20 @@ function LessonRow({
           <p className="mt-0.5 line-clamp-2 text-xs text-themed-muted">{lesson.description}</p>
         )}
         <div className="mt-1 flex items-center gap-1.5 text-[11px] text-themed-dim">
-          {lesson.hasVideo ? (
+          {lesson.contentType === "PDF" ? (
             <>
-              <PlayCircle className="h-3 w-3" />
-              <span>Video</span>
+              <FileType2 className="h-3 w-3" />
+              <span>PDF</span>
             </>
-          ) : (
+          ) : lesson.contentType === "TEXT" ? (
             <>
               <FileText className="h-3 w-3" />
               <span>Text</span>
+            </>
+          ) : (
+            <>
+              <PlayCircle className="h-3 w-3" />
+              <span>Video</span>
             </>
           )}
           {lesson.durationSec ? <span>· {formatDuration(lesson.durationSec)}</span> : null}
@@ -232,7 +243,9 @@ function LessonThumb({ lesson }: { lesson: Lesson }) {
   }
   return (
     <div className={`${base} flex items-center justify-center`}>
-      {lesson.hasVideo ? (
+      {lesson.contentType === "PDF" ? (
+        <FileType2 className="h-6 w-6 text-themed-dim" />
+      ) : lesson.hasVideo ? (
         <PlayCircle className="h-6 w-6 text-themed-dim" />
       ) : (
         <FileText className="h-6 w-6 text-themed-dim" />
@@ -347,9 +360,45 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
         </p>
       )}
 
-      {!lesson.hasVideo && !lesson.description && (
-        <p className="mt-3 text-sm text-themed-dim">This lesson has no content yet.</p>
+      {/* PDF lesson — inline embed + an open-in-new-tab fallback. */}
+      {lesson.contentType === "PDF" && lesson.pdfUrl && (
+        <div className="mt-4">
+          <iframe
+            src={lesson.pdfUrl}
+            title={lesson.title}
+            className="h-[70vh] w-full rounded-xl border border-themed bg-white"
+          />
+          <a
+            href={lesson.pdfUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-2 inline-flex items-center gap-1.5 text-sm text-[var(--color-primary)] hover:underline"
+          >
+            <FileType2 className="h-3.5 w-3.5 shrink-0" />
+            Open PDF in a new tab
+          </a>
+        </div>
       )}
+      {lesson.contentType === "PDF" && !lesson.pdfUrl && (
+        <p className="mt-3 text-sm text-themed-dim">
+          This PDF is unavailable — it may still be processing.
+        </p>
+      )}
+
+      {/* TEXT lesson — the written body lives in textContent (the owner's
+          uploaded "text"), distinct from the short description above. */}
+      {lesson.contentType === "TEXT" && lesson.textContent && (
+        <div className="mt-4 whitespace-pre-line text-sm leading-relaxed text-themed">
+          {lesson.textContent}
+        </div>
+      )}
+
+      {!lesson.hasVideo &&
+        !lesson.description &&
+        !(lesson.contentType === "PDF" && lesson.pdfUrl) &&
+        !(lesson.contentType === "TEXT" && lesson.textContent) && (
+          <p className="mt-3 text-sm text-themed-dim">This lesson has no content yet.</p>
+        )}
 
       {resources.length > 0 && (
         <div className="mt-5 border-t border-themed pt-4">
