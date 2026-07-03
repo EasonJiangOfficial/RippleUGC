@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { parseCreatorInput } from "@/lib/inspiration/parse-creator-url";
+import { deriveInspirationNichesForCreators } from "@/lib/campaign/niche-stamp";
 
 /**
  * Only surface creator videos POSTED within this window on the popular-creators
@@ -164,6 +165,14 @@ export async function listPopularCreators(
  *
  * Returns scrape status (lastScrapedAt, scrapeError, videoCount) so the admin
  * can see at a glance whether a freshly added creator has been scraped yet.
+ *
+ * Also returns `derivedNicheId`: for rows WITHOUT a manually-set niche, the
+ * niche auto-derived from the campaign the creator inspires (via
+ * InspirationSource → Campaign.nicheId). The admin dropdown defaults to it so
+ * competitor creators land in the right niche automatically, while a
+ * manually-set `popularNicheId` always overrides (fill-if-null precedence). It
+ * is null when the creator has a manual niche or inspires no niche-bearing
+ * campaign.
  */
 export async function listCreatorsForAdmin(search?: string) {
   const creators = await prisma.publicCreator.findMany({
@@ -187,6 +196,11 @@ export async function listCreatorsForAdmin(search?: string) {
     },
   });
 
+  // Only derive for rows that have no manual niche — a manually-set niche
+  // always wins, so there's nothing to suggest for those.
+  const needDerive = creators.filter((c) => !c.popularNicheId).map((c) => c.id);
+  const derived = await deriveInspirationNichesForCreators(needDerive);
+
   return creators.map((c) => ({
     id: c.id,
     platform: c.platform,
@@ -195,6 +209,8 @@ export async function listCreatorsForAdmin(search?: string) {
     followerCount: c.followerCount,
     isPopular: c.isPopular,
     popularNicheId: c.popularNicheId,
+    // Suggested (auto) niche — only meaningful when no manual niche is set.
+    derivedNicheId: c.popularNicheId ? null : derived.get(c.id) ?? null,
     popularRank: c.popularRank,
     videoCount: c._count.videos,
     lastScrapedAt: c.lastScrapedAt,
@@ -300,8 +316,8 @@ export interface RemoveFromInspirationResult {
  * Clears the `isPopular` flag plus its niche/rank. This is a durable removal:
  * the daily sync worker (worker/popular-creator-daily-sync.ts) only scrapes
  * creators where `isPopular = true`, so a removed creator will NOT be re-added
- * by the next sync. The underlying `PublicCreator` row (and its scraped
- * videos) is intentionally KEPT so the creator can be re-added later and so any
+ * by the next sync. The underlying `PublicCreator` row and its scraped
+ * videos are intentionally KEPT so the creator can be re-added later and so any
  * per-campaign `InspirationSource` links that reference it are not orphaned —
  * we only un-feature it from the public inspiration feed.
  *

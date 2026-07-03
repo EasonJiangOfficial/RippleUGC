@@ -53,6 +53,11 @@ interface AdminCreator {
   followerCount: number | null;
   isPopular: boolean;
   popularNicheId: string | null;
+  // Auto-suggested niche, derived server-side from the campaign this creator is
+  // an inspiration source for (InspirationSource → Campaign.nicheId). Only set
+  // when `popularNicheId` is null — a manual niche always wins. The dropdown
+  // defaults to it so competitor creators land in the right niche automatically.
+  derivedNicheId: string | null;
   popularRank: number;
   videoCount: number;
   lastScrapedAt: string | null;
@@ -422,10 +427,15 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
     patch: { isPopular?: boolean; popularNicheId?: string | null },
   ) => {
     const isPopular = patch.isPopular ?? creator.isPopular;
-    const popularNicheId =
+    // The niche the admin has explicitly set/picked (manual override).
+    const manualNiche =
       patch.popularNicheId !== undefined
         ? patch.popularNicheId
         : creator.popularNicheId;
+    // Fall back to the campaign-derived niche when none is set manually — the
+    // dropdown defaults to it, so marking a tracked creator popular "just
+    // works" without the admin re-picking a niche the campaign already implies.
+    const effectiveNiche = manualNiche ?? creator.derivedNicheId ?? null;
 
     // Niche-only updates (toggling the dropdown without flipping isPopular)
     // are stored locally — no API call needed since the row isn't surfaced
@@ -435,14 +445,15 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
     if (patch.isPopular === undefined && patch.popularNicheId !== undefined) {
       setCreators((prev) =>
         prev.map((c) =>
-          c.id === creator.id ? { ...c, popularNicheId } : c,
+          c.id === creator.id ? { ...c, popularNicheId: manualNiche } : c,
         ),
       );
       return;
     }
 
-    // Checking the box requires a niche — guidance, not a hard block.
-    if (isPopular && !popularNicheId) {
+    // Checking the box requires a niche — manual OR campaign-derived. Guidance,
+    // not a hard block.
+    if (isPopular && !effectiveNiche) {
       alert("Pick a niche before marking a creator as popular.");
       return;
     }
@@ -454,16 +465,16 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
         body: JSON.stringify({
           creatorId: creator.id,
           isPopular,
-          // Preserve the chosen niche even when un-checking, so re-checking
-          // doesn't force the admin to pick again.
-          popularNicheId,
+          // Persist the effective niche (manual override, else the
+          // campaign-derived default) so re-checking never forces a re-pick.
+          popularNicheId: effectiveNiche,
         }),
       });
       if (res.ok) {
         setCreators((prev) =>
           prev.map((c) =>
             c.id === creator.id
-              ? { ...c, isPopular, popularNicheId }
+              ? { ...c, isPopular, popularNicheId: effectiveNiche }
               : c,
           ),
         );
@@ -748,9 +759,29 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                     update(c, { popularNicheId: e.target.value || null })
                   }
                   disabled={busyId === c.id}
-                  className="surface-secondary border border-themed rounded-lg px-2 py-1.5 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+                  title={
+                    !c.popularNicheId && c.derivedNicheId
+                      ? "Niche auto-derived from the campaign this creator inspires. Pick a niche to override."
+                      : undefined
+                  }
+                  className={`surface-secondary border rounded-lg px-2 py-1.5 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-blue-600/50 ${
+                    !c.popularNicheId && c.derivedNicheId
+                      ? "border-blue-500/40"
+                      : "border-themed"
+                  }`}
                 >
-                  <option value="">No niche</option>
+                  {/* Empty value = "use the campaign-derived default". Its label
+                      reflects that derived niche when one exists, so the admin
+                      sees where the creator will land without any manual pick.
+                      Selecting a specific niche overrides (manual wins). */}
+                  <option value="">
+                    {!c.popularNicheId && c.derivedNicheId
+                      ? `Auto: ${
+                          niches.find((n) => n.id === c.derivedNicheId)?.name ??
+                          "campaign niche"
+                        }`
+                      : "No niche"}
+                  </option>
                   {niches.map((n) => (
                     <option key={n.id} value={n.id}>
                       {n.name}

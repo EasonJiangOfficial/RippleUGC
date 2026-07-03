@@ -8,6 +8,7 @@ import { requireProUser } from "@/lib/plan";
 import { resolveActingUserId } from "@/lib/community";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { stampInspirationCreatorNicheFromCampaign } from "@/lib/campaign/niche-stamp";
 
 const addSourceSchema = z.object({
   username: z
@@ -184,6 +185,8 @@ export async function POST(req: NextRequest, { params }: Params) {
       },
     },
   });
+
+  await stampInspirationCreatorNicheFromCampaign(id, creator.id);
 
   // Map to frontend shape
   const mapped = {
