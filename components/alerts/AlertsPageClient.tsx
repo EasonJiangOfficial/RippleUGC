@@ -16,8 +16,11 @@ import { motion } from "framer-motion";
 import { AlertOctagon, ArrowLeft, RefreshCw, Zap } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
+import { useToast } from "@/lib/toast-context";
 import type { CreatorTrendAlertDTO } from "@/lib/alerts/creator-trends/types";
+import type { AvailableChannel } from "@/lib/approval/messaging-types";
 import { AlertCard } from "./AlertCard";
+import { AlertsDiscordCard } from "./AlertsDiscordCard";
 import {
   AlertsFilterBar,
   DEFAULT_ALERTS_FILTERS,
@@ -49,6 +52,15 @@ export function AlertsPageClient({ variant }: AlertsPageClientProps) {
   const [page, setPage] = useState(1);
   // Monotonic request id — a slow stale fetch never overwrites a newer one.
   const requestIdRef = useRef(0);
+
+  const toast = useToast();
+  // Discord connection state for the manual "Ping Discord" card action. Loaded
+  // once from the wins-channel route (which already returns { connected,
+  // channels }); an unconnected org simply never shows the Ping button.
+  const [discordConnected, setDiscordConnected] = useState(false);
+  const [discordChannels, setDiscordChannels] = useState<
+    readonly AvailableChannel[]
+  >([]);
 
   const base = alertsApiBase(variant);
   const dashboardHref =
@@ -90,6 +102,55 @@ export function AlertsPageClient({ variant }: AlertsPageClientProps) {
   useEffect(() => {
     fetchAlerts(filters, page);
   }, [fetchAlerts, filters, page]);
+
+  // Load the org's Discord connection state once (for the per-card Ping action).
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const res = await fetch("/api/brand/messaging/discord/wins-channel");
+        if (!res.ok) return;
+        const json: {
+          connected?: boolean;
+          channels?: readonly AvailableChannel[];
+        } = await res.json();
+        if (!active) return;
+        setDiscordConnected(!!json.connected);
+        setDiscordChannels(json.channels ?? []);
+      } catch {
+        // Optional feature — leave the Ping button hidden on failure.
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Manual "Ping Discord": post one alert to a chosen channel. Best-effort —
+  // always toasts the outcome; the card closes its picker on success.
+  const pingDiscord = useCallback(
+    async (id: string, channelId: string) => {
+      try {
+        const res = await fetch(`${base}/${id}/ping-discord`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ channelId }),
+        });
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}));
+          throw new Error(
+            typeof body?.error === "string" ? body.error : "Failed to ping Discord",
+          );
+        }
+        toast.success("Alert posted to Discord");
+      } catch (err) {
+        toast.error(
+          err instanceof Error ? err.message : "Failed to ping Discord",
+        );
+      }
+    },
+    [base, toast],
+  );
 
   const onFiltersChange = useCallback((next: AlertsFilters) => {
     setFilters(next);
@@ -290,6 +351,9 @@ export function AlertsPageClient({ variant }: AlertsPageClientProps) {
               variant={variant}
               onMarkRead={markRead}
               onDismiss={dismiss}
+              discordConnected={discordConnected}
+              discordChannels={discordChannels}
+              onPing={pingDiscord}
             />
           )}
           {attention.length > 0 && (
@@ -300,6 +364,9 @@ export function AlertsPageClient({ variant }: AlertsPageClientProps) {
               variant={variant}
               onMarkRead={markRead}
               onDismiss={dismiss}
+              discordConnected={discordConnected}
+              discordChannels={discordChannels}
+              onPing={pingDiscord}
             />
           )}
           <AlertsPagination
@@ -310,6 +377,9 @@ export function AlertsPageClient({ variant }: AlertsPageClientProps) {
           />
         </>
       )}
+
+      {/* Discord connection + alert routing (moved here from Settings). */}
+      <AlertsDiscordCard variant={variant} />
     </div>
   );
 }
@@ -349,6 +419,9 @@ function AlertGroup({
   variant,
   onMarkRead,
   onDismiss,
+  discordConnected,
+  discordChannels,
+  onPing,
 }: {
   heading: string;
   accentClass: string;
@@ -356,6 +429,9 @@ function AlertGroup({
   variant: AlertsVariant;
   onMarkRead: (id: string) => void;
   onDismiss: (id: string) => void;
+  discordConnected: boolean;
+  discordChannels: readonly AvailableChannel[];
+  onPing: (id: string, channelId: string) => Promise<void>;
 }) {
   return (
     <section aria-label={heading}>
@@ -378,6 +454,9 @@ function AlertGroup({
               variant={variant}
               onMarkRead={onMarkRead}
               onDismiss={onDismiss}
+              discordConnected={discordConnected}
+              discordChannels={discordChannels}
+              onPing={onPing}
             />
           </motion.div>
         ))}

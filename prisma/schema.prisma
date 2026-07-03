@@ -1591,6 +1591,16 @@ model CampaignMessaging {
   feedbackChannelId   String?
   feedbackChannelName String?
 
+  // ── Discord alert routing (Alerts-page config; auto-routing is Phase 2) ──
+  // The "Wins" celebration channel plus a per-alert-type routing matrix that
+  // Phase 2 reads. All null by default — a connection keeps today's behaviour
+  // until the brand configures alert routing on the Alerts page. The routing
+  // JSON is shaped as { "<alertType>": { autoPing: boolean, target: "wins" |
+  // "creators" | "<channelId>" } } and stays MONEY-FREE (alert content only).
+  winsChannelId   String?
+  winsChannelName String?
+  alertRouting    Json?
+
   // Shared config
   approvalRequired      Boolean  @default(false)
   approvalTimeoutAction String   @default("AUTO_APPROVE") // AUTO_APPROVE | AUTO_REJECT
