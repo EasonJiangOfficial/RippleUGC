@@ -10,6 +10,7 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
+import { SYNTHETIC_PROBE_FINGERPRINT } from "@/lib/alerts/synthetic-health";
 
 export async function GET(): Promise<NextResponse> {
   const guard = await requireAdmin();
@@ -17,7 +18,10 @@ export async function GET(): Promise<NextResponse> {
 
   const groups = await prisma.systemAlert.groupBy({
     by: ["severity"],
-    where: { resolvedAt: null },
+    // Exclude the synthetic alert-health self-test probe — a perpetually-open
+    // INFO tick (context.synthetic === true) that would otherwise inflate the
+    // sidebar badge's open counts forever without ever being a real incident.
+    where: { resolvedAt: null, fingerprint: { not: SYNTHETIC_PROBE_FINGERPRINT } },
     _count: { _all: true },
   });
 

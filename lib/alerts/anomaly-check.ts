@@ -24,6 +24,7 @@ import {
   computeBaseline,
   detectAnomalies,
   hourBucketKey,
+  isSelfGeneratedRollup,
   lastCompletedHourKey,
   type Anomaly,
   type Baseline,
@@ -35,6 +36,7 @@ import {
   type AnomalyEmailInput,
   type AnomalyKind,
 } from "@/lib/email/admin-alerts";
+import { SYNTHETIC_PROBE_FINGERPRINT } from "./synthetic-health";
 
 /** Baseline needs the same hour over the prior 7 days → fetch an 8-day window. */
 export const ANOMALY_HISTORY_MS = 8 * 24 * 60 * 60 * 1000;
@@ -70,6 +72,11 @@ export async function runAnomalyCheck(
     code: r.code,
     fingerprint: r.fingerprint,
     count: r.count,
+    // The synthetic alert-health probe (a self-test tick — context.synthetic ===
+    // true) records under one stable (source, code) → one deterministic
+    // fingerprint. Flag it so the detector drops it from influx/spike math + the
+    // baseline instead of treating the probe as a real INFO signal.
+    synthetic: r.fingerprint === SYNTHETIC_PROBE_FINGERPRINT,
   }));
 
   // Attach severity for the two recent windows (needed for SPIKE new-error +
@@ -136,9 +143,13 @@ export async function runAnomalyCheck(
   }
 
   // Rollup aggregations for the anomaly email sparkline + top-code (built once).
+  // Mirror the detector: skip self-generated buckets (source internal/anomaly +
+  // synthetic probe ticks) so the email's telemetry matches the fired anomaly's
+  // counts instead of double-counting the detector's own output / the probe.
   const globalByBucket = new Map<string, number>();
   const sourceByBucket = new Map<string, number>();
   for (const r of rollups) {
+    if (isSelfGeneratedRollup(r)) continue;
     globalByBucket.set(
       r.hourBucket,
       (globalByBucket.get(r.hourBucket) ?? 0) + r.count,
@@ -238,6 +249,7 @@ function topCodeInWindow(
 ): string | null {
   const byCode = new Map<string, number>();
   for (const r of rollups) {
+    if (isSelfGeneratedRollup(r)) continue;
     if (r.hourBucket !== hourBucket) continue;
     if (source !== null && r.source !== source) continue;
     if (!r.code) continue;
@@ -261,6 +273,7 @@ function distinctSourcesInHour(
 ): number {
   const set = new Set<string>();
   for (const r of rollups) {
+    if (isSelfGeneratedRollup(r)) continue;
     if (r.hourBucket === hourBucket && r.count > 0) set.add(r.source);
   }
   return set.size;
