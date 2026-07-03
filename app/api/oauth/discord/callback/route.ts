@@ -23,6 +23,7 @@ import { requireBrandSession } from "@/lib/brand-auth";
 import { verifyBrandOAuthState } from "@/lib/messaging/oauth-state";
 import { saveDiscordConnection } from "@/lib/messaging/connect";
 import { httpRequest } from "@/lib/messaging/http";
+import { appUrl } from "@/lib/email/app-url";
 
 export const runtime = "nodejs";
 
@@ -31,7 +32,10 @@ function settingsRedirect(baseUrl: string, status: string): NextResponse {
 }
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
-  const baseUrl = process.env.NEXTAUTH_URL ?? "http://localhost:3000";
+  // MUST match the authorize redirect_uri exactly (Discord validates the
+  // token-exchange redirect_uri against the one used to obtain the code).
+  // Both use appUrl() → the canonical, normalized prod URL (owner 2026-07-02).
+  const baseUrl = appUrl();
   const { searchParams } = new URL(req.url);
 
   const { brandId, error } = await requireBrandSession();
