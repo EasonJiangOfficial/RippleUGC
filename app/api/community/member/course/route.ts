@@ -15,9 +15,9 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "communityId is required" }, { status: 400 });
   }
 
-  const { error } = await requireCommunityMember(communityId);
+  const { memberId, error } = await requireCommunityMember(communityId);
   if (error) return error;
 
-  const courses = await getPublishedCoursesForMember(communityId);
+  const courses = await getPublishedCoursesForMember(communityId, memberId);
   return NextResponse.json({ courses });
 }

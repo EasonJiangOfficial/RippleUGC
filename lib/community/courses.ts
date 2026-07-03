@@ -9,6 +9,7 @@
  */
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
+import { createSignedDownloadUrl } from "@/lib/storage";
 
 /** Lesson resource links ([{label, url}]) — shared by the lesson create/update routes. */
 export const resourceSchema = z
@@ -20,10 +21,7 @@ const LESSON_SELECT = {
   id: true,
   title: true,
   description: true,
-  contentType: true,
   videoPath: true,
-  pdfPath: true,
-  textContent: true,
   durationSec: true,
   resources: true,
   sortOrder: true,
@@ -44,10 +42,19 @@ export function getCoursesForLeader(brandId: string) {
 }
 
 /**
- * Published course tree for a MEMBER. Strips `videoPath` (members get a signed
- * URL via the play route instead) and exposes only a `hasVideo` flag.
+ * Published course tree for a MEMBER. Strips the raw `videoPath` and instead
+ * exposes:
+ *   - `hasVideo`      — whether the lesson has an uploaded video
+ *   - `previewUrl`    — a short-lived signed URL for VIDEO lessons only, used to
+ *                       render a muted first-frame row thumbnail (there is no
+ *                       thumbnail column in the schema). Best-effort: `null` if
+ *                       signing fails.
+ *   - `watched`       — whether `viewerId` has completed the lesson (checkmarks)
+ *
+ * The main player still fetches a fresh signed URL from the /play route (which
+ * re-checks membership), so playback behaviour is unchanged.
  */
-export async function getPublishedCoursesForMember(brandId: string) {
+export async function getPublishedCoursesForMember(brandId: string, viewerId?: string) {
   const courses = await prisma.course.findMany({
     where: { brandId, published: true },
     orderBy: { createdAt: "asc" },
@@ -61,29 +68,54 @@ export async function getPublishedCoursesForMember(brandId: string) {
               id: true,
               title: true,
               description: true,
-              contentType: true,
               durationSec: true,
               resources: true,
               sortOrder: true,
               videoPath: true,
-              pdfPath: true,
-              textContent: true,
             },
           },
         },
       },
     },
   });
-  // Strip raw storage paths (members fetch a signed URL via the play route);
-  // expose only hasVideo/hasPdf flags. Text is safe to inline.
+
+  const allLessons = courses.flatMap((c) => c.modules.flatMap((m) => m.lessons));
+
+  // Watched flags for this viewer → progress checkmarks in the lesson list.
+  const watchedIds = new Set<string>();
+  if (viewerId && allLessons.length > 0) {
+    const progress = await prisma.lessonProgress.findMany({
+      where: {
+        userId: viewerId,
+        lessonId: { in: allLessons.map((l) => l.id) },
+        watchedAt: { not: null },
+      },
+      select: { lessonId: true },
+    });
+    for (const p of progress) watchedIds.add(p.lessonId);
+  }
+
+  // Sign one short-lived preview URL per VIDEO lesson (row first-frame thumb).
+  // Best-effort + parallel; a failure just falls back to a play-icon tile.
+  const previewEntries = await Promise.all(
+    allLessons
+      .filter((l) => l.videoPath)
+      .map(async (l) => {
+        const url = await createSignedDownloadUrl(l.videoPath as string).catch(() => null);
+        return [l.id, url] as const;
+      }),
+  );
+  const previewById = new Map(previewEntries);
+
   return courses.map((c) => ({
     ...c,
     modules: c.modules.map((m) => ({
       ...m,
-      lessons: m.lessons.map(({ videoPath, pdfPath, ...l }) => ({
+      lessons: m.lessons.map(({ videoPath, ...l }) => ({
         ...l,
         hasVideo: !!videoPath,
-        hasPdf: !!pdfPath,
+        previewUrl: videoPath ? previewById.get(l.id) ?? null : null,
+        watched: watchedIds.has(l.id),
       })),
     })),
   }));
@@ -106,7 +138,7 @@ export function findOwnedModule(brandId: string, moduleId: string) {
 export function findOwnedLesson(brandId: string, lessonId: string) {
   return prisma.lesson.findFirst({
     where: { id: lessonId, module: { course: { brandId } } },
-    select: { id: true, videoPath: true, pdfPath: true },
+    select: { id: true, videoPath: true },
   });
 }
 
@@ -116,9 +148,7 @@ export function getLessonForPlayback(lessonId: string) {
   return prisma.lesson.findUnique({
     where: { id: lessonId },
     select: {
-      contentType: true,
       videoPath: true,
-      pdfPath: true,
       durationSec: true,
       module: { select: { course: { select: { brandId: true, published: true } } } },
     },
