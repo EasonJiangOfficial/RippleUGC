@@ -101,7 +101,9 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     where: {
       id,
       editorState: post.editorState,
-      creativePhase: post.creativePhase as string,
+      // Use the enum value directly (NOT `as string`) — the Prisma `where`
+      // types the enum field as CreativePhase, so a plain string is rejected.
+      creativePhase: post.creativePhase,
     },
     data: plan.patch,
   });
