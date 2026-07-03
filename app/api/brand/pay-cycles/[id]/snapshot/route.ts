@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { blockIfCommunityOrg } from "@/lib/community";
@@ -94,7 +95,10 @@ export async function POST(
       capturedById: brandId,
       totalViews,
       totalOwed,
-      entries,
+      // FrozenEntry[] is valid JSON, but Prisma's InputJsonValue rejects the
+      // `name: string | null` member (null isn't an InputJsonValue). Cast — the
+      // data is DB-bound JSON, read back verbatim, never re-typed.
+      entries: entries as unknown as Prisma.InputJsonValue,
     },
     select: {
       id: true,
