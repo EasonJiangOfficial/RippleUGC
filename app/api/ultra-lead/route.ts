@@ -6,8 +6,13 @@
  * campaign" signal; otherwise we trust the form's deal count as a proxy.
  *
  * Qualification (owner 2026-07-02): monthlyRevenue > 5000 AND videosPerDay
- * >= 5 AND at least one deal/campaign. Qualified applicants get the Calendly
- * booking link back; the rest get a friendly hold message.
+ * >= 5 AND at least one deal/campaign. Qualified applicants are added to the
+ * Ultra WAITLIST (deduped by email) and see a "you're on the waitlist"
+ * confirmation; the rest get a friendly hold message.
+ *
+ * NOTE (owner 2026-07-03): the Calendly booking redirect is intentionally
+ * disabled — qualified applicants now join the waitlist. The owner will
+ * re-wire Calendly in a few weeks; the redirect is preserved (commented) below.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -15,7 +20,10 @@ import { prisma } from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 
-const CALENDLY_URL = "https://calendly.com/feolaofficial06/60min";
+// TODO(owner, Calendly — ~few weeks): re-enable the Calendly booking redirect
+// for qualified applicants. Until then, qualified applicants join the Ultra
+// waitlist (UltraWaitlist) instead of being bounced to this link.
+// const CALENDLY_URL = "https://calendly.com/feolaofficial06/60min";
 
 const schema = z
   .object({
@@ -66,8 +74,28 @@ export async function POST(req: NextRequest) {
     data: { email, monthlyRevenue, deals, videosPerDay, qualified, userId },
   });
 
-  return NextResponse.json({
-    qualified,
-    redirectUrl: qualified ? CALENDLY_URL : null,
-  });
+  // Qualified applicants join the Ultra waitlist (deduped by email — a repeat
+  // application just refreshes the row). We stamp userId when we know it so the
+  // team can tie the entry back to an account. Best-effort: the UltraLead row
+  // above is the durable source of truth, so a waitlist hiccup never fails the
+  // request (which would otherwise duplicate the UltraLead on double-submit).
+  let waitlisted = false;
+  if (qualified) {
+    const waitlistEmail = email.trim().toLowerCase();
+    try {
+      await prisma.ultraWaitlist.upsert({
+        where: { email: waitlistEmail },
+        create: { email: waitlistEmail, userId },
+        update: userId ? { userId } : {},
+      });
+      waitlisted = true;
+    } catch {
+      /* best-effort — UltraLead is the source of truth */
+    }
+  }
+
+  // TODO(owner, Calendly — ~few weeks): once Calendly is wired back up, return
+  // the booking link again for qualified applicants, e.g.:
+  //   return NextResponse.json({ qualified, waitlisted, redirectUrl: qualified ? CALENDLY_URL : null });
+  return NextResponse.json({ qualified, waitlisted });
 }

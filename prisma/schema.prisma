@@ -3633,3 +3633,16 @@ model UltraLead {
   @@index([createdAt])
   @@index([qualified])
 }
+
+// Ultra WAITLIST — qualified "Apply for Ultra" applicants join a waitlist
+// instead of being bounced to a Calendly booking link (owner will re-wire
+// Calendly in a few weeks). Deduped by email; userId stamped when known.
+model UltraWaitlist {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  userId    String?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([createdAt])
+}

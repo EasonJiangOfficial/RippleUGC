@@ -5,9 +5,10 @@
  * Self-contained so the pricing surfaces only swap one element for it.
  *
  * Collects email + monthly UGC revenue + # deals + # videos/day, POSTs to
- * /api/ultra-lead, and (server-decided) either sends a qualified applicant to
- * the Calendly booking link or shows a friendly hold message. Owner spec
- * 2026-07-02.
+ * /api/ultra-lead, and (server-decided) either adds a qualified applicant to
+ * the Ultra WAITLIST and shows a "you're on the waitlist" confirmation, or
+ * shows a friendly hold message. Owner spec 2026-07-03 (was: Calendly
+ * redirect — owner will re-wire Calendly in a few weeks).
  */
 import { useState } from "react";
 import { Modal } from "@/components/ui/Modal";
@@ -27,7 +28,7 @@ export function UltraApplyButton({
   const [videos, setVideos] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<{ qualified: boolean; redirectUrl: string | null } | null>(null);
+  const [result, setResult] = useState<{ qualified: boolean; waitlisted: boolean } | null>(null);
 
   const reset = () => {
     setOpen(false);
@@ -54,7 +55,7 @@ export function UltraApplyButton({
       });
       const data = (await res.json().catch(() => ({}))) as {
         qualified?: boolean;
-        redirectUrl?: string | null;
+        waitlisted?: boolean;
         error?: unknown;
       };
       if (!res.ok) {
@@ -62,12 +63,15 @@ export function UltraApplyButton({
           typeof data.error === "string" ? data.error : "Please check your answers and try again.",
         );
       }
-      setResult({ qualified: !!data.qualified, redirectUrl: data.redirectUrl ?? null });
-      if (data.qualified && data.redirectUrl) {
-        setTimeout(() => {
-          window.location.href = data.redirectUrl as string;
-        }, 1400);
-      }
+      setResult({ qualified: !!data.qualified, waitlisted: !!data.waitlisted });
+      // TODO(owner, Calendly — ~few weeks): once Calendly is wired back up,
+      // qualified applicants should be redirected to the booking link. For now
+      // they join the Ultra waitlist and see the confirmation below.
+      // if (data.qualified && data.redirectUrl) {
+      //   setTimeout(() => {
+      //     window.location.href = data.redirectUrl as string;
+      //   }, 1400);
+      // }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong.");
     } finally {
@@ -93,18 +97,12 @@ export function UltraApplyButton({
             </div>
             {result.qualified ? (
               <>
-                <h4 className="text-lg font-bold text-themed">You&apos;re a great fit for Ultra</h4>
+                <h4 className="text-lg font-bold text-themed">You&apos;re on the Ultra waitlist</h4>
                 <p className="mt-2 text-sm text-themed-muted">
-                  Taking you to book your onboarding call now…
+                  You&apos;re a great fit for Ultra. We&apos;ve added you to the waitlist and our
+                  team will reach out to book your onboarding call as spots open up. Keep an eye on
+                  your inbox.
                 </p>
-                {result.redirectUrl && (
-                  <a
-                    href={result.redirectUrl}
-                    className="mt-4 inline-block text-sm font-semibold text-[var(--color-primary)] underline"
-                  >
-                    Click here if you&apos;re not redirected
-                  </a>
-                )}
               </>
             ) : (
               <>
