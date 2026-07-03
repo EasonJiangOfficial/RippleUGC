@@ -6,7 +6,14 @@
  * Call `initErrorCapture()` once at app startup.
  * Call `getErrorLogs()` to retrieve the buffered log entries.
  * Call `clearErrorLogs()` after a report is submitted.
+ *
+ * This is ALSO the passive net for automatic error alerting: the window
+ * `error` + `unhandledrejection` listeners below additionally forward the
+ * error to `reportClientError` (lib/client-report.ts), which beacons it to
+ * /api/client-errors → the alerts subsystem. We hook the EXISTING listeners
+ * rather than register new ones so handlers never double-fire.
  */
+import { reportClientError } from "@/lib/client-report";
 
 export interface ErrorLogEntry {
   timestamp: string;
@@ -54,6 +61,8 @@ export function initErrorCapture() {
       stack: event.error?.stack,
       url: event.filename ? `${event.filename}:${event.lineno}:${event.colno}` : undefined,
     });
+    // Automatic alert forwarding (deduped + noise-filtered inside reportClientError).
+    reportClientError("error", event.error ?? event.message);
   });
 
   // ── Capture unhandled promise rejections ──────────────────
@@ -68,6 +77,8 @@ export function initErrorCapture() {
       message,
       stack: reason instanceof Error ? reason.stack : undefined,
     });
+    // Automatic alert forwarding (deduped + noise-filtered inside reportClientError).
+    reportClientError("unhandledrejection", reason);
   });
 
   // ── Intercept fetch to log failed calls ─────────────────
