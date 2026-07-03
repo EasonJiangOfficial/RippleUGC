@@ -14,6 +14,8 @@ export interface EditorVideoRow {
   description: string;
   /** Personal script notes (not posted). */
   script: string | null;
+  /** Editor sub-workflow within the EDITING phase. */
+  editorState: "NOT_STARTED" | "IN_PROGRESS" | "DONE";
   scheduledAt: string;
   campaign: { id: string; name: string } | null;
   video: {
@@ -74,6 +76,7 @@ export async function getEditorStudents(
         userId: true,
         description: true,
         script: true,
+        editorState: true,
         scheduledAt: true,
         campaign: { select: { id: true, name: true } },
         video: {
@@ -96,6 +99,7 @@ export async function getEditorStudents(
       id: p.id,
       description: p.description,
       script: p.script,
+      editorState: p.editorState as EditorVideoRow["editorState"],
       scheduledAt: p.scheduledAt.toISOString(),
       campaign: p.campaign,
       video: p.video

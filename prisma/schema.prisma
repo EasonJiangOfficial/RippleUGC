@@ -746,6 +746,22 @@ model ScheduledPost {
   // (worker) writes it atomically together with videoId.
   filledFromDriveAt DateTime?
 
+  // ─── Editor workflow (org-side video editor pipeline) ────────────────────
+  // Layered ON TOP of the creator's `creativePhase` — an editor only ever
+  // works a row while the creator has it in the EDITING phase. This tracks the
+  // editor's own sub-workflow within that phase:
+  //   NOT_STARTED → IN_PROGRESS (editor taps "Start editing") → DONE (editor
+  //   taps "Finish", which ALSO flips creativePhase EDITING→FEEDBACK).
+  // `editedByUserId` credits the editor who started; the productivity analytics
+  // (lib/editor/analytics.ts) count DONE rows per editor + mean edit duration
+  // (editDoneAt − editStartedAt). MONEY-FREE: never touches pay. Additive; all
+  // pre-existing rows read editorState = "NOT_STARTED". See migration
+  // 20260703170000_editor_workflow.
+  editorState    String    @default("NOT_STARTED") // NOT_STARTED | IN_PROGRESS | DONE
+  editStartedAt  DateTime?
+  editDoneAt     DateTime?
+  editedByUserId String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -773,6 +789,8 @@ model ScheduledPost {
   // section is `ORDER BY sortOrder DESC`. See migration
   // 20260524_scheduled_post_sort_order.
   @@index([userId, creativePhase, sortOrder(sort: Desc)])
+  // Editor-productivity read path — group DONE rows per editor.
+  @@index([editedByUserId, editorState])
 }
 
 model PostTarget {

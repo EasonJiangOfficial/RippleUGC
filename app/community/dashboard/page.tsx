@@ -54,6 +54,7 @@ import {
 } from "@/lib/brand/overview-period";
 import { AlertNotificationStrip } from "@/components/alerts/AlertNotificationStrip";
 import { CommunityRoadmapOverview } from "@/components/community/CommunityRoadmapOverview";
+import { EditorProductivitySection } from "@/components/community/EditorProductivitySection";
 import { BrandOverviewSection } from "@/app/brand/dashboard/BrandOverviewSection";
 import { BrandTopVideos } from "@/app/brand/dashboard/BrandTopVideosSection";
 import type { FetchTopVideos } from "@/app/brand/dashboard/BrandTopVideosSection";
@@ -388,6 +389,11 @@ export default function CommunityDashboardPage() {
           /api/community/roadmap/overview; self-hides when no published roadmap).
           Sits by the leaderboard since both are member-management surfaces. */}
       <CommunityRoadmapOverview key={`rm-${refreshNonce}`} />
+
+      {/* Editor productivity — per-editor videos edited + avg edit time. Owner +
+          managers only (endpoint requireOrgLeader-gated); self-hides when the
+          org has no editors. MONEY-FREE (counts + durations only). */}
+      <EditorProductivitySection key={`ep-${refreshNonce}`} />
 
       {/* Top Videos — FULL width, interactive (brand parity): owns its
           Day/Week/Month/Custom range tabs, views/recent sort + "Show more"
