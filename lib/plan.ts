@@ -175,11 +175,13 @@ export async function canCreateCampaign(userId: string): Promise<LimitCheckResul
   const limit = PLAN_LIMITS[plan].campaigns;
   if (limit === Infinity) return { allowed: true };
 
-  // Only ACTIVE (non-archived) campaigns count toward the plan cap. Archived
+  // Only the creator's OWN active campaigns count toward the plan cap. Archived
   // campaigns are a soft, reversible state (see lib/campaign-archive.ts) and
-  // must never block a user from creating a new campaign within their limit.
+  // JOINED brand/community program replicas (masterCampaignId set) are not the
+  // creator's own campaigns — neither may block creating a new one (owner bug
+  // 2026-07-02: joining open programs must never eat the campaign quota).
   const campaignCount = await prisma.campaign.count({
-    where: { userId, archivedAt: null },
+    where: { userId, archivedAt: null, masterCampaignId: null },
   });
   if (campaignCount >= limit) {
     return {
@@ -244,9 +246,11 @@ export async function getCampaignLimit(
 
   const plan = effectivePlan(user as EffectivePlanUser);
   const rawLimit = PLAN_LIMITS[plan].campaigns;
-  // Count only ACTIVE campaigns — archived ones don't consume a slot.
+  // Count only the creator's OWN active campaigns — archived ones and joined
+  // brand/community program replicas (masterCampaignId set) don't consume a
+  // slot toward the personal cap.
   const used = await prisma.campaign.count({
-    where: { userId, archivedAt: null },
+    where: { userId, archivedAt: null, masterCampaignId: null },
   });
   return { used, limit: rawLimit === Infinity ? null : rawLimit };
 }
@@ -673,10 +677,23 @@ export async function getPlanStatus(userId: string) {
   const trialUser = isTrialing && !user.stripeSubscriptionId;
   const limits = PLAN_LIMITS[plan];
   const postsToday = await countPostsCreatedToday(userId);
-  // Active campaigns only — archived campaigns don't consume a slot and must
-  // not be shown as "used" against the cap.
+  // Self-heal joined programs the old downgrade bug wrongly archived, BEFORE we
+  // compute needsReconcile — otherwise they'd stay archived with no reactivate
+  // path. Best-effort; dynamic import avoids the plan<->campaign-archive cycle.
+  try {
+    const { healMisarchivedJoinedCampaigns } = await import(
+      "@/lib/campaign-archive"
+    );
+    await healMisarchivedJoinedCampaigns(userId);
+  } catch (err) {
+    console.error("[getPlanStatus] joined-campaign heal skipped:", err);
+  }
+
+  // OWN active campaigns only — archived campaigns don't consume a slot, and
+  // joined brand/community program replicas (masterCampaignId set) never count
+  // toward the personal cap, so they must not drive needsReconcile.
   const campaignCount = await prisma.campaign.count({
-    where: { userId, archivedAt: null },
+    where: { userId, archivedAt: null, masterCampaignId: null },
   });
 
   // Forced downgrade reconcile: if the user has MORE active campaigns than

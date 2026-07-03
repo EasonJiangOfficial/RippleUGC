@@ -51,12 +51,30 @@ type ArchiveDb = Pick<PrismaClient, "user" | "campaign"> &
   Partial<Pick<PrismaClient, "$transaction" | "$executeRaw" | "driveWatchFolder">>;
 
 /**
- * The WHERE clause that defines an ACTIVE campaign for a user. Active =
- * not archived. EVERY plan gate, count, and normal list must use this so the
- * definition of "active" lives in exactly one place.
+ * The WHERE clause that defines a DISPLAY-active campaign for a user: not
+ * archived, but INCLUDING campaigns the creator merely JOINED (brand/admin/
+ * community "program" replicas, `masterCampaignId != null`). Use this for
+ * normal lists where a joined campaign must still show up + be postable.
  */
 export function activeCampaignWhere(userId: string): Prisma.CampaignWhereInput {
   return { userId, archivedAt: null };
+}
+
+/**
+ * The WHERE clause for campaigns that COUNT TOWARD THE PERSONAL PLAN CAP —
+ * the creator's OWN campaigns only. A joined brand/community program replica
+ * (created by lib/campaign/join-campaign.ts with `masterCampaignId` set) is
+ * NOT the creator's own campaign: it must never consume a plan slot, never
+ * force a downgrade reconcile, and never be archived by one. Owner-reported
+ * bug 2026-07-02: joining open programs (Cantina, "UGC Program" campaigns,
+ * communities) was eating the campaign cap and those programs were being
+ * archived on downgrade with no way to reactivate. `masterCampaignId: null`
+ * is the single discriminator (own standalone campaign).
+ */
+export function ownActiveCampaignWhere(
+  userId: string,
+): Prisma.CampaignWhereInput {
+  return { userId, archivedAt: null, masterCampaignId: null };
 }
 
 /**
@@ -84,12 +102,48 @@ async function pauseDriveWatchFolders(
   });
 }
 
-/** Count a user's ACTIVE (non-archived) campaigns — the number that gates. */
+/**
+ * Count a user's OWN active (non-archived, non-joined) campaigns — the number
+ * that gates the plan cap. Joined brand/community program replicas are excluded
+ * (see {@link ownActiveCampaignWhere}) so they can never trigger a downgrade.
+ */
 export async function getActiveCampaignCount(
   userId: string,
   db: ArchiveDb = defaultPrisma,
 ): Promise<number> {
-  return db.campaign.count({ where: activeCampaignWhere(userId) });
+  return db.campaign.count({ where: ownActiveCampaignWhere(userId) });
+}
+
+/**
+ * Heal campaigns wrongly archived by the pre-fix downgrade bug: any JOINED
+ * replica (`masterCampaignId != null`) that was DOWNGRADE-archived should never
+ * have been touched (joined programs don't count toward the personal cap), so
+ * un-archive them. Idempotent (updates 0 rows once healed), best-effort — a
+ * failure here must never break the caller's load path, so it swallows errors.
+ * Returns the number of rows restored.
+ */
+export async function healMisarchivedJoinedCampaigns(
+  userId: string,
+  db: ArchiveDb = defaultPrisma,
+): Promise<number> {
+  try {
+    const { count } = await db.campaign.updateMany({
+      where: {
+        userId,
+        masterCampaignId: { not: null },
+        archivedAt: { not: null },
+        archiveReason: ARCHIVE_REASON.DOWNGRADE,
+      },
+      data: { archivedAt: null, archiveReason: null },
+    });
+    return count;
+  } catch (err) {
+    console.error(
+      "[healMisarchivedJoinedCampaigns] non-fatal heal failure:",
+      err,
+    );
+    return 0;
+  }
 }
 
 /** Resolve a user's effective plan + its campaign cap (Infinity for ADMIN). */
@@ -130,6 +184,10 @@ export async function getReconcileStatus(
   const resolved = await resolvePlanLimit(userId, db);
   if (!resolved) return null;
   const { plan, campaignLimit } = resolved;
+  // Self-heal any joined programs the old downgrade bug wrongly archived before
+  // computing status, so the owner's communities come back on load and aren't
+  // re-counted. Best-effort — never blocks status.
+  await healMisarchivedJoinedCampaigns(userId, db);
   const activeCount = await getActiveCampaignCount(userId, db);
 
   if (campaignLimit === Infinity) {
@@ -200,9 +258,12 @@ export async function reconcileDowngrade(
   // Dedup defensively — a client could send the same id twice.
   const uniqueKeep = Array.from(new Set(keepIds));
 
-  // Load the user's ACTIVE campaigns — the only ones eligible to keep/archive.
+  // Load the user's OWN active campaigns — the only ones eligible to
+  // keep/archive. Joined brand/community program replicas (masterCampaignId
+  // set) must NEVER be archived by a personal downgrade, so they're excluded
+  // from both the count and the archive set (owner bug 2026-07-02).
   const active = await db.campaign.findMany({
-    where: activeCampaignWhere(userId),
+    where: ownActiveCampaignWhere(userId),
     select: { id: true },
   });
   const activeIds = new Set(active.map((c) => c.id));
@@ -326,7 +387,25 @@ export async function restoreCampaign(
   if (!resolved) return { ok: false, error: "User not found" };
   const { campaignLimit } = resolved;
 
-  if (campaignLimit !== Infinity) {
+  // Admin-retired campaigns (the admin archived the brand MASTER, cascading
+  // to replicas) must not be resurrected by the creator's one-click restore —
+  // the retirement was the brand/admin's decision, not the creator's.
+  const target = await db.campaign.findFirst({
+    where: { id: campaignId, userId, archivedAt: { not: null } },
+    select: { archiveReason: true, masterCampaignId: true },
+  });
+  if (target?.archiveReason === "ADMIN_RETIRED") {
+    return {
+      ok: false,
+      error: "This campaign was retired by the brand and can't be reactivated.",
+    };
+  }
+
+  // The plan cap only governs the creator's OWN campaigns. A joined
+  // brand/community program replica (masterCampaignId set) doesn't consume a
+  // plan slot, so restoring it is always allowed — never blocked by the cap.
+  const isJoinedReplica = target != null && target.masterCampaignId != null;
+  if (!isJoinedReplica && campaignLimit !== Infinity) {
     const activeCount = await getActiveCampaignCount(userId, db);
     if (activeCount >= campaignLimit) {
       return {
@@ -336,20 +415,6 @@ export async function restoreCampaign(
         }. Upgrade or archive another to restore this one.`,
       };
     }
-  }
-
-  // Admin-retired campaigns (the admin archived the brand MASTER, cascading
-  // to replicas) must not be resurrected by the creator's one-click restore —
-  // the retirement was the brand/admin's decision, not the creator's.
-  const target = await db.campaign.findFirst({
-    where: { id: campaignId, userId, archivedAt: { not: null } },
-    select: { archiveReason: true },
-  });
-  if (target?.archiveReason === "ADMIN_RETIRED") {
-    return {
-      ok: false,
-      error: "This campaign was retired by the brand and can't be reactivated.",
-    };
   }
 
   const { count } = await db.campaign.updateMany({
@@ -425,6 +490,10 @@ export async function restoreCampaignsOnUpgrade(
         userId,
         archivedAt: { not: null },
         archiveReason: ARCHIVE_REASON.DOWNGRADE,
+        // Only OWN campaigns are restored against plan headroom. Joined
+        // replicas never legitimately count toward the cap (and are healed
+        // separately), so they must not consume upgrade headroom here.
+        masterCampaignId: null,
       },
       orderBy: { archivedAt: "desc" },
       select: { id: true },

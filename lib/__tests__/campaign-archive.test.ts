@@ -18,6 +18,7 @@ import {
   archiveCampaign,
   getActiveCampaignCount,
   getReconcileStatus,
+  healMisarchivedJoinedCampaigns,
   needsDowngradeReconcile,
   reconcileDowngrade,
   restoreCampaign,
@@ -34,7 +35,14 @@ function makeDb() {
     campaign: {
       count: vi.fn(),
       findMany: vi.fn(),
-      updateMany: vi.fn(),
+      // Default {count:0} so the joined-campaign self-heal (getReconcileStatus)
+      // and any incidental updateMany don't throw when a test doesn't stub it.
+      updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+      // Default target = the user's OWN, non-retired archived campaign, so
+      // restoreCampaign's target lookup resolves for tests that don't stub it.
+      findFirst: vi
+        .fn()
+        .mockResolvedValue({ archiveReason: null, masterCampaignId: null }),
     },
     driveWatchFolder: {
       updateMany: vi.fn().mockResolvedValue({ count: 0 }),
@@ -60,8 +68,9 @@ describe("getActiveCampaignCount", () => {
     db.campaign.count.mockResolvedValue(2);
     const n = await getActiveCampaignCount("u1", asDb(db));
     expect(n).toBe(2);
+    // Own campaigns only — joined replicas (masterCampaignId set) never count.
     expect(db.campaign.count).toHaveBeenCalledWith({
-      where: { userId: "u1", archivedAt: null },
+      where: { userId: "u1", archivedAt: null, masterCampaignId: null },
     });
   });
 });
@@ -340,6 +349,65 @@ describe("archiveCampaign / restoreCampaign", () => {
   });
 });
 
+describe("joined brand/community program replicas are cap-exempt", () => {
+  let db: MockDb;
+  beforeEach(() => {
+    db = makeDb();
+  });
+
+  it("reconcileDowngrade only loads/archives OWN campaigns (masterCampaignId null)", async () => {
+    db.user.findUnique.mockResolvedValue(FREE_USER); // cap 1
+    // The DB returns only own campaigns because the WHERE excludes replicas —
+    // assert we asked for own-only so a joined program can never be archived.
+    db.campaign.findMany.mockResolvedValue([{ id: "c1" }, { id: "c2" }]);
+    db.campaign.updateMany.mockResolvedValue({ count: 1 });
+
+    await reconcileDowngrade("u1", ["c1"], asDb(db));
+
+    expect(db.campaign.findMany).toHaveBeenCalledWith({
+      where: { userId: "u1", archivedAt: null, masterCampaignId: null },
+      select: { id: true },
+    });
+  });
+
+  it("healMisarchivedJoinedCampaigns un-archives DOWNGRADE-archived joined replicas", async () => {
+    db.campaign.updateMany.mockResolvedValue({ count: 3 });
+    const restored = await healMisarchivedJoinedCampaigns("u1", asDb(db));
+    expect(restored).toBe(3);
+    expect(db.campaign.updateMany).toHaveBeenCalledWith({
+      where: {
+        userId: "u1",
+        masterCampaignId: { not: null },
+        archivedAt: { not: null },
+        archiveReason: ARCHIVE_REASON.DOWNGRADE,
+      },
+      data: { archivedAt: null, archiveReason: null },
+    });
+  });
+
+  it("heal is best-effort — swallows a DB error and returns 0", async () => {
+    db.campaign.updateMany.mockRejectedValue(new Error("db down"));
+    await expect(
+      healMisarchivedJoinedCampaigns("u1", asDb(db)),
+    ).resolves.toBe(0);
+  });
+
+  it("restoreCampaign allows a joined replica even AT the plan cap", async () => {
+    db.user.findUnique.mockResolvedValue(FREE_USER); // cap 1
+    db.campaign.count.mockResolvedValue(1); // already at cap
+    // Target is a joined replica (masterCampaignId set) → cap check skipped.
+    db.campaign.findFirst.mockResolvedValue({
+      archiveReason: ARCHIVE_REASON.DOWNGRADE,
+      masterCampaignId: "master-1",
+    });
+    db.campaign.updateMany.mockResolvedValue({ count: 1 });
+
+    const r = await restoreCampaign("u1", "replica-1", asDb(db));
+    expect(r.ok).toBe(true);
+    expect(db.campaign.updateMany).toHaveBeenCalled();
+  });
+});
+
 describe("restoreCampaignsOnUpgrade — re-upgrade auto-restore", () => {
   let db: MockDb;
   beforeEach(() => {
@@ -356,12 +424,13 @@ describe("restoreCampaignsOnUpgrade — re-upgrade auto-restore", () => {
     expect(r.restoredCount).toBe(2);
     expect(r.restoredIds).toEqual(["a", "b"]);
 
-    // Only DOWNGRADE archives, newest archived first, capped at headroom.
+    // Only OWN DOWNGRADE archives, newest archived first, capped at headroom.
     expect(db.campaign.findMany).toHaveBeenCalledWith({
       where: {
         userId: "u1",
         archivedAt: { not: null },
         archiveReason: ARCHIVE_REASON.DOWNGRADE,
+        masterCampaignId: null,
       },
       orderBy: { archivedAt: "desc" },
       select: { id: true },
