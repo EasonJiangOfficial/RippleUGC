@@ -72,9 +72,108 @@ import {
 export const LOOTER2_HOST = "instagram-looter2.p.rapidapi.com";
 const LOOTER2_BASE = `https://${LOOTER2_HOST}`;
 
-/** Default network timeout for all looter2 calls. */
-const TIMEOUT_MS = 30_000;
+/**
+ * Default network timeout for all looter2 calls.
+ *
+ * Lowered from 30s → 15s (2026-07-02). When the RapidAPI provider degrades,
+ * every /user-feeds call was hanging the FULL 30s before throwing
+ * "timeout of 30000ms exceeded" — and with the scrape worker running at
+ * concurrency 3 in the same process as the cron heartbeats, hundreds of
+ * back-to-back 30s hangs saturated the worker, produced the ×800 alert
+ * storm on a single creator, AND starved the health-alert-digest heartbeat
+ * (→ WORKER_STALLED). 15s still comfortably covers a healthy IG feed fetch
+ * while letting a degraded provider fail fast. See the circuit breaker below.
+ */
+const TIMEOUT_MS = 15_000;
 const DEFAULT_RATE_LIMIT_RETRY_MS = 60_000;
+
+// ─── Provider circuit breaker (in-memory, per worker process) ───────────────
+//
+// Guards against the failure mode that produced the 2026-07-02 prod alert
+// storm: when instagram-looter2 goes fully degraded, EVERY call times out.
+// Without a breaker the scrape worker keeps issuing calls (each burning a
+// full TIMEOUT_MS) for as long as jobs keep arriving — hundreds of hangs
+// that saturate the worker and starve the cron heartbeats. The breaker trips
+// after a run of consecutive network failures (timeouts / connection errors)
+// and then FAST-FAILS all looter2 calls for a cooldown window, so one bad
+// provider window can't cascade into a worker stall. Any single success
+// resets it (effectively half-open once the cooldown elapses: calls flow
+// again, and the first outcome re-opens or clears the breaker).
+//
+// In-memory by design — it's a per-process latency guard, not a
+// correctness/consistency mechanism, so a shared Redis breaker would be
+// over-engineering here. Each worker replica protects itself independently.
+const BREAKER_TRIP_THRESHOLD = 5; // consecutive network failures to trip
+const BREAKER_COOLDOWN_MS = 5 * 60 * 1000; // fast-fail window once tripped
+
+const breakerState: { consecutiveFailures: number; openUntil: number } = {
+  consecutiveFailures: 0,
+  openUntil: 0,
+};
+
+/**
+ * Thrown by {@link looter2RequestHeaders} when the breaker is open. A plain
+ * Error subclass (NOT a rate-limit) so callers treat it as an ordinary
+ * fast-fail: the scrape job fails in microseconds instead of hanging, and
+ * the BullMQ rate-limit path is not engaged.
+ */
+export class Looter2ProviderDegradedError extends Error {
+  readonly retryAfterMs: number;
+  constructor(retryAfterMs: number) {
+    super(
+      `Looter2 provider circuit breaker open (degraded); fast-failing for ${Math.ceil(
+        retryAfterMs / 1000,
+      )}s`,
+    );
+    this.name = "Looter2ProviderDegradedError";
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
+/** Throw if the breaker is currently open (within its cooldown window). */
+function assertBreakerClosed(): void {
+  if (breakerState.openUntil > Date.now()) {
+    throw new Looter2ProviderDegradedError(breakerState.openUntil - Date.now());
+  }
+}
+
+/** Record a successful looter2 call — clears the breaker. */
+function recordLooter2Success(): void {
+  breakerState.consecutiveFailures = 0;
+  breakerState.openUntil = 0;
+}
+
+/**
+ * Record a looter2 network failure. Only timeouts / connection errors count
+ * toward tripping the breaker — a clean HTTP 4xx/5xx from the provider means
+ * it's reachable and responding, so it should NOT trip the "provider is
+ * unreachable" guard.
+ */
+function recordLooter2NetworkFailure(): void {
+  breakerState.consecutiveFailures += 1;
+  if (breakerState.consecutiveFailures >= BREAKER_TRIP_THRESHOLD) {
+    breakerState.openUntil = Date.now() + BREAKER_COOLDOWN_MS;
+    console.warn(
+      `[Looter2 breaker] OPEN — ${breakerState.consecutiveFailures} consecutive ` +
+        `network failures; fast-failing looter2 calls for ${BREAKER_COOLDOWN_MS / 1000}s`,
+    );
+  }
+}
+
+/**
+ * True when an axios error is a network-level failure (timeout / connection
+ * refused / DNS) rather than an HTTP response with a status code. These are
+ * the failures that indicate the provider itself is unreachable/degraded.
+ */
+function isNetworkFailure(err: unknown): boolean {
+  const axErr = isAxiosError(err) ? err : null;
+  if (!axErr) return false;
+  // No response object at all ⇒ the request never completed (timeout, reset,
+  // DNS). axios sets code ECONNABORTED for timeouts. A present `response`
+  // means the provider answered (some HTTP status) — not a network failure.
+  if (axErr.response) return false;
+  return true;
+}
 
 export class Looter2RateLimitError extends Error {
   readonly statusCode = 429;
@@ -152,6 +251,15 @@ function looter2RequestError(
       (err instanceof Error ? err.message : String(err)),
   );
 
+  // Count network-level failures (timeout / connection reset / DNS) toward
+  // the circuit breaker — these are the failures that indicate the provider
+  // is unreachable and were the source of the 30s-hang alert storm. A clean
+  // HTTP status (including 429) means the provider answered, so it does NOT
+  // trip the breaker.
+  if (isNetworkFailure(err)) {
+    recordLooter2NetworkFailure();
+  }
+
   if (status === 429) {
     const retryAfterMs = retryAfterMsFrom(axErr?.response?.headers);
     captureRapidApiHeaders(LOOTER2_HOST, axErr?.response?.headers);
@@ -190,6 +298,11 @@ export async function looter2RequestHeaders(
   if (!key) {
     throw new Error("No RAPIDAPI_KEY configured for Instagram looter2.");
   }
+  // Fast-fail while the provider circuit breaker is open — this is the single
+  // chokepoint every looter2 HTTP call passes through, so tripping it here
+  // short-circuits ALL endpoints in microseconds (no 15s hang) during a
+  // degraded-provider window.
+  assertBreakerClosed();
   await ensureLooter2Budget(tier);
   meterRapidApiRequest("rapidapi:instagram-looter2");
   return {
@@ -305,6 +418,7 @@ export async function resolveInstagramUserId(
     });
     // Capture RapidAPI rate-limit headers — authoritative usage when present.
     captureRapidApiHeaders(LOOTER2_HOST, res.headers);
+    recordLooter2Success();
   } catch (err) {
     throw looter2RequestError("/id", `username=@${cleanHandle}`, err);
   }
@@ -435,7 +549,9 @@ export async function fetchLooter2Post(
       timeout: TIMEOUT_MS,
       ...getProxyConfig(),
     });
+    recordLooter2Success();
   } catch (err) {
+    if (isNetworkFailure(err)) recordLooter2NetworkFailure();
     const axErr = isAxiosError(err) ? err : null;
     const status = axErr?.response?.status;
     const message = truncateForLog(
@@ -557,7 +673,9 @@ export async function fetchLooter2Profile(
     });
     // Capture RapidAPI rate-limit headers — authoritative usage when present.
     captureRapidApiHeaders(LOOTER2_HOST, res.headers);
+    recordLooter2Success();
   } catch (err) {
+    if (isNetworkFailure(err)) recordLooter2NetworkFailure();
     const axErr = isAxiosError(err) ? err : null;
     const status = axErr?.response?.status;
     const message = truncateForLog(
@@ -647,6 +765,7 @@ export async function fetchLooter2UserFeed(
       },
     );
     captureRapidApiHeaders(LOOTER2_HOST, res.headers);
+    recordLooter2Success();
   } catch (err) {
     throw looter2RequestError("/user-feeds", `id=${userId}`, err);
   }
@@ -733,6 +852,7 @@ export async function fetchLooter2Reels(
       ...getProxyConfig(),
     });
     captureRapidApiHeaders(LOOTER2_HOST, res.headers);
+    recordLooter2Success();
   } catch (err) {
     throw looter2RequestError("/reels", `id=${userId}`, err);
   }
