@@ -46,7 +46,7 @@ async function requireCommunityOwner(): Promise<OwnerCheck> {
 
 const patchSchema = z
   .object({
-    role: z.enum(["OWNER", "MANAGER"]).optional(),
+    role: z.enum(["OWNER", "MANAGER", "EDITOR", "VA"]).optional(),
     emailOnCreatorAlerts: z.boolean().optional(),
   })
   .refine(

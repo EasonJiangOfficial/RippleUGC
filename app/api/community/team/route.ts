@@ -17,6 +17,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireCommunityLeader } from "@/lib/community/auth";
 import { listTeam } from "@/lib/team/manage";
+import { requireTeamInviteManager } from "@/lib/team/invite-link-http";
 import {
   inviteTeamMember,
   type InviteTeamMemberResult,
@@ -85,16 +86,18 @@ function inviteResponse(result: InviteTeamMemberResult): NextResponse {
  * Auto-provisions a coaching account for emails with no existing user.
  */
 export async function POST(req: NextRequest) {
-  const { userId, communityId, communityName, teamRole, error } =
+  // OWNER or MANAGER may invite staff — but NOT a VA/EDITOR. The session
+  // `teamRole` collapses VA/EDITOR to "MANAGER" (lib/brand-auth.ts), so
+  // requireCommunityLeader alone would admit a VA/EDITOR; the raw-role
+  // requireTeamInviteManager re-check closes that. The role a manager can grant
+  // is further bounded by the invite zod enum below (MANAGER|VA|EDITOR — never
+  // OWNER). Role change + removal stay owner-only (their own routes).
+  const { userId, communityId, communityName, error } =
     await requireCommunityLeader();
   if (error) return error;
 
-  if (teamRole !== "OWNER") {
-    return NextResponse.json(
-      { error: "Only the owner can invite team members" },
-      { status: 403 },
-    );
-  }
+  const denied = await requireTeamInviteManager(communityId!, userId!);
+  if (denied) return denied;
 
   let body: unknown;
   try {

@@ -94,11 +94,15 @@ export type ChangeRoleResult =
  * Change a member's role. Promoting to OWNER demotes any current
  * BrandTeamMember OWNER to MANAGER (single transferable ownership seat among
  * memberships — the org account itself always remains an owner).
+ *
+ * EDITOR and VA are plain staff roles (video-editor / virtual-assistant seats);
+ * assigning them is a straight `update` — only the OWNER branch runs the
+ * ownership-transfer demotion.
  */
 export async function changeTeamRole(
   orgId: string,
   memberId: string,
-  role: "OWNER" | "MANAGER",
+  role: "OWNER" | "MANAGER" | "EDITOR" | "VA",
 ): Promise<ChangeRoleResult> {
   const member = await prisma.brandTeamMember.findUnique({
     where: { id: memberId },

@@ -1,13 +1,9 @@
-"use client";
-
 /**
- * Brand leader — editor management page. Invite editor staff + assign brand
- * creators. Renders inside the /brand layout guard; the assignment API
- * (shared /api/brand/team/editor-assignments) enforces owner-only + org
- * scoping server-side (requireBrandOwner).
+ * Editor management folded into the unified /brand/team page — this route now
+ * redirects there (assignment management + invites live on the team page).
  */
-import { EditorManager } from "@/components/editor/EditorManager";
+import { redirect } from "next/navigation";
 
-export default function BrandEditorsPage() {
-  return <EditorManager inviteEndpoint="/api/brand/team" />;
+export default function BrandEditorsRedirect() {
+  redirect("/brand/team");
 }

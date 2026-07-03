@@ -37,7 +37,17 @@ interface VaData {
 
 const ASSIGN_ENDPOINT = "/api/brand/team/va-assignments";
 
-export function VaManager({ inviteEndpoint }: { inviteEndpoint: string }) {
+export function VaManager({
+  inviteEndpoint,
+  // When true (e.g. folded onto the unified team page, which already renders
+  // its own invite card), hide ONLY this component's internal invite form —
+  // the VA roster + creator assignment UI stays intact. Defaults to false so
+  // standalone callers are unchanged.
+  hideInvite = false,
+}: {
+  inviteEndpoint: string;
+  hideInvite?: boolean;
+}) {
   const [data, setData] = useState<VaData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [inviteEmail, setInviteEmail] = useState("");
@@ -162,36 +172,38 @@ export function VaManager({ inviteEndpoint }: { inviteEndpoint: string }) {
         </div>
       )}
 
-      {/* Invite */}
-      <GlassCard className="space-y-3">
-        <h2 className="flex items-center gap-1.5 text-sm font-semibold text-themed">
-          <UserPlus className="h-4 w-4" /> Invite a VA
-        </h2>
-        <form onSubmit={inviteVa} className="flex flex-col gap-2 sm:flex-row">
-          <input
-            type="email"
-            required
-            placeholder="va@email.com"
-            value={inviteEmail}
-            onChange={(e) => setInviteEmail(e.target.value)}
-            className="flex-1 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed outline-none focus:border-[var(--color-primary)]"
-          />
-          <input
-            type="text"
-            placeholder="Name (optional)"
-            value={inviteName}
-            onChange={(e) => setInviteName(e.target.value)}
-            className="rounded-xl border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed outline-none focus:border-[var(--color-primary)] sm:w-48"
-          />
-          <button
-            type="submit"
-            disabled={busy}
-            className="rounded-xl bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
-          >
-            Invite
-          </button>
-        </form>
-      </GlassCard>
+      {/* Invite — hidden when folded onto the unified team page. */}
+      {!hideInvite && (
+        <GlassCard className="space-y-3">
+          <h2 className="flex items-center gap-1.5 text-sm font-semibold text-themed">
+            <UserPlus className="h-4 w-4" /> Invite a VA
+          </h2>
+          <form onSubmit={inviteVa} className="flex flex-col gap-2 sm:flex-row">
+            <input
+              type="email"
+              required
+              placeholder="va@email.com"
+              value={inviteEmail}
+              onChange={(e) => setInviteEmail(e.target.value)}
+              className="flex-1 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed outline-none focus:border-[var(--color-primary)]"
+            />
+            <input
+              type="text"
+              placeholder="Name (optional)"
+              value={inviteName}
+              onChange={(e) => setInviteName(e.target.value)}
+              className="rounded-xl border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed outline-none focus:border-[var(--color-primary)] sm:w-48"
+            />
+            <button
+              type="submit"
+              disabled={busy}
+              className="rounded-xl bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+            >
+              Invite
+            </button>
+          </form>
+        </GlassCard>
+      )}
 
       {/* VA roster + assignments */}
       {(data?.vas ?? []).length === 0 ? (

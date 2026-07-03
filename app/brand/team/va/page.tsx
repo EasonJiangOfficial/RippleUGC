@@ -1,12 +1,9 @@
-"use client";
-
 /**
- * Brand leader — VA management page. Invite VA staff + assign org creators.
- * Renders inside the /brand layout guard (brand owner/manager only); the
- * assignment API additionally enforces owner-only + org scoping server-side.
+ * VA management folded into the unified /brand/team page — this route now
+ * redirects there (assignment management + invites live on the team page).
  */
-import { VaManager } from "@/components/va/VaManager";
+import { redirect } from "next/navigation";
 
-export default function BrandVaPage() {
-  return <VaManager inviteEndpoint="/api/brand/team" />;
+export default function BrandVaRedirect() {
+  redirect("/brand/team");
 }

@@ -16,8 +16,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireBrandSession, requireBrandOwner } from "@/lib/brand-auth";
+import { requireBrandSession } from "@/lib/brand-auth";
 import { listTeam } from "@/lib/team/manage";
+import { requireTeamInviteManager } from "@/lib/team/invite-link-http";
 import {
   inviteTeamMember,
   type InviteTeamMemberResult,
@@ -99,8 +100,17 @@ function inviteResponse(result: InviteTeamMemberResult): NextResponse {
  * a coaching account for emails with no existing user.
  */
 export async function POST(req: NextRequest) {
-  const { userId, brandId, error } = await requireBrandOwner();
+  // OWNER or MANAGER may invite staff — but NOT a VA/EDITOR. The session
+  // `teamRole` collapses VA/EDITOR to "MANAGER" (lib/brand-auth.ts), so the
+  // widened requireBrandSession gate alone would let a VA/EDITOR invite; the
+  // raw-role requireTeamInviteManager re-check closes that. The role a manager
+  // can grant is further bounded by the invite zod enum below (MANAGER|VA|EDITOR
+  // — never OWNER). Role change + removal stay owner-only (their own routes).
+  const { userId, brandId, error } = await requireBrandSession();
   if (error) return error;
+
+  const denied = await requireTeamInviteManager(brandId!, userId!);
+  if (denied) return denied;
 
   let body: unknown;
   try {
