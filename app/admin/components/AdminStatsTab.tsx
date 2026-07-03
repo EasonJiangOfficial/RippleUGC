@@ -143,14 +143,13 @@ export default function AdminStatsTab({
 
   const SERVICE_LABELS: Record<string, { label: string; description: string }> = {
     "posting-bot": { label: "Scheduling / Posting Bot", description: "Publishes scheduled posts to Instagram & TikTok" },
-    "engagement-bot": { label: "Engagement Bot", description: "Runs warmup/engagement sessions on accounts" },
     "google-drive-watcher": { label: "Google Drive Watcher", description: "Polls Drive folders for new videos" },
     "inspiration-scraper": { label: "Inspiration Scraper", description: "Refreshes public creator content daily" },
     "auto-refresh-views": { label: "Auto View Refresh", description: "Daily view count sync for all users" },
     "token-refresh": { label: "Token Refresh", description: "Renews expiring Instagram/TikTok tokens" },
   };
 
-  const ALL_SERVICES = ["posting-bot", "engagement-bot", "google-drive-watcher", "inspiration-scraper", "auto-refresh-views", "token-refresh"];
+  const ALL_SERVICES = ["posting-bot", "google-drive-watcher", "inspiration-scraper", "auto-refresh-views", "token-refresh"];
 
   // ─── Service cost cards for usage tracker ─────────────────────────────────
 
