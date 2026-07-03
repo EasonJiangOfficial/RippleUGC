@@ -6,16 +6,18 @@
  * leader sees):
  *   - views + videos posted → aggregateMemberViewStats (PlatformPost.viewCount)
  *   - to-dos (leader-assigned + self) → getCreatorTodosForLeader + getSelfTodosForCreator
- *   - roadmap steps left → getMemberRoadmapProgressForLeader
+ *   - roadmap steps left + POSITION → getMemberRoadmapProgressForLeader
  *
  * The "+X since yesterday" view delta is the ONLY thing not derivable from live
  * data: PlatformPost.viewCount is a cumulative counter with no history, so we
- * diff today's total against the most recent CreatorViewSnapshot. The worker
- * advances today's snapshot only on a QUIET day (no gain to lose) or AFTER a
- * delivered digest — never before a send that might fail — so a failed /
- * undeliverable day keeps the same baseline and the next digest reports the full
- * delta. `buildCreatorDigest` only READS the prior snapshot and returns today's
- * total for the worker to persist.
+ * diff today's total against the most recent CreatorViewSnapshot. We also pull a
+ * short WINDOW of recent snapshots to derive the creator's typical daily view
+ * gain, so the digest can add a qualitative read ("doing well / about the same /
+ * down") — see `classifyViewPerformance`. The worker advances today's snapshot
+ * only on a QUIET day (no gain to lose) or AFTER a delivered digest — never
+ * before a send that might fail — so a failed / undeliverable day keeps the same
+ * baseline and the next digest reports the full delta. `buildCreatorDigest` only
+ * READS prior snapshots and returns today's total for the worker to persist.
  *
  * `formatDigestEmbed` is pure (no prisma) — it turns the data into a Discord
  * embed, omitting any section with no data so a quiet day stays short.
@@ -37,6 +39,67 @@ export function dayIndex(d: Date): number {
   return Math.floor(d.getTime() / DAY_MS);
 }
 
+// ─── View-trend classification (qualitative "how am I doing" read) ───────────
+
+/** How today's view gain compares to the creator's recent daily baseline. */
+export type ViewPerformance = "up" | "flat" | "down";
+
+/** Prior snapshots to pull for the recent-baseline comparison (the delta itself
+ *  uses only the newest of them). */
+const PERF_BASELINE_WINDOW = 15;
+/** Need at least this many prior snapshots before calling a trend at all. */
+const PERF_MIN_SAMPLES = 3;
+/** Below this recent avg (views/day) the baseline is too small to divide against;
+ *  we then only ever surface a clear pickup, never a "down". */
+const PERF_MIN_BASELINE_RATE = 1;
+/** ≥ this multiple of the baseline daily rate → "doing well". */
+const PERF_UP_RATIO = 1.25;
+/** ≤ this multiple of the baseline daily rate → "down". */
+const PERF_DOWN_RATIO = 0.7;
+
+/**
+ * Classify today's view gain against the creator's recent daily average. Pure +
+ * exported so it's unit-testable in isolation. Returns null (no qualitative
+ * label) whenever there isn't enough history to make an HONEST call:
+ *   - no delta at all (brand-scoped digest, or the creator's very first day),
+ *   - fewer than PERF_MIN_SAMPLES prior snapshots,
+ *   - a degenerate baseline span (all prior snapshots on the same day).
+ * A near-zero recent baseline never yields "down" (you can't be down on nothing)
+ * — only a clear pickup promotes to "up".
+ */
+export function classifyViewPerformance(input: {
+  /** Views gained since the most recent prior snapshot (null → no baseline). */
+  viewsDelta: number | null;
+  /** Calendar days between today and that most-recent prior snapshot (≥ 1). */
+  daysSincePrior: number;
+  /** Total views gained across the recent window (newest prior − oldest prior). */
+  baselineGain: number;
+  /** Calendar-day span of that window (newest prior day − oldest prior day). */
+  baselineDays: number;
+  /** How many prior snapshots the window covers. */
+  sampleCount: number;
+}): ViewPerformance | null {
+  const { viewsDelta, daysSincePrior, baselineGain, baselineDays, sampleCount } = input;
+  if (viewsDelta === null) return null;
+  if (sampleCount < PERF_MIN_SAMPLES) return null;
+  if (baselineDays <= 0) return null;
+
+  const todayRate = viewsDelta / Math.max(1, daysSincePrior);
+  const baselineRate = baselineGain / baselineDays;
+
+  if (baselineRate < PERF_MIN_BASELINE_RATE) {
+    // Recent history is essentially flat (or shrank via deleted posts) — only
+    // celebrate a clear pickup today; never label a still-quiet creator "down"
+    // against a ~zero baseline (division would be meaningless / infinite).
+    return todayRate >= PERF_MIN_BASELINE_RATE ? "up" : null;
+  }
+
+  const ratio = todayRate / baselineRate;
+  if (ratio >= PERF_UP_RATIO) return "up";
+  if (ratio <= PERF_DOWN_RATIO) return "down";
+  return "flat";
+}
+
 export interface CreatorDigestData {
   readonly creatorId: string;
   readonly brandId: string;
@@ -51,6 +114,12 @@ export interface CreatorDigestData {
   readonly totalViews: number;
   /** Views gained since the last snapshot, or null when there's no prior one. */
   readonly viewsDelta: number | null;
+  /**
+   * Qualitative read on `viewsDelta` vs the creator's recent daily baseline, or
+   * null when there isn't enough snapshot history to judge (also always null for
+   * a brand-scoped digest, which carries no delta). Rendered as a one-liner.
+   */
+  readonly viewPerformance: ViewPerformance | null;
   /** Videos posted in yesterday's UTC window (cross-platform de-duped). */
   readonly videosYesterday: number;
   /** Titles of open to-dos due today (leader + self), soonest first. */
@@ -64,6 +133,11 @@ export interface CreatorDigestData {
     readonly itemsLeft: number;
     readonly overdue: number;
     readonly nextTitle: string | null;
+    /** 1-based position of the step the creator is currently on (done + 1,
+     *  capped at totalSteps). */
+    readonly currentStep: number;
+    /** Total steps in the creator's roadmap. */
+    readonly totalSteps: number;
   } | null;
 }
 
@@ -96,7 +170,7 @@ export async function buildCreatorDigest({
   const todayStart = new Date(todayDay * DAY_MS);
   const yesterdayStart = new Date((todayDay - 1) * DAY_MS);
 
-  const [allTime, yesterdayWindow, priorSnapshot, leaderTodos, selfTodos, roadmap] =
+  const [allTime, yesterdayWindow, snapshots, leaderTodos, selfTodos, roadmap] =
     await Promise.all([
       aggregateMemberViewStats([creatorId], undefined, scopeBrandId),
       aggregateMemberViewStats(
@@ -106,15 +180,17 @@ export async function buildCreatorDigest({
         undefined,
         new Date(todayStart.getTime() - 1),
       ),
-      // Delta only for community (unscoped global); a brand-scoped total can't use
-      // the global snapshot as its baseline.
+      // Delta + trend only for community (unscoped global); a brand-scoped total
+      // can't use the global snapshot as its baseline. Newest-first: [0] is the
+      // delta baseline, the last element anchors the recent-average window.
       scopeBrandId === undefined
-        ? prisma.creatorViewSnapshot.findFirst({
+        ? prisma.creatorViewSnapshot.findMany({
             where: { creatorId, day: { lt: todayDay } },
             orderBy: { day: "desc" },
-            select: { totalViews: true },
+            take: PERF_BASELINE_WINDOW,
+            select: { day: true, totalViews: true },
           })
-        : Promise.resolve(null),
+        : Promise.resolve([] as { day: number; totalViews: number }[]),
       getCreatorTodosForLeader(brandId, creatorId, now),
       getSelfTodosForCreator(creatorId, now),
       getMemberRoadmapProgressForLeader(brandId, creatorId, now),
@@ -122,11 +198,28 @@ export async function buildCreatorDigest({
 
   const totalViews = allTime.byCreator.get(creatorId)?.totalViews ?? 0;
   const videosYesterday = yesterdayWindow.byCreator.get(creatorId)?.videosPosted ?? 0;
+
+  const priorSnapshot = snapshots[0] ?? null;
   // max(0, …): a deleted video can drop the cumulative total below yesterday's
   // snapshot — never show a negative "gain".
   const viewsDelta = priorSnapshot
     ? Math.max(0, totalViews - priorSnapshot.totalViews)
     : null;
+
+  // Recent-average baseline = growth across the pulled window (newest prior →
+  // oldest prior), which deliberately EXCLUDES today so we compare today to the
+  // creator's own history rather than to itself.
+  const oldest = snapshots.length > 0 ? snapshots[snapshots.length - 1] : null;
+  const viewPerformance =
+    priorSnapshot && oldest
+      ? classifyViewPerformance({
+          viewsDelta,
+          daysSincePrior: todayDay - priorSnapshot.day,
+          baselineGain: priorSnapshot.totalViews - oldest.totalViews,
+          baselineDays: priorSnapshot.day - oldest.day,
+          sampleCount: snapshots.length,
+        })
+      : null;
 
   const openTodos = [...leaderTodos, ...selfTodos].filter((t) => !t.completedAt);
   const dueToday = openTodos.filter((t) => t.status === "due").map((t) => t.title);
@@ -140,6 +233,10 @@ export async function buildCreatorDigest({
           roadmap.steps.find(
             (s: { title: string; completedAt: string | null }) => !s.completedAt,
           )?.title ?? null,
+        // "You're on step X of Y": X = steps completed + 1, capped so a fully
+        // done roadmap (itemsLeft 0 → section omitted anyway) never overshoots.
+        currentStep: Math.min(roadmap.done + 1, roadmap.total),
+        totalSteps: roadmap.total,
       }
     : null;
 
@@ -155,6 +252,7 @@ export async function buildCreatorDigest({
     hasContent,
     totalViews,
     viewsDelta,
+    viewPerformance,
     videosYesterday,
     dueToday,
     overdueTodos,
@@ -349,6 +447,21 @@ function clampField(value: string): string {
   return value.length > 1024 ? `${value.slice(0, 1023)}…` : value;
 }
 
+/** One-line qualitative read on the view delta vs the creator's recent baseline,
+ *  or null when there wasn't enough history to make an honest call (→ no line). */
+function performanceLine(p: ViewPerformance | null): string | null {
+  switch (p) {
+    case "up":
+      return "📈 Doing well — up on your recent average";
+    case "flat":
+      return "➡️ About the same as your recent average";
+    case "down":
+      return "📉 Down on your recent average";
+    default:
+      return null;
+  }
+}
+
 /** Discord blurple — matches the approval embeds. */
 const DIGEST_COLOR = 0x5865f2;
 
@@ -369,12 +482,14 @@ export function formatDigestEmbed(
   });
   const fields: DiscordEmbedField[] = [];
 
+  const viewLine =
+    d.viewsDelta === null
+      ? `${formatCompact(d.totalViews)} total`
+      : `+${formatCompact(d.viewsDelta)} since yesterday · ${formatCompact(d.totalViews)} total`;
+  const perfLine = performanceLine(d.viewPerformance);
   fields.push({
     name: "👀 Views",
-    value:
-      d.viewsDelta === null
-        ? `${formatCompact(d.totalViews)} total`
-        : `+${formatCompact(d.viewsDelta)} since yesterday · ${formatCompact(d.totalViews)} total`,
+    value: perfLine ? `${viewLine}\n${perfLine}` : viewLine,
   });
 
   fields.push({
@@ -395,8 +510,17 @@ export function formatDigestEmbed(
   }
 
   if (d.roadmap && d.roadmap.itemsLeft > 0) {
-    const parts = [`${d.roadmap.itemsLeft} step${d.roadmap.itemsLeft === 1 ? "" : "s"} left`];
-    if (d.roadmap.nextTitle) parts.push(`Next: ${d.roadmap.nextTitle}`);
+    const parts: string[] = [];
+    // Explicit position first ("You're on step X of Y — <current step>"), then
+    // the remaining count. Falls back to the old "Next:" line if step counts are
+    // somehow unavailable (totalSteps 0), so the section never renders empty.
+    if (d.roadmap.totalSteps > 0) {
+      const position = `You're on step ${d.roadmap.currentStep} of ${d.roadmap.totalSteps}`;
+      parts.push(d.roadmap.nextTitle ? `${position} — ${d.roadmap.nextTitle}` : position);
+    } else if (d.roadmap.nextTitle) {
+      parts.push(`Next: ${d.roadmap.nextTitle}`);
+    }
+    parts.push(`${d.roadmap.itemsLeft} step${d.roadmap.itemsLeft === 1 ? "" : "s"} left`);
     if (d.roadmap.overdue > 0) parts.push(`⚠️ ${d.roadmap.overdue} overdue`);
     fields.push({ name: "🗺️ Roadmap", value: clampField(parts.join("\n")) });
   }

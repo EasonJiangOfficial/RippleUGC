@@ -1,10 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // Mock prisma + every reuse helper buildCreatorDigest calls, so these tests
-// exercise the digest's OWN logic (delta math, hasContent, section omission).
+// exercise the digest's OWN logic (delta math, trend classification, hasContent,
+// section rendering).
 const { prismaMock, viewStatsMock, leaderTodosMock, selfTodosMock, roadmapMock } =
   vi.hoisted(() => ({
-    prismaMock: { creatorViewSnapshot: { findFirst: vi.fn() } },
+    prismaMock: { creatorViewSnapshot: { findMany: vi.fn() } },
     viewStatsMock: vi.fn(),
     leaderTodosMock: vi.fn(),
     selfTodosMock: vi.fn(),
@@ -20,10 +21,13 @@ import {
   buildCreatorDigest,
   formatDigestEmbed,
   formatCompact,
+  classifyViewPerformance,
+  dayIndex,
   type CreatorDigestData,
 } from "@/lib/community/discord-digest";
 
 const NOW = new Date("2026-07-01T08:00:00.000Z");
+const TODAY = dayIndex(NOW);
 const CID = "creator1";
 const BID = "brand1";
 
@@ -44,6 +48,17 @@ function setViews(total: number, videosYesterday: number) {
   );
 }
 
+/** A prior CreatorViewSnapshot row (day is an absolute day-index; pass a negative
+ *  offset for "N days before today"). */
+function snap(dayOffset: number, totalViews: number) {
+  return { day: TODAY + dayOffset, totalViews };
+}
+
+/** Newest-first snapshot list the code pulls with findMany. */
+function setSnapshots(rows: ReturnType<typeof snap>[]) {
+  prismaMock.creatorViewSnapshot.findMany.mockResolvedValue(rows);
+}
+
 function todo(status: string, title: string, completed = false) {
   return {
     id: `t-${title}`,
@@ -59,7 +74,7 @@ function todo(status: string, title: string, completed = false) {
 beforeEach(() => {
   vi.clearAllMocks();
   setViews(0, 0);
-  prismaMock.creatorViewSnapshot.findFirst.mockResolvedValue(null);
+  prismaMock.creatorViewSnapshot.findMany.mockResolvedValue([]);
   leaderTodosMock.mockResolvedValue([]);
   selfTodosMock.mockResolvedValue([]);
   roadmapMock.mockResolvedValue(null);
@@ -80,29 +95,110 @@ describe("formatCompact", () => {
   });
 });
 
+describe("classifyViewPerformance", () => {
+  // Recent baseline of 100 views/day (400 gained over a 4-day prior window).
+  const baseline = { baselineGain: 400, baselineDays: 4, sampleCount: 3, daysSincePrior: 1 };
+
+  it("null with no delta (brand-scoped / first-ever day)", () => {
+    expect(classifyViewPerformance({ ...baseline, viewsDelta: null })).toBeNull();
+  });
+
+  it("null with too few prior snapshots to call a trend", () => {
+    expect(
+      classifyViewPerformance({ ...baseline, sampleCount: 2, viewsDelta: 1000 }),
+    ).toBeNull();
+  });
+
+  it("null on a degenerate window (all prior snapshots on one day)", () => {
+    expect(
+      classifyViewPerformance({ ...baseline, baselineDays: 0, viewsDelta: 1000 }),
+    ).toBeNull();
+  });
+
+  it("'up' when today's rate clears the baseline by ≥25%", () => {
+    // 130/day today vs 100/day baseline → ratio 1.3.
+    expect(classifyViewPerformance({ ...baseline, viewsDelta: 130 })).toBe("up");
+  });
+
+  it("'flat' when today's rate sits inside the ±band", () => {
+    // 100/day == baseline; and 90/day is still inside [0.7, 1.25).
+    expect(classifyViewPerformance({ ...baseline, viewsDelta: 100 })).toBe("flat");
+    expect(classifyViewPerformance({ ...baseline, viewsDelta: 90 })).toBe("flat");
+  });
+
+  it("'down' when today's rate falls ≥30% below the baseline — including 0 today", () => {
+    expect(classifyViewPerformance({ ...baseline, viewsDelta: 50 })).toBe("down"); // ratio 0.5
+    expect(classifyViewPerformance({ ...baseline, viewsDelta: 0 })).toBe("down"); // ratio 0
+  });
+
+  it("normalises multi-day gaps: a 2-day-old prior snapshot is halved per day", () => {
+    // 260 gained over 2 days = 130/day → 'up' vs the 100/day baseline; naively
+    // comparing the raw 260 to 100 would ALSO say up, so use a value that only
+    // classifies correctly once divided: 180 over 2 days = 90/day → 'flat'.
+    expect(
+      classifyViewPerformance({ ...baseline, viewsDelta: 180, daysSincePrior: 2 }),
+    ).toBe("flat");
+    // Without the per-day normalisation, 180 vs 100 would wrongly read "up".
+  });
+
+  it("near-zero baseline: a clear pickup is 'up', a still-quiet day is null (never 'down')", () => {
+    const flatHistory = { baselineGain: 0, baselineDays: 4, sampleCount: 3, daysSincePrior: 1 };
+    expect(classifyViewPerformance({ ...flatHistory, viewsDelta: 500 })).toBe("up");
+    expect(classifyViewPerformance({ ...flatHistory, viewsDelta: 0 })).toBeNull();
+  });
+
+  it("a shrinking history (deleted posts → negative baseline) never yields 'down'", () => {
+    const shrank = { baselineGain: -300, baselineDays: 4, sampleCount: 3, daysSincePrior: 1 };
+    expect(classifyViewPerformance({ ...shrank, viewsDelta: 0 })).toBeNull();
+    expect(classifyViewPerformance({ ...shrank, viewsDelta: 200 })).toBe("up");
+  });
+});
+
 describe("buildCreatorDigest", () => {
-  it("no prior snapshot → viewsDelta null, and a lifetime-only creator has no content", async () => {
+  it("no prior snapshot → viewsDelta null, viewPerformance null, no content", async () => {
     setViews(1000, 0);
     const d = await buildCreatorDigest({ brandId: BID, creatorId: CID, now: NOW });
     expect(d.totalViews).toBe(1000);
     expect(d.viewsDelta).toBeNull();
+    expect(d.viewPerformance).toBeNull();
     expect(d.hasContent).toBe(false);
   });
 
-  it("prior snapshot → viewsDelta = today − prior, hasContent when gained", async () => {
+  it("single prior snapshot → delta computed but no trend yet (needs ≥3)", async () => {
     setViews(1000, 0);
-    prismaMock.creatorViewSnapshot.findFirst.mockResolvedValue({ totalViews: 700 });
+    setSnapshots([snap(-1, 700)]);
     const d = await buildCreatorDigest({ brandId: BID, creatorId: CID, now: NOW });
     expect(d.viewsDelta).toBe(300);
+    expect(d.viewPerformance).toBeNull();
     expect(d.hasContent).toBe(true);
   });
 
   it("clamps the delta at 0 when the cumulative total dropped (deleted video)", async () => {
     setViews(500, 0);
-    prismaMock.creatorViewSnapshot.findFirst.mockResolvedValue({ totalViews: 700 });
+    setSnapshots([snap(-1, 700)]);
     const d = await buildCreatorDigest({ brandId: BID, creatorId: CID, now: NOW });
     expect(d.viewsDelta).toBe(0);
     expect(d.hasContent).toBe(false);
+  });
+
+  it("derives 'up' from the recent-average window and excludes today from the baseline", async () => {
+    // Baseline window: 600 → 1000 over 4 days = 100/day. Today: 1400 = +400 over
+    // yesterday (400/day) → clearly up. The baseline must NOT fold in today's
+    // 400 gain, or the average would inflate and hide the pickup.
+    setViews(1400, 0);
+    setSnapshots([snap(-1, 1000), snap(-3, 800), snap(-5, 600)]);
+    const d = await buildCreatorDigest({ brandId: BID, creatorId: CID, now: NOW });
+    expect(d.viewsDelta).toBe(400);
+    expect(d.viewPerformance).toBe("up");
+  });
+
+  it("derives 'down' when today's gain lags the recent average", async () => {
+    // Baseline 100/day; today only +10 → down.
+    setViews(1010, 0);
+    setSnapshots([snap(-1, 1000), snap(-3, 800), snap(-5, 600)]);
+    const d = await buildCreatorDigest({ brandId: BID, creatorId: CID, now: NOW });
+    expect(d.viewsDelta).toBe(10);
+    expect(d.viewPerformance).toBe("down");
   });
 
   it("a video posted yesterday is content", async () => {
@@ -122,7 +218,7 @@ describe("buildCreatorDigest", () => {
     expect(d.hasContent).toBe(true);
   });
 
-  it("rolls up roadmap items-left, overdue and the next incomplete step", async () => {
+  it("rolls up roadmap items-left, overdue, next step AND the 1-based position", async () => {
     roadmapMock.mockResolvedValue({
       total: 5,
       done: 2,
@@ -134,8 +230,26 @@ describe("buildCreatorDigest", () => {
       ],
     });
     const d = await buildCreatorDigest({ brandId: BID, creatorId: CID, now: NOW });
-    expect(d.roadmap).toEqual({ itemsLeft: 3, overdue: 1, nextTitle: "Week 2" });
+    expect(d.roadmap).toEqual({
+      itemsLeft: 3,
+      overdue: 1,
+      nextTitle: "Week 2",
+      currentStep: 3, // done (2) + 1
+      totalSteps: 5,
+    });
     expect(d.hasContent).toBe(true);
+  });
+
+  it("caps currentStep at totalSteps on the final step", async () => {
+    roadmapMock.mockResolvedValue({
+      total: 4,
+      done: 3,
+      overdue: 0,
+      steps: [{ title: "Last step", completedAt: null }],
+    });
+    const d = await buildCreatorDigest({ brandId: BID, creatorId: CID, now: NOW });
+    expect(d.roadmap?.currentStep).toBe(4);
+    expect(d.roadmap?.itemsLeft).toBe(1);
   });
 
   it("no published roadmap → roadmap section is null", async () => {
@@ -144,14 +258,15 @@ describe("buildCreatorDigest", () => {
     expect(d.roadmap).toBeNull();
   });
 
-  it("brand scope: scopes views to the brand and returns no delta", async () => {
+  it("brand scope: scopes views to the brand, no delta, no trend, never reads snapshots", async () => {
     setViews(1000, 0);
-    // Even with a prior snapshot present, a scoped build must not read it.
-    prismaMock.creatorViewSnapshot.findFirst.mockResolvedValue({ totalViews: 700 });
+    // Even with prior snapshots present, a scoped build must not read them.
+    setSnapshots([snap(-1, 700), snap(-3, 500), snap(-5, 300)]);
     const d = await buildCreatorDigest({ brandId: BID, creatorId: CID, now: NOW, scopeBrandId: BID });
     expect(d.viewsDelta).toBeNull();
+    expect(d.viewPerformance).toBeNull();
     expect(d.totalViews).toBe(1000);
-    expect(prismaMock.creatorViewSnapshot.findFirst).not.toHaveBeenCalled();
+    expect(prismaMock.creatorViewSnapshot.findMany).not.toHaveBeenCalled();
     // Both aggregate calls carried scopeBrandId as the 3rd arg.
     expect(viewStatsMock).toHaveBeenCalledWith([CID], undefined, BID);
     expect(viewStatsMock.mock.calls.every((c) => c[2] === BID)).toBe(true);
@@ -165,6 +280,7 @@ describe("formatDigestEmbed", () => {
     hasContent: true,
     totalViews: 12340,
     viewsDelta: 300,
+    viewPerformance: null,
     videosYesterday: 1,
     dueToday: [],
     overdueTodos: 0,
@@ -182,8 +298,26 @@ describe("formatDigestEmbed", () => {
     expect(e.footer?.text).toContain("Acme");
   });
 
-  it("shows total-only when there's no prior snapshot", () => {
-    const e = formatDigestEmbed({ ...base, viewsDelta: null }, "Acme", NOW);
+  it("appends the performance line under the views total when a trend is known", () => {
+    expect(fieldValue(formatDigestEmbed({ ...base, viewPerformance: "up" }, "Acme", NOW), "Views")).toBe(
+      "+300 since yesterday · 12.3K total\n📈 Doing well — up on your recent average",
+    );
+    expect(
+      fieldValue(formatDigestEmbed({ ...base, viewPerformance: "down" }, "Acme", NOW), "Views"),
+    ).toContain("📉 Down on your recent average");
+    expect(
+      fieldValue(formatDigestEmbed({ ...base, viewPerformance: "flat" }, "Acme", NOW), "Views"),
+    ).toContain("➡️ About the same as your recent average");
+  });
+
+  it("omits the performance line entirely when the trend is null (no history)", () => {
+    const v = fieldValue(formatDigestEmbed(base, "Acme", NOW), "Views");
+    expect(v).toBe("+300 since yesterday · 12.3K total");
+    expect(v).not.toContain("recent average");
+  });
+
+  it("shows total-only (and no trend line) when there's no prior snapshot", () => {
+    const e = formatDigestEmbed({ ...base, viewsDelta: null, viewPerformance: null }, "Acme", NOW);
     expect(fieldValue(e, "Views")).toBe("12.3K total");
   });
 
@@ -200,13 +334,36 @@ describe("formatDigestEmbed", () => {
 
   it("omits the roadmap section unless there are items left", () => {
     expect(fieldValue(formatDigestEmbed(base, "Acme", NOW), "Roadmap")).toBeUndefined();
+  });
+
+  it("renders explicit roadmap position (step X of Y — name) + steps left + overdue", () => {
     const e = formatDigestEmbed(
-      { ...base, roadmap: { itemsLeft: 3, overdue: 1, nextTitle: "Week 2" } },
+      {
+        ...base,
+        roadmap: { itemsLeft: 3, overdue: 1, nextTitle: "Week 2", currentStep: 3, totalSteps: 5 },
+      },
       "Acme",
       NOW,
     );
-    expect(fieldValue(e, "Roadmap")).toContain("3 steps left");
-    expect(fieldValue(e, "Roadmap")).toContain("Next: Week 2");
-    expect(fieldValue(e, "Roadmap")).toContain("1 overdue");
+    const v = fieldValue(e, "Roadmap");
+    expect(v).toContain("You're on step 3 of 5 — Week 2");
+    expect(v).toContain("3 steps left");
+    expect(v).toContain("1 overdue");
+    // The old bare "Next:" phrasing is replaced by the position line.
+    expect(v).not.toContain("Next: Week 2");
+  });
+
+  it("shows position even when there's no next-step title", () => {
+    const e = formatDigestEmbed(
+      {
+        ...base,
+        roadmap: { itemsLeft: 1, overdue: 0, nextTitle: null, currentStep: 4, totalSteps: 4 },
+      },
+      "Acme",
+      NOW,
+    );
+    const v = fieldValue(e, "Roadmap");
+    expect(v).toContain("You're on step 4 of 4");
+    expect(v).toContain("1 step left"); // singular
   });
 });
