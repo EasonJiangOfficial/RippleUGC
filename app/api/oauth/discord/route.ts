@@ -15,6 +15,7 @@
 import { NextResponse } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { createBrandOAuthState } from "@/lib/messaging/oauth-state";
+import { appUrl } from "@/lib/email/app-url";
 
 export const runtime = "nodejs";
 
@@ -28,16 +29,21 @@ export async function GET(): Promise<NextResponse> {
   if (error) return error;
 
   const clientId = process.env.DISCORD_CLIENT_ID || process.env.DISCORD_APP_ID;
-  const baseUrl = process.env.NEXTAUTH_URL;
-  if (!clientId || !baseUrl) {
+  if (!clientId) {
     return NextResponse.json(
-      { error: "Discord OAuth is not configured (DISCORD_CLIENT_ID / NEXTAUTH_URL)" },
+      { error: "Discord OAuth is not configured (DISCORD_CLIENT_ID)" },
       { status: 500 },
     );
   }
 
   const state = createBrandOAuthState(brandId);
-  const redirectUri = `${baseUrl}/api/oauth/discord/callback`;
+  // Deterministic, normalized redirect: appUrl() applies the canonical prod
+  // domain fallback and strips trailing slashes, so this ALWAYS equals the URI
+  // registered in the Discord app's OAuth2 → Redirects. Raw NEXTAUTH_URL could
+  // be unset/misconfigured (trailing slash, wrong host) → Discord's "Invalid
+  // OAuth2 redirect_uri" (owner 2026-07-02). The token exchange in the callback
+  // uses the SAME appUrl() base, so the two redirect_uris match exactly.
+  const redirectUri = `${appUrl()}/api/oauth/discord/callback`;
 
   const url = new URL("https://discord.com/oauth2/authorize");
   url.searchParams.set("client_id", clientId);
