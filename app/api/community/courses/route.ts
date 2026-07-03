@@ -3,18 +3,19 @@
  *  - GET  /api/community/courses        → full course tree (incl. unpublished)
  *  - POST /api/community/courses        → create a course
  *
- * Guarded by requireCommunityLeader() (asserts orgType === "COMMUNITY").
+ * Guarded by requireOrgLeader() — a COMMUNITY or BRAND org leader, scoped to
+ * their own org (Course rows are keyed by the org id).
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireCommunityLeader } from "@/lib/community/auth";
+import { requireOrgLeader } from "@/lib/community/auth";
 import { getCoursesForLeader } from "@/lib/community/courses";
 
 export async function GET() {
-  const { communityId, error } = await requireCommunityLeader();
+  const { orgId, error } = await requireOrgLeader();
   if (error) return error;
-  const courses = await getCoursesForLeader(communityId!);
+  const courses = await getCoursesForLeader(orgId!);
   return NextResponse.json({ courses });
 }
 
@@ -24,7 +25,7 @@ const createSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
-  const { communityId, error } = await requireCommunityLeader();
+  const { orgId, error } = await requireOrgLeader();
   if (error) return error;
 
   const body = await req.json().catch(() => null);
@@ -38,7 +39,7 @@ export async function POST(req: NextRequest) {
 
   const course = await prisma.course.create({
     data: {
-      brandId: communityId!,
+      brandId: orgId!,
       title: parsed.data.title,
       summary: parsed.data.summary ?? null,
     },

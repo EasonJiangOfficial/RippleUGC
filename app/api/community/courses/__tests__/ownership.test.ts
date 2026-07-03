@@ -20,7 +20,7 @@ const {
   createSignedUploadUrlMock: vi.fn(),
 }));
 
-vi.mock("@/lib/community/auth", () => ({ requireCommunityLeader: requireLeaderMock }));
+vi.mock("@/lib/community/auth", () => ({ requireOrgLeader: requireLeaderMock }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 vi.mock("@/lib/storage", () => ({ createSignedUploadUrl: createSignedUploadUrlMock }));
 vi.mock("@/lib/community/courses", () => ({
@@ -41,7 +41,7 @@ function jsonReq(body: unknown): NextRequest {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  requireLeaderMock.mockResolvedValue({ communityId: "comm-1", error: null });
+  requireLeaderMock.mockResolvedValue({ orgId: "comm-1", error: null });
   createSignedUploadUrlMock.mockResolvedValue("https://signed.example/upload");
 });
 

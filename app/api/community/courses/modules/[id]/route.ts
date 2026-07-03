@@ -8,7 +8,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireCommunityLeader } from "@/lib/community/auth";
+import { requireOrgLeader } from "@/lib/community/auth";
 import { findOwnedModule } from "@/lib/community/courses";
 
 const patchSchema = z
@@ -23,11 +23,11 @@ export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { communityId, error } = await requireCommunityLeader();
+  const { orgId, error } = await requireOrgLeader();
   if (error) return error;
   const { id } = await params;
 
-  if (!(await findOwnedModule(communityId!, id))) {
+  if (!(await findOwnedModule(orgId!, id))) {
     return NextResponse.json({ error: "Module not found" }, { status: 404 });
   }
 
@@ -47,11 +47,11 @@ export async function DELETE(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { communityId, error } = await requireCommunityLeader();
+  const { orgId, error } = await requireOrgLeader();
   if (error) return error;
   const { id } = await params;
 
-  if (!(await findOwnedModule(communityId!, id))) {
+  if (!(await findOwnedModule(orgId!, id))) {
     return NextResponse.json({ error: "Module not found" }, { status: 404 });
   }
 

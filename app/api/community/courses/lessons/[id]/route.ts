@@ -9,7 +9,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireCommunityLeader } from "@/lib/community/auth";
+import { requireOrgLeader } from "@/lib/community/auth";
 import { findOwnedLesson, resourceSchema } from "@/lib/community/courses";
 import { deleteStorageObject } from "@/lib/storage";
 
@@ -33,11 +33,11 @@ export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { communityId, error } = await requireCommunityLeader();
+  const { orgId, error } = await requireOrgLeader();
   if (error) return error;
   const { id } = await params;
 
-  const owned = await findOwnedLesson(communityId!, id);
+  const owned = await findOwnedLesson(orgId!, id);
   if (!owned) {
     return NextResponse.json({ error: "Lesson not found" }, { status: 404 });
   }
@@ -79,11 +79,11 @@ export async function DELETE(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { communityId, error } = await requireCommunityLeader();
+  const { orgId, error } = await requireOrgLeader();
   if (error) return error;
   const { id } = await params;
 
-  const owned = await findOwnedLesson(communityId!, id);
+  const owned = await findOwnedLesson(orgId!, id);
   if (!owned) {
     return NextResponse.json({ error: "Lesson not found" }, { status: 404 });
   }

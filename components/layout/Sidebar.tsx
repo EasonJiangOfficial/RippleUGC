@@ -66,6 +66,8 @@ const creatorNavigation = [
 const brandNavigation = [
   { name: "Dashboard", href: "/brand/dashboard", icon: LayoutDashboard },
   { name: "Creators", href: "/brand/creators", icon: Users },
+  { name: "Course", href: "/brand/course", icon: GraduationCap },
+  { name: "Roadmap", href: "/brand/roadmap", icon: Map },
   { name: "Alerts", href: "/brand/alerts", icon: AlertCircle },
   { name: "Creator Payments", href: "/brand/payments", icon: DollarSign },
   { name: "Team", href: "/brand/team", icon: UserCog },
