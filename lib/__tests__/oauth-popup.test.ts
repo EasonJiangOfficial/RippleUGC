@@ -15,9 +15,22 @@
  * injectable `navigate` + `forceRedirect` seams so the redirect path can be
  * asserted without a real navigation, and the popup path without a real
  * `window.open`.
+ *
+ * `watchPopupClosed` pins the stuck-"Connecting…" fix: when the user closes
+ * the OAuth popup WITHOUT completing the flow, no postMessage / storage /
+ * focus signal ever fires, so the caller's spinner would hang forever. The
+ * util polls `popup.closed` and invokes the caller's reset callback exactly
+ * once on close, clearing the interval on close AND on the disposer (which
+ * the caller runs on success + unmount). The tests below simulate a popup
+ * that closes without success and assert the callback fires and the poll
+ * interval is cleared — they FAIL against the pre-fix code (no such util).
  */
-import { describe, it, expect, vi, afterEach } from "vitest";
-import { shouldUseRedirectFlow, startOAuthFlow } from "@/lib/oauth-popup";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import {
+  shouldUseRedirectFlow,
+  startOAuthFlow,
+  watchPopupClosed,
+} from "@/lib/oauth-popup";
 
 describe("shouldUseRedirectFlow", () => {
   const IPHONE_UA =
@@ -158,5 +171,139 @@ describe("startOAuthFlow", () => {
       forceRedirect: false,
     });
     expect(result).toEqual({ mode: "popup", window: null });
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * watchPopupClosed — the stuck-"Connecting…" fix.
+ *
+ * A popup handle whose `closed` flag we can flip on demand stands in for the
+ * real WindowProxy. Fake timers drive the poll interval deterministically.
+ * ------------------------------------------------------------------ */
+describe("watchPopupClosed", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  /** Minimal WindowProxy stand-in with a mutable `closed` flag. */
+  function makePopup(initialClosed = false): Window & { closed: boolean } {
+    return { closed: initialClosed } as unknown as Window & { closed: boolean };
+  }
+
+  it("fires onClose when the popup is closed WITHOUT a success signal (the stuck-spinner bug)", () => {
+    const popup = makePopup(false);
+    const onClose = vi.fn();
+    watchPopupClosed(popup, onClose, { intervalMs: 500 });
+
+    // Popup still open across several ticks → the caller's spinner stays up.
+    vi.advanceTimersByTime(1500);
+    expect(onClose).not.toHaveBeenCalled();
+
+    // User closes the popup without completing OAuth (cancel).
+    popup.closed = true;
+    vi.advanceTimersByTime(500);
+
+    // The caller's reset callback fires so it can clear its loading state.
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears the poll interval once the popup closes (no leak, fires at most once)", () => {
+    const clearSpy = vi.spyOn(globalThis, "clearInterval");
+    const popup = makePopup(true); // already closed on the first tick
+    const onClose = vi.fn();
+    watchPopupClosed(popup, onClose, { intervalMs: 500 });
+
+    vi.advanceTimersByTime(500);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(clearSpy).toHaveBeenCalled();
+
+    // Any further ticks must NOT re-fire — the interval was cleared.
+    vi.advanceTimersByTime(5000);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("SUCCESS-THEN-CLOSE: a cancelled watcher never fires even if the popup later closes", () => {
+    const popup = makePopup(false);
+    const onClose = vi.fn();
+    const dispose = watchPopupClosed(popup, onClose, { intervalMs: 500 });
+
+    // A real OAuth success signal arrived → the caller disposes the watcher.
+    dispose();
+
+    // The popup then closes (the callback route closed it after signalling).
+    popup.closed = true;
+    vi.advanceTimersByTime(2000);
+
+    // Must be ignored — the flow already completed via the success signal.
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("UNMOUNT MID-FLOW: the disposer stops polling so the interval never outlives the component", () => {
+    const clearSpy = vi.spyOn(globalThis, "clearInterval");
+    const popup = makePopup(false);
+    const onClose = vi.fn();
+    const dispose = watchPopupClosed(popup, onClose, { intervalMs: 500 });
+
+    dispose(); // component unmounts while the popup is still open
+    expect(clearSpy).toHaveBeenCalled();
+
+    popup.closed = true;
+    vi.advanceTimersByTime(2000);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("IMMEDIATE CLOSE: fires once when the popup is already closed on the first tick", () => {
+    const popup = makePopup(true);
+    const onClose = vi.fn();
+    watchPopupClosed(popup, onClose, { intervalMs: 500 });
+
+    vi.advanceTimersByTime(2000);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("BLOCKED POPUP (null handle): never fires and the disposer is a safe no-op", () => {
+    const onClose = vi.fn();
+    const dispose = watchPopupClosed(null, onClose, { intervalMs: 500 });
+
+    vi.advanceTimersByTime(5000);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(() => dispose()).not.toThrow();
+  });
+
+  it("treats an unreadable (throwing) `closed` as still-open and keeps polling until it can read closed", () => {
+    let throwing = true;
+    const popup = {
+      get closed(): boolean {
+        if (throwing) throw new Error("Blocked a frame with origin (COOP)");
+        return true;
+      },
+    } as unknown as Window;
+    const onClose = vi.fn();
+    watchPopupClosed(popup, onClose, { intervalMs: 500 });
+
+    // While reads throw, the watcher must NOT spuriously fire (else it would
+    // reset the caller's spinner mid-flow on a cross-origin hop).
+    vi.advanceTimersByTime(1500);
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Once the handle is readable again and reports closed, it fires once.
+    throwing = false;
+    vi.advanceTimersByTime(500);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("DOUBLE-CLICK / repeated closed reads: onClose fires only once", () => {
+    const popup = makePopup(true);
+    const onClose = vi.fn();
+    // A single watcher must fire onClose only once no matter how many ticks
+    // observe the popup closed (a double connect click makes two independent
+    // watchers; the earlier one is disposed by the caller before the second).
+    watchPopupClosed(popup, onClose, { intervalMs: 200 });
+    vi.advanceTimersByTime(2000);
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

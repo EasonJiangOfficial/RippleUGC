@@ -36,6 +36,12 @@ const POPUP_WIDTH = 500;
 const POPUP_HEIGHT = 700;
 
 /**
+ * Poll cadence (ms) for `watchPopupClosed`. 500ms is responsive enough that a
+ * cancelled connect clears its spinner near-instantly, without busy-waiting.
+ */
+const POPUP_CLOSED_POLL_MS = 500;
+
+/**
  * Outcome of launching the OAuth flow. Callers branch on `mode` so the
  * desktop popup path can wire up its popup-closed + spinner-cap watchdogs,
  * while the mobile redirect path skips them entirely (the page is about to
@@ -165,4 +171,80 @@ export function startOAuthFlow(
     return { mode: "redirect" };
   }
   return { mode: "popup", window: openOAuthPopup(url) };
+}
+
+/**
+ * Watch an OAuth popup for the user closing it, and fire `onClose` exactly
+ * once when it does. Returns a disposer that stops watching (idempotent).
+ *
+ * WHY THIS EXISTS — the stuck-"Connecting…" bug:
+ * Connect buttons set a loading spinner synchronously on click, then wait for
+ * the OAuth callback to signal completion (postMessage / storage / focus). If
+ * the user CLOSES the popup without finishing (or cancels the consent screen),
+ * none of those signals ever fire, so nothing clears the spinner — it hangs
+ * until a hard cap (or, on the surfaces that never had a cap, forever). The
+ * opener cannot observe the popup's lifecycle through `window.opener`
+ * (cross-origin COOP severs it mid-flow), but the `WindowProxy.closed` boolean
+ * that `window.open` returns IS readable from the opener, so polling it on an
+ * interval is the standard, robust way to learn the popup went away.
+ *   → MDN: `Window.closed` is Baseline "widely available"; the common pattern
+ *     is `setInterval(() => { if (popup.closed) { clearInterval(id); … } })`.
+ *
+ * Contract:
+ *   - `onClose` fires AT MOST once; the interval is cleared the moment the
+ *     popup is seen closed.
+ *   - The caller MUST also invoke the returned disposer:
+ *       • on a genuine success signal (so a subsequent close can't reset a
+ *         flow that already completed), and
+ *       • on unmount (so the interval never outlives the component).
+ *
+ * COOP caveat: if the OAuth start route were served with a
+ * `Cross-Origin-Opener-Policy` that forces a NEW browsing-context group, the
+ * returned handle is severed and `.closed` reads `true` immediately — `onClose`
+ * would fire right away. Our popup opens a SAME-ORIGIN start route
+ * (`/api/oauth/*`) first, so the handle stays live and `.closed` tracks the
+ * real popup across the later cross-origin OAuth hops. Reads are wrapped in
+ * try/catch and an unreadable handle is treated as "still open" so a transient
+ * cross-origin access error can't spuriously reset the caller's spinner (the
+ * caller's own cap is the ultimate backstop).
+ *
+ * A `null` popup (blocked by the browser — `window.open` returns `null`) is
+ * NOT watched; there is nothing to poll and the caller's cap/fallback covers
+ * it. The returned disposer is still safe to call.
+ */
+export function watchPopupClosed(
+  popup: Window | null,
+  onClose: () => void,
+  opts: { readonly intervalMs?: number } = {},
+): () => void {
+  if (!popup) return () => {};
+
+  const intervalMs = opts.intervalMs ?? POPUP_CLOSED_POLL_MS;
+  let fired = false;
+  let intervalId: ReturnType<typeof setInterval> | null = null;
+
+  const stop = () => {
+    if (intervalId !== null) {
+      clearInterval(intervalId);
+      intervalId = null;
+    }
+  };
+
+  intervalId = setInterval(() => {
+    let closed = false;
+    try {
+      closed = popup.closed;
+    } catch {
+      // A cross-origin / COOP-severed handle can throw on access in some
+      // engines — treat "unreadable" as "still open" and keep polling.
+      closed = false;
+    }
+    if (!closed) return;
+    stop();
+    if (fired) return;
+    fired = true;
+    onClose();
+  }, intervalMs);
+
+  return stop;
 }
