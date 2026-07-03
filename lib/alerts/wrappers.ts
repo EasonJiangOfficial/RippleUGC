@@ -84,6 +84,23 @@ export function withWorkerAlerts<TData, TReturn>(
 
 // ─── Worker-level event wiring ──────────────────────────────────────────────
 
+export interface AttachWorkerEventAlertsOptions {
+  /**
+   * Skip the generic WORKER_JOB_FAILED alert on the terminal `failed` event.
+   *
+   * Set this when the worker's processor is wrapped with `withWorkerAlerts`
+   * using a SPECIFIC code (e.g. SCRAPE_FAILED / SCRAPE_RATE_LIMITED). That
+   * wrapper already records the terminal throw under its specific code, so the
+   * failed-event WORKER_JOB_FAILED alert becomes a redundant SECOND row for the
+   * SAME failure — different code ⇒ different fingerprint ⇒ a duplicate that
+   * double-logs the ERROR tier and feeds the influx detector.
+   *
+   * `stalled` alerts are ALWAYS wired regardless — the processor wrapper can't
+   * observe a stall (the lock expires without the processor ever acking).
+   */
+  skipFailedAlert?: boolean;
+}
+
 /**
  * Wire the worker's failed + stalled events to recordAlert. Call ONCE per
  * worker instance, right after constructing it.
@@ -93,6 +110,10 @@ export function withWorkerAlerts<TData, TReturn>(
  * (the processor wrapper above already recorded the in-flight throw, with
  * the same fingerprint, so the alert's occurrenceCount increments).
  *
+ * When the processor wrapper records a DIFFERENT (more specific) code than
+ * WORKER_JOB_FAILED, pass `{ skipFailedAlert: true }` so this doesn't file a
+ * second, differently-fingerprinted row for the same failure.
+ *
  * The `stalled` event fires when the lock expires without the processor
  * acking — typically a crashed worker. It's INFO-level on first stall and
  * gets auto-escalated by the severity logic if it recurs.
@@ -100,24 +121,27 @@ export function withWorkerAlerts<TData, TReturn>(
 export function attachWorkerEventAlerts(
   worker: Worker,
   source: AlertSource,
+  options: AttachWorkerEventAlertsOptions = {},
 ): void {
-  worker.on("failed", (job, err) => {
-    if (!job) return;
-    // Fire-and-forget — recordAlert is non-throwing and self-bounded.
-    void recordAlert({
-      severity: "ERROR",
-      source,
-      code: ALERT_CODES.WORKER_JOB_FAILED,
-      message: err.message,
-      error: err,
-      context: {
-        jobId: job.id,
-        jobName: job.name,
-        attemptsMade: job.attemptsMade,
-        failedReason: job.failedReason,
-      },
+  if (!options.skipFailedAlert) {
+    worker.on("failed", (job, err) => {
+      if (!job) return;
+      // Fire-and-forget — recordAlert is non-throwing and self-bounded.
+      void recordAlert({
+        severity: "ERROR",
+        source,
+        code: ALERT_CODES.WORKER_JOB_FAILED,
+        message: err.message,
+        error: err,
+        context: {
+          jobId: job.id,
+          jobName: job.name,
+          attemptsMade: job.attemptsMade,
+          failedReason: job.failedReason,
+        },
+      });
     });
-  });
+  }
 
   worker.on("stalled", (jobId) => {
     void recordAlert({

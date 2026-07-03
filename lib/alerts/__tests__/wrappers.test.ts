@@ -158,6 +158,30 @@ describe("withWorkerAlerts", () => {
     expect(args.severity).toBe("CRITICAL");
   });
 
+  it("mapError overriding ONLY severity keeps the options.code (scrape WARN-downgrade shape)", async () => {
+    // Mirrors the scrape worker: options.code=SCRAPE_FAILED default, mapError
+    // returns { severity: "WARN" } with NO code → the row keeps SCRAPE_FAILED
+    // but drops to WARN. Guards the exact contract classifyScrapeError relies on.
+    const wrapped = withWorkerAlerts(
+      {
+        source: ALERT_SOURCES.SCRAPE_CREATOR,
+        code: ALERT_CODES.SCRAPE_FAILED,
+        mapError: () => ({ severity: "WARN" }),
+      },
+      async () => {
+        throw new Error("Could not scrape @dani.lifts. All strategies failed.");
+      },
+    );
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await expect(wrapped(makeJob() as any)).rejects.toThrow();
+
+    expect(recordAlertMock).toHaveBeenCalledTimes(1);
+    const args = recordAlertMock.mock.calls[0][0];
+    expect(args.code).toBe(ALERT_CODES.SCRAPE_FAILED);
+    expect(args.severity).toBe("WARN");
+  });
+
   it("non-Error throws coerce to String(err) in message", async () => {
     const wrapped = withWorkerAlerts({ source: ALERT_SOURCES.PUBLISH_POST }, async () => {
       throw "string-error";
@@ -240,6 +264,42 @@ describe("attachWorkerEventAlerts", () => {
     expect(args.message).toContain("job_999");
     expect(args.message).toContain("stalled");
     expect(args.context.jobId).toBe("job_999");
+  });
+
+  it("skipFailedAlert=true → does NOT wire the `failed` listener, still wires `stalled`", () => {
+    const on = vi.fn();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const worker = { on } as any;
+
+    attachWorkerEventAlerts(worker, ALERT_SOURCES.SCRAPE_CREATOR, {
+      skipFailedAlert: true,
+    });
+
+    const events = on.mock.calls.map((c) => c[0]);
+    expect(events).not.toContain("failed");
+    expect(events).toContain("stalled");
+  });
+
+  it("skipFailedAlert=true → a terminal job failure records NO second WORKER_JOB_FAILED alert", () => {
+    // The processor wrapper already recorded the domain-specific alert for this
+    // failure. With skipFailedAlert the failed event must NOT be wired at all,
+    // so BullMQ's terminal `failed` emit can't file a second,
+    // differently-fingerprinted WORKER_JOB_FAILED row. Only `stalled` remains.
+    const listeners: Record<string, (...args: unknown[]) => void> = {};
+    const on = vi.fn((event: string, fn: (...args: unknown[]) => void) => {
+      listeners[event] = fn;
+    });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    attachWorkerEventAlerts({ on } as any, ALERT_SOURCES.SCRAPE_CREATOR, {
+      skipFailedAlert: true,
+    });
+
+    expect(listeners.failed).toBeUndefined();
+
+    // Sanity: the stalled path is untouched and still records exactly one WARN.
+    listeners.stalled("job_5");
+    expect(recordAlertMock).toHaveBeenCalledTimes(1);
+    expect(recordAlertMock.mock.calls[0][0].code).toBe(ALERT_CODES.WORKER_STALLED);
   });
 });
 
