@@ -197,6 +197,7 @@ model User {
   selfTodos              SelfTodo[]               @relation("CreatorSelfTodos")
   brandMonthlyDownloads  BrandMonthlyDownloads[]  @relation("BrandMonthlyDownloads")
   brandInvites           BrandInvite[]            @relation("BrandInvitesCreated")
+  teamInvitesCreated     TeamInvite[]             @relation("TeamInvitesCreated")
   brandPayCycles         PayCycle[]               @relation("BrandPayCycles")
   creatorPayCycleEntries PayCycleEntry[]          @relation("CreatorPayCycleEntries")
   paymentOverrides       CreatorPaymentOverride[] @relation("CreatorPaymentOverrides")
@@ -2303,6 +2304,49 @@ model BrandInvite {
   @@index([email])
   @@index([status])
   @@index([status, expiresAt])
+}
+
+// ─── Shareable staff-invite links (team) ────────────────────────────────────
+
+/// A REUSABLE, shareable staff-invite link for an org (brand OR community).
+/// Distinct from BrandInvite (a single-use, email-bound CREATOR magic link):
+/// this is one link an org OWNER shares so an EDITOR/VA/MANAGER can register
+/// (choosing their own password) and be auto-attached to the org as that role.
+///
+/// The role is SERVER-SET from the token — an invitee can never pick or
+/// escalate it. `maxUses` null = unlimited; `expiresAt` null = never expires.
+/// The link is money-free: it only grants an org staff seat (BrandTeamMember).
+///
+/// One ACTIVE link per (org, role) is the norm — regenerating revokes the old
+/// one (sets revokedAt) and inserts a fresh token, mirroring a community
+/// invite code. Consumed via /app/team-invite/[token].
+model TeamInvite {
+  id        String    @id @default(cuid())
+  /// The org this link attaches staff to (a BRAND-role User id — brand or
+  /// community). FK cascade so deleting the org drops its links.
+  brandId   String
+  /// Membership role granted on accept — only "EDITOR" | "VA" | "MANAGER"
+  /// (validated at the create boundary; never taken from the invitee).
+  role      String
+  /// Crypto-random URL-safe token (crypto.randomBytes(24).toString("base64url")).
+  token     String    @unique
+  /// The owner user id who generated the link.
+  createdBy String
+  /// Null = never expires.
+  expiresAt DateTime?
+  /// Null = unlimited uses; otherwise the link is exhausted at useCount >= maxUses.
+  maxUses   Int?
+  useCount  Int       @default(0)
+  /// Set when the owner revokes the link or it becomes exhausted; a non-null
+  /// value makes the link permanently invalid.
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  brand User @relation("TeamInvitesCreated", fields: [brandId], references: [id], onDelete: Cascade)
+
+  @@index([brandId])
+  @@index([token])
+  @@index([brandId, role])
 }
 
 // ─── Notifications (in-app notification center) ─────────────────────────────

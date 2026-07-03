@@ -146,6 +146,25 @@ describe("PATCH /api/brand/team/[id] — role changes stay OWNER-only", () => {
     const res = await PATCH(patchReq({ role: "MANAGER" }), params());
     expect(res.status).toBe(404);
   });
+
+  it.each(["EDITOR", "VA"] as const)(
+    "the PATCH role enum now ACCEPTS %s and forwards it to the helper",
+    async (role) => {
+      mocks.changeTeamRole.mockResolvedValue({
+        status: "updated",
+        member: memberSummary({ role }),
+      });
+      const res = await PATCH(patchReq({ role }), params());
+      expect(res.status).toBe(200);
+      expect(mocks.changeTeamRole).toHaveBeenCalledWith(BRAND_ID, "m-1", role);
+    },
+  );
+
+  it("400s a role outside the enum (e.g. ADMIN) before the helper runs", async () => {
+    const res = await PATCH(patchReq({ role: "ADMIN" }), params());
+    expect(res.status).toBe(400);
+    expect(mocks.changeTeamRole).not.toHaveBeenCalled();
+  });
 });
 
 describe("PATCH /api/brand/team/[id] — creator-alert email toggle", () => {

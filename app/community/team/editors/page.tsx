@@ -1,14 +1,9 @@
-"use client";
-
 /**
- * Community leader — editor management page. Invite editor staff + assign
- * community creators. Renders inside the /community layout guard; the
- * assignment API (shared /api/brand/team/editor-assignments) enforces
- * owner-only + org scoping server-side (requireBrandOwner resolves the
- * community org).
+ * Editor management folded into the unified /community/team page — this route
+ * now redirects there (assignment management + invites live on the team page).
  */
-import { EditorManager } from "@/components/editor/EditorManager";
+import { redirect } from "next/navigation";
 
-export default function CommunityEditorsPage() {
-  return <EditorManager inviteEndpoint="/api/community/team" />;
+export default function CommunityEditorsRedirect() {
+  redirect("/community/team");
 }

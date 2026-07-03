@@ -5,6 +5,9 @@ import { useSession } from "next-auth/react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { Users, UserPlus, Trash2, ChevronDown } from "lucide-react";
+import { ShareableInviteLink } from "@/components/team/ShareableInviteLink";
+import { EditorManager } from "@/components/editor/EditorManager";
+import { VaManager } from "@/components/va/VaManager";
 
 interface TeamMember {
   id: string;
@@ -22,6 +25,7 @@ export default function BrandTeamPage() {
   const [team, setTeam] = useState<TeamMember[]>([]);
   const [loading, setLoading] = useState(true);
   const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState("MANAGER");
   const [inviting, setInviting] = useState(false);
   const [inviteError, setInviteError] = useState("");
   const [inviteSuccess, setInviteSuccess] = useState("");
@@ -47,6 +51,9 @@ export default function BrandTeamPage() {
     ? ((session.user as { id?: string }).id ?? null)
     : null;
   const isBrandOwner = currentUserRole === "BRAND" || viewerRole === "OWNER";
+  // Owners AND managers may invite staff (the API enforces the same widening);
+  // the role a manager can grant is capped to MANAGER/EDITOR/VA server-side.
+  const canInvite = isBrandOwner || viewerRole === "MANAGER";
 
   // Who may flip a member row's "Creator alert emails" toggle: the OWNER
   // seat for any row, or the member themself for their OWN row (matches the
@@ -87,7 +94,7 @@ export default function BrandTeamPage() {
       const res = await fetch("/api/brand/team", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: inviteEmail.trim() }),
+        body: JSON.stringify({ email: inviteEmail.trim(), role: inviteRole }),
       });
 
       const data = await res.json();
@@ -202,13 +209,13 @@ export default function BrandTeamPage() {
         </p>
       </div>
 
-      {isBrandOwner && (
+      {canInvite && (
         <GlassCard>
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
             <UserPlus className="h-5 w-5 text-blue-500 dark:text-blue-400" />
             <h2 className="text-base font-semibold text-themed">Invite Team Member</h2>
           </div>
-          <form onSubmit={handleInvite} className="flex gap-3">
+          <form onSubmit={handleInvite} className="flex flex-col gap-2 sm:flex-row">
             <input
               type="email"
               value={inviteEmail}
@@ -217,6 +224,16 @@ export default function BrandTeamPage() {
               className="glass-input flex-1 h-10 px-3 text-sm"
               required
             />
+            <select
+              value={inviteRole}
+              onChange={(e) => setInviteRole(e.target.value)}
+              className="glass-input h-10 cursor-pointer px-3 text-sm sm:w-40"
+              aria-label="Invite role"
+            >
+              <option value="MANAGER">Manager</option>
+              <option value="EDITOR">Editor</option>
+              <option value="VA">VA</option>
+            </select>
             <Button
               type="submit"
               size="sm"
@@ -329,8 +346,10 @@ export default function BrandTeamPage() {
                         disabled={changingRoleId === member.id}
                         className="appearance-none glass-input text-xs px-3 py-1.5 pr-7 rounded-lg cursor-pointer disabled:opacity-50"
                       >
-                        <option value="MANAGER">Manager</option>
                         <option value="OWNER">Owner</option>
+                        <option value="MANAGER">Manager</option>
+                        <option value="EDITOR">Editor</option>
+                        <option value="VA">VA</option>
                       </select>
                       <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 w-3 h-3 text-themed-muted pointer-events-none" />
                     </div>
@@ -351,6 +370,20 @@ export default function BrandTeamPage() {
           </div>
         )}
       </GlassCard>
+
+      {/* Owners AND managers may manage shareable links (the API widens link
+          management to managers too) — gate on canInvite, not owner-only. */}
+      {canInvite && <ShareableInviteLink apiBase="/api/brand/team" />}
+
+      {/* Editor↔student and VA↔creator ASSIGNMENT management, folded in from
+          the former /brand/team/editors and /brand/team/va pages (now
+          redirects). The assignment APIs are org-scoped server-side. */}
+      <div className="border-t border-themed pt-6">
+        <EditorManager inviteEndpoint="/api/brand/team" hideInvite />
+      </div>
+      <div className="border-t border-themed pt-6">
+        <VaManager inviteEndpoint="/api/brand/team" hideInvite />
+      </div>
     </div>
   );
 }

@@ -22,6 +22,7 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { UserCog, UserPlus, Trash2, ChevronDown } from "lucide-react";
+import { ShareableInviteLink } from "@/components/team/ShareableInviteLink";
 
 interface LeaderEntry {
   id: string;
@@ -40,6 +41,7 @@ export function CommunityLeadersCard() {
   const [viewerRole, setViewerRole] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState("MANAGER");
   const [inviting, setInviting] = useState(false);
   const [inviteError, setInviteError] = useState("");
   const [inviteSuccess, setInviteSuccess] = useState("");
@@ -50,6 +52,9 @@ export function CommunityLeadersCard() {
   const [togglingAlertsId, setTogglingAlertsId] = useState<string | null>(null);
 
   const isOwner = viewerRole === "OWNER";
+  // Owners AND managers may invite staff (the API enforces the same widening);
+  // the role a manager can grant is capped to MANAGER/EDITOR/VA server-side.
+  const canInvite = viewerRole === "OWNER" || viewerRole === "MANAGER";
   const currentUserId = session?.user
     ? ((session.user as { id?: string }).id ?? null)
     : null;
@@ -95,7 +100,7 @@ export function CommunityLeadersCard() {
       const res = await fetch("/api/community/team", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email }),
+        body: JSON.stringify({ email, role: inviteRole }),
       });
 
       const data = await res.json();
@@ -199,6 +204,7 @@ export function CommunityLeadersCard() {
   };
 
   return (
+    <div className="space-y-6">
     <GlassCard>
       <div className="mb-6 flex items-center gap-3 border-b border-themed pb-4">
         <UserCog className="h-5 w-5 text-blue-500 dark:text-blue-400" />
@@ -213,8 +219,11 @@ export function CommunityLeadersCard() {
         </div>
       </div>
 
-      {isOwner && (
-        <form onSubmit={handleInvite} className="mb-4 flex gap-3">
+      {canInvite && (
+        <form
+          onSubmit={handleInvite}
+          className="mb-4 flex flex-col gap-2 sm:flex-row"
+        >
           <input
             type="email"
             value={inviteEmail}
@@ -223,6 +232,16 @@ export function CommunityLeadersCard() {
             className="glass-input h-10 flex-1 px-3 text-sm"
             required
           />
+          <select
+            value={inviteRole}
+            onChange={(e) => setInviteRole(e.target.value)}
+            className="glass-input h-10 cursor-pointer px-3 text-sm sm:w-40"
+            aria-label="Invite role"
+          >
+            <option value="MANAGER">Manager</option>
+            <option value="EDITOR">Editor</option>
+            <option value="VA">VA</option>
+          </select>
           <Button
             type="submit"
             size="sm"
@@ -327,8 +346,10 @@ export function CommunityLeadersCard() {
                       disabled={changingRoleId === member.id}
                       className="glass-input cursor-pointer appearance-none rounded-lg px-3 py-1.5 pr-7 text-xs disabled:opacity-50"
                     >
-                      <option value="MANAGER">Manager</option>
                       <option value="OWNER">Owner</option>
+                      <option value="MANAGER">Manager</option>
+                      <option value="EDITOR">Editor</option>
+                      <option value="VA">VA</option>
                     </select>
                     <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3 w-3 -translate-y-1/2 text-themed-muted" />
                   </div>
@@ -349,5 +370,10 @@ export function CommunityLeadersCard() {
         </div>
       )}
     </GlassCard>
+
+      {/* Owners AND managers may manage shareable links (the API widens link
+          management to managers too) — gate on canInvite, not owner-only. */}
+      {canInvite && <ShareableInviteLink apiBase="/api/community/team" />}
+    </div>
   );
 }
