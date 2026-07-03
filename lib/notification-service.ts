@@ -1,5 +1,15 @@
 import { prisma } from "@/lib/prisma";
 import { enqueueEmail } from "@/lib/email/outbox";
+import { appUrl } from "@/lib/email/app-url";
+import {
+  emailShell,
+  emailEyebrow,
+  emailHeading,
+  emailParagraph,
+  emailButton,
+  emailFootnote,
+} from "@/lib/email/brand";
+import { escapeHtml } from "@/lib/email/video-card";
 
 interface CreateNotificationParams {
   userId: string;
@@ -249,21 +259,25 @@ async function enqueueNotificationEmail(
   body: string,
   linkUrl?: string
 ): Promise<void> {
-  const ctaHtml = linkUrl
-    ? `<a href="${process.env.NEXTAUTH_URL}${linkUrl}" style="display:inline-block;margin-top:16px;padding:12px 24px;background:#7c3aed;color:#fff;text-decoration:none;border-radius:8px;font-weight:600;">View Details</a>`
-    : "";
+  // Absolute link via appUrl() — the worker replica that sends payout/earnings
+  // notifications often lacks NEXTAUTH_URL, so the old `${NEXTAUTH_URL}${link}`
+  // produced `undefined/creator/earnings` (dead link). appUrl() has the prod
+  // fallback. Rendered through the shared branded email shell for consistency
+  // with every other RippleUGC email (owner 2026-07-02).
+  const href = linkUrl ? `${appUrl()}${linkUrl}` : null;
+  const inner =
+    emailEyebrow("RippleUGC") +
+    emailHeading(escapeHtml(subject)) +
+    emailParagraph(escapeHtml(body)) +
+    (href ? emailButton(href, "View details") : "") +
+    emailFootnote(
+      "You're receiving this because of activity on your RippleUGC account.",
+    );
 
   await enqueueEmail({
     messageKey: `notify-${notificationId}`,
     to,
     subject,
-    html: `
-      <div style="font-family:sans-serif;max-width:480px;margin:0 auto;padding:32px;background:#09090b;color:#fff;border-radius:16px;">
-        <h2 style="margin:0 0 8px;font-size:20px;">${subject}</h2>
-        <p style="color:#a1a1aa;margin:0 0 16px;line-height:1.6;">${body}</p>
-        ${ctaHtml}
-        <p style="color:#52525b;font-size:13px;margin-top:24px;">You're receiving this because of activity on your RippleUGC account.</p>
-      </div>
-    `,
+    html: emailShell(inner),
   });
 }
