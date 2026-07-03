@@ -25,6 +25,10 @@ import {
   type HealableThumbnailRow,
   type ThumbnailSource,
 } from "@/lib/inspiration/heal-thumbnail";
+import {
+  servePlatformPostThumbnail,
+  type HealablePost,
+} from "@/lib/platform-posts/thumbnail-heal";
 
 function parseSource(raw: string | null): ThumbnailSource {
   if (raw === "TREND_VIDEO") return "TREND_VIDEO";
@@ -35,15 +39,88 @@ function parseSource(raw: string | null): ThumbnailSource {
   return "PUBLIC_CREATOR_VIDEO";
 }
 
-/** Load the thumbnail row for an id from the requested source model.
+/**
+ * Load a PLATFORM_POST for the strong PlatformPost heal, gated by the
+ * org-scoped IDOR guard.
  *
- * `viewerId` is the session user — only consulted for the org-scoped
- * PLATFORM_POST source (the public inspiration sources are visible to any
- * session). */
+ * VISIBILITY (IDOR guard): unlike the PUBLIC inspiration sources, a published
+ * post is ORG-SCOPED — it must not be healable by any session that happens to
+ * know a row id. The viewer may load it only when it is THEIRS or belongs to a
+ * creator who shares an org with them — exactly the relationship that surfaces
+ * the post on their community/brand dashboard to begin with:
+ *   • the viewer owns the post, OR
+ *   • the post owner is a member of an org where the viewer is the org User
+ *     itself (a community/brand leader), a team owner/manager, or a co-member
+ *     (the community-leaderboard peer case).
+ * A foreign id fails closed (findFirst → null → 404), no existence leak. This
+ * mirrors the scoped /api/{brand,platform}-posts/[id]/thumbnail routes.
+ *
+ * Returns the full {@link HealablePost} (platformPostId + account provider/
+ * token/username) so the shared {@link servePlatformPostThumbnail} core can
+ * recover an EXPIRED IG/TikTok/YouTube thumbnail even when no `permalinkUrl`
+ * is stored — the oEmbed-only {@link serveHealingThumbnail} core cannot, which
+ * blanked most community/brand Top-Videos tiles.
+ */
+async function loadPlatformPost(
+  id: string,
+  viewerId: string,
+): Promise<HealablePost | null> {
+  const row = await prisma.platformPost.findFirst({
+    where: {
+      id,
+      connectedAccount: {
+        user: {
+          OR: [
+            { id: viewerId },
+            {
+              creatorMemberships: {
+                some: {
+                  brand: {
+                    OR: [
+                      { id: viewerId },
+                      { brandTeam: { some: { userId: viewerId } } },
+                      { brandMembers: { some: { creatorId: viewerId } } },
+                    ],
+                  },
+                },
+              },
+            },
+          ],
+        },
+      },
+    },
+    select: {
+      id: true,
+      platform: true,
+      platformPostId: true,
+      mediaUrl: true,
+      permalinkUrl: true,
+      connectedAccount: {
+        select: { username: true, provider: true, accessToken: true },
+      },
+    },
+  });
+  if (!row) return null;
+  return {
+    id: row.id,
+    platform: row.platform,
+    platformPostId: row.platformPostId,
+    mediaUrl: row.mediaUrl,
+    permalinkUrl: row.permalinkUrl,
+    account: {
+      username: row.connectedAccount.username,
+      provider: row.connectedAccount.provider,
+      accessToken: row.connectedAccount.accessToken,
+    },
+  };
+}
+
+/** Load the thumbnail row for an id from the requested source model. Handles
+ * the PUBLIC inspiration sources only; PLATFORM_POST is served by the strong
+ * PlatformPost heal via {@link loadPlatformPost} in the route handler. */
 async function loadRow(
   id: string,
   source: ThumbnailSource,
-  viewerId: string,
 ): Promise<HealableThumbnailRow | null> {
   if (source === "TREND_VIDEO") {
     const row = await prisma.trendVideo.findUnique({
@@ -66,54 +143,6 @@ async function loadRow(
     return {
       thumbnailUrl: row.thumbnailUrl,
       postUrl: row.postUrl,
-      platform: row.platform,
-    };
-  }
-  if (source === "PLATFORM_POST") {
-    // A creator's published post. The thumbnail lives on `mediaUrl` (an
-    // ephemeral IG/TikTok signed URL) and the post permalink on `permalinkUrl`.
-    //
-    // VISIBILITY (IDOR guard): unlike the PUBLIC inspiration sources above, a
-    // published post is ORG-SCOPED — it must not be healable by any session that
-    // happens to know a row id. The viewer may load it only when it is THEIRS or
-    // belongs to a creator who shares an org with them — exactly the relationship
-    // that surfaces the post on their community/brand dashboard to begin with:
-    //   • the viewer owns the post, OR
-    //   • the post owner is a member of an org where the viewer is the org User
-    //     itself (a community/brand leader), a team owner/manager, or a co-member
-    //     (the community-leaderboard peer case).
-    // A foreign id fails closed (findFirst → null → 404), no existence leak. This
-    // mirrors the scoped /api/{brand,platform}-posts/[id]/thumbnail routes.
-    const row = await prisma.platformPost.findFirst({
-      where: {
-        id,
-        connectedAccount: {
-          user: {
-            OR: [
-              { id: viewerId },
-              {
-                creatorMemberships: {
-                  some: {
-                    brand: {
-                      OR: [
-                        { id: viewerId },
-                        { brandTeam: { some: { userId: viewerId } } },
-                        { brandMembers: { some: { creatorId: viewerId } } },
-                      ],
-                    },
-                  },
-                },
-              },
-            ],
-          },
-        },
-      },
-      select: { mediaUrl: true, permalinkUrl: true, platform: true },
-    });
-    if (!row) return null;
-    return {
-      thumbnailUrl: row.mediaUrl,
-      postUrl: row.permalinkUrl,
       platform: row.platform,
     };
   }
@@ -153,7 +182,21 @@ export async function GET(req: NextRequest) {
   }
   const source = parseSource(req.nextUrl.searchParams.get("type"));
 
-  const video = await loadRow(id, source, userId!);
+  // A creator's published post heals through the PURPOSE-BUILT PlatformPost
+  // core (TikTok id+username oEmbed, IG own-token Graph, deterministic YouTube
+  // reconstruction) — it recovers an expired thumbnail even with NO stored
+  // permalink, which the oEmbed-only inspiration core below cannot, so the
+  // community/brand Top-Videos grids stop blanking. Auth is the org-scoped
+  // IDOR guard in `loadPlatformPost`.
+  if (source === "PLATFORM_POST") {
+    const post = await loadPlatformPost(id, userId!);
+    if (!post) {
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
+    return servePlatformPostThumbnail(post);
+  }
+
+  const video = await loadRow(id, source);
   if (!video) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
