@@ -1,0 +1,86 @@
+/**
+ * Staff org parity — Editor/VA workspaces must never be gated by creator ULTRA plan.
+ *
+ * Cluster D (#179): org team seats (BrandTeamMember EDITOR/VA) are independent of
+ * self-serve creator tiers. These tests pin that invariant in auth modules and routes.
+ */
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { describe, it, expect } from "vitest";
+
+const REPO_ROOT = resolve(__dirname, "../..");
+
+function readRepo(relativePath: string): string {
+  return readFileSync(join(REPO_ROOT, relativePath), "utf8");
+}
+
+function listTsFiles(dir: string): string[] {
+  const abs = join(REPO_ROOT, dir);
+  const out: string[] = [];
+  for (const entry of readdirSync(abs)) {
+    const full = join(abs, entry);
+    if (statSync(full).isDirectory()) out.push(...listTsFiles(join(dir, entry)));
+    else if (entry.endsWith(".ts") || entry.endsWith(".tsx")) out.push(join(dir, entry));
+  }
+  return out;
+}
+
+const PLAN_GATE_PATTERNS = [
+  /requireMaxUser/,
+  /requireProUser/,
+  /requirePlanAccess/,
+  /User\.plan\s*===\s*["']ULTRA["']/,
+  /plan\s*===\s*["']ULTRA["']/,
+  /effectivePlan\(/,
+];
+
+describe("Staff org parity — editor/VA auth is not plan-gated", () => {
+  it("requireEditor resolves BrandTeamMember EDITOR role only", () => {
+    const src = readRepo("lib/editor/auth.ts");
+    expect(src).toContain('role: EDITOR_TEAM_ROLE');
+    expect(src).not.toMatch(/ULTRA/);
+    for (const pattern of PLAN_GATE_PATTERNS) {
+      expect(src).not.toMatch(pattern);
+    }
+  });
+
+  it("requireVa resolves BrandTeamMember VA role only", () => {
+    const src = readRepo("lib/va/auth.ts");
+    expect(src).toContain('role: VA_ROLE');
+    expect(src).not.toMatch(/ULTRA/);
+    for (const pattern of PLAN_GATE_PATTERNS) {
+      expect(src).not.toMatch(pattern);
+    }
+  });
+
+  it("editor and VA API routes do not import plan gates", () => {
+    const routeFiles = [
+      ...listTsFiles("app/api/editor"),
+      ...listTsFiles("app/api/va"),
+    ];
+    expect(routeFiles.length).toBeGreaterThan(0);
+
+    for (const file of routeFiles) {
+      const src = readRepo(file);
+      expect(src, `${file} must not gate on creator plan`).not.toMatch(/from "@\/lib\/plan"/);
+      for (const pattern of PLAN_GATE_PATTERNS) {
+        expect(src, `${file} must not use ${pattern}`).not.toMatch(pattern);
+      }
+    }
+  });
+
+  it("pricing decide page separates Ultra managed from org staff seats", () => {
+    const src = readRepo("app/pricing/decide/page.tsx");
+    expect(src).toContain("Ultra managed");
+    expect(src).toContain("Editor &amp; VA team seats are org features");
+    expect(src).not.toContain("Auto editing");
+    expect(src).not.toContain("Auto scripting");
+    expect(src).not.toMatch(/Auto warm-up.*Ultra only/s);
+  });
+
+  it("lib/plan.ts documents org-staff parity invariant", () => {
+    const src = readRepo("lib/plan.ts");
+    expect(src).toContain("ORG-STAFF PARITY");
+    expect(src).toContain("BrandTeamMember");
+  });
+});

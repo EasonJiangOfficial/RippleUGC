@@ -2,6 +2,12 @@
  * Plan enforcement helpers.
  * Call these in API routes before creating posts, campaigns, uploads, or
  * paid-tier features.
+ *
+ * ORG-STAFF PARITY (#179): Editor/VA team seats are authorized by
+ * `BrandTeamMember` rows (see lib/editor/session.ts, lib/va/session.ts) —
+ * never by `User.plan === ULTRA`. Coaching accounts provisioned for staff
+ * (`User.isCoachingAccount`) stay on FREE with no trial gate; their org role
+ * grants workspace access independently of creator plan tiers.
  */
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
