@@ -43,7 +43,17 @@ vi.mock("@/lib/scrape/proxy", () => ({
   getProxyConfig: () => ({}),
 }));
 
-import { scrapeTikTokInspiration } from "@/lib/scrape/tiktok-inspiration";
+vi.mock("@/lib/redis-pubsub", () => ({
+  getPublisher: () => ({
+    get: async () => null,
+    set: async () => "OK",
+    incrby: async () => 1,
+    expire: async () => 1,
+  }),
+}));
+
+let scrapeTikTokInspiration: typeof import("@/lib/scrape/tiktok-inspiration").scrapeTikTokInspiration;
+
 
 /**
  * Drive `child_process.execFile(cmd, args, opts, cb)` — the scraper's yt-dlp
@@ -75,7 +85,9 @@ function ytDlpFails(): void {
   );
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  const mod = await import("@/lib/scrape/tiktok-inspiration");
+  scrapeTikTokInspiration = mod.scrapeTikTokInspiration;
   delete process.env.RAPIDAPI_KEY;
   delete process.env.SCRAPE_PROXY_URL;
   delete process.env.SCRAPE_PROXY_URLS;

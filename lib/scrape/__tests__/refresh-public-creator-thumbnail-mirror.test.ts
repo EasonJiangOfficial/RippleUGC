@@ -63,7 +63,38 @@ vi.mock("@/lib/inspiration/thumbnail-mirror", async () => {
   return { ...actual, mirrorThumbnails: mirrorThumbnailsMock };
 });
 
-import { refreshPublicCreator } from "@/lib/scrape/refresh-public-creator";
+
+vi.mock("@/lib/redis-pubsub", () => ({
+  getPublisher: () => ({
+    get: async () => null,
+    set: async () => "OK",
+    incrby: async () => 1,
+    expire: async () => 1,
+  }),
+}));
+
+let refreshPublicCreator: typeof import("@/lib/scrape/refresh-public-creator").refreshPublicCreator;
+
+beforeEach(async () => {
+  vi.clearAllMocks();
+  const mod = await import("@/lib/scrape/refresh-public-creator");
+  refreshPublicCreator = mod.refreshPublicCreator;
+  findUniqueMock.mockResolvedValue({
+    id: "c1",
+    platform: "TIKTOK",
+    username: "creator",
+    graphApiUnavailable: false,
+  });
+  mirrorThumbnailsMock.mockImplementation(
+    async (items: ReadonlyArray<{ key: string; url: string | null }>) =>
+      items.map((it) =>
+        it.url
+          ? `https://media.rippleugc.com/inspiration/example-videos/${it.key}.jpg`
+          : it.url,
+      ),
+  );
+});
+
 
 /** Read the first publicCreatorVideo.upsert call's create/update branches. */
 function firstUpsertArg(): {
@@ -88,25 +119,6 @@ const tiktokVideo = (id: string, thumb: string | null) => ({
   postedAt: new Date("2024-01-02T00:00:00.000Z"),
 });
 
-beforeEach(() => {
-  vi.clearAllMocks();
-  findUniqueMock.mockResolvedValue({
-    id: "c1",
-    platform: "TIKTOK",
-    username: "creator",
-    graphApiUnavailable: false,
-  });
-  // Default batch mirror: durable URL keyed by the per-item storage key, so we
-  // can assert each row got its OWN mirrored url.
-  mirrorThumbnailsMock.mockImplementation(
-    async (items: ReadonlyArray<{ key: string; url: string | null }>) =>
-      items.map((it) =>
-        it.url
-          ? `https://media.rippleugc.com/inspiration/example-videos/${it.key}.jpg`
-          : it.url,
-      ),
-  );
-});
 
 describe("refreshPublicCreator — thumbnail mirroring (Bug A)", () => {
   it("stores the DURABLE mirrored thumbnail url on create + update", async () => {

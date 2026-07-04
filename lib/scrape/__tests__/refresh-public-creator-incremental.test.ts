@@ -47,11 +47,25 @@ vi.mock("@/lib/scrape/tiktok-inspiration", () => ({
   scrapeTikTokInspiration: vi.fn(async () => []),
 }));
 
-import { refreshPublicCreator } from "@/lib/scrape/refresh-public-creator";
 
-beforeEach(() => {
+vi.mock("@/lib/redis-pubsub", () => ({
+  getPublisher: () => ({
+    get: async () => null,
+    set: async () => "OK",
+    incrby: async () => 1,
+    expire: async () => 1,
+  }),
+}));
+
+let refreshPublicCreator: typeof import("@/lib/scrape/refresh-public-creator").refreshPublicCreator;
+
+beforeEach(async () => {
   vi.clearAllMocks();
+  const mod = await import("@/lib/scrape/refresh-public-creator");
+  refreshPublicCreator = mod.refreshPublicCreator;
 });
+
+
 
 afterEach(() => {
   delete process.env.RAPIDAPI_KEY;

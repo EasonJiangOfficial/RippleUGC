@@ -30,8 +30,14 @@ vi.mock("@/lib/scrape/tiktok-inspiration", () => ({
   scrapeTikTokInspiration: vi.fn(async () => []),
 }));
 
-import { refreshPublicCreator } from "@/lib/scrape/refresh-public-creator";
-import { Looter2RateLimitError } from "@/lib/scrape/looter2";
+vi.mock("@/lib/redis-pubsub", () => ({
+  getPublisher: () => ({
+    get: async () => null,
+    set: async () => "OK",
+    incrby: async () => 1,
+    expire: async () => 1,
+  }),
+}));
 
 const igCreator = {
   id: "c-ig",
@@ -51,11 +57,21 @@ const video = {
   postedAt: new Date("2026-06-01T00:00:00.000Z"),
 };
 
-beforeEach(() => {
+let refreshPublicCreator: typeof import("@/lib/scrape/refresh-public-creator").refreshPublicCreator;
+let Looter2RateLimitError: typeof import("@/lib/scrape/looter2").Looter2RateLimitError;
+
+beforeEach(async () => {
   vi.clearAllMocks();
   process.env.RAPIDAPI_KEY = "test-key";
   findUniqueMock.mockResolvedValue(igCreator);
   findExistingVideosMock.mockResolvedValue([]);
+
+  const [refreshMod, looter2Mod] = await Promise.all([
+    import("@/lib/scrape/refresh-public-creator"),
+    import("@/lib/scrape/looter2"),
+  ]);
+  refreshPublicCreator = refreshMod.refreshPublicCreator;
+  Looter2RateLimitError = looter2Mod.Looter2RateLimitError;
 });
 
 afterEach(() => {
