@@ -340,21 +340,29 @@ export default function PricingDecidePage() {
                     ))}
                   </ul>
 
-                  {/* Ultra-exclusive callout — warm-up/editing/scripting are NOT
-                      in any self-serve tier (owner: people must not confuse this) */}
+                  {/* Ultra-managed callout — done-for-you automation, NOT org
+                      team seats (Editor/VA staff are Brand/Community org roles). */}
                   {c.key !== "free" && (
                     <div className="-mt-4 mb-8 border-t border-white/10 pt-4">
                       <p className="mb-2.5 text-xs font-medium uppercase tracking-wider text-themed-dim">
-                        Not included — <span className="font-bold text-[var(--color-primary)]">Ultra only</span>
+                        Not included — <span className="font-bold text-[var(--color-primary)]">Ultra managed</span>
                       </p>
                       <ul className="flex flex-col gap-1.5 text-xs text-themed-dim">
-                        {["Auto warm-up", "Auto editing", "Auto scripting"].map((f) => (
+                        {[
+                          "Human VA warm-up & posting",
+                          "Done-for-you editing",
+                          "Daily niche scripts",
+                        ].map((f) => (
                           <li key={f} className="flex items-center gap-2">
                             <X className="h-3 w-3 shrink-0 opacity-60" />
                             {f}
                           </li>
                         ))}
                       </ul>
+                      <p className="mt-2.5 text-[11px] leading-snug text-themed-dim">
+                        Editor &amp; VA team seats are org features for Brand/Community
+                        accounts — separate from creator plans.
+                      </p>
                     </div>
                   )}
 
@@ -408,11 +416,9 @@ export default function PricingDecidePage() {
           <ul className="grid flex-1 grid-cols-1 gap-x-8 gap-y-2.5 text-sm text-themed-muted sm:grid-cols-2">
             {[
               { label: "Everything in Max", exclusive: false },
-              { label: "Auto warm-up", exclusive: true },
-              { label: "Auto editing", exclusive: true },
-              { label: "Auto scripting", exclusive: true },
-              { label: "Dedicated VA + done-for-you posting", exclusive: false },
-              { label: "Daily scripts from your niche", exclusive: false },
+              { label: "Human VA warm-up & posting", exclusive: true },
+              { label: "Done-for-you video editing", exclusive: true },
+              { label: "Daily niche scripts", exclusive: true },
             ].map((f) => (
               <li key={f.label} className="flex items-center gap-2">
                 <Check className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />
