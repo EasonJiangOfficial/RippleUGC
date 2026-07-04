@@ -84,3 +84,61 @@ export async function unlinkPublicCreatorFromCampaign(
     console.error("[refresh/targets] unlinkPublicCreatorFromCampaign failed:", err);
   }
 }
+
+
+export function connectedAccountDedupKey(connectedAccountId: string): string {
+  return `ca:${connectedAccountId}`;
+}
+
+export async function ensureConnectedAccountTarget(
+  connectedAccountId: string,
+): Promise<string> {
+  const dedupKey = connectedAccountDedupKey(connectedAccountId);
+  const row = await prisma.refreshTarget.upsert({
+    where: { dedupKey },
+    create: {
+      kind: "CONNECTED_ACCOUNT",
+      dedupKey,
+      connectedAccountId,
+    },
+    update: { connectedAccountId },
+    select: { id: true },
+  });
+  return row.id;
+}
+
+export const DEFAULT_REFRESH_TAG_NAMES = {
+  COMPETITORS: "Competitors",
+  BRAND_CREATORS: "Brand creators",
+  MY_ACCOUNTS: "My accounts",
+} as const;
+
+export async function ensureRefreshTag(
+  userId: string,
+  name: string,
+): Promise<string> {
+  const row = await prisma.refreshTag.upsert({
+    where: { userId_name: { userId, name } },
+    create: { userId, name },
+    update: {},
+    select: { id: true },
+  });
+  return row.id;
+}
+
+export async function assignTagToTarget(
+  tagId: string,
+  targetId: string,
+): Promise<void> {
+  await prisma.refreshTagOnTarget.upsert({
+    where: { tagId_targetId: { tagId, targetId } },
+    create: { tagId, targetId },
+    update: {},
+  });
+}
+
+export function tagNameForOrigin(origin: InspirationOrigin): string {
+  return origin === "MANUAL"
+    ? DEFAULT_REFRESH_TAG_NAMES.COMPETITORS
+    : DEFAULT_REFRESH_TAG_NAMES.BRAND_CREATORS;
+}

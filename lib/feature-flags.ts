@@ -127,3 +127,11 @@ export const SAPIENT_FEEDBACK_ENABLED: boolean =
  */
 export const TWO_FACTOR_ENABLED: boolean =
   process.env.TWO_FACTOR_ENABLED !== "false";
+
+
+/**
+ * Refresh system Phase 3 — read inspiration sources via CampaignRefreshLink
+ * instead of InspirationSource. Default OFF until backfill is verified.
+ */
+export const REFRESH_READ_FROM_TARGETS: boolean =
+  process.env.REFRESH_READ_FROM_TARGETS === "true";

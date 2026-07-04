@@ -20,6 +20,8 @@ vi.mock("@/lib/prisma", () => ({
 
 import {
   publicCreatorDedupKey,
+  connectedAccountDedupKey,
+  tagNameForOrigin,
   dualWriteInspirationSourceLink,
   unlinkPublicCreatorFromCampaign,
 } from "@/lib/refresh/targets";
@@ -89,5 +91,21 @@ describe("unlinkPublicCreatorFromCampaign", () => {
     findTarget.mockResolvedValueOnce(null);
     await unlinkPublicCreatorFromCampaign("camp-1", "pc-missing");
     expect(deleteMany).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("connectedAccountDedupKey", () => {
+  it("prefixes connected account id", () => {
+    expect(connectedAccountDedupKey("ca-abc")).toBe("ca:ca-abc");
+  });
+});
+
+describe("tagNameForOrigin", () => {
+  it("maps MANUAL to Competitors", () => {
+    expect(tagNameForOrigin("MANUAL")).toBe("Competitors");
+  });
+  it("maps CAMPAIGN to Brand creators", () => {
+    expect(tagNameForOrigin("CAMPAIGN")).toBe("Brand creators");
   });
 });
