@@ -10,7 +10,7 @@
  *
  * The same inheritance also flows the OTHER way: when a PublicCreator is added
  * as an INSPIRATION SOURCE for a campaign (a competitor the campaign tracks via
- * InspirationSource.publicCreatorId), that creator defaults its niche from the
+ * CampaignRefreshLink target publicCreatorId), that creator defaults its niche from the
  * campaign it inspires — see `stampInspirationCreatorNicheFromCampaign` (write
  * path) and `deriveInspirationNichesForCreators` (read/display path).
  *
@@ -100,7 +100,7 @@ export async function stampCreatorNicheFromCampaign(
 /**
  * Stamp the campaign's niche onto a SINGLE PublicCreator row (fill-if-null) —
  * the inspiration-source path. Called when a PublicCreator is attached to a
- * campaign as an InspirationSource (a competitor the campaign tracks). Unlike
+ * campaign as an CampaignRefreshLink (a competitor the campaign tracks). Unlike
  * `stampCreatorNicheFromCampaign` (which resolves a Ripple USER's connected
  * accounts to PublicCreators), this operates directly on the PublicCreator id,
  * because an inspiration creator need not have a Ripple account at all.
@@ -138,9 +138,9 @@ export async function stampInspirationCreatorNicheFromCampaign(
  * default the niche dropdown for rows that have no manually-set niche yet —
  * covering the pre-existing backlog that predates the write-time stamp.
  *
- * Multi-campaign tiebreak: a creator can be an InspirationSource for several
+ * Multi-campaign tiebreak: a creator can be an CampaignRefreshLink for several
  * campaigns. We walk that creator's sources MOST-RECENT-FIRST (by
- * InspirationSource.createdAt) and take the first campaign that resolves to a
+ * CampaignRefreshLink.createdAt) and take the first campaign that resolves to a
  * niche — i.e. the most-recently-tracked campaign that actually has one. A
  * creator whose campaigns all lack a niche is simply absent from the result
  * (we never fabricate a niche).
@@ -159,11 +159,13 @@ export async function deriveInspirationNichesForCreators(
     // All inspiration-source links for these creators, newest first. Each row
     // carries just enough of its campaign to resolve the niche cheaply (own
     // niche covers the common case; masterCampaignId handles replicas).
-    const sources = await prisma.inspirationSource.findMany({
-      where: { publicCreatorId: { in: ids } },
+    const sources = await prisma.campaignRefreshLink.findMany({
+      where: {
+        target: { publicCreatorId: { in: ids } },
+      },
       orderBy: { createdAt: "desc" },
       select: {
-        publicCreatorId: true,
+        target: { select: { publicCreatorId: true } },
         campaign: {
           select: { nicheId: true, masterCampaignId: true },
         },
@@ -191,7 +193,7 @@ export async function deriveInspirationNichesForCreators(
     // `sources` is already newest-first: for each creator, the first source
     // whose campaign resolves to a niche wins.
     for (const s of sources) {
-      const pcId = s.publicCreatorId;
+      const pcId = s.target.publicCreatorId;
       if (!pcId || result.has(pcId)) continue;
       const c = s.campaign;
       if (!c) continue;
@@ -229,11 +231,13 @@ export async function deriveInspirationCampaignsForCreators(
   if (ids.length === 0) return result;
 
   try {
-    const sources = await prisma.inspirationSource.findMany({
-      where: { publicCreatorId: { in: ids } },
+    const sources = await prisma.campaignRefreshLink.findMany({
+      where: {
+        target: { publicCreatorId: { in: ids } },
+      },
       orderBy: { createdAt: "desc" },
       select: {
-        publicCreatorId: true,
+        target: { select: { publicCreatorId: true } },
         campaign: {
           select: {
             id: true,
@@ -260,7 +264,7 @@ export async function deriveInspirationCampaignsForCreators(
     }
 
     for (const s of sources) {
-      const pcId = s.publicCreatorId;
+      const pcId = s.target.publicCreatorId;
       if (!pcId || result.has(pcId)) continue;
       const c = s.campaign;
       if (!c) continue;

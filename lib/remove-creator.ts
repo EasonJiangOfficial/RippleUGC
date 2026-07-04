@@ -193,7 +193,7 @@ export async function removeCreatorFromOrg(
  *   (b) every other brand creator's accounts (PublicCreators) → removed from
  *       THIS creator's brand campaigns.
  *
- * Resolves accounts via PublicCreator(platform, username) since InspirationSource
+ * Resolves accounts via PublicCreator(platform, username) since CampaignRefreshLink
  * references the shared PublicCreator, not the ConnectedAccount directly.
  */
 async function cleanupBrandInspiration(
@@ -225,10 +225,10 @@ async function cleanupBrandInspiration(
   if (otherCampaignIds.length) {
     const thisPcIds = await publicCreatorIdsForUser(tx, creatorId);
     if (thisPcIds.length) {
-      const res = await tx.inspirationSource.deleteMany({
+      const res = await tx.campaignRefreshLink.deleteMany({
         where: {
           campaignId: { in: otherCampaignIds },
-          publicCreatorId: { in: thisPcIds },
+          target: { publicCreatorId: { in: thisPcIds } },
         },
       });
       removed += res.count;
@@ -240,10 +240,10 @@ async function cleanupBrandInspiration(
   if (thisCreatorCampaignIds.length && otherCreatorIds.length) {
     const otherPcIds = await publicCreatorIdsForUsers(tx, otherCreatorIds);
     if (otherPcIds.length) {
-      const res = await tx.inspirationSource.deleteMany({
+      const res = await tx.campaignRefreshLink.deleteMany({
         where: {
           campaignId: { in: thisCreatorCampaignIds },
-          publicCreatorId: { in: otherPcIds },
+          target: { publicCreatorId: { in: otherPcIds } },
         },
       });
       removed += res.count;

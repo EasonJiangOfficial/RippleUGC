@@ -1,11 +1,7 @@
 /**
- * Refresh system Phase 3 — inspiration GET read path via CampaignRefreshLink.
- *
- * When REFRESH_READ_FROM_TARGETS=true, list inspiration sources from refresh
- * targets instead of InspirationSource. Response shape is identical.
+ * Refresh system — inspiration GET read path via CampaignRefreshLink (#177).
  */
 import { prisma } from "@/lib/prisma";
-import { REFRESH_READ_FROM_TARGETS } from "@/lib/feature-flags";
 import type { InspirationOrigin } from "@prisma/client";
 
 export interface CampaignInspirationSourceDto {
@@ -58,31 +54,6 @@ function mapPublicCreatorVideos(
   }));
 }
 
-export async function listCampaignInspirationSourcesLegacy(
-  campaignId: string,
-): Promise<CampaignInspirationSourceDto[]> {
-  const sources = await prisma.inspirationSource.findMany({
-    where: { campaignId, publicCreatorId: { not: null } },
-    include: {
-      publicCreator: {
-        include: { videos: { orderBy: { postedAt: "desc" } } },
-      },
-    },
-    orderBy: { createdAt: "desc" },
-  });
-
-  return sources.map((s) => ({
-    id: s.id,
-    origin: s.origin,
-    platform: s.publicCreator!.platform,
-    username: s.publicCreator!.username,
-    lastScrapedAt: s.publicCreator!.lastScrapedAt,
-    scrapeError: s.publicCreator!.scrapeError,
-    publicCreatorId: s.publicCreator!.id,
-    videos: mapPublicCreatorVideos(s.publicCreator!.videos),
-  }));
-}
-
 export async function listCampaignInspirationSourcesFromTargets(
   campaignId: string,
 ): Promise<CampaignInspirationSourceDto[]> {
@@ -123,8 +94,40 @@ export async function listCampaignInspirationSourcesFromTargets(
 export async function listCampaignInspirationSources(
   campaignId: string,
 ): Promise<CampaignInspirationSourceDto[]> {
-  if (REFRESH_READ_FROM_TARGETS) {
-    return listCampaignInspirationSourcesFromTargets(campaignId);
-  }
-  return listCampaignInspirationSourcesLegacy(campaignId);
+  return listCampaignInspirationSourcesFromTargets(campaignId);
+}
+
+export async function getCampaignInspirationSourceByLinkId(
+  linkId: string,
+  campaignId?: string,
+): Promise<CampaignInspirationSourceDto | null> {
+  const link = await prisma.campaignRefreshLink.findFirst({
+    where: {
+      id: linkId,
+      ...(campaignId ? { campaignId } : {}),
+      target: { kind: "PUBLIC_CREATOR", publicCreatorId: { not: null } },
+    },
+    include: {
+      target: {
+        include: {
+          publicCreator: {
+            include: { videos: { orderBy: { postedAt: "desc" } } },
+          },
+        },
+      },
+    },
+  });
+
+  if (!link?.target.publicCreator) return null;
+  const pc = link.target.publicCreator;
+  return {
+    id: link.id,
+    origin: link.origin,
+    platform: pc.platform,
+    username: pc.username,
+    lastScrapedAt: pc.lastScrapedAt,
+    scrapeError: pc.scrapeError,
+    publicCreatorId: pc.id,
+    videos: mapPublicCreatorVideos(pc.videos),
+  };
 }

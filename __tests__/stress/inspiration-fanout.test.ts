@@ -5,7 +5,7 @@
  * creator joins a brand. It must:
  *   - Add this creator's accounts to every OTHER brand creator's campaign
  *   - Add every OTHER brand creator's accounts to THIS creator's campaign
- *   - Be idempotent (repeat calls don't create duplicate InspirationSource rows)
+ *   - Be idempotent (repeat calls don't create duplicate CampaignRefreshLink rows)
  *
  * We seed 50 existing members + their campaigns, then let a 51st join and
  * assert the bidirectional fan-out produces exactly 50 + 50 = 100 new rows.
@@ -18,7 +18,7 @@ const store = vi.hoisted(() => ({
   memberships: new Map<string, Record<string, unknown>>(),
   connectedAccounts: new Map<string, Record<string, unknown>>(),
   publicCreators: new Map<string, Record<string, unknown>>(),
-  inspirationSources: new Map<string, Record<string, unknown>>(),
+  campaignRefreshLinks: new Map<string, Record<string, unknown>>(),
   seq: 0,
 }));
 
@@ -79,27 +79,7 @@ vi.mock("@/lib/prisma", () => {
         return out;
       }),
     },
-    inspirationSource: {
-      upsert: vi.fn(async ({ where, create }: { where: { campaignId_publicCreatorId: { campaignId: string; publicCreatorId: string } }; create: Record<string, unknown> }) => {
-        const key = `${where.campaignId_publicCreatorId.campaignId}:${where.campaignId_publicCreatorId.publicCreatorId}`;
-        if (store.inspirationSources.has(key)) return store.inspirationSources.get(key)!;
-        const rec = { ...create, id: genId() };
-        store.inspirationSources.set(key, rec);
-        return rec;
-      }),
-      findMany: vi.fn(async ({ where }: { where?: Record<string, unknown> }) => {
-        let list = [...store.inspirationSources.values()];
-        if (where?.campaignId) {
-          const c = where.campaignId as { in?: string[] } | string;
-          if (typeof c === "string") list = list.filter((s) => (s as Record<string, unknown>).campaignId === c);
-          else if (c.in) list = list.filter((s) => (c.in as string[]).includes((s as Record<string, unknown>).campaignId as string));
-        }
-        return list;
-      }),
-      deleteMany: vi.fn(async ({ where: _where }: { where?: Record<string, unknown> }) => {
-        return { count: 0 };
-      }),
-    },
+    // linkPublicCreatorToCampaign mocked below — no legacy inspirationSource
     $transaction: vi.fn(async (fnOrArr: unknown) => {
       if (typeof fnOrArr === "function") return (fnOrArr as (p: unknown) => Promise<unknown>)(prisma);
       return Promise.all(fnOrArr as Promise<unknown>[]);
@@ -107,6 +87,35 @@ vi.mock("@/lib/prisma", () => {
   };
   return { prisma };
 });
+
+
+vi.mock("@/lib/refresh/targets", () => ({
+  linkPublicCreatorToCampaign: vi.fn(async (input: {
+    campaignId: string;
+    publicCreatorId: string;
+    platform: string;
+    username: string;
+  }) => {
+    const key = `${input.campaignId}:${input.publicCreatorId}`;
+    if (store.campaignRefreshLinks.has(key)) {
+      return (store.campaignRefreshLinks.get(key) as Record<string, unknown>).id as string;
+    }
+    const rec = {
+      id: `id-${++store.seq}`,
+      campaignId: input.campaignId,
+      publicCreatorId: input.publicCreatorId,
+      platform: input.platform,
+      username: input.username,
+    };
+    store.campaignRefreshLinks.set(key, rec);
+    return rec.id;
+  }),
+  deleteCampaignRefreshLinks: vi.fn(async () => 0),
+}));
+
+vi.mock("@/lib/campaign/niche-stamp", () => ({
+  stampInspirationCreatorNicheFromCampaign: vi.fn(async () => undefined),
+}));
 
 const { syncBrandInspirationForCreator } = await import(
   "@/lib/brand-inspiration"
@@ -154,7 +163,7 @@ beforeEach(() => {
   store.memberships.clear();
   store.connectedAccounts.clear();
   store.publicCreators.clear();
-  store.inspirationSources.clear();
+  store.campaignRefreshLinks.clear();
   store.seq = 0;
 });
 
@@ -172,14 +181,14 @@ describe("Stress: inspiration fan-out at scale", () => {
     // Now creator-50 joins
     seedMember(brandId, "creator-50", "ig_creator50");
 
-    // Snapshot inspiration-row count before sync
-    const before = store.inspirationSources.size;
+    // Snapshot campaign-link count before sync
+    const before = store.campaignRefreshLinks.size;
     expect(before).toBe(0);
 
     // Sync
     await syncBrandInspirationForCreator(brandId, "creator-50");
 
-    const after = store.inspirationSources.size;
+    const after = store.campaignRefreshLinks.size;
     // Expected fan-out:
     //   - creator-50's account added to 50 other campaigns = 50 rows
     //   - 50 other creators' accounts added to creator-50's campaign = 50 rows
@@ -187,14 +196,14 @@ describe("Stress: inspiration fan-out at scale", () => {
     expect(after - before).toBe(100);
 
     // creator-50's campaign has 50 inspiration sources (one per existing creator)
-    const c50Sources = [...store.inspirationSources.values()].filter(
+    const c50Sources = [...store.campaignRefreshLinks.values()].filter(
       (s) => (s as Record<string, unknown>).campaignId === "camp-creator-50",
     );
     expect(c50Sources).toHaveLength(50);
 
     // Each of 50 existing creators' campaigns has exactly 1 new source
     for (let i = 0; i < 50; i += 1) {
-      const sources = [...store.inspirationSources.values()].filter(
+      const sources = [...store.campaignRefreshLinks.values()].filter(
         (s) => (s as Record<string, unknown>).campaignId === `camp-creator-${i}`,
       );
       expect(sources).toHaveLength(1);
@@ -218,12 +227,12 @@ describe("Stress: inspiration fan-out at scale", () => {
     seedMember(brandId, "new-joiner", "ig_newjoiner");
 
     await syncBrandInspirationForCreator(brandId, "new-joiner");
-    const firstRun = store.inspirationSources.size;
+    const firstRun = store.campaignRefreshLinks.size;
     expect(firstRun).toBe(20); // 10 + 10
 
     // Re-run — should be a no-op
     await syncBrandInspirationForCreator(brandId, "new-joiner");
-    const secondRun = store.inspirationSources.size;
+    const secondRun = store.campaignRefreshLinks.size;
     expect(secondRun).toBe(firstRun);
   });
 
@@ -239,7 +248,7 @@ describe("Stress: inspiration fan-out at scale", () => {
     await syncBrandInspirationForCreator(brandId, "joiner");
     const elapsed = Date.now() - t0;
 
-    expect(store.inspirationSources.size).toBe(400);
+    expect(store.campaignRefreshLinks.size).toBe(400);
     expect(elapsed).toBeLessThan(10000);
   });
 });

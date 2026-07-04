@@ -7,12 +7,11 @@ import { prisma } from "@/lib/prisma";
 import { refreshPublicCreator } from "@/lib/scrape/refresh-public-creator";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { isSameUtcDay } from "@/lib/date-utc";
+import { listCampaignInspirationSources } from "@/lib/refresh/inspiration-read";
 
 type Params = { params: Promise<{ id: string }> };
 
 export async function POST(_req: NextRequest, { params }: Params) {
-  // Inspiration scraping is a paid feature — gate on the EFFECTIVE plan so a
-  // lapsed/undecided trial (stored plan="MAX") can't keep triggering scrapes.
   const { userId, error } = await requireProUser();
   if (error) return error;
 
@@ -35,10 +34,6 @@ export async function POST(_req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
   }
 
-  // Rate limit — UTC-anchored day comparison (matches the single-source
-  // scrape route and /api/dashboard). Local-TZ `toDateString()` made the
-  // reset boundary depend on the runtime TZ, which drifted from the other
-  // refresh counters that use UTC.
   const isToday =
     campaign.viewsRefreshDate !== null &&
     isSameUtcDay(campaign.viewsRefreshDate, new Date());
@@ -50,18 +45,24 @@ export async function POST(_req: NextRequest, { params }: Params) {
     );
   }
 
-  const sources = await prisma.inspirationSource.findMany({
-    where: { campaignId: id, publicCreatorId: { not: null } },
-    include: { publicCreator: true },
+  const links = await prisma.campaignRefreshLink.findMany({
+    where: {
+      campaignId: id,
+      target: { kind: "PUBLIC_CREATOR", publicCreatorId: { not: null } },
+    },
+    include: { target: { include: { publicCreator: true } } },
   });
 
-  if (sources.length === 0) {
+  if (links.length === 0) {
     return NextResponse.json({ error: "No sources to scrape" }, { status: 400 });
   }
 
-  // Deduplicate creators (same creator can appear in multiple sources theoretically)
   const creatorIds = [
-    ...new Set(sources.map((s) => s.publicCreator!.id)),
+    ...new Set(
+      links
+        .map((l) => l.target.publicCreator?.id)
+        .filter((cid): cid is string => Boolean(cid)),
+    ),
   ];
 
   const results = [];
@@ -70,7 +71,6 @@ export async function POST(_req: NextRequest, { params }: Params) {
     results.push(result);
   }
 
-  // Increment refresh count
   await prisma.campaign.update({
     where: { id },
     data: {
@@ -79,36 +79,7 @@ export async function POST(_req: NextRequest, { params }: Params) {
     },
   });
 
-  // Return updated sources
-  const updatedSources = await prisma.inspirationSource.findMany({
-    where: { campaignId: id, publicCreatorId: { not: null } },
-    include: {
-      publicCreator: {
-        include: { videos: { orderBy: { postedAt: "desc" } } },
-      },
-    },
-    orderBy: { createdAt: "desc" },
-  });
-
-  const mapped = updatedSources.map((s) => ({
-    id: s.id,
-    platform: s.publicCreator!.platform,
-    username: s.publicCreator!.username,
-    lastScrapedAt: s.publicCreator!.lastScrapedAt,
-    scrapeError: s.publicCreator!.scrapeError,
-    publicCreatorId: s.publicCreator!.id,
-    videos: s.publicCreator!.videos.map((v) => ({
-      id: v.id,
-      platformVideoId: v.platformVideoId,
-      caption: v.caption,
-      thumbnailUrl: v.thumbnailUrl,
-      postUrl: v.postUrl,
-      viewCount: v.viewCount,
-      likeCount: v.likeCount,
-      commentCount: v.commentCount,
-      postedAt: v.postedAt,
-    })),
-  }));
+  const mapped = await listCampaignInspirationSources(id);
 
   console.log(`[Inspiration Scrape All] Campaign ${id}: ${results.length} creators refreshed`);
   return NextResponse.json({ sources: mapped, results });

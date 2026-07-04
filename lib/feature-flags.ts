@@ -131,7 +131,7 @@ export const TWO_FACTOR_ENABLED: boolean =
 
 /**
  * Refresh system Phase 3 — read inspiration sources via CampaignRefreshLink
- * instead of InspirationSource. Default OFF until backfill is verified.
+ * instead of InspirationSource. Phase 5 — defaults ON; set REFRESH_READ_FROM_TARGETS=false to rollback.
  */
 export const REFRESH_READ_FROM_TARGETS: boolean =
-  process.env.REFRESH_READ_FROM_TARGETS === "true";
+  process.env.REFRESH_READ_FROM_TARGETS !== "false";

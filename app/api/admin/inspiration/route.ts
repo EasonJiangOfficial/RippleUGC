@@ -49,7 +49,7 @@ export async function GET(_req: NextRequest) {
   ]);
 
   // How many unique campaigns are using inspiration
-  const campaignsUsingInspiration = await prisma.inspirationSource.findMany({
+  const campaignsUsingInspiration = await prisma.campaignRefreshLink.findMany({
     select: { campaignId: true },
     distinct: ["campaignId"],
   });
@@ -58,7 +58,10 @@ export async function GET(_req: NextRequest) {
     orderBy: { lastScrapedAt: "desc" },
     take: 50,
     include: {
-      _count: { select: { videos: true, inspirationSources: true } },
+      _count: { select: { videos: true } },
+      refreshTargets: {
+        select: { _count: { select: { campaignLinks: true } } },
+      },
     },
   });
 
@@ -79,7 +82,10 @@ export async function GET(_req: NextRequest) {
       lastScrapedAt: c.lastScrapedAt,
       scrapeError: c.scrapeError,
       videoCount: c._count.videos,
-      usedByCampaigns: c._count.inspirationSources,
+      usedByCampaigns: c.refreshTargets.reduce(
+        (sum, rt) => sum + rt._count.campaignLinks,
+        0,
+      ),
     })),
   });
 }
@@ -290,7 +296,9 @@ export async function DELETE(req: NextRequest) {
   if (creatorId) {
     const creator = await prisma.publicCreator.findUnique({
       where: { id: creatorId },
-      include: { _count: { select: { videos: true, inspirationSources: true } } },
+      include: {
+        refreshTargets: { select: { _count: { select: { campaignLinks: true } } } },
+      },
     });
 
     if (!creator) {
@@ -300,10 +308,10 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
-    // Delete InspirationSource links first (they reference PublicCreator)
-    const deletedSources = await prisma.inspirationSource.deleteMany({
-      where: { publicCreatorId: creatorId },
-    });
+    const linkedCampaigns = creator.refreshTargets.reduce(
+      (sum, rt) => sum + rt._count.campaignLinks,
+      0,
+    );
 
     // Delete all videos for this creator
     const deletedVideos = await prisma.publicCreatorVideo.deleteMany({
@@ -316,13 +324,13 @@ export async function DELETE(req: NextRequest) {
     });
 
     console.log(
-      `[Admin] Deleted creator @${creator.username} (${creator.platform}): ${deletedVideos.count} videos, ${deletedSources.count} inspiration sources removed`
+      `[Admin] Deleted creator @${creator.username} (${creator.platform}): ${deletedVideos.count} videos, ${linkedCampaigns} campaign links removed`
     );
 
     return NextResponse.json({
       message: `Deleted @${creator.username} (${creator.platform})`,
       deletedVideos: deletedVideos.count,
-      deletedSources: deletedSources.count,
+      deletedSources: linkedCampaigns,
     });
   }
 
@@ -333,7 +341,7 @@ export async function DELETE(req: NextRequest) {
       videos: { none: {} },
     },
     include: {
-      _count: { select: { inspirationSources: true } },
+      refreshTargets: { select: { _count: { select: { campaignLinks: true } } } },
     },
   });
 
@@ -345,30 +353,33 @@ export async function DELETE(req: NextRequest) {
   }
 
   const creatorIds = brokenCreators.map((c) => c.id);
+  const deletedSourcesCount = brokenCreators.reduce(
+    (sum, c) =>
+      sum + c.refreshTargets.reduce((s, rt) => s + rt._count.campaignLinks, 0),
+    0,
+  );
 
-  // Delete InspirationSource links first (they reference PublicCreator)
-  const deletedSources = await prisma.inspirationSource.deleteMany({
-    where: { publicCreatorId: { in: creatorIds } },
-  });
-
-  // Delete the broken PublicCreator records
+  // Delete the broken PublicCreator records (cascades refresh targets + links)
   const deletedCreators = await prisma.publicCreator.deleteMany({
     where: { id: { in: creatorIds } },
   });
 
   console.log(
-    `[Admin Cleanup] Removed ${deletedCreators.count} broken creators and ${deletedSources.count} orphaned inspiration sources`
+    `[Admin Cleanup] Removed ${deletedCreators.count} broken creators and ${deletedSourcesCount} orphaned campaign links`
   );
 
   return NextResponse.json({
-    message: `Cleaned up ${deletedCreators.count} broken creator records and ${deletedSources.count} orphaned inspiration sources`,
+    message: `Cleaned up ${deletedCreators.count} broken creator records and ${deletedSourcesCount} orphaned campaign links`,
     deletedCreators: deletedCreators.count,
-    deletedSources: deletedSources.count,
+    deletedSources: deletedSourcesCount,
     details: brokenCreators.map((c) => ({
       id: c.id,
       platform: c.platform,
       username: c.username,
-      linkedCampaigns: c._count.inspirationSources,
+      linkedCampaigns: c.refreshTargets.reduce(
+        (s, rt) => s + rt._count.campaignLinks,
+        0,
+      ),
     })),
   });
 }

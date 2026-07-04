@@ -75,7 +75,7 @@ const db = vi.hoisted(() => ({
   users: [] as { id: string }[],
   payouts: [] as PayoutInfo[],
   publicCreators: [] as PublicCreatorRow[],
-  inspirations: [] as InspSource[],
+  refreshLinks: [] as InspSource[],
 }));
 
 function accountById(id: string): Account | undefined {
@@ -216,25 +216,26 @@ const mockPrisma = vi.hoisted(() => ({
           .map((pc) => ({ id: pc.id })),
     ),
   },
-  inspirationSource: {
+  campaignRefreshLink: {
     deleteMany: vi.fn(
       async ({
         where,
       }: {
         where: {
           campaignId: { in: string[] };
-          publicCreatorId: { in: string[] };
+          target: { publicCreatorId: { in: string[] } };
         };
       }) => {
-        const before = db.inspirations.length;
-        db.inspirations = db.inspirations.filter(
+        const before = db.refreshLinks.length;
+        const pcIds = where.target.publicCreatorId.in;
+        db.refreshLinks = db.refreshLinks.filter(
           (s) =>
             !(
               where.campaignId.in.includes(s.campaignId) &&
-              where.publicCreatorId.in.includes(s.publicCreatorId)
+              pcIds.includes(s.publicCreatorId)
             ),
         );
-        return { count: before - db.inspirations.length };
+        return { count: before - db.refreshLinks.length };
       },
     ),
   },
@@ -346,7 +347,7 @@ function seed() {
     { id: "pc-creator-ig", platform: "INSTAGRAM", username: "creator1ig" },
     { id: "pc-other", platform: "TIKTOK", username: "creator2" },
   ];
-  db.inspirations = [
+  db.refreshLinks = [
     // (a) THIS creator shown in the OTHER creator's brand campaign.
     { id: "is-1", campaignId: "camp-org-other", publicCreatorId: "pc-creator" },
     // (b) OTHER creator shown in THIS creator's brand campaign.
@@ -407,11 +408,11 @@ describe("remove-creator end-to-end", () => {
     expect(result.removedInspirationSources).toBe(2);
 
     // (a) THIS creator no longer in the other creator's brand campaign.
-    expect(db.inspirations.find((s) => s.id === "is-1")).toBeUndefined();
+    expect(db.refreshLinks.find((s) => s.id === "is-1")).toBeUndefined();
     // (b) OTHER creator no longer in THIS creator's brand campaign.
-    expect(db.inspirations.find((s) => s.id === "is-2")).toBeUndefined();
+    expect(db.refreshLinks.find((s) => s.id === "is-2")).toBeUndefined();
     // Decoy in the OTHER org survives.
-    expect(db.inspirations.find((s) => s.id === "is-3")).toBeTruthy();
+    expect(db.refreshLinks.find((s) => s.id === "is-3")).toBeTruthy();
   });
 
   it("keeps the creator's User + PlatformPost data (non-destructive)", async () => {

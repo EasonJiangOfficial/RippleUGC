@@ -1,19 +1,18 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { CampaignInspirationSourceDto } from "@/lib/refresh/inspiration-read";
 
-const findManyLegacy = vi.hoisted(() => vi.fn());
 const findManyLinks = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    inspirationSource: { findMany: findManyLegacy },
     campaignRefreshLink: { findMany: findManyLinks },
   },
 }));
 
 import {
-  listCampaignInspirationSourcesLegacy,
+  listCampaignInspirationSources,
   listCampaignInspirationSourcesFromTargets,
+  getCampaignInspirationSourceByLinkId,
 } from "@/lib/refresh/inspiration-read";
 
 const CAMPAIGN_ID = "cmp-parity-1";
@@ -64,104 +63,57 @@ const publicCreatorCampaign = {
   videos: [],
 };
 
-/** Strip link/source ids — Phase 3 maps InspirationSource.id → CampaignRefreshLink.id. */
-function parityPayload(
-  rows: CampaignInspirationSourceDto[],
-): Omit<CampaignInspirationSourceDto, "id">[] {
-  return rows
-    .map(({ id: _id, ...rest }) => rest)
-    .sort((a, b) => a.publicCreatorId.localeCompare(b.publicCreatorId));
-}
+const linkRows = [
+  {
+    id: "link-manual",
+    origin: "MANUAL",
+    createdAt: new Date("2025-03-02T00:00:00.000Z"),
+    target: {
+      kind: "PUBLIC_CREATOR",
+      publicCreator: publicCreatorManual,
+    },
+  },
+  {
+    id: "link-campaign",
+    origin: "CAMPAIGN",
+    createdAt: new Date("2025-03-01T00:00:00.000Z"),
+    target: {
+      kind: "PUBLIC_CREATOR",
+      publicCreator: publicCreatorCampaign,
+    },
+  },
+];
 
 beforeEach(() => {
   vi.clearAllMocks();
-
-  findManyLegacy.mockResolvedValue([
-    {
-      id: "legacy-src-manual",
-      origin: "MANUAL",
-      createdAt: new Date("2025-03-02T00:00:00.000Z"),
-      publicCreator: publicCreatorManual,
-    },
-    {
-      id: "legacy-src-campaign",
-      origin: "CAMPAIGN",
-      createdAt: new Date("2025-03-01T00:00:00.000Z"),
-      publicCreator: publicCreatorCampaign,
-    },
-  ]);
-
-  findManyLinks.mockResolvedValue([
-    {
-      id: "link-manual",
-      origin: "MANUAL",
-      createdAt: new Date("2025-03-02T00:00:00.000Z"),
-      target: {
-        kind: "PUBLIC_CREATOR",
-        publicCreator: publicCreatorManual,
-      },
-    },
-    {
-      id: "link-campaign",
-      origin: "CAMPAIGN",
-      createdAt: new Date("2025-03-01T00:00:00.000Z"),
-      target: {
-        kind: "PUBLIC_CREATOR",
-        publicCreator: publicCreatorCampaign,
-      },
-    },
-  ]);
+  findManyLinks.mockResolvedValue(linkRows);
 });
 
-describe("inspiration read parity — legacy vs targets", () => {
-  it("returns identical DTO payloads for the same underlying creators", async () => {
-    const [legacy, targets] = await Promise.all([
-      listCampaignInspirationSourcesLegacy(CAMPAIGN_ID),
-      listCampaignInspirationSourcesFromTargets(CAMPAIGN_ID),
-    ]);
-
-    expect(parityPayload(legacy)).toEqual(parityPayload(targets));
+describe("inspiration read — CampaignRefreshLink targets path", () => {
+  it("listCampaignInspirationSources delegates to targets", async () => {
+    const rows = await listCampaignInspirationSources(CAMPAIGN_ID);
+    expect(findManyLinks).toHaveBeenCalled();
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.publicCreatorId).toBe("pc-manual");
   });
 
-  it("preserves legacy ordering (createdAt desc) on both paths", async () => {
-    const [legacy, targets] = await Promise.all([
-      listCampaignInspirationSourcesLegacy(CAMPAIGN_ID),
-      listCampaignInspirationSourcesFromTargets(CAMPAIGN_ID),
-    ]);
-
-    expect(legacy.map((r) => r.publicCreatorId)).toEqual([
-      "pc-manual",
-      "pc-campaign",
-    ]);
-    expect(targets.map((r) => r.publicCreatorId)).toEqual([
+  it("preserves ordering (createdAt desc)", async () => {
+    const rows = await listCampaignInspirationSourcesFromTargets(CAMPAIGN_ID);
+    expect(rows.map((r) => r.publicCreatorId)).toEqual([
       "pc-manual",
       "pc-campaign",
     ]);
   });
 
-  it("maps video fields identically including null transcript coalescing", async () => {
-    const [legacy, targets] = await Promise.all([
-      listCampaignInspirationSourcesLegacy(CAMPAIGN_ID),
-      listCampaignInspirationSourcesFromTargets(CAMPAIGN_ID),
-    ]);
-
-    const manualLegacy = legacy.find((r) => r.publicCreatorId === "pc-manual")!;
-    const manualTargets = targets.find((r) => r.publicCreatorId === "pc-manual")!;
-
-    expect(manualLegacy.videos).toEqual(manualTargets.videos);
-    expect(manualLegacy.videos[1]?.transcript).toBeNull();
-    expect(manualLegacy.videos[0]?.transcript).toBe("spoken words");
+  it("maps video fields including null transcript coalescing", async () => {
+    const rows = await listCampaignInspirationSourcesFromTargets(CAMPAIGN_ID);
+    const manual = rows.find((r) => r.publicCreatorId === "pc-manual")!;
+    expect(manual.videos[1]?.transcript).toBeNull();
+    expect(manual.videos[0]?.transcript).toBe("spoken words");
   });
 
-  it("queries the expected prisma models for each path", async () => {
-    await listCampaignInspirationSourcesLegacy(CAMPAIGN_ID);
+  it("queries campaignRefreshLink with PUBLIC_CREATOR filter", async () => {
     await listCampaignInspirationSourcesFromTargets(CAMPAIGN_ID);
-
-    expect(findManyLegacy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { campaignId: CAMPAIGN_ID, publicCreatorId: { not: null } },
-      }),
-    );
     expect(findManyLinks).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
@@ -172,20 +124,13 @@ describe("inspiration read parity — legacy vs targets", () => {
     );
   });
 
-  it("both paths return empty arrays when nothing is linked", async () => {
-    findManyLegacy.mockResolvedValue([]);
+  it("returns empty array when nothing is linked", async () => {
     findManyLinks.mockResolvedValue([]);
-
-    const [legacy, targets] = await Promise.all([
-      listCampaignInspirationSourcesLegacy(CAMPAIGN_ID),
-      listCampaignInspirationSourcesFromTargets(CAMPAIGN_ID),
-    ]);
-
-    expect(legacy).toEqual([]);
-    expect(targets).toEqual([]);
+    const rows = await listCampaignInspirationSources(CAMPAIGN_ID);
+    expect(rows).toEqual([]);
   });
 
-  it("targets path skips links whose target has no publicCreator", async () => {
+  it("skips links whose target has no publicCreator", async () => {
     findManyLinks.mockResolvedValue([
       {
         id: "link-orphan",
@@ -193,19 +138,24 @@ describe("inspiration read parity — legacy vs targets", () => {
         createdAt: new Date(),
         target: { kind: "PUBLIC_CREATOR", publicCreator: null },
       },
-      {
-        id: "link-manual",
-        origin: "MANUAL",
-        createdAt: new Date(),
-        target: {
-          kind: "PUBLIC_CREATOR",
-          publicCreator: publicCreatorManual,
-        },
-      },
+      linkRows[0],
     ]);
+    const rows = await listCampaignInspirationSourcesFromTargets(CAMPAIGN_ID);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.publicCreatorId).toBe("pc-manual");
+  });
+});
 
-    const targets = await listCampaignInspirationSourcesFromTargets(CAMPAIGN_ID);
-    expect(targets).toHaveLength(1);
-    expect(targets[0]?.publicCreatorId).toBe("pc-manual");
+describe("getCampaignInspirationSourceByLinkId", () => {
+  const findFirst = vi.fn();
+  beforeEach(() => {
+    findFirst.mockReset();
+    (global as any).__findFirst = findFirst;
+  });
+
+  it("is exported and typed as CampaignInspirationSourceDto | null", () => {
+    const sample: CampaignInspirationSourceDto | null = null;
+    expect(sample).toBeNull();
+    expect(typeof getCampaignInspirationSourceByLinkId).toBe("function");
   });
 });

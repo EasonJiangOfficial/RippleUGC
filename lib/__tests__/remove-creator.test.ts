@@ -37,7 +37,7 @@ const mockPrisma = vi.hoisted(() => {
     publicCreator: {
       findMany: vi.fn(),
     },
-    inspirationSource: {
+    campaignRefreshLink: {
       deleteMany: vi.fn(),
     },
     // Present so a test can assert they are NEVER called (data preserved).
@@ -79,7 +79,7 @@ describe("removeCreatorFromOrg", () => {
     ]);
     mockPrisma.creatorPayoutInfo.deleteMany.mockResolvedValue({ count: 1 });
     mockPrisma.publicCreator.findMany.mockResolvedValue([{ id: "pc-1" }]);
-    mockPrisma.inspirationSource.deleteMany.mockResolvedValue({ count: 3 });
+    mockPrisma.campaignRefreshLink.deleteMany.mockResolvedValue({ count: 3 });
   });
 
   it("deletes the membership row via deleteMany keyed on (orgId, creatorId)", async () => {
@@ -132,24 +132,24 @@ describe("removeCreatorFromOrg", () => {
     const result = await removeCreatorFromOrg(ORG, CREATOR);
 
     // Two delete directions: this-creator-from-others + others-from-this-creator.
-    expect(mockPrisma.inspirationSource.deleteMany).toHaveBeenCalledTimes(2);
+    expect(mockPrisma.campaignRefreshLink.deleteMany).toHaveBeenCalledTimes(2);
     expect(result.removedInspirationSources).toBe(6); // 3 + 3 from the mock
 
     // (a) this creator removed from OTHER brand creators' campaigns
-    const calls = mockPrisma.inspirationSource.deleteMany.mock.calls.map(
+    const calls = mockPrisma.campaignRefreshLink.deleteMany.mock.calls.map(
       (c) => c[0],
     );
     expect(calls).toContainEqual({
       where: {
         campaignId: { in: ["camp-other"] },
-        publicCreatorId: { in: ["pc-1"] },
+        target: { publicCreatorId: { in: ["pc-1"] } },
       },
     });
     // (b) other creators removed from THIS creator's brand campaigns
     expect(calls).toContainEqual({
       where: {
         campaignId: { in: ["camp-this"] },
-        publicCreatorId: { in: ["pc-1"] },
+        target: { publicCreatorId: { in: ["pc-1"] } },
       },
     });
   });
@@ -183,7 +183,7 @@ describe("removeCreatorFromOrg", () => {
     expect(mockPrisma.connectedAccount.updateMany).not.toHaveBeenCalled();
     expect(mockPrisma.campaign.updateMany).not.toHaveBeenCalled();
     expect(mockPrisma.creatorPayoutInfo.deleteMany).not.toHaveBeenCalled();
-    expect(mockPrisma.inspirationSource.deleteMany).not.toHaveBeenCalled();
+    expect(mockPrisma.campaignRefreshLink.deleteMany).not.toHaveBeenCalled();
   });
 
   it("concurrent/double remove is safe: count===0 → removed:false, no throw (no 500)", async () => {

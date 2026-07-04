@@ -184,6 +184,13 @@ vi.mock("@/lib/prisma", () => {
           ...m,
           creator: store.users.get(m.creatorId) ?? null,
         }));
+
+vi.mock("@/lib/refresh/targets", () => ({
+  linkPublicCreatorToCampaign: vi.fn(async () => "link-1"),
+  deleteCampaignRefreshLinks: vi.fn(async () => 0),
+}));
+
+
       }),
       upsert: vi.fn(async ({ where, create }: any) => {
         const key = `${where.brandId_creatorId.brandId}:${where.brandId_creatorId.creatorId}`;

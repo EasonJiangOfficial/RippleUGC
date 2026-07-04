@@ -31,7 +31,7 @@ const mockPrisma = vi.hoisted(() => ({
   publicCreator: {
     updateMany: vi.fn(),
   },
-  inspirationSource: {
+  campaignRefreshLink: {
     findMany: vi.fn(),
   },
 }));
@@ -156,7 +156,7 @@ describe("deriveInspirationNichesForCreators", () => {
   it("returns an empty map and issues no queries for empty input", async () => {
     const map = await deriveInspirationNichesForCreators([]);
     expect(map.size).toBe(0);
-    expect(mockPrisma.inspirationSource.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.campaignRefreshLink.findMany).not.toHaveBeenCalled();
     expect(mockPrisma.campaign.findMany).not.toHaveBeenCalled();
   });
 
@@ -164,12 +164,12 @@ describe("deriveInspirationNichesForCreators", () => {
     // Returned newest-first (the query orders createdAt desc). pc-1's newest
     // campaign has NO niche; the next one does → that older niche must win
     // rather than yielding nothing.
-    mockPrisma.inspirationSource.findMany.mockResolvedValue([
-      { publicCreatorId: "pc-1", campaign: { nicheId: null, masterCampaignId: null } },
-      { publicCreatorId: "pc-1", campaign: { nicheId: "niche-old", masterCampaignId: null } },
+    mockPrisma.campaignRefreshLink.findMany.mockResolvedValue([
+      { target: { publicCreatorId: "pc-1" }, campaign: { nicheId: null, masterCampaignId: null } },
+      { target: { publicCreatorId: "pc-1" }, campaign: { nicheId: "niche-old", masterCampaignId: null } },
       // pc-2's newest campaign has a niche → it wins over the older one.
-      { publicCreatorId: "pc-2", campaign: { nicheId: "niche-new", masterCampaignId: null } },
-      { publicCreatorId: "pc-2", campaign: { nicheId: "niche-stale", masterCampaignId: null } },
+      { target: { publicCreatorId: "pc-2" }, campaign: { nicheId: "niche-new", masterCampaignId: null } },
+      { target: { publicCreatorId: "pc-2" }, campaign: { nicheId: "niche-stale", masterCampaignId: null } },
     ]);
 
     const map = await deriveInspirationNichesForCreators(["pc-1", "pc-2"]);
@@ -181,9 +181,9 @@ describe("deriveInspirationNichesForCreators", () => {
   });
 
   it("does NOT fabricate a niche for a creator whose campaigns all lack one", async () => {
-    mockPrisma.inspirationSource.findMany.mockResolvedValue([
-      { publicCreatorId: "pc-3", campaign: { nicheId: null, masterCampaignId: null } },
-      { publicCreatorId: "pc-3", campaign: { nicheId: null, masterCampaignId: null } },
+    mockPrisma.campaignRefreshLink.findMany.mockResolvedValue([
+      { target: { publicCreatorId: "pc-3" }, campaign: { nicheId: null, masterCampaignId: null } },
+      { target: { publicCreatorId: "pc-3" }, campaign: { nicheId: null, masterCampaignId: null } },
     ]);
 
     const map = await deriveInspirationNichesForCreators(["pc-3"]);
@@ -194,8 +194,8 @@ describe("deriveInspirationNichesForCreators", () => {
   });
 
   it("resolves the master niche (batched) when the source's campaign is a niche-less replica", async () => {
-    mockPrisma.inspirationSource.findMany.mockResolvedValue([
-      { publicCreatorId: "pc-4", campaign: { nicheId: null, masterCampaignId: "master-9" } },
+    mockPrisma.campaignRefreshLink.findMany.mockResolvedValue([
+      { target: { publicCreatorId: "pc-4" }, campaign: { nicheId: null, masterCampaignId: "master-9" } },
     ]);
     mockPrisma.campaign.findMany.mockResolvedValue([
       { id: "master-9", nicheId: "niche-master" },
@@ -212,16 +212,16 @@ describe("deriveInspirationNichesForCreators", () => {
   });
 
   it("only queries the creator ids it was given (dedup applied)", async () => {
-    mockPrisma.inspirationSource.findMany.mockResolvedValue([]);
+    mockPrisma.campaignRefreshLink.findMany.mockResolvedValue([]);
 
     await deriveInspirationNichesForCreators(["pc-1", "pc-1", ""]);
 
-    const whereArg = mockPrisma.inspirationSource.findMany.mock.calls[0][0].where;
-    expect(whereArg).toEqual({ publicCreatorId: { in: ["pc-1"] } });
+    const whereArg = mockPrisma.campaignRefreshLink.findMany.mock.calls[0][0].where;
+    expect(whereArg).toEqual({ target: { publicCreatorId: { in: ["pc-1"] } } });
   });
 
   it("returns an empty map (no throw) when the query fails", async () => {
-    mockPrisma.inspirationSource.findMany.mockRejectedValue(new Error("db down"));
+    mockPrisma.campaignRefreshLink.findMany.mockRejectedValue(new Error("db down"));
 
     const map = await deriveInspirationNichesForCreators(["pc-1"]);
 

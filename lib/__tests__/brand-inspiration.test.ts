@@ -1,9 +1,9 @@
 /**
  * Tests for the legacy `autoAddBrandCreatorsAsInspirationSources` wrapper.
- * Validates it still forwards to syncBrandInspirationForCreator and never
- * throws on error (fire-and-forget contract).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const linkPublicCreatorToCampaign = vi.hoisted(() => vi.fn());
 
 const mockPrisma = vi.hoisted(() => ({
   campaign: {
@@ -19,11 +19,6 @@ const mockPrisma = vi.hoisted(() => ({
   publicCreator: {
     upsert: vi.fn(),
   },
-  inspirationSource: {
-    upsert: vi.fn(),
-    findMany: vi.fn(),
-    deleteMany: vi.fn(),
-  },
   $transaction: vi.fn(),
 }));
 
@@ -31,17 +26,26 @@ vi.mock("@/lib/prisma", () => ({
   prisma: mockPrisma,
 }));
 
+vi.mock("@/lib/refresh/targets", () => ({
+  linkPublicCreatorToCampaign,
+  deleteCampaignRefreshLinks: vi.fn(),
+}));
+
+vi.mock("@/lib/campaign/niche-stamp", () => ({
+  stampInspirationCreatorNicheFromCampaign: vi.fn(async () => undefined),
+}));
+
 import { autoAddBrandCreatorsAsInspirationSources } from "@/lib/brand-inspiration";
 
 describe("autoAddBrandCreatorsAsInspirationSources (legacy wrapper)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    linkPublicCreatorToCampaign.mockResolvedValue("link-1");
     mockPrisma.publicCreator.upsert.mockResolvedValue({
       id: "pc-1",
       platform: "INSTAGRAM",
       username: "someone",
     });
-    mockPrisma.inspirationSource.upsert.mockResolvedValue({});
     mockPrisma.brandMembership.findMany.mockResolvedValue([]);
     mockPrisma.campaign.findMany.mockResolvedValue([]);
     mockPrisma.connectedAccount.findMany.mockResolvedValue([]);
@@ -83,6 +87,6 @@ describe("autoAddBrandCreatorsAsInspirationSources (legacy wrapper)", () => {
 
     await autoAddBrandCreatorsAsInspirationSources("camp-1", "creator-1");
 
-    expect(mockPrisma.inspirationSource.upsert).not.toHaveBeenCalled();
+    expect(linkPublicCreatorToCampaign).not.toHaveBeenCalled();
   });
 });

@@ -1,17 +1,13 @@
 /**
- * Refresh system Phase 2 — idempotent backfill from InspirationSource (+ optional
- * ConnectedAccount targets). Safe to re-run; uses dedupKey upserts throughout.
+ * Refresh system Phase 2 — idempotent backfill for optional ConnectedAccount targets.
+ * Legacy InspirationSource backfill removed in Phase 5 (#177).
  */
 import { prisma } from "@/lib/prisma";
-import type { InspirationOrigin } from "@prisma/client";
 import {
   assignTagToTarget,
   ensureConnectedAccountTarget,
-  ensurePublicCreatorTarget,
   ensureRefreshTag,
-  linkTargetToCampaign,
   DEFAULT_REFRESH_TAG_NAMES,
-  tagNameForOrigin,
 } from "@/lib/refresh/targets";
 
 export interface BackfillRefreshTargetsOptions {
@@ -40,47 +36,6 @@ export async function backfillRefreshTargets(
     tagAssignments: 0,
     connectedAccountsProcessed: 0,
   };
-
-  const sources = await prisma.inspirationSource.findMany({
-    where: { publicCreatorId: { not: null } },
-    select: {
-      id: true,
-      campaignId: true,
-      origin: true,
-      publicCreatorId: true,
-      publicCreator: { select: { platform: true, username: true } },
-      campaign: { select: { userId: true } },
-    },
-  });
-
-  for (const source of sources) {
-    result.inspirationSourcesProcessed++;
-    const pc = source.publicCreator;
-    if (!pc || !source.publicCreatorId) continue;
-
-    if (options.dryRun) {
-      result.targetsUpserted++;
-      result.campaignLinksUpserted++;
-      result.tagAssignments++;
-      continue;
-    }
-
-    const targetId = await ensurePublicCreatorTarget(
-      source.publicCreatorId,
-      pc.platform,
-      pc.username,
-    );
-    result.targetsUpserted++;
-
-    await linkTargetToCampaign(source.campaignId, targetId, source.origin);
-    result.campaignLinksUpserted++;
-
-    const tagName = tagNameForOrigin(source.origin);
-    const tagId = await ensureRefreshTag(source.campaign.userId, tagName);
-    result.tagsCreated++;
-    await assignTagToTarget(tagId, targetId);
-    result.tagAssignments++;
-  }
 
   if (options.includeConnectedAccounts) {
     const accounts = await prisma.connectedAccount.findMany({

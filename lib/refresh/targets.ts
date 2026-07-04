@@ -1,12 +1,11 @@
 /**
- * Refresh system Phase 1 — dual-write helpers.
+ * Refresh system — target + campaign link helpers (#177).
  *
- * Mirrors InspirationSource writes into CampaignRefreshLink + RefreshTarget
- * without changing read paths (InspirationSource remains authoritative until
- * Phase 3). All exports are best-effort — failures log and never block callers.
+ * CampaignRefreshLink + RefreshTarget are the authoritative inspiration
+ * membership model (Phase 5). Legacy InspirationSource is removed.
  */
 import { prisma } from "@/lib/prisma";
-import type { InspirationOrigin, Platform } from "@prisma/client";
+import type { InspirationOrigin, Platform, Prisma } from "@prisma/client";
 
 export function publicCreatorDedupKey(
   platform: Platform,
@@ -38,32 +37,46 @@ export async function linkTargetToCampaign(
   campaignId: string,
   targetId: string,
   origin: InspirationOrigin,
-): Promise<void> {
-  await prisma.campaignRefreshLink.upsert({
+): Promise<string> {
+  const link = await prisma.campaignRefreshLink.upsert({
     where: { campaignId_targetId: { campaignId, targetId } },
     create: { campaignId, targetId, origin },
     update: { origin },
+    select: { id: true },
   });
+  return link.id;
 }
 
-/** Dual-write an inspiration-source link into the refresh target tables. */
-export async function dualWriteInspirationSourceLink(input: {
+/** Link a public creator to a campaign via RefreshTarget tables. */
+export async function linkPublicCreatorToCampaign(input: {
   campaignId: string;
   publicCreatorId: string;
   platform: Platform;
   username: string;
   origin: InspirationOrigin;
-}): Promise<void> {
-  try {
-    const targetId = await ensurePublicCreatorTarget(
-      input.publicCreatorId,
-      input.platform,
-      input.username,
-    );
-    await linkTargetToCampaign(input.campaignId, targetId, input.origin);
-  } catch (err) {
-    console.error("[refresh/targets] dualWriteInspirationSourceLink failed:", err);
-  }
+}): Promise<string> {
+  const targetId = await ensurePublicCreatorTarget(
+    input.publicCreatorId,
+    input.platform,
+    input.username,
+  );
+  return linkTargetToCampaign(input.campaignId, targetId, input.origin);
+}
+
+/** @deprecated Use linkPublicCreatorToCampaign — kept for test imports during transition. */
+export const dualWriteInspirationSourceLink = linkPublicCreatorToCampaign;
+
+export async function findCampaignLinkByPublicCreator(
+  campaignId: string,
+  publicCreatorId: string,
+): Promise<{ id: string } | null> {
+  return prisma.campaignRefreshLink.findFirst({
+    where: {
+      campaignId,
+      target: { publicCreatorId },
+    },
+    select: { id: true },
+  });
 }
 
 /** Remove the campaign link for a public creator (target row retained). */
@@ -85,6 +98,14 @@ export async function unlinkPublicCreatorFromCampaign(
   }
 }
 
+export async function deleteCampaignRefreshLinks(
+  where: Prisma.CampaignRefreshLinkWhereInput,
+  tx?: Prisma.TransactionClient,
+): Promise<number> {
+  const client = tx ?? prisma;
+  const res = await client.campaignRefreshLink.deleteMany({ where });
+  return res.count;
+}
 
 export function connectedAccountDedupKey(connectedAccountId: string): string {
   return `ca:${connectedAccountId}`;
