@@ -125,3 +125,73 @@ export async function getEditorStudents(
     videos: rowsByStudent.get(s.id) ?? [],
   }));
 }
+
+export interface EditorStudentHead {
+  id: string;
+  name: string | null;
+  email: string;
+  image: string | null;
+}
+
+/**
+ * Resolve ONE assigned student's EDITING-phase videos. Returns null when
+ * `creatorId` is not in the editor's assignment scope (IDOR guard at the
+ * data layer — callers still re-check before querying).
+ */
+export async function getEditorStudentVideos(
+  creatorUserIds: string[],
+  creatorId: string,
+): Promise<{ student: EditorStudentHead; videos: EditorVideoRow[] } | null> {
+  if (!creatorUserIds.includes(creatorId)) return null;
+
+  const student = await prisma.user.findUnique({
+    where: { id: creatorId },
+    select: { id: true, name: true, email: true, image: true },
+  });
+  if (!student) return null;
+
+  const posts = await prisma.scheduledPost.findMany({
+    where: {
+      userId: creatorId,
+      creativePhase: "EDITING",
+    },
+    select: {
+      id: true,
+      description: true,
+      script: true,
+      editorState: true,
+      scheduledAt: true,
+      campaign: { select: { id: true, name: true } },
+      video: {
+        select: {
+          id: true,
+          filename: true,
+          durationSec: true,
+          storagePath: true,
+          thumbnailPath: true,
+        },
+      },
+    },
+    orderBy: { scheduledAt: "asc" },
+  });
+
+  const videos: EditorVideoRow[] = posts.map((p) => ({
+    id: p.id,
+    description: p.description,
+    script: p.script,
+    editorState: p.editorState as EditorVideoRow["editorState"],
+    scheduledAt: p.scheduledAt.toISOString(),
+    campaign: p.campaign,
+    video: p.video
+      ? {
+          id: p.video.id,
+          filename: p.video.filename,
+          durationSec: p.video.durationSec,
+          url: safePublicUrl(p.video.storagePath),
+          thumbnailUrl: safePublicUrl(p.video.thumbnailPath),
+        }
+      : null,
+  }));
+
+  return { student, videos };
+}

@@ -1,13 +1,5 @@
 /**
- * Tests for `getEditorStudents` — the editor read path.
- *
- * Pinned:
- *  - Only creative-phase EDITING rows are queried (the editor never sees
- *    FILMING / FEEDBACK / POSTED rows), and the read is scoped to the passed
- *    creatorUserIds.
- *  - editorState is surfaced on each row.
- *  - Empty assignment set short-circuits with no DB read.
- *  - MONEY-FREE: the projected row carries no earnings key.
+ * Tests for editor video read paths.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -16,18 +8,24 @@ vi.mock("@/lib/storage", () => ({
 }));
 
 const mockPrisma = vi.hoisted(() => ({
-  user: { findMany: vi.fn() },
+  user: { findMany: vi.fn(), findUnique: vi.fn() },
   scheduledPost: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
-import { getEditorStudents } from "@/lib/editor/videos";
+import { getEditorStudents, getEditorStudentVideos } from "@/lib/editor/videos";
 
 beforeEach(() => {
   vi.clearAllMocks();
   mockPrisma.user.findMany.mockResolvedValue([
     { id: "creator-a", name: "Ann", email: "ann@x.com", image: null },
   ]);
+  mockPrisma.user.findUnique.mockResolvedValue({
+    id: "creator-a",
+    name: "Ann",
+    email: "ann@x.com",
+    image: null,
+  });
   mockPrisma.scheduledPost.findMany.mockResolvedValue([
     {
       id: "post-1",
@@ -65,5 +63,20 @@ describe("getEditorStudents", () => {
     const students = await getEditorStudents(["creator-a"]);
     const keys = Object.keys(students[0].videos[0]).join(" ").toLowerCase();
     expect(keys).not.toMatch(/pay|earn|payout|amount|money|price|revenue/);
+  });
+});
+
+describe("getEditorStudentVideos", () => {
+  it("returns null when creatorId is outside assignment scope", async () => {
+    const out = await getEditorStudentVideos(["creator-b"], "creator-a");
+    expect(out).toBeNull();
+    expect(mockPrisma.user.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("queries ONLY EDITING rows for the one creator", async () => {
+    await getEditorStudentVideos(["creator-a"], "creator-a");
+    const where = mockPrisma.scheduledPost.findMany.mock.calls.at(-1)[0].where;
+    expect(where.userId).toBe("creator-a");
+    expect(where.creativePhase).toBe("EDITING");
   });
 });

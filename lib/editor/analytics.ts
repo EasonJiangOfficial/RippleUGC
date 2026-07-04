@@ -152,3 +152,64 @@ export async function getEditorProductivity(
 
   return computeEditorProductivity(rows, editors);
 }
+
+/** Self-scoped editor metrics for the /editor dashboard strip — MONEY-FREE. */
+export interface EditorSelfPerformance {
+  videosEdited: number;
+  avgEditMs: number | null;
+  inEditingNow: number;
+  assignedStudents: number;
+}
+
+/**
+ * Productivity metrics for the acting editor only, scoped to their assigned
+ * students. Used by GET /api/editor/performance.
+ */
+export async function getEditorSelfPerformance(
+  editorUserId: string,
+  creatorUserIds: string[],
+  opts: { since?: Date } = {},
+): Promise<EditorSelfPerformance> {
+  if (creatorUserIds.length === 0) {
+    return {
+      videosEdited: 0,
+      avgEditMs: null,
+      inEditingNow: 0,
+      assignedStudents: 0,
+    };
+  }
+
+  const [doneRows, inEditingNow] = await Promise.all([
+    prisma.scheduledPost.findMany({
+      where: {
+        editorState: "DONE",
+        editedByUserId: editorUserId,
+        userId: { in: creatorUserIds },
+        ...(opts.since ? { editDoneAt: { gte: opts.since } } : {}),
+      },
+      select: {
+        editedByUserId: true,
+        editorState: true,
+        editStartedAt: true,
+        editDoneAt: true,
+      },
+    }),
+    prisma.scheduledPost.count({
+      where: {
+        userId: { in: creatorUserIds },
+        creativePhase: "EDITING",
+      },
+    }),
+  ]);
+
+  const [self] = computeEditorProductivity(doneRows, [
+    { userId: editorUserId, name: null, email: "", image: null },
+  ]);
+
+  return {
+    videosEdited: self?.videosEdited ?? 0,
+    avgEditMs: self?.avgEditMs ?? null,
+    inEditingNow,
+    assignedStudents: creatorUserIds.length,
+  };
+}
