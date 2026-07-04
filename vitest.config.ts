@@ -19,6 +19,12 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'node',
+    // Prevent hung suites from blocking CI/local runs indefinitely.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
+    // Isolate heavy-import test files so one bad import can't stall the pool.
+    pool: 'forks',
+    fileParallelism: true,
     include: [
       '**/__tests__/**/*.test.ts',
       '**/__tests__/**/*.test.tsx',
