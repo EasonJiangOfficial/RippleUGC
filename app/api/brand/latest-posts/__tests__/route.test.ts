@@ -35,6 +35,11 @@ const mockPrisma = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 vi.mock("@/lib/inspiration/thumbnail-proxy", () => ({
+  selfHealingThumbUrl: (
+    id: string,
+    type: string,
+    url: string | null | undefined,
+  ) => (url ? `heal:${type}:${id}` : null),
   proxiedThumbUrl: (url: string | null | undefined) =>
     url ? `proxied:${url}` : null,
 }));
@@ -257,7 +262,7 @@ describe("GET /api/brand/latest-posts · serialization", () => {
       platform: "INSTAGRAM",
       username: "alice_ig",
       caption: "p1",
-      thumbnailUrl: "proxied:https://cdn/p1.jpg",
+      thumbnailUrl: "heal:PLATFORM_POST:row-p1",
       views: 0,
       likes: 0,
       postedAt: "2026-06-01T00:00:00.000Z",

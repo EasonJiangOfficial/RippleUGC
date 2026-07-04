@@ -54,6 +54,11 @@ vi.mock("@/lib/storage", () => ({
 // proxiedThumbUrl: identity-ish marker wrapper so a full https avatar provably
 // passes through the proxy. Null → null.
 vi.mock("@/lib/inspiration/thumbnail-proxy", () => ({
+  selfHealingThumbUrl: (
+    id: string,
+    type: string,
+    url: string | null | undefined,
+  ) => (url ? `heal:${type}:${id}` : null),
   proxiedThumbUrl: (url: string | null | undefined) =>
     url ? `proxied::${url}` : null,
 }));

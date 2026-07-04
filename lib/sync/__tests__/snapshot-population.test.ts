@@ -43,6 +43,9 @@ vi.mock("@/lib/prisma", () => ({
     creatorPaymentOverride: {
       findFirst: (...args: unknown[]) => mockOverrideFindFirst(...args),
     },
+    campaign: {
+      count: vi.fn().mockResolvedValue(1),
+    },
   },
 }));
 

@@ -30,6 +30,12 @@ vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("@/lib/team/provision", () => ({
   inviteTeamMember: mocks.inviteTeamMember,
 }));
+
+const requireTeamInviteManagerMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/team/invite-link-http", () => ({
+  requireTeamInviteManager: (...a: unknown[]) => requireTeamInviteManagerMock(...a),
+}));
+
 vi.mock("@/lib/team/manage", () => ({ listTeam: mocks.listTeam }));
 
 import { GET, POST } from "@/app/api/brand/team/route";
@@ -89,6 +95,7 @@ function addedResult(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  requireTeamInviteManagerMock.mockResolvedValue(null);
   authedOwner();
   mocks.prisma.user.findUnique.mockResolvedValue({
     brandName: "Acme",
@@ -115,11 +122,11 @@ describe("POST /api/brand/team — auth", () => {
     expect(mocks.inviteTeamMember).not.toHaveBeenCalled();
   });
 
-  it("403s a MANAGER team member (owner-only)", async () => {
+  it("allows a MANAGER team member to invite (owner-or-manager gate)", async () => {
     authedManager();
-    const res = await POST(postReq({ email: "x@y.com" }));
-    expect(res.status).toBe(403);
-    expect(mocks.inviteTeamMember).not.toHaveBeenCalled();
+    const res = await POST(postReq({ email: "coach@example.com" }));
+    expect(res.status).toBe(200);
+    expect(mocks.inviteTeamMember).toHaveBeenCalled();
   });
 
   it("admits a membership-row OWNER", async () => {

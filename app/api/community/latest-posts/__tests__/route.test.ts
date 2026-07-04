@@ -30,6 +30,11 @@ const mockPrisma = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 vi.mock("@/lib/inspiration/thumbnail-proxy", () => ({
+  selfHealingThumbUrl: (
+    id: string,
+    type: string,
+    url: string | null | undefined,
+  ) => (url ? `heal:${type}:${id}` : null),
   proxiedThumbUrl: (url: string | null | undefined) =>
     url ? `proxied:${url}` : null,
 }));
@@ -50,6 +55,7 @@ const leaderOk = {
 
 function makeRow(id: string, views = 10) {
   return {
+    id: `row-${id}`,
     platformPostId: id,
     platform: "INSTAGRAM",
     mediaUrl: `https://cdn/${id}.jpg`,
@@ -157,7 +163,7 @@ describe("GET /api/community/latest-posts · payload (money-free)", () => {
       platformPostId: "p1",
       platform: "INSTAGRAM",
       username: "alex",
-      thumbnailUrl: "proxied:https://cdn/p1.jpg",
+      thumbnailUrl: "heal:PLATFORM_POST:row-p1",
       views: 100,
       likes: 2,
     });

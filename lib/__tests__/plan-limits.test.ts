@@ -87,7 +87,7 @@ describe("canCreatePost", () => {
       plan: "MAX",
       trialEndsAt: null,
     });
-    prismaMock.scheduledPost.count.mockResolvedValue(30);
+    prismaMock.scheduledPost.count.mockResolvedValue(40);
 
     const result = await canCreatePost("u1");
     expect(result.allowed).toBe(false);

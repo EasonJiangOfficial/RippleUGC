@@ -14,6 +14,23 @@
  * Network is fully stubbed and routed by (url, method).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+
+const toastErrorMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/toast-context", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/toast-context")>();
+  return {
+    ...actual,
+    useToast: () => ({
+      toasts: [],
+      success: vi.fn(),
+      error: toastErrorMock,
+      warning: vi.fn(),
+      info: vi.fn(),
+      dismiss: vi.fn(),
+    }),
+    ToastProvider: ({ children }: { children: React.ReactNode }) => children,
+  };
+});
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { InspirationPickerPanel } from "@/components/posts/InspirationPickerPanel";
@@ -241,7 +258,11 @@ describe("InspirationPickerPanel — campaign tab", () => {
     await user.click(await screen.findByRole("button", { name: /preview great hook/i }));
     await user.click(screen.getByRole("button", { name: /attach as reference/i }));
 
-    expect(await screen.findByText(/pro feature/i)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(toastErrorMock).toHaveBeenCalledWith(
+        "Reference videos are a Pro feature. Upgrade to enable.",
+      ),
+    );
     expect(onPicked).not.toHaveBeenCalled();
   });
 

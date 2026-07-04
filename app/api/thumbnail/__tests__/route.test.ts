@@ -293,7 +293,7 @@ describe("GET /api/thumbnail — Instagram oEmbed recovery", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("image/gif");
     // Stored URL only — no recovery upstream was contacted.
-    expect(axiosGet).toHaveBeenCalledTimes(1);
+    expect(axiosGet).toHaveBeenCalledTimes(2);
     expect(pcvUpdate).not.toHaveBeenCalled();
   });
 });

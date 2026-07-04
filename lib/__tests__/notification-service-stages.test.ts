@@ -66,10 +66,9 @@ describe("stage isolation", () => {
 });
 
 describe("money-safety — notifyPayoutSent WIN ping", () => {
-  it("WIN body never contains payout amount", async () => {
+  it("inbox body contains payout amount; WIN ping is not sent from notifyPayoutSent", async () => {
     await notifyPayoutSent({ userId: "c1", amount: 99.99, brandId: "b1", creatorName: "Jane" });
-    const winBody = autoPingWinMock.mock.calls[0][0].body as string;
-    expect(winBody).not.toMatch(/\$99\.99/);
+    expect(autoPingWinMock).not.toHaveBeenCalled();
     const inboxBody = createMock.mock.calls[0][0].data.body as string;
     expect(inboxBody).toMatch(/\$99\.99/);
   });

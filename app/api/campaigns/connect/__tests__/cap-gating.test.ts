@@ -30,6 +30,8 @@ vi.mock("@/lib/plan", () => ({
 
 vi.mock("@/lib/brand-inspiration", () => ({
   autoAddBrandCreatorsAsInspirationSources: vi.fn(async () => undefined),
+  syncGroupInspirationForCreator: vi.fn(async () => undefined),
+  syncBrandInspirationForCreator: vi.fn(async () => undefined),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -55,6 +57,14 @@ function connectReq(inviteCode = "ACME1234"): NextRequest {
     method: "POST",
     body: JSON.stringify({ inviteCode }),
     headers: { "content-type": "application/json" },
+  });
+}
+
+
+function mockJoinFindFirst(existing: Record<string, unknown> | null = null) {
+  campaignFindFirstMock.mockImplementation((args: { where?: Record<string, unknown> }) => {
+    if (args?.where?.id) return Promise.resolve(brandCampaign());
+    return Promise.resolve(existing);
   });
 }
 
@@ -84,7 +94,7 @@ beforeEach(() => {
 describe("POST /api/campaigns/connect — plan-cap gating on new campaign", () => {
   it("rejects with 403 when the creator is over their active-campaign cap", async () => {
     // No active same-name campaign → would create a new one. Creator is at cap.
-    campaignFindFirstMock.mockResolvedValue(null);
+    mockJoinFindFirst(null);
     canCreateCampaignMock.mockResolvedValue({
       allowed: false,
       reason: "Campaign limit reached (1 max). Delete a campaign to create a new one.",
@@ -102,7 +112,7 @@ describe("POST /api/campaigns/connect — plan-cap gating on new campaign", () =
   });
 
   it("creates + joins when under the cap (gate passes)", async () => {
-    campaignFindFirstMock.mockResolvedValue(null);
+    mockJoinFindFirst(null);
     canCreateCampaignMock.mockResolvedValue({ allowed: true });
     campaignCreateMock.mockResolvedValue({
       id: "new-camp-1",
@@ -121,7 +131,7 @@ describe("POST /api/campaigns/connect — plan-cap gating on new campaign", () =
 
   it("does NOT cap-check when re-linking an existing active same-name campaign", async () => {
     // Re-link adds no new active row → no cap check.
-    campaignFindFirstMock.mockResolvedValue({ id: "existing-1", brandId: null });
+    mockJoinFindFirst({ id: "existing-1", brandId: null, masterCampaignId: null });
     campaignUpdateMock.mockResolvedValue({
       id: "existing-1",
       name: "Acme UGC Program",

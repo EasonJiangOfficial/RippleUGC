@@ -34,6 +34,10 @@ describe("publishToInstagram — Reels publishing", () => {
     vi.useFakeTimers();
   });
 
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("calls graph.instagram.com (NOT graph.facebook.com)", async () => {
     mockAxiosPost
       .mockResolvedValueOnce({ data: { id: "container-123" } })
@@ -139,8 +143,9 @@ describe("publishToInstagram — Reels publishing", () => {
       "https://example.com/video.mp4",
       "caption",
     );
+    const assertion = expect(promise).rejects.toThrow(/ERROR/);
     await vi.advanceTimersByTimeAsync(5_000);
-    await expect(promise).rejects.toThrow(/ERROR/);
+    await assertion;
   });
 
   it("throws when container status is EXPIRED", async () => {
@@ -155,8 +160,9 @@ describe("publishToInstagram — Reels publishing", () => {
       "https://example.com/video.mp4",
       "caption",
     );
+    const assertion = expect(promise).rejects.toThrow(/EXPIRED/);
     await vi.advanceTimersByTimeAsync(5_000);
-    await expect(promise).rejects.toThrow(/EXPIRED/);
+    await assertion;
   });
 
   it("publishes via POST /{ig-user-id}/media_publish with creation_id", async () => {

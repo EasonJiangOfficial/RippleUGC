@@ -329,7 +329,7 @@ async function deactivatePro(customerId: string, subscriptionId: string) {
 
 /** The first price id on a subscription (single-price subs, as we create them). */
 function subscriptionPriceId(subscription: Stripe.Subscription): string | null {
-  return subscription.items.data[0]?.price.id ?? null;
+  return subscription.items?.data[0]?.price.id ?? null;
 }
 
 /**

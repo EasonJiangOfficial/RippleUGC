@@ -28,6 +28,7 @@ const mockConstructEvent = vi.fn();
 const mockSubRetrieve = vi.fn();
 const mockPlanForPriceId = vi.fn();
 vi.mock("@/lib/stripe", () => ({
+  isWarmupPriceId: () => false,
   planForPriceId: (...a: unknown[]) => mockPlanForPriceId(...a),
   stripe: {
     webhooks: { constructEvent: (...a: unknown[]) => mockConstructEvent(...a) },

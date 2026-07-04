@@ -31,6 +31,13 @@ vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 vi.mock("@/lib/resolve-image", () => ({
   resolveDisplayImage: (v: string | null) => Promise.resolve(v),
 }));
+vi.mock("@/lib/inspiration/thumbnail-proxy", () => ({
+  selfHealingThumbUrl: (
+    id: string,
+    _type: string,
+    url: string | null | undefined,
+  ) => (url ? `heal:${id}` : null),
+}));
 
 import {
   aggregateMemberLeaderboard,
@@ -340,7 +347,7 @@ describe("aggregateMemberLeaderboard — metric correctness", () => {
     expect(vids.map((v) => v.id)).toEqual(["new", "old"]); // newest first
     const oldVid = vids.find((v) => v.id === "old")!;
     expect(oldVid.engagementRate).toBeCloseTo(0.1, 6); // (50+50)/1000
-    expect(oldVid.thumbnailUrl).toBe("https://t/old.jpg");
+    expect(oldVid.thumbnailUrl).toBe("heal:old");
     const newVid = vids.find((v) => v.id === "new")!;
     expect(newVid.engagementRate).toBe(0); // 0 interactions
   });
