@@ -73,6 +73,7 @@ export interface AlertRouteConfig {
 /** Human-facing label per routable type (UI matrix rows). */
 export const ALERT_TYPE_LABEL: Record<RoutableAlertType, string> = {
   "view-milestone": "View milestone hit",
+  "viral-velocity": "Viral post (fast traction)",
   "roadmap-due": "Roadmap step due",
   "roadmap-overdue": "Roadmap step overdue",
   "todo-due": "To-do due",
