@@ -2932,12 +2932,29 @@ cron.schedule("0 * * * *", () => {
 
       if (!settings.inspirationAutoRefresh) return;
 
-      // Gate on UTC hour for parity with the auto-refresh-views cron
-      // (getUTCHours, ~line 2633). Both crons interpret the same admin-set
-      // refresh hour; using local time here would fire at a different
-      // wall-clock hour on a non-UTC worker for the identical setting.
-      const currentHour = new Date().getUTCHours();
-      if (currentHour !== settings.inspirationRefreshHour) return;
+      // Same-day catch-up parity as auto-refresh-views (lib/auto-refresh-schedule.ts).
+      let inspirationLastRunAt: Date | null = null;
+      try {
+        const lastHb = await readHeartbeat("inspiration-scraper");
+        inspirationLastRunAt = lastHb ? new Date(lastHb.lastRunAt) : null;
+      } catch (e) {
+        console.warn(
+          "[cron] Could not read inspiration-scraper heartbeat — assuming not run today:",
+          e,
+        );
+      }
+      const inspirationDecision = shouldRunAutoRefresh({
+        enabled: true,
+        targetHour: settings.inspirationRefreshHour,
+        now: new Date(),
+        lastRunAt: inspirationLastRunAt,
+      });
+      if (!inspirationDecision.run) return;
+      if (inspirationDecision.reason === "catchup") {
+        console.log(
+          `[cron] Inspiration refresh catch-up — the ${settings.inspirationRefreshHour}:00 UTC tick was missed today; running now.`,
+        );
+      }
 
       console.log("[cron] Queuing daily public creator inspiration refresh...");
 
