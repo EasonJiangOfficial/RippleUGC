@@ -186,6 +186,7 @@ model User {
   matchExclusions   MatchExclusion[]
   debugRequests     DebugRequest[]
   driveWatchFolders DriveWatchFolder[]
+  refreshTags       RefreshTag[]
   feedbacks         Feedback[]
   trendAskQueries   TrendAskQuery[]
 
@@ -489,6 +490,7 @@ model Campaign {
   scheduledPosts        ScheduledPost[]
   payments              Payment[]
   inspirationSources    InspirationSource[]
+  campaignRefreshLinks  CampaignRefreshLink[]
   driveWatchFolder      DriveWatchFolder?
   payCycles             PayCycle[]
   documents             CampaignDocument[]
@@ -589,6 +591,7 @@ model ConnectedAccount {
   platformPosts      PlatformPost[]
   engagementSessions EngagementSession[]
   warmupTasks        WarmupTask[]
+  refreshTargets     RefreshTarget[]
 
   @@unique([userId, platform, platformUserId])
   @@index([userId, disconnectedAt])
@@ -1118,6 +1121,7 @@ model PublicCreator {
 
   videos             PublicCreatorVideo[]
   inspirationSources InspirationSource[]
+  refreshTargets     RefreshTarget[]
   popularNiche       Niche?               @relation("PopularCreatorNiche", fields: [popularNicheId], references: [id], onDelete: SetNull)
 
   @@unique([platform, username])
@@ -1237,6 +1241,84 @@ model InspirationVideo {
 
   @@unique([sourceId, platformVideoId])
 }
+
+// ─── Refresh system (#177 Phase 0 — additive; InspirationSource unchanged) ────
+
+/// Kind of entity a RefreshTarget points at. Exactly one FK column is set per row.
+enum RefreshTargetKind {
+  PUBLIC_CREATOR
+  CONNECTED_ACCOUNT
+}
+
+/// Source-agnostic, globally deduped refresh entity. Scheduling and tag grouping
+/// operate on targets; video rows stay on PublicCreatorVideo / PlatformPost.
+model RefreshTarget {
+  id                 String            @id @default(cuid())
+  kind               RefreshTargetKind
+  /// Canonical dedup key — e.g. "pc:INSTAGRAM:username" or "ca:{connectedAccountId}".
+  dedupKey           String            @unique
+  publicCreatorId    String?
+  connectedAccountId String?
+  lastRefreshedAt    DateTime?
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  publicCreator    PublicCreator?    @relation(fields: [publicCreatorId], references: [id], onDelete: Cascade)
+  connectedAccount ConnectedAccount? @relation(fields: [connectedAccountId], references: [id], onDelete: Cascade)
+  tags             RefreshTagOnTarget[]
+  campaignLinks    CampaignRefreshLink[]
+
+  @@index([kind, lastRefreshedAt])
+  @@index([publicCreatorId])
+  @@index([connectedAccountId])
+}
+
+/// User-owned label for grouping refresh targets (many-to-many).
+model RefreshTag {
+  id        String   @id @default(cuid())
+  userId    String
+  name      String
+  color     String?
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user    User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  targets RefreshTagOnTarget[]
+
+  @@unique([userId, name])
+  @@index([userId, sortOrder])
+}
+
+/// Join table: RefreshTag ↔ RefreshTarget (M2M).
+model RefreshTagOnTarget {
+  tagId     String
+  targetId  String
+  createdAt DateTime @default(now())
+
+  tag    RefreshTag    @relation(fields: [tagId], references: [id], onDelete: Cascade)
+  target RefreshTarget @relation(fields: [targetId], references: [id], onDelete: Cascade)
+
+  @@id([tagId, targetId])
+  @@index([targetId])
+}
+
+/// Campaign membership for a refresh target. Parallel to InspirationSource during
+/// migration; will replace it after dual-write + backfill (see docs/plans/refresh-system-redesign.md).
+model CampaignRefreshLink {
+  id         String            @id @default(cuid())
+  campaignId String
+  targetId   String
+  origin     InspirationOrigin @default(CAMPAIGN)
+  createdAt  DateTime          @default(now())
+
+  campaign Campaign      @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  target   RefreshTarget @relation(fields: [targetId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, targetId])
+  @@index([targetId])
+}
+
 
 // ─── Inspiration Creators page (Niches, Popular Creators, Trending Formats) ──
 
