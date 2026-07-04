@@ -12,8 +12,12 @@
  *   - Creator disconnects a social account → removeCreatorFromBrandInspiration (scoped)
  *   - Creator leaves brand → removeCreatorFromBrandInspiration + clearBrandInspirationForCreator
  *   - Reconciliation cron (daily) → reconcileAllBrandInspirations
+ *   - Creator joins / groups under a master (no brand) → syncGroupInspirationForCreator
+ *   - Creator connects account in a master group → syncAllGroupInspirationsForCreator
+ *   - Group reconciliation cron (daily) → reconcileAllGroupInspirations
  */
 import { prisma } from "@/lib/prisma";
+import { stampInspirationCreatorNicheFromCampaign } from "@/lib/campaign/niche-stamp";
 import type { Platform } from "@prisma/client";
 
 type AccountKey = { platform: Platform; username: string };
@@ -513,6 +517,9 @@ async function upsertInspirationSource(
     .catch(() => {
       // Ignore unique constraint violations
     });
+  // Fill-if-null niche stamp so the admin inspiration panel shows the
+  // campaign-derived niche without a manual "Assign to campaign" click.
+  await stampInspirationCreatorNicheFromCampaign(campaignId, publicCreatorId);
 }
 
 /**
@@ -573,6 +580,108 @@ export async function syncGroupInspirationForCreator(
   } catch (err) {
     console.error("[brand-inspiration] syncGroupInspirationForCreator failed:", err);
   }
+}
+
+/**
+ * Re-run group inspiration sync for every master campaign this creator
+ * belongs to. Called when a creator connects a new social account so peers
+ * in the same master group pick up the new handle immediately.
+ */
+export async function syncAllGroupInspirationsForCreator(
+  creatorId: string,
+): Promise<void> {
+  try {
+    const memberships = await prisma.campaign.findMany({
+      where: {
+        userId: creatorId,
+        masterCampaignId: { not: null },
+        archivedAt: null,
+      },
+      select: { masterCampaignId: true },
+      distinct: ["masterCampaignId"],
+    });
+    for (const { masterCampaignId } of memberships) {
+      if (!masterCampaignId) continue;
+      await syncGroupInspirationForCreator(masterCampaignId, creatorId);
+    }
+  } catch (err) {
+    console.error(
+      "[brand-inspiration] syncAllGroupInspirationsForCreator failed:",
+      err,
+    );
+  }
+}
+
+/**
+ * Daily reconciliation for standalone master campaign groups (brandId null).
+ * Walks every master with 2+ member campaigns and re-runs the bidirectional
+ * inspiration sync for each member. Catches drift from missed lifecycle
+ * events (pre-feature groups, OAuth paths that skipped group sync, etc.).
+ */
+
+/**
+ * Reconcile inspiration for a single master campaign group. Idempotent.
+ */
+export async function reconcileGroupInspiration(
+  masterCampaignId: string,
+): Promise<{ syncsRun: number }> {
+  let syncsRun = 0;
+  try {
+    const members = await prisma.campaign.findMany({
+      where: { masterCampaignId, archivedAt: null },
+      select: { userId: true },
+    });
+    const memberIds = [...new Set(members.map((m) => m.userId))];
+    for (const userId of memberIds) {
+      await syncGroupInspirationForCreator(masterCampaignId, userId);
+      syncsRun += 1;
+    }
+  } catch (err) {
+    console.error(
+      `[brand-inspiration] reconcileGroupInspiration failed for ${masterCampaignId}:`,
+      err,
+    );
+  }
+  return { syncsRun };
+}
+
+export async function reconcileAllGroupInspirations(): Promise<{
+  groupsScanned: number;
+  syncsRun: number;
+}> {
+  let groupsScanned = 0;
+  let syncsRun = 0;
+
+  const distinctMasters = await prisma.campaign.findMany({
+    where: { masterCampaignId: { not: null }, archivedAt: null },
+    select: { masterCampaignId: true },
+    distinct: ["masterCampaignId"],
+  });
+
+  for (const { masterCampaignId } of distinctMasters) {
+    if (!masterCampaignId) continue;
+    try {
+      const members = await prisma.campaign.findMany({
+        where: { masterCampaignId, archivedAt: null },
+        select: { userId: true },
+      });
+      const memberIds = [...new Set(members.map((m) => m.userId))];
+      if (memberIds.length < 2) continue;
+
+      groupsScanned += 1;
+      for (const userId of memberIds) {
+        await syncGroupInspirationForCreator(masterCampaignId, userId);
+        syncsRun += 1;
+      }
+    } catch (err) {
+      console.error(
+        `[brand-inspiration] group reconcile failed for master ${masterCampaignId}:`,
+        err,
+      );
+    }
+  }
+
+  return { groupsScanned, syncsRun };
 }
 
 // ─── Backwards compatibility ──────────────────────────────────────────────

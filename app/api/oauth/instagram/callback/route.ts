@@ -27,7 +27,10 @@ import { syncInstagramPosts } from "@/lib/sync/instagram-sync";
 import { syncProfileForAccount } from "@/lib/instagram/profile";
 import { matchQueue } from "@/lib/queue";
 import { migrateLinksAfterReconnect } from "@/lib/matching/migrate-links";
-import { syncBrandInspirationForCreator } from "@/lib/brand-inspiration";
+import {
+  syncAllGroupInspirationsForCreator,
+  syncBrandInspirationForCreator,
+} from "@/lib/brand-inspiration";
 import { dedupeConnectedAccounts } from "@/lib/connected-account/dedupe";
 import { withRouteAlerts } from "@/lib/alerts/wrappers";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
@@ -384,6 +387,7 @@ async function igCallbackHandler(req: NextRequest): Promise<NextResponse> {
             syncBrandInspirationForCreator(m.brandId, userId!),
           ),
         );
+        await syncAllGroupInspirationsForCreator(userId!);
       } catch (err: unknown) {
         console.error(
           "[ig-oauth/callback] Brand inspiration sync failed:",

@@ -135,7 +135,10 @@ import { trackPublishedPost } from "@/lib/sync/track-published-post";
 // providers — no direct import needed in the worker.
 import { runInstagramEngagement } from "@/lib/engagement/instagram-bot";
 import { runTikTokEngagement } from "@/lib/engagement/tiktok-bot";
-import { reconcileAllBrandInspirations } from "@/lib/brand-inspiration";
+import {
+  reconcileAllBrandInspirations,
+  reconcileAllGroupInspirations,
+} from "@/lib/brand-inspiration";
 import cron from "node-cron";
 // Redis distributed lock for node-cron jobs (architecture P0-2). Without this,
 // every worker replica runs the same cron tick concurrently. `withCronLock`
@@ -2082,11 +2085,14 @@ cron.schedule("0 4 * * *", () => {
     console.log("[cron] Reconciling brand inspiration sources...");
     const start = Date.now();
     try {
-      const result = await reconcileAllBrandInspirations();
+      const [brandResult, groupResult] = await Promise.all([
+        reconcileAllBrandInspirations(),
+        reconcileAllGroupInspirations(),
+      ]);
       await heartbeat(
         "inspiration-reconciler",
         "ok",
-        `Scanned ${result.brandsScanned} brands; +${result.sourcesAdded} -${result.sourcesRemoved}`,
+        `Scanned ${brandResult.brandsScanned} brands (+${brandResult.sourcesAdded}/-${brandResult.sourcesRemoved}); ${groupResult.groupsScanned} groups (${groupResult.syncsRun} syncs)`,
         Date.now() - start,
       );
     } catch (e) {
