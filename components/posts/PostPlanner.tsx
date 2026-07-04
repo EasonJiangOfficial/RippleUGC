@@ -35,8 +35,7 @@ interface Post {
   scheduledAt: string;
   createdAt: string;
   campaignId: string | null;
-  /** Planner-only content-creation stage. null falls back to status mapping.
-   *  FEEDBACK is a legacy value (brand approval removed) — coerced to EDITING. */
+  /** Planner-only content-creation stage. null falls back to status mapping. */
   creativePhase: "NOT_STARTED" | "FILMING" | "EDITING" | "FEEDBACK" | "POSTED" | null;
 }
 
