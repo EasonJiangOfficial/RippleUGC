@@ -484,6 +484,82 @@ export async function notifyCampaignRetired(params: {
   }
 }
 
+// ─── Editor / VA team-staff notifications (money-free) ─────────────────────
+// Editors and VAs are org-team staff — they must NEVER receive earnings/pay
+// information. These notifiers fire at post lifecycle transitions and link
+// into the staff workspaces (/editor, /va) only.
+
+function normalizeVideoLabel(label: string): string {
+  const trimmed = label.trim();
+  return trimmed.length > 0 ? trimmed : "a video";
+}
+
+export async function notifyEditorsVideoHandedOff(params: {
+  creatorUserId: string;
+  postId: string;
+  videoLabel: string;
+}): Promise<void> {
+  const assignments = await prisma.editorAssignment.findMany({
+    where: { creatorUserId: params.creatorUserId },
+    select: { editorUserId: true },
+  });
+  if (assignments.length === 0) return;
+
+  const creator = await prisma.user.findUnique({
+    where: { id: params.creatorUserId },
+    select: { name: true },
+  });
+  const creatorName = creator?.name?.trim() || "A creator";
+  const label = normalizeVideoLabel(params.videoLabel);
+  const title = "Video ready for editing";
+  const body = `${creatorName} handed off "${label}" for editing.`;
+  const linkUrl = "/editor";
+  const type = "EDITOR_VIDEO_HANDOFF";
+
+  for (const { editorUserId } of assignments) {
+    await createNotification({
+      userId: editorUserId,
+      type,
+      title,
+      body,
+      linkUrl,
+      dedupeKey: `editor-handoff:${params.postId}:${editorUserId}`,
+    });
+  }
+}
+
+export async function notifyVaVideoScheduled(params: {
+  creatorUserId: string;
+  postId: string;
+  videoLabel: string;
+}): Promise<void> {
+  const assignment = await prisma.vaAssignment.findUnique({
+    where: { creatorUserId: params.creatorUserId },
+    select: { vaUserId: true },
+  });
+  if (!assignment) return;
+
+  const creator = await prisma.user.findUnique({
+    where: { id: params.creatorUserId },
+    select: { name: true },
+  });
+  const creatorName = creator?.name?.trim() || "A creator";
+  const label = normalizeVideoLabel(params.videoLabel);
+  const title = "Video scheduled";
+  const body = `${creatorName} scheduled "${label}" — review warmup and posting prep.`;
+  const linkUrl = "/va";
+  const type = "VA_VIDEO_SCHEDULED";
+
+  await createNotification({
+    userId: assignment.vaUserId,
+    type,
+    title,
+    body,
+    linkUrl,
+    dedupeKey: `va-scheduled:${params.postId}`,
+  });
+}
+
 /**
  * Enqueue a notification email onto the OUTBOX (worker/email-outbox.ts drains
  * every 60s — fine for notification latency). Throws only on an enqueue (DB)
