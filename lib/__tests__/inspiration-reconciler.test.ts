@@ -14,7 +14,7 @@ interface AccountRow {
   username: string;
   disconnectedAt: Date | null;
 }
-interface InspirationRow {
+interface RefreshLinkRow {
   id: string;
   campaignId: string;
   publicCreatorId: string | null;
@@ -32,7 +32,7 @@ const store = vi.hoisted(() => ({
   memberships: [] as { brandId: string; creatorId: string }[],
   accounts: [] as AccountRow[],
   publicCreators: new Map<string, PublicCreatorRow>(),
-  inspirations: new Map<string, InspirationRow>(),
+  refreshLinks: new Map<string, RefreshLinkRow>(),
   seq: 0,
   brandFindManyThrowsForBrand: null as string | null,
 }));
@@ -118,41 +118,24 @@ vi.mock("@/lib/prisma", () => {
       },
       findMany: async () => [...store.publicCreators.values()],
     },
-    inspirationSource: {
-      upsert: async ({ where, create }: any) => {
-        const key = `${where.campaignId_publicCreatorId.campaignId}:${where.campaignId_publicCreatorId.publicCreatorId}`;
-        if (store.inspirations.has(key)) return store.inspirations.get(key);
-        const rec: InspirationRow = {
-          id: genId(),
-          campaignId: create.campaignId,
-          publicCreatorId: create.publicCreatorId,
-          platform: create.platform ?? null,
-          username: create.username ?? null,
-        };
-        store.inspirations.set(key, rec);
-        return rec;
-      },
+    campaignRefreshLink: {
       findMany: async ({ where }: any = {}) => {
-        let list = [...store.inspirations.values()];
+        let list = [...store.refreshLinks.values()];
         if (where?.campaignId?.in)
           list = list.filter((r) => where.campaignId.in.includes(r.campaignId));
-        return list.map((r) => ({ ...r }));
+        return list.map((r) => ({
+          id: r.id,
+          campaignId: r.campaignId,
+          target: { publicCreatorId: r.publicCreatorId },
+        }));
       },
       deleteMany: async ({ where }: any) => {
         const toDelete: string[] = [];
-        for (const [key, row] of store.inspirations.entries()) {
-          let match = true;
-          if (where.campaignId?.in && !where.campaignId.in.includes(row.campaignId))
-            match = false;
-          if (
-            where.publicCreatorId?.in &&
-            (!row.publicCreatorId || !where.publicCreatorId.in.includes(row.publicCreatorId))
-          )
-            match = false;
-          if (where.id?.in && !where.id.in.includes(row.id)) match = false;
-          if (match) toDelete.push(key);
+        for (const [key, row] of store.refreshLinks.entries()) {
+          if (where.id?.in && !where.id.in.includes(row.id)) continue;
+          toDelete.push(key);
         }
-        for (const k of toDelete) store.inspirations.delete(k);
+        for (const k of toDelete) store.refreshLinks.delete(k);
         return { count: toDelete.length };
       },
     },
@@ -165,6 +148,30 @@ vi.mock("@/lib/prisma", () => {
   return { prisma };
 });
 
+
+vi.mock("@/lib/refresh/targets", () => ({
+  linkPublicCreatorToCampaign: async (input: {
+    campaignId: string;
+    publicCreatorId: string;
+    platform: string;
+    username: string;
+    origin: string;
+  }) => {
+    const key = `${input.campaignId}:${input.publicCreatorId}`;
+    if (store.refreshLinks.has(key)) return store.refreshLinks.get(key)!.id;
+    const rec = {
+      id: `id-${++store.seq}`,
+      campaignId: input.campaignId,
+      publicCreatorId: input.publicCreatorId,
+      platform: input.platform,
+      username: input.username,
+    };
+    store.refreshLinks.set(key, rec);
+    return rec.id;
+  },
+  deleteCampaignRefreshLinks: vi.fn(),
+}));
+
 import { reconcileAllBrandInspirations } from "@/lib/brand-inspiration";
 
 function reset() {
@@ -172,7 +179,7 @@ function reset() {
   store.memberships.length = 0;
   store.accounts.length = 0;
   store.publicCreators.clear();
-  store.inspirations.clear();
+  store.refreshLinks.clear();
   store.seq = 0;
   store.brandFindManyThrowsForBrand = null;
 }

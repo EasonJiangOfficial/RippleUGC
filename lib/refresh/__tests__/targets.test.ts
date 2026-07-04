@@ -22,14 +22,14 @@ import {
   publicCreatorDedupKey,
   connectedAccountDedupKey,
   tagNameForOrigin,
-  dualWriteInspirationSourceLink,
+  linkPublicCreatorToCampaign,
   unlinkPublicCreatorFromCampaign,
 } from "@/lib/refresh/targets";
 
 beforeEach(() => {
   vi.clearAllMocks();
   upsertTarget.mockResolvedValue({ id: "target-1" });
-  upsertLink.mockResolvedValue({});
+  upsertLink.mockResolvedValue({ id: "link-1" });
   findTarget.mockResolvedValue({ id: "target-1" });
   deleteMany.mockResolvedValue({ count: 1 });
 });
@@ -42,9 +42,9 @@ describe("publicCreatorDedupKey", () => {
   });
 });
 
-describe("dualWriteInspirationSourceLink", () => {
+describe("linkPublicCreatorToCampaign", () => {
   it("upserts target and campaign link", async () => {
-    await dualWriteInspirationSourceLink({
+    const linkId = await linkPublicCreatorToCampaign({
       campaignId: "camp-1",
       publicCreatorId: "pc-1",
       platform: "TIKTOK",
@@ -52,6 +52,7 @@ describe("dualWriteInspirationSourceLink", () => {
       origin: "MANUAL",
     });
 
+    expect(linkId).toBe("link-1");
     expect(upsertTarget).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { dedupKey: "pc:TIKTOK:creator" },
@@ -63,19 +64,6 @@ describe("dualWriteInspirationSourceLink", () => {
         create: expect.objectContaining({ origin: "MANUAL" }),
       }),
     );
-  });
-
-  it("swallows errors without throwing", async () => {
-    upsertTarget.mockRejectedValueOnce(new Error("db down"));
-    await expect(
-      dualWriteInspirationSourceLink({
-        campaignId: "c",
-        publicCreatorId: "pc",
-        platform: "INSTAGRAM",
-        username: "x",
-        origin: "CAMPAIGN",
-      }),
-    ).resolves.toBeUndefined();
   });
 });
 
@@ -93,7 +81,6 @@ describe("unlinkPublicCreatorFromCampaign", () => {
     expect(deleteMany).not.toHaveBeenCalled();
   });
 });
-
 
 describe("connectedAccountDedupKey", () => {
   it("prefixes connected account id", () => {

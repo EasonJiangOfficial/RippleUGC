@@ -9,8 +9,14 @@ import { resolveActingUserId } from "@/lib/community";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { stampInspirationCreatorNicheFromCampaign } from "@/lib/campaign/niche-stamp";
-import { dualWriteInspirationSourceLink } from "@/lib/refresh/targets";
-import { listCampaignInspirationSources } from "@/lib/refresh/inspiration-read";
+import {
+  findCampaignLinkByPublicCreator,
+  linkPublicCreatorToCampaign,
+} from "@/lib/refresh/targets";
+import {
+  getCampaignInspirationSourceByLinkId,
+  listCampaignInspirationSources,
+} from "@/lib/refresh/inspiration-read";
 
 const addSourceSchema = z.object({
   username: z
@@ -98,14 +104,7 @@ export async function POST(req: NextRequest, { params }: Params) {
   });
 
   // Check for duplicate link in this campaign
-  const existing = await prisma.inspirationSource.findUnique({
-    where: {
-      campaignId_publicCreatorId: {
-        campaignId: id,
-        publicCreatorId: creator.id,
-      },
-    },
-  });
+  const existing = await findCampaignLinkByPublicCreator(id, creator.id);
   if (existing) {
     return NextResponse.json(
       { error: "This account is already being tracked in this campaign" },
@@ -140,21 +139,7 @@ export async function POST(req: NextRequest, { params }: Params) {
     console.log(`[Inspiration POST] Queued scrape for ${platform} @${username} on Railway worker`);
   }
 
-  const source = await prisma.inspirationSource.create({
-    data: {
-      campaignId: id,
-      publicCreatorId: creator.id,
-      origin: "MANUAL",
-    },
-    include: {
-      publicCreator: {
-        include: { videos: { orderBy: { postedAt: "desc" } } },
-      },
-    },
-  });
-
-  await stampInspirationCreatorNicheFromCampaign(id, creator.id);
-  await dualWriteInspirationSourceLink({
+  const linkId = await linkPublicCreatorToCampaign({
     campaignId: id,
     publicCreatorId: creator.id,
     platform,
@@ -162,29 +147,12 @@ export async function POST(req: NextRequest, { params }: Params) {
     origin: "MANUAL",
   });
 
+  await stampInspirationCreatorNicheFromCampaign(id, creator.id);
 
-  // Map to frontend shape
-  const mapped = {
-    id: source.id,
-    origin: source.origin,
-    platform: source.publicCreator!.platform,
-    username: source.publicCreator!.username,
-    lastScrapedAt: source.publicCreator!.lastScrapedAt,
-    scrapeError: source.publicCreator!.scrapeError,
-    publicCreatorId: source.publicCreator!.id,
-    videos: source.publicCreator!.videos.map((v) => ({
-      id: v.id,
-      platformVideoId: v.platformVideoId,
-      caption: v.caption,
-      thumbnailUrl: v.thumbnailUrl,
-      postUrl: v.postUrl,
-      viewCount: v.viewCount,
-      likeCount: v.likeCount,
-      commentCount: v.commentCount,
-      postedAt: v.postedAt,
-      transcript: v.transcript ?? null,
-    })),
-  };
+  const mapped = await getCampaignInspirationSourceByLinkId(linkId, id);
+  if (!mapped) {
+    return NextResponse.json({ error: "Failed to load inspiration source" }, { status: 500 });
+  }
 
   console.log(`[Inspiration POST] Added ${platform} @${username} to campaign ${id} (shared creator ${creator.id})`);
   return NextResponse.json({ source: mapped }, { status: 201 });

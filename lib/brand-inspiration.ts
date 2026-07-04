@@ -1,7 +1,7 @@
 /**
  * Brand ↔ creator inspiration lifecycle sync.
  *
- * Keeps `InspirationSource` rows in sync with `BrandMembership` +
+ * Keeps CampaignRefreshLink rows in sync with `BrandMembership` +
  * `ConnectedAccount` state so that every creator in a brand sees every other
  * brand creator's social accounts in their inspiration panel. Idempotent and
  * bidirectional — safe to call on any lifecycle event without duplicates.
@@ -18,7 +18,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import { stampInspirationCreatorNicheFromCampaign } from "@/lib/campaign/niche-stamp";
-import { dualWriteInspirationSourceLink } from "@/lib/refresh/targets";
+import { deleteCampaignRefreshLinks, linkPublicCreatorToCampaign } from "@/lib/refresh/targets";
 import type { Platform } from "@prisma/client";
 
 type AccountKey = { platform: Platform; username: string };
@@ -98,7 +98,7 @@ export async function syncBrandInspirationForCreator(
       for (const acc of thisAccounts) {
         const pc = publicCreatorMap.get(accountKey(acc.platform, acc.username));
         if (!pc) continue;
-        await upsertInspirationSource(campaignId, pc.id, acc.platform, acc.username);
+        await upsertCampaignRefreshLink(campaignId, pc.id, acc.platform, acc.username);
       }
     }
 
@@ -107,7 +107,7 @@ export async function syncBrandInspirationForCreator(
       for (const acc of otherAccounts) {
         const pc = publicCreatorMap.get(accountKey(acc.platform, acc.username));
         if (!pc) continue;
-        await upsertInspirationSource(campaignId, pc.id, acc.platform, acc.username);
+        await upsertCampaignRefreshLink(campaignId, pc.id, acc.platform, acc.username);
       }
     }
   } catch (err) {
@@ -161,11 +161,9 @@ export async function removeCreatorFromBrandInspiration(
     const pcIds = pcs.map((p) => p.id);
     if (pcIds.length === 0) return;
 
-    await prisma.inspirationSource.deleteMany({
-      where: {
-        campaignId: { in: otherCampaignIds },
-        publicCreatorId: { in: pcIds },
-      },
+    await deleteCampaignRefreshLinks({
+      campaignId: { in: otherCampaignIds },
+      target: { publicCreatorId: { in: pcIds } },
     });
   } catch (err) {
     console.error("[brand-inspiration] removeCreatorFromBrandInspiration failed:", err);
@@ -215,11 +213,9 @@ export async function clearBrandInspirationForCreator(
     const pcIds = pcs.map((p) => p.id);
     if (pcIds.length === 0) return;
 
-    await prisma.inspirationSource.deleteMany({
-      where: {
-        campaignId: { in: thisCampaignIds },
-        publicCreatorId: { in: pcIds },
-      },
+    await deleteCampaignRefreshLinks({
+      campaignId: { in: thisCampaignIds },
+      target: { publicCreatorId: { in: pcIds } },
     });
   } catch (err) {
     console.error("[brand-inspiration] clearBrandInspirationForCreator failed:", err);
@@ -342,21 +338,28 @@ async function reconcileOneBrand(
     expected.set(c.id, expectedForCampaign);
   }
 
-  // Load all existing InspirationSource rows for this brand's campaigns
-  const existing = await prisma.inspirationSource.findMany({
-    where: { campaignId: { in: campaignIds } },
-    select: { id: true, campaignId: true, publicCreatorId: true, platform: true, username: true },
+  const existing = await prisma.campaignRefreshLink.findMany({
+    where: {
+      campaignId: { in: campaignIds },
+      target: { kind: "PUBLIC_CREATOR", publicCreatorId: { not: null } },
+    },
+    select: {
+      id: true,
+      campaignId: true,
+      target: { select: { publicCreatorId: true } },
+    },
   });
 
   const existingByCampaign = new Map<string, Map<string, { id: string }>>();
   for (const row of existing) {
-    if (!row.publicCreatorId) continue;
+    const pcId = row.target.publicCreatorId;
+    if (!pcId) continue;
     let map = existingByCampaign.get(row.campaignId);
     if (!map) {
       map = new Map();
       existingByCampaign.set(row.campaignId, map);
     }
-    map.set(row.publicCreatorId, { id: row.id });
+    map.set(pcId, { id: row.id });
   }
 
   // Diff: additions and removals
@@ -366,7 +369,7 @@ async function reconcileOneBrand(
     platform: Platform;
     username: string;
   }> = [];
-  const toRemove: string[] = []; // InspirationSource.id list
+  const toRemove: string[] = []; // CampaignRefreshLink.id list
 
   // Reverse PublicCreator map for (platform, username) lookup when building adds
   const pcIdToInfo = new Map<string, { platform: Platform; username: string }>();
@@ -437,23 +440,20 @@ async function reconcileOneBrand(
 
   await prisma.$transaction(async (tx) => {
     for (const row of toAdd) {
-      await tx.inspirationSource
-        .upsert({
-          where: {
-            campaignId_publicCreatorId: {
-              campaignId: row.campaignId,
-              publicCreatorId: row.publicCreatorId,
-            },
-          },
-          create: { ...row, origin: "CAMPAIGN" },
-          update: {},
-        })
-        .catch(() => {
-          // Ignore unique constraint races
+      try {
+        await linkPublicCreatorToCampaign({
+          campaignId: row.campaignId,
+          publicCreatorId: row.publicCreatorId,
+          platform: row.platform,
+          username: row.username,
+          origin: "CAMPAIGN",
         });
+      } catch {
+        // Ignore unique constraint races
+      }
     }
     if (toRemove.length > 0) {
-      await tx.inspirationSource.deleteMany({
+      await tx.campaignRefreshLink.deleteMany({
         where: { id: { in: toRemove } },
       });
     }
@@ -501,33 +501,24 @@ async function upsertPublicCreators(
   return map;
 }
 
-async function upsertInspirationSource(
+async function upsertCampaignRefreshLink(
   campaignId: string,
   publicCreatorId: string,
   platform: Platform,
   username: string,
 ): Promise<void> {
-  await prisma.inspirationSource
-    .upsert({
-      where: {
-        campaignId_publicCreatorId: { campaignId, publicCreatorId },
-      },
-      create: { campaignId, publicCreatorId, platform, username, origin: "CAMPAIGN" },
-      update: {},
-    })
-    .catch(() => {
-      // Ignore unique constraint violations
+  try {
+    await linkPublicCreatorToCampaign({
+      campaignId,
+      publicCreatorId,
+      platform,
+      username,
+      origin: "CAMPAIGN",
     });
-  // Fill-if-null niche stamp so the admin inspiration panel shows the
-  // campaign-derived niche without a manual "Assign to campaign" click.
+  } catch {
+    // Ignore unique constraint violations
+  }
   await stampInspirationCreatorNicheFromCampaign(campaignId, publicCreatorId);
-  await dualWriteInspirationSourceLink({
-    campaignId,
-    publicCreatorId,
-    platform,
-    username,
-    origin: "CAMPAIGN",
-  });
 }
 
 /**
@@ -576,13 +567,13 @@ export async function syncGroupInspirationForCreator(
     for (const campaignId of otherCampaignIds) {
       for (const acc of myAccounts) {
         const pc = pcMap.get(accountKey(acc.platform, acc.username));
-        if (pc) await upsertInspirationSource(campaignId, pc.id, acc.platform, acc.username);
+        if (pc) await upsertCampaignRefreshLink(campaignId, pc.id, acc.platform, acc.username);
       }
     }
     for (const campaignId of myCampaignIds) {
       for (const acc of otherAccounts) {
         const pc = pcMap.get(accountKey(acc.platform, acc.username));
-        if (pc) await upsertInspirationSource(campaignId, pc.id, acc.platform, acc.username);
+        if (pc) await upsertCampaignRefreshLink(campaignId, pc.id, acc.platform, acc.username);
       }
     }
   } catch (err) {

@@ -489,7 +489,6 @@ model Campaign {
   connectedAccounts     ConnectedAccount[]
   scheduledPosts        ScheduledPost[]
   payments              Payment[]
-  inspirationSources    InspirationSource[]
   campaignRefreshLinks  CampaignRefreshLink[]
   driveWatchFolder      DriveWatchFolder?
   payCycles             PayCycle[]
@@ -1124,7 +1123,6 @@ model PublicCreator {
   updatedAt           DateTime  @updatedAt
 
   videos             PublicCreatorVideo[]
-  inspirationSources InspirationSource[]
   refreshTargets     RefreshTarget[]
   popularNiche       Niche?               @relation("PopularCreatorNiche", fields: [popularNicheId], references: [id], onDelete: SetNull)
 
@@ -1200,53 +1198,12 @@ model PublicCreatorVideo {
 
 // ─── Competitor Video Inspiration (per-campaign links to PublicCreator) ──────
 
-// Whether an InspirationSource row was manually added or auto-synced (#190).
 enum InspirationOrigin {
   MANUAL
   CAMPAIGN
 }
 
-model InspirationSource {
-  id              String    @id @default(cuid())
-  campaignId      String
-  publicCreatorId String? // shared creator reference (nullable during migration)
-  origin          InspirationOrigin @default(CAMPAIGN)
-  // Legacy fields kept temporarily for data migration
-  platform        Platform?
-  username        String?
-  lastScrapedAt   DateTime?
-  createdAt       DateTime  @default(now())
-
-  campaign      Campaign           @relation(fields: [campaignId], references: [id], onDelete: Cascade)
-  publicCreator PublicCreator?     @relation(fields: [publicCreatorId], references: [id], onDelete: Cascade)
-  videos        InspirationVideo[]
-
-  @@unique([campaignId, publicCreatorId])
-  @@index([publicCreatorId])
-}
-
-// Legacy model — will be removed after migration to PublicCreatorVideo
-model InspirationVideo {
-  id              String   @id @default(cuid())
-  sourceId        String
-  platformVideoId String
-  caption         String?  @db.Text
-  thumbnailUrl    String?  @db.Text
-  mediaUrl        String?  @db.Text // direct video CDN URL (for transcription)
-  postUrl         String   @db.Text
-  viewCount       Int      @default(0)
-  likeCount       Int      @default(0)
-  commentCount    Int      @default(0)
-  postedAt        DateTime
-  transcript      String?  @db.Text
-  createdAt       DateTime @default(now())
-
-  source InspirationSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
-
-  @@unique([sourceId, platformVideoId])
-}
-
-// ─── Refresh system (#177 Phase 0 — additive; InspirationSource unchanged) ────
+// ─── Refresh system (#177) ────
 
 /// Kind of entity a RefreshTarget points at. Exactly one FK column is set per row.
 enum RefreshTargetKind {
@@ -1307,8 +1264,7 @@ model RefreshTagOnTarget {
   @@index([targetId])
 }
 
-/// Campaign membership for a refresh target. Parallel to InspirationSource during
-/// migration; will replace it after dual-write + backfill (see docs/plans/refresh-system-redesign.md).
+/// Campaign membership for a refresh target (replaces legacy InspirationSource).
 model CampaignRefreshLink {
   id         String            @id @default(cuid())
   campaignId String

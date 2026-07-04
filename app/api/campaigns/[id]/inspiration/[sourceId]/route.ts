@@ -14,7 +14,6 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
 
   const { id, sourceId } = await params;
 
-  // Verify campaign belongs to user
   const campaign = await prisma.campaign.findFirst({
     where: { id, userId: userId! },
     select: { id: true },
@@ -23,20 +22,21 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
   }
 
-  // Verify source belongs to this campaign
-  const source = await prisma.inspirationSource.findFirst({
-    where: { id: sourceId, campaignId: id },
+  const link = await prisma.campaignRefreshLink.findFirst({
+    where: {
+      id: sourceId,
+      campaignId: id,
+      target: { kind: "PUBLIC_CREATOR", publicCreatorId: { not: null } },
+    },
+    select: { id: true, target: { select: { publicCreatorId: true } } },
   });
-  if (!source) {
+  if (!link) {
     return NextResponse.json({ error: "Source not found" }, { status: 404 });
   }
 
-  if (source.publicCreatorId) {
-    await unlinkPublicCreatorFromCampaign(id, source.publicCreatorId);
+  if (link.target.publicCreatorId) {
+    await unlinkPublicCreatorFromCampaign(id, link.target.publicCreatorId);
   }
-
-  // Cascade deletes associated videos
-  await prisma.inspirationSource.delete({ where: { id: sourceId } });
 
   console.log(`[Inspiration DELETE] Removed source ${sourceId} from campaign ${id}`);
   return NextResponse.json({ success: true });

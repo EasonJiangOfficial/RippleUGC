@@ -146,6 +146,13 @@ const mockSendBrandInviteEmail = vi.hoisted(() =>
 vi.mock("@/lib/brand-invite-email", () => ({
   sendBrandInviteEmail: (...args: unknown[]) => mockSendBrandInviteEmail(...args),
 }));
+
+vi.mock("@/lib/refresh/targets", () => ({
+  linkPublicCreatorToCampaign: vi.fn(async () => "link-1"),
+  deleteCampaignRefreshLinks: vi.fn(async () => 0),
+}));
+
+
 // The accept route now plan-cap-gates new-campaign creation; this onboarding
 // flow isn't about the cap, so always-allow. Cap coverage lives in
 // app/api/invites/[token]/accept/__tests__/cap-gating.test.ts.

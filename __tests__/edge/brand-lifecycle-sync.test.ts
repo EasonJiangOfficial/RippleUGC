@@ -16,7 +16,7 @@ interface AccountRow {
   username: string;
   disconnectedAt: Date | null;
 }
-interface InspirationRow {
+interface RefreshLinkRow {
   id: string;
   campaignId: string;
   publicCreatorId: string | null;
@@ -41,7 +41,7 @@ const store = vi.hoisted(() => ({
   memberships: [] as { brandId: string; creatorId: string }[],
   accounts: [] as AccountRow[],
   publicCreators: new Map<string, PublicCreatorRow>(),
-  inspirations: new Map<string, InspirationRow>(),
+  refreshLinks: new Map<string, RefreshLinkRow>(),
   payoutInfos: [] as PayoutInfoRow[],
   seq: 0,
 }));
@@ -133,42 +133,31 @@ vi.mock("@/lib/prisma", () => {
         return out;
       },
     },
-    inspirationSource: {
-      upsert: async ({ where, create }: any) => {
-        const key = `${where.campaignId_publicCreatorId.campaignId}:${where.campaignId_publicCreatorId.publicCreatorId}`;
-        const existing = store.inspirations.get(key);
-        if (existing) return existing;
-        const rec: InspirationRow = {
-          id: genId(),
-          campaignId: create.campaignId,
-          publicCreatorId: create.publicCreatorId,
-          platform: create.platform ?? null,
-          username: create.username ?? null,
-        };
-        store.inspirations.set(key, rec);
-        return rec;
-      },
+    campaignRefreshLink: {
       findMany: async ({ where }: any = {}) => {
-        let list = [...store.inspirations.values()];
+        let list = [...store.refreshLinks.values()];
         if (where?.campaignId?.in)
           list = list.filter((r) => where.campaignId.in.includes(r.campaignId));
-        return list.map((r) => ({ ...r }));
+        return list.map((r) => ({
+          id: r.id,
+          campaignId: r.campaignId,
+          target: { publicCreatorId: r.publicCreatorId },
+        }));
       },
       deleteMany: async ({ where }: any) => {
         const toDelete: string[] = [];
-        for (const [key, row] of store.inspirations.entries()) {
+        for (const [key, row] of store.refreshLinks.entries()) {
           let match = true;
           if (where.campaignId?.in && !where.campaignId.in.includes(row.campaignId))
             match = false;
-          if (
-            where.publicCreatorId?.in &&
-            (!row.publicCreatorId || !where.publicCreatorId.in.includes(row.publicCreatorId))
-          )
-            match = false;
+          if (where.target?.publicCreatorId?.in) {
+            const pcIn = where.target.publicCreatorId.in as string[];
+            if (!row.publicCreatorId || !pcIn.includes(row.publicCreatorId)) match = false;
+          }
           if (where.id?.in && !where.id.in.includes(row.id)) match = false;
           if (match) toDelete.push(key);
         }
-        for (const k of toDelete) store.inspirations.delete(k);
+        for (const k of toDelete) store.refreshLinks.delete(k);
         return { count: toDelete.length };
       },
     },
@@ -190,6 +179,46 @@ vi.mock("@/lib/prisma", () => {
   return { prisma };
 });
 
+
+vi.mock("@/lib/refresh/targets", () => ({
+  linkPublicCreatorToCampaign: async (input: {
+    campaignId: string;
+    publicCreatorId: string;
+    platform: string;
+    username: string;
+  }) => {
+    const key = `${input.campaignId}:${input.publicCreatorId}`;
+    if (store.refreshLinks.has(key)) return store.refreshLinks.get(key)!.id;
+    const rec: RefreshLinkRow = {
+      id: `id-${++store.seq}`,
+      campaignId: input.campaignId,
+      publicCreatorId: input.publicCreatorId,
+      platform: input.platform as "INSTAGRAM" | "TIKTOK",
+      username: input.username,
+    };
+    store.refreshLinks.set(key, rec);
+    return rec.id;
+  },
+  deleteCampaignRefreshLinks: async (where: any) => {
+    const toDelete: string[] = [];
+    for (const [key, row] of store.refreshLinks.entries()) {
+      let match = true;
+      if (where.campaignId?.in && !where.campaignId.in.includes(row.campaignId)) match = false;
+      if (where.target?.publicCreatorId?.in) {
+        const pcIn = where.target.publicCreatorId.in as string[];
+        if (!row.publicCreatorId || !pcIn.includes(row.publicCreatorId)) match = false;
+      }
+      if (match) toDelete.push(key);
+    }
+    for (const k of toDelete) store.refreshLinks.delete(k);
+    return toDelete.length;
+  },
+}));
+
+vi.mock("@/lib/campaign/niche-stamp", () => ({
+  stampInspirationCreatorNicheFromCampaign: vi.fn(async () => undefined),
+}));
+
 import {
   syncBrandInspirationForCreator,
   removeCreatorFromBrandInspiration,
@@ -201,7 +230,7 @@ function reset() {
   store.memberships.length = 0;
   store.accounts.length = 0;
   store.publicCreators.clear();
-  store.inspirations.clear();
+  store.refreshLinks.clear();
   store.payoutInfos.length = 0;
   store.seq = 0;
 }
@@ -230,8 +259,8 @@ function disconnectAccount(userId: string, platform: string, username: string) {
   if (found) found.disconnectedAt = new Date();
 }
 
-function inspirationUsernames(campaignId: string): string[] {
-  return [...store.inspirations.values()]
+function refreshLinkUsernames(campaignId: string): string[] {
+  return [...store.refreshLinks.values()]
     .filter((r) => r.campaignId === campaignId)
     .map((r) => r.username ?? "")
     .sort();
@@ -266,11 +295,11 @@ describe("Brand lifecycle: bidirectional inspiration sync", () => {
     await syncBrandInspirationForCreator(brand, "c4");
 
     // c4 sees c1, c2, c3
-    expect(inspirationUsernames("camp-4")).toEqual(["c1_ig", "c2_tt", "c3_ig"]);
+    expect(refreshLinkUsernames("camp-4")).toEqual(["c1_ig", "c2_tt", "c3_ig"]);
     // c1, c2, c3 each see c4
-    expect(inspirationUsernames("camp-1")).toContain("c4_ig");
-    expect(inspirationUsernames("camp-2")).toContain("c4_ig");
-    expect(inspirationUsernames("camp-3")).toContain("c4_ig");
+    expect(refreshLinkUsernames("camp-1")).toContain("c4_ig");
+    expect(refreshLinkUsernames("camp-2")).toContain("c4_ig");
+    expect(refreshLinkUsernames("camp-3")).toContain("c4_ig");
   });
 
   it("creator with IG only later connects TT → siblings get the new TT account", async () => {
@@ -284,15 +313,15 @@ describe("Brand lifecycle: bidirectional inspiration sync", () => {
 
     await syncBrandInspirationForCreator(brand, "a");
 
-    expect(inspirationUsernames("camp-a")).toEqual(["b_ig"]);
-    expect(inspirationUsernames("camp-b")).toEqual(["a_ig"]);
+    expect(refreshLinkUsernames("camp-a")).toEqual(["b_ig"]);
+    expect(refreshLinkUsernames("camp-b")).toEqual(["a_ig"]);
 
     // Creator A connects a new TikTok
     addAccount("a", "TIKTOK", "a_tt");
     await syncBrandInspirationForCreator(brand, "a");
 
     // b now sees both a_ig and a_tt
-    expect(inspirationUsernames("camp-b")).toEqual(["a_ig", "a_tt"]);
+    expect(refreshLinkUsernames("camp-b")).toEqual(["a_ig", "a_tt"]);
   });
 
   it("creator disconnects IG → siblings lose IG but keep TT", async () => {
@@ -306,7 +335,7 @@ describe("Brand lifecycle: bidirectional inspiration sync", () => {
     addAccount("b", "INSTAGRAM", "b_ig");
 
     await syncBrandInspirationForCreator(brand, "a");
-    expect(inspirationUsernames("camp-b")).toEqual(["a_ig", "a_tt"]);
+    expect(refreshLinkUsernames("camp-b")).toEqual(["a_ig", "a_tt"]);
 
     // A disconnects IG → scoped removal
     disconnectAccount("a", "INSTAGRAM", "a_ig");
@@ -315,7 +344,7 @@ describe("Brand lifecycle: bidirectional inspiration sync", () => {
       username: "a_ig",
     });
 
-    expect(inspirationUsernames("camp-b")).toEqual(["a_tt"]);
+    expect(refreshLinkUsernames("camp-b")).toEqual(["a_tt"]);
   });
 
   it("creator leaves brand → all bidirectional links removed + payout info cleaned up", async () => {
@@ -335,8 +364,8 @@ describe("Brand lifecycle: bidirectional inspiration sync", () => {
     });
 
     await syncBrandInspirationForCreator(brand, "a");
-    expect(inspirationUsernames("camp-a")).toEqual(["b_ig"]);
-    expect(inspirationUsernames("camp-b")).toEqual(["a_ig"]);
+    expect(refreshLinkUsernames("camp-a")).toEqual(["b_ig"]);
+    expect(refreshLinkUsernames("camp-b")).toEqual(["a_ig"]);
 
     // Creator A leaves the brand
     await removeCreatorFromBrandInspiration(brand, "a");
@@ -348,8 +377,8 @@ describe("Brand lifecycle: bidirectional inspiration sync", () => {
       where: { brandId: brand, creatorId: "a" },
     });
 
-    expect(inspirationUsernames("camp-a")).toEqual([]);
-    expect(inspirationUsernames("camp-b")).toEqual([]);
+    expect(refreshLinkUsernames("camp-a")).toEqual([]);
+    expect(refreshLinkUsernames("camp-b")).toEqual([]);
     expect(store.payoutInfos).toHaveLength(0);
   });
 
@@ -366,7 +395,7 @@ describe("Brand lifecycle: bidirectional inspiration sync", () => {
     // Add a manually-created inspiration on a's personal campaign
     const manualPc = { id: "pc-manual", platform: "INSTAGRAM" as const, username: "random_user" };
     store.publicCreators.set("INSTAGRAM:random_user", manualPc);
-    store.inspirations.set("camp-a-personal:pc-manual", {
+    store.refreshLinks.set("camp-a-personal:pc-manual", {
       id: "manual-1",
       campaignId: "camp-a-personal",
       publicCreatorId: "pc-manual",
@@ -378,6 +407,6 @@ describe("Brand lifecycle: bidirectional inspiration sync", () => {
     await removeCreatorFromBrandInspiration(brand, "a");
 
     // Personal campaign's manually-added inspiration is untouched
-    expect(inspirationUsernames("camp-a-personal")).toEqual(["random_user"]);
+    expect(refreshLinkUsernames("camp-a-personal")).toEqual(["random_user"]);
   });
 });
