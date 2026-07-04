@@ -4,9 +4,10 @@
  * AdminCampaignsTab — admin-side campaign management (campaign overhaul
  * Phase 1; plan: docs/plans/admin-campaigns-and-join.md).
  *
- * Three sections:
- *   1. Create — new MASTER campaign under a brand org (brand select + name).
- *   2. Masters — every brand master campaign; expanding a row opens the
+ * Four sections:
+ *   1. Create open campaign — publish a joinable master without grouping
+ *      existing creator campaigns (isJoinable=true by default).
+ *   2. Masters — every master campaign; expanding a row opens the
  *      editor: branding (name/description/color/logo), niche, open-join
  *      toggle, and the core pay lane (base pay, view bonuses XOR CPM).
  *      Saves PATCH /api/admin/campaigns/[id]; brand-controlled fields
@@ -119,15 +120,13 @@ export default function AdminCampaignsTab() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Create form
+  // Create form — "open" publishes to the creator Join tab; "private" stays invite-code only.
+  type CreateMode = "open" | "private";
+  const [createMode, setCreateMode] = useState<CreateMode>("open");
   const [newBrandId, setNewBrandId] = useState("");
   const [newName, setNewName] = useState("");
-  // Open-join at creation time: a master defaults to isJoinable=false and is
-  // therefore INVISIBLE in the creator "Join a campaign" tab until flagged.
-  // Exposing the toggle here lets an admin publish an open campaign in one step
-  // instead of create → expand → tick "open join" → save (an easy step to miss
-  // that leaves the join tab empty — owner report "no open campaigns show up").
-  const [newIsJoinable, setNewIsJoinable] = useState(false);
+  const [newNicheId, setNewNicheId] = useState("");
+  const [newColor, setNewColor] = useState("#6366f1");
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
@@ -262,6 +261,7 @@ export default function AdminCampaignsTab() {
     if (!newName.trim() || creating) return;
     setCreating(true);
     setCreateError(null);
+    const isJoinable = createMode === "open";
     try {
       const res = await fetch("/api/admin/campaigns", {
         method: "POST",
@@ -269,7 +269,9 @@ export default function AdminCampaignsTab() {
         body: JSON.stringify({
           brandId: newBrandId || null,
           name: newName.trim(),
-          isJoinable: newIsJoinable,
+          isJoinable,
+          nicheId: newNicheId || null,
+          color: newColor,
         }),
       });
       if (!res.ok) {
@@ -279,14 +281,14 @@ export default function AdminCampaignsTab() {
         );
       }
       setNewName("");
-      setNewIsJoinable(false);
+      setNewNicheId("");
       await load();
     } catch (err) {
       setCreateError(err instanceof Error ? err.message : "Create failed");
     } finally {
       setCreating(false);
     }
-  }, [newBrandId, newName, newIsJoinable, creating, load]);
+  }, [createMode, newBrandId, newName, newNicheId, newColor, creating, load]);
 
   const handleSave = useCallback(
     async (id: string) => {
@@ -428,6 +430,11 @@ export default function AdminCampaignsTab() {
   // Cluster the ungrouped manual campaigns by NAME SIMILARITY (shared
   // token-overlap scorer — catches spacing/punctuation/small-word variants,
   // exactly the owner's "same campaign, slightly different spelling" case).
+  const openMasters = useMemo(
+    () => masters.filter((m) => m.isJoinable),
+    [masters],
+  );
+
   const clusters = useMemo(
     () => clusterBySimilarName(ungrouped).sort((a, b) => b.length - a.length),
     [ungrouped],
@@ -452,13 +459,51 @@ export default function AdminCampaignsTab() {
     <div className="space-y-6">
       {/* ── Create ─────────────────────────────────────────────────────── */}
       <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
-        <h2 className="text-lg font-semibold text-themed mb-4 flex items-center gap-2">
+        <h2 className="text-lg font-semibold text-themed mb-1 flex items-center gap-2">
           <Plus className="w-5 h-5 text-themed-dim" />
-          New master campaign
+          Create campaign
         </h2>
+        <p className="text-xs text-themed-dim mb-4">
+          Publish an open campaign creators can browse and join — no need to group
+          existing creator campaigns first. Use private master for invite-code-only
+          campaigns.
+        </p>
+        <div className="inline-flex rounded-lg border border-themed p-0.5 mb-4">
+          <button
+            type="button"
+            onClick={() => setCreateMode("open")}
+            className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
+              createMode === "open"
+                ? "bg-blue-600 text-white"
+                : "text-themed-muted hover:text-themed"
+            }`}
+          >
+            Open campaign
+          </button>
+          <button
+            type="button"
+            onClick={() => setCreateMode("private")}
+            className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
+              createMode === "private"
+                ? "bg-blue-600 text-white"
+                : "text-themed-muted hover:text-themed"
+            }`}
+          >
+            Private master
+          </button>
+        </div>
         <div className="flex flex-wrap items-end gap-3">
+          <div className="flex-1 min-w-[200px]">
+            <label className={labelCls}>Campaign name</label>
+            <input
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="e.g. Summer UGC push"
+              className={inputCls()}
+            />
+          </div>
           <div className="w-56">
-            <label className={labelCls}>Brand</label>
+            <label className={labelCls}>Brand (optional)</label>
             <select
               value={newBrandId}
               onChange={(e) => setNewBrandId(e.target.value)}
@@ -472,45 +517,94 @@ export default function AdminCampaignsTab() {
               ))}
             </select>
           </div>
-          <div className="flex-1 min-w-[200px]">
-            <label className={labelCls}>Campaign name</label>
-            <input
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="e.g. Summer UGC push"
+          <div className="w-44">
+            <label className={labelCls}>Niche (optional)</label>
+            <select
+              value={newNicheId}
+              onChange={(e) => setNewNicheId(e.target.value)}
               className={inputCls()}
+            >
+              <option value="">None</option>
+              {niches.map((n) => (
+                <option key={n.id} value={n.id}>
+                  {n.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className={labelCls}>Color</label>
+            <input
+              type="color"
+              value={newColor}
+              onChange={(e) => setNewColor(e.target.value)}
+              aria-label="Campaign color"
+              className="h-[34px] w-10 cursor-pointer rounded-lg border border-themed bg-transparent p-0.5"
             />
           </div>
-          <label
-            className="inline-flex items-center gap-2 pb-1.5 text-sm text-themed-muted cursor-pointer select-none"
-            title="Open join: creators can browse and join this campaign without an invite code. Otherwise the campaign stays code-only and is hidden from the Join a campaign tab."
-          >
-            <input
-              type="checkbox"
-              checked={newIsJoinable}
-              onChange={(e) => setNewIsJoinable(e.target.checked)}
-              className="h-4 w-4 rounded border-themed accent-blue-600"
-            />
-            Open join
-          </label>
           <button
             onClick={() => void handleCreate()}
             disabled={!newName.trim() || creating}
             className="px-4 py-1.5 rounded-lg bg-blue-600 text-white text-sm font-medium disabled:opacity-40 hover:bg-blue-500 transition-colors"
           >
-            {creating ? "Creating…" : "Create"}
+            {creating
+              ? "Creating…"
+              : createMode === "open"
+                ? "Create open campaign"
+                : "Create private master"}
           </button>
         </div>
+        {createMode === "open" ? (
+          <p className="mt-3 text-xs text-themed-dim">
+            Shows up in the creator &ldquo;Join a campaign&rdquo; tab immediately — creators
+            can join without an invite code.
+          </p>
+        ) : (
+          <p className="mt-3 text-xs text-themed-dim">
+            Hidden from browse-to-join — creators need an invite code to connect.
+          </p>
+        )}
         {createError && (
           <p className="mt-2 text-xs text-red-500">{createError}</p>
         )}
       </div>
 
+      {/* ── Open campaigns (quick list) ─────────────────────────────────── */}
+      {openMasters.length > 0 && (
+        <div className="rounded-xl border border-blue-500/30 bg-blue-500/5 p-6">
+          <h2 className="text-lg font-semibold text-themed mb-1">
+            Open campaigns ({openMasters.length})
+          </h2>
+          <p className="text-xs text-themed-dim mb-4">
+            Live on the creator join tab. Expand a row below to edit pay, niche, or branding.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {openMasters.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => openEditor(m)}
+                className="inline-flex items-center gap-2 rounded-lg border border-themed bg-[var(--surface)] px-3 py-1.5 text-sm text-themed hover:bg-black/[0.03] dark:hover:bg-white/[0.03] transition-colors"
+              >
+                <span
+                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                  style={{ backgroundColor: m.color }}
+                />
+                <span className="truncate max-w-[180px]">{m.name}</span>
+                <span className="text-[10px] uppercase tracking-wide text-themed-dim">
+                  {m.creatorCount} joined
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* ── Masters ────────────────────────────────────────────────────── */}
       <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
         <h2 className="text-lg font-semibold text-themed mb-4 flex items-center gap-2">
           <Megaphone className="w-5 h-5 text-themed-dim" />
-          Brand campaigns ({masters.length})
+          Master campaigns ({masters.length})
           <button
             onClick={() => void load()}
             className="ml-auto text-themed-dim hover:text-themed transition-colors"
@@ -521,7 +615,7 @@ export default function AdminCampaignsTab() {
         </h2>
         {masters.length === 0 && (
           <p className="text-sm text-themed-dim">
-            No brand master campaigns yet — create one above.
+            No master campaigns yet — create an open campaign above.
           </p>
         )}
         <div className="space-y-2">
@@ -804,9 +898,9 @@ export default function AdminCampaignsTab() {
           Ungrouped creator campaigns ({ungrouped.length})
         </h2>
         <p className="text-xs text-themed-dim mb-4">
-          Manual campaigns creators made themselves. Clusters sharing a name are
-          shown first — the upcoming &ldquo;Group campaigns&rdquo; flow will merge a
-          cluster into one master while keeping every creator&rsquo;s metrics.
+          Optional: merge creator-made campaigns that share a name into one master.
+          To launch a new joinable campaign from scratch, use &ldquo;Create open
+          campaign&rdquo; above — grouping is not required.
         </p>
         {clusters.length > 0 && (
           <div className="mb-4 space-y-2">
