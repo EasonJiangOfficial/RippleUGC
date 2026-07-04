@@ -32,7 +32,11 @@ import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import type { ResponseCookie } from "next/dist/compiled/@edge-runtime/cookies";
 import { prisma } from "@/lib/prisma";
-import { authOptions } from "@/lib/auth";
+import { authOptions, loadTeamMembershipClaims } from "@/lib/auth";
+import {
+  resolveAccountHomePath,
+  type AccountHomeUser,
+} from "@/lib/account-home";
 import {
   ADMIN_IMPERSONATION_COOKIE,
   ADMIN_IMPERSONATION_MAX_AGE_SEC,
@@ -132,16 +136,8 @@ export async function validateAdminImpersonationClaimForSession(
 }
 
 /** Where a freshly started act-as session should land, by target shape. */
-export function targetHomePath(target: {
-  role: string;
-  orgType: string | null;
-}): string {
-  if (target.role === "BRAND") {
-    return target.orgType === "COMMUNITY"
-      ? "/community/dashboard"
-      : "/brand/dashboard";
-  }
-  return "/dashboard";
+export function targetHomePath(target: AccountHomeUser): string {
+  return resolveAccountHomePath(target);
 }
 
 /**
@@ -191,6 +187,7 @@ export async function startAdminImpersonation(
       role: true,
       orgType: true,
       adminRole: true,
+      isCoachingAccount: true,
     },
   });
 
@@ -216,6 +213,11 @@ export async function startAdminImpersonation(
       ),
     );
   }
+
+  const teamMemberships =
+    target.role === "BRAND"
+      ? undefined
+      : await loadTeamMembershipClaims(target.id);
 
   // ONE live session per admin: end any earlier live rows first. Without
   // this, replacing/clearing the cookie orphans the previous row — still
@@ -243,7 +245,12 @@ export async function startAdminImpersonation(
   return {
     claim,
     cookie: buildCookie(token, ADMIN_IMPERSONATION_MAX_AGE_SEC),
-    redirect: targetHomePath(target),
+    redirect: targetHomePath({
+      role: target.role,
+      orgType: target.orgType,
+      isCoachingAccount: target.isCoachingAccount,
+      teamMemberships,
+    }),
     target: { id: target.id, name: target.name, email: target.email },
     error: null,
   };

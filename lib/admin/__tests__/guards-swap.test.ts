@@ -22,7 +22,9 @@ const mocks = vi.hoisted(() => ({
   prisma: {
     user: { findUnique: vi.fn() },
     adminImpersonationSession: { findUnique: vi.fn() },
-    brandTeamMember: { findMany: vi.fn() },
+    brandTeamMember: { findMany: vi.fn(), findFirst: vi.fn() },
+    editorAssignment: { findMany: vi.fn() },
+    vaAssignment: { findMany: vi.fn() },
   },
   getServerSession: vi.fn(),
   cookieStore: { get: vi.fn() },
@@ -39,6 +41,8 @@ import { requireSession } from "@/lib/session";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { requireCommunityLeader } from "@/lib/community/auth";
 import { requireAdmin } from "@/lib/admin-auth";
+import { requireEditor } from "@/lib/editor/auth";
+import { requireVa } from "@/lib/va/auth";
 import {
   ADMIN_IMPERSONATION_COOKIE,
   signAdminImpersonationToken,
@@ -184,5 +188,105 @@ describe("central guards with NO act-as claim (regression pin)", () => {
     seedAdminSession(); // CREATOR role, no team memberships
     const result = await requireBrandSession();
     expect(result.error?.status).toBe(403);
+  });
+});
+
+
+const EDITOR_TARGET = "editor-target";
+const VA_TARGET = "va-target";
+
+describe("editor + VA guards under a live admin act-as claim", () => {
+  it("requireEditor resolves the TARGET editor org + assignments", async () => {
+    seedAdminSession();
+    const token = await signAdminImpersonationToken({
+      sessionId: "row-1",
+      adminId: ADMIN,
+      targetUserId: EDITOR_TARGET,
+    });
+    mocks.cookieStore.get.mockImplementation((name: string) =>
+      name === ADMIN_IMPERSONATION_COOKIE ? { value: token } : undefined,
+    );
+    mocks.prisma.user.findUnique.mockImplementation(
+      async (args: { where: { id: string } }) => {
+        if (args.where.id === ADMIN)
+          return { adminRole: "ADMIN", orgType: "BRAND", brandName: null };
+        if (args.where.id === EDITOR_TARGET)
+          return {
+            id: EDITOR_TARGET,
+            name: "Editor",
+            email: "editor@x.com",
+            image: null,
+            role: "CREATOR",
+            orgType: "BRAND",
+            adminRole: "USER",
+            onboardingCompleted: true,
+            isCoachingAccount: false,
+            brandName: null,
+          };
+        return null;
+      },
+    );
+    mocks.prisma.adminImpersonationSession.findUnique.mockResolvedValue({
+      endedAt: null,
+      adminId: ADMIN,
+      targetUserId: EDITOR_TARGET,
+    });
+    mocks.prisma.brandTeamMember.findFirst.mockResolvedValue({ brandId: "brand-1" });
+    mocks.prisma.editorAssignment.findMany.mockResolvedValue([
+      { creatorUserId: "creator-1" },
+    ]);
+
+    const result = await requireEditor();
+    expect(result.error).toBeNull();
+    expect(result.userId).toBe(EDITOR_TARGET);
+    expect(result.brandId).toBe("brand-1");
+    expect(result.creatorUserIds).toEqual(["creator-1"]);
+  });
+
+  it("requireVa resolves the TARGET VA org + assignments", async () => {
+    seedAdminSession();
+    const token = await signAdminImpersonationToken({
+      sessionId: "row-1",
+      adminId: ADMIN,
+      targetUserId: VA_TARGET,
+    });
+    mocks.cookieStore.get.mockImplementation((name: string) =>
+      name === ADMIN_IMPERSONATION_COOKIE ? { value: token } : undefined,
+    );
+    mocks.prisma.user.findUnique.mockImplementation(
+      async (args: { where: { id: string } }) => {
+        if (args.where.id === ADMIN)
+          return { adminRole: "ADMIN", orgType: "BRAND", brandName: null };
+        if (args.where.id === VA_TARGET)
+          return {
+            id: VA_TARGET,
+            name: "VA",
+            email: "va@x.com",
+            image: null,
+            role: "CREATOR",
+            orgType: "BRAND",
+            adminRole: "USER",
+            onboardingCompleted: true,
+            isCoachingAccount: false,
+            brandName: null,
+          };
+        return null;
+      },
+    );
+    mocks.prisma.adminImpersonationSession.findUnique.mockResolvedValue({
+      endedAt: null,
+      adminId: ADMIN,
+      targetUserId: VA_TARGET,
+    });
+    mocks.prisma.brandTeamMember.findFirst.mockResolvedValue({ brandId: "brand-2" });
+    mocks.prisma.vaAssignment.findMany.mockResolvedValue([
+      { creatorUserId: "creator-2" },
+    ]);
+
+    const result = await requireVa();
+    expect(result.error).toBeNull();
+    expect(result.vaUserId).toBe(VA_TARGET);
+    expect(result.brandId).toBe("brand-2");
+    expect(result.creatorIds).toEqual(["creator-2"]);
   });
 });

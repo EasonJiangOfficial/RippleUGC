@@ -98,3 +98,53 @@ describe("middleware — creator route auth", () => {
     expect(res.status).toBe(200); // not the 403 read-only block
   });
 });
+
+
+describe("middleware — editor + VA route auth under admin act-as", () => {
+  it("lets a non-editor through /editor while an admin act-as cookie is present", async () => {
+    mockGetToken.mockResolvedValue({ role: "CREATOR", adminRole: "ADMIN" });
+    const res = await middleware(
+      reqFor("/editor", `${ADMIN_IMPERSONATION_COOKIE}=signed.jwt.token`),
+    );
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.status).toBe(200);
+  });
+
+  it("lets a non-VA through /va while an admin act-as cookie is present", async () => {
+    mockGetToken.mockResolvedValue({ role: "CREATOR", adminRole: "ADMIN" });
+    const res = await middleware(
+      reqFor("/va", `${ADMIN_IMPERSONATION_COOKIE}=signed.jwt.token`),
+    );
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.status).toBe(200);
+  });
+
+  it("still redirects a non-editor away from /editor without the act-as cookie", async () => {
+    mockGetToken.mockResolvedValue({ role: "CREATOR" });
+    const res = await middleware(reqFor("/editor"));
+    expect(res.status).toBe(307);
+    expect(res.headers.get("location") ?? "").toContain("/dashboard");
+  });
+
+  it("still bounces an editor away from /dashboard to /editor without act-as", async () => {
+    mockGetToken.mockResolvedValue({
+      role: "CREATOR",
+      teamMemberships: [{ role: "EDITOR", orgType: "BRAND" }],
+    });
+    const res = await middleware(reqFor("/dashboard"));
+    expect(res.status).toBe(307);
+    expect(res.headers.get("location") ?? "").toContain("/editor");
+  });
+
+  it("does not bounce an editor off creator pages while admin act-as is live", async () => {
+    mockGetToken.mockResolvedValue({
+      role: "CREATOR",
+      teamMemberships: [{ role: "EDITOR", orgType: "BRAND" }],
+    });
+    const res = await middleware(
+      reqFor("/dashboard", `${ADMIN_IMPERSONATION_COOKIE}=signed.jwt.token`),
+    );
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.status).toBe(200);
+  });
+});
