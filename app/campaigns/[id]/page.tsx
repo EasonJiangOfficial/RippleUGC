@@ -24,6 +24,7 @@ import { CampaignLeaderboard } from "@/components/campaigns/CampaignLeaderboard"
 import { CampaignCreatorLeaderboard } from "@/components/campaigns/CampaignCreatorLeaderboard";
 import { CampaignFeedbackFeed } from "@/components/campaigns/CampaignFeedbackFeed";
 import { CampaignAnalyticsSection } from "@/components/campaigns/analytics/CampaignAnalyticsSection";
+import { SponsoredClickStats } from "@/components/campaigns/SponsoredClickStats";
 
 import { FacebookIcon } from "@/components/ui/PlatformIcon";
 import { useToast } from "@/lib/toast-context";
@@ -2887,6 +2888,10 @@ export default function CampaignDetailPage() {
           campaign surface above/below stays. */}
       {campaign.brandId && (
         <CampaignAnalyticsSection campaignId={campaign.id} />
+      )}
+
+      {campaign.brandId && (
+        <SponsoredClickStats campaignId={campaign.id} />
       )}
 
       {/* Per-brand payout info (only for brand campaigns) — shown right above Posted Videos */}

@@ -88,6 +88,7 @@ interface Campaign {
     // then the field is undefined and click-through behaves normally.
     orgType?: "BRAND" | "COMMUNITY" | null;
   } | null;
+  isSponsored?: boolean;
   connectedAccounts: ConnectedAccount[];
   _count: {
     scheduledPosts: number;
@@ -176,7 +177,12 @@ function CampaignCard({
   const destination = isCommunity
     ? `/community-view/${campaign.brandId ?? campaign.brand?.id ?? ""}`
     : `/campaigns/${campaign.id}`;
-  const openCampaign = () => router.push(destination);
+  const openCampaign = () => {
+    if (campaign.isSponsored) {
+      void fetch(`/api/campaigns/${campaign.id}/click`, { method: "POST" }).catch(() => {});
+    }
+    router.push(destination);
+  };
 
   return (
     <div
@@ -227,7 +233,14 @@ function CampaignCard({
 
         <div className="flex items-start justify-between mb-4">
           <div>
-            <h3 className="text-lg font-bold text-themed">{campaign.name}</h3>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h3 className="text-lg font-bold text-themed">{campaign.name}</h3>
+              {campaign.isSponsored && (
+                <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide bg-indigo-500/15 text-indigo-500 border border-indigo-500/25">
+                  Sponsored
+                </span>
+              )}
+            </div>
             {campaign.description && (
               <p className="text-sm text-themed-dim mt-1 line-clamp-2">{campaign.description}</p>
             )}
