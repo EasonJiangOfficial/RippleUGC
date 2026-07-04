@@ -19,6 +19,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
+import { syncUltraWaitlistToResend } from "@/lib/email/resend-waitlist";
 
 // TODO(owner, Calendly — ~few weeks): re-enable the Calendly booking redirect
 // for qualified applicants. Until then, qualified applicants join the Ultra
