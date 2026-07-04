@@ -1,0 +1,50 @@
+/**
+ * GET  /api/refresh/tags — list the acting user's refresh tags
+ * POST /api/refresh/tags — create a tag (name, optional color)
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { resolveActingUserId } from "@/lib/community";
+import { prisma } from "@/lib/prisma";
+import { createTagSchema } from "@/lib/refresh/tag-schemas";
+import { listUserRefreshTags } from "@/lib/refresh/tag-queries";
+
+export async function GET() {
+  const { actingUserId: userId, error } = await resolveActingUserId();
+  if (error) return error;
+
+  const tags = await listUserRefreshTags(userId!);
+  return NextResponse.json({ tags });
+}
+
+export async function POST(req: NextRequest) {
+  const { actingUserId: userId, error } = await resolveActingUserId();
+  if (error) return error;
+
+  const body = await req.json();
+  const parsed = createTagSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.flatten().fieldErrors },
+      { status: 400 },
+    );
+  }
+
+  const existing = await prisma.refreshTag.findUnique({
+    where: { userId_name: { userId: userId!, name: parsed.data.name } },
+    select: { id: true },
+  });
+  if (existing) {
+    return NextResponse.json({ error: "A tag with this name already exists" }, { status: 409 });
+  }
+
+  const tag = await prisma.refreshTag.create({
+    data: {
+      userId: userId!,
+      name: parsed.data.name,
+      color: parsed.data.color ?? null,
+    },
+    select: { id: true, name: true, color: true, sortOrder: true },
+  });
+
+  return NextResponse.json({ tag }, { status: 201 });
+}

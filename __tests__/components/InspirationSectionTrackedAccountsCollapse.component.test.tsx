@@ -40,6 +40,7 @@ import { InspirationSection } from "@/components/campaigns/InspirationSection";
 // so no "Fetching videos…" polling kicks in and the pills render their counts.
 const makeSource = (n: number) => ({
   id: `src_${n}`,
+  origin: "MANUAL" as const,
   platform: "INSTAGRAM" as const,
   username: `acct${n}`,
   lastScrapedAt: "2026-07-01T00:00:00.000Z",
@@ -75,9 +76,17 @@ function pillUsernames(): string[] {
 beforeEach(() => {
   vi.clearAllMocks();
   global.fetch = fetchMock as unknown as typeof fetch;
-  fetchMock.mockResolvedValue({
-    ok: true,
-    json: async () => ({ sources: EIGHT_SOURCES }),
+  fetchMock.mockImplementation((url: string) => {
+    if (url.includes("/api/refresh/tags/assignments")) {
+      return Promise.resolve({ ok: true, json: async () => ({ assignments: {} }) });
+    }
+    if (url === "/api/refresh/tags") {
+      return Promise.resolve({ ok: true, json: async () => ({ tags: [] }) });
+    }
+    if (url.includes("/api/campaigns/camp_1/inspiration")) {
+      return Promise.resolve({ ok: true, json: async () => ({ sources: EIGHT_SOURCES }) });
+    }
+    return Promise.resolve({ ok: false, json: async () => ({}) });
   });
 });
 
@@ -87,7 +96,7 @@ describe("InspirationSection — Tracked Accounts collapse", () => {
 
     // Wait for the tracked-accounts list to render.
     await waitFor(() => {
-      expect(screen.getByText("Tracked Accounts")).toBeTruthy();
+      expect(screen.getByText("Tracked Creators")).toBeTruthy();
     });
 
     // Exactly the first 5 pills are shown.
@@ -106,7 +115,7 @@ describe("InspirationSection — Tracked Accounts collapse", () => {
   it("reveals every account on Show more and re-collapses on Show less", async () => {
     render(<InspirationSection campaignId="camp_1" />);
     await waitFor(() => {
-      expect(screen.getByText("Tracked Accounts")).toBeTruthy();
+      expect(screen.getByText("Tracked Creators")).toBeTruthy();
     });
 
     fireEvent.click(screen.getByRole("button", { name: /show 3 more/i }));
@@ -130,13 +139,24 @@ describe("InspirationSection — Tracked Accounts collapse", () => {
   });
 
   it("shows NO toggle when there are 5 or fewer tracked accounts", async () => {
-    fetchMock.mockResolvedValue({
-      ok: true,
-      json: async () => ({ sources: EIGHT_SOURCES.slice(0, 4) }),
+    fetchMock.mockImplementation((url: string) => {
+      if (url.includes("/api/refresh/tags/assignments")) {
+        return Promise.resolve({ ok: true, json: async () => ({ assignments: {} }) });
+      }
+      if (url === "/api/refresh/tags") {
+        return Promise.resolve({ ok: true, json: async () => ({ tags: [] }) });
+      }
+      if (url.includes("/api/campaigns/camp_1/inspiration")) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ sources: EIGHT_SOURCES.slice(0, 4) }),
+        });
+      }
+      return Promise.resolve({ ok: false, json: async () => ({}) });
     });
     render(<InspirationSection campaignId="camp_1" />);
     await waitFor(() => {
-      expect(screen.getByText("Tracked Accounts")).toBeTruthy();
+      expect(screen.getByText("Tracked Creators")).toBeTruthy();
     });
     expect(pillUsernames()).toHaveLength(4);
     expect(screen.queryByRole("button", { name: /show more|show \d+ more|show less/i })).toBeNull();

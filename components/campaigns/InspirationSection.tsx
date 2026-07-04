@@ -24,6 +24,13 @@ import {
   hiddenAccountCount,
   type InspirationOrigin,
 } from "@/lib/inspiration/partition-by-origin";
+import {
+  useRefreshTags,
+  InspirationSourceTagBadges,
+  InspirationSourceTagPicker,
+  InspirationTagManager,
+  type RefreshTag,
+} from "./InspirationSourceTags";
 
 interface InspirationVideo {
   id: string;
@@ -44,6 +51,7 @@ interface InspirationSourceData {
   origin?: InspirationOrigin;
   platform: "INSTAGRAM" | "TIKTOK";
   username: string;
+  publicCreatorId?: string;
   lastScrapedAt: string | null;
   scrapeError: string | null;
   videos: InspirationVideo[];
@@ -65,9 +73,25 @@ function renderSourceChip(
     scrapingSourceIds: Set<string>;
     deletingSourceId: string | null;
     onDelete?: (id: string) => void;
+    tagAssignments?: Record<string, RefreshTag[]>;
+    availableTags?: RefreshTag[];
+    onTagAssignmentChange?: (publicCreatorId: string, next: RefreshTag[]) => void;
+    editableTags?: boolean;
   },
 ) {
-  const { scrapingSourceIds, deletingSourceId, onDelete } = opts;
+  const {
+    scrapingSourceIds,
+    deletingSourceId,
+    onDelete,
+    tagAssignments,
+    availableTags,
+    onTagAssignmentChange,
+    editableTags,
+  } = opts;
+  const assignedTags =
+    source.publicCreatorId && tagAssignments
+      ? (tagAssignments[source.publicCreatorId] ?? [])
+      : [];
   return (
     <div
       key={source.id}
@@ -92,6 +116,18 @@ function renderSourceChip(
           <AlertCircle className="w-3 h-3 text-red-400" />
         </span>
       )}
+      <InspirationSourceTagBadges tags={assignedTags} />
+      {editableTags &&
+        source.publicCreatorId &&
+        availableTags &&
+        onTagAssignmentChange && (
+          <InspirationSourceTagPicker
+            publicCreatorId={source.publicCreatorId}
+            tags={availableTags}
+            assigned={assignedTags}
+            onAssignmentChange={onTagAssignmentChange}
+          />
+        )}
       {onDelete && (
         <button
           type="button"
@@ -140,6 +176,34 @@ function renderShowMoreToggle(
   );
 }
 export function InspirationSection({ campaignId, compact = false, onUseTranscript, usedVideoId }: InspirationSectionProps) {
+  const {
+    tags: refreshTags,
+    setTags: setRefreshTags,
+    assignments: tagAssignments,
+    setAssignments: setTagAssignments,
+  } = useRefreshTags(campaignId);
+
+  const handleTagAssignmentChange = useCallback(
+    (publicCreatorId: string, next: RefreshTag[]) => {
+      setTagAssignments((prev) => ({ ...prev, [publicCreatorId]: next }));
+    },
+    [setTagAssignments],
+  );
+
+  const handleTagDeleted = useCallback(
+    (tagId: string) => {
+      setTagAssignments((prev) => {
+        const next: Record<string, RefreshTag[]> = {};
+        for (const [pcId, assigned] of Object.entries(prev)) {
+          const filtered = assigned.filter((t) => t.id !== tagId);
+          if (filtered.length > 0) next[pcId] = filtered;
+        }
+        return next;
+      });
+    },
+    [setTagAssignments],
+  );
+
   const [expanded, setExpanded] = useState(true);
   const [sources, setSources] = useState<InspirationSourceData[]>([]);
   const [loading, setLoading] = useState(true);
@@ -406,6 +470,12 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                 <p className="text-xs text-red-400">{addError}</p>
               )}
 
+              <InspirationTagManager
+                tags={refreshTags}
+                onTagsChange={setRefreshTags}
+                onAssignmentsPrune={handleTagDeleted}
+              />
+
               {/* Tracked Creators — manually added only (#190) */}
               {(manualSources.length > 0 || campaignSources.length > 0) && lastUpdated && (
                 <div className="flex justify-end">
@@ -431,6 +501,10 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                         scrapingSourceIds,
                         deletingSourceId,
                         onDelete: handleDeleteSource,
+                        tagAssignments,
+                        availableTags: refreshTags,
+                        onTagAssignmentChange: handleTagAssignmentChange,
+                        editableTags: true,
                       }),
                     )}
                     {renderShowMoreToggle(
@@ -456,6 +530,9 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                       renderSourceChip(source, {
                         scrapingSourceIds,
                         deletingSourceId,
+                        tagAssignments,
+                        availableTags: refreshTags,
+                        editableTags: false,
                       }),
                     )}
                     {renderShowMoreToggle(
