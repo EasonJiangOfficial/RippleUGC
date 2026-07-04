@@ -405,6 +405,7 @@ export default function CampaignsPage() {
   const [createTab, setCreateTab] = useState<"join" | "create">("join");
   const [joinable, setJoinable] = useState<JoinableCampaign[]>([]);
   const [joinableLoading, setJoinableLoading] = useState(false);
+  const [joinSearch, setJoinSearch] = useState("");
   const [joiningId, setJoiningId] = useState<string | null>(null);
 
   // Delete confirmation modal
@@ -965,6 +966,15 @@ export default function CampaignsPage() {
 
                 {createTab === "join" ? (
                   <div className="space-y-3">
+                    {!joinableLoading && joinable.length > 0 && (
+                      <input
+                        type="search"
+                        value={joinSearch}
+                        onChange={(e) => setJoinSearch(e.target.value)}
+                        placeholder="Search by campaign, brand, or niche…"
+                        className="w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:border-blue-500/50"
+                      />
+                    )}
                     {joinableLoading ? (
                       <p className="text-sm text-themed-dim text-center py-6">
                         Loading open campaigns…
@@ -979,8 +989,24 @@ export default function CampaignsPage() {
                           campaign&rdquo; instead — or create your own.
                         </p>
                       </div>
-                    ) : (
-                      joinable.map((j) => (
+                    ) : (() => {
+                      const q = joinSearch.trim().toLowerCase();
+                      const filtered = q
+                        ? joinable.filter(
+                            (j) =>
+                              j.name.toLowerCase().includes(q) ||
+                              j.brandLabel.toLowerCase().includes(q) ||
+                              (j.niche?.toLowerCase().includes(q) ?? false),
+                          )
+                        : joinable;
+                      if (filtered.length === 0) {
+                        return (
+                          <p className="text-sm text-themed-dim text-center py-6">
+                            No campaigns match &ldquo;{joinSearch.trim()}&rdquo;.
+                          </p>
+                        );
+                      }
+                      return filtered.map((j) => (
                         <div
                           key={j.id}
                           className="p-3 rounded-xl border border-themed hover:border-blue-500/40 transition-colors space-y-2.5"
@@ -1057,8 +1083,8 @@ export default function CampaignsPage() {
                             </div>
                           </div>
                         </div>
-                      ))
-                    )}
+                      ));
+                    })()}
                   </div>
                 ) : (
                 <form onSubmit={handleCreate} className="space-y-5">
