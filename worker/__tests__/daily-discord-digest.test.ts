@@ -4,22 +4,24 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // keeping dayIndex/formatDigestEmbed real — so these tests exercise the worker's
 // ORCHESTRATION (claim-before-send idempotency, snapshot timing, per-member
 // isolation, fair-cap counting).
-const { prismaMock, sendMock, buildMock, resolveConnMock, resolveChanMock } =
+const { prismaMock, deliverMock, buildMock, resolveConnMock, resolveChanMock } =
   vi.hoisted(() => ({
     prismaMock: {
       brandMembership: { findMany: vi.fn(), updateMany: vi.fn() },
       creatorViewSnapshot: { upsert: vi.fn() },
     },
-    sendMock: vi.fn(),
+    deliverMock: vi.fn(),
     buildMock: vi.fn(),
     resolveConnMock: vi.fn(),
     resolveChanMock: vi.fn(),
   }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
-vi.mock("@/lib/messaging/discord", () => ({ sendDigestMessage: sendMock }));
+
 vi.mock("@/lib/community/discord-digest", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/community/discord-digest")>()),
   buildCreatorDigest: buildMock,
+  deliverCreatorDigest: deliverMock,
+  prepareCreatorForDigest: vi.fn().mockResolvedValue(undefined),
   resolveOrgDiscordConnection: resolveConnMock,
   resolveDigestChannelId: resolveChanMock,
 }));
@@ -42,6 +44,10 @@ function digest(hasContent: boolean, totalViews = 1000) {
     dueToday: [] as string[],
     overdueTodos: 0,
     openTodos: 0,
+    roadmapDueToday: [],
+    roadmapOverdue: [],
+    wins: [],
+    videosTodayByBrand: [],
     roadmap: null,
   };
 }
@@ -51,7 +57,7 @@ beforeEach(() => {
   resolveConnMock.mockResolvedValue(CONN);
   resolveChanMock.mockResolvedValue("chan1");
   buildMock.mockResolvedValue(digest(true));
-  sendMock.mockResolvedValue("msg1");
+  deliverMock.mockResolvedValue("msg1");
   prismaMock.creatorViewSnapshot.upsert.mockResolvedValue({});
   prismaMock.brandMembership.updateMany.mockResolvedValue({ count: 1 }); // claim wins
   prismaMock.brandMembership.findMany.mockResolvedValue([
@@ -62,7 +68,7 @@ beforeEach(() => {
 describe("runDailyDiscordDigest", () => {
   it("claims, sends, then snapshots today's views for a member with content", async () => {
     const s = await runDailyDiscordDigest(NOW);
-    expect(sendMock).toHaveBeenCalledTimes(1);
+    expect(deliverMock).toHaveBeenCalledTimes(1);
     // claim stamps the sent-day BEFORE sending
     expect(prismaMock.brandMembership.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -86,7 +92,7 @@ describe("runDailyDiscordDigest", () => {
       { brandId: "b", creatorId: "c1", discordDigestSentDay: TODAY },
     ]);
     const s = await runDailyDiscordDigest(NOW);
-    expect(sendMock).not.toHaveBeenCalled();
+    expect(deliverMock).not.toHaveBeenCalled();
     expect(prismaMock.brandMembership.updateMany).not.toHaveBeenCalled();
     expect(prismaMock.creatorViewSnapshot.upsert).not.toHaveBeenCalled();
     expect(s).toEqual({ sent: 0, skipped: 1, errors: 0 });
@@ -95,7 +101,7 @@ describe("runDailyDiscordDigest", () => {
   it("does NOT double-send when a concurrent tick won the claim", async () => {
     prismaMock.brandMembership.updateMany.mockResolvedValue({ count: 0 }); // lost the claim
     const s = await runDailyDiscordDigest(NOW);
-    expect(sendMock).not.toHaveBeenCalled();
+    expect(deliverMock).not.toHaveBeenCalled();
     expect(prismaMock.creatorViewSnapshot.upsert).not.toHaveBeenCalled();
     expect(s).toEqual({ sent: 0, skipped: 1, errors: 0 });
   });
@@ -104,7 +110,7 @@ describe("runDailyDiscordDigest", () => {
     buildMock.mockResolvedValue(digest(false, 500));
     const s = await runDailyDiscordDigest(NOW);
     expect(prismaMock.creatorViewSnapshot.upsert).toHaveBeenCalledTimes(1);
-    expect(sendMock).not.toHaveBeenCalled();
+    expect(deliverMock).not.toHaveBeenCalled();
     expect(prismaMock.brandMembership.updateMany).not.toHaveBeenCalled();
     expect(s).toEqual({ sent: 0, skipped: 1, errors: 0 });
   });
@@ -114,7 +120,7 @@ describe("runDailyDiscordDigest", () => {
     const s = await runDailyDiscordDigest(NOW);
     expect(prismaMock.creatorViewSnapshot.upsert).not.toHaveBeenCalled();
     expect(prismaMock.brandMembership.updateMany).not.toHaveBeenCalled();
-    expect(sendMock).not.toHaveBeenCalled();
+    expect(deliverMock).not.toHaveBeenCalled();
     expect(s).toEqual({ sent: 0, skipped: 1, errors: 0 });
   });
 
@@ -123,7 +129,7 @@ describe("runDailyDiscordDigest", () => {
     const s = await runDailyDiscordDigest(NOW);
     expect(prismaMock.creatorViewSnapshot.upsert).not.toHaveBeenCalled();
     expect(prismaMock.brandMembership.updateMany).not.toHaveBeenCalled();
-    expect(sendMock).not.toHaveBeenCalled();
+    expect(deliverMock).not.toHaveBeenCalled();
     expect(s).toEqual({ sent: 0, skipped: 1, errors: 0 });
   });
 
@@ -132,7 +138,7 @@ describe("runDailyDiscordDigest", () => {
       { brandId: "b", creatorId: "c1", discordDigestSentDay: null },
       { brandId: "b", creatorId: "c2", discordDigestSentDay: null },
     ]);
-    sendMock.mockRejectedValueOnce(new Error("discord 500")).mockResolvedValue("msg2");
+    deliverMock.mockRejectedValueOnce(new Error("discord 500")).mockResolvedValue("msg2");
     const s = await runDailyDiscordDigest(NOW);
     expect(s.sent).toBe(1);
     expect(s.errors).toBe(1);
@@ -153,7 +159,7 @@ describe("runDailyDiscordDigest", () => {
     resolveConnMock.mockResolvedValue({ ...CONN, isCommunity: false });
     const s = await runDailyDiscordDigest(NOW);
     expect(buildMock).toHaveBeenCalledWith(expect.objectContaining({ scopeBrandId: "b" }));
-    expect(sendMock).toHaveBeenCalledTimes(1);
+    expect(deliverMock).toHaveBeenCalledTimes(1);
     expect(prismaMock.creatorViewSnapshot.upsert).not.toHaveBeenCalled(); // no delta for brands
     expect(s).toEqual({ sent: 1, skipped: 0, errors: 0 });
   });

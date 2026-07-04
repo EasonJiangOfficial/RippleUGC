@@ -24,11 +24,11 @@
  * never earnings — so it's safe for community members with no org-kind branch.
  */
 import { prisma } from "@/lib/prisma";
-import { sendDigestMessage } from "@/lib/messaging/discord";
 import {
   buildCreatorDigest,
-  formatDigestEmbed,
   dayIndex,
+  deliverCreatorDigest,
+  prepareCreatorForDigest,
   resolveOrgDiscordConnection,
   resolveDigestChannelId,
 } from "@/lib/community/discord-digest";
@@ -119,6 +119,7 @@ export async function runDailyDiscordDigest(
         continue;
       }
       try {
+        await prepareCreatorForDigest(m.creatorId, now);
         const data = await buildCreatorDigest({ brandId, creatorId: m.creatorId, now, scopeBrandId });
 
         // Advance today's cumulative-views baseline, idempotent on (creatorId,
@@ -134,7 +135,7 @@ export async function runDailyDiscordDigest(
             update: { totalViews: data.totalViews },
           });
 
-        if (!data.hasContent) {
+        if (!force && !data.hasContent) {
           // Quiet day (no new views/videos/to-dos/roadmap) → advance the baseline
           // and skip the send.
           if (conn.isCommunity) await advanceSnapshot();
@@ -179,8 +180,7 @@ export async function runDailyDiscordDigest(
         }
 
         try {
-          const embed = formatDigestEmbed(data, conn.orgName, now);
-          await sendDigestMessage({ botAccessToken: conn.botToken, channelId }, embed);
+          await deliverCreatorDigest(conn, channelId, data, now);
           // Advance the baseline ONLY after the digest is delivered (community only).
           if (conn.isCommunity) await advanceSnapshot();
           sent++;
