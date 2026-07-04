@@ -48,6 +48,14 @@ test.describe("Creator inspiration from brand program siblings", () => {
     // Wait for the section body to settle
     await page.waitForTimeout(300);
 
+    // Phase 3 tag UI smoke — Inspiration Tags block mounts with the section.
+    await expect(
+      page.getByText("Inspiration Tags", { exact: true }),
+    ).toBeVisible({ timeout: 10_000 });
+    await expect(
+      page.getByPlaceholder("New tag name"),
+    ).toBeVisible();
+
     // Look for the sibling creators' usernames or display names. We don't
     // know the exact seeded IG/TikTok handles, so match on the creator
     // display name or email-prefix fragments.
