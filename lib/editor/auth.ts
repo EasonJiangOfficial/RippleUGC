@@ -22,6 +22,7 @@ import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { resolveEffectiveSession } from "@/lib/admin/effective-user";
 import { EDITOR_TEAM_ROLE } from "@/lib/editor/session";
 
 export interface EditorSessionSuccess {
@@ -61,10 +62,12 @@ function editorError(status: 401 | 403, message: string): EditorSessionError {
  * Fail-closed: a transient DB error resolving the membership surfaces as 403.
  */
 export async function requireEditor(): Promise<EditorSessionResult> {
-  const session = await getServerSession(authOptions);
-  if (!session?.user) {
+  const realSession = await getServerSession(authOptions);
+  if (!realSession?.user) {
     return editorError(401, "Unauthorized");
   }
+
+  const { session } = await resolveEffectiveSession(realSession);
 
   const user = session.user as { id?: string };
   const userId = user.id;

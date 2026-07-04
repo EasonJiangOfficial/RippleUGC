@@ -41,7 +41,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("next-auth", () => ({ getServerSession: mocks.getServerSession }));
-vi.mock("@/lib/auth", () => ({ authOptions: {} }));
+vi.mock("@/lib/auth", () => ({
+  authOptions: {},
+  loadTeamMembershipClaims: vi.fn(),
+}));
 vi.mock("next/headers", () => ({
   cookies: vi.fn(async () => mocks.cookieStore),
 }));
@@ -60,6 +63,8 @@ import {
   signAdminImpersonationToken,
   verifyAdminImpersonationToken,
 } from "@/lib/admin/impersonation-cookie";
+import { loadTeamMembershipClaims } from "@/lib/auth";
+import { resolveAccountHomePath } from "@/lib/account-home";
 
 const ADMIN = "admin-1";
 const TARGET = "target-1";
@@ -77,6 +82,7 @@ async function seedCookie(claim = CLAIM) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(loadTeamMembershipClaims).mockResolvedValue(undefined);
   // start runs supersede-then-create in a transaction; the tx client is this
   // same mock. Re-primed AFTER clearAllMocks so it survives the reset.
   mocks.prisma.$transaction.mockImplementation(
@@ -166,7 +172,7 @@ describe("startAdminImpersonation", () => {
     expect(decoded).toEqual(CLAIM);
   });
 
-  it("routes brand targets to /brand/dashboard and community targets to /community/dashboard", async () => {
+  it("routes brand targets to /brand/dashboard and community targets to /community/dashboard", () => {
     expect(targetHomePath({ role: "BRAND", orgType: "BRAND" })).toBe(
       "/brand/dashboard",
     );
@@ -176,6 +182,85 @@ describe("startAdminImpersonation", () => {
     expect(targetHomePath({ role: "CREATOR", orgType: "BRAND" })).toBe(
       "/dashboard",
     );
+  });
+
+  it("routes EDITOR, VA, and coaching-only targets to their workspace homes", () => {
+    expect(
+      targetHomePath({
+        role: "CREATOR",
+        teamMemberships: [{ role: "EDITOR", orgType: "BRAND" }],
+      }),
+    ).toBe("/editor");
+    expect(
+      targetHomePath({
+        role: "CREATOR",
+        teamMemberships: [{ role: "VA", orgType: "COMMUNITY" }],
+      }),
+    ).toBe("/va");
+    expect(
+      targetHomePath({
+        role: "CREATOR",
+        isCoachingAccount: true,
+        teamMemberships: [{ role: "MANAGER", orgType: "BRAND" }],
+      }),
+    ).toBe("/brand/dashboard");
+  });
+
+  it("startAdminImpersonation lands an EDITOR target on /editor", async () => {
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      id: TARGET,
+      name: "Editor",
+      email: "e@x.com",
+      role: "CREATOR",
+      orgType: "BRAND",
+      adminRole: "USER",
+      isCoachingAccount: false,
+    });
+    vi.mocked(loadTeamMembershipClaims).mockResolvedValue([
+      { brandId: "b1", role: "EDITOR", brandName: "Acme", orgType: "BRAND" },
+    ]);
+    mocks.prisma.adminImpersonationSession.create.mockResolvedValue({ id: SESSION_ID });
+    const result = await startAdminImpersonation(ADMIN, TARGET);
+    expect(result.error).toBeNull();
+    expect(result.redirect).toBe("/editor");
+  });
+
+  it("startAdminImpersonation lands a VA target on /va", async () => {
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      id: TARGET,
+      name: "VA",
+      email: "v@x.com",
+      role: "CREATOR",
+      orgType: "BRAND",
+      adminRole: "USER",
+      isCoachingAccount: false,
+    });
+    vi.mocked(loadTeamMembershipClaims).mockResolvedValue([
+      { brandId: "b1", role: "VA", brandName: "Acme", orgType: "BRAND" },
+    ]);
+    mocks.prisma.adminImpersonationSession.create.mockResolvedValue({ id: SESSION_ID });
+    const result = await startAdminImpersonation(ADMIN, TARGET);
+    expect(result.error).toBeNull();
+    expect(result.redirect).toBe("/va");
+  });
+
+  it("resolveAccountHomePath matches targetHomePath for the role matrix", () => {
+    const cases = [
+      { role: "BRAND", orgType: "COMMUNITY" },
+      { role: "BRAND", orgType: "BRAND" },
+      {
+        role: "CREATOR",
+        teamMemberships: [{ role: "EDITOR", orgType: "BRAND" }],
+      },
+      {
+        role: "CREATOR",
+        isCoachingAccount: true,
+        teamMemberships: [{ role: "MANAGER", orgType: "BRAND" }],
+      },
+    ] as const;
+    for (const user of cases) {
+      expect(targetHomePath(user)).toBe(resolveAccountHomePath(user));
+    }
   });
 });
 

@@ -20,6 +20,7 @@ import { useSession, signOut } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { LogOut } from "lucide-react";
 import { Spinner } from "@/components/ui/Spinner";
+import { useAdminImpersonationStatus } from "@/lib/admin/use-admin-impersonation";
 import { sessionIsEditor, type EditorSessionUser } from "@/lib/editor/session";
 
 export default function EditorLayout({
@@ -30,6 +31,9 @@ export default function EditorLayout({
   const { data: session, status } = useSession();
   const router = useRouter();
 
+  const { impersonating: adminActingAs, loading: adminActAsLoading } =
+    useAdminImpersonationStatus();
+
   // An editor account is ORG TEAM STAFF: a team membership whose role is
   // "EDITOR" (NOT the global User.role). Read it from the session claims.
   const isEditor = sessionIsEditor(session?.user as EditorSessionUser | undefined);
@@ -39,15 +43,22 @@ export default function EditorLayout({
       router.replace("/login");
       return;
     }
+
+    if (adminActAsLoading || adminActingAs) return;
+
     // A logged-in NON-editor landing here (shouldn't happen — middleware
     // bounces them first) is sent to the creator dashboard, where the
     // creator/brand guards take over.
     if (status === "authenticated" && !isEditor) {
       router.replace("/dashboard");
     }
-  }, [status, isEditor, router]);
+  }, [status, isEditor, router, adminActingAs, adminActAsLoading]);
 
-  if (status === "loading" || !isEditor) {
+  if (
+    status === "loading" ||
+    (status === "authenticated" && adminActAsLoading) ||
+    (!isEditor && !adminActingAs)
+  ) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[var(--background)]">
         <Spinner />
