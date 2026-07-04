@@ -88,6 +88,15 @@ vi.mock("@/lib/matching/link-scheduled", () => ({
   linkFromScheduledPosts: vi.fn(async () => {}),
 }));
 
+vi.mock("@/lib/token-refresh", () => ({
+  ensureFreshAccountToken: vi.fn(async (a: unknown) => a),
+}));
+vi.mock("@/lib/sync/follower-sync", () => ({
+  syncFollowerCount: vi.fn(async () => {}),
+}));
+vi.mock("@/lib/campaign-archive", () => ({
+  restoreCampaignsOnUpgrade: vi.fn(async () => {}),
+}));
 vi.mock("@/lib/queue", () => ({
   matchQueue: { add: vi.fn(async () => {}) },
 }));
@@ -115,8 +124,7 @@ vi.mock("@/lib/refresh-cap", () => ({
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
 function authedAs(userId: string) {
-  requireSessionMock.mockResolvedValueOnce({
-    session: { user: { id: userId } },
+  requireSessionMock.mockResolvedValue({
     userId,
     error: null,
   });
@@ -154,7 +162,6 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
-  vi.resetModules();
 });
 
 // ─── POST /api/dashboard ────────────────────────────────────────────────────

@@ -42,6 +42,10 @@ vi.mock("framer-motion", () => {
   };
 });
 
+vi.mock("@/lib/toast-context", () => ({
+  useToast: () => ({ success: vi.fn(), error: vi.fn() }),
+}));
+
 import { AlertsPageClient } from "@/components/alerts/AlertsPageClient";
 import type { CreatorTrendAlertDTO } from "@/lib/alerts/creator-trends/types";
 
@@ -113,7 +117,7 @@ describe("AlertsPageClient · states", () => {
     fetchMock.mockResolvedValue({
       ok: true,
       json: () =>
-        Promise.resolve(payload({ alerts: [], unreadCount: 0, total: 0 })),
+        Promise.resolve(payload({ alerts: [], unreadCount: 0, total: 0, page: 1, limit: 20 })),
     });
     render(<AlertsPageClient variant="brand" />);
     await waitFor(() => expect(screen.getByText("No alerts yet")).toBeTruthy());
@@ -158,14 +162,22 @@ describe("AlertsPageClient · grouping + filters", () => {
   });
 
   it("shows the no-matches state (not 'No alerts yet') when filters empty the list", async () => {
+    fetchMock.mockImplementation((url: string) => {
+      if (String(url).includes("status=unread")) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve(payload({ alerts: [], unreadCount: 0, total: 0, page: 1, limit: 20 })),
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve(payload()),
+      });
+    });
     render(<AlertsPageClient variant="brand" />);
     await waitFor(() => expect(screen.getByRole("region", { name: "Wins" })).toBeTruthy());
 
-    fetchMock.mockResolvedValueOnce({
-      ok: true,
-      json: () =>
-        Promise.resolve(payload({ alerts: [], unreadCount: 0, total: 0 })),
-    });
     fireEvent.click(screen.getByRole("button", { name: "Unread" }));
 
     await waitFor(() =>

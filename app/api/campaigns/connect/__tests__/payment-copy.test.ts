@@ -37,6 +37,8 @@ vi.mock("@/lib/plan", () => ({
 
 vi.mock("@/lib/brand-inspiration", () => ({
   autoAddBrandCreatorsAsInspirationSources: vi.fn(async () => undefined),
+  syncGroupInspirationForCreator: vi.fn(async () => undefined),
+  syncBrandInspirationForCreator: vi.fn(async () => undefined),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -69,6 +71,14 @@ function connectReq(inviteCode = "ACME1234"): NextRequest {
 }
 
 /** Brand master campaign with EVERY payment component configured. */
+
+function mockJoinFindFirst(existing: Record<string, unknown> | null = null) {
+  campaignFindFirstMock.mockImplementation((args: { where?: Record<string, unknown> }) => {
+    if (args?.where?.id) return Promise.resolve(brandCampaign());
+    return Promise.resolve(existing);
+  });
+}
+
 function brandCampaign() {
   return {
     id: "brand-camp-1",
@@ -112,7 +122,7 @@ beforeEach(() => {
 
 describe("POST /api/campaigns/connect — full payment field copy", () => {
   it("create path copies ALL payment fields (incl. basePayMinViews + viewBonusMode)", async () => {
-    campaignFindFirstMock.mockResolvedValue(null);
+    mockJoinFindFirst(null);
     campaignCreateMock.mockResolvedValue({
       id: "new-camp-1",
       name: "Acme UGC Program",
@@ -130,7 +140,7 @@ describe("POST /api/campaigns/connect — full payment field copy", () => {
   });
 
   it("re-link path copies ALL payment fields (incl. basePayMinViews + viewBonusMode)", async () => {
-    campaignFindFirstMock.mockResolvedValue({ id: "existing-1", brandId: null });
+    mockJoinFindFirst({ id: "existing-1", brandId: null, masterCampaignId: null });
     campaignUpdateMock.mockResolvedValue({
       id: "existing-1",
       name: "Acme UGC Program",
@@ -148,7 +158,7 @@ describe("POST /api/campaigns/connect — full payment field copy", () => {
   });
 
   it("serializes cpmRate + paymentPerVideo as plain numbers in the create response", async () => {
-    campaignFindFirstMock.mockResolvedValue(null);
+    mockJoinFindFirst(null);
     campaignCreateMock.mockResolvedValue({
       id: "new-camp-1",
       name: "Acme UGC Program",
@@ -163,7 +173,7 @@ describe("POST /api/campaigns/connect — full payment field copy", () => {
   });
 
   it("serializes cpmRate + paymentPerVideo as plain numbers in the re-link response", async () => {
-    campaignFindFirstMock.mockResolvedValue({ id: "existing-1", brandId: null });
+    mockJoinFindFirst({ id: "existing-1", brandId: null, masterCampaignId: null });
     campaignUpdateMock.mockResolvedValue({
       id: "existing-1",
       name: "Acme UGC Program",

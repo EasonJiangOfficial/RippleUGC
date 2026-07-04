@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 /**
  * Price IDs come from env (no hardcoded IDs). Stub the env to the real
  * Stripe price IDs + re-import so PLANS resolves, then assert MRR. Pro is
- * $29/mo or $19/mo billed yearly; Max is $49/mo or $39/mo yearly.
+ * $69/mo or $49/mo billed yearly; Max is $99/mo or $79/mo yearly.
  */
 describe("admin revenue MRR calculation", () => {
   let monthlyRevenueForSubscription: (u: {
@@ -31,15 +31,15 @@ describe("admin revenue MRR calculation", () => {
   });
 
   it("uses Stripe price IDs for monthly-equivalent subscription revenue", () => {
-    expect(monthlyRevenueForSubscription({ plan: "PRO", stripePriceId: PRO_M })).toBe(29);
-    expect(monthlyRevenueForSubscription({ plan: "PRO", stripePriceId: PRO_Y })).toBe(19);
-    expect(monthlyRevenueForSubscription({ plan: "MAX", stripePriceId: MAX_M })).toBe(49);
-    expect(monthlyRevenueForSubscription({ plan: "MAX", stripePriceId: MAX_Y })).toBe(39);
+    expect(monthlyRevenueForSubscription({ plan: "PRO", stripePriceId: PRO_M })).toBe(69);
+    expect(monthlyRevenueForSubscription({ plan: "PRO", stripePriceId: PRO_Y })).toBe(49);
+    expect(monthlyRevenueForSubscription({ plan: "MAX", stripePriceId: MAX_M })).toBe(99);
+    expect(monthlyRevenueForSubscription({ plan: "MAX", stripePriceId: MAX_Y })).toBe(79);
   });
 
   it("falls back to the user's current paid tier when legacy rows lack a price ID", () => {
-    expect(monthlyRevenueForSubscription({ plan: "PRO", stripePriceId: null })).toBe(29);
-    expect(monthlyRevenueForSubscription({ plan: "MAX", stripePriceId: null })).toBe(49);
+    expect(monthlyRevenueForSubscription({ plan: "PRO", stripePriceId: null })).toBe(69);
+    expect(monthlyRevenueForSubscription({ plan: "MAX", stripePriceId: null })).toBe(99);
     expect(monthlyRevenueForSubscription({ plan: "FREE", stripePriceId: null })).toBe(0);
   });
 });

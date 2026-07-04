@@ -85,7 +85,7 @@ describe("GET /api/campaigns/reconcile", () => {
     // Only ACTIVE campaigns are queried (archivedAt: null).
     expect(campaignFindManyMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { userId: USER_ID, archivedAt: null },
+        where: { userId: USER_ID, archivedAt: null, masterCampaignId: null },
       }),
     );
   });

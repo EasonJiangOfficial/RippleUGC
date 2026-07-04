@@ -188,6 +188,7 @@ describe("GET /api/brand/alerts · filters + validation", () => {
       "CONSISTENCY_MILESTONE",
       "ENGAGEMENT_SURGE",
       "MOMENTUM_SURGE",
+      "VIRAL_VELOCITY",
     ]);
   });
 

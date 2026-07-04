@@ -14,7 +14,7 @@ const { prismaMock } = vi.hoisted(() => ({
   prismaMock: {
     user: { findUnique: vi.fn() },
     scheduledPost: { count: vi.fn() },
-    campaign: { count: vi.fn() },
+    campaign: { count: vi.fn(), updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
   },
 }));
 
@@ -37,7 +37,7 @@ describe("canCreateCampaign — archive-aware", () => {
     const result = await canCreateCampaign("u1");
     expect(result.allowed).toBe(true);
     expect(prismaMock.campaign.count).toHaveBeenCalledWith({
-      where: { userId: "u1", archivedAt: null },
+      where: { userId: "u1", archivedAt: null, masterCampaignId: null },
     });
   });
 
@@ -57,7 +57,7 @@ describe("getCampaignLimit — archive-aware", () => {
     expect(used).toBe(2);
     expect(limit).toBe(3);
     expect(prismaMock.campaign.count).toHaveBeenCalledWith({
-      where: { userId: "u1", archivedAt: null },
+      where: { userId: "u1", archivedAt: null, masterCampaignId: null },
     });
   });
 });
@@ -105,7 +105,7 @@ describe("getPlanStatus — needsReconcile flag", () => {
     prismaMock.campaign.count.mockResolvedValue(1);
     await getPlanStatus("u1");
     expect(prismaMock.campaign.count).toHaveBeenCalledWith({
-      where: { userId: "u1", archivedAt: null },
+      where: { userId: "u1", archivedAt: null, masterCampaignId: null },
     });
   });
 });

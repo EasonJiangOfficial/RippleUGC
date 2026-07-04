@@ -36,6 +36,11 @@ vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 // proxiedThumbUrl: identity-ish marker wrapper so we can prove a thumbnail
 // always passes through the proxy (never the raw stored mediaUrl). Null → null.
 vi.mock("@/lib/inspiration/thumbnail-proxy", () => ({
+  selfHealingThumbUrl: (
+    id: string,
+    type: string,
+    url: string | null | undefined,
+  ) => (url ? `heal:${type}:${id}` : null),
   proxiedThumbUrl: (url: string | null | undefined) =>
     url ? `proxied::${url}` : null,
   // Mirrors the real null-contract: no stored media → null (placeholder),

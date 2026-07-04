@@ -26,6 +26,12 @@ vi.mock("@/lib/community/auth", () => ({
 vi.mock("@/lib/team/provision", () => ({
   inviteTeamMember: mocks.inviteTeamMember,
 }));
+
+const requireTeamInviteManagerMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/team/invite-link-http", () => ({
+  requireTeamInviteManager: (...a: unknown[]) => requireTeamInviteManagerMock(...a),
+}));
+
 vi.mock("@/lib/team/manage", () => ({
   listTeam: mocks.listTeam,
   changeTeamRole: mocks.changeTeamRole,
@@ -108,6 +114,7 @@ function addedResult(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  requireTeamInviteManagerMock.mockResolvedValue(null);
   leader();
   mocks.inviteTeamMember.mockResolvedValue(addedResult());
 });
@@ -120,11 +127,11 @@ describe("POST /api/community/team", () => {
     expect(mocks.inviteTeamMember).not.toHaveBeenCalled();
   });
 
-  it("403s a MANAGER leader (owner-only invites)", async () => {
+  it("allows a MANAGER leader to invite (owner-or-manager gate)", async () => {
     leader("MANAGER");
-    const res = await POST(postReq({ email: "x@y.com" }));
-    expect(res.status).toBe(403);
-    expect(mocks.inviteTeamMember).not.toHaveBeenCalled();
+    const res = await POST(postReq({ email: "coach@example.com" }));
+    expect(res.status).toBe(200);
+    expect(mocks.inviteTeamMember).toHaveBeenCalled();
   });
 
   it("provisions with COMMUNITY naming and the resolved community id", async () => {

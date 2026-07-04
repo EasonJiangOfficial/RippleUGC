@@ -14,9 +14,13 @@ vi.mock("@/lib/prisma", () => ({
     sapientScan: { count: (a: unknown) => mockCount(a) },
   },
 }));
-vi.mock("@/lib/plan", () => ({
-  effectivePlan: (u: unknown) => mockEffectivePlan(u),
-}));
+vi.mock("@/lib/plan", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/plan")>();
+  return {
+    ...actual,
+    effectivePlan: (u: unknown) => mockEffectivePlan(u),
+  };
+});
 
 async function load(flagOn: boolean) {
   vi.resetModules();

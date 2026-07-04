@@ -23,6 +23,7 @@ const mockConstructEvent = vi.fn();
 const mockSubRetrieve = vi.fn();
 const mockPlanForPriceId = vi.fn((..._args: unknown[]) => "PRO" as string | null);
 vi.mock("@/lib/stripe", () => ({
+  isWarmupPriceId: () => false,
   planForPriceId: (...args: unknown[]) => mockPlanForPriceId(...args),
   stripe: {
     webhooks: {
@@ -74,6 +75,9 @@ const markPaidMock = vi.fn();
 const enqueuePortfolioJobMock = vi.fn();
 vi.mock("@/lib/portfolio/lifecycle", () => ({
   markPaid: (args: unknown) => markPaidMock(args),
+}));
+vi.mock("@/lib/campaign-archive", () => ({
+  restoreCampaignsOnUpgrade: vi.fn(async () => {}),
 }));
 vi.mock("@/lib/portfolio/queue", () => ({
   enqueuePortfolioJob: (args: unknown) => enqueuePortfolioJobMock(args),

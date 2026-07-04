@@ -36,6 +36,11 @@ vi.mock("@/lib/resolve-image", () => ({
   resolveDisplayImage: (v: string | null) => Promise.resolve(v),
 }));
 vi.mock("@/lib/inspiration/thumbnail-proxy", () => ({
+  selfHealingThumbUrl: (
+    id: string,
+    type: string,
+    url: string | null | undefined,
+  ) => (url ? `heal:${type}:${id}` : null),
   proxiedThumbUrl: (url: string | null | undefined) =>
     url ? `proxied:${url}` : null,
 }));

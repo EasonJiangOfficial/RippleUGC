@@ -51,6 +51,11 @@ vi.mock("@/lib/resolve-image", () => ({
 }));
 // Make the proxy deterministic so we can assert the top-video thumbnail wiring.
 vi.mock("@/lib/inspiration/thumbnail-proxy", () => ({
+  selfHealingThumbUrl: (
+    id: string,
+    type: string,
+    url: string | null | undefined,
+  ) => (url ? `heal:${type}:${id}` : null),
   proxiedThumbUrl: (url: string | null) => (url ? `proxied(${url})` : null),
 }));
 
@@ -107,8 +112,10 @@ function platformPost(opts: {
   /** Owning connected account (earnings map posts→account→campaign). */
   accountId?: string;
 }) {
+  const id = opts.postId ?? `pp-${Math.random().toString(36).slice(2)}`;
   return {
-    platformPostId: opts.postId ?? `pp-${Math.random().toString(36).slice(2)}`,
+    id,
+    platformPostId: id,
     viewCount: opts.views ?? 0,
     likeCount: opts.likes ?? 0,
     commentCount: opts.comments ?? 0,
@@ -648,7 +655,7 @@ describe("GET /api/community/dashboard · 16 visuals (populated)", () => {
       platform: "INSTAGRAM",
       creatorId: "alice",
       creatorName: "Alice",
-      thumbnailUrl: "proxied(https://cdn/ig1.jpg)",
+      thumbnailUrl: "heal:PLATFORM_POST:alice-ig-1",
     });
     // Bob's media-less post resolves to a null thumbnail (placeholder path).
     const bob = top.find((v: { platformPostId: string }) => v.platformPostId === "bob-ig-1");

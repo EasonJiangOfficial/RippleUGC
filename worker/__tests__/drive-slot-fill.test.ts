@@ -105,7 +105,9 @@ function storeFor(db: Db): SlotFillStore {
             p.userId === where.userId &&
             p.videoId === where.videoId &&
             (where.status.in as readonly string[]).includes(p.status) &&
-            p.scheduledAt.getTime() >= where.scheduledAt.gte.getTime(),
+            // Time floor is optional — caption match is time-agnostic by default.
+            (where.scheduledAt === undefined ||
+              p.scheduledAt.getTime() >= where.scheduledAt.gte.getTime()),
         )
         .sort(
           (a, b) =>

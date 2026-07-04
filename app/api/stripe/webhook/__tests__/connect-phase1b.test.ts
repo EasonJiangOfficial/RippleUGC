@@ -6,6 +6,7 @@ const mockSubRetrieve = vi.fn();
 const mockPlanForPriceId = vi.fn();
 
 vi.mock("@/lib/stripe", () => ({
+  isWarmupPriceId: () => false,
   planForPriceId: (...args: unknown[]) => mockPlanForPriceId(...args),
   stripe: {
     webhooks: {

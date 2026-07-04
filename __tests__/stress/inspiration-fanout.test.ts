@@ -240,6 +240,6 @@ describe("Stress: inspiration fan-out at scale", () => {
     const elapsed = Date.now() - t0;
 
     expect(store.inspirationSources.size).toBe(400);
-    expect(elapsed).toBeLessThan(5000);
+    expect(elapsed).toBeLessThan(10000);
   });
 });

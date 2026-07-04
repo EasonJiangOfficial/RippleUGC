@@ -29,6 +29,19 @@ import {
 } from "@/lib/hooks/useConnectWithWarning";
 
 // Mirror the app Button's impersonation dependency without pulling the banner.
+vi.mock("framer-motion", () => {
+  const React = require("react");
+  return {
+    AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
+    motion: {
+      div: React.forwardRef((props: Record<string, unknown>, ref: unknown) => {
+        const { initial, animate, exit, transition, ...rest } = props;
+        return React.createElement("div", { ...rest, ref });
+      }),
+    },
+  };
+});
+
 vi.mock("@/components/ImpersonationBanner", () => ({
   useImpersonation: () => ({ readOnly: false }),
 }));
@@ -91,8 +104,9 @@ describe("connect warmup warning gate", () => {
     expect(runConnect).toHaveBeenCalledTimes(1);
     expect(runConnect).toHaveBeenCalledWith("tiktok");
     // Modal closed after confirm (wait out the framer-motion exit animation).
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    await waitFor(
+      () => expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+      { timeout: 5000 },
     );
   });
 
@@ -107,8 +121,9 @@ describe("connect warmup warning gate", () => {
     await user.click(screen.getByRole("button", { name: "Cancel" }));
 
     expect(runConnect).not.toHaveBeenCalled();
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    await waitFor(
+      () => expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+      { timeout: 5000 },
     );
   });
 
@@ -121,8 +136,9 @@ describe("connect warmup warning gate", () => {
     await user.click(screen.getByRole("button", { name: "Connect Instagram" }));
     await user.click(screen.getByRole("button", { name: CONFIRM }));
     expect(runConnect).toHaveBeenCalledTimes(1);
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    await waitFor(
+      () => expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+      { timeout: 5000 },
     );
 
     // Second connect: the warning MUST show again.

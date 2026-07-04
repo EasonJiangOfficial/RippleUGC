@@ -30,6 +30,11 @@ const mockPrisma = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 vi.mock("@/lib/inspiration/thumbnail-proxy", () => ({
+  selfHealingThumbUrl: (
+    id: string,
+    type: string,
+    url: string | null | undefined,
+  ) => (url ? `heal:${type}:${id}` : null),
   proxiedThumbUrl: (url: string | null | undefined) =>
     url ? `proxied:${url}` : null,
 }));
@@ -58,6 +63,7 @@ function makePost(p: {
   postedAt?: Date;
 }) {
   return {
+    id: p.id,
     platformPostId: p.id,
     platform: p.platform ?? "INSTAGRAM",
     mediaUrl: `https://cdn/${p.id}.jpg`,
@@ -141,7 +147,7 @@ describe("GET /api/brand/top-videos · brand scope (#244)", () => {
     const res = await GET(req("?range=all"));
     const body = await res.json();
     expect(body.videos[0].creatorName).toBe("Alice");
-    expect(body.videos[0].thumbnailUrl).toBe("proxied:https://cdn/p1.jpg");
+    expect(body.videos[0].thumbnailUrl).toBe("heal:PLATFORM_POST:p1");
   });
 });
 

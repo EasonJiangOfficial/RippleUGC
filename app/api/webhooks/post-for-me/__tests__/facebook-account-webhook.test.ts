@@ -22,11 +22,14 @@ import { NextRequest } from "next/server";
 const mockUserFindUnique = vi.fn();
 const mockAccountUpsert = vi.fn();
 const mockAccountUpdateMany = vi.fn();
+const mockAccountFindUnique = vi.fn();
 const mockPlatformPostFindFirst = vi.fn();
+const mockConsumePfmPendingAttach = vi.fn();
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     user: { findUnique: (...a: unknown[]) => mockUserFindUnique(...a) },
     connectedAccount: {
+      findUnique: (...a: unknown[]) => mockAccountFindUnique(...a),
       upsert: (...a: unknown[]) => mockAccountUpsert(...a),
       updateMany: (...a: unknown[]) => mockAccountUpdateMany(...a),
     },
@@ -57,6 +60,19 @@ vi.mock("@/lib/sync/follower-sync", () => ({
 }));
 
 const mockCheckRateLimit = vi.fn();
+vi.mock("@/lib/oauth-pfm-pending-attach", () => ({
+  consumePfmPendingAttach: (...a: unknown[]) => mockConsumePfmPendingAttach(...a),
+}));
+vi.mock("@/lib/brand-inspiration", () => ({
+  syncBrandInspirationForCreator: vi.fn().mockResolvedValue(undefined),
+  syncAllGroupInspirationsForCreator: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("@/lib/campaign/niche-stamp", () => ({
+  stampCreatorNicheFromCampaign: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("@/lib/notification-service", () => ({
+  createNotification: vi.fn().mockResolvedValue(undefined),
+}));
 vi.mock("@/lib/rate-limit", () => ({
   checkRateLimit: (...a: unknown[]) => mockCheckRateLimit(...a),
 }));
@@ -97,6 +113,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   process.env.POST_FOR_ME_WEBHOOK_SECRET = SECRET;
   mockUserFindUnique.mockResolvedValue({ id: "user-1" });
+  mockAccountFindUnique.mockResolvedValue(null);
+  mockConsumePfmPendingAttach.mockResolvedValue(null);
   mockAccountUpsert.mockResolvedValue({
     id: "acc-fb-1",
     platform: "FACEBOOK",

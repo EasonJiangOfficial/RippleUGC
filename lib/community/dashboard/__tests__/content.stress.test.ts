@@ -27,6 +27,11 @@ vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
 // Deterministic thumbnail proxy: `proxied:<url>` (null passthrough).
 vi.mock("@/lib/inspiration/thumbnail-proxy", () => ({
+  selfHealingThumbUrl: (
+    id: string,
+    type: string,
+    url: string | null | undefined,
+  ) => (url ? `heal:${type}:${id}` : null),
   proxiedThumbUrl: (url: string | null | undefined) =>
     url ? `proxied:${url}` : null,
 }));
@@ -55,6 +60,7 @@ interface PostStub {
 
 function post(s: PostStub) {
   return {
+    id: s.platformPostId,
     platformPostId: s.platformPostId,
     platform: s.platform ?? "INSTAGRAM",
     mediaUrl: s.mediaUrl ?? null,
@@ -95,7 +101,7 @@ describe("aggregateContent · empty / zeroed shape", () => {
 // ────────────────────────────── correctness ───────────────────────────────
 
 describe("aggregateContent · correctness (13–15)", () => {
-  it("topVideos: desc by views, proxied thumbnail, resolved creatorName", async () => {
+  it("topVideos: desc by views, self-healing thumbnail, resolved creatorName", async () => {
     mockPrisma.platformPost.findMany.mockResolvedValue([
       post({ platformPostId: "p1", userId: "a", viewCount: 100, mediaUrl: "http://cdn/x.jpg", caption: "lo" }),
       post({ platformPostId: "p2", userId: "b", viewCount: 9000, mediaUrl: null, caption: "hi" }),
@@ -108,7 +114,7 @@ describe("aggregateContent · correctness (13–15)", () => {
     expect(out.topVideos.map((v) => v.platformPostId)).toEqual(["p2", "p1"]);
     expect(out.topVideos[0].creatorName).toBe("Bob");
     expect(out.topVideos[0].thumbnailUrl).toBeNull(); // null mediaUrl → null
-    expect(out.topVideos[1].thumbnailUrl).toBe("proxied:http://cdn/x.jpg");
+    expect(out.topVideos[1].thumbnailUrl).toBe("heal:PLATFORM_POST:p1");
     // postedAt is serialized to an ISO string.
     expect(typeof out.topVideos[0].postedAt).toBe("string");
   });

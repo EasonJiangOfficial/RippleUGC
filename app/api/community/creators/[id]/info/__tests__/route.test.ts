@@ -19,6 +19,12 @@ vi.mock("@/lib/prisma", () => ({
     user: { findUnique: (a: unknown) => mockUserFindUnique(a) },
   },
 }));
+vi.mock("@/lib/community/discord-digest", () => ({
+  resolveDigestDiscordStatus: vi.fn().mockResolvedValue({
+    connected: false,
+    digestEnabled: false,
+  }),
+}));
 vi.mock("@/lib/community/creator-info", () => ({
   resolveMemberPortfolioUrl: (a: unknown) => mockResolveUrl(a),
 }));
@@ -42,6 +48,7 @@ beforeEach(() => {
     meetingDayOfWeek: 3,
     meetingTime: "14:00",
     portfolioUrl: null,
+    discordDigestEnabled: false,
   });
   mockUserFindUnique.mockResolvedValue({ email: "member@x.com" });
   mockResolveUrl.mockResolvedValue("https://jane.rippleugc.com");
@@ -80,9 +87,16 @@ describe("GET /info", () => {
     const res = await GET(new NextRequest("https://app/x"), params("u1"));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
-      info: { phone: "555", meetingDayOfWeek: 3, meetingTime: "14:00", portfolioUrl: null },
+      info: {
+        phone: "555",
+        meetingDayOfWeek: 3,
+        meetingTime: "14:00",
+        portfolioUrl: null,
+        discordDigestEnabled: false,
+      },
       email: "member@x.com",
       suggestedPortfolioUrl: "https://jane.rippleugc.com",
+      discord: { connected: false, digestEnabled: false },
     });
     expect(mockResolveUrl).toHaveBeenCalledWith({ id: "u1", email: "member@x.com" });
   });
