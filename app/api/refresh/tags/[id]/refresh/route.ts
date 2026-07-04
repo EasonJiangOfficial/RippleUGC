@@ -1,0 +1,46 @@
+/**
+ * POST /api/refresh/tags/[id]/refresh — enqueue scrape for all targets with a tag
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { requireProUser } from "@/lib/plan";
+import { prisma } from "@/lib/prisma";
+import { enqueueTagRefresh } from "@/lib/refresh/enqueue-tag-refresh";
+
+type Params = { params: Promise<{ id: string }> };
+
+export async function POST(_req: NextRequest, { params }: Params) {
+  const { userId, error } = await requireProUser();
+  if (error) return error;
+
+  const { id: tagId } = await params;
+  const tag = await prisma.refreshTag.findFirst({
+    where: { id: tagId, userId: userId! },
+    select: { id: true, name: true },
+  });
+  if (!tag) {
+    return NextResponse.json({ error: "Tag not found" }, { status: 404 });
+  }
+
+  const result = await enqueueTagRefresh(tagId);
+
+  if (result.queued === 0) {
+    return NextResponse.json({
+      message: "No creators tagged for refresh",
+      queued: 0,
+      totalTagged: 0,
+      capped: false,
+      creators: [],
+    });
+  }
+
+  console.log(
+    `[Refresh Tag] Tag ${tagId} (${tag.name}): queued ${result.queued}/${result.totalTagged} creators`,
+  );
+
+  return NextResponse.json({
+    message: result.capped
+      ? `Queued ${result.queued} of ${result.totalTagged} tagged creator(s). They'll process in the background.`
+      : `Queued ${result.queued} creator(s) for refresh. They'll process in the background.`,
+    ...result,
+  });
+}

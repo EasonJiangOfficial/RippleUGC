@@ -83,4 +83,11 @@ describe("InspirationSection — refresh tags", () => {
       "/api/refresh/tags/assignments?campaignId=camp_1",
     );
   });
+
+  it("shows refresh tagged control on each tag", async () => {
+    render(<InspirationSection campaignId="camp_1" />);
+    await waitFor(() => {
+      expect(screen.getByTitle("Refresh tagged — Competitors")).toBeTruthy();
+    });
+  });
 });
