@@ -2933,6 +2933,10 @@ cron.schedule("0 * * * *", () => {
       if (!settings.inspirationAutoRefresh) return;
 
       // Same-day catch-up parity as auto-refresh-views (lib/auto-refresh-schedule.ts).
+      const { getEffectiveInspirationRefreshHour } = await import(
+        "@/lib/refresh-orchestrator-hour"
+      );
+      const targetHour = getEffectiveInspirationRefreshHour(settings);
       let inspirationLastRunAt: Date | null = null;
       try {
         const lastHb = await readHeartbeat("inspiration-scraper");
@@ -2945,14 +2949,14 @@ cron.schedule("0 * * * *", () => {
       }
       const inspirationDecision = shouldRunAutoRefresh({
         enabled: true,
-        targetHour: settings.inspirationRefreshHour,
+        targetHour,
         now: new Date(),
         lastRunAt: inspirationLastRunAt,
       });
       if (!inspirationDecision.run) return;
       if (inspirationDecision.reason === "catchup") {
         console.log(
-          `[cron] Inspiration refresh catch-up — the ${settings.inspirationRefreshHour}:00 UTC tick was missed today; running now.`,
+          `[cron] Inspiration refresh catch-up — the ${targetHour}:00 UTC tick was missed today; running now.`,
         );
       }
 
@@ -4232,16 +4236,20 @@ cron.schedule("0 * * * *", () => {
         e,
       );
     }
+    const { getEffectiveAutoRefreshHour } = await import(
+      "@/lib/refresh-orchestrator-hour"
+    );
+    const autoRefreshTargetHour = getEffectiveAutoRefreshHour(settings);
     const decision = shouldRunAutoRefresh({
       enabled: settings.autoRefreshEnabled,
-      targetHour: settings.autoRefreshHour,
+      targetHour: autoRefreshTargetHour,
       now: new Date(),
       lastRunAt,
     });
     if (!decision.run) return;
     if (decision.reason === "catchup") {
       console.log(
-        `[auto-refresh] Catch-up run — the ${settings.autoRefreshHour}:00 UTC tick was missed today; running now.`,
+        `[auto-refresh] Catch-up run — the ${autoRefreshTargetHour}:00 UTC tick was missed today; running now.`,
       );
     }
 

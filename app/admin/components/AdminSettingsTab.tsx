@@ -73,6 +73,20 @@ function SettingsGroup({
   );
 }
 
+
+function syncOrchestratorHour(
+  settingsForm: SiteSettingsData,
+  hour: number,
+): SiteSettingsData {
+  const clamped = Math.max(0, Math.min(23, hour));
+  return {
+    ...settingsForm,
+    refreshOrchestratorHour: clamped,
+    inspirationRefreshHour: clamped,
+    autoRefreshHour: clamped,
+  };
+}
+
 // ─── Component ──────────────────────────────────────────────────────────────
 
 export default function AdminSettingsTab({
@@ -180,17 +194,7 @@ export default function AdminSettingsTab({
                 label="Daily auto-refresh"
                 description="Runs once a day at the hour below"
               />
-              <div className="grid grid-cols-2 gap-4">
-                <SettingField
-                  label="Refresh hour (0 to 23)"
-                  value={settingsForm.inspirationRefreshHour}
-                  onChange={(v) =>
-                    onSetSettingsForm({
-                      ...settingsForm,
-                      inspirationRefreshHour: Math.max(0, Math.min(23, v)),
-                    })
-                  }
-                />
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <SettingField
                   label="Max creators per run"
                   value={settingsForm.inspirationMaxScrapePerRun}
@@ -222,16 +226,32 @@ export default function AdminSettingsTab({
                 label="Enable daily auto-refresh"
                 description="Syncs view counts for every user once a day"
               />
+            </SettingsGroup>
+
+            <SettingsGroup
+              icon={Clock}
+              iconBg="bg-[var(--surface-secondary)]"
+              iconColor="text-themed-muted"
+              title="Refresh orchestrator"
+              hint="Single UTC hour for daily inspiration scrape and auto view sync"
+              className="lg:col-span-2"
+            >
               <SettingField
-                label="Refresh hour (0 to 23 UTC)"
-                value={settingsForm.autoRefreshHour}
+                label="Orchestrator hour (0 to 23 UTC)"
+                value={
+                  settingsForm.refreshOrchestratorHour ??
+                  settingsForm.inspirationRefreshHour ??
+                  settingsForm.autoRefreshHour
+                }
                 onChange={(v) =>
-                  onSetSettingsForm({
-                    ...settingsForm,
-                    autoRefreshHour: Math.max(0, Math.min(23, v)),
-                  })
+                  onSetSettingsForm(syncOrchestratorHour(settingsForm, v))
                 }
               />
+              <p className="text-xs text-themed-muted">
+                Replaces separate inspiration and auto-refresh hours. Saving
+                writes all three fields until the unified orchestrator cron
+                ships in Phase 2.
+              </p>
             </SettingsGroup>
 
             <SettingsGroup

@@ -971,6 +971,10 @@ model SiteSettings {
   autoRefreshEnabled Boolean @default(true) // enable daily auto-refresh for all users
   autoRefreshHour    Int     @default(6) // hour of day (0-23 UTC) to run
 
+  // Unified refresh orchestrator hour (Phase 1 — replaces separate inspiration/auto
+  // hours when set; null keeps legacy columns authoritative during transition)
+  refreshOrchestratorHour Int? // hour of day (0-23 UTC) for daily refresh jobs
+
   // Admin cost overrides — JSON map of service name → { monthlyCost, usage, plan }
   costOverrides Json @default("{}")
 
