@@ -41,6 +41,7 @@ function agg(over: Partial<CreatorTrendAggregates>): CreatorTrendAggregates {
     baselinePosts28d: 0,
     streakDays: 0,
     breakoutCandidates: [],
+    viralCandidates: [],
     lifetimeVideos: 0,
     lastPostedAt: new Date("2026-06-09T10:00:00.000Z"),
     ...over,
@@ -890,5 +891,25 @@ describe("catalog unit round-trip", () => {
     });
     expect(fired(make(atMultiplier))).toContain("BREAKOUT_POST");
     expect(fired(make(atMultiplier - 1))).not.toContain("BREAKOUT_POST");
+  });
+});
+
+describe("VIRAL_VELOCITY", () => {
+  function typesFromPosts(posts: TrendPostInput[]): CreatorTrendAlertType[] {
+    const aggregates = computeCreatorAggregates(
+      "creator-1",
+      posts,
+      { lifetimeVideos: 3, lastPostedAt: posts[0]?.postedAt ?? null },
+      NOW,
+    );
+    return evaluateCreatorTrends(aggregates, undefined, NOW).map((c) => c.alertType);
+  }
+
+  it("fires when a recent post clears the viral-velocity gates", () => {
+    expect(typesFromPosts([post(1, 150_000, 5_000, 500, "viral-1")])).toContain("VIRAL_VELOCITY");
+  });
+
+  it("does not fire for a slow-burn post below the velocity floor", () => {
+    expect(typesFromPosts([post(10, 150_000, 100, 10, "slow-1")])).not.toContain("VIRAL_VELOCITY");
   });
 });

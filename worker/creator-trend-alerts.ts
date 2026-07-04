@@ -43,6 +43,7 @@ import {
   planWrites,
   type ExistingTrendAlertRow,
 } from "@/lib/alerts/creator-trends/persist";
+import { autoPingTrendWins } from "@/lib/alerts/creator-trends/discord-auto-ping";
 import type {
   CandidateAlert,
   TrendPostInput,
@@ -309,6 +310,15 @@ async function evaluateOrg(
   } catch (err) {
     console.error(
       `[creator-trend-alerts] digest email failed for org ${org.id}:`,
+      err,
+    );
+  }
+
+  try {
+    await autoPingTrendWins(org.id, fired);
+  } catch (err) {
+    console.error(
+      `[creator-trend-alerts] discord auto-ping failed for org ${org.id}:`,
       err,
     );
   }

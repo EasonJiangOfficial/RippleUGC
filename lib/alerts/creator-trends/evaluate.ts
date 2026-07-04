@@ -17,6 +17,10 @@ import {
   buildAlertCopy,
   type TrendThresholds,
 } from "./catalog";
+import {
+  evaluateViralVelocity,
+  VIRAL_RECENCY_DAYS,
+} from "@/lib/inspiration/viral-velocity";
 import type {
   BreakoutCandidatePost,
   CandidateAlert,
@@ -24,6 +28,7 @@ import type {
   CreatorTrendAggregates,
   CreatorTrendAlertType,
   TrendPostInput,
+  ViralCandidatePost,
 } from "./types";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -84,6 +89,7 @@ export function computeCreatorAggregates(
   let videos30d = 0;
   let baselinePosts28d = 0;
   const breakoutCandidates: BreakoutCandidatePost[] = [];
+  const viralCandidates: ViralCandidatePost[] = [];
   const postDayIdx = new Set<number>();
 
   for (const p of posts) {
@@ -114,6 +120,15 @@ export function computeCreatorAggregates(
       // its identity, so multiple breakouts stay distinct alerts.
       breakoutCandidates.push({ postId: p.postId, views });
     }
+    if (d < VIRAL_RECENCY_DAYS) {
+      viralCandidates.push({
+        postId: p.postId,
+        views,
+        likeCount: p.likeCount,
+        commentCount: p.commentCount,
+        postedAt: p.postedAt,
+      });
+    }
   }
 
   // Current posting streak in consecutive UTC days. The 05:30 UTC cron runs
@@ -139,6 +154,7 @@ export function computeCreatorAggregates(
     baselinePosts28d,
     streakDays,
     breakoutCandidates,
+    viralCandidates,
     lifetimeVideos: lifetime.lifetimeVideos,
     lastPostedAt: lifetime.lastPostedAt,
   };
@@ -343,6 +359,36 @@ export function evaluateCreatorTrends(
         );
       }
     }
+  }
+
+  // 10 · VIRAL_VELOCITY — lib/inspiration/viral-velocity.ts gates.
+  for (const post of agg.viralCandidates) {
+    const result = evaluateViralVelocity(
+      {
+        viewCount: post.views,
+        postedAt: post.postedAt,
+        likeCount: post.likeCount,
+        commentCount: post.commentCount,
+      },
+      now,
+    );
+    if (!result.viral) continue;
+    out.push(
+      candidate(
+        "VIRAL_VELOCITY",
+        agg.creatorId,
+        {
+          postId: post.postId,
+          postViews: post.views,
+          viewsPerHour: Math.round(result.viewsPerHour),
+          engagementRatePct:
+            result.engagementRate != null
+              ? Math.round(result.engagementRate * 1000) / 10
+              : null,
+        },
+        post.postId,
+      ),
+    );
   }
 
   // 9 · CONSISTENCY_MILESTONE — 7 consecutive posting days on a ≥2/week

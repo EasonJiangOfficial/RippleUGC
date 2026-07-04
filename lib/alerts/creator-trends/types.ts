@@ -11,7 +11,7 @@
  * must never import from `worker/` (CLAUDE.md rule).
  */
 
-/** The 9 v1 alert type ids — plain strings in the DB (no Prisma enum, R16). */
+/** The 10 v1 alert type ids — plain strings in the DB (no Prisma enum, R16). */
 export const CREATOR_TREND_ALERT_TYPES = [
   // Needs attention (negative)
   "MOMENTUM_DECLINE",
@@ -22,6 +22,7 @@ export const CREATOR_TREND_ALERT_TYPES = [
   // Wins (positive)
   "MOMENTUM_SURGE",
   "BREAKOUT_POST",
+  "VIRAL_VELOCITY",
   "ENGAGEMENT_SURGE",
   "CONSISTENCY_MILESTONE",
 ] as const;
@@ -55,6 +56,15 @@ export interface TrendPostInput {
 export interface BreakoutCandidatePost {
   postId: string;
   views: number;
+}
+
+/** A post within the viral-velocity recency window (see viral-velocity.ts). */
+export interface ViralCandidatePost {
+  postId: string;
+  views: number;
+  likeCount: number | null;
+  commentCount: number | null;
+  postedAt: Date;
 }
 
 /** Lifetime (date-unbounded) stats per creator, from the scoped account scan. */
@@ -100,6 +110,7 @@ export interface CreatorTrendAggregates {
    * the post itself, and emits one candidate per qualifying post.
    */
   breakoutCandidates: BreakoutCandidatePost[];
+  viralCandidates: ViralCandidatePost[];
   /** Lifetime stats (date-unbounded, same lens scope). */
   lifetimeVideos: number;
   lastPostedAt: Date | null;

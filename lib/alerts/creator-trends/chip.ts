@@ -48,6 +48,10 @@ export function alertChipText(alert: ChipAlert): string | null {
       const m = num("multiplier");
       return m === null ? null : `${m}x avg`;
     }
+    case "VIRAL_VELOCITY": {
+      const vph = num("viewsPerHour");
+      return vph === null ? null : `${vph.toLocaleString("en-US")}/hr`;
+    }
     case "CONSISTENCY_MILESTONE": {
       const s = num("streakDays");
       return s === null ? null : `${s}-day streak`;
