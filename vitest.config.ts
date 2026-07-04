@@ -19,6 +19,11 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'node',
+    // F#187 — prevent thread-pool hangs on heavy scrape/alert imports (playwright,
+    // prisma, ioredis). Forked workers isolate module graphs and exit cleanly.
+    pool: 'forks',
+    fileParallelism: true,
+    testTimeout: 30_000,
     include: [
       '**/__tests__/**/*.test.ts',
       '**/__tests__/**/*.test.tsx',

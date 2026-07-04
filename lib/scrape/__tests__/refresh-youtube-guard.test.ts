@@ -53,7 +53,24 @@ vi.mock("@/lib/scrape/tiktok-inspiration", () => ({
   scrapeTikTokInspiration: tiktokScrape,
 }));
 
-import { refreshPublicCreator } from "@/lib/scrape/refresh-public-creator";
+
+vi.mock("@/lib/redis-pubsub", () => ({
+  getPublisher: () => ({
+    get: async () => null,
+    set: async () => "OK",
+    incrby: async () => 1,
+    expire: async () => 1,
+  }),
+}));
+
+let refreshPublicCreator: typeof import("@/lib/scrape/refresh-public-creator").refreshPublicCreator;
+
+beforeEach(async () => {
+  vi.clearAllMocks();
+  const mod = await import("@/lib/scrape/refresh-public-creator");
+  refreshPublicCreator = mod.refreshPublicCreator;
+});
+
 
 beforeEach(() => {
   vi.clearAllMocks();
