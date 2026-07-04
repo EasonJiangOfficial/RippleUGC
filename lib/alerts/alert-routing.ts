@@ -21,7 +21,7 @@
  */
 
 /** WINS alert types — celebrations that route to a shared "Wins" channel. */
-export const WINS_ALERT_TYPES = ["view-milestone", "payout-sent"] as const;
+export const WINS_ALERT_TYPES = ["view-milestone"] as const;
 
 /** Creator-directed alert types — route to each creator's own channel. */
 export const CREATOR_ALERT_TYPES = [
@@ -73,7 +73,6 @@ export interface AlertRouteConfig {
 /** Human-facing label per routable type (UI matrix rows). */
 export const ALERT_TYPE_LABEL: Record<RoutableAlertType, string> = {
   "view-milestone": "View milestone hit",
-  "payout-sent": "Creator got paid",
   "roadmap-due": "Roadmap step due",
   "roadmap-overdue": "Roadmap step overdue",
   "todo-due": "To-do due",
@@ -144,8 +143,8 @@ export function resolveAlertTarget(
  * Map a `createNotification` `type` (the #570 creator-alert triggers) to its
  * routable creator alert type. Returns null for anything that isn't a
  * creator-directed routable alert (so the notification hot path does ZERO extra
- * work for the common cases). WINS types (view-milestone / payout-sent) are
- * routed at their own emit sites, NOT here.
+ * work for the common cases). WINS types (view-milestone) are routed at their
+ * own emit sites, NOT here.
  */
 export const NOTIFICATION_TYPE_TO_ALERT: Readonly<
   Record<string, CreatorAlertType>

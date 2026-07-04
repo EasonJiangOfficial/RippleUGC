@@ -1,17 +1,15 @@
 "use client";
 
 /**
- * AlertRoutingMatrix — the per-alert-type Discord AUTO-PING grid on the Alerts
- * page (Phase 2). Shown only when the org's Discord is connected.
+ * AlertRoutingMatrix — Discord auto-ping routing on the Alerts page (Phase 2).
+ * Shown only when the org's Discord is connected.
  *
- * Two sections: WINS (celebrations → the shared Wins channel) and creator
- * alerts (roadmap/to-do/campaign changes → each creator's own channel). Each
- * row has an auto-ping toggle + a target <select>. Changes PATCH
- * /api/brand/messaging/discord/alert-routing (a partial merge — only the edited
- * type is sent). Everything is OFF by default, so connecting Discord changes no
- * behaviour until the org opts a type in.
+ * One card: WINS (shared celebration channel + view-milestone auto-ping) and
+ * creator alerts (roadmap/to-do/campaign changes -> each creator's channel).
+ * Changes PATCH /api/brand/messaging/discord/alert-routing (partial merge) and
+ * PUT /api/brand/messaging/discord/wins-channel for the shared wins channel.
  *
- * MONEY-FREE — it only ever reads/writes { autoPing, target } per alert type.
+ * MONEY-FREE — only reads/writes { autoPing, target } per alert type + channel id.
  */
 import { useCallback, useEffect, useState } from "react";
 import { Route } from "lucide-react";
@@ -35,9 +33,16 @@ interface RoutingResponse {
   routing: RoutingMap;
 }
 
-/** Special (non-channel-id) target values. */
+interface WinsChannelResponse {
+  connected: boolean;
+  channels: readonly AvailableChannel[];
+  winsChannelId: string | null;
+  winsChannelName: string | null;
+}
+
 const TARGET_WINS = "wins";
 const TARGET_CREATORS = "creators";
+const WINS_OFF = "";
 
 export function AlertRoutingMatrix() {
   const toast = useToast();
@@ -46,18 +51,34 @@ export function AlertRoutingMatrix() {
   const [channels, setChannels] = useState<readonly AvailableChannel[]>([]);
   const [routing, setRouting] = useState<RoutingMap | null>(null);
   const [savingType, setSavingType] = useState<RoutableAlertType | null>(null);
+  const [winsChannelId, setWinsChannelId] = useState<string | null>(null);
+  const [winsChannelName, setWinsChannelName] = useState<string | null>(null);
+  const [savingWinsChannel, setSavingWinsChannel] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch("/api/brand/messaging/discord/alert-routing");
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const json: RoutingResponse = await res.json();
+      const [routingRes, winsRes] = await Promise.all([
+        fetch("/api/brand/messaging/discord/alert-routing"),
+        fetch("/api/brand/messaging/discord/wins-channel"),
+      ]);
+      if (!routingRes.ok) throw new Error(`HTTP ${routingRes.status}`);
+      const json: RoutingResponse = await routingRes.json();
       setConnected(!!json.connected);
       setChannels(json.channels ?? []);
       setRouting(json.routing);
+
+      if (winsRes.ok) {
+        const winsJson: WinsChannelResponse = await winsRes.json();
+        setWinsChannelId(winsJson.winsChannelId ?? null);
+        setWinsChannelName(winsJson.winsChannelName ?? null);
+        if (!json.connected && winsJson.connected) setConnected(true);
+        if (json.channels.length === 0 && winsJson.channels?.length) {
+          setChannels(winsJson.channels);
+        }
+      }
     } catch {
-      // Silent — the matrix just stays hidden; it's optional config.
+      // Silent — optional config.
     } finally {
       setLoading(false);
     }
@@ -70,7 +91,6 @@ export function AlertRoutingMatrix() {
   const persist = useCallback(
     async (type: RoutableAlertType, next: AlertRouteConfig) => {
       setSavingType(type);
-      // Optimistic update — reverted on failure.
       const prev = routing;
       setRouting((r) => (r ? { ...r, [type]: next } : r));
       try {
@@ -91,7 +111,7 @@ export function AlertRoutingMatrix() {
         const json: { routing?: RoutingMap } = await res.json();
         if (json.routing) setRouting(json.routing);
       } catch (err) {
-        setRouting(prev); // revert
+        setRouting(prev);
         toast.error(
           err instanceof Error ? err.message : "Failed to save alert routing",
         );
@@ -102,8 +122,63 @@ export function AlertRoutingMatrix() {
     [routing, toast],
   );
 
+  const winsChannelOptions: AvailableChannel[] = (() => {
+    const hasCurrent =
+      winsChannelId != null && channels.some((c) => c.id === winsChannelId);
+    if (winsChannelId != null && !hasCurrent) {
+      return [
+        { id: winsChannelId, name: winsChannelName ?? winsChannelId },
+        ...channels,
+      ];
+    }
+    return [...channels];
+  })();
+
+  const handleWinsChannelSelect = async (channelId: string) => {
+    setSavingWinsChannel(true);
+    try {
+      const channelName =
+        channelId === WINS_OFF
+          ? null
+          : (winsChannelOptions.find((c) => c.id === channelId)?.name ?? null);
+      const res = await fetch("/api/brand/messaging/discord/wins-channel", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          channelId: channelId === WINS_OFF ? null : channelId,
+          channelName,
+        }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(
+          typeof data?.error === "string"
+            ? data.error
+            : "Failed to update the Wins channel",
+        );
+      }
+      setWinsChannelId(channelId === WINS_OFF ? null : channelId);
+      setWinsChannelName(channelName);
+      toast.success(
+        channelId === WINS_OFF
+          ? "Wins channel turned off"
+          : `Wins will post to ${channelName ?? channelId}`,
+      );
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to update the Wins channel",
+      );
+    } finally {
+      setSavingWinsChannel(false);
+    }
+  };
+
   if (loading || !routing) return null;
   if (!connected) return null;
+
+  const winsChannelDisabled =
+    savingWinsChannel ||
+    (winsChannelOptions.length === 0 && winsChannelId == null);
 
   return (
     <GlassCard>
@@ -119,14 +194,51 @@ export function AlertRoutingMatrix() {
         creator&apos;s own channel.
       </p>
 
-      <RoutingSection
-        heading="Wins"
-        types={WINS_ALERT_TYPES}
-        routing={routing}
-        channels={channels}
-        savingType={savingType}
-        onChange={persist}
-      />
+      <div className="mb-5">
+        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-themed-muted">
+          Wins
+        </h3>
+        <div className="space-y-2">
+          <div className="rounded-lg border border-themed px-3 py-2">
+            <label
+              htmlFor="wins-channel-select"
+              className="mb-1 block text-sm font-medium text-themed"
+            >
+              Wins channel
+            </label>
+            <p className="mb-2 text-xs text-themed-dim">
+              Celebration channel for win-type alerts. Off by default.
+            </p>
+            <select
+              id="wins-channel-select"
+              aria-label="Wins channel"
+              data-testid="wins-channel-select"
+              value={winsChannelId ?? WINS_OFF}
+              disabled={winsChannelDisabled}
+              onChange={(e) => void handleWinsChannelSelect(e.target.value)}
+              className="glass-input w-full max-w-xs rounded-lg px-3 py-2 text-sm disabled:opacity-50"
+            >
+              <option value={WINS_OFF}>Off (no Wins channel)</option>
+              {winsChannelOptions.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          {WINS_ALERT_TYPES.map((type) => (
+            <RoutingRow
+              key={type}
+              type={type}
+              config={routing[type]}
+              channels={channels}
+              saving={savingType === type}
+              onChange={persist}
+            />
+          ))}
+        </div>
+      </div>
+
       <RoutingSection
         heading="Creator alerts"
         types={CREATOR_ALERT_TYPES}
