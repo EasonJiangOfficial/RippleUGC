@@ -209,3 +209,79 @@ export async function deriveInspirationNichesForCreators(
 
   return result;
 }
+
+export interface DerivedInspirationCampaign {
+  campaignId: string;
+  campaignName: string;
+}
+
+/**
+ * Read-side helper: derive the master campaign a PublicCreator inspires for
+ * admin display. Uses the same newest-first tiebreak as
+ * deriveInspirationNichesForCreators, but resolves to the master row when the
+ * source link is on a replica (masterCampaignId set).
+ */
+export async function deriveInspirationCampaignsForCreators(
+  publicCreatorIds: readonly string[],
+): Promise<Map<string, DerivedInspirationCampaign>> {
+  const result = new Map<string, DerivedInspirationCampaign>();
+  const ids = [...new Set(publicCreatorIds)].filter(Boolean);
+  if (ids.length === 0) return result;
+
+  try {
+    const sources = await prisma.inspirationSource.findMany({
+      where: { publicCreatorId: { in: ids } },
+      orderBy: { createdAt: "desc" },
+      select: {
+        publicCreatorId: true,
+        campaign: {
+          select: {
+            id: true,
+            name: true,
+            masterCampaignId: true,
+            isMaster: true,
+          },
+        },
+      },
+    });
+
+    const masterIds = new Set<string>();
+    for (const s of sources) {
+      const c = s.campaign;
+      if (c?.masterCampaignId) masterIds.add(c.masterCampaignId);
+    }
+    const masterInfo = new Map<string, { id: string; name: string }>();
+    if (masterIds.size > 0) {
+      const masters = await prisma.campaign.findMany({
+        where: { id: { in: [...masterIds] } },
+        select: { id: true, name: true },
+      });
+      for (const m of masters) masterInfo.set(m.id, m);
+    }
+
+    for (const s of sources) {
+      const pcId = s.publicCreatorId;
+      if (!pcId || result.has(pcId)) continue;
+      const c = s.campaign;
+      if (!c) continue;
+      const masterId = c.masterCampaignId ?? (c.isMaster ? c.id : null);
+      const resolved = masterId
+        ? (masterInfo.get(masterId) ?? (c.isMaster ? { id: c.id, name: c.name } : null))
+        : { id: c.id, name: c.name };
+      if (resolved) {
+        result.set(pcId, {
+          campaignId: resolved.id,
+          campaignName: resolved.name,
+        });
+      }
+    }
+  } catch (err) {
+    console.error(
+      "[niche-stamp] deriveInspirationCampaignsForCreators failed:",
+      err,
+    );
+  }
+
+  return result;
+}
+

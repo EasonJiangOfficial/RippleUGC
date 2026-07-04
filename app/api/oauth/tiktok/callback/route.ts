@@ -15,7 +15,10 @@ import { requireDefined } from "@/lib/guards";
 import { verifyOAuthNonce, consumePkceVerifier } from "@/lib/oauth-state";
 import { popupCloseOrRedirect } from "@/lib/oauth-callback";
 import { isReviewer } from "@/lib/feature-flags";
-import { syncBrandInspirationForCreator } from "@/lib/brand-inspiration";
+import {
+  syncAllGroupInspirationsForCreator,
+  syncBrandInspirationForCreator,
+} from "@/lib/brand-inspiration";
 import { dedupeConnectedAccounts } from "@/lib/connected-account/dedupe";
 import { findConflictingClaim } from "@/lib/connected-account/claim-guard";
 import { recordFingerprintAndEnforce } from "@/lib/connected-account/trial-fingerprint";
@@ -310,6 +313,7 @@ async function tiktokCallbackHandler(req: NextRequest) {
               syncBrandInspirationForCreator(m.brandId, userId!),
             ),
           );
+          await syncAllGroupInspirationsForCreator(userId!);
         } catch (err: unknown) {
           console.error(
             "[tiktok/callback] Brand inspiration sync failed:",

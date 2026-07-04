@@ -27,7 +27,10 @@ import { syncFollowerCount } from "@/lib/sync/follower-sync";
 import { consumePfmPendingAttach } from "@/lib/oauth-pfm-pending-attach";
 import { stampCreatorNicheFromCampaign } from "@/lib/campaign/niche-stamp";
 import { createNotification } from "@/lib/notification-service";
-import { syncBrandInspirationForCreator } from "@/lib/brand-inspiration";
+import {
+  syncAllGroupInspirationsForCreator,
+  syncBrandInspirationForCreator,
+} from "@/lib/brand-inspiration";
 import type { Platform } from "@prisma/client";
 
 /**
@@ -285,6 +288,8 @@ async function handleAccountEvent(
         await stampCreatorNicheFromCampaign(camp.id, userId);
         if (camp.brandId) {
           await syncBrandInspirationForCreator(camp.brandId, userId);
+        } else {
+          await syncAllGroupInspirationsForCreator(userId);
         }
       });
     }

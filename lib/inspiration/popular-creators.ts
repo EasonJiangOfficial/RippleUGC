@@ -5,7 +5,10 @@
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { parseCreatorInput } from "@/lib/inspiration/parse-creator-url";
-import { deriveInspirationNichesForCreators } from "@/lib/campaign/niche-stamp";
+import {
+  deriveInspirationCampaignsForCreators,
+  deriveInspirationNichesForCreators,
+} from "@/lib/campaign/niche-stamp";
 
 /**
  * Only surface creator videos POSTED within this window on the popular-creators
@@ -199,7 +202,10 @@ export async function listCreatorsForAdmin(search?: string) {
   // Only derive for rows that have no manual niche — a manually-set niche
   // always wins, so there's nothing to suggest for those.
   const needDerive = creators.filter((c) => !c.popularNicheId).map((c) => c.id);
-  const derived = await deriveInspirationNichesForCreators(needDerive);
+  const [derived, derivedCampaigns] = await Promise.all([
+    deriveInspirationNichesForCreators(needDerive),
+    deriveInspirationCampaignsForCreators(creators.map((c) => c.id)),
+  ]);
 
   return creators.map((c) => ({
     id: c.id,
@@ -211,6 +217,8 @@ export async function listCreatorsForAdmin(search?: string) {
     popularNicheId: c.popularNicheId,
     // Suggested (auto) niche — only meaningful when no manual niche is set.
     derivedNicheId: c.popularNicheId ? null : derived.get(c.id) ?? null,
+    derivedCampaignId: derivedCampaigns.get(c.id)?.campaignId ?? null,
+    derivedCampaignName: derivedCampaigns.get(c.id)?.campaignName ?? null,
     popularRank: c.popularRank,
     videoCount: c._count.videos,
     lastScrapedAt: c.lastScrapedAt,

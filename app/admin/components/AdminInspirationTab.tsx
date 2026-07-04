@@ -58,6 +58,8 @@ interface AdminCreator {
   // when `popularNicheId` is null — a manual niche always wins. The dropdown
   // defaults to it so competitor creators land in the right niche automatically.
   derivedNicheId: string | null;
+  derivedCampaignId: string | null;
+  derivedCampaignName: string | null;
   popularRank: number;
   videoCount: number;
   lastScrapedAt: string | null;
@@ -319,6 +321,8 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [rescrapingId, setRescrapingId] = useState<string | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
+  const [syncingGroups, setSyncingGroups] = useState(false);
+  const [showPopularOnly, setShowPopularOnly] = useState(true);
 
   // Add-creator form state.
   const [addInput, setAddInput] = useState("");
@@ -451,6 +455,20 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
       return;
     }
 
+    // Unchecking removes from the popular list (durable DELETE — same as trash).
+    if (patch.isPopular === false && creator.isPopular) {
+      const removed = await removeFromInspiration(creator, { skipConfirm: true });
+      if (!removed) {
+        // Revert checkbox — removal failed.
+        setCreators((prev) =>
+          prev.map((c) =>
+            c.id === creator.id ? { ...c, isPopular: true } : c,
+          ),
+        );
+      }
+      return;
+    }
+
     // Checking the box requires a niche — manual OR campaign-derived. Guidance,
     // not a hard block.
     if (isPopular && !effectiveNiche) {
@@ -474,7 +492,12 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
         setCreators((prev) =>
           prev.map((c) =>
             c.id === creator.id
-              ? { ...c, isPopular, popularNicheId: effectiveNiche }
+              ? {
+                  ...c,
+                  isPopular,
+                  popularNicheId: isPopular ? effectiveNiche : null,
+                  popularRank: isPopular ? c.popularRank : 0,
+                }
               : c,
           ),
         );
@@ -534,13 +557,18 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
   // creators, so it won't re-add them). The PublicCreator row + videos are
   // kept, so re-adding later is one checkbox click. We update local state
   // immutably to reflect the removal without a full refetch.
-  const removeFromInspiration = async (creator: AdminCreator) => {
+  const removeFromInspiration = async (
+    creator: AdminCreator,
+    opts?: { skipConfirm?: boolean },
+  ) => {
     if (
+      !opts?.skipConfirm &&
       !confirm(
-        `Remove @${creator.username} from the inspiration list? They'll no longer show on the Inspiration page. (Their scraped videos are kept, so you can re-add them anytime.)`,
+        `Remove @${creator.username} from the popular creators list? They'll no longer show on the Inspiration page. (Their scraped videos are kept, so you can re-add them anytime.)`,
       )
-    )
-      return;
+    ) {
+      return false;
+    }
     setRemovingId(creator.id);
     try {
       const res = await fetch("/api/admin/inspiration/popular", {
@@ -552,15 +580,24 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
       setCreators((prev) =>
         prev.map((c) =>
           c.id === creator.id
-            ? { ...c, isPopular: false, popularNicheId: null, popularRank: 0 }
+            ? {
+                ...c,
+                isPopular: false,
+                popularNicheId: null,
+                popularRank: 0,
+              }
             : c,
         ),
       );
-      toast.success(`Removed @${creator.username} from the inspiration list.`);
+      if (!opts?.skipConfirm) {
+        toast.success(`Removed @${creator.username} from the inspiration list.`);
+      }
+      return true;
     } catch (err) {
       toast.error(
         `Couldn't remove @${creator.username}: ${describeAdminApiError(err)}`,
       );
+      return false;
     } finally {
       setRemovingId(null);
     }
@@ -591,6 +628,31 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
       );
     } finally {
       setRescrapingId(null);
+    }
+  };
+
+
+  const syncGroupInspiration = async () => {
+    setSyncingGroups(true);
+    try {
+      const res = await fetch(
+        "/api/admin/inspiration/sync-group-inspiration",
+        { method: "POST" },
+      );
+      const data = await readAdminApiResponse<{
+        groupsScanned?: number;
+        syncsRun?: number;
+      }>(res);
+      toast.success(
+        `Synced ${data?.groupsScanned ?? 0} campaign group(s) (${data?.syncsRun ?? 0} member syncs). Refreshing list…`,
+      );
+      await load(search.trim());
+    } catch (err) {
+      toast.error(
+        `Group inspiration sync failed: ${describeAdminApiError(err)}`,
+      );
+    } finally {
+      setSyncingGroups(false);
     }
   };
 
@@ -664,8 +726,8 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
         </p>
       </div>
 
-      {/* Search */}
-      <div className="flex items-center gap-2">
+      {/* Search + filter */}
+      <div className="flex flex-wrap items-center gap-2">
         <input
           value={search}
           onChange={(e) => setSearch(e.target.value)}
@@ -686,6 +748,28 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
         >
           <RefreshCw className="w-4 h-4" />
         </button>
+        <button
+          onClick={syncGroupInspiration}
+          disabled={syncingGroups}
+          className="flex items-center gap-1.5 surface-secondary border border-themed text-themed-muted hover:text-blue-400 px-3 py-2 rounded-lg text-sm disabled:opacity-50"
+          title="Backfill inspiration links for creators in the same master campaign group"
+        >
+          {syncingGroups ? (
+            <Loader2 className="w-4 h-4 animate-spin" />
+          ) : (
+            <Database className="w-4 h-4" />
+          )}
+          Sync groups
+        </button>
+        <label className="flex items-center gap-2 ml-auto text-xs text-themed-muted cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={showPopularOnly}
+            onChange={(e) => setShowPopularOnly(e.target.checked)}
+            className="w-3.5 h-3.5 accent-blue-600"
+          />
+          Popular only
+        </label>
       </div>
 
       {loadError && (
@@ -711,9 +795,21 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
         <p className="text-sm text-themed/40 py-6 text-center">
           No creators yet. Add one above by URL or @handle.
         </p>
-      ) : (
+      ) : (() => {
+          const visible = showPopularOnly
+            ? creators.filter((c) => c.isPopular)
+            : creators;
+          if (visible.length === 0) {
+            return (
+              <p className="text-sm text-themed/40 py-6 text-center">
+                No popular creators right now. Uncheck &ldquo;Popular only&rdquo; to
+                browse all scraped creators, or add one above.
+              </p>
+            );
+          }
+          return (
         <div className="space-y-2">
-          {creators.map((c) => (
+          {visible.map((c) => (
             <div
               key={c.id}
               className="surface-card rounded-lg px-3 py-2.5 space-y-1"
@@ -735,6 +831,18 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                   <span className="ml-2 text-xs text-themed/40">
                     {c.platform} · {c.videoCount} videos ·{" "}
                     {formatLastScraped(c.lastScrapedAt)}
+                    {c.derivedCampaignName ? (
+                      <>
+                        {" "}
+                        ·{" "}
+                        <span
+                          className="text-blue-400/80"
+                          title="Auto-assigned from master campaign group inspiration sync"
+                        >
+                          {c.derivedCampaignName}
+                        </span>
+                      </>
+                    ) : null}
                   </span>
                 </div>
                 {campaigns.length > 0 && (
@@ -800,21 +908,19 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                     <RefreshCw className="w-4 h-4" />
                   )}
                 </button>
-                {/* Remove from inspiration — only shown for creators that are
-                    currently on the list (isPopular). Durable: the daily sync
-                    won't re-add a removed creator. */}
                 {c.isPopular && (
                   <button
                     onClick={() => removeFromInspiration(c)}
                     disabled={removingId === c.id}
-                    className="text-themed/40 hover:text-red-400 disabled:opacity-40"
-                    title="Remove from the inspiration list"
+                    className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-red-400/80 hover:text-red-300 hover:bg-red-500/10 disabled:opacity-40"
+                    title="Remove from the popular creators list on the Inspiration page"
                   >
                     {removingId === c.id ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     ) : (
-                      <Trash2 className="w-4 h-4" />
+                      <Trash2 className="w-3.5 h-3.5" />
                     )}
+                    Remove
                   </button>
                 )}
                 {busyId === c.id && (
@@ -833,7 +939,8 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
             </div>
           ))}
         </div>
-      )}
+          );
+        })()}
     </div>
   );
 }

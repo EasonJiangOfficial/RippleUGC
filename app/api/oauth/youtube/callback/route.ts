@@ -19,7 +19,10 @@ import { popupCloseOrRedirect } from "@/lib/oauth-callback";
 import { findConflictingClaim } from "@/lib/connected-account/claim-guard";
 import { recordFingerprintAndEnforce } from "@/lib/connected-account/trial-fingerprint";
 import { isReviewer } from "@/lib/feature-flags";
-import { syncBrandInspirationForCreator } from "@/lib/brand-inspiration";
+import {
+  syncAllGroupInspirationsForCreator,
+  syncBrandInspirationForCreator,
+} from "@/lib/brand-inspiration";
 import { withRouteAlerts } from "@/lib/alerts/wrappers";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 
@@ -263,6 +266,7 @@ async function youtubeCallbackHandler(req: NextRequest) {
               syncBrandInspirationForCreator(m.brandId, userId!),
             ),
           );
+          await syncAllGroupInspirationsForCreator(userId!);
         } catch (err: unknown) {
           console.error(
             "[youtube/callback] Brand inspiration sync failed:",
