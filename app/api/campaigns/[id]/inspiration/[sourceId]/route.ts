@@ -4,6 +4,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { unlinkPublicCreatorFromCampaign } from "@/lib/refresh/targets";
 
 type Params = { params: Promise<{ id: string; sourceId: string }> };
 
@@ -28,6 +29,10 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
   });
   if (!source) {
     return NextResponse.json({ error: "Source not found" }, { status: 404 });
+  }
+
+  if (source.publicCreatorId) {
+    await unlinkPublicCreatorFromCampaign(id, source.publicCreatorId);
   }
 
   // Cascade deletes associated videos

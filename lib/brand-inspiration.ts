@@ -18,6 +18,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import { stampInspirationCreatorNicheFromCampaign } from "@/lib/campaign/niche-stamp";
+import { dualWriteInspirationSourceLink } from "@/lib/refresh/targets";
 import type { Platform } from "@prisma/client";
 
 type AccountKey = { platform: Platform; username: string };
@@ -520,6 +521,13 @@ async function upsertInspirationSource(
   // Fill-if-null niche stamp so the admin inspiration panel shows the
   // campaign-derived niche without a manual "Assign to campaign" click.
   await stampInspirationCreatorNicheFromCampaign(campaignId, publicCreatorId);
+  await dualWriteInspirationSourceLink({
+    campaignId,
+    publicCreatorId,
+    platform,
+    username,
+    origin: "CAMPAIGN",
+  });
 }
 
 /**
