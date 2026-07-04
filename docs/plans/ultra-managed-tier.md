@@ -130,3 +130,27 @@ original doc under-specified — treat as the Phase-0 checklist:
    Boolean @default(true)` beside the existing preference booleans; surfaced on
    /settings via the existing email-toggle GlassCard pattern + PATCH
    /api/user/profile. Default ON, no backfill needed.
+---
+
+## Staff org parity (Cluster D — shipped 2026-07-03)
+
+**Editor and VA are org team roles, not creator-plan gates.**
+
+- **EDITOR** and **VA** are `BrandTeamMember.role` values on **Brand** and **Community** orgs.
+  Access is enforced by `lib/editor/auth.ts` (`requireEditor`) and `lib/va/auth.ts`
+  (`requireVa`) via team membership + assignment scoping — **never** by
+  `User.plan === "ULTRA"`.
+- Coaching accounts provisioned for staff (`User.isCoachingAccount`) stay on **FREE**
+  with no trial gate; their org role grants `/editor` and `/va` workspace access
+  independently of the creator's self-serve tier.
+- **Pricing copy must not conflate the two models:**
+  - *Ultra managed* = done-for-you service for **creators** (human VA warm-up,
+    Ripple-run editing, daily niche scripts).
+  - *Org staff seats* = Brand/Community managers invite Editors and VAs to help
+    creators inside an org — available regardless of whether a creator is on Free,
+    Pro, Max, or Ultra.
+- `/pricing/decide` Pro/Max cards call out Ultra-managed services separately and
+  note that Editor/VA seats are org features, not creator-plan upsells.
+- Do **not** add `requireMaxUser` / `requireProUser` / ULTRA checks to
+  `/api/editor/*` or `/api/va/*` routes; middleware already gates by team role.
+

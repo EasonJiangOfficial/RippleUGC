@@ -214,8 +214,7 @@ export async function canCreateWarmupSession(
   if (limit <= 0) {
     return {
       allowed: false,
-      reason:
-        "Automated warmup is part of the managed Ultra service (human VA warm-up).",
+      reason: "Auto warmup is available on Pro and Max plans.",
     };
   }
 
