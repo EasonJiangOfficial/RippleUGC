@@ -53,6 +53,13 @@ async function disabledServiceNames(): Promise<Set<string>> {
     const { getSiteSettings } = await import("@/lib/site-settings");
     const settings = await getSiteSettings();
     if (!settings.autoRefreshEnabled) disabled.add("auto-refresh-views");
+    if (
+      !settings.autoRefreshEnabled &&
+      !settings.inspirationAutoRefresh
+    ) {
+      disabled.add("refresh-orchestrator");
+    }
+    if (!settings.inspirationAutoRefresh) disabled.add("inspiration-scraper");
   } catch {
     // Unreadable settings → fail open (still alert): a false CRITICAL beats
     // silently hiding a real dead worker.

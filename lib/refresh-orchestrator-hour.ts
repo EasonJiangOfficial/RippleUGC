@@ -23,6 +23,20 @@ export function getEffectiveAutoRefreshHour(
   return settings.refreshOrchestratorHour ?? settings.autoRefreshHour;
 }
 
+/** Effective unified UTC hour for the refresh orchestrator cron. */
+export function getEffectiveOrchestratorHour(
+  settings: Pick<
+    SiteSettings,
+    "refreshOrchestratorHour" | "inspirationRefreshHour" | "autoRefreshHour"
+  >,
+): number {
+  return (
+    settings.refreshOrchestratorHour ??
+    settings.inspirationRefreshHour ??
+    settings.autoRefreshHour
+  );
+}
+
 /** Display value for admin UI when orchestrator hour may be unset. */
 export function getDisplayOrchestratorHour(
   settings: Pick<

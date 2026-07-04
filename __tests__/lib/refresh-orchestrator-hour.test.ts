@@ -3,6 +3,7 @@ import {
   getDisplayOrchestratorHour,
   getEffectiveAutoRefreshHour,
   getEffectiveInspirationRefreshHour,
+  getEffectiveOrchestratorHour,
 } from "@/lib/refresh-orchestrator-hour";
 
 describe("refresh orchestrator hour helpers", () => {
@@ -57,5 +58,29 @@ describe("refresh orchestrator hour helpers", () => {
         autoRefreshHour: 6,
       }),
     ).toBe(3);
+  });
+
+  it("getEffectiveOrchestratorHour prefers orchestrator then inspiration then auto", () => {
+    expect(
+      getEffectiveOrchestratorHour({
+        refreshOrchestratorHour: 8,
+        inspirationRefreshHour: 3,
+        autoRefreshHour: 6,
+      }),
+    ).toBe(8);
+    expect(
+      getEffectiveOrchestratorHour({
+        refreshOrchestratorHour: null,
+        inspirationRefreshHour: 3,
+        autoRefreshHour: 6,
+      }),
+    ).toBe(3);
+    expect(
+      getEffectiveOrchestratorHour({
+        refreshOrchestratorHour: null,
+        inspirationRefreshHour: 0,
+        autoRefreshHour: 6,
+      }),
+    ).toBe(0);
   });
 });

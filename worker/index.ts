@@ -144,9 +144,9 @@ import cron from "node-cron";
 // every worker replica runs the same cron tick concurrently. `withCronLock`
 // ensures exactly one replica runs each tick across the whole deployment.
 import { withCronLock } from "@/lib/cron-lock";
-import { writeHeartbeat, writeWorkerStarted, readHeartbeat } from "@/lib/worker-heartbeat";
+import { writeHeartbeat, writeWorkerStarted } from "@/lib/worker-heartbeat";
 import type { ServiceName } from "@/lib/worker-heartbeat";
-import { shouldRunAutoRefresh } from "@/lib/auto-refresh-schedule";
+import { runRefreshOrchestratorTick } from "./refresh-orchestrator-tick";
 import { evaluateAllCreatorTrends } from "./creator-trend-alerts";
 import { runCreatorPerformanceEmails } from "./creator-performance-emails";
 import { runPostMilestoneEmails } from "./post-milestone-emails";
@@ -2919,79 +2919,21 @@ cron.schedule("*/10 * * * *", () => {
   });
 });
 
-// ─── Inspiration cron — refreshes all public creators daily ─────────────────
+// ─── Unified refresh orchestrator (Phase 2) ─────────────────────────────────
+// Single hourly tick replaces separate inspiration + auto-refresh enqueue logic.
+// Metric refresh and payday refresh stay on their own crons.
 
 cron.schedule("0 * * * *", () => {
-  // 5 min TTL — only enqueues scrape jobs (the actual scraping runs in BullMQ
-  // workers); well under the hourly interval so a later tick can re-acquire.
+  // Lock lives inside runRefreshOrchestratorTick so legacy cron names can
+  // delegate to the same body without double-acquiring refresh-orchestrator.
+  void runRefreshOrchestratorTick();
+});
+
+// ─── Inspiration cron (legacy name — delegates to orchestrator) ─────────────
+
+cron.schedule("0 * * * *", () => {
   void safeWithCronLock("inspiration-refresh", 5 * 60 * 1000, async () => {
-    // Runs every hour but only acts when the hour matches the configured refresh hour
-    try {
-      const { getSiteSettings } = await import("@/lib/site-settings");
-      const settings = await getSiteSettings();
-
-      if (!settings.inspirationAutoRefresh) return;
-
-      // Same-day catch-up parity as auto-refresh-views (lib/auto-refresh-schedule.ts).
-      const { getEffectiveInspirationRefreshHour } = await import(
-        "@/lib/refresh-orchestrator-hour"
-      );
-      const targetHour = getEffectiveInspirationRefreshHour(settings);
-      let inspirationLastRunAt: Date | null = null;
-      try {
-        const lastHb = await readHeartbeat("inspiration-scraper");
-        inspirationLastRunAt = lastHb ? new Date(lastHb.lastRunAt) : null;
-      } catch (e) {
-        console.warn(
-          "[cron] Could not read inspiration-scraper heartbeat — assuming not run today:",
-          e,
-        );
-      }
-      const inspirationDecision = shouldRunAutoRefresh({
-        enabled: true,
-        targetHour,
-        now: new Date(),
-        lastRunAt: inspirationLastRunAt,
-      });
-      if (!inspirationDecision.run) return;
-      if (inspirationDecision.reason === "catchup") {
-        console.log(
-          `[cron] Inspiration refresh catch-up — the ${targetHour}:00 UTC tick was missed today; running now.`,
-        );
-      }
-
-      console.log("[cron] Queuing daily public creator inspiration refresh...");
-
-      const { scrapeQueue } = await import("@/lib/queue");
-      // Skip YouTube creators — the per-account scraper is not implemented for
-      // YouTube, so enqueueing them would only produce a skipped no-op job.
-      // YouTube view counts stay current via the official-API view-sync path.
-      const creators = await prisma.publicCreator.findMany({
-        where: { platform: { not: "YOUTUBE" } },
-        orderBy: { lastScrapedAt: "asc" },
-        take: settings.inspirationMaxScrapePerRun,
-        select: { id: true, username: true, platform: true },
-      });
-
-      for (const creator of creators) {
-        await scrapeQueue.add(`daily-${creator.id}`, { creatorId: creator.id }, {
-          jobId: `daily-${creator.id}-${Date.now()}`,
-        });
-      }
-
-      console.log(`[cron] Queued ${creators.length} creators for scraping via scrape worker`);
-      await heartbeat("inspiration-scraper", "ok", `Queued ${creators.length} creators for scraping`);
-    } catch (err) {
-      console.error("[cron] Inspiration refresh error:", err);
-      await heartbeat("inspiration-scraper", "error", err instanceof Error ? err.message : "Unknown error");
-      await recordAlert({
-        severity: "ERROR",
-        source: ALERT_SOURCES.CRON_INSPIRATION_REFRESH,
-        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
-        message: err instanceof Error ? err.message : String(err),
-        error: err,
-      });
-    }
+    await runRefreshOrchestratorTick();
   });
 });
 
@@ -4187,174 +4129,11 @@ cron.schedule("*/45 * * * *", () => {
   });
 });
 
-// ─── Daily auto-refresh views for all users ─────────────────────────────────
-// Runs every hour, but only executes when the hour matches the admin-configured
-// autoRefreshHour setting. Complementary — does NOT count towards user's daily
-// refresh limit. Processes users sequentially with delays to spread API load.
-//
-// Horizontal safety: gated by `withCronLock` so exactly one worker replica runs
-// the full sync per tick. The lock also serves as the overlap guard — a still-
-// running sync from the previous tick keeps holding the lock, so the next tick
-// skips. The 50 min TTL (under the hourly interval) covers a long all-user run
-// while still auto-expiring before the next tick if a replica crashes.
+// ─── Daily auto-refresh views (legacy name — delegates to orchestrator) ─────
+
 cron.schedule("0 * * * *", () => {
   void safeWithCronLock("auto-refresh-views", 50 * 60 * 1000, async () => {
-    const start = Date.now();
-    // Hoisted so the catch handler can report how far a partially-failed run
-    // got. A mid-run throw then still writes a heartbeat carrying the partial
-    // counts (not a bare error string) — so a real failure stays VISIBLE in the
-    // health view instead of the service silently going stale.
-    let totalUsers = 0;
-    let totalSynced = 0;
-    let totalErrors = 0;
-    try {
-    const { getSiteSettings } = await import("@/lib/site-settings");
-    const settings = await getSiteSettings();
-
-    // Same-day catch-up (outage fix). This cron ticks HOURLY and self-gates on
-    // the admin-configured UTC hour so an hour change applies same-day without a
-    // worker restart. The old gate ran ONLY on the exact target-hour tick and
-    // wrote no heartbeat on the other 23 hours — so a single lost tick at that
-    // hour (a worker redeploy/restart at ~06:00, a Redis blip that failed the
-    // cron lock closed, or the replica simply not scheduled at HH:00) skipped
-    // the WHOLE day's refresh AND its heartbeat, going silently stale for ~24h.
-    // node-cron never re-fires a missed tick, so nothing recovered until the
-    // next day. We now also run on any later hour of the same UTC day when
-    // today's refresh hasn't completed yet, using the service's own heartbeat
-    // `lastRunAt` as the "ran today" marker. One completed run per UTC day (ok
-    // OR error) marks the day done, so the heavy all-user sync never runs more
-    // than once a day while a missed target-hour tick still heals within the
-    // hour. Reading the heartbeat is best-effort — a read blip must not block
-    // the daily run, so we treat an unreadable heartbeat as "not run today".
-    let lastRunAt: Date | null = null;
-    try {
-      const lastHb = await readHeartbeat("auto-refresh-views");
-      lastRunAt = lastHb ? new Date(lastHb.lastRunAt) : null;
-    } catch (e) {
-      console.warn(
-        "[auto-refresh] Could not read last heartbeat — assuming not run today:",
-        e,
-      );
-    }
-    const { getEffectiveAutoRefreshHour } = await import(
-      "@/lib/refresh-orchestrator-hour"
-    );
-    const autoRefreshTargetHour = getEffectiveAutoRefreshHour(settings);
-    const decision = shouldRunAutoRefresh({
-      enabled: settings.autoRefreshEnabled,
-      targetHour: autoRefreshTargetHour,
-      now: new Date(),
-      lastRunAt,
-    });
-    if (!decision.run) return;
-    if (decision.reason === "catchup") {
-      console.log(
-        `[auto-refresh] Catch-up run — the ${autoRefreshTargetHour}:00 UTC tick was missed today; running now.`,
-      );
-    }
-
-    console.log("[auto-refresh] Starting daily view refresh for all users...");
-
-    // Find all users that have at least one connected account with a valid token
-    // Include accounts with null tokenExpiresAt (no known expiry) as well
-    // Full ConnectedAccount rows are required by syncPostsForAccount (it
-    // routes by provider + providerAccountId). The previous narrow select
-    // dropped those fields.
-    const users = await prisma.user.findMany({
-      where: {
-        campaigns: {
-          some: {
-            connectedAccounts: {
-              some: {
-                // Skip accounts the user disconnected — syncing them just errors
-                // (no live token/provider link) and inflates the failure count.
-                disconnectedAt: null,
-                OR: [
-                  { tokenExpiresAt: { gt: new Date() } },
-                  { tokenExpiresAt: null },
-                ],
-              },
-            },
-          },
-        },
-      },
-      include: {
-        campaigns: {
-          include: {
-            connectedAccounts: {
-              where: {
-                disconnectedAt: null,
-                OR: [
-                  { tokenExpiresAt: { gt: new Date() } },
-                  { tokenExpiresAt: null },
-                ],
-              },
-            },
-          },
-        },
-      },
-    });
-
-    for (const user of users) {
-      totalUsers++;
-      // Deduplicate accounts across campaigns (same account can be in multiple campaigns)
-      const syncedAccountIds = new Set<string>();
-
-      for (const campaign of user.campaigns) {
-        for (const account of campaign.connectedAccounts) {
-          if (syncedAccountIds.has(account.id)) continue;
-          syncedAccountIds.add(account.id);
-
-          const label = `${account.platform} @${account.username}`;
-          try {
-            // All platforms route through syncPostsForAccount — the
-            // provider abstraction picks direct vs POST_FOR_ME (and
-            // YOUTUBE_DIRECT vs PFM for YouTube) from account.provider.
-            const result = await syncPostsForAccount(account, {
-              viewFreezeDays: settings.viewFreezeDays,
-            });
-            totalSynced += result.synced;
-            if (result.errors > 0) totalErrors += result.errors;
-            // Per-account delay to respect platform rate limits
-            await new Promise((r) => setTimeout(r, 2000));
-          } catch (err) {
-            totalErrors++;
-            console.error(`[auto-refresh] Error syncing ${label}:`, err);
-          }
-        }
-      }
-
-      // Run matching after each user's accounts are synced
-      try { await generateHashes(user.id); } catch (e) { console.error("[auto-refresh] Hash generation error:", e); }
-      try { await matchByCaption(user.id); } catch (e) { console.error("[auto-refresh] Caption match error:", e); }
-      try { await linkFromScheduledPosts(user.id); } catch (e) { console.error("[auto-refresh] Scheduled post linking error:", e); }
-
-      // Delay between users to spread load
-      await new Promise((r) => setTimeout(r, 3000));
-    }
-
-    const msg = `${totalUsers} users, ${totalSynced} posts synced, ${totalErrors} errors`;
-    console.log(`[auto-refresh] Done. ${msg}.`);
-    // Health ≠ "zero errors". A daily best-effort sync over hundreds of accounts
-    // will always hit some transient failures (platform 429s, scraper misses) —
-    // marking the whole service "error" on ANY failure made it read as a constant
-    // outage. It's healthy as long as the run COMPLETED and synced something;
-    // only flag "error" when it synced NOTHING yet errored (genuinely broken).
-    // The error COUNT stays in the message so the admin can still see the volume.
-    const status = totalSynced === 0 && totalErrors > 0 ? "error" : "ok";
-    await heartbeat("auto-refresh-views", status, msg, Date.now() - start);
-    } catch (err) {
-      console.error("[auto-refresh] Cron error:", err);
-      // Report partial progress so a mid-run failure is visible WITH context
-      // (how many users/accounts it got through before throwing) and stamp a
-      // fresh lastRunAt — this both surfaces the failure and marks the day
-      // attempted, so a heavy rate-limited sync is not retried repeatedly the
-      // same day (it retries on the next UTC day). Without this the service
-      // would just go silently stale.
-      const detail = err instanceof Error ? err.message : "Unknown error";
-      const failMsg = `failed after ${totalUsers} users, ${totalSynced} synced, ${totalErrors} errors: ${detail}`;
-      await heartbeat("auto-refresh-views", "error", failMsg, Date.now() - start);
-    }
+    await runRefreshOrchestratorTick();
   });
 });
 

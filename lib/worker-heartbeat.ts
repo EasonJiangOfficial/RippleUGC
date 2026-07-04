@@ -18,6 +18,7 @@ export type ServiceName =
   | "google-drive-watcher"
   | "inspiration-scraper"
   | "inspiration-reconciler"
+  | "refresh-orchestrator"
   | "auto-refresh-views"
   | "token-refresh"
   | "alert-cleanup"
@@ -54,7 +55,8 @@ const STALE_THRESHOLDS: Record<ServiceName, number> = {
   "google-drive-watcher":  10 * 60 * 1000,       // 10 min (polls every 2 min)
   "inspiration-scraper":   25 * 60 * 60 * 1000,  // 25 hours (runs daily)
   "inspiration-reconciler": 25 * 60 * 60 * 1000, // 25 hours (runs daily)
-  "auto-refresh-views":    25 * 60 * 60 * 1000,  // 25 hours (runs daily)
+  "refresh-orchestrator":  25 * 60 * 60 * 1000,  // 25 hours (unified daily refresh)
+  "auto-refresh-views":    25 * 60 * 60 * 1000,  // 25 hours (legacy mirror during transition)
   "token-refresh":         25 * 60 * 60 * 1000,  // 25 hours (runs daily)
   "alert-cleanup":         25 * 60 * 60 * 1000,  // 25 hours (runs daily)
   "stripe-reconciliation": 25 * 60 * 60 * 1000,  // 25 hours (runs daily)

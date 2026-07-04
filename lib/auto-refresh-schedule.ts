@@ -1,8 +1,8 @@
 /**
  * Pure scheduling decision for daily UTC-hour crons that self-gate on an
  * admin-configured hour with same-day catch-up:
- *   - `auto-refresh-views` (heartbeat: `auto-refresh-views`)
- *   - `inspiration-refresh` (heartbeat: `inspiration-scraper`)
+ *   - `refresh-orchestrator` (heartbeat: `refresh-orchestrator`)
+ *   - legacy: `auto-refresh-views`, `inspiration-refresh` (delegate during transition)
  *
  * The cron in `worker/index.ts` ticks HOURLY (`"0 * * * *"`) and self-gates on
  * the admin-configured UTC hour (`SiteSettings.autoRefreshHour`) so that an
@@ -48,7 +48,7 @@ export interface AutoRefreshScheduleInput {
   /** Current time (UTC hour is read from this). */
   now: Date;
   /**
-   * `lastRunAt` from the `auto-refresh-views` heartbeat, or `null` if the
+   * `lastRunAt` from the orchestrator/legacy heartbeat, or `null` if the
    * service has never written one / it could not be read. `null` is treated as
    * "not run today" so a heartbeat-read blip errs toward RUNNING (availability)
    * rather than skipping — the cron lock already prevents concurrent runs.
