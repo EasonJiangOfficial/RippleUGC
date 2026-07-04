@@ -191,7 +191,7 @@ export default function RegisterPage() {
             exit={{ opacity: 0, x: -20 }}
             transition={{ duration: 0.25 }}
           >
-            <div className="text-center lg:text-left mb-8">
+            <div className="text-center mb-8">
               <h1 className="text-2xl font-bold text-themed">Sign Up</h1>
               <p className="text-themed-muted text-sm mt-2">
                 Start automating your social drops today

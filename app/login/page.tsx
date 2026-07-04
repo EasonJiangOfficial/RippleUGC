@@ -260,7 +260,7 @@ export default function LoginPage() {
         </>
       ) : (
         <>
-          <div className="text-center lg:text-left mb-6">
+          <div className="text-center mb-6">
             <h1 className="text-2xl font-bold text-themed tracking-tight">
               Welcome back
             </h1>
