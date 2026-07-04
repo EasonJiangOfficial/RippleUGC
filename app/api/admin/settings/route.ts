@@ -94,6 +94,8 @@ const patchSchema = z.object({
   // Auto view-refresh settings
   autoRefreshEnabled: z.boolean().optional(),
   autoRefreshHour: z.number().int().min(0).max(23).optional(),
+  // Unified refresh orchestrator hour (dual-writes legacy hours during transition)
+  refreshOrchestratorHour: z.number().int().min(0).max(23).optional(),
   // Brand billing settings
   brandSeatPriceUsd: z.number().min(0).optional(),
   brandCalendlyUrl: z.string().url().max(2048).nullish(),
@@ -131,10 +133,17 @@ export async function PATCH(req: NextRequest) {
     );
   }
 
+  // When orchestrator hour is set, keep legacy columns in sync until Phase 2 cutover.
+  const updateData = { ...parsed.data };
+  if (updateData.refreshOrchestratorHour !== undefined) {
+    updateData.inspirationRefreshHour = updateData.refreshOrchestratorHour;
+    updateData.autoRefreshHour = updateData.refreshOrchestratorHour;
+  }
+
   const updated = await prisma.siteSettings.upsert({
     where: { id: "default" },
-    update: parsed.data,
-    create: { id: "default", ...parsed.data },
+    update: updateData,
+    create: { id: "default", ...updateData },
   });
 
   invalidateSettingsCache();

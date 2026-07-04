@@ -115,6 +115,7 @@ export interface SiteSettingsData {
   inspirationMaxScrapePerRun: number;
   autoRefreshEnabled: boolean;
   autoRefreshHour: number;
+  refreshOrchestratorHour: number | null;
   // Ops-alert recipients — comma-separated override (task #183). Nullable: the
   // GET returns null when unset (fall back to ADMIN_ALERT_EMAILS env → admins).
   opsAlertEmails: string | null;
