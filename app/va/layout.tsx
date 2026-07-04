@@ -19,6 +19,7 @@ import { useSession, signOut } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { LogOut } from "lucide-react";
 import { Spinner } from "@/components/ui/Spinner";
+import { useAdminImpersonationStatus } from "@/lib/admin/use-admin-impersonation";
 import { sessionIsVa, type VaSessionUser } from "@/lib/va/session";
 
 export default function VaLayout({
@@ -29,6 +30,9 @@ export default function VaLayout({
   const { data: session, status } = useSession();
   const router = useRouter();
 
+  const { impersonating: adminActingAs, loading: adminActAsLoading } =
+    useAdminImpersonationStatus();
+
   // A VA account is ORG TEAM STAFF: a team membership whose role is "VA"
   // (NOT the global User.role). Read it from the session claims.
   const isVa = sessionIsVa(session?.user as VaSessionUser | undefined);
@@ -38,15 +42,22 @@ export default function VaLayout({
       router.replace("/login");
       return;
     }
+
+    if (adminActAsLoading || adminActingAs) return;
+
     // A logged-in NON-VA landing here (shouldn't happen — middleware bounces
     // them first) is sent to the creator dashboard, where the creator/brand
     // guards take over.
     if (status === "authenticated" && !isVa) {
       router.replace("/dashboard");
     }
-  }, [status, isVa, router]);
+  }, [status, isVa, router, adminActingAs, adminActAsLoading]);
 
-  if (status === "loading" || !isVa) {
+  if (
+    status === "loading" ||
+    (status === "authenticated" && adminActAsLoading) ||
+    (!isVa && !adminActingAs)
+  ) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[var(--background)]">
         <Spinner />

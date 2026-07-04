@@ -27,6 +27,7 @@ import { getServerSession } from "next-auth";
 import { NextResponse } from "next/server";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { resolveEffectiveSession } from "@/lib/admin/effective-user";
 
 /** BrandTeamMember.role value marking a virtual-assistant staff seat. */
 export const VA_ROLE = "VA" as const;
@@ -80,8 +81,13 @@ function vaError(status: 401 | 403, message: string): VaSessionError {
  * never leak.
  */
 export async function requireVa(): Promise<VaSessionResult> {
-  const session = await getServerSession(authOptions);
-  const sessionUser = session?.user as { id?: string } | undefined;
+  const realSession = await getServerSession(authOptions);
+  if (!realSession?.user) {
+    return vaError(401, "Unauthorized");
+  }
+
+  const { session } = await resolveEffectiveSession(realSession);
+  const sessionUser = session.user as { id?: string } | undefined;
 
   if (!sessionUser?.id) {
     return vaError(401, "Unauthorized");

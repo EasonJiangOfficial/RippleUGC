@@ -192,7 +192,8 @@ export async function middleware(req: NextRequest) {
     if (isEditor) {
       const isEditorSurface = isEditorPage || isEditorApi;
       const isAuthApi = pathname.startsWith("/api/auth");
-      if (!isEditorSurface && !isAuthApi) {
+      const adminActingAs = req.cookies.has(ADMIN_IMPERSONATION_COOKIE);
+      if (!isEditorSurface && !isAuthApi && !adminActingAs) {
         if (pathname.startsWith("/api/")) {
           return NextResponse.json({ error: "Forbidden" }, { status: 403 });
         }
@@ -200,18 +201,21 @@ export async function middleware(req: NextRequest) {
       }
     } else if (isEditorPage || isEditorApi) {
       // Non-editor reaching the editor surface.
-      if (!token) {
-        if (isEditorPage) {
-          const loginUrl = new URL("/login", req.url);
-          loginUrl.searchParams.set("callbackUrl", req.url);
-          return NextResponse.redirect(loginUrl);
+      const adminActingAs = req.cookies.has(ADMIN_IMPERSONATION_COOKIE);
+      if (!adminActingAs) {
+        if (!token) {
+          if (isEditorPage) {
+            const loginUrl = new URL("/login", req.url);
+            loginUrl.searchParams.set("callbackUrl", req.url);
+            return NextResponse.redirect(loginUrl);
+          }
+          return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
         }
-        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+        if (isEditorPage) {
+          return NextResponse.redirect(new URL("/dashboard", req.url));
+        }
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
       }
-      if (isEditorPage) {
-        return NextResponse.redirect(new URL("/dashboard", req.url));
-      }
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
   }
 
@@ -248,7 +252,8 @@ export async function middleware(req: NextRequest) {
     if (isVa) {
       const isVaSurface = isVaPage || isVaApi;
       const isAuthApi = pathname.startsWith("/api/auth");
-      if (!isVaSurface && !isAuthApi) {
+      const adminActingAs = req.cookies.has(ADMIN_IMPERSONATION_COOKIE);
+      if (!isVaSurface && !isAuthApi && !adminActingAs) {
         if (pathname.startsWith("/api/")) {
           return NextResponse.json({ error: "Forbidden" }, { status: 403 });
         }
@@ -256,18 +261,21 @@ export async function middleware(req: NextRequest) {
       }
     } else if (isVaPage || isVaApi) {
       // Non-VA reaching the VA surface.
-      if (!token) {
-        if (isVaPage) {
-          const loginUrl = new URL("/login", req.url);
-          loginUrl.searchParams.set("callbackUrl", req.url);
-          return NextResponse.redirect(loginUrl);
+      const adminActingAs = req.cookies.has(ADMIN_IMPERSONATION_COOKIE);
+      if (!adminActingAs) {
+        if (!token) {
+          if (isVaPage) {
+            const loginUrl = new URL("/login", req.url);
+            loginUrl.searchParams.set("callbackUrl", req.url);
+            return NextResponse.redirect(loginUrl);
+          }
+          return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
         }
-        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+        if (isVaPage) {
+          return NextResponse.redirect(new URL("/dashboard", req.url));
+        }
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
       }
-      if (isVaPage) {
-        return NextResponse.redirect(new URL("/dashboard", req.url));
-      }
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
   }
 
