@@ -10,6 +10,7 @@ import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { stampInspirationCreatorNicheFromCampaign } from "@/lib/campaign/niche-stamp";
 import { dualWriteInspirationSourceLink } from "@/lib/refresh/targets";
+import { listCampaignInspirationSources } from "@/lib/refresh/inspiration-read";
 
 const addSourceSchema = z.object({
   username: z
@@ -36,42 +37,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
   }
 
-  const sources = await prisma.inspirationSource.findMany({
-    where: { campaignId: id, publicCreatorId: { not: null } },
-    include: {
-      publicCreator: {
-        include: {
-          videos: {
-            orderBy: { postedAt: "desc" },
-          },
-        },
-      },
-    },
-    orderBy: { createdAt: "desc" },
-  });
-
-  // Map to frontend-friendly shape
-  const mapped = sources.map((s) => ({
-    id: s.id,
-    origin: s.origin,
-    platform: s.publicCreator!.platform,
-    username: s.publicCreator!.username,
-    lastScrapedAt: s.publicCreator!.lastScrapedAt,
-    scrapeError: s.publicCreator!.scrapeError,
-    publicCreatorId: s.publicCreator!.id,
-    videos: s.publicCreator!.videos.map((v) => ({
-      id: v.id,
-      platformVideoId: v.platformVideoId,
-      caption: v.caption,
-      thumbnailUrl: v.thumbnailUrl,
-      postUrl: v.postUrl,
-      viewCount: v.viewCount,
-      likeCount: v.likeCount,
-      commentCount: v.commentCount,
-      postedAt: v.postedAt,
-      transcript: v.transcript ?? null,
-    })),
-  }));
+  const mapped = await listCampaignInspirationSources(id);
 
   return NextResponse.json({ sources: mapped });
 }
