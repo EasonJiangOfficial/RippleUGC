@@ -14,17 +14,17 @@ export function AuthShell({ children }: { children: React.ReactNode }) {
         <RippleField className="absolute inset-0" />
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo-white.webp" alt="RippleUGC" className="h-8" />
+          <img src="/logo-white.webp" alt="RippleUGC" className="h-7" />
         </div>
       </div>
 
-      <main className="flex w-full flex-1 flex-col items-center justify-center px-6 py-10 sm:px-10 lg:max-w-[30rem] lg:flex-none lg:px-14 xl:max-w-[34rem]">
+      <main className="flex w-full flex-1 flex-col items-center justify-center px-6 py-6 sm:px-8 lg:max-w-[30rem] lg:flex-none lg:px-10 xl:max-w-[32rem]">
         <div className="mx-auto w-full max-w-sm text-center">
-          <div className="mb-8 hidden lg:flex lg:justify-center">
+          <div className="mb-5 hidden lg:flex lg:justify-center">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/logo-black.webp" alt="RippleUGC" className="h-8 dark:hidden" />
+            <img src="/logo-black.webp" alt="RippleUGC" className="h-7 dark:hidden" />
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/logo-white.webp" alt="RippleUGC" className="hidden h-8 dark:block" />
+            <img src="/logo-white.webp" alt="RippleUGC" className="hidden h-7 dark:block" />
           </div>
           {children}
         </div>

@@ -191,19 +191,19 @@ export default function RegisterPage() {
             exit={{ opacity: 0, x: -20 }}
             transition={{ duration: 0.25 }}
           >
-            <div className="text-center mb-8">
-              <h1 className="text-2xl font-bold text-themed">Sign Up</h1>
-              <p className="text-themed-muted text-sm mt-2">
+            <div className="text-center mb-4">
+              <h1 className="text-xl font-bold text-themed">Sign Up</h1>
+              <p className="text-themed-muted text-sm mt-1">
                 Start automating your social drops today
               </p>
             </div>
 
-            <form onSubmit={handleRegister} className="space-y-5">
+            <form onSubmit={handleRegister} className="space-y-3">
               {emailTaken && (
                 <motion.div
                   initial={{ opacity: 0, y: -10 }}
                   animate={{ opacity: 1, y: 0 }}
-                  className="p-3 bg-yellow-500/10 border border-yellow-500/20 rounded-xl flex items-center gap-2 text-yellow-400 text-sm"
+                  className="p-2.5 bg-yellow-500/10 border border-yellow-500/20 rounded-xl flex items-center gap-2 text-yellow-400 text-sm"
                 >
                   <AlertCircle size={16} />
                   <p>
@@ -218,15 +218,16 @@ export default function RegisterPage() {
                 <motion.div
                   initial={{ opacity: 0, y: -10 }}
                   animate={{ opacity: 1, y: 0 }}
-                  className="p-3 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-2 text-red-400 text-sm"
+                  className="p-2.5 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-2 text-red-400 text-sm"
                 >
                   <AlertCircle size={16} />
                   <p>{error}</p>
                 </motion.div>
               )}
 
-              <div className="space-y-4">
+              <div className="space-y-2.5">
                 <Input
+                  className="h-10 pl-10"
                   type="text"
                   placeholder="Full Name"
                   icon={User}
@@ -235,6 +236,7 @@ export default function RegisterPage() {
                   required
                 />
                 <Input
+                  className="h-10 pl-10"
                   type="email"
                   placeholder="Email address"
                   icon={Mail}
@@ -243,6 +245,7 @@ export default function RegisterPage() {
                   required
                 />
                 <Input
+                  className="h-10 pl-10"
                   type="password"
                   placeholder="Password"
                   icon={Lock}
@@ -255,14 +258,14 @@ export default function RegisterPage() {
               <Button
                 type="submit"
                 variant="primary"
-                className="w-full mt-6"
+                className="w-full h-10 text-sm"
                 isLoading={isLoading}
               >
                 Continue
               </Button>
             </form>
 
-            <div className="relative my-6">
+            <div className="relative my-4">
               <div className="absolute inset-0 flex items-center">
                 <div className="w-full border-t border-themed" />
               </div>
@@ -285,9 +288,9 @@ export default function RegisterPage() {
                 }
               }}
               disabled={isGoogleLoading}
-              className="w-full flex items-center justify-center gap-3 px-4 py-2.5 rounded-xl border border-themed bg-white dark:bg-white/5 hover:bg-black/5 dark:hover:bg-white/10 text-themed font-medium text-sm transition-all disabled:opacity-50"
+              className="w-full flex h-10 items-center justify-center gap-2.5 px-3 py-2 rounded-lg border border-themed bg-white dark:bg-white/5 hover:bg-black/5 dark:hover:bg-white/10 text-themed font-medium text-sm transition-all disabled:opacity-50"
             >
-              <svg className="w-5 h-5" viewBox="0 0 24 24">
+              <svg className="w-4 h-4" viewBox="0 0 24 24">
                 <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 01-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z" fill="#4285F4"/>
                 <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/>
                 <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" fill="#FBBC05"/>
@@ -296,7 +299,7 @@ export default function RegisterPage() {
               {isGoogleLoading ? "Connecting..." : "Continue with Google"}
             </button>
 
-            <div className="mt-6 text-center text-sm text-themed-muted">
+            <div className="mt-4 text-center text-sm text-themed-muted">
               Already have an account?{" "}
               <Link
                 href="/login"
@@ -306,7 +309,7 @@ export default function RegisterPage() {
               </Link>
             </div>
 
-            <div className="mt-3 text-center text-xs text-themed-dim">
+            <div className="mt-2 text-center text-xs text-themed-dim">
               <Link href="/register/brand" className="hover:text-themed-muted transition-colors">
                 Want a managed brand account? Talk to sales
               </Link>
@@ -320,23 +323,23 @@ export default function RegisterPage() {
             exit={{ opacity: 0, x: 20 }}
             transition={{ duration: 0.25 }}
           >
-            <div className="text-center mb-8">
-              <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-blue-500/10 border border-blue-500/20 mb-4">
-                <ShieldCheck size={28} className="text-blue-400" />
+            <div className="text-center mb-4">
+              <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-blue-500/10 border border-blue-500/20 mb-3">
+                <ShieldCheck size={20} className="text-blue-400" />
               </div>
-              <h1 className="text-2xl font-bold text-themed mb-2">Verify Email</h1>
+              <h1 className="text-xl font-bold text-themed mb-1">Verify Email</h1>
               <p className="text-themed-muted text-sm">
                 We sent a 6-digit code to{" "}
                 <span className="text-themed font-medium">{email}</span>
               </p>
             </div>
 
-            <form onSubmit={handleVerify} className="space-y-5">
+            <form onSubmit={handleVerify} className="space-y-3">
               {error && (
                 <motion.div
                   initial={{ opacity: 0, y: -10 }}
                   animate={{ opacity: 1, y: 0 }}
-                  className="p-3 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-2 text-red-400 text-sm"
+                  className="p-2.5 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-2 text-red-400 text-sm"
                 >
                   <AlertCircle size={16} />
                   <p>{error}</p>
@@ -351,20 +354,20 @@ export default function RegisterPage() {
                 value={code}
                 onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
                 required
-                className="w-full text-center text-2xl sm:text-3xl font-bold tracking-[0.3em] sm:tracking-[0.5em] h-16 rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-themed placeholder:text-themed-dim focus:outline-none focus:border-white/30 focus:ring-1 focus:ring-white/30"
+                className="w-full text-center text-xl sm:text-2xl font-bold tracking-[0.25em] sm:tracking-[0.4em] h-12 rounded-lg bg-black/5 dark:bg-white/5 border border-themed text-themed placeholder:text-themed-dim focus:outline-none focus:border-white/30 focus:ring-1 focus:ring-white/30"
               />
 
               <Button
                 type="submit"
                 variant="primary"
-                className="w-full"
+                className="w-full h-10 text-sm"
                 isLoading={isLoading}
               >
                 Verify & Sign In
               </Button>
             </form>
 
-            <div className="mt-6 text-center text-sm text-themed-dim space-y-2">
+            <div className="mt-4 text-center text-sm text-themed-dim space-y-1.5">
               {resendNotice && (
                 <p className="text-themed-muted">{resendNotice}</p>
               )}

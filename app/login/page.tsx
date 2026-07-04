@@ -189,11 +189,11 @@ export default function LoginPage() {
     <AuthShell>
       {twoFactor ? (
         <>
-          <div className="text-center mb-6">
-            <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-blue-500/10 border border-blue-500/20 mb-4">
-              <ShieldCheck size={24} className="text-blue-400" />
+          <div className="text-center mb-4">
+            <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-blue-500/10 border border-blue-500/20 mb-3">
+              <ShieldCheck size={20} className="text-blue-400" />
             </div>
-            <h1 className="text-2xl font-bold text-themed tracking-tight">
+            <h1 className="text-xl font-bold text-themed tracking-tight">
               Enter your code
             </h1>
             <p className="text-themed-muted mt-1 text-sm">
@@ -208,12 +208,12 @@ export default function LoginPage() {
             )}
           </div>
 
-          <form onSubmit={handleVerifyCode} className="space-y-5">
+          <form onSubmit={handleVerifyCode} className="space-y-3">
             {error && (
               <motion.div
                 initial={{ opacity: 0, y: -10 }}
                 animate={{ opacity: 1, y: 0 }}
-                className="p-3 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-2 text-red-400 text-sm"
+                className="p-2.5 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-2 text-red-400 text-sm"
               >
                 <AlertCircle size={16} />
                 <p>{error}</p>
@@ -221,6 +221,7 @@ export default function LoginPage() {
             )}
 
             <Input
+              className="h-10 pl-10"
               type="text"
               inputMode="numeric"
               autoComplete="one-time-code"
@@ -238,7 +239,7 @@ export default function LoginPage() {
             <Button
               type="submit"
               variant="primary"
-              className="w-full"
+              className="w-full h-10 text-sm"
               isLoading={isLoading}
               disabled={code.length !== 6}
             >
@@ -253,15 +254,15 @@ export default function LoginPage() {
               setCode("");
               setError("");
             }}
-            className="mt-4 w-full text-center text-xs text-themed-dim hover:text-themed-muted transition-colors"
+            className="mt-3 w-full text-center text-xs text-themed-dim hover:text-themed-muted transition-colors"
           >
             Use a different account
           </button>
         </>
       ) : (
         <>
-          <div className="text-center mb-6">
-            <h1 className="text-2xl font-bold text-themed tracking-tight">
+          <div className="text-center mb-4">
+            <h1 className="text-xl font-bold text-themed tracking-tight">
               Welcome back
             </h1>
             <p className="text-themed-muted mt-1 text-sm">
@@ -269,20 +270,21 @@ export default function LoginPage() {
             </p>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-5">
+          <form onSubmit={handleSubmit} className="space-y-3">
             {error && (
               <motion.div
                 initial={{ opacity: 0, y: -10 }}
                 animate={{ opacity: 1, y: 0 }}
-                className="p-3 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-2 text-red-400 text-sm"
+                className="p-2.5 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-2 text-red-400 text-sm"
               >
                 <AlertCircle size={16} />
                 <p>{error}</p>
               </motion.div>
             )}
 
-            <div className="space-y-4">
+            <div className="space-y-2.5">
               <Input
+                className="h-10 pl-10"
                 type="email"
                 placeholder="Email address"
                 aria-label="Email address"
@@ -292,6 +294,7 @@ export default function LoginPage() {
                 required
               />
               <Input
+                className="h-10 pl-10"
                 type="password"
                 placeholder="Password"
                 aria-label="Password"
@@ -314,14 +317,14 @@ export default function LoginPage() {
             <Button
               type="submit"
               variant="primary"
-              className="w-full"
+              className="w-full h-10 text-sm"
               isLoading={isLoading}
             >
               Sign In
             </Button>
           </form>
 
-          <div className="relative my-6">
+          <div className="relative my-4">
             <div className="absolute inset-0 flex items-center">
               <div className="w-full border-t border-themed" />
             </div>
@@ -336,9 +339,9 @@ export default function LoginPage() {
             type="button"
             onClick={handleGoogleSignIn}
             disabled={isGoogleLoading}
-            className="w-full flex items-center justify-center gap-3 px-4 py-2.5 rounded-xl border border-themed bg-white dark:bg-white/5 hover:bg-black/5 dark:hover:bg-white/10 text-themed font-medium text-sm transition-all disabled:opacity-50"
+            className="w-full flex h-10 items-center justify-center gap-2.5 px-3 py-2 rounded-lg border border-themed bg-white dark:bg-white/5 hover:bg-black/5 dark:hover:bg-white/10 text-themed font-medium text-sm transition-all disabled:opacity-50"
           >
-            <svg className="w-5 h-5" viewBox="0 0 24 24">
+            <svg className="w-4 h-4" viewBox="0 0 24 24">
               <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 01-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z" fill="#4285F4"/>
               <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/>
               <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" fill="#FBBC05"/>
@@ -347,7 +350,7 @@ export default function LoginPage() {
             {isGoogleLoading ? "Connecting..." : "Continue with Google"}
           </button>
 
-          <div className="mt-6 text-center text-sm text-themed-muted">
+          <div className="mt-4 text-center text-sm text-themed-muted">
             Don&apos;t have an account?{" "}
             <Link
               href="/register"
@@ -357,7 +360,7 @@ export default function LoginPage() {
             </Link>
           </div>
 
-          <div className="mt-3 text-center text-xs text-themed-dim">
+          <div className="mt-2 text-center text-xs text-themed-dim">
             <Link href="/login/brand" className="hover:text-themed-muted transition-colors">
               Looking for Brand login?
             </Link>
