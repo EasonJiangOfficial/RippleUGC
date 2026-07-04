@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * RippleField (TASK #192) — the CSP-safe blue water-ripple canvas used by the
+ * RippleField (TASK #192) — the CSP-safe pixel-grid ripple canvas used by the
  * auth pages.
  *
  * Locks the safety contract of the decorative field:
@@ -11,7 +11,7 @@
  *     module (script-src 'self' 'nonce-…' 'strict-dynamic' in middleware.ts
  *     would block anything else).
  *  3. jsdom has no 2D canvas context — the component must mount and unmount
- *     cleanly anyway (graceful degradation to the static blue background).
+ *     cleanly anyway (graceful degradation to the static themed background).
  *  4. className passthrough works (AuthShell positions it absolutely).
  */
 import React from "react";
