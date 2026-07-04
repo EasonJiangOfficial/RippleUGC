@@ -16,12 +16,12 @@ vi.mock("@/lib/storage", () => ({
 }));
 
 const mockPrisma = vi.hoisted(() => ({
-  user: { findMany: vi.fn() },
+  user: { findMany: vi.fn(), findUnique: vi.fn() },
   scheduledPost: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
-import { getEditorStudents } from "@/lib/editor/videos";
+import { getEditorStudents, getEditorStudentVideos } from "@/lib/editor/videos";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -65,5 +65,30 @@ describe("getEditorStudents", () => {
     const students = await getEditorStudents(["creator-a"]);
     const keys = Object.keys(students[0].videos[0]).join(" ").toLowerCase();
     expect(keys).not.toMatch(/pay|earn|payout|amount|money|price|revenue/);
+  });
+});
+
+
+describe("getEditorStudentVideos", () => {
+  it("returns null when creatorId is outside assignment scope (IDOR guard)", async () => {
+    const out = await getEditorStudentVideos(["cB"], "cA");
+    expect(out).toBeNull();
+    expect(mockPrisma.user.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("queries ONLY EDITING rows for the one creator", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({
+      id: "cA",
+      name: "Ann",
+      email: "a@x.com",
+      image: null,
+    });
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
+
+    await getEditorStudentVideos(["cA"], "cA");
+    expect(mockPrisma.scheduledPost.findMany.mock.calls[0][0].where).toEqual({
+      userId: "cA",
+      creativePhase: "EDITING",
+    });
   });
 });

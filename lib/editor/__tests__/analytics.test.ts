@@ -7,9 +7,17 @@
  * 0 / null (not a crash, not NaN); empty inputs → []; the money-free shape
  * carries no earnings key; sort is videosEdited desc.
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const mockPrisma = vi.hoisted(() => ({
+  scheduledPost: { findMany: vi.fn(), count: vi.fn() },
+  brandTeamMember: { findMany: vi.fn() },
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
+
 import {
   computeEditorProductivity,
+  getEditorSelfPerformance,
   type EditedPostRow,
   type EditorMeta,
 } from "@/lib/editor/analytics";
@@ -116,5 +124,37 @@ describe("computeEditorProductivity · money-free", () => {
     const out = computeEditorProductivity([done("ed-1", 0, 60_000)], [editors[0]]);
     const keys = Object.keys(out[0]).join(" ").toLowerCase();
     expect(keys).not.toMatch(/pay|earn|payout|amount|money|price|revenue/);
+  });
+});
+
+
+describe("getEditorSelfPerformance", () => {
+  beforeEach(() => {
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
+    mockPrisma.scheduledPost.count.mockResolvedValue(0);
+  });
+
+  it("short-circuits on empty assignments (no DB read)", async () => {
+    const out = await getEditorSelfPerformance("ed1", []);
+    expect(out).toEqual({
+      videosEdited: 0,
+      avgEditMs: null,
+      inProgress: 0,
+      assignedStudents: 0,
+    });
+    expect(mockPrisma.scheduledPost.findMany).not.toHaveBeenCalled();
+  });
+
+  it("scopes DONE rows to the acting editor and assigned creators", async () => {
+    await getEditorSelfPerformance("ed1", ["cA", "cB"]);
+    const where = mockPrisma.scheduledPost.findMany.mock.calls[0][0].where;
+    expect(where.editedByUserId).toBe("ed1");
+    expect(where.editorState).toBe("DONE");
+    expect(where.userId).toEqual({ in: ["cA", "cB"] });
+  });
+
+  it("returns a money-free productivity shape", async () => {
+    const out = await getEditorSelfPerformance("ed1", ["cA"]);
+    expect(JSON.stringify(out).toLowerCase()).not.toMatch(/pay|earn|payout/);
   });
 });

@@ -152,3 +152,54 @@ export async function getEditorProductivity(
 
   return computeEditorProductivity(rows, editors);
 }
+
+
+export interface EditorSelfPerformance {
+  videosEdited: number;
+  avgEditMs: number | null;
+  inProgress: number;
+  assignedStudents: number;
+}
+
+export async function getEditorSelfPerformance(
+  editorUserId: string,
+  creatorUserIds: string[],
+  opts: { since?: Date } = {},
+): Promise<EditorSelfPerformance> {
+  if (creatorUserIds.length === 0) {
+    return { videosEdited: 0, avgEditMs: null, inProgress: 0, assignedStudents: 0 };
+  }
+  const [doneRows, inProgressCount] = await Promise.all([
+    prisma.scheduledPost.findMany({
+      where: {
+        editedByUserId: editorUserId,
+        editorState: "DONE",
+        userId: { in: creatorUserIds },
+        ...(opts.since ? { editDoneAt: { gte: opts.since } } : {}),
+      },
+      select: {
+        editedByUserId: true,
+        editorState: true,
+        editStartedAt: true,
+        editDoneAt: true,
+      },
+    }),
+    prisma.scheduledPost.count({
+      where: {
+        userId: { in: creatorUserIds },
+        creativePhase: "EDITING",
+        editorState: "IN_PROGRESS",
+      },
+    }),
+  ]);
+  const productivity = computeEditorProductivity(doneRows, [
+    { userId: editorUserId, name: null, email: "", image: null },
+  ]);
+  const self = productivity[0] ?? { videosEdited: 0, avgEditMs: null };
+  return {
+    videosEdited: self.videosEdited,
+    avgEditMs: self.avgEditMs,
+    inProgress: inProgressCount,
+    assignedStudents: creatorUserIds.length,
+  };
+}

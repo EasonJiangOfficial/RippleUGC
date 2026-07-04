@@ -125,3 +125,61 @@ export async function getEditorStudents(
     videos: rowsByStudent.get(s.id) ?? [],
   }));
 }
+
+
+export async function getEditorStudentVideos(
+  creatorUserIds: string[],
+  creatorId: string,
+): Promise<{ student: Omit<EditorStudent, "videos">; videos: EditorVideoRow[] } | null> {
+  if (!creatorUserIds.includes(creatorId)) return null;
+
+  const [student, posts] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: creatorId },
+      select: { id: true, name: true, email: true, image: true },
+    }),
+    prisma.scheduledPost.findMany({
+      where: { userId: creatorId, creativePhase: "EDITING" },
+      select: {
+        id: true,
+        description: true,
+        script: true,
+        editorState: true,
+        scheduledAt: true,
+        campaign: { select: { id: true, name: true } },
+        video: {
+          select: {
+            id: true,
+            filename: true,
+            durationSec: true,
+            storagePath: true,
+            thumbnailPath: true,
+          },
+        },
+      },
+      orderBy: { scheduledAt: "asc" },
+    }),
+  ]);
+
+  if (!student) return null;
+
+  const videos: EditorVideoRow[] = posts.map((p) => ({
+    id: p.id,
+    description: p.description,
+    script: p.script,
+    editorState: p.editorState as EditorVideoRow["editorState"],
+    scheduledAt: p.scheduledAt.toISOString(),
+    campaign: p.campaign,
+    video: p.video
+      ? {
+          id: p.video.id,
+          filename: p.video.filename,
+          durationSec: p.video.durationSec,
+          url: safePublicUrl(p.video.storagePath),
+          thumbnailUrl: safePublicUrl(p.video.thumbnailPath),
+        }
+      : null,
+  }));
+
+  return { student, videos };
+}
