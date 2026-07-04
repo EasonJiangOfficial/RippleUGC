@@ -20,8 +20,9 @@
  *    already on a campaign.
  *  - One-per-platform-per-campaign: if the target campaign already has an
  *    active account on that platform, the new account stays orphaned.
- *  - Never overwrites a TikTok `username` (PFM ships TikTok's display_name,
- *    not the @handle; users override it manually).
+ *  - TikTok `username` is updated only from handle-shaped PFM data; PFM's
+ *    display_name is stored separately and manual @handle overrides survive
+ *    when PFM does not provide a real handle.
  */
 import { after } from "next/server";
 import axios from "axios";
@@ -42,6 +43,7 @@ interface PfmSocialAccount {
   external_id?: string | null;
   status?: "connected" | "disconnected";
   access_token_expires_at?: string | null;
+  metadata?: unknown;
 }
 
 const PLATFORM_SLUG_TO_ENUM: Record<string, Platform> = {
@@ -50,6 +52,89 @@ const PLATFORM_SLUG_TO_ENUM: Record<string, Platform> = {
   youtube: "YOUTUBE",
   facebook: "FACEBOOK",
 };
+
+
+export interface PfmAccountProfile {
+  id: string;
+  username?: string | null;
+  metadata?: unknown;
+}
+
+const TIKTOK_HANDLE_RE = /^[A-Za-z0-9._]{2,24}$/;
+const TIKTOK_HANDLE_KEYS = new Set([
+  "handle",
+  "username",
+  "uniqueid",
+  "unique_id",
+  "displayid",
+  "display_id",
+]);
+
+function nonEmptyString(value: unknown): string | null {
+  return typeof value === "string" && value.trim().length > 0
+    ? value.trim()
+    : null;
+}
+
+function normalizeTikTokHandleCandidate(value: unknown): string | null {
+  const raw = nonEmptyString(value);
+  if (!raw) return null;
+  const handle = raw.replace(/^@+/, "").trim();
+  return TIKTOK_HANDLE_RE.test(handle) ? handle : null;
+}
+
+function findTikTokHandleInMetadata(value: unknown, depth = 0): string | null {
+  if (!value || typeof value !== "object" || depth > 3) return null;
+  for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
+    const normalizedKey = key.toLowerCase().replace(/[^a-z0-9_]/g, "");
+    if (TIKTOK_HANDLE_KEYS.has(normalizedKey)) {
+      const handle = normalizeTikTokHandleCandidate(nested);
+      if (handle) return handle;
+    }
+    const handle = findTikTokHandleInMetadata(nested, depth + 1);
+    if (handle) return handle;
+  }
+  return null;
+}
+
+function extractTikTokHandle(sa: PfmAccountProfile): string | null {
+  const metadataHandle = findTikTokHandleInMetadata(sa.metadata);
+  if (metadataHandle) return metadataHandle;
+
+  const username = nonEmptyString(sa.username);
+  return username?.startsWith("@")
+    ? normalizeTikTokHandleCandidate(username)
+    : null;
+}
+
+function fallbackUsername(sa: PfmAccountProfile): string {
+  return sa.id.slice(0, 16);
+}
+
+/** Resolve the @handle to store for a PFM account row. */
+export function resolvePfmStoredUsername(
+  sa: PfmAccountProfile,
+  platform: Platform,
+  existingUsername?: string | null,
+): string {
+  if (platform !== "TIKTOK") {
+    return nonEmptyString(sa.username) ?? fallbackUsername(sa);
+  }
+
+  const handle = extractTikTokHandle(sa);
+  if (handle) return handle;
+
+  const existingHandle = normalizeTikTokHandleCandidate(existingUsername);
+  return existingHandle ?? fallbackUsername(sa);
+}
+
+/** TikTok display name from PFM (distinct from the @handle). */
+export function resolvePfmStoredDisplayName(
+  sa: PfmAccountProfile,
+  platform: Platform,
+): string | null {
+  return platform === "TIKTOK" ? nonEmptyString(sa.username) : null;
+}
 
 export interface ReconciledRow {
   id: string;
@@ -97,8 +182,10 @@ export async function reconcilePfmAccounts(args: {
    * otherwise keeps the existing campaign account and orphans the new pick.
    */
   connectedPlatform?: Platform | null;
+  /** When set, only upsert these PFM account ids (list fetch still drives disconnect healing). */
+  providerAccountIds?: string[];
 }): Promise<ReconcileResult> {
-  const { userId, attachCampaignId, connectedPlatform = null } = args;
+  const { userId, attachCampaignId, connectedPlatform = null, providerAccountIds } = args;
 
   const apiKey = process.env.POST_FOR_ME_API_KEY;
   if (!apiKey) {
@@ -120,7 +207,20 @@ export async function reconcilePfmAccounts(args: {
     },
   );
 
-  const pfmAccounts = res.data?.data ?? [];
+  const allPfmAccounts = res.data?.data ?? [];
+  const upsertFilter =
+    providerAccountIds && providerAccountIds.length > 0
+      ? new Set(providerAccountIds)
+      : null;
+  const pfmAccounts = upsertFilter
+    ? allPfmAccounts.filter((sa) => upsertFilter.has(sa.id))
+    : allPfmAccounts;
+  if (upsertFilter && pfmAccounts.length === 0) {
+    console.warn(
+      "[pfm-reconcile] callback accountIds were not present in PFM list response",
+      { userId, providerAccountIds: Array.from(upsertFilter) },
+    );
+  }
   // Did the connect the user actually clicked yield an account on that
   // platform? Used by the caller to detect a wrong-platform connect (clicked
   // TikTok, only a YouTube channel came back) and show a clear message instead
@@ -227,6 +327,13 @@ export async function reconcilePfmAccounts(args: {
       }
     }
 
+    const storedUsername = resolvePfmStoredUsername(
+      sa,
+      platform,
+      existing?.username,
+    );
+    const storedDisplayName = resolvePfmStoredDisplayName(sa, platform);
+
     const account = await prisma.connectedAccount.upsert({
       where: {
         userId_platform_platformUserId: { userId, platform, platformUserId },
@@ -237,7 +344,8 @@ export async function reconcilePfmAccounts(args: {
         platformUserId,
         provider: "POST_FOR_ME",
         providerAccountId: sa.id,
-        username: sa.username ?? sa.id.slice(0, 16),
+        username: storedUsername,
+        ...(storedDisplayName ? { displayName: storedDisplayName } : {}),
         profilePictureUrl: sa.profile_photo_url ?? null,
         accessToken: placeholderToken,
         refreshToken: null,
@@ -251,11 +359,8 @@ export async function reconcilePfmAccounts(args: {
       update: {
         provider: "POST_FOR_ME",
         providerAccountId: sa.id,
-        // Never overwrite a TikTok username — PFM ships display_name, not
-        // the @handle, and the user may have overridden it. IG is fine.
-        ...(platform === "TIKTOK"
-          ? {}
-          : { username: sa.username ?? sa.id.slice(0, 16) }),
+        username: storedUsername,
+        ...(storedDisplayName ? { displayName: storedDisplayName } : {}),
         profilePictureUrl: sa.profile_photo_url ?? null,
         accessToken: placeholderToken,
         tokenExpiresAt: null,
@@ -294,7 +399,7 @@ export async function reconcilePfmAccounts(args: {
   // is empty we can't distinguish "all disconnected" from "list not ready yet",
   // so we skip healing this pass — a genuinely-disconnected account is caught on
   // the next non-empty reconcile.
-  const connectedProviderIds = pfmAccounts
+  const connectedProviderIds = allPfmAccounts
     .map((sa) => sa.id)
     .filter((id): id is string => typeof id === "string" && id.length > 0);
   if (connectedProviderIds.length > 0) {
@@ -379,7 +484,7 @@ export async function reconcilePfmAccounts(args: {
   return {
     created,
     updated,
-    pfmCount: pfmAccounts.length,
+    pfmCount: allPfmAccounts.length,
     requestedPlatformPresent,
   };
 }

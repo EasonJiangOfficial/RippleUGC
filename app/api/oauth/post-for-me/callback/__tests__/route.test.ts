@@ -25,9 +25,9 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
-const mockReadPfmReturnCookie = vi.fn();
+const mockParsePfmCallbackParams = vi.fn();
 vi.mock("@/lib/oauth-pfm-return", () => ({
-  readPfmReturnCookie: (...a: unknown[]) => mockReadPfmReturnCookie(...a),
+  parsePfmCallbackParams: (...a: unknown[]) => mockParsePfmCallbackParams(...a),
 }));
 
 const mockReconcile = vi.fn();
@@ -44,7 +44,7 @@ beforeEach(() => {
   process.env.NEXTAUTH_URL = "https://app.example.com";
   mockRequireSession.mockResolvedValue({ userId: "u1", error: null });
   mockCampaignFindFirst.mockResolvedValue({ id: "c1" });
-  mockReconcile.mockResolvedValue(undefined);
+  mockReconcile.mockResolvedValue({ created: [{ id: "a1", platform: "INSTAGRAM", username: "u" }], updated: [], pfmCount: 1, requestedPlatformPresent: true });
 });
 
 afterEach(() => {
@@ -64,7 +64,14 @@ describe("post-for-me/callback platform signal", () => {
     ["YOUTUBE", "youtube"],
     ["FACEBOOK", "facebook"],
   ])("signals the canonical slug for %s (not 'post-for-me')", async (cookiePlatform, slug) => {
-    mockReadPfmReturnCookie.mockReturnValue({ platform: cookiePlatform, campaignId: "c1" });
+    mockParsePfmCallbackParams.mockReturnValue({
+      platformParam: cookiePlatform,
+      campaignIdRaw: "c1",
+      returnUrlBase: "/accounts",
+      providerAccountIds: [],
+      isExplicitFailure: false,
+      providerError: null,
+    });
     const body = await invoke();
     // The opener payload must carry the resolvable slug…
     expect(body).toContain(`"platform":"${slug}"`);
@@ -73,7 +80,14 @@ describe("post-for-me/callback platform signal", () => {
   });
 
   it("signals success=true on the happy path", async () => {
-    mockReadPfmReturnCookie.mockReturnValue({ platform: "INSTAGRAM", campaignId: "c1" });
+    mockParsePfmCallbackParams.mockReturnValue({
+      platformParam: "INSTAGRAM",
+      campaignIdRaw: "c1",
+      returnUrlBase: "/accounts",
+      providerAccountIds: [],
+      isExplicitFailure: false,
+      providerError: null,
+    });
     const body = await invoke();
     expect(body).toContain('"success":true');
   });

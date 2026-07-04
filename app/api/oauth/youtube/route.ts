@@ -13,12 +13,17 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
+import { prisma } from "@/lib/prisma";
 import { storeOAuthNonce } from "@/lib/oauth-state";
 import {
   getProvider,
   resolveProviderForNewConnection,
 } from "@/lib/providers/registry";
-import { setPfmReturnCookie } from "@/lib/oauth-pfm-return";
+import {
+  PFM_CONFIRM_PARAM,
+  pfmAccountChoiceInterstitial,
+  setPfmReturnCookie,
+} from "@/lib/oauth-pfm-return";
 import { setPfmPendingAttach } from "@/lib/oauth-pfm-pending-attach";
 import crypto from "crypto";
 
@@ -33,7 +38,15 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   const email = session?.user?.email ?? null;
 
   const { searchParams } = new URL(req.url);
-  const campaignId = searchParams.get("campaignId") || null;
+  const rawCampaignId = searchParams.get("campaignId") || null;
+  const campaignId =
+    rawCampaignId &&
+    (await prisma.campaign.findFirst({
+      where: { id: rawCampaignId, userId: userId! },
+      select: { id: true },
+    }))
+      ? rawCampaignId
+      : null;
 
   const providerName = resolveProviderForNewConnection({
     adminRole,
@@ -43,6 +56,10 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
 
   // Non-reviewers route through Post for Me's hosted OAuth.
   if (providerName === "POST_FOR_ME") {
+    if (searchParams.get(PFM_CONFIRM_PARAM) !== "1") {
+      return pfmAccountChoiceInterstitial(req, "YOUTUBE");
+    }
+
     try {
       const provider = await getProvider(providerName);
       const url = await provider.buildAuthRedirectUrl({

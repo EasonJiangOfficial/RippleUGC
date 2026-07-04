@@ -16,7 +16,11 @@ import {
   getProvider,
   resolveProviderForNewConnection,
 } from "@/lib/providers/registry";
-import { setPfmReturnCookie } from "@/lib/oauth-pfm-return";
+import {
+  PFM_CONFIRM_PARAM,
+  pfmAccountChoiceInterstitial,
+  setPfmReturnCookie,
+} from "@/lib/oauth-pfm-return";
 import { setPfmPendingAttach } from "@/lib/oauth-pfm-pending-attach";
 
 export async function GET(req: NextRequest) {
@@ -45,6 +49,13 @@ export async function GET(req: NextRequest) {
     email,
     platform: "TIKTOK",
   });
+
+  if (
+    providerName === "POST_FOR_ME" &&
+    searchParams.get(PFM_CONFIRM_PARAM) !== "1"
+  ) {
+    return pfmAccountChoiceInterstitial(req, "TIKTOK");
+  }
 
   try {
     const provider = await getProvider(providerName);
