@@ -36,6 +36,10 @@ import {
 import { canCreatePost } from "@/lib/plan";
 import { postNeedsApproval } from "@/lib/approval/gate";
 import { notifyApprovalRequest } from "@/lib/messaging";
+import {
+  notifyEditorsVideoHandedOff,
+  notifyVaVideoScheduled,
+} from "@/lib/notification-service";
 
 const patchSchema = z.object({
   // Caption is optional and may be cleared to empty — a post can have no
@@ -1970,6 +1974,28 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     sortOrder: updated.sortOrder,
     ...(newDate ? { scheduledAt: newDate.toISOString() } : {}),
   });
+
+  // Editor/VA team-staff notifications (best-effort, money-free).
+  const videoLabel =
+    (updated.description?.trim() || updated.script?.trim() || "") as string;
+  if (creativePhase === "EDITING" && post.creativePhase !== "EDITING") {
+    void notifyEditorsVideoHandedOff({
+      creatorUserId: userId!,
+      postId: id,
+      videoLabel,
+    }).catch((err) =>
+      console.warn(`[posts] editor handoff notify failed for ${id}:`, err),
+    );
+  }
+  if (newDate && !post.scheduledAt) {
+    void notifyVaVideoScheduled({
+      creatorUserId: userId!,
+      postId: id,
+      videoLabel,
+    }).catch((err) =>
+      console.warn(`[posts] VA scheduled notify failed for ${id}:`, err),
+    );
+  }
 
   return NextResponse.json(updated);
 }
