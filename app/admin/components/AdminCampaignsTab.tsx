@@ -62,6 +62,7 @@ interface ViewBonusRow {
 interface PayShape {
   paymentPerVideo: number | null;
   basePayMinViews: number;
+  viewBonusMode: "REPLACE" | "ADD";
   viewBonuses: ViewBonusRow[] | null;
   cpmRate: number | null;
   cpmViewUnit: number;
@@ -86,6 +87,7 @@ interface LoadedPay {
   cpmCapViews: string;
   dailyVideos: string;
   viewBonuses: string; // JSON of the valid rows
+  viewBonusMode: "REPLACE" | "ADD";
   defaultHashtags: string;
 }
 
@@ -98,6 +100,7 @@ interface EditorState {
   isJoinable: boolean;
   paymentPerVideo: string; // string inputs; parsed on save
   basePayMinViews: string;
+  viewBonusMode: "REPLACE" | "ADD";
   viewBonuses: ViewBonusRow[];
   cpmRate: string;
   cpmViewUnit: string;
@@ -192,6 +195,7 @@ export default function AdminCampaignsTab() {
       isJoinable: m.isJoinable,
       paymentPerVideo: "",
       basePayMinViews: "",
+      viewBonusMode: "REPLACE",
       viewBonuses: [],
       cpmRate: "",
       cpmViewUnit: "",
@@ -220,6 +224,8 @@ export default function AdminCampaignsTab() {
         const src = masterHasPay ? d.master : (d.groupPay?.pay ?? d.master);
         const str = (v: number | null) => (v == null ? "" : String(v));
         const bonuses = src.viewBonuses ?? [];
+        const bonusMode: "REPLACE" | "ADD" =
+          src.viewBonusMode === "ADD" ? "ADD" : "REPLACE";
         const filled = {
           paymentPerVideo: str(src.paymentPerVideo),
           basePayMinViews: src.basePayMinViews > 0 ? String(src.basePayMinViews) : "",
@@ -234,6 +240,7 @@ export default function AdminCampaignsTab() {
             d.master.defaultHashtags && d.master.defaultHashtags.trim()
               ? d.master.defaultHashtags
               : (d.groupHashtags ?? ""),
+          viewBonusMode: bonusMode,
         };
         setEditor((prev) =>
           prev ? { ...prev, ...filled, viewBonuses: bonuses } : prev,
@@ -241,6 +248,7 @@ export default function AdminCampaignsTab() {
         setLoadedPay({
           ...filled,
           viewBonuses: JSON.stringify(bonuses.filter((b) => b.views > 0 && b.bonus >= 0)),
+          viewBonusMode: bonusMode,
         });
         const g = d.groupPay;
         setPayNote(
@@ -334,6 +342,9 @@ export default function AdminCampaignsTab() {
         (!loadedPay || JSON.stringify(validBonuses) !== loadedPay.viewBonuses)
       ) {
         payload.viewBonuses = validBonuses;
+      }
+      if (!loadedPay || editor.viewBonusMode !== loadedPay.viewBonusMode) {
+        payload.viewBonusMode = editor.viewBonusMode;
       }
       if (
         editor.defaultHashtags.trim() !== "" &&
@@ -771,6 +782,34 @@ export default function AdminCampaignsTab() {
                           inputMode="numeric"
                           className={inputCls("tabular-nums")}
                         />
+                      </div>
+                    </div>
+
+                    {/* View bonus mode — default REPLACE per schema */}
+                    <div className="mt-3">
+                      <label className={labelCls}>View bonus mode</label>
+                      <div className="flex gap-1 p-0.5 rounded-lg bg-black/5 dark:bg-white/5 w-fit mt-1">
+                        {(
+                          [
+                            ["REPLACE", "Replace base pay"],
+                            ["ADD", "Add to base pay"],
+                          ] as const
+                        ).map(([mode, label]) => (
+                          <button
+                            key={mode}
+                            type="button"
+                            onClick={() =>
+                              setEditor({ ...editor, viewBonusMode: mode })
+                            }
+                            className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+                              editor.viewBonusMode === mode
+                                ? "bg-[var(--surface)] text-themed shadow-sm"
+                                : "text-themed-dim hover:text-themed"
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
                       </div>
                     </div>
 
