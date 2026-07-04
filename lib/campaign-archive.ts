@@ -74,7 +74,20 @@ export function activeCampaignWhere(userId: string): Prisma.CampaignWhereInput {
 export function ownActiveCampaignWhere(
   userId: string,
 ): Prisma.CampaignWhereInput {
-  return { userId, archivedAt: null, masterCampaignId: null };
+  return {
+    userId,
+    archivedAt: null,
+    masterCampaignId: null,
+    // Community program replicas + open master templates (isMaster/isJoinable)
+    // never consume a personal plan slot — archiving them hides programs other
+    // creators joined (owner bug 2026-07-03: Cantina/Liftoff masters vanished).
+    NOT: {
+      OR: [
+        { brand: { orgType: "COMMUNITY" } },
+        { isMaster: true, isJoinable: true },
+      ],
+    },
+  };
 }
 
 /**
@@ -130,9 +143,13 @@ export async function healMisarchivedJoinedCampaigns(
     const { count } = await db.campaign.updateMany({
       where: {
         userId,
-        masterCampaignId: { not: null },
         archivedAt: { not: null },
         archiveReason: ARCHIVE_REASON.DOWNGRADE,
+        OR: [
+          { masterCampaignId: { not: null } },
+          { brand: { orgType: "COMMUNITY" } },
+          { isMaster: true, isJoinable: true },
+        ],
       },
       data: { archivedAt: null, archiveReason: null },
     });
@@ -392,7 +409,13 @@ export async function restoreCampaign(
   // the retirement was the brand/admin's decision, not the creator's.
   const target = await db.campaign.findFirst({
     where: { id: campaignId, userId, archivedAt: { not: null } },
-    select: { archiveReason: true, masterCampaignId: true },
+    select: {
+      archiveReason: true,
+      masterCampaignId: true,
+      isMaster: true,
+      isJoinable: true,
+      brand: { select: { orgType: true } },
+    },
   });
   if (target?.archiveReason === "ADMIN_RETIRED") {
     return {
@@ -404,8 +427,16 @@ export async function restoreCampaign(
   // The plan cap only governs the creator's OWN campaigns. A joined
   // brand/community program replica (masterCampaignId set) doesn't consume a
   // plan slot, so restoring it is always allowed — never blocked by the cap.
-  const isJoinedReplica = target != null && target.masterCampaignId != null;
-  if (!isJoinedReplica && campaignLimit !== Infinity) {
+  const targetIsOpenMaster =
+    target != null &&
+    target.isMaster === true &&
+    target.isJoinable === true;
+  const isCapExempt =
+    target != null &&
+    (target.masterCampaignId != null ||
+      target.brand?.orgType === "COMMUNITY" ||
+      targetIsOpenMaster);
+  if (!isCapExempt && campaignLimit !== Infinity) {
     const activeCount = await getActiveCampaignCount(userId, db);
     if (activeCount >= campaignLimit) {
       return {
