@@ -7,13 +7,8 @@ import { motion } from "framer-motion";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
-import {
-  AlertCircle,
-  Sparkles,
-  DollarSign,
-  LogIn,
-  UserPlus,
-} from "lucide-react";
+import { AlertCircle } from "lucide-react";
+import { InviteLandingCard } from "@/components/invites/InviteLandingCard";
 
 interface InviteDetails {
   code: string;
@@ -96,7 +91,6 @@ export default function InviteCodeLandingPage({
     }
   };
 
-  const primaryColor = invite?.brand.brandColors?.primary ?? "#7c3aed";
   const callbackUrl = `/invite/${encodeURIComponent(code)}`;
 
   if (loading || authStatus === "loading") {
@@ -134,107 +128,18 @@ export default function InviteCodeLandingPage({
         transition={{ type: "spring", stiffness: 200, damping: 22 }}
         className="w-full max-w-md"
       >
-        <GlassCard variant="glass" className="text-center">
-          {invite.brand.brandLogo ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={invite.brand.brandLogo}
-              alt={invite.brand.brandName}
-              className="max-h-24 max-w-[240px] w-auto h-auto object-contain mx-auto mb-4"
-            />
-          ) : (
-            <div
-              className="w-20 h-20 rounded-2xl mx-auto mb-4 flex items-center justify-center text-3xl font-bold text-white"
-              style={{ background: primaryColor }}
-            >
-              {invite.brand.brandName.charAt(0).toUpperCase()}
-            </div>
-          )}
-
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-themed-hover text-themed-muted text-xs font-medium mb-3">
-            <Sparkles className="w-3.5 h-3.5" />
-            UGC Program Invite
-          </div>
-
-          <h1 className="text-2xl font-bold tracking-tight text-themed mb-2">
-            Join{" "}
-            <span className="font-display italic" style={{ color: primaryColor }}>
-              {invite.brand.brandName}
-            </span>
-          </h1>
-          <p className="text-themed-muted mb-6">
-            {invite.brand.brandName} invited you to create UGC for their brand on
-            RippleUGC.
-          </p>
-
-          {invite.campaign.paymentPerVideo &&
-            invite.campaign.paymentPerVideo > 0 && (
-              <div className="surface-card p-4 mb-6 text-left rounded-xl">
-                <div className="flex items-center gap-2 text-themed">
-                  <DollarSign className="w-5 h-5" style={{ color: primaryColor }} />
-                  <span className="font-semibold">
-                    ${invite.campaign.paymentPerVideo.toFixed(2)} per approved video
-                  </span>
-                </div>
-                <p className="text-xs text-themed-dim mt-1">
-                  Plus view-based bonuses if applicable.
-                </p>
-              </div>
-            )}
-
-          {authStatus === "authenticated" && !isBrand && (
-            <Button
-              onClick={handleJoin}
-              isLoading={joining}
-              className="w-full"
-              style={{ background: primaryColor }}
-            >
-              Join {invite.brand.brandName}
-            </Button>
-          )}
-
-          {authStatus === "authenticated" && isBrand && (
-            <div className="surface-card p-4 rounded-xl text-left">
-              <div className="flex items-start gap-2">
-                <AlertCircle className="w-5 h-5 text-yellow-500 flex-shrink-0 mt-0.5" />
-                <div>
-                  <p className="text-themed font-medium text-sm">
-                    Brand account detected
-                  </p>
-                  <p className="text-themed-muted text-xs mt-1">
-                    You can&apos;t join a program from a brand account. Log out and
-                    sign in with a creator account.
-                  </p>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {authStatus === "unauthenticated" && (
-            <div className="space-y-3">
-              <Button
-                onClick={() =>
-                  router.push(`/login?callbackUrl=${encodeURIComponent(callbackUrl)}`)
-                }
-                variant="secondary"
-                className="w-full"
-              >
-                <LogIn className="w-4 h-4 mr-2" />
-                Log in to join
-              </Button>
-              <Button
-                onClick={() =>
-                  router.push(`/register?callbackUrl=${encodeURIComponent(callbackUrl)}`)
-                }
-                className="w-full"
-                style={{ background: primaryColor }}
-              >
-                <UserPlus className="w-4 h-4 mr-2" />
-                Create a creator account
-              </Button>
-            </div>
-          )}
-        </GlassCard>
+        <InviteLandingCard
+          brand={invite.brand}
+          campaign={invite.campaign}
+          authStatus={authStatus}
+          isBrand={isBrand}
+          primaryLabel={`Join ${invite.brand.brandName}`}
+          primaryLoading={joining}
+          onPrimaryAction={handleJoin}
+          loginHref={`/login?callbackUrl=${encodeURIComponent(callbackUrl)}`}
+          registerHref={`/register?callbackUrl=${encodeURIComponent(callbackUrl)}`}
+          registerLabel="Create a creator account"
+        />
       </motion.div>
     </div>
   );
