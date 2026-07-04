@@ -159,10 +159,12 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     ultra: true,
   },
   {
+    // Discord/Slack auto-feedback is a managed Max+ capability — not on
+    // self-serve Pro (landing/pricing surfaces hide it for Pro).
     feature: "Auto-feedback via Discord & Slack",
     name: "Auto-feedback via Discord & Slack",
     free: false,
-    pro: true,
+    pro: false,
     max: true,
     ultra: true,
   },

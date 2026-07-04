@@ -103,3 +103,71 @@ export function computePlanEarnings(plan: "free" | "pro" | "max"): PlanEarnings 
 export function formatUSD(amount: number): string {
   return `$${Math.round(amount).toLocaleString("en-US")}`;
 }
+
+function campaignLabel(count: number): string {
+  return count === 1 ? "1 campaign" : `${count} campaigns`;
+}
+
+/** Short taglines shown under plan names on decide + landing surfaces. */
+export const PLAN_CARD_TAGLINES: Record<"free" | "pro" | "max", string> = {
+  free: "Essentials only — no inspiration or research agent.",
+  pro: "For creators scaling real output.",
+  max: "Maximum reach & the AI research agent.",
+};
+
+/** Three bullet highlights per tier — derived from PLAN_LIMITS. */
+export const PLAN_CARD_HIGHLIGHTS: Record<
+  "free" | "pro" | "max",
+  readonly string[]
+> = {
+  free: [
+    campaignLabel(PLAN_LIMITS.free.campaigns),
+    `${PLAN_LIMITS.free.postsPerDay} posts / day`,
+    "Manual upload only",
+  ],
+  pro: [
+    campaignLabel(PLAN_LIMITS.pro.campaigns),
+    `${PLAN_LIMITS.pro.postsPerDay} posts / day`,
+    "Video inspiration scraper",
+  ],
+  max: [
+    campaignLabel(PLAN_LIMITS.max.campaigns),
+    `${PLAN_LIMITS.max.postsPerDay} posts / day`,
+    "AI research agent",
+  ],
+};
+
+/** Full included-feature lists for landing pricing cards. */
+export const PLAN_LANDING_INCLUDED: Record<
+  "free" | "pro" | "max",
+  readonly string[]
+> = {
+  free: [
+    `${PLAN_LIMITS.free.postsPerDay} video uploads per day`,
+    campaignLabel(PLAN_LIMITS.free.campaigns),
+    `${PLAN_LIMITS.free.refreshesPerDay} view refresh per day`,
+    "Manual upload only",
+  ],
+  pro: [
+    `${PLAN_LIMITS.pro.postsPerDay} posts per day`,
+    campaignLabel(PLAN_LIMITS.pro.campaigns),
+    `${PLAN_LIMITS.pro.refreshesPerDay} view refreshes per day`,
+    "Google Drive batch import",
+    "Video inspiration scraper",
+  ],
+  max: [
+    `${PLAN_LIMITS.max.postsPerDay} posts per day`,
+    campaignLabel(PLAN_LIMITS.max.campaigns),
+    `${PLAN_LIMITS.max.refreshesPerDay} view refreshes per day`,
+    "Video inspiration scraper",
+    "AI research agent",
+    "Priority support",
+  ],
+};
+
+/** Features explicitly absent on the Free tier (landing card footer). */
+export const PLAN_LANDING_NOT_INCLUDED_FREE = [
+  "Google Drive batch import",
+  "Video inspiration scraper",
+  "Research agent",
+] as const;

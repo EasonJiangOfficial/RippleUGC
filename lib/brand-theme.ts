@@ -18,32 +18,15 @@
  * decoupled by construction.
  */
 
+import { isValidHex, luminance, parseHex } from "@/lib/color";
+
+export { isValidHex };
+
 export interface BrandThemeColors {
   primary?: string;
   secondary?: string;
   /** Optional custom page background. null/undefined = default theme bg. */
   background?: string | null;
-}
-
-function parseHex(hex: string): [number, number, number] | null {
-  const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex.trim());
-  if (!m) return null;
-  return [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)];
-}
-
-export function isValidHex(hex: string | null | undefined): hex is string {
-  return typeof hex === "string" && parseHex(hex) !== null;
-}
-
-/** WCAG relative luminance (0 = black … 1 = white). */
-function luminance(hex: string): number {
-  const rgb = parseHex(hex);
-  if (!rgb) return 1;
-  const [r, g, b] = rgb.map((c) => {
-    const s = c / 255;
-    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
-  });
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
 function rgbString(hex: string): string {
