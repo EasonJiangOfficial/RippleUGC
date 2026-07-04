@@ -11,7 +11,7 @@ import {
 } from "@/lib/email/brand";
 import { escapeHtml } from "@/lib/email/video-card";
 import { creatorAlertTypeForNotification } from "@/lib/alerts/alert-routing";
-import { autoPingCreatorAlert, autoPingWin } from "@/lib/alerts/auto-ping";
+import { autoPingCreatorAlert } from "@/lib/alerts/auto-ping";
 
 // ─── Stage inputs / results ────────────────────────────────────────────────
 
@@ -195,13 +195,7 @@ interface PayoutNotifyParams {
   creatorName?: string;
   reason?: string;
   linkUrl?: string;
-  /**
-   * The paying org's id (brandId == its master-campaign userId). When set, a
-   * "got paid" WIN is auto-pinged to that org's shared Wins channel (subject to
-   * its alert routing). MONEY-SAFE: the shared-channel WIN names the creator +
-   * "got paid" and NEVER the amount (the amount only appears in the creator's
-   * OWN private notification/inbox row). Omitted → no WIN ping.
-   */
+  /** Reserved for future org-scoped payout metadata; not used for Discord auto-ping. */
   brandId?: string;
 }
 
@@ -228,15 +222,6 @@ export async function notifyPayoutSent(
       type: "PAYOUT_SENT", title, body, linkUrl,
     });
     emailError = email.emailError;
-  }
-  if (params.brandId) {
-    const who = params.creatorName ?? "A creator";
-    await autoPingWin({
-      orgId: params.brandId,
-      alertType: "payout-sent",
-      title: "A creator got paid 🎉",
-      body: `${who} just got paid. Nice work!`,
-    }).catch(() => {});
   }
   if (!inbox.ok) return inbox;
   return {

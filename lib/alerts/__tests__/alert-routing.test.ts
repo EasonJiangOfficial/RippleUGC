@@ -21,10 +21,10 @@ describe("resolveAlertTarget", () => {
       autoPing: false,
       target: "wins",
     });
-    expect(resolveAlertTarget(undefined, "payout-sent")).toEqual({
-      autoPing: false,
-      target: "wins",
-    });
+  });
+
+  it("treats removed alert types as non-routable", () => {
+    expect(resolveAlertTarget(null, "payout-sent")).toBeNull();
   });
 
   it("defaults creator types to autoPing:false / target:creators on a null config", () => {
