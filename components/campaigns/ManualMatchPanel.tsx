@@ -368,6 +368,16 @@ function fmtCount(n: number): string {
   return String(n);
 }
 
+function fmtPostedDate(iso: string): string | null {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
 function fmtMoney(n: number): string {
   return n.toLocaleString("en-US", { style: "currency", currency: "USD" });
 }
@@ -1432,6 +1442,7 @@ function MatchedPostCard({
   // Click-through to the live post (owner: "it should go to the video, not
   // just the platform") — null renders a plain, non-link thumbnail.
   const videoUrl = cardVideoUrl(post);
+  const postedLabel = fmtPostedDate(post.postedAt);
   return (
     <div
       className={`flex items-start gap-2.5 min-w-[170px] flex-1 rounded-lg border border-themed bg-[var(--surface-secondary)] p-2.5 ${
@@ -1466,6 +1477,9 @@ function MatchedPostCard({
         <span className="flex items-center gap-0.5 text-[10px] text-themed/40 tabular-nums">
           <Eye className="w-2.5 h-2.5" /> {fmtCount(post.viewCount)} views
         </span>
+        {postedLabel && (
+          <span className="text-[10px] text-themed/40">Posted {postedLabel}</span>
+        )}
         {/* Per-version actions: a clearly-labeled Unmatch (replaces the old
             corner X) and the irrelevant toggle. */}
         {(!hideRemove || onToggleIrrelevant) && (

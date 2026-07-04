@@ -70,7 +70,17 @@ describe("getActiveCampaignCount", () => {
     expect(n).toBe(2);
     // Own campaigns only — joined replicas (masterCampaignId set) never count.
     expect(db.campaign.count).toHaveBeenCalledWith({
-      where: { userId: "u1", archivedAt: null, masterCampaignId: null },
+      where: {
+        userId: "u1",
+        archivedAt: null,
+        masterCampaignId: null,
+        NOT: {
+          OR: [
+            { brand: { orgType: "COMMUNITY" } },
+            { isMaster: true, isJoinable: true },
+          ],
+        },
+      },
     });
   });
 });
@@ -365,7 +375,17 @@ describe("joined brand/community program replicas are cap-exempt", () => {
     await reconcileDowngrade("u1", ["c1"], asDb(db));
 
     expect(db.campaign.findMany).toHaveBeenCalledWith({
-      where: { userId: "u1", archivedAt: null, masterCampaignId: null },
+      where: {
+        userId: "u1",
+        archivedAt: null,
+        masterCampaignId: null,
+        NOT: {
+          OR: [
+            { brand: { orgType: "COMMUNITY" } },
+            { isMaster: true, isJoinable: true },
+          ],
+        },
+      },
       select: { id: true },
     });
   });
@@ -377,9 +397,13 @@ describe("joined brand/community program replicas are cap-exempt", () => {
     expect(db.campaign.updateMany).toHaveBeenCalledWith({
       where: {
         userId: "u1",
-        masterCampaignId: { not: null },
         archivedAt: { not: null },
         archiveReason: ARCHIVE_REASON.DOWNGRADE,
+        OR: [
+          { masterCampaignId: { not: null } },
+          { brand: { orgType: "COMMUNITY" } },
+          { isMaster: true, isJoinable: true },
+        ],
       },
       data: { archivedAt: null, archiveReason: null },
     });
