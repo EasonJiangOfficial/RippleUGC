@@ -18,7 +18,11 @@ import {
   getProvider,
   resolveProviderForNewConnection,
 } from "@/lib/providers/registry";
-import { setPfmReturnCookie } from "@/lib/oauth-pfm-return";
+import {
+  PFM_CONFIRM_PARAM,
+  pfmAccountChoiceInterstitial,
+  setPfmReturnCookie,
+} from "@/lib/oauth-pfm-return";
 import { setPfmPendingAttach } from "@/lib/oauth-pfm-pending-attach";
 import crypto from "crypto";
 
@@ -43,6 +47,10 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
 
   // Non-reviewers route through Post for Me's hosted OAuth.
   if (providerName === "POST_FOR_ME") {
+    if (searchParams.get(PFM_CONFIRM_PARAM) !== "1") {
+      return pfmAccountChoiceInterstitial(req, "YOUTUBE");
+    }
+
     try {
       const provider = await getProvider(providerName);
       const url = await provider.buildAuthRedirectUrl({

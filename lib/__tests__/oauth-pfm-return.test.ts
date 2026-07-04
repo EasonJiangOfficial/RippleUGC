@@ -10,6 +10,9 @@
 import { describe, it, expect } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 import {
+  PFM_CONFIRM_PARAM,
+  parsePfmCallbackParams,
+  pfmAccountChoiceInterstitial,
   readPfmReturnCookie,
   setPfmReturnCookie,
   type PfmReturn,
@@ -77,5 +80,46 @@ describe("pfm_return cookie validation", () => {
   it("returns null when the cookie is absent", () => {
     const req = new NextRequest("https://app.example.com/x");
     expect(readPfmReturnCookie(req)).toBeNull();
+  });
+});
+
+
+describe("pfmAccountChoiceInterstitial", () => {
+  it("returns HTML with confirm link for Instagram", () => {
+    const req = new NextRequest(
+      "https://app.example.com/api/oauth/instagram?campaignId=c1",
+    );
+    const res = pfmAccountChoiceInterstitial(req, "INSTAGRAM");
+    expect(res.headers.get("content-type")).toContain("text/html");
+    return res.text().then((body) => {
+      expect(body).toContain("Confirm the Instagram account first");
+      expect(body).toContain(`${PFM_CONFIRM_PARAM}=1`);
+    });
+  });
+});
+
+describe("parsePfmCallbackParams", () => {
+  it("parses accountIds from query params", () => {
+    const req = new NextRequest(
+      "https://app.example.com/api/oauth/post-for-me/callback?accountIds=sa_1&accountIds=sa_2&platform=TIKTOK",
+      {
+        headers: {
+          cookie: 'pfm_return=' + encodeURIComponent(JSON.stringify({ platform: "INSTAGRAM", campaignId: "c1" })),
+        },
+      },
+    );
+    const parsed = parsePfmCallbackParams(req, ["INSTAGRAM", "TIKTOK", "YOUTUBE", "FACEBOOK"]);
+    expect(parsed.platformParam).toBe("TIKTOK");
+    expect(parsed.providerAccountIds).toEqual(["sa_1", "sa_2"]);
+    expect(parsed.campaignIdRaw).toBe("c1");
+  });
+
+  it("detects explicit PFM failure via isSuccess=false", () => {
+    const req = new NextRequest(
+      "https://app.example.com/api/oauth/post-for-me/callback?isSuccess=false&error=denied",
+    );
+    const parsed = parsePfmCallbackParams(req, ["INSTAGRAM"]);
+    expect(parsed.isExplicitFailure).toBe(true);
+    expect(parsed.providerError).toBe("denied");
   });
 });

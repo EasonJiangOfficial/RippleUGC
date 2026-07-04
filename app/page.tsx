@@ -37,7 +37,6 @@ import {
   MessageSquare,
   X,
   HardDrive,
-  // Bot, // (hidden: auto-warmup feature disabled in UI — Auto Engagement Warmup Bot feature removed)
   Instagram,
   CheckCircle2,
   Eye,
@@ -55,7 +54,7 @@ import {
 } from "lucide-react";
 import { useInView } from "framer-motion";
 import { Toggle } from "@/components/ui/Toggle";
-import { PRICING, EARNINGS_ASSUMPTIONS, computePlanEarnings, UGC_VIDEO_RATE, vidsForPrice } from "@/lib/pricing-display";
+import { PRICING, EARNINGS_ASSUMPTIONS, computePlanEarnings, UGC_VIDEO_RATE, vidsForPrice, PLAN_LANDING_INCLUDED, PLAN_LANDING_NOT_INCLUDED_FREE, PLAN_CARD_TAGLINES } from "@/lib/pricing-display";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
 
 /* ─── Animation helpers ─────────────────────────────────────────── */
@@ -1246,63 +1245,6 @@ const smallFeatures = [
     iconBg: "bg-blue-50",
     iconColor: "text-blue-600",
   },
-  // (hidden: auto-warmup feature disabled in UI — "Auto Engagement Warmup Bot"
-  // landing feature removed.)
-  // {
-  //   icon: Bot,
-  //   title: "Auto Engagement Warmup Bot",
-  //   desc: "Automatically scrolls your feed, likes posts, follows accounts, and leaves comments — all with human-like timing and anti-detection built in.",
-  //   image: "/features/engagement-bot.webp",
-  //   placeholder: "Engagement warmup bot scrolling Instagram and TikTok feeds with automatic likes, follows, and comments",
-  //   iconBg: "bg-rose-50",
-  //   iconColor: "text-rose-600",
-  // },
-];
-
-/* ─── Why section cards ─────────────────────────────────────────── */
-const whyCards = [
-  {
-    icon: Clock,
-    title: "Save hours every week",
-    desc: "Stop logging into each app separately. Schedule all your posts from one dashboard and get your time back for creating.",
-  },
-  {
-    icon: Zap,
-    title: "Built for UGC, not generic social",
-    desc: "Other tools are built for marketing teams posting graphics. RippleUGC is built for creators who post video content at scale across multiple accounts.",
-  },
-  {
-    icon: LayoutGrid,
-    title: "Real-time tracking, not static docs",
-    desc: "No more tracking posts in Google Sheets. See live status of every post (scheduled, published, or failed) with automatic failure alerts.",
-  },
-  {
-    icon: Rocket,
-    title: "Start free in 60 seconds",
-    desc: "No sales calls, no complex setup. Connect your accounts, upload a video, and schedule your first post, all in under a minute.",
-  },
-];
-
-/* ─── Testimonials ──────────────────────────────────────────────── */
-const testimonials = [
-  {
-    quote:
-      "RippleUGC cut my posting time from 2 hours to 10 minutes. I manage 12 accounts and everything just runs on autopilot now.",
-    name: "Alex Rivera",
-    role: "UGC Creator, 12 accounts",
-  },
-  {
-    quote:
-      "The scheduling is dead simple. Upload, pick a time, done. I've tried Buffer and Later. Nothing else is built for video-first creators like this.",
-    name: "Priya Sharma",
-    role: "Content Creator",
-  },
-  {
-    quote:
-      "I was posting manually to 8 TikTok accounts every day. Now I batch everything on Sunday and the whole week runs itself.",
-    name: "Marcus Chen",
-    role: "UGC Creator, 8 accounts",
-  },
 ];
 
 /* ─── Brand logos ──────────────────────────────────────────────── */
@@ -2439,138 +2381,13 @@ export default function LandingPage() {
         </motion.div>
       </section>
 
-      {/* ── Video Demo — HIDDEN FOR NOW ──────────────────────────
-      <section className="py-[6vh] md:py-[10vh]">
-        <motion.div
-          initial={mounted && !isMobile ? "hidden" : false}
-          whileInView="visible"
-          viewport={{ once: true, amount: 0.2 }}
-          variants={stagger}
-          className="w-[90vw] max-w-[1200px] mx-auto text-center"
-        >
-          <motion.h2 variants={fadeUp} className="text-fluid-heading font-bold text-gray-900 mb-4">
-            See RippleUGC in action
-          </motion.h2>
-          <motion.p variants={fadeUp} className="text-sm md:text-base text-gray-500 max-w-xl mx-auto mb-12">
-            Watch how creators schedule a week of content in under 2 minutes.
-          </motion.p>
-          <motion.div
-            variants={fadeUp}
-            className="relative aspect-video bg-gray-900 rounded-2xl shadow-2xl overflow-hidden flex items-center justify-center cursor-pointer group"
-          >
-            <div className="w-20 h-20 rounded-full bg-white/90 flex items-center justify-center group-hover:scale-110 transition-transform">
-              <Play className="w-8 h-8 text-blue-600 ml-1" fill="currentColor" />
-            </div>
-            <div className="absolute inset-0 bg-gradient-to-t from-black/20 to-transparent pointer-events-none" />
-          </motion.div>
-        </motion.div>
-      </section>
-      ── END Video Demo ─────────────────────────────────────── */}
 
-      {/* ── Dark Section — Why RippleUGC — HIDDEN FOR NOW ─────────
-      <section className="py-[6vh] md:py-[10vh]" style={{ backgroundColor: "#0f1d3d" }}>
-        <motion.div
-          initial={mounted && !isMobile ? "hidden" : false}
-          whileInView="visible"
-          viewport={{ once: true, amount: 0.2 }}
-          variants={stagger}
-          className="w-[90vw] max-w-[1400px] mx-auto"
-        >
-          <motion.h2 variants={fadeUp} className="text-4xl md:text-6xl font-bold text-white text-center mb-4">
-            Why creators choose RippleUGC
-          </motion.h2>
-          <motion.p variants={fadeUp} className="text-lg text-blue-200/70 text-center max-w-xl mx-auto mb-16">
-            Purpose-built for UGC creators who need to move fast.
-          </motion.p>
 
-          <motion.div variants={stagger} className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {whyCards.map((card) => (
-              <motion.div
-                key={card.title}
-                variants={fadeUp}
-                className="bg-white/5 border border-white/10 rounded-2xl p-8 hover:bg-white/10 transition-colors"
-              >
-                <div className="w-12 h-12 rounded-xl bg-white/10 flex items-center justify-center mb-4">
-                  <card.icon className="w-6 h-6 text-white" />
-                </div>
-                <h3 className="text-xl font-semibold text-white mb-2">{card.title}</h3>
-                <p className="text-blue-100/70 text-sm leading-relaxed">{card.desc}</p>
-              </motion.div>
-            ))}
-          </motion.div>
-        </motion.div>
-      </section>
-      ── END Why RippleUGC ─── */}
 
-      {/* ── Stats Callout — HIDDEN FOR NOW ─────────────────────────
-      <section className="py-[6vh] md:py-[10vh]">
-        <motion.div
-          initial={mounted && !isMobile ? "hidden" : false}
-          whileInView="visible"
-          viewport={{ once: true, amount: 0.2 }}
-          variants={stagger}
-          className="w-[85vw] max-w-[1100px] mx-auto flex flex-col md:flex-row items-center justify-center gap-12 md:gap-0 md:divide-x divide-gray-200"
-        >
-          {[
-            { number: "10,000+", label: "creators on the platform" },
-            { number: "50,000+", label: "posts scheduled and counting" },
-            { number: "99.9%", label: "uptime reliability" },
-          ].map((stat) => (
-            <motion.div key={stat.label} variants={fadeUp} className="text-center px-12">
-              <p className="text-5xl md:text-6xl font-extrabold text-gray-900">{stat.number}</p>
-              <p className="mt-2 text-gray-500">{stat.label}</p>
-            </motion.div>
-          ))}
-        </motion.div>
-      </section>
-      ── END Stats Callout ──────────────────────────────────────── */}
 
-      {/* ── Testimonials — HIDDEN FOR NOW ──────────────────────────
-      <section className="py-[6vh] md:py-[10vh] bg-gray-50">
-        <motion.div
-          initial={mounted && !isMobile ? "hidden" : false}
-          whileInView="visible"
-          viewport={{ once: true, amount: 0.2 }}
-          variants={stagger}
-          className="w-[90vw] max-w-[1400px] mx-auto"
-        >
-          <motion.h2 variants={fadeUp} className="text-fluid-heading font-bold text-gray-900 text-center mb-4">
-            Loved by creators
-          </motion.h2>
-          <motion.p variants={fadeUp} className="text-sm md:text-base text-gray-500 text-center mb-16">
-            Here&apos;s what our community has to say.
-          </motion.p>
 
-          <motion.div variants={stagger} className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {testimonials.map((t) => (
-              <motion.div
-                key={t.name}
-                variants={fadeUp}
-                className="bg-white border border-gray-200 rounded-2xl p-8 flex flex-col hover:shadow-lg hover:shadow-gray-200/50 hover:-translate-y-2 transition-all duration-300"
-              >
-                <div className="flex gap-1 mb-4">
-                  {Array.from({ length: 5 }).map((_, i) => (
-                    <Star key={i} className="w-4 h-4 text-yellow-400" fill="currentColor" />
-                  ))}
-                </div>
-                <p className="text-gray-700 leading-relaxed italic flex-1">
-                  &ldquo;{t.quote}&rdquo;
-                </p>
-                <div className="border-t border-gray-100 mt-6 pt-4 flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-full bg-gray-200 flex items-center justify-center text-gray-500 text-sm font-bold">
-                    {t.name.charAt(0)}
-                  </div>
-                  <div>
-                    <p className="font-semibold text-gray-900 text-sm">{t.name}</p>
-                    <p className="text-gray-500 text-xs">{t.role}</p>
-                  </div>
-                </div>
-              </motion.div>
-            ))}
-          </motion.div>
-        </motion.div>
-      </section>
-      ── END Testimonials ─────────────────────────────────────── */}
+
+
 
       {/* ── AI Video Feedback (dark futuristic flagship) ───────────────── */}
       <section id="ai-feedback" className="relative isolate overflow-hidden bg-[#06070d] py-16 md:py-20">
@@ -2748,12 +2565,7 @@ export default function LandingPage() {
             </div>
 
             <ul className="flex flex-col gap-3 text-sm text-gray-600 mt-8">
-              {[
-                "3 video uploads per day",
-                "1 campaign",
-                "1 view refresh per day",
-                "Manual upload only",
-              ].map((item) => (
+              {PLAN_LANDING_INCLUDED.free.map((item) => (
                 <li key={item} className="flex items-center gap-2.5">
                   <Check className="w-4 h-4 text-gray-400 shrink-0" />
                   {item}
@@ -2765,12 +2577,7 @@ export default function LandingPage() {
               <div className="border-t border-gray-100 pt-4">
                 <p className="text-xs font-medium uppercase tracking-wider text-gray-400 mb-2.5">Not included</p>
                 <ul className="flex flex-col gap-1.5 text-xs text-gray-400">
-                  {[
-                    "Google Drive batch import",
-                    // "Auto-warmups", // (hidden: auto-warmup feature disabled in UI)
-                    "Video inspiration scraper",
-                    "Research agent",
-                  ].map((item) => (
+                  {PLAN_LANDING_NOT_INCLUDED_FREE.map((item) => (
                     <li key={item} className="flex items-center gap-2">
                       <X className="w-3 h-3 text-gray-300 shrink-0" />
                       {item}
@@ -2799,7 +2606,7 @@ export default function LandingPage() {
               MOST POPULAR
             </div>
             <h3 className="text-3xl font-bold text-blue-700 leading-none">Pro</h3>
-            <p className="text-sm text-gray-400 mt-2 mb-6">For creators scaling real output</p>
+            <p className="text-sm text-gray-400 mt-2 mb-6">{PLAN_CARD_TAGLINES.pro}</p>
             <div className="flex items-baseline">
               <span className="text-5xl xl:text-6xl font-extrabold text-gray-900 leading-none tracking-tight">
                 {vidsForPrice(yearly ? PRICING.pro.yearlyMonthly : PRICING.pro.monthly)}
@@ -2820,14 +2627,7 @@ export default function LandingPage() {
             <PlanEarningsBadge plan="pro" variant="light" className="mt-3" />
 
             <ul className="flex flex-col gap-3 text-sm text-gray-700 mt-8">
-              {[
-                "10 posts per day",
-                "3 campaigns",
-                "3 view refreshes per day",
-                // "10 auto-warmups per day", // (hidden: auto-warmup feature disabled in UI)
-                "Google Drive batch import",
-                "Video inspiration scraper",
-              ].map((item) => (
+              {PLAN_LANDING_INCLUDED.pro.map((item) => (
                 <li key={item} className="flex items-center gap-2.5">
                   <Check className="w-4 h-4 text-blue-500 shrink-0" />
                   {item}
@@ -2872,7 +2672,7 @@ export default function LandingPage() {
               POWER CREATOR
             </div>
             <h3 className="text-3xl font-bold text-blue-700 leading-none">Max</h3>
-            <p className="text-sm text-gray-400 mt-2 mb-6">Maximum reach &amp; the AI research agent</p>
+            <p className="text-sm text-gray-400 mt-2 mb-6">{PLAN_CARD_TAGLINES.max}</p>
             <div className="flex items-baseline">
               <span className="text-5xl xl:text-6xl font-extrabold text-gray-900 leading-none tracking-tight">
                 {vidsForPrice(yearly ? PRICING.max.yearlyMonthly : PRICING.max.monthly)}

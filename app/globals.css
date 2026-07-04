@@ -13,6 +13,7 @@
     --surface: #ffffff;
     --surface-secondary: #f0f0f2;
     --surface-hover: #eaeaed;
+    --surface-solid: #ffffff;
 
     /* glass tokens — reserved for sidebar, modals, overlays */
     --glass-bg: rgba(255, 255, 255, 0.75);
@@ -92,6 +93,7 @@
     --surface: #18181b;
     --surface-secondary: rgba(255, 255, 255, 0.03);
     --surface-hover: rgba(255, 255, 255, 0.10);
+    --surface-solid: #18181b;
 
     /* glass tokens */
     /* Near-opaque so blur-backed modals (.glass-panel → Modal) read as solid,
