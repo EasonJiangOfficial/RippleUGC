@@ -9,7 +9,6 @@ import {
   Settings,
   Shield,
   BarChart3,
-  Bug,
   DollarSign,
   MessageSquare,
   Building2,
@@ -22,14 +21,12 @@ import type {
   AdminStats,
   SiteSettingsData,
   InspirationStats,
-  DebugRequestsData,
   UsageData,
 } from "./components/AdminUI";
 import AdminStatsTab from "./components/AdminStatsTab";
 import AdminManageTab from "./components/AdminManageTab";
 import AdminCampaignsTab from "./components/AdminCampaignsTab";
 import AdminSettingsTab from "./components/AdminSettingsTab";
-import AdminDebugTab from "./components/AdminDebugTab";
 import AdminCostsTab from "./components/AdminCostsTab";
 import AdminFeedbackTab from "./components/AdminFeedbackTab";
 import AdminBrandBillingTab from "./components/AdminBrandBillingTab";
@@ -92,11 +89,6 @@ export default function AdminPage() {
   const [syncingCreatorId, setSyncingCreatorId] = useState<string | null>(null);
   const [deletingCreatorId, setDeletingCreatorId] = useState<string | null>(null);
 
-  // Debug Requests
-  const [debugData, setDebugData] = useState<DebugRequestsData | null>(null);
-  const [debugFilter, setDebugFilter] = useState<string>("");
-  const [debugPage, setDebugPage] = useState(1);
-  const [updatingDebugId, setUpdatingDebugId] = useState<string | null>(null);
 
   // System Health alert counts — fed into the AdminNav badge so the
   // "System Health" tab surfaces the open-alert count. Polled every 30 s
@@ -212,32 +204,14 @@ export default function AdminPage() {
     }
   }, []);
 
-  const loadDebugRequests = useCallback(async (filter?: string, page?: number) => {
-    try {
-      const params = new URLSearchParams();
-      const f = filter ?? debugFilter;
-      const p = page ?? debugPage;
-      if (f) params.set("status", f);
-      params.set("page", String(p));
-      params.set("limit", "20");
-      const res = await fetch(`/api/admin/debug-requests?${params}`);
-      if (res.ok) {
-        const data = await res.json();
-        setDebugData(data);
-      }
-    } catch {
-      // ignore
-    }
-  }, [debugFilter, debugPage]);
 
   useEffect(() => {
     if (authenticated) {
       loadSettings();
       loadInspirationStats();
-      loadDebugRequests();
       loadUsageData();
     }
-  }, [authenticated, loadSettings, loadInspirationStats, loadDebugRequests, loadUsageData]);
+  }, [authenticated, loadSettings, loadInspirationStats, loadUsageData]);
 
   // Reload usage when range changes
   useEffect(() => {
@@ -426,26 +400,6 @@ export default function AdminPage() {
     }
   };
 
-  const handleUpdateDebugRequest = async (
-    id: string,
-    update: { status?: string; adminNote?: string }
-  ) => {
-    setUpdatingDebugId(id);
-    try {
-      const res = await fetch("/api/admin/debug-requests", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, ...update }),
-      });
-      if (res.ok) {
-        loadDebugRequests();
-      }
-    } catch {
-      // ignore
-    } finally {
-      setUpdatingDebugId(null);
-    }
-  };
 
   // ─── Create brand (callback for ManageTab) ────────────────────────────────
 
@@ -777,12 +731,6 @@ export default function AdminPage() {
     { id: "manage", label: "Manage", icon: Users },
     { id: "campaigns", label: "Campaigns", icon: Megaphone },
     { id: "settings", label: "Settings", icon: Settings },
-    {
-      id: "debug",
-      label: "Debug",
-      icon: Bug,
-      badge: debugData?.summary.open ?? 0,
-    },
     { id: "feedback", label: "Feedback", icon: MessageSquare },
     { id: "costs", label: "Costs", icon: DollarSign },
     { id: "brand-billing", label: "Brand Billing", icon: Building2 },
@@ -802,9 +750,6 @@ export default function AdminPage() {
 
   const handleSelectTab: (next: typeof activeTab) => void = (next) => {
     setActiveTab(next);
-    // Lazy-load debug data when the debug tab opens so the badge count
-    // (and the underlying list) refresh on entry instead of going stale.
-    if (next === "debug") loadDebugRequests();
   };
 
   return (
@@ -897,13 +842,6 @@ export default function AdminPage() {
               saveSuccess={saveSuccess}
               onSetSettingsForm={setSettingsForm}
               onSaveSettings={handleSaveSettings}
-            />
-          ) : activeTab === "debug" ? (
-            <AdminDebugTab
-              debugData={debugData}
-              onLoadDebugRequests={loadDebugRequests}
-              onUpdateDebugRequest={handleUpdateDebugRequest}
-              updatingDebugId={updatingDebugId}
             />
           ) : activeTab === "feedback" ? (
             <AdminFeedbackTab />
