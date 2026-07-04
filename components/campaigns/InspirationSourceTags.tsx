@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Loader2, Plus, Tag, Trash2 } from "lucide-react";
+import { Loader2, Plus, RefreshCw, Tag, Trash2 } from "lucide-react";
 
 export interface RefreshTag {
   id: string;
@@ -67,6 +67,8 @@ export function InspirationTagManager({
 }) {
   const [newName, setNewName] = useState("");
   const [busy, setBusy] = useState(false);
+  const [refreshingTagId, setRefreshingTagId] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -97,6 +99,7 @@ export function InspirationTagManager({
     if (busy) return;
     setBusy(true);
     setError(null);
+    setStatus(null);
     try {
       const res = await fetch(`/api/refresh/tags/${tag.id}`, { method: "DELETE" });
       if (!res.ok) {
@@ -107,6 +110,24 @@ export function InspirationTagManager({
       onAssignmentsPrune?.(tag.id);
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleRefreshTagged = async (tag: RefreshTag) => {
+    if (busy || refreshingTagId) return;
+    setRefreshingTagId(tag.id);
+    setError(null);
+    setStatus(null);
+    try {
+      const res = await fetch(`/api/refresh/tags/${tag.id}/refresh`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(typeof data.error === "string" ? data.error : "Failed to refresh tagged creators");
+        return;
+      }
+      setStatus(typeof data.message === "string" ? data.message : `Queued ${data.queued ?? 0} creator(s)`);
+    } finally {
+      setRefreshingTagId(null);
     }
   };
 
@@ -134,6 +155,7 @@ export function InspirationTagManager({
         </button>
       </form>
       {error && <p className="text-[10px] text-red-400">{error}</p>}
+      {status && <p className="text-[10px] text-emerald-400">{status}</p>}
       {tags.length > 0 && (
         <div className="flex flex-wrap gap-2">
           {tags.map((tag) => (
@@ -145,7 +167,20 @@ export function InspirationTagManager({
               {tag.name}
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || refreshingTagId !== null}
+                onClick={() => void handleRefreshTagged(tag)}
+                className="text-themed/40 hover:text-blue-400 disabled:cursor-not-allowed transition-colors"
+                title={`Refresh tagged — ${tag.name}`}
+              >
+                {refreshingTagId === tag.id ? (
+                  <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="w-2.5 h-2.5" />
+                )}
+              </button>
+              <button
+                type="button"
+                disabled={busy || refreshingTagId !== null}
                 onClick={() => void handleDelete(tag)}
                 className="text-themed/40 hover:text-red-400 disabled:cursor-not-allowed transition-colors"
                 title={`Delete ${tag.name}`}
