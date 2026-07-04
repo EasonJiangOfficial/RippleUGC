@@ -12,6 +12,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   PFM_CONFIRM_PARAM,
   parsePfmCallbackParams,
+  safePfmReturnUrl,
   pfmAccountChoiceInterstitial,
   readPfmReturnCookie,
   setPfmReturnCookie,
@@ -121,5 +122,18 @@ describe("parsePfmCallbackParams", () => {
     const parsed = parsePfmCallbackParams(req, ["INSTAGRAM"]);
     expect(parsed.isExplicitFailure).toBe(true);
     expect(parsed.providerError).toBe("denied");
+  });
+});
+
+
+describe("safePfmReturnUrl", () => {
+  it("allows relative paths", () => {
+    expect(safePfmReturnUrl("/campaigns/c1")).toBe("/campaigns/c1");
+  });
+
+  it("rejects open-redirect shaped values", () => {
+    expect(safePfmReturnUrl("@evil.com/path")).toBe("/accounts");
+    expect(safePfmReturnUrl("//evil.com")).toBe("/accounts");
+    expect(safePfmReturnUrl("https://evil.com")).toBe("/accounts");
   });
 });

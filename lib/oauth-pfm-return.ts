@@ -118,6 +118,22 @@ export function pfmAccountChoiceInterstitial(
   );
 }
 
+/** Relative in-app paths only — blocks open-redirect via @evil.com style values. */
+export function safePfmReturnUrl(raw: string | null | undefined): string {
+  if (!raw) return "/accounts";
+  const trimmed = raw.trim();
+  if (
+    !trimmed.startsWith("/") ||
+    trimmed.startsWith("//") ||
+    trimmed.includes("://") ||
+    trimmed.includes("@") ||
+    trimmed.includes("\\")
+  ) {
+    return "/accounts";
+  }
+  return trimmed;
+}
+
 function parsePfmAccountIds(searchParams: URLSearchParams): string[] {
   const rawValues = [
     ...searchParams.getAll("accountIds"),
@@ -186,7 +202,7 @@ export function parsePfmCallbackParams(
         : undefined,
     campaignIdRaw:
       searchParams.get("campaignId") || cookie?.campaignId || null,
-    returnUrlBase: searchParams.get("returnUrl") || "/accounts",
+    returnUrlBase: safePfmReturnUrl(searchParams.get("returnUrl")),
     providerAccountIds: parsePfmAccountIds(searchParams),
     isExplicitFailure,
     providerError: searchParams.get("error"),

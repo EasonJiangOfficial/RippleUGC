@@ -51,12 +51,14 @@ export async function GET(req: NextRequest) {
         "[post-for-me/callback] PFM reported OAuth failure",
         providerError ? { error: providerError } : undefined,
       );
-      return popupCloseOrRedirect(
+      const failRes = popupCloseOrRedirect(
         req,
         `${nextAuthUrl}/accounts?error=post_for_me_failed`,
         platformSlug,
         false,
       );
+      failRes.cookies.delete("pfm_return");
+      return failRes;
     }
 
     let attachCampaignId: string | null = null;
@@ -88,25 +90,38 @@ export async function GET(req: NextRequest) {
       });
     }
 
+    if (platformParam && !result.requestedPlatformPresent) {
+      return popupCloseOrRedirect(
+        req,
+        `${nextAuthUrl}/accounts?error=wrong_platform`,
+        platformSlug,
+        false,
+      );
+    }
+
     const successPath = attachCampaignId
       ? `/campaigns/${attachCampaignId}?success=${platformSlug}`
       : `${returnUrlBase}?success=${platformSlug}`;
-    return popupCloseOrRedirect(
+    const res = popupCloseOrRedirect(
       req,
       `${nextAuthUrl}${successPath}`,
       platformSlug,
       true,
     );
+    res.cookies.delete("pfm_return");
+    return res;
   } catch (err: unknown) {
     console.error(
       "[post-for-me/callback] error:",
       err instanceof Error ? err.message : err,
     );
-    return popupCloseOrRedirect(
+    const errRes = popupCloseOrRedirect(
       req,
       `${nextAuthUrl}/accounts?error=post_for_me_failed`,
       platformSlug,
       false,
     );
+    errRes.cookies.delete("pfm_return");
+    return errRes;
   }
 }
