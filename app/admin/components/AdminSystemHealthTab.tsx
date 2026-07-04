@@ -49,10 +49,12 @@ import {
   Activity,
   BarChart3,
   ArrowUpDown,
+  Archive,
 } from "lucide-react";
 import { StatCard, chartTooltipStyle } from "./AdminUI";
 import { AdminSubViewTabs, AdminSegmented } from "./AdminPrimitives";
 import type { SubViewItem, SegmentedOption } from "./AdminPrimitives";
+import AdminDebugArchive from "./AdminDebugArchive";
 
 type Severity = "INFO" | "WARN" | "ERROR" | "CRITICAL";
 
@@ -144,7 +146,7 @@ function formatRelative(iso: string): string {
 
 // ─── Overview sub-view ──────────────────────────────────────────────────────
 
-type SubView = "overview" | "feed";
+type SubView = "overview" | "feed" | "archive";
 type TimeWindow = "24h" | "7d" | "30d";
 
 /** Filters the Overview can push into the Feed sub-view (deep-links). */
@@ -210,6 +212,8 @@ interface RatesResponse {
 const SUBVIEW_ITEMS: readonly SubViewItem<SubView>[] = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
   { id: "feed", label: "Feed", icon: ListFilter },
+  // Read-only archive of the retired manual Debug tab's DebugRequest rows (#181).
+  { id: "archive", label: "Archive", icon: Archive },
 ];
 
 const WINDOW_OPTIONS: readonly SegmentedOption<TimeWindow>[] = [
@@ -835,6 +839,8 @@ export default function AdminSystemHealthTab() {
 
       {subView === "overview" ? (
         <AlertsOverview onDrill={goToFeed} />
+      ) : subView === "archive" ? (
+        <AdminDebugArchive />
       ) : (
       <div className="rounded-xl border border-themed bg-[var(--surface)] p-5">
         <div className="flex items-start justify-between gap-3 mb-4 flex-wrap">

@@ -1,10 +1,16 @@
 /**
- * GET  /api/admin/debug-requests — list all debug requests (requires ADMIN session)
- * PATCH /api/admin/debug-requests — update status/adminNote on a debug request
+ * GET /api/admin/debug-requests — list historical debug requests (requires ADMIN session).
+ *
+ * READ-ONLY ARCHIVE (#181). The standalone admin "Debug" tab was retired now
+ * that automatic error capture (SystemAlert + /api/admin/alerts) supersedes
+ * manual bug reporting. The historical DebugRequest rows are kept — never
+ * hard-deleted — and surfaced as a read-only "Archive" sub-view inside the
+ * System Health tab, which reads from this endpoint. The previous
+ * PATCH (status / adminNote mutation) was removed with the tab: the archive is
+ * immutable, and there is no remaining UI that files new DebugRequests.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { z } from "zod";
 import { requireAdmin } from "@/lib/admin-auth";
 
 // ─── GET — list debug requests ────────────────────────────────────────────────
@@ -53,52 +59,4 @@ export async function GET(req: NextRequest) {
       total: openCount + inProgressCount + resolvedCount + dismissedCount,
     },
   });
-}
-
-// ─── PATCH — update a debug request ───────────────────────────────────────────
-
-const patchSchema = z.object({
-  id: z.string().min(1),
-  status: z.enum(["OPEN", "IN_PROGRESS", "RESOLVED", "DISMISSED"]).optional(),
-  adminNote: z.string().max(5000).optional(),
-});
-
-export async function PATCH(req: NextRequest) {
-  const { error } = await requireAdmin();
-  if (error) return error;
-
-  let body: unknown;
-  try {
-    body = await req.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
-  }
-
-  const parsed = patchSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: "Invalid input", details: parsed.error.flatten().fieldErrors },
-      { status: 400 }
-    );
-  }
-
-  const { id, status, adminNote } = parsed.data;
-
-  const data: Record<string, unknown> = {};
-  if (status !== undefined) data.status = status;
-  if (adminNote !== undefined) data.adminNote = adminNote;
-
-  if (Object.keys(data).length === 0) {
-    return NextResponse.json({ error: "Nothing to update" }, { status: 400 });
-  }
-
-  try {
-    const updated = await prisma.debugRequest.update({
-      where: { id },
-      data,
-    });
-    return NextResponse.json(updated);
-  } catch {
-    return NextResponse.json({ error: "Debug request not found" }, { status: 404 });
-  }
 }

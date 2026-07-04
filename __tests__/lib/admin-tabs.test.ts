@@ -38,16 +38,27 @@ describe("ADMIN_TABS allowlist", () => {
       "manage",
       "campaigns",
       "settings",
-      "debug",
       "feedback",
       "costs",
       "brand-billing",
       "inspiration-content",
       "portfolio-builder",
+      "system-health",
     ];
     for (const slug of expected) {
       expect(ADMIN_TABS).toContain(slug);
     }
+  });
+
+  it("no longer exposes the retired manual Debug tab", () => {
+    // The standalone Debug tab was retired (#181) — manual bug reporting is
+    // superseded by automatic error capture (SystemAlert), and the historical
+    // DebugRequest rows now live as a read-only Archive sub-view inside System
+    // Health. The slug must NOT resolve any more, and a bookmarked
+    // `/admin?tab=debug` must fall back to the default tab (not 404 / blank).
+    expect(ADMIN_TABS as readonly string[]).not.toContain("debug");
+    expect(isAdminTab("debug")).toBe(false);
+    expect(resolveAdminTab("debug")).toBe(DEFAULT_ADMIN_TAB);
   });
 
   it("has no duplicate slugs", () => {
@@ -134,7 +145,7 @@ describe("buildAdminTabQuery", () => {
 
   it("overwrites an existing tab param when switching tabs", () => {
     const params = new URLSearchParams("tab=manage");
-    expect(buildAdminTabQuery(params, "debug")).toBe("tab=debug");
+    expect(buildAdminTabQuery(params, "feedback")).toBe("tab=feedback");
   });
 
   it("preserves other query params on a non-default tab switch", () => {
