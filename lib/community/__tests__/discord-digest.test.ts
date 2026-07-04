@@ -5,7 +5,12 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // section rendering).
 const { prismaMock, viewStatsMock, leaderTodosMock, selfTodosMock, roadmapMock } =
   vi.hoisted(() => ({
-    prismaMock: { creatorViewSnapshot: { findMany: vi.fn() } },
+    prismaMock: {
+      creatorViewSnapshot: { findMany: vi.fn() },
+      campaign: { findMany: vi.fn().mockResolvedValue([]) },
+      scheduledPost: { count: vi.fn().mockResolvedValue(0) },
+      creatorTrendAlert: { findMany: vi.fn().mockResolvedValue([]) },
+    },
     viewStatsMock: vi.fn(),
     leaderTodosMock: vi.fn(),
     selfTodosMock: vi.fn(),
@@ -16,6 +21,13 @@ vi.mock("@/lib/brand-view-stats", () => ({ aggregateMemberViewStats: viewStatsMo
 vi.mock("@/lib/community/creator-todos", () => ({ getCreatorTodosForLeader: leaderTodosMock }));
 vi.mock("@/lib/community/self-todos", () => ({ getSelfTodosForCreator: selfTodosMock }));
 vi.mock("@/lib/community/roadmap", () => ({ getMemberRoadmapProgressForLeader: roadmapMock }));
+vi.mock("@/lib/posts/ensure-daily-rows", () => ({
+  ensureDailyRows: vi.fn().mockResolvedValue({ created: 0 }),
+  localDayWindowUtc: vi.fn(() => ({
+    startUtc: new Date("2026-07-01T00:00:00.000Z"),
+    endUtc: new Date("2026-07-02T00:00:00.000Z"),
+  })),
+}));
 
 import {
   buildCreatorDigest,
@@ -285,6 +297,10 @@ describe("formatDigestEmbed", () => {
     dueToday: [],
     overdueTodos: 0,
     openTodos: 0,
+    roadmapDueToday: [],
+    roadmapOverdue: [],
+    wins: [],
+    videosTodayByBrand: [],
     roadmap: null,
   };
   const fieldValue = (embed: ReturnType<typeof formatDigestEmbed>, name: string) =>
@@ -294,7 +310,7 @@ describe("formatDigestEmbed", () => {
     const e = formatDigestEmbed(base, "Acme", NOW);
     expect(e.title).toContain("Your daily rundown");
     expect(fieldValue(e, "Views")).toBe("+300 since yesterday · 12.3K total");
-    expect(fieldValue(e, "Posted")).toBe("1 video yesterday");
+    expect(fieldValue(e, "Posted yesterday")).toBe("1 video");
     expect(e.footer?.text).toContain("Acme");
   });
 
@@ -329,7 +345,7 @@ describe("formatDigestEmbed", () => {
       NOW,
     );
     expect(fieldValue(e, "To-dos")).toContain("• Film a reel");
-    expect(fieldValue(e, "To-dos")).toContain("2 overdue");
+    expect(fieldValue(e, "To-dos")).toContain("2 to-do overdue");
   });
 
   it("omits the roadmap section unless there are items left", () => {
@@ -346,9 +362,9 @@ describe("formatDigestEmbed", () => {
       NOW,
     );
     const v = fieldValue(e, "Roadmap");
-    expect(v).toContain("You're on step 3 of 5 — Week 2");
+    expect(v).toContain("Step 3 of 5 — Week 2");
     expect(v).toContain("3 steps left");
-    expect(v).toContain("1 overdue");
+    expect(v).not.toContain("overdue");
     // The old bare "Next:" phrasing is replaced by the position line.
     expect(v).not.toContain("Next: Week 2");
   });
@@ -363,7 +379,7 @@ describe("formatDigestEmbed", () => {
       NOW,
     );
     const v = fieldValue(e, "Roadmap");
-    expect(v).toContain("You're on step 4 of 4");
+    expect(v).toContain("Step 4 of 4");
     expect(v).toContain("1 step left"); // singular
   });
 });

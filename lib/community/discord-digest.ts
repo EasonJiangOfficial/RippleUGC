@@ -29,7 +29,13 @@ import { aggregateMemberViewStats } from "@/lib/brand-view-stats";
 import { getCreatorTodosForLeader } from "@/lib/community/creator-todos";
 import { getSelfTodosForCreator } from "@/lib/community/self-todos";
 import { getMemberRoadmapProgressForLeader } from "@/lib/community/roadmap";
+import {
+  ensureDailyRows,
+  localDayWindowUtc,
+} from "@/lib/posts/ensure-daily-rows";
+import { TREND_ALERT_GROUP } from "@/lib/alerts/creator-trends/catalog";
 import { sendDigestMessage } from "@/lib/messaging/discord";
+import { renderDigestCardImage } from "@/lib/community/digest-card-image";
 import type { DiscordEmbed, DiscordEmbedField } from "@/lib/messaging/discord";
 
 const DAY_MS = 86_400_000;
@@ -100,6 +106,25 @@ export function classifyViewPerformance(input: {
   return "flat";
 }
 
+export interface DigestWin {
+  readonly title: string;
+  readonly message: string;
+}
+
+export interface DigestCampaignDue {
+  readonly name: string;
+  readonly color: string;
+  readonly dueToday: number;
+  readonly dailyTarget: number;
+}
+
+export interface DigestBrandVideoGroup {
+  readonly brandLabel: string;
+  readonly accentColor: string;
+  readonly campaigns: readonly DigestCampaignDue[];
+  readonly totalDue: number;
+}
+
 export interface CreatorDigestData {
   readonly creatorId: string;
   readonly brandId: string;
@@ -128,6 +153,10 @@ export interface CreatorDigestData {
   readonly overdueTodos: number;
   /** Total open (incomplete) to-dos. */
   readonly openTodos: number;
+  readonly roadmapDueToday: readonly string[];
+  readonly roadmapOverdue: readonly string[];
+  readonly wins: readonly DigestWin[];
+  readonly videosTodayByBrand: readonly DigestBrandVideoGroup[];
   /** Roadmap rollup, or null when the org has no published roadmap. */
   readonly roadmap: {
     readonly itemsLeft: number;
@@ -139,6 +168,116 @@ export interface CreatorDigestData {
     /** Total steps in the creator's roadmap. */
     readonly totalSteps: number;
   } | null;
+}
+
+
+/** UTC calendar date YYYY-MM-DD for server-side daily row generation. */
+export function utcTodayString(now: Date = new Date()): string {
+  return now.toISOString().slice(0, 10);
+}
+
+/** Ensure today's planner draft rows exist before composing a digest. */
+export async function prepareCreatorForDigest(
+  creatorId: string,
+  now: Date = new Date(),
+): Promise<void> {
+  await ensureDailyRows({
+    userId: creatorId,
+    today: utcTodayString(now),
+    tzOffsetMinutes: 0,
+  });
+}
+
+async function getVideosDueTodayByBrand(
+  creatorId: string,
+  now: Date,
+  scopeBrandId?: string,
+): Promise<DigestBrandVideoGroup[]> {
+  const window = localDayWindowUtc(utcTodayString(now), 0);
+  if (!window) return [];
+
+  const campaigns = await prisma.campaign.findMany({
+    where: {
+      userId: creatorId,
+      archivedAt: null,
+      dailyVideos: { gt: 0 },
+      ...(scopeBrandId ? { brandId: scopeBrandId } : {}),
+      OR: [
+        { brandId: null },
+        { brand: { orgType: { not: COMMUNITY_ORG_TYPE } } },
+      ],
+    },
+    select: {
+      id: true,
+      name: true,
+      color: true,
+      dailyVideos: true,
+      brandId: true,
+      brand: { select: { brandName: true, name: true } },
+    },
+  });
+
+  const groups = new Map<string, {
+    brandLabel: string;
+    accentColor: string;
+    campaigns: DigestCampaignDue[];
+    totalDue: number;
+  }>();
+
+  for (const c of campaigns) {
+    const todayCount = await prisma.scheduledPost.count({
+      where: {
+        userId: creatorId,
+        campaignId: c.id,
+        scheduledAt: { gte: window.startUtc, lt: window.endUtc },
+      },
+    });
+    const dueToday = Math.max(0, c.dailyVideos - todayCount);
+    const brandKey = c.brandId ?? "personal";
+    const brandLabel = c.brand
+      ? c.brand.brandName || c.brand.name || "Brand"
+      : "Personal";
+    const existing = groups.get(brandKey) ?? {
+      brandLabel,
+      accentColor: c.color,
+      campaigns: [],
+      totalDue: 0,
+    };
+    existing.campaigns.push({
+      name: c.name,
+      color: c.color,
+      dueToday,
+      dailyTarget: c.dailyVideos,
+    });
+    existing.totalDue += dueToday;
+    groups.set(brandKey, existing);
+  }
+
+  return [...groups.values()].sort((a, b) => b.totalDue - a.totalDue);
+}
+
+async function getCreatorWins(
+  brandId: string,
+  creatorId: string,
+): Promise<DigestWin[]> {
+  const rows = await prisma.creatorTrendAlert.findMany({
+    where: {
+      brandId,
+      creatorId,
+      dismissedAt: null,
+      severity: "WIN",
+    },
+    orderBy: { lastTriggeredAt: "desc" },
+    take: 5,
+    select: { title: true, message: true, alertType: true },
+  });
+  return rows
+    .filter(
+      (r) =>
+        TREND_ALERT_GROUP[r.alertType as keyof typeof TREND_ALERT_GROUP] ===
+        "WINS",
+    )
+    .map((r) => ({ title: r.title, message: r.message }));
 }
 
 /**
@@ -170,7 +309,7 @@ export async function buildCreatorDigest({
   const todayStart = new Date(todayDay * DAY_MS);
   const yesterdayStart = new Date((todayDay - 1) * DAY_MS);
 
-  const [allTime, yesterdayWindow, snapshots, leaderTodos, selfTodos, roadmap] =
+  const [allTime, yesterdayWindow, snapshots, leaderTodos, selfTodos, roadmap, wins, videosTodayByBrand] =
     await Promise.all([
       aggregateMemberViewStats([creatorId], undefined, scopeBrandId),
       aggregateMemberViewStats(
@@ -194,6 +333,8 @@ export async function buildCreatorDigest({
       getCreatorTodosForLeader(brandId, creatorId, now),
       getSelfTodosForCreator(creatorId, now),
       getMemberRoadmapProgressForLeader(brandId, creatorId, now),
+      getCreatorWins(brandId, creatorId),
+      getVideosDueTodayByBrand(creatorId, now, scopeBrandId),
     ]);
 
   const totalViews = allTime.byCreator.get(creatorId)?.totalViews ?? 0;
@@ -225,6 +366,17 @@ export async function buildCreatorDigest({
   const dueToday = openTodos.filter((t) => t.status === "due").map((t) => t.title);
   const overdueTodos = openTodos.filter((t) => t.status === "overdue").length;
 
+  const roadmapDueToday = roadmap
+    ? roadmap.steps
+        .filter((s) => s.status === "due" && !s.completedAt)
+        .map((s) => s.title)
+    : [];
+  const roadmapOverdue = roadmap
+    ? roadmap.steps
+        .filter((s) => s.status === "overdue" && !s.completedAt)
+        .map((s) => s.title)
+    : [];
+
   const roadmapRollup = roadmap
     ? {
         itemsLeft: roadmap.total - roadmap.done,
@@ -233,8 +385,6 @@ export async function buildCreatorDigest({
           roadmap.steps.find(
             (s: { title: string; completedAt: string | null }) => !s.completedAt,
           )?.title ?? null,
-        // "You're on step X of Y": X = steps completed + 1, capped so a fully
-        // done roadmap (itemsLeft 0 → section omitted anyway) never overshoots.
         currentStep: Math.min(roadmap.done + 1, roadmap.total),
         totalSteps: roadmap.total,
       }
@@ -244,6 +394,10 @@ export async function buildCreatorDigest({
     videosYesterday > 0 ||
     (viewsDelta !== null && viewsDelta > 0) ||
     openTodos.length > 0 ||
+    wins.length > 0 ||
+    videosTodayByBrand.some((g) => g.totalDue > 0) ||
+    roadmapDueToday.length > 0 ||
+    roadmapOverdue.length > 0 ||
     (roadmapRollup !== null && roadmapRollup.itemsLeft > 0);
 
   return {
@@ -257,6 +411,10 @@ export async function buildCreatorDigest({
     dueToday,
     overdueTodos,
     openTodos: openTodos.length,
+    roadmapDueToday,
+    roadmapOverdue,
+    wins,
+    videosTodayByBrand,
     roadmap: roadmapRollup,
   };
 }
@@ -397,6 +555,21 @@ export interface SendNowResult {
  * something) and NEVER stamps the idempotency marker or snapshot — it's out of
  * band from the daily sweep. The CALLER must have confirmed membership.
  */
+export async function deliverCreatorDigest(
+  conn: OrgDiscordConn,
+  channelId: string,
+  data: CreatorDigestData,
+  now: Date = new Date(),
+): Promise<void> {
+  const embed = formatDigestEmbed(data, conn.orgName, now);
+  const card = await renderDigestCardImage(data, conn.orgName);
+  await sendDigestMessage(
+    { botAccessToken: conn.botToken, channelId },
+    { ...embed, image: { url: "attachment://digest-card.png" } },
+    { filename: "digest-card.png", bytes: card, contentType: "image/png" },
+  );
+}
+
 export async function sendCreatorDigestNow({
   brandId,
   creatorId,
@@ -411,15 +584,15 @@ export async function sendCreatorDigestNow({
   const channelId = await resolveDigestChannelId(conn, creatorId);
   if (!channelId) return { ok: false, reason: "no_channel" };
 
+  await prepareCreatorForDigest(creatorId, now);
   const data = await buildCreatorDigest({
     brandId,
     creatorId,
     now,
     scopeBrandId: conn.isCommunity ? undefined : brandId,
   });
-  const embed = formatDigestEmbed(data, conn.orgName, now);
   try {
-    await sendDigestMessage({ botAccessToken: conn.botToken, channelId }, embed);
+    await deliverCreatorDigest(conn, channelId, data, now);
     return { ok: true };
   } catch (err) {
     console.error(
@@ -492,41 +665,80 @@ export function formatDigestEmbed(
     value: perfLine ? `${viewLine}\n${perfLine}` : viewLine,
   });
 
-  fields.push({
-    name: "🎬 Posted",
-    value: d.videosYesterday === 1 ? "1 video yesterday" : `${d.videosYesterday} videos yesterday`,
-  });
+  if (d.videosYesterday > 0) {
+    fields.push({
+      name: "🎬 Posted yesterday",
+      value: d.videosYesterday === 1 ? "1 video" : `${d.videosYesterday} videos`,
+    });
+  }
+
+  if (d.videosTodayByBrand.length > 0) {
+    const lines: string[] = [];
+    for (const g of d.videosTodayByBrand) {
+      const campLines = g.campaigns.map(
+        (c) => `  • ${c.name}: ${c.dueToday} of ${c.dailyTarget} left today`,
+      );
+      lines.push(`**${g.brandLabel}** (${g.totalDue} total)`, ...campLines);
+    }
+    fields.push({
+      name: "📹 Videos to film today",
+      value: clampField(lines.join("\n")),
+    });
+  }
+
+  if (d.wins.length > 0) {
+    const lines = d.wins
+      .slice(0, 4)
+      .map((w) => `🏆 **${w.title}**\n${w.message}`);
+    fields.push({ name: "Wins", value: clampField(lines.join("\n\n")) });
+  }
+
+  if (d.roadmapDueToday.length > 0 || d.roadmapOverdue.length > 0) {
+    const lines: string[] = [];
+    if (d.roadmapDueToday.length > 0) {
+      lines.push("**Due today**");
+      lines.push(...d.roadmapDueToday.slice(0, 5).map((t) => `• ${t}`));
+    }
+    if (d.roadmapOverdue.length > 0) {
+      lines.push("**Overdue**");
+      lines.push(...d.roadmapOverdue.slice(0, 5).map((t) => `• ${t}`));
+    }
+    fields.push({ name: "🗺️ Roadmap", value: clampField(lines.join("\n")) });
+  } else if (d.roadmap && d.roadmap.itemsLeft > 0) {
+    const parts: string[] = [];
+    if (d.roadmap.totalSteps > 0) {
+      const position = `Step ${d.roadmap.currentStep} of ${d.roadmap.totalSteps}`;
+      parts.push(
+        d.roadmap.nextTitle ? `${position} — ${d.roadmap.nextTitle}` : position,
+      );
+    }
+    parts.push(`${d.roadmap.itemsLeft} step${d.roadmap.itemsLeft === 1 ? "" : "s"} left`);
+    fields.push({ name: "🗺️ Roadmap", value: clampField(parts.join("\n")) });
+  }
 
   if (d.openTodos > 0) {
     const lines: string[] = [];
     if (d.dueToday.length > 0) {
       lines.push(...d.dueToday.slice(0, 5).map((t) => `• ${t}`));
-      if (d.dueToday.length > 5) lines.push(`…and ${d.dueToday.length - 5} more due today`);
-    } else {
-      lines.push("Nothing due today");
+      if (d.dueToday.length > 5) {
+        lines.push(`…and ${d.dueToday.length - 5} more due today`);
+      }
     }
-    if (d.overdueTodos > 0) lines.push(`⚠️ ${d.overdueTodos} overdue`);
+    if (d.overdueTodos > 0) lines.push(`⚠️ ${d.overdueTodos} to-do overdue`);
     fields.push({ name: "✅ To-dos", value: clampField(lines.join("\n")) });
   }
 
-  if (d.roadmap && d.roadmap.itemsLeft > 0) {
-    const parts: string[] = [];
-    // Explicit position first ("You're on step X of Y — <current step>"), then
-    // the remaining count. Falls back to the old "Next:" line if step counts are
-    // somehow unavailable (totalSteps 0), so the section never renders empty.
-    if (d.roadmap.totalSteps > 0) {
-      const position = `You're on step ${d.roadmap.currentStep} of ${d.roadmap.totalSteps}`;
-      parts.push(d.roadmap.nextTitle ? `${position} — ${d.roadmap.nextTitle}` : position);
-    } else if (d.roadmap.nextTitle) {
-      parts.push(`Next: ${d.roadmap.nextTitle}`);
-    }
-    parts.push(`${d.roadmap.itemsLeft} step${d.roadmap.itemsLeft === 1 ? "" : "s"} left`);
-    if (d.roadmap.overdue > 0) parts.push(`⚠️ ${d.roadmap.overdue} overdue`);
-    fields.push({ name: "🗺️ Roadmap", value: clampField(parts.join("\n")) });
+  if (fields.length === 1) {
+    fields.push({
+      name: "📋 Today",
+      value: "You're caught up — see the summary card above for your plan.",
+    });
   }
 
   return {
     title: `Your daily rundown — ${dateLabel}`,
+    description:
+      "Here's your plan for today across every brand you're working with.",
     color: DIGEST_COLOR,
     fields,
     footer: { text: `${orgName} · RippleUGC` },

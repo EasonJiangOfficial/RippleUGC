@@ -145,8 +145,8 @@ export function MessagingIntegrationCard({
         const n = data.sent ?? 0;
         toast.success(
           n === 0
-            ? "No creators had anything to send right now"
-            : `Digest sent to ${n} creator${n === 1 ? "" : "s"}`,
+            ? "No opted-in creators with mapped channels"
+            : `Daily digest sent to ${n} creator${n === 1 ? "" : "s"}`,
         );
       } else {
         toast.error("Could not send digests — check the Discord connection");
@@ -236,8 +236,8 @@ export function MessagingIntegrationCard({
           </p>
           <div className="flex items-center justify-between gap-3">
             <p className="text-xs text-themed-dim">
-              Send every opted-in creator their rundown now, instead of waiting
-              for the 8 AM delivery.
+              Creates today&apos;s planner rows, builds each creator&apos;s digest
+              (roadmap, wins, videos by brand), and sends it now.
             </p>
             <Button
               variant="secondary"
@@ -250,7 +250,7 @@ export function MessagingIntegrationCard({
               data-testid="discord-send-digest-now"
             >
               {!sendingDigest && <Send className="h-4 w-4 mr-1.5" />}
-              Send digest now
+              Send daily digest
             </Button>
           </div>
         </div>
