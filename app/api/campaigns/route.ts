@@ -11,6 +11,7 @@ import { canCreateCampaign, incrementCampaignUsage } from "@/lib/plan";
 import { requireNonEmptyString } from "@/lib/guards";
 import { toNumOrNull } from "@/lib/money";
 import { resolveDisplayImage } from "@/lib/resolve-image";
+import { isSponsoredCampaignCard } from "@/lib/campaigns/sponsored-click";
 
 const createSchema = z.object({
   name: z.string().min(1).max(80),
@@ -96,6 +97,7 @@ export async function GET(req: NextRequest) {
       ...c,
       paymentPerVideo: toNumOrNull(c.paymentPerVideo),
       logoUrl: await resolveDisplayImage(c.logo),
+      isSponsored: isSponsoredCampaignCard(c),
     })),
   );
   return NextResponse.json(serialized);

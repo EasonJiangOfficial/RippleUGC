@@ -178,6 +178,7 @@ model User {
   videos            Video[]
   scheduledPosts    ScheduledPost[]
   campaigns         Campaign[]
+  sponsoredCampaignClicks SponsoredCampaignClick[]
   brandPayments     Payment[]          @relation("BrandPayments")
   creatorPayments   Payment[]          @relation("CreatorPayments")
   brandCampaigns    Campaign[]         @relation("BrandCampaigns")
@@ -495,6 +496,7 @@ model Campaign {
   messagingIntegrations CampaignMessaging[]
   paymentOverrides      CreatorPaymentOverride[]
   niche                 Niche?                   @relation(fields: [nicheId], references: [id], onDelete: SetNull)
+  sponsoredClicks       SponsoredCampaignClick[]
 
   // Name uniqueness is scoped to ACTIVE campaigns only. A PARTIAL unique index
   // on (userId, name) WHERE "archivedAt" IS NULL is created via raw SQL
@@ -2288,6 +2290,20 @@ model CreatorPaymentOverride {
 }
 
 // ─── Campaign Documents (content briefs, onboarding files) ──────────────────
+
+
+model SponsoredCampaignClick {
+  id         String   @id @default(cuid())
+  campaignId String
+  userId     String
+  clickedAt  DateTime @default(now())
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([campaignId, userId])
+  @@index([userId, clickedAt])
+}
 
 model CampaignDocument {
   id          String   @id @default(cuid())
