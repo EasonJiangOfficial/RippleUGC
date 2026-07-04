@@ -40,6 +40,7 @@ import {
   notifyEditorsVideoHandedOff,
   notifyVaVideoScheduled,
 } from "@/lib/notification-service";
+import { planFootageTransition } from "@/lib/footage/workflow";
 
 const patchSchema = z.object({
   // Caption is optional and may be cleared to empty — a post can have no
@@ -157,6 +158,8 @@ const patchSchema = z.object({
   // reason creativePhase is bypassed: reordering is independent of
   // the publishing pipeline.
   sortOrder: z.number().int().min(1).max(2_000_000_000).optional(),
+  /** Creator footage workflow — structured phase transitions (see lib/footage/workflow.ts). */
+  footageAction: z.enum(["HAND_OFF", "APPROVE", "REQUEST_REVISION"]).optional(),
 });
 
 type Params = { params: Promise<{ id: string }> };
@@ -1027,7 +1030,23 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     );
   }
 
-  const { description, hashtags, script, scheduledAt, videoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls, sortOrder, postNow, tiktokSettings, youtubeSettings, instagramSettings, campaignId: nextCampaignId } = parsed.data;
+  const { description, hashtags, script, scheduledAt, videoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls, sortOrder, postNow, tiktokSettings, youtubeSettings, instagramSettings, campaignId: nextCampaignId, footageAction } = parsed.data;
+
+  let footageWorkflowPatch: Record<string, unknown> | null = null;
+  if (footageAction) {
+    const footagePlan = planFootageTransition(
+      {
+        creativePhase: post.creativePhase as string,
+        editorState: post.editorState,
+        hasVideo: Boolean(post.videoId),
+      },
+      footageAction,
+    );
+    if (!footagePlan.ok) {
+      return NextResponse.json({ error: footagePlan.message }, { status: footagePlan.status });
+    }
+    footageWorkflowPatch = footagePlan.patch as Record<string, unknown>;
+  }
 
   // Determine the OTHER fields the caller is also trying to change. The
   // editable-statuses guard is BYPASSED only when the request is
@@ -1060,7 +1079,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     tiktokSettings !== undefined ||
     youtubeSettings !== undefined ||
     instagramSettings !== undefined ||
-    (manualPostUrls !== undefined && creativePhase === undefined);
+    (manualPostUrls !== undefined && creativePhase === undefined && footageAction === undefined);
 
   // Tutorial-post guard: tutorial rows must never be converted into real
   // publishable posts or used to bypass the daily quota. Allow only cosmetic
@@ -1069,7 +1088,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   // is blocked here. This closes the PATCH-retarget exploit: an attacker
   // cannot PATCH a tutorial post's scheduledAt/accounts to enqueue it for real
   // publishing (canEnqueue also guards this, but defence-in-depth applies).
-  if (isExistingTutorialPost && editsOtherFields) {
+  if (isExistingTutorialPost && (editsOtherFields || footageAction !== undefined)) {
     return NextResponse.json(
       { error: "Tutorial posts cannot be edited or published. Use the tutorial cleanup to remove them." },
       { status: 403 },
@@ -1316,7 +1335,8 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       // content-creation workflow tag. No transition matrix; any value
       // accepted (zod restricts the literal set). The worker auto-syncs
       // `POSTED` when it flips status to PUBLISHED / PARTIALLY_PUBLISHED.
-      ...(creativePhase !== undefined ? { creativePhase } : {}),
+      ...(footageWorkflowPatch ?? {}),
+      ...(creativePhase !== undefined && footageAction === undefined ? { creativePhase } : {}),
       // FIX 4 — planner DnD sort order. The client computes a midpoint
       // between adjacent rows and PATCHes the moved row; the server
       // just persists the integer. Cross-phase moves combine `sortOrder`
@@ -1978,7 +1998,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   // Editor/VA team-staff notifications (best-effort, money-free).
   const videoLabel =
     (updated.description?.trim() || updated.script?.trim() || "") as string;
-  if (creativePhase === "EDITING" && post.creativePhase !== "EDITING") {
+  if (updated.creativePhase === "EDITING" && post.creativePhase !== "EDITING") {
     void notifyEditorsVideoHandedOff({
       creatorUserId: userId!,
       postId: id,

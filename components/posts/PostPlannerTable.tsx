@@ -72,6 +72,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { FacebookIcon, InstagramIcon, TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
 import { useToast } from "@/lib/toast-context";
 import { StatusPicker } from "@/components/posts/StatusPicker";
+import { FootageWorkflowActions } from "@/components/posts/FootageWorkflowActions";
 import {
   ReferenceVideoCell,
   type ReferenceVideoCellPost,
@@ -203,6 +204,7 @@ interface ApiPost {
   status: string;
   /** Server-default NOT_STARTED — see prisma/schema.prisma CreativePhase. */
   creativePhase: string;
+  editorState?: string;
   description: string | null;
   scheduledAt: string;
   campaignId: string | null;
@@ -1530,6 +1532,16 @@ export function PostPlannerTable({
     [posts, toast, setPendingPhaseSafe],
   );
 
+  const handleFootageUpdate = useCallback(
+    (postId: string, patch: { creativePhase: string; editorState?: string }) => {
+      setPosts((prev) =>
+        prev.map((p) => (p.id === postId ? { ...p, ...patch } : p)),
+      );
+      fetchSeq.current += 1;
+    },
+    [],
+  );
+
   /**
    * Create a DRAFT ScheduledPost row IMMEDIATELY (Notion-style "+ Add"):
    *   1. Mint an optimistic placeholder row + insert it into local state
@@ -1851,6 +1863,7 @@ export function PostPlannerTable({
                     onRowClick={handleRowClick}
                     onNewInBrand={handleNewInBrand}
                     onPhaseChange={handlePhaseChange}
+                    onFootageUpdate={handleFootageUpdate}
                     pendingPhase={pendingPhase}
                     onReferenceVideoChange={handleReferenceVideoChange}
                     onReferenceVideoPendingChange={
@@ -2075,6 +2088,7 @@ interface BrandTableProps {
   onRowClick: (post: ApiPost) => void;
   onNewInBrand: (campaignId: string, phase: CreativePhase) => void;
   onPhaseChange: (postId: string, next: CreativePhase) => void;
+  onFootageUpdate: (postId: string, patch: { creativePhase: string; editorState?: string }) => void;
   pendingPhase: ReadonlyMap<string, CreativePhase>;
   onReferenceVideoChange: (postId: string, change: ReferenceVideoChange) => void;
   onReferenceVideoPendingChange: (postId: string, pending: boolean) => void;
@@ -2096,6 +2110,7 @@ function BrandTable({
   onRowClick,
   onNewInBrand,
   onPhaseChange,
+  onFootageUpdate,
   pendingPhase,
   onReferenceVideoChange,
   onReferenceVideoPendingChange,
@@ -2206,6 +2221,7 @@ function BrandTable({
                     onClick={() => onRowClick(post as ApiPost)}
                     isPending={pendingPhase.has(post.id)}
                     onPhaseChange={(next) => onPhaseChange(post.id, next)}
+                    onFootageUpdate={(patch) => onFootageUpdate(post.id, patch)}
                     onReferenceVideoChange={onReferenceVideoChange}
                     onReferenceVideoPendingChange={onReferenceVideoPendingChange}
                     brandColor={brand.color}
@@ -2269,6 +2285,7 @@ interface RowProps {
   readonly onClick: () => void;
   readonly isPending: boolean;
   readonly onPhaseChange: (next: CreativePhase) => void;
+  readonly onFootageUpdate: (patch: { creativePhase: string; editorState?: string }) => void;
   readonly onReferenceVideoChange: (
     postId: string,
     change: ReferenceVideoChange,
@@ -2363,6 +2380,7 @@ function Row({
   onClick,
   isPending,
   onPhaseChange,
+  onFootageUpdate,
   onReferenceVideoChange,
   onReferenceVideoPendingChange,
   brandColor,
@@ -2550,6 +2568,15 @@ function Row({
             {phasePill.label}
           </span>
         </StatusPicker>
+        {!isPlaceholder ? (
+          <FootageWorkflowActions
+            postId={post.id}
+            creativePhase={phase}
+            editorState={post.editorState ?? "NOT_STARTED"}
+            hasVideo={Boolean(post.video?.id)}
+            onUpdated={(patch) => onFootageUpdate(patch)}
+          />
+        ) : null}
       </div>
 
       {/* Status cell — normally empty (PostStatus is internal pipeline state;
