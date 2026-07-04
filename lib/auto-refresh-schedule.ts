@@ -1,5 +1,8 @@
 /**
- * Pure scheduling decision for the daily auto-refresh-views cron.
+ * Pure scheduling decision for daily UTC-hour crons that self-gate on an
+ * admin-configured hour with same-day catch-up:
+ *   - `auto-refresh-views` (heartbeat: `auto-refresh-views`)
+ *   - `inspiration-refresh` (heartbeat: `inspiration-scraper`)
  *
  * The cron in `worker/index.ts` ticks HOURLY (`"0 * * * *"`) and self-gates on
  * the admin-configured UTC hour (`SiteSettings.autoRefreshHour`) so that an
