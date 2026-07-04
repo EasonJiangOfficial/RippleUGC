@@ -21,7 +21,7 @@
  */
 
 /** WINS alert types — celebrations that route to a shared "Wins" channel. */
-export const WINS_ALERT_TYPES = ["view-milestone"] as const;
+export const WINS_ALERT_TYPES = ["view-milestone", "viral-velocity"] as const;
 
 /** Creator-directed alert types — route to each creator's own channel. */
 export const CREATOR_ALERT_TYPES = [
@@ -73,6 +73,7 @@ export interface AlertRouteConfig {
 /** Human-facing label per routable type (UI matrix rows). */
 export const ALERT_TYPE_LABEL: Record<RoutableAlertType, string> = {
   "view-milestone": "View milestone hit",
+  "viral-velocity": "Viral post (fast traction)",
   "roadmap-due": "Roadmap step due",
   "roadmap-overdue": "Roadmap step overdue",
   "todo-due": "To-do due",

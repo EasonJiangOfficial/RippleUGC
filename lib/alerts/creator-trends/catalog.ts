@@ -72,6 +72,10 @@ export interface TrendThresholds {
     recencyDays: number;
     cooldownDays: number;
   };
+  /** Gate thresholds live in lib/inspiration/viral-velocity.ts — cooldown only. */
+  viralVelocity: {
+    cooldownDays: number;
+  };
   engagementSurge: {
     /** Prior-window engagement-rate floor. */
     minPriorRate: Fraction;
@@ -102,6 +106,7 @@ export const DEFAULT_THRESHOLDS: TrendThresholds = {
   avgViewsDecline: { minPriorAvgViews: 500, declineThreshold: 0.65, cooldownDays: 7 },
   momentumSurge: { minPriorViews: 50, surgeThreshold: 2.0, cooldownDays: 7 },
   breakoutPost: { minCreatorAvg: 100, breakoutMultiplier: 3.0, recencyDays: 3, cooldownDays: 7 },
+  viralVelocity: { cooldownDays: 7 },
   engagementSurge: { minPriorRate: 0.01, surgeMultiplier: 1.5, minSampleViews: 200, cooldownDays: 7 },
   consistencyStreak: { minBaselineWeekly: 2, consecutiveDays: 7, altWindow14Days: 3, cooldownDays: 30 },
 };
@@ -136,6 +141,7 @@ export const TREND_ALERT_SEVERITY: Record<CreatorTrendAlertType, TrendAlertSever
   AVG_VIEWS_DECLINE: "INFO",
   MOMENTUM_SURGE: "WIN",
   BREAKOUT_POST: "WIN",
+  VIRAL_VELOCITY: "WIN",
   ENGAGEMENT_SURGE: "WIN",
   CONSISTENCY_MILESTONE: "INFO",
 };
@@ -149,6 +155,7 @@ export const TREND_ALERT_GROUP: Record<CreatorTrendAlertType, TrendAlertGroup> =
   AVG_VIEWS_DECLINE: "NEEDS_ATTENTION",
   MOMENTUM_SURGE: "WINS",
   BREAKOUT_POST: "WINS",
+  VIRAL_VELOCITY: "WINS",
   ENGAGEMENT_SURGE: "WINS",
   CONSISTENCY_MILESTONE: "WINS",
 };
@@ -166,6 +173,7 @@ export const TREND_ALERT_PERIOD: Record<CreatorTrendAlertType, string> = {
   AVG_VIEWS_DECLINE: "7d",
   MOMENTUM_SURGE: "7d",
   BREAKOUT_POST: "7d",
+  VIRAL_VELOCITY: "14d",
   ENGAGEMENT_SURGE: "7d",
   CONSISTENCY_MILESTONE: "7d",
 };
@@ -179,6 +187,7 @@ export const TREND_ALERT_COOLDOWN_DAYS: Record<CreatorTrendAlertType, number> = 
   AVG_VIEWS_DECLINE: DEFAULT_THRESHOLDS.avgViewsDecline.cooldownDays,
   MOMENTUM_SURGE: DEFAULT_THRESHOLDS.momentumSurge.cooldownDays,
   BREAKOUT_POST: DEFAULT_THRESHOLDS.breakoutPost.cooldownDays,
+  VIRAL_VELOCITY: DEFAULT_THRESHOLDS.viralVelocity.cooldownDays,
   ENGAGEMENT_SURGE: DEFAULT_THRESHOLDS.engagementSurge.cooldownDays,
   CONSISTENCY_MILESTONE: DEFAULT_THRESHOLDS.consistencyStreak.cooldownDays,
 };
@@ -251,6 +260,11 @@ export function buildAlertCopy(
       return {
         title: "Breakout post detected",
         message: `A post hit ${fmt(ctx.postViews)} views, ${fmt(ctx.multiplier)}x their usual ${fmt(ctx.priorAvgViews)} average. Promote it and plan a follow-up.`,
+      };
+    case "VIRAL_VELOCITY":
+      return {
+        title: "Viral post blowing up",
+        message: `A post hit ${fmt(ctx.postViews)} views at ${fmt(ctx.viewsPerHour)}/hour — genuine fast traction. Celebrate it in Wins and plan a follow-up while momentum is hot.`,
       };
     case "ENGAGEMENT_SURGE":
       return {
