@@ -43,6 +43,7 @@ const TYPE_ICON: Record<CreatorTrendAlertType, LucideIcon> = {
   CADENCE_COLLAPSE: Activity,
   GOING_DORMANT: Clock,
   BREAKOUT_POST: Zap,
+  VIRAL_VELOCITY: TrendingUp,
   CONSISTENCY_MILESTONE: CheckCircle2,
 };
 

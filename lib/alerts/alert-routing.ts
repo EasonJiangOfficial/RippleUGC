@@ -21,7 +21,7 @@
  */
 
 /** WINS alert types — celebrations that route to a shared "Wins" channel. */
-export const WINS_ALERT_TYPES = ["view-milestone"] as const;
+export const WINS_ALERT_TYPES = ["view-milestone", "viral-velocity"] as const;
 
 /** Creator-directed alert types — route to each creator's own channel. */
 export const CREATOR_ALERT_TYPES = [
