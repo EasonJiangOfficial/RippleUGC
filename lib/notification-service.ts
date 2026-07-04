@@ -13,33 +13,48 @@ import { escapeHtml } from "@/lib/email/video-card";
 import { creatorAlertTypeForNotification } from "@/lib/alerts/alert-routing";
 import { autoPingCreatorAlert, autoPingWin } from "@/lib/alerts/auto-ping";
 
-interface CreateNotificationParams {
+// ─── Stage inputs / results ────────────────────────────────────────────────
+
+export interface InAppNotificationInput {
   userId: string;
   type: string;
   title: string;
   body: string;
   linkUrl?: string;
-  /**
-   * Skip the email side-channel and only write the in-app inbox row. Use this
-   * for events ALREADY emailed elsewhere (the publish worker's outbox-backed
-   * post-success/failure + warm-up emails) so the inbox entry doesn't trigger
-   * a duplicate Resend email.
-   */
-  skipEmail?: boolean;
-  /**
-   * Per-event idempotency key. When set, a redelivery (worker/webhook retry)
-   * that produces the same key is a no-op — the in-app row is unique on it and
-   * the email side-channel is skipped on the collision. Use `event:id[:day]`.
-   */
   dedupeKey?: string;
-  /**
-   * SOURCE org (brand/community) that owns the alerted entity — its brandId.
-   * Threaded into the creator-directed Discord auto-ping so it resolves ONLY
-   * that org's Discord + per-creator channel. ABSENT ⇒ no creator Discord ping
-   * (fail safe: never fan an org-scoped alert out to the creator's other orgs).
-   * Only relevant for the creator-directed routable types; ignored otherwise.
-   */
+}
+
+export interface InAppNotificationResult {
+  ok: boolean;
+  notificationId?: string;
+  error?: string;
+  deduped?: boolean;
+}
+
+export interface NotificationEmailInput {
+  userId: string;
+  notificationId: string;
+  type: string;
+  title: string;
+  body: string;
+  linkUrl?: string;
+}
+
+export interface NotificationEmailResult {
+  emailError?: string;
+}
+
+export interface CreatorAlertPingInput {
+  userId: string;
+  type: string;
+  title: string;
+  body: string;
+  linkUrl?: string;
   orgId?: string;
+}
+
+interface CreateNotificationParams extends InAppNotificationInput {
+  skipEmail?: boolean;
 }
 
 /**
@@ -67,24 +82,19 @@ export interface NotificationResult {
   deduped?: boolean;
 }
 
-export async function createNotification(
-  params: CreateNotificationParams,
-): Promise<NotificationResult> {
-  const { userId, type, title, body, linkUrl, skipEmail, dedupeKey, orgId } =
-    params;
+// ─── Stage 1: in-app inbox row ─────────────────────────────────────────────
 
-  let notificationId: string | undefined;
+export async function createInAppNotification(
+  params: InAppNotificationInput,
+): Promise<InAppNotificationResult> {
+  const { userId, type, title, body, linkUrl, dedupeKey } = params;
   try {
     const created = await prisma.notification.create({
       data: { userId, type, title, body, linkUrl, dedupeKey },
       select: { id: true },
     });
-    notificationId = created.id;
+    return { ok: true, notificationId: created.id };
   } catch (err) {
-    // A dedupeKey collision (P2002) means this exact event was already
-    // notified — treat as an idempotent no-op success and skip the email (it
-    // was enqueued on the first pass). Makes the whole helper safe under
-    // worker/webhook redelivery.
     if (
       dedupeKey &&
       typeof err === "object" &&
@@ -93,55 +103,26 @@ export async function createNotification(
     ) {
       return { ok: true, deduped: true };
     }
-    // Visible failure — log type + userId but NEVER the body (may contain PII).
     const message = err instanceof Error ? err.message : "unknown error";
     console.error(
       `[notification-service] DB write failed type=${type} userId=${userId} err=${message}`,
     );
     return { ok: false, error: message };
   }
+}
 
-  // Best-effort creator-directed Discord auto-ping (Phase 2 alert routing).
-  // Only routable creator types (roadmap/todo/campaign changes) map to a real
-  // alert type; everything else short-circuits with ZERO extra work (no lookups)
-  // via the null map result. The bodies for these types are MONEY-FREE by
-  // construction (campaign/step name — never an earnings amount). The ping is
-  // scoped to the SOURCE `orgId` (never the creator's other orgs) and lands only
-  // in the creator's OWN channel — with no `orgId` it sends nothing (fail safe).
-  // Never throws — a Discord problem can't break the notification.
-  const creatorAlertType = creatorAlertTypeForNotification(type);
-  if (creatorAlertType) {
-    await autoPingCreatorAlert({
-      recipientUserId: userId,
-      orgId,
-      alertType: creatorAlertType,
-      title,
-      body,
-      linkUrl,
-    }).catch(() => {});
-  }
+// ─── Stage 2: email side-channel (outbox) ──────────────────────────────────
 
-  // Inbox-only events (already emailed via the outbox) skip the side-channel.
-  if (skipEmail) {
-    return { ok: true, notificationId };
-  }
-
-  // Enqueue the email side-channel (best-effort, never crash the caller).
-  // Rides the OUTBOX, not a direct send: notification bodies are arbitrary
-  // one-off messages — NOT idempotent like auth codes — so they need the
-  // outbox's exactly-once messageKey dedup + ambiguous-never-falls-back
-  // semantics (Codex review of the direct-send port). The key is the
-  // notification row id: exact per-notification, no cross-notification
-  // collisions, and a caller-level retry of the same row can't double-send.
-  let emailError: string | undefined;
+export async function maybeEnqueueNotificationEmail(
+  params: NotificationEmailInput,
+): Promise<NotificationEmailResult> {
+  const { userId, notificationId, type, title, body, linkUrl } = params;
   try {
     const user = await prisma.user.findUnique({
       where: { id: userId },
       select: { email: true },
     });
-    // notificationId is always set here (the create-failure path returned
-    // early), but TS can't see that through the try/catch — guard anyway.
-    if (user?.email && notificationId) {
+    if (user?.email) {
       await enqueueNotificationEmail(
         notificationId,
         user.email,
@@ -151,17 +132,58 @@ export async function createNotification(
       );
     }
   } catch (emailErr) {
-    emailError =
+    const emailError =
       emailErr instanceof Error ? emailErr.message : "unknown error";
     console.error(
       `[notification-service] Email enqueue failed type=${type} userId=${userId} err=${emailError}`,
     );
+    return { emailError };
   }
+  return {};
+}
 
+// ─── Stage 3: creator-directed Discord auto-ping ───────────────────────────
+
+export async function maybePingCreatorAlert(
+  params: CreatorAlertPingInput,
+): Promise<void> {
+  const creatorAlertType = creatorAlertTypeForNotification(params.type);
+  if (!creatorAlertType) return;
+  await autoPingCreatorAlert({
+    recipientUserId: params.userId,
+    orgId: params.orgId,
+    alertType: creatorAlertType,
+    title: params.title,
+    body: params.body,
+    linkUrl: params.linkUrl,
+  }).catch(() => {});
+}
+
+// ─── Legacy wrapper: inbox + email only (no Discord / WIN) ─────────────────
+
+export async function createNotification(
+  params: CreateNotificationParams,
+): Promise<NotificationResult> {
+  const { skipEmail, type, userId, title, body, linkUrl, dedupeKey } = params;
+  const inbox = await createInAppNotification({
+    userId, type, title, body, linkUrl, dedupeKey,
+  });
+  if (!inbox.ok || inbox.deduped) return inbox;
+  if (skipEmail || !inbox.notificationId) {
+    return { ok: true, notificationId: inbox.notificationId };
+  }
+  const email = await maybeEnqueueNotificationEmail({
+    userId,
+    notificationId: inbox.notificationId,
+    type,
+    title,
+    body,
+    linkUrl,
+  });
   return {
     ok: true,
-    notificationId,
-    ...(emailError ? { emailError } : {}),
+    notificationId: inbox.notificationId,
+    ...(email.emailError ? { emailError: email.emailError } : {}),
   };
 }
 
@@ -193,17 +215,20 @@ export async function notifyPayoutSent(
   params: PayoutNotifyParams,
 ): Promise<NotificationResult> {
   const brand = params.brandName ?? "the brand";
-  const result = await createNotification({
-    userId: params.userId,
-    type: "PAYOUT_SENT",
-    title: "Payout on the way",
-    body: `Your payout of ${formatAmount(params.amount, params.currency ?? "USD")} from ${brand} is on the way!`,
-    linkUrl: params.linkUrl ?? "/creator/earnings",
+  const title = "Payout on the way";
+  const body = `Your payout of ${formatAmount(params.amount, params.currency ?? "USD")} from ${brand} is on the way!`;
+  const linkUrl = params.linkUrl ?? "/creator/earnings";
+  const inbox = await createInAppNotification({
+    userId: params.userId, type: "PAYOUT_SENT", title, body, linkUrl,
   });
-
-  // Best-effort "got paid" WIN to the org's SHARED Wins channel — the amount is
-  // deliberately absent (only the creator's own inbox row above carries it), so
-  // no earnings leak to a channel other creators can read. Never throws.
+  let emailError: string | undefined;
+  if (inbox.ok && !inbox.deduped && inbox.notificationId) {
+    const email = await maybeEnqueueNotificationEmail({
+      userId: params.userId, notificationId: inbox.notificationId,
+      type: "PAYOUT_SENT", title, body, linkUrl,
+    });
+    emailError = email.emailError;
+  }
   if (params.brandId) {
     const who = params.creatorName ?? "A creator";
     await autoPingWin({
@@ -213,21 +238,35 @@ export async function notifyPayoutSent(
       body: `${who} just got paid. Nice work!`,
     }).catch(() => {});
   }
-
-  return result;
+  if (!inbox.ok) return inbox;
+  return {
+    ok: true,
+    notificationId: inbox.notificationId,
+    deduped: inbox.deduped,
+    ...(emailError ? { emailError } : {}),
+  };
 }
 
 export async function notifyPayoutConfirmed(
   params: PayoutNotifyParams,
 ): Promise<NotificationResult> {
   const brand = params.brandName ?? "the brand";
-  return createNotification({
-    userId: params.userId,
-    type: "PAYOUT_CONFIRMED",
-    title: "Payout delivered",
-    body: `Your payout of ${formatAmount(params.amount, params.currency ?? "USD")} from ${brand} has been delivered.`,
-    linkUrl: params.linkUrl ?? "/creator/earnings",
+  const title = "Payout delivered";
+  const body = `Your payout of ${formatAmount(params.amount, params.currency ?? "USD")} from ${brand} has been delivered.`;
+  const linkUrl = params.linkUrl ?? "/creator/earnings";
+  const inbox = await createInAppNotification({
+    userId: params.userId, type: "PAYOUT_CONFIRMED", title, body, linkUrl,
   });
+  if (!inbox.ok || inbox.deduped || !inbox.notificationId) return inbox;
+  const email = await maybeEnqueueNotificationEmail({
+    userId: params.userId, notificationId: inbox.notificationId,
+    type: "PAYOUT_CONFIRMED", title, body, linkUrl,
+  });
+  return {
+    ok: true,
+    notificationId: inbox.notificationId,
+    ...(email.emailError ? { emailError: email.emailError } : {}),
+  };
 }
 
 export async function notifyPayoutFailed(
@@ -235,13 +274,22 @@ export async function notifyPayoutFailed(
 ): Promise<NotificationResult> {
   const creator = params.creatorName ?? "the creator";
   const reason = params.reason ?? "Unknown error";
-  return createNotification({
-    userId: params.userId,
-    type: "PAYOUT_FAILED",
-    title: "Payout failed",
-    body: `Payout to ${creator} failed: ${reason}`,
-    linkUrl: params.linkUrl ?? "/brand/payments",
+  const title = "Payout failed";
+  const body = `Payout to ${creator} failed: ${reason}`;
+  const linkUrl = params.linkUrl ?? "/brand/payments";
+  const inbox = await createInAppNotification({
+    userId: params.userId, type: "PAYOUT_FAILED", title, body, linkUrl,
   });
+  if (!inbox.ok || inbox.deduped || !inbox.notificationId) return inbox;
+  const email = await maybeEnqueueNotificationEmail({
+    userId: params.userId, notificationId: inbox.notificationId,
+    type: "PAYOUT_FAILED", title, body, linkUrl,
+  });
+  return {
+    ok: true,
+    notificationId: inbox.notificationId,
+    ...(email.emailError ? { emailError: email.emailError } : {}),
+  };
 }
 
 // ─── Post / warm-up inbox notifications ───────────────────────────────────
@@ -258,13 +306,12 @@ export async function notifyPostPublished(
 ): Promise<NotificationResult> {
   const list = params.platforms?.filter(Boolean) ?? [];
   const where = list.length ? ` to ${list.join(", ")}` : "";
-  return createNotification({
+  return createInAppNotification({
     userId: params.userId,
     type: "POST_PUBLISHED",
     title: "Post published",
     body: `Your post just went live${where}.`,
     linkUrl: `/posts/${params.postId}`,
-    skipEmail: true,
   });
 }
 
@@ -272,13 +319,12 @@ export async function notifyPostFailed(
   params: PostNotifyParams & { reason?: string; partial?: boolean },
 ): Promise<NotificationResult> {
   const lead = params.partial ? "Your post only partially published" : "Your post failed to publish";
-  return createNotification({
+  return createInAppNotification({
     userId: params.userId,
     type: "POST_FAILED",
     title: params.partial ? "Post partially published" : "Post failed to publish",
     body: params.reason ? `${lead}: ${params.reason}` : `${lead}. Open it to retry.`,
     linkUrl: `/posts/${params.postId}`,
-    skipEmail: true,
   });
 }
 
@@ -292,7 +338,7 @@ export async function notifyPostFailed(
 export async function notifyCapRetryGaveUp(
   params: PostNotifyParams,
 ): Promise<NotificationResult> {
-  return createNotification({
+  return createInAppNotification({
     userId: params.userId,
     type: "POST_FAILED",
     title: "TikTok post couldn't be published",
@@ -300,7 +346,6 @@ export async function notifyCapRetryGaveUp(
       "We retried your TikTok post automatically for ~5 days, but TikTok's " +
       "publishing app is still over its daily limit. Open the post to try again later.",
     linkUrl: `/posts/${params.postId}`,
-    skipEmail: true,
   });
 }
 
@@ -308,13 +353,12 @@ export async function notifyWarmupReminder(
   params: PostNotifyParams & { accountCount: number },
 ): Promise<NotificationResult> {
   const n = params.accountCount;
-  return createNotification({
+  return createInAppNotification({
     userId: params.userId,
     type: "WARMUP_REMINDER",
     title: "Warm up: your post goes live soon",
     body: `Warm up ${n} account${n === 1 ? "" : "s"} now (scroll & engage for a few minutes) so your post performs better when it publishes.`,
     linkUrl: `/posts/${params.postId}`,
-    skipEmail: true,
   });
 }
 
@@ -338,18 +382,20 @@ export async function notifyRoadmapStepReminder(params: {
   orgId?: string;
 }): Promise<NotificationResult> {
   const { userId, stepId, stepTitle, overdue, orgId } = params;
-  return createNotification({
-    userId,
-    type: overdue ? "ROADMAP_STEP_OVERDUE" : "ROADMAP_STEP_DUE",
-    title: overdue ? "Roadmap step overdue" : "Roadmap step due today",
-    body: overdue
-      ? `"${stepTitle}" is past due — open your roadmap to complete it.`
-      : `"${stepTitle}" is due today — open your roadmap to complete it.`,
-    linkUrl: "/community/roadmap",
-    skipEmail: true,
+  const type = overdue ? "ROADMAP_STEP_OVERDUE" : "ROADMAP_STEP_DUE";
+  const title = overdue ? "Roadmap step overdue" : "Roadmap step due today";
+  const body = overdue
+    ? `"${stepTitle}" is past due — open your roadmap to complete it.`
+    : `"${stepTitle}" is due today — open your roadmap to complete it.`;
+  const linkUrl = "/community/roadmap";
+  const inbox = await createInAppNotification({
+    userId, type, title, body, linkUrl,
     dedupeKey: `roadmap-${overdue ? "overdue" : "due"}:${stepId}:${userId}`,
-    orgId,
   });
+  if (inbox.ok && !inbox.deduped) {
+    await maybePingCreatorAlert({ userId, type, orgId, title, body, linkUrl });
+  }
+  return inbox;
 }
 
 export async function notifyTodoReminder(params: {
@@ -362,18 +408,22 @@ export async function notifyTodoReminder(params: {
   orgId?: string;
 }): Promise<NotificationResult> {
   const { userId, todoId, dueDay, title, overdue, orgId } = params;
-  return createNotification({
-    userId,
-    type: overdue ? "TODO_OVERDUE" : "TODO_DUE",
-    title: overdue ? "To-do overdue" : "To-do due today",
-    body: overdue
-      ? `Your to-do "${title}" is past due — open your dashboard to complete it.`
-      : `Your to-do "${title}" is due today — open your dashboard to complete it.`,
-    linkUrl: "/community/dashboard",
-    skipEmail: true,
+  const type = overdue ? "TODO_OVERDUE" : "TODO_DUE";
+  const notifTitle = overdue ? "To-do overdue" : "To-do due today";
+  const body = overdue
+    ? `Your to-do "${title}" is past due — open your dashboard to complete it.`
+    : `Your to-do "${title}" is due today — open your dashboard to complete it.`;
+  const linkUrl = "/community/dashboard";
+  const inbox = await createInAppNotification({
+    userId, type, title: notifTitle, body, linkUrl,
     dedupeKey: `todo-${overdue ? "overdue" : "due"}:${todoId}:${dueDay}`,
-    orgId,
   });
+  if (inbox.ok && !inbox.deduped) {
+    await maybePingCreatorAlert({
+      userId, type, orgId, title: notifTitle, body, linkUrl,
+    });
+  }
+  return inbox;
 }
 
 // ─── Campaign-change alerts (a brand/admin edited a campaign the creator is in) ─
@@ -398,19 +448,25 @@ export async function notifyCampaignPayUpdated(params: {
   orgId?: string;
 }): Promise<void> {
   const day = Math.floor((params.now ?? new Date()).getTime() / DAY_MS);
+  const title = "Campaign pay terms updated";
+  const body = `The pay terms for "${params.campaignName}" were updated. Open the campaign to review your earnings terms.`;
+  const linkUrl = "/campaigns";
+  const type = "CAMPAIGN_PAY_UPDATED";
   for (const r of params.recipients) {
-    // createNotification is non-throwing (best-effort) — a bad row must not
-    // abort the fan-out to the remaining creators.
-    await createNotification({
-      userId: r.userId,
-      type: "CAMPAIGN_PAY_UPDATED",
-      title: "Campaign pay terms updated",
-      body: `The pay terms for "${params.campaignName}" were updated. Open the campaign to review your earnings terms.`,
-      linkUrl: "/campaigns",
-      skipEmail: !r.emailOnCampaignUpdates,
+    const inbox = await createInAppNotification({
+      userId: r.userId, type, title, body, linkUrl,
       dedupeKey: `campaign-pay:${params.campaignId}:${r.userId}:${day}`,
-      orgId: params.orgId,
     });
+    if (!inbox.ok || inbox.deduped) continue;
+    await maybePingCreatorAlert({
+      userId: r.userId, type, orgId: params.orgId, title, body, linkUrl,
+    });
+    if (r.emailOnCampaignUpdates && inbox.notificationId) {
+      await maybeEnqueueNotificationEmail({
+        userId: r.userId, notificationId: inbox.notificationId,
+        type, title, body, linkUrl,
+      });
+    }
   }
 }
 
@@ -421,17 +477,25 @@ export async function notifyCampaignRetired(params: {
   /** The campaign's owning brand/community id — scopes the Discord auto-ping. */
   orgId?: string;
 }): Promise<void> {
+  const title = "Campaign retired";
+  const body = `"${params.campaignName}" has been retired. Your existing posts, views and earnings stay intact, but it's no longer accepting new posts.`;
+  const linkUrl = "/campaigns";
+  const type = "CAMPAIGN_RETIRED";
   for (const r of params.recipients) {
-    await createNotification({
-      userId: r.userId,
-      type: "CAMPAIGN_RETIRED",
-      title: "Campaign retired",
-      body: `"${params.campaignName}" has been retired. Your existing posts, views and earnings stay intact, but it's no longer accepting new posts.`,
-      linkUrl: "/campaigns",
-      skipEmail: !r.emailOnCampaignUpdates,
+    const inbox = await createInAppNotification({
+      userId: r.userId, type, title, body, linkUrl,
       dedupeKey: `campaign-retired:${params.campaignId}:${r.userId}`,
-      orgId: params.orgId,
     });
+    if (!inbox.ok || inbox.deduped) continue;
+    await maybePingCreatorAlert({
+      userId: r.userId, type, orgId: params.orgId, title, body, linkUrl,
+    });
+    if (r.emailOnCampaignUpdates && inbox.notificationId) {
+      await maybeEnqueueNotificationEmail({
+        userId: r.userId, notificationId: inbox.notificationId,
+        type, title, body, linkUrl,
+      });
+    }
   }
 }
 
