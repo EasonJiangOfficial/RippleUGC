@@ -1,45 +1,18 @@
 "use client";
 
-/**
- * VA per-creator warmup view — /va/[creatorId].
- *
- * The per-student click-through from the VA dashboard (/va): shows the warmups
- * the VA has to do for ONE assigned creator TODAY, and lets them work each one
- * (claim → run → mark done) via the shared WarmupTaskRow control reused from
- * the day's cross-creator queue.
- *
- * Data comes from GET /api/va/creators/[id]/warmup, which is assignment-scoped
- * server-side: a creator NOT assigned to this VA (another VA's creator, an
- * unassigned creator, a bogus id) returns 404 (IDOR guard, no existence leak).
- *
- * MONEY-FREE by construction: the endpoint returns only account + warmup-task
- * fields (platform, handle, followers, status, notes, timestamps) — never
- * earnings/pay/payout/tokens — and this page offers no post/submit/schedule
- * action, only warmup claim/complete.
- */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft, Flame } from "lucide-react";
+import { Flame } from "lucide-react";
+import { PlannerViewerBoard } from "@/components/posts/PlannerViewerBoard";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
-import { WarmupTaskRow, type WarmupTaskDto } from "@/components/va/WarmupTaskRow";
-
-// ─── API response shape (mirrors app/api/va/creators/[id]/warmup/route.ts) ────
 
 interface CreatorHead {
   id: string;
   name: string | null;
   email: string;
 }
-
-interface CreatorWarmupResponse {
-  creator: CreatorHead;
-  day: number;
-  tasks: WarmupTaskDto[];
-}
-
-// ─── Small presentational helpers ────────────────────────────────────────────
 
 function initials(name: string | null, email: string): string {
   const base = (name ?? email).trim();
@@ -48,16 +21,10 @@ function initials(name: string | null, email: string): string {
   return base.slice(0, 2).toUpperCase();
 }
 
-function creatorLabel(c: CreatorHead): string {
-  return c.name ?? c.email;
-}
-
-// ─── Page ────────────────────────────────────────────────────────────────────
-
-export default function VaCreatorWarmupPage() {
+export default function VaStudentPlannerPage() {
   const params = useParams<{ creatorId: string }>();
   const creatorId = params?.creatorId;
-  const [data, setData] = useState<CreatorWarmupResponse | null>(null);
+  const [creator, setCreator] = useState<CreatorHead | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -65,11 +32,11 @@ export default function VaCreatorWarmupPage() {
     try {
       const res = await fetch(`/api/va/creators/${creatorId}/warmup`);
       if (res.status === 404) {
-        throw new Error("This creator isn't assigned to you.");
+        throw new Error("This student isn't assigned to you.");
       }
       if (!res.ok) throw new Error(`Failed to load (${res.status})`);
-      const json = (await res.json()) as CreatorWarmupResponse;
-      setData(json);
+      const json = (await res.json()) as { creator: CreatorHead };
+      setCreator(json.creator);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong");
     }
@@ -79,28 +46,23 @@ export default function VaCreatorWarmupPage() {
     void load();
   }, [load]);
 
-  const backLink = (
-    <Link
-      href="/va"
-      className="mb-2 inline-flex items-center gap-1 text-xs text-[var(--glass-text-muted)] transition-colors hover:text-themed"
-    >
-      <ArrowLeft className="h-3.5 w-3.5" />
-      Back to creators
-    </Link>
+  const plannerEndpoint = useMemo(
+    () =>
+      creatorId
+        ? `/api/va/planner?creatorId=${encodeURIComponent(creatorId)}`
+        : "/api/va/planner",
+    [creatorId],
   );
 
   if (error) {
     return (
-      <div className="space-y-4">
-        {backLink}
-        <GlassCard className="text-center">
-          <p className="text-sm text-[var(--color-danger)]">{error}</p>
-        </GlassCard>
-      </div>
+      <GlassCard className="text-center">
+        <p className="text-sm text-[var(--color-danger)]">{error}</p>
+      </GlassCard>
     );
   }
 
-  if (data === null) {
+  if (creator === null) {
     return (
       <div className="flex min-h-[40vh] items-center justify-center">
         <Spinner />
@@ -108,57 +70,32 @@ export default function VaCreatorWarmupPage() {
     );
   }
 
-  const { creator, tasks } = data;
-  const remaining = tasks.filter(
-    (t) => t.status === "PENDING" || t.status === "CLAIMED",
-  ).length;
+  const label = creator.name ?? creator.email;
 
   return (
     <div className="space-y-6">
-      <div>
-        {backLink}
-        <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--surface-secondary)] text-sm font-semibold text-themed">
             {initials(creator.name, creator.email)}
           </div>
           <div className="min-w-0">
-            <h1 className="flex items-center gap-2 truncate text-2xl font-bold text-themed">
-              <Flame className="h-6 w-6 shrink-0 text-[var(--color-warning)]" />
-              {creatorLabel(creator)}
-            </h1>
+            <h1 className="truncate text-2xl font-bold text-themed">{label}</h1>
             <p className="truncate text-xs text-[var(--glass-text-muted)]">
               {creator.email}
             </p>
           </div>
         </div>
-        <p className="mt-2 text-sm text-[var(--glass-text-muted)]">
-          Warm up each of this creator&apos;s accounts, then mark it done.{" "}
-          {remaining} task{remaining === 1 ? "" : "s"} left today.
-        </p>
+        <Link
+          href={`/va/${creatorId}/warmup`}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-themed px-3 py-2 text-sm font-medium text-themed-muted transition hover:bg-[var(--surface-hover)] hover:text-themed"
+        >
+          <Flame className="h-4 w-4 text-[var(--color-warning)]" />
+          Warmup tasks
+        </Link>
       </div>
 
-      {tasks.length === 0 ? (
-        <GlassCard className="flex flex-col items-center gap-3 py-12 text-center">
-          <Flame className="h-8 w-8 text-[var(--glass-text-dim)]" />
-          <div>
-            <p className="text-base font-semibold text-themed">
-              Nothing to warm up today
-            </p>
-            <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
-              Once this creator has connected Instagram or TikTok accounts, the
-              day&apos;s warmup tasks show up here.
-            </p>
-          </div>
-        </GlassCard>
-      ) : (
-        <GlassCard>
-          <ul className="space-y-2">
-            {tasks.map((t) => (
-              <WarmupTaskRow key={t.id} task={t} onChanged={load} />
-            ))}
-          </ul>
-        </GlassCard>
-      )}
+      <PlannerViewerBoard dataEndpoint={plannerEndpoint} viewerRole="VA" />
     </div>
   );
 }

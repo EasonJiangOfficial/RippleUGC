@@ -13,6 +13,7 @@
  *     categoryId fallback, made-for-kids passthrough.
  */
 import { describe, it, expect } from "vitest";
+import { buildYouTubePublishTitle } from "@/lib/posts/final-caption";
 
 // ─── PostTarget-shaped fixture ───────────────────────────────────────────────
 interface YtTarget {
@@ -44,7 +45,9 @@ function assertYouTubeTargetUsable(target: YtTarget): void {
 // ─── Mirror of worker/index.ts: building PublishOptions.youtube ──────────────
 function buildYouTubePublishOptions(
   target: YtTarget,
-  finalCaption: string,
+  description: string,
+  postHashtags: string | null,
+  campaignDefaultHashtags: string | null,
 ): {
   title: string;
   privacyStatus: "public" | "unlisted" | "private";
@@ -52,10 +55,12 @@ function buildYouTubePublishOptions(
   madeForKids: boolean;
 } {
   return {
-    title:
-      target.youtubeTitle?.trim() ||
-      finalCaption.split("\n")[0]?.trim() ||
-      "Untitled",
+    title: buildYouTubePublishTitle(
+      target.youtubeTitle,
+      description,
+      postHashtags,
+      campaignDefaultHashtags,
+    ),
     privacyStatus:
       (target.youtubePrivacy as "public" | "unlisted" | "private") ?? "public",
     // Default to "24" (Entertainment) — matches the planner default.
@@ -118,6 +123,16 @@ describe("worker — buildYouTubePublishOptions", () => {
     expect(opts.title).toBe("Explicit Title");
   });
 
+  it("appends campaign hashtags to the YouTube title", () => {
+    const opts = buildYouTubePublishOptions(
+      makeTarget({ youtubeTitle: "Hook line" }),
+      "Hook line",
+      null,
+      "#fyp #music",
+    );
+    expect(opts.title).toBe("Hook line #fyp #music");
+  });
+
   it("trims the per-post title", () => {
     const opts = buildYouTubePublishOptions(
       makeTarget({ youtubeTitle: "  Padded Title  " }),
@@ -150,10 +165,12 @@ describe("worker — buildYouTubePublishOptions", () => {
     expect(opts.title).toBe("Untitled");
   });
 
-  it('falls back to "Untitled" when title is null and caption starts blank', () => {
+  it('falls back to "Untitled" when title is null and description is blank', () => {
     const opts = buildYouTubePublishOptions(
       makeTarget({ youtubeTitle: null }),
-      "   \nactual content",
+      "",
+      null,
+      null,
     );
     expect(opts.title).toBe("Untitled");
   });

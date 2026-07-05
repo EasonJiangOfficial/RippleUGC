@@ -24,12 +24,13 @@ import { Menu, PanelLeft, X } from "lucide-react";
 import {
   WorkspaceSidebar,
   WorkspaceSidebarContent,
+  type WorkspaceAssigneeNavConfig,
   type WorkspaceNavItem,
 } from "./WorkspaceSidebar";
 
 // Re-exported so the /editor + /va layouts can pull both the shell and its
 // nav-item type from a single module.
-export type { WorkspaceNavItem };
+export type { WorkspaceNavItem, WorkspaceAssigneeNavConfig };
 
 interface WorkspaceShellProps {
   /** Role indicator shown in the sidebar (e.g. "Editor", "VA"). */
@@ -38,6 +39,8 @@ interface WorkspaceShellProps {
   homeHref: string;
   /** Role-scoped nav — MUST be money-free (no earnings/pay/handles/publish). */
   navItems: readonly WorkspaceNavItem[];
+  /** Optional nested assignee list rendered above nav items. */
+  assigneeNav?: WorkspaceAssigneeNavConfig;
   children: React.ReactNode;
 }
 
@@ -45,6 +48,7 @@ export const WorkspaceShell = ({
   roleLabel,
   homeHref,
   navItems,
+  assigneeNav,
   children,
 }: WorkspaceShellProps) => {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -146,6 +150,7 @@ export const WorkspaceShell = ({
                 roleLabel={roleLabel}
                 homeHref={homeHref}
                 navItems={navItems}
+                assigneeNav={assigneeNav}
                 onNavigate={closeMobile}
               />
             </motion.div>
@@ -167,6 +172,7 @@ export const WorkspaceShell = ({
             roleLabel={roleLabel}
             homeHref={homeHref}
             navItems={navItems}
+            assigneeNav={assigneeNav}
             onCollapse={collapseSidebar}
           />
         </div>

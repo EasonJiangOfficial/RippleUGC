@@ -40,6 +40,8 @@ export interface EditorTransitionPatch {
   editDoneAt?: Date;
   editedByUserId?: string;
   creativePhase?: "FEEDBACK";
+  /** Cleared when a fresh edit round starts. */
+  footageApprovedAt?: null;
 }
 
 export type EditorTransitionPlan =
@@ -133,6 +135,8 @@ export function planEditorTransition(
       editDoneAt: ctx.now,
       // The single reused EDITING -> FEEDBACK creative-phase transition.
       creativePhase: "FEEDBACK",
+      // A new feedback round invalidates any prior creator approval.
+      footageApprovedAt: null,
     },
   };
 }

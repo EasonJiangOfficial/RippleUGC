@@ -770,6 +770,9 @@ model ScheduledPost {
   editStartedAt  DateTime?
   editDoneAt     DateTime?
   editedByUserId String?
+  /// Set when the creator approves the edit while still in FEEDBACK.
+  /// POSTED is reserved for when the worker confirms a live publish.
+  footageApprovedAt DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

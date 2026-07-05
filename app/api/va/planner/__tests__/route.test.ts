@@ -45,7 +45,7 @@ describe("GET /api/va/planner — auth negatives", () => {
       error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
     });
 
-    const res = await GET();
+    const res = await GET(new Request("http://localhost/api/va/planner"));
     expect(res.status).toBe(401);
     expect(await res.json()).toEqual({ error: "Unauthorized" });
     expect(mockGetVaPlanner).not.toHaveBeenCalled();
@@ -59,7 +59,7 @@ describe("GET /api/va/planner — auth negatives", () => {
       error: NextResponse.json({ error: "VA access required" }, { status: 403 }),
     });
 
-    const res = await GET();
+    const res = await GET(new Request("http://localhost/api/va/planner"));
     expect(res.status).toBe(403);
     expect(await res.json()).toEqual({ error: "VA access required" });
     expect(mockGetVaPlanner).not.toHaveBeenCalled();
@@ -76,7 +76,7 @@ describe("GET /api/va/planner — IDOR scoping", () => {
     });
     mockGetVaPlanner.mockResolvedValue({ campaigns: [], posts: [] });
 
-    await GET();
+    await GET(new Request("http://localhost/api/va/planner"));
 
     expect(mockGetVaPlanner).toHaveBeenCalledTimes(1);
     expect(mockGetVaPlanner).toHaveBeenCalledWith(["creator-a", "creator-b"]);
@@ -95,7 +95,7 @@ describe("GET /api/va/planner — IDOR scoping", () => {
     });
     mockGetVaPlanner.mockResolvedValue({ campaigns: [], posts: [] });
 
-    const res = await GET();
+    const res = await GET(new Request("http://localhost/api/va/planner"));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ campaigns: [], posts: [] });
     expect(mockGetVaPlanner).toHaveBeenCalledWith([]);
@@ -141,7 +141,7 @@ describe("GET /api/va/planner — payload money-safety", () => {
     };
     mockGetVaPlanner.mockResolvedValue(payload);
 
-    const res = await GET();
+    const res = await GET(new Request("http://localhost/api/va/planner"));
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body).toEqual(payload);

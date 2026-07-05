@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * Component test — the VA per-creator warmup view (/va/[creatorId]).
+ * Component test — the VA per-creator warmup view (/va/[creatorId]/warmup).
  *
  * Verifies the new page's real wiring: it calls the ASSIGNMENT-SCOPED endpoint
  * for the routed creatorId, reuses the shared WarmupTaskRow (Claim control),

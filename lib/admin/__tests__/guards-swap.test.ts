@@ -32,7 +32,11 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("next-auth", () => ({ getServerSession: mocks.getServerSession }));
-vi.mock("@/lib/auth", () => ({ authOptions: {} }));
+const mockLoadTeamMembershipClaims = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/auth", () => ({
+  authOptions: {},
+  loadTeamMembershipClaims: (id: string) => mockLoadTeamMembershipClaims(id),
+}));
 vi.mock("next/headers", () => ({
   cookies: vi.fn(async () => mocks.cookieStore),
 }));
@@ -101,6 +105,7 @@ async function seedLiveClaim() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockLoadTeamMembershipClaims.mockResolvedValue(undefined);
   mocks.cookieStore.get.mockReturnValue(undefined);
   mocks.prisma.brandTeamMember.findMany.mockResolvedValue([]);
 });

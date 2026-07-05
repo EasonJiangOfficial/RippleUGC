@@ -329,7 +329,7 @@ export default function LoginPage() {
               <div className="w-full border-t border-themed" />
             </div>
             <div className="relative flex justify-center text-xs">
-              <span className="bg-[var(--background)] px-3 text-themed-dim">
+              <span className="bg-[var(--auth-panel,var(--background))] px-3 text-themed-dim">
                 or
               </span>
             </div>

@@ -25,13 +25,16 @@ vi.mock("@/components/layout/WorkspaceShell", () => ({
   WorkspaceShell: ({
     roleLabel,
     navItems,
+    assigneeNav,
     children,
   }: {
     roleLabel: string;
     navItems: { name: string; href: string }[];
+    assigneeNav?: { sectionLabel: string };
     children: React.ReactNode;
   }) => (
     <div data-testid="workspace-shell" data-role={roleLabel}>
+      {assigneeNav && <span>{assigneeNav.sectionLabel}</span>}
       <nav>
         {navItems.map((item) => (
           <a key={item.href} href={item.href}>
@@ -47,7 +50,7 @@ vi.mock("@/components/layout/WorkspaceShell", () => ({
 import EditorLayout from "../layout";
 
 describe("EditorLayout", () => {
-  it("renders WorkspaceShell with Dashboard nav only", () => {
+  it("renders WorkspaceShell with students section, Dashboard, and Overall", () => {
     render(
       <EditorLayout>
         <div>child</div>
@@ -58,11 +61,15 @@ describe("EditorLayout", () => {
       "data-role",
       "Editor",
     );
+    expect(screen.getByText("Your students")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Dashboard" })).toHaveAttribute(
       "href",
-      "/editor",
+      "/editor/dashboard",
     );
-    expect(screen.queryByRole("link", { name: "Warmup" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Overall" })).toHaveAttribute(
+      "href",
+      "/editor/overall",
+    );
     expect(screen.getByText("child")).toBeInTheDocument();
   });
 });

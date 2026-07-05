@@ -18,6 +18,7 @@ import { ImpersonationBanner } from "@/components/ImpersonationBanner";
 import { AdminImpersonationBanner } from "@/components/AdminImpersonationBanner";
 import { classifyRoute, isShellLessRoute } from "@/lib/route-classification";
 import { useAdminImpersonationStatus } from "@/lib/admin/use-admin-impersonation";
+import { adminActAsWorkspaceRedirect } from "@/lib/admin/act-as-routing";
 import { useImpersonationStatus } from "@/lib/community/use-impersonation";
 import {
   resolveHomeWorkspace,
@@ -42,8 +43,11 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
   // admin, so the coaching-home + onboarding redirects below would read the
   // ADMIN's claims and eject the session off the target's creator pages.
   // Wait for the status to resolve, then skip all redirect logic while live.
-  const { impersonating: adminActingAs, loading: adminActAsLoading } =
-    useAdminImpersonationStatus();
+  const {
+    impersonating: adminActingAs,
+    target: adminActAsTarget,
+    loading: adminActAsLoading,
+  } = useAdminImpersonationStatus();
 
   // Mobile sidebar state — must be declared before early returns (React hooks rules)
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -98,7 +102,19 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
     // Same for an admin act-as session: the JWT belongs to the real admin,
     // so the coaching-home/onboarding logic below must never run on it.
     if (impersonationLoading || impersonating) return;
-    if (adminActAsLoading || adminActingAs) return;
+    if (adminActAsLoading) return;
+
+    // Admin act-as: the JWT is still the real admin, so route by the TARGET
+    // identity (status endpoint) — otherwise EDITOR/VA staff land on the
+    // creator /dashboard with the student sidebar.
+    if (adminActingAs && adminActAsTarget) {
+      const staffRedirect = adminActAsWorkspaceRedirect(pathname, adminActAsTarget);
+      if (staffRedirect) {
+        router.replace(staffRedirect);
+        return;
+      }
+      return;
+    }
 
     // Coaching accounts (auto-provisioned by a brand/community TEAM invite)
     // home in their org workspace. Any path that drops them on the CREATOR
@@ -148,6 +164,7 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
     impersonationLoading,
     adminActingAs,
     adminActAsLoading,
+    adminActAsTarget,
   ]);
 
   // Close mobile sidebar on route change

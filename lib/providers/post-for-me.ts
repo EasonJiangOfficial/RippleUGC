@@ -467,7 +467,7 @@ export const postForMeProvider: PostingProvider = {
     }
 
     const body = {
-      caption: options.caption,
+      caption: platform === "youtube" ? "" : options.caption,
       social_accounts: [providerAccountId],
       media: [{ url: options.videoUrl }],
       external_id: buildExternalId(account, options),
@@ -983,6 +983,7 @@ export interface BatchPublishResult {
 export async function publishBatchPostForMe(params: {
   targets: BatchPublishTarget[];
   caption: string;
+  platformCaption?: string;
   videoUrl: string;
   externalId: string;
   onProviderPostCreated?: (providerPostId: string) => Promise<void>;
@@ -992,6 +993,7 @@ export async function publishBatchPostForMe(params: {
     params.caption,
     params.videoUrl,
     params.externalId,
+    { platformCaption: params.platformCaption },
   );
 
   // Same non-idempotent create semantics as the single publish: retry ONLY on

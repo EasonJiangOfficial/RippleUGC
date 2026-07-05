@@ -16,10 +16,19 @@ import { NextResponse } from "next/server";
 import { requireEditor } from "@/lib/editor/auth";
 import { getEditorPlanner } from "@/lib/editor/planner";
 
-export async function GET() {
+export async function GET(req: Request) {
   const { creatorUserIds, error } = await requireEditor();
   if (error) return error;
 
-  const planner = await getEditorPlanner(creatorUserIds);
+  const creatorId = new URL(req.url).searchParams.get("creatorId");
+  let scopedIds = creatorUserIds;
+  if (creatorId) {
+    if (!creatorUserIds.includes(creatorId)) {
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
+    scopedIds = [creatorId];
+  }
+
+  const planner = await getEditorPlanner(scopedIds);
   return NextResponse.json(planner);
 }

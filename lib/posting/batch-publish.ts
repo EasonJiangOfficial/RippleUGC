@@ -15,6 +15,9 @@ import type {
 } from "@/lib/providers/pfm-batch";
 import { scheduleCapRetryIfEligible } from "@/lib/posts/cap-retry";
 import { shouldLeavePublishing } from "@/lib/posts/publish-error";
+import {
+  buildYouTubePublishTitle,
+} from "@/lib/posts/final-caption";
 
 type LogFn = (
   level: "INFO" | "WARN" | "ERROR",
@@ -35,6 +38,9 @@ export interface PublishBatchForPostParams {
   targets: TargetWithAccount[];
   videoUrl: string;
   finalCaption: string;
+  postDescription: string;
+  postHashtags: string | null;
+  campaignDefaultHashtags: string | null;
   log: LogFn;
 }
 
@@ -55,7 +61,16 @@ type TargetClaim =
 export async function publishBatchForPost(
   params: PublishBatchForPostParams,
 ): Promise<{ publishedCount: number }> {
-  const { post, targets, videoUrl, finalCaption, log } = params;
+  const {
+    post,
+    targets,
+    videoUrl,
+    finalCaption,
+    postDescription,
+    postHashtags,
+    campaignDefaultHashtags,
+    log,
+  } = params;
   let publishedCount = 0;
   const claimedTargets: ClaimedBatchTarget[] = [];
 
@@ -112,7 +127,9 @@ export async function publishBatchForPost(
     const batchTarget = await buildClaimedBatchTarget({
       target,
       account,
-      finalCaption,
+      postDescription,
+      postHashtags,
+      campaignDefaultHashtags,
       log,
       label,
       position,
@@ -138,9 +155,13 @@ export async function publishBatchForPost(
   const claimedIds = claimedTargets.map((t) => t.target.id);
 
   try {
+    const hasYouTube = claimedTargets.some(
+      (t) => t.account.platform === "YOUTUBE",
+    );
     const batchResult = await publishBatchPostForMe({
       targets: claimedTargets.map((t) => t.batchTarget),
-      caption: finalCaption,
+      caption: hasYouTube ? "" : finalCaption,
+      platformCaption: finalCaption,
       videoUrl,
       externalId: `post-batch-${post.id}`,
       onProviderPostCreated: async (providerPostId) => {
@@ -271,13 +292,25 @@ async function claimTargetForPublishing(
 async function buildClaimedBatchTarget(args: {
   target: TargetWithAccount;
   account: ConnectedAccount;
-  finalCaption: string;
+  postDescription: string;
+  postHashtags: string | null;
+  campaignDefaultHashtags: string | null;
   log: LogFn;
   label: string;
   position: number;
   total: number;
 }): Promise<BatchPublishTarget | null> {
-  const { target, account, finalCaption, log, label, position, total } = args;
+  const {
+    target,
+    account,
+    postDescription,
+    postHashtags,
+    campaignDefaultHashtags,
+    log,
+    label,
+    position,
+    total,
+  } = args;
 
   if (account.provider !== "POST_FOR_ME" || !account.providerAccountId) {
     await prisma.postTarget.update({
@@ -321,14 +354,22 @@ async function buildClaimedBatchTarget(args: {
   return {
     providerAccountId: account.providerAccountId,
     platform: account.platform,
-    options: batchOptionsForTarget(target, account, finalCaption),
+    options: batchOptionsForTarget(target, account, {
+      postDescription,
+      postHashtags,
+      campaignDefaultHashtags,
+    }),
   };
 }
 
 function batchOptionsForTarget(
   target: TargetWithAccount,
   account: ConnectedAccount,
-  finalCaption: string,
+  ctx: {
+    postDescription: string;
+    postHashtags: string | null;
+    campaignDefaultHashtags: string | null;
+  },
 ): BatchPublishOptions | undefined {
   if (account.platform === "INSTAGRAM" && target.igTrialReelType) {
     return {
@@ -358,10 +399,12 @@ function batchOptionsForTarget(
   if (account.platform === "YOUTUBE") {
     return {
       youtube: {
-        title:
-          target.youtubeTitle?.trim() ||
-          finalCaption.split("\n")[0]?.trim() ||
-          "Untitled",
+        title: buildYouTubePublishTitle(
+          target.youtubeTitle,
+          ctx.postDescription,
+          ctx.postHashtags,
+          ctx.campaignDefaultHashtags,
+        ),
         privacyStatus: target.youtubePrivacy as NonNullable<
           BatchPublishOptions["youtube"]
         >["privacyStatus"],

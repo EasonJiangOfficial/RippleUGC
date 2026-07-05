@@ -233,6 +233,9 @@ describe("publishBatchForPost", () => {
       targets,
       videoUrl: "https://cdn.example.com/video.mp4",
       finalCaption: "Caption\n\n#tags",
+      postDescription: "Caption",
+      postHashtags: "#tags",
+      campaignDefaultHashtags: null,
       log,
     });
 
@@ -240,7 +243,8 @@ describe("publishBatchForPost", () => {
     expect(mocks.publishBatchPostForMe).toHaveBeenCalledTimes(1);
     const call = mocks.publishBatchPostForMe.mock.calls[0][0];
     expect(call.externalId).toBe("post-batch-post_1");
-    expect(call.caption).toBe("Caption\n\n#tags");
+    expect(call.caption).toBe("");
+    expect(call.platformCaption).toBe("Caption\n\n#tags");
     expect(call.videoUrl).toBe("https://cdn.example.com/video.mp4");
     expect(call.targets).toEqual([
       {
@@ -267,7 +271,7 @@ describe("publishBatchForPost", () => {
         platform: "YOUTUBE",
         options: {
           youtube: {
-            title: "Caption",
+            title: "Caption #tags",
             privacyStatus: "public",
             madeForKids: false,
           },
@@ -311,6 +315,9 @@ describe("publishBatchForPost", () => {
       targets,
       videoUrl: "https://cdn.example.com/video.mp4",
       finalCaption: "caption",
+      postDescription: "caption",
+      postHashtags: null,
+      campaignDefaultHashtags: null,
       log: logFn(),
     });
 
@@ -347,6 +354,9 @@ describe("publishBatchForPost", () => {
       targets,
       videoUrl: "https://cdn.example.com/video.mp4",
       finalCaption: "caption",
+      postDescription: "caption",
+      postHashtags: null,
+      campaignDefaultHashtags: null,
       log,
     });
 
@@ -378,6 +388,9 @@ describe("publishBatchForPost", () => {
       targets,
       videoUrl: "https://cdn.example.com/video.mp4",
       finalCaption: "caption",
+      postDescription: "caption",
+      postHashtags: null,
+      campaignDefaultHashtags: null,
       log: logFn(),
     });
 
@@ -402,6 +415,9 @@ describe("publishBatchForPost", () => {
       targets,
       videoUrl: "https://cdn.example.com/video.mp4",
       finalCaption: "caption",
+      postDescription: "caption",
+      postHashtags: null,
+      campaignDefaultHashtags: null,
       log,
     });
 
@@ -427,6 +443,9 @@ describe("publishBatchForPost", () => {
       targets,
       videoUrl: "https://cdn.example.com/video.mp4",
       finalCaption: "caption",
+      postDescription: "caption",
+      postHashtags: null,
+      campaignDefaultHashtags: null,
       log: logFn(),
     });
 
@@ -448,6 +467,9 @@ describe("publishBatchForPost", () => {
       targets,
       videoUrl: "https://cdn.example.com/video.mp4",
       finalCaption: "caption",
+      postDescription: "caption",
+      postHashtags: null,
+      campaignDefaultHashtags: null,
       log: logFn(),
     });
 
@@ -476,6 +498,9 @@ describe("publishBatchForPost", () => {
       targets,
       videoUrl: "https://cdn.example.com/video.mp4",
       finalCaption: "caption",
+      postDescription: "caption",
+      postHashtags: null,
+      campaignDefaultHashtags: null,
       log: logFn(),
     });
 
@@ -500,6 +525,9 @@ describe("publishBatchForPost", () => {
       targets,
       videoUrl: "https://cdn.example.com/video.mp4",
       finalCaption: "caption",
+      postDescription: "caption",
+      postHashtags: null,
+      campaignDefaultHashtags: null,
       log: logFn(),
     });
 

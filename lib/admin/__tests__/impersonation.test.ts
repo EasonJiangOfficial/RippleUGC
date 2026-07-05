@@ -190,13 +190,13 @@ describe("startAdminImpersonation", () => {
         role: "CREATOR",
         teamMemberships: [{ role: "EDITOR", orgType: "BRAND" }],
       }),
-    ).toBe("/editor");
+    ).toBe("/editor/dashboard");
     expect(
       targetHomePath({
         role: "CREATOR",
         teamMemberships: [{ role: "VA", orgType: "COMMUNITY" }],
       }),
-    ).toBe("/va");
+    ).toBe("/va/dashboard");
     expect(
       targetHomePath({
         role: "CREATOR",
@@ -222,7 +222,7 @@ describe("startAdminImpersonation", () => {
     mocks.prisma.adminImpersonationSession.create.mockResolvedValue({ id: SESSION_ID });
     const result = await startAdminImpersonation(ADMIN, TARGET);
     expect(result.error).toBeNull();
-    expect(result.redirect).toBe("/editor");
+    expect(result.redirect).toBe("/editor/dashboard");
   });
 
   it("startAdminImpersonation lands a VA target on /va", async () => {
@@ -241,7 +241,7 @@ describe("startAdminImpersonation", () => {
     mocks.prisma.adminImpersonationSession.create.mockResolvedValue({ id: SESSION_ID });
     const result = await startAdminImpersonation(ADMIN, TARGET);
     expect(result.error).toBeNull();
-    expect(result.redirect).toBe("/va");
+    expect(result.redirect).toBe("/va/dashboard");
   });
 
   it("resolveAccountHomePath matches targetHomePath for the role matrix", () => {

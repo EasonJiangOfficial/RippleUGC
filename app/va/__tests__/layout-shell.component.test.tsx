@@ -25,13 +25,16 @@ vi.mock("@/components/layout/WorkspaceShell", () => ({
   WorkspaceShell: ({
     roleLabel,
     navItems,
+    assigneeNav,
     children,
   }: {
     roleLabel: string;
     navItems: { name: string; href: string }[];
+    assigneeNav?: { sectionLabel: string };
     children: React.ReactNode;
   }) => (
     <div data-testid="workspace-shell" data-role={roleLabel}>
+      {assigneeNav && <span>{assigneeNav.sectionLabel}</span>}
       <nav>
         {navItems.map((item) => (
           <a key={item.href} href={item.href}>
@@ -47,7 +50,7 @@ vi.mock("@/components/layout/WorkspaceShell", () => ({
 import VaLayout from "../layout";
 
 describe("VaLayout", () => {
-  it("renders WorkspaceShell with Dashboard + Warmup nav", () => {
+  it("renders WorkspaceShell with students section, Dashboard, and Overall", () => {
     render(
       <VaLayout>
         <div>child</div>
@@ -58,13 +61,14 @@ describe("VaLayout", () => {
       "data-role",
       "VA",
     );
+    expect(screen.getByText("Your students")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Dashboard" })).toHaveAttribute(
       "href",
-      "/va",
+      "/va/dashboard",
     );
-    expect(screen.getByRole("link", { name: "Warmup" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Overall" })).toHaveAttribute(
       "href",
-      "/va/warmup",
+      "/va/overall",
     );
     expect(screen.getByText("child")).toBeInTheDocument();
   });

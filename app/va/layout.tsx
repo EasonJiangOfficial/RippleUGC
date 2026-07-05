@@ -3,15 +3,20 @@
 import { useEffect, useMemo } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
-import { Flame, LayoutDashboard } from "lucide-react";
+import { LayoutDashboard, LayoutGrid } from "lucide-react";
 import { Spinner } from "@/components/ui/Spinner";
 import { useAdminImpersonationStatus } from "@/lib/admin/use-admin-impersonation";
-import { WorkspaceShell } from "@/components/layout/WorkspaceShell";
+import {
+  WorkspaceShell,
+  type WorkspaceAssigneeNavConfig,
+} from "@/components/layout/WorkspaceShell";
 import { sessionIsVa, type VaSessionUser } from "@/lib/va/session";
 
+const VA_HOME = "/va/dashboard";
+
 const VA_NAV = [
-  { name: "Dashboard", href: "/va", icon: LayoutDashboard },
-  { name: "Warmup", href: "/va/warmup", icon: Flame },
+  { name: "Dashboard", href: VA_HOME, icon: LayoutDashboard },
+  { name: "Overall", href: "/va/overall", icon: LayoutGrid },
 ] as const;
 
 export default function VaLayout({ children }: { children: React.ReactNode }) {
@@ -20,6 +25,15 @@ export default function VaLayout({ children }: { children: React.ReactNode }) {
   const { impersonating: adminActingAs, loading: adminActAsLoading } = useAdminImpersonationStatus();
   const isVa = sessionIsVa(session?.user as VaSessionUser | undefined);
   const navItems = useMemo(() => [...VA_NAV], []);
+  const assigneeNav = useMemo<WorkspaceAssigneeNavConfig>(
+    () => ({
+      sectionLabel: "Your students",
+      listEndpoint: "/api/va/creators",
+      responseKey: "creators",
+      hrefFor: (id) => `/va/${id}`,
+    }),
+    [],
+  );
 
   useEffect(() => {
     if (status === "unauthenticated") { router.replace("/login"); return; }
@@ -31,5 +45,14 @@ export default function VaLayout({ children }: { children: React.ReactNode }) {
     return <div className="flex min-h-screen items-center justify-center bg-[var(--background)]"><Spinner /></div>;
   }
 
-  return <WorkspaceShell roleLabel="VA" homeHref="/va" navItems={navItems}>{children}</WorkspaceShell>;
+  return (
+    <WorkspaceShell
+      roleLabel="VA"
+      homeHref={VA_HOME}
+      navItems={navItems}
+      assigneeNav={assigneeNav}
+    >
+      {children}
+    </WorkspaceShell>
+  );
 }

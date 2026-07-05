@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { buildFinalCaption } from "@/lib/posts/final-caption";
+import {
+  buildFinalCaption,
+  buildYouTubePublishTitle,
+} from "@/lib/posts/final-caption";
 
 describe("buildFinalCaption", () => {
   it("uses the post's own hashtags when present", () => {

@@ -1,17 +1,5 @@
 /**
  * Integration tests for GET /api/editor/planner — the editor restricted planner.
- *
- * `@/lib/editor/auth` (guard) and `@/lib/editor/planner` (data) are mocked so we
- * exercise the ROUTE's wiring: auth gate short-circuits before any DB read, and
- * the assignment-scoped creatorUserIds — and ONLY those — flow into the data
- * layer (IDOR).
- *
- * Pinned:
- *  - AUTH: a guard error (401/403) passes straight through; the data layer is
- *    never called.
- *  - IDOR: the exact creatorUserIds from the guard are passed to getEditorPlanner
- *    (a non-assigned creator can never be queried).
- *  - Success returns the planner payload as JSON.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextResponse } from "next/server";
@@ -28,6 +16,10 @@ vi.mock("@/lib/editor/planner", () => ({
 
 import { GET } from "@/app/api/editor/planner/route";
 
+function req(url = "http://localhost/api/editor/planner") {
+  return new Request(url);
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
 });
@@ -39,7 +31,7 @@ describe("GET /api/editor/planner", () => {
       error: NextResponse.json({ error: "Editor access required" }, { status: 403 }),
     });
 
-    const res = await GET();
+    const res = await GET(req());
     expect(res.status).toBe(403);
     expect(mockGetEditorPlanner).not.toHaveBeenCalled();
   });
@@ -53,8 +45,34 @@ describe("GET /api/editor/planner", () => {
     });
     mockGetEditorPlanner.mockResolvedValue({ campaigns: [], posts: [] });
 
-    await GET();
+    await GET(req());
     expect(mockGetEditorPlanner).toHaveBeenCalledWith(["creator-a", "creator-b"]);
+  });
+
+  it("scopes to a single creatorId when provided and assigned", async () => {
+    mockRequireEditor.mockResolvedValue({
+      userId: "editor-1",
+      brandId: "org-1",
+      creatorUserIds: ["creator-a", "creator-b"],
+      error: null,
+    });
+    mockGetEditorPlanner.mockResolvedValue({ campaigns: [], posts: [] });
+
+    await GET(req("http://localhost/api/editor/planner?creatorId=creator-b"));
+    expect(mockGetEditorPlanner).toHaveBeenCalledWith(["creator-b"]);
+  });
+
+  it("returns 404 for creatorId outside assignments", async () => {
+    mockRequireEditor.mockResolvedValue({
+      userId: "editor-1",
+      brandId: "org-1",
+      creatorUserIds: ["creator-a"],
+      error: null,
+    });
+
+    const res = await GET(req("http://localhost/api/editor/planner?creatorId=other"));
+    expect(res.status).toBe(404);
+    expect(mockGetEditorPlanner).not.toHaveBeenCalled();
   });
 
   it("returns the planner payload on success", async () => {
@@ -86,11 +104,10 @@ describe("GET /api/editor/planner", () => {
     };
     mockGetEditorPlanner.mockResolvedValue(payload);
 
-    const res = await GET();
+    const res = await GET(req());
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body).toEqual(payload);
-    // Money-safety at the wire: no leaky key made it into the response.
     expect(JSON.stringify(body).toLowerCase()).not.toMatch(
       /hashtag|"targets"|connectedaccount|payout|username|token/,
     );

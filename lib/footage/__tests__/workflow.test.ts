@@ -11,6 +11,7 @@ describe("planFootageTransition", () => {
       ok: true,
       patch: { creativePhase: "EDITING", editorState: "NOT_STARTED" },
       notifyEditors: true,
+      clearFootageApproved: true,
     });
   });
 
@@ -22,16 +23,30 @@ describe("planFootageTransition", () => {
     expect(plan.ok).toBe(false);
   });
 
-  it("APPROVE moves FEEDBACK to POSTED", () => {
+  it("APPROVE keeps FEEDBACK and stamps approval", () => {
     const plan = planFootageTransition(
       { creativePhase: "FEEDBACK", editorState: "DONE", hasVideo: true },
       "APPROVE",
     );
     expect(plan).toEqual({
       ok: true,
-      patch: { creativePhase: "POSTED" },
+      patch: {},
       notifyEditors: false,
+      setFootageApproved: true,
     });
+  });
+
+  it("APPROVE is idempotent when already approved", () => {
+    const plan = planFootageTransition(
+      {
+        creativePhase: "FEEDBACK",
+        editorState: "DONE",
+        hasVideo: true,
+        footageApprovedAt: "2026-07-04T12:00:00.000Z",
+      },
+      "APPROVE",
+    );
+    expect(plan).toEqual({ ok: true, patch: {}, notifyEditors: false });
   });
 
   it("REQUEST_REVISION resets editor sub-state", () => {
@@ -42,6 +57,7 @@ describe("planFootageTransition", () => {
     expect(plan).toMatchObject({
       ok: true,
       notifyEditors: true,
+      clearFootageApproved: true,
       patch: {
         creativePhase: "EDITING",
         editorState: "NOT_STARTED",
