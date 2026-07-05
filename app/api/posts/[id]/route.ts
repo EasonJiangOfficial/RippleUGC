@@ -1039,13 +1039,20 @@ export async function PATCH(req: NextRequest, { params }: Params) {
         creativePhase: post.creativePhase as string,
         editorState: post.editorState,
         hasVideo: Boolean(post.videoId),
+        footageApprovedAt: post.footageApprovedAt,
       },
       footageAction,
     );
     if (!footagePlan.ok) {
       return NextResponse.json({ error: footagePlan.message }, { status: footagePlan.status });
     }
-    footageWorkflowPatch = footagePlan.patch as Record<string, unknown>;
+    footageWorkflowPatch = { ...(footagePlan.patch as Record<string, unknown>) };
+    if (footagePlan.setFootageApproved) {
+      footageWorkflowPatch.footageApprovedAt = new Date();
+    }
+    if (footagePlan.clearFootageApproved) {
+      footageWorkflowPatch.footageApprovedAt = null;
+    }
   }
 
   // Determine the OTHER fields the caller is also trying to change. The
@@ -1336,7 +1343,12 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       // accepted (zod restricts the literal set). The worker auto-syncs
       // `POSTED` when it flips status to PUBLISHED / PARTIALLY_PUBLISHED.
       ...(footageWorkflowPatch ?? {}),
-      ...(creativePhase !== undefined && footageAction === undefined ? { creativePhase } : {}),
+      ...(creativePhase !== undefined && footageAction === undefined
+        ? {
+            creativePhase,
+            ...(creativePhase !== "FEEDBACK" ? { footageApprovedAt: null } : {}),
+          }
+        : {}),
       // FIX 4 — planner DnD sort order. The client computes a midpoint
       // between adjacent rows and PATCHes the moved row; the server
       // just persists the integer. Cross-phase moves combine `sortOrder`
@@ -1992,6 +2004,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     status: updated.status,
     creativePhase: updated.creativePhase,
     sortOrder: updated.sortOrder,
+    footageApprovedAt: updated.footageApprovedAt?.toISOString() ?? null,
     ...(newDate ? { scheduledAt: newDate.toISOString() } : {}),
   });
 

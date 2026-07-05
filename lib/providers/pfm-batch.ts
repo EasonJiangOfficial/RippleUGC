@@ -134,7 +134,9 @@ export function buildBatchPublishBody(
   caption: string,
   videoUrl: string,
   externalId: string,
+  options?: { platformCaption?: string },
 ): object {
+  const platformCaption = options?.platformCaption ?? caption;
   if (targets.length === 0) {
     throw new Error("Batch publish requires at least one target");
   }
@@ -152,7 +154,7 @@ export function buildBatchPublishBody(
   for (const target of targets) {
     platform_configurations[platformSlug(target.platform)] = platformConfiguration(
       target,
-      caption,
+      platformCaption,
     );
   }
 

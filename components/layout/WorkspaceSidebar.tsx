@@ -37,6 +37,12 @@ import {
 } from "lucide-react";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import { useTheme } from "@/lib/theme-context";
+import {
+  WorkspaceAssigneeNav,
+  type WorkspaceAssigneeNavConfig,
+} from "@/components/workspace/WorkspaceAssigneeNav";
+
+export type { WorkspaceAssigneeNavConfig };
 
 export interface WorkspaceNavItem {
   name: string;
@@ -51,6 +57,8 @@ interface WorkspaceSidebarContentProps {
   homeHref: string;
   /** Role-scoped nav — MUST be money-free (no earnings/pay/handles/publish). */
   navItems: readonly WorkspaceNavItem[];
+  /** Optional nested assignee list (students / creators). */
+  assigneeNav?: WorkspaceAssigneeNavConfig;
   onNavigate?: () => void;
   onCollapse?: () => void;
 }
@@ -59,6 +67,7 @@ export const WorkspaceSidebarContent = ({
   roleLabel,
   homeHref,
   navItems,
+  assigneeNav,
   onNavigate,
   onCollapse,
 }: WorkspaceSidebarContentProps) => {
@@ -133,13 +142,17 @@ export const WorkspaceSidebarContent = ({
         className="flex flex-1 flex-col px-4 pt-4 pb-8 space-y-1 relative"
       >
         <LayoutGroup>
+          {assigneeNav && (
+            <WorkspaceAssigneeNav
+              {...assigneeNav}
+              onNavigate={onNavigate}
+            />
+          )}
           {navItems.map((item) => {
-            // The landing route matches EXACTLY (so /va does not stay active on
-            // /va/warmup); every other item matches by prefix.
             const isActive =
-              item.href === homeHref
-                ? pathname === item.href
-                : pathname.startsWith(item.href);
+              item.href.endsWith("/dashboard")
+                ? pathname === item.href || pathname === homeHref
+                : pathname === item.href || pathname.startsWith(`${item.href}/`);
             return (
               <Link
                 key={item.href}
@@ -259,6 +272,7 @@ interface WorkspaceSidebarProps {
   roleLabel: string;
   homeHref: string;
   navItems: readonly WorkspaceNavItem[];
+  assigneeNav?: WorkspaceAssigneeNavConfig;
   onCollapse?: () => void;
 }
 
@@ -266,6 +280,7 @@ export const WorkspaceSidebar = ({
   roleLabel,
   homeHref,
   navItems,
+  assigneeNav,
   onCollapse,
 }: WorkspaceSidebarProps) => {
   return (
@@ -274,6 +289,7 @@ export const WorkspaceSidebar = ({
         roleLabel={roleLabel}
         homeHref={homeHref}
         navItems={navItems}
+        assigneeNav={assigneeNav}
         onCollapse={onCollapse}
       />
     </aside>

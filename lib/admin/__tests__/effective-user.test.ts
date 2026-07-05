@@ -27,7 +27,11 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("next-auth", () => ({ getServerSession: vi.fn() }));
-vi.mock("@/lib/auth", () => ({ authOptions: {} }));
+const mockLoadTeamMembershipClaims = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/auth", () => ({
+  authOptions: {},
+  loadTeamMembershipClaims: (id: string) => mockLoadTeamMembershipClaims(id),
+}));
 vi.mock("next/headers", () => ({
   cookies: vi.fn(async () => mocks.cookieStore),
 }));
@@ -99,6 +103,7 @@ function seedValidDb() {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.cookieStore.get.mockReturnValue(undefined);
+  mockLoadTeamMembershipClaims.mockResolvedValue(undefined);
 });
 
 describe("resolveEffectiveSession", () => {
@@ -199,6 +204,32 @@ describe("resolveEffectiveSession", () => {
     const result = await resolveEffectiveSession(session);
     expect(result.session).toBe(session);
     expect(result.userId).toBe(ADMIN);
+  });
+
+  it("loads the target's team memberships for non-BRAND staff (EDITOR/VA routing)", async () => {
+    await seedCookie();
+    seedValidDb();
+    mocks.prisma.user.findUnique.mockImplementation(
+      async (args: { where: { id: string } }) => {
+        if (args.where.id === ADMIN) return { adminRole: "ADMIN" };
+        if (args.where.id === TARGET)
+          return {
+            ...TARGET_ROW,
+            role: "CREATOR",
+            orgType: "BRAND",
+          };
+        return null;
+      },
+    );
+    mockLoadTeamMembershipClaims.mockResolvedValue([
+      { brandId: "b1", role: "EDITOR", brandName: "Acme", orgType: "BRAND" },
+    ]);
+    const session = adminSession();
+    const result = await resolveEffectiveSession(session);
+    expect(result.actingAsTarget).toBe(true);
+    expect((result.session.user as { teamMemberships?: unknown[] }).teamMemberships).toEqual([
+      { brandId: "b1", role: "EDITOR", brandName: "Acme", orgType: "BRAND" },
+    ]);
   });
 
   it("does NOT swap for a tampered cookie", async () => {

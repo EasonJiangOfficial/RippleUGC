@@ -24,6 +24,7 @@
  */
 import type { Session } from "next-auth";
 import { prisma } from "@/lib/prisma";
+import { loadTeamMembershipClaims } from "@/lib/auth";
 import {
   readAdminImpersonationClaim,
   validateAdminImpersonationClaimForSession,
@@ -109,6 +110,14 @@ export async function resolveEffectiveSession(
   // Build the swapped session as a NEW object (immutability — the original
   // session object is returned untouched on every other path and must not be
   // polluted by the swap).
+  // Load the TARGET's org-staff memberships (EDITOR / VA / MANAGER …).
+  // The admin's JWT claims must never leak through — but the target's must,
+  // or client routing treats every staff account as a plain creator.
+  const targetTeamMemberships =
+    target.role === "BRAND"
+      ? undefined
+      : await loadTeamMembershipClaims(target.id);
+
   const swappedUser: SessionUserShape = {
     ...(realUser as SessionUserShape),
     id: target.id,
@@ -122,10 +131,7 @@ export async function resolveEffectiveSession(
     // The target is never an admin (start + validation both enforce it) and
     // the admin's own privileges must not leak into the acted-as identity.
     adminRole: "USER",
-    // The admin's own team-membership claims must not leak either; guards
-    // that need the target's memberships read BrandTeamMember from the DB by
-    // userId, which now resolves the target.
-    teamMemberships: [],
+    teamMemberships: targetTeamMemberships ?? [],
   };
 
   const swapped: Session = {

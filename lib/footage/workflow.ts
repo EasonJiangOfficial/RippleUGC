@@ -2,10 +2,12 @@
  * Creator footage workflow — pure state machine for hand-off and feedback.
  *
  *   FILMING  --HAND_OFF-->         EDITING  (requires uploaded video)
- *   FEEDBACK --APPROVE-->          POSTED   ("finished" review)
+ *   FEEDBACK --APPROVE-->          FEEDBACK  (stamped footageApprovedAt)
  *   FEEDBACK --REQUEST_REVISION--> EDITING  (editor sub-state reset)
  *
- * MONEY-FREE: only creativePhase + editor workflow stamps.
+ * POSTED is only set by the publish worker once a video is live — never here.
+ *
+ * MONEY-FREE: only creativePhase + editor workflow stamps + approval timestamp.
  */
 
 export const FOOTAGE_ACTIONS = [
@@ -20,10 +22,11 @@ export interface FootageRowState {
   creativePhase: string;
   editorState: string;
   hasVideo: boolean;
+  footageApprovedAt?: Date | string | null;
 }
 
 export interface FootageTransitionPatch {
-  creativePhase?: "EDITING" | "POSTED";
+  creativePhase?: "EDITING";
   editorState?: "NOT_STARTED";
   editStartedAt?: null;
   editDoneAt?: null;
@@ -31,14 +34,20 @@ export interface FootageTransitionPatch {
 }
 
 export type FootageTransitionPlan =
-  | { ok: true; patch: FootageTransitionPatch; notifyEditors: boolean }
+  | {
+      ok: true;
+      patch: FootageTransitionPatch;
+      notifyEditors: boolean;
+      setFootageApproved?: boolean;
+      clearFootageApproved?: boolean;
+    }
   | { ok: false; status: 409; message: string };
 
 export function planFootageTransition(
   current: FootageRowState,
   action: FootageAction,
 ): FootageTransitionPlan {
-  const { creativePhase, editorState, hasVideo } = current;
+  const { creativePhase, editorState, hasVideo, footageApprovedAt } = current;
 
   if (action === "HAND_OFF") {
     if (creativePhase !== "FILMING") {
@@ -59,6 +68,7 @@ export function planFootageTransition(
       ok: true,
       patch: { creativePhase: "EDITING", editorState: "NOT_STARTED" },
       notifyEditors: true,
+      clearFootageApproved: true,
     };
   }
 
@@ -70,10 +80,14 @@ export function planFootageTransition(
         message: "Only a video awaiting your feedback can be approved.",
       };
     }
+    if (footageApprovedAt) {
+      return { ok: true, patch: {}, notifyEditors: false };
+    }
     return {
       ok: true,
-      patch: { creativePhase: "POSTED" },
+      patch: {},
       notifyEditors: false,
+      setFootageApproved: true,
     };
   }
 
@@ -101,5 +115,6 @@ export function planFootageTransition(
       editedByUserId: null,
     },
     notifyEditors: true,
+    clearFootageApproved: true,
   };
 }

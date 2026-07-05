@@ -75,6 +75,7 @@ describe("planEditorTransition · FINISH", () => {
         editorState: "DONE",
         editDoneAt: CTX.now,
         creativePhase: "FEEDBACK",
+        footageApprovedAt: null,
       },
     });
   });

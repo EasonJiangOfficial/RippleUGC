@@ -21,7 +21,11 @@ import {
   isTikTokRateCapError,
 } from "@/lib/providers/post-for-me";
 import { shouldLeavePublishing } from "@/lib/posts/publish-error";
-import { buildFinalCaption } from "@/lib/posts/final-caption";
+import {
+  buildFinalCaption,
+  buildYouTubePublishTitle,
+  YOUTUBE_PUBLISH_DESCRIPTION,
+} from "@/lib/posts/final-caption";
 import { retryPublishTarget } from "@/lib/posts/retry-publish";
 import { isBatchEligible } from "@/lib/posting/batch-eligibility";
 import { publishBatchForPost } from "@/lib/posting/batch-publish";
@@ -830,6 +834,9 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
         targets: post.targets.filter((t) => t.status !== "PUBLISHED"),
         videoUrl,
         finalCaption,
+        postDescription: post.description,
+        postHashtags: post.hashtags,
+        campaignDefaultHashtags: post.campaign?.defaultHashtags ?? null,
         log,
       });
       publishedCount = batchResult.publishedCount;
@@ -1024,7 +1031,10 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
         }
         const result = await publishForAccount(accountForPublish, {
           videoUrl,
-          caption: finalCaption,
+          caption:
+            account.platform === "YOUTUBE"
+              ? YOUTUBE_PUBLISH_DESCRIPTION
+              : finalCaption,
           idempotencyKey: target.id,
           onProviderPostCreated: async (providerPostId) => {
             // Record the id LOCALLY first. PFM has now accepted the post, so
@@ -1063,12 +1073,12 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
           youtube:
             account.platform === "YOUTUBE"
               ? {
-                  // Title prefers the per-post YouTube setting; falls back
-                  // to the caption's first line for legacy rows.
-                  title:
-                    target.youtubeTitle?.trim() ||
-                    finalCaption.split("\n")[0]?.trim() ||
-                    "Untitled",
+                  title: buildYouTubePublishTitle(
+                    target.youtubeTitle,
+                    post.description,
+                    post.hashtags,
+                    post.campaign?.defaultHashtags,
+                  ),
                   privacyStatus:
                     (target.youtubePrivacy as
                       | "public"

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import { Check, RotateCcw, Send } from "lucide-react";
+import { Check, Send } from "lucide-react";
 import type { CreativePhase } from "@/lib/planner/creative-phase";
 
 interface FootageWorkflowActionsProps {
@@ -9,7 +9,12 @@ interface FootageWorkflowActionsProps {
   readonly creativePhase: CreativePhase;
   readonly editorState: string;
   readonly hasVideo: boolean;
-  readonly onUpdated: (patch: { creativePhase: string; editorState?: string }) => void;
+  readonly footageApprovedAt?: string | null;
+  readonly onUpdated: (patch: {
+    creativePhase: string;
+    editorState?: string;
+    footageApprovedAt?: string | null;
+  }) => void;
 }
 
 export function FootageWorkflowActions({
@@ -17,13 +22,14 @@ export function FootageWorkflowActions({
   creativePhase,
   editorState,
   hasVideo,
+  footageApprovedAt,
   onUpdated,
 }: FootageWorkflowActionsProps) {
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const run = useCallback(
-    async (action: "HAND_OFF" | "APPROVE" | "REQUEST_REVISION") => {
+    async (action: "HAND_OFF" | "APPROVE") => {
       setPending(action);
       setError(null);
       try {
@@ -36,6 +42,7 @@ export function FootageWorkflowActions({
           error?: string;
           creativePhase?: string;
           editorState?: string;
+          footageApprovedAt?: string | null;
         };
         if (!res.ok) {
           setError(typeof data.error === "string" ? data.error : "Action failed");
@@ -44,6 +51,7 @@ export function FootageWorkflowActions({
         onUpdated({
           creativePhase: data.creativePhase ?? creativePhase,
           editorState: data.editorState ?? editorState,
+          footageApprovedAt: data.footageApprovedAt ?? footageApprovedAt ?? null,
         });
       } catch {
         setError("Network error — try again");
@@ -51,7 +59,7 @@ export function FootageWorkflowActions({
         setPending(null);
       }
     },
-    [postId, creativePhase, editorState, onUpdated],
+    [postId, creativePhase, editorState, footageApprovedAt, onUpdated],
   );
 
   if (creativePhase === "FILMING" && hasVideo) {
@@ -71,29 +79,22 @@ export function FootageWorkflowActions({
     );
   }
 
-  if (creativePhase === "FEEDBACK" && editorState === "DONE") {
+  if (
+    creativePhase === "FEEDBACK" &&
+    editorState === "DONE" &&
+    !footageApprovedAt
+  ) {
     return (
       <div className="flex flex-col gap-1" onClick={(e) => e.stopPropagation()}>
-        <div className="flex flex-wrap gap-1">
-          <button
-            type="button"
-            disabled={pending !== null}
-            onClick={() => void run("APPROVE")}
-            className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/25 disabled:opacity-50 dark:text-emerald-300"
-          >
-            <Check className="h-3 w-3" />
-            {pending === "APPROVE" ? "Saving…" : "Approve edit"}
-          </button>
-          <button
-            type="button"
-            disabled={pending !== null}
-            onClick={() => void run("REQUEST_REVISION")}
-            className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-2 py-1 text-[11px] font-medium text-amber-800 hover:bg-amber-500/25 disabled:opacity-50 dark:text-amber-300"
-          >
-            <RotateCcw className="h-3 w-3" />
-            {pending === "REQUEST_REVISION" ? "Sending…" : "Request revision"}
-          </button>
-        </div>
+        <button
+          type="button"
+          disabled={pending !== null}
+          onClick={() => void run("APPROVE")}
+          className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/25 disabled:opacity-50 dark:text-emerald-300"
+        >
+          <Check className="h-3 w-3" />
+          {pending === "APPROVE" ? "Saving…" : "Approve video"}
+        </button>
         {error ? <span className="text-[10px] text-red-600">{error}</span> : null}
       </div>
     );

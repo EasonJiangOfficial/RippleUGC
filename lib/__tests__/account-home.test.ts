@@ -11,23 +11,23 @@ describe("resolveAccountHomePath", () => {
     ).toBe("/community/dashboard");
   });
 
-  it("routes VA staff to /va before coaching-account logic", () => {
+  it("routes VA staff to /va/dashboard before coaching-account logic", () => {
     expect(
       resolveAccountHomePath({
         role: "CREATOR",
         isCoachingAccount: true,
         teamMemberships: [{ role: "VA", orgType: "BRAND" }],
       }),
-    ).toBe("/va");
+    ).toBe("/va/dashboard");
   });
 
-  it("routes EDITOR staff to /editor", () => {
+  it("routes EDITOR staff to /editor/dashboard", () => {
     expect(
       resolveAccountHomePath({
         role: "CREATOR",
         teamMemberships: [{ role: "EDITOR", orgType: "BRAND" }],
       }),
-    ).toBe("/editor");
+    ).toBe("/editor/dashboard");
   });
 
   it("routes coaching accounts to their org dashboard", () => {

@@ -58,6 +58,8 @@ export function publishPostEvent(
     scheduledAt?: string;
     /** FIX 4 — DnD reorder. Pushed so cross-tab planner stays in sync. */
     sortOrder?: number;
+    /** Footage approval stamp while still in FEEDBACK (before publish). */
+    footageApprovedAt?: string | null;
   }
 ): void {
   try {

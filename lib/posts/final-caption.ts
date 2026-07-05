@@ -6,29 +6,54 @@
  * `hashtags` win, else the campaign's `defaultHashtags`, else none. Precedence
  * mirrors `resolveFillHashtags` (lib/drive/slot-fill.ts).
  *
- * Why a publish-time fallback rather than trusting `post.hashtags`: several
- * row-creation paths persist ONLY client-sent hashtags with no server-side
- * default — the daily-ingest backlog rows (empty placeholders), POST /api/posts,
- * POST /api/posts/draft, PATCH /api/posts/[id] (autosave), and
- * /api/videos/from-drive-batch. So a post can reach publish with `hashtags`
- * null (default not loaded in the form, field cleared, an empty daily row
- * Posted-Now caption-only, or any non-UI caller) and would otherwise publish
- * with NO hashtags on EVERY platform. (YouTube is just where it's most visible —
- * the first ~3 description hashtags render as chips above the title.) Resolving
- * here guarantees the campaign default lands regardless of creation path.
+ * YouTube puts hashtags in the title instead — see buildYouTubePublishTitle.
  */
+export const YOUTUBE_TITLE_MAX_LEN = 100;
+export const YOUTUBE_PUBLISH_DESCRIPTION = "";
+
+export function resolvePublishHashtags(
+  postHashtags: string | null | undefined,
+  campaignDefaultHashtags: string | null | undefined,
+): string | null {
+  const own = (postHashtags ?? "").trim();
+  const fallback = (campaignDefaultHashtags ?? "").trim();
+  if (own.length > 0) return postHashtags!.toString();
+  if (fallback.length > 0) return campaignDefaultHashtags!.toString();
+  return null;
+}
+
+export function deriveYouTubeBaseTitle(
+  youtubeTitle: string | null | undefined,
+  description: string,
+): string {
+  const fromTarget = youtubeTitle?.trim();
+  if (fromTarget) return fromTarget;
+  const fromDescription = description.trim().split("\n")[0]?.trim();
+  if (fromDescription) return fromDescription;
+  return "Untitled";
+}
+
+export function buildYouTubePublishTitle(
+  youtubeTitle: string | null | undefined,
+  description: string,
+  postHashtags: string | null | undefined,
+  campaignDefaultHashtags: string | null | undefined,
+): string {
+  const base = deriveYouTubeBaseTitle(youtubeTitle, description);
+  const hashtags = resolvePublishHashtags(postHashtags, campaignDefaultHashtags);
+  if (!hashtags?.trim()) return base.slice(0, YOUTUBE_TITLE_MAX_LEN);
+  const combined = `${base} ${hashtags.trim()}`;
+  return combined.slice(0, YOUTUBE_TITLE_MAX_LEN);
+}
+
 export function buildFinalCaption(
   description: string,
   postHashtags: string | null | undefined,
   campaignDefaultHashtags: string | null | undefined,
 ): string {
-  const own = (postHashtags ?? "").trim();
-  const fallback = (campaignDefaultHashtags ?? "").trim();
-  const hashtags =
-    own.length > 0
-      ? postHashtags!.toString()
-      : fallback.length > 0
-        ? campaignDefaultHashtags!.toString()
-        : null;
+  const hashtags = resolvePublishHashtags(
+    postHashtags,
+    campaignDefaultHashtags,
+  );
   return hashtags ? `${description}\n\n${hashtags}` : description;
 }

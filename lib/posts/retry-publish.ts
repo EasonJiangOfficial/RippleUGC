@@ -39,7 +39,11 @@ import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 import { verifyTargetCampaignIntact } from "@/lib/publish-guard";
 import { publishPostEvent } from "@/lib/redis-pubsub";
 import { scheduleCapRetryIfEligible } from "@/lib/posts/cap-retry";
-import { buildFinalCaption } from "@/lib/posts/final-caption";
+import {
+  buildFinalCaption,
+  buildYouTubePublishTitle,
+  YOUTUBE_PUBLISH_DESCRIPTION,
+} from "@/lib/posts/final-caption";
 import { shouldLeavePublishing } from "@/lib/posts/publish-error";
 
 /** Direct providers publish through OUR platform apps — reviewer-only. */
@@ -286,10 +290,12 @@ export async function retryPublishTarget(params: {
     const youtubeOpts =
       account.platform === "YOUTUBE"
         ? {
-            title:
-              target.youtubeTitle?.trim() ||
-              finalCaption.split("\n")[0]?.trim() ||
-              "Untitled",
+            title: buildYouTubePublishTitle(
+              target.youtubeTitle,
+              post.description,
+              post.hashtags,
+              post.campaign?.defaultHashtags,
+            ),
             privacyStatus:
               (target.youtubePrivacy as "public" | "unlisted" | "private") ??
               "public",
@@ -312,7 +318,10 @@ export async function retryPublishTarget(params: {
     }> =>
       publishForAccount(account, {
         videoUrl,
-        caption: finalCaption,
+        caption:
+          account.platform === "YOUTUBE"
+            ? YOUTUBE_PUBLISH_DESCRIPTION
+            : finalCaption,
         idempotencyKey: target.id,
         onProviderPostCreated,
         instagram: instagramOpts,

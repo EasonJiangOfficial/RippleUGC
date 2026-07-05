@@ -35,11 +35,11 @@ export function resolveAccountHomePath(user: AccountHomeUser): string {
   }
 
   if (sessionIsEditor(user)) {
-    return "/editor";
+    return "/editor/dashboard";
   }
 
   if (sessionIsVa(user)) {
-    return "/va";
+    return "/va/dashboard";
   }
 
   const homeKind = resolveHomeWorkspace(user.teamMemberships ?? []);

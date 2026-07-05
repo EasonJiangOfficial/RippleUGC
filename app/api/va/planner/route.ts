@@ -15,10 +15,19 @@ import { NextResponse } from "next/server";
 import { requireVa } from "@/lib/va/auth";
 import { getVaPlanner } from "@/lib/va/planner";
 
-export async function GET() {
+export async function GET(req: Request) {
   const { creatorIds, error } = await requireVa();
   if (error) return error;
 
-  const planner = await getVaPlanner(creatorIds);
+  const creatorId = new URL(req.url).searchParams.get("creatorId");
+  let scopedIds = creatorIds;
+  if (creatorId) {
+    if (!creatorIds.includes(creatorId)) {
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
+    scopedIds = [creatorId];
+  }
+
+  const planner = await getVaPlanner(scopedIds);
   return NextResponse.json(planner);
 }

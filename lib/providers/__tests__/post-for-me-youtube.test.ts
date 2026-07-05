@@ -292,10 +292,36 @@ describe("POST_FOR_ME provider — YouTube", () => {
         media: { url: string }[];
         external_id: string;
       };
-      expect(b.caption).toBe("the description");
+      expect(b.caption).toBe("");
       expect(b.social_accounts).toEqual(["sa_yt_xyz"]);
       expect(b.media).toEqual([{ url: "https://cdn/clip.mp4" }]);
       expect(b.external_id).toBe("account-acc-yt-1");
+    });
+
+
+    it("sends an empty top-level caption for YouTube (hashtags belong in title)", async () => {
+      mockAxiosPost.mockResolvedValueOnce({ data: { id: "sp_yt_cap" } });
+      mockAxiosGet.mockResolvedValueOnce({
+        data: {
+          data: [
+            {
+              post_id: "sp_yt_cap",
+              success: true,
+              platform_data: { id: "yt_cap" },
+            },
+          ],
+        },
+      });
+
+      await publishYouTube(makeAccount(), {
+        title: "Title #tag",
+        privacyStatus: "public",
+        categoryId: "22",
+        madeForKids: false,
+      }, { caption: "should not appear", videoUrl: "https://cdn/clip.mp4" });
+
+      const body = mockAxiosPost.mock.calls[0][1] as { caption: string };
+      expect(body.caption).toBe("");
     });
 
     it("uses the caller idempotency key as a stable external_id", async () => {

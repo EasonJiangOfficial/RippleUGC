@@ -205,6 +205,8 @@ interface ApiPost {
   /** Server-default NOT_STARTED — see prisma/schema.prisma CreativePhase. */
   creativePhase: string;
   editorState?: string;
+  /** Creator approved the edit while still in FEEDBACK. */
+  footageApprovedAt?: string | null;
   description: string | null;
   scheduledAt: string;
   campaignId: string | null;
@@ -1533,7 +1535,7 @@ export function PostPlannerTable({
   );
 
   const handleFootageUpdate = useCallback(
-    (postId: string, patch: { creativePhase: string; editorState?: string }) => {
+    (postId: string, patch: { creativePhase: string; editorState?: string; footageApprovedAt?: string | null }) => {
       setPosts((prev) =>
         prev.map((p) => (p.id === postId ? { ...p, ...patch } : p)),
       );
@@ -2088,7 +2090,7 @@ interface BrandTableProps {
   onRowClick: (post: ApiPost) => void;
   onNewInBrand: (campaignId: string, phase: CreativePhase) => void;
   onPhaseChange: (postId: string, next: CreativePhase) => void;
-  onFootageUpdate: (postId: string, patch: { creativePhase: string; editorState?: string }) => void;
+  onFootageUpdate: (postId: string, patch: { creativePhase: string; editorState?: string; footageApprovedAt?: string | null }) => void;
   pendingPhase: ReadonlyMap<string, CreativePhase>;
   onReferenceVideoChange: (postId: string, change: ReferenceVideoChange) => void;
   onReferenceVideoPendingChange: (postId: string, pending: boolean) => void;
@@ -2285,7 +2287,7 @@ interface RowProps {
   readonly onClick: () => void;
   readonly isPending: boolean;
   readonly onPhaseChange: (next: CreativePhase) => void;
-  readonly onFootageUpdate: (patch: { creativePhase: string; editorState?: string }) => void;
+  readonly onFootageUpdate: (patch: { creativePhase: string; editorState?: string; footageApprovedAt?: string | null }) => void;
   readonly onReferenceVideoChange: (
     postId: string,
     change: ReferenceVideoChange,
@@ -2569,13 +2571,24 @@ function Row({
           </span>
         </StatusPicker>
         {!isPlaceholder ? (
-          <FootageWorkflowActions
-            postId={post.id}
-            creativePhase={phase}
-            editorState={post.editorState ?? "NOT_STARTED"}
-            hasVideo={Boolean(post.video?.id)}
-            onUpdated={(patch) => onFootageUpdate(patch)}
-          />
+          <>
+            <FootageWorkflowActions
+              postId={post.id}
+              creativePhase={phase}
+              editorState={post.editorState ?? "NOT_STARTED"}
+              hasVideo={Boolean(post.video?.id)}
+              footageApprovedAt={post.footageApprovedAt}
+              onUpdated={(patch) => onFootageUpdate(patch)}
+            />
+            {post.footageApprovedAt && phase === "FEEDBACK" ? (
+              <span
+                className="mt-1 inline-flex items-center rounded-md bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300"
+                data-testid="footage-approved-tag"
+              >
+                Approved
+              </span>
+            ) : null}
+          </>
         ) : null}
       </div>
 
