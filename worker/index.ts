@@ -2461,6 +2461,40 @@ cron.schedule("0 5 * * *", () => {
 //  - track-payouts keeps transferred rows in the bank-payout lifecycle while
 //    connected-account payout webhooks provide the PAID/FAILED terminal state.
 
+// ─── Referral withdrawal reconciliation — hourly stuck-transfer sweep ─────
+cron.schedule("35 * * * *", () => {
+  void safeWithCronLock("referral-withdrawal-reconcile", 20 * 60 * 1000, async () => {
+    const start = Date.now();
+    try {
+      const { recoverStuckReferralWithdrawals } = await import(
+        "@/worker/referral-withdrawal-reconcile"
+      );
+      const r = await recoverStuckReferralWithdrawals();
+      await heartbeat(
+        "referral-withdrawal-reconcile",
+        "ok",
+        `Failed ${r.failed}, reconciled ${r.reconciled}`,
+        Date.now() - start,
+      );
+    } catch (err) {
+      console.error("[cron] Referral withdrawal reconcile error:", err);
+      await heartbeat(
+        "referral-withdrawal-reconcile",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_REFERRAL_WITHDRAWAL_RECONCILE,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+});
+
 cron.schedule("20 * * * *", () => {
   void safeWithCronLock("stripe-connect-payouts", 20 * 60 * 1000, async () => {
     const start = Date.now();

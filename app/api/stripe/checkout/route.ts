@@ -12,6 +12,7 @@ import { stripe, PLANS, planForPriceId } from "@/lib/stripe";
 import { getOrCreateStripeCustomer } from "@/lib/stripe-customer";
 import { isRealStripeSubscriptionId } from "@/lib/plan";
 import { recordAlert } from "@/lib/alerts/record";
+import { applyReferralDiscountToCheckoutSessionParams } from "@/lib/referral/checkout-discount";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 
 const schema = z.object({
@@ -193,20 +194,22 @@ export async function POST(req: NextRequest) {
       // Non-live subscription → fall through to a new Checkout session.
     }
 
-    const session = await stripe.checkout.sessions.create({
-      customer: customerId,
-      mode: "subscription",
-      // Surface the discount/coupon field on every interval (codes are
-      // owner-issued in Stripe, so this only exposes the field — it doesn't
-      // create discounts). Was monthly-only.
-      allow_promotion_codes: true,
-      line_items: [{ price: priceId, quantity: 1 }],
-      success_url: `${process.env.NEXTAUTH_URL}/dashboard?upgraded=true`,
-      cancel_url: `${process.env.NEXTAUTH_URL}/pricing`,
-      subscription_data: {
-        metadata: { userId: user.id },
+    const sessionParams = await applyReferralDiscountToCheckoutSessionParams(
+      user.id,
+      {
+        customer: customerId,
+        mode: "subscription",
+        allow_promotion_codes: true,
+        line_items: [{ price: priceId, quantity: 1 }],
+        success_url: `${process.env.NEXTAUTH_URL}/dashboard?upgraded=true`,
+        cancel_url: `${process.env.NEXTAUTH_URL}/pricing`,
+        subscription_data: {
+          metadata: { userId: user.id },
+        },
       },
-    });
+    );
+
+    const session = await stripe.checkout.sessions.create(sessionParams);
 
     return NextResponse.json({ url: session.url });
   } catch (err) {

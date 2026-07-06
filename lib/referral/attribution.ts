@@ -1,12 +1,25 @@
 /**
  * Referral attribution pipeline — click, signup, and conversion tracking.
  */
+import type Stripe from "stripe";
 import { prisma } from "@/lib/prisma";
 import {
   getReferralProgramSettings,
   isReferralProgramActive,
 } from "@/lib/referral/settings";
 import { normalizeReferralCode, resolveReferralCode } from "@/lib/referral/codes";
+import {
+  evaluateConversionFraud,
+  evaluateSignupFraud,
+  findLinkedClickForCode,
+  getPaymentMethodFingerprintFromInvoice,
+} from "@/lib/referral/fraud";
+import { maskEmail } from "@/lib/referral/mask";
+import {
+  sendReferralSuspiciousAlertEmail,
+  sendReferrerConversionEmail,
+} from "@/lib/referral/emails";
+import { stripe } from "@/lib/stripe";
 
 export async function trackReferralClick(
   code: string,
@@ -59,7 +72,7 @@ export async function attributeSignup(
     return { attributed: true, status: existing.status };
   }
 
-  const [referredUser, referrerUser] = await Promise.all([
+  const [referredUser, referrerUser, linkedClick] = await Promise.all([
     prisma.user.findUnique({
       where: { id: referredUserId },
       select: { email: true },
@@ -68,6 +81,7 @@ export async function attributeSignup(
       where: { id: resolved.userId },
       select: { email: true },
     }),
+    findLinkedClickForCode(resolved.id),
   ]);
 
   if (!referredUser) {
@@ -80,16 +94,42 @@ export async function attributeSignup(
       referredUser.email.trim().toLowerCase() ===
         referrerUser.email.trim().toLowerCase());
 
+  const signupIpHash = ipHash ?? null;
+  const clickIpHash = linkedClick?.ipHash ?? null;
+
+  let fraudFlags: string[] = [];
+  let invalidReason: string | null = null;
+  let status: "INVALID" | "SIGNED_UP" = isSelfReferral ? "INVALID" : "SIGNED_UP";
+
+  if (isSelfReferral) {
+    invalidReason = "self_referral";
+    fraudFlags = ["self_referral"];
+  } else {
+    const fraud = await evaluateSignupFraud({
+      referrerId: resolved.userId,
+      referralCodeId: resolved.id,
+      signupIpHash: signupIpHash ?? undefined,
+    });
+    fraudFlags = fraud.flags;
+    if (fraud.blocked) {
+      status = "INVALID";
+      invalidReason = fraud.reason ?? "fraud";
+    }
+  }
+
   const attribution = await prisma.referralAttribution.create({
     data: {
       referrerId: resolved.userId,
       referralCodeId: resolved.id,
       referredUserId,
-      status: isSelfReferral ? "INVALID" : "SIGNED_UP",
-      signedUpAt: isSelfReferral ? null : new Date(),
-      ipHash: ipHash ?? null,
+      status,
+      signedUpAt: status === "SIGNED_UP" ? new Date() : null,
+      ipHash: signupIpHash,
+      clickIpHash,
+      signupIpHash,
       isSelfReferral,
-      invalidReason: isSelfReferral ? "self_referral" : null,
+      invalidReason,
+      fraudFlags,
     },
   });
 
@@ -101,6 +141,7 @@ export async function recordConversion(
   stripeEventId: string,
   subscriptionId?: string,
   customerId?: string,
+  invoice?: Stripe.Invoice,
 ): Promise<{ converted: boolean; commissionId?: string }> {
   if (!(await isReferralProgramActive())) {
     return { converted: false };
@@ -116,7 +157,7 @@ export async function recordConversion(
   const settings = await getReferralProgramSettings();
 
   try {
-    return await prisma.$transaction(async (tx) => {
+    const txResult = await prisma.$transaction(async (tx) => {
       const attribution = await tx.referralAttribution.findUnique({
         where: { referredUserId },
         select: {
@@ -124,6 +165,7 @@ export async function recordConversion(
           referrerId: true,
           status: true,
           isSelfReferral: true,
+          fraudFlags: true,
         },
       });
 
@@ -132,6 +174,35 @@ export async function recordConversion(
         attribution.status !== "SIGNED_UP" ||
         attribution.isSelfReferral
       ) {
+        return { converted: false };
+      }
+
+      const referredCustomerId = customerId;
+      if (!referredCustomerId || !invoice) {
+        return { converted: false };
+      }
+
+      const fraud = await evaluateConversionFraud({
+        stripe,
+        referrerId: attribution.referrerId,
+        referredCustomerId,
+        invoice,
+        signupFlags: attribution.fraudFlags,
+      });
+
+      const referredFingerprint =
+        await getPaymentMethodFingerprintFromInvoice(stripe, invoice);
+
+      if (fraud.blocked) {
+        await tx.referralAttribution.update({
+          where: { id: attribution.id },
+          data: {
+            status: "INVALID",
+            invalidReason: fraud.reason ?? "fraud",
+            fraudFlags: fraud.flags,
+            referredPaymentMethodFingerprint: referredFingerprint,
+          },
+        });
         return { converted: false };
       }
 
@@ -145,7 +216,9 @@ export async function recordConversion(
           status: "CONVERTED",
           convertedAt: new Date(),
           stripeSubscriptionId: subscriptionId ?? null,
-          stripeCustomerId: customerId ?? null,
+          stripeCustomerId: referredCustomerId,
+          fraudFlags: fraud.flags,
+          referredPaymentMethodFingerprint: referredFingerprint,
         },
       });
 
@@ -159,18 +232,64 @@ export async function recordConversion(
           : { converted: false };
       }
 
+      const commissionStatus = fraud.suspicious ? "PENDING" : "APPROVED";
+
       const commission = await tx.referralCommission.create({
         data: {
           attributionId: attribution.id,
           referrerId: attribution.referrerId,
           amountCents: settings.referrerRewardCents,
-          status: "APPROVED",
+          status: commissionStatus,
           idempotencyKey: stripeEventId,
         },
       });
 
-      return { converted: true, commissionId: commission.id };
+      return {
+        converted: true,
+        commissionId: commission.id,
+        emailContext: {
+          referrerId: attribution.referrerId,
+          attributionId: attribution.id,
+          amountCents: settings.referrerRewardCents,
+          suspicious: fraud.suspicious,
+          flags: fraud.flags,
+        },
+      };
     });
+
+    if (txResult.emailContext) {
+      const referredUser = await prisma.user.findUnique({
+        where: { id: referredUserId },
+        select: { email: true },
+      });
+      const maskedEmail = referredUser?.email
+        ? maskEmail(referredUser.email)
+        : "***";
+      const ctx = txResult.emailContext;
+
+      if (ctx.suspicious) {
+        void sendReferralSuspiciousAlertEmail(
+          ctx.attributionId,
+          ctx.flags,
+          `Referral conversion for ${maskedEmail} flagged for manual review (commission PENDING).`,
+        ).catch((err) =>
+          console.error("[referral/attribution] suspicious alert failed:", err),
+        );
+      } else {
+        void sendReferrerConversionEmail(
+          ctx.referrerId,
+          ctx.amountCents,
+          maskedEmail,
+        ).catch((err) =>
+          console.error("[referral/attribution] conversion email failed:", err),
+        );
+      }
+    }
+
+    return {
+      converted: txResult.converted,
+      commissionId: txResult.commissionId,
+    };
   } catch {
     const raced = await prisma.referralCommission.findUnique({
       where: { idempotencyKey: stripeEventId },

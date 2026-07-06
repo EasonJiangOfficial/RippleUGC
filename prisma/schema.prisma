@@ -3813,6 +3813,10 @@ model ReferralAttribution {
   stripeSubscriptionId String?
   stripeCustomerId     String?
   ipHash               String?
+  clickIpHash          String?
+  signupIpHash         String?
+  referredPaymentMethodFingerprint String?
+  fraudFlags           String[]                  @default([])
   isSelfReferral       Boolean                   @default(false)
   createdAt            DateTime                  @default(now())
   updatedAt            DateTime                  @updatedAt

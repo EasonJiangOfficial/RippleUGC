@@ -176,3 +176,35 @@ app/(dashboard)/referrals/
 app/admin/components/AdminReferralsTab.tsx
 prisma/migrations/*_referral_program/
 ```
+
+## Fraud model (vs Rewardful / Tapfiliate)
+
+RippleUGC uses a **hybrid** approach: hard blocks for high-confidence abuse, plus a Rewardful-style **manual review queue** for edge cases.
+
+| Signal | Action |
+|--------|--------|
+| Self-referral (same user id or email) | `INVALID` at signup — no commission |
+| Same IP (signup vs linked click, or any recent click from referrer) | `INVALID` at signup |
+| Same payment method fingerprint (referrer vs referred at conversion) | `INVALID` at conversion — no commission |
+| Missing linked click, missing IP, or missing card fingerprint | `SIGNED_UP` / `CONVERTED` allowed; commission `PENDING` + admin alert |
+
+Stored on `ReferralAttribution`: `clickIpHash`, `signupIpHash`, `referredPaymentMethodFingerprint`, `fraudFlags[]`.
+
+Third-party tools (Rewardful, Tapfiliate) typically offer configurable fraud rules + manual approval queues. We match that with fewer moving parts: deterministic blocks + `PENDING` commissions for admin triage in the Referrals admin tab.
+
+## Payouts: Stripe Connect only (PayPal note)
+
+Creator referral withdrawals use **Stripe Connect Express** (`ConnectedPayoutAccount` + `stripe.transfers.create`) — same primitive as brand pay-cycle payouts.
+
+**PayPal:** Stripe's [Payouts API](https://stripe.com/docs/payouts) can send to PayPal emails but requires separate business approval and is not integrated in RippleUGC. We intentionally stay on Connect for v1 to reuse onboarding, webhooks, and reconciliation. Revisit PayPal if creators without US bank accounts become a top support theme.
+
+## Email alerts
+
+| Event | Recipient | Preference |
+|-------|-----------|------------|
+| Referral conversion (clean) | Referrer | `emailOnEarnings` |
+| Suspicious conversion (PENDING commission) | Admin (`adminRecipients()`) | always |
+| Withdrawal paid via Connect | Referrer | `emailOnEarnings` |
+
+All user-facing referral emails go through `EmailOutbox` (async worker drain). Admin fraud alerts use the same outbox path with per-recipient `messageKey` dedupe.
+
