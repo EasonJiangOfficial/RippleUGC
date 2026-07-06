@@ -18,7 +18,8 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { requireBrandOwner } from "@/lib/brand-auth";
+import { requireBrandSession } from "@/lib/brand-auth";
+import { requireTeamInviteManager } from "@/lib/team/invite-link-http";
 import {
   getOrgEditorData,
   assignEditorToStudent,
@@ -27,7 +28,7 @@ import {
 
 /** GET — the org's editors, assignable students, and existing links. */
 export async function GET() {
-  const { brandId, error } = await requireBrandOwner();
+  const { brandId, error } = await requireBrandSession();
   if (error) return error;
 
   const data = await getOrgEditorData(brandId!);
@@ -41,8 +42,11 @@ const assignSchema = z.object({
 
 /** POST — assign a student to an editor within this org. */
 export async function POST(req: NextRequest) {
-  const { brandId, error } = await requireBrandOwner();
+  const { userId, brandId, error } = await requireBrandSession();
   if (error) return error;
+
+  const denied = await requireTeamInviteManager(brandId!, userId!);
+  if (denied) return denied;
 
   let body: unknown;
   try {
@@ -84,8 +88,11 @@ const unassignSchema = z.object({
 
 /** DELETE — unassign a student from an editor (scoped to this org). */
 export async function DELETE(req: NextRequest) {
-  const { brandId, error } = await requireBrandOwner();
+  const { userId, brandId, error } = await requireBrandSession();
   if (error) return error;
+
+  const denied = await requireTeamInviteManager(brandId!, userId!);
+  if (denied) return denied;
 
   let body: unknown;
   try {
