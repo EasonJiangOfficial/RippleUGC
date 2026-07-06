@@ -18,6 +18,8 @@ const defaultRow = {
   id: "default",
   enabled: false,
   referrerRewardCents: 2500,
+  referrerRewardProCents: 2000,
+  referrerRewardMaxCents: 3000,
   attributionWindowDays: 30,
   minWithdrawalCents: 2000,
   stripeCouponId: null,

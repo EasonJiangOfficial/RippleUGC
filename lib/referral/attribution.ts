@@ -19,6 +19,7 @@ import {
   sendReferralSuspiciousAlertEmail,
   sendReferrerConversionEmail,
 } from "@/lib/referral/emails";
+import { resolveReferrerRewardCents } from "@/lib/referral/reward-amount";
 import { stripe } from "@/lib/stripe";
 
 export async function trackReferralClick(
@@ -142,6 +143,7 @@ export async function recordConversion(
   subscriptionId?: string,
   customerId?: string,
   invoice?: Stripe.Invoice,
+  priceId?: string | null,
 ): Promise<{ converted: boolean; commissionId?: string }> {
   if (!(await isReferralProgramActive())) {
     return { converted: false };
@@ -233,12 +235,13 @@ export async function recordConversion(
       }
 
       const commissionStatus = fraud.suspicious ? "PENDING" : "APPROVED";
+      const amountCents = resolveReferrerRewardCents(settings, priceId);
 
       const commission = await tx.referralCommission.create({
         data: {
           attributionId: attribution.id,
           referrerId: attribution.referrerId,
-          amountCents: settings.referrerRewardCents,
+          amountCents,
           status: commissionStatus,
           idempotencyKey: stripeEventId,
         },
@@ -250,7 +253,7 @@ export async function recordConversion(
         emailContext: {
           referrerId: attribution.referrerId,
           attributionId: attribution.id,
-          amountCents: settings.referrerRewardCents,
+          amountCents,
           suspicious: fraud.suspicious,
           flags: fraud.flags,
         },

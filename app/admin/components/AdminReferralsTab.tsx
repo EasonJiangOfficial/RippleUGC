@@ -521,6 +521,8 @@ export default function AdminReferralsTab() {
         body: JSON.stringify({
           enabled: form.enabled,
           referrerRewardCents: form.referrerRewardCents,
+          referrerRewardProCents: form.referrerRewardProCents,
+          referrerRewardMaxCents: form.referrerRewardMaxCents,
           attributionWindowDays: form.attributionWindowDays,
           minWithdrawalCents: form.minWithdrawalCents,
           stripeCouponId: form.stripeCouponId || null,
@@ -592,16 +594,26 @@ export default function AdminReferralsTab() {
               icon={DollarSign}
               iconBg="bg-[var(--surface-secondary)]"
               iconColor="text-themed-muted"
-              title="Referrer reward"
-              hint="Fixed cash paid to referrer per conversion"
+              title="Referrer rewards"
+              hint="Paid when a referred creator subscribes (Pro vs Max)"
             >
               <SettingField
-                label="Reward (USD)"
-                value={centsToUsd(form.referrerRewardCents)}
+                label="Pro conversion (USD)"
+                value={centsToUsd(form.referrerRewardProCents)}
                 onChange={(v) =>
                   setForm({
                     ...form,
-                    referrerRewardCents: usdToCents(Math.max(0, v)),
+                    referrerRewardProCents: usdToCents(Math.max(0, v)),
+                  })
+                }
+              />
+              <SettingField
+                label="Max conversion (USD)"
+                value={centsToUsd(form.referrerRewardMaxCents)}
+                onChange={(v) =>
+                  setForm({
+                    ...form,
+                    referrerRewardMaxCents: usdToCents(Math.max(0, v)),
                   })
                 }
               />

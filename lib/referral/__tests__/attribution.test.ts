@@ -47,7 +47,14 @@ vi.mock("@/lib/referral/settings", () => settingsMock);
 vi.mock("@/lib/referral/codes", () => codesMock);
 vi.mock("@/lib/referral/fraud", () => fraudMock);
 vi.mock("@/lib/referral/emails", () => emailsMock);
-vi.mock("@/lib/stripe", () => ({ stripe: {} }));
+vi.mock("@/lib/stripe", () => ({
+  stripe: {},
+  planForPriceId: vi.fn((priceId: string) => {
+    if (priceId.startsWith("price_pro")) return "PRO";
+    if (priceId.startsWith("price_max")) return "MAX";
+    return null;
+  }),
+}));
 
 import {
   trackReferralClick,
@@ -56,7 +63,11 @@ import {
 } from "@/lib/referral/attribution";
 
 const CODE_ROW = { id: "code-1", userId: "referrer-1", code: "katie" };
-const SETTINGS = { referrerRewardCents: 2500 };
+const SETTINGS = {
+  referrerRewardCents: 2500,
+  referrerRewardProCents: 2000,
+  referrerRewardMaxCents: 3000,
+};
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -189,6 +200,7 @@ describe("recordConversion", () => {
       "sub_1",
       "cus_1",
       invoice,
+      "price_max_monthly",
     );
     expect(result.converted).toBe(true);
     expect(result.commissionId).toBe("comm-1");
@@ -196,12 +208,27 @@ describe("recordConversion", () => {
       data: {
         attributionId: "attr-1",
         referrerId: "referrer-1",
-        amountCents: 2500,
+        amountCents: 3000,
         status: "APPROVED",
         idempotencyKey: "evt_123",
       },
     });
     expect(emailsMock.sendReferrerConversionEmail).toHaveBeenCalled();
+  });
+
+
+  it("uses Pro reward when referred creator subscribes to Pro", async () => {
+    await recordConversion(
+      "referred-1",
+      "evt_pro",
+      "sub_1",
+      "cus_1",
+      invoice,
+      "price_pro_monthly",
+    );
+    expect(mockPrisma.referralCommission.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ amountCents: 2000 }),
+    });
   });
 
   it("creates PENDING commission and alerts admin when suspicious", async () => {

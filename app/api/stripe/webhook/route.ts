@@ -634,12 +634,15 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
           if (referredUsers.length === 1) {
             const referredUserId = referredUsers[0].id;
             if (await isFirstPaidInvoiceForUser(referredUserId)) {
+              const planPriceId =
+                subscription.items.data[0]?.price?.id ?? null;
               await recordConversion(
                 referredUserId,
                 event.id,
                 subscription.id,
                 invoice.customer as string,
                 invoice,
+                planPriceId,
               );
             }
           }
