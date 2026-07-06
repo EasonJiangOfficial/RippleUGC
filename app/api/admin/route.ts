@@ -27,6 +27,7 @@ interface UserRowInput {
   name: string | null;
   plan: string;
   adminRole: string;
+  emailOnOpsAlerts: boolean;
   onboardingCompleted: boolean;
   trialEndsAt: Date | null;
   stripeSubscriptionId: string | null;
@@ -65,6 +66,7 @@ function mapUserRow(
     name: u.name,
     plan: u.plan,
     adminRole: u.adminRole,
+    emailOnOpsAlerts: u.emailOnOpsAlerts,
     onboardingCompleted: u.onboardingCompleted,
     postCount: u._count.scheduledPosts,
     trialUser: !!isTrialUser,
@@ -200,6 +202,7 @@ export async function GET(_req: NextRequest) {
         name: true,
         plan: true,
         adminRole: true,
+        emailOnOpsAlerts: true,
         onboardingCompleted: true,
         trialEndsAt: true,
         stripeSubscriptionId: true,
@@ -220,6 +223,7 @@ export async function GET(_req: NextRequest) {
         name: true,
         plan: true,
         adminRole: true,
+        emailOnOpsAlerts: true,
         onboardingCompleted: true,
         trialEndsAt: true,
         stripeSubscriptionId: true,
@@ -451,12 +455,14 @@ const updateUserSchema = z.object({
   // P1-3): the entire direct-provider routing depends on it, and there was
   // previously no way to grant or revoke it via the panel.
   adminRole: z.enum(["USER", "ADMIN", "REVIEWER"]).optional(),
+  emailOnOpsAlerts: z.boolean().optional(),
   onboardingCompleted: z.boolean().optional(),
   trialDays: z.number().int().min(0).max(365).optional(),
 }).refine(
   (data) =>
     data.plan !== undefined ||
     data.adminRole !== undefined ||
+    data.emailOnOpsAlerts !== undefined ||
     data.onboardingCompleted !== undefined ||
     data.trialDays !== undefined,
   { message: "At least one field to update must be provided" },
@@ -478,7 +484,7 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
   }
 
-  const { userId, plan, adminRole, onboardingCompleted, trialDays } = parsed.data;
+  const { userId, plan, adminRole, emailOnOpsAlerts, onboardingCompleted, trialDays } = parsed.data;
 
   const user = await prisma.user.findUnique({
     where: { id: userId },
@@ -539,6 +545,10 @@ export async function PATCH(req: NextRequest) {
     updateData.adminRole = adminRole;
   }
 
+  if (emailOnOpsAlerts !== undefined) {
+    updateData.emailOnOpsAlerts = emailOnOpsAlerts;
+  }
+
   if (onboardingCompleted !== undefined) {
     updateData.onboardingCompleted = onboardingCompleted;
   }
@@ -567,9 +577,12 @@ export async function PATCH(req: NextRequest) {
   if (adminRole !== undefined) {
     console.log(`[Admin] Set user ${userId} adminRole to ${adminRole}`);
   }
+  if (emailOnOpsAlerts !== undefined) {
+    console.log(`[Admin] Set user ${userId} emailOnOpsAlerts to ${emailOnOpsAlerts}`);
+  }
   if (onboardingCompleted !== undefined) {
     console.log(`[Admin] Set user ${userId} onboardingCompleted to ${onboardingCompleted}`);
   }
 
-  return NextResponse.json({ success: true, plan, adminRole, onboardingCompleted });
+  return NextResponse.json({ success: true, plan, adminRole, emailOnOpsAlerts, onboardingCompleted });
 }

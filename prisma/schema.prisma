@@ -124,6 +124,11 @@ model User {
   /// for the org account's own email in the digest fan-out
   /// (worker/creator-trend-alerts.ts). Defaults ON.
   emailOnCreatorAlerts Boolean @default(true)
+  /// Ops/system alert emails (system-health digest, capacity early-warning,
+  /// anomaly alerts). Honored when adminRecipients() falls back to
+  /// adminRole=ADMIN users (DB setting + ADMIN_ALERT_EMAILS remain
+  /// authoritative when set). Defaults ON.
+  emailOnOpsAlerts Boolean @default(true)
   /// Creator performance emails: the weekly performance check-in (sent when
   /// the decline trend rules fire) AND the per-post view-milestone congrats.
   /// Defaults ON, same convention as the emailOnPost* prefs above; toggled in

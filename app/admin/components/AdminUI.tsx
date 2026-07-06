@@ -28,6 +28,7 @@ export interface AdminStats {
       name: string | null;
       plan: string;
       adminRole: string; // "USER" | "ADMIN" — separate from plan
+      emailOnOpsAlerts: boolean;
       onboardingCompleted: boolean;
       postCount: number;
       trialUser: boolean;
@@ -49,6 +50,7 @@ export interface AdminStats {
       name: string | null;
       plan: string;
       adminRole: string;
+      emailOnOpsAlerts: boolean;
       onboardingCompleted: boolean;
       postCount: number;
       trialUser: boolean;

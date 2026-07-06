@@ -187,6 +187,27 @@ describe("adminRecipients — exclusive env override", () => {
     expect(await adminRecipients()).toEqual(["oncall@x.com"]);
   });
 
+
+  it("excludes admins with emailOnOpsAlerts=false from the zero-config fallback", async () => {
+    prismaMock.user.findMany.mockResolvedValueOnce([
+      { email: "active@x.com" },
+    ]);
+    const list = await adminRecipients();
+    expect(list).toEqual(["active@x.com"]);
+    expect(prismaMock.user.findMany.mock.calls[0][0].where.emailOnOpsAlerts).toBe(
+      true,
+    );
+  });
+
+  it("DB setting + env still authoritative — opt-out flag is not consulted", async () => {
+    process.env.ADMIN_ALERT_EMAILS = "env@x.com";
+    prismaMock.siteSettings.findUnique.mockResolvedValueOnce({
+      opsAlertEmails: "db@x.com",
+    });
+    expect(await adminRecipients()).toEqual(["db@x.com"]);
+    expect(prismaMock.user.findMany).not.toHaveBeenCalled();
+  });
+
   it("queries on adminRole ADMIN", async () => {
     prismaMock.user.findMany.mockResolvedValueOnce([{ email: "a@x.com" }]);
     await adminRecipients();
