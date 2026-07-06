@@ -1,0 +1,108 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextResponse } from "next/server";
+
+const mockGetEditorDashboard = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/editor/dashboard", () => ({
+  getEditorDashboard: (...args: unknown[]) => mockGetEditorDashboard(...args),
+}));
+
+const mockRequireEditor = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/editor/auth", () => ({ requireEditor: () => mockRequireEditor() }));
+
+import { GET } from "../route";
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mockRequireEditor.mockResolvedValue({
+    userId: "ed1",
+    creatorUserIds: ["cA"],
+    error: null,
+  });
+  mockGetEditorDashboard.mockResolvedValue({
+    period: "30d",
+    overview: {
+      videosEdited: 3,
+      avgEditMs: 600_000,
+      inEditingNow: 2,
+      assignedStudents: 1,
+    },
+    trend: [
+      { date: "2026-06-29", count: 10 },
+      { date: "2026-06-30", count: 1 },
+      { date: "2026-07-01", count: 1 },
+      { date: "2026-07-02", count: 1 },
+      { date: "2026-07-03", count: 1 },
+      { date: "2026-07-04", count: 1 },
+      { date: "2026-07-05", count: 1 },
+      { date: "2026-07-06", count: 1 },
+    ],
+    byStudent: [
+      {
+        userId: "cA",
+        name: "Alice",
+        email: "alice@test.com",
+        videosEdited: 3,
+        avgEditMs: 600_000,
+        inEditing: 2,
+      },
+    ],
+    queueSnapshot: {
+      NOT_STARTED: 0,
+      FILMING: 0,
+      EDITING: 2,
+      FEEDBACK: 1,
+      POSTED: 0,
+    },
+    recentActivity: [
+      {
+        postId: "post-1",
+        title: "Launch clip",
+        studentName: "Alice",
+        editDoneAt: new Date("2026-07-06T12:00:00.000Z"),
+      },
+    ],
+  });
+});
+
+describe("GET /api/editor/dashboard", () => {
+  it("returns 403 when not an editor", async () => {
+    mockRequireEditor.mockResolvedValue({
+      error: NextResponse.json({ error: "Editor access required" }, { status: 403 }),
+    });
+
+    const res = await GET(new Request("http://localhost/api/editor/dashboard"));
+    expect(res.status).toBe(403);
+    expect(mockGetEditorDashboard).not.toHaveBeenCalled();
+  });
+
+  it("returns dashboard payload for the requested period", async () => {
+    const res = await GET(
+      new Request("http://localhost/api/editor/dashboard?period=7d"),
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.period).toBe("30d");
+    expect(body.overview.videosEdited).toBe(3);
+    expect(body.overview.queueTotal).toBe(3);
+    expect(body.overview.completedThisWeek).toBe(7);
+    expect(body.byStudent[0]).toMatchObject({
+      id: "cA",
+      count: 3,
+      href: "/editor/cA",
+    });
+    expect(body.queue).toEqual([
+      { label: "Editing", count: 2, colorClass: "bg-indigo-500" },
+      { label: "Feedback", count: 1, colorClass: "bg-amber-500" },
+    ]);
+    expect(body.activity[0]).toEqual({
+      id: "post-1",
+      message: "Alice finished Launch clip",
+      timestamp: "2026-07-06T12:00:00.000Z",
+    });
+    expect(mockGetEditorDashboard).toHaveBeenCalledWith(
+      "ed1",
+      ["cA"],
+      expect.objectContaining({ period: "7d", since: expect.any(Date) }),
+    );
+  });
+});

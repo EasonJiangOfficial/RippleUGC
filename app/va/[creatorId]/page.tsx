@@ -3,10 +3,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { Flame } from "lucide-react";
+import { CalendarClock, Flame, Link2 } from "lucide-react";
 import { PlannerViewerBoard } from "@/components/posts/PlannerViewerBoard";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
+import { WorkspacePersonStatsBand } from "@/components/workspace/dashboard/WorkspacePersonStatsBand";
+import type { WorkspaceOverviewTile } from "@/components/workspace/dashboard/types";
 
 interface CreatorHead {
   id: string;
@@ -25,6 +27,7 @@ export default function VaStudentPlannerPage() {
   const params = useParams<{ creatorId: string }>();
   const creatorId = params?.creatorId;
   const [creator, setCreator] = useState<CreatorHead | null>(null);
+  const [taskStats, setTaskStats] = useState({ total: 0, done: 0 });
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -35,8 +38,16 @@ export default function VaStudentPlannerPage() {
         throw new Error("This student isn't assigned to you.");
       }
       if (!res.ok) throw new Error(`Failed to load (${res.status})`);
-      const json = (await res.json()) as { creator: CreatorHead };
+      const json = (await res.json()) as {
+        creator: CreatorHead;
+        tasks?: { status: string }[];
+      };
       setCreator(json.creator);
+      const tasks = json.tasks ?? [];
+      const done = tasks.filter((t) =>
+        ["DONE", "QA_PASSED"].includes(t.status),
+      ).length;
+      setTaskStats({ total: tasks.length, done });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong");
     }
@@ -52,6 +63,55 @@ export default function VaStudentPlannerPage() {
         ? `/api/va/planner?creatorId=${encodeURIComponent(creatorId)}`
         : "/api/va/planner",
     [creatorId],
+  );
+
+  const fallbackTiles = useMemo<WorkspaceOverviewTile[]>(
+    () => [
+      {
+        label: "Today's warmups",
+        value:
+          taskStats.total > 0
+            ? `${taskStats.done}/${taskStats.total}`
+            : "—",
+        icon: Flame,
+        colorClass: "text-[var(--color-warning)]",
+      },
+    ],
+    [taskStats],
+  );
+
+  const buildTiles = useMemo(
+    () => (data: unknown) => {
+      const stats = (data as {
+        stats?: {
+          warmupTodayDone: number;
+          warmupTodayTotal: number;
+          connectedAccounts: number;
+          upcomingPosts: number;
+        };
+      }).stats;
+      const total = stats?.warmupTodayTotal ?? taskStats.total;
+      const done = stats?.warmupTodayDone ?? taskStats.done;
+      return [
+        {
+          label: "Today's warmups",
+          value: total > 0 ? `${done}/${total}` : "—",
+          icon: Flame,
+          colorClass: "text-[var(--color-warning)]",
+        },
+        {
+          label: "Connected accounts",
+          value: stats?.connectedAccounts ?? 0,
+          icon: Link2,
+        },
+        {
+          label: "Upcoming posts",
+          value: stats?.upcomingPosts ?? 0,
+          icon: CalendarClock,
+        },
+      ];
+    },
+    [taskStats],
   );
 
   if (error) {
@@ -94,6 +154,14 @@ export default function VaStudentPlannerPage() {
           Warmup tasks
         </Link>
       </div>
+
+      {creatorId ? (
+        <WorkspacePersonStatsBand
+          statsEndpoint={`/api/va/creators/${creatorId}/stats?period=30d`}
+          buildTiles={buildTiles}
+          fallbackTiles={fallbackTiles}
+        />
+      ) : null}
 
       <PlannerViewerBoard dataEndpoint={plannerEndpoint} viewerRole="VA" />
     </div>

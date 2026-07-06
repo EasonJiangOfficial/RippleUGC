@@ -52,5 +52,13 @@ describe("getVaSelfPerformance", () => {
     expect(out.warmupTodayTotal).toBe(3);
     expect(out.warmupTodayDone).toBe(2);
     expect(out.assignedCreators).toBe(1);
+    expect(mockPrisma.warmupTask.findMany).toHaveBeenCalledWith({
+      where: {
+        vaUserId: "va1",
+        day: FIXED_DAY,
+        creatorUserId: { in: ["cA"] },
+      },
+      select: { status: true },
+    });
   });
 });

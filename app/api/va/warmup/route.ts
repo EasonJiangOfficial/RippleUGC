@@ -2,9 +2,10 @@
  * GET /api/va/warmup — the acting VA's HUMAN warmup tasks for TODAY.
  *
  * ASSIGNMENT-SCOPED (IDOR guard): every row is filtered by BOTH
- * `creatorUserId ∈ requireVa().creatorIds` (the exact creators assigned to this
- * VA within their org) AND today's UTC day index. A VA can never read another
- * VA's tasks, an unassigned creator's tasks, or a different day's tasks.
+ * `vaUserId` (the acting VA), `creatorUserId ∈ requireVa().creatorIds` (the
+ * exact creators assigned to this VA within their org), AND today's UTC day
+ * index. A VA can never read another VA's tasks, an unassigned creator's tasks,
+ * or a different day's tasks.
  *
  * MONEY-FREE: returns only account + warmup-task fields (platform, username,
  * status, notes, timestamps) — never earnings/pay/payout.
@@ -18,7 +19,7 @@ import { requireVa } from "@/lib/va/auth";
 import { warmupDayIndex } from "@/lib/va/warmup-queue";
 
 export async function GET() {
-  const { creatorIds, error } = await requireVa();
+  const { vaUserId, creatorIds, error } = await requireVa();
   if (error) return error;
 
   const day = warmupDayIndex();
@@ -30,6 +31,7 @@ export async function GET() {
 
   const tasks = await prisma.warmupTask.findMany({
     where: {
+      vaUserId,
       day,
       creatorUserId: { in: creatorIds },
     },

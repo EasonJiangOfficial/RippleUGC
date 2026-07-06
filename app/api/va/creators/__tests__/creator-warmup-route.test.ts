@@ -9,7 +9,7 @@
  *   - IDOR guard: an id NOT in the acting VA's assignment scope is 404 and
  *     touches NO DB (the guard runs before any read) — no existence leak, no
  *     cross-VA / unassigned-creator read.
- *   - Today-scoping: the task query is filtered by { day, creatorUserId: id }.
+ *   - Today-scoping: the task query is filtered by acting VA, day, and creator.
  *   - Money-safety: even if the DB row over-fetched, the explicit whitelist
  *     map drops any earnings / token / cookie field before it leaves the server.
  *   - Auth passthrough: a non-VA session returns requireVa's error verbatim.
@@ -106,7 +106,11 @@ describe("GET /api/va/creators/[id]/warmup — scoped read", () => {
 
     expect(mockPrisma.warmupTask.findMany).toHaveBeenCalledTimes(1);
     const arg = mockPrisma.warmupTask.findMany.mock.calls[0][0];
-    expect(arg.where).toEqual({ day: FIXED_DAY, creatorUserId: "cA" });
+    expect(arg.where).toEqual({
+      vaUserId: "va1",
+      day: FIXED_DAY,
+      creatorUserId: "cA",
+    });
     // Never widens to the other assigned creator.
     expect(arg.where.creatorUserId).not.toBe("cB");
   });
