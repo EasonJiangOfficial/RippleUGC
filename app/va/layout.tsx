@@ -3,7 +3,7 @@
 import { useEffect, useMemo } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
-import { LayoutDashboard, LayoutGrid } from "lucide-react";
+import { Flame, LayoutDashboard, LayoutGrid } from "lucide-react";
 import { Spinner } from "@/components/ui/Spinner";
 import { useAdminImpersonationStatus } from "@/lib/admin/use-admin-impersonation";
 import {
@@ -16,6 +16,7 @@ const VA_HOME = "/va/dashboard";
 
 const VA_NAV = [
   { name: "Dashboard", href: VA_HOME, icon: LayoutDashboard },
+  { name: "Warmup", href: "/va/warmup", icon: Flame },
   { name: "Overall", href: "/va/overall", icon: LayoutGrid },
 ] as const;
 

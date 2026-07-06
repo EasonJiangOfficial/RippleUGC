@@ -7,9 +7,9 @@
  * `requireVa().creatorIds` (the exact creators assigned to this VA within their
  * org) BEFORE any DB read. A creator not assigned to this VA — another VA's
  * creator, an unassigned creator, a bogus id — returns 404 (no existence leak).
- * Every task row is additionally filtered by `creatorUserId === id` AND today's
- * UTC day index, so this endpoint can only ever surface that one creator's
- * tasks for the current day.
+ * Every task row is additionally filtered by the acting `vaUserId`,
+ * `creatorUserId === id`, AND today's UTC day index, so this endpoint can only
+ * ever surface that VA's tasks for that one creator on the current day.
  *
  * MONEY-FREE: selects only account + warmup-task fields (platform, username,
  * followers, status, notes, timestamps) — never earnings/pay/payout, never the
@@ -27,7 +27,7 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
-  const { creatorIds, error } = await requireVa();
+  const { vaUserId, creatorIds, error } = await requireVa();
   if (error) return error;
 
   // IDOR guard — a VA may only view a creator ASSIGNED to them. Anything else
@@ -45,7 +45,7 @@ export async function GET(
       select: { id: true, name: true, email: true },
     }),
     prisma.warmupTask.findMany({
-      where: { day, creatorUserId: id },
+      where: { vaUserId, day, creatorUserId: id },
       select: {
         id: true,
         status: true,

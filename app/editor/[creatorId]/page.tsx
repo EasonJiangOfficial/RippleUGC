@@ -2,9 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
+import { Film, Timer, Video } from "lucide-react";
 import { PlannerViewerBoard } from "@/components/posts/PlannerViewerBoard";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
+import { WorkspacePersonStatsBand } from "@/components/workspace/dashboard/WorkspacePersonStatsBand";
+import { formatDurationMs } from "@/components/workspace/dashboard/format";
+import type { WorkspaceOverviewTile } from "@/components/workspace/dashboard/types";
 
 interface StudentHead {
   id: string;
@@ -23,6 +27,7 @@ export default function EditorStudentPlannerPage() {
   const params = useParams<{ creatorId: string }>();
   const creatorId = params?.creatorId;
   const [student, setStudent] = useState<StudentHead | null>(null);
+  const [videoCount, setVideoCount] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -33,8 +38,12 @@ export default function EditorStudentPlannerPage() {
         throw new Error("This student isn't assigned to you.");
       }
       if (!res.ok) throw new Error(`Failed to load (${res.status})`);
-      const json = (await res.json()) as { student: StudentHead };
+      const json = (await res.json()) as {
+        student: StudentHead;
+        videos?: { id: string }[];
+      };
       setStudent(json.student);
+      setVideoCount(json.videos?.length ?? 0);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong");
     }
@@ -50,6 +59,35 @@ export default function EditorStudentPlannerPage() {
         ? `/api/editor/planner?creatorId=${encodeURIComponent(creatorId)}`
         : "/api/editor/planner",
     [creatorId],
+  );
+
+  const fallbackTiles = useMemo<WorkspaceOverviewTile[]>(
+    () => [
+      { label: "In editing", value: videoCount, icon: Film },
+    ],
+    [videoCount],
+  );
+
+  const buildTiles = useMemo(
+    () => (data: unknown) => {
+      const stats = (data as {
+        stats?: {
+          videosEdited: number;
+          avgEditMs: number | null;
+          inEditingNow: number;
+        };
+      }).stats;
+      return [
+        { label: "Videos edited (30d)", value: stats?.videosEdited ?? 0, icon: Video },
+        {
+          label: "Avg edit time",
+          value: formatDurationMs(stats?.avgEditMs ?? null),
+          icon: Timer,
+        },
+        { label: "In editing now", value: stats?.inEditingNow ?? videoCount, icon: Film },
+      ];
+    },
+    [videoCount],
   );
 
   if (error) {
@@ -83,6 +121,14 @@ export default function EditorStudentPlannerPage() {
           </p>
         </div>
       </div>
+
+      {creatorId ? (
+        <WorkspacePersonStatsBand
+          statsEndpoint={`/api/editor/creators/${creatorId}/stats?period=30d`}
+          buildTiles={buildTiles}
+          fallbackTiles={fallbackTiles}
+        />
+      ) : null}
 
       <PlannerViewerBoard
         dataEndpoint={plannerEndpoint}
