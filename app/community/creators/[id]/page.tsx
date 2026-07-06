@@ -46,7 +46,8 @@ import {
 } from "recharts";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
-import { PostThumbnail } from "@/components/posts/PostThumbnail";
+import { CreatorTopVideosGrid } from "@/components/creator/CreatorTopVideosGrid";
+import type { CreatorDetailTopVideo } from "@/components/creator/CreatorTopVideosGrid";
 import { MemberRoadmapProgressCard } from "@/components/community/MemberRoadmapProgressCard";
 import { CreatorTodoEditor } from "@/components/community/CreatorTodoEditor";
 import { CreatorInfoCard } from "@/components/community/CreatorInfoCard";
@@ -83,13 +84,7 @@ interface PostFrequencyEntry {
   date: string;
   posts: number;
 }
-interface TopVideo {
-  postId: string;
-  thumbnail: string | null;
-  views: number;
-  platform: string;
-  publishedAt: string;
-}
+interface TopVideo extends CreatorDetailTopVideo {}
 
 interface CreatorResponse {
   creator: CreatorDetail;
@@ -539,40 +534,7 @@ export default function CommunityCreatorDetailPage({
           title="Top Videos"
           iconColor="text-amber-500 dark:text-amber-400"
         />
-        {data.topVideos.length === 0 ? (
-          <p className="text-sm text-themed-dim">No videos synced yet.</p>
-        ) : (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-            {data.topVideos.map((v) => (
-              <div
-                key={v.postId}
-                className="group relative overflow-hidden rounded-lg surface-secondary border border-themed"
-              >
-                <div className="relative aspect-[9/16] w-full bg-[var(--surface)]">
-                  <PostThumbnail
-                    src={v.thumbnail}
-                    alt=""
-                    imgClassName="h-full w-full object-cover"
-                    fallback={
-                      <div className="flex h-full w-full items-center justify-center">
-                        <Video className="h-6 w-6 text-themed-dim" />
-                      </div>
-                    }
-                  />
-                  <span className="absolute left-1.5 top-1.5">
-                    <PlatformGlyph platform={v.platform} className="h-4 w-4" />
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5 px-2 py-1.5">
-                  <Eye className="h-3 w-3 shrink-0 text-blue-500" />
-                  <span className="text-xs font-medium text-themed tabular-nums">
-                    {formatNumber(v.views)}
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+        <CreatorTopVideosGrid videos={data.topVideos} />
       </GlassCard>
     </div>
   );

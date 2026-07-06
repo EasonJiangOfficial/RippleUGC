@@ -45,10 +45,13 @@ interface EarningsEntry {
 
 interface TopVideo {
   postId: string;
+  platformPostId: string;
   thumbnail: string | null;
   views: number;
   platform: string;
   publishedAt: string;
+  permalinkUrl: string | null;
+  username: string | null;
 }
 
 // Both the post timestamps (from Prisma) and the cursor loops must use the
@@ -137,11 +140,14 @@ export async function GET(
       },
       select: {
         id: true,
+        platformPostId: true,
         platform: true,
         viewCount: true,
         mediaUrl: true,
+        permalinkUrl: true,
         postedAt: true,
         unifiedVideoLink: { select: { unifiedVideoId: true } },
+        connectedAccount: { select: { username: true } },
       },
     }),
     prisma.payment.findMany({
@@ -276,10 +282,13 @@ export async function GET(
     .slice(0, 10)
     .map((pp) => ({
       postId: pp.id,
+      platformPostId: pp.platformPostId,
       thumbnail: pp.mediaUrl ?? null,
       views: pp.viewCount,
       platform: pp.platform,
       publishedAt: pp.postedAt.toISOString(),
+      permalinkUrl: pp.permalinkUrl ?? null,
+      username: pp.connectedAccount?.username ?? null,
     }));
 
   const resolvedImage = await resolveDisplayImage(membership.creator.image);
