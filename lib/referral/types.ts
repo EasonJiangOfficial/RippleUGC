@@ -7,7 +7,10 @@ import type { ReferralAttributionStatus } from "@prisma/client";
 export interface ReferralProgramSettingsDto {
   id: string;
   enabled: boolean;
+  /** Legacy fallback when plan tier is unknown. */
   referrerRewardCents: number;
+  referrerRewardProCents: number;
+  referrerRewardMaxCents: number;
   attributionWindowDays: number;
   minWithdrawalCents: number;
   stripeCouponId: string | null;

@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { slugifyName } from "@/lib/marketplace/slug";
 import { appUrl } from "@/lib/email/app-url";
 import type { CreatorReferralCode } from "@prisma/client";
+import { ensureReferrerStripePromotionCode } from "@/lib/referral/stripe-promotion-code";
 
 async function isReferralCodeTaken(
   code: string,
@@ -70,6 +71,19 @@ export async function generateReferralCode(userId: string): Promise<string> {
   throw new Error("Could not generate a unique referral code");
 }
 
+async function provisionStripePromotionCode(
+  codeRow: CreatorReferralCode,
+): Promise<CreatorReferralCode> {
+  const promoId = await ensureReferrerStripePromotionCode(codeRow);
+  if (!promoId || codeRow.stripePromotionCodeId === promoId) {
+    return codeRow;
+  }
+  return {
+    ...codeRow,
+    stripePromotionCodeId: promoId,
+  };
+}
+
 /** Return existing code or create one for the creator. */
 export async function ensureOrCreateReferralCode(
   userId: string,
@@ -77,15 +91,24 @@ export async function ensureOrCreateReferralCode(
   const existing = await prisma.creatorReferralCode.findUnique({
     where: { userId },
   });
-  if (existing) return existing;
+  if (existing) {
+    if (existing.stripePromotionCodeId) return existing;
+    return provisionStripePromotionCode(existing);
+  }
 
   const code = await generateReferralCode(userId);
   try {
-    return await prisma.creatorReferralCode.create({
+    const created = await prisma.creatorReferralCode.create({
       data: { userId, code },
     });
+    return provisionStripePromotionCode(created);
   } catch {
-    return prisma.creatorReferralCode.findUnique({ where: { userId } });
+    const raced = await prisma.creatorReferralCode.findUnique({
+      where: { userId },
+    });
+    if (!raced) return null;
+    if (raced.stripePromotionCodeId) return raced;
+    return provisionStripePromotionCode(raced);
   }
 }
 

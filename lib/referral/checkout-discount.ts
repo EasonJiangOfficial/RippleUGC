@@ -7,9 +7,31 @@ import {
   getReferralProgramSettings,
   isReferralProgramActive,
 } from "@/lib/referral/settings";
+import { ensureReferrerStripePromotionCode } from "@/lib/referral/stripe-promotion-code";
 
 export type CheckoutDiscount =
   Stripe.Checkout.SessionCreateParams.Discount;
+
+async function resolveReferrerPromotionCodeId(
+  referralCodeId: string,
+): Promise<string | null> {
+  const codeRow = await prisma.creatorReferralCode.findUnique({
+    where: { id: referralCodeId },
+    select: {
+      id: true,
+      userId: true,
+      code: true,
+      stripePromotionCodeId: true,
+    },
+  });
+  if (!codeRow) return null;
+
+  if (codeRow.stripePromotionCodeId) {
+    return codeRow.stripePromotionCodeId;
+  }
+
+  return ensureReferrerStripePromotionCode(codeRow);
+}
 
 /**
  * Returns Stripe checkout discounts when the user has a valid SIGNED_UP
@@ -24,7 +46,11 @@ export async function getReferralCheckoutDiscounts(
 
   const attribution = await prisma.referralAttribution.findUnique({
     where: { referredUserId: userId },
-    select: { status: true, isSelfReferral: true },
+    select: {
+      status: true,
+      isSelfReferral: true,
+      referralCodeId: true,
+    },
   });
 
   if (
@@ -33,6 +59,13 @@ export async function getReferralCheckoutDiscounts(
     attribution.isSelfReferral
   ) {
     return undefined;
+  }
+
+  const referrerPromoId = await resolveReferrerPromotionCodeId(
+    attribution.referralCodeId,
+  );
+  if (referrerPromoId) {
+    return [{ promotion_code: referrerPromoId }];
   }
 
   const settings = await getReferralProgramSettings();

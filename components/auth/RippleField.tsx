@@ -4,40 +4,38 @@ import { useEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
 
 /**
- * RippleField — light decorative panel for auth pages.
+ * RippleField — pixel-grid ripple panel for auth pages.
  *
- * Off-white canvas with soft concentric water rings, slow expansion, and
- * visible contour lines. CSP-safe: bundled client canvas/SVG only.
+ * Visible retro pixel field with chunky, expanding ring waves. CSP-safe:
+ * bundled client canvas only.
  */
-interface Ripple {
-  x: number;
-  y: number;
+interface PixelRing {
+  cx: number;
+  cy: number;
   born: number;
   life: number;
-  maxRadius: number;
+  maxRadiusCells: number;
 }
 
-interface PulseRing {
-  x: number;
-  y: number;
+interface PixelRipple {
+  cx: number;
+  cy: number;
   born: number;
   life: number;
-  maxScale: number;
+  maxRadiusCells: number;
 }
 
-const SPAWN_INTERVAL_MS = 3400;
-const POINTER_THROTTLE_MS = 200;
-const MAX_RIPPLES = 9;
-const FIELD_BG = "#fafafa";
-const FIELD_BG_ALT = "#f4f5f7";
+const PIXEL = 8;
+const GAP = 1;
+const SPAWN_INTERVAL_MS = 3200;
+const POINTER_THROTTLE_MS = 180;
+const MAX_RINGS = 6;
+const MAX_RIPPLES = 10;
+const FIELD_BG = "#f6f7f9";
+const FIELD_BG_ALT = "#eceef2";
 
-function easeOutQuart(t: number): number {
-  return 1 - Math.pow(1 - t, 4);
-}
-
-function pulseEase(t: number): number {
-  if (t < 0.18) return t / 0.18;
-  return 1 - Math.pow((t - 0.18) / 0.82, 2.4);
+function easeOutCubic(t: number): number {
+  return 1 - Math.pow(1 - t, 3);
 }
 
 function readRippleRgb(): string {
@@ -54,45 +52,40 @@ function hexToRgb(hex: string): string {
   return `${parseInt(m[1], 16)}, ${parseInt(m[2], 16)}, ${parseInt(m[3], 16)}`;
 }
 
-function buildContourPaths(w: number, h: number): string {
-  const cx = w * 0.68;
-  const cy = h * 0.42;
-  const stroke = "rgba(59, 130, 246, 0.12)";
-  let paths = "";
-  for (let r = 56; r < Math.max(w, h); r += 52) {
-    let d = "M";
-    for (let deg = 0; deg <= 360; deg += 6) {
-      const rad = (deg * Math.PI) / 180;
-      const wobble =
-        8 * Math.sin(0.04 * deg + 0.008 * r) +
-        5 * Math.cos(0.09 * deg);
-      const x = cx + Math.cos(rad) * (r + wobble);
-      const y = cy + Math.sin(rad) * (r + wobble) * 0.84;
-      d += `${deg === 0 ? "" : "L"}${x.toFixed(1)} ${y.toFixed(1)} `;
+function paintRingBand(
+  glow: Float32Array,
+  cols: number,
+  rows: number,
+  cx: number,
+  cy: number,
+  radiusCells: number,
+  strength: number,
+  thickness = 1.35,
+) {
+  if (radiusCells <= 0 || strength <= 0) return;
+
+  const rOuter = radiusCells + 0.25;
+  const rInner = Math.max(0, radiusCells - thickness);
+  const minX = Math.max(0, Math.floor(cx - rOuter - 1));
+  const maxX = Math.min(cols - 1, Math.ceil(cx + rOuter + 1));
+  const minY = Math.max(0, Math.floor(cy - rOuter - 1));
+  const maxY = Math.min(rows - 1, Math.ceil(cy + rOuter + 1));
+
+  for (let gy = minY; gy <= maxY; gy++) {
+    for (let gx = minX; gx <= maxX; gx++) {
+      const dx = gx + 0.5 - cx;
+      const dy = gy + 0.5 - cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist >= rInner && dist <= rOuter) {
+        const idx = gy * cols + gx;
+        glow[idx] = Math.min(1, glow[idx] + strength);
+      }
     }
-    d += "Z";
-    paths += `<path d="${d}" fill="none" stroke="${stroke}" stroke-width="1.4"/>`;
   }
-  return paths;
 }
 
 export function RippleField({ className }: { className?: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const svgRef = useRef<SVGSVGElement>(null);
-
-  useEffect(() => {
-    const svg = svgRef.current;
-    const paintContours = () => {
-      if (!svg) return;
-      const w = svg.clientWidth || 1;
-      const h = svg.clientHeight || 1;
-      svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
-      svg.innerHTML = buildContourPaths(w, h);
-    };
-    paintContours();
-    window.addEventListener("resize", paintContours);
-    return () => window.removeEventListener("resize", paintContours);
-  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -109,7 +102,10 @@ export function RippleField({ className }: { className?: string }) {
 
     let w = 0;
     let h = 0;
+    let cols = 0;
+    let rows = 0;
     let rippleRgb = readRippleRgb();
+    let glow: Float32Array = new Float32Array(0);
 
     const resize = () => {
       rippleRgb = readRippleRgb();
@@ -119,52 +115,38 @@ export function RippleField({ className }: { className?: string }) {
       canvas.width = Math.max(1, Math.round(w * dpr));
       canvas.height = Math.max(1, Math.round(h * dpr));
       c.setTransform(dpr, 0, 0, dpr, 0, 0);
+      cols = Math.max(1, Math.ceil(w / PIXEL));
+      rows = Math.max(1, Math.ceil(h / PIXEL));
+      glow = new Float32Array(cols * rows);
     };
     resize();
 
     const drawBackground = () => {
-      const grad = c.createLinearGradient(0, 0, w * 0.35, h);
+      const grad = c.createLinearGradient(0, 0, w * 0.25, h);
       grad.addColorStop(0, FIELD_BG);
       grad.addColorStop(1, FIELD_BG_ALT);
       c.fillStyle = grad;
       c.fillRect(0, 0, w, h);
-
-      const glow = c.createRadialGradient(
-        w * 0.62,
-        h * 0.38,
-        0,
-        w * 0.62,
-        h * 0.38,
-        Math.max(w, h) * 0.55,
-      );
-      glow.addColorStop(0, "rgba(59, 130, 246, 0.11)");
-      glow.addColorStop(0.45, "rgba(59, 130, 246, 0.04)");
-      glow.addColorStop(1, "rgba(59, 130, 246, 0)");
-      c.fillStyle = glow;
-      c.fillRect(0, 0, w, h);
     };
 
-    const drawWaterRing = (
-      cx: number,
-      cy: number,
-      radius: number,
-      intensity: number,
-    ) => {
-      if (radius <= 0 || intensity <= 0.008) return;
+    const drawPixelField = () => {
+      const cell = PIXEL - GAP;
+      for (let gy = 0; gy < rows; gy++) {
+        for (let gx = 0; gx < cols; gx++) {
+          const idx = gy * cols + gx;
+          const pulse = glow[idx];
+          const baseAlpha = 0.07 + ((gx + gy) % 2) * 0.025;
+          const alpha = Math.min(0.95, baseAlpha + pulse * 0.82);
+          c.fillStyle = `rgba(${rippleRgb}, ${alpha})`;
+          c.fillRect(gx * PIXEL, gy * PIXEL, cell, cell);
+        }
+      }
+    };
 
-      const layers = [
-        { offset: 0, width: 3.25, alpha: intensity * 0.72 },
-        { offset: -2.5, width: 1.85, alpha: intensity * 0.4 },
-        { offset: 4, width: 7, alpha: intensity * 0.18 },
-      ];
-
-      c.lineCap = "round";
-      for (const layer of layers) {
-        c.beginPath();
-        c.arc(cx, cy, Math.max(0, radius + layer.offset), 0, Math.PI * 2);
-        c.strokeStyle = `rgba(${rippleRgb}, ${layer.alpha})`;
-        c.lineWidth = layer.width;
-        c.stroke();
+    const decayGlow = (factor: number) => {
+      for (let i = 0; i < glow.length; i++) {
+        glow[i] *= factor;
+        if (glow[i] < 0.015) glow[i] = 0;
       }
     };
 
@@ -176,57 +158,74 @@ export function RippleField({ className }: { className?: string }) {
       const paintStatic = () => {
         resize();
         drawBackground();
-        const minDim = Math.max(1, Math.min(w, h));
-        drawWaterRing(w * 0.58, h * 0.44, minDim * 0.16, 0.78);
-        drawWaterRing(w * 0.42, h * 0.58, minDim * 0.11, 0.58);
+        const cx = cols * 0.58;
+        const cy = rows * 0.44;
+        paintRingBand(glow, cols, rows, cx, cy, Math.min(cols, rows) * 0.14, 0.55);
+        paintRingBand(glow, cols, rows, cx, cy, Math.min(cols, rows) * 0.2, 0.35);
+        paintRingBand(
+          glow,
+          cols,
+          rows,
+          cols * 0.35,
+          rows * 0.62,
+          Math.min(cols, rows) * 0.1,
+          0.4,
+        );
+        drawPixelField();
       };
       paintStatic();
       window.addEventListener("resize", paintStatic);
       return () => window.removeEventListener("resize", paintStatic);
     }
 
-    const ripples: Ripple[] = [];
-    const pulses: PulseRing[] = [];
+    const rings: PixelRing[] = [];
+    const ripples: PixelRipple[] = [];
 
-    const spawnPulse = (x: number, y: number) => {
-      pulses.push({
-        x,
-        y,
+    const toCell = (x: number, y: number): [number, number] => [
+      x / PIXEL,
+      y / PIXEL,
+    ];
+
+    const spawnRing = (x: number, y: number, big = false) => {
+      const [cx, cy] = toCell(x, y);
+      rings.push({
+        cx,
+        cy,
         born: performance.now(),
-        life: 9000 + Math.random() * 2000,
-        maxScale: 0.42 + Math.random() * 0.28,
+        life: big ? 9000 : 7200 + Math.random() * 1600,
+        maxRadiusCells:
+          Math.min(cols, rows) * (big ? 0.34 : 0.22 + Math.random() * 0.12),
       });
-      if (pulses.length > 4) pulses.shift();
+      if (rings.length > MAX_RINGS) rings.shift();
     };
 
-    const spawn = (x: number, y: number, big: boolean) => {
-      if (ripples.length >= MAX_RIPPLES) ripples.shift();
-      const minDim = Math.max(1, Math.min(w, h));
+    const spawnRipple = (x: number, y: number) => {
+      const [cx, cy] = toCell(x, y);
       ripples.push({
-        x,
-        y,
+        cx,
+        cy,
         born: performance.now(),
-        life: big ? 9200 : 6200 + Math.random() * 1800,
-        maxRadius: minDim * (big ? 0.22 : 0.045 + Math.random() * 0.07),
+        life: 4200 + Math.random() * 1200,
+        maxRadiusCells: 4 + Math.random() * 7,
       });
+      if (ripples.length > MAX_RIPPLES) ripples.shift();
     };
 
     const spawnRandom = () => {
-      spawn(
-        w * (0.12 + Math.random() * 0.76),
-        h * (0.12 + Math.random() * 0.76),
-        false,
+      spawnRing(
+        w * (0.15 + Math.random() * 0.7),
+        h * (0.15 + Math.random() * 0.7),
+        Math.random() > 0.55,
       );
     };
 
     spawnRandom();
     spawnRandom();
-    spawnPulse(w * 0.58, h * 0.46);
+    spawnRing(w * 0.58, h * 0.44, true);
 
     let raf = 0;
     let running = true;
     let inView = true;
-    let lastPulseSpawn = performance.now();
 
     const frame = (now: number) => {
       if (!running) return;
@@ -235,46 +234,55 @@ export function RippleField({ className }: { className?: string }) {
         return;
       }
 
+      decayGlow(0.9);
       drawBackground();
 
-      if (now - lastPulseSpawn > 6200) {
-        lastPulseSpawn = now;
-        spawnPulse(
-          w * (0.38 + Math.random() * 0.38),
-          h * (0.28 + Math.random() * 0.44),
-        );
-      }
-
-      const baseRing = Math.min(w, h) * 0.09;
-      for (let i = pulses.length - 1; i >= 0; i--) {
-        const p = pulses[i];
-        const t = (now - p.born) / p.life;
+      for (let i = rings.length - 1; i >= 0; i--) {
+        const ring = rings[i];
+        const t = (now - ring.born) / ring.life;
         if (t >= 1) {
-          pulses.splice(i, 1);
+          rings.splice(i, 1);
           continue;
         }
-        const eased = pulseEase(t);
-        const radius = baseRing * (0.9 + eased * p.maxScale * 2.8);
-        const alpha = (1 - t) * 0.65 * eased;
-        drawWaterRing(p.x, p.y, radius, alpha);
-        drawWaterRing(p.x, p.y, radius * 0.94, alpha * 0.75);
+        const eased = easeOutCubic(t);
+        const radiusCells = Math.floor(eased * ring.maxRadiusCells);
+        const strength = (1 - t) * 0.75;
+        paintRingBand(glow, cols, rows, ring.cx, ring.cy, radiusCells, strength);
+        if (radiusCells > 2) {
+          paintRingBand(
+            glow,
+            cols,
+            rows,
+            ring.cx,
+            ring.cy,
+            radiusCells - 2,
+            strength * 0.35,
+            0.9,
+          );
+        }
       }
 
       for (let i = ripples.length - 1; i >= 0; i--) {
-        const r = ripples[i];
-        const t = (now - r.born) / r.life;
+        const ripple = ripples[i];
+        const t = (now - ripple.born) / ripple.life;
         if (t >= 1) {
           ripples.splice(i, 1);
           continue;
         }
-        const radius = easeOutQuart(t) * r.maxRadius;
-        const fade = Math.pow(1 - t, 1.6);
-        drawWaterRing(r.x, r.y, radius, fade * 0.95);
-        if (t < 0.35) {
-          drawWaterRing(r.x, r.y, radius * 0.72, fade * 0.45);
-        }
+        const radiusCells = Math.floor(easeOutCubic(t) * ripple.maxRadiusCells);
+        paintRingBand(
+          glow,
+          cols,
+          rows,
+          ripple.cx,
+          ripple.cy,
+          radiusCells,
+          (1 - t) * 0.55,
+          1,
+        );
       }
 
+      drawPixelField();
       raf = requestAnimationFrame(frame);
     };
     raf = requestAnimationFrame(frame);
@@ -293,12 +301,12 @@ export function RippleField({ className }: { className?: string }) {
       if (ts - lastPointerSpawn < POINTER_THROTTLE_MS) return;
       lastPointerSpawn = ts;
       const [x, y] = toLocal(e);
-      spawn(x, y, false);
+      spawnRipple(x, y);
     };
     const onPointerDown = (e: PointerEvent) => {
       const [x, y] = toLocal(e);
-      spawn(x, y, true);
-      spawnPulse(x, y);
+      spawnRing(x, y, true);
+      spawnRipple(x, y);
     };
     canvas.addEventListener("pointermove", onPointerMove);
     canvas.addEventListener("pointerdown", onPointerDown);
@@ -326,20 +334,14 @@ export function RippleField({ className }: { className?: string }) {
 
   return (
     <div
-      className={cn("relative h-full w-full overflow-hidden", className)}
+      className="relative h-full w-full overflow-hidden"
       style={{ backgroundColor: FIELD_BG }}
     >
-      <svg
-        ref={svgRef}
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 h-full w-full opacity-90"
-        preserveAspectRatio="none"
-      />
       <canvas
         ref={canvasRef}
         aria-hidden="true"
         data-testid="ripple-field"
-        className="absolute inset-0 block h-full w-full"
+        className={cn("absolute inset-0 block h-full w-full", className)}
       />
     </div>
   );

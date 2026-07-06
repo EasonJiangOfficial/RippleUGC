@@ -13,10 +13,13 @@ import {
 import type { ReferralProgramSettingsDto } from "@/lib/referral/types";
 
 const stripeIdSchema = z.string().max(255).nullish();
+const rewardCentsSchema = z.number().int().min(0).max(100_000);
 
 const patchSchema = z.object({
   enabled: z.boolean().optional(),
-  referrerRewardCents: z.number().int().min(0).max(100_000).optional(),
+  referrerRewardCents: rewardCentsSchema.optional(),
+  referrerRewardProCents: rewardCentsSchema.optional(),
+  referrerRewardMaxCents: rewardCentsSchema.optional(),
   attributionWindowDays: z.number().int().min(1).max(90).optional(),
   minWithdrawalCents: z.number().int().min(500).max(100_000).optional(),
   stripeCouponId: stripeIdSchema,
@@ -28,6 +31,8 @@ function toDto(row: Awaited<ReturnType<typeof getReferralProgramSettings>>): Ref
     id: row.id,
     enabled: row.enabled,
     referrerRewardCents: row.referrerRewardCents,
+    referrerRewardProCents: row.referrerRewardProCents,
+    referrerRewardMaxCents: row.referrerRewardMaxCents,
     attributionWindowDays: row.attributionWindowDays,
     minWithdrawalCents: row.minWithdrawalCents,
     stripeCouponId: row.stripeCouponId,

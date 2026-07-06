@@ -31,6 +31,8 @@ const defaultRow = {
   id: "default",
   enabled: false,
   referrerRewardCents: 2500,
+  referrerRewardProCents: 2000,
+  referrerRewardMaxCents: 3000,
   attributionWindowDays: 30,
   minWithdrawalCents: 2000,
   stripeCouponId: null,
@@ -108,6 +110,8 @@ describe("PATCH /api/admin/referrals/settings — validation", () => {
       patchReq({
         enabled: true,
         referrerRewardCents: 5000,
+        referrerRewardProCents: 2000,
+        referrerRewardMaxCents: 3000,
         attributionWindowDays: 14,
         minWithdrawalCents: 2500,
         stripeCouponId: "coupon_abc",

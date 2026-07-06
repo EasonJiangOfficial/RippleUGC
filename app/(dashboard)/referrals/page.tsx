@@ -47,9 +47,15 @@ interface ReferralBalance {
   connectReady: boolean;
 }
 
+interface ReferralRewards {
+  proCents: number;
+  maxCents: number;
+}
+
 interface ReferralsPayload {
   referralLink: string | null;
   code: string | null;
+  rewards: ReferralRewards;
   stats: ReferralStats;
   attributions: ReferralAttributionRow[];
 }
@@ -219,6 +225,20 @@ export default function ReferralsPage() {
           </h1>
           <p className="mt-1 text-sm text-themed-muted">
             Share your link and earn when referred creators subscribe.
+            {data.rewards ? (
+              <>
+                {" "}
+                You earn{" "}
+                <span className="font-medium text-themed">
+                  {formatUsd(data.rewards.proCents)}
+                </span>{" "}
+                for Pro and{" "}
+                <span className="font-medium text-themed">
+                  {formatUsd(data.rewards.maxCents)}
+                </span>{" "}
+                for Max.
+              </>
+            ) : null}
           </p>
         </div>
       </div>
@@ -254,6 +274,40 @@ export default function ReferralsPage() {
           </Button>
         </div>
       </GlassCard>
+
+      {data.rewards ? (
+        <GlassCard className="p-6">
+          <p className="text-xs font-medium uppercase tracking-wide text-themed-dim">
+            Your rewards
+          </p>
+          <p className="mt-2 text-sm text-themed-muted">
+            When a referred creator completes their trial and subscribes, you
+            earn:
+          </p>
+          <ul className="mt-4 grid gap-3 sm:grid-cols-2">
+            <li className="rounded-xl border border-themed bg-[var(--surface-secondary)] px-4 py-3">
+              <p className="text-xs font-medium uppercase tracking-wide text-themed-dim">
+                Pro subscription
+              </p>
+              <p className="mt-1 text-xl font-semibold tabular-nums text-themed">
+                {formatUsd(data.rewards.proCents)}
+              </p>
+            </li>
+            <li className="rounded-xl border border-blue-500/30 bg-blue-500/5 px-4 py-3">
+              <p className="text-xs font-medium uppercase tracking-wide text-blue-600 dark:text-blue-400">
+                Max subscription
+              </p>
+              <p className="mt-1 text-xl font-semibold tabular-nums text-themed">
+                {formatUsd(data.rewards.maxCents)}
+              </p>
+            </li>
+          </ul>
+          <p className="mt-3 text-xs text-themed-dim">
+            Referred creators also receive your referral discount on their first
+            paid month at checkout.
+          </p>
+        </GlassCard>
+      ) : null}
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
         <StatCard
