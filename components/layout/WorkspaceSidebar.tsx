@@ -139,7 +139,7 @@ export const WorkspaceSidebarContent = ({
 
       <nav
         data-tutorial="workspace-nav"
-        className="flex flex-1 flex-col px-4 pt-4 pb-8 space-y-1 relative"
+        className="relative flex min-h-0 flex-1 flex-col space-y-1 overflow-y-auto px-4 pt-4 pb-4"
       >
         <LayoutGroup>
           {assigneeNav && (
@@ -198,7 +198,7 @@ export const WorkspaceSidebarContent = ({
 
       {/* Profile menu — theme toggle + sign out ONLY. No plan / billing /
           settings entries (org-staff accounts have none). */}
-      <div className="p-4 mt-auto relative" ref={menuRef}>
+      <div className="relative z-10 shrink-0 border-t border-themed/60 bg-[var(--surface)] p-3" ref={menuRef}>
         <AnimatePresence>
           {menuOpen && (
             <motion.div
@@ -238,27 +238,29 @@ export const WorkspaceSidebarContent = ({
           onClick={() => setMenuOpen((p) => !p)}
           aria-label="User menu"
           aria-expanded={menuOpen}
-          className="group flex w-full items-center gap-3 rounded-xl p-3 text-sm font-medium text-themed-muted hover:bg-themed-hover hover:text-themed transition-all duration-200"
+          className="group flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-themed-muted hover:bg-themed-hover hover:text-themed transition-colors duration-150"
         >
           {userImage ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
               src={userImage}
               alt="User profile picture"
-              className="h-8 w-8 rounded-lg object-cover border border-themed"
+              className="h-6 w-6 shrink-0 rounded-md object-cover border border-themed"
             />
           ) : (
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600/15 border border-themed text-xs font-bold text-themed">
+            <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-blue-600/15 border border-themed text-[10px] font-bold text-themed">
               {initials}
             </div>
           )}
-          <div className="flex-1 text-left min-w-0">
+          <div className="min-w-0 flex-1 text-left leading-tight">
             <p className="truncate text-sm font-medium text-themed">{userName}</p>
-            <p className="truncate text-xs text-themed-dim">{userEmail}</p>
+            {userEmail ? (
+              <p className="truncate text-[11px] text-themed-dim">{userEmail}</p>
+            ) : null}
           </div>
           <ChevronUp
             className={cn(
-              "h-4 w-4 text-themed-dim transition-transform duration-200",
+              "h-3.5 w-3.5 shrink-0 text-themed-dim transition-transform duration-200",
               menuOpen && "rotate-180",
             )}
           />
