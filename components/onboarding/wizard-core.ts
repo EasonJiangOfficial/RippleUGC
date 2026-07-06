@@ -30,7 +30,7 @@ export interface WizardStepDef {
 }
 
 export const WIZARD_STEPS: readonly WizardStepDef[] = [
-  { id: "campaign", label: "Create your campaign" },
+  { id: "campaign", label: "Choose your campaign" },
   { id: "hashtags", label: "Default hashtags" },
   { id: "daily-limit", label: "Daily video limit" },
   { id: "pay", label: "Pay structure" },
@@ -134,15 +134,32 @@ export function parseWizardCampaign(raw: unknown): WizardCampaign | null {
   };
 }
 
+/** Brand-sponsored replicas — hashtags, limits, and pay are brand-controlled. */
+export function isBrandCampaign(campaign: WizardCampaign): boolean {
+  return campaign.brandId !== null;
+}
+
 /**
- * Pick the campaign a returning user resumes onto: their first OWN campaign
- * (brand-sponsored campaigns are excluded — hashtags/limits/pay on those are
- * brand-controlled and the PATCH route strips creator edits to them).
+ * First wizard step after step 1 completes (or on resume). Own campaigns
+ * configure hashtags → limit → pay; brand replicas skip straight to accounts.
+ */
+export function firstStepAfterCampaignPick(campaign: WizardCampaign): number {
+  return isBrandCampaign(campaign) ? 5 : 2;
+}
+
+/**
+ * Pick the campaign a returning user resumes onto: prefer their first OWN
+ * campaign; otherwise the first brand-joined replica (open-campaign join or
+ * invite-code connect).
  */
 export function pickResumeCampaign(
   campaigns: readonly WizardCampaign[],
 ): WizardCampaign | null {
-  return campaigns.find((c) => c.brandId === null) ?? null;
+  return (
+    campaigns.find((c) => c.brandId === null) ??
+    campaigns[0] ??
+    null
+  );
 }
 
 // ─── Step 1: colors ─────────────────────────────────────────────────────────
@@ -255,11 +272,12 @@ export function clearStoredStep(): void {
 /**
  * Where a returning user lands:
  *  - no campaign yet → step 1;
- *  - campaign exists → at least step 2 (never re-create), advanced further
- *    by the stored marker when it belongs to the same campaign.
+ *  - own campaign exists → at least step 2; brand-joined → step 5;
+ *    stored marker wins when it belongs to the same campaign.
  */
 export function initialStepFor(campaign: WizardCampaign | null): number {
   if (!campaign) return 1;
+  const minStep = firstStepAfterCampaignPick(campaign);
   const stored = readStoredStep(campaign.id) ?? 0;
-  return clampStep(Math.max(2, stored));
+  return clampStep(Math.max(minStep, stored));
 }

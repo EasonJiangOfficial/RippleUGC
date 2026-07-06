@@ -13,6 +13,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const mocks = vi.hoisted(() => ({
   prisma: {
     campaign: { findMany: vi.fn(), update: vi.fn() },
+    user: { findUnique: vi.fn() },
     scheduledPost: { count: vi.fn(), createMany: vi.fn(), updateMany: vi.fn() },
     $transaction: vi.fn(),
   },
@@ -153,6 +154,7 @@ function wireTransaction(): void {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.prisma.user.findUnique.mockResolvedValue({ plan: "PRO" });
   wireTransaction();
   mocks.prisma.scheduledPost.createMany.mockResolvedValue({ count: 0 });
   mocks.prisma.scheduledPost.updateMany.mockResolvedValue({ count: 0 });
@@ -160,6 +162,19 @@ beforeEach(() => {
 });
 
 describe("ensureDailyRows", () => {
+  it("skips ULTRA creators — script-drop cron owns their daily rows", async () => {
+    mocks.prisma.user.findUnique.mockResolvedValue({ plan: "ULTRA" });
+
+    const res = await ensureDailyRows({
+      userId: "u-ultra",
+      today: "2026-06-18",
+      tzOffsetMinutes: 0,
+    });
+
+    expect(res.created).toBe(0);
+    expect(mocks.prisma.campaign.findMany).not.toHaveBeenCalled();
+  });
+
   it("creates the deficit (N − today's count) for a campaign", async () => {
     mocks.prisma.campaign.findMany.mockResolvedValue([
       {

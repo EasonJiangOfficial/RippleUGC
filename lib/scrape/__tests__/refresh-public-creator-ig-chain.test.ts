@@ -167,7 +167,7 @@ describe("refreshPublicCreator — Instagram Looter2 path", () => {
     await expect(refreshPublicCreator("c-ig")).rejects.toBe(rateLimit);
     expect(updateMock).toHaveBeenCalledWith({
       where: { id: "c-ig" },
-      data: { scrapeError: rateLimit.message },
+      data: expect.objectContaining({ scrapeError: rateLimit.message, lastScrapedAt: expect.any(Date) }),
     });
   });
 });

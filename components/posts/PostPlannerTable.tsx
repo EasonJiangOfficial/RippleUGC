@@ -56,6 +56,7 @@ import {
   GripVertical,
   Clock,
   HardDriveDownload,
+  Clapperboard,
   ArrowDownUp,
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
@@ -160,6 +161,10 @@ import {
   isAwaitingVideo,
   isFilledFromDrive,
 } from "@/lib/planner/drive-fill";
+import {
+  SCRIPT_TO_FILM_LABEL,
+  isUltraScriptDropped,
+} from "@/lib/planner/ultra-script";
 import { VideoThumbnail } from "./VideoThumbnail";
 
 export interface PostPlannerTableProps {
@@ -227,6 +232,8 @@ interface ApiPost {
    * "Filled from Drive" marker.
    */
   filledFromDriveAt?: string | null;
+  /** Ultra script-drop provenance marker. */
+  ultraScriptDroppedAt?: string | null;
 }
 
 function PlatformGlyph({ platform }: { platform: string }) {
@@ -2405,6 +2412,7 @@ function Row({
   // ScheduledPost rows) so they never show the chip/marker.
   const awaitingVideo = !isPlaceholder && isAwaitingVideo(post);
   const filledFromDrive = !isPlaceholder && isFilledFromDrive(post);
+  const ultraScriptDropped = !isPlaceholder && isUltraScriptDropped(post);
   // FIX 2 — X icon visibility delegated to the pure decision helper so
   // the rule stays consistent with handleRowDeleteRequest's branching.
   const showDelete =
@@ -2545,6 +2553,16 @@ function Row({
           >
             <HardDriveDownload className="w-3 h-3" aria-hidden="true" />
             {FILLED_FROM_DRIVE_LABEL}
+          </span>
+        )}
+        {ultraScriptDropped && (
+          <span
+            className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-indigo-600 dark:text-indigo-400"
+            title="Today's script from your brand inspiration — film this and attach your video"
+            data-testid="ultra-script-marker"
+          >
+            <Clapperboard className="w-3 h-3" aria-hidden="true" />
+            {SCRIPT_TO_FILM_LABEL}
           </span>
         )}
       </div>

@@ -480,7 +480,7 @@ export async function syncCreator(
     await prisma.publicCreator
       .update({
         where: { id: creator.id },
-        data: { scrapeError: errMsg },
+        data: { lastScrapedAt: now, scrapeError: errMsg },
       })
       .catch(() => {
         // Surface only the original error — a secondary DB hiccup is logged

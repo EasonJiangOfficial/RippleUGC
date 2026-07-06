@@ -130,12 +130,13 @@ export function normaliseCampaignVideos(
 
 /**
  * Is this source still mid-scrape? Mirrors `InspirationSection`'s rule: no
- * videos yet AND never scraped (a `lastScrapedAt` — even with zero videos —
- * means the scrape finished, so we stop the spinner and let any error show).
+ * videos yet AND never scraped. A set `scrapeError` or `lastScrapedAt`
+ * (even with zero videos) means the scrape finished — stop the spinner.
  */
 export function isCampaignSourceScraping(
-  s: Pick<CampaignInspirationSourceWire, "videos" | "lastScrapedAt">,
+  s: Pick<CampaignInspirationSourceWire, "videos" | "lastScrapedAt" | "scrapeError">,
 ): boolean {
+  if (s.scrapeError) return false;
   return (s.videos?.length ?? 0) === 0 && !s.lastScrapedAt;
 }
 

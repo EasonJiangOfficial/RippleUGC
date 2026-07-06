@@ -160,10 +160,12 @@ describe("normaliseCampaignVideos", () => {
 });
 
 describe("isCampaignSourceScraping", () => {
-  it("true only when no videos AND never scraped", () => {
-    expect(isCampaignSourceScraping({ videos: [], lastScrapedAt: null })).toBe(true);
-    expect(isCampaignSourceScraping({ videos: [], lastScrapedAt: "2026-06-20T00:00:00.000Z" })).toBe(false);
-    expect(isCampaignSourceScraping({ videos: [vid({ id: "v" })], lastScrapedAt: null })).toBe(false);
+  it("true only when no videos AND never scraped AND no error", () => {
+    expect(isCampaignSourceScraping({ videos: [], lastScrapedAt: null, scrapeError: null })).toBe(true);
+    expect(isCampaignSourceScraping({ videos: [], lastScrapedAt: "2026-06-20T00:00:00.000Z", scrapeError: null })).toBe(false);
+    expect(isCampaignSourceScraping({ videos: [vid({ id: "v" })], lastScrapedAt: null, scrapeError: null })).toBe(false);
+    expect(isCampaignSourceScraping({ videos: [], lastScrapedAt: null, scrapeError: "Rate limited" })).toBe(false);
+    expect(isCampaignSourceScraping({ videos: [], lastScrapedAt: null, scrapeError: "Account private" })).toBe(false);
   });
 });
 
