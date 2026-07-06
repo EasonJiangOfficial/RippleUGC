@@ -57,10 +57,13 @@ interface PostFrequencyEntry {
 
 interface TopVideo {
   postId: string;
+  platformPostId: string;
   thumbnail: string | null;
   views: number;
   platform: string;
   publishedAt: string;
+  permalinkUrl: string | null;
+  username: string | null;
 }
 
 // Post timestamps (from Prisma) and the cursor loops use the SAME UTC calendar
@@ -139,11 +142,14 @@ export async function GET(
       },
       select: {
         id: true,
+        platformPostId: true,
         platform: true,
         viewCount: true,
         mediaUrl: true,
+        permalinkUrl: true,
         postedAt: true,
         unifiedVideoLink: { select: { unifiedVideoId: true } },
+        connectedAccount: { select: { username: true } },
       },
     }),
     getPublicProfileUrls([creatorId]),
@@ -229,10 +235,13 @@ export async function GET(
     .slice(0, 10)
     .map((pp) => ({
       postId: pp.id,
+      platformPostId: pp.platformPostId,
       thumbnail: selfHealingThumbUrl(pp.id, "PLATFORM_POST", pp.mediaUrl),
       views: pp.viewCount ?? 0,
       platform: pp.platform,
       publishedAt: (pp.postedAt ?? new Date(0)).toISOString(),
+      permalinkUrl: pp.permalinkUrl ?? null,
+      username: pp.connectedAccount?.username ?? null,
     }));
 
   // De-duped video count cross-checked against the shared rollup; both use

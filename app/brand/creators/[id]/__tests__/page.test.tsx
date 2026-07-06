@@ -234,11 +234,32 @@ describe("BrandCreatorDetailPage — connected accounts block", () => {
     expect(screen.getAllByLabelText("TikTok")).toHaveLength(1);
   });
 
-  it("does NOT render the old standalone Top Videos section", async () => {
-    installFetch({ platforms: ["INSTAGRAM"] });
+  it("renders tappable Top Videos when the API returns topVideos", async () => {
+    installFetch({
+      platforms: ["INSTAGRAM"],
+      topVideos: [
+        {
+          postId: "db-1",
+          platformPostId: "ig-post-1",
+          platform: "INSTAGRAM",
+          thumbnail: "https://cdn.example/thumb.jpg",
+          views: 5000,
+          publishedAt: "2026-01-01T00:00:00.000Z",
+          permalinkUrl: null,
+          username: "casey",
+        },
+      ],
+    });
     renderPage();
-    expect(await screen.findByText("12.0K")).toBeInTheDocument();
-    expect(screen.queryByText("Top Videos")).not.toBeInTheDocument();
+    expect(await screen.findByText("Top Videos")).toBeInTheDocument();
+    const link = screen.getByRole("link", {
+      name: "Open this Instagram post (5.0K views)",
+    });
+    expect(link).toHaveAttribute(
+      "href",
+      "https://www.instagram.com/reel/ig-post-1/",
+    );
+    expect(link).toHaveAttribute("target", "_blank");
   });
 
   it("renders a Facebook glyph when a Facebook account is connected", async () => {

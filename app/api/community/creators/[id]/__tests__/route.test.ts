@@ -71,16 +71,28 @@ function pp(
   id: string,
   platform: string,
   viewCount: number,
-  opts: { uvId?: string | null; postedAt?: Date | null; userId?: string } = {},
+  opts: {
+    uvId?: string | null;
+    postedAt?: Date | null;
+    userId?: string;
+    username?: string | null;
+    platformPostId?: string;
+    permalinkUrl?: string | null;
+  } = {},
 ) {
   return {
     id,
+    platformPostId: opts.platformPostId ?? id,
     platform,
     viewCount,
     mediaUrl: `https://cdn/${id}.jpg`,
+    permalinkUrl: opts.permalinkUrl ?? null,
     postedAt: opts.postedAt ?? new Date(),
     unifiedVideoLink: opts.uvId ? { unifiedVideoId: opts.uvId } : null,
-    connectedAccount: { userId: opts.userId ?? "creator-a" },
+    connectedAccount: {
+      userId: opts.userId ?? "creator-a",
+      username: opts.username ?? "alice",
+    },
   };
 }
 
@@ -239,6 +251,11 @@ describe("GET /api/community/creators/[id] · happy path (money-free)", () => {
       "p3",
     ]);
     expect(body.topVideos[0].views).toBe(1000);
+    expect(body.topVideos[0]).toMatchObject({
+      platformPostId: "p1",
+      permalinkUrl: null,
+      username: "alice",
+    });
   });
 
   it("never returns money/earnings/payment/payout fields (MONEY-FREE)", async () => {

@@ -12,6 +12,7 @@ import {
   BarChart3,
   TrendingUp,
   Instagram,
+  Trophy,
 } from "lucide-react";
 import {
   TikTokIcon,
@@ -33,6 +34,8 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { getPlatformProfileUrl } from "@/lib/platform-display";
 import { CreatorCadenceSection } from "@/components/charts/CreatorCadenceSection";
+import { CreatorTopVideosGrid } from "@/components/creator/CreatorTopVideosGrid";
+import type { CreatorDetailTopVideo } from "@/components/creator/CreatorTopVideosGrid";
 import { BrandMatchingLibrary } from "@/components/brand/BrandVideoMatchingSection";
 import { CreatorPayoutInfoCard } from "@/components/brand/CreatorPayoutInfoCard";
 import { CreatorPaymentCustomizeCard } from "@/components/brand/CreatorPaymentCustomizeCard";
@@ -69,13 +72,7 @@ interface PostFrequencyEntry {
   date: string;
   posts: number;
 }
-interface TopVideo {
-  postId: string;
-  thumbnail: string | null;
-  views: number;
-  platform: string;
-  publishedAt: string;
-}
+interface TopVideo extends CreatorDetailTopVideo {}
 
 interface CreatorResponse {
   creator: CreatorDetail;
@@ -529,6 +526,16 @@ export default function BrandCreatorDetailPage({
             <Bar dataKey="earnings" fill="#f59e0b" radius={[8, 8, 0, 0]} />
           </BarChart>
         </ResponsiveContainer>
+      </GlassCard>
+
+      {/* Top videos (all-time, by views) */}
+      <GlassCard>
+        <SectionHeader
+          icon={Trophy}
+          title="Top Videos"
+          iconColor="text-amber-500 dark:text-amber-400"
+        />
+        <CreatorTopVideosGrid videos={data.topVideos} />
       </GlassCard>
 
       {/* Posting cadence — calendar heatmap ↔ bars toggle, week/month rollups,
