@@ -1,3 +1,5 @@
+import { buildEvenSpreadCustomTimes } from "./custom-times";
+
 /**
  * Schedule-time computation for the Google Drive auto-poster.
  *
@@ -169,6 +171,24 @@ export function parseCustomTimes(customTimes: string | null): string[] {
   }
 }
 
+/**
+ * Resolve the slot list the worker should use. When the saved customTimes
+ * count drifted from Campaign.dailyVideos (common after a brand/admin edits
+ * the target without the creator re-saving Drive settings), regenerate the
+ * even spread so uploads schedule at the right cadence immediately.
+ */
+export function resolveEffectiveCustomSlots(
+  customTimes: string | null,
+  dailyVideos: number,
+): string[] {
+  const parsed = parseCustomTimes(customTimes);
+  if (parsed.length === 0) return [];
+  const target = Math.max(1, dailyVideos);
+  if (parsed.length === target) return parsed;
+  if (parsed.length > target) return parsed.slice(0, target);
+  return buildEvenSpreadCustomTimes(target);
+}
+
 /** Exported for direct unit testing of the timezone conversion. */
 export { zonedWallTimeToUtc };
 
@@ -230,11 +250,11 @@ export function getNextScheduleTime(
   const lastMs = lastScheduledAt.getTime();
 
   // ── CUSTOM TIMES ────────────────────────────────────────────────────────
-  const slots = parseCustomTimes(customTimes);
+  const slots = resolveEffectiveCustomSlots(customTimes, dailyVideos);
   if (slots.length > 0) {
-    // Per-day cap: never schedule more than the videos/day target in one day,
-    // even if the saved slot list is longer (drifted config). At least 1.
-    const perDayCap = Math.min(slots.length, Math.max(1, dailyVideos));
+    // Per-day cap follows the campaign target — slot list is already expanded
+    // to match dailyVideos when the saved JSON was stale.
+    const perDayCap = Math.max(1, dailyVideos);
     // Walk forward from TODAY (in the folder's tz). A non-empty slot list with
     // remaining capacity always resolves within ~perDayCap days, so 366 is a
     // backstop against an all-occupied year (effectively unreachable).
