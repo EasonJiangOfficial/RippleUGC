@@ -1,0 +1,131 @@
+/**
+ * Tests for /api/brand/team/va-assignments — org VA↔creator links.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  getServerSession: vi.fn(),
+  prisma: {
+    brandTeamMember: { findMany: vi.fn(), findFirst: vi.fn() },
+    brandMembership: { findMany: vi.fn(), findFirst: vi.fn() },
+    vaAssignment: {
+      findMany: vi.fn(),
+      findUnique: vi.fn(),
+      count: vi.fn(),
+      findFirst: vi.fn(),
+      create: vi.fn(),
+      delete: vi.fn(),
+    },
+    $transaction: vi.fn(),
+  },
+}));
+
+const requireTeamInviteManagerMock = vi.hoisted(() => vi.fn());
+
+vi.mock("next-auth", () => ({ getServerSession: mocks.getServerSession }));
+vi.mock("@/lib/auth", () => ({ authOptions: { providers: [] } }));
+vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
+vi.mock("@/lib/admin/effective-user", () => ({
+  resolveEffectiveSession: async (session: unknown) => ({ session }),
+}));
+vi.mock("@/lib/team/invite-link-http", () => ({
+  requireTeamInviteManager: (...a: unknown[]) =>
+    requireTeamInviteManagerMock(...a),
+}));
+
+import { GET, POST } from "../route";
+import { NextRequest } from "next/server";
+
+const BRAND_ID = "brand-1";
+
+function authedOwner() {
+  mocks.getServerSession.mockResolvedValue({
+    user: { id: BRAND_ID, role: "BRAND" },
+  });
+}
+
+function authedManager() {
+  mocks.getServerSession.mockResolvedValue({
+    user: { id: "mgr-user", role: "CREATOR" },
+  });
+  mocks.prisma.brandTeamMember.findMany.mockImplementation(
+    (args: { where?: { role?: string } }) => {
+      if (args?.where?.role) return Promise.resolve([]);
+      return Promise.resolve([
+        { brandId: BRAND_ID, role: "MANAGER", brand: { orgType: "BRAND" } },
+      ]);
+    },
+  );
+}
+
+function postReq(body: unknown) {
+  return new NextRequest("http://localhost/api/brand/team/va-assignments", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  requireTeamInviteManagerMock.mockResolvedValue(null);
+  authedOwner();
+  mocks.prisma.brandTeamMember.findMany.mockResolvedValue([]);
+  mocks.prisma.brandMembership.findMany.mockResolvedValue([]);
+  mocks.prisma.vaAssignment.findMany.mockResolvedValue([]);
+  mocks.prisma.$transaction.mockImplementation(
+    async (fn: (tx: unknown) => unknown) => fn(mocks.prisma),
+  );
+  mocks.prisma.brandTeamMember.findFirst.mockResolvedValue({ id: "seat-1" });
+  mocks.prisma.brandMembership.findFirst.mockResolvedValue({ id: "mem-1" });
+  mocks.prisma.vaAssignment.findUnique.mockResolvedValue(null);
+  mocks.prisma.vaAssignment.count.mockResolvedValue(0);
+  mocks.prisma.vaAssignment.create.mockResolvedValue({ id: "va-a-1" });
+});
+
+describe("GET /api/brand/team/va-assignments", () => {
+  it("allows a MANAGER team member to load VA data", async () => {
+    authedManager();
+    const res = await GET();
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toMatchObject({
+      vas: [],
+      creators: [],
+      assignments: [],
+    });
+  });
+
+  it("401s when unauthenticated", async () => {
+    mocks.getServerSession.mockResolvedValue(null);
+    const res = await GET();
+    expect(res.status).toBe(401);
+  });
+});
+
+describe("POST /api/brand/team/va-assignments", () => {
+  it("allows a MANAGER to assign when requireTeamInviteManager passes", async () => {
+    authedManager();
+    const res = await POST(
+      postReq({ vaUserId: "va-1", creatorUserId: "cr-1" }),
+    );
+    expect(res.status).toBe(200);
+    expect(requireTeamInviteManagerMock).toHaveBeenCalledWith(
+      BRAND_ID,
+      "mgr-user",
+    );
+  });
+
+  it("403s when requireTeamInviteManager denies (e.g. VA staff)", async () => {
+    authedManager();
+    const { NextResponse } = await import("next/server");
+    requireTeamInviteManagerMock.mockResolvedValue(
+      NextResponse.json({ error: "denied" }, { status: 403 }),
+    );
+    const res = await POST(
+      postReq({ vaUserId: "va-1", creatorUserId: "cr-1" }),
+    );
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
+  });
+});

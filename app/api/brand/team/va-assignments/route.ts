@@ -21,12 +21,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireBrandOwner } from "@/lib/brand-auth";
+import { requireBrandSession } from "@/lib/brand-auth";
+import { requireTeamInviteManager } from "@/lib/team/invite-link-http";
 import { VA_ROLE, VA_MAX_CREATORS } from "@/lib/va/auth";
 
 /** GET — the org's VAs, assignable creators, and existing VA↔creator links. */
 export async function GET() {
-  const { brandId, error } = await requireBrandOwner();
+  const { brandId, error } = await requireBrandSession();
   if (error) return error;
 
   const [vaMembers, creatorMembers] = await Promise.all([
@@ -88,8 +89,11 @@ const assignSchema = z.object({
 
 /** POST — assign a creator to a VA within this org. */
 export async function POST(req: NextRequest) {
-  const { brandId, error } = await requireBrandOwner();
+  const { userId, brandId, error } = await requireBrandSession();
   if (error) return error;
+
+  const denied = await requireTeamInviteManager(brandId!, userId!);
+  if (denied) return denied;
 
   let body: unknown;
   try {
@@ -169,8 +173,11 @@ const unassignSchema = z.object({
 
 /** DELETE — unassign a creator from their VA (scoped to this org's VAs). */
 export async function DELETE(req: NextRequest) {
-  const { brandId, error } = await requireBrandOwner();
+  const { userId, brandId, error } = await requireBrandSession();
   if (error) return error;
+
+  const denied = await requireTeamInviteManager(brandId!, userId!);
+  if (denied) return denied;
 
   let body: unknown;
   try {
