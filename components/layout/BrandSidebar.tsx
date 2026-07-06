@@ -18,6 +18,8 @@ import {
   UserCog,
   ClipboardCheck,
   AlertCircle,
+  Film,
+  Flame,
 } from "lucide-react";
 import { useSession } from "next-auth/react";
 import { fullLogout } from "@/lib/auth/logout";
@@ -32,6 +34,8 @@ const brandNavigation = [
   { name: "Approvals", href: "/brand/approvals", icon: ClipboardCheck },
   { name: "Creator Payments", href: "/brand/payments", icon: DollarSign },
   { name: "Team", href: "/brand/team", icon: UserCog },
+  { name: "Editors", href: "/brand/team/editors", icon: Film },
+  { name: "VAs", href: "/brand/team/va", icon: Flame },
   { name: "Settings", href: "/brand/settings", icon: Settings },
 ];
 

@@ -1,0 +1,160 @@
+/**
+ * Leader-facing VA overview — org-wide roster + per-VA drill-down.
+ * MONEY-FREE: warmup counts only.
+ */
+import { prisma } from "@/lib/prisma";
+import { getVaSelfPerformance } from "@/lib/va/analytics";
+import { getVaCreatorStats } from "@/lib/va/creator-stats";
+import { VA_ROLE } from "@/lib/va/auth";
+
+export interface LeaderVaOverviewRow {
+  userId: string;
+  name: string | null;
+  email: string;
+  image: string | null;
+  warmupCompleted: number;
+  warmupTodayDone: number;
+  warmupTodayTotal: number;
+  assignedCreators: number;
+}
+
+export async function getOrgVasOverview(
+  orgId: string,
+  opts: { since?: Date } = {},
+): Promise<LeaderVaOverviewRow[]> {
+  const vaMembers = await prisma.brandTeamMember.findMany({
+    where: { brandId: orgId, role: VA_ROLE },
+    select: {
+      userId: true,
+      user: { select: { name: true, email: true, image: true } },
+    },
+    orderBy: { invitedAt: "asc" },
+  });
+
+  if (vaMembers.length === 0) return [];
+
+  const assignments = await prisma.vaAssignment.findMany({
+    where: {
+      vaUserId: { in: vaMembers.map((m) => m.userId) },
+      creatorUserId: {
+        in: (
+          await prisma.brandMembership.findMany({
+            where: { brandId: orgId },
+            select: { creatorId: true },
+          })
+        ).map((m) => m.creatorId),
+      },
+    },
+    select: { vaUserId: true, creatorUserId: true },
+  });
+
+  const creatorsByVa = new Map<string, string[]>();
+  for (const row of assignments) {
+    const list = creatorsByVa.get(row.vaUserId) ?? [];
+    list.push(row.creatorUserId);
+    creatorsByVa.set(row.vaUserId, list);
+  }
+
+  const rows = await Promise.all(
+    vaMembers.map(async (member) => {
+      const creatorIds = creatorsByVa.get(member.userId) ?? [];
+      const perf = await getVaSelfPerformance(member.userId, creatorIds, opts);
+      return {
+        userId: member.userId,
+        name: member.user.name,
+        email: member.user.email,
+        image: member.user.image,
+        warmupCompleted: perf.warmupCompleted,
+        warmupTodayDone: perf.warmupTodayDone,
+        warmupTodayTotal: perf.warmupTodayTotal,
+        assignedCreators: perf.assignedCreators,
+      };
+    }),
+  );
+
+  rows.sort((a, b) => {
+    if (b.warmupCompleted !== a.warmupCompleted) {
+      return b.warmupCompleted - a.warmupCompleted;
+    }
+    return (a.name ?? a.email).localeCompare(b.name ?? b.email);
+  });
+
+  return rows;
+}
+
+export interface LeaderVaDetailCreator {
+  id: string;
+  name: string | null;
+  email: string;
+  image: string | null;
+  warmupTodayDone: number;
+  warmupTodayTotal: number;
+  connectedAccounts: number;
+  upcomingPosts: number;
+}
+
+export interface LeaderVaDetail {
+  va: LeaderVaOverviewRow;
+  creators: LeaderVaDetailCreator[];
+}
+
+export async function getOrgVaDetail(
+  orgId: string,
+  vaUserId: string,
+  opts: { since?: Date } = {},
+): Promise<LeaderVaDetail | null> {
+  const member = await prisma.brandTeamMember.findFirst({
+    where: { brandId: orgId, userId: vaUserId, role: VA_ROLE },
+    select: { userId: true },
+  });
+  if (!member) return null;
+
+  const overviewRows = await getOrgVasOverview(orgId, opts);
+  let va = overviewRows.find((row) => row.userId === vaUserId);
+  if (!va) {
+    const user = await prisma.user.findUnique({
+      where: { id: vaUserId },
+      select: { name: true, email: true, image: true },
+    });
+    if (!user) return null;
+    va = {
+      userId: vaUserId,
+      name: user.name,
+      email: user.email,
+      image: user.image,
+      warmupCompleted: 0,
+      warmupTodayDone: 0,
+      warmupTodayTotal: 0,
+      assignedCreators: 0,
+    };
+  }
+
+  const assignments = await prisma.vaAssignment.findMany({
+    where: { vaUserId },
+    select: { creatorUserId: true },
+  });
+  const creatorIds = assignments.map((a) => a.creatorUserId);
+
+  const creators = creatorIds.length
+    ? await prisma.user.findMany({
+        where: { id: { in: creatorIds } },
+        select: { id: true, name: true, email: true, image: true },
+        orderBy: [{ name: "asc" }, { email: "asc" }],
+      })
+    : [];
+
+  const creatorStats = await Promise.all(
+    creators.map(async (creator) => {
+      const stats = await getVaCreatorStats(vaUserId, creator.id);
+      return {
+        id: creator.id,
+        name: creator.name,
+        email: creator.email,
+        image: creator.image,
+        ...stats,
+      };
+    }),
+  );
+
+  return { va, creators: creatorStats };
+}

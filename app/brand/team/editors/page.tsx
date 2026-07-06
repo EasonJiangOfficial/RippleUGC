@@ -1,9 +1,11 @@
-/**
- * Editor management folded into the unified /brand/team page — this route now
- * redirects there (assignment management + invites live on the team page).
- */
-import { redirect } from "next/navigation";
+import { LeaderEditorOverviewView } from "@/components/team/LeaderEditorOverviewView";
 
-export default function BrandEditorsRedirect() {
-  redirect("/brand/team");
+export default function BrandEditorOverviewPage() {
+  return (
+    <LeaderEditorOverviewView
+      overviewEndpoint="/api/brand/team/editors/overview"
+      pageBase="/brand/team/editors"
+      teamHref="/brand/team"
+    />
+  );
 }
