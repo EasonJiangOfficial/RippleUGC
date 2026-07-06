@@ -1,0 +1,201 @@
+/**
+ * Referral attribution pipeline — click, signup, and conversion tracking.
+ */
+import { prisma } from "@/lib/prisma";
+import {
+  getReferralProgramSettings,
+  isReferralProgramActive,
+} from "@/lib/referral/settings";
+import { normalizeReferralCode, resolveReferralCode } from "@/lib/referral/codes";
+
+export async function trackReferralClick(
+  code: string,
+  ipHash?: string,
+): Promise<{ tracked: boolean; attributionId?: string }> {
+  if (!(await isReferralProgramActive())) {
+    return { tracked: false };
+  }
+
+  const resolved = await resolveReferralCode(code);
+  if (!resolved) {
+    return { tracked: false };
+  }
+
+  const attribution = await prisma.referralAttribution.create({
+    data: {
+      referrerId: resolved.userId,
+      referralCodeId: resolved.id,
+      status: "CLICKED",
+      ipHash: ipHash ?? null,
+    },
+  });
+
+  return { tracked: true, attributionId: attribution.id };
+}
+
+export async function attributeSignup(
+  referredUserId: string,
+  refCode: string,
+  ipHash?: string,
+): Promise<{ attributed: boolean; status?: string }> {
+  if (!(await isReferralProgramActive())) {
+    return { attributed: false };
+  }
+
+  const normalized = normalizeReferralCode(refCode);
+  if (!normalized) {
+    return { attributed: false };
+  }
+
+  const resolved = await resolveReferralCode(normalized);
+  if (!resolved) {
+    return { attributed: false };
+  }
+
+  const existing = await prisma.referralAttribution.findUnique({
+    where: { referredUserId },
+  });
+  if (existing) {
+    return { attributed: true, status: existing.status };
+  }
+
+  const [referredUser, referrerUser] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: referredUserId },
+      select: { email: true },
+    }),
+    prisma.user.findUnique({
+      where: { id: resolved.userId },
+      select: { email: true },
+    }),
+  ]);
+
+  if (!referredUser) {
+    return { attributed: false };
+  }
+
+  const isSelfReferral =
+    resolved.userId === referredUserId ||
+    (referrerUser != null &&
+      referredUser.email.trim().toLowerCase() ===
+        referrerUser.email.trim().toLowerCase());
+
+  const attribution = await prisma.referralAttribution.create({
+    data: {
+      referrerId: resolved.userId,
+      referralCodeId: resolved.id,
+      referredUserId,
+      status: isSelfReferral ? "INVALID" : "SIGNED_UP",
+      signedUpAt: isSelfReferral ? null : new Date(),
+      ipHash: ipHash ?? null,
+      isSelfReferral,
+      invalidReason: isSelfReferral ? "self_referral" : null,
+    },
+  });
+
+  return { attributed: true, status: attribution.status };
+}
+
+export async function recordConversion(
+  referredUserId: string,
+  stripeEventId: string,
+  subscriptionId?: string,
+  customerId?: string,
+): Promise<{ converted: boolean; commissionId?: string }> {
+  if (!(await isReferralProgramActive())) {
+    return { converted: false };
+  }
+
+  const existingCommission = await prisma.referralCommission.findUnique({
+    where: { idempotencyKey: stripeEventId },
+  });
+  if (existingCommission) {
+    return { converted: true, commissionId: existingCommission.id };
+  }
+
+  const settings = await getReferralProgramSettings();
+
+  try {
+    return await prisma.$transaction(async (tx) => {
+      const attribution = await tx.referralAttribution.findUnique({
+        where: { referredUserId },
+        select: {
+          id: true,
+          referrerId: true,
+          status: true,
+          isSelfReferral: true,
+        },
+      });
+
+      if (
+        !attribution ||
+        attribution.status !== "SIGNED_UP" ||
+        attribution.isSelfReferral
+      ) {
+        return { converted: false };
+      }
+
+      const converted = await tx.referralAttribution.updateMany({
+        where: {
+          id: attribution.id,
+          status: "SIGNED_UP",
+          isSelfReferral: false,
+        },
+        data: {
+          status: "CONVERTED",
+          convertedAt: new Date(),
+          stripeSubscriptionId: subscriptionId ?? null,
+          stripeCustomerId: customerId ?? null,
+        },
+      });
+
+      if (converted.count !== 1) {
+        const existingForAttribution = await tx.referralCommission.findFirst({
+          where: { attributionId: attribution.id },
+          select: { id: true },
+        });
+        return existingForAttribution
+          ? { converted: true, commissionId: existingForAttribution.id }
+          : { converted: false };
+      }
+
+      const commission = await tx.referralCommission.create({
+        data: {
+          attributionId: attribution.id,
+          referrerId: attribution.referrerId,
+          amountCents: settings.referrerRewardCents,
+          status: "APPROVED",
+          idempotencyKey: stripeEventId,
+        },
+      });
+
+      return { converted: true, commissionId: commission.id };
+    });
+  } catch {
+    const raced = await prisma.referralCommission.findUnique({
+      where: { idempotencyKey: stripeEventId },
+    });
+    if (raced) {
+      return { converted: true, commissionId: raced.id };
+    }
+
+    const attribution = await prisma.referralAttribution.findUnique({
+      where: { referredUserId },
+      select: { id: true },
+    });
+    if (attribution) {
+      const existingForAttribution = await prisma.referralCommission.findFirst({
+        where: { attributionId: attribution.id },
+        select: { id: true },
+      });
+      if (existingForAttribution) {
+        return {
+          converted: true,
+          commissionId: existingForAttribution.id,
+        };
+      }
+    }
+
+    throw new Error("Failed to record referral conversion");
+  }
+}

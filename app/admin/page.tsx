@@ -16,6 +16,7 @@ import {
   LayoutTemplate,
   AlertOctagon,
   Megaphone,
+  Gift,
 } from "lucide-react";
 import type {
   AdminStats,
@@ -27,6 +28,7 @@ import AdminStatsTab from "./components/AdminStatsTab";
 import AdminManageTab from "./components/AdminManageTab";
 import AdminCampaignsTab from "./components/AdminCampaignsTab";
 import AdminSettingsTab from "./components/AdminSettingsTab";
+import AdminReferralsTab from "./components/AdminReferralsTab";
 import AdminCostsTab from "./components/AdminCostsTab";
 import AdminFeedbackTab from "./components/AdminFeedbackTab";
 import AdminBrandBillingTab from "./components/AdminBrandBillingTab";
@@ -767,6 +769,7 @@ export default function AdminPage() {
     { id: "manage", label: "Manage", icon: Users },
     { id: "campaigns", label: "Campaigns", icon: Megaphone },
     { id: "settings", label: "Settings", icon: Settings },
+    { id: "referrals", label: "Referrals", icon: Gift },
     { id: "feedback", label: "Feedback", icon: MessageSquare },
     { id: "costs", label: "Costs", icon: DollarSign },
     { id: "brand-billing", label: "Brand Billing", icon: Building2 },
@@ -881,6 +884,8 @@ export default function AdminPage() {
               onSetSettingsForm={setSettingsForm}
               onSaveSettings={handleSaveSettings}
             />
+          ) : activeTab === "referrals" ? (
+            <AdminReferralsTab />
           ) : activeTab === "feedback" ? (
             <AdminFeedbackTab />
           ) : activeTab === "costs" ? (

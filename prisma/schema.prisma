@@ -221,6 +221,12 @@ model User {
   payCycleFundings       PayCycleFunding[]        @relation("BrandPayCycleFundings")
   payoutTransfers        PayoutTransfer[]         @relation("CreatorPayoutTransfers")
 
+  creatorReferralCode    CreatorReferralCode?
+  referralsGiven         ReferralAttribution[]    @relation("ReferralsGiven")
+  referralReceived       ReferralAttribution?     @relation("ReferralReceived")
+  referralCommissions    ReferralCommission[]     @relation("ReferralCommissions")
+  referralWithdrawals    ReferralWithdrawal[]     @relation("ReferralWithdrawals")
+
   // Impersonation ("View as") audit — community leaders only.
   impersonationsAsLeader  ImpersonationSession[] @relation("ImpersonationLeader")
   impersonationsAsCreator ImpersonationSession[] @relation("ImpersonationCreator")
@@ -3751,5 +3757,124 @@ model UltraWaitlist {
   createdAt DateTime @default(now())
 
   @@index([userId])
+  @@index([createdAt])
+}
+// ─── Creator referral program (native — no Rewardful) ───────────────────────
+
+/// Single-row admin config for the creator→creator referral program.
+model ReferralProgramSettings {
+  id                    String   @id @default("default")
+  enabled               Boolean  @default(false)
+  /// Fixed cash reward per successful conversion, in cents (platform-funded).
+  referrerRewardCents   Int      @default(2500)
+  /// Attribution cookie window in days.
+  attributionWindowDays Int      @default(30)
+  /// Minimum approved balance before a creator can withdraw, in cents.
+  minWithdrawalCents    Int      @default(2000)
+  /// Stripe Coupon id (e.g. `coupon_xxx`) — admin creates in Stripe Dashboard.
+  stripeCouponId        String?
+  /// Optional Promotion Code id for auto-apply at checkout.
+  stripePromotionCodeId String?
+  updatedAt             DateTime @updatedAt
+}
+
+enum ReferralAttributionStatus {
+  CLICKED
+  SIGNED_UP
+  CONVERTED
+  REVERSED
+  INVALID
+}
+
+/// One referral code per creator — used in `?ref=<code>` links.
+model CreatorReferralCode {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  code      String   @unique
+  createdAt DateTime @default(now())
+
+  user         User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  attributions ReferralAttribution[]
+
+  @@index([code])
+}
+
+/// Tracks the referral funnel for one referred creator (or anonymous click).
+model ReferralAttribution {
+  id                   String                    @id @default(cuid())
+  referrerId           String
+  referredUserId       String?                   @unique
+  referralCodeId       String
+  status               ReferralAttributionStatus @default(CLICKED)
+  clickedAt            DateTime                  @default(now())
+  signedUpAt           DateTime?
+  convertedAt          DateTime?
+  invalidReason        String?
+  stripeSubscriptionId String?
+  stripeCustomerId     String?
+  ipHash               String?
+  isSelfReferral       Boolean                   @default(false)
+  createdAt            DateTime                  @default(now())
+  updatedAt            DateTime                  @updatedAt
+
+  referrer    User                @relation("ReferralsGiven", fields: [referrerId], references: [id], onDelete: Cascade)
+  referred    User?               @relation("ReferralReceived", fields: [referredUserId], references: [id], onDelete: SetNull)
+  code        CreatorReferralCode @relation(fields: [referralCodeId], references: [id], onDelete: Cascade)
+  commissions ReferralCommission[]
+
+  @@index([referrerId, status])
+  @@index([status, convertedAt])
+  @@index([referralCodeId])
+}
+
+enum ReferralCommissionStatus {
+  PENDING
+  APPROVED
+  PAID
+  REVERSED
+}
+
+/// Ledger entry for a referrer reward. Idempotent on `idempotencyKey` (Stripe event id).
+model ReferralCommission {
+  id             String                   @id @default(cuid())
+  attributionId  String                   @unique
+  referrerId     String
+  amountCents    Int
+  status         ReferralCommissionStatus @default(PENDING)
+  idempotencyKey String                   @unique
+  paidAt         DateTime?
+  withdrawalId   String?
+  createdAt      DateTime                 @default(now())
+
+  attribution ReferralAttribution @relation(fields: [attributionId], references: [id], onDelete: Cascade)
+  referrer    User                @relation("ReferralCommissions", fields: [referrerId], references: [id], onDelete: Cascade)
+  withdrawal  ReferralWithdrawal? @relation(fields: [withdrawalId], references: [id], onDelete: SetNull)
+
+  @@index([referrerId, status])
+}
+
+enum ReferralWithdrawalStatus {
+  PENDING
+  PROCESSING
+  PAID
+  FAILED
+}
+
+/// Creator-initiated withdrawal batch — paid via Stripe Connect transfer.
+model ReferralWithdrawal {
+  id               String                   @id @default(cuid())
+  userId           String
+  amountCents      Int
+  status           ReferralWithdrawalStatus @default(PENDING)
+  stripeTransferId String?                  @unique
+  idempotencyKey   String                   @unique
+  failureReason    String?
+  createdAt        DateTime                 @default(now())
+  completedAt      DateTime?
+
+  user        User                 @relation("ReferralWithdrawals", fields: [userId], references: [id], onDelete: Cascade)
+  commissions ReferralCommission[]
+
+  @@index([userId, status])
   @@index([createdAt])
 }
