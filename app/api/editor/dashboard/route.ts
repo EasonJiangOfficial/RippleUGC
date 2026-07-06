@@ -1,26 +1,16 @@
 import { NextResponse } from "next/server";
 import { requireEditor } from "@/lib/editor/auth";
+import { getEditorDashboard, type EditorDashboard } from "@/lib/editor/dashboard";
 import {
-  getEditorDashboard,
-  type CreativePhaseKey,
-  type EditorDashboard,
-} from "@/lib/editor/dashboard";
+  EDITOR_QUEUE_META,
+  EDITOR_QUEUE_STATES,
+  editorQueueTotal,
+} from "@/lib/editor/queue";
 import { parseWorkspacePeriod } from "@/lib/workspace/period";
 import type {
   EditorDashboardResponse,
   WorkspaceQueueBar,
 } from "@/components/workspace/dashboard/types";
-
-const QUEUE_META: Record<
-  CreativePhaseKey,
-  { label: string; colorClass: string }
-> = {
-  NOT_STARTED: { label: "Not started", colorClass: "bg-slate-400" },
-  FILMING: { label: "Filming", colorClass: "bg-sky-500" },
-  EDITING: { label: "Editing", colorClass: "bg-indigo-500" },
-  FEEDBACK: { label: "Feedback", colorClass: "bg-amber-500" },
-  POSTED: { label: "Posted", colorClass: "bg-emerald-500" },
-};
 
 function truncateTitle(title: string): string {
   const trimmed = title.trim();
@@ -29,17 +19,13 @@ function truncateTitle(title: string): string {
 }
 
 function toResponse(dashboard: EditorDashboard): EditorDashboardResponse {
-  const queue: WorkspaceQueueBar[] = (
-    Object.entries(dashboard.queueSnapshot) as [CreativePhaseKey, number][]
-  )
-    .map(([phase, count]) => ({
-      label: QUEUE_META[phase].label,
-      count,
-      colorClass: QUEUE_META[phase].colorClass,
-    }))
-    .filter((bar) => bar.count > 0);
+  const queue: WorkspaceQueueBar[] = EDITOR_QUEUE_STATES.map((state) => ({
+    label: EDITOR_QUEUE_META[state].label,
+    count: dashboard.queueSnapshot[state],
+    colorClass: EDITOR_QUEUE_META[state].colorClass,
+  })).filter((bar) => bar.count > 0);
 
-  const queueTotal = queue.reduce((total, bar) => total + bar.count, 0);
+  const queueTotal = editorQueueTotal(dashboard.queueSnapshot);
   const completedThisWeek = dashboard.trend
     .slice(-7)
     .reduce((total, point) => total + point.count, 0);

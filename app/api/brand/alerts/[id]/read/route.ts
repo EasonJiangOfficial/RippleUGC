@@ -10,7 +10,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { blockIfCommunityOrg } from "@/lib/community/gating";
-import { markCreatorTrendAlertRead } from "@/lib/alerts/creator-trends/queries";
+import { markOrgTrendAlertRead } from "@/lib/alerts/org-trend-feed";
 
 export async function POST(
   _req: NextRequest,
@@ -23,7 +23,7 @@ export async function POST(
   if (blocked) return blocked;
 
   const { id } = await params;
-  const result = await markCreatorTrendAlertRead(brand.brandId, id);
+  const result = await markOrgTrendAlertRead(brand.brandId, id);
   if (result === "not-found") {
     return NextResponse.json({ error: "Alert not found" }, { status: 404 });
   }

@@ -21,6 +21,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
 import { Menu, PanelLeft, X } from "lucide-react";
+import { NotificationInbox } from "@/components/notifications/NotificationInbox";
 import {
   WorkspaceSidebar,
   WorkspaceSidebarContent,
@@ -110,6 +111,9 @@ export const WorkspaceShell = ({
             className="h-8 hidden dark:block"
           />
         </Link>
+        <div className="ml-auto">
+          <NotificationInbox />
+        </div>
       </div>
 
       {/* Mobile slide-out sidebar */}
@@ -158,6 +162,9 @@ export const WorkspaceShell = ({
         )}
       </AnimatePresence>
 
+      <div className="hidden lg:block fixed top-2.5 right-3 z-40">
+        <NotificationInbox />
+      </div>
       <div className="flex flex-1 overflow-hidden">
         {/* Desktop sidebar — hidden below lg. Width animates between
             w-60 (expanded) and w-0 (collapsed). */}

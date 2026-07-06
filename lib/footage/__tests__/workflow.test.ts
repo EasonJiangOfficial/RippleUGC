@@ -9,7 +9,7 @@ describe("planFootageTransition", () => {
     );
     expect(plan).toEqual({
       ok: true,
-      patch: { creativePhase: "EDITING", editorState: "NOT_STARTED" },
+      patch: { creativePhase: "EDITING", editorState: "NOT_STARTED", editRevisionCount: 0 },
       notifyEditors: true,
       clearFootageApproved: true,
     });
@@ -64,6 +64,7 @@ describe("planFootageTransition", () => {
         editStartedAt: null,
         editDoneAt: null,
         editedByUserId: null,
+        editRevisionCount: 1,
       },
     });
   });

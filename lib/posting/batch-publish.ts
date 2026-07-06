@@ -16,6 +16,7 @@ import type {
 import { scheduleCapRetryIfEligible } from "@/lib/posts/cap-retry";
 import { shouldLeavePublishing } from "@/lib/posts/publish-error";
 import {
+  buildYouTubePublishDescription,
   buildYouTubePublishTitle,
 } from "@/lib/posts/final-caption";
 import { formatPfmHttpError } from "@/lib/providers/pfm-errors";
@@ -165,7 +166,7 @@ export async function publishBatchForPost(
     // sending postDescription at the top level while platformCaption carries
     // the full IG/TikTok caption.
     const batchCaption = hasYouTube
-      ? postDescription.trim() || " "
+      ? buildYouTubePublishDescription(postDescription)
       : finalCaption;
     const batchResult = await publishBatchPostForMe({
       targets: claimedTargets.map((t) => t.batchTarget),

@@ -27,6 +27,8 @@ export type ServiceName =
   | "health-alert-digest"
   | "capacity-check"
   | "creator-trend-alerts"
+  | "editor-trend-alerts"
+  | "va-trend-alerts"
   | "creator-performance-emails"
   | "post-milestone-emails"
   | "auto-pay-cycles"
@@ -71,6 +73,8 @@ const STALE_THRESHOLDS: Record<ServiceName, number> = {
   "capacity-check":        25 * 60 * 60 * 1000,
   // Creator trend alerts — runs daily at 05:30 UTC.
   "creator-trend-alerts":  25 * 60 * 60 * 1000,
+  "editor-trend-alerts":  25 * 60 * 60 * 1000,
+  "va-trend-alerts":  25 * 60 * 60 * 1000,
   // Weekly performance check-in emails — runs daily at 06:15 UTC.
   "creator-performance-emails": 25 * 60 * 60 * 1000,
   // Post view-milestone congrats emails — runs daily at 06:45 UTC.

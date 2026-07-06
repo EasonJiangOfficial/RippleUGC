@@ -37,6 +37,7 @@ import { canCreatePost } from "@/lib/plan";
 import { postNeedsApproval } from "@/lib/approval/gate";
 import { notifyApprovalRequest } from "@/lib/messaging";
 import {
+  notifyEditorsRevisionRequested,
   notifyEditorsVideoHandedOff,
   notifyVaVideoScheduled,
 } from "@/lib/notification-service";
@@ -1041,6 +1042,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
         editorState: post.editorState,
         hasVideo: Boolean(post.videoId),
         footageApprovedAt: post.footageApprovedAt,
+        editRevisionCount: post.editRevisionCount,
       },
       footageAction,
     );
@@ -2013,12 +2015,16 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   const videoLabel =
     (updated.description?.trim() || updated.script?.trim() || "") as string;
   if (updated.creativePhase === "EDITING" && post.creativePhase !== "EDITING") {
-    void notifyEditorsVideoHandedOff({
+    const notify =
+      footageAction === "REQUEST_REVISION"
+        ? notifyEditorsRevisionRequested
+        : notifyEditorsVideoHandedOff;
+    void notify({
       creatorUserId: userId!,
       postId: id,
       videoLabel,
     }).catch((err) =>
-      console.warn(`[posts] editor handoff notify failed for ${id}:`, err),
+      console.warn(`[posts] editor notify failed for ${id}:`, err),
     );
   }
   if (newDate && !post.scheduledAt) {
@@ -2050,6 +2056,16 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
     },
   });
   if (!post) return NextResponse.json({ error: "Not found" }, { status: 404 });
+
+  if (post.status === "PUBLISHED" || post.status === "PARTIALLY_PUBLISHED") {
+    return NextResponse.json(
+      {
+        error:
+          "Published posts cannot be deleted. Remove live targets from the post detail page if needed.",
+      },
+      { status: 409 },
+    );
+  }
 
   // Empty auto-generated planner shells: soft-cancel instead of hard-delete so
   // ensure-daily-rows todayCount still counts the slot (user dismiss persists).

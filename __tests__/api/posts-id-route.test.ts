@@ -203,7 +203,7 @@ const SCHEDULED_POST = {
   status: "SCHEDULED",
   creativePhase: "NOT_STARTED",
   scheduledAt: new Date("2026-12-01T12:00:00Z"),
-  description: "",
+  description: "Test post",
   videoId: null,
   campaignId: "cmp-1",
   // Versioned publish job id — every enqueue site stores `post-<id>-<ts>`.
@@ -212,6 +212,7 @@ const SCHEDULED_POST = {
   publishJobId: "post-1-1690000000000",
   video: null,
   engagementSessions: [],
+  _count: { targets: 0 },
 };
 
 const PUBLISHED_POST = {
@@ -1147,6 +1148,29 @@ describe("DELETE /api/posts/[id]", () => {
       params: Promise.resolve({ id: "post-1" }),
     });
     expect(res.status).toBe(401);
+  });
+
+
+  it("returns 409 for PARTIALLY_PUBLISHED posts (live content)", async () => {
+    scheduledPostFindFirstMock.mockResolvedValueOnce({
+      ...SCHEDULED_POST,
+      status: "PARTIALLY_PUBLISHED",
+      creativePhase: "ERROR",
+    });
+    const res = await DELETE(makeDelete("post-1"), {
+      params: Promise.resolve({ id: "post-1" }),
+    });
+    expect(res.status).toBe(409);
+    expect(scheduledPostDeleteMock).not.toHaveBeenCalled();
+  });
+
+  it("returns 409 for PUBLISHED posts", async () => {
+    scheduledPostFindFirstMock.mockResolvedValueOnce(PUBLISHED_POST);
+    const res = await DELETE(makeDelete("post-2"), {
+      params: Promise.resolve({ id: "post-2" }),
+    });
+    expect(res.status).toBe(409);
+    expect(scheduledPostDeleteMock).not.toHaveBeenCalled();
   });
 
   it("returns 404 on a non-owned post", async () => {

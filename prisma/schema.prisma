@@ -257,6 +257,10 @@ model User {
   // and rows ABOUT this user as the creator. See lib/alerts/creator-trends.
   brandTrendAlerts   CreatorTrendAlert[] @relation("BrandTrendAlerts")
   creatorTrendAlerts CreatorTrendAlert[] @relation("CreatorTrendAlerts")
+  brandEditorTrendAlerts EditorTrendAlert[] @relation("BrandEditorTrendAlerts")
+  editorTrendAlerts      EditorTrendAlert[] @relation("EditorTrendAlerts")
+  brandVaTrendAlerts     VaTrendAlert[]     @relation("BrandVaTrendAlerts")
+  vaTrendAlerts          VaTrendAlert[]     @relation("VaTrendAlerts")
 
   // Creator Marketplace — inquiries received through this creator's listed
   // public profile, and brand-side shortlists. `savedCreators` are rows where
@@ -783,6 +787,8 @@ model ScheduledPost {
   editStartedAt  DateTime?
   editDoneAt     DateTime?
   editedByUserId String?
+  /// Times the creator sent this post back for revision after feedback.
+  editRevisionCount  Int       @default(0)
   /// Set when the creator approves the edit while still in FEEDBACK.
   /// POSTED is reserved for when the worker confirms a live publish.
   footageApprovedAt DateTime?
@@ -3304,6 +3310,67 @@ model CreatorTrendAlert {
   @@index([brandId, lastTriggeredAt(sort: Desc)])
   @@index([creatorId])
 }
+
+
+/// Editor throughput / queue alert — one row per (org, editor, alertType, period).
+/// Money-free: counts + edit durations only (see lib/alerts/editor-trends).
+model EditorTrendAlert {
+  id        String @id @default(cuid())
+  brandId   String
+  editorId  String
+
+  alertType String // see lib/alerts/editor-trends/catalog.ts
+  severity  String @default("WARN") // "WIN" | "INFO" | "WARN"
+  title     String
+  message   String @db.Text
+  context   Json?
+  period    String @default("7d")
+
+  readAt          DateTime?
+  dismissedAt     DateTime?
+  cooldownUntil   DateTime
+  lastTriggeredAt DateTime  @default(now())
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  brand  User @relation("BrandEditorTrendAlerts", fields: [brandId], references: [id], onDelete: Cascade)
+  editor User @relation("EditorTrendAlerts", fields: [editorId], references: [id], onDelete: Cascade)
+
+  @@unique([brandId, editorId, alertType, period])
+  @@index([brandId, dismissedAt, readAt])
+  @@index([brandId, lastTriggeredAt(sort: Desc)])
+  @@index([editorId])
+}
+/// VA warmup / queue alert — one row per (org, va, alertType, period).
+/// Money-free: warmup counts only (see lib/alerts/va-trends).
+model VaTrendAlert {
+  id       String @id @default(cuid())
+  brandId  String
+  vaId     String
+
+  alertType String // see lib/alerts/va-trends/catalog.ts
+  severity  String @default("WARN") // "WIN" | "INFO" | "WARN"
+  title     String
+  message   String @db.Text
+  context   Json?
+  period    String @default("7d")
+
+  readAt          DateTime?
+  dismissedAt     DateTime?
+  cooldownUntil   DateTime
+  lastTriggeredAt DateTime  @default(now())
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  brand User @relation("BrandVaTrendAlerts", fields: [brandId], references: [id], onDelete: Cascade)
+  va    User @relation("VaTrendAlerts", fields: [vaId], references: [id], onDelete: Cascade)
+
+  @@unique([brandId, vaId, alertType, period])
+  @@index([brandId, dismissedAt, readAt])
+  @@index([brandId, lastTriggeredAt(sort: Desc)])
+  @@index([vaId])
+}
+
 
 // ─── Community Courses + Roadmap ───────────────────────────────────────────────
 // Course/LMS + guided client roadmap on the Community side. Scoped to a COMMUNITY

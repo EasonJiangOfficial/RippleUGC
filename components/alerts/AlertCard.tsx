@@ -22,19 +22,21 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { timeAgo } from "@/lib/relative-time";
-import type {
-  CreatorTrendAlertDTO,
-  CreatorTrendAlertType,
-} from "@/lib/alerts/creator-trends/types";
-import { alertChipText } from "@/lib/alerts/creator-trends/chip";
+import type { CreatorTrendAlertType } from "@/lib/alerts/creator-trends/types";
+import { alertChipText as creatorAlertChipText } from "@/lib/alerts/creator-trends/chip";
+import type { EditorTrendAlertType } from "@/lib/alerts/editor-trends/types";
+import { alertChipText as editorAlertChipText } from "@/lib/alerts/editor-trends/chip";
+import type { VaTrendAlertType } from "@/lib/alerts/va-trends/types";
+import { alertChipText as vaAlertChipText } from "@/lib/alerts/va-trends/chip";
+import type { OrgTrendAlertDTO } from "@/lib/alerts/org-trend-feed";
 import type { AvailableChannel } from "@/lib/approval/messaging-types";
 import type { AlertsVariant } from "./useUnreadAlerts";
 
 // Re-exported so existing importers (and tests) keep resolving it from here
 // while the money-free implementation lives in the shared chip module.
-export { alertChipText };
+export { creatorAlertChipText as alertChipText };
 
-const TYPE_ICON: Record<CreatorTrendAlertType, LucideIcon> = {
+const CREATOR_TYPE_ICON: Record<CreatorTrendAlertType, LucideIcon> = {
   MOMENTUM_DECLINE: TrendingDown,
   AVG_VIEWS_DECLINE: TrendingDown,
   MOMENTUM_SURGE: TrendingUp,
@@ -47,8 +49,22 @@ const TYPE_ICON: Record<CreatorTrendAlertType, LucideIcon> = {
   CONSISTENCY_MILESTONE: CheckCircle2,
 };
 
+const EDITOR_TYPE_ICON: Record<EditorTrendAlertType, LucideIcon> = {
+  EDITOR_QUEUE_BACKLOG: Clock,
+  EDITOR_THROUGHPUT_SLOW: TrendingDown,
+  EDITOR_THROUGHPUT_STRONG: TrendingUp,
+  EDITOR_QUEUE_CLEARED: CheckCircle2,
+};
+
+const VA_TYPE_ICON: Record<VaTrendAlertType, LucideIcon> = {
+  VA_WARMUP_BACKLOG: Clock,
+  VA_WARMUP_SLOW: TrendingDown,
+  VA_WARMUP_STRONG: TrendingUp,
+  VA_QUEUE_CLEARED: CheckCircle2,
+};
+
 export interface AlertCardProps {
-  alert: CreatorTrendAlertDTO;
+  alert: OrgTrendAlertDTO;
   variant: AlertsVariant;
   onMarkRead: (id: string) => void;
   onDismiss: (id: string) => void;
@@ -70,11 +86,36 @@ export function AlertCard({
   onPing,
 }: AlertCardProps) {
   const isWin = alert.group === "WINS";
-  const Icon = TYPE_ICON[alert.alertType] ?? Zap;
-  const chip = alertChipText(alert);
+  const Icon =
+    alert.subjectKind === "editor"
+      ? EDITOR_TYPE_ICON[alert.alertType] ?? Zap
+      : alert.subjectKind === "va"
+        ? VA_TYPE_ICON[alert.alertType] ?? Zap
+        : CREATOR_TYPE_ICON[alert.alertType] ?? Zap;
+  const chip =
+    alert.subjectKind === "editor"
+      ? editorAlertChipText(alert)
+      : alert.subjectKind === "va"
+        ? vaAlertChipText(alert)
+        : creatorAlertChipText(alert);
+  const subjectName =
+    alert.subjectKind === "editor"
+      ? alert.editorName
+      : alert.subjectKind === "va"
+        ? alert.vaName
+        : alert.creatorName;
+  const subjectImage =
+    alert.subjectKind === "editor"
+      ? alert.editorImage
+      : alert.subjectKind === "va"
+        ? alert.vaImage
+        : alert.creatorImage;
 
   // Manual "Ping Discord" (Phase-1 fallback): pick a channel, post the alert.
-  const canPing = discordConnected && typeof onPing === "function";
+  const canPing =
+    alert.subjectKind === "creator" &&
+    discordConnected &&
+    typeof onPing === "function";
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pingChannelId, setPingChannelId] = useState("");
   const [pinging, setPinging] = useState(false);
@@ -90,17 +131,31 @@ export function AlertCard({
       setPinging(false);
     }
   };
-  const creatorHref =
-    variant === "brand"
-      ? `/brand/creators/${alert.creatorId}`
-      : "/community/creators";
+  const subjectHref =
+    alert.subjectKind === "editor"
+      ? variant === "brand"
+        ? `/brand/team/editors/${alert.editorId}`
+        : `/community/team/editors/${alert.editorId}`
+      : alert.subjectKind === "va"
+        ? variant === "brand"
+          ? `/brand/team/va/${alert.vaId}`
+          : `/community/team/va/${alert.vaId}`
+        : variant === "brand"
+          ? `/brand/creators/${alert.creatorId}`
+          : "/community/creators";
+  const subjectLabel =
+    alert.subjectKind === "editor"
+      ? "View Editor →"
+      : alert.subjectKind === "va"
+        ? "View VA →"
+        : "View Creator →";
   const accent = isWin
     ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-300"
     : "bg-amber-500/10 border-amber-500/30 text-amber-600 dark:text-amber-300";
 
   return (
     <article
-      aria-label={`${alert.title}: ${alert.creatorName ?? "creator"}`}
+      aria-label={`${alert.title}: ${subjectName ?? (alert.subjectKind === "editor" ? "editor" : alert.subjectKind === "va" ? "VA" : "creator")}`}
       className={cn(
         "surface-card p-4 rounded-lg border border-themed hover:bg-[var(--surface-hover)] transition-colors",
         !alert.readAt && "border-l-2",
@@ -121,20 +176,20 @@ export function AlertCard({
         <div className="min-w-0 flex-1">
           {/* Creator identity + timestamp */}
           <div className="flex items-center gap-2">
-            {alert.creatorImage ? (
+            {subjectImage ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
-                src={alert.creatorImage}
+                src={subjectImage}
                 alt=""
                 className="h-8 w-8 rounded-full object-cover"
               />
             ) : (
               <span className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-500/30 text-xs font-bold text-themed">
-                {(alert.creatorName ?? "?")[0]?.toUpperCase()}
+                {(subjectName ?? "?")[0]?.toUpperCase()}
               </span>
             )}
             <span className="truncate text-sm font-medium text-themed">
-              {alert.creatorName ?? "Unknown creator"}
+              {subjectName ?? (alert.subjectKind === "editor" ? "Unknown editor" : alert.subjectKind === "va" ? "Unknown VA" : "Unknown creator")}
             </span>
             {chip && (
               <span
@@ -159,10 +214,10 @@ export function AlertCard({
           {/* Actions */}
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <Link
-              href={creatorHref}
+              href={subjectHref}
               className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
             >
-              View Creator →
+              {subjectLabel}
             </Link>
             {!alert.readAt && (
               <button

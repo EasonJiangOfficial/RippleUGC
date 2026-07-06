@@ -26,8 +26,8 @@ import { requireBrandSession } from "@/lib/brand-auth";
 import { blockIfCommunityOrg } from "@/lib/community/gating";
 import {
   ALERT_DEFAULT_LIMIT,
-  listCreatorTrendAlerts,
-} from "@/lib/alerts/creator-trends/queries";
+  listOrgTrendAlerts,
+} from "@/lib/alerts/org-trend-feed";
 
 const querySchema = z.object({
   status: z.enum(["unread", "all"]).default("all"),
@@ -58,7 +58,7 @@ export async function GET(req: NextRequest) {
   }
   const q = parsed.data;
 
-  const response = await listCreatorTrendAlerts(brand.brandId, {
+  const response = await listOrgTrendAlerts(brand.brandId, {
     status: q.status,
     group: q.group,
     creatorId: q.creatorId,

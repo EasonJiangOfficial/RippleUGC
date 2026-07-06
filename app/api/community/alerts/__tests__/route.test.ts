@@ -23,6 +23,18 @@ const mockPrisma = vi.hoisted(() => ({
     findFirst: vi.fn(),
     update: vi.fn(),
   },
+  editorTrendAlert: {
+    findMany: vi.fn(),
+    count: vi.fn(),
+    findFirst: vi.fn(),
+    update: vi.fn(),
+  },
+  vaTrendAlert: {
+    findMany: vi.fn(),
+    count: vi.fn(),
+    findFirst: vi.fn(),
+    update: vi.fn(),
+  },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
@@ -69,6 +81,14 @@ beforeEach(() => {
   mockPrisma.creatorTrendAlert.count.mockResolvedValue(0);
   mockPrisma.creatorTrendAlert.findFirst.mockResolvedValue(null);
   mockPrisma.creatorTrendAlert.update.mockResolvedValue({});
+  mockPrisma.editorTrendAlert.findMany.mockResolvedValue([]);
+  mockPrisma.editorTrendAlert.count.mockResolvedValue(0);
+  mockPrisma.editorTrendAlert.findFirst.mockResolvedValue(null);
+  mockPrisma.editorTrendAlert.update.mockResolvedValue({});
+  mockPrisma.vaTrendAlert.findMany.mockResolvedValue([]);
+  mockPrisma.vaTrendAlert.count.mockResolvedValue(0);
+  mockPrisma.vaTrendAlert.findFirst.mockResolvedValue(null);
+  mockPrisma.vaTrendAlert.update.mockResolvedValue({});
 });
 
 describe("GET /api/community/alerts", () => {

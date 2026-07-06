@@ -24,6 +24,18 @@ const mockPrisma = vi.hoisted(() => ({
     findFirst: vi.fn(),
     update: vi.fn(),
   },
+  editorTrendAlert: {
+    findMany: vi.fn(),
+    count: vi.fn(),
+    findFirst: vi.fn(),
+    update: vi.fn(),
+  },
+  vaTrendAlert: {
+    findMany: vi.fn(),
+    count: vi.fn(),
+    findFirst: vi.fn(),
+    update: vi.fn(),
+  },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
@@ -85,6 +97,14 @@ beforeEach(() => {
   mockPrisma.user.findUnique.mockResolvedValue({ orgType: "BRAND" });
   mockPrisma.creatorTrendAlert.findMany.mockResolvedValue([]);
   mockPrisma.creatorTrendAlert.count.mockResolvedValue(0);
+  mockPrisma.editorTrendAlert.findMany.mockResolvedValue([]);
+  mockPrisma.editorTrendAlert.count.mockResolvedValue(0);
+  mockPrisma.editorTrendAlert.findFirst.mockResolvedValue(null);
+  mockPrisma.editorTrendAlert.update.mockResolvedValue({});
+  mockPrisma.vaTrendAlert.findMany.mockResolvedValue([]);
+  mockPrisma.vaTrendAlert.count.mockResolvedValue(0);
+  mockPrisma.vaTrendAlert.findFirst.mockResolvedValue(null);
+  mockPrisma.vaTrendAlert.update.mockResolvedValue({});
   mockPrisma.creatorTrendAlert.findFirst.mockResolvedValue(null);
   mockPrisma.creatorTrendAlert.update.mockResolvedValue({});
 });
@@ -140,6 +160,7 @@ describe("GET /api/brand/alerts · auth", () => {
     expect(res.status).toBe(200);
     expect(body.alerts).toHaveLength(1);
     expect(body.alerts[0].group).toBe("WINS");
+    expect(body.alerts[0].subjectKind).toBe("creator");
 
     expect(
       mockPrisma.creatorTrendAlert.findMany.mock.calls[0][0].where.brandId,

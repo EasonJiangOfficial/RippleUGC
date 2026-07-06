@@ -11,7 +11,7 @@
  * only polls the workspace(s) it is actually showing).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CreatorTrendAlertDTO } from "@/lib/alerts/creator-trends/types";
+import type { OrgTrendAlertDTO } from "@/lib/alerts/org-trend-feed";
 
 export type AlertsVariant = "brand" | "community";
 
@@ -23,7 +23,7 @@ export function alertsApiBase(variant: AlertsVariant): string {
 
 export interface UseUnreadAlertsResult {
   unreadCount: number;
-  alerts: CreatorTrendAlertDTO[];
+  alerts: OrgTrendAlertDTO[];
   loading: boolean;
   refetch: () => void;
   /** Optimistic badge decrement after a mark-read (floors at 0). */
@@ -36,7 +36,7 @@ export function useUnreadAlerts(
 ): UseUnreadAlertsResult {
   const { enabled = true, limit = 3 } = opts;
   const [unreadCount, setUnreadCount] = useState(0);
-  const [alerts, setAlerts] = useState<CreatorTrendAlertDTO[]>([]);
+  const [alerts, setAlerts] = useState<OrgTrendAlertDTO[]>([]);
   const [loading, setLoading] = useState(enabled);
   const mountedRef = useRef(true);
 

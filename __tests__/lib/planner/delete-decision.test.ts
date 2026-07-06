@@ -57,6 +57,29 @@ describe("deleteActionFor — POSTED rows hide the icon", () => {
   });
 });
 
+
+describe("deleteActionFor — live posts hide the icon", () => {
+  it("PARTIALLY_PUBLISHED + ERROR → hidden (partial live post)", () => {
+    expect(
+      deleteActionFor({
+        postId: "real-id",
+        status: "PARTIALLY_PUBLISHED",
+        creativePhase: "ERROR",
+      }),
+    ).toBe("hidden");
+  });
+
+  it("PUBLISHED + ERROR → hidden", () => {
+    expect(
+      deleteActionFor({
+        postId: "real-id",
+        status: "PUBLISHED",
+        creativePhase: "ERROR",
+      }),
+    ).toBe("hidden");
+  });
+});
+
 describe("deleteActionFor — optimistic delete (no confirm gate)", () => {
   it("SCHEDULED + NOT_STARTED creativePhase returns delete (no confirm gate)", () => {
     expect(

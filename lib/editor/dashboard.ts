@@ -1,6 +1,9 @@
 /**
  * Editor workspace dashboard — productivity overview, trends, per-student
- * breakdown, queue snapshot, and recent activity.
+ * breakdown, editor queue snapshot, and recent activity.
+ *
+ * The queue counts ONLY posts in the creator's EDITING phase, bucketed by the
+ * editor sub-workflow (NOT_STARTED / IN_PROGRESS) — never creator-side phases.
  *
  * MONEY-FREE: counts + edit durations only. Never reads pay/earnings/payout.
  */
@@ -10,18 +13,15 @@ import {
   type EditorSelfPerformance,
   type EditedPostRow,
 } from "@/lib/editor/analytics";
+import {
+  buildEditorQueueSnapshot,
+  emptyEditorQueueSnapshot,
+  type EditorQueueSnapshot,
+} from "@/lib/editor/queue";
 import { dayKeysInWindow, toDateKey } from "@/lib/workspace/date-keys";
 import type { WorkspacePeriod } from "@/lib/workspace/period";
 
-const CREATIVE_PHASES = [
-  "NOT_STARTED",
-  "FILMING",
-  "EDITING",
-  "FEEDBACK",
-  "POSTED",
-] as const;
-
-export type CreativePhaseKey = (typeof CREATIVE_PHASES)[number];
+export type { EditorQueueSnapshot };
 
 export interface EditorDashboardOpts {
   since: Date;
@@ -54,7 +54,7 @@ export interface EditorDashboard {
   overview: EditorSelfPerformance;
   trend: EditorTrendPoint[];
   byStudent: EditorStudentStats[];
-  queueSnapshot: Record<CreativePhaseKey, number>;
+  queueSnapshot: EditorQueueSnapshot;
   recentActivity: EditorRecentActivity[];
 }
 
@@ -94,12 +94,6 @@ function computeStudentEditStats(
   };
 }
 
-function emptyQueueSnapshot(): Record<CreativePhaseKey, number> {
-  return Object.fromEntries(
-    CREATIVE_PHASES.map((phase) => [phase, 0]),
-  ) as Record<CreativePhaseKey, number>;
-}
-
 export async function getEditorDashboard(
   editorUserId: string,
   creatorUserIds: string[],
@@ -113,19 +107,23 @@ export async function getEditorDashboard(
       overview: await getEditorSelfPerformance(editorUserId, [], { since }),
       trend: [],
       byStudent: [],
-      queueSnapshot: emptyQueueSnapshot(),
+      queueSnapshot: emptyEditorQueueSnapshot(),
       recentActivity: [],
     };
   }
 
   const dayKeys = dayKeysInWindow(since);
+  const editingWhere = {
+    userId: { in: creatorUserIds },
+    creativePhase: "EDITING" as const,
+  };
 
   const [
     overview,
     doneForTrend,
     doneForByStudent,
+    editingRows,
     editingCounts,
-    phaseCounts,
     recentRows,
     students,
   ] = await Promise.all([
@@ -154,17 +152,13 @@ export async function getEditorDashboard(
         editDoneAt: true,
       },
     }),
-    prisma.scheduledPost.groupBy({
-      by: ["userId"],
-      where: {
-        userId: { in: creatorUserIds },
-        creativePhase: "EDITING",
-      },
-      _count: { _all: true },
+    prisma.scheduledPost.findMany({
+      where: editingWhere,
+      select: { editorState: true },
     }),
     prisma.scheduledPost.groupBy({
-      by: ["creativePhase"],
-      where: { userId: { in: creatorUserIds } },
+      by: ["userId"],
+      where: editingWhere,
       _count: { _all: true },
     }),
     prisma.scheduledPost.findMany({
@@ -214,13 +208,7 @@ export async function getEditorDashboard(
     };
   });
 
-  const queueSnapshot = emptyQueueSnapshot();
-  for (const group of phaseCounts) {
-    const phase = group.creativePhase as CreativePhaseKey;
-    if (phase in queueSnapshot) {
-      queueSnapshot[phase] = group._count._all;
-    }
-  }
+  const queueSnapshot = buildEditorQueueSnapshot(editingRows);
 
   const recentActivity: EditorRecentActivity[] = recentRows
     .filter((r): r is typeof r & { editDoneAt: Date } => r.editDoneAt != null)
