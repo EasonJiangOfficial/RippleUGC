@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   changeTeamRole: vi.fn(),
   removeTeamMember: vi.fn(),
   setTeamMemberAlertEmailPref: vi.fn(),
+  resolveViewerMembershipRole: vi.fn(),
 }));
 
 vi.mock("@/lib/community/auth", () => ({
@@ -37,6 +38,7 @@ vi.mock("@/lib/team/manage", () => ({
   changeTeamRole: mocks.changeTeamRole,
   removeTeamMember: mocks.removeTeamMember,
   setTeamMemberAlertEmailPref: mocks.setTeamMemberAlertEmailPref,
+  resolveViewerMembershipRole: mocks.resolveViewerMembershipRole,
 }));
 
 import { GET, POST } from "@/app/api/community/team/route";
@@ -117,6 +119,7 @@ beforeEach(() => {
   requireTeamInviteManagerMock.mockResolvedValue(null);
   leader();
   mocks.inviteTeamMember.mockResolvedValue(addedResult());
+  mocks.resolveViewerMembershipRole.mockResolvedValue("OWNER");
 });
 
 describe("POST /api/community/team", () => {
@@ -214,12 +217,18 @@ describe("GET /api/community/team", () => {
     mocks.listTeam.mockResolvedValue([
       { id: COMMUNITY_ID, role: "OWNER", isOwner: true },
     ]);
+    mocks.resolveViewerMembershipRole.mockResolvedValue("MANAGER");
     const res = await GET();
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.communityId).toBe(COMMUNITY_ID);
     expect(body.viewerRole).toBe("MANAGER");
+    expect(body.viewerMembershipRole).toBe("MANAGER");
     expect(mocks.listTeam).toHaveBeenCalledWith(COMMUNITY_ID);
+    expect(mocks.resolveViewerMembershipRole).toHaveBeenCalledWith(
+      COMMUNITY_ID,
+      "leader-1",
+    );
   });
 
   it("propagates the leader-guard error", async () => {
@@ -284,13 +293,13 @@ describe("PATCH /api/community/team/[id]", () => {
     expect(mocks.setTeamMemberAlertEmailPref).toHaveBeenCalledWith(
       COMMUNITY_ID,
       "m-1",
-      { userId: "leader-1", teamRole: "MANAGER" },
+      "leader-1",
       false,
     );
     expect((await res.json()).emailOnCreatorAlerts).toBe(false);
   });
 
-  it("maps the helper's `forbidden` (manager flipping someone else) to 403", async () => {
+  it("maps the helper's `forbidden` (non-manager staff flipping someone else) to 403", async () => {
     leader("MANAGER");
     mocks.setTeamMemberAlertEmailPref.mockResolvedValue({
       status: "forbidden",
@@ -300,6 +309,25 @@ describe("PATCH /api/community/team/[id]", () => {
       params("m-other"),
     );
     expect(res.status).toBe(403);
+  });
+
+  it("lets a MANAGER leader flip someone else's creator-alert toggle", async () => {
+    leader("MANAGER");
+    mocks.setTeamMemberAlertEmailPref.mockResolvedValue({
+      status: "updated",
+      member: { id: "m-other", userId: "u-2", emailOnCreatorAlerts: true },
+    });
+    const res = await PATCH(
+      patchReq({ emailOnCreatorAlerts: true }),
+      params("m-other"),
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.setTeamMemberAlertEmailPref).toHaveBeenCalledWith(
+      COMMUNITY_ID,
+      "m-other",
+      "leader-1",
+      true,
+    );
   });
 
   it("403s a MANAGER bundling a role change with a pref flip, before any helper runs", async () => {
@@ -323,7 +351,7 @@ describe("PATCH /api/community/team/[id]", () => {
     expect(mocks.setTeamMemberAlertEmailPref).toHaveBeenCalledWith(
       COMMUNITY_ID,
       "m-1",
-      { userId: "leader-1", teamRole: "OWNER" },
+      "leader-1",
       true,
     );
   });

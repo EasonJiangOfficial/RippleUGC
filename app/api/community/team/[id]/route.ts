@@ -61,9 +61,8 @@ const patchSchema = z
  * Permission rules (per field, mirroring /api/brand/team/[id]):
  *  - `role`: OWNER only, same as before. Promoting to OWNER demotes the
  *    current membership-row owner (ownership transfer).
- *  - `emailOnCreatorAlerts`: OWNER may flip ANY leader's toggle; a MANAGER
- *    leader may flip only their OWN row (enforced in
- *    lib/team/manage.setTeamMemberAlertEmailPref).
+ *  - `emailOnCreatorAlerts`: org account / membership OWNER / MANAGER may
+ *    flip ANY leader's toggle; other staff only their OWN row.
  */
 export async function PATCH(
   req: NextRequest,
@@ -119,7 +118,7 @@ export async function PATCH(
     const result = await setTeamMemberAlertEmailPref(
       leader.communityId!,
       memberId,
-      { userId: leader.userId!, teamRole: leader.teamRole! },
+      leader.userId!,
       parsed.data.emailOnCreatorAlerts,
     );
     if (result.status === "not-found") {

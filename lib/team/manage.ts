@@ -86,6 +86,41 @@ export async function listTeam(orgId: string): Promise<TeamListEntry[]> {
   ];
 }
 
+
+/** Default creator-alert digest opt-in for a newly invited staff role. */
+export function defaultEmailOnCreatorAlertsForRole(role: string): boolean {
+  return role !== "EDITOR";
+}
+
+/** The acting user's true BrandTeamMember.role (org account → OWNER). */
+export async function resolveViewerMembershipRole(
+  orgId: string,
+  userId: string,
+): Promise<string> {
+  if (userId === orgId) return "OWNER";
+  const member = await prisma.brandTeamMember.findFirst({
+    where: { brandId: orgId, userId },
+    select: { role: true },
+  });
+  return member?.role ?? "MANAGER";
+}
+
+async function canManageMemberAlertPrefs(
+  orgId: string,
+  actingUserId: string,
+  targetUserId: string,
+): Promise<boolean> {
+  if (actingUserId === orgId) return true;
+  const actingMember = await prisma.brandTeamMember.findFirst({
+    where: { brandId: orgId, userId: actingUserId },
+    select: { role: true },
+  });
+  if (actingMember?.role === "OWNER" || actingMember?.role === "MANAGER") {
+    return true;
+  }
+  return actingUserId === targetUserId;
+}
+
 export type ChangeRoleResult =
   | { status: "not-found" }
   | { status: "updated"; member: TeamMemberSummary };
@@ -127,7 +162,10 @@ export async function changeTeamRole(
 
   const updated = await prisma.brandTeamMember.update({
     where: { id: memberId },
-    data: { role },
+    data: {
+      role,
+      ...(role === "EDITOR" ? { emailOnCreatorAlerts: false } : {}),
+    },
     include: {
       user: { select: { name: true, email: true, image: true } },
     },
@@ -146,12 +184,6 @@ export async function changeTeamRole(
   };
 }
 
-/** Identity of the caller flipping a membership's creator-alert toggle. */
-export interface ActingTeamMember {
-  userId: string;
-  teamRole: "OWNER" | "MANAGER";
-}
-
 export type SetAlertEmailPrefResult =
   | { status: "not-found" }
   | { status: "forbidden" }
@@ -164,17 +196,16 @@ export type SetAlertEmailPrefResult =
  * Flip a membership row's "Creator alert emails" toggle
  * (BrandTeamMember.emailOnCreatorAlerts — the per-org digest opt-out).
  *
- * Permission rule (mirrors the rest of the team API): the OWNER seat (org
- * account or delegated membership OWNER) may flip ANY member's toggle; a
- * MANAGER may flip only their OWN membership row. The org account's own
- * toggle is User.emailOnCreatorAlerts via the profile API, never a
- * membership row. Cross-org membership ids read as not-found (the same IDOR
- * guard as the other helpers).
+ * Permission rule: the org account or a membership-row OWNER/MANAGER may
+ * flip ANY member's toggle; other staff may flip only their OWN row. Uses
+ * the raw BrandTeamMember.role (not the collapsed session teamRole) so a
+ * VA/EDITOR cannot inherit manager powers. Cross-org membership ids read as
+ * not-found.
  */
 export async function setTeamMemberAlertEmailPref(
   orgId: string,
   memberId: string,
-  acting: ActingTeamMember,
+  actingUserId: string,
   enabled: boolean,
 ): Promise<SetAlertEmailPrefResult> {
   const member = await prisma.brandTeamMember.findUnique({
@@ -184,7 +215,7 @@ export async function setTeamMemberAlertEmailPref(
   if (!member || member.brandId !== orgId) {
     return { status: "not-found" };
   }
-  if (acting.teamRole !== "OWNER" && member.userId !== acting.userId) {
+  if (!(await canManageMemberAlertPrefs(orgId, actingUserId, member.userId))) {
     return { status: "forbidden" };
   }
 

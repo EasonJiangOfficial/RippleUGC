@@ -33,6 +33,7 @@ import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { defaultEmailOnCreatorAlertsForRole } from "@/lib/team/manage";
 import {
   sendTeamCredentialsEmail,
   sendTeamAddedEmail,
@@ -211,7 +212,12 @@ export async function inviteTeamMember(
     let member: MemberRowWithUser;
     try {
       member = await prisma.brandTeamMember.create({
-        data: { brandId: orgId, userId: existingUser.id, role },
+        data: {
+          brandId: orgId,
+          userId: existingUser.id,
+          role,
+          emailOnCreatorAlerts: defaultEmailOnCreatorAlertsForRole(role),
+        },
         include: {
           user: { select: { name: true, email: true, image: true } },
         },
@@ -268,7 +274,12 @@ export async function inviteTeamMember(
       });
 
       const row = await tx.brandTeamMember.create({
-        data: { brandId: orgId, userId: created.id, role },
+        data: {
+          brandId: orgId,
+          userId: created.id,
+          role,
+          emailOnCreatorAlerts: defaultEmailOnCreatorAlertsForRole(role),
+        },
         select: { id: true, userId: true, role: true },
       });
 

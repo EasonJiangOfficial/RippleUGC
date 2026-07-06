@@ -118,6 +118,27 @@ describe("generateTeamPassword", () => {
 });
 
 describe("inviteTeamMember — new account (coaching provisioning)", () => {
+
+  it("defaults creator-alert emails off for EDITOR invites", async () => {
+    wireNewAccountPath();
+    mocks.tx.brandTeamMember.create.mockResolvedValue({
+      id: "m-new",
+      userId: "u-new",
+      role: "EDITOR",
+    });
+
+    await inviteTeamMember(baseParams({ role: "EDITOR" }));
+
+    expect(mocks.tx.brandTeamMember.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          role: "EDITOR",
+          emailOnCreatorAlerts: false,
+        }),
+      }),
+    );
+  });
+
   it("creates the user + membership and emails credentials", async () => {
     wireNewAccountPath();
 
@@ -138,7 +159,12 @@ describe("inviteTeamMember — new account (coaching provisioning)", () => {
     // Membership row created inside the transaction, linked to the org.
     expect(mocks.tx.brandTeamMember.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: { brandId: ORG_ID, userId: "u-new", role: "MANAGER" },
+        data: {
+          brandId: ORG_ID,
+          userId: "u-new",
+          role: "MANAGER",
+          emailOnCreatorAlerts: true,
+        },
       }),
     );
   });
