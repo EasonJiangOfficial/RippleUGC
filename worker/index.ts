@@ -23,8 +23,8 @@ import {
 import { shouldLeavePublishing } from "@/lib/posts/publish-error";
 import {
   buildFinalCaption,
+  buildYouTubePublishDescription,
   buildYouTubePublishTitle,
-  YOUTUBE_PUBLISH_DESCRIPTION,
 } from "@/lib/posts/final-caption";
 import { retryPublishTarget } from "@/lib/posts/retry-publish";
 import { isBatchEligible } from "@/lib/posting/batch-eligibility";
@@ -115,6 +115,7 @@ import {
 } from "@/lib/posts/recover-scheduled";
 import { scheduleCapRetryIfEligible } from "@/lib/posts/cap-retry";
 import { summarizePublishOutcome } from "@/lib/posts/publish-summary";
+import { creativePhaseForPublishOutcome } from "@/lib/planner/publish-creative-phase";
 import { recoverCapDeferredTargets } from "@/lib/posts/cap-retry-sweep";
 // Shared Redis connection (architecture P2-1). getWorkerConnection() sets
 // `maxRetriesPerRequest: null`, which BullMQ Workers require — it was missing
@@ -1059,7 +1060,7 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
           videoUrl,
           caption:
             account.platform === "YOUTUBE"
-              ? YOUTUBE_PUBLISH_DESCRIPTION
+              ? buildYouTubePublishDescription(post.description)
               : finalCaption,
           idempotencyKey: target.id,
           onProviderPostCreated: async (providerPostId) => {
@@ -1288,20 +1289,17 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
       where: { id: scheduledPostId },
       data: {
         status: finalStatus,
-        // When the post actually goes live, advance the creative phase to
-        // POSTED so it shows "Posted" and moves into the posted section of the
-        // planner — mirrors the publish-recovery path below. This is NOT a
-        // lock: creativePhase stays user-editable from any status, so the user
-        // can move it back afterward. Only set on a live result.
-        ...(finalStatus === "PUBLISHED" || finalStatus === "PARTIALLY_PUBLISHED"
-          ? { creativePhase: "POSTED" }
+        // Sync creative phase to publish outcome: full → POSTED, partial → ERROR.
+        // Not a lock — creativePhase stays user-editable afterward.
+        ...(creativePhaseForPublishOutcome(finalStatus)
+          ? { creativePhase: creativePhaseForPublishOutcome(finalStatus)! }
           : {}),
       },
     });
     publishPostEvent(scheduledPostId, {
       status: finalStatus,
-      ...(finalStatus === "PUBLISHED" || finalStatus === "PARTIALLY_PUBLISHED"
-        ? { creativePhase: "POSTED" }
+      ...(creativePhaseForPublishOutcome(finalStatus)
+        ? { creativePhase: creativePhaseForPublishOutcome(finalStatus)! }
         : {}),
     });
 
@@ -1659,15 +1657,15 @@ async function recomputeScheduledPostStatusAfterRecovery(
     where: { id: scheduledPostId },
     data: {
       status: finalStatus,
-      ...(finalStatus === "PUBLISHED" || finalStatus === "PARTIALLY_PUBLISHED"
-        ? { creativePhase: "POSTED" }
+      ...(creativePhaseForPublishOutcome(finalStatus)
+        ? { creativePhase: creativePhaseForPublishOutcome(finalStatus)! }
         : {}),
     },
   });
   publishPostEvent(scheduledPostId, {
     status: finalStatus,
-    ...(finalStatus === "PUBLISHED" || finalStatus === "PARTIALLY_PUBLISHED"
-      ? { creativePhase: "POSTED" }
+    ...(creativePhaseForPublishOutcome(finalStatus)
+      ? { creativePhase: creativePhaseForPublishOutcome(finalStatus)! }
       : {}),
   });
 }

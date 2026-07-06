@@ -1,14 +1,14 @@
 "use client";
 
 /**
- * Creator-facing editor transparency on the post planner — shows each org
- * editor's pending queue + avg edit time, and lets the creator pick a preferred
- * editor. MONEY-FREE.
+ * Creator-facing editor transparency on the post planner — read-only view of
+ * each org editor's queue depth and avg edit time. MONEY-FREE.
+ *
+ * Editors are assigned by leaders; creators do NOT pick their editor here.
  */
 import { useCallback, useEffect, useState } from "react";
-import { Check, Clock, Film, Scissors, Star } from "lucide-react";
+import { Clock, Film, Scissors } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
-import { Spinner } from "@/components/ui/Spinner";
 import { formatDurationMs } from "@/components/workspace/dashboard/format";
 
 interface EditorRow {
@@ -19,13 +19,11 @@ interface EditorRow {
   yourPendingEdits: number;
   avgEditMs: number | null;
   assignedToYou: boolean;
-  isPreferred: boolean;
 }
 
 interface OrgRoster {
   orgId: string;
   orgName: string | null;
-  preferredEditorUserId: string | null;
   editors: EditorRow[];
 }
 
@@ -39,8 +37,6 @@ function initials(name: string | null, email: string): string {
 export function CreatorEditorRoster() {
   const [orgs, setOrgs] = useState<OrgRoster[] | null>(null);
   const [loaded, setLoaded] = useState(false);
-  const [saving, setSaving] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -62,27 +58,6 @@ export function CreatorEditorRoster() {
     void load();
   }, [load]);
 
-  const pickEditor = async (orgId: string, editorUserId: string) => {
-    setSaving(`${orgId}:${editorUserId}`);
-    setError(null);
-    try {
-      const res = await fetch("/api/creator/preferred-editor", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ orgId, editorUserId }),
-      });
-      if (!res.ok) {
-        const payload = await res.json().catch(() => ({}));
-        throw new Error(payload.error ?? "Could not save preference");
-      }
-      await load();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not save preference");
-    } finally {
-      setSaving(null);
-    }
-  };
-
   if (!loaded) return null;
   if (!orgs || orgs.length === 0) return null;
 
@@ -103,26 +78,17 @@ export function CreatorEditorRoster() {
               </div>
             </div>
             <p className="text-xs text-themed-muted">
-              Queue + avg edit time (30d) — pick who you prefer
+              Queue + avg edit time (30d)
             </p>
           </div>
 
-          {error ? (
-            <p className="mb-3 text-xs text-[var(--color-danger)]">{error}</p>
-          ) : null}
-
           <ul className="space-y-2">
             {org.editors.map((editor) => {
-              const busy = saving === `${org.orgId}:${editor.userId}`;
               const label = editor.name ?? editor.email;
               return (
                 <li
                   key={editor.userId}
-                  className={`flex flex-wrap items-center gap-3 rounded-xl border px-3 py-3 transition ${
-                    editor.isPreferred
-                      ? "border-[var(--color-primary)]/40 bg-[var(--color-primary)]/5"
-                      : "border-themed surface-secondary"
-                  }`}
+                  className="flex flex-wrap items-center gap-3 rounded-xl border border-themed surface-secondary px-3 py-3"
                 >
                   <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--surface-secondary)] text-xs font-semibold text-themed">
                     {initials(editor.name, editor.email)}
@@ -133,12 +99,6 @@ export function CreatorEditorRoster() {
                       <span className="truncate text-sm font-medium text-themed">
                         {label}
                       </span>
-                      {editor.isPreferred ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--color-primary)]/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--color-primary)]">
-                          <Star className="h-3 w-3 fill-current" />
-                          Preferred
-                        </span>
-                      ) : null}
                       {editor.assignedToYou ? (
                         <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
                           Assigned to you
@@ -161,18 +121,6 @@ export function CreatorEditorRoster() {
                       </span>
                     </div>
                   </div>
-
-                  {!editor.isPreferred ? (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void pickEditor(org.orgId, editor.userId)}
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-themed px-3 py-1.5 text-xs font-medium text-themed-muted transition hover:bg-[var(--surface-hover)] hover:text-themed disabled:opacity-50"
-                    >
-                      {busy ? <Spinner size="sm" /> : <Check className="h-3.5 w-3.5" />}
-                      Prefer this editor
-                    </button>
-                  ) : null}
                 </li>
               );
             })}

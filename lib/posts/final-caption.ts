@@ -9,7 +9,13 @@
  * YouTube puts hashtags in the title instead — see buildYouTubePublishTitle.
  */
 export const YOUTUBE_TITLE_MAX_LEN = 100;
-export const YOUTUBE_PUBLISH_DESCRIPTION = "";
+
+export function buildYouTubePublishDescription(description: string): string {
+  const trimmed = description.trim();
+  return trimmed.length > 0 ? trimmed : " ";
+}
+
+export const buildYouTubePublishCaption = buildYouTubePublishDescription;
 
 export function resolvePublishHashtags(
   postHashtags: string | null | undefined,

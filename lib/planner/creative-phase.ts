@@ -7,8 +7,8 @@
  * Independent of `PostStatus` (which drives the worker publishing pipeline).
  * Users freely move posts between phases via the planner dropdown — there
  * is NO transition matrix; any phase can move to any other phase. The
- * worker NEVER writes to `creativePhase` — only the user can transition
- * a row's phase (including into POSTED).
+ * worker writes `POSTED` on full publish and `ERROR` on partial publish;
+ * everything else is user-driven.
  */
 
 // ─── Enum mirror ────────────────────────────────────────────────────────────
@@ -18,6 +18,7 @@ export const CREATIVE_PHASES = [
   "FILMING",
   "EDITING",
   "FEEDBACK",
+  "ERROR",
   "POSTED",
 ] as const;
 
@@ -33,6 +34,7 @@ export const PHASE_ORDER: ReadonlyArray<CreativePhase> = [
   "FILMING",
   "EDITING",
   "FEEDBACK",
+  "ERROR",
   "POSTED",
 ];
 
@@ -47,6 +49,7 @@ export const ACTIVE_PHASES: ReadonlySet<CreativePhase> = new Set<CreativePhase>(
   "FILMING",
   "EDITING",
   "FEEDBACK",
+  "ERROR",
 ]);
 
 // ─── Pill styling ───────────────────────────────────────────────────────────
@@ -77,6 +80,10 @@ export const PHASE_PILL_STYLES: Readonly<Record<CreativePhase, PhasePillStyle>> 
   FEEDBACK: {
     label: "Feedback",
     className: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
+  },
+  ERROR: {
+    label: "Publish error",
+    className: "bg-red-500/15 text-red-700 dark:text-red-300",
   },
   POSTED: {
     label: "Posted",

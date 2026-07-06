@@ -678,14 +678,14 @@ enum ReferenceVideoType {
 // content-creation lifecycle, INDEPENDENT of the publishing PostStatus
 // enum. Users freely move posts between these phases via the planner
 // dropdown (no transition matrix — any → any). The worker auto-syncs
-// `POSTED` when it flips `status` to PUBLISHED / PARTIALLY_PUBLISHED so
-// the planner reflects the live state without a manual click. POSTED is
-// the only phase the worker writes; everything else is human-only.
+// `POSTED` on full publish and `ERROR` on partial publish. Everything
+// else is human-only.
 enum CreativePhase {
   NOT_STARTED
   FILMING
   EDITING
   FEEDBACK
+  ERROR
   POSTED
 }
 

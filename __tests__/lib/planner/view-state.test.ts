@@ -26,12 +26,13 @@ function makePost(overrides: Partial<PlannerPost> = {}): PlannerPost {
 }
 
 describe("phasesForView", () => {
-  it("always returns all 5 phases in canonical order", () => {
+  it("always returns all phases in canonical order", () => {
     expect(phasesForView()).toEqual([
       "NOT_STARTED",
       "FILMING",
       "EDITING",
       "FEEDBACK",
+      "ERROR",
       "POSTED",
     ]);
   });

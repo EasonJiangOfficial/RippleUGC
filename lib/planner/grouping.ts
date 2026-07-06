@@ -44,7 +44,7 @@ export const STATUS_PILL_STYLES: Readonly<Record<PostStatus, StatusPillStyle>> =
   SCHEDULED: { label: "Scheduled", className: "bg-blue-500/15 text-blue-700 dark:text-blue-300" },
   PUBLISHING: { label: "Posting", className: "bg-violet-500/15 text-violet-700 dark:text-violet-300" },
   PUBLISHED: { label: "Published", className: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" },
-  PARTIALLY_PUBLISHED: { label: "Partial", className: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" },
+  PARTIALLY_PUBLISHED: { label: "Partial error", className: "bg-red-500/15 text-red-700 dark:text-red-300" },
   FAILED: { label: "Failed", className: "bg-red-500/15 text-red-700 dark:text-red-300" },
   REJECTED: { label: "Rejected", className: "bg-red-500/10 text-red-600 dark:text-red-400" },
   CANCELLED: { label: "Cancelled", className: "bg-black/5 dark:bg-white/10 text-themed-muted" },

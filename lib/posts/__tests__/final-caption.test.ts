@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
 import {
   buildFinalCaption,
-  buildYouTubePublishTitle,
+  buildYouTubePublishCaption,
+  buildYouTubePublishDescription,
 } from "@/lib/posts/final-caption";
 
 describe("buildFinalCaption", () => {
@@ -43,5 +44,26 @@ describe("buildFinalCaption", () => {
     expect(buildFinalCaption("v", null, "  #Camp #Tags  ")).toBe(
       "v\n\n  #Camp #Tags  ",
     );
+  });
+});
+
+describe("buildYouTubePublishDescription", () => {
+  it("uses the post description without appending hashtags", () => {
+    expect(buildYouTubePublishDescription("My video")).toBe("My video");
+  });
+
+  it("returns a non-empty fallback when the post description is blank", () => {
+    expect(buildYouTubePublishDescription("   ")).toBe(" ");
+  });
+});
+
+describe("buildYouTubePublishCaption", () => {
+  it("uses trimmed description", () => {
+    expect(buildYouTubePublishCaption("  hello  ")).toBe("hello");
+  });
+
+  it("falls back to a single space when empty (PFM requires non-empty)", () => {
+    expect(buildYouTubePublishCaption("")).toBe(" ");
+    expect(buildYouTubePublishCaption("   ")).toBe(" ");
   });
 });

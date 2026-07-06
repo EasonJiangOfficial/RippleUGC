@@ -51,6 +51,7 @@ describe("PHASE_ORDER", () => {
       "FILMING",
       "EDITING",
       "FEEDBACK",
+      "ERROR",
       "POSTED",
     ]);
   });

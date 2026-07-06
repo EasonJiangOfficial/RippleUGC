@@ -70,7 +70,7 @@ describe("PATCH /api/posts/[id] — sortOrder validation", () => {
 // ─── Mirror of the rebalance endpoint's body schema ───────────────────────
 
 const rebalanceSchema = z.object({
-  phase: z.enum(["NOT_STARTED", "FILMING", "EDITING", "FEEDBACK", "POSTED"]),
+  phase: z.enum(["NOT_STARTED", "FILMING", "EDITING", "FEEDBACK", "ERROR", "POSTED"]),
   campaignId: z.string().min(1).nullable(),
   sortOrders: z
     .array(

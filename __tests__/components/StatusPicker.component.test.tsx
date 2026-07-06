@@ -5,7 +5,7 @@
  * Covers visible-from-the-DOM behaviour:
  *   1. Closed state shows only the trigger; menu is NOT in the DOM.
  *   2. Click opens the menu (portaled to document.body).
- *   3. Menu shows all 5 phases with the current one disabled.
+ *   3. Menu shows all phases with the current one disabled.
  *   4. Clicking an enabled option fires onSelect with that phase + closes.
  *   5. Clicking the disabled (current) option is a no-op.
  *   6. Escape closes the menu.
@@ -48,7 +48,7 @@ describe('<StatusPicker /> — closed state', () => {
 });
 
 describe('<StatusPicker /> — open state', () => {
-  it('shows the menu (portaled) with all 5 phases on click', async () => {
+  it('shows the menu (portaled) with all phases on click', async () => {
     const user = userEvent.setup();
     render(
       <StatusPicker current="FILMING" onSelect={() => {}}>

@@ -36,7 +36,7 @@ interface Post {
   createdAt: string;
   campaignId: string | null;
   /** Planner-only content-creation stage. null falls back to status mapping. */
-  creativePhase: "NOT_STARTED" | "FILMING" | "EDITING" | "FEEDBACK" | "POSTED" | null;
+  creativePhase: "NOT_STARTED" | "FILMING" | "EDITING" | "FEEDBACK" | "ERROR" | "POSTED" | null;
 }
 
 type ViewMode = "day" | "week";
@@ -103,11 +103,15 @@ const STAGE_COLUMNS: ReadonlyArray<{
  *
  * FEEDBACK is a legacy creativePhase value (brand approval was removed) —
  * a stored "FEEDBACK" is coerced to EDITING so legacy rows still render in
- * a valid column.
+ * a valid column. ERROR (partial publish) also maps to EDITING so failed
+ * publishes stay out of the Posted column in Stages view.
  */
 function derivedStage(post: Post): PipelineStage | null {
   if (post.creativePhase) {
-    return post.creativePhase === "FEEDBACK" ? "EDITING" : post.creativePhase;
+    if (post.creativePhase === "FEEDBACK" || post.creativePhase === "ERROR") {
+      return "EDITING";
+    }
+    return post.creativePhase;
   }
   if (post.status === "SCHEDULED" || post.status === "FAILED") return "FILMING";
   if (post.status === "PUBLISHED" || post.status === "PUBLISHING") return "POSTED";

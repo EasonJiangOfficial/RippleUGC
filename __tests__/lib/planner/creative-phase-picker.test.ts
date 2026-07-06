@@ -4,7 +4,7 @@
  * creative-phase dropdown.
  *
  * Picker spec:
- *   1. ALL 5 CreativePhase values are present, in PHASE_ORDER.
+ *   1. ALL CreativePhase values are present, in PHASE_ORDER.
  *   2. The CURRENT phase is shown disabled with a "Current phase" reason.
  *   3. There is NO transition matrix — every non-current phase is enabled.
  *   4. Keyboard navigation flattens to ENABLED options only and wraps.
@@ -25,13 +25,14 @@ import {
 } from "@/lib/planner/creative-phase";
 
 describe("buildPickerOptions", () => {
-  it("returns all 5 phases in PHASE_ORDER", () => {
+  it("returns all phases in PHASE_ORDER", () => {
     const opts = buildPickerOptions("FILMING");
     expect(opts.map((o) => o.phase)).toEqual([
       "NOT_STARTED",
       "FILMING",
       "EDITING",
       "FEEDBACK",
+      "ERROR",
       "POSTED",
     ]);
   });
@@ -65,6 +66,7 @@ describe("flattenEnabledOptions", () => {
       "NOT_STARTED",
       "FILMING",
       "FEEDBACK",
+      "ERROR",
       "POSTED",
     ]);
   });

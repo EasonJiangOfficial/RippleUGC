@@ -8,7 +8,7 @@
  *
  * Design contract:
  *
- *   1. The picker shows ALL 5 CreativePhase values in PHASE_ORDER.
+ *   1. The picker shows ALL CreativePhase values in PHASE_ORDER.
  *   2. There is NO transition matrix — any phase can be selected from any
  *      starting phase. The user is in control of their creative workflow;
  *      we don't gate moves the way the publishing pipeline does.
