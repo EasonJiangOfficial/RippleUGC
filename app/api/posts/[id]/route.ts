@@ -138,7 +138,7 @@ const patchSchema = z.object({
   // Omitting it made zod reject the whole PATCH, surfacing as the generic
   // "Couldn't reorder post" toast when dragging a (posted) card.
   creativePhase: z
-    .enum(["NOT_STARTED", "FILMING", "EDITING", "FEEDBACK", "POSTED"])
+    .enum(["NOT_STARTED", "FILMING", "EDITING", "FEEDBACK", "ERROR", "POSTED"])
     .optional(),
   // When the user manually flips stage to POSTED, they can attach the
   // live IG / TikTok URLs. We persist them on the ScheduledPost so the
@@ -1342,7 +1342,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       // Creative-production phase. Independent of status — purely a
       // content-creation workflow tag. No transition matrix; any value
       // accepted (zod restricts the literal set). The worker auto-syncs
-      // `POSTED` when it flips status to PUBLISHED / PARTIALLY_PUBLISHED.
+      // `POSTED` on full publish and `ERROR` on partial publish.
       ...(footageWorkflowPatch ?? {}),
       ...(creativePhase !== undefined && footageAction === undefined
         ? {

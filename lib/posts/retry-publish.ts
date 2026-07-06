@@ -41,10 +41,11 @@ import { publishPostEvent } from "@/lib/redis-pubsub";
 import { scheduleCapRetryIfEligible } from "@/lib/posts/cap-retry";
 import {
   buildFinalCaption,
+  buildYouTubePublishDescription,
   buildYouTubePublishTitle,
-  YOUTUBE_PUBLISH_DESCRIPTION,
 } from "@/lib/posts/final-caption";
 import { shouldLeavePublishing } from "@/lib/posts/publish-error";
+import { creativePhaseForPublishOutcome } from "@/lib/planner/publish-creative-phase";
 
 /** Direct providers publish through OUR platform apps — reviewer-only. */
 const DIRECT_PROVIDERS = ["META_DIRECT", "TIKTOK_DIRECT", "YOUTUBE_DIRECT"];
@@ -320,7 +321,7 @@ export async function retryPublishTarget(params: {
         videoUrl,
         caption:
           account.platform === "YOUTUBE"
-            ? YOUTUBE_PUBLISH_DESCRIPTION
+            ? buildYouTubePublishDescription(post.description)
             : finalCaption,
         idempotencyKey: target.id,
         onProviderPostCreated,
@@ -456,13 +457,17 @@ export async function retryPublishTarget(params: {
     // the parent stuck at a stale FAILED when a sibling target was still failed.
     const allLive = liveCount === totalTargets;
     const finalStatus = allLive ? "PUBLISHED" : "PARTIALLY_PUBLISHED";
+    const nextPhase = creativePhaseForPublishOutcome(finalStatus);
     await prisma.scheduledPost.update({
       where: { id: postId },
-      data: { status: finalStatus, creativePhase: "POSTED" },
+      data: {
+        status: finalStatus,
+        ...(nextPhase ? { creativePhase: nextPhase } : {}),
+      },
     });
     publishPostEvent(postId, {
       status: finalStatus,
-      creativePhase: "POSTED",
+      ...(nextPhase ? { creativePhase: nextPhase } : {}),
     });
 
     // Auto-link cross-platform PlatformPosts that originated from this same

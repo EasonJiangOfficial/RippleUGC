@@ -55,7 +55,7 @@ const draftSchema = z.object({
    * fresh drafts that haven't entered filming/editing/feedback yet.
    */
   creativePhase: z
-    .enum(["NOT_STARTED", "FILMING", "EDITING", "FEEDBACK", "POSTED"])
+    .enum(["NOT_STARTED", "FILMING", "EDITING", "FEEDBACK", "ERROR", "POSTED"])
     .optional(),
 });
 

@@ -42,13 +42,14 @@ describe("buildSections", () => {
     expect(sections[0].isEmpty).toBe(false);
   });
 
-  it("browse mode: always renders all 5 phase sections, even when empty", () => {
+  it("browse mode: always renders all phase sections, even when empty", () => {
     const sections = buildSections([], "");
     expect(sections.map((s) => s.phase)).toEqual([
       "NOT_STARTED",
       "FILMING",
       "EDITING",
       "FEEDBACK",
+      "ERROR",
       "POSTED",
     ]);
     for (const s of sections) {
@@ -66,15 +67,15 @@ describe("buildSections", () => {
     expect(filming.isEmpty).toBe(false);
     expect(filming.totalPosts).toBe(3);
 
-    // The other 4 are empty placeholders.
+    // The other 5 are empty placeholders.
     const others = sections.filter((s) => s.phase !== "FILMING");
-    expect(others).toHaveLength(4);
+    expect(others).toHaveLength(5);
     expect(others.every((s) => s.isEmpty)).toBe(true);
   });
 
   it("whitespace-only query is treated as browse mode", () => {
     const sections = buildSections([], "   ");
-    expect(sections).toHaveLength(5);
+    expect(sections).toHaveLength(6);
   });
 
   it("populated POSTED section is rendered like any other phase (regression)", () => {
@@ -83,7 +84,7 @@ describe("buildSections", () => {
       { phase: "POSTED", totalPosts: 1, brandGroups: emptyBrandGroups },
     ];
     const sections = buildSections(filtered, "");
-    expect(sections).toHaveLength(5);
+    expect(sections).toHaveLength(6);
     const posted = sections.find((s) => s.phase === "POSTED")!;
     expect(posted).toBeDefined();
     expect(posted.isEmpty).toBe(false);

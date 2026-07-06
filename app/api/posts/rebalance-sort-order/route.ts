@@ -28,7 +28,7 @@ import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
 
 const bodySchema = z.object({
-  phase: z.enum(["NOT_STARTED", "FILMING", "EDITING", "FEEDBACK", "POSTED"]),
+  phase: z.enum(["NOT_STARTED", "FILMING", "EDITING", "FEEDBACK", "ERROR", "POSTED"]),
   // null is allowed so the "uncategorised" bucket (campaign-less posts)
   // can also be rebalanced.
   campaignId: z.string().min(1).nullable(),

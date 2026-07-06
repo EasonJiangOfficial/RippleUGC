@@ -53,6 +53,7 @@ export interface OptimisticDraftArgs {
     | "FILMING"
     | "EDITING"
     | "FEEDBACK"
+    | "ERROR"
     | "POSTED";
 }
 

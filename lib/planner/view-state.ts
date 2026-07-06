@@ -15,7 +15,7 @@ import { PHASE_ORDER, type CreativePhase } from "./creative-phase";
 import { PlannerPost } from "./grouping";
 
 /**
- * Returns all five planner phases in canonical order.
+ * Returns all planner phases in canonical order.
  */
 export function phasesForView(): CreativePhase[] {
   return [...PHASE_ORDER];

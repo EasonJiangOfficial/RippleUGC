@@ -215,7 +215,7 @@ export function EditorManager({
             Student editor preferences
           </h2>
           <p className="text-xs text-[var(--glass-text-muted)]">
-            Creators pick their preferred editor on the post planner. Use this when assigning work.
+            Legacy saved preferences (if any). Editors are assigned by leaders, not chosen by creators.
           </p>
           <ul className="space-y-1.5">
             {studentsWithPreference.map((student) => {

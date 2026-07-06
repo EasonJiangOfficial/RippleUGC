@@ -158,6 +158,44 @@ describe("retryPublishTarget — result mapping", () => {
     expect(r).toEqual({ ok: true, platformPostId: "tt_new" });
   });
 
+  it("passes the post description as the required PFM caption for YouTube retries", async () => {
+    store.account = {
+      ...store.account,
+      platform: "YOUTUBE",
+      username: "tube",
+    };
+    store.post = {
+      ...store.post,
+      description: "YouTube description",
+      hashtags: "#tag",
+    };
+    store.target = makeTarget({
+      providerPostId: null,
+      youtubeTitle: "Custom title",
+      youtubePrivacy: "unlisted",
+      youtubeCategoryId: "24",
+      youtubeMadeForKids: false,
+    });
+    mockPublishForAccount.mockResolvedValue({
+      platformPostId: "yt_new",
+      providerPostId: "sp_pfm_yt",
+    });
+
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    expect(r).toEqual({ ok: true, platformPostId: "yt_new" });
+    const [, options] = mockPublishForAccount.mock.calls[0];
+    expect(options).toMatchObject({
+      caption: "YouTube description",
+      youtube: {
+        title: "Custom title #tag",
+        privacyStatus: "unlisted",
+        categoryId: "24",
+        madeForKids: false,
+      },
+    });
+  });
+
   it("404 when the post is unknown", async () => {
     store.post = null;
     const r = await retryPublishTarget({ postId: "missing", targetId: "pt_1" });

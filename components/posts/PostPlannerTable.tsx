@@ -2400,7 +2400,7 @@ function Row({
   const platforms = platformsForPost(post as PlannerPost);
   const views = totalViewsForPost(post as PlannerPost);
   const thumb = post.video?.thumbnailUrl ?? null;
-  const isPublished = status === "PUBLISHED" || status === "PARTIALLY_PUBLISHED";
+  const isPublished = status === "PUBLISHED";
   // "Drive fills your plan" row states. Placeholders are synthetic (not
   // ScheduledPost rows) so they never show the chip/marker.
   const awaitingVideo = !isPlaceholder && isAwaitingVideo(post);

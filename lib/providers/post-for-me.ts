@@ -467,7 +467,10 @@ export const postForMeProvider: PostingProvider = {
     }
 
     const body = {
-      caption: platform === "youtube" ? "" : options.caption,
+      caption:
+        platform === "youtube" && options.caption.trim().length === 0
+          ? " "
+          : options.caption,
       social_accounts: [providerAccountId],
       media: [{ url: options.videoUrl }],
       external_id: buildExternalId(account, options),
