@@ -18,6 +18,7 @@ import { shouldLeavePublishing } from "@/lib/posts/publish-error";
 import {
   buildYouTubePublishTitle,
 } from "@/lib/posts/final-caption";
+import { formatPfmHttpError } from "@/lib/providers/pfm-errors";
 
 type LogFn = (
   level: "INFO" | "WARN" | "ERROR",
@@ -158,9 +159,17 @@ export async function publishBatchForPost(
     const hasYouTube = claimedTargets.some(
       (t) => t.account.platform === "YOUTUBE",
     );
+    // PFM rejects mixed-platform batch creates with an empty top-level caption
+    // (400). YouTube description rides on `caption`; IG/TikTok use
+    // platform_configurations. Keep hashtags out of the YouTube description by
+    // sending postDescription at the top level while platformCaption carries
+    // the full IG/TikTok caption.
+    const batchCaption = hasYouTube
+      ? postDescription.trim() || " "
+      : finalCaption;
     const batchResult = await publishBatchPostForMe({
       targets: claimedTargets.map((t) => t.batchTarget),
-      caption: hasYouTube ? "" : finalCaption,
+      caption: batchCaption,
       platformCaption: finalCaption,
       videoUrl,
       externalId: `post-batch-${post.id}`,
@@ -215,7 +224,7 @@ export async function publishBatchForPost(
       return { publishedCount };
     }
 
-    const message = err instanceof Error ? err.message : "Unknown error";
+    const message = formatPfmHttpError(err);
     await prisma.postTarget.updateMany({
       where: { id: { in: claimedIds }, status: "PUBLISHING" },
       data: { status: "FAILED" },

@@ -243,7 +243,7 @@ describe("publishBatchForPost", () => {
     expect(mocks.publishBatchPostForMe).toHaveBeenCalledTimes(1);
     const call = mocks.publishBatchPostForMe.mock.calls[0][0];
     expect(call.externalId).toBe("post-batch-post_1");
-    expect(call.caption).toBe("");
+    expect(call.caption).toBe("Caption");
     expect(call.platformCaption).toBe("Caption\n\n#tags");
     expect(call.videoUrl).toBe("https://cdn.example.com/video.mp4");
     expect(call.targets).toEqual([
