@@ -4,7 +4,7 @@ import { useState } from "react";
 import { signIn, signOut } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { AuthShell } from "@/components/auth/AuthShell";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Mail, Lock, AlertCircle, ShieldCheck } from "lucide-react";
@@ -110,90 +110,83 @@ export default function BrandLoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
-      <div className="w-full max-w-sm relative z-10">
-        <div className="text-center mb-8">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo-black.webp" alt="RippleUGC" className="h-8 mx-auto mb-6 dark:hidden" />
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo-white.webp" alt="RippleUGC" className="h-8 mx-auto mb-6 hidden dark:block" />
-        </div>
-        <GlassCard className="p-8">
-          {twoFactor ? (
-            <>
-              <div className="text-center mb-8">
-                <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-blue-500/10 border border-blue-500/20 mb-4">
-                  <ShieldCheck size={28} className="text-blue-400" />
-                </div>
-                <h1 className="text-2xl font-bold text-themed tracking-tight">
-                  Enter your code
-                </h1>
-                <p className="text-themed-muted mt-2 text-sm">
-                  We emailed a 6-digit code{emailHint ? ` to ${emailHint}` : ""}.
-                  It expires in 10 minutes.
-                </p>
-                {codeDelayed && (
-                  <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">
-                    We&apos;re having trouble sending email right now, so your
-                    code may take a minute or two to arrive.
-                  </p>
-                )}
-              </div>
+    <AuthShell>
+      {twoFactor ? (
+        <>
+          <div className="text-center mb-4">
+            <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-blue-500/10 border border-blue-500/20 mb-3">
+              <ShieldCheck size={20} className="text-blue-400" />
+            </div>
+            <h1 className="text-xl font-bold text-themed tracking-tight">
+              Enter your code
+            </h1>
+            <p className="text-themed-muted mt-1 text-sm">
+              We emailed a 6-digit code{emailHint ? ` to ${emailHint}` : ""}.
+              It expires in 10 minutes.
+            </p>
+            {codeDelayed && (
+              <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">
+                We&apos;re having trouble sending email right now, so your
+                code may take a minute or two to arrive.
+              </p>
+            )}
+          </div>
 
-              <form onSubmit={handleVerifyCode} className="space-y-5">
-                {error && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className="p-3 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-2 text-red-400 text-sm"
-                  >
-                    <AlertCircle size={16} />
-                    <p>{error}</p>
-                  </motion.div>
-                )}
-
-                <Input
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={6}
-                  placeholder="6-digit code"
-                  aria-label="6-digit code"
-                  icon={ShieldCheck}
-                  value={code}
-                  onChange={(e) =>
-                    setCode(e.target.value.replace(/\D/g, "").slice(0, 6))
-                  }
-                  required
-                />
-
-                <Button
-                  type="submit"
-                  variant="primary"
-                  className="w-full"
-                  isLoading={isLoading}
-                  disabled={code.length !== 6}
-                >
-                  Verify and sign in
-                </Button>
-              </form>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setTwoFactor(false);
-                  setCode("");
-                  setError("");
-                }}
-                className="mt-4 w-full text-center text-xs text-themed-dim hover:text-themed-muted transition-colors"
+          <form onSubmit={handleVerifyCode} className="space-y-3">
+            {error && (
+              <motion.div
+                initial={{ opacity: 0, y: -10 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="p-2.5 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-2 text-red-400 text-sm"
               >
-                Use a different account
-              </button>
-            </>
-          ) : (
-            <>
-          <div className="text-center mb-6">
-            <h1 className="text-2xl font-bold text-themed tracking-tight">
+                <AlertCircle size={16} />
+                <p>{error}</p>
+              </motion.div>
+            )}
+
+            <Input
+              className="h-10 pl-10"
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              placeholder="6-digit code"
+              aria-label="6-digit code"
+              icon={ShieldCheck}
+              value={code}
+              onChange={(e) =>
+                setCode(e.target.value.replace(/\D/g, "").slice(0, 6))
+              }
+              required
+            />
+
+            <Button
+              type="submit"
+              variant="primary"
+              className="w-full h-10 text-sm"
+              isLoading={isLoading}
+              disabled={code.length !== 6}
+            >
+              Verify and sign in
+            </Button>
+          </form>
+
+          <button
+            type="button"
+            onClick={() => {
+              setTwoFactor(false);
+              setCode("");
+              setError("");
+            }}
+            className="mt-3 w-full text-center text-xs text-themed-dim hover:text-themed-muted transition-colors"
+          >
+            Use a different account
+          </button>
+        </>
+      ) : (
+        <>
+          <div className="text-center mb-4">
+            <h1 className="text-xl font-bold text-themed tracking-tight">
               Welcome back
             </h1>
             <p className="text-themed-muted mt-1 text-sm">
@@ -201,30 +194,34 @@ export default function BrandLoginPage() {
             </p>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-5">
+          <form onSubmit={handleSubmit} className="space-y-3">
             {error && (
               <motion.div
                 initial={{ opacity: 0, y: -10 }}
                 animate={{ opacity: 1, y: 0 }}
-                className="p-3 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-2 text-red-400 text-sm"
+                className="p-2.5 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-2 text-red-400 text-sm"
               >
                 <AlertCircle size={16} />
                 <p>{error}</p>
               </motion.div>
             )}
 
-            <div className="space-y-4">
+            <div className="space-y-2.5">
               <Input
+                className="h-10 pl-10"
                 type="email"
                 placeholder="Email address"
+                aria-label="Email address"
                 icon={Mail}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 required
               />
               <Input
+                className="h-10 pl-10"
                 type="password"
                 placeholder="Password"
+                aria-label="Password"
                 icon={Lock}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -244,14 +241,14 @@ export default function BrandLoginPage() {
             <Button
               type="submit"
               variant="primary"
-              className="w-full"
+              className="w-full h-10 text-sm"
               isLoading={isLoading}
             >
               Sign In
             </Button>
           </form>
 
-          <div className="mt-6 text-center text-sm text-themed-muted">
+          <div className="mt-4 text-center text-sm text-themed-muted">
             Don&apos;t have an account?{" "}
             <Link
               href="/register/brand"
@@ -261,15 +258,13 @@ export default function BrandLoginPage() {
             </Link>
           </div>
 
-          <div className="mt-3 text-center text-xs text-themed-dim">
+          <div className="mt-2 text-center text-xs text-themed-dim">
             <Link href="/login" className="hover:text-themed-muted transition-colors">
               Looking for Creator login?
             </Link>
           </div>
-            </>
-          )}
-        </GlassCard>
-      </div>
-    </div>
+        </>
+      )}
+    </AuthShell>
   );
 }

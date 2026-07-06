@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { AuthShell } from "@/components/auth/AuthShell";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import {
@@ -13,7 +13,7 @@ import {
   MessageSquare,
   CheckCircle2,
 } from "lucide-react";
-import { motion } from "framer-motion";
+import { motion, AnimatePresence } from "framer-motion";
 
 export default function BrandRegisterPage() {
   const [name, setName] = useState("");
@@ -49,135 +49,143 @@ export default function BrandRegisterPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 bg-gray-50 dark:bg-[var(--background)]">
-      <div className="w-full max-w-md relative z-10">
-        <div className="text-center mb-8">
-          <h1 className="text-4xl font-extrabold text-themed tracking-tight">
-            {status === "sent" ? "Message Sent!" : "Talk to Sales"}
-          </h1>
-        </div>
-
+    <AuthShell>
+      <AnimatePresence mode="wait">
         {status === "sent" ? (
           <motion.div
+            key="sent"
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.95 }}
+            transition={{ duration: 0.25 }}
           >
-            <GlassCard glowColor="secondary" className="p-8">
-              <div className="text-center">
-                <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 mb-6">
-                  <CheckCircle2 size={32} className="text-emerald-400" />
-                </div>
-                <p className="text-themed-muted text-sm mb-6">
-                  Thanks for reaching out! We&apos;ll get back to you shortly to set up your brand account.
-                </p>
-                <div className="flex flex-col gap-3">
-                  <Link href="/">
-                    <Button variant="primary" className="w-full">
-                      Back to Home
-                    </Button>
-                  </Link>
-                  <Link href="/login/brand" className="text-sm text-blue-400 hover:text-blue-300 transition-colors">
-                    Already have an account? Sign in
-                  </Link>
-                </div>
+            <div className="text-center mb-4">
+              <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 mb-3">
+                <CheckCircle2 size={20} className="text-emerald-400" />
               </div>
-            </GlassCard>
+              <h1 className="text-xl font-bold text-themed tracking-tight">
+                Message Sent!
+              </h1>
+              <p className="text-themed-muted mt-1 text-sm">
+                Thanks for reaching out! We&apos;ll get back to you shortly to set up your brand account.
+              </p>
+            </div>
+
+            <div className="space-y-3">
+              <Link href="/">
+                <Button variant="primary" className="w-full h-10 text-sm">
+                  Back to Home
+                </Button>
+              </Link>
+              <div className="text-center text-sm text-themed-muted">
+                <Link href="/login/brand" className="text-blue-400 hover:text-blue-300 font-medium transition-colors">
+                  Already have an account? Sign in
+                </Link>
+              </div>
+            </div>
           </motion.div>
         ) : (
           <motion.div
+            key="form"
             initial={{ opacity: 0, x: -20 }}
             animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: -20 }}
+            transition={{ duration: 0.25 }}
           >
-            <GlassCard glowColor="secondary" className="p-8">
-              <div className="text-center mb-8">
-                <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-blue-500/10 border border-blue-500/20 mb-4">
-                  <Building2 size={28} className="text-blue-400" />
-                </div>
-                <p className="text-themed-muted text-sm">
-                  Brand accounts are set up by our team. Tell us about your needs and we&apos;ll get you started.
-                </p>
+            <div className="text-center mb-4">
+              <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-blue-500/10 border border-blue-500/20 mb-3">
+                <Building2 size={20} className="text-blue-400" />
               </div>
+              <h1 className="text-xl font-bold text-themed tracking-tight">
+                Talk to Sales
+              </h1>
+              <p className="text-themed-muted mt-1 text-sm">
+                Brand accounts are set up by our team. Tell us about your needs and we&apos;ll get you started.
+              </p>
+            </div>
 
-              <form onSubmit={handleSubmit} className="space-y-5">
-                {error && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className="p-3 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-2 text-red-400 text-sm"
-                  >
-                    <AlertCircle size={16} />
-                    <p>{error}</p>
-                  </motion.div>
-                )}
+            <form onSubmit={handleSubmit} className="space-y-3">
+              {error && (
+                <motion.div
+                  initial={{ opacity: 0, y: -10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  className="p-2.5 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-2 text-red-400 text-sm"
+                >
+                  <AlertCircle size={16} />
+                  <p>{error}</p>
+                </motion.div>
+              )}
 
-                <div className="space-y-4">
-                  <Input
-                    type="text"
-                    placeholder="Your Name"
-                    icon={User}
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    required
-                  />
-                  <Input
-                    type="email"
-                    placeholder="Work Email"
-                    icon={Mail}
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    required
-                  />
-                  <Input
-                    type="text"
-                    placeholder="Company Name"
-                    icon={Building2}
-                    value={company}
-                    onChange={(e) => setCompany(e.target.value)}
-                  />
-                  <div>
-                    <div className="relative">
-                      <MessageSquare className="absolute left-3 top-3 h-4 w-4 text-themed-dim" />
-                      <textarea
-                        placeholder="Tell us about your needs..."
-                        value={message}
-                        onChange={(e) => setMessage(e.target.value)}
-                        required
-                        rows={3}
-                        className="w-full pl-10 pr-4 py-3 rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-themed placeholder:text-themed-dim focus:outline-none focus:border-white/30 focus:ring-1 focus:ring-white/30 text-sm resize-none"
-                      />
-                    </div>
+              <div className="space-y-2.5">
+                <Input
+                  className="h-10 pl-10"
+                  type="text"
+                  placeholder="Your Name"
+                  icon={User}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  required
+                />
+                <Input
+                  className="h-10 pl-10"
+                  type="email"
+                  placeholder="Work Email"
+                  icon={Mail}
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  required
+                />
+                <Input
+                  className="h-10 pl-10"
+                  type="text"
+                  placeholder="Company Name"
+                  icon={Building2}
+                  value={company}
+                  onChange={(e) => setCompany(e.target.value)}
+                />
+                <div>
+                  <div className="relative">
+                    <MessageSquare className="absolute left-3 top-3 h-4 w-4 text-themed-dim" />
+                    <textarea
+                      placeholder="Tell us about your needs..."
+                      value={message}
+                      onChange={(e) => setMessage(e.target.value)}
+                      required
+                      rows={3}
+                      className="w-full pl-10 pr-4 py-2.5 rounded-lg bg-black/5 dark:bg-white/5 border border-themed text-themed placeholder:text-themed-dim focus:outline-none focus:border-white/30 focus:ring-1 focus:ring-white/30 text-sm resize-none"
+                    />
                   </div>
                 </div>
-
-                <Button
-                  type="submit"
-                  variant="primary"
-                  className="w-full mt-6"
-                  isLoading={status === "sending"}
-                >
-                  Send Message
-                </Button>
-              </form>
-
-              <div className="mt-6 text-center text-sm text-themed-muted">
-                Already have an account?{" "}
-                <Link
-                  href="/login/brand"
-                  className="text-blue-400 hover:text-blue-300 font-medium transition-colors"
-                >
-                  Sign in
-                </Link>
               </div>
 
-              <div className="mt-3 text-center text-xs text-themed-dim">
-                <Link href="/register" className="hover:text-themed-muted transition-colors">
-                  Looking to sign up as a Creator?
-                </Link>
-              </div>
-            </GlassCard>
+              <Button
+                type="submit"
+                variant="primary"
+                className="w-full h-10 text-sm"
+                isLoading={status === "sending"}
+              >
+                Send Message
+              </Button>
+            </form>
+
+            <div className="mt-4 text-center text-sm text-themed-muted">
+              Already have an account?{" "}
+              <Link
+                href="/login/brand"
+                className="text-blue-400 hover:text-blue-300 font-medium transition-colors"
+              >
+                Sign in
+              </Link>
+            </div>
+
+            <div className="mt-2 text-center text-xs text-themed-dim">
+              <Link href="/register" className="hover:text-themed-muted transition-colors">
+                Looking to sign up as a Creator?
+              </Link>
+            </div>
           </motion.div>
         )}
-      </div>
-    </div>
+      </AnimatePresence>
+    </AuthShell>
   );
 }
