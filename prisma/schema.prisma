@@ -3860,10 +3860,12 @@ enum ReferralAttributionStatus {
 
 /// One referral code per creator — used in `?ref=<code>` links.
 model CreatorReferralCode {
-  id        String   @id @default(cuid())
-  userId    String   @unique
-  code      String   @unique
-  createdAt DateTime @default(now())
+  id                    String   @id @default(cuid())
+  userId                String   @unique
+  code                  String   @unique
+  /// Per-referrer Stripe Promotion Code (promo_xxx) — auto-created from program coupon.
+  stripePromotionCodeId String?
+  createdAt             DateTime @default(now())
 
   user         User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
   attributions ReferralAttribution[]

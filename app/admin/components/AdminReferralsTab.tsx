@@ -650,7 +650,7 @@ export default function AdminReferralsTab() {
               iconBg="bg-[var(--surface-secondary)]"
               iconColor="text-themed-muted"
               title="Stripe discount"
-              hint="Coupon / promotion code for referred creators"
+              hint="Base coupon — each referrer gets a unique Stripe promotion code auto-created at checkout"
               className="lg:col-span-2"
             >
               <SettingTextField
@@ -662,12 +662,12 @@ export default function AdminReferralsTab() {
                 placeholder="coupon_xxx"
               />
               <SettingTextField
-                label="Stripe Promotion Code ID"
+                label="Legacy program Promotion Code ID"
                 value={form.stripePromotionCodeId ?? ""}
                 onChange={(v) =>
                   setForm({ ...form, stripePromotionCodeId: v || null })
                 }
-                placeholder="promo_xxx (optional)"
+                placeholder="promo_xxx (fallback only)"
               />
             </SettingsGroup>
           </div>
