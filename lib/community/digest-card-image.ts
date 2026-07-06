@@ -1,9 +1,16 @@
 /**
- * Renders a PNG summary card for the daily Discord digest. Pure SVG → sharp;
+ * Renders a PNG summary card for the daily Discord digest. Pure SVG → resvg;
  * uploaded as a Discord attachment so the embed isn't text-only.
+ *
+ * Sharp/librsvg on slim Docker images has no system fonts, which renders text
+ * as empty boxes — bundle Inter via @fontsource and load it explicitly.
  */
-import sharp from "sharp";
+import { Resvg } from "@resvg/resvg-js";
 import type { CreatorDigestData } from "./discord-digest";
+import {
+  DIGEST_CARD_FONT_FAMILY,
+  DIGEST_CARD_FONT_FILES,
+} from "./digest-card-fonts";
 
 function formatCompact(n: number): string {
   const v = Math.max(0, Math.round(n));
@@ -12,9 +19,9 @@ function formatCompact(n: number): string {
   return `${(v / 1_000_000).toFixed(1)}M`.replace(".0M", "M");
 }
 
-
 const WIDTH = 640;
 const HEIGHT = 360;
+const FONT = `${DIGEST_CARD_FONT_FAMILY},sans-serif`;
 
 function esc(text: string): string {
   return text
@@ -27,8 +34,8 @@ function esc(text: string): string {
 function statBlock(x: number, y: number, label: string, value: string, accent: string): string {
   return `
     <rect x="${x}" y="${y}" width="140" height="72" rx="12" fill="#1e293b" stroke="${accent}" stroke-width="2"/>
-    <text x="${x + 16}" y="${y + 28}" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="13">${esc(label)}</text>
-    <text x="${x + 16}" y="${y + 58}" fill="#f8fafc" font-family="system-ui,sans-serif" font-size="22" font-weight="700">${esc(value)}</text>
+    <text x="${x + 16}" y="${y + 28}" fill="#94a3b8" font-family="${FONT}" font-size="13">${esc(label)}</text>
+    <text x="${x + 16}" y="${y + 58}" fill="#f8fafc" font-family="${FONT}" font-size="22" font-weight="700">${esc(value)}</text>
   `;
 }
 
@@ -51,8 +58,8 @@ export function buildDigestCardSvg(d: CreatorDigestData, orgName: string): strin
         .join(", ");
       return `
         <circle cx="32" cy="${y - 5}" r="6" fill="${g.accentColor}"/>
-        <text x="48" y="${y}" fill="#e2e8f0" font-family="system-ui,sans-serif" font-size="14" font-weight="600">${esc(g.brandLabel)}</text>
-        <text x="48" y="${y + 16}" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="12">${esc(campaigns.slice(0, 80))}${campaigns.length > 80 ? "…" : ""}</text>
+        <text x="48" y="${y}" fill="#e2e8f0" font-family="${FONT}" font-size="14" font-weight="700">${esc(g.brandLabel)}</text>
+        <text x="48" y="${y + 16}" fill="#94a3b8" font-family="${FONT}" font-size="12">${esc(campaigns.slice(0, 80))}${campaigns.length > 80 ? "…" : ""}</text>
       `;
     })
     .join("");
@@ -65,14 +72,14 @@ export function buildDigestCardSvg(d: CreatorDigestData, orgName: string): strin
     </linearGradient>
   </defs>
   <rect width="${WIDTH}" height="${HEIGHT}" fill="url(#bg)" rx="16"/>
-  <text x="32" y="44" fill="#f8fafc" font-family="system-ui,sans-serif" font-size="24" font-weight="700">Daily rundown</text>
-  <text x="32" y="68" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="14">${esc(orgName)} · RippleUGC</text>
+  <text x="32" y="44" fill="#f8fafc" font-family="${FONT}" font-size="24" font-weight="700">Daily rundown</text>
+  <text x="32" y="68" fill="#94a3b8" font-family="${FONT}" font-size="14">${esc(orgName)} · RippleUGC</text>
   ${statBlock(32, 88, "Views", views, "#6366f1")}
   ${statBlock(184, 88, "Videos today", String(videosDue), "#10b981")}
   ${statBlock(336, 88, "Wins", String(wins), "#f59e0b")}
   ${statBlock(488, 88, "Roadmap", String(roadmapDue), "#ec4899")}
-  <text x="32" y="188" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="13" font-weight="600" letter-spacing="1">TODAY BY BRAND</text>
-  ${brandLines || `<text x="32" y="220" fill="#64748b" font-family="system-ui,sans-serif" font-size="13">All caught up on videos today</text>`}
+  <text x="32" y="188" fill="#cbd5e1" font-family="${FONT}" font-size="13" font-weight="700" letter-spacing="1">TODAY BY BRAND</text>
+  ${brandLines || `<text x="32" y="220" fill="#64748b" font-family="${FONT}" font-size="13">All caught up on videos today</text>`}
 </svg>`;
 }
 
@@ -82,6 +89,13 @@ export async function renderDigestCardImage(
   orgName: string,
 ): Promise<Uint8Array> {
   const svg = buildDigestCardSvg(d, orgName);
-  const buf = await sharp(Buffer.from(svg)).png().toBuffer();
-  return new Uint8Array(buf);
+  const resvg = new Resvg(svg, {
+    fitTo: { mode: "width", value: WIDTH },
+    font: {
+      fontFiles: [...DIGEST_CARD_FONT_FILES],
+      loadSystemFonts: false,
+      defaultFontFamily: DIGEST_CARD_FONT_FAMILY,
+    },
+  });
+  return new Uint8Array(resvg.render().asPng());
 }
