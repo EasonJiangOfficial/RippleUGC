@@ -54,7 +54,7 @@ import {
 } from "lucide-react";
 import { useInView } from "framer-motion";
 import { Toggle } from "@/components/ui/Toggle";
-import { PRICING, EARNINGS_ASSUMPTIONS, computePlanEarnings, UGC_VIDEO_RATE, vidsForPrice, PLAN_LANDING_INCLUDED, PLAN_LANDING_NOT_INCLUDED_FREE, PLAN_CARD_TAGLINES } from "@/lib/pricing-display";
+import { PRICING, EARNINGS_ASSUMPTIONS, computePlanEarnings, UGC_VIDEO_RATE, vidsForPrice, PLAN_LANDING_INCLUDED, PLAN_LANDING_NOT_INCLUDED_FREE, PLAN_CARD_TAGLINES, MAX_ULTRA_WAITLIST_PRIORITY } from "@/lib/pricing-display";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
 
 /* ─── Animation helpers ─────────────────────────────────────────── */
@@ -2725,6 +2725,10 @@ export default function LandingPage() {
               </ul>
             </div>
 
+            <p className="mt-6 rounded-lg border border-indigo-100 bg-indigo-50/80 px-3 py-2 text-xs leading-snug text-indigo-700">
+              {MAX_ULTRA_WAITLIST_PRIORITY}
+            </p>
+
             <div className="mt-auto pt-6">
               <Link
                 href="/register"
@@ -2763,6 +2767,9 @@ export default function LandingPage() {
               </p>
               <p className="text-lg font-extrabold text-gray-900 mt-3">By application</p>
               <p className="text-xs text-gray-400 mt-0.5">Managed service · limited spots</p>
+              <p className="mt-2 text-xs leading-snug text-indigo-700">
+                {MAX_ULTRA_WAITLIST_PRIORITY}
+              </p>
             </div>
             <ul className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2.5 text-sm text-gray-700">
               {[
