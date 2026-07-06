@@ -24,17 +24,18 @@ import { prisma } from "@/lib/prisma";
 import { appUrl } from "@/lib/email/app-url";
 
 /** The only roles a shareable link may grant. Never taken from the invitee. */
-export type TeamInviteRole = "EDITOR" | "VA" | "MANAGER";
+export type TeamInviteRole = "EDITOR" | "HEAD_EDITOR" | "VA" | "MANAGER";
 
 export const TEAM_INVITE_ROLES: readonly TeamInviteRole[] = [
   "EDITOR",
+  "HEAD_EDITOR",
   "VA",
   "MANAGER",
 ];
 
 export function isTeamInviteRole(value: unknown): value is TeamInviteRole {
   return (
-    value === "EDITOR" || value === "VA" || value === "MANAGER"
+    value === "EDITOR" || value === "HEAD_EDITOR" || value === "VA" || value === "MANAGER"
   );
 }
 

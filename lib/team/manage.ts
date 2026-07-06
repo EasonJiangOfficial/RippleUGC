@@ -89,7 +89,7 @@ export async function listTeam(orgId: string): Promise<TeamListEntry[]> {
 
 /** Default creator-alert digest opt-in for a newly invited staff role. */
 export function defaultEmailOnCreatorAlertsForRole(role: string): boolean {
-  return role !== "EDITOR";
+  return role !== "EDITOR" && role !== "HEAD_EDITOR";
 }
 
 /** The acting user's true BrandTeamMember.role (org account → OWNER). */
@@ -137,7 +137,7 @@ export type ChangeRoleResult =
 export async function changeTeamRole(
   orgId: string,
   memberId: string,
-  role: "OWNER" | "MANAGER" | "EDITOR" | "VA",
+  role: "OWNER" | "MANAGER" | "EDITOR" | "HEAD_EDITOR" | "VA",
 ): Promise<ChangeRoleResult> {
   const member = await prisma.brandTeamMember.findUnique({
     where: { id: memberId },
@@ -164,7 +164,7 @@ export async function changeTeamRole(
     where: { id: memberId },
     data: {
       role,
-      ...(role === "EDITOR" ? { emailOnCreatorAlerts: false } : {}),
+      ...(role === "EDITOR" || role === "HEAD_EDITOR" ? { emailOnCreatorAlerts: false } : {}),
     },
     include: {
       user: { select: { name: true, email: true, image: true } },

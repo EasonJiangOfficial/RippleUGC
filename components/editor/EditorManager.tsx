@@ -43,18 +43,20 @@ interface EditorData {
   assignments: Assignment[];
 }
 
-const ASSIGN_ENDPOINT = "/api/brand/team/editor-assignments";
-
 export function EditorManager({
   inviteEndpoint,
+  assignEndpoint = "/api/brand/team/editor-assignments",
   // When true (e.g. folded onto the unified team page, which already renders
   // its own invite card), hide ONLY this component's internal invite form —
   // the editor roster + student assignment UI stays intact. Defaults to false
   // so standalone callers are unchanged.
   hideInvite = false,
+  hidePreferences = false,
 }: {
-  inviteEndpoint: string;
+  inviteEndpoint?: string;
+  assignEndpoint?: string;
   hideInvite?: boolean;
+  hidePreferences?: boolean;
 }) {
   const [data, setData] = useState<EditorData | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -64,14 +66,14 @@ export function EditorManager({
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch(ASSIGN_ENDPOINT);
+      const res = await fetch(assignEndpoint);
       if (!res.ok) throw new Error(`Failed to load (${res.status})`);
       setData(await res.json());
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong");
     }
-  }, []);
+  }, [assignEndpoint]);
 
   useEffect(() => {
     void load();
@@ -79,7 +81,7 @@ export function EditorManager({
 
   const inviteEditor = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inviteEmail.trim()) return;
+    if (!inviteEmail.trim() || !inviteEndpoint) return;
     setBusy(true);
     setError(null);
     try {
@@ -109,7 +111,7 @@ export function EditorManager({
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(ASSIGN_ENDPOINT, {
+      const res = await fetch(assignEndpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ editorUserId, creatorUserId }),
@@ -128,7 +130,7 @@ export function EditorManager({
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(ASSIGN_ENDPOINT, {
+      const res = await fetch(assignEndpoint, {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ editorUserId, creatorUserId }),
@@ -209,7 +211,7 @@ export function EditorManager({
         </GlassCard>
       )}
 
-      {studentsWithPreference.length > 0 ? (
+      {!hidePreferences && studentsWithPreference.length > 0 ? (
         <GlassCard className="space-y-3">
           <h2 className="text-sm font-semibold text-themed">
             Student editor preferences

@@ -50,7 +50,7 @@ const inviteSchema = z.object({
   // app/api/auth/register/route.ts and the suppression/login lookups.
   email: z.string().trim().toLowerCase().email(),
   name: z.string().trim().min(1).max(100).optional(),
-  role: z.enum(["MANAGER", "VA", "EDITOR"]).optional().default("MANAGER"),
+  role: z.enum(["MANAGER", "VA", "EDITOR", "HEAD_EDITOR"]).optional().default("MANAGER"),
 });
 
 /** Map a provisioning result to the route's HTTP response. */

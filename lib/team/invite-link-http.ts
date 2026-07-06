@@ -66,7 +66,7 @@ export async function requireTeamInviteManager(
 
 /** POST body — create/rotate a link. `role` is the only required field. */
 const createSchema = z.object({
-  role: z.enum(["EDITOR", "VA", "MANAGER"]),
+  role: z.enum(["EDITOR", "HEAD_EDITOR", "VA", "MANAGER"]),
   /** ISO datetime; omitted/null = never expires. */
   expiresAt: z.string().datetime().nullish(),
   /** >=1; omitted/null = unlimited uses. */

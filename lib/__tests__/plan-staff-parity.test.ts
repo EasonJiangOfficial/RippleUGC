@@ -37,7 +37,7 @@ const PLAN_GATE_PATTERNS = [
 describe("Staff org parity — editor/VA auth is not plan-gated", () => {
   it("requireEditor resolves BrandTeamMember EDITOR role only", () => {
     const src = readRepo("lib/editor/auth.ts");
-    expect(src).toContain('role: EDITOR_TEAM_ROLE');
+    expect(src).toContain("EDITOR_STAFF_ROLES");
     expect(src).not.toMatch(/ULTRA/);
     for (const pattern of PLAN_GATE_PATTERNS) {
       expect(src).not.toMatch(pattern);

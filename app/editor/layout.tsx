@@ -3,14 +3,18 @@
 import { useEffect, useMemo } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
-import { LayoutDashboard, LayoutGrid } from "lucide-react";
+import { LayoutDashboard, LayoutGrid, UserCog } from "lucide-react";
 import { Spinner } from "@/components/ui/Spinner";
 import { useAdminImpersonationStatus } from "@/lib/admin/use-admin-impersonation";
 import {
   WorkspaceShell,
   type WorkspaceAssigneeNavConfig,
 } from "@/components/layout/WorkspaceShell";
-import { sessionIsEditor, type EditorSessionUser } from "@/lib/editor/session";
+import {
+  sessionIsEditor,
+  sessionIsHeadEditor,
+  type EditorSessionUser,
+} from "@/lib/editor/session";
 
 const EDITOR_HOME = "/editor/dashboard";
 
@@ -23,8 +27,18 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
   const { data: session, status } = useSession();
   const router = useRouter();
   const { impersonating: adminActingAs, loading: adminActAsLoading } = useAdminImpersonationStatus();
-  const isEditor = sessionIsEditor(session?.user as EditorSessionUser | undefined);
-  const navItems = useMemo(() => [...EDITOR_NAV], []);
+  const user = session?.user as EditorSessionUser | undefined;
+  const isEditor = sessionIsEditor(user);
+  const isHeadEditor = sessionIsHeadEditor(user);
+  const navItems = useMemo(
+    () => [
+      ...EDITOR_NAV,
+      ...(isHeadEditor
+        ? [{ name: "Assignments" as const, href: "/editor/assignments" as const, icon: UserCog }]
+        : []),
+    ],
+    [isHeadEditor],
+  );
   const assigneeNav = useMemo<WorkspaceAssigneeNavConfig>(
     () => ({
       sectionLabel: "Your students",
@@ -47,7 +61,7 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
 
   return (
     <WorkspaceShell
-      roleLabel="Editor"
+      roleLabel={isHeadEditor ? "Head editor" : "Editor"}
       homeHref={EDITOR_HOME}
       navItems={navItems}
       assigneeNav={assigneeNav}
