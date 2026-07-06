@@ -43,6 +43,7 @@ export const ALERT_SOURCES = {
   CRON_INSPIRATION_REFRESH: "cron/inspiration-refresh",
   CRON_BRAND_INSPIRATION_RECONCILER: "cron/brand-inspiration-reconciler",
   CRON_ALERT_CLEANUP: "cron/alert-cleanup",
+  CRON_REFERRAL_WITHDRAWAL_RECONCILE: "cron/referral-withdrawal-reconcile",
   CRON_STRIPE_RECONCILIATION: "cron/stripe-reconciliation",
   CRON_HEALTH_ALERT_DIGEST: "cron/health-alert-digest",
   CRON_CAPACITY_CHECK: "cron/capacity-check",

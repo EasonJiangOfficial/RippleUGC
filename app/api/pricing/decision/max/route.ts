@@ -11,6 +11,7 @@ import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
 import { PLANS, stripe } from "@/lib/stripe";
 import { getOrCreateStripeCustomer } from "@/lib/stripe-customer";
+import { applyReferralDiscountToCheckoutSessionParams } from "@/lib/referral/checkout-discount";
 
 const schema = z.object({
   interval: z.enum(["monthly", "yearly"]),
@@ -59,18 +60,22 @@ export async function POST(req: NextRequest) {
   try {
     const customerId = await getOrCreateStripeCustomer(user);
 
-    const session = await stripe.checkout.sessions.create({
-      customer: customerId,
-      mode: "subscription",
-      // Discount/coupon field on every interval (owner-issued codes only).
-      allow_promotion_codes: true,
-      line_items: [{ price: priceId, quantity: 1 }],
-      success_url: `${process.env.NEXTAUTH_URL}/pricing/decide?status=success`,
-      cancel_url: `${process.env.NEXTAUTH_URL}/pricing/decide`,
-      subscription_data: {
-        metadata: { userId: user.id },
+    const sessionParams = await applyReferralDiscountToCheckoutSessionParams(
+      user.id,
+      {
+        customer: customerId,
+        mode: "subscription",
+        allow_promotion_codes: true,
+        line_items: [{ price: priceId, quantity: 1 }],
+        success_url: `${process.env.NEXTAUTH_URL}/pricing/decide?status=success`,
+        cancel_url: `${process.env.NEXTAUTH_URL}/pricing/decide`,
+        subscription_data: {
+          metadata: { userId: user.id },
+        },
       },
-    });
+    );
+
+    const session = await stripe.checkout.sessions.create(sessionParams);
 
     return NextResponse.json({ url: session.url });
   } catch (err) {

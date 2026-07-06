@@ -639,6 +639,7 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
                 event.id,
                 subscription.id,
                 invoice.customer as string,
+                invoice,
               );
             }
           }

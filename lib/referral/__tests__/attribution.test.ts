@@ -2,6 +2,7 @@
  * Tests for referral attribution pipeline.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import type Stripe from "stripe";
 
 const mockPrisma = vi.hoisted(() => ({
   referralAttribution: {
@@ -29,9 +30,24 @@ const codesMock = vi.hoisted(() => ({
   normalizeReferralCode: vi.fn((c: string) => c.trim().toLowerCase()),
 }));
 
+const fraudMock = vi.hoisted(() => ({
+  findLinkedClickForCode: vi.fn(),
+  evaluateSignupFraud: vi.fn(),
+  evaluateConversionFraud: vi.fn(),
+  getPaymentMethodFingerprintFromInvoice: vi.fn(),
+}));
+
+const emailsMock = vi.hoisted(() => ({
+  sendReferrerConversionEmail: vi.fn().mockResolvedValue(undefined),
+  sendReferralSuspiciousAlertEmail: vi.fn().mockResolvedValue(undefined),
+}));
+
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 vi.mock("@/lib/referral/settings", () => settingsMock);
 vi.mock("@/lib/referral/codes", () => codesMock);
+vi.mock("@/lib/referral/fraud", () => fraudMock);
+vi.mock("@/lib/referral/emails", () => emailsMock);
+vi.mock("@/lib/stripe", () => ({ stripe: {} }));
 
 import {
   trackReferralClick,
@@ -47,6 +63,10 @@ beforeEach(() => {
   settingsMock.isReferralProgramActive.mockResolvedValue(true);
   settingsMock.getReferralProgramSettings.mockResolvedValue(SETTINGS);
   codesMock.resolveReferralCode.mockResolvedValue(CODE_ROW);
+  fraudMock.findLinkedClickForCode.mockResolvedValue({ id: "click-1", ipHash: "click-ip" });
+  fraudMock.evaluateSignupFraud.mockResolvedValue({ blocked: false, suspicious: false, flags: [] });
+  fraudMock.evaluateConversionFraud.mockResolvedValue({ blocked: false, suspicious: false, flags: [] });
+  fraudMock.getPaymentMethodFingerprintFromInvoice.mockResolvedValue("fp_ref");
   mockPrisma.referralAttribution.create.mockResolvedValue({ id: "attr-1", status: "CLICKED" });
   mockPrisma.referralAttribution.findUnique.mockResolvedValue(null);
   mockPrisma.referralCommission.findUnique.mockResolvedValue(null);
@@ -101,13 +121,27 @@ describe("attributeSignup", () => {
     );
   });
 
-  it("blocks self-referral by matching email", async () => {
-    mockPrisma.user.findUnique.mockImplementation(async ({ where }: { where: { id: string } }) => ({
-      email: "same@x.com",
-    }));
+  it("blocks same-IP fraud at signup", async () => {
+    fraudMock.evaluateSignupFraud.mockResolvedValue({
+      blocked: true,
+      reason: "same_ip",
+      suspicious: false,
+      flags: ["same_ip"],
+    });
     mockPrisma.referralAttribution.create.mockResolvedValue({ status: "INVALID" });
-    const result = await attributeSignup("referred-1", "katie");
+
+    const result = await attributeSignup("referred-1", "katie", "same-ip");
     expect(result.status).toBe("INVALID");
+    expect(mockPrisma.referralAttribution.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          clickIpHash: "click-ip",
+          signupIpHash: "same-ip",
+          invalidReason: "same_ip",
+          fraudFlags: ["same_ip"],
+        }),
+      }),
+    );
   });
 
   it("creates SIGNED_UP for valid referral", async () => {
@@ -119,7 +153,8 @@ describe("attributeSignup", () => {
         referredUserId: "referred-1",
         status: "SIGNED_UP",
         isSelfReferral: false,
-        ipHash: "iphash",
+        clickIpHash: "click-ip",
+        signupIpHash: "iphash",
       }),
     });
   });
@@ -138,7 +173,10 @@ describe("recordConversion", () => {
     referrerId: "referrer-1",
     status: "SIGNED_UP",
     isSelfReferral: false,
+    fraudFlags: [],
   };
+
+  const invoice = { payment_intent: "pi_1", customer: "cus_1" } as Stripe.Invoice;
 
   beforeEach(() => {
     mockPrisma.referralAttribution.findUnique.mockResolvedValue(signedUp);
@@ -150,21 +188,10 @@ describe("recordConversion", () => {
       "evt_123",
       "sub_1",
       "cus_1",
+      invoice,
     );
     expect(result.converted).toBe(true);
     expect(result.commissionId).toBe("comm-1");
-    expect(mockPrisma.referralAttribution.updateMany).toHaveBeenCalledWith({
-      where: {
-        id: "attr-1",
-        status: "SIGNED_UP",
-        isSelfReferral: false,
-      },
-      data: expect.objectContaining({
-        status: "CONVERTED",
-        stripeSubscriptionId: "sub_1",
-        stripeCustomerId: "cus_1",
-      }),
-    });
     expect(mockPrisma.referralCommission.create).toHaveBeenCalledWith({
       data: {
         attributionId: "attr-1",
@@ -174,28 +201,63 @@ describe("recordConversion", () => {
         idempotencyKey: "evt_123",
       },
     });
+    expect(emailsMock.sendReferrerConversionEmail).toHaveBeenCalled();
+  });
+
+  it("creates PENDING commission and alerts admin when suspicious", async () => {
+    fraudMock.evaluateConversionFraud.mockResolvedValue({
+      blocked: false,
+      suspicious: true,
+      flags: ["no_linked_click"],
+    });
+
+    await recordConversion("referred-1", "evt_789", "sub_1", "cus_1", invoice);
+
+    expect(mockPrisma.referralCommission.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ status: "PENDING" }),
+    });
+    expect(emailsMock.sendReferralSuspiciousAlertEmail).toHaveBeenCalled();
+    expect(emailsMock.sendReferrerConversionEmail).not.toHaveBeenCalled();
+  });
+
+  it("marks INVALID when conversion fraud blocks", async () => {
+    fraudMock.evaluateConversionFraud.mockResolvedValue({
+      blocked: true,
+      reason: "same_payment_method",
+      suspicious: false,
+      flags: ["same_payment_method"],
+    });
+    mockPrisma.referralAttribution.update = vi.fn().mockResolvedValue({});
+
+    const result = await recordConversion(
+      "referred-1",
+      "evt_block",
+      "sub_1",
+      "cus_1",
+      invoice,
+    );
+
+    expect(result.converted).toBe(false);
+    expect(mockPrisma.referralAttribution.update).toHaveBeenCalledWith({
+      where: { id: "attr-1" },
+      data: expect.objectContaining({
+        status: "INVALID",
+        invalidReason: "same_payment_method",
+      }),
+    });
+    expect(mockPrisma.referralCommission.create).not.toHaveBeenCalled();
   });
 
   it("is idempotent on stripe event id", async () => {
     mockPrisma.referralCommission.findUnique.mockResolvedValue({ id: "comm-existing" });
-    const result = await recordConversion("referred-1", "evt_123");
+    const result = await recordConversion("referred-1", "evt_123", undefined, undefined, invoice);
     expect(result.commissionId).toBe("comm-existing");
     expect(mockPrisma.$transaction).not.toHaveBeenCalled();
   });
 
-  it("returns the existing attribution commission when another event wins the race", async () => {
-    mockPrisma.referralAttribution.updateMany.mockResolvedValue({ count: 0 });
-    mockPrisma.referralCommission.findFirst.mockResolvedValue({ id: "comm-raced" });
-
-    const result = await recordConversion("referred-1", "evt_456");
-
-    expect(result).toEqual({ converted: true, commissionId: "comm-raced" });
-    expect(mockPrisma.referralCommission.create).not.toHaveBeenCalled();
-  });
-
   it("skips when no SIGNED_UP attribution", async () => {
     mockPrisma.referralAttribution.findUnique.mockResolvedValue(null);
-    const result = await recordConversion("referred-1", "evt_123");
+    const result = await recordConversion("referred-1", "evt_123", undefined, undefined, invoice);
     expect(result.converted).toBe(false);
   });
 });

@@ -12,6 +12,7 @@ import {
   getReferralProgramSettings,
   isReferralProgramActive,
 } from "@/lib/referral/settings";
+import { sendReferralWithdrawalPaidEmail } from "@/lib/referral/emails";
 
 export class ReferralWithdrawalError extends Error {
   constructor(
@@ -52,7 +53,7 @@ function isUniqueConstraintError(err: unknown): boolean {
   );
 }
 
-async function markUnsentWithdrawalFailed(
+export async function markUnsentWithdrawalFailed(
   withdrawalId: string,
   failureReason: string,
 ): Promise<void> {
@@ -345,6 +346,11 @@ export async function handleReferralTransferWebhook(
       }
       return updated.count;
     });
+    if (result === 1) {
+      void sendReferralWithdrawalPaidEmail(userId, amountCents).catch((err) =>
+        console.error("[referral/withdraw] withdrawal paid email failed:", err),
+      );
+    }
     return { count: result };
   }
 
