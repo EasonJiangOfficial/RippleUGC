@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
  * RippleField — light decorative panel for auth pages.
  *
  * Off-white canvas with soft concentric water rings, slow expansion, and
- * barely-there contour lines. CSP-safe: bundled client canvas/SVG only.
+ * visible contour lines. CSP-safe: bundled client canvas/SVG only.
  */
 interface Ripple {
   x: number;
@@ -57,7 +57,7 @@ function hexToRgb(hex: string): string {
 function buildContourPaths(w: number, h: number): string {
   const cx = w * 0.68;
   const cy = h * 0.42;
-  const stroke = "rgba(59, 130, 246, 0.035)";
+  const stroke = "rgba(59, 130, 246, 0.12)";
   let paths = "";
   for (let r = 56; r < Math.max(w, h); r += 52) {
     let d = "M";
@@ -71,7 +71,7 @@ function buildContourPaths(w: number, h: number): string {
       d += `${deg === 0 ? "" : "L"}${x.toFixed(1)} ${y.toFixed(1)} `;
     }
     d += "Z";
-    paths += `<path d="${d}" fill="none" stroke="${stroke}" stroke-width="0.75"/>`;
+    paths += `<path d="${d}" fill="none" stroke="${stroke}" stroke-width="1.4"/>`;
   }
   return paths;
 }
@@ -137,8 +137,8 @@ export function RippleField({ className }: { className?: string }) {
         h * 0.38,
         Math.max(w, h) * 0.55,
       );
-      glow.addColorStop(0, "rgba(59, 130, 246, 0.045)");
-      glow.addColorStop(0.45, "rgba(59, 130, 246, 0.012)");
+      glow.addColorStop(0, "rgba(59, 130, 246, 0.11)");
+      glow.addColorStop(0.45, "rgba(59, 130, 246, 0.04)");
       glow.addColorStop(1, "rgba(59, 130, 246, 0)");
       c.fillStyle = glow;
       c.fillRect(0, 0, w, h);
@@ -153,11 +153,12 @@ export function RippleField({ className }: { className?: string }) {
       if (radius <= 0 || intensity <= 0.008) return;
 
       const layers = [
-        { offset: 0, width: 1.25, alpha: intensity * 0.28 },
-        { offset: -1.5, width: 0.75, alpha: intensity * 0.14 },
-        { offset: 2.5, width: 3.5, alpha: intensity * 0.05 },
+        { offset: 0, width: 3.25, alpha: intensity * 0.72 },
+        { offset: -2.5, width: 1.85, alpha: intensity * 0.4 },
+        { offset: 4, width: 7, alpha: intensity * 0.18 },
       ];
 
+      c.lineCap = "round";
       for (const layer of layers) {
         c.beginPath();
         c.arc(cx, cy, Math.max(0, radius + layer.offset), 0, Math.PI * 2);
@@ -176,8 +177,8 @@ export function RippleField({ className }: { className?: string }) {
         resize();
         drawBackground();
         const minDim = Math.max(1, Math.min(w, h));
-        drawWaterRing(w * 0.58, h * 0.44, minDim * 0.16, 0.35);
-        drawWaterRing(w * 0.42, h * 0.58, minDim * 0.11, 0.22);
+        drawWaterRing(w * 0.58, h * 0.44, minDim * 0.16, 0.78);
+        drawWaterRing(w * 0.42, h * 0.58, minDim * 0.11, 0.58);
       };
       paintStatic();
       window.addEventListener("resize", paintStatic);
@@ -254,9 +255,9 @@ export function RippleField({ className }: { className?: string }) {
         }
         const eased = pulseEase(t);
         const radius = baseRing * (0.9 + eased * p.maxScale * 2.8);
-        const alpha = (1 - t) * 0.22 * eased;
+        const alpha = (1 - t) * 0.65 * eased;
         drawWaterRing(p.x, p.y, radius, alpha);
-        drawWaterRing(p.x, p.y, radius * 0.94, alpha * 0.55);
+        drawWaterRing(p.x, p.y, radius * 0.94, alpha * 0.75);
       }
 
       for (let i = ripples.length - 1; i >= 0; i--) {
@@ -268,9 +269,9 @@ export function RippleField({ className }: { className?: string }) {
         }
         const radius = easeOutQuart(t) * r.maxRadius;
         const fade = Math.pow(1 - t, 1.6);
-        drawWaterRing(r.x, r.y, radius, fade * 0.42);
+        drawWaterRing(r.x, r.y, radius, fade * 0.95);
         if (t < 0.35) {
-          drawWaterRing(r.x, r.y, radius * 0.72, fade * 0.16);
+          drawWaterRing(r.x, r.y, radius * 0.72, fade * 0.45);
         }
       }
 
@@ -331,7 +332,7 @@ export function RippleField({ className }: { className?: string }) {
       <svg
         ref={svgRef}
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 h-full w-full opacity-70"
+        className="pointer-events-none absolute inset-0 h-full w-full opacity-90"
         preserveAspectRatio="none"
       />
       <canvas

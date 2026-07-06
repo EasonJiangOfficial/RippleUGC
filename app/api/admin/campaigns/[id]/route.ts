@@ -32,6 +32,7 @@ import {
   notifyCampaignPayUpdated,
   notifyCampaignRetired,
 } from "@/lib/notification-service";
+import { syncDriveCustomTimesForCampaigns } from "@/lib/drive/custom-times";
 
 // Propagated fields whose change warrants alerting the creator (the pay lane
 // only — silent for name/color/hashtag edits).
@@ -307,6 +308,38 @@ export async function PATCH(req: NextRequest, { params }: Params) {
 
   await prisma.campaign.update({ where: { id: campaign.id }, data: updateData });
 
+  // Standalone open masters: dailyVideos is a content quota (not pay) — propagate
+  // to linked replicas so Drive scheduling reads the updated target on the
+  // creator copy the worker actually uses.
+  if (
+    campaign.isMaster &&
+    !campaign.brandId &&
+    typeof updateData.dailyVideos === "number"
+  ) {
+    const replicaWhere = { masterCampaignId: campaign.id };
+    await prisma.campaign.updateMany({
+      where: replicaWhere,
+      data: { dailyVideos: updateData.dailyVideos },
+    });
+    try {
+      const replicaIds = await prisma.campaign.findMany({
+        where: replicaWhere,
+        select: { id: true },
+      });
+      if (updateData.dailyVideos > 0) {
+        await syncDriveCustomTimesForCampaigns(
+          replicaIds.map((r) => r.id),
+          updateData.dailyVideos,
+        );
+      }
+    } catch (err) {
+      console.error(
+        "[admin/campaigns] standalone master drive customTimes sync failed:",
+        err instanceof Error ? err.message : err,
+      );
+    }
+  }
+
   // Master row → propagate brand-controlled fields to THIS master's creator
   // replicas (subset of the PATCH /api/brand/campaign contract — the brand-only
   // knobs payCycleFrequency/requireApproval/approvalMode aren't editable here).
@@ -379,6 +412,27 @@ export async function PATCH(req: NextRequest, { params }: Params) {
         });
       }
 
+
+      if (
+        typeof propagateData.dailyVideos === "number" &&
+        propagateData.dailyVideos > 0
+      ) {
+        try {
+          const replicaIds = await prisma.campaign.findMany({
+            where: replicaWhere,
+            select: { id: true },
+          });
+          await syncDriveCustomTimesForCampaigns(
+            replicaIds.map((r) => r.id),
+            propagateData.dailyVideos,
+          );
+        } catch (err) {
+          console.error(
+            "[admin/campaigns] drive customTimes sync failed:",
+            err instanceof Error ? err.message : err,
+          );
+        }
+      }
       // Alert the affected creators when their PAY terms changed. Best-effort:
       // a notification hiccup must never fail the admin's edit.
       if (PAY_KEYS.some((k) => k in propagateData)) {

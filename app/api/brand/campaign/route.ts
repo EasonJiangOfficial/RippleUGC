@@ -18,6 +18,7 @@ import {
 } from "@/lib/pay-validation";
 import { sanitizeAnchorDays } from "@/lib/pay-cycle-dates";
 import { notifyCampaignPayUpdated } from "@/lib/notification-service";
+import { syncDriveCustomTimesForCampaigns } from "@/lib/drive/custom-times";
 
 // Propagated fields whose change is worth alerting the creator about: the pay
 // lane only. Name/color/hashtag edits propagate silently.
@@ -407,6 +408,27 @@ export async function PATCH(req: NextRequest) {
       } catch (err) {
         console.error(
           "[brand/campaign] pay-change notify failed:",
+          err instanceof Error ? err.message : err,
+        );
+      }
+    }
+
+    if (
+      typeof propagateData.dailyVideos === "number" &&
+      propagateData.dailyVideos > 0
+    ) {
+      try {
+        const replicaIds = await prisma.campaign.findMany({
+          where: { brandId, NOT: { userId: brandId } },
+          select: { id: true },
+        });
+        await syncDriveCustomTimesForCampaigns(
+          replicaIds.map((r) => r.id),
+          propagateData.dailyVideos,
+        );
+      } catch (err) {
+        console.error(
+          "[brand/campaign] drive customTimes sync failed:",
           err instanceof Error ? err.message : err,
         );
       }

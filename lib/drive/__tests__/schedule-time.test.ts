@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   getNextScheduleTime,
   parseCustomTimes,
+  resolveEffectiveCustomSlots,
   startOfDayInstant,
   zonedWallTimeToUtc,
 } from "@/lib/drive/schedule-time";
@@ -388,5 +389,41 @@ describe("getNextScheduleTime — interval / default modes (unchanged)", () => {
       null, 180, "09:00", last, 5, 0, "America/New_York", now,
     )!;
     expect(t.getUTCHours()).toBe(13);
+  });
+});
+
+describe("resolveEffectiveCustomSlots", () => {
+  it("keeps saved slots when count matches dailyVideos", () => {
+    expect(
+      resolveEffectiveCustomSlots('["10:00","14:00","18:00"]', 3),
+    ).toEqual(["10:00", "14:00", "18:00"]);
+  });
+
+  it("regenerates spread when dailyVideos exceeds saved slot count", () => {
+    expect(resolveEffectiveCustomSlots('["09:00","12:00","18:00"]', 6)).toEqual([
+      "09:00",
+      "11:00",
+      "13:00",
+      "15:00",
+      "17:00",
+      "19:00",
+    ]);
+  });
+
+  it("schedules six uploads in one day when customTimes was stale at three", () => {
+    const now = new Date("2026-06-15T08:00:00.000Z");
+    const times = scheduleBatch({
+      customTimes: '["09:00","12:00","18:00"]',
+      scheduleInterval: null,
+      scheduleStartTime: null,
+      firstLast: now,
+      dailyVideos: 6,
+      now,
+      count: 6,
+      timeZone: "UTC",
+    });
+    expect(times).toHaveLength(6);
+    const dayKeys = new Set(times.map((t) => t.toISOString().slice(0, 10)));
+    expect(dayKeys.size).toBe(1);
   });
 });

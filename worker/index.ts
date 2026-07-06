@@ -3283,6 +3283,9 @@ async function processDriveWatchFolder(
     where: {
       campaignId: folder.campaignId,
       scheduledAt: { gte: todayStart },
+      // Interval-mode daily cap: only posts that still hold a slot today.
+      // Cancelled/published rows must not push new imports to tomorrow.
+      status: { in: ["SCHEDULED", "PENDING_APPROVAL", "PUBLISHING"] },
     },
   });
 

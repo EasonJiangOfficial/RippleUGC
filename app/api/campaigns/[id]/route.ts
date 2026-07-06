@@ -21,6 +21,7 @@ import {
   violatesBonusExclusivity,
   BONUS_EXCLUSIVITY_MESSAGE,
 } from "@/lib/pay-validation";
+import { syncDriveCustomTimesForCampaigns } from "@/lib/drive/custom-times";
 
 // .finite()/.max() + the unique-thresholds refine: see lib/pay-validation.ts
 // (Infinity/1e300 500s at the Decimal write; duplicate thresholds pay
@@ -317,6 +318,16 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       data: updateData,
       include: { connectedAccounts: true },
     });
+    if (typeof updateData.dailyVideos === "number" && updateData.dailyVideos > 0) {
+      try {
+        await syncDriveCustomTimesForCampaigns([id], updateData.dailyVideos);
+      } catch (err) {
+        console.error(
+          "[Campaign PATCH] drive customTimes sync failed:",
+          err instanceof Error ? err.message : err,
+        );
+      }
+    }
     // Serialize the Decimal money columns to plain numbers (audit P1-8).
     return NextResponse.json({
       ...updated,
