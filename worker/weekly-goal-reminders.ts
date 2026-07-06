@@ -1,0 +1,73 @@
+/**
+ * Daily weekly-goal reminder sweep — runs in the SAME 14:00 UTC cron tick as
+ * roadmap + creator-todo sweeps.
+ */
+import { prisma } from "@/lib/prisma";
+import { enqueueEmail } from "@/lib/email/outbox";
+import { notifyWeeklyGoalReminder } from "@/lib/notification-service";
+import { buildWeeklyGoalDueReminder, buildWeeklyGoalOverdue } from "@/lib/email/weekly-goals";
+
+export const WEEKLY_GOAL_EMAILS_PER_RUN_CAP = 500;
+
+export interface WeeklyGoalReminderSummary {
+  memberEmails: number;
+}
+
+const DAY_MS = 86_400_000;
+const dayIndex = (d: Date): number => Math.floor(d.getTime() / DAY_MS);
+
+export async function runWeeklyGoalReminders(
+  now: Date = new Date(),
+): Promise<WeeklyGoalReminderSummary> {
+  const todayDay = dayIndex(now);
+  const startOfTomorrow = new Date((todayDay + 1) * DAY_MS);
+  let memberEmails = 0;
+
+  const goals = await prisma.weeklyGoal.findMany({
+    where: { completedAt: null, dueDate: { lt: startOfTomorrow } },
+    select: {
+      id: true,
+      creatorId: true,
+      title: true,
+      dueDate: true,
+      dueReminderSentAt: true,
+      overdueSentAt: true,
+      creator: { select: { email: true, name: true } },
+    },
+  });
+  if (goals.length === 0) return { memberEmails: 0 };
+
+  for (const goal of goals) {
+    if (memberEmails >= WEEKLY_GOAL_EMAILS_PER_RUN_CAP) break;
+    const email = goal.creator.email;
+    if (!email) continue;
+    const dueDay = dayIndex(goal.dueDate);
+
+    if (dueDay === todayDay && !goal.dueReminderSentAt) {
+      const { subject, html } = buildWeeklyGoalDueReminder({
+        memberName: goal.creator.name,
+        title: goal.title,
+        dueDate: goal.dueDate,
+      });
+      await enqueueEmail({ messageKey: `weeklygoal-due:${goal.id}:${dueDay}`, to: email, subject, html });
+      await prisma.weeklyGoal.update({ where: { id: goal.id }, data: { dueReminderSentAt: now } });
+      await notifyWeeklyGoalReminder({ userId: goal.creatorId, goalId: goal.id, dueDay, title: goal.title, overdue: false });
+      memberEmails++;
+    } else if (dueDay < todayDay && !goal.overdueSentAt) {
+      const { subject, html } = buildWeeklyGoalOverdue({
+        memberName: goal.creator.name,
+        title: goal.title,
+        dueDate: goal.dueDate,
+      });
+      await enqueueEmail({ messageKey: `weeklygoal-overdue:${goal.id}:${dueDay}`, to: email, subject, html });
+      await prisma.weeklyGoal.update({
+        where: { id: goal.id },
+        data: { overdueSentAt: now, dueReminderSentAt: goal.dueReminderSentAt ?? now },
+      });
+      await notifyWeeklyGoalReminder({ userId: goal.creatorId, goalId: goal.id, dueDay, title: goal.title, overdue: true });
+      memberEmails++;
+    }
+  }
+
+  return { memberEmails };
+}

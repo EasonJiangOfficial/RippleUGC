@@ -28,6 +28,7 @@ import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { aggregateMemberViewStats } from "@/lib/brand-view-stats";
 import { getCreatorTodosForLeader } from "@/lib/community/creator-todos";
 import { getSelfTodosForCreator } from "@/lib/community/self-todos";
+import { getWeeklyGoalsForCreator } from "@/lib/community/weekly-goals";
 import { getMemberRoadmapProgressForLeader } from "@/lib/community/roadmap";
 import {
   ensureDailyRows,
@@ -153,6 +154,9 @@ export interface CreatorDigestData {
   readonly overdueTodos: number;
   /** Total open (incomplete) to-dos. */
   readonly openTodos: number;
+  readonly weeklyGoalsDueToday: readonly string[];
+  readonly weeklyGoalsOverdue: number;
+  readonly openWeeklyGoals: number;
   readonly roadmapDueToday: readonly string[];
   readonly roadmapOverdue: readonly string[];
   readonly wins: readonly DigestWin[];
@@ -309,7 +313,7 @@ export async function buildCreatorDigest({
   const todayStart = new Date(todayDay * DAY_MS);
   const yesterdayStart = new Date((todayDay - 1) * DAY_MS);
 
-  const [allTime, yesterdayWindow, snapshots, leaderTodos, selfTodos, roadmap, wins, videosTodayByBrand] =
+  const [allTime, yesterdayWindow, snapshots, leaderTodos, selfTodos, weeklyGoals, roadmap, wins, videosTodayByBrand] =
     await Promise.all([
       aggregateMemberViewStats([creatorId], undefined, scopeBrandId),
       aggregateMemberViewStats(
@@ -332,6 +336,7 @@ export async function buildCreatorDigest({
         : Promise.resolve([] as { day: number; totalViews: number }[]),
       getCreatorTodosForLeader(brandId, creatorId, now),
       getSelfTodosForCreator(creatorId, now),
+      getWeeklyGoalsForCreator(creatorId, now),
       getMemberRoadmapProgressForLeader(brandId, creatorId, now),
       getCreatorWins(brandId, creatorId),
       getVideosDueTodayByBrand(creatorId, now, scopeBrandId),
@@ -366,6 +371,10 @@ export async function buildCreatorDigest({
   const dueToday = openTodos.filter((t) => t.status === "due").map((t) => t.title);
   const overdueTodos = openTodos.filter((t) => t.status === "overdue").length;
 
+  const openWeeklyGoals = weeklyGoals.filter((g) => !g.completedAt);
+  const weeklyGoalsDueToday = openWeeklyGoals.filter((g) => g.status === "due").map((g) => g.title);
+  const weeklyGoalsOverdue = openWeeklyGoals.filter((g) => g.status === "overdue").length;
+
   const roadmapDueToday = roadmap
     ? roadmap.steps
         .filter((s) => s.status === "due" && !s.completedAt)
@@ -394,6 +403,7 @@ export async function buildCreatorDigest({
     videosYesterday > 0 ||
     (viewsDelta !== null && viewsDelta > 0) ||
     openTodos.length > 0 ||
+    openWeeklyGoals.length > 0 ||
     wins.length > 0 ||
     videosTodayByBrand.some((g) => g.totalDue > 0) ||
     roadmapDueToday.length > 0 ||
@@ -411,6 +421,9 @@ export async function buildCreatorDigest({
     dueToday,
     overdueTodos,
     openTodos: openTodos.length,
+    weeklyGoalsDueToday,
+    weeklyGoalsOverdue,
+    openWeeklyGoals: openWeeklyGoals.length,
     roadmapDueToday,
     roadmapOverdue,
     wins,
@@ -714,6 +727,17 @@ export function formatDigestEmbed(
     }
     parts.push(`${d.roadmap.itemsLeft} step${d.roadmap.itemsLeft === 1 ? "" : "s"} left`);
     fields.push({ name: "🗺️ Roadmap", value: clampField(parts.join("\n")) });
+  }
+
+  if (d.openWeeklyGoals > 0) {
+    const wgLines: string[] = [];
+    if (d.weeklyGoalsDueToday.length > 0) {
+      wgLines.push(...d.weeklyGoalsDueToday.slice(0, 5).map((t) => `• ${t}`));
+      if (d.weeklyGoalsDueToday.length > 5) wgLines.push(`…and ${d.weeklyGoalsDueToday.length - 5} more due today`);
+    }
+    if (d.weeklyGoalsOverdue > 0) wgLines.push(`⚠️ ${d.weeklyGoalsOverdue} weekly goal overdue`);
+    if (wgLines.length === 0) wgLines.push(`${d.openWeeklyGoals} open this week`);
+    fields.push({ name: "🎯 Weekly goals", value: clampField(wgLines.join("\n")) });
   }
 
   if (d.openTodos > 0) {

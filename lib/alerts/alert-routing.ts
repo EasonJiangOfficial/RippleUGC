@@ -29,6 +29,8 @@ export const CREATOR_ALERT_TYPES = [
   "roadmap-overdue",
   "todo-due",
   "todo-overdue",
+  "weekly-goal-due",
+  "weekly-goal-overdue",
   "campaign-pay-changed",
   "campaign-retired",
 ] as const;
@@ -78,6 +80,8 @@ export const ALERT_TYPE_LABEL: Record<RoutableAlertType, string> = {
   "roadmap-overdue": "Roadmap step overdue",
   "todo-due": "To-do due",
   "todo-overdue": "To-do overdue",
+  "weekly-goal-due": "Weekly goal due",
+  "weekly-goal-overdue": "Weekly goal overdue",
   "campaign-pay-changed": "Campaign pay changed",
   "campaign-retired": "Campaign retired",
 };
@@ -154,6 +158,8 @@ export const NOTIFICATION_TYPE_TO_ALERT: Readonly<
   ROADMAP_STEP_OVERDUE: "roadmap-overdue",
   TODO_DUE: "todo-due",
   TODO_OVERDUE: "todo-overdue",
+  WEEKLY_GOAL_DUE: "weekly-goal-due",
+  WEEKLY_GOAL_OVERDUE: "weekly-goal-overdue",
   CAMPAIGN_PAY_UPDATED: "campaign-pay-changed",
   CAMPAIGN_RETIRED: "campaign-retired",
 };

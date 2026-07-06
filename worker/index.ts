@@ -156,6 +156,7 @@ import { runCreatorPerformanceEmails } from "./creator-performance-emails";
 import { runPostMilestoneEmails } from "./post-milestone-emails";
 import { runRoadmapReminderEmails } from "./roadmap-reminder-emails";
 import { runCreatorTodoReminders } from "./creator-todo-reminders";
+import { runWeeklyGoalReminders } from "./weekly-goal-reminders";
 import { runDailyDiscordDigest } from "./daily-discord-digest";
 import { generateDailyWarmupTasks } from "@/lib/va/warmup-queue";
 
@@ -2308,6 +2309,10 @@ cron.schedule("0 14 * * *", () => {
     const todoSummary = await runCreatorTodoReminders();
     console.log(
       `[cron] creator-todo reminders: ${todoSummary.memberEmails} member email(s), ${todoSummary.managerEmails} manager email(s)`,
+    );
+    const weeklyGoalSummary = await runWeeklyGoalReminders();
+    console.log(
+      `[cron] weekly-goal reminders: ${weeklyGoalSummary.memberEmails} member email(s)`,
     );
   });
 });
