@@ -1,9 +1,11 @@
-/**
- * Editor management folded into the unified /community/team page — this route
- * now redirects there (assignment management + invites live on the team page).
- */
-import { redirect } from "next/navigation";
+import { LeaderEditorOverviewView } from "@/components/team/LeaderEditorOverviewView";
 
-export default function CommunityEditorsRedirect() {
-  redirect("/community/team");
+export default function CommunityEditorOverviewPage() {
+  return (
+    <LeaderEditorOverviewView
+      overviewEndpoint="/api/community/team/editors/overview"
+      pageBase="/community/team/editors"
+      teamHref="/community/team"
+    />
+  );
 }

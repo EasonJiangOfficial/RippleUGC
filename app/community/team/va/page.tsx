@@ -1,9 +1,11 @@
-/**
- * VA management folded into the unified /community/team page — this route now
- * redirects there (assignment management + invites live on the team page).
- */
-import { redirect } from "next/navigation";
+import { LeaderVaOverviewView } from "@/components/team/LeaderVaOverviewView";
 
-export default function CommunityVaRedirect() {
-  redirect("/community/team");
+export default function CommunityVaOverviewPage() {
+  return (
+    <LeaderVaOverviewView
+      overviewEndpoint="/api/community/team/vas/overview"
+      pageBase="/community/team/va"
+      teamHref="/community/team"
+    />
+  );
 }

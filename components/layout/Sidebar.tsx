@@ -23,6 +23,8 @@ import {
   AlertTriangle,
   Users,
   UserCog,
+  Film,
+  Flame,
   Trophy,
   Brain,
   GraduationCap,
@@ -75,6 +77,8 @@ const brandNavigation = [
   { name: "Alerts", href: "/brand/alerts", icon: AlertCircle },
   { name: "Creator Payments", href: "/brand/payments", icon: DollarSign },
   { name: "Team", href: "/brand/team", icon: UserCog },
+  { name: "Editors", href: "/brand/team/editors", icon: Film },
+  { name: "VAs", href: "/brand/team/va", icon: Flame },
   { name: "Settings", href: "/brand/settings", icon: Settings },
 ];
 
@@ -88,6 +92,8 @@ const communityNavigation = [
   { name: "Alerts", href: "/community/alerts", icon: AlertCircle },
   { name: "Leaderboard", href: "/community/leaderboard", icon: Trophy },
   { name: "Team", href: "/community/team", icon: UserCog },
+  { name: "Editors", href: "/community/team/editors", icon: Film },
+  { name: "VAs", href: "/community/team/va", icon: Flame },
   { name: "Settings", href: "/community/settings", icon: Settings },
 ];
 

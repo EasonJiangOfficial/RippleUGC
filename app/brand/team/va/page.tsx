@@ -1,9 +1,11 @@
-/**
- * VA management folded into the unified /brand/team page — this route now
- * redirects there (assignment management + invites live on the team page).
- */
-import { redirect } from "next/navigation";
+import { LeaderVaOverviewView } from "@/components/team/LeaderVaOverviewView";
 
-export default function BrandVaRedirect() {
-  redirect("/brand/team");
+export default function BrandVaOverviewPage() {
+  return (
+    <LeaderVaOverviewView
+      overviewEndpoint="/api/brand/team/vas/overview"
+      pageBase="/brand/team/va"
+      teamHref="/brand/team"
+    />
+  );
 }
