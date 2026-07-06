@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // Mock prisma + every reuse helper buildCreatorDigest calls, so these tests
 // exercise the digest's OWN logic (delta math, trend classification, hasContent,
 // section rendering).
-const { prismaMock, viewStatsMock, leaderTodosMock, selfTodosMock, roadmapMock } =
+const { prismaMock, viewStatsMock, leaderTodosMock, selfTodosMock, weeklyGoalsMock, roadmapMock } =
   vi.hoisted(() => ({
     prismaMock: {
       creatorViewSnapshot: { findMany: vi.fn() },
@@ -14,12 +14,14 @@ const { prismaMock, viewStatsMock, leaderTodosMock, selfTodosMock, roadmapMock }
     viewStatsMock: vi.fn(),
     leaderTodosMock: vi.fn(),
     selfTodosMock: vi.fn(),
+    weeklyGoalsMock: vi.fn(),
     roadmapMock: vi.fn(),
   }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 vi.mock("@/lib/brand-view-stats", () => ({ aggregateMemberViewStats: viewStatsMock }));
 vi.mock("@/lib/community/creator-todos", () => ({ getCreatorTodosForLeader: leaderTodosMock }));
 vi.mock("@/lib/community/self-todos", () => ({ getSelfTodosForCreator: selfTodosMock }));
+vi.mock("@/lib/community/weekly-goals", () => ({ getWeeklyGoalsForCreator: weeklyGoalsMock }));
 vi.mock("@/lib/community/roadmap", () => ({ getMemberRoadmapProgressForLeader: roadmapMock }));
 vi.mock("@/lib/posts/ensure-daily-rows", () => ({
   ensureDailyRows: vi.fn().mockResolvedValue({ created: 0 }),
@@ -89,6 +91,7 @@ beforeEach(() => {
   prismaMock.creatorViewSnapshot.findMany.mockResolvedValue([]);
   leaderTodosMock.mockResolvedValue([]);
   selfTodosMock.mockResolvedValue([]);
+  weeklyGoalsMock.mockResolvedValue([]);
   roadmapMock.mockResolvedValue(null);
 });
 
@@ -230,6 +233,18 @@ describe("buildCreatorDigest", () => {
     expect(d.hasContent).toBe(true);
   });
 
+  it("buckets open weekly goals (due today / overdue)", async () => {
+    weeklyGoalsMock.mockResolvedValue([
+      { ...todo("due", "Post 3 reels"), weekStartDate: NOW.toISOString() },
+      { ...todo("overdue", "Engage daily"), weekStartDate: NOW.toISOString() },
+    ]);
+    const d = await buildCreatorDigest({ brandId: BID, creatorId: CID, now: NOW });
+    expect(d.weeklyGoalsDueToday).toEqual(["Post 3 reels"]);
+    expect(d.weeklyGoalsOverdue).toBe(1);
+    expect(d.openWeeklyGoals).toBe(2);
+    expect(d.hasContent).toBe(true);
+  });
+
   it("rolls up roadmap items-left, overdue, next step AND the 1-based position", async () => {
     roadmapMock.mockResolvedValue({
       total: 5,
@@ -297,6 +312,9 @@ describe("formatDigestEmbed", () => {
     dueToday: [],
     overdueTodos: 0,
     openTodos: 0,
+    weeklyGoalsDueToday: [],
+    weeklyGoalsOverdue: 0,
+    openWeeklyGoals: 0,
     roadmapDueToday: [],
     roadmapOverdue: [],
     wins: [],

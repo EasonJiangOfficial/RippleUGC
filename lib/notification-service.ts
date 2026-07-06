@@ -411,6 +411,20 @@ export async function notifyTodoReminder(params: {
   return inbox;
 }
 
+
+export async function notifyWeeklyGoalReminder(params: {
+  userId: string; goalId: string; dueDay: number; title: string; overdue: boolean;
+}): Promise<NotificationResult> {
+  const { userId, goalId, dueDay, title, overdue } = params;
+  const type = overdue ? "WEEKLY_GOAL_OVERDUE" : "WEEKLY_GOAL_DUE";
+  const notifTitle = overdue ? "Weekly goal overdue" : "Weekly goal due today";
+  const body = overdue ? `Your weekly goal "${title}" is past due — open your dashboard to complete it.` : `Your weekly goal "${title}" is due today — open your dashboard to complete it.`;
+  const linkUrl = "/dashboard";
+  const inbox = await createInAppNotification({ userId, type, title: notifTitle, body, linkUrl, dedupeKey: `weeklygoal-${overdue ? "overdue" : "due"}:${goalId}:${dueDay}` });
+  if (inbox.ok && !inbox.deduped) await maybePingCreatorAlert({ userId, type, title: notifTitle, body, linkUrl });
+  return inbox;
+}
+
 // ─── Campaign-change alerts (a brand/admin edited a campaign the creator is in) ─
 // Fired at the existing brand/admin mutation points that propagate to a creator's
 // campaign replica. MONEY-SAFETY: each recipient is the OWNER of a replica and the

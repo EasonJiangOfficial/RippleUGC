@@ -197,6 +197,7 @@ model User {
   communityCreatorTodos  CreatorTodo[]            @relation("CommunityCreatorTodos")
   assignedCreatorTodos   CreatorTodo[]            @relation("CreatorAssignedTodos")
   selfTodos              SelfTodo[]               @relation("CreatorSelfTodos")
+  weeklyGoals            WeeklyGoal[]             @relation("CreatorWeeklyGoals")
   brandMonthlyDownloads  BrandMonthlyDownloads[]  @relation("BrandMonthlyDownloads")
   brandInvites           BrandInvite[]            @relation("BrandInvitesCreated")
   teamInvitesCreated     TeamInvite[]             @relation("TeamInvitesCreated")
@@ -3517,6 +3518,29 @@ model SelfTodo {
   creator User @relation("CreatorSelfTodos", fields: [creatorId], references: [id], onDelete: Cascade)
 
   @@index([creatorId])
+  @@index([dueDate])
+}
+
+// A creator's OWN weekly goal — they set targets for the current week and
+// check them off themselves. Scoped to a Monday→Sunday UTC week.
+model WeeklyGoal {
+  id            String    @id @default(cuid())
+  creatorId     String
+  title         String
+  description   String?
+  weekStartDate DateTime
+  dueDate       DateTime
+  completedAt   DateTime?
+  sortOrder     Int       @default(0)
+  dueReminderSentAt DateTime?
+  overdueSentAt     DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  creator User @relation("CreatorWeeklyGoals", fields: [creatorId], references: [id], onDelete: Cascade)
+
+  @@index([creatorId])
+  @@index([creatorId, weekStartDate])
   @@index([dueDate])
 }
 

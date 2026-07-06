@@ -61,6 +61,7 @@ import { resolveGreetingName } from "@/lib/dashboard/greeting-name";
 import { RoadmapNextUpCard } from "@/components/community/RoadmapNextUpCard";
 import { CreatorTodoCard } from "@/components/community/CreatorTodoCard";
 import { MyTodosCard } from "@/components/community/MyTodosCard";
+import { MyWeeklyGoalsCard } from "@/components/community/MyWeeklyGoalsCard";
 
 interface DashboardData {
   scheduledCount: number;
@@ -517,6 +518,8 @@ export default function DashboardPage() {
       {/* The creator's OWN personal to-dos (self-managed). Always visible so
           there's an obvious place to add one. */}
       <MyTodosCard />
+
+      <MyWeeklyGoalsCard />
 
       {/* ── Quick Actions (moved to top for discoverability) ── */}
       <div data-tutorial="quick-actions" className="grid grid-cols-1 sm:grid-cols-3 gap-3">

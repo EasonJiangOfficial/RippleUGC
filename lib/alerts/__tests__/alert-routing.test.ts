@@ -122,6 +122,8 @@ describe("creatorAlertTypeForNotification", () => {
     );
     expect(creatorAlertTypeForNotification("TODO_DUE")).toBe("todo-due");
     expect(creatorAlertTypeForNotification("TODO_OVERDUE")).toBe("todo-overdue");
+    expect(creatorAlertTypeForNotification("WEEKLY_GOAL_DUE")).toBe("weekly-goal-due");
+    expect(creatorAlertTypeForNotification("WEEKLY_GOAL_OVERDUE")).toBe("weekly-goal-overdue");
     expect(creatorAlertTypeForNotification("CAMPAIGN_PAY_UPDATED")).toBe(
       "campaign-pay-changed",
     );
