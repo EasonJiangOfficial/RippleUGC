@@ -30,6 +30,7 @@ import {
   Globe,
   PanelLeftClose,
   Shield,
+  Gift,
 } from "lucide-react";
 import { useSession } from "next-auth/react";
 import { fullLogout } from "@/lib/auth/logout";
@@ -53,6 +54,9 @@ const creatorNavigation = [
   { name: "Accounts", href: "/accounts", icon: Share2 },
   { name: "Portfolio", href: "/dashboard/portfolio", icon: Globe },
   { name: "Finances", href: "/finances", icon: DollarSign },
+  ...(process.env.NEXT_PUBLIC_REFERRAL_PROGRAM_ENABLED === "true"
+    ? [{ name: "Referrals", href: "/referrals", icon: Gift }]
+    : []),
   // (hidden: auto-warmup feature disabled in UI)
   // { name: "Engagement", href: "/engagement", icon: Zap },
   // Video AI (Sapient) — shown only when the feature is enabled. The page +

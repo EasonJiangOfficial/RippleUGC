@@ -1,0 +1,28 @@
+/**
+ * Shared types for the native creator referral program.
+ */
+import type { ReferralAttributionStatus } from "@prisma/client";
+
+/** Admin-facing settings shape returned by GET /api/admin/referrals/settings. */
+export interface ReferralProgramSettingsDto {
+  id: string;
+  enabled: boolean;
+  referrerRewardCents: number;
+  attributionWindowDays: number;
+  minWithdrawalCents: number;
+  stripeCouponId: string | null;
+  stripePromotionCodeId: string | null;
+  updatedAt: string;
+}
+
+/** Human-readable labels for attribution funnel statuses. */
+export const REFERRAL_ATTRIBUTION_STATUS_LABELS: Record<
+  ReferralAttributionStatus,
+  string
+> = {
+  CLICKED: "Clicked",
+  SIGNED_UP: "Signed up",
+  CONVERTED: "Converted",
+  REVERSED: "Reversed",
+  INVALID: "Invalid",
+};

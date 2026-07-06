@@ -1,0 +1,70 @@
+/**
+ * GET  /api/admin/referrals/settings — return referral program settings
+ * PATCH /api/admin/referrals/settings — update referral program settings
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { requireAdmin } from "@/lib/admin-auth";
+import { prisma } from "@/lib/prisma";
+import {
+  getReferralProgramSettings,
+  invalidateReferralSettingsCache,
+} from "@/lib/referral/settings";
+import type { ReferralProgramSettingsDto } from "@/lib/referral/types";
+
+const stripeIdSchema = z.string().max(255).nullish();
+
+const patchSchema = z.object({
+  enabled: z.boolean().optional(),
+  referrerRewardCents: z.number().int().min(0).max(100_000).optional(),
+  attributionWindowDays: z.number().int().min(1).max(90).optional(),
+  minWithdrawalCents: z.number().int().min(500).max(100_000).optional(),
+  stripeCouponId: stripeIdSchema,
+  stripePromotionCodeId: stripeIdSchema,
+});
+
+function toDto(row: Awaited<ReturnType<typeof getReferralProgramSettings>>): ReferralProgramSettingsDto {
+  return {
+    id: row.id,
+    enabled: row.enabled,
+    referrerRewardCents: row.referrerRewardCents,
+    attributionWindowDays: row.attributionWindowDays,
+    minWithdrawalCents: row.minWithdrawalCents,
+    stripeCouponId: row.stripeCouponId,
+    stripePromotionCodeId: row.stripePromotionCodeId,
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export async function GET(_req: NextRequest) {
+  const { error } = await requireAdmin();
+  if (error) return error;
+
+  const settings = await getReferralProgramSettings();
+  return NextResponse.json(toDto(settings));
+}
+
+export async function PATCH(req: NextRequest) {
+  const { error } = await requireAdmin();
+  if (error) return error;
+
+  const body = await req.json().catch(() => ({}));
+  const parsed = patchSchema.safeParse(body);
+
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.flatten().fieldErrors },
+      { status: 400 },
+    );
+  }
+
+  const updated = await prisma.referralProgramSettings.upsert({
+    where: { id: "default" },
+    update: parsed.data,
+    create: { id: "default", ...parsed.data },
+  });
+
+  invalidateReferralSettingsCache();
+
+  return NextResponse.json(toDto(updated));
+}

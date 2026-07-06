@@ -135,3 +135,19 @@ export const TWO_FACTOR_ENABLED: boolean =
  */
 export const REFRESH_READ_FROM_TARGETS: boolean =
   process.env.REFRESH_READ_FROM_TARGETS !== "false";
+
+/**
+ * Native creator referral program. Default OFF until admin enables in
+ * Referrals settings and attribution/payout flows are verified in test mode.
+ */
+export const REFERRAL_PROGRAM_ENABLED: boolean =
+  process.env.REFERRAL_PROGRAM_ENABLED === "true";
+
+/**
+ * Client mirror for referral nav visibility. The page and APIs still gate on
+ * {@link REFERRAL_PROGRAM_ENABLED} plus the admin toggle via
+ * `isReferralProgramActive()`.
+ */
+export const NEXT_PUBLIC_REFERRAL_PROGRAM_ENABLED: boolean =
+  process.env.NEXT_PUBLIC_REFERRAL_PROGRAM_ENABLED === "true";
+

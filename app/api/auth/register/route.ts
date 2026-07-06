@@ -6,6 +6,9 @@ import { sendVerificationEmail } from "@/lib/notifications";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { randomInt } from "crypto";
 import { TRIAL_DURATION_MS } from "@/lib/stripe";
+import { attributeSignup } from "@/lib/referral/attribution";
+import { hashIp, readReferralCodeFromRequest } from "@/lib/referral/cookie";
+
 
 const registerSchema = z.object({
   // Canonicalize the email at the validation boundary: trim + lowercase BEFORE
@@ -99,8 +102,9 @@ export async function POST(req: NextRequest) {
       brandSeats: 1,
     };
 
+    let userId: string;
     if (existing && !existing.emailVerified) {
-      await prisma.user.update({
+      const updated = await prisma.user.update({
         where: { email },
         data: {
           passwordHash,
@@ -110,8 +114,9 @@ export async function POST(req: NextRequest) {
           ...registrationDefaults,
         },
       });
+      userId = updated.id;
     } else {
-      await prisma.user.create({
+      const created = await prisma.user.create({
         data: {
           email,
           passwordHash,
@@ -121,6 +126,16 @@ export async function POST(req: NextRequest) {
           ...registrationDefaults,
         },
       });
+      userId = created.id;
+    }
+
+    const refCode = readReferralCodeFromRequest(req);
+    if (refCode) {
+      try {
+        await attributeSignup(userId, refCode, hashIp(getClientIp(req)));
+      } catch (referralErr) {
+        console.error("[register] referral attribution failed:", referralErr);
+      }
     }
 
     try {

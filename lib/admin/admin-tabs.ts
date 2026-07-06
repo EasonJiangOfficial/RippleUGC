@@ -26,6 +26,7 @@ export const ADMIN_TABS = [
   "manage",
   "campaigns",
   "settings",
+  "referrals",
   "feedback",
   "costs",
   "brand-billing",

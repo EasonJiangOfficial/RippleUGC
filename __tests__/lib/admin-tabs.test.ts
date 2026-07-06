@@ -38,6 +38,7 @@ describe("ADMIN_TABS allowlist", () => {
       "manage",
       "campaigns",
       "settings",
+      "referrals",
       "feedback",
       "costs",
       "brand-billing",

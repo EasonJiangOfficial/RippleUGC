@@ -45,6 +45,10 @@ import {
   markStripeEventLedgerProcessed,
 } from "@/lib/stripe/event-ledger";
 import { syncConnectedPayoutAccountFromStripe } from "@/lib/stripe/connect-account";
+import { recordConversion } from "@/lib/referral/attribution";
+import { isFirstPaidInvoiceForUser } from "@/lib/referral/conversion";
+import { handleReferralTransferWebhook } from "@/lib/referral/withdraw";
+
 import {
   handleConnectedAccountPayoutEvent,
   handleFundingChargeDisputeCreated,
@@ -452,10 +456,9 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
     case "transfer.created":
     case "transfer.reversed":
     case "transfer.updated": {
-      await handlePayoutTransferEvent(
-        event.data.object as Stripe.Transfer,
-        event.type,
-      );
+      const transfer = event.data.object as Stripe.Transfer;
+      await handlePayoutTransferEvent(transfer, event.type);
+      await handleReferralTransferWebhook(transfer, event.type, event.account);
       break;
     }
 
@@ -621,6 +624,31 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
         break;
       }
       await activatePro(invoice.customer as string, subscription);
+
+      if ((invoice.amount_paid ?? 0) > 0) {
+        try {
+          const referredUsers = await prisma.user.findMany({
+            where: { stripeCustomerId: invoice.customer as string },
+            select: { id: true },
+          });
+          if (referredUsers.length === 1) {
+            const referredUserId = referredUsers[0].id;
+            if (await isFirstPaidInvoiceForUser(referredUserId)) {
+              await recordConversion(
+                referredUserId,
+                event.id,
+                subscription.id,
+                invoice.customer as string,
+              );
+            }
+          }
+        } catch (referralErr) {
+          console.error(
+            "[stripe/webhook] referral conversion failed:",
+            referralErr,
+          );
+        }
+      }
       break;
     }
 
