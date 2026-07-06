@@ -39,6 +39,7 @@ export function CommunityLeadersCard() {
   const { data: session } = useSession();
   const [team, setTeam] = useState<LeaderEntry[]>([]);
   const [viewerRole, setViewerRole] = useState<string | null>(null);
+  const [viewerMembershipRole, setViewerMembershipRole] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState("MANAGER");
@@ -59,21 +60,26 @@ export function CommunityLeadersCard() {
     ? ((session.user as { id?: string }).id ?? null)
     : null;
 
-  // Who may flip a member row's "Creator alert emails" toggle: the OWNER
-  // seat for any row, or the leader themself for their OWN row (matches the
-  // PATCH route's per-field permission rule).
+  const canManageAlertPrefs =
+    isOwner ||
+    viewerMembershipRole === "OWNER" ||
+    viewerMembershipRole === "MANAGER";
   const canToggleAlerts = (member: LeaderEntry) =>
     !member.isOwner &&
-    (isOwner || (!!member.userId && member.userId === currentUserId));
+    (canManageAlertPrefs || member.userId === currentUserId);
 
   const loadTeam = useCallback(async () => {
     try {
       const res = await fetch("/api/community/team");
       if (res.ok) {
-        const data: { team: LeaderEntry[]; viewerRole: string } =
-          await res.json();
+        const data: {
+          team: LeaderEntry[];
+          viewerRole: string;
+          viewerMembershipRole?: string;
+        } = await res.json();
         setTeam(data.team);
         setViewerRole(data.viewerRole);
+        setViewerMembershipRole(data.viewerMembershipRole ?? null);
       }
     } catch {
       // ignore — the zero-state renders

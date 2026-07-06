@@ -43,6 +43,7 @@ export default function BrandTeamPage() {
   // routes' requireBrandOwner legitimately allow them — the UI must match the
   // API's authority, like CommunityLeadersCard's viewerRole pattern).
   const [viewerRole, setViewerRole] = useState<string | null>(null);
+  const [viewerMembershipRole, setViewerMembershipRole] = useState<string | null>(null);
 
   const currentUserRole = session?.user
     ? (session.user as { role?: string }).role
@@ -55,12 +56,15 @@ export default function BrandTeamPage() {
   // the role a manager can grant is capped to MANAGER/EDITOR/VA server-side.
   const canInvite = isBrandOwner || viewerRole === "MANAGER";
 
-  // Who may flip a member row's "Creator alert emails" toggle: the OWNER
-  // seat for any row, or the member themself for their OWN row (matches the
-  // PATCH route's per-field permission rule).
+  // Org account / OWNER / MANAGER may flip any member row; other staff only
+  // their own row. Uses the raw membership role from the team API.
+  const canManageAlertPrefs =
+    isBrandOwner ||
+    viewerMembershipRole === "OWNER" ||
+    viewerMembershipRole === "MANAGER";
   const canToggleAlerts = (member: TeamMember) =>
     !member.isOwner &&
-    (isBrandOwner || (!!member.userId && member.userId === currentUserId));
+    (canManageAlertPrefs || member.userId === currentUserId);
 
   const loadTeam = useCallback(async () => {
     try {
@@ -69,6 +73,7 @@ export default function BrandTeamPage() {
         const data = await res.json();
         setTeam(data.team);
         setViewerRole(data.viewerRole ?? null);
+        setViewerMembershipRole(data.viewerMembershipRole ?? null);
       }
     } catch {
       // ignore

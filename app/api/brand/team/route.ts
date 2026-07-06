@@ -17,7 +17,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireBrandSession } from "@/lib/brand-auth";
-import { listTeam } from "@/lib/team/manage";
+import { listTeam, resolveViewerMembershipRole } from "@/lib/team/manage";
 import { requireTeamInviteManager } from "@/lib/team/invite-link-http";
 import {
   inviteTeamMember,
@@ -34,11 +34,14 @@ import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
  * `requireBrandOwner` legitimately allows). Mirrors /api/community/team.
  */
 export async function GET() {
-  const { brandId, teamRole, error } = await requireBrandSession();
+  const { userId, brandId, teamRole, error } = await requireBrandSession();
   if (error) return error;
 
-  const team = await listTeam(brandId!);
-  return NextResponse.json({ team, brandId, viewerRole: teamRole });
+  const [team, viewerMembershipRole] = await Promise.all([
+    listTeam(brandId!),
+    resolveViewerMembershipRole(brandId!, userId!),
+  ]);
+  return NextResponse.json({ team, brandId, viewerRole: teamRole, viewerMembershipRole });
 }
 
 const inviteSchema = z.object({

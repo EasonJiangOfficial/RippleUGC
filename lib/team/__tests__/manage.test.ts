@@ -27,12 +27,21 @@ import {
   changeTeamRole,
   removeTeamMember,
   setTeamMemberAlertEmailPref,
+  defaultEmailOnCreatorAlertsForRole,
 } from "@/lib/team/manage";
 
 const ORG_ID = "org-1";
 
 beforeEach(() => {
   vi.clearAllMocks();
+});
+
+describe("defaultEmailOnCreatorAlertsForRole", () => {
+  it("defaults EDITOR off and other staff roles on", () => {
+    expect(defaultEmailOnCreatorAlertsForRole("EDITOR")).toBe(false);
+    expect(defaultEmailOnCreatorAlertsForRole("MANAGER")).toBe(true);
+    expect(defaultEmailOnCreatorAlertsForRole("VA")).toBe(true);
+  });
 });
 
 describe("listTeam", () => {
@@ -169,6 +178,24 @@ describe("changeTeamRole", () => {
     expect(mocks.prisma.brandTeamMember.update).toHaveBeenCalledTimes(1);
   });
 
+  it("disables creator-alert emails when assigned EDITOR", async () => {
+    mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({ brandId: ORG_ID });
+    mocks.prisma.brandTeamMember.update.mockResolvedValue({
+      id: "m-2",
+      userId: "u-2",
+      role: "EDITOR",
+      user: { name: "Staff", email: "s@example.com", image: null },
+    });
+
+    await changeTeamRole(ORG_ID, "m-2", "EDITOR");
+
+    expect(mocks.prisma.brandTeamMember.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { role: "EDITOR", emailOnCreatorAlerts: false },
+      }),
+    );
+  });
+
   it.each(["EDITOR", "VA"] as const)(
     "assigns %s as a PLAIN staff update — never runs the OWNER-demote lookup",
     async (role) => {
@@ -190,15 +217,32 @@ describe("changeTeamRole", () => {
       expect(mocks.prisma.brandTeamMember.findFirst).not.toHaveBeenCalled();
       expect(mocks.prisma.brandTeamMember.update).toHaveBeenCalledTimes(1);
       expect(mocks.prisma.brandTeamMember.update).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { id: "m-2" }, data: { role } }),
+        expect.objectContaining({
+          where: { id: "m-2" },
+          data:
+            role === "EDITOR"
+              ? { role, emailOnCreatorAlerts: false }
+              : { role },
+        }),
       );
     },
   );
 });
 
 describe("setTeamMemberAlertEmailPref", () => {
-  const OWNER = { userId: "owner-user", teamRole: "OWNER" as const };
-  const MANAGER = { userId: "mgr-user", teamRole: "MANAGER" as const };
+  const ORG_OWNER = "org-1";
+  const MANAGER_USER = "mgr-user";
+  const EDITOR_USER = "editor-user";
+
+  function stubActingRole(role: string) {
+    mocks.prisma.brandTeamMember.findFirst.mockImplementation(
+      async ({ where }: { where: { brandId?: string; userId?: string } }) => {
+        if (where.userId === MANAGER_USER) return { role: "MANAGER" };
+        if (where.userId === EDITOR_USER) return { role: "EDITOR" };
+        return null;
+      },
+    );
+  }
 
   function stubUpdate(enabled: boolean) {
     mocks.prisma.brandTeamMember.update.mockResolvedValue({
@@ -217,34 +261,63 @@ describe("setTeamMemberAlertEmailPref", () => {
     });
 
     expect(
-      await setTeamMemberAlertEmailPref(ORG_ID, "m-foreign", OWNER, false),
+      await setTeamMemberAlertEmailPref(ORG_ID, "m-foreign", ORG_OWNER, false),
     ).toEqual({ status: "not-found" });
     expect(mocks.prisma.brandTeamMember.update).not.toHaveBeenCalled();
   });
 
-  it("forbids a MANAGER flipping someone ELSE's toggle", async () => {
+  it("forbids an EDITOR flipping someone ELSE's toggle", async () => {
     mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
       brandId: ORG_ID,
       userId: "someone-else",
     });
+    stubActingRole("EDITOR");
 
     expect(
-      await setTeamMemberAlertEmailPref(ORG_ID, "m-1", MANAGER, false),
+      await setTeamMemberAlertEmailPref(ORG_ID, "m-1", EDITOR_USER, false),
     ).toEqual({ status: "forbidden" });
     expect(mocks.prisma.brandTeamMember.update).not.toHaveBeenCalled();
+  });
+
+  it("lets a MANAGER flip someone ELSE's toggle", async () => {
+    mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
+      brandId: ORG_ID,
+      userId: "someone-else",
+    });
+    stubActingRole("MANAGER");
+    mocks.prisma.brandTeamMember.update.mockResolvedValue({
+      id: "m-1",
+      userId: "someone-else",
+      role: "EDITOR",
+      emailOnCreatorAlerts: false,
+      user: { name: "Ed", email: "ed@example.com", image: null },
+    });
+
+    const result = await setTeamMemberAlertEmailPref(
+      ORG_ID,
+      "m-1",
+      MANAGER_USER,
+      false,
+    );
+
+    expect(result.status).toBe("updated");
+    expect(mocks.prisma.brandTeamMember.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { emailOnCreatorAlerts: false } }),
+    );
   });
 
   it("lets a MANAGER flip their OWN toggle (persists the new value)", async () => {
     mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
       brandId: ORG_ID,
-      userId: "mgr-user",
+      userId: MANAGER_USER,
     });
+    stubActingRole("MANAGER");
     stubUpdate(false);
 
     const result = await setTeamMemberAlertEmailPref(
       ORG_ID,
       "m-1",
-      MANAGER,
+      MANAGER_USER,
       false,
     );
 
@@ -270,7 +343,7 @@ describe("setTeamMemberAlertEmailPref", () => {
     const result = await setTeamMemberAlertEmailPref(
       ORG_ID,
       "m-1",
-      OWNER,
+      ORG_OWNER,
       true,
     );
 

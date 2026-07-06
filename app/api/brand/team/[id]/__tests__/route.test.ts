@@ -6,7 +6,7 @@
  *  - `role`: OWNER only (org account or delegated membership OWNER) — a
  *    MANAGER gets 403 before any helper runs.
  *  - `emailOnCreatorAlerts`: any team member may CALL the route; the shared
- *    helper allows OWNER-flips-anyone and MANAGER-flips-own (its `forbidden`
+ *    helper allows OWNER/MANAGER-flips-anyone and staff-flips-own (its `forbidden`
  *    maps to 403 here). The acting identity is passed through verbatim.
  *  - DELETE stays owner-only (unchanged).
  */
@@ -177,7 +177,7 @@ describe("PATCH /api/brand/team/[id] — creator-alert email toggle", () => {
     expect(mocks.setTeamMemberAlertEmailPref).toHaveBeenCalledWith(
       BRAND_ID,
       "m-1",
-      { userId: BRAND_ID, teamRole: "OWNER" },
+      BRAND_ID,
       false,
     );
     const body = await res.json();
@@ -194,12 +194,12 @@ describe("PATCH /api/brand/team/[id] — creator-alert email toggle", () => {
     expect(mocks.setTeamMemberAlertEmailPref).toHaveBeenCalledWith(
       BRAND_ID,
       "m-1",
-      { userId: "mgr-user", teamRole: "MANAGER" },
+      "mgr-user",
       true,
     );
   });
 
-  it("maps the helper's `forbidden` (manager flipping someone else) to 403", async () => {
+  it("maps the helper's `forbidden` (editor flipping someone else) to 403", async () => {
     authedManager("mgr-user");
     mocks.setTeamMemberAlertEmailPref.mockResolvedValue({
       status: "forbidden",

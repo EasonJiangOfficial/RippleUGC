@@ -16,7 +16,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireCommunityLeader } from "@/lib/community/auth";
-import { listTeam } from "@/lib/team/manage";
+import { listTeam, resolveViewerMembershipRole } from "@/lib/team/manage";
 import { requireTeamInviteManager } from "@/lib/team/invite-link-http";
 import {
   inviteTeamMember,
@@ -28,11 +28,14 @@ import {
  * manager) may view; `viewerRole` lets the UI gate its management controls.
  */
 export async function GET() {
-  const { communityId, teamRole, error } = await requireCommunityLeader();
+  const { userId, communityId, teamRole, error } = await requireCommunityLeader();
   if (error) return error;
 
-  const team = await listTeam(communityId!);
-  return NextResponse.json({ team, communityId, viewerRole: teamRole });
+  const [team, viewerMembershipRole] = await Promise.all([
+    listTeam(communityId!),
+    resolveViewerMembershipRole(communityId!, userId!),
+  ]);
+  return NextResponse.json({ team, communityId, viewerRole: teamRole, viewerMembershipRole });
 }
 
 const inviteSchema = z.object({
