@@ -19,6 +19,10 @@ export interface OrgAccount {
   email: string;
 }
 
+export interface OrgStudentAccount extends OrgAccount {
+  preferredEditorUserId: string | null;
+}
+
 export interface OrgEditorAssignmentRow {
   id: string;
   editorUserId: string;
@@ -27,7 +31,7 @@ export interface OrgEditorAssignmentRow {
 
 export interface OrgEditorData {
   editors: OrgAccount[];
-  students: OrgAccount[];
+  students: OrgStudentAccount[];
   assignments: OrgEditorAssignmentRow[];
 }
 
@@ -46,6 +50,7 @@ export async function getOrgEditorData(brandId: string): Promise<OrgEditorData> 
       where: { brandId },
       select: {
         creatorId: true,
+        preferredEditorUserId: true,
         creator: { select: { name: true, email: true } },
       },
       orderBy: { joinedAt: "asc" },
@@ -66,6 +71,7 @@ export async function getOrgEditorData(brandId: string): Promise<OrgEditorData> 
       userId: r.creatorId,
       name: r.creator.name,
       email: r.creator.email,
+      preferredEditorUserId: r.preferredEditorUserId,
     })),
     assignments: assignmentRows,
   };

@@ -18,7 +18,7 @@
  * MONEY-FREE: shows only names/emails — never pay/payout.
  */
 import { useCallback, useEffect, useState } from "react";
-import { Plus, X, UserPlus } from "lucide-react";
+import { Plus, Star, X, UserPlus } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 
@@ -28,6 +28,10 @@ interface Person {
   email: string;
 }
 
+interface Student extends Person {
+  preferredEditorUserId: string | null;
+}
+
 interface Assignment {
   editorUserId: string;
   creatorUserId: string;
@@ -35,7 +39,7 @@ interface Assignment {
 
 interface EditorData {
   editors: Person[];
-  students: Person[];
+  students: Student[];
   assignments: Assignment[];
 }
 
@@ -150,6 +154,10 @@ export function EditorManager({
   }
 
   const studentById = new Map((data?.students ?? []).map((c) => [c.userId, c]));
+  const editorById = new Map((data?.editors ?? []).map((e) => [e.userId, e]));
+  const studentsWithPreference = (data?.students ?? []).filter(
+    (s) => s.preferredEditorUserId,
+  );
 
   return (
     <div className="space-y-6">
@@ -201,6 +209,38 @@ export function EditorManager({
         </GlassCard>
       )}
 
+      {studentsWithPreference.length > 0 ? (
+        <GlassCard className="space-y-3">
+          <h2 className="text-sm font-semibold text-themed">
+            Student editor preferences
+          </h2>
+          <p className="text-xs text-[var(--glass-text-muted)]">
+            Creators pick their preferred editor on the post planner. Use this when assigning work.
+          </p>
+          <ul className="space-y-1.5">
+            {studentsWithPreference.map((student) => {
+              const pref = student.preferredEditorUserId
+                ? editorById.get(student.preferredEditorUserId)
+                : null;
+              return (
+                <li
+                  key={student.userId}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg surface-secondary px-3 py-2 text-xs"
+                >
+                  <span className="font-medium text-themed">
+                    {student.name ?? student.email}
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-themed-muted">
+                    <Star className="h-3 w-3 text-[var(--color-primary)]" />
+                    {pref?.name ?? pref?.email ?? "Unknown editor"}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </GlassCard>
+      ) : null}
+
       {/* Editor roster + assignments */}
       {(data?.editors ?? []).length === 0 ? (
         <GlassCard className="py-8 text-center">
@@ -249,8 +289,15 @@ export function EditorManager({
                       return (
                         <span
                           key={sid}
-                          className="flex items-center gap-1 rounded-lg bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed"
+                          className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-themed ${
+                            s?.preferredEditorUserId === editor.userId
+                              ? "bg-[var(--color-primary)]/10 ring-1 ring-[var(--color-primary)]/30"
+                              : "bg-[var(--surface-secondary)]"
+                          }`}
                         >
+                          {s?.preferredEditorUserId === editor.userId ? (
+                            <Star className="h-3 w-3 fill-[var(--color-primary)] text-[var(--color-primary)]" aria-hidden />
+                          ) : null}
                           {s?.name ?? s?.email ?? sid}
                           <button
                             type="button"
