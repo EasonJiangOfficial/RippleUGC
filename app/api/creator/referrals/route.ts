@@ -5,7 +5,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
-import { isReferralProgramActive } from "@/lib/referral/settings";
+import {
+  getReferralProgramSettings,
+  isReferralProgramActive,
+} from "@/lib/referral/settings";
 import {
   buildReferralLink,
   ensureOrCreateReferralCode,
@@ -33,13 +36,21 @@ export async function GET(_req: NextRequest) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  const codeRow = await ensureOrCreateReferralCode(userId!);
+  const [codeRow, settings, { stats, attributions }] = await Promise.all([
+    ensureOrCreateReferralCode(userId!),
+    getReferralProgramSettings(),
+    getCreatorReferralDashboard(userId!),
+  ]);
+
   const referralLink = codeRow ? buildReferralLink(codeRow.code) : null;
-  const { stats, attributions } = await getCreatorReferralDashboard(userId!);
 
   return NextResponse.json({
     referralLink,
     code: codeRow?.code ?? null,
+    rewards: {
+      proCents: settings.referrerRewardProCents,
+      maxCents: settings.referrerRewardMaxCents,
+    },
     stats,
     attributions,
   });

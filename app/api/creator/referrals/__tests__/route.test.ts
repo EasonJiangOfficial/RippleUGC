@@ -10,6 +10,7 @@ const mockIsActive = vi.fn();
 const mockEnsureCode = vi.fn();
 const mockBuildLink = vi.fn();
 const mockGetDashboard = vi.fn();
+const mockGetSettings = vi.fn();
 
 vi.mock("@/lib/session", () => ({
   requireSession: () => mockRequireSession(),
@@ -17,6 +18,7 @@ vi.mock("@/lib/session", () => ({
 
 vi.mock("@/lib/referral/settings", () => ({
   isReferralProgramActive: () => mockIsActive(),
+  getReferralProgramSettings: () => mockGetSettings(),
 }));
 
 vi.mock("@/lib/referral/codes", () => ({
@@ -48,6 +50,10 @@ describe("GET /api/creator/referrals", () => {
     mockUserFindUnique.mockResolvedValue({ role: "CREATOR" });
     mockEnsureCode.mockResolvedValue({ code: "alice" });
     mockBuildLink.mockReturnValue("https://rippleugc.com/?ref=alice");
+    mockGetSettings.mockResolvedValue({
+      referrerRewardProCents: 2000,
+      referrerRewardMaxCents: 3000,
+    });
     mockGetDashboard.mockResolvedValue({
       stats: {
         clicks: 2,
@@ -98,6 +104,7 @@ describe("GET /api/creator/referrals", () => {
     expect(json.referralLink).toBe("https://rippleugc.com/?ref=alice");
     expect(json.code).toBe("alice");
     expect(json.stats.availableCents).toBe(2500);
+    expect(json.rewards).toEqual({ proCents: 2000, maxCents: 3000 });
     expect(json.attributions).toHaveLength(1);
   });
 
