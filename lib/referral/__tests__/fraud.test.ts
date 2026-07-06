@@ -125,6 +125,7 @@ describe("getPaymentMethodFingerprintFromCustomer", () => {
 describe("getPaymentMethodFingerprintFromInvoice", () => {
   it("reads card fingerprint from payment intent", async () => {
     const stripe = {
+      invoicePayments: { list: vi.fn() },
       paymentIntents: {
         retrieve: vi.fn().mockResolvedValue({
           payment_method: {
@@ -136,7 +137,10 @@ describe("getPaymentMethodFingerprintFromInvoice", () => {
     } as unknown as Stripe;
 
     const fp = await getPaymentMethodFingerprintFromInvoice(stripe, {
-      payment_intent: "pi_1",
+      id: "in_1",
+      payments: {
+        data: [{ payment: { payment_intent: "pi_1" } }],
+      },
     } as Stripe.Invoice);
 
     expect(fp).toBe("fp_inv");
@@ -176,7 +180,7 @@ describe("evaluateConversionFraud", () => {
       stripe,
       referrerId: "ref-1",
       referredCustomerId: "cus_new",
-      invoice: { payment_intent: "pi_1" } as Stripe.Invoice,
+      invoice: { id: "in_1", payments: { data: [{ payment: { payment_intent: "pi_1" } }] } } as Stripe.Invoice,
     });
 
     expect(result.blocked).toBe(true);
@@ -185,6 +189,7 @@ describe("evaluateConversionFraud", () => {
 
   it("flags missing fingerprints as suspicious", async () => {
     const stripeNoPm = {
+      invoicePayments: { list: vi.fn().mockResolvedValue({ data: [] }) },
       paymentIntents: {
         retrieve: vi.fn().mockResolvedValue({ payment_method: null }),
       },
@@ -198,7 +203,7 @@ describe("evaluateConversionFraud", () => {
       stripe: stripeNoPm,
       referrerId: "ref-1",
       referredCustomerId: "cus_new",
-      invoice: { payment_intent: "pi_1" } as Stripe.Invoice,
+      invoice: { id: "in_1", payments: { data: [{ payment: { payment_intent: "pi_1" } }] } } as Stripe.Invoice,
       signupFlags: ["no_linked_click"],
     });
 

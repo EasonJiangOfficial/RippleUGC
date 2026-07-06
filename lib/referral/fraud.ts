@@ -130,13 +130,35 @@ export async function getPaymentMethodFingerprintFromCustomer(
   return methods.data[0]?.card?.fingerprint ?? null;
 }
 
+function paymentIntentIdFromInvoice(invoice: Stripe.Invoice): string | null {
+  const embedded = invoice.payments?.data ?? [];
+  for (const row of embedded) {
+    const piRef = row.payment?.payment_intent;
+    const id = typeof piRef === "string" ? piRef : piRef?.id;
+    if (id) return id;
+  }
+  return null;
+}
+
 /** Card fingerprint from the invoice's payment intent. */
 export async function getPaymentMethodFingerprintFromInvoice(
   stripe: Stripe,
   invoice: Stripe.Invoice,
 ): Promise<string | null> {
-  const piRef = invoice.payment_intent;
-  const piId = typeof piRef === "string" ? piRef : piRef?.id;
+  let piId = paymentIntentIdFromInvoice(invoice);
+
+  if (!piId) {
+    const listed = await stripe.invoicePayments.list({
+      invoice: invoice.id,
+      limit: 5,
+    });
+    for (const row of listed.data) {
+      const piRef = row.payment?.payment_intent;
+      piId = typeof piRef === "string" ? piRef : piRef?.id ?? null;
+      if (piId) break;
+    }
+  }
+
   if (!piId) return null;
 
   const pi = await stripe.paymentIntents.retrieve(piId, {
