@@ -10,7 +10,7 @@ import {
   type EditedPostRow,
   type EditorMeta,
 } from "@/lib/editor/analytics";
-import { EDITOR_TEAM_ROLE } from "@/lib/editor/session";
+import { EDITOR_STAFF_ROLES } from "@/lib/editor/session";
 
 export interface CreatorEditorRow {
   userId: string;
@@ -72,7 +72,7 @@ export async function getCreatorEditorRoster(
   const [editorMemberships, assignments, pendingRows, doneRows] =
     await Promise.all([
       prisma.brandTeamMember.findMany({
-        where: { brandId: { in: orgIds }, role: EDITOR_TEAM_ROLE },
+        where: { brandId: { in: orgIds }, role: { in: [...EDITOR_STAFF_ROLES] } },
         select: {
           brandId: true,
           userId: true,
@@ -204,7 +204,7 @@ export async function setCreatorPreferredEditor(
 
   if (editorUserId) {
     const editorSeat = await prisma.brandTeamMember.findFirst({
-      where: { brandId: orgId, userId: editorUserId, role: EDITOR_TEAM_ROLE },
+      where: { brandId: orgId, userId: editorUserId, role: { in: [...EDITOR_STAFF_ROLES] } },
       select: { id: true },
     });
     if (!editorSeat) return { status: "invalid-editor" };

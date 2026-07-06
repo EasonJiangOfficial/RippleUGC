@@ -6,12 +6,12 @@
  * scoping + validation live here.
  *
  * Both parties MUST belong to the SAME org (`brandId`):
- *   - the editor is a BrandTeamMember of the org with role="EDITOR";
+ *   - the editor is a BrandTeamMember with role EDITOR or HEAD_EDITOR;
  *   - the student is a BrandMembership creator of the org.
  * Every mutation re-verifies this so a guessed id can never cross orgs.
  */
 import { prisma } from "@/lib/prisma";
-import { EDITOR_TEAM_ROLE } from "@/lib/editor/session";
+import { EDITOR_STAFF_ROLES, EDITOR_TEAM_ROLE } from "@/lib/editor/session";
 
 export interface OrgAccount {
   userId: string;
@@ -39,7 +39,7 @@ export interface OrgEditorData {
 export async function getOrgEditorData(brandId: string): Promise<OrgEditorData> {
   const [editorRows, studentRows, assignmentRows] = await Promise.all([
     prisma.brandTeamMember.findMany({
-      where: { brandId, role: EDITOR_TEAM_ROLE },
+      where: { brandId, role: { in: [...EDITOR_STAFF_ROLES] } },
       select: {
         userId: true,
         user: { select: { name: true, email: true } },
@@ -93,7 +93,7 @@ export async function assignEditorToStudent(
 ): Promise<AssignEditorResult> {
   const [editorMembership, studentMembership] = await Promise.all([
     prisma.brandTeamMember.findFirst({
-      where: { brandId, userId: editorUserId, role: EDITOR_TEAM_ROLE },
+      where: { brandId, userId: editorUserId, role: { in: [...EDITOR_STAFF_ROLES] } },
       select: { id: true },
     }),
     prisma.brandMembership.findFirst({

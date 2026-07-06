@@ -39,6 +39,7 @@ beforeEach(() => {
 describe("defaultEmailOnCreatorAlertsForRole", () => {
   it("defaults EDITOR off and other staff roles on", () => {
     expect(defaultEmailOnCreatorAlertsForRole("EDITOR")).toBe(false);
+    expect(defaultEmailOnCreatorAlertsForRole("HEAD_EDITOR")).toBe(false);
     expect(defaultEmailOnCreatorAlertsForRole("MANAGER")).toBe(true);
     expect(defaultEmailOnCreatorAlertsForRole("VA")).toBe(true);
   });

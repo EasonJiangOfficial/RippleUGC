@@ -12,7 +12,7 @@
  * editors + that org's members' posts before delegating.
  */
 import { prisma } from "@/lib/prisma";
-import { EDITOR_TEAM_ROLE } from "@/lib/editor/session";
+import { EDITOR_STAFF_ROLES } from "@/lib/editor/session";
 
 /** One editor's identity for the productivity table. */
 export interface EditorMeta {
@@ -117,7 +117,7 @@ export async function getEditorProductivity(
   opts: { since?: Date } = {},
 ): Promise<EditorProductivity[]> {
   const editorMemberships = await prisma.brandTeamMember.findMany({
-    where: { brandId: orgId, role: EDITOR_TEAM_ROLE },
+    where: { brandId: orgId, role: { in: [...EDITOR_STAFF_ROLES] } },
     select: {
       userId: true,
       user: { select: { name: true, email: true, image: true } },

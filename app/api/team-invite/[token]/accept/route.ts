@@ -71,7 +71,7 @@ const credsSchema = z.object({
 
 /** Where a freshly-joined member should land, by their granted role. */
 function redirectForRole(role: string, orgType: string): string {
-  if (role === "EDITOR") return "/editor";
+  if (role === "EDITOR" || role === "HEAD_EDITOR") return "/editor";
   if (role === "VA") return "/va";
   return orgType === COMMUNITY_ORG_TYPE
     ? "/community/dashboard"

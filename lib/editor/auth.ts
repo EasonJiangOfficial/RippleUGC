@@ -23,14 +23,17 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { resolveEffectiveSession } from "@/lib/admin/effective-user";
-import { EDITOR_TEAM_ROLE } from "@/lib/editor/session";
+import {
+  EDITOR_STAFF_ROLES,
+  HEAD_EDITOR_TEAM_ROLE,
+} from "@/lib/editor/session";
 
 export interface EditorSessionSuccess {
   userId: string;
-  /** The org (brand) id this editor is acting within. */
   brandId: string;
-  /** The creatorUserIds this editor is assigned to in this org (may be empty). */
   creatorUserIds: string[];
+  /** True when the acting membership is HEAD_EDITOR. */
+  isHeadEditor: boolean;
   error: null;
 }
 
@@ -38,6 +41,7 @@ export interface EditorSessionError {
   userId: null;
   brandId: null;
   creatorUserIds: null;
+  isHeadEditor: null;
   error: NextResponse;
 }
 
@@ -48,6 +52,7 @@ function editorError(status: 401 | 403, message: string): EditorSessionError {
     userId: null,
     brandId: null,
     creatorUserIds: null,
+    isHeadEditor: null,
     error: NextResponse.json({ error: message }, { status }),
   };
 }
@@ -77,9 +82,9 @@ export async function requireEditor(): Promise<EditorSessionResult> {
 
   const editorMembership = await prisma.brandTeamMember
     .findFirst({
-      where: { userId, role: EDITOR_TEAM_ROLE },
+      where: { userId, role: { in: [...EDITOR_STAFF_ROLES] } },
       orderBy: [{ invitedAt: "asc" }, { id: "asc" }],
-      select: { brandId: true },
+      select: { brandId: true, role: true },
     })
     .catch(() => null);
 
@@ -108,6 +113,17 @@ export async function requireEditor(): Promise<EditorSessionResult> {
     userId,
     brandId,
     creatorUserIds: assignments.map((a) => a.creatorUserId),
+    isHeadEditor: editorMembership.role === HEAD_EDITOR_TEAM_ROLE,
     error: null,
   };
+}
+
+/** HEAD_EDITOR-only guard for assignment management routes. */
+export async function requireHeadEditor(): Promise<EditorSessionResult> {
+  const result = await requireEditor();
+  if (result.error) return result;
+  if (!result.isHeadEditor) {
+    return editorError(403, "Head editor access required");
+  }
+  return result;
 }

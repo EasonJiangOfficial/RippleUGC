@@ -2,50 +2,62 @@
  * Editor session detection — client-safe pure helpers (NO server imports), so
  * both the /editor layout (client) and the middleware gate can share ONE rule.
  *
- * An EDITOR is ORG TEAM STAFF: a team membership whose role is "EDITOR" (rooted
- * in BrandTeamMember.role, surfaced on the session as a `teamMemberships` claim
- * entry). This is deliberately independent of the global `User.role` — editor
- * accounts are provisioned as coaching accounts (global role CREATOR) and their
- * editor-ness lives entirely in the org membership. Mirrors lib/va/session.ts.
- *
- * The middleware /editor gate (middleware.ts) is the security boundary; these
- * helpers drive client chrome + convenience routing only.
+ * Editor staff = BrandTeamMember.role "EDITOR" (video editor) or "HEAD_EDITOR"
+ * (lead editor who can also assign students to editors). Both use /editor.
  */
-
 /** BrandTeamMember.role value marking a video-editor staff seat. */
 export const EDITOR_TEAM_ROLE = "EDITOR" as const;
+
+/** Lead editor — full editor workspace + assign students to editors. */
+export const HEAD_EDITOR_TEAM_ROLE = "HEAD_EDITOR" as const;
+
+/** Roles that grant access to the /editor workspace. */
+export const EDITOR_STAFF_ROLES = [
+  EDITOR_TEAM_ROLE,
+  HEAD_EDITOR_TEAM_ROLE,
+] as const;
+
+export type EditorStaffRole = (typeof EDITOR_STAFF_ROLES)[number];
 
 /** The editor workspace landing route. */
 export const EDITOR_HOME = "/editor" as const;
 
-/** Minimal membership-claim shape carried on the session/JWT. */
 export interface EditorMembershipClaim {
   role?: string;
   orgType?: string;
 }
 
-/** Minimal session-user shape these helpers read. */
 export interface EditorSessionUser {
   role?: string;
   teamMemberships?: EditorMembershipClaim[];
 }
 
-/** True when ≥1 team membership is an EDITOR staff seat. */
+export function isEditorStaffRole(role: string): role is EditorStaffRole {
+  return (EDITOR_STAFF_ROLES as readonly string[]).includes(role);
+}
+
+/** True when ≥1 team membership is editor staff (EDITOR or HEAD_EDITOR). */
 export function hasEditorMembership(
   memberships: readonly EditorMembershipClaim[] | undefined,
 ): boolean {
-  return (memberships ?? []).some((m) => m.role === EDITOR_TEAM_ROLE);
+  return (memberships ?? []).some((m) => isEditorStaffRole(m.role ?? ""));
 }
 
-/**
- * True when this session is an editor (org team staff confined to /editor).
- *
- * A global BRAND-role org account is never an editor (editors are provisioned
- * as team-staff coaching accounts). Otherwise, any EDITOR-role membership claim
- * marks the session as an editor.
- */
+/** True when ≥1 membership is HEAD_EDITOR. */
+export function hasHeadEditorMembership(
+  memberships: readonly EditorMembershipClaim[] | undefined,
+): boolean {
+  return (memberships ?? []).some((m) => m.role === HEAD_EDITOR_TEAM_ROLE);
+}
+
 export function sessionIsEditor(user: EditorSessionUser | undefined): boolean {
   if (!user) return false;
   if (user.role === "BRAND") return false;
   return hasEditorMembership(user.teamMemberships);
+}
+
+export function sessionIsHeadEditor(user: EditorSessionUser | undefined): boolean {
+  if (!user) return false;
+  if (user.role === "BRAND") return false;
+  return hasHeadEditorMembership(user.teamMemberships);
 }

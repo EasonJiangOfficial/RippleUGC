@@ -11,7 +11,7 @@ import {
   getEditorStudents,
   type EditorVideoRow,
 } from "@/lib/editor/videos";
-import { EDITOR_TEAM_ROLE } from "@/lib/editor/session";
+import { EDITOR_STAFF_ROLES } from "@/lib/editor/session";
 
 export interface LeaderEditorOverviewRow extends EditorProductivity {
   assignedStudents: number;
@@ -87,7 +87,7 @@ export async function getOrgEditorDetail(
   opts: { since?: Date } = {},
 ): Promise<LeaderEditorDetail | null> {
   const member = await prisma.brandTeamMember.findFirst({
-    where: { brandId: orgId, userId: editorUserId, role: EDITOR_TEAM_ROLE },
+    where: { brandId: orgId, userId: editorUserId, role: { in: [...EDITOR_STAFF_ROLES] } },
     select: { userId: true },
   });
   if (!member) return null;

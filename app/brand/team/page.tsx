@@ -237,6 +237,7 @@ export default function BrandTeamPage() {
             >
               <option value="MANAGER">Manager</option>
               <option value="EDITOR">Editor</option>
+              <option value="HEAD_EDITOR">Head editor</option>
               <option value="VA">VA</option>
             </select>
             <Button
@@ -354,6 +355,7 @@ export default function BrandTeamPage() {
                         <option value="OWNER">Owner</option>
                         <option value="MANAGER">Manager</option>
                         <option value="EDITOR">Editor</option>
+              <option value="HEAD_EDITOR">Head editor</option>
                         <option value="VA">VA</option>
                       </select>
                       <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 w-3 h-3 text-themed-muted pointer-events-none" />
