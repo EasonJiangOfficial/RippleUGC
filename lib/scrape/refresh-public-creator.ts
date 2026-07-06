@@ -212,7 +212,7 @@ export async function refreshPublicCreator(
 
     await prisma.publicCreator.update({
       where: { id: creator.id },
-      data: { scrapeError: errMsg },
+      data: { lastScrapedAt: new Date(), scrapeError: errMsg },
     });
 
     if (err instanceof Looter2RateLimitError) {

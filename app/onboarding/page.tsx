@@ -7,7 +7,7 @@
  * wizard walks a first-time creator (User.onboardingCompleted === false,
  * enforced by AppLayout's redirect) through setting up their REAL campaign:
  *
- *   1. Create the campaign (name + color)      → POST /api/campaigns
+ *   1. Join an open campaign or create your own → joinable API / POST /api/campaigns
  *   2. Default hashtags                        → PATCH /api/campaigns/[id]
  *   3. Daily video limit                       → PATCH /api/campaigns/[id]
  *   4. Pay structure (base + view bonuses)     → PATCH /api/campaigns/[id]
@@ -15,7 +15,7 @@
  *   6. Tour of the essentials (campaign page, planner, Google Drive link,
  *      finances) ending in "Go to your campaign".
  *
- * Resumable with NO new columns: an existing own campaign skips step 1 and
+ * Resumable with NO new columns: an existing campaign skips step 1 and
  * pre-fills every field; a localStorage marker restores the exact step after
  * a refresh. Finishing (or skipping) PATCHes the existing
  * /api/user/onboarding-complete flag and fires the legacy tutorial-data
@@ -42,6 +42,8 @@ import {
   clearStoredStep,
   initialStepFor,
   parseWizardCampaign,
+  firstStepAfterCampaignPick,
+  isBrandCampaign,
   pickResumeCampaign,
   storeStep,
   type WizardCampaign,
@@ -128,11 +130,12 @@ export default function OnboardingPage() {
     [campaign],
   );
 
-  // Step 1 → real campaign created.
+  // Step 1 → campaign created or joined; brand replicas skip to accounts.
   const handleCreated = useCallback((created: WizardCampaign) => {
+    const next = firstStepAfterCampaignPick(created);
     setCampaign(created);
-    setStep(2);
-    storeStep(created.id, 2);
+    setStep(next);
+    storeStep(created.id, next);
   }, []);
 
   // Shared PATCH for steps 2-4: saves onto the real campaign and merges the
@@ -235,7 +238,7 @@ export default function OnboardingPage() {
         <StepAccounts
           campaign={campaign}
           onNext={() => goToStep(6)}
-          onBack={() => goToStep(4)}
+          onBack={() => goToStep(campaign && isBrandCampaign(campaign) ? 1 : 4)}
         />
       )}
       {step === 6 && campaign && (

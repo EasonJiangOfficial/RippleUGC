@@ -199,6 +199,16 @@ export async function ensureDailyRows(
 ): Promise<EnsureDailyRowsResult> {
   const { userId, today, tzOffsetMinutes } = args;
 
+  // ULTRA creators receive script-filled rows from the daily script-drop cron
+  // (worker/ultra-script-drop.ts) — empty ensure-daily shells would collide.
+  const owner = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { plan: true },
+  });
+  if (owner?.plan === "ULTRA") {
+    return { created: 0 };
+  }
+
   const window = localDayWindowUtc(today, tzOffsetMinutes);
   if (window === null) {
     // Malformed date — the route validates this, but defend in depth.

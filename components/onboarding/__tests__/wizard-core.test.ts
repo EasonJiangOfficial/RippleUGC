@@ -9,6 +9,8 @@ import {
   clampStep,
   TOTAL_WIZARD_STEPS,
   parseWizardCampaign,
+  firstStepAfterCampaignPick,
+  isBrandCampaign,
   pickResumeCampaign,
   countHashtags,
   wizardCampaignToPayValues,
@@ -132,12 +134,31 @@ describe("parseWizardCampaign", () => {
 });
 
 describe("pickResumeCampaign", () => {
-  it("prefers the first OWN campaign and skips brand-sponsored ones", () => {
+  it("prefers the first OWN campaign, then falls back to brand-joined replicas", () => {
     const brand = { ...CAMPAIGN, id: "b1", brandId: "brand-x" };
     const own = { ...CAMPAIGN, id: "o1" };
     expect(pickResumeCampaign([brand, own])?.id).toBe("o1");
-    expect(pickResumeCampaign([brand])).toBeNull();
+    expect(pickResumeCampaign([brand])?.id).toBe("b1");
     expect(pickResumeCampaign([])).toBeNull();
+  });
+});
+
+describe("brand campaign onboarding steps", () => {
+  it("detects brand replicas and skips to accounts", () => {
+    const brand = { ...CAMPAIGN, brandId: "brand-x" };
+    expect(isBrandCampaign(brand)).toBe(true);
+    expect(isBrandCampaign(CAMPAIGN)).toBe(false);
+    expect(firstStepAfterCampaignPick(CAMPAIGN)).toBe(2);
+    expect(firstStepAfterCampaignPick(brand)).toBe(5);
+  });
+
+  it("initialStepFor resumes brand campaigns at step 5 minimum", () => {
+    const brand = { ...CAMPAIGN, id: "b1", brandId: "brand-x" };
+    expect(initialStepFor(brand)).toBe(5);
+    storeStep(brand.id, 6);
+    expect(initialStepFor(brand)).toBe(6);
+    storeStep(brand.id, 3);
+    expect(initialStepFor(brand)).toBe(5);
   });
 });
 

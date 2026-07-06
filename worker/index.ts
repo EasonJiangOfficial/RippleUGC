@@ -162,6 +162,7 @@ import { runCreatorTodoReminders } from "./creator-todo-reminders";
 import { runWeeklyGoalReminders } from "./weekly-goal-reminders";
 import { runDailyDiscordDigest } from "./daily-discord-digest";
 import { generateDailyWarmupTasks } from "@/lib/va/warmup-queue";
+import { runUltraScriptDrop } from "./ultra-script-drop";
 
 function effectivePlanForWarmups(user: {
   plan: string;
@@ -2354,6 +2355,31 @@ cron.schedule("15 8 * * *", () => {
       );
     } catch (err) {
       console.error("[cron] va-warmup-queue error:", err);
+    }
+  });
+});
+
+// ─── Ultra daily script-drop — runs daily at 07:00 UTC ───────────────────────
+// Drops real transcript/caption scripts into the planner for ULTRA creators.
+// Idempotent via ScheduledPost.ultraScriptDroppedAt + day-keyed email outbox.
+cron.schedule("0 7 * * *", () => {
+  void safeWithCronLock("ultra-script-drop", 10 * 60 * 1000, async () => {
+    try {
+      const summary = await runUltraScriptDrop();
+      console.log(
+        `[cron] ultra-script-drop: ${summary.rowsCreated} row(s) for ${summary.creators} creator(s) ` +
+          `(${summary.campaigns} campaign(s), ${summary.emailsEnqueued} email(s), ` +
+          `${summary.skippedNoInspiration} skipped-no-inspiration)`,
+      );
+    } catch (err) {
+      console.error("[cron] ultra-script-drop error:", err);
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.WORKER_PROCESS,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
     }
   });
 });

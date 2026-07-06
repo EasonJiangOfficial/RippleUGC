@@ -310,6 +310,7 @@ describe("syncCreator", () => {
       expect.objectContaining({
         data: expect.objectContaining({
           scrapeError: expect.stringMatching(/All Instagram methods failed/),
+          lastScrapedAt: expect.any(Date),
         }),
       }),
     );
@@ -395,6 +396,7 @@ describe("syncCreator", () => {
       expect.objectContaining({
         data: expect.objectContaining({
           scrapeError: expect.stringMatching(/All Instagram methods failed/),
+          lastScrapedAt: expect.any(Date),
         }),
       }),
     );

@@ -24,6 +24,7 @@ import {
   hiddenAccountCount,
   type InspirationOrigin,
 } from "@/lib/inspiration/partition-by-origin";
+import { isCampaignSourceScraping } from "@/lib/inspiration/campaign-videos";
 import {
   useRefreshTags,
   InspirationSourceTagBadges,
@@ -108,13 +109,16 @@ function renderSourceChip(
           <Loader2 className="w-3 h-3 animate-spin" />
           Fetching videos…
         </span>
+      ) : source.scrapeError ? (
+        <span
+          className="flex items-center gap-1 text-[10px] text-red-400 max-w-[12rem]"
+          title={source.scrapeError}
+        >
+          <AlertCircle className="w-3 h-3 shrink-0" />
+          <span className="truncate">Couldn&apos;t fetch</span>
+        </span>
       ) : (
         <span className="text-[10px] text-themed/40">{source.videos.length} videos</span>
-      )}
-      {source.scrapeError && !scrapingSourceIds.has(source.id) && (
-        <span title={source.scrapeError}>
-          <AlertCircle className="w-3 h-3 text-red-400" />
-        </span>
       )}
       <InspirationSourceTagBadges tags={assignedTags} />
       {editableTags &&
@@ -244,15 +248,11 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
       const data = await res.json();
       const fresh: InspirationSourceData[] = data.sources;
       setSources(fresh);
-      // Seed the loading set from any source still mid-scrape (no videos AND
-      // never scraped). This makes a pending scrape show "Fetching videos…"
-      // and start polling even after a page reload — the user shouldn't have
-      // to refresh to see it resolve. Failed scrapes (lastScrapedAt set) are
-      // excluded so they surface their error instead of spinning forever.
+      // Seed polling from sources still mid-scrape (see isCampaignSourceScraping).
       setScrapingSourceIds((prev) => {
         const next = new Set(prev);
         for (const s of fresh) {
-          if (s.videos.length === 0 && !s.lastScrapedAt) next.add(s.id);
+          if (isCampaignSourceScraping(s)) next.add(s.id);
         }
         return next;
       });
@@ -279,14 +279,11 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
         const freshSources: InspirationSourceData[] = data.sources;
         setSources(freshSources);
 
-        // Remove sources that now have videos or a lastScrapedAt (scrape finished)
         setScrapingSourceIds((prev) => {
           const still = new Set<string>();
           for (const sid of prev) {
             const found = freshSources.find((s) => s.id === sid);
-            if (found && found.videos.length === 0 && !found.lastScrapedAt) {
-              still.add(sid);
-            }
+            if (found && isCampaignSourceScraping(found)) still.add(sid);
           }
           return still;
         });
@@ -324,7 +321,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
 
       // If the newly added source has no videos yet, mark it as scraping
       const newSource = data.source;
-      if (newSource && newSource.videos.length === 0 && !newSource.lastScrapedAt) {
+      if (newSource && isCampaignSourceScraping(newSource)) {
         setScrapingSourceIds((prev) => new Set([...prev, newSource.id]));
       }
 
