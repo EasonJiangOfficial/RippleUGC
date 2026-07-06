@@ -12,8 +12,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   prisma: {
-    campaign: { findMany: vi.fn() },
-    scheduledPost: { count: vi.fn(), createMany: vi.fn() },
+    campaign: { findMany: vi.fn(), update: vi.fn() },
+    scheduledPost: { count: vi.fn(), createMany: vi.fn(), updateMany: vi.fn() },
     $transaction: vi.fn(),
   },
 }));
@@ -155,6 +155,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   wireTransaction();
   mocks.prisma.scheduledPost.createMany.mockResolvedValue({ count: 0 });
+  mocks.prisma.scheduledPost.updateMany.mockResolvedValue({ count: 0 });
+  mocks.prisma.campaign.update.mockResolvedValue({});
 });
 
 describe("ensureDailyRows", () => {
@@ -350,4 +352,77 @@ describe("ensureDailyRows", () => {
     expect(res.created).toBe(0);
     expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
   });
+  it("excludes isMaster campaigns from generation (matches GET /api/campaigns)", async () => {
+    mocks.prisma.campaign.findMany.mockResolvedValue([]);
+    await ensureDailyRows({
+      userId: "u1",
+      today: "2026-06-18",
+      tzOffsetMinutes: 0,
+    });
+    expect(mocks.prisma.campaign.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ isMaster: false }),
+      }),
+    );
+  });
+
+  it("syncs stale replica dailyVideos from the linked master before deficit math", async () => {
+    mocks.prisma.campaign.findMany
+      .mockResolvedValueOnce([
+        {
+          id: "replica-1",
+          dailyVideos: 2,
+          createdAt: new Date("2026-06-01T00:00:00Z"),
+          masterCampaignId: "master-1",
+        },
+      ])
+      .mockResolvedValueOnce([{ id: "master-1", dailyVideos: 6 }]);
+    mocks.prisma.scheduledPost.count
+      .mockResolvedValueOnce(0)
+      .mockResolvedValueOnce(0);
+
+    const res = await ensureDailyRows({
+      userId: "u1",
+      today: "2026-06-18",
+      tzOffsetMinutes: 0,
+    });
+
+    expect(mocks.prisma.campaign.update).toHaveBeenCalledWith({
+      where: { id: "replica-1" },
+      data: { dailyVideos: 6 },
+    });
+    expect(res.created).toBe(6);
+    const arg = mocks.prisma.scheduledPost.createMany.mock.calls[0][0];
+    expect(arg.data).toHaveLength(6);
+  });
+
+  it("soft-cancels legacy empty shells tied to isMaster templates on run", async () => {
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      {
+        id: "camp-1",
+        dailyVideos: 1,
+        createdAt: new Date("2026-06-01T00:00:00Z"),
+        masterCampaignId: null,
+      },
+    ]);
+    mocks.prisma.scheduledPost.count
+      .mockResolvedValueOnce(0)
+      .mockResolvedValueOnce(0);
+
+    await ensureDailyRows({
+      userId: "u1",
+      today: "2026-06-18",
+      tzOffsetMinutes: 0,
+    });
+
+    expect(mocks.prisma.scheduledPost.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          campaign: { isMaster: true },
+        }),
+        data: { status: "CANCELLED" },
+      }),
+    );
+  });
+
 });
