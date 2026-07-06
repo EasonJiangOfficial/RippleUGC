@@ -23,6 +23,7 @@ beforeEach(() => {
     overview: {
       videosEdited: 3,
       avgEditMs: 600_000,
+      avgRevisionsPerVideo: 1.5,
       inEditingNow: 2,
       assignedStudents: 1,
     },
@@ -47,11 +48,8 @@ beforeEach(() => {
       },
     ],
     queueSnapshot: {
-      NOT_STARTED: 0,
-      FILMING: 0,
-      EDITING: 2,
-      FEEDBACK: 1,
-      POSTED: 0,
+      NOT_STARTED: 1,
+      IN_PROGRESS: 1,
     },
     recentActivity: [
       {
@@ -83,7 +81,8 @@ describe("GET /api/editor/dashboard", () => {
     const body = await res.json();
     expect(body.period).toBe("30d");
     expect(body.overview.videosEdited).toBe(3);
-    expect(body.overview.queueTotal).toBe(3);
+    expect(body.overview.avgRevisionsPerVideo).toBe(1.5);
+    expect(body.overview.queueTotal).toBe(2);
     expect(body.overview.completedThisWeek).toBe(7);
     expect(body.byStudent[0]).toMatchObject({
       id: "cA",
@@ -91,8 +90,8 @@ describe("GET /api/editor/dashboard", () => {
       href: "/editor/cA",
     });
     expect(body.queue).toEqual([
-      { label: "Editing", count: 2, colorClass: "bg-indigo-500" },
-      { label: "Feedback", count: 1, colorClass: "bg-amber-500" },
+      { label: "Not started editing", count: 1, colorClass: "bg-slate-400" },
+      { label: "Editing", count: 1, colorClass: "bg-indigo-500" },
     ]);
     expect(body.activity[0]).toEqual({
       id: "post-1",

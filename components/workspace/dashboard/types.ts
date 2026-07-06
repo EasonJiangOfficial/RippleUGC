@@ -44,6 +44,8 @@ export interface WorkspaceActivityItem {
 export interface EditorDashboardOverview {
   videosEdited: number;
   avgEditMs: number | null;
+  /** Mean revision rounds per finished edit in the selected period. */
+  avgRevisionsPerVideo: number | null;
   inEditingNow: number;
   assignedStudents: number;
   queueTotal: number;

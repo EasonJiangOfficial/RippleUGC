@@ -17,7 +17,7 @@ import { AlertOctagon, ArrowLeft, RefreshCw, Zap } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
-import type { CreatorTrendAlertDTO } from "@/lib/alerts/creator-trends/types";
+import type { OrgTrendAlertDTO } from "@/lib/alerts/org-trend-feed";
 import type { AvailableChannel } from "@/lib/approval/messaging-types";
 import { AlertCard } from "./AlertCard";
 import { AlertsDiscordCard } from "./AlertsDiscordCard";
@@ -33,7 +33,7 @@ import { alertsApiBase, type AlertsVariant } from "./useUnreadAlerts";
 const PAGE_SIZE = 20;
 
 interface AlertsListPayload {
-  alerts: CreatorTrendAlertDTO[];
+  alerts: OrgTrendAlertDTO[];
   unreadCount: number;
   total: number;
   page: number;
@@ -161,6 +161,7 @@ export function AlertsPageClient({ variant }: AlertsPageClientProps) {
   const creatorOptions = useMemo<CreatorOption[]>(() => {
     const seen = new Map<string, CreatorOption>();
     for (const a of data?.alerts ?? []) {
+      if (a.subjectKind !== "creator") continue;
       if (!seen.has(a.creatorId)) {
         seen.set(a.creatorId, { creatorId: a.creatorId, name: a.creatorName });
       }
@@ -425,7 +426,7 @@ function AlertGroup({
 }: {
   heading: string;
   accentClass: string;
-  alerts: CreatorTrendAlertDTO[];
+  alerts: OrgTrendAlertDTO[];
   variant: AlertsVariant;
   onMarkRead: (id: string) => void;
   onDismiss: (id: string) => void;

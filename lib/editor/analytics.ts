@@ -28,6 +28,7 @@ export interface EditedPostRow {
   editorState: string;
   editStartedAt: Date | null;
   editDoneAt: Date | null;
+  editRevisionCount?: number;
 }
 
 /** Per-editor productivity — MONEY-FREE (no earnings fields, ever). */
@@ -157,8 +158,19 @@ export async function getEditorProductivity(
 export interface EditorSelfPerformance {
   videosEdited: number;
   avgEditMs: number | null;
+  /** Mean revision rounds per finished edit in the selected period. */
+  avgRevisionsPerVideo: number | null;
   inEditingNow: number;
   assignedStudents: number;
+}
+
+/** Mean editRevisionCount over DONE rows; null when there are none. */
+export function computeAvgRevisionsPerVideo(
+  rows: readonly Pick<EditedPostRow, "editRevisionCount">[],
+): number | null {
+  if (rows.length === 0) return null;
+  const sum = rows.reduce((acc, row) => acc + (row.editRevisionCount ?? 0), 0);
+  return sum / rows.length;
 }
 
 /**
@@ -174,6 +186,7 @@ export async function getEditorSelfPerformance(
     return {
       videosEdited: 0,
       avgEditMs: null,
+      avgRevisionsPerVideo: null,
       inEditingNow: 0,
       assignedStudents: 0,
     };
@@ -192,6 +205,7 @@ export async function getEditorSelfPerformance(
         editorState: true,
         editStartedAt: true,
         editDoneAt: true,
+        editRevisionCount: true,
       },
     }),
     prisma.scheduledPost.count({
@@ -209,6 +223,7 @@ export async function getEditorSelfPerformance(
   return {
     videosEdited: self?.videosEdited ?? 0,
     avgEditMs: self?.avgEditMs ?? null,
+    avgRevisionsPerVideo: computeAvgRevisionsPerVideo(doneRows),
     inEditingNow,
     assignedStudents: creatorUserIds.length,
   };

@@ -23,6 +23,7 @@ export interface FootageRowState {
   editorState: string;
   hasVideo: boolean;
   footageApprovedAt?: Date | string | null;
+  editRevisionCount?: number;
 }
 
 export interface FootageTransitionPatch {
@@ -31,6 +32,7 @@ export interface FootageTransitionPatch {
   editStartedAt?: null;
   editDoneAt?: null;
   editedByUserId?: null;
+  editRevisionCount?: number;
 }
 
 export type FootageTransitionPlan =
@@ -47,7 +49,7 @@ export function planFootageTransition(
   current: FootageRowState,
   action: FootageAction,
 ): FootageTransitionPlan {
-  const { creativePhase, editorState, hasVideo, footageApprovedAt } = current;
+  const { creativePhase, editorState, hasVideo, footageApprovedAt, editRevisionCount } = current;
 
   if (action === "HAND_OFF") {
     if (creativePhase !== "FILMING") {
@@ -66,7 +68,7 @@ export function planFootageTransition(
     }
     return {
       ok: true,
-      patch: { creativePhase: "EDITING", editorState: "NOT_STARTED" },
+      patch: { creativePhase: "EDITING", editorState: "NOT_STARTED", editRevisionCount: 0 },
       notifyEditors: true,
       clearFootageApproved: true,
     };
@@ -113,6 +115,7 @@ export function planFootageTransition(
       editStartedAt: null,
       editDoneAt: null,
       editedByUserId: null,
+      editRevisionCount: (editRevisionCount ?? 0) + 1,
     },
     notifyEditors: true,
     clearFootageApproved: true,

@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Film,
   Layers,
+  RotateCcw,
   Timer,
   Users,
   Video,
@@ -42,6 +43,11 @@ interface EditorStudent {
   email: string;
   image: string | null;
   videos: { id: string }[];
+}
+
+function formatAvgRevisions(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return "—";
+  return value.toFixed(1);
 }
 
 function greeting(): string {
@@ -93,6 +99,7 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
             avgEditMs: number | null;
             inEditingNow: number;
             assignedStudents: number;
+            avgRevisionsPerVideo?: number | null;
           };
         };
         const p = perfData.performance;
@@ -102,6 +109,7 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
           overview: {
             videosEdited: p?.videosEdited ?? 0,
             avgEditMs: p?.avgEditMs ?? null,
+            avgRevisionsPerVideo: p?.avgRevisionsPerVideo ?? null,
             inEditingNow: p?.inEditingNow ?? inEditing,
             assignedStudents: p?.assignedStudents ?? studentList.length,
             queueTotal: inEditing,
@@ -117,7 +125,7 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
             href: `/editor/${s.id}`,
           })),
           queue: [
-            { label: "In editing", count: inEditing, colorClass: "bg-indigo-500" },
+            { label: "Not started editing", count: inEditing, colorClass: "bg-slate-400" },
           ],
           activity: [],
         };
@@ -145,6 +153,11 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
         label: "Avg edit time",
         value: formatDurationMs(o?.avgEditMs ?? null),
         icon: Timer,
+      },
+      {
+        label: "Avg revisions",
+        value: formatAvgRevisions(o?.avgRevisionsPerVideo),
+        icon: RotateCcw,
       },
       { label: "In editing", value: o?.inEditingNow ?? 0, icon: Film },
       { label: "Assigned", value: o?.assignedStudents ?? 0, icon: Users },

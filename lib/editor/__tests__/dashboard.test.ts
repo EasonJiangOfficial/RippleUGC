@@ -22,6 +22,7 @@ beforeEach(() => {
   mockGetEditorSelfPerformance.mockResolvedValue({
     videosEdited: 2,
     avgEditMs: 500_000,
+    avgRevisionsPerVideo: 0.5,
     inEditingNow: 1,
     assignedStudents: 1,
   });
@@ -61,6 +62,7 @@ describe("getEditorDashboard", () => {
 
     expect(out.byStudent).toEqual([]);
     expect(out.trend).toEqual([]);
+    expect(out.queueSnapshot).toEqual({ NOT_STARTED: 0, IN_PROGRESS: 0 });
     expect(mockPrisma.scheduledPost.findMany).not.toHaveBeenCalled();
     expect(mockGetEditorSelfPerformance).toHaveBeenCalledWith("ed1", [], {
       since: expect.any(Date),
@@ -77,5 +79,25 @@ describe("getEditorDashboard", () => {
     expect(trendCall.where.editedByUserId).toBe("ed1");
     expect(trendCall.where.userId).toEqual({ in: ["cA"] });
     expect(trendCall.where.editorState).toBe("DONE");
+  });
+
+  it("builds editor queue snapshot from EDITING-phase editor states only", async () => {
+    mockPrisma.scheduledPost.findMany.mockImplementation((args: { where?: { creativePhase?: string } }) => {
+      if (args?.where?.creativePhase === "EDITING") {
+        return Promise.resolve([
+          { editorState: "NOT_STARTED" },
+          { editorState: "IN_PROGRESS" },
+          { editorState: "IN_PROGRESS" },
+        ]);
+      }
+      return Promise.resolve([]);
+    });
+
+    const out = await getEditorDashboard("ed1", ["cA"], {
+      since: new Date("2026-06-01"),
+      period: "30d",
+    });
+
+    expect(out.queueSnapshot).toEqual({ NOT_STARTED: 1, IN_PROGRESS: 2 });
   });
 });

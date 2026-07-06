@@ -16,8 +16,8 @@ import { z } from "zod";
 import { requireCommunityLeader } from "@/lib/community/auth";
 import {
   ALERT_DEFAULT_LIMIT,
-  listCreatorTrendAlerts,
-} from "@/lib/alerts/creator-trends/queries";
+  listOrgTrendAlerts,
+} from "@/lib/alerts/org-trend-feed";
 
 const querySchema = z.object({
   status: z.enum(["unread", "all"]).default("all"),
@@ -43,7 +43,7 @@ export async function GET(req: NextRequest) {
   }
   const q = parsed.data;
 
-  const response = await listCreatorTrendAlerts(leader.communityId, {
+  const response = await listOrgTrendAlerts(leader.communityId, {
     status: q.status,
     group: q.group,
     creatorId: q.creatorId,

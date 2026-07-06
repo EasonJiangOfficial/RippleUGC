@@ -153,6 +153,8 @@ import { writeHeartbeat, writeWorkerStarted } from "@/lib/worker-heartbeat";
 import type { ServiceName } from "@/lib/worker-heartbeat";
 import { runRefreshOrchestratorTick } from "./refresh-orchestrator-tick";
 import { evaluateAllCreatorTrends } from "./creator-trend-alerts";
+import { evaluateAllEditorTrends } from "./editor-trend-alerts";
+import { evaluateAllVaTrends } from "./va-trend-alerts";
 import { runCreatorPerformanceEmails } from "./creator-performance-emails";
 import { runPostMilestoneEmails } from "./post-milestone-emails";
 import { runRoadmapReminderEmails } from "./roadmap-reminder-emails";
@@ -2729,6 +2731,76 @@ cron.schedule("30 5 * * *", () => {
       });
     }
   });
+});
+
+
+// ─── Editor trend alerts — runs daily at 05:45 UTC ──────────────────────────
+// Evaluates editor queue/throughput alerts after creator-trend-alerts (05:30).
+
+cron.schedule("45 5 * * *", () => {
+  void safeWithCronLock("editor-trend-alerts", 15 * 60 * 1000, async () => {
+    console.log("[cron] Running editor trend evaluation...");
+    const start = Date.now();
+    try {
+      const r = await evaluateAllEditorTrends();
+      await heartbeat(
+        "editor-trend-alerts",
+        "ok",
+        `Evaluated ${r.editors} editors across ${r.orgs} orgs — ${r.upserted} alerts upserted, ${r.errors} errors`,
+        Date.now() - start,
+      );
+    } catch (err) {
+      console.error("[cron] Editor trend evaluation error:", err);
+      await heartbeat(
+        "editor-trend-alerts",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_EDITOR_TREND_ALERTS,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+
+// ─── VA trend alerts — runs daily at 06:00 UTC ───────────────────────────────
+// Evaluates VA warmup/queue alerts after editor-trend-alerts (05:45).
+
+cron.schedule("0 6 * * *", () => {
+  void safeWithCronLock("va-trend-alerts", 15 * 60 * 1000, async () => {
+    console.log("[cron] Running VA trend evaluation...");
+    const start = Date.now();
+    try {
+      const r = await evaluateAllVaTrends();
+      await heartbeat(
+        "va-trend-alerts",
+        "ok",
+        `Evaluated ${r.vas} VAs across ${r.orgs} orgs — ${r.upserted} alerts upserted, ${r.errors} errors`,
+        Date.now() - start,
+      );
+    } catch (err) {
+      console.error("[cron] VA trend evaluation error:", err);
+      await heartbeat(
+        "va-trend-alerts",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_VA_TREND_ALERTS,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+});
+
 });
 
 // ─── Creator performance check-in emails — runs daily at 06:15 UTC ──────────

@@ -31,7 +31,10 @@ process.env.NEXTAUTH_URL = "https://app.test.com";
 process.env.RESEND_API_KEY = "re_test_123";
 
 import {
+  notifyEditorsRevisionRequested,
   notifyEditorsVideoHandedOff,
+  notifyEditorQueueReminder,
+  notifyEditorThroughputStrong,
   notifyVaVideoScheduled,
 } from "@/lib/notification-service";
 

@@ -21,6 +21,7 @@ beforeEach(() => {
   mockGetEditorSelfPerformance.mockResolvedValue({
     videosEdited: 3,
     avgEditMs: 600_000,
+    avgRevisionsPerVideo: 1,
     inEditingNow: 2,
     assignedStudents: 1,
   });

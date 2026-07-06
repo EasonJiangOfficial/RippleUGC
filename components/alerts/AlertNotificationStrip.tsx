@@ -12,7 +12,7 @@ import Link from "next/link";
 import { Zap } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { timeAgo } from "@/lib/relative-time";
-import type { CreatorTrendAlertDTO } from "@/lib/alerts/creator-trends/types";
+import type { OrgTrendAlertDTO } from "@/lib/alerts/org-trend-feed";
 import { useUnreadAlerts, type AlertsVariant } from "./useUnreadAlerts";
 
 const SEVERITY_RANK: Record<string, number> = { WARN: 0, INFO: 1, WIN: 2 };
@@ -29,14 +29,21 @@ const STRIP_FETCH_LIMIT = 20;
 
 /** WARN first, then most recent — the strip's triage ordering. */
 export function orderStripAlerts(
-  alerts: readonly CreatorTrendAlertDTO[],
-): CreatorTrendAlertDTO[] {
+  alerts: readonly OrgTrendAlertDTO[],
+): OrgTrendAlertDTO[] {
   return [...alerts].sort((a, b) => {
     const sev =
       (SEVERITY_RANK[a.severity] ?? 3) - (SEVERITY_RANK[b.severity] ?? 3);
     if (sev !== 0) return sev;
     return b.lastTriggeredAt.localeCompare(a.lastTriggeredAt);
   });
+}
+
+
+function subjectDisplayName(a: OrgTrendAlertDTO): string {
+  if (a.subjectKind === "editor") return a.editorName ?? "Unknown editor";
+  if (a.subjectKind === "va") return a.vaName ?? "Unknown VA";
+  return a.creatorName ?? "Unknown creator";
 }
 
 export function AlertNotificationStrip({
@@ -57,7 +64,7 @@ export function AlertNotificationStrip({
       <div className="flex items-center gap-2.5">
         <Zap className="h-4 w-4 text-blue-500" aria-hidden="true" />
         <span className="text-sm font-semibold text-themed">
-          Creator alerts
+          Team alerts
         </span>
         <span
           aria-label={`${unreadCount} unread alerts`}
@@ -89,7 +96,7 @@ export function AlertNotificationStrip({
               />
               <span className="truncate">
                 <span className="font-medium text-themed">
-                  {a.creatorName ?? "Unknown creator"}
+                  {subjectDisplayName(a)}
                 </span>
                 : {a.title}
               </span>

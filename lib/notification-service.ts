@@ -542,6 +542,105 @@ export async function notifyEditorsVideoHandedOff(params: {
   }
 }
 
+export async function notifyEditorsRevisionRequested(params: {
+  creatorUserId: string;
+  postId: string;
+  videoLabel: string;
+}): Promise<void> {
+  const assignments = await prisma.editorAssignment.findMany({
+    where: { creatorUserId: params.creatorUserId },
+    select: { editorUserId: true },
+  });
+  if (assignments.length === 0) return;
+
+  const creator = await prisma.user.findUnique({
+    where: { id: params.creatorUserId },
+    select: { name: true },
+  });
+  const creatorName = creator?.name?.trim() || "A creator";
+  const label = normalizeVideoLabel(params.videoLabel);
+  const title = "Revision requested";
+  const body = `${creatorName} sent "${label}" back for revision.`;
+  const linkUrl = "/editor";
+  const type = "EDITOR_REVISION_REQUESTED";
+
+  for (const { editorUserId } of assignments) {
+    await createNotification({
+      userId: editorUserId,
+      type,
+      title,
+      body,
+      linkUrl,
+      dedupeKey: `editor-revision:${params.postId}:${editorUserId}`,
+    });
+  }
+}
+
+export async function notifyEditorThroughputStrong(params: {
+  editorUserId: string;
+  videosEdited7d: number;
+}): Promise<void> {
+  const title = "Strong editing week";
+  const body = `You finished ${params.videosEdited7d} video${params.videosEdited7d === 1 ? "" : "s"} in the last 7 days — great momentum.`;
+  await createNotification({
+    userId: params.editorUserId,
+    type: "EDITOR_THROUGHPUT_STRONG",
+    title,
+    body,
+    linkUrl: "/editor",
+    dedupeKey: `editor-throughput-strong:${params.editorUserId}:${new Date().toISOString().slice(0, 10)}`,
+  });
+}
+
+export async function notifyEditorQueueReminder(params: {
+  editorUserId: string;
+  inEditingNow: number;
+}): Promise<void> {
+  const title = "Videos waiting to edit";
+  const body = `${params.inEditingNow} video${params.inEditingNow === 1 ? "" : "s"} in your queue need attention.`;
+  await createNotification({
+    userId: params.editorUserId,
+    type: "EDITOR_QUEUE_REMINDER",
+    title,
+    body,
+    linkUrl: "/editor",
+    dedupeKey: `editor-queue-reminder:${params.editorUserId}:${new Date().toISOString().slice(0, 10)}`,
+  });
+}
+
+
+export async function notifyVaThroughputStrong(params: {
+  vaUserId: string;
+  warmupCompleted7d: number;
+}): Promise<void> {
+  const title = "Strong warmup week";
+  const body = `You completed ${params.warmupCompleted7d} warmup${params.warmupCompleted7d === 1 ? "" : "s"} in the last 7 days — great momentum.`;
+  await createNotification({
+    userId: params.vaUserId,
+    type: "VA_WARMUP_STRONG",
+    title,
+    body,
+    linkUrl: "/va",
+    dedupeKey: `va-throughput-strong:${params.vaUserId}:${new Date().toISOString().slice(0, 10)}`,
+  });
+}
+
+export async function notifyVaQueueReminder(params: {
+  vaUserId: string;
+  warmupTodayPending: number;
+}): Promise<void> {
+  const title = "Warmup tasks waiting";
+  const body = `${params.warmupTodayPending} warmup task${params.warmupTodayPending === 1 ? "" : "s"} still open today.`;
+  await createNotification({
+    userId: params.vaUserId,
+    type: "VA_WARMUP_BACKLOG",
+    title,
+    body,
+    linkUrl: "/va",
+    dedupeKey: `va-queue-reminder:${params.vaUserId}:${new Date().toISOString().slice(0, 10)}`,
+  });
+}
+
 export async function notifyVaVideoScheduled(params: {
   creatorUserId: string;
   postId: string;

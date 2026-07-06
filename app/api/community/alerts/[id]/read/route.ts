@@ -10,7 +10,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireCommunityLeader } from "@/lib/community/auth";
 import { assertNotImpersonatingMutation } from "@/lib/community/mutation-guard";
-import { markCreatorTrendAlertRead } from "@/lib/alerts/creator-trends/queries";
+import { markOrgTrendAlertRead } from "@/lib/alerts/org-trend-feed";
 
 export async function POST(
   req: NextRequest,
@@ -23,7 +23,7 @@ export async function POST(
   if (leader.error) return leader.error;
 
   const { id } = await params;
-  const result = await markCreatorTrendAlertRead(leader.communityId, id);
+  const result = await markOrgTrendAlertRead(leader.communityId, id);
   if (result === "not-found") {
     return NextResponse.json({ error: "Alert not found" }, { status: 404 });
   }

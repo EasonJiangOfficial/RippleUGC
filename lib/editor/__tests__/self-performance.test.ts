@@ -5,7 +5,10 @@ const mockPrisma = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
-import { getEditorSelfPerformance } from "@/lib/editor/analytics";
+import {
+  computeAvgRevisionsPerVideo,
+  getEditorSelfPerformance,
+} from "@/lib/editor/analytics";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -15,15 +18,39 @@ beforeEach(() => {
       editorState: "DONE",
       editStartedAt: new Date(0),
       editDoneAt: new Date(10 * 60_000),
+      editRevisionCount: 2,
+    },
+    {
+      editedByUserId: "ed-1",
+      editorState: "DONE",
+      editStartedAt: new Date(0),
+      editDoneAt: new Date(20 * 60_000),
+      editRevisionCount: 0,
     },
   ]);
   mockPrisma.scheduledPost.count.mockResolvedValue(2);
+});
+
+describe("computeAvgRevisionsPerVideo", () => {
+  it("returns null for an empty set", () => {
+    expect(computeAvgRevisionsPerVideo([])).toBeNull();
+  });
+
+  it("averages editRevisionCount across rows", () => {
+    expect(
+      computeAvgRevisionsPerVideo([
+        { editRevisionCount: 2 },
+        { editRevisionCount: 0 },
+      ]),
+    ).toBe(1);
+  });
 });
 
 describe("getEditorSelfPerformance", () => {
   it("short-circuits on empty assignments", async () => {
     const out = await getEditorSelfPerformance("ed-1", []);
     expect(out.assignedStudents).toBe(0);
+    expect(out.avgRevisionsPerVideo).toBeNull();
     expect(mockPrisma.scheduledPost.findMany).not.toHaveBeenCalled();
   });
 
@@ -36,10 +63,11 @@ describe("getEditorSelfPerformance", () => {
     expect(where.editorState).toBe("DONE");
   });
 
-  it("returns in-editing count and assigned student total", async () => {
+  it("returns in-editing count, assigned student total, and avg revisions", async () => {
     const out = await getEditorSelfPerformance("ed-1", ["cA", "cB"]);
     expect(out.inEditingNow).toBe(2);
     expect(out.assignedStudents).toBe(2);
-    expect(out.videosEdited).toBe(1);
+    expect(out.videosEdited).toBe(2);
+    expect(out.avgRevisionsPerVideo).toBe(1);
   });
 });

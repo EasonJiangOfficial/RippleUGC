@@ -16,8 +16,8 @@ import {
   SNOOZE_DEFAULT_DAYS,
   SNOOZE_MAX_DAYS,
   SNOOZE_MIN_DAYS,
-  dismissCreatorTrendAlert,
-} from "@/lib/alerts/creator-trends/queries";
+  dismissOrgTrendAlert,
+} from "@/lib/alerts/org-trend-feed";
 
 const bodySchema = z.object({
   snoozeDays: z
@@ -53,7 +53,7 @@ export async function POST(
   }
 
   const { id } = await params;
-  const result = await dismissCreatorTrendAlert(brand.brandId, id, snoozeDays);
+  const result = await dismissOrgTrendAlert(brand.brandId, id, snoozeDays);
   if (result === "not-found") {
     return NextResponse.json({ error: "Alert not found" }, { status: 404 });
   }
