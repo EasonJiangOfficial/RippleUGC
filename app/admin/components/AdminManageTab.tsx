@@ -15,6 +15,7 @@ interface AdminManageTabProps {
   deletingId: string | null;
   togglingPlanId: string | null;
   togglingAdminRoleId: string | null;
+  togglingOpsAlertsId: string | null;
   togglingOnboardingId: string | null;
   currentUserId: string | null;
   /** Account currently being entered via "Log in as" (spinner state). */
@@ -27,6 +28,7 @@ interface AdminManageTabProps {
   onRestoreTrial: (id: string) => void;
   onTogglePlan: (userId: string, currentPlan: string) => void;
   onToggleAdminRole: (userId: string, currentRole: string) => void;
+  onToggleOpsAlerts: (userId: string, enabled: boolean) => void;
   onToggleOnboarding: (userId: string, currentValue: boolean) => void;
   onSetTrialDays: (userId: string, days: number) => void;
   onCreateBrand: (
@@ -42,6 +44,7 @@ export default function AdminManageTab({
   deletingId,
   togglingPlanId,
   togglingAdminRoleId,
+  togglingOpsAlertsId,
   togglingOnboardingId,
   currentUserId,
   loginAsId,
@@ -51,6 +54,7 @@ export default function AdminManageTab({
   onRestoreTrial,
   onTogglePlan,
   onToggleAdminRole,
+  onToggleOpsAlerts,
   onToggleOnboarding,
   onSetTrialDays,
   onCreateBrand,
@@ -215,6 +219,24 @@ export default function AdminManageTab({
                 >
                   {togglingPlanId === u.id ? "..." : u.trialUser ? "TRIAL" : u.plan}
                 </button>
+
+                {u.adminRole === "ADMIN" && (
+                  <label
+                    className="flex items-center gap-1.5 text-xs text-themed-muted shrink-0"
+                    title="Ops alert emails (system-health, capacity, anomaly)"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={u.emailOnOpsAlerts}
+                      disabled={togglingOpsAlertsId === u.id}
+                      onChange={(e) => onToggleOpsAlerts(u.id, e.target.checked)}
+                      aria-label={`Ops alert emails for ${u.email}`}
+                      className="h-4 w-4 shrink-0 cursor-pointer accent-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+                    />
+                    <span className="hidden lg:inline">Ops alerts</span>
+                  </label>
+                )}
+
                 <button
                   onClick={() => onToggleAdminRole(u.id, u.adminRole)}
                   disabled={togglingAdminRoleId === u.id}

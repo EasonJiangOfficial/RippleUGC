@@ -13,8 +13,9 @@
  *      list — legacy env override, kept as a fallback so nothing regresses for
  *      deployments that still rely on it.
  *   3. Otherwise (DB setting empty AND env unset), fall back to every
- *      `User.adminRole === "ADMIN"` email — so the feature still works with ZERO
- *      configuration.
+ *      `User.adminRole === "ADMIN"` email with `emailOnOpsAlerts === true` —
+ *      so the feature still works with ZERO configuration, and individual
+ *      admins can opt out from the Manage tab without touching env/DB settings.
  *
  * Addresses are normalised (trim + lowercase) and de-duplicated. The
  * per-recipient `messageKey` suffix on the sender side keeps EmailOutbox dedupe
@@ -119,11 +120,15 @@ export async function adminRecipients(): Promise<string[]> {
   const fromEnv = envAdminEmails();
   if (fromEnv.length > 0) return fromEnv;
 
-  // 3) Zero-config default: every adminRole=ADMIN user.
+  // 3) Zero-config default: every adminRole=ADMIN user who has not opted out.
   let fromDb: string[] = [];
   try {
     const admins = await prisma.user.findMany({
-      where: { adminRole: "ADMIN", email: { not: "" } },
+      where: {
+        adminRole: "ADMIN",
+        email: { not: "" },
+        emailOnOpsAlerts: true,
+      },
       select: { email: true },
     });
     fromDb = admins.map((u) => normaliseEmail(u.email ?? "")).filter(Boolean);

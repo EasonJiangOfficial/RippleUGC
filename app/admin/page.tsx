@@ -69,6 +69,7 @@ export default function AdminPage() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [togglingPlanId, setTogglingPlanId] = useState<string | null>(null);
   const [togglingAdminRoleId, setTogglingAdminRoleId] = useState<string | null>(null);
+  const [togglingOpsAlertsId, setTogglingOpsAlertsId] = useState<string | null>(null);
 
   // Admin "Log in as" (full act-as impersonation)
   const [loginAsId, setLoginAsId] = useState<string | null>(null);
@@ -543,6 +544,41 @@ export default function AdminPage() {
     }
   };
 
+
+  const handleToggleOpsAlerts = async (userId: string, enabled: boolean) => {
+    setTogglingOpsAlertsId(userId);
+    try {
+      const res = await fetch("/api/admin", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId, emailOnOpsAlerts: enabled }),
+      });
+      if (!res.ok) {
+        const data = await res.json();
+        alert(data.error ?? "Failed to update ops alert preference");
+        return;
+      }
+      setStats((prev) =>
+        prev
+          ? {
+              ...prev,
+              posts: {
+                ...prev.posts,
+                allUsers: prev.posts.allUsers.map((u) =>
+                  u.id === userId ? { ...u, emailOnOpsAlerts: enabled } : u,
+                ),
+                topUsers: prev.posts.topUsers.map((u) =>
+                  u.id === userId ? { ...u, emailOnOpsAlerts: enabled } : u,
+                ),
+              },
+            }
+          : prev,
+      );
+    } finally {
+      setTogglingOpsAlertsId(null);
+    }
+  };
+
   const handleToggleOnboarding = async (userId: string, currentValue: boolean) => {
     const newValue = !currentValue;
     setTogglingOnboardingId(userId);
@@ -788,6 +824,7 @@ export default function AdminPage() {
               deletingId={deletingId}
               togglingPlanId={togglingPlanId}
               togglingAdminRoleId={togglingAdminRoleId}
+              togglingOpsAlertsId={togglingOpsAlertsId}
               togglingOnboardingId={togglingOnboardingId}
               currentUserId={currentUserId}
               loginAsId={loginAsId}
@@ -797,6 +834,7 @@ export default function AdminPage() {
               onRestoreTrial={handleRestoreTrial}
               onTogglePlan={handleTogglePlan}
               onToggleAdminRole={handleToggleAdminRole}
+              onToggleOpsAlerts={handleToggleOpsAlerts}
               onToggleOnboarding={handleToggleOnboarding}
               onSetTrialDays={handleSetTrialDays}
               onCreateBrand={handleCreateBrand}
