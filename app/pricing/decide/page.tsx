@@ -9,7 +9,7 @@ import { Toggle } from "@/components/ui/Toggle";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
 import { UltraApplyButton } from "@/components/pricing/UltraApplyButton";
 import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
-import { PRICING, UGC_VIDEO_RATE, vidsForPrice } from "@/lib/pricing-display";
+import { PRICING, UGC_VIDEO_RATE, vidsForPrice, MAX_ULTRA_WAITLIST_PRIORITY } from "@/lib/pricing-display";
 import { Check, X, Crown, Rocket, Timer, Sparkles } from "lucide-react";
 
 type Interval = "monthly" | "yearly";
@@ -366,6 +366,12 @@ export default function PricingDecidePage() {
                     </div>
                   )}
 
+                  {c.key === "max" && (
+                    <p className="-mt-4 mb-4 rounded-lg border border-[var(--color-primary)]/20 bg-[var(--color-primary)]/5 px-3 py-2 text-xs leading-snug text-themed-muted">
+                      {MAX_ULTRA_WAITLIST_PRIORITY}
+                    </p>
+                  )}
+
                   {/* CTA button */}
                   <button
                     onClick={c.onClick}
@@ -412,6 +418,9 @@ export default function PricingDecidePage() {
             <p className="mt-1 text-sm text-themed-muted">Done for you — we run your content engine</p>
             <div className="mt-3 text-2xl font-extrabold text-themed">By application</div>
             <p className="mt-1 text-xs text-themed-dim">Managed service · limited spots</p>
+            <p className="mt-2 text-xs leading-snug text-themed-muted">
+              {MAX_ULTRA_WAITLIST_PRIORITY}
+            </p>
           </div>
           <ul className="grid flex-1 grid-cols-1 gap-x-8 gap-y-2.5 text-sm text-themed-muted sm:grid-cols-2">
             {[
