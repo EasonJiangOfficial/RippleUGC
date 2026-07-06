@@ -88,3 +88,23 @@ describe("Storage — path construction patterns", () => {
     expect(path.startsWith("warmup-recordings/")).toBe(true);
   });
 });
+
+
+describe("Storage — video path extensions", () => {
+  it("appends .mp4 when the storage key has no extension", async () => {
+    const { ensureVideoStoragePath } = await import("@/lib/storage");
+    expect(
+      ensureVideoStoragePath(
+        "user/1783194020282-Send this to ur kpop gooner",
+        "video/mp4",
+      ),
+    ).toBe("user/1783194020282-Send this to ur kpop gooner.mp4");
+  });
+
+  it("leaves paths that already have an extension unchanged", async () => {
+    const { ensureVideoStoragePath } = await import("@/lib/storage");
+    expect(ensureVideoStoragePath("user/clip.mov", "video/quicktime")).toBe(
+      "user/clip.mov",
+    );
+  });
+});

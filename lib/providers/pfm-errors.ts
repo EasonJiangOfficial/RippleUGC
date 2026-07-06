@@ -14,3 +14,17 @@
 export class PfmPublishPendingError extends Error {
   readonly name = "PfmPublishPendingError";
 }
+
+/** Surface PFM HTTP validation errors in publish logs (400 bodies are often actionable). */
+export function formatPfmHttpError(err: unknown): string {
+  const message = err instanceof Error ? err.message : "Unknown error";
+  if (typeof err !== "object" || err === null || !("response" in err)) {
+    return message;
+  }
+  const response = (err as { response?: { data?: unknown; status?: number } })
+    .response;
+  const status = response?.status ?? "unknown";
+  const body =
+    response?.data != null ? JSON.stringify(response.data) : "No response body";
+  return `${message} | HTTP ${status} | API: ${body}`;
+}

@@ -11,7 +11,7 @@
 import "dotenv/config";
 import { Worker, Job } from "bullmq";
 import { prisma } from "@/lib/prisma";
-import { createSignedDownloadUrl, uploadBuffer, getPublicUrl, deleteStorageObject } from "@/lib/storage";
+import { createSignedDownloadUrl, uploadBuffer, getPublicUrl, deleteStorageObject, ensureVideoStoragePath, ensureVideoStoragePathInBucket, storagePathHasFileExtension } from "@/lib/storage";
 import { publishForAccount, syncPostsForAccount } from "@/lib/providers";
 import { type IgTrialReelType } from "@/lib/providers/types";
 import { resolveNonAdminProvider } from "@/lib/providers/registry";
@@ -684,7 +684,7 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
     const videoCheck = post.videoId
       ? await prisma.video.findUnique({
           where: { id: post.videoId },
-          select: { storagePath: true },
+          select: { storagePath: true, mimeType: true },
         })
       : null;
     if (!videoCheck) {
@@ -747,6 +747,31 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
     };
 
     let publishStoragePath = videoCheck.storagePath;
+    if (post.videoId && !storagePathHasFileExtension(publishStoragePath)) {
+      try {
+        const fixedPath = await ensureVideoStoragePathInBucket(
+          publishStoragePath,
+          videoCheck.mimeType,
+        );
+        if (fixedPath !== publishStoragePath) {
+          await prisma.video.update({
+            where: { id: post.videoId },
+            data: { storagePath: fixedPath },
+          });
+          await deleteStorageObject(publishStoragePath).catch((e) =>
+            console.warn(
+              `[publish] Could not delete old storage key ${publishStoragePath} after extension fix:`,
+              e instanceof Error ? e.message : e,
+            ),
+          );
+          publishStoragePath = fixedPath;
+          await log("INFO", `Added missing video file extension (${fixedPath})`);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        await log("WARN", `Could not add video file extension (${msg}) — proceeding with original key`);
+      }
+    }
     if (hasInstagramTarget) {
       try {
         const result = await ensureInstagramCompatible(videoCheck.storagePath);
@@ -3384,8 +3409,12 @@ async function processDriveWatchFolder(
         filename: file.name,
       });
 
-      // Upload to Supabase Storage
-      const storagePath = `${folder.userId}/${Date.now()}-${file.name}`;
+      // Upload to S3 — ensure the object key has a video extension so
+      // platform media fetchers accept the publish URL.
+      const storagePath = ensureVideoStoragePath(
+        `${folder.userId}/${Date.now()}-${file.name}`,
+        file.mimeType,
+      );
       await uploadBuffer(storagePath, buffer, file.mimeType);
       console.log(`${label} Uploaded "${file.name}" to storage`);
 

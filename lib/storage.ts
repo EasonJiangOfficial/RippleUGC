@@ -16,6 +16,7 @@ import {
   GetObjectCommand,
   DeleteObjectCommand,
   HeadObjectCommand,
+  CopyObjectCommand,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
@@ -102,6 +103,36 @@ export async function deleteStorageObject(path: string): Promise<void> {
 }
 
 /**
+ * Copy an object within the bucket. Used to add a missing file extension to an
+ * existing key so platform media fetchers see a recognizable video suffix.
+ */
+export async function copyStorageObject(
+  srcPath: string,
+  destPath: string,
+): Promise<void> {
+  const client = getS3Client();
+  const bucket = getBucket();
+  await client.send(
+    new CopyObjectCommand({
+      Bucket: bucket,
+      CopySource: `${bucket}/${srcPath}`,
+      Key: destPath,
+    }),
+  );
+}
+
+/** Copy to a suffixed key when needed; returns the path that exists in S3. */
+export async function ensureVideoStoragePathInBucket(
+  path: string,
+  mimeType: string | null | undefined,
+): Promise<string> {
+  const nextPath = ensureVideoStoragePath(path, mimeType);
+  if (nextPath === path) return path;
+  await copyStorageObject(path, nextPath);
+  return nextPath;
+}
+
+/**
  * Upload a buffer directly to S3 (server-side upload).
  * Used for Google Drive imports where the server downloads and re-uploads.
  */
@@ -141,6 +172,36 @@ export async function uploadBuffer(
  *
  * Both branches accept paths with or without a leading slash.
  */
+const VIDEO_EXT_BY_MIME: Record<string, string> = {
+  "video/mp4": ".mp4",
+  "video/quicktime": ".mov",
+  "video/webm": ".webm",
+  "video/x-msvideo": ".avi",
+};
+
+export function extensionForVideoMime(
+  mimeType: string | null | undefined,
+): string {
+  const mime = (mimeType ?? "").toLowerCase().trim();
+  if (mime && VIDEO_EXT_BY_MIME[mime]) return VIDEO_EXT_BY_MIME[mime];
+  if (mime.startsWith("video/")) return ".mp4";
+  return ".mp4";
+}
+
+export function storagePathHasFileExtension(path: string): boolean {
+  const basename = path.split("/").pop() ?? "";
+  return /\.[^./]+$/.test(basename);
+}
+
+/** Append a video extension when the storage key lacks one (Drive filenames often don't). */
+export function ensureVideoStoragePath(
+  path: string,
+  mimeType: string | null | undefined,
+): string {
+  if (storagePathHasFileExtension(path)) return path;
+  return `${path}${extensionForVideoMime(mimeType)}`;
+}
+
 export function getPublicUrl(path: string): string {
   const cdn = process.env.MEDIA_CDN_URL?.trim().replace(/\/+$/, "");
   const cleanPath = path.replace(/^\/+/, "");
