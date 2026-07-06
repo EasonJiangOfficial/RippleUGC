@@ -290,6 +290,7 @@ model User {
   editorAssignments   EditorAssignment[] @relation("EditorAssignments")
   managedByEditor     EditorAssignment[] @relation("ManagedByEditor")
   editorAssignmentOrg EditorAssignment[] @relation("EditorAssignmentOrg")
+  preferredEditorFor  BrandMembership[] @relation("PreferredEditorMembership")
 
   // Paid VA-warmup add-on entitlement for this org (VA product, #172). One row
   // per org (this brand/community User), created/toggled ACTIVE only by the
@@ -1890,6 +1891,10 @@ model BrandMembership {
   // See worker/daily-discord-digest.ts.
   discordDigestEnabled Boolean @default(false)
   discordDigestSentDay Int?
+
+  // Creator's preferred editor within this org (visible to leaders + editors).
+  preferredEditorUserId String?
+  preferredEditor       User?   @relation("PreferredEditorMembership", fields: [preferredEditorUserId], references: [id], onDelete: SetNull)
 
   brand   User @relation("BrandMembers", fields: [brandId], references: [id], onDelete: Cascade)
   creator User @relation("CreatorMemberships", fields: [creatorId], references: [id], onDelete: Cascade)

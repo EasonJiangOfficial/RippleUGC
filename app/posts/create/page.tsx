@@ -52,6 +52,7 @@ import {
 import { openOAuthPopup } from "@/lib/oauth-popup";
 import { deriveCounterView, type UploadLimit } from "@/lib/planner/upload-counter";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+import { CreatorEditorRoster } from "@/components/editor/CreatorEditorRoster";
 
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
 
@@ -1385,6 +1386,8 @@ export default function CreatePostPage() {
         <>
       {/* ─── Performance Graph ─────────────────────────────────────────── */}
       <PerformanceGraph />
+
+      <CreatorEditorRoster />
 
       {/* ─── Post Planner (Notion-style database table) ─────────────────── */}
       <div data-tutorial="post-planner">
