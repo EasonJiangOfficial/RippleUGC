@@ -158,6 +158,7 @@ interface ActiveCampaign {
   readonly id: string;
   readonly dailyVideos: number;
   readonly createdAt: Date;
+  readonly masterCampaignId: string | null;
 }
 
 /** A row to be inserted via `createMany`. */
@@ -208,22 +209,81 @@ export async function ensureDailyRows(
     // Communities (owning brand orgType === COMMUNITY) are metrics-only — you
     // can't post videos "for" a community, so they must never generate postable
     // daily rows. Keep own (brandId null) + partnered-brand campaigns.
+    // isMaster campaigns are admin group TEMPLATES (excluded from GET
+    // /api/campaigns) — posts tied to them render as "uncategorized".
     where: {
       userId,
+      isMaster: false,
       archivedAt: null,
       OR: [
         { brandId: null },
         { brand: { orgType: { not: COMMUNITY_ORG_TYPE } } },
       ],
     },
-    select: { id: true, dailyVideos: true, createdAt: true },
+    select: {
+      id: true,
+      dailyVideos: true,
+      createdAt: true,
+      masterCampaignId: true,
+    },
   })) as ActiveCampaign[];
 
-  const eligible = campaigns.filter(
+  let eligible = campaigns.filter(
     (c) =>
       c.dailyVideos > 0 && isCampaignEligibleForDay(c.createdAt, window),
   );
   if (eligible.length === 0) return { created: 0 };
+
+  // Hygiene: legacy empty shells tied to isMaster templates (created before
+  // isMaster was excluded). Soft-cancel so they vanish from the planner.
+  await prisma.scheduledPost.updateMany({
+    where: {
+      userId,
+      status: "SCHEDULED",
+      videoId: null,
+      targets: { none: {} },
+      creativePhase: "NOT_STARTED",
+      description: "",
+      campaign: { isMaster: true },
+    },
+    data: { status: "CANCELLED" },
+  });
+
+  // Sync stale replica dailyVideos from the linked master (e.g. Phrasely master
+  // raised to 6/day but the creator copy still reads 2 from join time).
+  const masterIds = [
+    ...new Set(
+      eligible
+        .map((c) => c.masterCampaignId)
+        .filter((id): id is string => id !== null),
+    ),
+  ];
+  if (masterIds.length > 0) {
+    const masters = await prisma.campaign.findMany({
+      where: { id: { in: masterIds } },
+      select: { id: true, dailyVideos: true },
+    });
+    const masterDaily = new Map(masters.map((m) => [m.id, m.dailyVideos]));
+    eligible = await Promise.all(
+      eligible.map(async (campaign) => {
+        if (!campaign.masterCampaignId) return campaign;
+        const masterDv = masterDaily.get(campaign.masterCampaignId);
+        if (masterDv === undefined || masterDv === campaign.dailyVideos) {
+          return campaign;
+        }
+        await prisma.campaign.update({
+          where: { id: campaign.id },
+          data: { dailyVideos: masterDv },
+        });
+        return { ...campaign, dailyVideos: masterDv };
+      }),
+    );
+    eligible = eligible.filter(
+      (c) =>
+        c.dailyVideos > 0 && isCampaignEligibleForDay(c.createdAt, window),
+    );
+    if (eligible.length === 0) return { created: 0 };
+  }
 
   // Run the count-then-create inside a transaction, re-counting INSIDE so two
   // concurrent tab loads see each other's writes and the double-creation

@@ -510,6 +510,15 @@ export async function GET(req: NextRequest) {
     where: {
       userId: userId!,
       ...(status ? { status: status as typeof validStatuses[number] } : {}),
+      // Hide soft-cancelled empty auto-shells (user dismissed today's slot).
+      // Legit cancelled posts with video/content still list normally.
+      NOT: {
+        status: "CANCELLED",
+        videoId: null,
+        targets: { none: {} },
+        description: "",
+        creativePhase: "NOT_STARTED",
+      },
     },
     // FIX 4: sortOrder DESC so the DnD-driven planner order is the
     // canonical order on the wire. scheduledAt is a tiebreaker for
