@@ -100,7 +100,7 @@ describe("CreatorWorkspaceHub", () => {
     expect(screen.getByRole("button", { name: /weekly goals/i })).toBeInTheDocument();
   });
 
-  it("focusMode shows only full onboarding card without tabs", async () => {
+  it("focusMode shows onboarding and community roadmaps without todos/goals tabs", async () => {
     const fetchMock = vi.fn(async (url: string) => {
       if (url.includes("roadmap-summaries")) {
         return { ok: true, json: async () => ({ summaries: [{ communityId: "c1" }] }) };
@@ -129,12 +129,15 @@ describe("CreatorWorkspaceHub", () => {
     render(<CreatorWorkspaceHub />);
 
     expect(screen.getByTestId("onboarding-roadmap")).toHaveTextContent("full");
+    await waitFor(() => {
+      expect(screen.getByTestId("roadmap-next-up")).toBeInTheDocument();
+    });
     expect(screen.queryByRole("navigation", { name: /creator workspace/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /to-dos/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /weekly goals/i })).not.toBeInTheDocument();
-    expect(screen.queryByTestId("roadmap-next-up")).not.toBeInTheDocument();
 
     await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("roadmap-summaries"));
       expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("member/todos"));
       expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("self-todos"));
       expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("weekly-goals"));

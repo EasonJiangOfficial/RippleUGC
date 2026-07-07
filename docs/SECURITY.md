@@ -21,6 +21,8 @@ is missing it (excluding `_prisma_migrations`):
 
 - `prisma/migrations/20260526000000_enable_rls_on_public_tables` — original lockdown.
 - `prisma/migrations/20260609110000_enable_rls_all_public_tables` — catch-up + future-proof; re-enables RLS on every table the original migration missed (tables added since: SystemAlert, StripeEvent, EmailOutbox, EnrichmentBatchRun, ImpersonationSession, TrustedDevice, UsageSnapshot, BrandMonthlyDownloads, CampaignMessaging, CreatorApprovalChannel, ApprovalRecord).
+- `prisma/migrations/20260630000000_enable_rls_all_public_tables_v3` — v3 catalog re-scan.
+- `prisma/migrations/20260707130000_enable_rls_all_public_tables_v4` — v4 catch-up (UltraLead, refresh-system, referral, EditorTrendAlert, VaTrendAlert, SponsoredCampaignClick, CreatorReferralCode).
 
 **When you add a new table:** either rely on replaying the catalog-driven
 migration above, or copy its `DO $$ … pg_tables WHERE rowsecurity = false …`

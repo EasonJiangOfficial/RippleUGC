@@ -54,31 +54,53 @@ export function CreatorWorkspaceHub() {
 
   const focusMode = roadmap?.focusMode ?? false;
   const onboardingIncomplete = !!roadmap && roadmap.done < roadmap.total;
+  const visibleTabs = focusMode ? TABS.filter((t) => t.id === "roadmap") : TABS;
 
   useEffect(() => {
-    if (onboardingLoading || focusMode) return;
+    if (onboardingLoading) return;
 
     let active = true;
     const weekStart = currentWeekStart();
 
-    Promise.all([
+    const requests: Promise<unknown>[] = [
       fetch("/api/community/member/roadmap-summaries")
         .then((r) => (r.ok ? r.json() : { summaries: [] }))
         .catch(() => ({ summaries: [] })),
-      fetch("/api/community/member/todos")
-        .then((r) => (r.ok ? r.json() : { summaries: [] }))
-        .catch(() => ({ summaries: [] })),
-      fetch("/api/community/self-todos")
-        .then((r) => (r.ok ? r.json() : { todos: [] }))
-        .catch(() => ({ todos: [] })),
-      fetch("/api/community/member/weekly-goals")
-        .then((r) => (r.ok ? r.json() : { summaries: [] }))
-        .catch(() => ({ summaries: [] })),
-      fetch("/api/community/weekly-goals")
-        .then((r) => (r.ok ? r.json() : { goals: [] }))
-        .catch(() => ({ goals: [] })),
-    ]).then(([roadmaps, assignedTodos, personalTodos, assignedGoals, personalGoals]) => {
+    ];
+
+    if (!focusMode) {
+      requests.push(
+        fetch("/api/community/member/todos")
+          .then((r) => (r.ok ? r.json() : { summaries: [] }))
+          .catch(() => ({ summaries: [] })),
+        fetch("/api/community/self-todos")
+          .then((r) => (r.ok ? r.json() : { todos: [] }))
+          .catch(() => ({ todos: [] })),
+        fetch("/api/community/member/weekly-goals")
+          .then((r) => (r.ok ? r.json() : { summaries: [] }))
+          .catch(() => ({ summaries: [] })),
+        fetch("/api/community/weekly-goals")
+          .then((r) => (r.ok ? r.json() : { goals: [] }))
+          .catch(() => ({ goals: [] })),
+      );
+    }
+
+    Promise.all(requests).then((results) => {
       if (!active) return;
+
+      const roadmaps = results[0] as { summaries?: unknown[] };
+      const assignedTodos = focusMode
+        ? { summaries: [] }
+        : (results[1] as { summaries?: Array<{ total: number; done: number }> });
+      const personalTodos = focusMode
+        ? { todos: [] }
+        : (results[2] as { todos?: Array<{ completedAt: string | null }> });
+      const assignedGoals = focusMode
+        ? { summaries: [] }
+        : (results[3] as { summaries?: Array<{ goals?: Array<{ completedAt: string | null }> }> });
+      const personalGoals = focusMode
+        ? { goals: [] }
+        : (results[4] as { goals?: Array<{ weekStartDate: string; completedAt: string | null }> });
 
       const openAssignedTodos = (assignedTodos.summaries ?? []).reduce(
         (sum: number, s: { total: number; done: number }) => sum + Math.max(0, s.total - s.done),
@@ -112,8 +134,8 @@ export function CreatorWorkspaceHub() {
   }, [onboardingLoading, focusMode]);
 
   useEffect(() => {
-    if (defaultTabSet || onboardingLoading || focusMode || !counts || !roadmap) return;
-    setTab(resolveDefaultTab(onboardingIncomplete, counts));
+    if (defaultTabSet || onboardingLoading || !counts || !roadmap) return;
+    setTab(focusMode ? "roadmap" : resolveDefaultTab(onboardingIncomplete, counts));
     setDefaultTabSet(true);
   }, [counts, defaultTabSet, onboardingIncomplete, onboardingLoading, roadmap, focusMode]);
 
@@ -133,44 +155,42 @@ export function CreatorWorkspaceHub() {
 
   if (onboardingLoading) return null;
 
-  if (focusMode) {
-    return <CreatorOnboardingRoadmapCard />;
-  }
-
   return (
     <div className="rounded-2xl surface-card p-0 overflow-hidden">
-      <nav
-        className="flex gap-1 border-b border-themed px-2 pt-2"
-        aria-label="Creator workspace"
-      >
-        {TABS.map(({ id, label }) => {
-          const badge = badges[id === "weekly-goals" ? "weeklyGoals" : id];
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setTab(id)}
-              className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-sm font-medium transition ${
-                tab === id
-                  ? "border-[var(--color-primary)] text-themed"
-                  : "border-transparent text-themed-muted hover:text-themed"
-              }`}
-            >
-              {label}
-              {badge > 0 && (
-                <span className="rounded-full bg-[var(--color-primary)]/15 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[var(--color-primary)]">
-                  {badge}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </nav>
+      {visibleTabs.length > 1 && (
+        <nav
+          className="flex gap-1 border-b border-themed px-2 pt-2"
+          aria-label="Creator workspace"
+        >
+          {visibleTabs.map(({ id, label }) => {
+            const badge = badges[id === "weekly-goals" ? "weeklyGoals" : id];
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setTab(id)}
+                className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-sm font-medium transition ${
+                  tab === id
+                    ? "border-[var(--color-primary)] text-themed"
+                    : "border-transparent text-themed-muted hover:text-themed"
+                }`}
+              >
+                {label}
+                {badge > 0 && (
+                  <span className="rounded-full bg-[var(--color-primary)]/15 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[var(--color-primary)]">
+                    {badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      )}
 
-      <div className="space-y-4 p-5">
+      <div className={`space-y-4 ${visibleTabs.length > 1 ? "p-5" : "p-0"}`}>
         {tab === "roadmap" && (
           <>
-            <CreatorOnboardingRoadmapCard compact />
+            <CreatorOnboardingRoadmapCard compact={!focusMode} />
             <RoadmapNextUpCard />
           </>
         )}

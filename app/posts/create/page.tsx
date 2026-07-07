@@ -261,18 +261,13 @@ export default function CreatePostPage() {
   // ─── Plan status state ─────────────────────────────────────────────────────
   const [uploadLimit, setUploadLimit] = useState<UploadLimit | null>(null);
   const [isPro, setIsPro] = useState(false);
-  // Drive-gate signals (new-user onboarding gate — see mustLinkDrive below).
-  // driveLinked defaults TRUE so the gate fails OPEN until /api/user/plan
-  // answers (no planner flash-hide for users who are already linked).
-  const [driveLinked, setDriveLinked] = useState(true);
 
   useEffect(() => {
-    fetch("/api/user/plan?drive=1")
+    fetch("/api/user/plan")
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data?.uploads) setUploadLimit(data.uploads);
         setIsPro(data?.isPro || data?.trial?.isTrialing || false);
-        setDriveLinked(data?.driveLinked !== false);
       })
       .catch(() => {});
   }, []);
@@ -306,18 +301,6 @@ export default function CreatePostPage() {
   const [driveFoldersLoading, setDriveFoldersLoading] = useState(false);
   const [showFolderPicker, setShowFolderPicker] = useState(false);
 
-  // ─── Drive gate ────────────────────────────────────────────────────────
-  // Pro/Max/trial creators must link Google Drive before the planner unlocks.
-  // Free (post-trial) users pass — Drive is not part of their flow.
-  // Zero-campaign users pass until they have a campaign to bind Drive to.
-  const mustLinkDrive = isPro && !driveLinked && campaigns.length > 0;
-
-  // Lift the gate the moment the selected campaign reports connected — the
-  // OAuth popup listeners refetch drive-watch; this mirrors it user-level
-  // without another /api/user/plan round trip.
-  useEffect(() => {
-    if (driveWatch?.driveConnected) setDriveLinked(true);
-  }, [driveWatch?.driveConnected]);
   const [selectedFolderId, setSelectedFolderId] = useState("");
   const [selectedFolderName, setSelectedFolderName] = useState("");
   const [folderLinkInput, setFolderLinkInput] = useState("");
@@ -892,12 +875,6 @@ export default function CreatePostPage() {
               </button>
             </div>
 
-            {mustLinkDrive && (
-              <p className="mb-5 text-center text-xs font-medium text-blue-500 bg-blue-500/10 border border-blue-500/20 rounded-lg px-3 py-2">
-                Link your Google Drive below to unlock the post planner.
-              </p>
-            )}
-
             {/* Campaign selector */}
             <div className="mb-5">
               <label className="block text-sm font-medium text-themed-muted mb-2">
@@ -1368,11 +1345,8 @@ export default function CreatePostPage() {
           </GlassCard>
       </div>
 
-      {/* Planner cluster — hidden for gated new signups until Drive is
-          linked (mustLinkDrive); the Drive hero above is the whole page
-          in that state. */}
-      {!mustLinkDrive && (
-        <>
+      {/* Planner cluster — manual post planner is always available. */}
+      <>
       {/* ─── Performance Graph ─────────────────────────────────────────── */}
       <PerformanceGraph />
 
@@ -1451,7 +1425,6 @@ export default function CreatePostPage() {
         );
       })()}
         </>
-      )}
 
 
       {/* ─── Instructions Modal ─────────────────────────────────────────── */}
