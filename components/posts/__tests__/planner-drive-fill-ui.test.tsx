@@ -15,11 +15,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { PostPlannerTable } from "@/components/posts/PostPlannerTable";
 import {
-  AWAITING_VIDEO_LABEL,
   ATTACH_VIDEO_LABEL,
   FILLED_FROM_DRIVE_LABEL,
-  DRIVE_FILL_HINT,
-  MANUAL_FILL_HINT,
 } from "@/lib/planner/drive-fill";
 
 // ─── Mock surface ────────────────────────────────────────────────────────────
@@ -163,21 +160,13 @@ async function renderTable(onRowClick = vi.fn()) {
 // ─── Tests ───────────────────────────────────────────────────────────────────
 
 describe("awaiting-video chip", () => {
-  it("renders for every videoless planned row, not for filled rows", async () => {
+  it("is no longer rendered — the status column was removed from creator rows", async () => {
+    // Owner decision (2026-07-07): creators don't need the internal status
+    // chip ("Awaiting video" / "Pending approval") or the Views column; the
+    // planner shows Name/Phase/Platforms/Reference/Date only. The manual
+    // "Attach video" action (tested below) remains the awaiting affordance.
     await renderTable();
-    const chips = screen.getAllByTestId("awaiting-video-chip");
-    expect(chips).toHaveLength(2);
-    for (const chip of chips) {
-      expect(chip.textContent).toContain(AWAITING_VIDEO_LABEL);
-    }
-  });
-
-  it("uses the Drive auto-fill hint when the campaign has an active watch folder", async () => {
-    await renderTable();
-    const chips = screen.getAllByTestId("awaiting-video-chip");
-    const titles = chips.map((c) => c.getAttribute("title"));
-    expect(titles).toContain(DRIVE_FILL_HINT);
-    expect(titles).toContain(MANUAL_FILL_HINT);
+    expect(screen.queryAllByTestId("awaiting-video-chip")).toHaveLength(0);
   });
 });
 

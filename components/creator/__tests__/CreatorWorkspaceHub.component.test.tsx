@@ -217,7 +217,7 @@ describe("CreatorWorkspaceHub", () => {
     expect(screen.queryByTestId("roadmap-next-up")).not.toBeInTheDocument();
   });
 
-  it("still renders when everything is empty and onboarding complete", async () => {
+  it("hides the Roadmap tab when no roadmap is assigned (onboarding complete, zero summaries)", async () => {
     mockUseRoadmap.mockReturnValue({
       roadmap: {
         done: 5,
@@ -239,11 +239,46 @@ describe("CreatorWorkspaceHub", () => {
       vi.fn(async () => ({ ok: true, json: async () => ({ summaries: [], todos: [], goals: [] }) })) as unknown as typeof fetch,
     );
     render(<CreatorWorkspaceHub />);
+    // Roadmap has nothing to show → the tab itself disappears; the remaining
+    // tabs stay usable and the active panel snaps off the hidden tab.
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: /roadmap/i })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /roadmap/i })).not.toBeInTheDocument();
     });
     expect(screen.getByRole("button", { name: /to-dos/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /weekly goals/i })).toBeInTheDocument();
+    expect(screen.queryByTestId("roadmap-next-up")).not.toBeInTheDocument();
+    expect(screen.getByTestId("assigned-todos")).toBeInTheDocument();
+  });
+
+  it("hides the Roadmap tab when every community roadmap card was dismissed (completed → dismissed)", async () => {
+    mockUseRoadmap.mockReturnValue({
+      roadmap: {
+        done: 5,
+        total: 5,
+        focusMode: false,
+        steps: [],
+        trail: [],
+        pct: 100,
+        nextStep: null,
+        requiresDrive: false,
+        driveLinked: false,
+        effectivePlan: "FREE",
+      },
+      loading: false,
+      reload: vi.fn(),
+    });
+    // The summaries endpoint still returns the (completed) roadmap, but its
+    // card was dismissed — the hub must not keep an empty tab alive.
+    window.localStorage.setItem("ripple:roadmapCardDismissed:c1", "1");
+    try {
+      render(<CreatorWorkspaceHub />);
+      await waitFor(() => {
+        expect(screen.queryByRole("button", { name: /roadmap/i })).not.toBeInTheDocument();
+      });
+      expect(screen.getByRole("button", { name: /to-dos/i })).toBeInTheDocument();
+    } finally {
+      window.localStorage.removeItem("ripple:roadmapCardDismissed:c1");
+    }
   });
 });
 

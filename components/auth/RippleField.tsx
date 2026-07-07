@@ -4,38 +4,75 @@ import { useEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
 
 /**
- * RippleField — pixel-grid ripple panel for auth pages.
+ * RippleField — pixel-grid water panel for the auth pages.
  *
- * Visible retro pixel field with chunky, expanding ring waves. CSP-safe:
- * bundled client canvas only.
+ * Physically-inspired ripples on a white field: every disturbance spawns an
+ * expanding wave PACKET — a bright crest followed by a trailing train of
+ * rings (a cosine under an asymmetric gaussian envelope) — that travels at
+ * constant speed, widens as it disperses, and loses energy to damping plus
+ * geometric spreading (1/√distance). Ripples end by FADING below visibility,
+ * never by hitting a radius cap, and each drop's energy/speed/wavelength is
+ * randomized so every ripple reaches its own irregular size. Two faint
+ * ambient plane waves keep the surface moving between drops.
+ *
+ * CSP-safe: bundled client canvas only.
  */
-interface PixelRing {
-  cx: number;
+interface Drop {
+  cx: number; // grid cells
   cy: number;
-  born: number;
-  life: number;
-  maxRadiusCells: number;
+  born: number; // ms timestamp; may sit in the future (delayed rebound splash)
+  amp: number; // initial crest energy
+  speed: number; // cells per ms — ripples travel at ~constant speed
+  wavelength: number; // cells between successive rings
+  sigma: number; // leading envelope width (cells) before dispersion
+  damp: number; // 1/ms exponential energy decay
 }
 
-interface PixelRipple {
-  cx: number;
-  cy: number;
-  born: number;
-  life: number;
-  maxRadiusCells: number;
-}
+type DropKind = "dot" | "drop" | "splash";
 
 const PIXEL = 8;
 const GAP = 1;
-const SPAWN_INTERVAL_MS = 3200;
-const POINTER_THROTTLE_MS = 180;
-const MAX_RINGS = 6;
-const MAX_RIPPLES = 10;
-const FIELD_BG = "#f6f7f9";
-const FIELD_BG_ALT = "#eceef2";
+const MAX_DROPS = 14;
+const POINTER_THROTTLE_MS = 160;
+const FIELD_BG = "#ffffff";
+/** A crest below this height is invisible — the fade-out death threshold. */
+const MIN_VISIBLE = 0.012;
+const HEIGHT_GAIN = 0.6;
+const TWO_PI = Math.PI * 2;
 
-function easeOutCubic(t: number): number {
-  return 1 - Math.pow(1 - t, 3);
+function makeDrop(cx: number, cy: number, kind: DropKind, born: number): Drop {
+  const r = Math.random;
+  if (kind === "dot") {
+    // Pointer trail / rebound droplet: small, dies quickly.
+    return {
+      cx, cy, born,
+      amp: 0.3 + r() * 0.2,
+      speed: 0.008 + r() * 0.003,
+      wavelength: 3 + r(),
+      sigma: 1.1 + r() * 0.4,
+      damp: 0.0008 + r() * 0.0003,
+    };
+  }
+  if (kind === "splash") {
+    // Click / occasional heavy drop: long-lived, wide rings.
+    return {
+      cx, cy, born,
+      amp: 1.5 + r() * 0.6,
+      speed: 0.011 + r() * 0.003,
+      wavelength: 5.5 + r() * 1.5,
+      sigma: 1.8 + r() * 0.6,
+      damp: 0.0002 + r() * 0.0001,
+    };
+  }
+  // Ambient raindrop: mid energy with wide variance → irregular final sizes.
+  return {
+    cx, cy, born,
+    amp: 0.65 + r() * 0.6,
+    speed: 0.009 + r() * 0.004,
+    wavelength: 3.6 + r() * 2.4,
+    sigma: 1.3 + r() * 0.7,
+    damp: 0.00026 + r() * 0.00024,
+  };
 }
 
 function readRippleRgb(): string {
@@ -50,38 +87,6 @@ function hexToRgb(hex: string): string {
   const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex.trim());
   if (!m) return "37, 99, 235";
   return `${parseInt(m[1], 16)}, ${parseInt(m[2], 16)}, ${parseInt(m[3], 16)}`;
-}
-
-function paintRingBand(
-  glow: Float32Array,
-  cols: number,
-  rows: number,
-  cx: number,
-  cy: number,
-  radiusCells: number,
-  strength: number,
-  thickness = 1.35,
-) {
-  if (radiusCells <= 0 || strength <= 0) return;
-
-  const rOuter = radiusCells + 0.25;
-  const rInner = Math.max(0, radiusCells - thickness);
-  const minX = Math.max(0, Math.floor(cx - rOuter - 1));
-  const maxX = Math.min(cols - 1, Math.ceil(cx + rOuter + 1));
-  const minY = Math.max(0, Math.floor(cy - rOuter - 1));
-  const maxY = Math.min(rows - 1, Math.ceil(cy + rOuter + 1));
-
-  for (let gy = minY; gy <= maxY; gy++) {
-    for (let gx = minX; gx <= maxX; gx++) {
-      const dx = gx + 0.5 - cx;
-      const dy = gy + 0.5 - cy;
-      const dist = Math.hypot(dx, dy);
-      if (dist >= rInner && dist <= rOuter) {
-        const idx = gy * cols + gx;
-        glow[idx] = Math.min(1, glow[idx] + strength);
-      }
-    }
-  }
 }
 
 export function RippleField({ className }: { className?: string }) {
@@ -105,7 +110,7 @@ export function RippleField({ className }: { className?: string }) {
     let cols = 0;
     let rows = 0;
     let rippleRgb = readRippleRgb();
-    let glow: Float32Array = new Float32Array(0);
+    let height: Float32Array = new Float32Array(0);
 
     const resize = () => {
       rippleRgb = readRippleRgb();
@@ -117,36 +122,81 @@ export function RippleField({ className }: { className?: string }) {
       c.setTransform(dpr, 0, 0, dpr, 0, 0);
       cols = Math.max(1, Math.ceil(w / PIXEL));
       rows = Math.max(1, Math.ceil(h / PIXEL));
-      glow = new Float32Array(cols * rows);
+      height = new Float32Array(cols * rows);
     };
     resize();
 
+    /**
+     * Add one drop's wave packet into the height field. Returns false once
+     * the packet has faded below visibility (the drop is then discarded) —
+     * ripples die by losing energy, never by reaching a size limit.
+     */
+    const addDropWaves = (drop: Drop, now: number): boolean => {
+      const age = now - drop.born;
+      if (age <= 0) return true; // delayed rebound splash — not on the surface yet
+      const r = drop.speed * age;
+      const energy = drop.amp * Math.exp(-drop.damp * age);
+      if (energy / Math.sqrt(Math.max(r, 1)) < MIN_VISIBLE) return false;
+
+      const sigmaLead = drop.sigma + r * 0.05; // dispersion widens the packet as it travels
+      const sigmaTrail = sigmaLead * 2.2; // trailing ring train behind the crest
+      const rOuter = r + sigmaLead * 2.5;
+      const rInner = Math.max(0, r - sigmaTrail * 2.6);
+
+      const minX = Math.max(0, Math.floor(drop.cx - rOuter));
+      const maxX = Math.min(cols - 1, Math.ceil(drop.cx + rOuter));
+      const minY = Math.max(0, Math.floor(drop.cy - rOuter));
+      const maxY = Math.min(rows - 1, Math.ceil(drop.cy + rOuter));
+      if (minX > maxX || minY > maxY) return true; // fully off-grid, still alive
+
+      const twoLead = 2 * sigmaLead * sigmaLead;
+      const twoTrail = 2 * sigmaTrail * sigmaTrail;
+
+      for (let gy = minY; gy <= maxY; gy++) {
+        for (let gx = minX; gx <= maxX; gx++) {
+          const dx = gx + 0.5 - drop.cx;
+          const dy = gy + 0.5 - drop.cy;
+          const d = Math.hypot(dx, dy);
+          if (d < rInner || d > rOuter) continue;
+          const x = d - r; // signed distance from the crest
+          const envelope = Math.exp(-(x * x) / (x >= 0 ? twoLead : twoTrail));
+          if (envelope < 0.02) continue;
+          height[gy * cols + gx] +=
+            (energy * envelope * Math.cos((TWO_PI * x) / drop.wavelength)) /
+            Math.sqrt(Math.max(d, 1));
+        }
+      }
+      return true;
+    };
+
     const drawBackground = () => {
-      const grad = c.createLinearGradient(0, 0, w * 0.25, h);
-      grad.addColorStop(0, FIELD_BG);
-      grad.addColorStop(1, FIELD_BG_ALT);
-      c.fillStyle = grad;
+      c.fillStyle = FIELD_BG;
       c.fillRect(0, 0, w, h);
     };
 
-    const drawPixelField = () => {
+    /**
+     * Render the pixel grid from the height field. Crests brighten toward the
+     * brand blue; troughs dip below the resting checker so waves read as real
+     * water. Two faint ambient plane waves add continuous surface motion.
+     */
+    const drawPixelField = (now: number) => {
       const cell = PIXEL - GAP;
+      const t1 = now * 0.0011;
+      const t2 = now * 0.00085;
       for (let gy = 0; gy < rows; gy++) {
         for (let gx = 0; gx < cols; gx++) {
           const idx = gy * cols + gx;
-          const pulse = glow[idx];
-          const baseAlpha = 0.07 + ((gx + gy) % 2) * 0.025;
-          const alpha = Math.min(0.95, baseAlpha + pulse * 0.82);
+          const base = 0.05 + ((gx + gy) % 2) * 0.02;
+          const ambient =
+            0.032 * Math.sin(gx * 0.32 + gy * 0.21 + t1) +
+            0.026 * Math.sin(gx * -0.24 + gy * 0.37 + t2 + 1.7);
+          const alpha = Math.min(
+            0.95,
+            Math.max(0.012, base + ambient + height[idx] * HEIGHT_GAIN),
+          );
           c.fillStyle = `rgba(${rippleRgb}, ${alpha})`;
           c.fillRect(gx * PIXEL, gy * PIXEL, cell, cell);
         }
-      }
-    };
-
-    const decayGlow = (factor: number) => {
-      for (let i = 0; i < glow.length; i++) {
-        glow[i] *= factor;
-        if (glow[i] < 0.015) glow[i] = 0;
       }
     };
 
@@ -158,70 +208,50 @@ export function RippleField({ className }: { className?: string }) {
       const paintStatic = () => {
         resize();
         drawBackground();
-        const cx = cols * 0.58;
-        const cy = rows * 0.44;
-        paintRingBand(glow, cols, rows, cx, cy, Math.min(cols, rows) * 0.14, 0.55);
-        paintRingBand(glow, cols, rows, cx, cy, Math.min(cols, rows) * 0.2, 0.35);
-        paintRingBand(
-          glow,
-          cols,
-          rows,
-          cols * 0.35,
-          rows * 0.62,
-          Math.min(cols, rows) * 0.1,
-          0.4,
-        );
-        drawPixelField();
+        // A frozen instant of three mid-life ripples (no animation).
+        const t = 3000;
+        const staticDrops = [
+          makeDrop(cols * 0.58, rows * 0.42, "splash", t - 2600),
+          makeDrop(cols * 0.32, rows * 0.66, "drop", t - 1700),
+          makeDrop(cols * 0.74, rows * 0.72, "drop", t - 900),
+        ];
+        height.fill(0);
+        for (const drop of staticDrops) addDropWaves(drop, t);
+        drawPixelField(0);
       };
       paintStatic();
       window.addEventListener("resize", paintStatic);
       return () => window.removeEventListener("resize", paintStatic);
     }
 
-    const rings: PixelRing[] = [];
-    const ripples: PixelRipple[] = [];
+    const drops: Drop[] = [];
+
+    const spawn = (drop: Drop) => {
+      drops.push(drop);
+      if (drops.length > MAX_DROPS) drops.shift();
+    };
 
     const toCell = (x: number, y: number): [number, number] => [
       x / PIXEL,
       y / PIXEL,
     ];
 
-    const spawnRing = (x: number, y: number, big = false) => {
-      const [cx, cy] = toCell(x, y);
-      rings.push({
-        cx,
-        cy,
-        born: performance.now(),
-        life: big ? 9000 : 7200 + Math.random() * 1600,
-        maxRadiusCells:
-          Math.min(cols, rows) * (big ? 0.34 : 0.22 + Math.random() * 0.12),
-      });
-      if (rings.length > MAX_RINGS) rings.shift();
-    };
-
-    const spawnRipple = (x: number, y: number) => {
-      const [cx, cy] = toCell(x, y);
-      ripples.push({
-        cx,
-        cy,
-        born: performance.now(),
-        life: 4200 + Math.random() * 1200,
-        maxRadiusCells: 4 + Math.random() * 7,
-      });
-      if (ripples.length > MAX_RIPPLES) ripples.shift();
-    };
-
     const spawnRandom = () => {
-      spawnRing(
-        w * (0.15 + Math.random() * 0.7),
-        h * (0.15 + Math.random() * 0.7),
-        Math.random() > 0.55,
-      );
+      const now = performance.now();
+      const cx = cols * (0.1 + Math.random() * 0.8);
+      const cy = rows * (0.1 + Math.random() * 0.8);
+      spawn(makeDrop(cx, cy, Math.random() > 0.7 ? "splash" : "drop", now));
+      // Real raindrops often rebound: a smaller follow-up ring, slightly later.
+      if (Math.random() < 0.3) {
+        spawn(makeDrop(cx, cy, "dot", now + 320 + Math.random() * 300));
+      }
     };
 
-    spawnRandom();
-    spawnRandom();
-    spawnRing(w * 0.58, h * 0.44, true);
+    // Seed the surface so it's alive on first paint.
+    const seedNow = performance.now();
+    spawn(makeDrop(cols * 0.58, rows * 0.44, "splash", seedNow - 1800));
+    spawn(makeDrop(cols * 0.3, rows * 0.68, "drop", seedNow - 900));
+    spawn(makeDrop(cols * 0.76, rows * 0.24, "drop", seedNow - 200));
 
     let raf = 0;
     let running = true;
@@ -234,62 +264,25 @@ export function RippleField({ className }: { className?: string }) {
         return;
       }
 
-      decayGlow(0.9);
+      height.fill(0);
+      for (let i = drops.length - 1; i >= 0; i--) {
+        if (!addDropWaves(drops[i], now)) drops.splice(i, 1);
+      }
       drawBackground();
-
-      for (let i = rings.length - 1; i >= 0; i--) {
-        const ring = rings[i];
-        const t = (now - ring.born) / ring.life;
-        if (t >= 1) {
-          rings.splice(i, 1);
-          continue;
-        }
-        const eased = easeOutCubic(t);
-        const radiusCells = Math.floor(eased * ring.maxRadiusCells);
-        const strength = (1 - t) * 0.75;
-        paintRingBand(glow, cols, rows, ring.cx, ring.cy, radiusCells, strength);
-        if (radiusCells > 2) {
-          paintRingBand(
-            glow,
-            cols,
-            rows,
-            ring.cx,
-            ring.cy,
-            radiusCells - 2,
-            strength * 0.35,
-            0.9,
-          );
-        }
-      }
-
-      for (let i = ripples.length - 1; i >= 0; i--) {
-        const ripple = ripples[i];
-        const t = (now - ripple.born) / ripple.life;
-        if (t >= 1) {
-          ripples.splice(i, 1);
-          continue;
-        }
-        const radiusCells = Math.floor(easeOutCubic(t) * ripple.maxRadiusCells);
-        paintRingBand(
-          glow,
-          cols,
-          rows,
-          ripple.cx,
-          ripple.cy,
-          radiusCells,
-          (1 - t) * 0.55,
-          1,
-        );
-      }
-
-      drawPixelField();
+      drawPixelField(now);
       raf = requestAnimationFrame(frame);
     };
     raf = requestAnimationFrame(frame);
 
-    const spawner = window.setInterval(() => {
-      if (inView && !document.hidden) spawnRandom();
-    }, SPAWN_INTERVAL_MS);
+    // Irregular rainfall: randomized gaps instead of a fixed interval.
+    let spawnTimer = 0;
+    const scheduleSpawn = () => {
+      spawnTimer = window.setTimeout(() => {
+        if (inView && !document.hidden) spawnRandom();
+        scheduleSpawn();
+      }, 1600 + Math.random() * 2600);
+    };
+    scheduleSpawn();
 
     let lastPointerSpawn = 0;
     const toLocal = (e: PointerEvent): [number, number] => {
@@ -301,12 +294,17 @@ export function RippleField({ className }: { className?: string }) {
       if (ts - lastPointerSpawn < POINTER_THROTTLE_MS) return;
       lastPointerSpawn = ts;
       const [x, y] = toLocal(e);
-      spawnRipple(x, y);
+      const [cx, cy] = toCell(x, y);
+      spawn(makeDrop(cx, cy, "dot", ts));
     };
     const onPointerDown = (e: PointerEvent) => {
+      const now = performance.now();
       const [x, y] = toLocal(e);
-      spawnRing(x, y, true);
-      spawnRipple(x, y);
+      const [cx, cy] = toCell(x, y);
+      spawn(makeDrop(cx, cy, "splash", now));
+      if (Math.random() < 0.5) {
+        spawn(makeDrop(cx, cy, "dot", now + 350));
+      }
     };
     canvas.addEventListener("pointermove", onPointerMove);
     canvas.addEventListener("pointerdown", onPointerDown);
@@ -324,7 +322,7 @@ export function RippleField({ className }: { className?: string }) {
     return () => {
       running = false;
       cancelAnimationFrame(raf);
-      window.clearInterval(spawner);
+      window.clearTimeout(spawnTimer);
       canvas.removeEventListener("pointermove", onPointerMove);
       canvas.removeEventListener("pointerdown", onPointerDown);
       observer?.disconnect();

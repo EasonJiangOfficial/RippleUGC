@@ -42,10 +42,8 @@ import { CSS } from "@dnd-kit/utilities";
 import {
   ChevronRight,
   Type as TypeIcon,
-  CircleDot,
   Link as LinkIcon,
   CalendarDays,
-  Eye,
   Plus,
   Search,
   Inbox,
@@ -54,7 +52,6 @@ import {
   Layers,
   X,
   GripVertical,
-  Clock,
   HardDriveDownload,
   Clapperboard,
   ArrowDownUp,
@@ -90,16 +87,13 @@ import {
   type ReferenceVideoChange,
 } from "@/lib/planner/reference-video-state";
 import {
-  coerceStatus,
   deriveSlideoutArgs,
   groupPosts,
-  totalViewsForPost,
   platformsForPost,
   type PlannerCampaign,
   type PlannerPost,
   type PhaseGroup,
   type BrandGroup,
-  type PostStatus,
 } from "@/lib/planner/grouping";
 import {
   PHASE_PILL_STYLES,
@@ -107,11 +101,6 @@ import {
   type CreativePhase,
 } from "@/lib/planner/creative-phase";
 import { EmptyStatusRow } from "@/components/posts/EmptyStatusRow";
-import {
-  isPendingApproval,
-  pendingApprovalPillClasses,
-  PENDING_APPROVAL_LABEL,
-} from "@/lib/approval/held-status";
 import {
   isPhaseExpanded,
   isBrandExpanded,
@@ -153,11 +142,8 @@ import {
 } from "@/lib/planner/placeholder-rows";
 import { deleteActionFor } from "@/lib/planner/delete-decision";
 import {
-  AWAITING_VIDEO_LABEL,
   ATTACH_VIDEO_LABEL,
   FILLED_FROM_DRIVE_LABEL,
-  awaitingVideoHint,
-  campaignIdsWithActiveDriveFolder,
   isAwaitingVideo,
   isFilledFromDrive,
 } from "@/lib/planner/drive-fill";
@@ -254,12 +240,6 @@ function PlatformGlyph({ platform }: { platform: string }) {
         </span>
       );
   }
-}
-
-function formatViews(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, "")}K`;
-  return String(n);
 }
 
 function formatScheduled(iso: string): string {
@@ -597,11 +577,6 @@ export function PostPlannerTable({
    * Rows in these campaigns get the auto-fill hint on their "Awaiting video"
    * chip (the worker fills their open slots from new Drive uploads).
    */
-  const driveFolderCampaignIds = useMemo(
-    () => campaignIdsWithActiveDriveFolder(campaigns),
-    [campaigns],
-  );
-
   const handleTogglePhase = useCallback((phase: CreativePhase) => {
     setDeviations((prev) => {
       const next = togglePhaseKey(phase, prev);
@@ -1883,7 +1858,6 @@ export function PostPlannerTable({
                     onToggleShowAll={() =>
                       handleToggleShowAll(phaseGroup.phase, brand.key)
                     }
-                    driveFolderCampaignIds={driveFolderCampaignIds}
                   />
                 ))}
                 <EmptyStatusRow
@@ -2107,8 +2081,6 @@ interface BrandTableProps {
   isShowAll: boolean;
   /** FIX 3 — toggle the "Show all" expansion for this brand. */
   onToggleShowAll: () => void;
-  /** Campaign ids with an ACTIVE Drive watch folder (auto-fill hint). */
-  driveFolderCampaignIds: ReadonlySet<string>;
 }
 
 function BrandTable({
@@ -2126,7 +2098,6 @@ function BrandTable({
   onDeleteRequest,
   isShowAll: isShowAllProp,
   onToggleShowAll,
-  driveFolderCampaignIds,
 }: BrandTableProps) {
   // `phase` is now forwarded into onNewInBrand so + Add inside a non-default
   // section creates the draft directly under that phase.
@@ -2183,7 +2154,7 @@ function BrandTable({
               {/* Column headers — match the per-row block grid so labels
                   line up over their cells. The 44px first column aligns
                   with the thumbnail tile inside each block-card. */}
-              <div className="grid grid-cols-[44px_minmax(0,3fr)_minmax(80px,1fr)_minmax(76px,90px)_minmax(72px,90px)_minmax(120px,180px)_minmax(120px,140px)_minmax(60px,80px)] gap-3 px-3 py-1 text-[10px] uppercase tracking-wider text-themed-dim">
+              <div className="grid grid-cols-[44px_minmax(0,3fr)_minmax(80px,1fr)_minmax(72px,90px)_minmax(120px,180px)_minmax(120px,140px)] gap-3 px-3 py-1 text-[10px] uppercase tracking-wider text-themed-dim">
                 <div />
                 <div className="flex items-center gap-1">
                   <TypeIcon className="w-3 h-3" />
@@ -2192,10 +2163,6 @@ function BrandTable({
                 <div className="flex items-center gap-1">
                   <Layers className="w-3 h-3" />
                   Phase
-                </div>
-                <div className="flex items-center gap-1">
-                  <CircleDot className="w-3 h-3" />
-                  Status
                 </div>
                 <div className="flex items-center gap-1">
                   <LinkIcon className="w-3 h-3" />
@@ -2208,10 +2175,6 @@ function BrandTable({
                 <div className="flex items-center gap-1">
                   <CalendarDays className="w-3 h-3" />
                   Date
-                </div>
-                <div className="flex items-center gap-1 justify-end">
-                  <Eye className="w-3 h-3" />
-                  Views
                 </div>
               </div>
 
@@ -2236,10 +2199,6 @@ function BrandTable({
                     brandColor={brand.color}
                     isPlaceholder={isPlaceholderRow(post.id)}
                     onDeleteRequest={() => onDeleteRequest(post as ApiPost)}
-                    hasActiveDriveFolder={Boolean(
-                      post.campaignId &&
-                        driveFolderCampaignIds.has(post.campaignId),
-                    )}
                   />
                 ));
               })()}
@@ -2318,7 +2277,6 @@ interface RowProps {
    * Drive watch folder, so the "Awaiting video" chip can explain that the
    * slot fills automatically from Drive.
    */
-  readonly hasActiveDriveFolder: boolean;
 }
 
 /**
@@ -2395,7 +2353,6 @@ function Row({
   brandColor,
   isPlaceholder,
   onDeleteRequest,
-  hasActiveDriveFolder,
   dragAttrs,
   dragListeners,
   isDragging,
@@ -2403,11 +2360,8 @@ function Row({
 }: RowRenderProps) {
   const phase: CreativePhase = coerceCreativePhase(post.creativePhase);
   const phasePill = PHASE_PILL_STYLES[phase];
-  const status: PostStatus = coerceStatus(post.status);
   const platforms = platformsForPost(post as PlannerPost);
-  const views = totalViewsForPost(post as PlannerPost);
   const thumb = post.video?.thumbnailUrl ?? null;
-  const isPublished = status === "PUBLISHED";
   // "Drive fills your plan" row states. Placeholders are synthetic (not
   // ScheduledPost rows) so they never show the chip/marker.
   const awaitingVideo = !isPlaceholder && isAwaitingVideo(post);
@@ -2432,7 +2386,7 @@ function Row({
   // Block-card row visual — restores the pre-Notion-table per-post block
   // look: rounded card, brand-color left border, more padding, soft border,
   // hover:shadow lift. Keeps the same column layout so existing meta cells
-  // (Phase, Status, Platforms, Reference, Scheduled, Views) render in place.
+  // (Phase, Platforms, Reference, Scheduled) render in place.
   // Drag listeners are spread onto the row container (not the tiny grip
   // icon button) so users can click-and-drag anywhere on the row to
   // reorder. dnd-kit PointerSensor has activationConstraint distance=6,
@@ -2454,7 +2408,7 @@ function Row({
       data-testid="planner-row"
       onClick={onClick}
       {...rowDragProps}
-      className={`group relative grid grid-cols-[44px_minmax(0,3fr)_minmax(80px,1fr)_minmax(76px,90px)_minmax(72px,90px)_minmax(120px,180px)_minmax(120px,140px)_minmax(60px,80px)] gap-3 px-3 py-3 text-xs items-center rounded-xl transition-all ${
+      className={`group relative grid grid-cols-[44px_minmax(0,3fr)_minmax(80px,1fr)_minmax(72px,90px)_minmax(120px,180px)_minmax(120px,140px)] gap-3 px-3 py-3 text-xs items-center rounded-xl transition-all ${
         isPlaceholder
           ? "border border-dashed border-themed/60 bg-transparent hover:bg-black/[0.02] dark:hover:bg-white/[0.04] opacity-70 hover:opacity-100 cursor-pointer"
           : `border border-themed bg-white dark:bg-white/[0.04] hover:shadow-md hover:bg-black/[0.02] dark:hover:bg-white/[0.07] hover:border-themed ${dragEnabled ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`
@@ -2610,36 +2564,6 @@ function Row({
         ) : null}
       </div>
 
-      {/* Status cell — normally empty (PostStatus is internal pipeline state;
-          creativePhase above is the user-facing signal). The ONE exception is a
-          post HELD for brand approval (Auto Feedback): surface a distinct,
-          dark-mode-correct "Pending approval" pill so the creator sees the post
-          is awaiting the brand's decision. They can still change the creative
-          phase above — the foundation owns the PENDING_APPROVAL status itself. */}
-      {isPendingApproval(post.status) ? (
-        <div
-          className={pendingApprovalPillClasses("sm")}
-          title="Held for brand approval. The brand will approve or reject this post before it publishes."
-        >
-          <Clock className="w-3 h-3" aria-hidden="true" />
-          {PENDING_APPROVAL_LABEL}
-        </div>
-      ) : awaitingVideo ? (
-        // "Drive fills your plan": a real planned row with no video yet. The
-        // tooltip explains how it fills (auto from Drive when the campaign
-        // has an active watch folder, else manual attach).
-        <div
-          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium bg-sky-500/10 text-sky-700 dark:text-sky-300 w-fit"
-          title={awaitingVideoHint(hasActiveDriveFolder)}
-          data-testid="awaiting-video-chip"
-        >
-          <VideoIcon className="w-3 h-3" aria-hidden="true" />
-          {AWAITING_VIDEO_LABEL}
-        </div>
-      ) : (
-        <div />
-      )}
-
       <div className="flex items-center gap-1.5">
         {platforms.length === 0 ? (
           <span className="text-themed-dim">-</span>
@@ -2670,10 +2594,6 @@ function Row({
 
       <div className="text-themed-muted tabular-nums underline decoration-themed/40 underline-offset-2">
         {formatScheduled(post.scheduledAt)}
-      </div>
-
-      <div className="text-right tabular-nums text-themed-muted">
-        {isPublished && views > 0 ? formatViews(views) : <span className="text-themed-dim">-</span>}
       </div>
     </div>
   );
