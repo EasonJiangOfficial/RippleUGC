@@ -34,6 +34,7 @@ import {
   Shield,
   Gift,
   Clock,
+  Wrench,
 } from "lucide-react";
 import { useSession } from "next-auth/react";
 import { fullLogout } from "@/lib/auth/logout";
@@ -67,14 +68,10 @@ const creatorCoreNavigation: CreatorNavItem[] = [
 ];
 
 const creatorExtendedNavigation: CreatorNavItem[] = [
-  { name: "Accounts", href: "/accounts", icon: Share2 },
+  { name: "Tools", href: "/tools", icon: Wrench },
   { name: "Inspiration", href: "/inspiration", icon: Sparkles, proOnly: true },
-  { name: "Portfolio", href: "/dashboard/portfolio", icon: Globe },
   ...(process.env.NEXT_PUBLIC_REFERRAL_PROGRAM_ENABLED === "true"
     ? [{ name: "Referrals", href: "/referrals", icon: Gift }]
-    : []),
-  ...(process.env.NEXT_PUBLIC_SAPIENT_FEEDBACK_ENABLED === "true"
-    ? [{ name: "AI Video Feedback", href: "/video-feedback", icon: Brain }]
     : []),
 ];
 
@@ -548,13 +545,20 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
               )}
               {section.items.map((item) => {
                 const locked = Boolean((item as CreatorNavItem).locked);
+                const isToolsRoute =
+                  pathname === "/tools" ||
+                  pathname.startsWith("/accounts") ||
+                  pathname.startsWith("/dashboard/portfolio") ||
+                  pathname.startsWith("/video-feedback");
                 const isActive =
                   !locked &&
-                  (item.href === "/dashboard" ||
-                  item.href === "/brand/dashboard" ||
-                  item.href === "/community/dashboard"
-                    ? pathname === item.href
-                    : pathname.startsWith(item.href));
+                  (item.href === "/tools"
+                    ? isToolsRoute
+                    : item.href === "/dashboard" ||
+                        item.href === "/brand/dashboard" ||
+                        item.href === "/community/dashboard"
+                      ? pathname === item.href
+                      : pathname.startsWith(item.href));
                 return (
                   <Link
                     key={item.href}

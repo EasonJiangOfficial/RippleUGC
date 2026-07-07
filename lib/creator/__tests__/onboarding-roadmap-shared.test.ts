@@ -124,6 +124,7 @@ describe("isNavUnlocked", () => {
 
   it.each([
     "/finances",
+    "/tools",
     "/accounts",
   ] as const)("locks %s until campaign", (href) => {
     expect(isNavUnlocked(href, early)).toBe(false);

@@ -1,11 +1,5 @@
 /**
  * GET/POST /api/ultra/apply — in-app Ultra application for authenticated creators.
- *
- * POST upserts UltraApplication per userId (unique) and enqueues a "received"
- * email. Rejects BRAND accounts and VA team staff (Ultra is creator-only).
- *
- * GET returns the current user's application status plus assigned VA info when
- * APPROVED (or when plan=ULTRA).
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -20,10 +14,17 @@ import {
   getUltraApplyBlockReason,
   ultraApplyBlockMessage,
 } from "@/lib/ultra/apply-eligibility";
+import {
+  formatUltraApplicationNotes,
+  persistUltraLead,
+} from "@/lib/ultra/lead-qualification";
 
 const applySchema = z
   .object({
-    notes: z.string().trim().max(5000).optional(),
+    email: z.string().email().optional(),
+    monthlyRevenue: z.number().int().min(0).max(100_000_000),
+    deals: z.number().int().min(0).max(100_000),
+    videosPerDay: z.number().int().min(0).max(1000),
   })
   .strict();
 
@@ -93,7 +94,7 @@ export async function POST(req: NextRequest) {
   try {
     body = await req.json();
   } catch {
-    body = {};
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
   }
   const parsed = applySchema.safeParse(body);
   if (!parsed.success) {
@@ -122,16 +123,40 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const email = (parsed.data.email ?? user?.email ?? sessionUser?.email ?? "").trim();
+  if (!email) {
+    return NextResponse.json({ error: "Email is required" }, { status: 400 });
+  }
+
+  const lead = await persistUltraLead({
+    email,
+    monthlyRevenue: parsed.data.monthlyRevenue,
+    deals: parsed.data.deals,
+    videosPerDay: parsed.data.videosPerDay,
+    userId: userId!,
+  });
+
+  const notes = formatUltraApplicationNotes(
+    {
+      email,
+      monthlyRevenue: parsed.data.monthlyRevenue,
+      deals: parsed.data.deals,
+      videosPerDay: parsed.data.videosPerDay,
+      userId: userId!,
+    },
+    lead.qualified,
+  );
+
   const application = await prisma.ultraApplication.upsert({
     where: { userId: userId! },
     create: {
       userId: userId!,
-      status: "PENDING",
-      notes: parsed.data.notes ?? null,
+      status: lead.qualified ? "WAITLISTED" : "PENDING",
+      notes,
     },
     update: {
-      status: "PENDING",
-      notes: parsed.data.notes ?? null,
+      status: lead.qualified ? "WAITLISTED" : "PENDING",
+      notes,
       appliedAt: new Date(),
       reviewedAt: null,
       reviewedByAdminId: null,
@@ -156,5 +181,9 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  return NextResponse.json({ application });
+  return NextResponse.json({
+    application,
+    qualified: lead.qualified,
+    waitlisted: lead.waitlisted,
+  });
 }

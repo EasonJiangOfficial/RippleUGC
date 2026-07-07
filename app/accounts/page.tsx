@@ -78,7 +78,7 @@ interface ConnectedAccount {
   fbPageName: string | null;
 }
 
-export default function AccountsPage() {
+export function AccountsContent() {
   const searchParams = useSearchParams();
   const [accounts, setAccounts] = useState<ConnectedAccount[]>([]);
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
@@ -1111,4 +1111,8 @@ export default function AccountsPage() {
       */}
     </div>
   );
+}
+
+export default function AccountsPage() {
+  return <AccountsContent />;
 }

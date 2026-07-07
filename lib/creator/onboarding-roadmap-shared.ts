@@ -79,7 +79,7 @@ export function buildCreatorOnboardingRoadmap(
       id: "accounts",
       title: "Connect your accounts",
       description: "Link Instagram or TikTok so posts can go live.",
-      href: "/accounts",
+      href: "/tools?tab=accounts",
       completed: signals.accountCount > 0,
       skipped: false,
     },
@@ -128,6 +128,7 @@ export function buildCreatorOnboardingRoadmap(
 
 const NAV_RULES: Record<string, CreatorOnboardingStepId> = {
   "/finances": "campaign",
+  "/tools": "campaign",
   "/accounts": "campaign",
   "/inspiration": "plan",
   "/dashboard/portfolio": "publish",

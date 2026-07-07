@@ -1,34 +1,56 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useSession } from "next-auth/react";
 import { GlassCard } from "@/components/ui/GlassCard";
-import { Button } from "@/components/ui/Button";
-import { Loader2, Sparkles } from "lucide-react";
-import { useToast } from "@/lib/toast-context";
+import { Sparkles } from "lucide-react";
+import {
+  UltraApplicationFormFields,
+  UltraApplicationSuccess,
+  type UltraApplicationFormValues,
+} from "@/components/ultra/UltraApplicationFormFields";
 
 export function UltraApplyCard({ onApplied }: { onApplied?: () => void }) {
-  const toast = useToast();
-  const [notes, setNotes] = useState("");
+  const { data: session } = useSession();
+  const [values, setValues] = useState<UltraApplicationFormValues>({
+    email: "",
+    monthlyRevenue: "",
+    deals: "",
+    videosPerDay: "",
+  });
   const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<{ qualified: boolean } | null>(null);
+
+  useEffect(() => {
+    const email = session?.user?.email ?? "";
+    if (email) setValues((prev) => ({ ...prev, email }));
+  }, [session?.user?.email]);
 
   const submit = async () => {
     if (submitting) return;
     setSubmitting(true);
+    setError(null);
     try {
       const res = await fetch("/api/ultra/apply", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ notes: notes.trim() || undefined }),
+        body: JSON.stringify({
+          email: values.email.trim(),
+          monthlyRevenue: Math.round(Number(values.monthlyRevenue) || 0),
+          deals: Math.round(Number(values.deals) || 0),
+          videosPerDay: Math.round(Number(values.videosPerDay) || 0),
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
-        toast.error(data.error ?? "Could not submit application");
+        setError(typeof data.error === "string" ? data.error : "Could not submit application");
         return;
       }
-      toast.success("Application submitted — we'll be in touch soon");
+      setResult({ qualified: !!data.qualified });
       onApplied?.();
     } catch {
-      toast.error("Could not submit application");
+      setError("Could not submit application");
     } finally {
       setSubmitting(false);
     }
@@ -45,21 +67,19 @@ export function UltraApplyCard({ onApplied }: { onApplied?: () => void }) {
           <p className="text-sm text-themed-muted">Managed posting, daily scripts, and a dedicated VA.</p>
         </div>
       </div>
-      <p className="text-sm text-themed-muted mb-4">
-        Tell us a bit about your operation. Our team reviews every application and emails you when there is an update.
-      </p>
-      <label className="block text-xs font-medium text-themed-muted mb-1.5">Why Ultra? (optional)</label>
-      <textarea
-        value={notes}
-        onChange={(e) => setNotes(e.target.value)}
-        rows={4}
-        maxLength={5000}
-        placeholder="Monthly revenue, volume, brands you work with…"
-        className="w-full rounded-xl border border-themed bg-transparent px-3 py-2.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-indigo-500/40 mb-4"
-      />
-      <Button onClick={() => void submit()} isLoading={submitting} className="w-full bg-indigo-600 hover:bg-indigo-500">
-        Submit application
-      </Button>
+
+      {result ? (
+        <UltraApplicationSuccess qualified={result.qualified} />
+      ) : (
+        <UltraApplicationFormFields
+          values={values}
+          onChange={(patch) => setValues((prev) => ({ ...prev, ...patch }))}
+          emailReadOnly={!!session?.user?.email}
+          error={error}
+          submitting={submitting}
+          onSubmit={() => void submit()}
+        />
+      )}
     </GlassCard>
   );
 }

@@ -1,10 +1,17 @@
-/**
- * /tools — folded into the Portfolio page (owner 2026-07-01): the only live
- * tool was Portfolio Maker, which the Portfolio page already fronts. Keep the
- * route as a redirect so old links/bookmarks land somewhere sensible.
- */
-import { redirect } from "next/navigation";
+import { Suspense } from "react";
+import { CreatorToolsHub } from "@/components/creator/CreatorToolsHub";
+import { Spinner } from "@/components/ui/Spinner";
 
 export default function ToolsPage() {
-  redirect("/dashboard/portfolio");
+  return (
+    <Suspense
+      fallback={
+        <div className="flex h-[40vh] items-center justify-center">
+          <Spinner size="lg" />
+        </div>
+      }
+    >
+      <CreatorToolsHub />
+    </Suspense>
+  );
 }

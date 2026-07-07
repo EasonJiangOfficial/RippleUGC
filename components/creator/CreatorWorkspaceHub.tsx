@@ -128,18 +128,7 @@ export function CreatorWorkspaceHub() {
     };
   }, [counts, roadmap]);
 
-  const shouldHide =
-    !onboardingLoading &&
-    roadmap !== null &&
-    !onboardingIncomplete &&
-    counts !== null &&
-    counts.communityRoadmaps === 0 &&
-    counts.openAssignedTodos === 0 &&
-    counts.openPersonalTodos === 0 &&
-    counts.openAssignedGoals === 0 &&
-    counts.openPersonalGoals === 0;
-
-  if (onboardingLoading || shouldHide) return null;
+  if (onboardingLoading) return null;
 
   return (
     <div className="rounded-2xl surface-card p-0 overflow-hidden">
