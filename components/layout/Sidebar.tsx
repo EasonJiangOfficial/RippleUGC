@@ -63,13 +63,13 @@ type CreatorNavItem = {
 const creatorCoreNavigation: CreatorNavItem[] = [
   { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
   { name: "Campaigns", href: "/campaigns", icon: Folders },
+  { name: "Inspiration", href: "/inspiration", icon: Sparkles, proOnly: true },
   { name: "Post Planner", href: "/posts/create", icon: ListVideo },
   { name: "Finances", href: "/finances", icon: DollarSign },
 ];
 
 const creatorExtendedNavigation: CreatorNavItem[] = [
   { name: "Tools", href: "/tools", icon: Wrench },
-  { name: "Inspiration", href: "/inspiration", icon: Sparkles, proOnly: true },
   ...(process.env.NEXT_PUBLIC_REFERRAL_PROGRAM_ENABLED === "true"
     ? [{ name: "Referrals", href: "/referrals", icon: Gift }]
     : []),
@@ -328,12 +328,15 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
     if (creatorRoadmap?.steps) return isNavUnlocked(item.href, creatorRoadmap.steps);
     return false;
   });
-  const creatorCoreItems: CreatorNavItem[] = creatorCoreNavigation.map((item) => ({
-    ...item,
-    locked:
-      item.href === "/finances" &&
-      Boolean(creatorRoadmap?.steps && !isNavUnlocked("/finances", creatorRoadmap.steps)),
-  }));
+  const creatorCoreItems: CreatorNavItem[] = creatorCoreNavigation
+    .filter((item) => !item.proOnly || hasProAccess)
+    .map((item) => ({
+      ...item,
+      locked:
+        Boolean(creatorRoadmap?.steps) &&
+        ((item.href === "/finances" && !isNavUnlocked("/finances", creatorRoadmap.steps)) ||
+          (item.href === "/inspiration" && !isNavUnlocked("/inspiration", creatorRoadmap.steps))),
+    }));
   const creatorItems: CreatorNavItem[] = [...creatorCoreItems, ...unlockedExtended];
 
   // Unread creator-trend-alert badges for the Alerts nav items. Polls ONLY
