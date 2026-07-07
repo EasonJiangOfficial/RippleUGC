@@ -100,11 +100,52 @@ describe("CreatorWorkspaceHub", () => {
     expect(screen.getByRole("button", { name: /weekly goals/i })).toBeInTheDocument();
   });
 
+  it("focusMode shows only full onboarding card without tabs", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes("roadmap-summaries")) {
+        return { ok: true, json: async () => ({ summaries: [{ communityId: "c1" }] }) };
+      }
+      return { ok: true, json: async () => ({}) };
+    });
+    vi.stubGlobal("fetch", fetchMock as unknown as typeof fetch);
+
+    mockUseRoadmap.mockReturnValue({
+      roadmap: {
+        done: 0,
+        total: 5,
+        focusMode: true,
+        steps: [],
+        trail: [],
+        pct: 0,
+        nextStep: null,
+        requiresDrive: false,
+        driveLinked: false,
+        effectivePlan: "FREE",
+      },
+      loading: false,
+      reload: vi.fn(),
+    });
+
+    render(<CreatorWorkspaceHub />);
+
+    expect(screen.getByTestId("onboarding-roadmap")).toHaveTextContent("full");
+    expect(screen.queryByRole("navigation", { name: /creator workspace/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /to-dos/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /weekly goals/i })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("roadmap-next-up")).not.toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("member/todos"));
+      expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("self-todos"));
+      expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("weekly-goals"));
+    });
+  });
+
   it("clicking tabs switches visible panel", async () => {
     const user = userEvent.setup();
     render(<CreatorWorkspaceHub />);
 
-    expect(screen.getByTestId("onboarding-roadmap")).toBeInTheDocument();
+    expect(screen.getByTestId("onboarding-roadmap")).toHaveTextContent("compact");
     expect(screen.getByTestId("roadmap-next-up")).toBeInTheDocument();
     expect(screen.queryByTestId("my-todos")).not.toBeInTheDocument();
 

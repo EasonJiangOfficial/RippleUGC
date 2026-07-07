@@ -24,6 +24,6 @@ describe("AccountReconnectBanner", () => {
       />,
     );
     expect(screen.getByText(/Reconnect Instagram/i)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Go to Accounts/i })).toHaveAttribute("href", "/tools?tab=accounts");
+    expect(screen.getByRole("link", { name: /Go to Accounts/i })).toHaveAttribute("href", "/accounts");
   });
 });
