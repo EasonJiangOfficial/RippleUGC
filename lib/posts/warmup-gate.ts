@@ -20,6 +20,16 @@
 
 import { WARMUP_FEATURE_ENABLED } from "@/lib/feature-flags";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+import { effectivePlan, type EffectivePlanUser } from "@/lib/plan";
+
+/**
+ * Is the automated engagement bot allowed for this user?
+ * ULTRA creators are warmed by a human VA — the bot must never run for them.
+ * Uses `effectivePlan` (ULTRA/ADMIN pass through before the trial branch).
+ */
+export function isBotWarmupAllowed(user: EffectivePlanUser): boolean {
+  return effectivePlan(user) !== "ULTRA";
+}
 
 /** The minimal account shape the warmup-eligibility predicate needs. */
 export interface WarmupEligibleAccountInput {
@@ -62,7 +72,9 @@ export function isWarmupEligibleAccount(
 export function shouldScheduleWarmupAtCreation(
   runWarmup: boolean,
   accounts: readonly WarmupEligibleAccountInput[],
+  user?: EffectivePlanUser,
 ): boolean {
+  if (user && !isBotWarmupAllowed(user)) return false;
   return runWarmup && accounts.some(isWarmupEligibleAccount);
 }
 
@@ -75,7 +87,9 @@ export function shouldScheduleWarmupAtCreation(
 export function shouldEnqueueWarmupAtPublish(
   warmupScheduled: boolean,
   accounts: readonly WarmupEligibleAccountInput[],
+  user?: EffectivePlanUser,
 ): boolean {
+  if (user && !isBotWarmupAllowed(user)) return false;
   return warmupScheduled && accounts.some(isWarmupEligibleAccount);
 }
 

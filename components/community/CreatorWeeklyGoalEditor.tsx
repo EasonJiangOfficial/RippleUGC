@@ -1,0 +1,211 @@
+"use client";
+
+/**
+ * Leader-facing weekly goal editor for one creator (community or brand).
+ */
+import { useEffect, useState } from "react";
+import { Target, Plus, Trash2, Pencil, CheckCircle2, Circle, AlertCircle, X } from "lucide-react";
+import { GlassCard } from "@/components/ui/GlassCard";
+
+type Status = "done" | "overdue" | "due" | "upcoming";
+interface Goal {
+  id: string;
+  title: string;
+  description: string | null;
+  weekStartDate: string;
+  dueDate: string;
+  completedAt: string | null;
+  status: Status;
+}
+
+function currentWeekStart(): string {
+  const d = new Date();
+  const day = d.getUTCDay();
+  const daysFromMonday = day === 0 ? 6 : day - 1;
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - daysFromMonday))
+    .toISOString()
+    .slice(0, 10);
+}
+
+const fmtWeek = (iso: string) =>
+  new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+
+const inputCls =
+  "w-full rounded-lg border border-themed surface-secondary px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:border-[var(--color-primary)] focus:outline-none";
+
+export function CreatorWeeklyGoalEditor({
+  memberId,
+  apiPrefix,
+  orgLabel = "team",
+}: {
+  memberId: string;
+  apiPrefix: "/api/community/creators" | "/api/brand/creators";
+  orgLabel?: string;
+}) {
+  const [goals, setGoals] = useState<Goal[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const weekStart = currentWeekStart();
+
+  async function reload() {
+    const res = await fetch(`${apiPrefix}/${memberId}/weekly-goals`);
+    if (res.ok) {
+      const data = (await res.json()) as { goals: Goal[] };
+      setGoals((data.goals ?? []).filter((g) => g.weekStartDate.startsWith(weekStart)));
+    } else setGoals([]);
+  }
+
+  useEffect(() => {
+    void reload();
+  }, [memberId, apiPrefix, weekStart]);
+
+  async function add() {
+    if (!title.trim() || busy) return;
+    setBusy(true);
+    const res = await fetch(`${apiPrefix}/${memberId}/weekly-goals`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: title.trim(),
+        description: description.trim() || null,
+        weekStartDate: weekStart,
+      }),
+    });
+    setBusy(false);
+    if (res.ok) {
+      setTitle("");
+      setDescription("");
+      await reload();
+    }
+  }
+
+  async function remove(id: string) {
+    if (busy) return;
+    setBusy(true);
+    await fetch(`${apiPrefix}/${memberId}/weekly-goals/${id}`, { method: "DELETE" });
+    setBusy(false);
+    await reload();
+  }
+
+  async function saveEdit(id: string, patch: { title: string; description: string }) {
+    if (!patch.title.trim() || busy) return;
+    setBusy(true);
+    const res = await fetch(`${apiPrefix}/${memberId}/weekly-goals/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: patch.title.trim(),
+        description: patch.description.trim() || null,
+      }),
+    });
+    setBusy(false);
+    if (res.ok) {
+      setEditingId(null);
+      await reload();
+    }
+  }
+
+  return (
+    <GlassCard>
+      <div className="mb-5 flex items-center gap-3 border-b border-themed pb-4">
+        <Target className="h-5 w-5 text-[var(--color-primary)]" />
+        <h2 className="text-base font-semibold text-themed">Weekly goals</h2>
+        {goals && goals.length > 0 && (
+          <span className="ml-auto text-xs text-themed-muted tabular-nums">
+            {goals.filter((g) => g.completedAt).length}/{goals.length} done this week
+          </span>
+        )}
+      </div>
+
+      {goals && goals.length > 0 ? (
+        <ul className="mb-5 space-y-2">
+          {goals.map((g) =>
+            editingId === g.id ? (
+              <GoalEditRow
+                key={g.id}
+                goal={g}
+                busy={busy}
+                onCancel={() => setEditingId(null)}
+                onSave={(patch) => void saveEdit(g.id, patch)}
+              />
+            ) : (
+              <li key={g.id} className="flex items-start gap-3 rounded-lg surface-secondary px-3 py-2.5">
+                <span className="mt-0.5 shrink-0">
+                  {g.completedAt ? (
+                    <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+                  ) : g.status === "overdue" ? (
+                    <AlertCircle className="h-4 w-4 text-red-500" />
+                  ) : (
+                    <Circle className={`h-4 w-4 ${g.status === "due" ? "text-amber-500" : "text-themed-dim"}`} />
+                  )}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className={`text-sm ${g.completedAt ? "text-themed-dim line-through" : "text-themed"}`}>{g.title}</p>
+                  {g.description && <p className="mt-0.5 text-xs text-themed-muted">{g.description}</p>}
+                  <p className="mt-0.5 text-xs text-themed-dim">
+                    Week of {fmtWeek(g.weekStartDate)}
+                    {g.status === "overdue" && !g.completedAt && (
+                      <span className="ml-1 font-medium text-red-500">· overdue</span>
+                    )}
+                  </p>
+                </div>
+                <div className="flex shrink-0 gap-1">
+                  <button onClick={() => setEditingId(g.id)} className="rounded-md p-1.5 text-themed-dim transition hover:text-themed" aria-label="Edit goal">
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                  <button onClick={() => void remove(g.id)} className="rounded-md p-1.5 text-themed-dim transition hover:text-red-500" aria-label="Delete goal">
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </li>
+            ),
+          )}
+        </ul>
+      ) : (
+        <p className="mb-5 text-sm text-themed-muted">
+          No weekly goals assigned for this week. Add one below — it shows on this creator&apos;s dashboard.
+        </p>
+      )}
+
+      <div className="space-y-2 rounded-xl surface-secondary p-3">
+        <input className={inputCls} placeholder="Goal title (e.g. Post 5 reels)" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} />
+        <input className={inputCls} placeholder="Description (optional)" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={2000} />
+        <p className="text-xs text-themed-dim">Assigns to the week of {fmtWeek(`${weekStart}T00:00:00.000Z`)} ({orgLabel}).</p>
+        <button
+          onClick={() => void add()}
+          disabled={!title.trim() || busy}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-2 text-sm font-medium text-white transition hover:opacity-90 disabled:opacity-40"
+        >
+          <Plus className="h-4 w-4" /> Add weekly goal
+        </button>
+      </div>
+    </GlassCard>
+  );
+}
+
+function GoalEditRow({
+  goal,
+  busy,
+  onCancel,
+  onSave,
+}: {
+  goal: Goal;
+  busy: boolean;
+  onCancel: () => void;
+  onSave: (patch: { title: string; description: string }) => void;
+}) {
+  const [title, setTitle] = useState(goal.title);
+  const [description, setDescription] = useState(goal.description ?? "");
+  return (
+    <li className="space-y-2 rounded-lg border border-[var(--color-primary)] surface-secondary p-3">
+      <input className={inputCls} value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} />
+      <input className={inputCls} placeholder="Description (optional)" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={2000} />
+      <div className="flex gap-2">
+        <button onClick={() => onSave({ title, description })} disabled={!title.trim() || busy} className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-sm font-medium text-white transition hover:opacity-90 disabled:opacity-40">Save</button>
+        <button onClick={onCancel} className="inline-flex items-center gap-1.5 rounded-lg surface-card px-3 py-1.5 text-sm text-themed-muted transition hover:text-themed"><X className="h-3.5 w-3.5" /> Cancel</button>
+      </div>
+    </li>
+  );
+}

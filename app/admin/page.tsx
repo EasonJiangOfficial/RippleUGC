@@ -17,6 +17,7 @@ import {
   AlertOctagon,
   Megaphone,
   Gift,
+  Crown,
 } from "lucide-react";
 import type {
   AdminStats,
@@ -35,6 +36,7 @@ import AdminBrandBillingTab from "./components/AdminBrandBillingTab";
 import AdminInspirationTab from "./components/AdminInspirationTab";
 import AdminPortfolioBuilderTab from "./components/AdminPortfolioBuilderTab";
 import AdminSystemHealthTab from "./components/AdminSystemHealthTab";
+import AdminUltraTab from "./components/AdminUltraTab";
 import { AdminNav, type AdminNavItem } from "./components/AdminNav";
 import { useAdminTab } from "@/lib/hooks/useAdminTab";
 import {
@@ -775,6 +777,7 @@ export default function AdminPage() {
     { id: "brand-billing", label: "Brand Billing", icon: Building2 },
     { id: "inspiration-content", label: "Inspiration", icon: Sparkles },
     { id: "portfolio-builder", label: "Portfolio Builder", icon: LayoutTemplate },
+    { id: "ultra-managed", label: "Ultra Managed", icon: Crown },
     {
       id: "system-health",
       label: "System Health",
@@ -896,6 +899,8 @@ export default function AdminPage() {
             <AdminInspirationTab />
           ) : activeTab === "portfolio-builder" ? (
             <AdminPortfolioBuilderTab />
+          ) : activeTab === "ultra-managed" ? (
+            <AdminUltraTab />
           ) : activeTab === "system-health" ? (
             <AdminSystemHealthTab />
           ) : null}

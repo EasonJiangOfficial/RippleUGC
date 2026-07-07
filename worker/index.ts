@@ -54,10 +54,17 @@ const PUBLISH_TARGET_SPACING_MS = (() => {
 })();
 import {
   getNextScheduleTime,
+  getNextScheduleTimeForVA,
   parseCustomTimes,
   startOfDayInstant,
   slotKey,
 } from "@/lib/drive/schedule-time";
+import {
+  isUltraCreator,
+  resolveDriveImportFolderId,
+  resolveVaWorkingHours,
+  type VaWorkingHours,
+} from "@/lib/drive/va-working-hours";
 import {
   claimMatchingOpenSlot,
   resolveFillCaption,
@@ -99,6 +106,7 @@ import type {
   EngagementJobData,
   MatchJobData,
   PostReminderJobData,
+  VaWarmupReminderJobData,
 } from "@/lib/queue";
 import {
   postQueue,
@@ -162,6 +170,11 @@ import { runCreatorTodoReminders } from "./creator-todo-reminders";
 import { runWeeklyGoalReminders } from "./weekly-goal-reminders";
 import { runDailyDiscordDigest } from "./daily-discord-digest";
 import { generateDailyWarmupTasks } from "@/lib/va/warmup-queue";
+import {
+  processVaWarmupReminderJob,
+  enqueueVaPostWarmupReminderAfterPublish,
+  scheduleVaWarmupRemindersForUltraPost,
+} from "@/lib/va/warmup-reminder";
 import { runUltraScriptDrop } from "./ultra-script-drop";
 
 function effectivePlanForWarmups(user: {
@@ -430,6 +443,8 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
             adminRole: true,
             plan: true,
             trialEndsAt: true,
+            stripeSubscriptionId: true,
+            trialDecisionMade: true,
             name: true,
             emailOnPostSuccess: true,
             emailOnPostFailure: true,
@@ -573,6 +588,7 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
     const warmupAccounts = shouldEnqueueWarmupAtPublish(
       post.warmupScheduled,
       warmupCandidates,
+      post.user,
     )
       ? warmupCandidates.filter(isWarmupEligibleAccount)
       : [];
@@ -1447,6 +1463,16 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
         // and move on. The post is already committed at this point.
         console.error("[worker] Failed to build/send post-publish email:", e);
       }
+    }
+
+    // ULTRA: notify the assigned VA to warm accounts after publish.
+    try {
+      await enqueueVaPostWarmupReminderAfterPublish(
+        scheduledPostId,
+        post.userId,
+      );
+    } catch (e) {
+      console.error("[worker] Failed to enqueue VA post-warmup reminder:", e);
     }
 
     // 6. Post-post warmup: queue 5-min warmup after publishing.
@@ -3192,7 +3218,7 @@ const driveWatchWorker = new Worker(
         // fails closed and a brand-managed-approval campaign would wrongly
         // auto-publish instead of holding.
         campaign: { include: { brand: { select: { orgType: true } } } },
-        user: { select: { id: true, email: true } },
+        user: { select: { id: true, email: true, plan: true } },
       },
     });
 
@@ -3310,7 +3336,23 @@ const postReminderWorker = new Worker<PostReminderJobData, void>(
   ),
   { connection: getRedisConnection(), concurrency: 5 },
 );
+
 attachWorkerEventAlerts(postReminderWorker, ALERT_SOURCES.POST_REMINDER);
+
+// ─── VA warmup reminder worker (ULTRA managed tier) ─────────────────────────
+const vaWarmupReminderWorker = new Worker<VaWarmupReminderJobData, void>(
+  "va-warmup-reminder",
+  withWorkerAlerts<VaWarmupReminderJobData, void>(
+    { source: ALERT_SOURCES.VA_WARMUP_REMINDER },
+    async (job) => {
+      const { scheduledPostId, kind } = job.data;
+      await processVaWarmupReminderJob(scheduledPostId, kind);
+    },
+  ),
+  { connection: getRedisConnection(), concurrency: 5 },
+);
+attachWorkerEventAlerts(vaWarmupReminderWorker, ALERT_SOURCES.VA_WARMUP_REMINDER);
+
 
 type DriveWatchFolderWithRelations = Awaited<
   ReturnType<typeof prisma.driveWatchFolder.findMany>
@@ -3319,13 +3361,120 @@ type DriveWatchFolderWithRelations = Awaited<
     // Loaded for the Auto Feedback gate (postNeedsApproval).
     brand: { orgType: string } | null;
   };
-  user: { id: string; email: string | null };
+  user: { id: string; email: string | null; plan: string };
 };
+
+interface VaDriveScheduleContext {
+  timezone: string;
+  workingHours: VaWorkingHours;
+  /** Mutable — grows as this poll tick schedules more posts. */
+  existingScheduledTimes: Date[];
+}
+
+async function loadVaDriveScheduleContext(
+  creatorUserId: string,
+  now: Date,
+): Promise<VaDriveScheduleContext> {
+  const assignment = await prisma.vaAssignment.findUnique({
+    where: { creatorUserId },
+    select: { vaUserId: true },
+  });
+  const { timezone, workingHours } = resolveVaWorkingHours(null);
+
+  const managedCreatorIds = assignment
+    ? (
+        await prisma.vaAssignment.findMany({
+          where: { vaUserId: assignment.vaUserId },
+          select: { creatorUserId: true },
+        })
+      ).map((row) => row.creatorUserId)
+    : [creatorUserId];
+
+  const vaTodayStart = startOfDayInstant(now, timezone);
+  const existing = await prisma.scheduledPost.findMany({
+    where: {
+      userId: { in: managedCreatorIds },
+      status: { in: ["SCHEDULED", "PENDING_APPROVAL", "PUBLISHING"] },
+      scheduledAt: { gte: vaTodayStart },
+    },
+    select: { scheduledAt: true },
+  });
+
+  return {
+    timezone,
+    workingHours,
+    existingScheduledTimes: existing.map((row) => row.scheduledAt),
+  };
+}
+
+function resolveDriveNextScheduleTime(args: {
+  folder: DriveWatchFolderWithRelations;
+  isUltra: boolean;
+  vaContext: VaDriveScheduleContext | null;
+  lastScheduledAt: Date;
+  scheduledTodayCount: number;
+  occupiedSlotKeys: ReadonlySet<number>;
+  now: Date;
+}): Date | null {
+  if (args.isUltra && args.vaContext) {
+    return getNextScheduleTimeForVA({
+      timezone: args.vaContext.timezone,
+      workingHours: args.vaContext.workingHours,
+      dailyVideos: args.folder.campaign.dailyVideos,
+      now: args.now,
+      existingScheduledTimes: args.vaContext.existingScheduledTimes,
+    });
+  }
+  return getNextScheduleTime(
+    args.folder.customTimes,
+    args.folder.scheduleInterval,
+    args.folder.scheduleStartTime,
+    args.lastScheduledAt,
+    args.folder.campaign.dailyVideos,
+    args.scheduledTodayCount,
+    args.folder.timezone,
+    args.now,
+    args.occupiedSlotKeys,
+  );
+}
+
+function trackDriveScheduledTime(args: {
+  isUltra: boolean;
+  vaContext: VaDriveScheduleContext | null;
+  scheduleTime: Date;
+  tz: string | null;
+  todayStart: Date;
+  occupiedSlotKeys: Set<number>;
+  lastScheduledAt: Date;
+  scheduledTodayCount: number;
+}): { lastScheduledAt: Date; scheduledTodayCount: number } {
+  const nextLast = new Date(
+    Math.max(args.lastScheduledAt.getTime(), args.scheduleTime.getTime()),
+  );
+  if (args.isUltra && args.vaContext) {
+    args.vaContext.existingScheduledTimes.push(args.scheduleTime);
+    return {
+      lastScheduledAt: nextLast,
+      scheduledTodayCount: args.scheduledTodayCount,
+    };
+  }
+  args.occupiedSlotKeys.add(slotKey(args.scheduleTime));
+  let scheduledTodayCount = args.scheduledTodayCount;
+  if (
+    startOfDayInstant(args.scheduleTime, args.tz).getTime() ===
+    args.todayStart.getTime()
+  ) {
+    scheduledTodayCount++;
+  }
+  return { lastScheduledAt: nextLast, scheduledTodayCount };
+}
 
 async function processDriveWatchFolder(
   folder: DriveWatchFolderWithRelations
 ): Promise<void> {
   const label = `[drive-watch] [${folder.folderName}]`;
+  const isUltra = isUltraCreator(folder.user.plan);
+  const importFolderId = resolveDriveImportFolderId(folder, isUltra);
 
   // 0. Never import into a soft-archived campaign. The poll query already
   // filters these out, but guard here too (defense-in-depth) so a direct call
@@ -3362,7 +3511,7 @@ async function processDriveWatchFolder(
   let pages = 0;
   do {
     const params = new URLSearchParams({
-      q: `'${folder.folderId}' in parents and trashed = false`,
+      q: `'${importFolderId}' in parents and trashed = false`,
       fields: "nextPageToken,files(id,name,mimeType,size,createdTime,webContentLink)",
       orderBy: "createdTime",
       pageSize: "1000",
@@ -3432,8 +3581,9 @@ async function processDriveWatchFolder(
   // + client auto-heal populate it for existing folders.
   const now = new Date();
   const tz = folder.timezone;
+  const vaContext = isUltra ? await loadVaDriveScheduleContext(folder.userId, now) : null;
   const slots = parseCustomTimes(folder.customTimes);
-  const isCustomMode = slots.length > 0;
+  const isCustomMode = !isUltra && slots.length > 0;
 
   // Count posts already scheduled "today" (in the folder's timezone) for this
   // campaign — the interval-mode daily cap. Using the folder tz (not the
@@ -3608,6 +3758,8 @@ async function processDriveWatchFolder(
       // because nothing is publishable.
       const filled = await fillPlannedSlot({
         folder,
+        isUltra,
+        vaContext,
         videoId: video.id,
         storagePath,
         fileName: file.name,
@@ -3632,16 +3784,16 @@ async function processDriveWatchFolder(
         // scheduledAt as the just-filled row. Monotonic max — a moved time
         // can land before rows allocated later in the chain, and rewinding
         // would re-issue their slots.
-        if (filled.scheduledAt.getTime() > lastScheduledAt.getTime()) {
-          lastScheduledAt = filled.scheduledAt;
-        }
-        // Custom-times mode collides via slot keys, not the chain: the
-        // filled row's slot is taken either way. The vacated previous slot is
-        // deliberately NOT released — the occupied set was seeded from EVERY
-        // post on that minute, so deleting the key could double-book another
-        // post still sitting there (Bugbot, PR #338 round 4). Cost: a truly
-        // vacated minute stays unavailable for the rest of this tick only.
-        occupiedSlotKeys.add(slotKey(filled.scheduledAt));
+        ({ lastScheduledAt, scheduledTodayCount } = trackDriveScheduledTime({
+          isUltra,
+          vaContext,
+          scheduleTime: filled.scheduledAt,
+          tz,
+          todayStart,
+          occupiedSlotKeys,
+          lastScheduledAt,
+          scheduledTodayCount,
+        }));
         if (filled.moved) {
           if (
             startOfDayInstant(filled.scheduledAt, tz).getTime() ===
@@ -3660,17 +3812,15 @@ async function processDriveWatchFolder(
 
       // No open planned slot — create a new row exactly as before.
       // Calculate schedule time
-      const scheduleTime = getNextScheduleTime(
-        folder.customTimes,
-        folder.scheduleInterval,
-        folder.scheduleStartTime,
+      const scheduleTime = resolveDriveNextScheduleTime({
+        folder,
+        isUltra,
+        vaContext,
         lastScheduledAt,
-        folder.campaign.dailyVideos,
         scheduledTodayCount,
-        tz,
-        now,
         occupiedSlotKeys,
-      );
+        now,
+      });
 
       if (!scheduleTime) {
         console.warn(`${label} Could not determine schedule time for "${file.name}" — skipping post creation`);
@@ -3737,14 +3887,16 @@ async function processDriveWatchFolder(
       });
 
       // Track for the next file in this batch.
-      lastScheduledAt = scheduleTime;
-      // Reserve this slot so the next custom-mode file takes the next OPEN one.
-      occupiedSlotKeys.add(slotKey(scheduleTime));
-      // Interval-mode daily cap: count it only if it landed on the folder-tz
-      // "today" (compared in the folder's timezone, not the worker's local).
-      if (startOfDayInstant(scheduleTime, tz).getTime() === todayStart.getTime()) {
-        scheduledTodayCount++;
-      }
+      ({ lastScheduledAt, scheduledTodayCount } = trackDriveScheduledTime({
+        isUltra,
+        vaContext,
+        scheduleTime,
+        tz,
+        todayStart,
+        occupiedSlotKeys,
+        lastScheduledAt,
+        scheduledTodayCount,
+      }));
     } catch (err) {
       const message = err instanceof Error ? err.message : "Unknown error";
       console.error(`${label} Failed to process "${file.name}": ${message}`);
@@ -3900,6 +4052,8 @@ const driveSlotFillStore: SlotFillStore = {
  */
 async function fillPlannedSlot(args: {
   folder: DriveWatchFolderWithRelations;
+  isUltra: boolean;
+  vaContext: VaDriveScheduleContext | null;
   videoId: string;
   /** Storage path of the just-uploaded video (freed if the fill rolls back). */
   storagePath: string;
@@ -3970,17 +4124,15 @@ async function fillPlannedSlot(args: {
     let scheduledAt = claimed.scheduledAt;
     let moved = false;
     if (resolveFillSchedule(claimed.scheduledAt, args.now) === "move") {
-      const next = getNextScheduleTime(
-        folder.customTimes,
-        folder.scheduleInterval,
-        folder.scheduleStartTime,
-        args.lastScheduledAt,
-        folder.campaign.dailyVideos,
-        args.scheduledTodayCount,
-        folder.timezone,
-        args.now,
-        args.occupiedSlotKeys,
-      );
+      const next = resolveDriveNextScheduleTime({
+        folder,
+        isUltra: args.isUltra,
+        vaContext: args.vaContext,
+        lastScheduledAt: args.lastScheduledAt,
+        scheduledTodayCount: args.scheduledTodayCount,
+        occupiedSlotKeys: args.occupiedSlotKeys,
+        now: args.now,
+      });
       if (next) {
         scheduledAt = next;
         moved = true;
@@ -4209,6 +4361,11 @@ async function dispatchDriveImportedPost(args: {
     // the ~5-min-before warm-up reminder so Drive auto-scheduled posts get
     // the same nudge instead of silently skipping it.
     await enqueuePostReminder(post.id, scheduleTime);
+    await scheduleVaWarmupRemindersForUltraPost(
+      post.id,
+      scheduleTime,
+      post.userId,
+    );
   }
 }
 

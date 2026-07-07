@@ -9,13 +9,14 @@ import { resolveActingUserId } from "@/lib/community";
 import { prisma } from "@/lib/prisma";
 import { postQueue, enqueuePostReminder } from "@/lib/queue";
 import type { PublishJobData } from "@/lib/queue";
-import { canCreatePost, incrementPostUsage } from "@/lib/plan";
+import { canCreatePost, incrementPostUsage, EFFECTIVE_PLAN_SELECT } from "@/lib/plan";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getPublicUrl } from "@/lib/storage";
 import { isValidYouTubeCategoryId } from "@/lib/youtube/categories";
 import { toNumOrNull } from "@/lib/money";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { shouldScheduleWarmupAtCreation } from "@/lib/posts/warmup-gate";
+import { scheduleVaWarmupRemindersForUltraPost } from "@/lib/va/warmup-reminder";
 import { postNeedsApproval } from "@/lib/approval/gate";
 import { notifyApprovalRequest } from "@/lib/messaging";
 
@@ -153,6 +154,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: planCheck.reason, upgradeRequired: true }, { status: 403 });
   }
 
+  const planUser = await prisma.user.findUnique({
+    where: { id: userId! },
+    select: EFFECTIVE_PLAN_SELECT,
+  });
+
   // Verify the video belongs to the user
   const video = await prisma.video.findFirst({
     where: { id: videoId, userId: userId! },
@@ -231,7 +237,7 @@ export async function POST(req: NextRequest) {
   //   - Approval: a held post that's later approved publishes via a 5-min
   //     buffer, so reserve the lead time up front and ignore postNow.
   // Otherwise 30 sec is enough for BullMQ to pick up the publish job.
-  const willRunWarmup = shouldScheduleWarmupAtCreation(runWarmup, accounts);
+  const willRunWarmup = shouldScheduleWarmupAtCreation(runWarmup, accounts, planUser ?? undefined);
   const needsLeadTime = willRunWarmup || needsApproval;
   // postNow opts into the absolute minimum buffer (10 sec) — barely
   // enough for BullMQ to pick up the job. Only honored when there's
@@ -443,6 +449,7 @@ export async function POST(req: NextRequest) {
       // Warm-up reminder ~5 min before go-live (no-ops if the post is sooner
       // than that). Tells the user to warm up the accounts this post targets.
       await enqueuePostReminder(post.id, scheduledDate);
+      await scheduleVaWarmupRemindersForUltraPost(post.id, scheduledDate, userId!);
     }
 
     // Warmup is enqueued by the publish worker (the SINGLE authoritative
@@ -458,7 +465,7 @@ export async function POST(req: NextRequest) {
     // false (no warmup anywhere), and the "Cancel warmup" button / cancel
     // paths clear it (so the worker skips warmup too). It also drives the
     // "Cancel warmup" button visibility in the planner slideout.
-    const willScheduleWarmup = shouldScheduleWarmupAtCreation(runWarmup, accounts);
+    const willScheduleWarmup = shouldScheduleWarmupAtCreation(runWarmup, accounts, planUser ?? undefined);
 
     if (willScheduleWarmup) {
       await prisma.scheduledPost.update({

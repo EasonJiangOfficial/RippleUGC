@@ -1,0 +1,155 @@
+import { describe, it, expect } from "vitest";
+import {
+  getNextScheduleTime,
+  getNextScheduleTimeForVA,
+  slotKey,
+} from "@/lib/drive/schedule-time";
+import {
+  DEFAULT_VA_WORKING_HOURS,
+  isUltraCreator,
+  resolveDriveImportFolderId,
+} from "@/lib/drive/va-working-hours";
+
+const TZ = "America/Los_Angeles";
+const NOW = new Date("2026-06-15T14:00:00.000Z");
+
+interface VaContext {
+  timezone: string;
+  workingHours: typeof DEFAULT_VA_WORKING_HOURS;
+  existingScheduledTimes: Date[];
+}
+
+function resolveDriveNextScheduleTimeMirror(args: {
+  isUltra: boolean;
+  vaContext: VaContext | null;
+  folder: {
+    customTimes: string | null;
+    scheduleInterval: number | null;
+    scheduleStartTime: string | null;
+    timezone: string | null;
+    campaign: { dailyVideos: number };
+  };
+  lastScheduledAt: Date;
+  scheduledTodayCount: number;
+  occupiedSlotKeys: Set<number>;
+  now: Date;
+}): Date | null {
+  if (args.isUltra && args.vaContext) {
+    return getNextScheduleTimeForVA({
+      timezone: args.vaContext.timezone,
+      workingHours: args.vaContext.workingHours,
+      dailyVideos: args.folder.campaign.dailyVideos,
+      now: args.now,
+      existingScheduledTimes: args.vaContext.existingScheduledTimes,
+    });
+  }
+  return getNextScheduleTime(
+    args.folder.customTimes,
+    args.folder.scheduleInterval,
+    args.folder.scheduleStartTime,
+    args.lastScheduledAt,
+    args.folder.campaign.dailyVideos,
+    args.scheduledTodayCount,
+    args.folder.timezone,
+    args.now,
+    args.occupiedSlotKeys,
+  );
+}
+
+describe("ULTRA drive folder selection", () => {
+  it("imports from readyFolderId and never rawFolderId", () => {
+    const folder = {
+      folderId: "main",
+      readyFolderId: "ready-123",
+      rawFolderId: "raw-456",
+    };
+    expect(isUltraCreator("ULTRA")).toBe(true);
+    expect(resolveDriveImportFolderId(folder, true)).toBe("ready-123");
+    expect(resolveDriveImportFolderId(folder, true)).not.toBe(folder.rawFolderId);
+  });
+});
+
+describe("ULTRA drive scheduling mirror", () => {
+  const folder = {
+    customTimes: null,
+    scheduleInterval: 120,
+    scheduleStartTime: "09:00",
+    timezone: "America/New_York",
+    campaign: { dailyVideos: 3 },
+  };
+
+  it("uses VA slots for ULTRA instead of creator interval mode", () => {
+    const vaContext: VaContext = {
+      timezone: TZ,
+      workingHours: DEFAULT_VA_WORKING_HOURS,
+      existingScheduledTimes: [],
+    };
+    const ultraTime = resolveDriveNextScheduleTimeMirror({
+      isUltra: true,
+      vaContext,
+      folder,
+      lastScheduledAt: NOW,
+      scheduledTodayCount: 1,
+      occupiedSlotKeys: new Set(),
+      now: NOW,
+    });
+    const maxTime = resolveDriveNextScheduleTimeMirror({
+      isUltra: false,
+      vaContext: null,
+      folder,
+      lastScheduledAt: NOW,
+      scheduledTodayCount: 1,
+      occupiedSlotKeys: new Set(),
+      now: NOW,
+    });
+    expect(ultraTime!.toISOString()).toBe("2026-06-15T16:00:00.000Z");
+    // Interval mode chains +2h from lastScheduledAt (NOW) → 16:00 UTC
+    expect(maxTime!.toISOString()).toBe("2026-06-15T16:00:00.000Z");
+    // Second VA slot in the same batch must advance to 13:00 PDT
+    vaContext.existingScheduledTimes.push(ultraTime!);
+    const ultraSecond = resolveDriveNextScheduleTimeMirror({
+      isUltra: true,
+      vaContext,
+      folder,
+      lastScheduledAt: NOW,
+      scheduledTodayCount: 1,
+      occupiedSlotKeys: new Set(),
+      now: NOW,
+    });
+    const maxSecond = resolveDriveNextScheduleTimeMirror({
+      isUltra: false,
+      vaContext: null,
+      folder,
+      lastScheduledAt: maxTime!,
+      scheduledTodayCount: 2,
+      occupiedSlotKeys: new Set(),
+      now: NOW,
+    });
+    expect(ultraSecond!.toISOString()).toBe("2026-06-15T20:00:00.000Z");
+    expect(maxSecond!.toISOString()).toBe("2026-06-15T18:00:00.000Z");
+  });
+
+  it("tracks VA conflicts across a batch like the worker poll loop", () => {
+    const vaContext: VaContext = {
+      timezone: TZ,
+      workingHours: DEFAULT_VA_WORKING_HOURS,
+      existingScheduledTimes: [],
+    };
+    const times: Date[] = [];
+    for (let i = 0; i < 3; i++) {
+      const t = resolveDriveNextScheduleTimeMirror({
+        isUltra: true,
+        vaContext,
+        folder,
+        lastScheduledAt: NOW,
+        scheduledTodayCount: 0,
+        occupiedSlotKeys: new Set(),
+        now: NOW,
+      });
+      expect(t).not.toBeNull();
+      times.push(t!);
+      vaContext.existingScheduledTimes.push(t!);
+    }
+    expect(new Set(times.map(slotKey)).size).toBe(3);
+  });
+});

@@ -264,7 +264,6 @@ export default function CreatePostPage() {
   // Drive-gate signals (new-user onboarding gate — see mustLinkDrive below).
   // driveLinked defaults TRUE so the gate fails OPEN until /api/user/plan
   // answers (no planner flash-hide for users who are already linked).
-  const [userCreatedAt, setUserCreatedAt] = useState<string | null>(null);
   const [driveLinked, setDriveLinked] = useState(true);
 
   useEffect(() => {
@@ -273,7 +272,6 @@ export default function CreatePostPage() {
       .then((data) => {
         if (data?.uploads) setUploadLimit(data.uploads);
         setIsPro(data?.isPro || data?.trial?.isTrialing || false);
-        if (typeof data?.createdAt === "string") setUserCreatedAt(data.createdAt);
         setDriveLinked(data?.driveLinked !== false);
       })
       .catch(() => {});
@@ -308,20 +306,11 @@ export default function CreatePostPage() {
   const [driveFoldersLoading, setDriveFoldersLoading] = useState(false);
   const [showFolderPicker, setShowFolderPicker] = useState(false);
 
-  // ─── New-user Drive gate ───────────────────────────────────────────────
-  // Signups after the cutoff must link Google Drive before the planner
-  // unlocks (Drive IS the onboarding step). Existing users always pass
-  // (created before the cutoff); Free users pass (Drive is Pro-gated —
-  // never dead-end them in a flow they can't finish); zero-campaign users
-  // pass (the connect flow needs a campaign to bind to). ISO strings
-  // compare lexicographically.
-  const DRIVE_GATE_CUTOFF = "2026-07-02T00:00:00.000Z";
-  const mustLinkDrive =
-    isPro &&
-    !driveLinked &&
-    userCreatedAt !== null &&
-    userCreatedAt > DRIVE_GATE_CUTOFF &&
-    campaigns.length > 0;
+  // ─── Drive gate ────────────────────────────────────────────────────────
+  // Pro/Max/trial creators must link Google Drive before the planner unlocks.
+  // Free (post-trial) users pass — Drive is not part of their flow.
+  // Zero-campaign users pass until they have a campaign to bind Drive to.
+  const mustLinkDrive = isPro && !driveLinked && campaigns.length > 0;
 
   // Lift the gate the moment the selected campaign reports connected — the
   // OAuth popup listeners refetch drive-watch; this mirrors it user-level

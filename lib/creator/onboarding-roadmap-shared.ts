@@ -1,0 +1,149 @@
+/**
+ * Client-safe creator onboarding roadmap helpers (no Prisma / plan server deps).
+ */
+export type CreatorOnboardingStepId =
+  | "campaign"
+  | "drive"
+  | "accounts"
+  | "plan"
+  | "publish";
+
+export type CreatorPlan = "FREE" | "PRO" | "MAX" | "ULTRA" | "ADMIN";
+
+export interface CreatorOnboardingStep {
+  id: CreatorOnboardingStepId;
+  title: string;
+  description: string;
+  href: string;
+  completed: boolean;
+  skipped: boolean;
+}
+
+export interface CreatorOnboardingRoadmap {
+  steps: CreatorOnboardingStep[];
+  trail: Array<{ status: "done" | "upcoming"; completed: boolean }>;
+  done: number;
+  total: number;
+  pct: number;
+  nextStep: CreatorOnboardingStep | null;
+  focusMode: boolean;
+  requiresDrive: boolean;
+  driveLinked: boolean;
+  effectivePlan: CreatorPlan;
+}
+
+export interface CreatorOnboardingSignals {
+  campaignCount: number;
+  driveLinked: boolean;
+  accountCount: number;
+  plannedPostCount: number;
+  publishedPostCount: number;
+  requiresDrive: boolean;
+}
+
+export function requiresDriveForPlan(plan: CreatorPlan, isTrialing: boolean): boolean {
+  if (plan === "FREE" && !isTrialing) return false;
+  return (
+    plan === "PRO" ||
+    plan === "MAX" ||
+    plan === "ULTRA" ||
+    plan === "ADMIN" ||
+    isTrialing
+  );
+}
+
+export function buildCreatorOnboardingRoadmap(
+  signals: CreatorOnboardingSignals,
+  effectivePlan: CreatorPlan = "FREE",
+): CreatorOnboardingRoadmap {
+  const driveDone = !signals.requiresDrive || signals.driveLinked;
+
+  const steps: CreatorOnboardingStep[] = [
+    {
+      id: "campaign",
+      title: "Set up your campaign",
+      description: "Create a campaign or join your brand's program.",
+      href: "/campaigns",
+      completed: signals.campaignCount > 0,
+      skipped: false,
+    },
+    {
+      id: "drive",
+      title: "Connect Google Drive",
+      description: "Ripple watches a folder and fills your planner automatically.",
+      href: "/posts/create",
+      completed: driveDone,
+      skipped: !signals.requiresDrive,
+    },
+    {
+      id: "accounts",
+      title: "Connect your accounts",
+      description: "Link Instagram or TikTok so posts can go live.",
+      href: "/accounts",
+      completed: signals.accountCount > 0,
+      skipped: false,
+    },
+    {
+      id: "plan",
+      title: "Plan your first week",
+      description: "Add captions and schedule videos in the planner.",
+      href: "/posts/create",
+      completed: signals.plannedPostCount > 0,
+      skipped: false,
+    },
+    {
+      id: "publish",
+      title: "Publish your first video",
+      description: "Your first post goes live — then the full dashboard unlocks.",
+      href: "/posts/create",
+      completed: signals.publishedPostCount > 0,
+      skipped: false,
+    },
+  ];
+
+  const countable = steps.filter((s) => !s.skipped);
+  const done = countable.filter((s) => s.completed).length;
+  const total = countable.length;
+  const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+  const trail = countable.map((s) => ({
+    status: s.completed ? ("done" as const) : ("upcoming" as const),
+    completed: s.completed,
+  }));
+  const nextStep = steps.find((s) => !s.skipped && !s.completed) ?? null;
+  const publishDone = steps.find((s) => s.id === "publish")?.completed ?? false;
+
+  return {
+    steps,
+    trail,
+    done,
+    total,
+    pct,
+    nextStep,
+    focusMode: !publishDone,
+    requiresDrive: signals.requiresDrive,
+    driveLinked: signals.driveLinked,
+    effectivePlan,
+  };
+}
+
+const NAV_RULES: Record<string, CreatorOnboardingStepId> = {
+  "/finances": "campaign",
+  "/accounts": "campaign",
+  "/inspiration": "plan",
+  "/dashboard/portfolio": "publish",
+  "/referrals": "publish",
+  "/video-feedback": "plan",
+};
+
+export function isNavUnlocked(href: string, steps: CreatorOnboardingStep[]): boolean {
+  const need = NAV_RULES[href];
+  if (!need) return true;
+  const step = steps.find((s) => s.id === need);
+  if (!step) return true;
+  return step.completed || step.skipped;
+}
+
+export function isStepComplete(steps: CreatorOnboardingStep[], id: CreatorOnboardingStepId): boolean {
+  const step = steps.find((s) => s.id === id);
+  return step ? step.completed || step.skipped : false;
+}

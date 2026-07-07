@@ -3,7 +3,7 @@
  * onboarding tour ends (skipped OR completed).
  *
  * Mirrors the post-login workspace rules in lib/team/workspace.ts:
- *   - CREATOR accounts → the creator dashboard (`/dashboard`).
+ *   - CREATOR accounts → the post planner (`/posts/create`).
  *   - BRAND-role org accounts → their org workspace dashboard. A community
  *     org (orgType === "COMMUNITY", see lib/community/constants.ts) homes in
  *     `/community/dashboard`; every other org account in `/brand/dashboard`.
@@ -29,7 +29,7 @@ export interface OnboardingSessionUser {
 }
 
 /** The creator-side landing after onboarding ends. */
-export const CREATOR_HOME = "/dashboard" as const;
+export const CREATOR_HOME = "/posts/create" as const;
 
 export type OnboardingHome =
   | typeof CREATOR_HOME

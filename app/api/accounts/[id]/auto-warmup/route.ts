@@ -9,8 +9,12 @@ import {
   PLAN_LIMITS,
   canCreateWarmupSession,
   countWarmupSessionsCreatedToday,
+  EFFECTIVE_PLAN_SELECT,
+  effectivePlan,
+  type EffectivePlanUser,
   type Plan,
 } from "@/lib/plan";
+import { isBotWarmupAllowed } from "@/lib/posts/warmup-gate";
 import { WARMUP_FEATURE_ENABLED } from "@/lib/feature-flags";
 
 const schema = z.object({
@@ -62,25 +66,13 @@ export async function PATCH(
     if (parsed.data.autoWarmup) {
       const user = await prisma.user.findUnique({
         where: { id: userId! },
-        select: { plan: true, trialEndsAt: true },
+        select: EFFECTIVE_PLAN_SELECT,
       });
       if (!user) {
         return NextResponse.json({ error: "User not found" }, { status: 404 });
       }
 
-      const trialActive =
-        user.trialEndsAt !== null && user.trialEndsAt.getTime() > Date.now();
-      // Operator-managed tiers (ULTRA/ADMIN) resolve as-is BEFORE the trial
-      // check — an in-trial ULTRA user must not resolve to MAX and switch the
-      // bot on for an account their VA already warms by hand.
-      const plan: Plan =
-        user.plan === "ULTRA" || user.plan === "ADMIN"
-          ? (user.plan as Plan)
-          : trialActive
-            ? "MAX"
-            : (user.plan as Plan);
-      const limit = PLAN_LIMITS[plan].warmupsPerDay;
-      if (limit <= 0) {
+      if (!isBotWarmupAllowed(user as EffectivePlanUser)) {
         return NextResponse.json(
           {
             error:
@@ -88,6 +80,15 @@ export async function PATCH(
                 ? "Auto warmup on Ultra is handled by your dedicated account manager."
                 : "Auto warmup is available on Pro and Max plans.",
           },
+          { status: 403 },
+        );
+      }
+
+      const plan = effectivePlan(user as EffectivePlanUser);
+      const limit = PLAN_LIMITS[plan].warmupsPerDay;
+      if (limit <= 0) {
+        return NextResponse.json(
+          { error: "Auto warmup is available on Pro and Max plans." },
           { status: 403 },
         );
       }

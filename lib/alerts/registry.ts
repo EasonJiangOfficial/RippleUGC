@@ -29,6 +29,7 @@ export const ALERT_SOURCES = {
   ENGAGEMENT: "worker/engagement",
   WARMUP: "worker/warmup",
   POST_REMINDER: "worker/post-reminder",
+  VA_WARMUP_REMINDER: "worker/va-warmup-reminder",
   DRIVE_WATCH: "worker/drive-watch",
   STRIPE_CONNECT_PAYOUTS: "worker/stripe-connect-payouts",
   WORKER_PROCESS: "worker/process",

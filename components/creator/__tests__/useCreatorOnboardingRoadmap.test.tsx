@@ -1,0 +1,23 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { renderHook, waitFor } from "@testing-library/react";
+import { useCreatorOnboardingRoadmap } from "../useCreatorOnboardingRoadmap";
+
+describe("useCreatorOnboardingRoadmap", () => {
+  beforeEach(() => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => ({ done: 1, total: 5, pct: 20, focusMode: true, steps: [] }),
+      })) as unknown as typeof fetch,
+    );
+  });
+
+  it("loads roadmap from API", async () => {
+    const { result } = renderHook(() => useCreatorOnboardingRoadmap());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.roadmap?.done).toBe(1);
+    expect(fetch).toHaveBeenCalledWith("/api/creator/onboarding-roadmap");
+  });
+});

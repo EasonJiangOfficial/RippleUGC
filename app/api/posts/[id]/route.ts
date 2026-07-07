@@ -16,6 +16,10 @@ import {
   cancelPostReminderJob,
   enqueuePostReminder,
 } from "@/lib/queue";
+import {
+  cancelVaWarmupReminderJobs,
+  scheduleVaWarmupRemindersForUltraPost,
+} from "@/lib/va/warmup-reminder";
 import { publishPostEvent } from "@/lib/redis-pubsub";
 import { createSignedDownloadUrl, deleteStorageObject, getPublicUrl } from "@/lib/storage";
 import { toNum, toNumOrNull, roundCents } from "@/lib/money";
@@ -1854,6 +1858,12 @@ export async function PATCH(req: NextRequest, { params }: Params) {
         },
       );
       await enqueuePostReminder(id, newScheduledAt ?? updated.scheduledAt);
+      await cancelVaWarmupReminderJobs(id);
+      await scheduleVaWarmupRemindersForUltraPost(
+        id,
+        newScheduledAt ?? updated.scheduledAt,
+        userId!,
+      );
     } catch (err) {
       // Enqueue failed — roll the row back to PENDING_APPROVAL (scoped to the
       // job we just minted) so the post isn't stranded SCHEDULED with a phantom
@@ -1920,7 +1930,9 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     // delayed reminder (BullMQ treats a duplicate jobId as a no-op, so we must
     // clear it before re-adding) then re-enqueue against the new time.
     await cancelPostReminderJob(id);
+    await cancelVaWarmupReminderJobs(id);
     await enqueuePostReminder(id, newDate);
+    await scheduleVaWarmupRemindersForUltraPost(id, newDate, userId!);
 
     // Cancel any running warmup sessions for this post
     const runningWarmups = await prisma.engagementSession.findMany({
@@ -1987,6 +1999,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     try {
       await cancelWarmupJobs(id);
       await cancelPostReminderJob(id);
+      await cancelVaWarmupReminderJobs(id);
       // Clear the warmupScheduled flag so the "Cancel warmup" button
       // never shows for a cancelled post.
       await prisma.scheduledPost.update({
@@ -2119,6 +2132,7 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
   try {
     await cancelWarmupJobs(id);
     await cancelPostReminderJob(id);
+    await cancelVaWarmupReminderJobs(id);
   } catch (err) {
     console.warn(`[posts] Failed to cancel warmup/reminder jobs for ${id}:`, err);
   }

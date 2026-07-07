@@ -1,0 +1,68 @@
+"use client";
+
+import Link from "next/link";
+import { Map, ArrowRight, CheckCircle2, Circle } from "lucide-react";
+import { RoadmapJourneyTrack } from "@/components/community/RoadmapJourneyTrack";
+import { useCreatorOnboardingRoadmap } from "./useCreatorOnboardingRoadmap";
+
+export function CreatorOnboardingRoadmapCard({ compact = false }: { compact?: boolean }) {
+  const { roadmap, loading } = useCreatorOnboardingRoadmap();
+
+  if (loading || !roadmap) return null;
+  if (!roadmap.focusMode && compact) return null;
+
+  const complete = roadmap.done >= roadmap.total;
+
+  return (
+    <div className="rounded-2xl surface-card p-5">
+      <div className="mb-4 flex items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <Map className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />
+          <h3 className="truncate text-sm font-semibold text-themed">Getting started</h3>
+        </div>
+        <span className="shrink-0 text-sm font-bold tabular-nums text-themed">{roadmap.pct}%</span>
+      </div>
+
+      <RoadmapJourneyTrack trail={roadmap.trail} />
+
+      {complete ? (
+        <p className="mt-4 text-sm font-medium text-emerald-500">You&apos;re all set — full dashboard unlocked.</p>
+      ) : (
+        <ul className="mt-4 space-y-2">
+          {roadmap.steps.filter((s) => !s.skipped).map((step) => (
+            <li key={step.id} className="flex items-start gap-2 text-sm">
+              {step.completed ? (
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500" />
+              ) : (
+                <Circle className="mt-0.5 h-4 w-4 shrink-0 text-themed-dim" />
+              )}
+              <div className="min-w-0 flex-1">
+                <p className={step.completed ? "text-themed-dim line-through" : "text-themed"}>{step.title}</p>
+                {!step.completed && !compact && (
+                  <p className="text-xs text-themed-muted">{step.description}</p>
+                )}
+              </div>
+              {!step.completed && roadmap.nextStep?.id === step.id && (
+                <Link
+                  href={step.href}
+                  className="shrink-0 text-xs font-medium text-[var(--color-primary)] hover:opacity-80"
+                >
+                  Start
+                </Link>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {roadmap.nextStep && !complete && (
+        <Link
+          href={roadmap.nextStep.href}
+          className="mt-4 inline-flex items-center gap-1 text-sm font-medium text-[var(--color-primary)] transition hover:opacity-80"
+        >
+          Continue: {roadmap.nextStep.title} <ArrowRight className="h-3.5 w-3.5" />
+        </Link>
+      )}
+    </div>
+  );
+}
