@@ -11,6 +11,7 @@ import { requireSession } from "@/lib/session";
 import { uploadBuffer, deleteStorageObject } from "@/lib/storage";
 import { prisma } from "@/lib/prisma";
 import { postQueue, enqueuePostReminder } from "@/lib/queue";
+import { scheduleVaWarmupRemindersForUltraPost } from "@/lib/va/warmup-reminder";
 import type { PublishJobData } from "@/lib/queue";
 import { canCreatePost, incrementPostUsage, requireProUser } from "@/lib/plan";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -440,6 +441,11 @@ export async function POST(req: NextRequest) {
 
         // Warm-up reminder ~5 min before go-live (no-ops if sooner).
         await enqueuePostReminder(post.id, scheduledDate);
+        await scheduleVaWarmupRemindersForUltraPost(
+          post.id,
+          scheduledDate,
+          userId!,
+        );
       }
 
       results.push({

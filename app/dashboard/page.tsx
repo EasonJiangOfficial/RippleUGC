@@ -58,10 +58,9 @@ import { useImpersonationStatus } from "@/lib/community/use-impersonation";
 // Greeting name selection (creator name while impersonating, else session name).
 // Lives in its own pure module so it is unit-testable without this heavy page.
 import { resolveGreetingName } from "@/lib/dashboard/greeting-name";
-import { RoadmapNextUpCard } from "@/components/community/RoadmapNextUpCard";
-import { CreatorTodoCard } from "@/components/community/CreatorTodoCard";
-import { MyTodosCard } from "@/components/community/MyTodosCard";
-import { MyWeeklyGoalsCard } from "@/components/community/MyWeeklyGoalsCard";
+import { CreatorOnboardingRoadmapCard } from "@/components/creator/CreatorOnboardingRoadmapCard";
+import { CreatorWorkspaceHub } from "@/components/creator/CreatorWorkspaceHub";
+import { useCreatorOnboardingRoadmap } from "@/components/creator/useCreatorOnboardingRoadmap";
 
 interface DashboardData {
   scheduledCount: number;
@@ -358,6 +357,8 @@ export default function DashboardPage() {
   const [showConfetti, setShowConfetti] = useState(false);
   const [viewRange, setViewRange] = useState<"7" | "30" | "90">("30");
   const [showRefreshPulse, setShowRefreshPulse] = useState(false);
+  const { roadmap: creatorRoadmap } = useCreatorOnboardingRoadmap();
+  const focusMode = creatorRoadmap?.focusMode ?? false;
   const [campaignViewData, setCampaignViewData] = useState<{
     campaigns: any[];
     data: any[];
@@ -465,7 +466,9 @@ export default function DashboardPage() {
             {getGreeting()}, <span className="font-display italic text-[1.12em]">{resolveGreetingName(impersonating, impersonatedName, session?.user?.name)}</span>
           </h1>
           <p className="mt-1 text-sm text-themed-muted">
-            Here&apos;s your content performance overview.
+            {focusMode
+              ? "Complete these steps to unlock your full dashboard."
+              : "Here's your content performance overview."}
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -507,19 +510,11 @@ export default function DashboardPage() {
 
       <Confetti active={showConfetti} onComplete={() => setShowConfetti(false)} />
 
-      {/* Community roadmap "next-up" — self-hides unless the creator is in a
-          community with a published roadmap. */}
-      <RoadmapNextUpCard />
-
-      {/* Personal per-creator to-dos assigned by a community leader — self-hides
-          unless the creator has assigned to-dos. */}
-      <CreatorTodoCard />
-
-      {/* The creator's OWN personal to-dos (self-managed). Always visible so
-          there's an obvious place to add one. */}
-      <MyTodosCard />
-
-      <MyWeeklyGoalsCard />
+      {focusMode ? (
+        <CreatorOnboardingRoadmapCard />
+      ) : (
+        <>
+      <CreatorWorkspaceHub />
 
       {/* ── Quick Actions (moved to top for discoverability) ── */}
       <div data-tutorial="quick-actions" className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -889,6 +884,8 @@ export default function DashboardPage() {
           </div>
         </GlassCard>
       </motion.div>
+        </>
+      )}
     </div>
   );
 }

@@ -33,6 +33,7 @@ import {
   PanelLeftClose,
   Shield,
   Gift,
+  Clock,
 } from "lucide-react";
 import { useSession } from "next-auth/react";
 import { fullLogout } from "@/lib/auth/logout";
@@ -47,26 +48,40 @@ import {
   resolveHomeWorkspace,
 } from "@/lib/team/workspace";
 import { useUnreadAlerts } from "@/components/alerts/useUnreadAlerts";
+import { useCreatorOnboardingRoadmap } from "@/components/creator/useCreatorOnboardingRoadmap";
+import { isNavUnlocked } from "@/lib/creator/onboarding-roadmap-shared";
 
-const creatorNavigation = [
+type CreatorNavItem = {
+  name: string;
+  href: string;
+  icon: typeof LayoutDashboard;
+  proOnly?: boolean;
+  locked?: boolean;
+};
+
+const creatorCoreNavigation: CreatorNavItem[] = [
   { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
   { name: "Campaigns", href: "/campaigns", icon: Folders },
   { name: "Post Planner", href: "/posts/create", icon: ListVideo },
-  { name: "Inspiration", href: "/inspiration", icon: Sparkles },
-  { name: "Accounts", href: "/accounts", icon: Share2 },
-  { name: "Portfolio", href: "/dashboard/portfolio", icon: Globe },
   { name: "Finances", href: "/finances", icon: DollarSign },
+];
+
+const creatorExtendedNavigation: CreatorNavItem[] = [
+  { name: "Accounts", href: "/accounts", icon: Share2 },
+  { name: "Inspiration", href: "/inspiration", icon: Sparkles, proOnly: true },
+  { name: "Portfolio", href: "/dashboard/portfolio", icon: Globe },
   ...(process.env.NEXT_PUBLIC_REFERRAL_PROGRAM_ENABLED === "true"
     ? [{ name: "Referrals", href: "/referrals", icon: Gift }]
     : []),
-  // (hidden: auto-warmup feature disabled in UI)
-  // { name: "Engagement", href: "/engagement", icon: Zap },
-  // Video AI (Sapient) — shown only when the feature is enabled. The page +
-  // API are server-gated on SAPIENT_FEEDBACK_ENABLED; this client mirror keeps
-  // the nav from becoming a dead link before launch. Ordered ABOVE Tools.
   ...(process.env.NEXT_PUBLIC_SAPIENT_FEEDBACK_ENABLED === "true"
     ? [{ name: "AI Video Feedback", href: "/video-feedback", icon: Brain }]
     : []),
+];
+
+/** Full list for impersonation (all creator destinations). */
+const creatorNavigation: CreatorNavItem[] = [
+  ...creatorCoreNavigation,
+  ...creatorExtendedNavigation,
 ];
 
 const brandNavigation = [
@@ -123,6 +138,8 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
   const [menuOpen, setMenuOpen] = useState(false);
   const [planData, setPlanData] = useState<PlanData>({ plan: "FREE" });
   const [planLoaded, setPlanLoaded] = useState(false);
+  const { roadmap: creatorRoadmap } = useCreatorOnboardingRoadmap();
+  const [ultraHubStatus, setUltraHubStatus] = useState<string | null>(null);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [brandLogoUrl, setBrandLogoUrl] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -160,6 +177,17 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
+  }, [sessionRole]);
+
+  // Ultra apply hub status — drives the sidebar promo / pending card.
+  useEffect(() => {
+    if (sessionRole === "BRAND") return;
+    fetch("/api/ultra/apply")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.status) setUltraHubStatus(data.status);
+      })
+      .catch(() => {});
   }, [sessionRole]);
 
   // Fetch avatar from profile API
@@ -268,7 +296,6 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
     planData.plan === "ULTRA" ||
     planData.plan === "ADMIN" ||
     Boolean(planData.trial?.isTrialing);
-  const PRO_ONLY_HREFS = new Set(["/inspiration"]);
   // Coach-ONLY nav (provisioned coaching accounts with no creator life): the
   // org workspace nav everywhere — the org IS their home. The flavor pick is
   // the SAME deterministic home rule as the /login landing
@@ -299,9 +326,18 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
     (hasBrandMembership(teamMemberships) ||
       hasCommunityMembership(teamMemberships));
 
-  const creatorItems = hasProAccess
-    ? creatorNavigation
-    : creatorNavigation.filter((n) => !PRO_ONLY_HREFS.has(n.href));
+  const unlockedExtended = creatorExtendedNavigation.filter((item) => {
+    if (item.proOnly && !hasProAccess) return false;
+    if (creatorRoadmap?.steps) return isNavUnlocked(item.href, creatorRoadmap.steps);
+    return false;
+  });
+  const creatorCoreItems: CreatorNavItem[] = creatorCoreNavigation.map((item) => ({
+    ...item,
+    locked:
+      item.href === "/finances" &&
+      Boolean(creatorRoadmap?.steps && !isNavUnlocked("/finances", creatorRoadmap.steps)),
+  }));
+  const creatorItems: CreatorNavItem[] = [...creatorCoreItems, ...unlockedExtended];
 
   // Unread creator-trend-alert badges for the Alerts nav items. Polls ONLY
   // the workspace nav(s) actually shown (enabled flags) — creators and
@@ -354,7 +390,12 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
                   ? [{ label: "Community", items: communityNavigation }]
                   : []),
               ]
-            : [{ label: null, items: creatorItems }];
+            : unlockedExtended.length > 0
+              ? [
+                  { label: null, items: creatorCoreItems },
+                  { label: "More", items: unlockedExtended },
+                ]
+              : [{ label: null, items: creatorCoreItems }];
 
   // Admin panel link — shown for any account whose adminRole is ADMIN, but
   // never while acting-as / impersonating another user (owner ask 2026-07-02).
@@ -506,19 +547,24 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
                 </p>
               )}
               {section.items.map((item) => {
+                const locked = Boolean((item as CreatorNavItem).locked);
                 const isActive =
-                  item.href === "/dashboard" ||
+                  !locked &&
+                  (item.href === "/dashboard" ||
                   item.href === "/brand/dashboard" ||
                   item.href === "/community/dashboard"
                     ? pathname === item.href
-                    : pathname.startsWith(item.href);
+                    : pathname.startsWith(item.href));
                 return (
                   <Link
                     key={item.href}
-                    href={item.href}
-                    onClick={onNavigate}
+                    href={locked ? "#" : item.href}
+                    onClick={locked ? (e) => e.preventDefault() : onNavigate}
+                    aria-disabled={locked || undefined}
+                    title={locked ? "Complete campaign setup to unlock" : undefined}
                     className={cn(
                       "group relative flex items-center gap-x-2.5 rounded-lg px-2.5 py-1.5 text-sm font-medium transition-colors duration-150",
+                      locked && "opacity-40 cursor-not-allowed",
                       isActive
                         ? "text-themed"
                         : "text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed"
@@ -589,6 +635,33 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
           >
             <Sparkles className="h-3.5 w-3.5" />
             Upgrade to Pro
+          </Link>
+        </div>
+      )}
+
+      {/* Ultra apply promo — hidden for ULTRA plan or approved applications. */}
+      {!isBrand && !coachOnlyNav && planLoaded && userPlan !== "ULTRA" && ultraHubStatus !== "APPROVED" && ultraHubStatus === "PENDING" && (
+        <div className="mx-4 mb-3 rounded-xl bg-amber-500/10 border border-amber-500/20 p-3">
+          <p className="text-xs font-medium text-amber-700 dark:text-amber-400 mb-2">Ultra application pending</p>
+          <Link
+            href="/dashboard/ultra"
+            onClick={onNavigate}
+            className="flex items-center gap-1 text-xs font-medium text-amber-700 dark:text-amber-400 hover:text-amber-600 transition-colors"
+          >
+            <Clock className="h-3 w-3" />
+            View status
+          </Link>
+        </div>
+      )}
+      {!isBrand && !coachOnlyNav && planLoaded && userPlan !== "ULTRA" && ultraHubStatus !== "APPROVED" && ultraHubStatus !== "PENDING" && (
+        <div className="mx-4 mb-3">
+          <Link
+            href="/dashboard/ultra"
+            onClick={onNavigate}
+            className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-500 transition-colors"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            Apply for Ultra
           </Link>
         </div>
       )}

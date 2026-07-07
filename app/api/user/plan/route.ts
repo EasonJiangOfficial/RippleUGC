@@ -55,12 +55,8 @@ export async function GET(req: NextRequest) {
   const status = await getPlanStatus(userId!);
   if (!status) return NextResponse.json({ error: "User not found" }, { status: 404 });
 
-  // Drive-gate signals for the planner's new-user onboarding gate — OPT-IN
-  // via ?drive=1 (only app/posts/create asks). This endpoint is the hot plan
-  // check the sidebar + gates hit on every page load, so the two extra
-  // queries must not ride along by default (Codex design concern). signups
-  // after the launch cutoff must link Google Drive before the planner
-  // unlocks; driveLinked = the user has ANY watch folder with live tokens.
+  // Drive-gate signals for the planner — OPT-IN via ?drive=1 (only
+  // app/posts/create asks). driveLinked = ANY watch folder with live tokens.
   // Impersonation views return the plain status above (gate fails open).
   if (req.nextUrl.searchParams.get("drive") === "1") {
     const [me, linkedCount] = await Promise.all([

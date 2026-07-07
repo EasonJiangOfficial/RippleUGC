@@ -56,7 +56,7 @@ export function MyWeeklyGoalsCard() {
   return (
     <div className="rounded-2xl surface-card p-5">
       <div className="mb-3 flex items-center justify-between gap-3">
-        <div><h3 className="text-sm font-semibold text-themed">Weekly goals</h3><p className="text-xs text-themed-dim">This week</p></div>
+        <div><h3 className="text-sm font-semibold text-themed">Personal weekly goals</h3><p className="text-xs text-themed-dim">This week</p></div>
         {goals.length > 0 && <span className="shrink-0 text-sm font-bold tabular-nums text-themed">{pct}%</span>}
       </div>
       <div className="mb-3 flex flex-wrap items-center gap-2">

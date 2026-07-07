@@ -203,6 +203,7 @@ model User {
   assignedCreatorTodos   CreatorTodo[]            @relation("CreatorAssignedTodos")
   selfTodos              SelfTodo[]               @relation("CreatorSelfTodos")
   weeklyGoals            WeeklyGoal[]             @relation("CreatorWeeklyGoals")
+  orgWeeklyGoals         WeeklyGoal[]             @relation("OrgWeeklyGoals")
   brandMonthlyDownloads  BrandMonthlyDownloads[]  @relation("BrandMonthlyDownloads")
   brandInvites           BrandInvite[]            @relation("BrandInvitesCreated")
   teamInvitesCreated     TeamInvite[]             @relation("TeamInvitesCreated")
@@ -3608,6 +3609,7 @@ model SelfTodo {
 // check them off themselves. Scoped to a Monday→Sunday UTC week.
 model WeeklyGoal {
   id            String    @id @default(cuid())
+  brandId       String? // org that assigned (null = self-managed personal)
   creatorId     String
   title         String
   description   String?
@@ -3620,10 +3622,13 @@ model WeeklyGoal {
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
-  creator User @relation("CreatorWeeklyGoals", fields: [creatorId], references: [id], onDelete: Cascade)
+  brand   User? @relation("OrgWeeklyGoals", fields: [brandId], references: [id], onDelete: Cascade)
+  creator User  @relation("CreatorWeeklyGoals", fields: [creatorId], references: [id], onDelete: Cascade)
 
   @@index([creatorId])
   @@index([creatorId, weekStartDate])
+  @@index([brandId, creatorId])
+  @@index([brandId, creatorId, weekStartDate])
   @@index([dueDate])
 }
 

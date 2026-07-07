@@ -14,6 +14,7 @@ import { UnlinkButton } from "@/components/campaigns/UnlinkButton";
 import { PostCommentThread } from "@/components/posts/PostCommentThread";
 import { PostTranscriptCard } from "@/components/posts/PostTranscriptCard";
 import { BrandFeedbackCard } from "@/components/posts/BrandFeedbackCard";
+import { AccountReconnectBanner } from "@/components/posts/AccountReconnectBanner";
 import { format } from "date-fns";
 import { timeAgo } from "@/lib/relative-time";
 import { getPlatformPostUrl } from "@/lib/platform-display";
@@ -1171,6 +1172,8 @@ export default function PostDetailPage() {
           })()}
         </GlassCard>
       )}
+
+      <AccountReconnectBanner logs={post.logs} />
 
       {/* ─── Platform breakdown ───────────────────────────────────────────── */}
       <GlassCard className="!p-5">

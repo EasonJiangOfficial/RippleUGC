@@ -233,6 +233,35 @@ export async function enqueuePostReminder(
   );
 }
 
+
+// ─── VA warmup reminder queue (ULTRA managed tier) ────────────────────────
+// Delayed jobs notify the assigned VA to warm a creator's accounts before/after
+// each scheduled post. DISTINCT from the creator-facing post-reminder queue.
+
+export const vaWarmupReminderQueue = new Queue("va-warmup-reminder", {
+  connection: getRedisConnection(),
+  defaultJobOptions: {
+    attempts: 2,
+    backoff: { type: "fixed", delay: 30_000 },
+    removeOnComplete: { count: 500 },
+    removeOnFail: { count: 500 },
+  },
+});
+
+export type VaWarmupReminderKind = "pre" | "post";
+
+export interface VaWarmupReminderJobData {
+  scheduledPostId: string;
+  kind: VaWarmupReminderKind;
+}
+
+/** Deterministic jobId — one pre + one post reminder per post. */
+export function vaWarmupReminderJobId(
+  postId: string,
+  kind: VaWarmupReminderKind,
+): string {
+  return `ultra-va-warmup-${kind}:${postId}`;
+}
 // ─── Stripe Connect payout queue ────────────────────────────────────────────
 
 export type StripeConnectPayoutJobData =

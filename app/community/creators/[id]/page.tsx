@@ -50,6 +50,7 @@ import { CreatorTopVideosGrid } from "@/components/creator/CreatorTopVideosGrid"
 import type { CreatorDetailTopVideo } from "@/components/creator/CreatorTopVideosGrid";
 import { MemberRoadmapProgressCard } from "@/components/community/MemberRoadmapProgressCard";
 import { CreatorTodoEditor } from "@/components/community/CreatorTodoEditor";
+import { CreatorWeeklyGoalEditor } from "@/components/community/CreatorWeeklyGoalEditor";
 import { CreatorInfoCard } from "@/components/community/CreatorInfoCard";
 import { ViewProfileButton } from "@/components/marketplace/ViewProfileButton";
 import { getPlatformProfileUrl } from "@/lib/platform-display";
@@ -375,6 +376,8 @@ export default function CommunityCreatorDetailPage({
 
       {/* Personal to-dos the leader assigns to THIS member (always shown). */}
       <CreatorTodoEditor memberId={creatorId} />
+
+      <CreatorWeeklyGoalEditor memberId={creatorId} apiPrefix="/api/community/creators" orgLabel="community" />
 
       {/* Leader-entered personal info (phone, weekly meeting, portfolio link). */}
       <CreatorInfoCard memberId={creatorId} />

@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { SAPIENT_FEEDBACK_ENABLED } from "@/lib/feature-flags";
+import { redirectIfCreatorNavLocked } from "@/lib/creator/require-onboarding-nav";
 import { VideoFeedback } from "@/components/sapient/VideoFeedback";
 
 export const metadata = {
@@ -12,7 +13,8 @@ export const metadata = {
  * enforces the Mac-only gate + drives the scan flow; the API enforces the
  * MAX-plan gate + monthly cap.
  */
-export default function VideoFeedbackPage() {
+export default async function VideoFeedbackPage() {
   if (!SAPIENT_FEEDBACK_ENABLED) notFound();
+  await redirectIfCreatorNavLocked("/video-feedback");
   return <VideoFeedback />;
 }

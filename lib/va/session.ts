@@ -18,6 +18,9 @@ export const VA_TEAM_ROLE = "VA" as const;
 /** The VA workspace landing route. */
 export const VA_HOME = "/va" as const;
 
+/** Hard cap on creators a single VA manages (enforced at assignment time). */
+export const VA_MAX_CREATORS = 3;
+
 /** Minimal membership-claim shape carried on the session/JWT. */
 export interface VaMembershipClaim {
   role?: string;

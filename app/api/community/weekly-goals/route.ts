@@ -4,7 +4,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
-import { getWeeklyGoalsForCreator, createWeeklyGoal } from "@/lib/community/weekly-goals";
+import { getPersonalWeeklyGoalsForCreator, createWeeklyGoal } from "@/lib/community/weekly-goals";
 
 const createSchema = z.object({
   title: z.string().trim().min(1).max(200),
@@ -15,7 +15,7 @@ const createSchema = z.object({
 export async function GET() {
   const { userId, error } = await requireSession();
   if (error) return error;
-  const goals = await getWeeklyGoalsForCreator(userId!);
+  const goals = await getPersonalWeeklyGoalsForCreator(userId!);
   return NextResponse.json({ goals });
 }
 

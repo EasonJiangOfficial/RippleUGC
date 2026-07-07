@@ -1,0 +1,308 @@
+// @vitest-environment jsdom
+import React from "react";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { CreatorWorkspaceHub } from "../CreatorWorkspaceHub";
+
+vi.mock("@/components/creator/CreatorOnboardingRoadmapCard", () => ({
+  CreatorOnboardingRoadmapCard: ({ compact }: { compact?: boolean }) => (
+    <div data-testid="onboarding-roadmap">{compact ? "compact" : "full"}</div>
+  ),
+}));
+
+vi.mock("@/components/community/RoadmapNextUpCard", () => ({
+  RoadmapNextUpCard: () => <div data-testid="roadmap-next-up">Community roadmaps</div>,
+}));
+
+vi.mock("@/components/community/CreatorTodoCard", () => ({
+  CreatorTodoCard: () => <div data-testid="assigned-todos">Assigned to-dos</div>,
+}));
+
+vi.mock("@/components/community/MyTodosCard", () => ({
+  MyTodosCard: () => <div data-testid="my-todos">My to-dos</div>,
+}));
+
+vi.mock("@/components/community/AssignedWeeklyGoalsCard", () => ({
+  AssignedWeeklyGoalsCard: () => <div data-testid="assigned-goals">Assigned goals</div>,
+}));
+
+vi.mock("@/components/community/MyWeeklyGoalsCard", () => ({
+  MyWeeklyGoalsCard: () => <div data-testid="my-goals">My goals</div>,
+}));
+
+const mockUseRoadmap = vi.fn(() => ({
+  roadmap: {
+    done: 1,
+    total: 5,
+    focusMode: false,
+    steps: [],
+    trail: [],
+    pct: 20,
+    nextStep: null,
+    requiresDrive: false,
+    driveLinked: false,
+    effectivePlan: "FREE",
+  },
+  loading: false,
+  reload: vi.fn(),
+}));
+
+vi.mock("@/components/creator/useCreatorOnboardingRoadmap", () => ({
+  useCreatorOnboardingRoadmap: () => mockUseRoadmap(),
+}));
+
+const emptyCountsFetch = vi.fn(async (url: string) => {
+  if (url.includes("roadmap-summaries")) {
+    return { ok: true, json: async () => ({ summaries: [{ communityId: "c1" }] }) };
+  }
+  if (url.includes("member/todos")) {
+    return { ok: true, json: async () => ({ summaries: [{ total: 2, done: 1 }] }) };
+  }
+  if (url.includes("self-todos")) {
+    return { ok: true, json: async () => ({ todos: [{ completedAt: null }] }) };
+  }
+  if (url.includes("member/weekly-goals")) {
+    return { ok: true, json: async () => ({ summaries: [{ goals: [{ completedAt: null }] }] }) };
+  }
+  if (url.includes("/api/community/weekly-goals")) {
+    return { ok: true, json: async () => ({ goals: [{ weekStartDate: "2026-07-06", completedAt: null }] }) };
+  }
+  return { ok: true, json: async () => ({}) };
+});
+
+describe("CreatorWorkspaceHub", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockUseRoadmap.mockReturnValue({
+      roadmap: {
+        done: 1,
+        total: 5,
+        focusMode: false,
+        steps: [],
+        trail: [],
+        pct: 20,
+        nextStep: null,
+        requiresDrive: false,
+        driveLinked: false,
+        effectivePlan: "FREE",
+      },
+      loading: false,
+      reload: vi.fn(),
+    });
+    vi.stubGlobal("fetch", emptyCountsFetch as unknown as typeof fetch);
+  });
+
+  it("renders three tabs", async () => {
+    render(<CreatorWorkspaceHub />);
+    expect(screen.getByRole("button", { name: /roadmap/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /to-dos/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /weekly goals/i })).toBeInTheDocument();
+  });
+
+  it("clicking tabs switches visible panel", async () => {
+    const user = userEvent.setup();
+    render(<CreatorWorkspaceHub />);
+
+    expect(screen.getByTestId("onboarding-roadmap")).toBeInTheDocument();
+    expect(screen.getByTestId("roadmap-next-up")).toBeInTheDocument();
+    expect(screen.queryByTestId("my-todos")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /to-dos/i }));
+    expect(screen.getByTestId("assigned-todos")).toBeInTheDocument();
+    expect(screen.getByTestId("my-todos")).toBeInTheDocument();
+    expect(screen.queryByTestId("roadmap-next-up")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /weekly goals/i }));
+    expect(screen.getByTestId("assigned-goals")).toBeInTheDocument();
+    expect(screen.getByTestId("my-goals")).toBeInTheDocument();
+    expect(screen.queryByTestId("my-todos")).not.toBeInTheDocument();
+  });
+
+  it("shows badge counts on tabs", async () => {
+    render(<CreatorWorkspaceHub />);
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /roadmap/i }).textContent).toMatch(/4/);
+    });
+    expect(screen.getByRole("button", { name: /to-dos/i }).textContent).toMatch(/2/);
+    expect(screen.getByRole("button", { name: /weekly goals/i }).textContent).toMatch(/2/);
+  });
+
+  it("defaults to todos tab when onboarding complete and todos exist", async () => {
+    mockUseRoadmap.mockReturnValue({
+      roadmap: {
+        done: 5,
+        total: 5,
+        focusMode: false,
+        steps: [],
+        trail: [],
+        pct: 100,
+        nextStep: null,
+        requiresDrive: false,
+        driveLinked: false,
+        effectivePlan: "FREE",
+      },
+      loading: false,
+      reload: vi.fn(),
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.includes("roadmap-summaries")) {
+          return { ok: true, json: async () => ({ summaries: [] }) };
+        }
+        if (url.includes("member/todos")) {
+          return { ok: true, json: async () => ({ summaries: [{ total: 2, done: 0 }] }) };
+        }
+        if (url.includes("self-todos")) {
+          return { ok: true, json: async () => ({ todos: [] }) };
+        }
+        if (url.includes("member/weekly-goals")) {
+          return { ok: true, json: async () => ({ summaries: [] }) };
+        }
+        if (url.includes("/api/community/weekly-goals")) {
+          return { ok: true, json: async () => ({ goals: [] }) };
+        }
+        return { ok: true, json: async () => ({}) };
+      }) as unknown as typeof fetch,
+    );
+    render(<CreatorWorkspaceHub />);
+    await waitFor(() => {
+      expect(screen.getByTestId("assigned-todos")).toBeInTheDocument();
+    });
+    expect(screen.queryByTestId("roadmap-next-up")).not.toBeInTheDocument();
+  });
+
+  it("self-hides when everything is empty and onboarding complete", async () => {
+    mockUseRoadmap.mockReturnValue({
+      roadmap: {
+        done: 5,
+        total: 5,
+        focusMode: false,
+        steps: [],
+        trail: [],
+        pct: 100,
+        nextStep: null,
+        requiresDrive: false,
+        driveLinked: false,
+        effectivePlan: "FREE",
+      },
+      loading: false,
+      reload: vi.fn(),
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: true, json: async () => ({ summaries: [], todos: [], goals: [] }) })) as unknown as typeof fetch,
+    );
+    const { container } = render(<CreatorWorkspaceHub />);
+    await waitFor(() => {
+      expect(container.firstChild).toBeNull();
+    });
+  });
+});
+
+describe("Dashboard focusMode wiring", () => {
+  it("hub is not rendered from dashboard when focusMode is true", async () => {
+    vi.resetModules();
+
+    vi.doMock("next-auth/react", () => ({
+      useSession: () => ({ data: { user: { name: "Test User" } } }),
+    }));
+    vi.doMock("next/navigation", () => ({
+      useSearchParams: () => new URLSearchParams(),
+    }));
+    vi.doMock("@/lib/toast-context", () => ({
+      useToast: () => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }),
+    }));
+    vi.doMock("@/lib/community/use-impersonation", () => ({
+      useImpersonationStatus: () => ({ impersonating: false, name: null }),
+    }));
+    vi.doMock("@/components/creator/useCreatorOnboardingRoadmap", () => ({
+      useCreatorOnboardingRoadmap: () => ({
+        roadmap: {
+          done: 0,
+          total: 5,
+          focusMode: true,
+          steps: [],
+          trail: [],
+          pct: 0,
+          nextStep: { id: "campaign", title: "Campaign", description: "", href: "/campaigns", completed: false, skipped: false },
+          requiresDrive: false,
+          driveLinked: false,
+          effectivePlan: "FREE",
+        },
+        loading: false,
+        reload: vi.fn(),
+      }),
+    }));
+    vi.doMock("@/components/creator/CreatorWorkspaceHub", () => ({
+      CreatorWorkspaceHub: () => <div data-testid="creator-workspace-hub">Hub</div>,
+    }));
+    vi.doMock("@/components/creator/CreatorOnboardingRoadmapCard", () => ({
+      CreatorOnboardingRoadmapCard: () => <div data-testid="onboarding-roadmap-standalone">Onboarding</div>,
+    }));
+    vi.doMock("@/components/ui/Confetti", () => ({
+      Confetti: () => null,
+    }));
+    vi.doMock("@/components/dashboard/ExpiredTokenBanner", () => ({
+      ExpiredTokenBanner: () => null,
+    }));
+    vi.doMock("@/components/dashboard/ConsistencyHeatmap", () => ({
+      ConsistencyHeatmap: () => null,
+    }));
+    vi.doMock("next/dynamic", () => ({
+      default: () => () => null,
+    }));
+    vi.doMock("framer-motion", async () => {
+      const ReactMod = await import("react");
+      const passthrough = ({ children, ...props }: Record<string, unknown>) =>
+        ReactMod.createElement("div", props, children as React.ReactNode);
+      return {
+        motion: new Proxy({}, {
+          get: () => passthrough,
+        }),
+        AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
+        useMotionValue: () => ({ set: vi.fn() }),
+        useSpring: () => ({ on: () => vi.fn() }),
+      };
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (String(url).includes("/api/dashboard")) {
+          return {
+            ok: true,
+            json: async () => ({
+              scheduledCount: 0,
+              publishedToday: 0,
+              publishedThisWeek: 0,
+              failedTotal: 0,
+              totalPosted: 0,
+              totalViews: 0,
+              totalLikes: 0,
+              totalComments: 0,
+              platformPostCount: 0,
+              totalEarnings: 0,
+              instagramViews: 0,
+              tiktokViews: 0,
+              youtubeViews: 0,
+              refreshCount: 0,
+              maxRefreshes: 3,
+              canRefresh: true,
+              recentPosts: [],
+              campaigns: [],
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({}) };
+      }) as unknown as typeof fetch,
+    );
+
+    const { default: DashboardPage } = await import("@/app/dashboard/page");
+    render(<DashboardPage />);
+
+    expect(await screen.findByTestId("onboarding-roadmap-standalone")).toBeInTheDocument();
+    expect(screen.queryByTestId("creator-workspace-hub")).not.toBeInTheDocument();
+  });
+});

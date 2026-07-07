@@ -40,6 +40,7 @@ import { BrandMatchingLibrary } from "@/components/brand/BrandVideoMatchingSecti
 import { CreatorPayoutInfoCard } from "@/components/brand/CreatorPayoutInfoCard";
 import { CreatorPaymentCustomizeCard } from "@/components/brand/CreatorPaymentCustomizeCard";
 import { CreatorDigestToggleCard } from "@/components/brand/CreatorDigestToggleCard";
+import { CreatorWeeklyGoalEditor } from "@/components/community/CreatorWeeklyGoalEditor";
 import { useToast } from "@/lib/toast-context";
 
 interface CreatorDetail {
@@ -374,6 +375,8 @@ export default function BrandCreatorDetailPage({
 
       {/* Daily Discord digest — opt this creator into the morning rundown. */}
       <CreatorDigestToggleCard creatorId={creatorId} />
+
+      <CreatorWeeklyGoalEditor memberId={creatorId} apiPrefix="/api/brand/creators" orgLabel="brand" />
 
       {/* Videos — the matching library IS the whole surface (owner: "the
           matching library should just be that"; the old per-video ledger

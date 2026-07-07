@@ -28,15 +28,15 @@ import { NextResponse } from "next/server";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { resolveEffectiveSession } from "@/lib/admin/effective-user";
+import { VA_MAX_CREATORS } from "@/lib/va/session";
+
+export { VA_MAX_CREATORS };
 
 /** BrandTeamMember.role value marking a virtual-assistant staff seat. */
 export const VA_ROLE = "VA" as const;
 
 /** The VA workspace landing route. */
 export const VA_HOME = "/va" as const;
-
-/** Hard cap on creators a single VA manages (enforced at assignment time). */
-export const VA_MAX_CREATORS = 3;
 
 export interface VaSessionSuccess {
   /** The acting VA's user id (BrandTeamMember.userId). */
