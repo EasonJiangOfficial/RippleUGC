@@ -122,22 +122,45 @@ describe("isNavUnlocked", () => {
     requiresDrive: true,
   }).steps;
 
-  it.each([
-    "/finances",
-    "/tools",
-    "/accounts",
-  ] as const)("locks %s until campaign", (href) => {
+  it.each(["/accounts"] as const)("locks %s until campaign", (href) => {
     expect(isNavUnlocked(href, early)).toBe(false);
     expect(isNavUnlocked(href, late)).toBe(true);
   });
 
-  it.each(["/inspiration", "/video-feedback"] as const)("locks %s until plan", (href) => {
+  it.each(["/finances"] as const)("locks %s until accounts", (href) => {
+    const mid = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      driveLinked: true,
+      accountCount: 0,
+      plannedPostCount: 0,
+      requiresDrive: true,
+    }).steps;
+    expect(isNavUnlocked(href, mid)).toBe(false);
+    expect(isNavUnlocked(href, late)).toBe(true);
+  });
+
+  it.each(["/inspiration"] as const)("locks %s until plan", (href) => {
     const mid = buildCreatorOnboardingRoadmap({
       ...base,
       campaignCount: 1,
       driveLinked: true,
       accountCount: 1,
       plannedPostCount: 0,
+      requiresDrive: true,
+    }).steps;
+    expect(isNavUnlocked(href, mid)).toBe(false);
+    expect(isNavUnlocked(href, late)).toBe(true);
+  });
+
+  it.each(["/tools", "/video-feedback"] as const)("locks %s until publish", (href) => {
+    const mid = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      driveLinked: true,
+      accountCount: 1,
+      plannedPostCount: 1,
+      publishedPostCount: 0,
       requiresDrive: true,
     }).steps;
     expect(isNavUnlocked(href, mid)).toBe(false);

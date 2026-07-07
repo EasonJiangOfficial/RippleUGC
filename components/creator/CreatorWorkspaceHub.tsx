@@ -52,9 +52,12 @@ export function CreatorWorkspaceHub() {
   const [tab, setTab] = useState<TabId>("roadmap");
   const [defaultTabSet, setDefaultTabSet] = useState(false);
 
+  const focusMode = roadmap?.focusMode ?? false;
   const onboardingIncomplete = !!roadmap && roadmap.done < roadmap.total;
 
   useEffect(() => {
+    if (onboardingLoading || focusMode) return;
+
     let active = true;
     const weekStart = currentWeekStart();
 
@@ -106,13 +109,13 @@ export function CreatorWorkspaceHub() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [onboardingLoading, focusMode]);
 
   useEffect(() => {
-    if (defaultTabSet || onboardingLoading || !counts || !roadmap) return;
+    if (defaultTabSet || onboardingLoading || focusMode || !counts || !roadmap) return;
     setTab(resolveDefaultTab(onboardingIncomplete, counts));
     setDefaultTabSet(true);
-  }, [counts, defaultTabSet, onboardingIncomplete, onboardingLoading, roadmap]);
+  }, [counts, defaultTabSet, onboardingIncomplete, onboardingLoading, roadmap, focusMode]);
 
   const badges = useMemo(() => {
     const incompleteSteps = roadmap ? Math.max(0, roadmap.total - roadmap.done) : 0;
@@ -129,6 +132,10 @@ export function CreatorWorkspaceHub() {
   }, [counts, roadmap]);
 
   if (onboardingLoading) return null;
+
+  if (focusMode) {
+    return <CreatorOnboardingRoadmapCard />;
+  }
 
   return (
     <div className="rounded-2xl surface-card p-0 overflow-hidden">

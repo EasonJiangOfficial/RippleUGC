@@ -358,6 +358,8 @@ export default function DashboardPage() {
   const [showRefreshPulse, setShowRefreshPulse] = useState(false);
   const { roadmap: creatorRoadmap } = useCreatorOnboardingRoadmap();
   const focusMode = creatorRoadmap?.focusMode ?? false;
+  const showRefreshControls =
+    creatorRoadmap != null && creatorRoadmap.done >= creatorRoadmap.total;
   const [campaignViewData, setCampaignViewData] = useState<{
     campaigns: any[];
     data: any[];
@@ -470,41 +472,43 @@ export default function DashboardPage() {
               : "Here's your content performance overview."}
           </p>
         </div>
-        <div className="flex items-center gap-3">
-          {/* Bell moved to the global AppLayout header (owner 2026-07-02). */}
-          <div className="relative">
-            <Button
-              variant="ghost"
-              size="sm"
-              className="border border-themed"
-              onClick={handleRefresh}
-              isLoading={isRefreshing}
-              // Gray out + block when the plan can't refresh (Free = 0/day) or a
-              // refresh is in flight. Previously the button had no disabled prop,
-              // so a Free user could click it and consume a refresh.
-              disabled={isRefreshing || !data?.canRefresh}
-              title={!data?.canRefresh ? "Upgrade to Pro to refresh metrics" : undefined}
-              data-tutorial="refresh-views"
-            >
-              <motion.span className="mr-2 inline-flex" animate={{ rotate: isRefreshing ? 360 : 0 }} transition={{ duration: 0.8, repeat: isRefreshing ? Infinity : 0, ease: "linear" }}>
-                <RefreshCw className="h-4 w-4" />
-              </motion.span>
-              Refresh
-            </Button>
-            {showRefreshPulse && (
-              <motion.span
-                className="absolute inset-0 rounded-lg border-2 border-emerald-400"
-                initial={{ opacity: 0.8, scale: 1 }}
-                animate={{ opacity: 0, scale: 1.5 }}
-                transition={{ duration: 0.6 }}
-                onAnimationComplete={() => setShowRefreshPulse(false)}
-              />
-            )}
+        {showRefreshControls && (
+          <div className="flex items-center gap-3">
+            {/* Bell moved to the global AppLayout header (owner 2026-07-02). */}
+            <div className="relative">
+              <Button
+                variant="ghost"
+                size="sm"
+                className="border border-themed"
+                onClick={handleRefresh}
+                isLoading={isRefreshing}
+                // Gray out + block when the plan can't refresh (Free = 0/day) or a
+                // refresh is in flight. Previously the button had no disabled prop,
+                // so a Free user could click it and consume a refresh.
+                disabled={isRefreshing || !data?.canRefresh}
+                title={!data?.canRefresh ? "Upgrade to Pro to refresh metrics" : undefined}
+                data-tutorial="refresh-views"
+              >
+                <motion.span className="mr-2 inline-flex" animate={{ rotate: isRefreshing ? 360 : 0 }} transition={{ duration: 0.8, repeat: isRefreshing ? Infinity : 0, ease: "linear" }}>
+                  <RefreshCw className="h-4 w-4" />
+                </motion.span>
+                Refresh
+              </Button>
+              {showRefreshPulse && (
+                <motion.span
+                  className="absolute inset-0 rounded-lg border-2 border-emerald-400"
+                  initial={{ opacity: 0.8, scale: 1 }}
+                  animate={{ opacity: 0, scale: 1.5 }}
+                  transition={{ duration: 0.6 }}
+                  onAnimationComplete={() => setShowRefreshPulse(false)}
+                />
+              )}
+            </div>
+            <span className="text-xs text-themed-dim">
+              {data.plan === "ADMIN" ? "unlimited" : `${data.maxRefreshes - data.refreshCount}/${data.maxRefreshes} left`}
+            </span>
           </div>
-          <span className="text-xs text-themed-dim">
-            {data.plan === "ADMIN" ? "unlimited" : `${data.maxRefreshes - data.refreshCount}/${data.maxRefreshes} left`}
-          </span>
-        </div>
+        )}
       </div>
 
       <Confetti active={showConfetti} onComplete={() => setShowConfetti(false)} />

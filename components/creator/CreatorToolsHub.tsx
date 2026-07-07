@@ -144,8 +144,8 @@ export function CreatorToolsHub() {
               <VideoFeedback />
             ) : (
               <LockedToolPanel
-                title="AI feedback unlocks when you plan posts"
-                description="Add your first planned posts in the planner to unlock AI video feedback."
+                title="AI feedback unlocks after your first publish"
+                description="Publish your first video to unlock AI video feedback."
                 nextHref={nextStep?.href ?? "/posts/create"}
                 nextLabel={nextStep?.title ?? "Continue setup"}
               />

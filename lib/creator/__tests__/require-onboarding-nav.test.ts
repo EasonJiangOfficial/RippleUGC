@@ -123,12 +123,13 @@ describe("redirectIfCreatorNavLocked", () => {
   });
 
   it.each([
-    ["/finances", "campaign"],
     ["/accounts", "campaign"],
+    ["/finances", "accounts"],
     ["/inspiration", "plan"],
+    ["/tools", "publish"],
     ["/dashboard/portfolio", "publish"],
     ["/referrals", "publish"],
-    ["/video-feedback", "plan"],
+    ["/video-feedback", "publish"],
   ] as const)("redirects locked $href to the next onboarding step", async (href, blockedStep) => {
     const signals = {
       campaignCount: blockedStep === "campaign" ? 0 : 1,

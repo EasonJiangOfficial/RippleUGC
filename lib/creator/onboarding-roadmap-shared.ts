@@ -79,7 +79,7 @@ export function buildCreatorOnboardingRoadmap(
       id: "accounts",
       title: "Connect your accounts",
       description: "Link Instagram or TikTok so posts can go live.",
-      href: "/tools?tab=accounts",
+      href: "/accounts",
       completed: signals.accountCount > 0,
       skipped: false,
     },
@@ -127,13 +127,13 @@ export function buildCreatorOnboardingRoadmap(
 }
 
 const NAV_RULES: Record<string, CreatorOnboardingStepId> = {
-  "/finances": "campaign",
-  "/tools": "campaign",
+  "/finances": "accounts",
+  "/tools": "publish",
   "/accounts": "campaign",
   "/inspiration": "plan",
   "/dashboard/portfolio": "publish",
   "/referrals": "publish",
-  "/video-feedback": "plan",
+  "/video-feedback": "publish",
 };
 
 export function isNavUnlocked(href: string, steps: CreatorOnboardingStep[]): boolean {

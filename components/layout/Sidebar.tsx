@@ -330,13 +330,11 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
   });
   const creatorCoreItems: CreatorNavItem[] = creatorCoreNavigation
     .filter((item) => !item.proOnly || hasProAccess)
-    .map((item) => ({
-      ...item,
-      locked:
-        Boolean(creatorRoadmap?.steps) &&
-        ((item.href === "/finances" && !isNavUnlocked("/finances", creatorRoadmap.steps)) ||
-          (item.href === "/inspiration" && !isNavUnlocked("/inspiration", creatorRoadmap.steps))),
-    }));
+    .filter((item) => {
+      const steps = creatorRoadmap?.steps;
+      if (!steps) return true;
+      return isNavUnlocked(item.href, steps);
+    });
   const creatorItems: CreatorNavItem[] = [...creatorCoreItems, ...unlockedExtended];
 
   // Unread creator-trend-alert badges for the Alerts nav items. Polls ONLY
@@ -465,6 +463,8 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
   const userPlan = planData.plan;
   const isTrialUser = planData.trialUser ?? false;
   const isTrialing = planData.trial?.isTrialing ?? false;
+  const isPaidNonTrialSubscriber =
+    (userPlan === "PRO" || userPlan === "MAX") && !isTrialUser && !isTrialing;
   const trialExpired = planData.trial?.trialExpired ?? false;
   const trialDaysLeft = planData.trial?.daysLeft ?? 0;
 
@@ -646,8 +646,8 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
         </div>
       )}
 
-      {/* Ultra apply promo — hidden for ULTRA plan or approved applications. */}
-      {!isBrand && !coachOnlyNav && planLoaded && userPlan !== "ULTRA" && ultraHubStatus !== "APPROVED" && ultraHubStatus === "PENDING" && (
+      {/* Ultra apply promo — paid PRO/MAX subscribers only (not trial). */}
+      {!isBrand && !coachOnlyNav && planLoaded && isPaidNonTrialSubscriber && ultraHubStatus !== "APPROVED" && ultraHubStatus === "PENDING" && (
         <div className="mx-4 mb-3 rounded-xl bg-amber-500/10 border border-amber-500/20 p-3">
           <p className="text-xs font-medium text-amber-700 dark:text-amber-400 mb-2">Ultra application pending</p>
           <Link
@@ -660,7 +660,7 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
           </Link>
         </div>
       )}
-      {!isBrand && !coachOnlyNav && planLoaded && userPlan !== "ULTRA" && ultraHubStatus !== "APPROVED" && ultraHubStatus !== "PENDING" && (
+      {!isBrand && !coachOnlyNav && planLoaded && isPaidNonTrialSubscriber && ultraHubStatus !== "APPROVED" && ultraHubStatus !== "PENDING" && (
         <div className="mx-4 mb-3">
           <Link
             href="/dashboard/ultra"
