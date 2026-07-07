@@ -56,7 +56,7 @@ const PANELS: readonly TourPanel[] = [
   {
     icon: HardDrive,
     title: "Google Drive",
-    body: "Link your Google Drive to unlock the post planner: drop videos into a Drive folder and Ripple schedules and posts them for you — hands-free.",
+    body: "Optional hands-free workflow: link Google Drive and drop videos into a folder — Ripple schedules and posts them for you automatically.",
   },
   {
     icon: DollarSign,
