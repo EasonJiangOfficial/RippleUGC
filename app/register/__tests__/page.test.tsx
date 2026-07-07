@@ -53,10 +53,10 @@ async function reachVerifyStep() {
   // register POST succeeds → advances to the verify step.
   fetchMock.mockResolvedValueOnce(jsonResponse(200, { message: "sent" }));
   render(<RegisterPage />);
-  await user.type(screen.getByPlaceholderText("Full Name"), "Jane");
-  await user.type(screen.getByPlaceholderText("Email address"), "jane@example.com");
-  await user.type(screen.getByPlaceholderText("Password"), "password123");
-  // Exact "Continue" — the Google button is "Continue with Google".
+  await user.type(screen.getByLabelText("Full Name"), "Jane");
+  await user.type(screen.getByLabelText("Email address"), "jane@example.com");
+  await user.type(screen.getByLabelText("Password"), "password123");
+  // Exact "Continue" — the Google button is "Sign up with Google".
   await user.click(screen.getByRole("button", { name: "Continue" }));
   // verify code input appears.
   const codeInput = await screen.findByPlaceholderText("000000");

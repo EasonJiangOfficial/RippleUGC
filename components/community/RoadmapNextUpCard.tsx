@@ -18,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { RoadmapJourneyTrack, type TrailNode } from "./RoadmapJourneyTrack";
+import { roadmapCardDismissKey } from "@/lib/community/roadmap-card-dismiss";
 
 type Status = "done" | "overdue" | "due" | "upcoming";
 interface NextStep {
@@ -77,7 +78,7 @@ function CommunityCard({ summary: s }: { summary: Summary }) {
   const complete = s.done >= s.total;
   // localStorage-backed dismissal — null until the client-side check runs
   // (SSR-safe: never touch localStorage during render).
-  const dismissKey = `ripple:roadmapCardDismissed:${s.communityId}`;
+  const dismissKey = roadmapCardDismissKey(s.communityId);
   const [dismissed, setDismissed] = useState<boolean | null>(null);
 
   useEffect(() => {

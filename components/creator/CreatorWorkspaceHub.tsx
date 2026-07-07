@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { RoadmapNextUpCard } from "@/components/community/RoadmapNextUpCard";
+import { roadmapCardDismissKey } from "@/lib/community/roadmap-card-dismiss";
 import { CreatorTodoCard } from "@/components/community/CreatorTodoCard";
 import { MyTodosCard } from "@/components/community/MyTodosCard";
 import { AssignedWeeklyGoalsCard } from "@/components/community/AssignedWeeklyGoalsCard";
@@ -36,14 +37,14 @@ function currentWeekStart(): string {
     .slice(0, 10);
 }
 
-function resolveDefaultTab(
-  onboardingIncomplete: boolean,
-  counts: WorkspaceCounts,
-): TabId {
-  if (onboardingIncomplete || counts.communityRoadmaps > 0) return "roadmap";
+function resolveDefaultTab(counts: WorkspaceCounts): TabId {
+  // The Roadmap tab only has content when a visible (non-dismissed)
+  // community/brand roadmap exists — the onboarding card never renders in
+  // the multi-tab (non-focus) hub, so it can't drive the default.
+  if (counts.communityRoadmaps > 0) return "roadmap";
   if (counts.openAssignedTodos + counts.openPersonalTodos > 0) return "todos";
   if (counts.openAssignedGoals + counts.openPersonalGoals > 0) return "weekly-goals";
-  return "roadmap";
+  return "todos";
 }
 
 export function CreatorWorkspaceHub() {
@@ -53,8 +54,16 @@ export function CreatorWorkspaceHub() {
   const [defaultTabSet, setDefaultTabSet] = useState(false);
 
   const focusMode = roadmap?.focusMode ?? false;
-  const onboardingIncomplete = !!roadmap && roadmap.done < roadmap.total;
-  const visibleTabs = focusMode ? TABS.filter((t) => t.id === "roadmap") : TABS;
+  // The Roadmap tab is only worth showing when it has content: focus mode
+  // (onboarding card renders), or ≥1 visible community/brand roadmap card.
+  // While counts are still loading, keep it visible to avoid a flash.
+  const hasRoadmapContent =
+    focusMode || counts === null || counts.communityRoadmaps > 0;
+  const visibleTabs = focusMode
+    ? TABS.filter((t) => t.id === "roadmap")
+    : hasRoadmapContent
+      ? TABS
+      : TABS.filter((t) => t.id !== "roadmap");
 
   useEffect(() => {
     if (onboardingLoading) return;
@@ -119,8 +128,28 @@ export function CreatorWorkspaceHub() {
           g.weekStartDate.startsWith(weekStart) && !g.completedAt,
       ).length;
 
+      // Mirror RoadmapNextUpCard's per-community dismissal: a dismissed card
+      // renders nothing, so it must not keep the Roadmap tab alive either.
+      const summaries = (roadmaps.summaries ?? []) as Array<{
+        communityId?: string;
+      }>;
+      let visibleRoadmaps = 0;
+      for (const s of summaries) {
+        if (!s?.communityId) continue;
+        try {
+          if (
+            window.localStorage.getItem(roadmapCardDismissKey(s.communityId)) ===
+            null
+          ) {
+            visibleRoadmaps++;
+          }
+        } catch {
+          visibleRoadmaps++; // localStorage unavailable → the card shows
+        }
+      }
+
       setCounts({
-        communityRoadmaps: (roadmaps.summaries ?? []).length,
+        communityRoadmaps: visibleRoadmaps,
         openAssignedTodos,
         openPersonalTodos,
         openAssignedGoals,
@@ -135,9 +164,17 @@ export function CreatorWorkspaceHub() {
 
   useEffect(() => {
     if (defaultTabSet || onboardingLoading || !counts || !roadmap) return;
-    setTab(focusMode ? "roadmap" : resolveDefaultTab(onboardingIncomplete, counts));
+    setTab(focusMode ? "roadmap" : resolveDefaultTab(counts));
     setDefaultTabSet(true);
-  }, [counts, defaultTabSet, onboardingIncomplete, onboardingLoading, roadmap, focusMode]);
+  }, [counts, defaultTabSet, onboardingLoading, roadmap, focusMode]);
+
+  // If the active tab disappears (e.g. the Roadmap tab hides once counts show
+  // no visible roadmap), snap to the first tab that still exists.
+  useEffect(() => {
+    if (!visibleTabs.some((t) => t.id === tab)) {
+      setTab(visibleTabs[0]?.id ?? "todos");
+    }
+  }, [visibleTabs, tab]);
 
   const badges = useMemo(() => {
     const incompleteSteps = roadmap ? Math.max(0, roadmap.total - roadmap.done) : 0;
