@@ -58,7 +58,6 @@ import { useImpersonationStatus } from "@/lib/community/use-impersonation";
 // Greeting name selection (creator name while impersonating, else session name).
 // Lives in its own pure module so it is unit-testable without this heavy page.
 import { resolveGreetingName } from "@/lib/dashboard/greeting-name";
-import { CreatorOnboardingRoadmapCard } from "@/components/creator/CreatorOnboardingRoadmapCard";
 import { CreatorWorkspaceHub } from "@/components/creator/CreatorWorkspaceHub";
 import { useCreatorOnboardingRoadmap } from "@/components/creator/useCreatorOnboardingRoadmap";
 
@@ -510,11 +509,10 @@ export default function DashboardPage() {
 
       <Confetti active={showConfetti} onComplete={() => setShowConfetti(false)} />
 
-      {focusMode ? (
-        <CreatorOnboardingRoadmapCard />
-      ) : (
-        <>
       <CreatorWorkspaceHub />
+
+      {!focusMode && (
+        <>
 
       {/* ── Quick Actions (moved to top for discoverability) ── */}
       <div data-tutorial="quick-actions" className="grid grid-cols-1 sm:grid-cols-3 gap-3">

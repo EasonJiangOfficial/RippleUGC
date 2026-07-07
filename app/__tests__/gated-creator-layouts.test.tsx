@@ -23,6 +23,12 @@ describe("gated creator layouts call redirectIfCreatorNavLocked", () => {
     vi.clearAllMocks();
   });
 
+  it("/tools layout", async () => {
+    const { default: Layout } = await import("@/app/tools/layout");
+    await Layout({ children: <div>child</div> });
+    expect(redirectIfCreatorNavLocked).toHaveBeenCalledWith("/tools");
+  });
+
   it("/finances layout", async () => {
     const { default: Layout } = await import("@/app/finances/layout");
     await Layout({ children: <div>child</div> });

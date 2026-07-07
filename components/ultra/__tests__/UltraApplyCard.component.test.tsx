@@ -15,8 +15,8 @@ vi.mock("framer-motion", async () => {
   };
 });
 
-vi.mock("@/lib/toast-context", () => ({
-  useToast: () => ({ success: vi.fn(), error: vi.fn() }),
+vi.mock("next-auth/react", () => ({
+  useSession: () => ({ data: { user: { email: "creator@test.com" } } }),
 }));
 
 describe("UltraApplyCard", () => {
@@ -31,6 +31,9 @@ describe("UltraApplyCard", () => {
     const user = userEvent.setup();
     render(<UltraApplyCard />);
     expect(screen.getByText("Apply for Ripple Ultra")).toBeInTheDocument();
+    await user.type(screen.getByPlaceholderText("5000"), "8000");
+    await user.type(screen.getByPlaceholderText("3"), "4");
+    await user.type(screen.getByPlaceholderText("5"), "6");
     await user.click(screen.getByRole("button", { name: /submit application/i }));
     expect(fetch).toHaveBeenCalledWith("/api/ultra/apply", expect.objectContaining({ method: "POST" }));
   });

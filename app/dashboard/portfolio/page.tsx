@@ -41,7 +41,7 @@ const STATUS_LABEL: Record<string, string> = {
   TAKEN_DOWN: "Taken down",
 };
 
-export default function MyPortfolioPage() {
+export function PortfolioContent() {
   const [portfolio, setPortfolio] = useState<Portfolio | null>(null);
   const [loading, setLoading] = useState(true);
   const [opening, setOpening] = useState<"edit" | "status" | null>(null);
@@ -220,4 +220,8 @@ function EmptyState() {
       </Link>
     </div>
   );
+}
+
+export default function MyPortfolioPage() {
+  return <PortfolioContent />;
 }

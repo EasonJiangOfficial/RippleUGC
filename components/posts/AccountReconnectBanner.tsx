@@ -30,7 +30,7 @@ export function AccountReconnectBanner({ logs }: { logs: readonly PostLogLike[] 
             account, then retry the failed target — your other platforms are unaffected.
           </p>
           <Link
-            href="/accounts"
+            href="/tools?tab=accounts"
             className="mt-2 inline-flex text-xs font-medium text-[var(--color-primary)] hover:opacity-80"
           >
             Go to Accounts →

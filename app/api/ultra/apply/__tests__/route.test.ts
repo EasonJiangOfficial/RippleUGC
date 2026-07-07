@@ -17,6 +17,10 @@ vi.mock("@/lib/ultra/apply-eligibility", () => ({
   getUltraApplyBlockReason: (...a: unknown[]) => mockGetBlock(...a),
   ultraApplyBlockMessage: (r: string) => `blocked:${r}`,
 }));
+vi.mock("@/lib/ultra/lead-qualification", () => ({
+  persistUltraLead: vi.fn(async () => ({ qualified: true, waitlisted: true, campaignCount: 2 })),
+  formatUltraApplicationNotes: vi.fn(() => "notes"),
+}));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
 import { GET, POST } from "../route";
@@ -67,7 +71,7 @@ describe("POST /api/ultra/apply", () => {
     const res = await POST(new NextRequest("http://localhost/api/ultra/apply", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ notes: "High volume" }),
+      body: JSON.stringify({ monthlyRevenue: 8000, deals: 3, videosPerDay: 6 }),
     }));
     expect(res.status).toBe(200);
     expect(mockEnqueue).toHaveBeenCalledTimes(1);

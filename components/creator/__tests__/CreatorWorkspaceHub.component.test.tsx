@@ -173,7 +173,7 @@ describe("CreatorWorkspaceHub", () => {
     expect(screen.queryByTestId("roadmap-next-up")).not.toBeInTheDocument();
   });
 
-  it("self-hides when everything is empty and onboarding complete", async () => {
+  it("still renders when everything is empty and onboarding complete", async () => {
     mockUseRoadmap.mockReturnValue({
       roadmap: {
         done: 5,
@@ -194,10 +194,12 @@ describe("CreatorWorkspaceHub", () => {
       "fetch",
       vi.fn(async () => ({ ok: true, json: async () => ({ summaries: [], todos: [], goals: [] }) })) as unknown as typeof fetch,
     );
-    const { container } = render(<CreatorWorkspaceHub />);
+    render(<CreatorWorkspaceHub />);
     await waitFor(() => {
-      expect(container.firstChild).toBeNull();
+      expect(screen.getByRole("button", { name: /roadmap/i })).toBeInTheDocument();
     });
+    expect(screen.getByRole("button", { name: /to-dos/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /weekly goals/i })).toBeInTheDocument();
   });
 });
 
@@ -239,7 +241,7 @@ describe("Dashboard focusMode wiring", () => {
       CreatorWorkspaceHub: () => <div data-testid="creator-workspace-hub">Hub</div>,
     }));
     vi.doMock("@/components/creator/CreatorOnboardingRoadmapCard", () => ({
-      CreatorOnboardingRoadmapCard: () => <div data-testid="onboarding-roadmap-standalone">Onboarding</div>,
+      CreatorOnboardingRoadmapCard: () => <div data-testid="onboarding-roadmap-in-hub">Onboarding</div>,
     }));
     vi.doMock("@/components/ui/Confetti", () => ({
       Confetti: () => null,
@@ -302,7 +304,7 @@ describe("Dashboard focusMode wiring", () => {
     const { default: DashboardPage } = await import("@/app/dashboard/page");
     render(<DashboardPage />);
 
-    expect(await screen.findByTestId("onboarding-roadmap-standalone")).toBeInTheDocument();
-    expect(screen.queryByTestId("creator-workspace-hub")).not.toBeInTheDocument();
+    expect(await screen.findByTestId("creator-workspace-hub")).toBeInTheDocument();
+    expect(screen.queryByTestId("onboarding-roadmap-standalone")).not.toBeInTheDocument();
   });
 });
