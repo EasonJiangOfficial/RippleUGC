@@ -285,6 +285,9 @@ model User {
   // VA shift/timezone profile (one per VA human — see model VaProfile). The
   // grid scheduler anchors every warmup slot to this profile's shift.
   vaProfile        VaProfile?
+  // As a VA, the per-post warmup tasks assigned to me (see model VaWarmupTask).
+  // Named distinctly from the older daily WarmupTask relations below.
+  assignedVaWarmupTasks VaWarmupTask[] @relation("VaWarmupTaskVa")
 
   // HUMAN-in-the-loop daily warmup queue (VA product, #172). As a VA, the
   // warmup tasks assigned to me; as a creator, the tasks a VA works on my
@@ -3730,14 +3733,16 @@ model VaProfile {
 ///   status = "PENDING" | "DONE" | "MISSED"   (String not enum — matches the
 ///            recent editorState/approvalMode additive convention in this file;
 ///            NOTE: the older WarmupTask model uses the WarmupTaskStatus enum)
-/// `vaUserId` is a plain scalar (no back-relation on User by design — the VA is
-/// already reachable via scheduledPost). @@unique([scheduledPostId, kind]) makes
-/// minting idempotent. See .claude/plan/ultra-workflow-v2.md §3.
+/// `vaUserId` FKs to the assigned VA (User) with ON DELETE CASCADE so a deleted
+/// VA can't orphan runsheet tasks (Codex MEDIUM); tasks are re-minted for the
+/// reassigned VA. @@unique([scheduledPostId, kind]) makes minting idempotent.
+/// See .claude/plan/ultra-workflow-v2.md §3.
 model VaWarmupTask {
   id              String        @id @default(cuid())
   scheduledPostId String
   scheduledPost   ScheduledPost @relation(fields: [scheduledPostId], references: [id], onDelete: Cascade)
   vaUserId        String
+  vaUser          User          @relation("VaWarmupTaskVa", fields: [vaUserId], references: [id], onDelete: Cascade)
   kind            String
   windowStart     DateTime
   windowEnd       DateTime

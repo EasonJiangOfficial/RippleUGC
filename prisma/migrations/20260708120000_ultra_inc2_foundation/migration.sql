@@ -68,6 +68,9 @@ ALTER TABLE "VaProfile" ADD CONSTRAINT "VaProfile_vaUserId_fkey" FOREIGN KEY ("v
 -- AddForeignKey
 ALTER TABLE "VaWarmupTask" ADD CONSTRAINT "VaWarmupTask_scheduledPostId_fkey" FOREIGN KEY ("scheduledPostId") REFERENCES "ScheduledPost"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
+-- AddForeignKey (Codex MEDIUM: FK the assigned VA so a deleted VA can't orphan tasks)
+ALTER TABLE "VaWarmupTask" ADD CONSTRAINT "VaWarmupTask_vaUserId_fkey" FOREIGN KEY ("vaUserId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
 -- RLS lockdown for the new public tables (deny-all to anon/authenticated; the
 -- service-role Prisma client bypasses RLS). No per-table policies — matches
 -- every other table (20260702200000_ultra_phase0 + the v4 sweep).
