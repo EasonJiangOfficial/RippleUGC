@@ -97,6 +97,9 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       // The (possibly newly auto-filled) shooting script, so the planner's
       // Script field updates immediately when the transcript is attached.
       script: updated.script,
+      // The (possibly newly auto-filled) caption — the reference video's caption
+      // with hashtags stripped — so the planner's caption updates immediately.
+      description: updated.description,
     });
   } catch (err) {
     if (err instanceof PostNotFoundError) {

@@ -107,6 +107,9 @@ export interface InspirationPickerPanelProps {
      *  reference's stored transcript when the script was empty. Parents use it
      *  to reflect the fill immediately instead of waiting for the next poll. */
     script?: string | null;
+    /** The post's caption AFTER the attach — the server auto-fills it from the
+     *  reference's caption (hashtags stripped) when the caption was empty. */
+    description?: string | null;
   }) => void;
   /**
    * Optional pending-state signal. Called with `pending=true` when an
@@ -368,6 +371,7 @@ export function InspirationPickerPanel({
           referenceVideoId?: string | null;
           referenceVideoSnapshot?: unknown;
           script?: string | null;
+          description?: string | null;
         };
         if (!data.referenceVideoType || !data.referenceVideoId) {
           toast.error("Attach failed — please try again.");
@@ -387,6 +391,7 @@ export function InspirationPickerPanel({
           referenceVideoId: data.referenceVideoId,
           snapshot,
           script: data.script,
+          description: data.description,
         });
       } catch (err) {
         if (mySeq !== submitSeq.current) return;
@@ -603,13 +608,16 @@ export function InspirationPickerPanel({
         // snapshot if the parse fails (shouldn't happen, but defensive).
         let snapshot: ReferenceVideoSnapshot = snapshotFromCard(card);
         let script: string | null | undefined;
+        let description: string | null | undefined;
         try {
           const body = (await res.json()) as {
             referenceVideoSnapshot?: ReferenceVideoSnapshot | null;
             script?: string | null;
+            description?: string | null;
           };
           if (body?.referenceVideoSnapshot) snapshot = body.referenceVideoSnapshot;
           script = body?.script;
+          description = body?.description;
         } catch {
           /* keep local snapshot */
         }
@@ -618,6 +626,7 @@ export function InspirationPickerPanel({
           referenceVideoId: card.id,
           snapshot,
           script,
+          description,
         });
       } catch (err) {
         if (mySeq !== submitSeq.current) return;

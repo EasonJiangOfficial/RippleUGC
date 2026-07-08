@@ -11,6 +11,8 @@ interface PostRow {
   referenceVideoType: "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO" | null;
   referenceVideoId: string | null;
   referenceVideoSnapshot: unknown;
+  description?: string;
+  script?: string | null;
 }
 interface TrendVideoRow {
   id: string;
@@ -20,6 +22,7 @@ interface TrendVideoRow {
   postUrl: string | null;
   platform: string;
   createdAt: Date;
+  transcript?: string | null;
 }
 interface PublicCreatorVideoRow {
   id: string;
@@ -28,6 +31,7 @@ interface PublicCreatorVideoRow {
   mediaUrl: string | null;
   postUrl: string | null;
   createdAt: Date;
+  transcript?: string | null;
   creator: { platform: string };
 }
 
@@ -53,11 +57,30 @@ vi.mock("@/lib/prisma", () => {
         where,
         data,
       }: {
-        where: { id: string; userId: string };
+        where: {
+          id: string;
+          userId: string;
+          // The auto-fill guards the helper uses — honored here so the
+          // "don't clobber a user's existing caption/script" behavior is
+          // actually exercised, not silently ignored.
+          description?: string;
+          OR?: Array<{ script: string | null }>;
+        };
         data: Partial<PostRow>;
       }) => {
         const row = store.posts.get(where.id);
         if (!row || row.userId !== where.userId) return { count: 0 };
+        // `description: ""` predicate → only fill when the description is empty.
+        if (
+          where.description !== undefined &&
+          (row.description ?? "") !== where.description
+        ) {
+          return { count: 0 };
+        }
+        // `OR: [{script:null},{script:""}]` → only fill when the script is empty.
+        if (where.OR && !(row.script == null || row.script === "")) {
+          return { count: 0 };
+        }
         const next: PostRow = { ...row, ...data };
         if (data.referenceVideoSnapshot === undefined) {
           next.referenceVideoSnapshot = row.referenceVideoSnapshot;
@@ -138,6 +161,94 @@ describe("linkReferenceVideo", () => {
     expect(snap.postUrl).toBe("https://www.tiktok.com/@a/video/1");
     expect(snap.platform).toBe("TIKTOK");
     expect(snap.createdAt).toBe(createdAt.toISOString());
+  });
+
+  it("auto-fills the caption from the reference (hashtags stripped) into an empty description", async () => {
+    store.posts.set("pc", {
+      id: "pc",
+      userId: "u1",
+      referenceVideoType: null,
+      referenceVideoId: null,
+      referenceVideoSnapshot: null,
+      description: "", // empty → eligible for the auto-fill
+    });
+    store.trendVideos.set("tc", {
+      id: "tc",
+      caption: "This product changed my routine 🔥 #fyp #viral #skincare",
+      thumbnailUrl: null,
+      mediaUrl: null,
+      postUrl: null,
+      platform: "TIKTOK",
+      createdAt: new Date("2026-05-10T12:00:00.000Z"),
+    });
+
+    const updated = await linkReferenceVideo(
+      "pc",
+      ReferenceVideoType.TREND_VIDEO,
+      "tc",
+      "u1",
+    );
+
+    // Caption text kept; the trailing hashtag block stripped.
+    expect(updated.description).toBe("This product changed my routine 🔥");
+  });
+
+  it("does NOT clobber a caption the user already wrote", async () => {
+    store.posts.set("pc2", {
+      id: "pc2",
+      userId: "u1",
+      referenceVideoType: null,
+      referenceVideoId: null,
+      referenceVideoSnapshot: null,
+      description: "my own caption", // non-empty → auto-fill must skip it
+    });
+    store.trendVideos.set("tc2", {
+      id: "tc2",
+      caption: "Reference caption #fyp",
+      thumbnailUrl: null,
+      mediaUrl: null,
+      postUrl: null,
+      platform: "TIKTOK",
+      createdAt: new Date("2026-05-10T12:00:00.000Z"),
+    });
+
+    const updated = await linkReferenceVideo(
+      "pc2",
+      ReferenceVideoType.TREND_VIDEO,
+      "tc2",
+      "u1",
+    );
+
+    expect(updated.description).toBe("my own caption");
+  });
+
+  it("leaves an empty description empty when the reference caption is hashtag-only", async () => {
+    store.posts.set("pc3", {
+      id: "pc3",
+      userId: "u1",
+      referenceVideoType: null,
+      referenceVideoId: null,
+      referenceVideoSnapshot: null,
+      description: "",
+    });
+    store.trendVideos.set("tc3", {
+      id: "tc3",
+      caption: "#fyp #viral #foryou",
+      thumbnailUrl: null,
+      mediaUrl: null,
+      postUrl: null,
+      platform: "TIKTOK",
+      createdAt: new Date("2026-05-10T12:00:00.000Z"),
+    });
+
+    const updated = await linkReferenceVideo(
+      "pc3",
+      ReferenceVideoType.TREND_VIDEO,
+      "tc3",
+      "u1",
+    );
+
+    expect(updated.description).toBe("");
   });
 
   it("links a PublicCreatorVideo and reads platform from the creator", async () => {

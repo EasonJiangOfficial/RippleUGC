@@ -110,6 +110,11 @@ export async function POST(req: NextRequest, { params }: Params) {
       referenceVideoType: updated.referenceVideoType,
       referenceVideoId: updated.referenceVideoId,
       referenceVideoSnapshot: updated.referenceVideoSnapshot,
+      // Auto-filled from the reference on attach (same as the PATCH route): the
+      // shooting script from the transcript, and the caption (`description`)
+      // from the reference's caption with hashtags stripped.
+      script: updated.script,
+      description: updated.description,
     });
   } catch (err) {
     if (err instanceof InvalidReferenceUrlError) {
