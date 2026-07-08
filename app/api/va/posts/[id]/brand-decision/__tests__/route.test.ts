@@ -432,4 +432,106 @@ describe("brand-decision — NEEDS_CHANGES routes to the editor, never schedules
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true });
   });
+
+  // FIX 2: the VA's trimmed note must reach the editor. The route mocks only the
+  // notifier boundary, so this proves the WHOLE route → requestBrandRevision →
+  // notifyEditorsRevisionRequested chain forwards `note` verbatim.
+  it("FIX 2: threads the VA note through to the editor notifier when present", async () => {
+    await call(POST_ID, { action: "NEEDS_CHANGES", note: "tighten the hook" });
+
+    expect(mockNotifyEditors).toHaveBeenCalledWith(
+      expect.objectContaining({
+        creatorUserId: "cA",
+        postId: POST_ID,
+        note: "tighten the hook",
+      }),
+    );
+  });
+
+  it("FIX 2: forwards an undefined note (generic notification) when the VA left it blank", async () => {
+    await call(POST_ID, { action: "NEEDS_CHANGES" });
+
+    expect(mockNotifyEditors).toHaveBeenCalledWith(
+      expect.objectContaining({ creatorUserId: "cA", postId: POST_ID, note: undefined }),
+    );
+  });
+});
+
+// ── FIX 1: footage-readiness gate on the brand-facing actions ────────────────
+// A post kicked back to editing via NEEDS_CHANGES keeps status PENDING_APPROVAL
+// but flips to creativePhase EDITING / editorState reset. It must be UNAPPROVABLE
+// and UN-SENDABLE until the editor re-finishes it — otherwise a VA schedules the
+// stale/rejected cut mid-revision.
+describe("brand-decision — FIX 1 footage-readiness gate (stale cut can't be approved/sent)", () => {
+  it("APPROVED on a post kicked back to EDITING → 409 not-ready, NEVER dispatches or stamps", async () => {
+    mockPrisma.scheduledPost.findFirst.mockResolvedValue(
+      heldPost({ creativePhase: "EDITING", editorState: "NOT_STARTED" }),
+    );
+
+    const res = await call(POST_ID, { action: "APPROVED" });
+
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/not ready for brand approval/i);
+    // The invariant the bug violated: the stale cut is never scheduled or stamped.
+    expect(mockHandleApprovalDecision).not.toHaveBeenCalled();
+    expect(mockPrisma.scheduledPost.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.scheduledPost.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("SENT on a post kicked back to EDITING → 409 not-ready, NO vaSentToBrandAt stamp", async () => {
+    mockPrisma.scheduledPost.findFirst.mockResolvedValue(
+      heldPost({ creativePhase: "EDITING", editorState: "NOT_STARTED" }),
+    );
+
+    const res = await call(POST_ID, { action: "SENT" });
+
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/not ready for brand approval/i);
+    expect(mockPrisma.scheduledPost.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("mid-edit (FEEDBACK but editorState IN_PROGRESS) is NOT brand-ready → APPROVED 409", async () => {
+    mockPrisma.scheduledPost.findFirst.mockResolvedValue(
+      heldPost({ creativePhase: "FEEDBACK", editorState: "IN_PROGRESS" }),
+    );
+
+    const res = await call(POST_ID, { action: "APPROVED" });
+
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/not ready for brand approval/i);
+    expect(mockHandleApprovalDecision).not.toHaveBeenCalled();
+  });
+
+  it("full cycle: NEEDS_CHANGES kicks the cut to EDITING (leaves the queue), then APPROVED on it is refused", async () => {
+    // 1) Send back for changes from a brand-ready (FEEDBACK/DONE) post.
+    const res1 = await call(POST_ID, { action: "NEEDS_CHANGES", note: "re-cut the intro" });
+    expect(res1.status).toBe(200);
+
+    // The revision patch flips creativePhase → EDITING (+ resets editorState):
+    // that is precisely what makes it drop out of getVaApprovalQueue.
+    const patch = updateManyCallWith("creativePhase");
+    expect(patch.data).toMatchObject({
+      creativePhase: "EDITING",
+      editorState: "NOT_STARTED",
+    });
+    expect(mockHandleApprovalDecision).not.toHaveBeenCalled();
+
+    // 2) The DB now reflects the kicked-back state. A VA who still had the row on
+    //    screen tries to approve the stale cut → must be refused (409), never
+    //    scheduled. This is the exact scenario FIX 1 closes.
+    vi.clearAllMocks();
+    mockRequireVa.mockResolvedValue(vaOk(["cA", "cB"]));
+    mockCheckRateLimit.mockResolvedValue({ allowed: true, remaining: 19, retryAfterSec: 0 });
+    mockPrisma.scheduledPost.updateMany.mockResolvedValue({ count: 1 });
+    mockPrisma.scheduledPost.findFirst.mockResolvedValue(
+      heldPost({ creativePhase: "EDITING", editorState: "NOT_STARTED" }),
+    );
+
+    const res2 = await call(POST_ID, { action: "APPROVED" });
+
+    expect(res2.status).toBe(409);
+    expect((await res2.json()).error).toMatch(/not ready for brand approval/i);
+    expect(mockHandleApprovalDecision).not.toHaveBeenCalled();
+    expect(mockPrisma.scheduledPost.updateMany).not.toHaveBeenCalled();
+  });
 });

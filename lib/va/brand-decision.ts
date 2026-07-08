@@ -127,6 +127,7 @@ export async function stampBrandApproved(
 export async function requestBrandRevision(
   post: ScopedApprovalPost,
   creatorIds: readonly string[],
+  note?: string,
 ): Promise<BrandDecisionResult> {
   const plan = planFootageTransition(
     {
@@ -159,11 +160,14 @@ export async function requestBrandRevision(
   }
 
   // Best-effort side effects — a notify/cancel failure never fails the decision.
+  // The VA's "Needs changes" note (already trimmed + length-capped at the route)
+  // is surfaced in the editor notification body so the editor knows WHAT to fix.
   const videoLabel = post.description?.trim() || post.script?.trim() || "";
   await notifyEditorsRevisionRequested({
     creatorUserId: post.userId,
     postId: post.id,
     videoLabel,
+    note,
   }).catch(() => {});
   await cancelVaWarmupReminderJobs(post.id).catch(() => {});
   await cancelPostReminderJob(post.id).catch(() => {});

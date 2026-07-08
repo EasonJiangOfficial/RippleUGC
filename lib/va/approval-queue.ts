@@ -77,6 +77,17 @@ export async function getVaApprovalQueue(
   const rows = await prisma.scheduledPost.findMany({
     where: {
       status: "PENDING_APPROVAL",
+      // FOOTAGE-READINESS GATE: only a brand-ready cut belongs in the queue. A
+      // post sent back to editing via NEEDS_CHANGES flips to creativePhase
+      // EDITING / editorState reset while status stays PENDING_APPROVAL — those
+      // must drop OUT so a VA can't approve/send the stale cut mid-revision. The
+      // editor re-import restores creativePhase FEEDBACK + editorState DONE
+      // (the same precondition planFootageTransition's REQUEST_REVISION checks),
+      // at which point it re-enters the queue. String literals to avoid
+      // depending on the generated enum type (FEEDBACK is a CreativePhase value;
+      // DONE is an editorState value).
+      creativePhase: "FEEDBACK",
+      editorState: "DONE",
       userId: { in: [...creatorIds] },
       // Brand-sponsored only (mirrors the dispatch gate isBrandSponsoredCampaign).
       campaign: {

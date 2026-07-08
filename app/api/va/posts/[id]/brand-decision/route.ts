@@ -72,20 +72,39 @@ export async function POST(
     );
   }
 
+  // NEEDS_CHANGES routes the cut back to the editor (footage REQUEST_REVISION).
+  // planFootageTransition owns the FEEDBACK/DONE precondition and its own 409
+  // messages, so this path is INTENTIONALLY not gated by the brand-readiness
+  // check below — double-gating here would mask its specific error text. Thread
+  // the (already trimmed, ≤1000) VA note through to the editor notification.
+  if (parsed.action === "NEEDS_CHANGES") {
+    const res = await requestBrandRevision(post, creatorIds, parsed.note);
+    if (!res.ok) {
+      return NextResponse.json({ error: res.message }, { status: res.status });
+    }
+    return NextResponse.json({ ok: true });
+  }
+
+  // FOOTAGE-READINESS GATE for the brand-facing actions (SENT / APPROVED). A
+  // post that was sent back to editing (creativePhase EDITING, editorState
+  // reset) is no longer a brand-ready cut, even though status is still
+  // PENDING_APPROVAL. A VA must not be able to mark it "sent to brand" or
+  // approve/schedule the stale cut until the editor re-finishes it
+  // (→ creativePhase FEEDBACK, editorState DONE). Mirrors the queue filter in
+  // lib/va/approval-queue.ts so the read model and the write path agree.
+  if (post.creativePhase !== "FEEDBACK" || post.editorState !== "DONE") {
+    return NextResponse.json(
+      { error: "Post is not ready for brand approval" },
+      { status: 409 },
+    );
+  }
+
   if (parsed.action === "SENT") {
     const res = await stampSentToBrand(id, creatorIds);
     if (!res.ok) {
       return NextResponse.json({ error: res.message }, { status: res.status });
     }
     return NextResponse.json({ ok: true, vaSentToBrandAt: new Date().toISOString() });
-  }
-
-  if (parsed.action === "NEEDS_CHANGES") {
-    const res = await requestBrandRevision(post, creatorIds);
-    if (!res.ok) {
-      return NextResponse.json({ error: res.message }, { status: res.status });
-    }
-    return NextResponse.json({ ok: true });
   }
 
   // action === "APPROVED": on-site approval on the brand's behalf. The existing

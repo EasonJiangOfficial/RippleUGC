@@ -546,6 +546,13 @@ export async function notifyEditorsRevisionRequested(params: {
   creatorUserId: string;
   postId: string;
   videoLabel: string;
+  /**
+   * Optional revision note (e.g. the VA's "Needs changes" feedback). When
+   * present it is appended to the notification body so the editor knows what to
+   * fix; when absent the body stays generic. Callers that don't collect a note
+   * (e.g. the creator-side revision) simply omit it — no behaviour change.
+   */
+  note?: string;
 }): Promise<void> {
   const assignments = await prisma.editorAssignment.findMany({
     where: { creatorUserId: params.creatorUserId },
@@ -560,7 +567,10 @@ export async function notifyEditorsRevisionRequested(params: {
   const creatorName = creator?.name?.trim() || "A creator";
   const label = normalizeVideoLabel(params.videoLabel);
   const title = "Revision requested";
-  const body = `${creatorName} sent "${label}" back for revision.`;
+  const note = params.note?.trim();
+  const body = note
+    ? `${creatorName} sent "${label}" back for revision. Revision note: ${note}`
+    : `${creatorName} sent "${label}" back for revision.`;
   const linkUrl = "/editor";
   const type = "EDITOR_REVISION_REQUESTED";
 
