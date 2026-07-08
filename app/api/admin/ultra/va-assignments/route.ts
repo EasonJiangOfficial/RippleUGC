@@ -8,6 +8,10 @@ import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
 import { VA_ROLE, VA_MAX_CREATORS } from "@/lib/va/auth";
 import { countAssignmentsByVa } from "@/lib/ultra/capacity";
+import {
+  checkVaCapacity,
+  capacityRejectionMessage,
+} from "@/lib/ultra/va-capacity";
 
 /** GET — all VAs, Ultra creators, and current assignments. */
 export async function GET() {
@@ -126,6 +130,21 @@ export async function POST(req: NextRequest) {
             409,
             `A VA can manage at most ${VA_MAX_CREATORS} creators`,
           );
+        }
+
+        // Capacity/phase guard: would the VA's shift still absorb the warmup
+        // load once this creator's brand campaigns join the roster? Reject an
+        // over-capacity or phase-infeasible result (do NOT reimplement the math
+        // — the shared Inc-1 capacityGuard decides). Runs inside this
+        // Serializable tx so the roster it reads matches what we're about to
+        // commit.
+        const report = await checkVaCapacity(
+          vaUserId,
+          { extraCreatorIds: [creatorUserId] },
+          tx,
+        );
+        if (!report.ok) {
+          throw new AssignError(409, capacityRejectionMessage(report));
         }
 
         await tx.vaAssignment.create({ data: { vaUserId, creatorUserId } });

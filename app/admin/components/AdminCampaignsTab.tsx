@@ -22,6 +22,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Megaphone, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
 import { clusterBySimilarName } from "@/lib/campaign/name-match";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
 interface MasterRow {
   id: string;
@@ -70,7 +71,13 @@ interface PayShape {
 }
 
 interface MasterDetail {
-  master: PayShape & { dailyVideos: number | null; defaultHashtags: string | null };
+  master: PayShape & {
+    dailyVideos: number | null;
+    defaultHashtags: string | null;
+    postIntervalMin: number | null;
+    brandContactNote: string | null;
+    isBrandSponsored: boolean;
+  };
   groupPay: { total: number; matching: number; uniform: boolean; pay: PayShape } | null;
   /** Most-common non-empty hashtags among the group's creators (seed default). */
   groupHashtags: string | null;
@@ -89,6 +96,8 @@ interface LoadedPay {
   viewBonuses: string; // JSON of the valid rows
   viewBonusMode: "REPLACE" | "ADD";
   defaultHashtags: string;
+  postIntervalMin: string;
+  brandContactNote: string;
 }
 
 /** Editable field state for one master's editor. */
@@ -107,6 +116,8 @@ interface EditorState {
   cpmCapViews: string;
   dailyVideos: string;
   defaultHashtags: string;
+  postIntervalMin: string;
+  brandContactNote: string;
 }
 
 function inputCls(extra = ""): string {
@@ -202,6 +213,8 @@ export default function AdminCampaignsTab() {
       cpmCapViews: "",
       dailyVideos: "",
       defaultHashtags: "",
+      postIntervalMin: "",
+      brandContactNote: "",
     });
     // Load the group's pay so the admin SEES it: uniform → the shared
     // structure; mixed → the most common one (creators keep their own rates
@@ -240,6 +253,10 @@ export default function AdminCampaignsTab() {
             d.master.defaultHashtags && d.master.defaultHashtags.trim()
               ? d.master.defaultHashtags
               : (d.groupHashtags ?? ""),
+          postIntervalMin: d.master.postIntervalMin
+            ? String(d.master.postIntervalMin)
+            : "",
+          brandContactNote: d.master.brandContactNote ?? "",
           viewBonusMode: bonusMode,
         };
         setEditor((prev) =>
@@ -323,6 +340,7 @@ export default function AdminCampaignsTab() {
         "cpmViewUnit",
         "cpmCapViews",
         "dailyVideos",
+        "postIntervalMin",
       ] as const;
       for (const k of NUM_KEYS) {
         const v = num(editor[k]);
@@ -351,6 +369,16 @@ export default function AdminCampaignsTab() {
         (!loadedPay || editor.defaultHashtags !== loadedPay.defaultHashtags)
       ) {
         payload.defaultHashtags = editor.defaultHashtags.trim();
+      }
+      // brandContactNote: send when changed (empty → null clears it). Brand-only
+      // field; the input is hidden for non-brand masters so it stays untouched.
+      if (
+        loadedPay
+          ? editor.brandContactNote !== loadedPay.brandContactNote
+          : editor.brandContactNote.trim() !== ""
+      ) {
+        const note = editor.brandContactNote.trim();
+        payload.brandContactNote = note === "" ? null : note;
       }
       try {
         const res = await fetch(`/api/admin/campaigns/${id}`, {
@@ -783,7 +811,37 @@ export default function AdminCampaignsTab() {
                           className={inputCls("tabular-nums")}
                         />
                       </div>
+                      <div>
+                        <label className={labelCls}>Post interval (min)</label>
+                        <input
+                          value={editor.postIntervalMin}
+                          onChange={(e) =>
+                            setEditor({ ...editor, postIntervalMin: e.target.value })
+                          }
+                          placeholder="120"
+                          inputMode="numeric"
+                          className={inputCls("tabular-nums")}
+                        />
+                      </div>
                     </div>
+
+                    {m.brandId && m.orgType !== COMMUNITY_ORG_TYPE && (
+                      <div>
+                        <label className={labelCls}>
+                          Brand contact note (VA pastes into the brand&apos;s Discord/Slack)
+                        </label>
+                        <textarea
+                          value={editor.brandContactNote}
+                          onChange={(e) =>
+                            setEditor({ ...editor, brandContactNote: e.target.value })
+                          }
+                          rows={2}
+                          maxLength={2000}
+                          placeholder="e.g. Send daily cuts to #nutrico-review, ping @jordan"
+                          className={inputCls("resize-none")}
+                        />
+                      </div>
+                    )}
 
                     {/* View bonus mode — default REPLACE per schema */}
                     <div className="mt-3">

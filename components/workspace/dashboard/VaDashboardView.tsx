@@ -19,6 +19,7 @@ import { WorkspaceOverviewTiles } from "./WorkspaceOverviewTiles";
 import { WorkspacePersonBreakdown } from "./WorkspacePersonBreakdown";
 import { WorkspaceActivityFeed } from "./WorkspaceActivityFeed";
 import { WorkspaceQueueBars } from "./WorkspaceQueueBars";
+import { VaShiftCard } from "./VaShiftCard";
 import type { VaDashboardResponse } from "./types";
 
 const WorkspaceTrendChart = dynamic(
@@ -248,6 +249,8 @@ export function VaDashboardView({ initialData = null }: VaDashboardViewProps) {
       </div>
 
       <WorkspaceOverviewTiles tiles={overviewTiles} loading={loading} columns={6} />
+
+      <VaShiftCard />
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <WorkspaceTrendChart

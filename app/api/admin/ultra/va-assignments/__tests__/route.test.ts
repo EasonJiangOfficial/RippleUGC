@@ -66,7 +66,16 @@ describe("POST /api/admin/ultra/va-assignments", () => {
         vaAssignment: {
           findUnique: vi.fn().mockResolvedValue(null),
           count: vi.fn().mockResolvedValue(1),
+          // Capacity guard (Inc 5) reads the VA's roster inside the tx.
+          findMany: vi.fn().mockResolvedValue([{ creatorUserId: "creator-1" }]),
           create: vaCreateMock,
+        },
+        // No shift profile → default 8h shift; a tiny roster fits easily.
+        vaProfile: { findUnique: vi.fn().mockResolvedValue(null) },
+        campaign: {
+          findMany: vi.fn().mockResolvedValue([
+            { id: "camp-1", userId: "creator-1", dailyVideos: 2, postIntervalMin: 120 },
+          ]),
         },
       };
       await fn(tx);
@@ -80,6 +89,52 @@ describe("POST /api/admin/ultra/va-assignments", () => {
     const res = await POST(req);
     expect(res.status).toBe(200);
     expect(vaCreateMock).toHaveBeenCalled();
+  });
+
+  it("rejects (409) and does NOT create when the roster over-fills the shift", async () => {
+    transactionMock.mockImplementation(async (fn, _opts) => {
+      const tx = {
+        brandTeamMember: { findFirst: vi.fn().mockResolvedValue({ id: "seat-1" }) },
+        user: {
+          findUnique: vi.fn().mockResolvedValue({
+            id: "creator-1",
+            plan: "ULTRA",
+            role: "CREATOR",
+          }),
+        },
+        vaAssignment: {
+          findUnique: vi.fn().mockResolvedValue(null),
+          count: vi.fn().mockResolvedValue(1),
+          findMany: vi.fn().mockResolvedValue([{ creatorUserId: "creator-1" }]),
+          create: vaCreateMock,
+        },
+        // Tiny 1-hour shift (60 usable min) can't absorb 40 videos × 15 = 600 min.
+        vaProfile: {
+          findUnique: vi.fn().mockResolvedValue({
+            timezone: "America/Los_Angeles",
+            workingHours: { start: "09:00", end: "10:00" },
+          }),
+        },
+        campaign: {
+          findMany: vi.fn().mockResolvedValue([
+            { id: "camp-1", userId: "creator-1", dailyVideos: 40, postIntervalMin: 120 },
+          ]),
+        },
+      };
+      // The route's AssignError propagates out of the tx callback.
+      await fn(tx);
+    });
+
+    const req = new NextRequest("http://localhost/api/admin/ultra/va-assignments", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ vaUserId: "va-1", creatorUserId: "creator-1" }),
+    });
+    const res = await POST(req);
+    expect(res.status).toBe(409);
+    expect(vaCreateMock).not.toHaveBeenCalled();
+    const body = await res.json();
+    expect(body.error).toContain("over shift capacity");
   });
 });
 
