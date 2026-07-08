@@ -72,7 +72,6 @@ import {
   RefreshCw,
   Loader2,
   Hash,
-  StickyNote,
   Sparkles,
   Youtube,
 } from "lucide-react";
@@ -417,9 +416,6 @@ export default function CampaignDetailPage() {
   const [editingDailyVideos, setEditingDailyVideos] = useState(false);
   const [draftDailyVideos, setDraftDailyVideos] = useState<number | string>(1);
   const [savingDailyVideos, setSavingDailyVideos] = useState(false);
-  const [editingNotes, setEditingNotes] = useState(false);
-  const [draftNotes, setDraftNotes] = useState("");
-  const [savingNotes, setSavingNotes] = useState(false);
   // hashtagsToast removed — using global toast instead
 
   // Synced videos (unified + standalone)
@@ -1187,31 +1183,6 @@ export default function CampaignDetailPage() {
     }
   };
 
-  const handleSaveNotes = async (): Promise<void> => {
-    setSavingNotes(true);
-    try {
-      const trimmed = draftNotes.trim();
-      const res = await fetch(`/api/campaigns/${id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ notes: trimmed === "" ? null : trimmed }),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        setCampaign((prev) => (prev ? { ...prev, notes: data.notes } : prev));
-        setEditingNotes(false);
-        toast.success("Notes saved");
-      } else {
-        const msg = typeof data.error === "string" ? data.error : "Failed to save notes";
-        toast.error(msg);
-      }
-    } catch {
-      toast.error("Network error: could not save notes");
-    } finally {
-      setSavingNotes(false);
-    }
-  };
-
   const handleSaveDailyVideos = async () => {
     setSavingDailyVideos(true);
     try {
@@ -1781,67 +1752,6 @@ export default function CampaignDetailPage() {
         ) : (
           <p className="mt-1 text-sm text-themed-dim">
             {campaign.defaultHashtags || "No default hashtags set"}
-          </p>
-        )}
-      </GlassCard>
-
-      {/* Notes — creator-personal, editable on every campaign (including brand) */}
-      <GlassCard className="p-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <StickyNote className="w-4 h-4 text-blue-500" />
-            <span className="text-sm font-medium text-themed-muted">Notes</span>
-          </div>
-          {!editingNotes && (
-            <button
-              onClick={() => { setDraftNotes(campaign.notes ?? ""); setEditingNotes(true); }}
-              className="text-xs text-themed-dim hover:text-themed-muted transition-colors flex items-center gap-1"
-            >
-              <Pencil className="w-3 h-3" />
-              {campaign.notes ? "Edit" : "Add"}
-            </button>
-          )}
-        </div>
-        {editingNotes ? (
-          <div className="mt-3 space-y-2">
-            <textarea
-              value={draftNotes}
-              onChange={(e) => {
-                if (e.target.value.length <= 10_000) setDraftNotes(e.target.value);
-              }}
-              placeholder="Write notes for this campaign: content ideas, brand guidelines, post hooks, anything you want to remember…"
-              rows={6}
-              className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-600/50 rounded-xl px-3 py-2 text-sm text-themed focus:outline-none transition-all resize-y leading-relaxed"
-            />
-            <div className="flex items-center justify-between">
-              <span className={`text-xs ${draftNotes.length >= 9_500 ? "text-amber-400" : "text-themed-dim"}`}>
-                {draftNotes.length.toLocaleString()} / 10,000
-              </span>
-              <div className="flex gap-2">
-                <button
-                  onClick={() => setEditingNotes(false)}
-                  className="text-xs text-themed-dim hover:text-themed-muted px-2 py-1 transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={handleSaveNotes}
-                  disabled={savingNotes}
-                  className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 border border-blue-600/30 hover:border-blue-600/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
-                >
-                  {savingNotes ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
-                  Save
-                </button>
-              </div>
-            </div>
-          </div>
-        ) : campaign.notes ? (
-          <p className="mt-2 text-sm text-themed-dim whitespace-pre-wrap leading-relaxed">
-            {campaign.notes}
-          </p>
-        ) : (
-          <p className="mt-1 text-sm text-themed-dim italic">
-            No notes yet. Click Add to jot down ideas, briefs, or reminders.
           </p>
         )}
       </GlassCard>
