@@ -1,0 +1,154 @@
+/**
+ * VA brand-approval queue — the read model for `/va/approvals` (Ultra Inc 4,
+ * plan §3 Phase 1). Lists every brand-sponsored post sitting at
+ * PENDING_APPROVAL for the creators assigned to the acting VA.
+ *
+ * SECURITY / IDOR: the query is scoped to `userId ∈ creatorIds` (the exact
+ * assignment set from requireVa). An empty scope returns [] without touching
+ * the DB (mirrors getVaPlanner) so a not-yet-assigned VA leaks nothing.
+ *
+ * MONEY-FREE by field whitelist: only platform + @handle, caption, campaign /
+ * brand label, the per-campaign brand-contact note, and a short-lived signed
+ * video URL are exposed. NO pay / tokens / hashtags / earnings — ever.
+ */
+import { prisma } from "@/lib/prisma";
+import { createSignedDownloadUrl } from "@/lib/storage";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+
+/** Signed-URL TTL for the preview + the shareable "send to brand" link (10 min). */
+const PREVIEW_TTL_SECONDS = 600;
+
+/** Cap the list so a runaway roster can't build an unbounded response. */
+const MAX_ROWS = 200;
+
+export interface VaApprovalPlatformTarget {
+  readonly platform: string;
+  readonly username: string | null;
+}
+
+export interface VaApprovalQueueRow {
+  readonly id: string;
+  readonly caption: string | null;
+  readonly scheduledAt: string;
+  readonly createdAt: string;
+  /** Stamped when the VA marks the cut sent to the brand (accountability). */
+  readonly vaSentToBrandAt: string | null;
+  /** Stamped when the VA records the brand's decision. */
+  readonly vaDecidedAt: string | null;
+  readonly student: { readonly id: string; readonly name: string | null };
+  readonly campaign: {
+    readonly id: string;
+    readonly name: string;
+    readonly brandName: string | null;
+    readonly brandContactNote: string | null;
+  } | null;
+  readonly video: {
+    readonly id: string;
+    readonly filename: string | null;
+    readonly videoUrl: string | null;
+  } | null;
+  readonly platforms: readonly VaApprovalPlatformTarget[];
+}
+
+interface RawTarget {
+  readonly connectedAccount: { readonly platform: string; readonly username: string | null } | null;
+}
+
+/** De-duplicate targets to one glyph per (platform, @handle). */
+function dedupePlatforms(targets: readonly RawTarget[]): VaApprovalPlatformTarget[] {
+  const seen = new Set<string>();
+  const out: VaApprovalPlatformTarget[] = [];
+  for (const t of targets) {
+    const acct = t.connectedAccount;
+    if (!acct) continue;
+    const key = `${acct.platform}:${acct.username ?? ""}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ platform: acct.platform, username: acct.username });
+  }
+  return out;
+}
+
+export async function getVaApprovalQueue(
+  creatorIds: readonly string[],
+): Promise<VaApprovalQueueRow[]> {
+  if (creatorIds.length === 0) return [];
+
+  const rows = await prisma.scheduledPost.findMany({
+    where: {
+      status: "PENDING_APPROVAL",
+      userId: { in: [...creatorIds] },
+      // Brand-sponsored only (mirrors the dispatch gate isBrandSponsoredCampaign).
+      campaign: {
+        brandId: { not: null },
+        brand: { orgType: { not: COMMUNITY_ORG_TYPE } },
+      },
+    },
+    orderBy: { scheduledAt: "asc" },
+    take: MAX_ROWS,
+    select: {
+      id: true,
+      description: true,
+      scheduledAt: true,
+      createdAt: true,
+      vaSentToBrandAt: true,
+      vaDecidedAt: true,
+      user: { select: { id: true, name: true } },
+      campaign: {
+        select: {
+          id: true,
+          name: true,
+          brandContactNote: true,
+          brand: { select: { name: true } },
+        },
+      },
+      video: { select: { id: true, filename: true, storagePath: true } },
+      targets: {
+        select: {
+          connectedAccount: { select: { platform: true, username: true } },
+        },
+      },
+    },
+  });
+
+  // Resolve signed preview URLs in parallel; a missing object yields a null url
+  // rather than failing the whole list (matches GET /api/brand/approval).
+  return Promise.all(
+    rows.map(async (post): Promise<VaApprovalQueueRow> => {
+      let videoUrl: string | null = null;
+      if (post.video?.storagePath) {
+        try {
+          videoUrl = await createSignedDownloadUrl(
+            post.video.storagePath,
+            PREVIEW_TTL_SECONDS,
+          );
+        } catch {
+          videoUrl = null;
+        }
+      }
+      return {
+        id: post.id,
+        caption: post.description,
+        scheduledAt: post.scheduledAt.toISOString(),
+        createdAt: post.createdAt.toISOString(),
+        vaSentToBrandAt: post.vaSentToBrandAt
+          ? post.vaSentToBrandAt.toISOString()
+          : null,
+        vaDecidedAt: post.vaDecidedAt ? post.vaDecidedAt.toISOString() : null,
+        student: { id: post.user.id, name: post.user.name },
+        campaign: post.campaign
+          ? {
+              id: post.campaign.id,
+              name: post.campaign.name,
+              brandName: post.campaign.brand?.name ?? null,
+              brandContactNote: post.campaign.brandContactNote,
+            }
+          : null,
+        video: post.video
+          ? { id: post.video.id, filename: post.video.filename, videoUrl }
+          : null,
+        platforms: dedupePlatforms(post.targets),
+      };
+    }),
+  );
+}
