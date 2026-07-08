@@ -16,6 +16,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { VaRunsheetHero } from "@/components/va/VaRunsheetHero";
 import { VaRunsheetList } from "@/components/va/VaRunsheetList";
 import { VaRunsheetAgenda } from "@/components/va/VaRunsheetAgenda";
+import { VaCalendarSubscribeCard } from "@/components/va/VaCalendarSubscribeCard";
 import type { RunsheetRow, VaRunsheet } from "@/lib/va/runsheet";
 
 type View = "list" | "agenda";
@@ -133,6 +134,8 @@ export default function VaTodayPage() {
           </div>
         </GlassCard>
       )}
+
+      <VaCalendarSubscribeCard />
     </div>
   );
 }

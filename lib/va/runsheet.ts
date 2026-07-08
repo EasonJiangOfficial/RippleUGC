@@ -154,9 +154,64 @@ export async function getVaRunsheet(
     end: localMinToUtc(cal, b.endMin, timezone).toISOString(),
   }));
 
-  if (creatorIds.length === 0) {
-    return { dayStart: dayStart.toISOString(), timezone, lunch, rows: [] };
-  }
+  const rows = await loadWarmupRows(vaUserId, creatorIds, dayStart, dayEnd);
+  return { dayStart: dayStart.toISOString(), timezone, lunch, rows };
+}
+
+/** Options for the rolling-window calendar-feed read. */
+export interface WarmupEventsOptions {
+  /** Any instant inside the first local day of the window (default: now). */
+  readonly fromDate?: Date;
+  /** Number of local calendar days to span forward (default: 14). */
+  readonly days?: number;
+}
+
+/** Default rolling-feed horizon — two weeks of warmups (§4b). */
+export const DEFAULT_CALENDAR_DAYS = 14;
+
+/**
+ * Load the VA's warmup tasks across a ROLLING WINDOW (today..+`days`) for the
+ * subscribable calendar feed (§4b). Reuses the EXACT money-free select + row
+ * projection as `getVaRunsheet` (one widened query, NOT N day-reads), so the
+ * feed is scoped identically to the runsheet. The lunch/tightSpacing metadata a
+ * calendar does not need is skipped.
+ *
+ * @param vaUserId    the acting VA
+ * @param creatorIds  the VA's assignment-scoped creators (from resolveVaCreatorIds)
+ */
+export async function getVaWarmupEvents(
+  vaUserId: string,
+  creatorIds: readonly string[],
+  options: WarmupEventsOptions = {},
+): Promise<readonly RunsheetRow[]> {
+  const days = options.days ?? DEFAULT_CALENDAR_DAYS;
+  const from = options.fromDate ?? new Date();
+
+  const profile = await prisma.vaProfile.findUnique({
+    where: { vaUserId },
+    select: { timezone: true },
+  });
+  const timezone = profile?.timezone ?? DEFAULT_TIMEZONE;
+
+  const { cal } = instantToLocal(from, timezone);
+  const windowStart = localMinToUtc(cal, 0, timezone);
+  const windowEnd = localMinToUtc(addCalendarDays(cal, days), 0, timezone);
+
+  return loadWarmupRows(vaUserId, creatorIds, windowStart, windowEnd);
+}
+
+/**
+ * Shared money-free task read → RunsheetRow[] over an arbitrary UTC window.
+ * `windowStart` inclusive, `windowEnd` exclusive. Empty `creatorIds`
+ * short-circuits WITHOUT touching the task/assignment tables (IDOR guard).
+ */
+async function loadWarmupRows(
+  vaUserId: string,
+  creatorIds: readonly string[],
+  windowStart: Date,
+  windowEnd: Date,
+): Promise<RunsheetRow[]> {
+  if (creatorIds.length === 0) return [];
 
   // Per-creator VPN region (VaAssignment has no post relation — join in app).
   const assignments = await prisma.vaAssignment.findMany({
@@ -171,7 +226,7 @@ export async function getVaRunsheet(
     where: {
       vaUserId,
       scheduledPost: { userId: { in: [...creatorIds] } },
-      windowStart: { gte: dayStart, lt: dayEnd },
+      windowStart: { gte: windowStart, lt: windowEnd },
     },
     select: {
       id: true,
@@ -214,7 +269,7 @@ export async function getVaRunsheet(
     startMs: t.windowStart.getTime(),
   }));
 
-  const rows: RunsheetRow[] = tasks.map((t) => {
+  return tasks.map((t) => {
     const post = t.scheduledPost;
     const startMs = t.windowStart.getTime();
     const tight = starts.some(
@@ -251,6 +306,4 @@ export async function getVaRunsheet(
       tightSpacing: tight,
     };
   });
-
-  return { dayStart: dayStart.toISOString(), timezone, lunch, rows };
 }

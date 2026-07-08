@@ -88,6 +88,16 @@ export async function middleware(req: NextRequest) {
     if (blocked) return blocked;
   }
 
+  // Token-guarded public ICS feed (§4b): calendar apps (Google/Apple) send NO
+  // auth headers, so EXACTLY `GET /api/va/calendar/<token>` authenticates by its
+  // own HMAC token IN THE ROUTE, not the session. It must bypass BOTH the editor
+  // and VA role-confinement gates below — for a session-less calendar fetch AND
+  // for a logged-in VA/editor who opens the URL. The predicate is exact + GET-
+  // only so nothing else opens: POST, any sub-path, and the authed
+  // /api/va/calendar-url all stay fully behind the role gates.
+  const isPublicCalendarFeed =
+    req.method === "GET" && /^\/api\/va\/calendar\/[^/]+$/.test(pathname);
+
   // ── Feature B (Portfolio Maker) gate ────────────────────────────────────────
   // Portfolio Maker ships dark until its infrastructure is provisioned
   // (Railway worker, Vercel token, Claude credential, wildcard DNS, Stripe
@@ -189,7 +199,7 @@ export async function middleware(req: NextRequest) {
         : undefined,
     );
 
-    if (isEditor) {
+    if (isEditor && !isPublicCalendarFeed) {
       const isEditorSurface = isEditorPage || isEditorApi;
       const isAuthApi = pathname.startsWith("/api/auth");
       const adminActingAs = req.cookies.has(ADMIN_IMPERSONATION_COOKIE);
@@ -233,6 +243,8 @@ export async function middleware(req: NextRequest) {
   //    403'd (API); anonymous page hits go to /login.
   const isVaPage = pathname === "/va" || pathname.startsWith("/va/");
   const isVaApi = pathname.startsWith("/api/va");
+  // The public ICS feed (isPublicCalendarFeed, defined above) bypasses the VA
+  // blanket for its EXACT GET path only — token-authed in the route.
   {
     const token = await getToken({
       req,
@@ -249,7 +261,7 @@ export async function middleware(req: NextRequest) {
         : undefined,
     );
 
-    if (isVa) {
+    if (isVa && !isPublicCalendarFeed) {
       const isVaSurface = isVaPage || isVaApi;
       const isAuthApi = pathname.startsWith("/api/auth");
       const adminActingAs = req.cookies.has(ADMIN_IMPERSONATION_COOKIE);
@@ -259,7 +271,7 @@ export async function middleware(req: NextRequest) {
         }
         return NextResponse.redirect(new URL("/va", req.url));
       }
-    } else if (isVaPage || isVaApi) {
+    } else if (!isPublicCalendarFeed && (isVaPage || isVaApi)) {
       // Non-VA reaching the VA surface.
       const adminActingAs = req.cookies.has(ADMIN_IMPERSONATION_COOKIE);
       if (!adminActingAs) {
