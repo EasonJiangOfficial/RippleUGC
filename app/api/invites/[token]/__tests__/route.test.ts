@@ -31,6 +31,7 @@ const mockPrisma = vi.hoisted(() => ({
   },
   user: {
     findUnique: vi.fn(),
+    updateMany: vi.fn(),
   },
 }));
 
@@ -216,6 +217,7 @@ describe("POST /api/invites/[token]/accept", () => {
     });
     mockCreateNotification.mockResolvedValue(undefined);
     mockAutoAdd.mockResolvedValue(undefined);
+    mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
     // clearAllMocks wipes the hoisted default impl — restore allow-by-default.
     mockCanCreateCampaign.mockResolvedValue({ allowed: true });
   });
@@ -247,6 +249,16 @@ describe("POST /api/invites/[token]/accept", () => {
         }),
       }),
     );
+  });
+
+  it("completes the creator's Ripple onboarding on accept (idempotent flip)", async () => {
+    await POST(postReq(), ctx("tok_valid_abcd"));
+    // The org invite IS onboarding — skip the wizard so the org roadmap can
+    // co-render on the dashboard. Guarded to only flip a false flag.
+    expect(mockPrisma.user.updateMany).toHaveBeenCalledWith({
+      where: { id: "creator-1", onboardingCompleted: false },
+      data: { onboardingCompleted: true },
+    });
   });
 
   it("creates a creator-side Campaign copy (mirrors /api/campaigns/connect)", async () => {

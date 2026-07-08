@@ -95,6 +95,14 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  // Joining an org via invite code completes the fresh creator's Ripple
+  // onboarding — same rationale as the magic-link accept route: don't force the
+  // org member through the wizard that hides the org roadmap. Idempotent.
+  await prisma.user.updateMany({
+    where: { id: userId!, onboardingCompleted: false },
+    data: { onboardingCompleted: true },
+  });
+
   const brandName = campaign.brand?.brandName ?? "brand";
   const serialized = {
     ...result.campaign,

@@ -17,7 +17,10 @@ const useSession = vi.hoisted(() => vi.fn());
 vi.mock("next-auth/react", () => ({ useSession: () => useSession() }));
 
 const refresh = vi.hoisted(() => vi.fn());
-vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh, push: vi.fn() }) }));
+const replace = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh, replace, push: vi.fn() }),
+}));
 
 const toastSuccess = vi.hoisted(() => vi.fn());
 const toastError = vi.hoisted(() => vi.fn());
@@ -31,6 +34,7 @@ import {
   PENDING_INVITE_CODE_KEY,
   stashPendingInviteToken,
   stashPendingInviteCode,
+  isResolvingPendingInvite,
 } from "@/lib/invites/pending-invite-storage";
 
 const fetchMock = vi.fn();
@@ -72,6 +76,12 @@ describe("PendingInviteResolver", () => {
     expect(window.localStorage.getItem(PENDING_INVITE_TOKEN_KEY)).toBeNull();
     await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith("Joined NutriCo!"));
     expect(refresh).toHaveBeenCalled();
+    // Lands them on the dashboard (both roadmaps co-render there), winning the
+    // race against AppLayout's onboarding-wizard redirect.
+    expect(replace).toHaveBeenCalledWith("/dashboard");
+    // The resolving flag is released once the join settles (AppLayout can
+    // resume its normal onboarding check).
+    await waitFor(() => expect(isResolvingPendingInvite()).toBe(false));
   });
 
   it("joins with a stashed invite code via /api/campaigns/connect", async () => {

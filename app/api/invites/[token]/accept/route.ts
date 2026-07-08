@@ -173,6 +173,19 @@ export async function POST(
     update: {},
   });
 
+  // Joining an org via invite COMPLETES the creator's Ripple onboarding. The
+  // org invite IS their onboarding path — the brand campaign is pre-configured
+  // and the dashboard "Getting started" card still guides account-connect — so
+  // we don't force them through the full-screen first-campaign wizard, which
+  // would otherwise HIDE the org's own roadmap until they finish it. Skipping it
+  // lets the Ripple "Getting started" roadmap and the org roadmap co-render on
+  // the dashboard (owner: both should appear together). Idempotent: the
+  // `onboardingCompleted: false` predicate no-ops for an already-onboarded user.
+  await prisma.user.updateMany({
+    where: { id: creatorId, onboardingCompleted: false },
+    data: { onboardingCompleted: true },
+  });
+
   // Atomic claim: only flip PENDING → ACCEPTED. Concurrent accept attempts
   // (rare double-click + retry race) all see PENDING in their findUnique
   // above, so without this guard each would re-mark + re-notify. updateMany
