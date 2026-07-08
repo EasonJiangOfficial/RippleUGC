@@ -1194,10 +1194,16 @@ export default function CampaignsPage() {
                       });
                       const data = await res.json();
                       if (!res.ok) throw new Error(data.error || "Failed to join");
-                      setJoinMessage(data.message);
-                      // Refresh campaigns list
+                      // Refresh the campaigns list, then CLOSE the modal (bug
+                      // fix: it used to set the success text and leave the modal
+                      // open). Confirmation shows as a toast instead — matching
+                      // handleJoinOpenCampaign.
                       const refreshed = await fetch("/api/campaigns").then((r) => r.json());
                       if (Array.isArray(refreshed)) setCampaigns(refreshed);
+                      toast.success(data.message || "Joined!");
+                      setShowJoinBrand(false);
+                      setInviteCode("");
+                      setJoinMessage("");
                     } catch (err: any) {
                       setJoinMessage(err.message || "Failed to join campaign");
                     } finally {
