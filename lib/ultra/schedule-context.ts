@@ -95,46 +95,57 @@ function hhmmToMin(value: string): number {
 }
 
 /**
- * Build the VaShiftProfile from a VaProfile row. Falls back to a sane default
- * shift (09:00–17:00, no breaks) when the row is missing or its `workingHours`
- * JSON is absent/malformed — a misconfigured profile never crashes dispatch,
- * it just uses the default window (which the capacity guard / grid still honor).
- * The warmup pre/post windows come from the JSON overrides when present,
- * otherwise the §2.2 constants (PRE 10, POST 5).
+ * Build the VaShiftProfile from a PRESENT VaProfile row (the caller — see
+ * loadUltraScheduleContext — requires the row and throws when it is missing, so
+ * a VA with no profile is never silently scheduled on default hours).
+ *
+ * `workingHours: null` is the ONLY allowed fallback: a configured VA that
+ * intentionally uses the global/default 09:00–17:00 shift (warmup PRE 10 /
+ * POST 5). A PRESENT-but-MALFORMED `workingHours` JSON (bad shape, start >= end,
+ * or an out-of-range HH:MM like "25:00") is a real misconfiguration and THROWS
+ * rather than falling back — dispatch catches it → admin alert + the post stays
+ * PENDING_APPROVAL for config repair.
  */
-export function buildShiftProfile(
-  row: { timezone: string; workingHours: unknown } | null,
-): VaShiftProfile {
-  const timezone = row?.timezone ?? DEFAULT_TIMEZONE;
-  const parsed =
-    row?.workingHours != null
-      ? workingHoursSchema.safeParse(row.workingHours)
-      : null;
+export function buildShiftProfile(row: {
+  timezone: string;
+  workingHours: unknown;
+}): VaShiftProfile {
+  const timezone = row.timezone ?? DEFAULT_TIMEZONE;
 
-  if (parsed?.success) {
-    const wh = parsed.data;
+  // Only null → default hours. Do NOT default on a malformed value.
+  if (row.workingHours == null) {
     return {
       timezone,
-      shiftStartMin: hhmmToMin(wh.start),
-      shiftEndMin: hhmmToMin(wh.end),
-      breaks: wh.breaks.map((b) => ({
-        startMin: hhmmToMin(b.start),
-        endMin: hhmmToMin(b.end),
-      })),
+      shiftStartMin: DEFAULT_SHIFT_START_MIN,
+      shiftEndMin: DEFAULT_SHIFT_END_MIN,
+      breaks: [],
       vaMinGapMin: VA_MIN_GAP,
-      warmupPreMin: wh.prePostScrollMin ?? WARMUP_PRE,
-      warmupPostMin: wh.postPostScrollMin ?? WARMUP_POST,
+      warmupPreMin: WARMUP_PRE,
+      warmupPostMin: WARMUP_POST,
     };
   }
 
+  const parsed = workingHoursSchema.safeParse(row.workingHours);
+  if (!parsed.success) {
+    throw new Error(
+      `malformed VaProfile.workingHours: ${parsed.error.issues
+        .map((i) => i.message)
+        .join("; ")}`,
+    );
+  }
+
+  const wh = parsed.data;
   return {
     timezone,
-    shiftStartMin: DEFAULT_SHIFT_START_MIN,
-    shiftEndMin: DEFAULT_SHIFT_END_MIN,
-    breaks: [],
+    shiftStartMin: hhmmToMin(wh.start),
+    shiftEndMin: hhmmToMin(wh.end),
+    breaks: wh.breaks.map((b) => ({
+      startMin: hhmmToMin(b.start),
+      endMin: hhmmToMin(b.end),
+    })),
     vaMinGapMin: VA_MIN_GAP,
-    warmupPreMin: WARMUP_PRE,
-    warmupPostMin: WARMUP_POST,
+    warmupPreMin: wh.prePostScrollMin ?? WARMUP_PRE,
+    warmupPostMin: wh.postPostScrollMin ?? WARMUP_POST,
   };
 }
 
@@ -152,9 +163,10 @@ function computeDayStartUtc(now: Date, timezone: string): Date {
 /**
  * Load the scheduling context for a brand-approved post.
  *
- * @throws Error when the post is missing, has no campaign, or the creator has
- *         no VA assigned — all real misconfigurations the caller surfaces as an
- *         admin alert (never a silent bad schedule).
+ * @throws Error when the post is missing, has no campaign, the creator has no VA
+ *         assigned, the assigned VA has no VaProfile row, or that profile's
+ *         workingHours JSON is malformed — all real misconfigurations the caller
+ *         surfaces as an admin alert (never a silent bad schedule).
  */
 export async function loadUltraScheduleContext(
   postId: string,
@@ -191,10 +203,18 @@ export async function loadUltraScheduleContext(
   });
   const managedCreatorIds = managed.map((m) => m.creatorUserId);
 
+  // REQUIRE the VaProfile row — a missing row is a real misconfiguration, not a
+  // cue to schedule on silent default hours. Dispatch catches this throw → admin
+  // alert + the post stays PENDING_APPROVAL for config repair.
   const vaProfileRow = await prisma.vaProfile.findUnique({
     where: { vaUserId },
     select: { timezone: true, workingHours: true },
   });
+  if (vaProfileRow == null) {
+    throw new Error(
+      `loadUltraScheduleContext: VA ${vaUserId} has no VaProfile row — cannot schedule (config repair needed)`,
+    );
+  }
   const profile = buildShiftProfile(vaProfileRow);
 
   // Active brand campaigns across the VA's roster → CampaignSlot[].

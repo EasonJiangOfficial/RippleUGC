@@ -27,6 +27,7 @@ const h = vi.hoisted(() => ({
   scheduledPostUpdateMany: vi.fn(),
   postTargetUpdateMany: vi.fn(),
   vaWarmupTaskUpsert: vi.fn(),
+  vaWarmupTaskDeleteMany: vi.fn(),
   // Queue
   postQueueAdd: vi.fn(),
   enqueuePostReminder: vi.fn(),
@@ -44,8 +45,8 @@ const h = vi.hoisted(() => ({
   onBrandApprovalImpl: null as null | ((input: unknown) => Date),
 }));
 
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
+vi.mock("@/lib/prisma", () => {
+  const prismaObj = {
     scheduledPost: {
       findUnique: (...a: unknown[]) => h.scheduledPostFindUnique(...a),
       updateMany: (...a: unknown[]) => h.scheduledPostUpdateMany(...a),
@@ -55,9 +56,16 @@ vi.mock("@/lib/prisma", () => ({
     },
     vaWarmupTask: {
       upsert: (...a: unknown[]) => h.vaWarmupTaskUpsert(...a),
+      deleteMany: (...a: unknown[]) => h.vaWarmupTaskDeleteMany(...a),
     },
-  },
-}));
+    // Interactive transaction: run the callback with the SAME mock as `tx` so
+    // claim/promote/mint route through the spies above. The claim's sentinel
+    // throw (count 0) rejects the callback → propagates out (real rollback would
+    // discard the no-op claim; the stateful updateMany mock already models that).
+    $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(prismaObj),
+  };
+  return { prisma: prismaObj };
+});
 
 vi.mock("@/lib/queue", () => ({
   postQueue: { add: (...a: unknown[]) => h.postQueueAdd(...a) },
@@ -238,6 +246,7 @@ beforeEach(() => {
   h.postQueueAdd.mockResolvedValue({ id: "job" });
   h.postTargetUpdateMany.mockResolvedValue({ count: 1 });
   h.vaWarmupTaskUpsert.mockResolvedValue({});
+  h.vaWarmupTaskDeleteMany.mockResolvedValue({ count: 2 });
   h.enqueuePostReminder.mockResolvedValue(undefined);
   h.cancelPostReminderJob.mockResolvedValue(undefined);
   h.cancelVaWarmupReminderJobs.mockResolvedValue(undefined);

@@ -171,6 +171,13 @@ vi.mock("@/lib/prisma", () => {
         store.warmupTasks.push(row);
         return { ...row };
       }),
+      deleteMany: vi.fn(async ({ where }: any) => {
+        const before = store.warmupTasks.length;
+        for (let i = store.warmupTasks.length - 1; i >= 0; i--) {
+          if (matchWhere(store.warmupTasks[i], where)) store.warmupTasks.splice(i, 1);
+        }
+        return { count: before - store.warmupTasks.length };
+      }),
     },
     vaAssignment: {
       findUnique: vi.fn(async ({ where }: any) =>
@@ -213,6 +220,28 @@ vi.mock("@/lib/prisma", () => {
     video: { findUnique: vi.fn(async () => null), delete: vi.fn(async () => ({})) },
     creatorApprovalChannel: { findUnique: vi.fn(async () => null) },
     campaignMessaging: { findMany: vi.fn(async () => []), findUnique: vi.fn(async () => null) },
+    // Faithful interactive transaction: snapshot the in-memory store, run the
+    // callback with the same client as `tx`, and RESTORE the store on throw so a
+    // claim/promote/mint failure (or the claim-loss sentinel) truly rolls back —
+    // exactly the all-or-nothing property FIX 1 guarantees.
+    $transaction: vi.fn(async (fn: (tx: any) => Promise<unknown>) => {
+      const snapshot = {
+        posts: new Map([...store.posts.entries()].map(([k, v]) => [k, { ...v }])),
+        targets: store.targets.map((t) => ({ ...t })),
+        warmupTasks: store.warmupTasks.map((t) => ({ ...t })),
+      };
+      try {
+        return await fn(prisma);
+      } catch (e) {
+        store.posts.clear();
+        for (const [k, v] of snapshot.posts) store.posts.set(k, v);
+        store.targets.length = 0;
+        store.targets.push(...snapshot.targets);
+        store.warmupTasks.length = 0;
+        store.warmupTasks.push(...snapshot.warmupTasks);
+        throw e;
+      }
+    }),
   };
   return { prisma };
 });
@@ -508,7 +537,8 @@ describe("dispatchUltraPost — enqueue failure rollback", () => {
     expect(row.status).toBe("PENDING_APPROVAL");
     expect(row.publishJobId).toBeNull();
     expect(row.vaDecidedAt).toBeNull();
-    // Rolled back BEFORE side effects: no warmup tasks minted.
+    // Tasks were minted in the tx, then DELETED by the enqueue-failure
+    // compensation — the committed unit is fully unwound.
     expect(store.warmupTasks).toHaveLength(0);
     errSpy.mockRestore();
   });

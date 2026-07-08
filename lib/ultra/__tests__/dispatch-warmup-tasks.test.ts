@@ -37,7 +37,8 @@ const mocks = vi.hoisted(() => ({
     vaProfile: { findUnique: vi.fn() },
     campaign: { findMany: vi.fn() },
     postTarget: { updateMany: vi.fn() },
-    vaWarmupTask: { upsert: vi.fn() },
+    vaWarmupTask: { upsert: vi.fn(), deleteMany: vi.fn() },
+    $transaction: vi.fn(),
   },
   postQueue: { add: vi.fn() },
   enqueuePostReminder: vi.fn(),
@@ -75,6 +76,13 @@ import { dispatchUltraPost } from "@/lib/ultra/dispatch";
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.prisma.vaWarmupTask.upsert.mockResolvedValue({});
+  mocks.prisma.vaWarmupTask.deleteMany.mockResolvedValue({ count: 2 });
+  // Interactive transaction: run the callback with the real mock as `tx` so
+  // claim → promote → mint route through the spies (and a claim-loss sentinel
+  // throw propagates out, exactly as a real aborted tx would).
+  mocks.prisma.$transaction.mockImplementation(
+    async (fn: (tx: unknown) => Promise<unknown>) => fn(mocks.prisma),
+  );
   mocks.prisma.scheduledPost.updateMany.mockResolvedValue({ count: 1 });
   mocks.prisma.postTarget.updateMany.mockResolvedValue({ count: 1 });
   mocks.postQueue.add.mockResolvedValue({});

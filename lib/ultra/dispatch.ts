@@ -5,16 +5,21 @@
  * `dispatchUltraPost` is the ONE place that:
  *   1. re-validates it's an Ultra brand post with a video,
  *   2. computes the grid posting time (Inc-1 pure scheduler),
- *   3. atomically claims PENDING_APPROVAL → SCHEDULED (idempotency gate +
- *      publishJobId CAS) and stamps the grid `scheduledAt` + `vaDecidedAt`,
- *   4. enqueues the publish job via `@/lib/queue` (NEVER worker/index.ts),
- *   5. mints the two VaWarmupTask rows (PRE/POST) idempotently, and
- *   6. (re)fires the creator + VA reminders, with an immediate "warm up now"
- *      fallback when the pre-window has already opened.
+ *   3. in ONE interactive transaction — atomically claims PENDING_APPROVAL →
+ *      SCHEDULED (idempotency gate + publishJobId CAS, stamps `scheduledAt` +
+ *      `vaDecidedAt`), promotes the PostTargets, and mints the two VaWarmupTask
+ *      rows (PRE/POST). All three commit together or none do,
+ *   4. enqueues the publish job via `@/lib/queue` (NEVER worker/index.ts) AFTER
+ *      the tx commits — COMPENSATING the whole unit back to PENDING_APPROVAL if
+ *      the enqueue fails, and
+ *   5. (re)fires the creator + VA reminders best-effort, with an immediate
+ *      "warm up now" fallback when the pre-window has already opened.
  *
- * Idempotent by construction: the atomic updateMany makes a replay/double-click
- * a no-op (claim.count === 0), the versioned publishJobId dedups the BullMQ job,
- * and the @@unique([scheduledPostId, kind]) upsert prevents double-minting.
+ * Idempotent by construction: the atomic claim makes a replay/double-click a
+ * no-op (claim.count === 0 → the tx aborts), the versioned publishJobId dedups
+ * the BullMQ job, and the @@unique([scheduledPostId, kind]) upsert prevents
+ * double-minting. Atomic by construction: a failure anywhere in the claim →
+ * promote → mint unit rolls the whole thing back, so a retry is always safe.
  *
  * SCOPE: the approval→dispatch path only. The worker drive-flow
  * (loadVaDriveScheduleContext / getNextScheduleTimeForVA) is untouched (Inc 5).
@@ -43,7 +48,21 @@ import {
   mintWarmupTasks,
   refireReminders,
   alertAdminDispatchFailed,
+  compensateDispatch,
 } from "@/lib/ultra/dispatch-effects";
+
+/**
+ * Sentinel thrown INSIDE the dispatch transaction when the atomic
+ * PENDING_APPROVAL → SCHEDULED claim matches 0 rows (a replay or a concurrent
+ * dispatch already claimed the post). It aborts the tx so NOTHING commits, then
+ * maps to the "already-dispatched" result — a lost race is not an error.
+ */
+class LostDispatchRaceError extends Error {
+  constructor() {
+    super("ultra dispatch: lost the PENDING_APPROVAL claim race");
+    this.name = "LostDispatchRaceError";
+  }
+}
 
 /** Why a dispatch attempt resolved the way it did (diagnostic; callers gate on `ok`). */
 export type DispatchUltraReason =
@@ -155,31 +174,59 @@ export async function dispatchUltraPost(args: {
     return { ok: false, error: message };
   }
 
-  // ── Atomic claim (idempotency gate + publishJobId CAS + single-time-authority). ──
+  // ── Atomic unit: claim + promote targets + mint tasks in ONE transaction. ──
+  // Either ALL of {status SCHEDULED, targets promoted, PRE/POST tasks minted}
+  // commit, or NONE do (the post stays PENDING_APPROVAL → fully retryable). A
+  // mid-write failure can therefore never leave a SCHEDULED row with un-promoted
+  // targets (which the worker refuses to publish) or missing warmup tasks. The
+  // publish job is enqueued AFTER the tx commits (see below).
   const jobId = `post-${postId}-${Date.now()}`;
-  const claim = await prisma.scheduledPost.updateMany({
-    where: { id: postId, status: "PENDING_APPROVAL" },
-    data: {
-      status: "SCHEDULED",
-      scheduledAt: slot,
-      publishJobId: jobId,
-      rejectionReason: null,
-      vaDecidedAt: now,
-    },
-  });
-  if (claim.count === 0) {
-    const fresh = await prisma.scheduledPost.findUnique({
-      where: { id: postId },
-      select: { status: true },
+  try {
+    await prisma.$transaction(async (tx) => {
+      // (a) Conditional claim (idempotency gate + publishJobId CAS + time authority).
+      const claim = await tx.scheduledPost.updateMany({
+        where: { id: postId, status: "PENDING_APPROVAL" },
+        data: {
+          status: "SCHEDULED",
+          scheduledAt: slot,
+          publishJobId: jobId,
+          rejectionReason: null,
+          vaDecidedAt: now,
+        },
+      });
+      // Lost the race (replay / concurrent dispatch already claimed). Abort the
+      // tx with a sentinel so NOTHING commits; the loser is not an error.
+      if (claim.count === 0) throw new LostDispatchRaceError();
+
+      // (b) Promote the post's targets so the worker will publish them.
+      await tx.postTarget.updateMany({
+        where: { scheduledPostId: postId, status: "PENDING_APPROVAL" },
+        data: { status: "SCHEDULED" },
+      });
+
+      // (c) Mint the two PRE/POST warmup tasks in the SAME unit.
+      await mintWarmupTasks(postId, ctx.vaUserId, slot, ctx.profile, tx);
     });
-    return {
-      ok: false,
-      reason: "already-dispatched",
-      error: `Post is already ${fresh?.status ?? "not pending approval"}`,
-    };
+  } catch (err) {
+    if (err instanceof LostDispatchRaceError) {
+      const fresh = await prisma.scheduledPost.findUnique({
+        where: { id: postId },
+        select: { status: true },
+      });
+      return {
+        ok: false,
+        reason: "already-dispatched",
+        error: `Post is already ${fresh?.status ?? "not pending approval"}`,
+      };
+    }
+    // A genuine DB failure inside the tx → nothing committed, post still
+    // PENDING_APPROVAL (retryable). Surface + alert; never a half-scheduled row.
+    const message = err instanceof Error ? err.message : "dispatch transaction failed";
+    await alertAdminDispatchFailed(postId, message);
+    return { ok: false, error: message };
   }
 
-  // ── Winner only: enqueue the publish job (roll back on enqueue failure). ──
+  // ── Committed. Enqueue the publish job; COMPENSATE the whole unit on failure. ──
   const delay = Math.max(0, slot.getTime() - now.getTime());
   try {
     await postQueue.add(
@@ -188,12 +235,11 @@ export async function dispatchUltraPost(args: {
       { delay, jobId },
     );
   } catch (err) {
-    await prisma.scheduledPost.updateMany({
-      where: { id: postId, status: "SCHEDULED", publishJobId: jobId },
-      data: { status: "PENDING_APPROVAL", publishJobId: null, vaDecidedAt: null },
-    });
+    await compensateDispatch(postId, jobId);
+    const message = err instanceof Error ? err.message : "publish enqueue failed";
+    await alertAdminDispatchFailed(postId, `publish enqueue failed: ${message}`);
     console.error(
-      `[ultra/dispatch] enqueue failed for ${postId}; reset to PENDING_APPROVAL (retryable):`,
+      `[ultra/dispatch] enqueue failed for ${postId}; compensated back to PENDING_APPROVAL (retryable):`,
       err,
     );
     return {
@@ -203,20 +249,24 @@ export async function dispatchUltraPost(args: {
     };
   }
 
-  await prisma.postTarget.updateMany({
-    where: { scheduledPostId: postId, status: "PENDING_APPROVAL" },
-    data: { status: "SCHEDULED" },
-  });
   publishPostEvent(postId, { status: "SCHEDULED" });
 
-  // ── Best-effort side effects: warmup tasks + reminders. The publish is
-  // already committed above, so a failure here must NEVER unwind the schedule. ──
+  // ── Best-effort reminders AFTER the commit + enqueue. The minted tasks are the
+  // source of truth, so a reminder failure must NEVER unwind the committed
+  // dispatch (creator enqueuePostReminder + VA reminders are re-derivable). ──
   try {
-    await mintWarmupTasks(postId, ctx.vaUserId, slot, ctx.profile);
-    await refireReminders(postId, ctx.creatorUserId, ctx.vaUserId, slot, now, ctx.profile.warmupPreMin);
+    await refireReminders(
+      postId,
+      ctx.creatorUserId,
+      ctx.vaUserId,
+      slot,
+      now,
+      ctx.profile.warmupPreMin,
+      ctx.profile.warmupPostMin,
+    );
   } catch (err) {
     console.error(
-      `[ultra/dispatch] post-schedule side effects failed for ${postId} (post still scheduled):`,
+      `[ultra/dispatch] reminders failed for ${postId} (post still scheduled):`,
       err,
     );
   }
