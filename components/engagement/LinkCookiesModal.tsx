@@ -116,7 +116,7 @@ export function LinkCookiesModal({
         </p>
 
         {/* Warning */}
-        <div className="flex items-start gap-2 p-3 rounded-lg border border-amber-500/30 bg-amber-500/10 text-xs text-amber-400">
+        <div className="flex items-start gap-2 p-3 rounded-lg border border-amber-500/30 bg-amber-500/10 text-xs text-amber-700 dark:text-amber-300">
           <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
           <span>
             This bot scrolls your general feed. It cannot detect your niche or target audience. It is designed to add natural activity around your scheduled posts, not to replace niche-specific engagement.
@@ -126,7 +126,7 @@ export function LinkCookiesModal({
         {/* Step 1: Console script */}
         <div className="space-y-3">
           <div className="flex gap-3">
-            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-500/20 text-xs font-bold text-blue-400">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-500/15 text-xs font-bold text-blue-700 dark:text-blue-300">
               1
             </span>
             <div className="text-sm text-themed w-full">
@@ -152,7 +152,7 @@ export function LinkCookiesModal({
           </div>
 
           <textarea
-            className="w-full h-28 rounded-lg border border-themed bg-black/20 p-3 text-xs font-mono text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-blue-500/50 resize-none"
+            className="w-full h-28 rounded-lg border border-themed bg-[var(--surface-secondary)] p-3 text-xs font-mono text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-blue-500/50 resize-none"
             placeholder='[{"name":"csrftoken","value":"...","domain":".instagram.com","path":"/"},...]'
             value={cookieJson}
             onChange={(e) => {
@@ -163,11 +163,11 @@ export function LinkCookiesModal({
 
           {/* Step 2: Session ID from Application tab */}
           <div className="flex gap-3">
-            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-500/20 text-xs font-bold text-blue-400">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-500/15 text-xs font-bold text-blue-700 dark:text-blue-300">
               2
             </span>
             <div className="text-sm text-themed w-full">
-              <p className="font-medium">Copy your <code className="px-1 py-0.5 rounded bg-white/10 text-xs">sessionid</code> separately</p>
+              <p className="font-medium">Copy your <code className="px-1 py-0.5 rounded bg-black/10 dark:bg-white/10 text-xs">sessionid</code> separately</p>
               <ol className="mt-2 text-xs text-themed-dim space-y-1 list-decimal ml-4">
                 <li>In DevTools, click the <strong className="text-themed-muted">Application</strong> tab</li>
                 <li>In the left sidebar, expand <strong className="text-themed-muted">Cookies</strong> → click <strong className="text-themed-muted">https://{isInstagram ? "www.instagram.com" : "www.tiktok.com"}</strong></li>
@@ -179,7 +179,7 @@ export function LinkCookiesModal({
 
           <input
             type="text"
-            className="w-full h-10 rounded-lg border border-themed bg-black/20 px-3 text-xs font-mono text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-blue-500/50"
+            className="w-full h-10 rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-xs font-mono text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-blue-500/50"
             placeholder="Paste sessionid value here"
             value={sessionId}
             onChange={(e) => {
@@ -194,13 +194,13 @@ export function LinkCookiesModal({
           <CheckCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
           <span>
             Required: {requiredCookies.map((c) => (
-              <code key={c} className="mx-0.5 px-1 py-0.5 rounded bg-white/10 text-themed-muted">{c}</code>
+              <code key={c} className="mx-0.5 px-1 py-0.5 rounded bg-black/10 dark:bg-white/10 text-themed-muted">{c}</code>
             ))}
           </span>
         </div>
 
         {error && (
-          <div className="flex items-start gap-2 p-3 rounded-lg border border-red-500/30 bg-red-500/10 text-sm text-red-400">
+          <div className="flex items-start gap-2 p-3 rounded-lg border border-red-500/30 bg-red-500/10 text-sm text-red-700 dark:text-red-300">
             <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
             <span>{error}</span>
           </div>

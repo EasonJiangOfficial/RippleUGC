@@ -57,7 +57,7 @@ export function ConnectWarmupWarningModal({
       <div className="space-y-5">
         {/* Headline / lede */}
         <div className="flex items-start gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3">
-          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-400" />
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
           <p className="text-sm text-themed">
             Only connect a{" "}
             <span className="font-bold text-amber-800 dark:text-amber-300">warmed-up</span>{" "}
@@ -70,7 +70,7 @@ export function ConnectWarmupWarningModal({
         {/* What "warmed up" means */}
         <ul className="space-y-3 text-sm text-themed-muted">
           <li className="flex items-start gap-3">
-            <Flame className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+            <Flame className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
             <span>
               Already has a few{" "}
               <span className="font-medium text-themed">thousand views</span>, so
@@ -78,7 +78,7 @@ export function ConnectWarmupWarningModal({
             </span>
           </li>
           <li className="flex items-start gap-3">
-            <Film className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+            <Film className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
             <span>
               Already has{" "}
               <span className="font-medium text-themed">multiple videos</span>{" "}
@@ -86,7 +86,7 @@ export function ConnectWarmupWarningModal({
             </span>
           </li>
           <li className="flex items-start gap-3">
-            <Ban className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
+            <Ban className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
             <span>
               Un-warmed accounts that suddenly start posting on a schedule are
               the #1 cause of{" "}

@@ -2029,7 +2029,7 @@ function DeleteConfirmDialog({
       onClick={onCancel}
     >
       <div
-        className="max-w-sm w-full rounded-2xl bg-white dark:bg-neutral-900 border border-themed shadow-2xl p-5"
+        className="max-w-sm w-full rounded-2xl bg-[var(--surface)] border border-themed shadow-2xl p-5"
         onClick={(e) => e.stopPropagation()}
       >
         <h2 className="text-base font-semibold text-themed">

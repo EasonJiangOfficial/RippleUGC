@@ -99,6 +99,10 @@ box-shadow: inset 0 1px 1px var(--glass-highlight);
 border-radius: 1rem;
 ```
 
+`--glass-bg` is **near-opaque in BOTH themes** (0.92 alpha white / 0.92 alpha
+zinc). Never lower the alpha: modals sit over a `bg-black/60` backdrop, and a
+translucent panel blurs the darkened page into a washed-out grey card.
+
 ### .surface-secondary (nested elements)
 ```css
 background: var(--surface-secondary);
@@ -110,6 +114,46 @@ border-radius: 0.75rem;
 <GlassCard>                    // surface-card (default)
 <GlassCard variant="glass">   // glass-panel (for modals)
 ```
+
+## Modals & Dialogs
+
+**Prefer `components/ui/Modal`** (glass-panel, Escape-to-close, scroll-lock,
+spring entry). Confirm-style dialogs built on it: `RemoveCreatorDialog`,
+`ConnectWarmupWarningModal`.
+
+Hand-rolled modals must follow this recipe so both themes render correctly:
+
+| Part | Classes |
+|---|---|
+| Overlay | `fixed inset-0 z-50 bg-black/60 backdrop-blur-sm` |
+| Panel | `.glass-panel` / `<GlassCard variant="glass">`, or solid `bg-[var(--surface)] border border-themed rounded-2xl shadow-2xl` |
+| Title | `text-lg/xl font-semibold text-themed` |
+| Body | `text-sm text-themed-muted` (fine print `text-xs text-themed-dim`) |
+| Actions | `Button` variants — Cancel `ghost`/`secondary`, destructive `danger`, confirm `primary` |
+
+**Never** style modal surfaces or text with dark-only alpha colors
+(`bg-white/5`, `bg-black/20` content surfaces, `text-{color}-300/400` without a
+`dark:` pair) — they wash out or vanish in light theme.
+
+### Semantic callout boxes (warning / danger / info / success)
+
+Tinted boxes inside modals and panels must pair a light-legible text shade with
+a dark variant. Canonical recipe (swap `amber` for `red`/`blue`/`emerald`):
+
+```tsx
+<div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30">
+  <p className="text-xs font-medium text-amber-700 dark:text-amber-300">Title</p>
+  <p className="text-xs text-amber-700/80 dark:text-amber-300/80">Body copy</p>
+  {/* icon: text-amber-600 dark:text-amber-400 */}
+</div>
+```
+
+| Tone | bg / border | Text | Icon |
+|---|---|---|---|
+| Warning | `bg-amber-500/10 border-amber-500/30` | `text-amber-700 dark:text-amber-300` | `text-amber-600 dark:text-amber-400` |
+| Danger | `bg-red-500/10 border-red-500/30` | `text-red-700 dark:text-red-300` | `text-red-600 dark:text-red-400` |
+| Info | `bg-blue-500/10 border-blue-500/30` | `text-blue-700 dark:text-blue-300` | `text-blue-600 dark:text-blue-400` |
+| Success | `bg-emerald-500/10 border-emerald-500/30` | `text-emerald-700 dark:text-emerald-300` | `text-emerald-600 dark:text-emerald-400` |
 
 ## Border Radius
 | Context | Value |

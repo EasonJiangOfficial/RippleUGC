@@ -746,7 +746,7 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                     </button>
                   ) : (
                     <div className="flex items-center justify-center w-10 h-10 rounded-xl bg-blue-500/20">
-                      <Upload className="w-5 h-5 text-blue-400" />
+                      <Upload className="w-5 h-5 text-blue-600 dark:text-blue-400" />
                     </div>
                   )}
                   <div>
@@ -812,7 +812,7 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                   <div className="space-y-3">
                     <label className="text-sm font-medium text-themed">Google Drive Folder Link</label>
                     <p className="flex items-start gap-1.5 text-xs text-themed-dim leading-relaxed">
-                      <Info className="w-3.5 h-3.5 mt-0.5 flex-shrink-0 text-blue-400" />
+                      <Info className="w-3.5 h-3.5 mt-0.5 flex-shrink-0 text-blue-600 dark:text-blue-400" />
                       <span>
                         Tip: name each Drive file after its caption. You can set
                         each video&apos;s caption below, and in Drive Auto-Post
@@ -841,7 +841,7 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                       <motion.p
                         initial={{ opacity: 0, y: -5 }}
                         animate={{ opacity: 1, y: 0 }}
-                        className="text-sm text-red-400 flex items-center gap-1.5"
+                        className="text-sm text-red-600 dark:text-red-400 flex items-center gap-1.5"
                       >
                         <AlertCircle size={14} />
                         {scanError}
@@ -963,7 +963,7 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                           className="space-y-3 p-4 rounded-xl border border-red-500/20 bg-red-500/5"
                         >
                           <div className="flex items-center gap-2 text-sm font-medium text-themed">
-                            <Youtube size={16} className="text-red-400" />
+                            <Youtube size={16} className="text-red-600 dark:text-red-400" />
                             YouTube Settings
                             <span className="text-xs text-themed-muted font-normal">(required for each YouTube account)</span>
                           </div>
@@ -976,7 +976,7 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                                 <p className="text-xs text-themed-muted font-medium">@{account.username}</p>
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                                   <div className="space-y-1">
-                                    <label className="text-xs text-themed-muted">Title <span className="text-red-400">*</span></label>
+                                    <label className="text-xs text-themed-muted">Title <span className="text-red-600 dark:text-red-400">*</span></label>
                                     <input
                                       type="text"
                                       value={s.title}
@@ -1003,7 +1003,7 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                                   </div>
                                 </div>
                                 <div className="space-y-1">
-                                  <label className="text-xs text-themed-muted">Made for Kids <span className="text-red-400">*</span></label>
+                                  <label className="text-xs text-themed-muted">Made for Kids <span className="text-red-600 dark:text-red-400">*</span></label>
                                   <div className="flex gap-3">
                                     <button
                                       onClick={() => update({ madeForKids: false })}
@@ -1029,7 +1029,7 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                                     </button>
                                   </div>
                                   {s.madeForKids === null && (
-                                    <p className="text-xs text-red-400">Required by COPPA. Select one.</p>
+                                    <p className="text-xs text-red-600 dark:text-red-400">Required by COPPA. Select one.</p>
                                   )}
                                 </div>
                               </div>
@@ -1066,7 +1066,7 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                               <div key={account.id} className="space-y-3 pt-3 border-t border-black/10 dark:border-white/10 first:border-t-0 first:pt-0">
                                 <p className="text-xs text-themed-muted font-medium">@{account.username}</p>
                                 <div className="space-y-1">
-                                  <label className="text-xs text-themed-muted">Who can view <span className="text-red-400">*</span></label>
+                                  <label className="text-xs text-themed-muted">Who can view <span className="text-red-600 dark:text-red-400">*</span></label>
                                   <div className="relative">
                                     <select
                                       value={s.privacyLevel}
@@ -1084,7 +1084,7 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                                     <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-themed-muted pointer-events-none" />
                                   </div>
                                   {!s.privacyLevel && (
-                                    <p className="text-xs text-red-400">Required by TikTok. Select one.</p>
+                                    <p className="text-xs text-red-600 dark:text-red-400">Required by TikTok. Select one.</p>
                                   )}
                                   {brandedBlocksPrivate && (
                                     <p className="text-xs text-themed-muted">Branded content visibility can&apos;t be set to private.</p>
@@ -1242,7 +1242,7 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                           <button
                             onClick={toggleAllFiles}
                             disabled={uploading}
-                            className="text-xs text-blue-400 hover:text-blue-300 transition-colors"
+                            className="text-xs text-blue-600 hover:text-blue-500 dark:text-blue-400 dark:hover:text-blue-300 transition-colors"
                           >
                             {selectedFileIds.size === files.length ? "Deselect all" : "Select all"}
                           </button>
@@ -1272,13 +1272,13 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                                       <div className="w-2.5 h-2.5 rounded-full bg-gray-300 dark:bg-gray-600" />
                                     )}
                                     {fileStatus.status === "uploading" && (
-                                      <Loader2 size={18} className="text-blue-400 animate-spin" />
+                                      <Loader2 size={18} className="text-blue-600 dark:text-blue-400 animate-spin" />
                                     )}
                                     {fileStatus.status === "success" && (
                                       <CheckCircle size={18} className="text-emerald-400" />
                                     )}
                                     {fileStatus.status === "error" && (
-                                      <AlertCircle size={18} className="text-red-400" />
+                                      <AlertCircle size={18} className="text-red-600 dark:text-red-400" />
                                     )}
                                   </div>
                                 ) : (
@@ -1288,7 +1288,7 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                                     className="shrink-0 text-themed-muted hover:text-themed transition-colors"
                                   >
                                     {isSelected ? (
-                                      <CheckSquare size={18} className="text-blue-400" />
+                                      <CheckSquare size={18} className="text-blue-600 dark:text-blue-400" />
                                     ) : (
                                       <Square size={18} />
                                     )}
@@ -1307,7 +1307,7 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                                       </span>
                                     )}
                                     {fileStatus?.status === "error" && fileStatus.error && (
-                                      <span className="ml-2 text-red-400">
+                                      <span className="ml-2 text-red-600 dark:text-red-400">
                                         &middot; {fileStatus.error}
                                       </span>
                                     )}

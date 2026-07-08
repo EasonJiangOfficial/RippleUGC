@@ -16,7 +16,10 @@
     --surface-solid: #ffffff;
 
     /* glass tokens — reserved for sidebar, modals, overlays */
-    --glass-bg: rgba(255, 255, 255, 0.75);
+    /* Near-opaque (matches dark's 0.92) so modals over a bg-black/60 backdrop
+       read as solid white — at 0.75 the darkened page bled through the blur
+       and every .glass-panel modal rendered as a washed-out grey card. */
+    --glass-bg: rgba(255, 255, 255, 0.92);
     --glass-border: rgba(0, 0, 0, 0.07);
     --glass-highlight: rgba(255, 255, 255, 0.5);
     --glass-hover: rgba(0, 0, 0, 0.04);

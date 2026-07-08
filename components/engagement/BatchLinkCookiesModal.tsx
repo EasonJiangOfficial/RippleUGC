@@ -186,7 +186,7 @@ export function BatchLinkCookiesModal({
       <Modal isOpen onClose={onClose} title="Link Browser Sessions">
         <div className="space-y-4">
           <div className="flex items-start gap-3 p-4 rounded-lg border border-amber-500/30 bg-amber-500/10">
-            <AlertTriangle className="w-5 h-5 text-amber-400 mt-0.5 shrink-0" />
+            <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 mt-0.5 shrink-0" />
             <div>
               <p className="text-sm font-medium text-themed mb-1">
                 Cookie Bridge Extension Required
@@ -217,7 +217,7 @@ export function BatchLinkCookiesModal({
               <div>
                 <p>Install in Chrome:</p>
                 <ol className="mt-1 text-xs text-themed-dim space-y-0.5 list-decimal ml-4">
-                  <li>Go to <code className="px-1 py-0.5 rounded bg-white/10">chrome://extensions</code></li>
+                  <li>Go to <code className="px-1 py-0.5 rounded bg-black/10 dark:bg-white/10">chrome://extensions</code></li>
                   <li>Enable <strong className="text-themed-muted">Developer mode</strong> (top right)</li>
                   <li>Click <strong className="text-themed-muted">Load unpacked</strong> and select the unzipped folder</li>
                 </ol>
@@ -343,7 +343,7 @@ export function BatchLinkCookiesModal({
         )}
 
         {error && (
-          <div className="flex items-start gap-2 p-3 rounded-lg border border-red-500/30 bg-red-500/10 text-sm text-red-400">
+          <div className="flex items-start gap-2 p-3 rounded-lg border border-red-500/30 bg-red-500/10 text-sm text-red-700 dark:text-red-300">
             <XCircle className="w-4 h-4 mt-0.5 shrink-0" />
             <span>{error}</span>
           </div>
