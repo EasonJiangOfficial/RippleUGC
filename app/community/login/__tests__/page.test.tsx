@@ -61,7 +61,7 @@ describe("CommunityLoginPage 2FA flow", () => {
     render(<CommunityLoginPage />);
     const user = await fillCredentials();
 
-    await user.click(screen.getByRole("button", { name: /sign in/i }));
+    await user.click(screen.getByRole("button", { name: "Sign In" }));
 
     // start was called; signIn was NOT (we're at the code step now).
     await waitFor(() => expect(mockStart).toHaveBeenCalledWith("leader@example.com", "pw123456"));
@@ -76,7 +76,7 @@ describe("CommunityLoginPage 2FA flow", () => {
     mockVerify.mockResolvedValue({ kind: "ok" });
     render(<CommunityLoginPage />);
     const user = await fillCredentials();
-    await user.click(screen.getByRole("button", { name: /sign in/i }));
+    await user.click(screen.getByRole("button", { name: "Sign In" }));
 
     const codeInput = await screen.findByLabelText("6-digit code");
     await user.type(codeInput, "123456");
@@ -103,7 +103,7 @@ describe("CommunityLoginPage 2FA flow", () => {
     mockStart.mockResolvedValue({ kind: "ok" });
     render(<CommunityLoginPage />);
     const user = await fillCredentials();
-    await user.click(screen.getByRole("button", { name: /sign in/i }));
+    await user.click(screen.getByRole("button", { name: "Sign In" }));
 
     await waitFor(() => expect(mockSignIn).toHaveBeenCalledTimes(1));
     expect(mockVerify).not.toHaveBeenCalled();
@@ -115,7 +115,7 @@ describe("CommunityLoginPage 2FA flow", () => {
     mockStart.mockResolvedValue({ kind: "ok" });
     render(<CommunityLoginPage />);
     const user = await fillCredentials();
-    await user.click(screen.getByRole("button", { name: /sign in/i }));
+    await user.click(screen.getByRole("button", { name: "Sign In" }));
 
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/community/dashboard"));
     expect(mockSignOut).not.toHaveBeenCalled();
@@ -125,7 +125,7 @@ describe("CommunityLoginPage 2FA flow", () => {
     mockStart.mockResolvedValue({ kind: "error", message: "Invalid email or password" });
     render(<CommunityLoginPage />);
     const user = await fillCredentials();
-    await user.click(screen.getByRole("button", { name: /sign in/i }));
+    await user.click(screen.getByRole("button", { name: "Sign In" }));
 
     expect(await screen.findByText("Invalid email or password")).toBeInTheDocument();
     expect(mockSignIn).not.toHaveBeenCalled();
