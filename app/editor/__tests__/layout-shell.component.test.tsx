@@ -19,6 +19,7 @@ vi.mock("next/navigation", () => ({
 
 vi.mock("@/lib/editor/session", () => ({
   sessionIsEditor: () => true,
+  sessionIsHeadEditor: () => false,
 }));
 
 vi.mock("@/components/layout/WorkspaceShell", () => ({

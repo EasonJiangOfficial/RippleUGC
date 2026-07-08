@@ -57,6 +57,8 @@ export const ALERT_SOURCES = {
   CRON_PAYDAY_VIEW_REFRESH: "cron/payday-view-refresh",
   CRON_SAPIENT_POLL_SWEEP: "cron/sapient-poll-sweep",
   CRON_STRIPE_CONNECT_PAYOUTS: "cron/stripe-connect-payouts",
+  // ULTRA editor pool stale sweep (Inc 6b) — unclaimed >2h admin alerts.
+  CRON_EDITOR_POOL_STALE_SWEEP: "cron/editor-pool-stale-sweep",
   // API routes — only the ones we actively wrap with withRouteAlerts
   API_STRIPE_WEBHOOK: "api/stripe/webhook",
   API_STRIPE_CHECKOUT: "api/stripe/checkout",
@@ -166,6 +168,9 @@ export const ALERT_CODES = {
   EMAIL_PRIMARY_PROVIDER_DEGRADED: "EMAIL_PRIMARY_PROVIDER_DEGRADED",
   // Capacity early-warning (system-health/capacity feature)
   CAPACITY_NEAR_LIMIT: "CAPACITY_NEAR_LIMIT",
+  // ULTRA editor pool (Inc 6b): a task sat AVAILABLE past the unclaimed SLA
+  // (~2h) — admin visibility that the pool is not being drained.
+  EDITOR_POOL_TASK_UNCLAIMED: "EDITOR_POOL_TASK_UNCLAIMED",
   // API routes
   ROUTE_UNHANDLED_ERROR: "ROUTE_UNHANDLED_ERROR",
   ROUTE_VALIDATION_FAILED: "ROUTE_VALIDATION_FAILED",

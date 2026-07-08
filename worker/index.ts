@@ -171,6 +171,8 @@ import { runWeeklyGoalReminders } from "./weekly-goal-reminders";
 import { runDailyDiscordDigest } from "./daily-discord-digest";
 import { generateDailyWarmupTasks } from "@/lib/va/warmup-queue";
 import { markMissedWarmupTasks } from "@/lib/va/warmup-missed-sweep";
+import { mintPoolTasksForOpenUltraRows } from "@/lib/editor/pool-mint";
+import { sweepStalePoolTasks } from "@/lib/editor/stale-nudge";
 import {
   processVaWarmupReminderJob,
   enqueueVaPostWarmupReminderAfterPublish,
@@ -1917,6 +1919,34 @@ cron.schedule("* * * * *", () => {
   });
 });
 console.log("[va-warmup-missed-sweep] cron registered (every 60s)");
+
+// ─── ULTRA editor POOL: mint sweep + stale nudge (Inc 6b) ────────────────────
+//
+// mint: the RAW-arrival hook — mints an AVAILABLE EditTask per open Ultra script
+// row (idempotent, P2002-safe) and alerts the org's pool editors. The canonical
+// trigger is a metadata-only Drive RAW poll (Inc-8 plumbing); until then it
+// opens tasks for open Ultra rows (the editor pairs clip↔row on their board).
+// stale: claimed >6h → editor reminder; unclaimed >2h → admin alert. Both are
+// GLOBAL system sweeps riding EditTask indexes; run every 5 minutes.
+cron.schedule("*/5 * * * *", () => {
+  void safeWithCronLock("editor-pool-mint", 5 * 60 * 1000, async () => {
+    const summary = await mintPoolTasksForOpenUltraRows();
+    if (summary.minted > 0) {
+      console.log(`[cron] editor-pool-mint: ${summary.minted} task(s) minted`);
+    }
+  });
+});
+cron.schedule("*/5 * * * *", () => {
+  void safeWithCronLock("editor-pool-stale-sweep", 5 * 60 * 1000, async () => {
+    const summary = await sweepStalePoolTasks();
+    if (summary.nudged > 0 || summary.unclaimedStale > 0) {
+      console.log(
+        `[cron] editor-pool-stale-sweep: ${summary.nudged} nudged, ${summary.unclaimedStale} unclaimed>2h`,
+      );
+    }
+  });
+});
+console.log("[editor-pool] mint + stale-sweep crons registered (every 5m)");
 
 // ─── Engagement worker ───────────────────────────────────────────────────────
 

@@ -3,7 +3,7 @@
 import { useEffect, useMemo } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
-import { LayoutDashboard, LayoutGrid, UserCog } from "lucide-react";
+import { LayoutDashboard, LayoutGrid, ListChecks, UserCog } from "lucide-react";
 import { Spinner } from "@/components/ui/Spinner";
 import { useAdminImpersonationStatus } from "@/lib/admin/use-admin-impersonation";
 import {
@@ -20,6 +20,7 @@ const EDITOR_HOME = "/editor/dashboard";
 
 const EDITOR_NAV = [
   { name: "Dashboard", href: EDITOR_HOME, icon: LayoutDashboard },
+  { name: "Queue", href: "/editor/queue", icon: ListChecks },
   { name: "Overall", href: "/editor/overall", icon: LayoutGrid },
 ] as const;
 
