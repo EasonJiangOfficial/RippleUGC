@@ -170,6 +170,7 @@ import { runCreatorTodoReminders } from "./creator-todo-reminders";
 import { runWeeklyGoalReminders } from "./weekly-goal-reminders";
 import { runDailyDiscordDigest } from "./daily-discord-digest";
 import { generateDailyWarmupTasks } from "@/lib/va/warmup-queue";
+import { markMissedWarmupTasks } from "@/lib/va/warmup-missed-sweep";
 import {
   processVaWarmupReminderJob,
   enqueueVaPostWarmupReminderAfterPublish,
@@ -1896,6 +1897,26 @@ if (!PUBLISH_WORKER_DISABLED) {
   });
   console.log("[cap-retry] TikTok cap auto-retry cron registered (every 5m)");
 }
+
+// ─── VA warmup MISSED sweep cron ─────────────────────────────────────────────
+//
+// Per-post VaWarmupTask rows are minted PENDING by dispatchUltraPost. When a
+// PRE/POST warmup window closes with the task still PENDING and UNCLAIMED, this
+// sweep flips it MISSED (ultra-workflow-v2.md §3) so a silent missed warmup
+// becomes a surfaced datapoint on the runsheet + VA accountability. ONE atomic
+// updateMany (lib/va/warmup-missed-sweep.ts) — no read-then-write; a claimed
+// task is left PENDING. Every 60s so a closed window is caught promptly.
+cron.schedule("* * * * *", () => {
+  void safeWithCronLock("va-warmup-missed-sweep", 5 * 60 * 1000, async () => {
+    const summary = await markMissedWarmupTasks();
+    if (summary.missed > 0) {
+      console.log(
+        `[cron] va-warmup-missed-sweep: ${summary.missed} marked MISSED`,
+      );
+    }
+  });
+});
+console.log("[va-warmup-missed-sweep] cron registered (every 60s)");
 
 // ─── Engagement worker ───────────────────────────────────────────────────────
 

@@ -245,7 +245,9 @@ function renderVaWarmupReminderEmail(
       : `Post-publish warmup for ${creator}`;
 
   const messageKey = `ultra-va-warmup-${kind}:${postId}`;
-  const url = `${appUrl()}/va/dashboard`;
+  // Deep-link to the runsheet task row (id="task-{postId}"), not the times-less
+  // dashboard (ultra-workflow-v2.md §3).
+  const url = `${appUrl()}/va/today#task-${postId}`;
 
   return {
     subject,
@@ -255,7 +257,7 @@ function renderVaWarmupReminderEmail(
        ${emailHeading(kind === "pre" ? "Pre-post warmup" : "Post-publish warmup")}
        <p style="color:#374151;margin:0 0 16px;line-height:1.55;font-size:15px;">Hi ${escapeHtml(firstName(ctx.vaName))}, warm up <strong>${creator}</strong>'s accounts ${when} for <strong>${campaign}</strong>.</p>
        ${accountLines}
-       ${emailButton(url, "Open VA dashboard")}`,
+       ${emailButton(url, "Open runsheet")}`,
       560,
     ),
   };
@@ -301,7 +303,7 @@ export async function processVaWarmupReminderJob(
     type: "VA_WARMUP_REMINDER",
     title,
     body,
-    linkUrl: "/va/dashboard",
+    linkUrl: `/va/today#task-${postId}`,
     dedupeKey,
     skipEmail: true,
   });

@@ -99,7 +99,7 @@ export async function refireReminders(
       type: "VA_WARMUP_REMINDER",
       title: "Warm up now — post publishing shortly",
       body: "A brand-approved video is about to publish. Open the creator's Instagram/TikTok accounts and scroll now.",
-      linkUrl: "/va/dashboard",
+      linkUrl: `/va/today#task-${postId}`,
       // Same key the delayed pre reminder uses → at most one pre notification.
       dedupeKey: `ultra-va-warmup-pre:${postId}`,
       skipEmail: false,

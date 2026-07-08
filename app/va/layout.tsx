@@ -12,14 +12,15 @@ import {
 } from "@/components/layout/WorkspaceShell";
 import { sessionIsVa, type VaSessionUser } from "@/lib/va/session";
 
-const VA_HOME = "/va/dashboard";
+// The runsheet is the VA home (plan §3: VA = 2 screens — /va/approvals + /va/today).
+const VA_HOME = "/va/today";
 
 const VA_NAV = [
   // Front-loaded at shift start (plan §3): brand approvals are the VA's first
   // pass of the day, before the posting runsheet.
   { name: "Approvals", href: "/va/approvals", icon: CheckCircle },
-  { name: "Dashboard", href: VA_HOME, icon: LayoutDashboard },
-  { name: "Warmup", href: "/va/warmup", icon: Flame },
+  { name: "Today", href: VA_HOME, icon: Flame },
+  { name: "Dashboard", href: "/va/dashboard", icon: LayoutDashboard },
   { name: "Overall", href: "/va/overall", icon: LayoutGrid },
 ] as const;
 
