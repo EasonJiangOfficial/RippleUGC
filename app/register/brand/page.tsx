@@ -2,19 +2,18 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { AuthShell } from "@/components/auth/AuthShell";
+import { AuthShell, AuthCard } from "@/components/auth/AuthShell";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import {
-  Mail,
-  User,
-  AlertCircle,
-  Building2,
-  MessageSquare,
-  CheckCircle2,
-} from "lucide-react";
+import { AlertCircle, Building2, CheckCircle2 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
+/**
+ * Talk to Sales (brand account request) — same AuthCard aesthetic as the
+ * login/register forms: heading + icon above a white card, labeled fields,
+ * footer strip. Submission behavior (POST /api/contact, sent/error states)
+ * is unchanged.
+ */
 export default function BrandRegisterPage() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -59,30 +58,38 @@ export default function BrandRegisterPage() {
             exit={{ opacity: 0, scale: 0.95 }}
             transition={{ duration: 0.25 }}
           >
-            <div className="text-center mb-4">
-              <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 mb-3">
+            <div className="mb-5 text-center">
+              <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-500/20 bg-emerald-500/10">
                 <CheckCircle2 size={20} className="text-emerald-400" />
               </div>
-              <h1 className="text-xl font-bold text-themed tracking-tight">
-                Message Sent!
+              <h1 className="text-2xl font-bold tracking-tight text-themed">
+                Message sent
               </h1>
-              <p className="text-themed-muted mt-1 text-sm">
-                Thanks for reaching out! We&apos;ll get back to you shortly to set up your brand account.
+              <p className="mt-1.5 text-sm text-themed-muted">
+                Thanks for reaching out! We&apos;ll get back to you shortly to set
+                up your brand account.
               </p>
             </div>
 
-            <div className="space-y-3">
+            <AuthCard
+              footer={
+                <>
+                  Already have an account?{" "}
+                  <Link
+                    href="/login/brand"
+                    className="font-medium text-blue-500 transition-colors hover:text-blue-400"
+                  >
+                    Sign in
+                  </Link>
+                </>
+              }
+            >
               <Link href="/">
-                <Button variant="primary" className="w-full h-10 text-sm">
+                <Button variant="primary" className="h-11 w-full text-sm">
                   Back to Home
                 </Button>
               </Link>
-              <div className="text-center text-sm text-themed-muted">
-                <Link href="/login/brand" className="text-blue-400 hover:text-blue-300 font-medium transition-colors">
-                  Already have an account? Sign in
-                </Link>
-              </div>
-            </div>
+            </AuthCard>
           </motion.div>
         ) : (
           <motion.div
@@ -92,94 +99,105 @@ export default function BrandRegisterPage() {
             exit={{ opacity: 0, x: -20 }}
             transition={{ duration: 0.25 }}
           >
-            <div className="text-center mb-4">
-              <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-blue-500/10 border border-blue-500/20 mb-3">
+            <div className="mb-5 text-center">
+              <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-blue-500/20 bg-blue-500/10">
                 <Building2 size={20} className="text-blue-400" />
               </div>
-              <h1 className="text-xl font-bold text-themed tracking-tight">
+              <h1 className="text-2xl font-bold tracking-tight text-themed">
                 Talk to Sales
               </h1>
-              <p className="text-themed-muted mt-1 text-sm">
-                Brand accounts are set up by our team. Tell us about your needs and we&apos;ll get you started.
+              <p className="mt-1.5 text-sm text-themed-muted">
+                Brand accounts are set up by our team. Tell us about your needs
+                and we&apos;ll get you started.
               </p>
             </div>
 
-            <form onSubmit={handleSubmit} className="space-y-3">
-              {error && (
-                <motion.div
-                  initial={{ opacity: 0, y: -10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="p-2.5 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-2 text-red-400 text-sm"
-                >
-                  <AlertCircle size={16} />
-                  <p>{error}</p>
-                </motion.div>
-              )}
+            <AuthCard
+              footer={
+                <>
+                  Already have an account?{" "}
+                  <Link
+                    href="/login/brand"
+                    className="font-medium text-blue-500 transition-colors hover:text-blue-400"
+                  >
+                    Sign in
+                  </Link>
+                </>
+              }
+            >
+              <form onSubmit={handleSubmit} className="space-y-4">
+                {error && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    className="flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-2.5 text-sm text-red-400"
+                  >
+                    <AlertCircle size={16} />
+                    <p>{error}</p>
+                  </motion.div>
+                )}
 
-              <div className="space-y-2.5">
                 <Input
-                  className="h-10 pl-10"
+                  label="Your name"
+                  className="h-11"
                   type="text"
-                  placeholder="Your Name"
-                  icon={User}
+                  placeholder="Jane Doe"
+                  autoComplete="name"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   required
                 />
                 <Input
-                  className="h-10 pl-10"
+                  label="Work email"
+                  className="h-11"
                   type="email"
-                  placeholder="Work Email"
-                  icon={Mail}
+                  placeholder="you@company.com"
+                  autoComplete="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   required
                 />
                 <Input
-                  className="h-10 pl-10"
+                  label="Company name"
+                  className="h-11"
                   type="text"
-                  placeholder="Company Name"
-                  icon={Building2}
+                  placeholder="Acme Inc."
+                  autoComplete="organization"
                   value={company}
                   onChange={(e) => setCompany(e.target.value)}
                 />
-                <div>
-                  <div className="relative">
-                    <MessageSquare className="absolute left-3 top-3 h-4 w-4 text-themed-dim" />
-                    <textarea
-                      placeholder="Tell us about your needs..."
-                      value={message}
-                      onChange={(e) => setMessage(e.target.value)}
-                      required
-                      rows={3}
-                      className="w-full pl-10 pr-4 py-2.5 rounded-lg bg-black/5 dark:bg-white/5 border border-themed text-themed placeholder:text-themed-dim focus:outline-none focus:border-white/30 focus:ring-1 focus:ring-white/30 text-sm resize-none"
-                    />
-                  </div>
+
+                <div className="w-full">
+                  <label
+                    htmlFor="brand-message"
+                    className="mb-1.5 block text-left text-sm font-medium text-themed"
+                  >
+                    Message
+                  </label>
+                  <textarea
+                    id="brand-message"
+                    placeholder="Tell us about your needs..."
+                    value={message}
+                    onChange={(e) => setMessage(e.target.value)}
+                    required
+                    rows={3}
+                    className="glass-input w-full resize-none px-4 py-2.5 text-sm"
+                  />
                 </div>
-              </div>
 
-              <Button
-                type="submit"
-                variant="primary"
-                className="w-full h-10 text-sm"
-                isLoading={status === "sending"}
-              >
-                Send Message
-              </Button>
-            </form>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  className="h-11 w-full text-sm"
+                  isLoading={status === "sending"}
+                >
+                  Send Message
+                </Button>
+              </form>
+            </AuthCard>
 
-            <div className="mt-4 text-center text-sm text-themed-muted">
-              Already have an account?{" "}
-              <Link
-                href="/login/brand"
-                className="text-blue-400 hover:text-blue-300 font-medium transition-colors"
-              >
-                Sign in
-              </Link>
-            </div>
-
-            <div className="mt-2 text-center text-xs text-themed-dim">
-              <Link href="/register" className="hover:text-themed-muted transition-colors">
+            <div className="mt-4 text-center text-xs text-themed-dim">
+              <Link href="/register" className="transition-colors hover:text-themed-muted">
                 Looking to sign up as a Creator?
               </Link>
             </div>
