@@ -17,7 +17,11 @@
 import { Prisma, ReferenceVideoType, type ScheduledPost } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
-import { clampScript } from "@/lib/posts/constants";
+import {
+  clampScript,
+  clampDescription,
+  stripHashtags,
+} from "@/lib/posts/constants";
 
 // ─── Errors ──────────────────────────────────────────────────────────────────
 
@@ -150,6 +154,10 @@ export async function linkReferenceVideo(
   // `script` below when that script is still empty (never clobbers one the user
   // already wrote). Both source models carry `transcript` from enrichment.
   let transcript: string | null = null;
+  // The reference video's caption — auto-filled into the post's `description`
+  // (the posted caption) below, with hashtags stripped, when that description is
+  // still empty. Both source models carry `caption`.
+  let caption: string | null = null;
   if (type === ReferenceVideoType.TREND_VIDEO) {
     const trend = await prisma.trendVideo.findUnique({
       where: { id: refId },
@@ -172,6 +180,7 @@ export async function linkReferenceVideo(
     }
     snapshot = snapshotFromTrendVideo(refId, trend);
     transcript = trend.transcript;
+    caption = trend.caption;
   } else {
     const pcv = await prisma.publicCreatorVideo.findUnique({
       where: { id: refId },
@@ -198,6 +207,7 @@ export async function linkReferenceVideo(
       createdAt: pcv.createdAt,
     });
     transcript = pcv.transcript;
+    caption = pcv.caption;
   }
 
   // Atomic ownership-checked update — no TOCTOU window. If the post is
@@ -229,6 +239,22 @@ export async function linkReferenceVideo(
       where: { id: postId, userId, OR: [{ script: null }, { script: "" }] },
       data: { script: clampScript(transcript) },
     });
+  }
+
+  // Auto-fill the posted CAPTION (`description`) from the reference video's own
+  // caption, HASHTAGS STRIPPED (owner ask 2026-07-07) — but ONLY when the post's
+  // description is still empty, so attaching a reference never clobbers a caption
+  // the user already wrote (`description = ""` predicate, scoped + atomic). A
+  // caption that is null/blank or hashtag-only strips to "" and is a no-op.
+  // clampDescription keeps it inside the `description.max(2200)` route contract.
+  if (caption && caption.trim().length > 0) {
+    const cleaned = stripHashtags(caption);
+    if (cleaned.length > 0) {
+      await prisma.scheduledPost.updateMany({
+        where: { id: postId, userId, description: "" },
+        data: { description: clampDescription(cleaned) },
+      });
+    }
   }
 
   // Read back the row for the response. The route layer only needs the

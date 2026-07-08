@@ -26,6 +26,13 @@ export interface ReferenceVideoChange {
    * Absent/null on detaches and on attaches that didn't fill anything.
    */
   readonly script?: string | null;
+  /**
+   * The post's caption (`description`) AFTER an attach — the server auto-fills
+   * it from the reference's caption (hashtags stripped) when the description
+   * was empty. Mirrored onto the row like `script` so the planner's caption
+   * reflects the fill immediately. Absent/null on detaches and no-fill attaches.
+   */
+  readonly description?: string | null;
 }
 
 /** Minimal shape of a post the reducer needs to touch. */
@@ -35,6 +42,7 @@ export interface ReferenceVideoPostLike {
   readonly referenceVideoId?: string | null;
   readonly referenceVideoSnapshot?: unknown;
   readonly script?: string | null;
+  readonly description?: string | null;
 }
 
 /**
@@ -63,6 +71,8 @@ export function applyReferenceVideoChange<P extends ReferenceVideoPostLike>(
       // clobber a local script with null/"" (detaches and no-fill attaches
       // leave the script untouched).
       ...(change.script ? { script: change.script } : {}),
+      // Same for the caption auto-fill (reference caption, hashtags stripped).
+      ...(change.description ? { description: change.description } : {}),
     };
   });
   return hit ? next : posts;
