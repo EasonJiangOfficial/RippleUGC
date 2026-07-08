@@ -29,6 +29,13 @@ import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
 import { postQueue, type PublishJobData } from "@/lib/queue";
 import { publishPostEvent } from "@/lib/redis-pubsub";
+import {
+  effectivePlan,
+  EFFECTIVE_PLAN_SELECT,
+  type EffectivePlanUser,
+} from "@/lib/plan";
+import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
+import { dispatchUltraPost } from "@/lib/ultra/dispatch";
 import { createSignedDownloadUrl } from "@/lib/storage";
 import { sendApprovalDecisionEmail } from "@/lib/email/approval-decision";
 import * as discord from "./discord";
@@ -399,7 +406,22 @@ export async function handleApprovalDecision(
 
   const post = await prisma.scheduledPost.findUnique({
     where: { id: postId },
-    select: { id: true, status: true, scheduledAt: true },
+    select: {
+      id: true,
+      status: true,
+      scheduledAt: true,
+      // Ultra brand-dispatch detection (see the APPROVED branch): the creator's
+      // effective plan + the campaign's brand/orgType decide whether the approval
+      // routes through the dispatch choke point. TRAP C1: userId must be selected
+      // so dispatch can resolve the VA/campaign roster.
+      userId: true,
+      campaignId: true,
+      videoId: true,
+      user: { select: EFFECTIVE_PLAN_SELECT },
+      campaign: {
+        select: { brandId: true, brand: { select: { orgType: true } } },
+      },
+    },
   });
 
   if (!post) return { success: false, error: "Post not found" };
@@ -429,7 +451,48 @@ export async function handleApprovalDecision(
     }
   }
 
-  if (decision === "APPROVED") {
+  // ULTRA brand-sponsored approvals route through the single dispatch choke
+  // point (lib/ultra/dispatch): it owns the atomic PENDING_APPROVAL → SCHEDULED
+  // claim, assigns the grid posting time, enqueues the publish job, mints the
+  // VA warmup tasks (PRE/POST), and fires the creator + VA reminders. On success
+  // we SKIP the legacy claim/enqueue block and fall through to the shared
+  // winner-only tail below (ApprovalRecord stamp + decision email + platform
+  // message edits). Every FREE/PRO/MAX (and non-brand) approval keeps the legacy
+  // behavior verbatim — the branch is strictly Ultra-scoped (§6 / TRAP B12).
+  // `post.user` is a required relation (always present for a real row), but a
+  // caller/test with a narrower mock may omit it — fall back to the legacy path
+  // rather than throw. Cast acknowledges that runtime reality.
+  const planUser = post.user as EffectivePlanUser | null | undefined;
+  const isUltraBrandApprove =
+    decision === "APPROVED" &&
+    planUser != null &&
+    effectivePlan(planUser) === "ULTRA" &&
+    isBrandSponsoredCampaign(post.campaign);
+
+  if (isUltraBrandApprove) {
+    // Belt-and-suspenders: dispatchUltraPost is contractually non-throwing (it
+    // resolves every failure to a result), but never let an unexpected escape
+    // crash the approval handler — degrade to a retryable failure instead.
+    try {
+      const dispatched = await dispatchUltraPost({ postId, now: new Date() });
+      if (!dispatched.ok) {
+        // Dispatch owns the claim, so a loser/replay maps to a 409-style failure
+        // here — never a double-dispatch. Post stays PENDING_APPROVAL (retryable).
+        return {
+          success: false,
+          error: dispatched.error ?? "Failed to schedule the post for publishing.",
+        };
+      }
+      // Winner: dispatch already claimed the row + scheduled + enqueued + minted
+      // tasks + fired reminders. Fall through to the shared winner-only tail.
+    } catch (err) {
+      console.error(
+        `[messaging] ultra dispatch threw unexpectedly for post ${postId} (decision not applied):`,
+        err,
+      );
+      return { success: false, error: "dispatch failed" };
+    }
+  } else if (decision === "APPROVED") {
     const timeUntilScheduled = post.scheduledAt.getTime() - Date.now();
     const jobId = `post-${postId}-${Date.now()}`;
     const scheduledTimePassed = timeUntilScheduled <= 0;

@@ -94,12 +94,20 @@ async function loadPostPostScrollMin(): Promise<number> {
 /**
  * Schedule pre + post VA reminders for an ULTRA creator's post.
  * No-ops when the creator is not ULTRA or has no VA assigned.
+ *
+ * `opts.preLeadMin` — the pre-warmup lead (minutes before the slot) the caller
+ * already resolved. When provided it is used VERBATIM so the reminder fires at
+ * exactly the PRE warmup task's windowStart (slot − warmupPreMin); when omitted
+ * the legacy SiteSettings.prePostScrollMin lookup is used so other callers are
+ * unaffected. `opts.postLeadMin` is reserved for symmetry — the POST reminder is
+ * enqueued after publish (enqueueVaPostWarmupReminderAfterPublish), not here.
  */
 export async function scheduleVaWarmupRemindersForUltraPost(
   postId: string,
   scheduledAt: Date,
   creatorUserId: string,
   now: number = Date.now(),
+  opts?: { preLeadMin?: number; postLeadMin?: number },
 ): Promise<void> {
   const user = await prisma.user.findUnique({
     where: { id: creatorUserId },
@@ -113,7 +121,7 @@ export async function scheduleVaWarmupRemindersForUltraPost(
   });
   if (!assignment) return;
 
-  const preMin = await loadPrePostScrollMin();
+  const preMin = opts?.preLeadMin ?? (await loadPrePostScrollMin());
 
   const preRunAt = new Date(scheduledAt.getTime() - preMin * 60_000);
   if (preRunAt.getTime() > now) {

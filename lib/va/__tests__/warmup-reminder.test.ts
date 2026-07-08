@@ -163,6 +163,45 @@ describe("scheduleVaWarmupRemindersForUltraPost", () => {
       },
     );
   });
+
+  it("FIX 3 — an explicit preLeadMin fires the pre reminder at slot − preLeadMin (NOT the SiteSettings default), without reloading SiteSettings", async () => {
+    userFindUnique.mockResolvedValue({
+      plan: "ULTRA",
+      trialEndsAt: null,
+      stripeSubscriptionId: null,
+      trialDecisionMade: true,
+    });
+    vaAssignmentFindUnique.mockResolvedValue({ vaUserId: "va-1" });
+    // SiteSettings.prePostScrollMin is 5 here — the DIFFERENT (wrong) lead the
+    // helper would use if it ignored the caller's resolved profile lead.
+    siteSettingsFindUnique.mockResolvedValue({
+      prePostScrollMin: 5,
+      postPostScrollMin: 5,
+    });
+    const now = Date.parse("2026-07-06T12:00:00.000Z");
+    const scheduledAt = new Date("2026-07-06T15:00:00.000Z");
+
+    await scheduleVaWarmupRemindersForUltraPost(
+      "post-1",
+      scheduledAt,
+      "creator-1",
+      now,
+      { preLeadMin: 10, postLeadMin: 5 },
+    );
+
+    // Fires at slot − 10min (the PRE task's windowStart) — NOT slot − 5min.
+    expect(vaWarmupReminderQueueAdd).toHaveBeenCalledTimes(1);
+    expect(vaWarmupReminderQueueAdd).toHaveBeenCalledWith(
+      "va-warmup-reminder",
+      { scheduledPostId: "post-1", kind: "pre" },
+      {
+        delay: scheduledAt.getTime() - now - 10 * 60_000,
+        jobId: "ultra-va-warmup-pre:post-1",
+      },
+    );
+    // The explicit lead is used verbatim — SiteSettings is never consulted.
+    expect(siteSettingsFindUnique).not.toHaveBeenCalled();
+  });
 });
 
 describe("cancelVaWarmupReminderJobs", () => {
