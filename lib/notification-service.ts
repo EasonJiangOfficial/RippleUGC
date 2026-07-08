@@ -546,6 +546,21 @@ export async function notifyEditorsRevisionRequested(params: {
   creatorUserId: string;
   postId: string;
   videoLabel: string;
+  /**
+   * Optional revision note (e.g. the VA's "Needs changes" feedback). When
+   * present it is appended to the notification body so the editor knows what to
+   * fix; when absent the body stays generic. Callers that don't collect a note
+   * (e.g. the creator-side revision) simply omit it — no behaviour change.
+   */
+  note?: string;
+  /**
+   * The post's NEW editRevisionCount for this cycle. Folded into the dedupeKey so
+   * a SECOND revision request on the same post reaches the editor instead of being
+   * suppressed as a duplicate (the key would otherwise collide across cycles and
+   * the new note would be silently dropped). Callers that omit it keep the legacy
+   * per-post key (unchanged behaviour).
+   */
+  revisionCount?: number;
 }): Promise<void> {
   const assignments = await prisma.editorAssignment.findMany({
     where: { creatorUserId: params.creatorUserId },
@@ -560,7 +575,10 @@ export async function notifyEditorsRevisionRequested(params: {
   const creatorName = creator?.name?.trim() || "A creator";
   const label = normalizeVideoLabel(params.videoLabel);
   const title = "Revision requested";
-  const body = `${creatorName} sent "${label}" back for revision.`;
+  const note = params.note?.trim();
+  const body = note
+    ? `${creatorName} sent "${label}" back for revision. Revision note: ${note}`
+    : `${creatorName} sent "${label}" back for revision.`;
   const linkUrl = "/editor";
   const type = "EDITOR_REVISION_REQUESTED";
 
@@ -571,7 +589,10 @@ export async function notifyEditorsRevisionRequested(params: {
       title,
       body,
       linkUrl,
-      dedupeKey: `editor-revision:${params.postId}:${editorUserId}`,
+      dedupeKey:
+        params.revisionCount != null
+          ? `editor-revision:${params.postId}:${editorUserId}:${params.revisionCount}`
+          : `editor-revision:${params.postId}:${editorUserId}`,
     });
   }
 }

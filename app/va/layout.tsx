@@ -3,7 +3,7 @@
 import { useEffect, useMemo } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
-import { Flame, LayoutDashboard, LayoutGrid } from "lucide-react";
+import { Flame, LayoutDashboard, LayoutGrid, CheckCircle } from "lucide-react";
 import { Spinner } from "@/components/ui/Spinner";
 import { useAdminImpersonationStatus } from "@/lib/admin/use-admin-impersonation";
 import {
@@ -15,6 +15,9 @@ import { sessionIsVa, type VaSessionUser } from "@/lib/va/session";
 const VA_HOME = "/va/dashboard";
 
 const VA_NAV = [
+  // Front-loaded at shift start (plan §3): brand approvals are the VA's first
+  // pass of the day, before the posting runsheet.
+  { name: "Approvals", href: "/va/approvals", icon: CheckCircle },
   { name: "Dashboard", href: VA_HOME, icon: LayoutDashboard },
   { name: "Warmup", href: "/va/warmup", icon: Flame },
   { name: "Overall", href: "/va/overall", icon: LayoutGrid },

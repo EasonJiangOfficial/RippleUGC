@@ -397,6 +397,11 @@ model Campaign {
   // ─── Admin campaign-management (campaign overhaul Phase 0) ────────────────
   // Campaign display logo (Supabase storage URL) — set from the admin editor.
   logo             String?
+  // Free-form "who to send the cut to" note for the Ultra VA brand-approval
+  // queue (Ultra Inc 4, plan §3): e.g. "DM #nutrico-content on Discord /
+  // @brandmgr". Read-only on VaBrandApprovalCard; populated from the admin
+  // campaign editor (Inc 5). Money-free, additive, nullable. NEVER exposes pay.
+  brandContactNote String? @db.Text
   // Whether creators can BROWSE + JOIN this campaign without an invite code.
   // Meaningful only on a master campaign (userId == brandId): OPEN join =
   // isJoinable true; CODE join = the existing inviteCode path.
