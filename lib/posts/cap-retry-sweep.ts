@@ -1,16 +1,22 @@
 /**
- * Cap-recovery sweep: replay TikTok targets whose auto-retry is due.
+ * Auto-retry sweep: replay FAILED targets whose scheduled auto-retry is due.
  *
- * Pairs with lib/posts/cap-retry.ts (the scheduling policy). A target failed
- * with TikTok's 24h active-creator cap gets an `autoRetryAt` ~24h out; this
- * sweep — run on a worker cron — finds the ones now due and replays each through
- * the SAME {@link retryPublishTarget} engine the manual "Post again" button
- * uses. That engine does its own atomic FAILED→PUBLISHING claim, so a replay can
- * never double-post a target that already went live.
+ * Serves BOTH auto-retry schedulers that write `PostTarget.autoRetryAt`:
+ *   - lib/posts/cap-retry.ts — TikTok's 24h active-creator cap (~24h out)
+ *   - lib/posts/transient-retry.ts — transient provider errors (5xx/network,
+ *     e.g. a PFM gateway 502 on the publish create) with escalating
+ *     ~10m/20m/40m spacing
  *
- * Re-deferral on a still-capped target is owned by `retryPublishTarget`'s cap
- * branch (it calls `scheduleCapRetryIfEligible`), so this sweep does NOT
- * reschedule itself — it only claims due targets and tallies outcomes.
+ * The sweep — run on a worker cron — finds targets now due and replays each
+ * through the SAME {@link retryPublishTarget} engine the manual "Post again"
+ * button uses. That engine does its own atomic FAILED→PUBLISHING claim, so a
+ * replay can never double-post a target that already went live.
+ *
+ * Re-deferral is owned by `retryPublishTarget`'s failure branches (its cap
+ * branch calls `scheduleCapRetryIfEligible`; its transient branch calls
+ * `scheduleTransientRetryIfEligible` — which also fires the give-up
+ * notification when the budget is spent), so this sweep does NOT reschedule
+ * itself — it only claims due targets and tallies outcomes.
  *
  * DOUBLE-FIRE SAFETY: each target is claimed by atomically clearing its
  * `autoRetryAt` (due → null) before the replay. Two concurrent cron replicas
@@ -36,7 +42,12 @@ export interface CapRetrySweepResult {
   stillCapped: number;
   /** Replays still capped but out of auto-retry budget — left FAILED. */
   gaveUp: number;
-  /** Replays that failed for a non-cap reason (disconnected acct, etc.) — left FAILED. */
+  /**
+   * Replays that failed transiently again (provider still down) and were
+   * re-deferred by retryPublishTarget's transient branch for a later tick.
+   */
+  redeferredTransient: number;
+  /** Replays that failed for a non-retryable reason (disconnected acct, 4xx, exhausted budget, etc.) — left FAILED. */
   otherFailure: number;
   /** Target ids successfully republished (for logging). */
   republishedTargetIds: string[];
@@ -62,6 +73,7 @@ export async function recoverCapDeferredTargets(
     republished: 0,
     stillCapped: 0,
     gaveUp: 0,
+    redeferredTransient: 0,
     otherFailure: 0,
     republishedTargetIds: [],
   };
@@ -135,15 +147,28 @@ export async function recoverCapDeferredTargets(
       continue;
     }
 
-    // Non-cap failure (disconnected account, deleted campaign, validation) —
-    // auto-retry can't fix it; leave FAILED for manual action.
-    result.otherFailure += 1;
+    // Non-cap failure. If retryPublishTarget's TRANSIENT branch re-deferred
+    // the target (provider still down → autoRetryAt set again), tally it as a
+    // re-deferral, not a terminal failure. Anything else (disconnected
+    // account, deleted campaign, validation, exhausted budget) is left FAILED
+    // for manual action — the give-up notification is owned by
+    // retryPublishTarget's transient branch, not the sweep.
+    const refreshedTransient = await prisma.postTarget.findUnique({
+      where: { id: target.id },
+      select: { autoRetryAt: true },
+    });
+    if (refreshedTransient?.autoRetryAt) {
+      result.redeferredTransient += 1;
+    } else {
+      result.otherFailure += 1;
+    }
   }
 
   if (result.attempted > 0) {
     console.log(
       `[cap-retry] swept ${result.attempted} due target(s): ` +
         `${result.republished} republished, ${result.stillCapped} still capped (re-deferred), ` +
+        `${result.redeferredTransient} transient re-deferred, ` +
         `${result.gaveUp} gave up, ${result.otherFailure} other failure` +
         (result.republishedTargetIds.length
           ? ` | published: ${result.republishedTargetIds.join(", ")}`

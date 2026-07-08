@@ -19,6 +19,7 @@ import {
   getPostForMePublishStatus,
   PfmPublishPendingError,
   isTikTokRateCapError,
+  findExistingPfmPostByExternalId,
 } from "@/lib/providers/post-for-me";
 import { shouldLeavePublishing } from "@/lib/posts/publish-error";
 import {
@@ -122,6 +123,11 @@ import {
   EARLY_REENQUEUE_BUFFER_MS,
 } from "@/lib/posts/recover-scheduled";
 import { scheduleCapRetryIfEligible } from "@/lib/posts/cap-retry";
+import {
+  isTransientPublishError,
+  scheduleTransientRetryIfEligible,
+  notifyTransientRetryExhausted,
+} from "@/lib/posts/transient-retry";
 import { summarizePublishOutcome } from "@/lib/posts/publish-summary";
 import { creativePhaseForPublishOutcome } from "@/lib/planner/publish-creative-phase";
 import { recoverCapDeferredTargets } from "@/lib/posts/cap-retry-sweep";
@@ -1217,6 +1223,42 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
           : "No response body";
         const httpStatus = isAxiosLike(err) ? err.response?.status ?? "unknown" : "unknown";
 
+        const transient = isTransientPublishError(err);
+
+        // AMBIGUOUS-CREATE GUARD (transient errors only): a 5xx / 429 / network
+        // blip on the non-idempotent PFM create is never re-POSTed inline, but
+        // PFM may STILL have created the post while the HTTP response was lost —
+        // onProviderPostCreated never fired, so savedProviderPostId is unset and
+        // shouldLeavePublishing() above (which keys off it) let us fall through.
+        // Before stranding the target FAILED and scheduling a retry that would
+        // DOUBLE-POST the live video, look the post up by this target's single-
+        // publish external_id (`post-target-<id>`). If PFM holds an orphan,
+        // ADOPT it and leave the target PUBLISHING for recoverStuckPublishing-
+        // Targets() to settle against PFM — mirrors the batch path's post-batch
+        // adoption. Best-effort: a lookup hiccup falls through to FAILED.
+        if (transient && !savedProviderPostId) {
+          const orphan = await findExistingPfmPostByExternalId(
+            `post-target-${target.id}`,
+          ).catch((e) => {
+            console.error(
+              `[publish] orphan-adoption lookup failed for target ${target.id}:`,
+              e instanceof Error ? e.message : e,
+            );
+            return null;
+          });
+          if (orphan) {
+            await prisma.postTarget.update({
+              where: { id: target.id },
+              data: { providerPostId: orphan },
+            });
+            await log(
+              "WARN",
+              `[${i + 1}/${post.targets.length}] ${label}: the provider errored (${message}) but a post exists upstream (external_id post-target-${target.id}) — left PUBLISHING for the reconciliation cron instead of retrying (would double-post) | providerPostId=${orphan}`,
+            );
+            continue;
+          }
+        }
+
         await prisma.postTarget.update({
           where: { id: target.id },
           data: { status: "FAILED" },
@@ -1247,6 +1289,43 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
               "INFO",
               `TikTok hit its daily posting limit for ${label} — this is a TikTok limit on the publishing app, not your post. We'll retry automatically after it resets (~24h). No action needed.`,
             );
+          }
+        } else if (transient) {
+          // TRANSIENT provider failure (5xx / network) with no post upstream
+          // (the shouldLeavePublishing branch and the orphan-adoption guard
+          // above already handled every accepted-upstream case): schedule a
+          // bounded automatic retry via the cap-retry sweep instead of
+          // stranding the target FAILED until a human clicks Retry. Permanent
+          // errors (non-429 4xx, non-axios) never reach this branch.
+          // Best-effort — a scheduling hiccup must not abort the publish loop.
+          const sched = await scheduleTransientRetryIfEligible(target.id).catch(
+            (e) => {
+              console.error(
+                `[publish] failed to schedule transient auto-retry for target ${target.id}:`,
+                e instanceof Error ? e.message : e,
+              );
+              return null;
+            },
+          );
+          if (sched?.scheduled && sched.nextAt) {
+            const mins = Math.max(
+              1,
+              Math.round((sched.nextAt.getTime() - Date.now()) / 60_000),
+            );
+            await log(
+              "INFO",
+              `That looked like a temporary provider outage for ${label} — we'll retry automatically in ~${mins} min. No action needed.`,
+            );
+          } else if (sched?.exhausted) {
+            // Budget spent and the provider is still failing — tell the creator
+            // once via the shared give-up handler and leave it FAILED for a
+            // manual retry.
+            await notifyTransientRetryExhausted({
+              userId: post.userId,
+              postId: scheduledPostId,
+              targetId: target.id,
+              label,
+            });
           }
         }
       }
@@ -1877,13 +1956,16 @@ if (!PUBLISH_WORKER_DISABLED) {
   console.log("[scheduled-recovery] overdue-SCHEDULED recovery cron registered (every 60s)");
 }
 
-// ─── TikTok cap auto-retry cron ──────────────────────────────────────────────
+// ─── Auto-retry sweep cron (TikTok cap + transient provider errors) ─────────
 //
-// Replays TikTok targets whose 24h active-creator cap retry is now due (their
-// `autoRetryAt` has passed). Each replay runs through the same retryPublishTarget
-// engine as the manual "Post again" button, whose atomic FAILED→PUBLISHING claim
-// makes a duplicate post impossible. The cap window is ~24h, so a 5-minute cadence
-// is plenty; runs on the publish replica only (same gate as the recovery crons).
+// Replays FAILED targets whose scheduled auto-retry is now due (their
+// `autoRetryAt` has passed) — both TikTok 24h active-creator cap deferrals
+// (lib/posts/cap-retry.ts, ~24h out) and transient 5xx/network publish
+// failures (lib/posts/transient-retry.ts, ~10m/20m/40m out). Each replay runs
+// through the same retryPublishTarget engine as the manual "Post again"
+// button, whose atomic FAILED→PUBLISHING claim makes a duplicate post
+// impossible. A 5-minute cadence is plenty for both schedules; runs on the
+// publish replica only (same gate as the recovery crons).
 if (!PUBLISH_WORKER_DISABLED) {
   // Boot sweep — replay any targets that came due while this worker was down.
   void recoverCapDeferredTargets().catch((e) =>

@@ -40,6 +40,11 @@ import { verifyTargetCampaignIntact } from "@/lib/publish-guard";
 import { publishPostEvent } from "@/lib/redis-pubsub";
 import { scheduleCapRetryIfEligible } from "@/lib/posts/cap-retry";
 import {
+  isTransientPublishError,
+  scheduleTransientRetryIfEligible,
+  notifyTransientRetryExhausted,
+} from "@/lib/posts/transient-retry";
+import {
   buildFinalCaption,
   buildYouTubePublishDescription,
   buildYouTubePublishTitle,
@@ -565,6 +570,55 @@ export async function retryPublishTarget(params: {
         error: TIKTOK_RATE_CAP_MESSAGE,
         code: "TIKTOK_RATE_CAP",
       };
+    }
+
+    // TRANSIENT provider failure (5xx / network — e.g. PFM's gateway 502)
+    // with nothing confirmed upstream: schedule a bounded automatic retry so
+    // a provider outage recovers without the creator clicking Retry. This
+    // branch covers every retry path — the manual button, the email link,
+    // AND the sweep's own replays (the sweep relies on it to RE-defer while
+    // the provider is still down, exactly like the cap branch above). The
+    // scheduler refuses targets with a providerPostId, so an automatic replay
+    // can never double-post. Permanent errors (non-429 4xx, non-axios) are
+    // never scheduled. Best-effort: a scheduling hiccup must not change the
+    // response.
+    if (isTransientPublishError(err)) {
+      const sched = await scheduleTransientRetryIfEligible(targetId).catch(
+        (e) => {
+          console.error(
+            "[retry-publish] failed to schedule transient auto-retry:",
+            e,
+          );
+          return null;
+        },
+      );
+      if (sched?.scheduled && sched.nextAt) {
+        const mins = Math.max(
+          1,
+          Math.round((sched.nextAt.getTime() - Date.now()) / 60_000),
+        );
+        await prisma.postLog
+          .create({
+            data: {
+              scheduledPostId: postId,
+              level: "INFO",
+              message: `That looked like a temporary provider outage for ${account.platform} @${account.username} — we'll retry automatically in ~${mins} min. No need to keep retrying.`,
+            },
+          })
+          .catch(() => {});
+      } else if (sched?.exhausted) {
+        // Automatic budget spent and the provider is still failing — stop
+        // looping and tell the creator once via the shared give-up handler
+        // (dedupe-keyed per target so this manual path re-hitting the same
+        // spent budget can't spam the inbox). Leave it FAILED for a manual
+        // retry.
+        await notifyTransientRetryExhausted({
+          userId: post.userId,
+          postId,
+          targetId,
+          label: `${account.platform} @${account.username}`,
+        });
+      }
     }
 
     return { ok: false, status: 500, error: message };

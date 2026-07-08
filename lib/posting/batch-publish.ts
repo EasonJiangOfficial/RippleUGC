@@ -14,6 +14,11 @@ import type {
   DemuxedBatchResult,
 } from "@/lib/providers/pfm-batch";
 import { scheduleCapRetryIfEligible } from "@/lib/posts/cap-retry";
+import {
+  isTransientPublishError,
+  scheduleTransientRetryIfEligible,
+  notifyTransientRetryExhausted,
+} from "@/lib/posts/transient-retry";
 import { shouldLeavePublishing } from "@/lib/posts/publish-error";
 import {
   buildYouTubePublishDescription,
@@ -234,6 +239,53 @@ export async function publishBatchForPost(
       "ERROR",
       `[publish-batch] Failed batch publish: ${message} | providerPostId=${savedProviderPostId ?? "none"}`,
     );
+
+    // TRANSIENT provider failure on the create (5xx / network — e.g. PFM's
+    // gateway returning 502 err:frontline:upstream:bad_gateway) with NO post
+    // created upstream (no providerPostId, no adoptable orphan): schedule a
+    // bounded automatic retry per target instead of stranding them FAILED
+    // until a human clicks Retry. The cap-retry sweep replays them through
+    // retryPublishTarget, whose atomic FAILED→PUBLISHING claim + external_id
+    // adoption make a replay unable to double-post. Permanent errors (4xx
+    // validation/auth, non-axios) are never scheduled. Best-effort: a
+    // scheduling hiccup must not change the publish outcome.
+    if (isTransientPublishError(err)) {
+      let scheduledCount = 0;
+      let nextAt: Date | null = null;
+      for (const claimed of claimedTargets) {
+        const sched = await scheduleTransientRetryIfEligible(
+          claimed.target.id,
+        ).catch((e) => {
+          console.error(
+            `[publish-batch] failed to schedule transient auto-retry for target ${claimed.target.id}:`,
+            e instanceof Error ? e.message : e,
+          );
+          return null;
+        });
+        if (sched?.scheduled) {
+          scheduledCount++;
+          nextAt = sched.nextAt;
+        } else if (sched?.exhausted) {
+          // Budget spent for this target and the provider is still failing —
+          // tell the creator once via the shared give-up handler (a WARN
+          // Activity-Log line + the dedupe-keyed inbox notification) and leave
+          // it FAILED for a manual retry.
+          await notifyTransientRetryExhausted({
+            userId: post.userId,
+            postId: post.id,
+            targetId: claimed.target.id,
+            label: claimed.label,
+          });
+        }
+      }
+      if (scheduledCount > 0 && nextAt) {
+        const mins = Math.max(1, Math.round((nextAt.getTime() - Date.now()) / 60_000));
+        await log(
+          "INFO",
+          `That looked like a temporary provider outage — we'll retry ${scheduledCount} failed target(s) automatically in ~${mins} min. No action needed.`,
+        );
+      }
+    }
   }
 
   return { publishedCount };

@@ -34,6 +34,26 @@ vi.mock("@/lib/providers", () => ({
   publishForAccount: (...a: unknown[]) => mockPublishForAccount(...a),
 }));
 
+// Stub the transient-retry SCHEDULER (a DB write) but keep the REAL
+// isTransientPublishError so the 5xx-vs-4xx classification under test is the
+// production one.
+const mockScheduleTransientRetry = vi.fn();
+vi.mock("@/lib/posts/transient-retry", async () => {
+  const actual = await vi.importActual<
+    typeof import("@/lib/posts/transient-retry")
+  >("@/lib/posts/transient-retry");
+  return {
+    ...actual,
+    scheduleTransientRetryIfEligible: (...a: unknown[]) =>
+      mockScheduleTransientRetry(...a),
+  };
+});
+
+const mockNotifyGaveUp = vi.fn(async (..._a: unknown[]) => ({ ok: true }));
+vi.mock("@/lib/notification-service", () => ({
+  notifyPublishAutoRetryGaveUp: (...a: unknown[]) => mockNotifyGaveUp(...a),
+}));
+
 const mockGetPostForMePublishStatus = vi.fn();
 const mockFindExistingPfmPost = vi.fn();
 vi.mock("@/lib/providers/post-for-me", async () => {
@@ -54,6 +74,7 @@ const store = vi.hoisted(() => ({
   target: null as any,
   post: null as any,
   account: null as any,
+  postLogs: [] as Array<{ level: string; message: string }>,
 }));
 
 vi.mock("@/lib/prisma", () => {
@@ -92,7 +113,12 @@ vi.mock("@/lib/prisma", () => {
       ],
     },
     connectedAccount: { update: async () => store.account },
-    postLog: { create: async () => ({}) },
+    postLog: {
+      create: async ({ data }: any) => {
+        store.postLogs.push({ level: data.level, message: data.message });
+        return {};
+      },
+    },
     user: { findUnique: async () => ({ adminRole: null }) },
     $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(prisma),
   };
@@ -126,6 +152,12 @@ function makeTarget(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  store.postLogs = [];
+  mockScheduleTransientRetry.mockResolvedValue({
+    scheduled: true,
+    nextAt: new Date(Date.now() + 10 * 60 * 1000),
+    exhausted: false,
+  });
   // Default: no orphaned PFM post exists for this target's external_id, so the
   // dedup guard falls through to a normal (re)publish.
   mockFindExistingPfmPost.mockResolvedValue(null);
@@ -261,11 +293,98 @@ describe("retryPublishTarget — result mapping", () => {
     expect(store.target.status).toBe("FAILED");
   });
 
-  it("500 on a generic publish error", async () => {
+  it("500 on a generic publish error — and no auto-retry for a non-axios error", async () => {
     store.target = makeTarget({ providerPostId: null });
     mockPublishForAccount.mockRejectedValue(new Error("boom"));
     const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
     expect(r).toMatchObject({ ok: false, status: 500 });
     if (!r.ok) expect(r.code).toBeUndefined();
+    // Our own invariants / content rejections are not transient — never scheduled.
+    expect(mockScheduleTransientRetry).not.toHaveBeenCalled();
+  });
+});
+
+/** Shape axios errors the way the real PFM client surfaces them. */
+function axiosError(status: number) {
+  return Object.assign(new Error(`Request failed with status code ${status}`), {
+    isAxiosError: true,
+    name: "AxiosError",
+    response: { status, headers: {}, data: {} },
+    toJSON: () => ({}),
+  });
+}
+
+describe("retryPublishTarget — transient (5xx/network) auto-retry", () => {
+  it("schedules a bounded auto-retry and tells the creator when the publish 502s", async () => {
+    store.target = makeTarget({ providerPostId: null });
+    mockPublishForAccount.mockRejectedValue(axiosError(502));
+
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    expect(r).toMatchObject({ ok: false, status: 500 });
+    // Re-armed FAILED so the sweep's replay can claim FAILED→PUBLISHING.
+    expect(store.target.status).toBe("FAILED");
+    expect(mockScheduleTransientRetry).toHaveBeenCalledTimes(1);
+    expect(mockScheduleTransientRetry).toHaveBeenCalledWith("pt_1");
+    // Activity Log tells the creator it will self-heal (~10 min out).
+    const info = store.postLogs.find(
+      (l) => l.level === "INFO" && /retry automatically in ~\d+ min/.test(l.message),
+    );
+    expect(info).toBeDefined();
+    expect(mockNotifyGaveUp).not.toHaveBeenCalled();
+  });
+
+  it("does NOT schedule an auto-retry on a permanent 4xx (validation/auth)", async () => {
+    store.target = makeTarget({ providerPostId: null });
+    mockPublishForAccount.mockRejectedValue(axiosError(400));
+
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    expect(r).toMatchObject({ ok: false, status: 500 });
+    expect(store.target.status).toBe("FAILED");
+    expect(mockScheduleTransientRetry).not.toHaveBeenCalled();
+    expect(mockNotifyGaveUp).not.toHaveBeenCalled();
+  });
+
+  it("notifies the creator once when the auto-retry budget is exhausted and the provider still 5xxs", async () => {
+    store.target = makeTarget({ providerPostId: null });
+    mockPublishForAccount.mockRejectedValue(axiosError(503));
+    mockScheduleTransientRetry.mockResolvedValue({
+      scheduled: false,
+      nextAt: null,
+      exhausted: true,
+    });
+
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    expect(r).toMatchObject({ ok: false, status: 500 });
+    expect(store.target.status).toBe("FAILED");
+    expect(mockNotifyGaveUp).toHaveBeenCalledTimes(1);
+    expect(mockNotifyGaveUp).toHaveBeenCalledWith({
+      userId: "user-1",
+      postId: "sp_1",
+      targetId: "pt_1",
+    });
+    const warn = store.postLogs.find(
+      (l) => l.level === "WARN" && /automatic retries are exhausted/i.test(l.message),
+    );
+    expect(warn).toBeDefined();
+  });
+
+  it("a transient 5xx AFTER PFM accepted the post is left PUBLISHING — never FAILED, never auto-retry-scheduled", async () => {
+    store.target = makeTarget({ providerPostId: null });
+    // The provider accepted the create (onProviderPostCreated fired), then the
+    // poll hit a 502 — ambiguous: the post may be live. Must defer to the
+    // reconciliation cron, NOT to the transient auto-retry.
+    mockPublishForAccount.mockImplementation(async (_acct: any, opts: any) => {
+      await opts.onProviderPostCreated?.("sp_pfm_accepted");
+      throw axiosError(502);
+    });
+
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    expect(r).toMatchObject({ ok: false, status: 409 });
+    expect(store.target.status).toBe("PUBLISHING");
+    expect(mockScheduleTransientRetry).not.toHaveBeenCalled();
   });
 });
