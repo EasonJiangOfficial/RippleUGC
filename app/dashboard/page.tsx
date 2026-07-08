@@ -477,9 +477,8 @@ export default function DashboardPage() {
             {/* Bell moved to the global AppLayout header (owner 2026-07-02). */}
             <div className="relative">
               <Button
-                variant="ghost"
+                variant="primary"
                 size="sm"
-                className="border border-themed"
                 onClick={handleRefresh}
                 isLoading={isRefreshing}
                 // Gray out + block when the plan can't refresh (Free = 0/day) or a
