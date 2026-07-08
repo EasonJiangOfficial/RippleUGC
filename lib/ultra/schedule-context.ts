@@ -19,6 +19,7 @@
  */
 
 import { z } from "zod";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import {
@@ -149,6 +150,53 @@ export function buildShiftProfile(row: {
   };
 }
 
+/**
+ * A Prisma client OR an interactive-transaction client — both expose the model
+ * delegates this loader uses, so the roster helper can run inside a Serializable
+ * `$transaction` (VaAssignment create guard) or standalone (dailyVideos edit).
+ */
+export type PrismaClientOrTx = typeof prisma | Prisma.TransactionClient;
+
+/**
+ * The VA-global roster of active brand campaigns → `CampaignSlot[]`, built the
+ * ONE way the scheduler expects. This is the EXACT query + mapping
+ * `loadUltraScheduleContext` uses, extracted so the admin capacity guard
+ * (Inc 5) computes over the same roster dispatch will — admin preview ==
+ * dispatch reality.
+ *
+ * FAIL-CLOSED brand filter: `brandId` set + `brand.orgType != COMMUNITY` +
+ * `dailyVideos > 0` (community/personal campaigns never occupy a VA grid).
+ */
+export async function loadVaRosterCampaignSlots(
+  managedCreatorIds: readonly string[],
+  client: PrismaClientOrTx = prisma,
+): Promise<CampaignSlot[]> {
+  if (managedCreatorIds.length === 0) return [];
+  const rows = await client.campaign.findMany({
+    where: {
+      userId: { in: [...managedCreatorIds] },
+      archivedAt: null,
+      brandId: { not: null },
+      brand: { orgType: { not: COMMUNITY_ORG_TYPE } },
+      dailyVideos: { gt: 0 },
+    },
+    select: {
+      id: true,
+      userId: true,
+      dailyVideos: true,
+      postIntervalMin: true,
+    },
+  });
+  return rows.map((c) => ({
+    campaignId: c.id,
+    creatorId: c.userId,
+    dailyVideos: c.dailyVideos,
+    intervalMin: c.postIntervalMin ?? DEFAULT_INTERVAL,
+    // accountKey ≈ campaign per §2.0 (brand ≈ account).
+    accountKey: c.id,
+  }));
+}
+
 /** Local-midnight (VA tz) as a UTC instant — the VA-global "today" boundary. */
 function computeDayStartUtc(now: Date, timezone: string): Date {
   const { cal } = instantToLocal(now, timezone);
@@ -217,32 +265,10 @@ export async function loadUltraScheduleContext(
   }
   const profile = buildShiftProfile(vaProfileRow);
 
-  // Active brand campaigns across the VA's roster → CampaignSlot[].
-  // FAIL-CLOSED brand filter: brandId set + brand.orgType != COMMUNITY.
-  const campaignRows = await prisma.campaign.findMany({
-    where: {
-      userId: { in: managedCreatorIds },
-      archivedAt: null,
-      brandId: { not: null },
-      brand: { orgType: { not: COMMUNITY_ORG_TYPE } },
-      dailyVideos: { gt: 0 },
-    },
-    select: {
-      id: true,
-      userId: true,
-      dailyVideos: true,
-      postIntervalMin: true,
-    },
-  });
-  const campaigns: CampaignSlot[] = campaignRows.map((c) => ({
-    campaignId: c.id,
-    creatorId: c.userId,
-    dailyVideos: c.dailyVideos,
-    intervalMin: c.postIntervalMin ?? DEFAULT_INTERVAL,
-    // accountKey ≈ campaign per §2.0 (brand ≈ account); the campaignOccupied vs
-    // vaGlobalScheduled split is Inc 5.
-    accountKey: c.id,
-  }));
+  // Active brand campaigns across the VA's roster → CampaignSlot[] (shared query
+  // so the admin capacity guard sees the same roster). The campaignOccupied vs
+  // vaGlobalScheduled split is Inc 5b.
+  const campaigns = await loadVaRosterCampaignSlots(managedCreatorIds);
 
   // VA-global placed pool for the stagger check — today onward, excluding the
   // post being dispatched so it never collides with itself.

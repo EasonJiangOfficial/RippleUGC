@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { AdminSectionHeader } from "./AdminSectionHeader";
+import { AdminVaShiftCard } from "./AdminVaShiftCard";
 import {
   readAdminApiResponse,
   describeAdminApiError,
@@ -555,6 +556,15 @@ export default function AdminUltraTab() {
           </>
         )}
       </div>
+
+      {/* Per-VA shift + capacity editor (appears when a VA is selected above). */}
+      {selectedVaId && (
+        <AdminVaShiftCard
+          key={selectedVaId}
+          vaUserId={selectedVaId}
+          vaLabel={selectedVa?.name || selectedVa?.email || "this VA"}
+        />
+      )}
     </motion.div>
   );
 }

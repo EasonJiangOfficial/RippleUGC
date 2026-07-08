@@ -33,6 +33,13 @@ import {
   notifyCampaignRetired,
 } from "@/lib/notification-service";
 import { syncDriveCustomTimesForCampaigns } from "@/lib/drive/custom-times";
+import {
+  checkVaCapacity,
+  capacityRejectionMessage,
+  MissingVaProfileError,
+} from "@/lib/ultra/va-capacity";
+import { DEFAULT_INTERVAL, type CapacityReport } from "@/lib/va/schedule";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
 // Propagated fields whose change warrants alerting the creator (the pay lane
 // only — silent for name/color/hashtag edits).
@@ -89,6 +96,13 @@ const patchSchema = z
     cpmMinViews: z.number().int().min(0).max(MAX_PAY_VIEWS).nullable().optional(),
     defaultHashtags: z.string().max(1000).nullable().optional(),
     dailyVideos: z.number().int().min(0).max(50).optional(),
+    // Per-brand posting cadence (minutes) — feeds the VA grid interval + phase
+    // feasibility. Bounded to a sane 15min–24h window. Additive (Inc 5).
+    postIntervalMin: z.number().int().min(15).max(1440).nullable().optional(),
+    // Brand-org contact hint the VA pastes into the brand's Discord/Slack. NOT
+    // pay, NOT a BRAND_CONTROLLED replica key — no propagation, no creator
+    // notify. Only meaningful for brand-sponsored campaigns (brandId != null).
+    brandContactNote: z.string().max(2000).nullable().optional(),
   })
   .strict();
 
@@ -116,6 +130,8 @@ export async function GET(_req: NextRequest, { params }: Params) {
       name: true,
       dailyVideos: true,
       defaultHashtags: true,
+      postIntervalMin: true,
+      brandContactNote: true,
       ...PAY_LANE_SELECT,
     },
   });
@@ -158,6 +174,10 @@ export async function GET(_req: NextRequest, { params }: Params) {
       ...paySnapshot(campaign),
       dailyVideos: campaign.dailyVideos,
       defaultHashtags: campaign.defaultHashtags,
+      postIntervalMin: campaign.postIntervalMin,
+      brandContactNote: campaign.brandContactNote,
+      // Brand-sponsored gate for the editor (brandContactNote is brand-only).
+      isBrandSponsored: campaign.brandId !== null,
     },
     groupPay,
     groupHashtags,
@@ -249,6 +269,15 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   if (data.cpmMode !== undefined) updateData.cpmMode = data.cpmMode;
   if (data.cpmMinViews !== undefined) updateData.cpmMinViews = data.cpmMinViews;
   if (data.dailyVideos !== undefined) updateData.dailyVideos = data.dailyVideos;
+  if (data.postIntervalMin !== undefined)
+    updateData.postIntervalMin = data.postIntervalMin;
+  // brandContactNote: brand-org contact detail — write on the master only, no
+  // propagation, no creator notify (deliberately NOT in BRAND_CONTROLLED_KEYS).
+  // SCOPED to brand-sponsored campaigns (brandId != null) server-side: the field
+  // is meaningless for a non-brand campaign and the GET's isBrandSponsored gate
+  // is a UI hint, not a security boundary. Silently ignore it on non-brand rows.
+  if (data.brandContactNote !== undefined && campaign.brandId !== null)
+    updateData.brandContactNote = data.brandContactNote;
   if (data.defaultHashtags !== undefined) {
     if (data.defaultHashtags === null) {
       updateData.defaultHashtags = null;
@@ -303,6 +332,90 @@ export async function PATCH(req: NextRequest, { params }: Params) {
         { error: "A campaign with that name already exists" },
         { status: 409 },
       );
+    }
+  }
+
+  // ── Capacity/phase guard (Inc 5, §2.2) ──────────────────────────────────
+  // A dailyVideos OR postIntervalMin change alters the VA grid load. If the
+  // affected creator(s) are VA-managed, verify every affected VA's shift still
+  // absorbs the resulting roster BEFORE committing. Account for master→replica
+  // propagation — guard the VA of EVERY affected creator, not just the master's.
+  // Do NOT reimplement the math (shared capacityGuard decides).
+  const dailyChanging = typeof updateData.dailyVideos === "number";
+  const intervalChanging = data.postIntervalMin !== undefined;
+  if (dailyChanging || intervalChanging) {
+    const editIsMaster =
+      campaign.isMaster ||
+      (campaign.brandId !== null && campaign.userId === campaign.brandId);
+    // Only DISPATCH-SCHEDULABLE campaigns occupy a VA grid: the SAME predicate
+    // loadVaRosterCampaignSlots (schedule-context.ts) uses — brandId set AND
+    // brand.orgType != COMMUNITY. Editing a community/non-brand campaign can
+    // never affect any VA grid, so restricting `affected` to schedulable rows
+    // both SKIPS the guard entirely for such an edit (affected empty) and keeps
+    // community/non-brand rows out of overrideCampaigns for a schedulable one.
+    const affectedWhere =
+      editIsMaster && campaign.brandId
+        ? {
+            brandId: campaign.brandId,
+            archivedAt: null,
+            NOT: { userId: campaign.brandId },
+            OR: [
+              { masterCampaignId: campaign.id },
+              { masterCampaignId: null, name: campaign.name },
+            ],
+            brand: { orgType: { not: COMMUNITY_ORG_TYPE } },
+          }
+        : {
+            id: campaign.id,
+            brandId: { not: null },
+            brand: { orgType: { not: COMMUNITY_ORG_TYPE } },
+          };
+    const affected = await prisma.campaign.findMany({
+      where: affectedWhere,
+      select: { id: true, userId: true, dailyVideos: true, postIntervalMin: true },
+    });
+
+    if (affected.length > 0) {
+      // Build the post-edit CampaignSlot for each affected campaign.
+      const overrideCampaigns = affected.map((c) => ({
+        campaignId: c.id,
+        creatorId: c.userId,
+        dailyVideos: dailyChanging
+          ? (updateData.dailyVideos as number)
+          : c.dailyVideos,
+        intervalMin: intervalChanging
+          ? (data.postIntervalMin ?? DEFAULT_INTERVAL)
+          : (c.postIntervalMin ?? DEFAULT_INTERVAL),
+        accountKey: c.id,
+      }));
+      const affectedCreatorIds = [...new Set(affected.map((a) => a.userId))];
+      const vaRows = await prisma.vaAssignment.findMany({
+        where: { creatorUserId: { in: affectedCreatorIds } },
+        select: { vaUserId: true },
+      });
+      const vaIds = [...new Set(vaRows.map((v) => v.vaUserId))];
+      for (const vaUserId of vaIds) {
+        // `requireProfile` so a VA with no shift is SKIPPED rather than guarded
+        // against fabricated default hours — match dispatch, which throws + holds
+        // that VA's posts. The missing profile surfaces at dispatch time, not as
+        // a spurious accept/reject of an unrelated pay/cadence edit.
+        let report: CapacityReport;
+        try {
+          report = await checkVaCapacity(vaUserId, {
+            overrideCampaigns,
+            requireProfile: true,
+          });
+        } catch (e) {
+          if (e instanceof MissingVaProfileError) continue;
+          throw e;
+        }
+        if (!report.ok) {
+          return NextResponse.json(
+            { error: capacityRejectionMessage(report) },
+            { status: 409 },
+          );
+        }
+      }
     }
   }
 
@@ -385,6 +498,11 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       "cpmMinViews",
       "defaultHashtags",
       "dailyVideos",
+      // Per-brand posting cadence: like dailyVideos it's a content/scheduling
+      // field the worker reads off the creator REPLICA, so it must propagate for
+      // an admin to widen the interval and fix a phase-infeasible VA roster. Not
+      // pay → no creator notify (PAY_KEYS unchanged).
+      "postIntervalMin",
       "color",
       "description",
     ]);
