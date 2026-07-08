@@ -282,6 +282,12 @@ model User {
   vaAssignments    VaAssignment[] @relation("VaAssignments")
   managedByVa      VaAssignment?  @relation("ManagedByVa")
   vaInvites        VaInvite[]     @relation("VaInvites")
+  // VA shift/timezone profile (one per VA human — see model VaProfile). The
+  // grid scheduler anchors every warmup slot to this profile's shift.
+  vaProfile        VaProfile?
+  // As a VA, the per-post warmup tasks assigned to me (see model VaWarmupTask).
+  // Named distinctly from the older daily WarmupTask relations below.
+  assignedVaWarmupTasks VaWarmupTask[] @relation("VaWarmupTaskVa")
 
   // HUMAN-in-the-loop daily warmup queue (VA product, #172). As a VA, the
   // warmup tasks assigned to me; as a creator, the tasks a VA works on my
@@ -484,6 +490,13 @@ model Campaign {
 
   // Post planner: target number of videos per day
   dailyVideos Int @default(1)
+
+  // ULTRA VA scheduler: minutes between consecutive posts of THIS brand
+  // campaign (the per-brand cadence — default 2h). The grid scheduler
+  // (lib/va/schedule) spaces one brand's slots this far apart; distinct per
+  // campaign, independent across brands. Additive/nullable — non-ULTRA
+  // campaigns ignore it. See .claude/plan/ultra-workflow-v2.md §2.0.
+  postIntervalMin Int? @default(120)
 
   // ── Downgrade reconcile (soft archive) ──────────────────────────────────
   // When a creator's EFFECTIVE plan drops below their active campaign count
@@ -794,6 +807,19 @@ model ScheduledPost {
   /// POSTED is reserved for when the worker confirms a live publish.
   footageApprovedAt DateTime?
 
+  // ─── ULTRA VA brand-approval workflow ─────────────────────────────────────
+  // VA accountability timestamps for the async brand-approval loop (§3): when
+  // the VA batch-sent this cut to the brand, and when the brand's decision was
+  // recorded on-site. Both nullable — only ULTRA brand-approval rows use them.
+  vaSentToBrandAt DateTime?
+  vaDecidedAt     DateTime?
+  // ULTRA script-drop rollover flag: an unfilmed script row (videoId still
+  // null) that missed its film day persists flagged LATE instead of expiring —
+  // excluded from the next day's deficit count, fills a grid slot once its
+  // video finally arrives. Default false; only ULTRA script rows set it. See
+  // .claude/plan/ultra-workflow-v2.md §2.2.
+  isLate          Boolean   @default(false)
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -808,6 +834,7 @@ model ScheduledPost {
   engagementSessions EngagementSession[]
   comments           PostComment[]
   approvalRecords    ApprovalRecord[]
+  vaWarmupTasks      VaWarmupTask[]
 
   @@index([userId])
   @@index([campaignId])
@@ -3666,12 +3693,68 @@ model VaAssignment {
   id            String   @id @default(cuid())
   vaUserId      String
   creatorUserId String   @unique
+  // Per-student VPN region the VA opens for this creator's Chrome profile
+  // (rendered on the runsheet/calendar). The profile NAME is always derived
+  // ({Student}-{Brand}) — no name override field (YAGNI). Nullable/additive.
+  vpnRegion     String?
   createdAt     DateTime @default(now())
 
   va      User @relation("VaAssignments", fields: [vaUserId], references: [id], onDelete: Cascade)
   creator User @relation("ManagedByVa", fields: [creatorUserId], references: [id], onDelete: Cascade)
 
   @@index([vaUserId])
+}
+
+/// ULTRA VA shift/timezone profile — ONE row per VA human (vaUserId @unique).
+/// A VA carries up to 3 assignment rows but exactly one timezone + one shift,
+/// so the shift lives here (NOT on VaAssignment, which would let one human hold
+/// three conflicting timezones). The grid scheduler (lib/va/schedule) anchors
+/// every warmup slot to this profile's shift start + per-campaign phase offset.
+/// `workingHours` JSON shape:
+///   { start, end, breaks: [{ start, end }],
+///     prePostScrollMin?, postPostScrollMin? }
+/// Admin-written, VA-read-only (owner: shift changes need admin approval).
+/// See .claude/plan/ultra-workflow-v2.md §2.4.
+model VaProfile {
+  id           String   @id @default(cuid())
+  vaUserId     String   @unique
+  vaUser       User     @relation(fields: [vaUserId], references: [id], onDelete: Cascade)
+  timezone     String   @default("America/Los_Angeles")
+  workingHours Json?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+/// ULTRA per-post VA warmup task — one row per (post, kind) minted by
+/// dispatchUltraPost when a brand-approved video takes a grid slot. Makes the
+/// P0 "silent missed warmup" class visible: a worker sweep flips `status`
+/// MISSED when a window closes unacknowledged.
+///   kind   = "PRE" | "POST"          (pre = [T−10,T] login+scroll; post = [T,T+5] engage)
+///   status = "PENDING" | "DONE" | "MISSED"   (String not enum — matches the
+///            recent editorState/approvalMode additive convention in this file;
+///            NOTE: the older WarmupTask model uses the WarmupTaskStatus enum)
+/// `vaUserId` FKs to the assigned VA (User) with ON DELETE CASCADE so a deleted
+/// VA can't orphan runsheet tasks (Codex MEDIUM); tasks are re-minted for the
+/// reassigned VA. @@unique([scheduledPostId, kind]) makes minting idempotent.
+/// See .claude/plan/ultra-workflow-v2.md §3.
+model VaWarmupTask {
+  id              String        @id @default(cuid())
+  scheduledPostId String
+  scheduledPost   ScheduledPost @relation(fields: [scheduledPostId], references: [id], onDelete: Cascade)
+  vaUserId        String
+  vaUser          User          @relation("VaWarmupTaskVa", fields: [vaUserId], references: [id], onDelete: Cascade)
+  kind            String
+  windowStart     DateTime
+  windowEnd       DateTime
+  status          String        @default("PENDING")
+  claimedAt       DateTime?
+  completedAt     DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@unique([scheduledPostId, kind])
+  @@index([vaUserId, windowStart])
+  @@index([status, windowEnd])
 }
 
 /// HUMAN-in-the-loop DAILY warmup queue (VA product, #172). DISTINCT from the
