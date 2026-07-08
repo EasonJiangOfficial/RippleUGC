@@ -221,8 +221,11 @@ export async function getVaRunsheet(
       (o) => o.postId !== post.id && Math.abs(o.startMs - startMs) < gapMs,
     );
     const brandName = post.campaign?.brand?.brandName ?? null;
+    const platformHandles = dedupeHandles(post.targets);
     const chromeProfileName = deriveChromeProfileName({
       creatorFirstName: post.user.name,
+      // Fallback identity when the creator name is missing OR email-shaped.
+      handle: platformHandles[0]?.handle,
       brandName: brandName ?? post.campaign?.name,
     });
     return {
@@ -244,7 +247,7 @@ export async function getVaRunsheet(
       },
       chromeProfileName,
       vpnRegion: vpnByCreator.get(post.userId) ?? null,
-      platformHandles: dedupeHandles(post.targets),
+      platformHandles,
       tightSpacing: tight,
     };
   });

@@ -44,12 +44,25 @@ function sanitizeSegment(raw: string | null | undefined, fallback: string): stri
 }
 
 /**
+ * An email-shaped display name (e.g. `alex@example.com`) must NOT become the
+ * {Student} segment — it would leak the local-part into the profile label
+ * (`Alexexamplecom-...`). Treat it as missing so the @handle fallback wins.
+ */
+function isEmailLike(raw: string | null | undefined): boolean {
+  return typeof raw === "string" && raw.includes("@");
+}
+
+/**
  * `{Student}-{Brand}` — the deterministic Chrome profile name for a warmup
  * task. Pure: identical inputs always yield the identical name.
  */
 export function deriveChromeProfileName(input: ChromeProfileNameInput): string {
+  // An email-like name is dropped in favour of the @handle (Codex MEDIUM).
+  const nameSegment = isEmailLike(input.creatorFirstName)
+    ? undefined
+    : input.creatorFirstName;
   const student = sanitizeSegment(
-    input.creatorFirstName ?? input.handle,
+    nameSegment ?? input.handle,
     STUDENT_FALLBACK,
   );
   const brand = sanitizeSegment(input.brandName, BRAND_FALLBACK);
