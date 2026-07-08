@@ -233,6 +233,13 @@ export async function middleware(req: NextRequest) {
   //    403'd (API); anonymous page hits go to /login.
   const isVaPage = pathname === "/va" || pathname.startsWith("/va/");
   const isVaApi = pathname.startsWith("/api/va");
+  // Token-guarded public ICS feed (§4b): calendar apps (Google/Apple) send NO
+  // auth headers, so this ONE /api/va path authenticates by its own HMAC token
+  // in the route, NOT the VA session. Exempt it from the VA blanket below so a
+  // token-less Google fetch is not 401/403'd. The `startsWith("/api/va/calendar/")`
+  // form (note the trailing slash) opens ONLY /api/va/calendar/* — every other
+  // /api/va route, including the authed /api/va/calendar-url, stays protected.
+  const isVaCalendarFeed = pathname.startsWith("/api/va/calendar/");
   {
     const token = await getToken({
       req,
@@ -250,7 +257,7 @@ export async function middleware(req: NextRequest) {
     );
 
     if (isVa) {
-      const isVaSurface = isVaPage || isVaApi;
+      const isVaSurface = isVaPage || (isVaApi && !isVaCalendarFeed);
       const isAuthApi = pathname.startsWith("/api/auth");
       const adminActingAs = req.cookies.has(ADMIN_IMPERSONATION_COOKIE);
       if (!isVaSurface && !isAuthApi && !adminActingAs) {
@@ -259,7 +266,7 @@ export async function middleware(req: NextRequest) {
         }
         return NextResponse.redirect(new URL("/va", req.url));
       }
-    } else if (isVaPage || isVaApi) {
+    } else if (isVaPage || (isVaApi && !isVaCalendarFeed)) {
       // Non-VA reaching the VA surface.
       const adminActingAs = req.cookies.has(ADMIN_IMPERSONATION_COOKIE);
       if (!adminActingAs) {

@@ -66,6 +66,53 @@ function vaError(status: 401 | 403, message: string): VaSessionError {
   };
 }
 
+/** The org + assignment-scoped creatorIds a VA may act on (session-independent). */
+export interface VaScope {
+  /** The org (brandId) this VA staffs. */
+  brandId: string;
+  /** The creatorUserIds this VA is assigned to WITHIN this org (0..VA_MAX). */
+  creatorIds: string[];
+}
+
+/**
+ * Session-LESS assignment→creatorIds resolver (org-membership intersected).
+ *
+ * Given a `vaUserId`, resolve their org (oldest VA `BrandTeamMember` membership,
+ * deterministically) and the exact creators assigned to them that are ALSO
+ * members of that org (the DOUBLE scope / IDOR guard). Returns `null` when the
+ * user is not a VA at all — callers WITHOUT a session (the token-guarded
+ * calendar feed) map that to a 404, so a bad token or a since-demoted VA both
+ * yield the same no-enumeration response.
+ *
+ * Shared by `requireVa` (the session path) so the calendar feed is scoped
+ * IDENTICALLY to `/api/va/today`. Touches NO money fields — selects ids only.
+ */
+export async function resolveVaCreatorIds(
+  vaUserId: string,
+): Promise<VaScope | null> {
+  const membership = await prisma.brandTeamMember.findFirst({
+    where: { userId: vaUserId, role: VA_ROLE },
+    select: { brandId: true },
+    orderBy: { invitedAt: "asc" },
+  });
+
+  if (!membership) return null;
+
+  const brandId = membership.brandId;
+
+  // DOUBLE scope: assigned to this VA AND a member of this VA's org.
+  const assignments = await prisma.vaAssignment.findMany({
+    where: {
+      vaUserId,
+      creator: { creatorMemberships: { some: { brandId } } },
+    },
+    select: { creatorUserId: true },
+    orderBy: { createdAt: "asc" },
+  });
+
+  return { brandId, creatorIds: assignments.map((a) => a.creatorUserId) };
+}
+
 /**
  * Resolve the acting VA (org + assigned creatorIds) from the session.
  *
@@ -93,32 +140,16 @@ export async function requireVa(): Promise<VaSessionResult> {
     return vaError(401, "Unauthorized");
   }
 
-  const membership = await prisma.brandTeamMember.findFirst({
-    where: { userId: sessionUser.id, role: VA_ROLE },
-    select: { brandId: true },
-    orderBy: { invitedAt: "asc" },
-  });
+  const scope = await resolveVaCreatorIds(sessionUser.id);
 
-  if (!membership) {
+  if (!scope) {
     return vaError(403, "VA access required");
   }
 
-  const brandId = membership.brandId;
-
-  // DOUBLE scope: assigned to this VA AND a member of this VA's org.
-  const assignments = await prisma.vaAssignment.findMany({
-    where: {
-      vaUserId: sessionUser.id,
-      creator: { creatorMemberships: { some: { brandId } } },
-    },
-    select: { creatorUserId: true },
-    orderBy: { createdAt: "asc" },
-  });
-
   return {
     vaUserId: sessionUser.id,
-    brandId,
-    creatorIds: assignments.map((a) => a.creatorUserId),
+    brandId: scope.brandId,
+    creatorIds: scope.creatorIds,
     error: null,
   };
 }
