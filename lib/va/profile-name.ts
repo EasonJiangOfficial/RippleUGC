@@ -44,12 +44,17 @@ function sanitizeSegment(raw: string | null | undefined, fallback: string): stri
 }
 
 /**
- * An email-shaped display name (e.g. `alex@example.com`) must NOT become the
- * {Student} segment — it would leak the local-part into the profile label
- * (`Alexexamplecom-...`). Treat it as missing so the @handle fallback wins.
+ * Return the name only if it's a usable {Student} segment. A blank/whitespace
+ * name or an email-shaped one (`alex@example.com`, which would leak the
+ * local-part as `Alexexamplecom-...`) is treated as MISSING so the @handle
+ * fallback wins (Codex MEDIUM).
  */
-function isEmailLike(raw: string | null | undefined): boolean {
-  return typeof raw === "string" && raw.includes("@");
+function usableName(raw: string | null | undefined): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return undefined;
+  if (trimmed.includes("@")) return undefined;
+  return raw;
 }
 
 /**
@@ -57,12 +62,8 @@ function isEmailLike(raw: string | null | undefined): boolean {
  * task. Pure: identical inputs always yield the identical name.
  */
 export function deriveChromeProfileName(input: ChromeProfileNameInput): string {
-  // An email-like name is dropped in favour of the @handle (Codex MEDIUM).
-  const nameSegment = isEmailLike(input.creatorFirstName)
-    ? undefined
-    : input.creatorFirstName;
   const student = sanitizeSegment(
-    nameSegment ?? input.handle,
+    usableName(input.creatorFirstName) ?? input.handle,
     STUDENT_FALLBACK,
   );
   const brand = sanitizeSegment(input.brandName, BRAND_FALLBACK);

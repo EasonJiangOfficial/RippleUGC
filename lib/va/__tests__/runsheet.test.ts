@@ -298,7 +298,9 @@ describe("getVaRunsheet — row projection", () => {
     ]);
     const row = (await getVaRunsheet(VA, ["cA"], NOON)).rows[0];
     expect(row.creator.name).toBeNull();
-    expect(row.chromeProfileName).toBe("Student-GlowSkin");
+    // No creator name → the profile label falls back to the @handle (more
+    // identifying than the generic "Student"); Codex Inc-6 MEDIUM handle-fallback.
+    expect(row.chromeProfileName).toBe("Jakeig-GlowSkin");
     expect(row.campaign.brandName).toBeNull();
     expect(row.campaign.name).toBe("GlowSkin");
   });
