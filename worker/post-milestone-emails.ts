@@ -241,18 +241,40 @@ export async function runPostMilestoneEmails(
  * (the caller pings only after the tier is stamped), so a given tier pings once.
  */
 async function pingMilestoneWin(
-  post: { platform: string },
+  post: {
+    platform: string;
+    platformPostId: string;
+    permalinkUrl: string | null;
+    mediaUrl: string | null;
+    connectedAccount: { username: string };
+  },
   user: { id: string; name: string | null },
   tier: MilestoneTier,
 ): Promise<void> {
   try {
     const who = user.name ?? "A creator";
     const views = tier.toLocaleString("en-US");
+    // The live post URL (stored permalink wins; degrades to the creator's
+    // profile for an IG row without one — B3) so the win links to the video.
+    const postUrl = getPlatformPostUrl(
+      post.platform,
+      post.platformPostId,
+      post.connectedAccount.username,
+      post.permalinkUrl,
+    );
+    const body =
+      `A post just crossed ${views} views on ${post.platform}. Nice milestone!` +
+      (postUrl ? `\n\n[▶ Watch the video](${postUrl})` : "");
     await autoPingCreatorWin({
       creatorUserId: user.id,
       alertType: "view-milestone",
       title: `${who} hit ${views} views 🎉`,
-      body: `A post just crossed ${views} views on ${post.platform}. Nice milestone!`,
+      body,
+      // Clickable title → the video; thumbnail preview from the synced media
+      // still (IG thumbnail_url / TikTok cover / YouTube thumbnail — always an
+      // image, never pay data). Both optional: a null URL/thumb just omits them.
+      ...(postUrl ? { url: postUrl } : {}),
+      ...(post.mediaUrl ? { imageUrl: post.mediaUrl } : {}),
     });
   } catch {
     // best-effort — a WIN ping must never break the milestone sweep

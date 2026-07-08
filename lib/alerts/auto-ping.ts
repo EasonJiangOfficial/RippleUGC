@@ -103,6 +103,11 @@ export interface AutoPingWinParams {
   body: string;
   /** Optional metric chips (views/tier). NEVER pay data. */
   fields?: ReadonlyArray<{ name: string; value: string; inline?: boolean }>;
+  /** Optional link — makes the embed title clickable (e.g. the video's post URL). */
+  url?: string;
+  /** Optional preview image — a publicly-fetchable https URL Discord loads
+   *  (e.g. the video's thumbnail). NEVER pay data. */
+  imageUrl?: string;
 }
 
 /**
@@ -137,6 +142,9 @@ async function winOnConnection(
 
   const embed: discord.DiscordEmbed = {
     title: clamp(params.title, 256),
+    // A link makes the title clickable — clicking the "X hit N views" heading
+    // opens the actual video on the platform.
+    ...(params.url ? { url: params.url } : {}),
     description: clamp(params.body, 4096),
     color: WIN_COLOR,
     ...(params.fields && params.fields.length
@@ -148,6 +156,8 @@ async function winOnConnection(
           })),
         }
       : {}),
+    // A preview image (the video's thumbnail) renders a clickable-looking card.
+    ...(params.imageUrl ? { image: { url: params.imageUrl } } : {}),
     footer: { text: "RippleUGC win" },
   };
   return await send(connection, channelId, embed);
@@ -163,6 +173,10 @@ export interface AutoPingCreatorWinParams {
   body: string;
   /** Optional metric chips (views/tier). NEVER pay data. */
   fields?: ReadonlyArray<{ name: string; value: string; inline?: boolean }>;
+  /** Optional link — makes the embed title clickable (e.g. the video's post URL). */
+  url?: string;
+  /** Optional preview image — the video's thumbnail (public https URL). NEVER pay. */
+  imageUrl?: string;
 }
 
 /**
