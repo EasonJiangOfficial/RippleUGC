@@ -40,6 +40,15 @@ vi.mock("@/lib/prisma", () => {
         for (const k of Object.keys(select)) if (select[k]) out[k] = (u as any)[k] ?? null;
         return out;
       }),
+      updateMany: vi.fn(async ({ where, data }: any) => {
+        const u = store.users.get(where.id);
+        if (!u) return { count: 0 };
+        if (where.onboardingCompleted !== undefined && (u as any).onboardingCompleted !== where.onboardingCompleted) {
+          return { count: 0 };
+        }
+        Object.assign(u as any, data);
+        return { count: 1 };
+      }),
     },
     campaign: {
       findFirst: vi.fn(async ({ where, orderBy }: any) => {

@@ -36,7 +36,7 @@ vi.mock("@/lib/brand-inspiration", () => ({
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    user: { findUnique: (a: unknown) => userFindUniqueMock(a) },
+    user: { findUnique: (a: unknown) => userFindUniqueMock(a), updateMany: async () => ({ count: 1 }) },
     campaign: {
       findUnique: (a: unknown) => campaignFindUniqueMock(a),
       findFirst: (a: unknown) => campaignFindFirstMock(a),

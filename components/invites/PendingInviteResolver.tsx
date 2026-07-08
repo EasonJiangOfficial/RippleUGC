@@ -104,8 +104,17 @@ export function PendingInviteResolver() {
         }
       }
 
-      // Refresh server components so the newly-joined campaign shows up.
-      if (joined) router.refresh();
+      // Land the creator on the dashboard, where the Ripple "Getting started"
+      // roadmap and the org's own roadmap co-render. The join just completed the
+      // creator's onboarding server-side (accept/connect routes), but AppLayout
+      // may already have bounced a fresh creator toward the /onboarding wizard
+      // off a stale onboardingCompleted=false read — navigating here wins that
+      // race and ejects them from the now-unnecessary wizard. replace() keeps
+      // the wizard/invite page out of history.
+      if (joined) {
+        router.replace("/dashboard");
+        router.refresh();
+      }
     })();
   }, [status, session, router, toast]);
 

@@ -17,7 +17,10 @@ const useSession = vi.hoisted(() => vi.fn());
 vi.mock("next-auth/react", () => ({ useSession: () => useSession() }));
 
 const refresh = vi.hoisted(() => vi.fn());
-vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh, push: vi.fn() }) }));
+const replace = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh, replace, push: vi.fn() }),
+}));
 
 const toastSuccess = vi.hoisted(() => vi.fn());
 const toastError = vi.hoisted(() => vi.fn());
@@ -72,6 +75,9 @@ describe("PendingInviteResolver", () => {
     expect(window.localStorage.getItem(PENDING_INVITE_TOKEN_KEY)).toBeNull();
     await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith("Joined NutriCo!"));
     expect(refresh).toHaveBeenCalled();
+    // Lands them on the dashboard (both roadmaps co-render there), winning the
+    // race against AppLayout's onboarding-wizard redirect.
+    expect(replace).toHaveBeenCalledWith("/dashboard");
   });
 
   it("joins with a stashed invite code via /api/campaigns/connect", async () => {

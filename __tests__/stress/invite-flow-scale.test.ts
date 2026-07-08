@@ -71,6 +71,7 @@ vi.mock("@/lib/prisma", () => {
           if (select[k]) out[k] = (u as Record<string, unknown>)[k] ?? null;
         return out;
       }),
+      updateMany: vi.fn(async () => ({ count: 1 })),
     },
     campaign: {
       findUnique: vi.fn(async ({ where }: { where: { id?: string; userId_name?: { userId: string; name: string } } }) => {

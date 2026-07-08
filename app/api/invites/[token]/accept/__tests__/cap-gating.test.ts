@@ -60,6 +60,7 @@ vi.mock("@/lib/prisma", () => ({
     },
     user: {
       findUnique: (a: unknown) => userFindUniqueMock(a),
+      updateMany: async () => ({ count: 1 }),
     },
   },
 }));
