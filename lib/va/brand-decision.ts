@@ -28,6 +28,7 @@ import { planFootageTransition } from "@/lib/footage/workflow";
 import { notifyEditorsRevisionRequested } from "@/lib/notification-service";
 import { cancelVaWarmupReminderJobs } from "@/lib/va/warmup-reminder";
 import { cancelPostReminderJob } from "@/lib/queue";
+import { reopenEditTaskForRevision } from "@/lib/editor/pool";
 
 /** A held post loaded within the acting VA's assignment scope. */
 export interface ScopedApprovalPost {
@@ -158,6 +159,18 @@ export async function requestBrandRevision(
   if (res.count === 0) {
     return { ok: false, status: 409, message: "Post is no longer pending approval" };
   }
+
+  // ULTRA shared editor POOL (Inc 6b): re-open the durable pool task carrying
+  // the VA's note + the post's NEW editRevisionCount so the editor sees WHY on
+  // /editor/queue (closes the Inc-4 ephemeral-note gap — the note was previously
+  // only in a transient notification). Best-effort: a pool failure (or a
+  // non-Ultra post with no task) never fails the VA decision. No-op when the
+  // post has no pool task (non-Ultra keeps its per-creator EditorAssignment flow).
+  await reopenEditTaskForRevision(
+    post.id,
+    note?.trim() || null,
+    plan.patch.editRevisionCount ?? post.editRevisionCount + 1,
+  ).catch(() => {});
 
   // Best-effort side effects — a notify/cancel failure never fails the decision.
   // The VA's "Needs changes" note (already trimmed + length-capped at the route)
