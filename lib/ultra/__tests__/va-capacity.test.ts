@@ -26,6 +26,7 @@ vi.mock("@/lib/prisma", () => ({
 import {
   checkVaCapacity,
   capacityRejectionMessage,
+  MissingVaProfileError,
 } from "@/lib/ultra/va-capacity";
 
 // A short 2-hour shift (09:00–11:00 = 120 usable min) makes the time budget easy
@@ -155,5 +156,26 @@ describe("checkVaCapacity — overrideCampaigns", () => {
     const report = await checkVaCapacity("va_1");
     expect(report.usableMinutes).toBe(480); // 8h default shift
     expect(report.ok).toBe(true);
+  });
+});
+
+describe("checkVaCapacity — requireProfile (mutating callers)", () => {
+  it("THROWS MissingVaProfileError when requireProfile and the VA has no profile", async () => {
+    p.vaAssignmentFindMany.mockResolvedValue([{ creatorUserId: "c1" }]);
+    p.vaProfileFindUnique.mockResolvedValue(null); // missing profile
+    p.campaignFindMany.mockResolvedValue([campaign("camp_a", "c1", 2)]);
+    await expect(
+      checkVaCapacity("va_1", { requireProfile: true }),
+    ).rejects.toBeInstanceOf(MissingVaProfileError);
+    // Must NOT silently accept a roster dispatch would reject on the missing row.
+  });
+
+  it("does NOT throw when requireProfile and a real profile exists", async () => {
+    p.vaAssignmentFindMany.mockResolvedValue([{ creatorUserId: "c1" }]);
+    p.vaProfileFindUnique.mockResolvedValue(SHORT_SHIFT);
+    p.campaignFindMany.mockResolvedValue([campaign("camp_a", "c1", 2)]);
+    const report = await checkVaCapacity("va_1", { requireProfile: true });
+    expect(report.ok).toBe(true);
+    expect(report.usableMinutes).toBe(120);
   });
 });

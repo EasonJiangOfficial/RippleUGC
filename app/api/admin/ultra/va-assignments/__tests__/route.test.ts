@@ -70,8 +70,15 @@ describe("POST /api/admin/ultra/va-assignments", () => {
           findMany: vi.fn().mockResolvedValue([{ creatorUserId: "creator-1" }]),
           create: vaCreateMock,
         },
-        // No shift profile → default 8h shift; a tiny roster fits easily.
-        vaProfile: { findUnique: vi.fn().mockResolvedValue(null) },
+        // A REAL shift profile is now required to assign — a tiny roster fits
+        // the 09:00–17:00 shift easily.
+        vaProfile: {
+          findUnique: vi.fn().mockResolvedValue({
+            id: "prof-1",
+            timezone: "America/Los_Angeles",
+            workingHours: { start: "09:00", end: "17:00" },
+          }),
+        },
         campaign: {
           findMany: vi.fn().mockResolvedValue([
             { id: "camp-1", userId: "creator-1", dailyVideos: 2, postIntervalMin: 120 },
@@ -89,6 +96,45 @@ describe("POST /api/admin/ultra/va-assignments", () => {
     const res = await POST(req);
     expect(res.status).toBe(200);
     expect(vaCreateMock).toHaveBeenCalled();
+  });
+
+  it("rejects (409) and does NOT create when the VA has no VaProfile", async () => {
+    const profileFindUnique = vi.fn().mockResolvedValue(null);
+    transactionMock.mockImplementation(async (fn, _opts) => {
+      const tx = {
+        brandTeamMember: { findFirst: vi.fn().mockResolvedValue({ id: "seat-1" }) },
+        user: {
+          findUnique: vi.fn().mockResolvedValue({
+            id: "creator-1",
+            plan: "ULTRA",
+            role: "CREATOR",
+          }),
+        },
+        vaAssignment: {
+          findUnique: vi.fn().mockResolvedValue(null),
+          count: vi.fn().mockResolvedValue(1),
+          findMany: vi.fn().mockResolvedValue([{ creatorUserId: "creator-1" }]),
+          create: vaCreateMock,
+        },
+        // No VaProfile row: dispatch would throw + hold every post for this VA,
+        // so the assignment must be rejected rather than accepted on defaults.
+        vaProfile: { findUnique: profileFindUnique },
+        campaign: { findMany: vi.fn().mockResolvedValue([]) },
+      };
+      await fn(tx);
+    });
+
+    const req = new NextRequest("http://localhost/api/admin/ultra/va-assignments", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ vaUserId: "va-1", creatorUserId: "creator-1" }),
+    });
+    const res = await POST(req);
+    expect(res.status).toBe(409);
+    expect(vaCreateMock).not.toHaveBeenCalled();
+    expect(profileFindUnique).toHaveBeenCalled();
+    const body = await res.json();
+    expect(body.error).toContain("Set this VA's shift");
   });
 
   it("rejects (409) and does NOT create when the roster over-fills the shift", async () => {

@@ -132,15 +132,31 @@ export async function POST(req: NextRequest) {
           );
         }
 
+        // A VA with NO VaProfile row cannot be assigned: dispatch
+        // (loadUltraScheduleContext) THROWS on the missing row and holds EVERY
+        // post for that VA, so the mutating guard must not accept what dispatch
+        // rejects (do NOT auto-create a default shift — that resurrects the
+        // silent-wrong-hours bug Inc-3 made dispatch throw on).
+        const vaProfile = await tx.vaProfile.findUnique({
+          where: { vaUserId },
+          select: { id: true },
+        });
+        if (!vaProfile) {
+          throw new AssignError(
+            409,
+            "Set this VA's shift (VaProfile) before assigning creators.",
+          );
+        }
+
         // Capacity/phase guard: would the VA's shift still absorb the warmup
         // load once this creator's brand campaigns join the roster? Reject an
         // over-capacity or phase-infeasible result (do NOT reimplement the math
-        // — the shared Inc-1 capacityGuard decides). Runs inside this
-        // Serializable tx so the roster it reads matches what we're about to
-        // commit.
+        // — the shared Inc-1 capacityGuard decides). `requireProfile` re-asserts
+        // the real shift so it never falls back to default hours. Runs inside
+        // this Serializable tx so the roster it reads matches what we commit.
         const report = await checkVaCapacity(
           vaUserId,
-          { extraCreatorIds: [creatorUserId] },
+          { extraCreatorIds: [creatorUserId], requireProfile: true },
           tx,
         );
         if (!report.ok) {

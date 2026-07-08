@@ -43,6 +43,28 @@ export interface VaCapacityOptions {
    * list can be passed when guarding multiple affected VAs.
    */
   readonly overrideCampaigns?: readonly CampaignSlot[];
+  /**
+   * MUTATING callers set this so a VA with NO `VaProfile` row makes the guard
+   * THROW `MissingVaProfileError` instead of silently guarding against the
+   * fabricated default 09:00–17:00 shift. Dispatch (loadUltraScheduleContext)
+   * THROWS on a missing profile and holds every post for that VA, so a mutating
+   * guard must never ACCEPT a roster dispatch would reject. The admin GET
+   * capacity PREVIEW leaves this false — it is a preview, not a write.
+   */
+  readonly requireProfile?: boolean;
+}
+
+/**
+ * Thrown by `checkVaCapacity` when `requireProfile` is set but the VA has no
+ * `VaProfile` row. Mutating callers translate it into their own rejection
+ * (assignment create → 409 "set the shift first"; the campaign edit hook →
+ * SKIP that VA's guard, matching dispatch which would throw + hold posts).
+ */
+export class MissingVaProfileError extends Error {
+  constructor(public readonly vaUserId: string) {
+    super(`VA ${vaUserId} has no VaProfile row — set the shift before scheduling`);
+    this.name = "MissingVaProfileError";
+  }
 }
 
 /**
@@ -50,8 +72,13 @@ export interface VaCapacityOptions {
  *
  * A VA with NO `VaProfile` row is guarded against the DEFAULT shift (09:00–17:00,
  * PRE 10 / POST 5) — `buildShiftProfile` treats `workingHours: null` as that
- * default. This is a pre-flight preview; the real integrity guards (3-cap count,
- * the dispatch-time re-load) remain authoritative.
+ * default — UNLESS `opts.requireProfile` is set, in which case a missing row
+ * THROWS `MissingVaProfileError` (mutating callers must not accept what dispatch
+ * would reject). This is a pre-flight preview; the real integrity guards (3-cap
+ * count, the dispatch-time re-load) remain authoritative.
+ *
+ * @throws MissingVaProfileError when `opts.requireProfile` and the VA has no
+ *         `VaProfile` row.
  *
  * @param client Prisma client or an interactive-tx client (so the VaAssignment
  *   create guard can run inside its Serializable transaction).
@@ -72,6 +99,12 @@ export async function checkVaCapacity(
     where: { vaUserId },
     select: { timezone: true, workingHours: true },
   });
+  // A mutating caller (requireProfile) must NOT be guarded against a fabricated
+  // default shift — dispatch throws on the missing row, so accepting here would
+  // let through a roster dispatch will reject. Preview callers fall back below.
+  if (opts.requireProfile && profileRow == null) {
+    throw new MissingVaProfileError(vaUserId);
+  }
   // Default shift when the VA has no profile yet (workingHours: null path).
   const profile = buildShiftProfile(
     profileRow ?? { timezone: "America/Los_Angeles", workingHours: null },

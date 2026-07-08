@@ -36,8 +36,10 @@ import { syncDriveCustomTimesForCampaigns } from "@/lib/drive/custom-times";
 import {
   checkVaCapacity,
   capacityRejectionMessage,
+  MissingVaProfileError,
 } from "@/lib/ultra/va-capacity";
-import { DEFAULT_INTERVAL } from "@/lib/va/schedule";
+import { DEFAULT_INTERVAL, type CapacityReport } from "@/lib/va/schedule";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
 // Propagated fields whose change warrants alerting the creator (the pay lane
 // only — silent for name/color/hashtag edits).
@@ -345,9 +347,12 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     const editIsMaster =
       campaign.isMaster ||
       (campaign.brandId !== null && campaign.userId === campaign.brandId);
-    // Creator-owned campaigns that receive the new values. For a brand-linked
-    // master that's its replica set; otherwise the edited row itself. (Standalone
-    // masters have brandId null → never in a VA roster, so they don't bind.)
+    // Only DISPATCH-SCHEDULABLE campaigns occupy a VA grid: the SAME predicate
+    // loadVaRosterCampaignSlots (schedule-context.ts) uses — brandId set AND
+    // brand.orgType != COMMUNITY. Editing a community/non-brand campaign can
+    // never affect any VA grid, so restricting `affected` to schedulable rows
+    // both SKIPS the guard entirely for such an edit (affected empty) and keeps
+    // community/non-brand rows out of overrideCampaigns for a schedulable one.
     const affectedWhere =
       editIsMaster && campaign.brandId
         ? {
@@ -358,8 +363,13 @@ export async function PATCH(req: NextRequest, { params }: Params) {
               { masterCampaignId: campaign.id },
               { masterCampaignId: null, name: campaign.name },
             ],
+            brand: { orgType: { not: COMMUNITY_ORG_TYPE } },
           }
-        : { id: campaign.id };
+        : {
+            id: campaign.id,
+            brandId: { not: null },
+            brand: { orgType: { not: COMMUNITY_ORG_TYPE } },
+          };
     const affected = await prisma.campaign.findMany({
       where: affectedWhere,
       select: { id: true, userId: true, dailyVideos: true, postIntervalMin: true },
@@ -385,7 +395,20 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       });
       const vaIds = [...new Set(vaRows.map((v) => v.vaUserId))];
       for (const vaUserId of vaIds) {
-        const report = await checkVaCapacity(vaUserId, { overrideCampaigns });
+        // `requireProfile` so a VA with no shift is SKIPPED rather than guarded
+        // against fabricated default hours — match dispatch, which throws + holds
+        // that VA's posts. The missing profile surfaces at dispatch time, not as
+        // a spurious accept/reject of an unrelated pay/cadence edit.
+        let report: CapacityReport;
+        try {
+          report = await checkVaCapacity(vaUserId, {
+            overrideCampaigns,
+            requireProfile: true,
+          });
+        } catch (e) {
+          if (e instanceof MissingVaProfileError) continue;
+          throw e;
+        }
         if (!report.ok) {
           return NextResponse.json(
             { error: capacityRejectionMessage(report) },

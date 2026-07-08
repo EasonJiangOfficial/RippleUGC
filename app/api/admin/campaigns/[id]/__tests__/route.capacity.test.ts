@@ -23,6 +23,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
 // ── admin auth ───────────────────────────────────────────────────────────────
 const requireAdminMock = vi.hoisted(() => vi.fn());
@@ -100,7 +101,10 @@ const LONG_SHIFT = {
 
 interface State {
   target: Record<string, unknown> | null;
-  affected: Array<{ id: string; userId: string; dailyVideos: number; postIntervalMin: number | null }>;
+  // `orgType` models the affected row's brand.orgType so the mock can honor the
+  // route's dispatch-schedulable predicate (drop COMMUNITY rows). Undefined ⇒ a
+  // normal brand campaign that stays schedulable.
+  affected: Array<{ id: string; userId: string; dailyVideos: number; postIntervalMin: number | null; orgType?: string }>;
   vaRows: Array<{ vaUserId: string }>;
   managedByVa: Record<string, Array<{ creatorUserId: string }>>;
   profileByVa: Record<string, unknown>;
@@ -131,17 +135,27 @@ beforeEach(() => {
   p.campaignUpdate.mockResolvedValue({});
   p.campaignUpdateMany.mockResolvedValue({ count: 0 });
 
-  // campaign.findMany: roster-load (has `brand` filter) vs affected-campaigns query.
+  // campaign.findMany: roster-load vs affected-campaigns query. BOTH now carry a
+  // `brand` filter (the affected query gained the schedulable predicate), so we
+  // discriminate on `dailyVideos` in the where — only loadVaRosterCampaignSlots
+  // filters on `dailyVideos: { gt: 0 }`.
   p.campaignFindMany.mockImplementation((args: { where?: Record<string, unknown>; select?: Record<string, unknown> }) => {
     const where = args?.where ?? {};
-    if ("brand" in where) {
+    if ("dailyVideos" in where) {
       // loadVaRosterCampaignSlots — filter the roster by the requested creators.
       const inList = (where.userId as { in?: string[] } | undefined)?.in ?? [];
       const rows = inList.flatMap((cid) => state.rosterByCreator[cid] ?? []);
       return Promise.resolve(rows);
     }
-    // affected-campaigns query (route guard block) or replica lookups post-update.
-    return Promise.resolve(state.affected);
+    // Affected-campaigns guard query (has the dispatch schedulable predicate) or
+    // a post-update replica lookup. Honor `brand.orgType != COMMUNITY` so a
+    // community edit yields an empty affected set → guard skipped, matching the
+    // real DB filter the route relies on.
+    const rows =
+      "brand" in where
+        ? state.affected.filter((r) => r.orgType !== COMMUNITY_ORG_TYPE)
+        : state.affected;
+    return Promise.resolve(rows);
   });
 
   // vaAssignment.findMany: {vaUserId} (checkVaCapacity roster) vs {creatorUserId:{in}} (route).
@@ -370,5 +384,40 @@ describe("PATCH campaigns capacity guard — non-managed & authz", () => {
     expect(p.campaignFindUnique).not.toHaveBeenCalled();
     expect(guardSpy).not.toHaveBeenCalled();
     expect(p.campaignUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe("PATCH campaigns capacity guard — community / non-schedulable edits", () => {
+  it("SKIPS the guard for a COMMUNITY-brand campaign even when its creator is VA-managed", async () => {
+    // Dispatch (loadVaRosterCampaignSlots) never puts a community campaign on a
+    // VA grid, so the edit CANNOT affect any VA's capacity. The route's
+    // schedulable predicate drops it → affected empty → guard never runs, and an
+    // otherwise wildly-over-capacity raise (40 videos) still COMMITS.
+    state.target = creatorReplica({ brandId: "brand_comm" });
+    state.affected = [
+      {
+        id: "camp_r",
+        userId: "creator_r",
+        dailyVideos: 2,
+        postIntervalMin: 120,
+        orgType: COMMUNITY_ORG_TYPE,
+      },
+    ];
+    // The creator IS VA-managed with a tiny shift — proving the SKIP is due to
+    // the community predicate, not an absent VA/roster.
+    state.vaRows = [{ vaUserId: "va1" }];
+    state.managedByVa = { va1: [{ creatorUserId: "creator_r" }] };
+    state.profileByVa = { va1: SHORT_SHIFT };
+    state.rosterByCreator = {
+      creator_r: [{ id: "camp_r", userId: "creator_r", dailyVideos: 2, postIntervalMin: 120 }],
+    };
+
+    const res = await PATCH(patch("camp_r", { dailyVideos: 40 }), params("camp_r"));
+    expect(res.status).toBe(200);
+    expect(guardSpy).not.toHaveBeenCalled();
+    expect(p.campaignUpdate).toHaveBeenCalledWith({
+      where: { id: "camp_r" },
+      data: expect.objectContaining({ dailyVideos: 40 }),
+    });
   });
 });

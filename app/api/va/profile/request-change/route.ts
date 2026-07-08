@@ -29,14 +29,24 @@ export async function POST(req: Request): Promise<NextResponse> {
     return NextResponse.json({ error: "Too many requests" }, { status: 429 });
   }
 
-  // Body is optional (the button may send nothing). An empty/invalid body → {}.
-  let parsed: z.infer<typeof bodySchema>;
-  try {
-    const raw = await req.json().catch(() => ({}));
-    parsed = bodySchema.parse(raw ?? {});
-  } catch {
+  // Body is optional (the button may send nothing): a blank/whitespace body is
+  // treated as {}. But a NON-EMPTY body that is malformed JSON must FAIL — never
+  // silently coerce to {} and notify the admin with a bogus success. Parse the
+  // raw text ourselves (req.json().catch(() => ({})) would swallow the error).
+  const rawText = await req.text();
+  let raw: unknown = {};
+  if (rawText.trim().length > 0) {
+    try {
+      raw = JSON.parse(rawText);
+    } catch {
+      return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    }
+  }
+  const result = bodySchema.safeParse(raw);
+  if (!result.success) {
     return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
   }
+  const parsed = result.data;
 
   const va = await prisma.user.findUnique({
     where: { id: vaUserId },
