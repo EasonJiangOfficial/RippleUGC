@@ -4,25 +4,46 @@ import { useState } from "react";
 import { signIn, signOut } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { AuthShell } from "@/components/auth/AuthShell";
+import {
+  AuthShell,
+  AuthCard,
+  AuthDivider,
+  GoogleAuthButton,
+} from "@/components/auth/AuthShell";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { Mail, Lock, AlertCircle, ShieldCheck } from "lucide-react";
+import { AlertCircle, ShieldCheck } from "lucide-react";
 import { motion } from "framer-motion";
 import { startTwoFactor, verifyTwoFactorCode } from "@/lib/auth/client";
 
+/**
+ * Brand login — same AuthCard layout as the creator login (Google-first,
+ * "or continue with", labeled fields, footer strip). Auth behavior (2FA
+ * start / verify, brand-role assertion, redirect) is unchanged.
+ */
 export default function BrandLoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
 
   // 2FA step state — shown when /2fa/start says a code was emailed.
   const [twoFactor, setTwoFactor] = useState(false);
   const [code, setCode] = useState("");
   const [emailHint, setEmailHint] = useState("");
   const [codeDelayed, setCodeDelayed] = useState(false);
+
+  const handleGoogleSignIn = async () => {
+    setIsGoogleLoading(true);
+    try {
+      await signIn("google", { callbackUrl: "/brand/dashboard" });
+    } catch {
+      setError("Failed to start Google sign-in");
+      setIsGoogleLoading(false);
+    }
+  };
 
   /**
    * Complete a credential sign-in once the device is allowed to proceed
@@ -113,14 +134,14 @@ export default function BrandLoginPage() {
     <AuthShell>
       {twoFactor ? (
         <>
-          <div className="text-center mb-4">
-            <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-blue-500/10 border border-blue-500/20 mb-3">
+          <div className="mb-5 text-center">
+            <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-blue-500/20 bg-blue-500/10">
               <ShieldCheck size={20} className="text-blue-400" />
             </div>
-            <h1 className="text-xl font-bold text-themed tracking-tight">
+            <h1 className="text-2xl font-bold tracking-tight text-themed">
               Enter your code
             </h1>
-            <p className="text-themed-muted mt-1 text-sm">
+            <p className="mt-1.5 text-sm text-themed-muted">
               We emailed a 6-digit code{emailHint ? ` to ${emailHint}` : ""}.
               It expires in 10 minutes.
             </p>
@@ -132,44 +153,46 @@ export default function BrandLoginPage() {
             )}
           </div>
 
-          <form onSubmit={handleVerifyCode} className="space-y-3">
-            {error && (
-              <motion.div
-                initial={{ opacity: 0, y: -10 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="p-2.5 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-2 text-red-400 text-sm"
+          <AuthCard>
+            <form onSubmit={handleVerifyCode} className="space-y-3">
+              {error && (
+                <motion.div
+                  initial={{ opacity: 0, y: -10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  className="flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-2.5 text-sm text-red-400"
+                >
+                  <AlertCircle size={16} />
+                  <p>{error}</p>
+                </motion.div>
+              )}
+
+              <Input
+                className="h-11"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                placeholder="6-digit code"
+                aria-label="6-digit code"
+                icon={ShieldCheck}
+                value={code}
+                onChange={(e) =>
+                  setCode(e.target.value.replace(/\D/g, "").slice(0, 6))
+                }
+                required
+              />
+
+              <Button
+                type="submit"
+                variant="primary"
+                className="h-11 w-full text-sm"
+                isLoading={isLoading}
+                disabled={code.length !== 6}
               >
-                <AlertCircle size={16} />
-                <p>{error}</p>
-              </motion.div>
-            )}
-
-            <Input
-              className="h-10 pl-10"
-              type="text"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              maxLength={6}
-              placeholder="6-digit code"
-              aria-label="6-digit code"
-              icon={ShieldCheck}
-              value={code}
-              onChange={(e) =>
-                setCode(e.target.value.replace(/\D/g, "").slice(0, 6))
-              }
-              required
-            />
-
-            <Button
-              type="submit"
-              variant="primary"
-              className="w-full h-10 text-sm"
-              isLoading={isLoading}
-              disabled={code.length !== 6}
-            >
-              Verify and sign in
-            </Button>
-          </form>
+                Verify and sign in
+              </Button>
+            </form>
+          </AuthCard>
 
           <button
             type="button"
@@ -178,88 +201,101 @@ export default function BrandLoginPage() {
               setCode("");
               setError("");
             }}
-            className="mt-3 w-full text-center text-xs text-themed-dim hover:text-themed-muted transition-colors"
+            className="mt-4 w-full text-center text-xs text-themed-dim transition-colors hover:text-themed-muted"
           >
             Use a different account
           </button>
         </>
       ) : (
         <>
-          <div className="text-center mb-4">
-            <h1 className="text-xl font-bold text-themed tracking-tight">
+          <div className="mb-5 text-center">
+            <h1 className="text-2xl font-bold tracking-tight text-themed">
               Welcome back
             </h1>
-            <p className="text-themed-muted mt-1 text-sm">
+            <p className="mt-1.5 text-sm text-themed-muted">
               Sign in to your brand dashboard
             </p>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-3">
-            {error && (
-              <motion.div
-                initial={{ opacity: 0, y: -10 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="p-2.5 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-2 text-red-400 text-sm"
-              >
-                <AlertCircle size={16} />
-                <p>{error}</p>
-              </motion.div>
-            )}
+          <AuthCard
+            footer={
+              <>
+                Don&apos;t have an account?{" "}
+                <Link
+                  href="/register/brand"
+                  className="font-medium text-blue-500 transition-colors hover:text-blue-400"
+                >
+                  Talk to Sales
+                </Link>
+              </>
+            }
+          >
+            <GoogleAuthButton
+              onClick={handleGoogleSignIn}
+              loading={isGoogleLoading}
+              label="Sign in with Google"
+            />
 
-            <div className="space-y-2.5">
+            <AuthDivider />
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              {error && (
+                <motion.div
+                  initial={{ opacity: 0, y: -10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  className="flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-2.5 text-sm text-red-400"
+                >
+                  <AlertCircle size={16} />
+                  <p>{error}</p>
+                </motion.div>
+              )}
+
               <Input
-                className="h-10 pl-10"
+                label="Email address"
+                className="h-11"
                 type="email"
-                placeholder="Email address"
-                aria-label="Email address"
-                icon={Mail}
+                placeholder="you@example.com"
+                autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 required
               />
-              <Input
-                className="h-10 pl-10"
-                type="password"
-                placeholder="Password"
-                aria-label="Password"
-                icon={Lock}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-              />
-            </div>
 
-            <div className="flex justify-end">
-              <Link
-                href="/forgot-password"
-                className="text-xs text-themed-dim hover:text-themed-muted transition-colors"
+              <div>
+                <Input
+                  label="Password"
+                  className="h-11"
+                  type="password"
+                  revealable
+                  placeholder="••••••••"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                />
+                <div className="mt-1.5 flex justify-end">
+                  <Link
+                    href="/forgot-password"
+                    className="text-xs text-themed-dim transition-colors hover:text-themed-muted"
+                  >
+                    Forgot password?
+                  </Link>
+                </div>
+              </div>
+
+              <Button
+                type="submit"
+                variant="primary"
+                className="h-11 w-full text-sm"
+                isLoading={isLoading}
               >
-                Forgot password?
-              </Link>
-            </div>
+                Sign In
+              </Button>
+            </form>
+          </AuthCard>
 
-            <Button
-              type="submit"
-              variant="primary"
-              className="w-full h-10 text-sm"
-              isLoading={isLoading}
-            >
-              Sign In
-            </Button>
-          </form>
-
-          <div className="mt-4 text-center text-sm text-themed-muted">
-            Don&apos;t have an account?{" "}
-            <Link
-              href="/register/brand"
-              className="text-blue-400 hover:text-blue-300 font-medium transition-colors"
-            >
-              Talk to Sales
-            </Link>
-          </div>
-
-          <div className="mt-2 text-center text-xs text-themed-dim">
-            <Link href="/login" className="hover:text-themed-muted transition-colors">
+          <div className="mt-4 text-center text-xs text-themed-dim">
+            <Link href="/login" className="transition-colors hover:text-themed-muted">
               Looking for Creator login?
             </Link>
           </div>
