@@ -106,6 +106,24 @@ const mockPrisma = vi.hoisted(() => ({
       return { count: hit.length };
     }),
   },
+  // Interactive transaction: run the callback against the SAME in-memory store,
+  // but SNAPSHOT first so a throw inside the callback ROLLS BACK every write —
+  // faithfully modelling Prisma's all-or-nothing $transaction semantics (which
+  // the atomic submit relies on to never leave a SUBMITTED task behind a post
+  // that failed to advance).
+  $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => {
+    const snapEdit = store.editTasks.map((r) => ({ ...r }));
+    const snapPost = store.posts.map((r) => ({ ...r }));
+    try {
+      return await fn(mockPrisma);
+    } catch (err) {
+      store.editTasks.length = 0;
+      store.editTasks.push(...snapEdit);
+      store.posts.length = 0;
+      store.posts.push(...snapPost);
+      throw err;
+    }
+  }),
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
@@ -305,11 +323,15 @@ describe("reopenEditTaskForRevision — Inc-4 NEEDS_CHANGES re-open", () => {
 // 3. submitEditTask — SUBMITTED + drives the footage sm to FEEDBACK/DONE
 // ─────────────────────────────────────────────────────────────────────────
 describe("submitEditTask — pool submit reaches the VA queue", () => {
+  const BRAND_A = "brand-1";
+  const BRAND_B = "brand-2";
+
   function seedClaimedTask(overrides: Row = {}): Row {
     const t: Row = {
       id: "et-1",
       scheduledPostId: "sp-1",
       editorUserId: "editor-1",
+      brandId: BRAND_A,
       status: "CLAIMED",
       submittedAt: null,
       ...overrides,
@@ -322,7 +344,7 @@ describe("submitEditTask — pool submit reaches the VA queue", () => {
     seedClaimedTask();
     seedPost({ editorState: "IN_PROGRESS", creativePhase: "EDITING", footageApprovedAt: new Date() });
 
-    const res = await submitEditTask("et-1", "editor-1");
+    const res = await submitEditTask("et-1", "editor-1", BRAND_A);
 
     expect(res).toEqual({ ok: true });
 
@@ -342,7 +364,7 @@ describe("submitEditTask — pool submit reaches the VA queue", () => {
     seedClaimedTask({ editorUserId: "editor-1" });
     seedPost();
 
-    const res = await submitEditTask("et-1", "editor-INTRUDER");
+    const res = await submitEditTask("et-1", "editor-INTRUDER", BRAND_A);
 
     expect(res).toEqual({
       ok: false,
@@ -358,7 +380,7 @@ describe("submitEditTask — pool submit reaches the VA queue", () => {
   });
 
   it("returns 404 for a task that does not exist", async () => {
-    const res = await submitEditTask("nope", "editor-1");
+    const res = await submitEditTask("nope", "editor-1", BRAND_A);
     expect(res).toEqual({ ok: false, status: 404, message: "Task not found." });
   });
 
@@ -366,7 +388,7 @@ describe("submitEditTask — pool submit reaches the VA queue", () => {
     seedClaimedTask({ status: "SUBMITTED", submittedAt: new Date("2026-01-01") });
     seedPost();
 
-    const res = await submitEditTask("et-1", "editor-1");
+    const res = await submitEditTask("et-1", "editor-1", BRAND_A);
 
     expect(res).toEqual({
       ok: false,
@@ -389,7 +411,7 @@ describe("submitEditTask — pool submit reaches the VA queue", () => {
       footageApprovedAt: null,
     });
 
-    const res = await submitEditTask("et-1", "editor-2");
+    const res = await submitEditTask("et-1", "editor-2", BRAND_A);
 
     expect(res).toEqual({ ok: true });
     const post = store.posts[0];
@@ -398,5 +420,74 @@ describe("submitEditTask — pool submit reaches the VA queue", () => {
     expect(post.editStartedAt).toBeInstanceOf(Date); // self-start stamp
     expect(post.editedByUserId).toBe("editor-2"); // the submitting editor is credited
     expect(post.editDoneAt).toBeInstanceOf(Date);
+  });
+
+  // ── FIX 1 (cross-org submit IDOR) ─────────────────────────────────────────
+  it("FIX 1 — an editor acting under brand A CANNOT submit a task CLAIMED by them in brand B (404, no transition)", async () => {
+    // The editor's own id holds this claim, but the task lives in brand B while
+    // they are acting under brand A. Brand-scoping the claim + the existence
+    // lookup means it looks identical to a missing task (404) — no leak.
+    seedClaimedTask({ editorUserId: "editor-1", brandId: BRAND_B });
+    seedPost({ editorState: "IN_PROGRESS", creativePhase: "EDITING" });
+
+    const res = await submitEditTask("et-1", "editor-1", BRAND_A);
+
+    expect(res).toEqual({ ok: false, status: 404, message: "Task not found." });
+    // The brand-B task is UNTOUCHED — still CLAIMED, never SUBMITTED.
+    expect(store.editTasks[0].status).toBe("CLAIMED");
+    expect(store.editTasks[0].submittedAt).toBeNull();
+    expect(store.editTasks[0].editorUserId).toBe("editor-1");
+    // The brand-B post never transitioned to FEEDBACK.
+    expect(store.posts[0].editorState).toBe("IN_PROGRESS");
+    expect(store.posts[0].creativePhase).toBe("EDITING");
+  });
+
+  // ── FIX 3 (submit must be atomic) ─────────────────────────────────────────
+  it("FIX 3 — submit against a post FINISH rejects → 409 and the SUBMITTED flip ROLLS BACK (task stays CLAIMED)", async () => {
+    seedClaimedTask({ editorUserId: "editor-1" });
+    // A post already in FEEDBACK is NOT in EDITING → planEditorTransition(FINISH)
+    // rejects. The task-claim flip inside the same $transaction must roll back.
+    seedPost({
+      editorState: "IN_PROGRESS",
+      creativePhase: "FEEDBACK",
+      editStartedAt: new Date("2026-01-01T00:00:00Z"),
+      editedByUserId: "editor-1",
+      editDoneAt: null,
+      footageApprovedAt: new Date("2026-01-02T00:00:00Z"),
+    });
+
+    const res = await submitEditTask("et-1", "editor-1", BRAND_A);
+
+    expect(res).toEqual({
+      ok: false,
+      status: 409,
+      message: "This video is no longer in a submittable state.",
+    });
+    // ATOMIC: the EditTask was NOT left SUBMITTED — the flip rolled back.
+    const task = store.editTasks[0];
+    expect(task.status).toBe("CLAIMED");
+    expect(task.submittedAt).toBeNull();
+    // The post is untouched (no half-write): still FEEDBACK, prior approval kept.
+    const post = store.posts[0];
+    expect(post.editorState).toBe("IN_PROGRESS");
+    expect(post.creativePhase).toBe("FEEDBACK");
+    expect(post.editDoneAt).toBeNull();
+    expect(post.footageApprovedAt).toEqual(new Date("2026-01-02T00:00:00Z"));
+  });
+
+  it("FIX 3 — the happy path commits BOTH writes in one transaction (task SUBMITTED AND post FEEDBACK/DONE)", async () => {
+    seedClaimedTask({ editorUserId: "editor-1" });
+    seedPost({ editorState: "IN_PROGRESS", creativePhase: "EDITING" });
+
+    const res = await submitEditTask("et-1", "editor-1", BRAND_A);
+
+    expect(res).toEqual({ ok: true });
+    // Exactly one transaction wrapped the whole submit.
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+    // Both sides landed together.
+    expect(store.editTasks[0].status).toBe("SUBMITTED");
+    expect(store.editTasks[0].submittedAt).toBeInstanceOf(Date);
+    expect(store.posts[0].editorState).toBe("DONE");
+    expect(store.posts[0].creativePhase).toBe("FEEDBACK");
   });
 });

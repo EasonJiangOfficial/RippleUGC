@@ -4,8 +4,9 @@
  * Guarded:
  *   1. AUTH — requireEditor (401 anon / 403 non-editor), DB-asserted role.
  *   2. IDOR — submitEditTask's compare-and-set is scoped to
- *      (status=CLAIMED, editorUserId=me): a task claimed by another editor
- *      returns 403, a not-yet/no-longer-claimed task 409, a missing one 404.
+ *      (status=CLAIMED, editorUserId=me, brandId=my-org): a task in ANOTHER
+ *      org returns 404 (no existence leak), a task claimed by another editor
+ *      403, a not-yet/no-longer-claimed task 409, a missing one 404.
  *
  * On success the task flips SUBMITTED and the linked post is driven to
  * FEEDBACK/DONE (reused planEditorTransition FINISH) so it becomes VA-queue-
@@ -19,11 +20,11 @@ import { submitEditTask } from "@/lib/editor/pool";
 type Params = { params: Promise<{ id: string }> };
 
 export async function POST(_req: Request, { params }: Params) {
-  const { userId, error } = await requireEditor();
+  const { userId, brandId, error } = await requireEditor();
   if (error) return error;
 
   const { id } = await params;
-  const result = await submitEditTask(id, userId);
+  const result = await submitEditTask(id, userId, brandId);
   if (!result.ok) {
     return NextResponse.json({ error: result.message }, { status: result.status });
   }

@@ -280,7 +280,7 @@ describe("getEditorPoolQueue — IDOR scoping", () => {
     expect(queue.claimed.map((r) => r.id)).not.toContain("claim-other");
   });
 
-  it("queries AVAILABLE by {brandId,status} and CLAIMED by {editorUserId,status} — claimed is NOT scoped by brandId", async () => {
+  it("queries AVAILABLE by {brandId,status} and CLAIMED by {brandId,editorUserId,status} — claimed is org- AND owner-scoped", async () => {
     await getEditorPoolQueue("editor-A", "brand-1");
 
     expect(captured.calls).toHaveLength(2);
@@ -292,10 +292,49 @@ describe("getEditorPoolQueue — IDOR scoping", () => {
     )?.where;
 
     expect(availWhere).toEqual({ brandId: "brand-1", status: "AVAILABLE" });
-    // The claimed bucket MUST key on editorUserId (ownership), NOT brandId — a
-    // brandId-keyed claimed query would expose every editor's claimed tasks.
-    expect(claimWhere).toEqual({ editorUserId: "editor-A", status: "CLAIMED" });
-    expect(claimWhere).not.toHaveProperty("brandId");
+    // The claimed bucket keys on BOTH brandId (org) AND editorUserId (ownership).
+    // Owner-only would surface the tasks this editor's id holds in a DIFFERENT
+    // org (cross-org leak, FIX 2); org-only would surface OTHER editors' claimed
+    // tasks in this org. Both keys are required to be safe.
+    expect(claimWhere).toEqual({
+      brandId: "brand-1",
+      editorUserId: "editor-A",
+      status: "CLAIMED",
+    });
+    expect(claimWhere).toHaveProperty("brandId", "brand-1");
+  });
+
+  it("FIX 2 — a multi-org editor's claimed bucket EXCLUDES the task their own id claimed in ANOTHER org", async () => {
+    store.tasks = [
+      makeTask({
+        id: "mine-b1",
+        scheduledPostId: "p-b1",
+        status: "CLAIMED",
+        brandId: "brand-1",
+        editorUserId: "editor-A",
+        revisionNote: "brand-1 note",
+        claimedAt: new Date("2026-07-08T01:00:00Z"),
+      }),
+      makeTask({
+        id: "mine-b2",
+        scheduledPostId: "p-b2",
+        status: "CLAIMED",
+        brandId: "brand-2",
+        editorUserId: "editor-A",
+        revisionNote: "brand-2 SECRET note",
+        claimedAt: new Date("2026-07-08T01:00:00Z"),
+      }),
+    ];
+
+    // Acting under brand-1 — the brand-2 task this same id claimed must NOT leak.
+    const queue = await getEditorPoolQueue("editor-A", "brand-1");
+
+    expect(queue.claimed.map((r) => r.id)).toEqual(["mine-b1"]);
+    expect(queue.claimed.map((r) => r.id)).not.toContain("mine-b2");
+    // The cross-org creator/script/caption/revision-note never crosses over.
+    expect(queue.claimed.map((r) => r.revisionNote)).not.toContain(
+      "brand-2 SECRET note",
+    );
   });
 
   it("short-circuits to empty buckets with NO DB query when brandId is empty (fail-closed)", async () => {
@@ -476,6 +515,10 @@ describe("GET /api/editor/queue — auth gate + scope pass-through", () => {
 
     // The real query used the session scope, not a caller-supplied one.
     const claimWhere = captured.calls.find((c) => c.where.status === "CLAIMED")?.where;
-    expect(claimWhere).toEqual({ editorUserId: "editor-A", status: "CLAIMED" });
+    expect(claimWhere).toEqual({
+      brandId: "brand-1",
+      editorUserId: "editor-A",
+      status: "CLAIMED",
+    });
   });
 });

@@ -133,7 +133,10 @@ export async function getEditorPoolQueue(
   if (!brandId) return { available: [], claimed: [] };
   const [available, claimed] = await Promise.all([
     loadTasks({ brandId, status: EDIT_TASK_STATUS.AVAILABLE }),
-    loadTasks({ editorUserId, status: EDIT_TASK_STATUS.CLAIMED }),
+    // Claimed bucket is scoped by BOTH brandId AND editorUserId: a multi-org
+    // editor acting under this org must never see the tasks their own id holds
+    // in a DIFFERENT org (creator/script/caption/revision-note cross-org leak).
+    loadTasks({ brandId, editorUserId, status: EDIT_TASK_STATUS.CLAIMED }),
   ]);
   return {
     available: available.map(toRow),
