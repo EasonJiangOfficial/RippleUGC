@@ -1411,7 +1411,7 @@ export default function LandingPage() {
             </Link>
             <Link
               href="/register"
-              className="px-4 py-1.5 text-[13px] font-semibold text-white bg-gray-900 rounded-full hover:bg-gray-800 transition-colors"
+              className="px-4 py-1.5 text-[13px] font-semibold text-white bg-gray-900 rounded-xl hover:bg-gray-800 transition-colors"
             >
               Get Started
             </Link>
@@ -2858,7 +2858,7 @@ export default function LandingPage() {
           <motion.div variants={fadeUp}>
             <MagneticButton
               href="/register"
-              className="inline-block px-10 py-4 text-lg font-semibold rounded-full text-white bg-gray-900 hover:bg-gray-800 transition-colors"
+              className="inline-block px-10 py-4 text-lg font-semibold rounded-xl text-white bg-gray-900 hover:bg-gray-800 transition-colors"
             >
               Get started free
             </MagneticButton>
