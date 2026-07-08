@@ -1,0 +1,389 @@
+/**
+ * Campaign-scoping tests for the "Same-Campaign Creators" sync
+ * (lib/brand-inspiration.ts) — regression suite for the over-sync bug where
+ * EVERY ConnectedAccount owned by every brand member was linked into every
+ * sibling campaign (fitness/trading/personal accounts polluting an unrelated
+ * brand campaign, plus spc_… placeholder rows).
+ */
+import { describe, it, expect, beforeEach } from "vitest";
+import { vi } from "vitest";
+
+vi.mock("@/lib/prisma", async () => {
+  const m = await import("./helpers/brand-inspiration-store");
+  return { prisma: m.createPrismaMock(m.getStore()) };
+});
+
+vi.mock("@/lib/refresh/targets", async () => {
+  const m = await import("./helpers/brand-inspiration-store");
+  return m.createTargetsMock(m.getStore());
+});
+
+vi.mock("@/lib/campaign/niche-stamp", () => ({
+  stampInspirationCreatorNicheFromCampaign: vi.fn(async () => undefined),
+}));
+
+import {
+  getStore,
+  resetStore,
+  addCampaign,
+  addMembership,
+  addAccount,
+  addPostTarget,
+  addPublicCreator,
+  addRefreshLink,
+  linksForCampaign,
+  linkUsernames,
+} from "./helpers/brand-inspiration-store";
+import {
+  syncBrandInspirationForCreator,
+  syncGroupInspirationForCreator,
+  reconcileAllBrandInspirations,
+  reconcileGroupInspiration,
+  removeCreatorFromBrandInspiration,
+} from "@/lib/brand-inspiration";
+
+const store = getStore();
+
+/** Brand-P fixture: two creators, each with a campaign-attached account. */
+function seedBrandP() {
+  addCampaign(store, { id: "camp-b", userId: "beschy", brandId: "brand-P" });
+  addCampaign(store, { id: "camp-j", userId: "jordan", brandId: "brand-P" });
+  addMembership(store, "brand-P", "beschy");
+  addMembership(store, "brand-P", "jordan");
+  addAccount(store, {
+    userId: "beschy",
+    platform: "INSTAGRAM",
+    username: "beschy_phrasly",
+    campaignId: "camp-b",
+  });
+  addAccount(store, {
+    userId: "jordan",
+    platform: "INSTAGRAM",
+    username: "jordan_ig",
+    campaignId: "camp-j",
+  });
+}
+
+beforeEach(() => resetStore(store));
+
+describe("scope (i): accounts used on OTHER brands / no campaign are NOT synced", () => {
+  it("excludes a member's account that is attached to another brand's campaign", async () => {
+    seedBrandP();
+    // Beschy's fitness account is attached to a DIFFERENT brand's campaign.
+    addCampaign(store, { id: "camp-fit", userId: "beschy", brandId: "brand-F" });
+    addMembership(store, "brand-F", "beschy");
+    addAccount(store, {
+      userId: "beschy",
+      platform: "INSTAGRAM",
+      username: "beschydoesfitness",
+      campaignId: "camp-fit",
+    });
+
+    await syncBrandInspirationForCreator("brand-P", "beschy");
+
+    // Jordan's Phrasly campaign sees ONLY the account beschy uses for Phrasly.
+    expect(linkUsernames(store, "camp-j")).toEqual(["beschy_phrasly"]);
+    // And the other brand's campaign was not touched by brand-P's sync.
+    expect(linkUsernames(store, "camp-fit")).toEqual([]);
+  });
+
+  it("excludes a member's personal account with no campaign attachment", async () => {
+    seedBrandP();
+    addAccount(store, {
+      userId: "beschy",
+      platform: "TIKTOK",
+      username: "beschy_personal",
+      campaignId: null,
+    });
+
+    await syncBrandInspirationForCreator("brand-P", "beschy");
+
+    expect(linkUsernames(store, "camp-j")).toEqual(["beschy_phrasly"]);
+  });
+
+  it("does not leak accounts across master groups of the SAME brand", async () => {
+    // Brand-B runs two separate campaign groups (two masters).
+    addCampaign(store, { id: "m1", userId: "brand-B", brandId: "brand-B", isMaster: true });
+    addCampaign(store, { id: "m2", userId: "brand-B", brandId: "brand-B", isMaster: true });
+    addCampaign(store, { id: "r1a", userId: "alice", brandId: "brand-B", masterCampaignId: "m1" });
+    addCampaign(store, { id: "r1b", userId: "bob", brandId: "brand-B", masterCampaignId: "m1" });
+    addCampaign(store, { id: "r2c", userId: "carol", brandId: "brand-B", masterCampaignId: "m2" });
+    addMembership(store, "brand-B", "alice");
+    addMembership(store, "brand-B", "bob");
+    addMembership(store, "brand-B", "carol");
+    addAccount(store, { userId: "alice", platform: "INSTAGRAM", username: "alice_ig", campaignId: "r1a" });
+    addAccount(store, { userId: "bob", platform: "TIKTOK", username: "bob_tt", campaignId: "r1b" });
+    addAccount(store, { userId: "carol", platform: "INSTAGRAM", username: "carol_ig", campaignId: "r2c" });
+
+    await syncBrandInspirationForCreator("brand-B", "alice");
+
+    // Group 1 members see each other…
+    expect(linkUsernames(store, "r1a")).toEqual(["bob_tt"]);
+    expect(linkUsernames(store, "r1b")).toEqual(["alice_ig"]);
+    // …but carol's group-2 campaign never sees group-1 accounts.
+    expect(linkUsernames(store, "r2c")).toEqual([]);
+  });
+});
+
+describe("scope (ii): accounts actually posting for the campaign ARE synced", () => {
+  it("includes an unattached account that has a PostTarget on a peer campaign's post", async () => {
+    seedBrandP();
+    // Jordan posts to camp-j from a second account that was never attached.
+    const posting = addAccount(store, {
+      userId: "jordan",
+      platform: "TIKTOK",
+      username: "jordan_tt",
+      campaignId: null,
+    });
+    addPostTarget(store, posting.id, "camp-j");
+    // …and posts to a DIFFERENT brand's campaign from a third account.
+    addCampaign(store, { id: "camp-x", userId: "jordan", brandId: "brand-X" });
+    const offBrand = addAccount(store, {
+      userId: "jordan",
+      platform: "TIKTOK",
+      username: "jordan_offbrand",
+      campaignId: null,
+    });
+    addPostTarget(store, offBrand.id, "camp-x");
+
+    await syncBrandInspirationForCreator("brand-P", "jordan");
+
+    expect(linkUsernames(store, "camp-b")).toEqual(["jordan_ig", "jordan_tt"]);
+  });
+});
+
+describe("scope (iii): reconcile removes over-synced rows, preserves manual rows", () => {
+  it("cleans up sync-managed junk but never touches MANUAL rows", async () => {
+    seedBrandP();
+    // Pre-fix pollution in jordan's campaign: beschy's fitness account and a
+    // provider-placeholder handle, both linked by the old over-broad sync.
+    const fitnessPc = addPublicCreator(store, "INSTAGRAM", "beschydoesfitness");
+    addRefreshLink(store, {
+      campaignId: "camp-j",
+      publicCreatorId: fitnessPc.id,
+      platform: "INSTAGRAM",
+      username: "beschydoesfitness",
+      origin: "CAMPAIGN",
+    });
+    const junkPc = addPublicCreator(store, "TIKTOK", "spc_zN5luhJMvD6U");
+    addRefreshLink(store, {
+      campaignId: "camp-j",
+      publicCreatorId: junkPc.id,
+      platform: "TIKTOK",
+      username: "spc_zN5luhJMvD6U",
+      origin: "CAMPAIGN",
+    });
+    // The brand also manually tracks a competitor — must survive untouched.
+    const manualPc = addPublicCreator(store, "INSTAGRAM", "competitor_x");
+    addRefreshLink(store, {
+      campaignId: "camp-j",
+      publicCreatorId: manualPc.id,
+      platform: "INSTAGRAM",
+      username: "competitor_x",
+      origin: "MANUAL",
+    });
+
+    const result = await reconcileAllBrandInspirations();
+
+    expect(result.brandsScanned).toBe(1);
+    // Removed exactly the two polluted sync-managed rows.
+    expect(result.sourcesRemoved).toBe(2);
+    // Added the two legitimate campaign-scoped accounts.
+    expect(result.sourcesAdded).toBe(2);
+    expect(linkUsernames(store, "camp-j")).toEqual(["beschy_phrasly", "competitor_x"]);
+    const manualRow = linksForCampaign(store, "camp-j").find(
+      (r) => r.username === "competitor_x",
+    );
+    expect(manualRow?.origin).toBe("MANUAL");
+    expect(linkUsernames(store, "camp-b")).toEqual(["jordan_ig"]);
+  });
+
+  it("does not flip an existing MANUAL row to CAMPAIGN when the account qualifies", async () => {
+    seedBrandP();
+    // Brand already manually tracks jordan's campaign account in camp-b.
+    const pc = addPublicCreator(store, "INSTAGRAM", "jordan_ig");
+    addRefreshLink(store, {
+      campaignId: "camp-b",
+      publicCreatorId: pc.id,
+      platform: "INSTAGRAM",
+      username: "jordan_ig",
+      origin: "MANUAL",
+    });
+
+    const result = await reconcileAllBrandInspirations();
+
+    const rows = linksForCampaign(store, "camp-b");
+    expect(rows).toHaveLength(1);
+    expect(rows[0].origin).toBe("MANUAL");
+    expect(result.sourcesRemoved).toBe(0);
+  });
+
+  it("group reconcile also removes stale rows and adds scoped ones", async () => {
+    // Standalone master group (no brand).
+    addCampaign(store, { id: "master-1", userId: "admin-1", isMaster: true });
+    addCampaign(store, { id: "g1", userId: "uma", masterCampaignId: "master-1" });
+    addCampaign(store, { id: "g2", userId: "vic", masterCampaignId: "master-1" });
+    addAccount(store, { userId: "uma", platform: "INSTAGRAM", username: "uma_ig", campaignId: "g1" });
+    // Vic's unrelated personal account was over-synced into g1 by the old code.
+    addAccount(store, { userId: "vic", platform: "TIKTOK", username: "vic_personal", campaignId: null });
+    const stalePc = addPublicCreator(store, "TIKTOK", "vic_personal");
+    addRefreshLink(store, {
+      campaignId: "g1",
+      publicCreatorId: stalePc.id,
+      platform: "TIKTOK",
+      username: "vic_personal",
+      origin: "CAMPAIGN",
+    });
+
+    const result = await reconcileGroupInspiration("master-1");
+
+    expect(result.syncsRun).toBe(2);
+    expect(result.sourcesRemoved).toBe(1);
+    expect(result.sourcesAdded).toBe(1); // uma_ig → g2
+    expect(linkUsernames(store, "g1")).toEqual([]);
+    expect(linkUsernames(store, "g2")).toEqual(["uma_ig"]);
+  });
+});
+
+describe("scope (iv): placeholder, disconnected, and junk accounts are excluded", () => {
+  it("never syncs placeholder usernames, disconnected accounts, display-name junk, or unscrapeable platforms", async () => {
+    seedBrandP();
+    // Post-for-Me placeholder handle attached to the campaign.
+    addAccount(store, {
+      userId: "jordan",
+      platform: "TIKTOK",
+      username: "spc_zN5luhJMvD6U",
+      campaignId: "camp-j",
+    });
+    addAccount(store, {
+      userId: "jordan",
+      platform: "TIKTOK",
+      username: "sa_1AbCdEfGh",
+      campaignId: "camp-j",
+    });
+    // Disconnected account still attached to the campaign row.
+    addAccount(store, {
+      userId: "jordan",
+      platform: "INSTAGRAM",
+      username: "jordan_old",
+      campaignId: "camp-j",
+      disconnectedAt: new Date(),
+    });
+    // PFM sometimes stores a TikTok display name instead of the handle.
+    addAccount(store, {
+      userId: "jordan",
+      platform: "TIKTOK",
+      username: "Maria Baio",
+      campaignId: "camp-j",
+    });
+    // The scraper can't fetch YouTube accounts — don't create dead rows.
+    addAccount(store, {
+      userId: "jordan",
+      platform: "YOUTUBE",
+      username: "jordanchannel",
+      campaignId: "camp-j",
+    });
+
+    await syncBrandInspirationForCreator("brand-P", "jordan");
+
+    expect(linkUsernames(store, "camp-b")).toEqual(["jordan_ig"]);
+  });
+
+  it("normalizes mixed-case usernames to lowercase so @Maria and @maria can't fork", async () => {
+    seedBrandP();
+    addAccount(store, {
+      userId: "jordan",
+      platform: "TIKTOK",
+      username: "BeschyLifts",
+      campaignId: "camp-j",
+    });
+
+    await syncBrandInspirationForCreator("brand-P", "jordan");
+
+    expect(linkUsernames(store, "camp-b")).toEqual(["beschylifts", "jordan_ig"]);
+  });
+});
+
+describe("scope (v): idempotency", () => {
+  it("repeated syncs create no duplicates", async () => {
+    seedBrandP();
+
+    await syncBrandInspirationForCreator("brand-P", "beschy");
+    const after1 = store.refreshLinks.size;
+    expect(after1).toBe(2); // beschy_phrasly→camp-j, jordan_ig→camp-b
+
+    await syncBrandInspirationForCreator("brand-P", "beschy");
+    await syncBrandInspirationForCreator("brand-P", "jordan");
+    expect(store.refreshLinks.size).toBe(after1);
+  });
+
+  it("a second reconcile run is a no-op", async () => {
+    seedBrandP();
+    const junkPc = addPublicCreator(store, "INSTAGRAM", "over_synced");
+    addRefreshLink(store, {
+      campaignId: "camp-j",
+      publicCreatorId: junkPc.id,
+      platform: "INSTAGRAM",
+      username: "over_synced",
+      origin: "CAMPAIGN",
+    });
+
+    const first = await reconcileAllBrandInspirations();
+    expect(first.sourcesAdded).toBe(2);
+    expect(first.sourcesRemoved).toBe(1);
+
+    const second = await reconcileAllBrandInspirations();
+    expect(second.sourcesAdded).toBe(0);
+    expect(second.sourcesRemoved).toBe(0);
+    expect(linkUsernames(store, "camp-j")).toEqual(["beschy_phrasly"]);
+    expect(linkUsernames(store, "camp-b")).toEqual(["jordan_ig"]);
+  });
+});
+
+describe("group sync scoping", () => {
+  it("only syncs accounts used for member campaigns of the group", async () => {
+    addCampaign(store, { id: "master-2", userId: "admin-2", isMaster: true });
+    addCampaign(store, { id: "h1", userId: "uma", masterCampaignId: "master-2" });
+    addCampaign(store, { id: "h2", userId: "vic", masterCampaignId: "master-2" });
+    addAccount(store, { userId: "uma", platform: "INSTAGRAM", username: "uma_ig", campaignId: "h1" });
+    addAccount(store, { userId: "uma", platform: "TIKTOK", username: "uma_other", campaignId: null });
+    addAccount(store, { userId: "vic", platform: "TIKTOK", username: "vic_tt", campaignId: "h2" });
+
+    await syncGroupInspirationForCreator("master-2", "uma");
+
+    expect(linkUsernames(store, "h1")).toEqual(["vic_tt"]);
+    expect(linkUsernames(store, "h2")).toEqual(["uma_ig"]);
+  });
+});
+
+describe("removeCreatorFromBrandInspiration (disconnect flow)", () => {
+  it("removes legacy mixed-case sync rows case-insensitively but leaves MANUAL rows", async () => {
+    seedBrandP();
+    // Legacy sync row created by the old code with the raw-cased username.
+    const legacyPc = addPublicCreator(store, "TIKTOK", "BeschyLifts");
+    addRefreshLink(store, {
+      campaignId: "camp-j",
+      publicCreatorId: legacyPc.id,
+      platform: "TIKTOK",
+      username: "BeschyLifts",
+      origin: "CAMPAIGN",
+    });
+    // Jordan ALSO manually tracks the same handle — must survive.
+    addRefreshLink(store, {
+      campaignId: "camp-j",
+      publicCreatorId: addPublicCreator(store, "TIKTOK", "beschylifts").id,
+      platform: "TIKTOK",
+      username: "beschylifts",
+      origin: "MANUAL",
+    });
+
+    await removeCreatorFromBrandInspiration("brand-P", "beschy", {
+      platform: "TIKTOK",
+      username: "BeschyLifts",
+    });
+
+    const remaining = linksForCampaign(store, "camp-j");
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0].origin).toBe("MANUAL");
+  });
+});

@@ -1,204 +1,56 @@
 /**
  * Tests for reconcileAllBrandInspirations — the daily drift-repair cron.
+ *
+ * Runs on the shared in-memory store (helpers/brand-inspiration-store) under
+ * the campaign-scoped rules: only accounts attached to / posting for a
+ * campaign in the group are expected; stale sync-managed rows are removed.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-interface CampaignRow {
-  id: string;
-  userId: string;
-  brandId: string | null;
-}
-interface AccountRow {
-  userId: string;
-  platform: "INSTAGRAM" | "TIKTOK";
-  username: string;
-  disconnectedAt: Date | null;
-}
-interface RefreshLinkRow {
-  id: string;
-  campaignId: string;
-  publicCreatorId: string | null;
-  platform: "INSTAGRAM" | "TIKTOK" | null;
-  username: string | null;
-}
-interface PublicCreatorRow {
-  id: string;
-  platform: "INSTAGRAM" | "TIKTOK";
-  username: string;
-}
-
-const store = vi.hoisted(() => ({
-  campaigns: new Map<string, CampaignRow>(),
-  memberships: [] as { brandId: string; creatorId: string }[],
-  accounts: [] as AccountRow[],
-  publicCreators: new Map<string, PublicCreatorRow>(),
-  refreshLinks: new Map<string, RefreshLinkRow>(),
-  seq: 0,
-  brandFindManyThrowsForBrand: null as string | null,
-}));
-
-vi.mock("@/lib/prisma", () => {
-  const genId = () => `id-${++store.seq}`;
-
-  const prisma = {
-    campaign: {
-      findMany: async ({ where, select, distinct }: any = {}) => {
-        let list = [...store.campaigns.values()];
-        if (where?.brandId !== undefined) {
-          if (where.brandId === null) list = list.filter((c) => c.brandId === null);
-          else if (where.brandId?.not === null)
-            list = list.filter((c) => c.brandId !== null);
-          else list = list.filter((c) => c.brandId === where.brandId);
-        }
-        if (where?.userId !== undefined) {
-          if (typeof where.userId === "object" && "not" in where.userId) {
-            list = list.filter((c) => c.userId !== where.userId.not);
-          } else if (typeof where.userId === "object" && "in" in where.userId) {
-            list = list.filter((c) => where.userId.in.includes(c.userId));
-          } else {
-            list = list.filter((c) => c.userId === where.userId);
-          }
-        }
-        if (distinct?.includes("brandId")) {
-          const seen = new Set<string | null>();
-          list = list.filter((c) => {
-            if (seen.has(c.brandId)) return false;
-            seen.add(c.brandId);
-            return true;
-          });
-        }
-        return list.map((c) => {
-          if (!select) return c;
-          const out: any = {};
-          for (const k of Object.keys(select)) out[k] = (c as any)[k];
-          return out;
-        });
-      },
-    },
-    brandMembership: {
-      findMany: async ({ where }: any = {}) => {
-        if (
-          store.brandFindManyThrowsForBrand &&
-          where?.brandId === store.brandFindManyThrowsForBrand
-        ) {
-          throw new Error("Simulated brand-1 failure");
-        }
-        let list = [...store.memberships];
-        if (where?.brandId) list = list.filter((m) => m.brandId === where.brandId);
-        return list.map((m) => ({ ...m }));
-      },
-    },
-    connectedAccount: {
-      findMany: async ({ where }: any = {}) => {
-        let list = [...store.accounts];
-        if (where?.userId !== undefined) {
-          if (typeof where.userId === "object" && "in" in where.userId) {
-            list = list.filter((a) => where.userId.in.includes(a.userId));
-          } else {
-            list = list.filter((a) => a.userId === where.userId);
-          }
-        }
-        if (where?.disconnectedAt === null)
-          list = list.filter((a) => a.disconnectedAt === null);
-        return list.map((a) => ({ ...a }));
-      },
-    },
-    publicCreator: {
-      upsert: async ({ where, create }: any) => {
-        const key = `${where.platform_username.platform}:${where.platform_username.username}`;
-        const existing = store.publicCreators.get(key);
-        if (existing) return existing;
-        const rec: PublicCreatorRow = {
-          id: genId(),
-          platform: create.platform,
-          username: create.username,
-        };
-        store.publicCreators.set(key, rec);
-        return rec;
-      },
-      findMany: async () => [...store.publicCreators.values()],
-    },
-    campaignRefreshLink: {
-      findMany: async ({ where }: any = {}) => {
-        let list = [...store.refreshLinks.values()];
-        if (where?.campaignId?.in)
-          list = list.filter((r) => where.campaignId.in.includes(r.campaignId));
-        return list.map((r) => ({
-          id: r.id,
-          campaignId: r.campaignId,
-          target: { publicCreatorId: r.publicCreatorId },
-        }));
-      },
-      deleteMany: async ({ where }: any) => {
-        const toDelete: string[] = [];
-        for (const [key, row] of store.refreshLinks.entries()) {
-          if (where.id?.in && !where.id.in.includes(row.id)) continue;
-          toDelete.push(key);
-        }
-        for (const k of toDelete) store.refreshLinks.delete(k);
-        return { count: toDelete.length };
-      },
-    },
-    $transaction: async (fnOrArr: any) => {
-      if (typeof fnOrArr === "function") return fnOrArr(prisma);
-      return Promise.all(fnOrArr);
-    },
-  };
-
-  return { prisma };
+vi.mock("@/lib/prisma", async () => {
+  const m = await import("./helpers/brand-inspiration-store");
+  return { prisma: m.createPrismaMock(m.getStore()) };
 });
 
+vi.mock("@/lib/refresh/targets", async () => {
+  const m = await import("./helpers/brand-inspiration-store");
+  return m.createTargetsMock(m.getStore());
+});
 
-vi.mock("@/lib/refresh/targets", () => ({
-  linkPublicCreatorToCampaign: async (input: {
-    campaignId: string;
-    publicCreatorId: string;
-    platform: string;
-    username: string;
-    origin: string;
-  }) => {
-    const key = `${input.campaignId}:${input.publicCreatorId}`;
-    if (store.refreshLinks.has(key)) return store.refreshLinks.get(key)!.id;
-    const rec = {
-      id: `id-${++store.seq}`,
-      campaignId: input.campaignId,
-      publicCreatorId: input.publicCreatorId,
-      platform: input.platform,
-      username: input.username,
-    };
-    store.refreshLinks.set(key, rec);
-    return rec.id;
-  },
-  deleteCampaignRefreshLinks: vi.fn(),
+vi.mock("@/lib/campaign/niche-stamp", () => ({
+  stampInspirationCreatorNicheFromCampaign: vi.fn(async () => undefined),
 }));
 
+import {
+  getStore,
+  resetStore,
+  addCampaign,
+  addMembership,
+  addAccount,
+  addPostTarget,
+  addPublicCreator,
+  addRefreshLink,
+  linkUsernames,
+} from "./helpers/brand-inspiration-store";
 import { reconcileAllBrandInspirations } from "@/lib/brand-inspiration";
 
-function reset() {
-  store.campaigns.clear();
-  store.memberships.length = 0;
-  store.accounts.length = 0;
-  store.publicCreators.clear();
-  store.refreshLinks.clear();
-  store.seq = 0;
-  store.brandFindManyThrowsForBrand = null;
-}
+const store = getStore();
+
+beforeEach(() => resetStore(store));
 
 describe("reconcileAllBrandInspirations", () => {
-  beforeEach(reset);
-
   it("returns zero counts when no brand campaigns exist", async () => {
     const result = await reconcileAllBrandInspirations();
     expect(result).toEqual({ brandsScanned: 0, sourcesAdded: 0, sourcesRemoved: 0 });
   });
 
   it("adds missing inspiration entries for drifted brands", async () => {
-    store.campaigns.set("camp-a", { id: "camp-a", userId: "a", brandId: "brand-1" });
-    store.campaigns.set("camp-b", { id: "camp-b", userId: "b", brandId: "brand-1" });
-    store.memberships.push({ brandId: "brand-1", creatorId: "a" });
-    store.memberships.push({ brandId: "brand-1", creatorId: "b" });
-    store.accounts.push({ userId: "a", platform: "INSTAGRAM", username: "a_ig", disconnectedAt: null });
-    store.accounts.push({ userId: "b", platform: "TIKTOK", username: "b_tt", disconnectedAt: null });
+    addCampaign(store, { id: "camp-a", userId: "a", brandId: "brand-1" });
+    addCampaign(store, { id: "camp-b", userId: "b", brandId: "brand-1" });
+    addMembership(store, "brand-1", "a");
+    addMembership(store, "brand-1", "b");
+    addAccount(store, { userId: "a", platform: "INSTAGRAM", username: "a_ig", campaignId: "camp-a" });
+    addAccount(store, { userId: "b", platform: "TIKTOK", username: "b_tt", campaignId: "camp-b" });
 
     const result = await reconcileAllBrandInspirations();
 
@@ -208,18 +60,63 @@ describe("reconcileAllBrandInspirations", () => {
     expect(result.sourcesRemoved).toBe(0);
   });
 
-  it("errors in one brand do not block others", async () => {
-    store.campaigns.set("camp-a", { id: "camp-a", userId: "a", brandId: "brand-1" });
-    store.campaigns.set("camp-c", { id: "camp-c", userId: "c", brandId: "brand-2" });
-    store.campaigns.set("camp-d", { id: "camp-d", userId: "d", brandId: "brand-2" });
-    store.memberships.push({ brandId: "brand-1", creatorId: "a" });
-    store.memberships.push({ brandId: "brand-2", creatorId: "c" });
-    store.memberships.push({ brandId: "brand-2", creatorId: "d" });
-    store.accounts.push({ userId: "c", platform: "INSTAGRAM", username: "c_ig", disconnectedAt: null });
-    store.accounts.push({ userId: "d", platform: "TIKTOK", username: "d_tt", disconnectedAt: null });
+  it("counts an account as campaign-scoped when it posted for the campaign", async () => {
+    addCampaign(store, { id: "camp-a", userId: "a", brandId: "brand-1" });
+    addCampaign(store, { id: "camp-b", userId: "b", brandId: "brand-1" });
+    addMembership(store, "brand-1", "a");
+    addMembership(store, "brand-1", "b");
+    // a's account is not attached but has posted for camp-a.
+    const acct = addAccount(store, { userId: "a", platform: "INSTAGRAM", username: "a_ig", campaignId: null });
+    addPostTarget(store, acct.id, "camp-a");
 
-    // Make brand-1 throw
-    store.brandFindManyThrowsForBrand = "brand-1";
+    const result = await reconcileAllBrandInspirations();
+
+    expect(result.sourcesAdded).toBe(1);
+    expect(linkUsernames(store, "camp-b")).toEqual(["a_ig"]);
+  });
+
+  it("removes stale sync-managed rows but preserves MANUAL rows", async () => {
+    addCampaign(store, { id: "camp-a", userId: "a", brandId: "brand-1" });
+    addCampaign(store, { id: "camp-b", userId: "b", brandId: "brand-1" });
+    addMembership(store, "brand-1", "a");
+    addMembership(store, "brand-1", "b");
+    // b's only account is NOT used for any brand-1 campaign.
+    addAccount(store, { userId: "b", platform: "TIKTOK", username: "b_offtopic", campaignId: null });
+    const stalePc = addPublicCreator(store, "TIKTOK", "b_offtopic");
+    addRefreshLink(store, {
+      campaignId: "camp-a",
+      publicCreatorId: stalePc.id,
+      platform: "TIKTOK",
+      username: "b_offtopic",
+      origin: "CAMPAIGN",
+    });
+    const manualPc = addPublicCreator(store, "INSTAGRAM", "handpicked");
+    addRefreshLink(store, {
+      campaignId: "camp-a",
+      publicCreatorId: manualPc.id,
+      platform: "INSTAGRAM",
+      username: "handpicked",
+      origin: "MANUAL",
+    });
+
+    const result = await reconcileAllBrandInspirations();
+
+    expect(result.sourcesRemoved).toBe(1);
+    expect(linkUsernames(store, "camp-a")).toEqual(["handpicked"]);
+  });
+
+  it("errors in one brand do not block others", async () => {
+    addCampaign(store, { id: "camp-a", userId: "a", brandId: "brand-1" });
+    addCampaign(store, { id: "camp-c", userId: "c", brandId: "brand-2" });
+    addCampaign(store, { id: "camp-d", userId: "d", brandId: "brand-2" });
+    addMembership(store, "brand-1", "a");
+    addMembership(store, "brand-2", "c");
+    addMembership(store, "brand-2", "d");
+    addAccount(store, { userId: "c", platform: "INSTAGRAM", username: "c_ig", campaignId: "camp-c" });
+    addAccount(store, { userId: "d", platform: "TIKTOK", username: "d_tt", campaignId: "camp-d" });
+
+    // Make brand-1's campaign load throw
+    store.campaignFindManyThrowsForBrand = "brand-1";
 
     const result = await reconcileAllBrandInspirations();
 

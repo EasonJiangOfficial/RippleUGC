@@ -5,6 +5,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import {
+  reconcileBrandInspiration,
+  reconcileGroupInspiration,
+} from "@/lib/brand-inspiration";
 
 type Params = { params: Promise<{ id: string; accountId: string }> };
 
@@ -25,6 +29,20 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
     where: { id: accountId },
     data: { campaignId: null },
   });
+
+  // The account is no longer campaign-scoped — drop it from campaign-mates'
+  // sync-managed "Same-Campaign Creators" rows now instead of waiting for the
+  // daily reconcile cron. (Both helpers swallow their own errors; an account
+  // that still has posts targeting the campaign keeps qualifying.)
+  const campaign = await prisma.campaign.findUnique({
+    where: { id: campaignId },
+    select: { brandId: true, masterCampaignId: true },
+  });
+  if (campaign?.brandId) {
+    await reconcileBrandInspiration(campaign.brandId);
+  } else if (campaign?.masterCampaignId) {
+    await reconcileGroupInspiration(campaign.masterCampaignId);
+  }
 
   return NextResponse.json({ success: true });
 }

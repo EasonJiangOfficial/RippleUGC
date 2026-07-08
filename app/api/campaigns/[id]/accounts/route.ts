@@ -8,6 +8,10 @@ import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { triggerMatchIfCampaignCrossPlatform } from "@/lib/matching/trigger";
+import {
+  syncBrandInspirationForCreator,
+  syncGroupInspirationForCreator,
+} from "@/lib/brand-inspiration";
 
 const schema = z.object({
   accountId: z.string().min(1),
@@ -74,6 +78,15 @@ export async function POST(req: NextRequest, { params }: Params) {
   // If this campaign now has both an IG and a TikTok account, kick off
   // cross-platform matching so the same video on both platforms groups.
   await triggerMatchIfCampaignCrossPlatform(userId!, campaignId);
+
+  // The account is now campaign-scoped — surface it in campaign-mates'
+  // "Same-Campaign Creators" sections right away (both helpers swallow their
+  // own errors; awaited because fire-and-forget is dropped on serverless).
+  if (campaign.brandId) {
+    await syncBrandInspirationForCreator(campaign.brandId, userId!);
+  } else if (campaign.masterCampaignId) {
+    await syncGroupInspirationForCreator(campaign.masterCampaignId, userId!);
+  }
 
   return NextResponse.json(updated);
 }
