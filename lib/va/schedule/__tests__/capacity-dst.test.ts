@@ -51,15 +51,23 @@ const iso = (d: Date): string => d.toISOString();
 // ─── capacityGuard (§2.2) ────────────────────────────────────────────────────
 
 describe("capacityGuard — §2.2 posts-per-shift budget", () => {
-  it("the §2.2 worked example fits: 3 students × 3 brands × 3 videos = 27 posts", () => {
+  it("the §2.2 worked example fits on TIME (450 usable ≥ 405 required) but is PHASE-infeasible", () => {
     // 9 campaigns (3×3) each 3 videos → 27 posts × 15 min = 405 min required.
     const campaigns = makeCampaigns(9, 3);
     const report = capacityGuard(LA_PROFILE, campaigns);
 
+    // §2.2 capacity numbers still hold, and time feasibility passes …
     // shift 480 min − 30 min lunch = 450 usable.
     expect(report.usableMinutes).toBe(450);
     expect(report.requiredMinutes).toBe(405);
-    expect(report.ok).toBe(true);
+    expect(report.timeFeasible).toBe(true);
+
+    // … but 9 campaigns × 15-min gap = 135 > 120-min interval, so the distinct
+    // offsets WRAP: campaign 8 (offset 120) shares campaign 0's phase and the
+    // two collide every cycle. FIX 1 catches this — the §2.2 "27 posts fit"
+    // roster was falsely advertised as fully OK; `ok` now folds phase.
+    expect(report.phaseFeasible).toBe(false);
+    expect(report.ok).toBe(false);
   });
 
   it("4 videos each OVERFLOWS the shift: 36 posts × 15 = 540 > 450 ⇒ ok:false", () => {

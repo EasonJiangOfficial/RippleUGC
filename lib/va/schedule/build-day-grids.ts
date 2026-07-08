@@ -4,8 +4,9 @@
  * `buildDayGrids` (§2.2 A) — deterministic per-campaign slot templates anchored
  * to the VA's own shift. PURE: no I/O, no input mutation.
  *
- * For campaign i (campaigns sorted by (creatorId, campaignId)):
- *   offset_i = i × vaMinGapMin              (distinct phase per campaign)
+ * For active campaign i (active = dailyVideos > 0, sorted by (creatorId,
+ * campaignId)):
+ *   offset_i = i × vaMinGapMin              (distinct phase per ACTIVE campaign)
  *   slot_k   = shiftStart + offset_i + k × intervalMin,  k ∈ [0, dailyVideos)
  * then `skipBreaks` (break-avoid + global stagger), then overflow: any slot past
  * the shift end rolls to the next working day's grid start.
@@ -14,10 +15,24 @@
  * are pooled per day and every campaign's slots are resolved against that pool
  * — equal per-brand intervals + distinct per-brand offsets keep the grid
  * collision-free, with `skipBreaks` as the safety net when offsets wrap.
+ *
+ * FEASIBILITY ASSUMPTION (FIX 1): this builder is best-effort and assumes a
+ * PHASE-FEASIBLE roster — i.e. one for which `capacityGuard(...).phaseFeasible`
+ * is true. When it is not (e.g. activeCampaigns × vaMinGapMin > intervalMin, so
+ * offsets wrap past the interval and two campaigns share a phase), `skipBreaks`
+ * will still place every slot, but it silently absorbs the collision by pushing
+ * — quietly degrading the intended per-brand cadence. `capacityGuard` is the
+ * enforcement point (a later increment gates on it); the builder does NOT
+ * re-validate here.
+ *
+ * FIX 6: a paused campaign (dailyVideos = 0) consumes NO offset — offsets are
+ * indexed over active campaigns only, so pausing a brand never shifts the
+ * surviving brands' phases. A 0-video campaign still returns an empty grid.
  */
 
 import {
   addCalendarDays,
+  compareCampaignOrder,
   localMinToUtc,
   skipBreaks,
   usableWindow,
@@ -27,21 +42,6 @@ import {
   type CampaignSlot,
   type VaShiftProfile,
 } from "./helpers";
-
-/** Deterministic sort key: (creatorId, campaignId) ascending. */
-function sortCampaigns(
-  campaigns: readonly CampaignSlot[],
-): CampaignSlot[] {
-  return [...campaigns].sort((a, b) => {
-    if (a.creatorId !== b.creatorId) {
-      return a.creatorId < b.creatorId ? -1 : 1;
-    }
-    if (a.campaignId !== b.campaignId) {
-      return a.campaignId < b.campaignId ? -1 : 1;
-    }
-    return 0;
-  });
-}
 
 /**
  * Build the day's slot grid for every campaign assigned to one VA.
@@ -72,15 +72,29 @@ export function buildDayGrids(
     return created;
   };
 
-  const sorted = sortCampaigns(campaigns);
+  const sorted = [...campaigns].sort(compareCampaignOrder);
+
+  // FIX 6: phase offsets are indexed over ACTIVE campaigns (dailyVideos > 0)
+  // only, so a paused 0-video campaign never shifts an active campaign's phase.
+  const offsetIndexByCampaign = new Map<string, number>();
+  sorted
+    .filter((c) => c.dailyVideos > 0)
+    .forEach((c, i) => offsetIndexByCampaign.set(c.campaignId, i));
 
   // Compute grids keyed by campaignId (in sorted/processing order), then emit in
   // the caller's original order.
   const gridByCampaign = new Map<string, Date[]>();
 
-  sorted.forEach((campaign, i) => {
+  sorted.forEach((campaign) => {
     validateCampaign(campaign);
-    const offset = i * gap;
+
+    // Paused campaign → empty grid, consumes no offset (FIX 6).
+    if (campaign.dailyVideos === 0) {
+      gridByCampaign.set(campaign.campaignId, []);
+      return;
+    }
+
+    const offset = (offsetIndexByCampaign.get(campaign.campaignId) ?? 0) * gap;
     const slots: Date[] = [];
     let dayIndex = 0;
     // Per-day slot index: each slot is anchored INDEPENDENTLY at the base
