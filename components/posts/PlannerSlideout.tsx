@@ -255,7 +255,7 @@ const TikTokIcon = ({ className }: { className?: string }) => (
 function PlatformGlyph({ platform, className }: { platform: string; className?: string }) {
   const p = platform.toLowerCase();
   if (p === "instagram") {
-    return <Instagram className={`${className ?? ""} text-blue-400`} />;
+    return <Instagram className={`${className ?? ""} text-blue-600 dark:text-blue-400`} />;
   }
   if (p === "youtube") {
     return <Youtube className={`${className ?? ""} text-red-500`} />;
@@ -1780,7 +1780,7 @@ export function PlannerSlideout({
           <div className="rounded-xl bg-red-500/5 border border-red-500/30 p-4">
             <div className="flex items-center gap-2 mb-1.5">
               <div className="w-2 h-2 rounded-full bg-red-500" />
-              <span className="text-xs font-semibold text-red-400">
+              <span className="text-xs font-semibold text-red-600 dark:text-red-400">
                 Rejected by {existingPost.campaign?.name ?? "the brand"}
               </span>
             </div>
@@ -1918,7 +1918,7 @@ export function PlannerSlideout({
               <p className="text-[10px] text-themed-dim">Likes</p>
             </div>
             <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
-              <MessageCircle className="w-4 h-4 mx-auto mb-1 text-blue-400" />
+              <MessageCircle className="w-4 h-4 mx-auto mb-1 text-blue-600 dark:text-blue-400" />
               <p className="text-lg font-bold text-themed">{fmtNumber(totalComments)}</p>
               <p className="text-[10px] text-themed-dim">Comments</p>
             </div>
@@ -1929,7 +1929,7 @@ export function PlannerSlideout({
         {existingPost.revenue && existingPost.revenue.total > 0 && (
           <div className="rounded-xl bg-emerald-500/5 border border-emerald-500/20 p-4">
             <div className="flex items-center gap-2 mb-3">
-              <DollarSign className="w-4 h-4 text-emerald-400" />
+              <DollarSign className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
               <span className="text-xs font-semibold text-themed">Revenue</span>
             </div>
             {/* CPM column renders only when the deal has a CPM component, so
@@ -1947,12 +1947,12 @@ export function PlannerSlideout({
               </div>
               <div>
                 <p className="text-[10px] text-themed-dim">Bonus</p>
-                <p className="text-sm font-bold text-emerald-400">{fmtMoney(existingPost.revenue.bonus)}</p>
+                <p className="text-sm font-bold text-emerald-600 dark:text-emerald-400">{fmtMoney(existingPost.revenue.bonus)}</p>
               </div>
               {(existingPost.revenue.cpm ?? 0) > 0 && (
                 <div>
                   <p className="text-[10px] text-themed-dim">CPM</p>
-                  <p className="text-sm font-bold text-emerald-400">{fmtMoney(existingPost.revenue.cpm ?? 0)}</p>
+                  <p className="text-sm font-bold text-emerald-600 dark:text-emerald-400">{fmtMoney(existingPost.revenue.cpm ?? 0)}</p>
                 </div>
               )}
               <div>
@@ -2550,11 +2550,11 @@ export function PlannerSlideout({
               {(showAllLogs ? existingPost.logs : existingPost.logs.slice(0, 5)).map((log) => (
                 <div key={log.id} className="flex items-start gap-2 text-xs">
                   {log.level === "ERROR" ? (
-                    <XCircle className="w-3.5 h-3.5 text-red-400 shrink-0 mt-0.5" />
+                    <XCircle className="w-3.5 h-3.5 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
                   ) : log.level === "WARN" ? (
-                    <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                   ) : (
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
                   )}
                   <div className="flex-1 min-w-0">
                     <p className="text-themed-muted">{log.message}</p>
@@ -2610,7 +2610,7 @@ export function PlannerSlideout({
                     setIsCancellingWarmup(false);
                   }
                 }}
-                className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-amber-500 hover:text-amber-400 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 rounded-lg transition-all"
+                className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-amber-600 hover:text-amber-500 dark:text-amber-400 dark:hover:text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 rounded-lg transition-all"
                 data-testid="cancel-warmup-button"
               >
                 {isCancellingWarmup ? "Cancelling..." : "Cancel warmup"}
@@ -2640,7 +2640,7 @@ export function PlannerSlideout({
                 setIsDeleting(false);
               }
             }}
-            className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-red-400 hover:text-red-300 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 rounded-lg transition-all ml-auto"
+            className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-red-600 hover:text-red-500 dark:text-red-400 dark:hover:text-red-300 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 rounded-lg transition-all ml-auto"
           >
             <Trash2 className="w-3 h-3" />
             {isDeleting ? "Deleting..." : "Delete"}
@@ -2713,7 +2713,7 @@ export function PlannerSlideout({
             role="status"
             className="flex items-start gap-3 rounded-xl border border-blue-500/40 bg-blue-500/10 p-3"
           >
-            <RotateCcw className="w-4 h-4 mt-0.5 text-blue-400 shrink-0" />
+            <RotateCcw className="w-4 h-4 mt-0.5 text-blue-600 dark:text-blue-400 shrink-0" />
             <div className="flex-1 text-sm">
               <p className="text-themed font-medium">
                 Restored from your last edit
@@ -2741,7 +2741,7 @@ export function PlannerSlideout({
                 setInstagramSettingsByAccount({});
                 setNeedsReattachVideo(false);
               }}
-              className="text-xs font-medium text-blue-400 hover:text-blue-300 transition-colors px-2 py-1"
+              className="text-xs font-medium text-blue-600 hover:text-blue-500 dark:text-blue-400 dark:hover:text-blue-300 transition-colors px-2 py-1"
             >
               Discard
             </button>
@@ -2757,7 +2757,7 @@ export function PlannerSlideout({
             role="alert"
             className="flex items-start gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3"
           >
-            <AlertTriangle className="w-4 h-4 mt-0.5 text-amber-400 shrink-0" />
+            <AlertTriangle className="w-4 h-4 mt-0.5 text-amber-600 dark:text-amber-400 shrink-0" />
             <div className="flex-1 text-sm">
               <p className="text-themed font-medium">
                 Your video upload didn&apos;t finish. Please re-attach.
@@ -2770,7 +2770,7 @@ export function PlannerSlideout({
             <button
               type="button"
               onClick={() => setNeedsReattachVideo(false)}
-              className="text-xs font-medium text-amber-400 hover:text-amber-300 transition-colors px-2 py-1"
+              className="text-xs font-medium text-amber-600 hover:text-amber-500 dark:text-amber-400 dark:hover:text-amber-300 transition-colors px-2 py-1"
               aria-label="Dismiss"
             >
               Dismiss
@@ -2819,7 +2819,7 @@ export function PlannerSlideout({
                 ))}
               </div>
               {!selectedCampaignId && (
-                <p className="text-xs text-amber-400 mt-2">Select a campaign to continue</p>
+                <p className="text-xs text-amber-600 dark:text-amber-400 mt-2">Select a campaign to continue</p>
               )}
             </div>
           ) : campaignId ? (
@@ -2858,7 +2858,7 @@ export function PlannerSlideout({
           <div
             className={`text-right text-xs mt-1 ${
               description.length > MAX_DESC_LENGTH * 0.9
-                ? "text-amber-400"
+                ? "text-amber-600 dark:text-amber-400"
                 : "text-themed-dim"
             }`}
           >
@@ -2921,7 +2921,7 @@ export function PlannerSlideout({
             <span
               className={
                 (hashtags.match(/#\S+/g) ?? []).length >= MAX_HASHTAGS
-                  ? "text-amber-400"
+                  ? "text-amber-600 dark:text-amber-400"
                   : "text-themed-dim"
               }
             >
@@ -3093,7 +3093,7 @@ export function PlannerSlideout({
               onClick={() => setUploadMode("file")}
               className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-all ${
                 uploadMode === "file"
-                  ? "bg-blue-600/20 border border-blue-600/40 text-blue-400"
+                  ? "bg-blue-600/20 border border-blue-600/40 text-blue-700 dark:text-blue-300"
                   : "surface-secondary border border-themed text-themed-muted hover:bg-black/10 dark:hover:bg-white/10"
               }`}
             >
@@ -3105,7 +3105,7 @@ export function PlannerSlideout({
               onClick={() => setUploadMode("drive")}
               className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-all ${
                 uploadMode === "drive"
-                  ? "bg-blue-600/20 border border-blue-600/40 text-blue-400"
+                  ? "bg-blue-600/20 border border-blue-600/40 text-blue-700 dark:text-blue-300"
                   : "surface-secondary border border-themed text-themed-muted hover:bg-black/10 dark:hover:bg-white/10"
               }`}
             >
@@ -3260,7 +3260,7 @@ export function PlannerSlideout({
                   style={{ width: `${uploadProgress}%` }}
                 />
               </div>
-              <p className="text-xs text-blue-400 font-medium text-right">
+              <p className="text-xs text-blue-600 dark:text-blue-400 font-medium text-right">
                 {uploadProgress}%
               </p>
             </div>

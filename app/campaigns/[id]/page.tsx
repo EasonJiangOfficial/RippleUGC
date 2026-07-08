@@ -2884,9 +2884,9 @@ export default function CampaignDetailPage() {
       {/* Reschedule modal */}
       {reschedulePostId && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm" onClick={() => setReschedulePostId(null)}>
-          <div className="bg-white dark:bg-neutral-900 rounded-2xl p-6 w-full max-w-sm shadow-xl border border-themed" onClick={(e) => e.stopPropagation()}>
+          <div className="bg-[var(--surface)] rounded-2xl p-6 w-full max-w-sm shadow-2xl border border-themed" onClick={(e) => e.stopPropagation()}>
             <h3 className="text-lg font-bold text-themed mb-4 flex items-center gap-2">
-              <CalendarClock className="w-5 h-5 text-amber-400" />
+              <CalendarClock className="w-5 h-5 text-amber-600 dark:text-amber-400" />
               Reschedule Post
             </h3>
             <label className="block text-sm text-themed-muted mb-2">New date &amp; time</label>

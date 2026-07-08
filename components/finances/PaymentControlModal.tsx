@@ -215,7 +215,7 @@ export function PaymentControlModal({
         <div className="relative z-10 p-5">
           {/* Header */}
           <div className="flex items-start gap-3 mb-4">
-            <div className="p-2 rounded-xl surface-secondary text-emerald-400 shrink-0">
+            <div className="p-2 rounded-xl surface-secondary text-emerald-600 dark:text-emerald-400 shrink-0">
               <DollarSign className="w-4 h-4" />
             </div>
             <div className="min-w-0">

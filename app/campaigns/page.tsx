@@ -864,10 +864,10 @@ export default function CampaignsPage() {
               transition={{ duration: 0.2 }}
               className="w-full max-w-sm"
             >
-              <GlassCard glowColor="secondary" className="p-7">
+              <GlassCard variant="glass" className="p-7">
                 <div className="flex flex-col items-center text-center gap-4">
                   <div className="w-12 h-12 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center">
-                    <TriangleAlert className="w-6 h-6 text-red-400" />
+                    <TriangleAlert className="w-6 h-6 text-red-600 dark:text-red-400" />
                   </div>
                   <div>
                     <h2 className="text-lg font-bold text-themed">Delete Campaign?</h2>
@@ -875,10 +875,10 @@ export default function CampaignsPage() {
                       <span className="font-semibold text-themed">&ldquo;{campaignToDelete.name}&rdquo;</span> will be permanently deleted.
                     </p>
                     {campaignToDelete.connectedAccounts.length > 0 && (
-                      <div className="mt-3 p-3 bg-yellow-500/10 border border-yellow-500/20 rounded-xl text-left">
-                        <p className="text-xs text-yellow-400 font-medium mb-1">Connected accounts will be unlinked:</p>
+                      <div className="mt-3 p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl text-left">
+                        <p className="text-xs text-amber-700 dark:text-amber-300 font-medium mb-1">Connected accounts will be unlinked:</p>
                         {campaignToDelete.connectedAccounts.map((a) => (
-                          <p key={a.id} className="text-xs text-yellow-300/70">• @{a.username} ({a.platform})</p>
+                          <p key={a.id} className="text-xs text-amber-700/80 dark:text-amber-300/80">• @{a.username} ({a.platform})</p>
                         ))}
                       </div>
                     )}
@@ -927,7 +927,7 @@ export default function CampaignsPage() {
               transition={{ duration: 0.2 }}
               className="w-full max-w-2xl"
             >
-              <GlassCard glowColor="primary" className="p-8 max-h-[90vh] overflow-y-auto">
+              <GlassCard variant="glass" className="p-8 max-h-[90vh] overflow-y-auto">
                 <div className="flex items-center justify-between mb-6">
                   <h2 className="text-xl font-bold text-themed">New Campaign</h2>
                   <button
@@ -1089,7 +1089,7 @@ export default function CampaignsPage() {
                 ) : (
                 <form onSubmit={handleCreate} className="space-y-5">
                   {createError && (
-                    <div className="p-3 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-2 text-red-400 text-sm">
+                    <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-xl flex items-center gap-2 text-red-700 dark:text-red-300 text-sm">
                       <AlertCircle size={16} />
                       <p>{createError}</p>
                     </div>
@@ -1167,7 +1167,7 @@ export default function CampaignsPage() {
               transition={{ duration: 0.2 }}
               className="w-full max-w-md"
             >
-              <GlassCard glowColor="accent" className="p-8">
+              <GlassCard variant="glass" className="p-8">
                 <div className="flex items-center justify-between mb-6">
                   <h2 className="text-xl font-bold text-themed">Join a Brand or Community</h2>
                   <button
@@ -1222,7 +1222,7 @@ export default function CampaignsPage() {
                     required
                   />
                   {joinMessage && (
-                    <p className={`text-sm ${joinMessage.includes("Failed") || joinMessage.includes("Invalid") ? "text-red-400" : "text-emerald-400"}`}>
+                    <p className={`text-sm ${joinMessage.includes("Failed") || joinMessage.includes("Invalid") ? "text-red-600 dark:text-red-400" : "text-emerald-600 dark:text-emerald-400"}`}>
                       {joinMessage}
                     </p>
                   )}
