@@ -16,6 +16,7 @@ import { describe, it, expect } from "vitest";
 import {
   buildDayGrids,
   onBrandApproval,
+  NoQualifyingSlotError,
   capacityGuard,
   usableWindow,
   jitter,
@@ -177,6 +178,25 @@ describe("FIX 2 — next-day fallback runs the qualification predicate", () => {
     // had blindly returned the next-day 12:00).
     const gapToPlaced = Math.abs(result.getTime() - utc(9, 720).getTime());
     expect(gapToPlaced).toBeGreaterThanOrEqual(VA_MIN_GAP * MIN);
+  });
+
+  it("THROWS NoQualifyingSlotError when the whole horizon is exhausted (re-gate #2)", () => {
+    // The campaign's single daily slot is occupied by a placed post on EVERY day
+    // across the 14-day horizon, so no day qualifies. The scheduler must fail
+    // loudly rather than silently return the last (occupied) slot.
+    const grid: CampaignDayGrid = { campaignId: "c1", slots: [utc(8, 720)] };
+    const placedTimesUtc = Array.from({ length: 20 }, (_, d) => utc(8 + d, 720));
+    expect(() =>
+      onBrandApproval({
+        campaignId: "c1",
+        videoId: "vid-3", // jitter 0 → each day's slot lands exactly on a placed time
+        grids: [grid],
+        placedTimesUtc,
+        lastPostOnAccountUtc: null,
+        nowUtc: utc(8, 600), // 10:00 — today's slot is still warmable, just occupied
+        profile: UTC_PROFILE,
+      }),
+    ).toThrow(NoQualifyingSlotError);
   });
 });
 

@@ -51,8 +51,29 @@ export interface OnBrandApprovalInput {
 }
 
 /**
+ * Thrown when no grid slot qualifies within the `MAX_OVERFLOW_DAYS` horizon —
+ * every candidate is un-warmable, collides with another placed post, or breaks
+ * the same-account gap. Distinct + exported so the dispatch layer (a later
+ * increment) can catch it and raise an admin "no posting slot available"
+ * alert instead of silently scheduling onto an occupied slot (Codex HIGH #2).
+ */
+export class NoQualifyingSlotError extends Error {
+  constructor(
+    readonly campaignId: string,
+    readonly videoId: string,
+    readonly horizonDays: number,
+  ) {
+    super(
+      `onBrandApproval: no qualifying slot for campaign ${campaignId} (video ${videoId}) within ${horizonDays} days — capacity/backlog issue`,
+    );
+    this.name = "NoQualifyingSlotError";
+  }
+}
+
+/**
  * Pick the UTC instant a brand-approved video should be scheduled at.
- * @throws if the campaign has no grid, or its grid has no slots.
+ * @throws {Error} if the campaign has no grid, or its grid has no slots.
+ * @throws {NoQualifyingSlotError} if no slot qualifies within the horizon.
  */
 export function onBrandApproval(input: OnBrandApprovalInput): Date {
   const {
@@ -120,12 +141,10 @@ export function onBrandApproval(input: OnBrandApprovalInput): Date {
     }
   }
 
-  // Horizon exhausted (only under pathological placed/last inputs). Return the
-  // earliest slot on the last day tried + jitter so a Date is always produced.
-  const fallback =
-    materializeOnDay(slots[0], MAX_OVERFLOW_DAYS, profile.timezone) ??
-    slots[0].getTime();
-  return new Date(fallback + jitterMs);
+  // Horizon exhausted: every slot on every day within the window is un-warmable
+  // or collides. Fail loudly (Codex HIGH #2) rather than return an occupied slot
+  // — the caller surfaces this as an admin "no slot available" alert.
+  throw new NoQualifyingSlotError(campaignId, videoId, MAX_OVERFLOW_DAYS);
 }
 
 /**

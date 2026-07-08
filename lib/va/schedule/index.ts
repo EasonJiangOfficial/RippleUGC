@@ -12,7 +12,7 @@
  */
 
 export { buildDayGrids } from "./build-day-grids";
-export { onBrandApproval } from "./on-brand-approval";
+export { onBrandApproval, NoQualifyingSlotError } from "./on-brand-approval";
 export type { OnBrandApprovalInput } from "./on-brand-approval";
 
 export {
