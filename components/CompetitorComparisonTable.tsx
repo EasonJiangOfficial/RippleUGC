@@ -8,18 +8,18 @@ const competitors = [
   {
     name: "RippleUGC",
     highlight: true,
-    // Keep in sync with PRICING (lib/pricing-display.ts: Pro $29/mo, Max
-    // $49/mo) and PLAN_LIMITS (lib/plan.ts: Pro 10/day, Max 40/day). Monthly
-    // rates, to match the competitor columns' monthly basis.
+    // Keep pricing in sync with PRICING (lib/pricing-display.ts: Pro $29/mo,
+    // Max $49/mo). Monthly rates, to match the competitor columns' basis. The
+    // ✓ feature rows are all real Ripple capabilities — do not overclaim.
     startingPrice: "$29/mo",
     freePlan: true,
-    freePlanDetail: "7-day free trial",
-    maxPosts: "40/day ($49/mo)",
-    videoFirst: true,
+    freePlanDetail: "7-day free trial, no card",
+    ugcVideoFirst: true,
+    accountWarmup: true,
     creatorPayments: true,
-    teamCollaboration: "Pro ($29/mo)",
-    videoAutoApproval: true,
-    platforms: "Instagram, TikTok",
+    brandDeals: true,
+    managedService: true,
+    teamSeats: "From $29/mo",
   },
   {
     name: "Repurpose.io",
@@ -27,12 +27,12 @@ const competitors = [
     startingPrice: "$35/mo",
     freePlan: false,
     freePlanDetail: "14-day trial only",
-    maxPosts: "Unlimited ($79/mo)",
-    videoFirst: true,
+    ugcVideoFirst: true,
+    accountWarmup: false,
     creatorPayments: false,
-    teamCollaboration: "$79/mo (Pro)",
-    videoAutoApproval: false,
-    platforms: "YouTube, Instagram, TikTok, +more",
+    brandDeals: false,
+    managedService: false,
+    teamSeats: "$149/mo (Agency)",
   },
   {
     name: "Buffer",
@@ -40,25 +40,25 @@ const competitors = [
     startingPrice: "$5/channel/mo",
     freePlan: true,
     freePlanDetail: "3 channels, 10 posts each",
-    maxPosts: "2000/channel/mo",
-    videoFirst: false,
+    ugcVideoFirst: false,
+    accountWarmup: false,
     creatorPayments: false,
-    teamCollaboration: "$10/channel (Team)",
-    videoAutoApproval: false,
-    platforms: "11+ platforms",
+    brandDeals: false,
+    managedService: false,
+    teamSeats: "$12/channel",
   },
   {
     name: "Later",
     highlight: false,
     startingPrice: "$25/mo",
     freePlan: false,
-    freePlanDetail: "Free trial only",
-    maxPosts: "150/mo ($110/mo)",
-    videoFirst: false,
+    freePlanDetail: "14-day trial only",
+    ugcVideoFirst: false,
+    accountWarmup: false,
     creatorPayments: false,
-    teamCollaboration: "$50/mo (Growth)",
-    videoAutoApproval: false,
-    platforms: "8 platforms",
+    brandDeals: false,
+    managedService: false,
+    teamSeats: "$50/mo (Growth)",
   },
   {
     name: "Hootsuite",
@@ -66,12 +66,12 @@ const competitors = [
     startingPrice: "$99/mo",
     freePlan: false,
     freePlanDetail: "No free plan",
-    maxPosts: "Unlimited ($99/mo)",
-    videoFirst: false,
+    ugcVideoFirst: false,
+    accountWarmup: false,
     creatorPayments: false,
-    teamCollaboration: "$249/mo (Team)",
-    videoAutoApproval: false,
-    platforms: "10+ platforms",
+    brandDeals: false,
+    managedService: false,
+    teamSeats: "$249/mo (Team)",
   },
 ];
 
@@ -84,11 +84,12 @@ type RowDef = {
 const rows: RowDef[] = [
   { label: "Starting price", key: "startingPrice", type: "text" },
   { label: "Free plan", key: "freePlan", type: "boolean" },
-  { label: "Max posts", key: "maxPosts", type: "text" },
-  { label: "Video-first scheduling", key: "videoFirst", type: "boolean" },
-  { label: "Creator payments", key: "creatorPayments", type: "boolean" },
-  { label: "Team collaboration", key: "teamCollaboration", type: "text" },
-  { label: "Video auto-approval", key: "videoAutoApproval", type: "boolean" },
+  { label: "UGC & short-form video first", key: "ugcVideoFirst", type: "boolean" },
+  { label: "Account warm-up (anti-shadowban)", key: "accountWarmup", type: "boolean" },
+  { label: "Creator payments & CPM tracking", key: "creatorPayments", type: "boolean" },
+  { label: "Brand-deal management", key: "brandDeals", type: "boolean" },
+  { label: "Done-for-you managed service", key: "managedService", type: "boolean" },
+  { label: "Team seats", key: "teamSeats", type: "text" },
 ];
 
 function BoolCell({ value, variant }: { value: boolean; variant: Variant }) {
@@ -148,7 +149,7 @@ export function CompetitorComparisonTable({
             isLight ? "text-gray-400" : "text-themed-muted"
           }`}
         >
-          See how RippleUGC compares to other popular scheduling tools.
+          Built for UGC creators and brand deals — not just another scheduler.
         </p>
       </div>
 
@@ -229,7 +230,7 @@ export function CompetitorComparisonTable({
           isLight ? "text-gray-300" : "text-themed-dim"
         }`}
       >
-        Pricing as of March 2026. Subject to change by respective providers.
+        Pricing as of July 2026. Subject to change by respective providers.
       </p>
     </div>
   );
