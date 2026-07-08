@@ -231,6 +231,8 @@ export interface DiscordEmbedField {
  *  worker composes this itself so `sendDigestMessage` stays a dumb transport. */
 export interface DiscordEmbed {
   readonly title?: string;
+  /** Makes the title a clickable hyperlink (Discord embed `url`). */
+  readonly url?: string;
   readonly description?: string;
   readonly color?: number;
   readonly fields?: readonly DiscordEmbedField[];
