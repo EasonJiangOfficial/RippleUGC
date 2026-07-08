@@ -168,6 +168,9 @@ export async function requestBrandRevision(
     postId: post.id,
     videoLabel,
     note,
+    // NEW count for this cycle (planFootageTransition returns it as a literal) so a
+    // 2nd revision of the same post isn't deduped away — the note must reach the editor.
+    revisionCount: plan.patch.editRevisionCount,
   }).catch(() => {});
   await cancelVaWarmupReminderJobs(post.id).catch(() => {});
   await cancelPostReminderJob(post.id).catch(() => {});

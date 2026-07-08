@@ -35,6 +35,14 @@ function createdBody(): string {
   return first?.data?.body ?? "";
 }
 
+/** The dedupeKey of the first created Notification row. */
+function createdDedupeKey(): string {
+  const first = mockPrisma.notification.create.mock.calls[0]?.[0] as
+    | { data?: { dedupeKey?: string } }
+    | undefined;
+  return first?.data?.dedupeKey ?? "";
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   mockPrisma.editorAssignment.findMany.mockResolvedValue([{ editorUserId: "editor-1" }]);
@@ -99,5 +107,27 @@ describe("notifyEditorsRevisionRequested — FIX 2 revision-note threading", () 
     ).resolves.toBeUndefined();
 
     expect(mockPrisma.notification.create).not.toHaveBeenCalled();
+  });
+
+  it("folds revisionCount into the dedupeKey so a 2nd revision isn't deduped away", async () => {
+    // Cycle 2 (revisionCount=2) must produce a DIFFERENT key than cycle 1, or the
+    // unique dedupeKey collides and the editor never sees the new note.
+    await notifyEditorsRevisionRequested({
+      creatorUserId: "creator-1",
+      postId: "post-1",
+      videoLabel: "x",
+      note: "second pass: fix the CTA",
+      revisionCount: 2,
+    });
+    expect(createdDedupeKey()).toBe("editor-revision:post-1:editor-1:2");
+  });
+
+  it("keeps the legacy per-post dedupeKey when revisionCount is omitted (creator-side caller)", async () => {
+    await notifyEditorsRevisionRequested({
+      creatorUserId: "creator-1",
+      postId: "post-1",
+      videoLabel: "x",
+    });
+    expect(createdDedupeKey()).toBe("editor-revision:post-1:editor-1");
   });
 });
