@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
 import { AlertCircle } from "lucide-react";
 import { InviteLandingCard } from "@/components/invites/InviteLandingCard";
+import { PENDING_INVITE_CODE_KEY } from "@/components/invites/PendingInviteResolver";
 
 interface InviteDetails {
   code: string;
@@ -61,6 +62,19 @@ export default function InviteCodeLandingPage({
       cancelled = true;
     };
   }, [code]);
+
+  // Stash the code for post-signup auto-join (PendingInviteResolver reads it
+  // back once authenticated). Only while logged out — a logged-in visitor joins
+  // via the button below.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (authStatus !== "unauthenticated") return;
+    try {
+      window.localStorage.setItem(PENDING_INVITE_CODE_KEY, code);
+    } catch {
+      // noop
+    }
+  }, [authStatus, code]);
 
   const sessionUser = session?.user as
     | { role?: string; email?: string }

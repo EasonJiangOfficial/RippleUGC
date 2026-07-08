@@ -64,7 +64,15 @@ export function classifyRoute(pathname: string): RouteClassification {
     pathname === "/forgot-password";
   const isPreviewPage = pathname.startsWith("/preview");
   const isLegalPage = pathname === "/privacy" || pathname === "/terms";
-  const isInvitePage = pathname.startsWith("/invites");
+  // BOTH invite landing surfaces are public + shell-less:
+  //   /invites/[token] — email magic-link invite (plural)
+  //   /invite/[code]   — shareable invite-code link (singular)
+  // The singular form must be listed explicitly: "/invites".startsWith check
+  // does NOT match "/invite/abc", so without it a logged-out visitor is bounced
+  // to /login and a fresh authenticated creator is bounced into onboarding —
+  // in both cases they never reach the join.
+  const isInvitePage =
+    pathname.startsWith("/invites") || pathname.startsWith("/invite/");
   // /pricing and /pricing/decide both render without the app shell. The
   // decision page is a full-screen trial gate — keeping the sidebar off it
   // means an expired-trial user cannot navigate away without deciding.
