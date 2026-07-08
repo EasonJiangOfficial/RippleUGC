@@ -2,14 +2,17 @@
  * Renders a PNG summary card for the daily Discord digest. Pure SVG → resvg;
  * uploaded as a Discord attachment so the embed isn't text-only.
  *
- * Sharp/librsvg on slim Docker images has no system fonts, which renders text
- * as empty boxes — bundle Inter via @fontsource and load it explicitly.
+ * Fonts are the whole ballgame here (see digest-card-fonts.ts for the bug
+ * history): resvg only parses raw TTF/OTF, so we feed it per-process TTFs
+ * decompressed from the bundled @fontsource WOFF v1 files. A font failure
+ * throws (DigestCardFontError) instead of rendering a glyphless card —
+ * deliverCreatorDigest catches it and sends the text-only digest.
  */
 import { Resvg } from "@resvg/resvg-js";
 import type { CreatorDigestData } from "./discord-digest";
 import {
   DIGEST_CARD_FONT_FAMILY,
-  DIGEST_CARD_FONT_FILES,
+  loadDigestCardFontFiles,
 } from "./digest-card-fonts";
 
 function formatCompact(n: number): string {
@@ -83,16 +86,21 @@ export function buildDigestCardSvg(d: CreatorDigestData, orgName: string): strin
 </svg>`;
 }
 
-/** Render the digest card as PNG bytes for Discord upload. */
+/**
+ * Render the digest card as PNG bytes for Discord upload.
+ * Throws DigestCardFontError when usable fonts can't be produced — callers
+ * must fall back to a text-only digest rather than attach a blank card.
+ */
 export async function renderDigestCardImage(
   d: CreatorDigestData,
   orgName: string,
 ): Promise<Uint8Array> {
+  const fontFiles = await loadDigestCardFontFiles();
   const svg = buildDigestCardSvg(d, orgName);
   const resvg = new Resvg(svg, {
     fitTo: { mode: "width", value: WIDTH },
     font: {
-      fontFiles: [...DIGEST_CARD_FONT_FILES],
+      fontFiles: [...fontFiles],
       loadSystemFonts: false,
       defaultFontFamily: DIGEST_CARD_FONT_FAMILY,
     },

@@ -575,9 +575,25 @@ export async function deliverCreatorDigest(
   now: Date = new Date(),
 ): Promise<void> {
   const embed = formatDigestEmbed(data, conn.orgName, now);
-  const card = await renderDigestCardImage(data, conn.orgName);
+  const transport = { botAccessToken: conn.botToken, channelId };
+  // A card render failure (fonts missing/unparseable, resvg crash) must NEVER
+  // ship a blank image (glyphless PNGs went out silently before) and must not
+  // block the digest either — degrade to the text-only embed and log loudly.
+  let card: Uint8Array | null = null;
+  try {
+    card = await renderDigestCardImage(data, conn.orgName);
+  } catch (err) {
+    console.error(
+      `[discord-digest] summary-card render failed for creator ${data.creatorId} — sending text-only digest:`,
+      err instanceof Error ? err.message : err,
+    );
+  }
+  if (!card) {
+    await sendDigestMessage(transport, embed);
+    return;
+  }
   await sendDigestMessage(
-    { botAccessToken: conn.botToken, channelId },
+    transport,
     { ...embed, image: { url: "attachment://digest-card.png" } },
     { filename: "digest-card.png", bytes: card, contentType: "image/png" },
   );
