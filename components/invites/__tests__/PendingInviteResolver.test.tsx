@@ -34,6 +34,7 @@ import {
   PENDING_INVITE_CODE_KEY,
   stashPendingInviteToken,
   stashPendingInviteCode,
+  isResolvingPendingInvite,
 } from "@/lib/invites/pending-invite-storage";
 
 const fetchMock = vi.fn();
@@ -78,6 +79,9 @@ describe("PendingInviteResolver", () => {
     // Lands them on the dashboard (both roadmaps co-render there), winning the
     // race against AppLayout's onboarding-wizard redirect.
     expect(replace).toHaveBeenCalledWith("/dashboard");
+    // The resolving flag is released once the join settles (AppLayout can
+    // resume its normal onboarding check).
+    await waitFor(() => expect(isResolvingPendingInvite()).toBe(false));
   });
 
   it("joins with a stashed invite code via /api/campaigns/connect", async () => {

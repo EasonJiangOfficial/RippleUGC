@@ -9,6 +9,7 @@ import { useRouter, usePathname } from "next/navigation";
 import { Spinner } from "@/components/ui/Spinner";
 import { ToastProvider } from "@/lib/toast-context";
 import { PendingInviteResolver } from "@/components/invites/PendingInviteResolver";
+import { isResolvingPendingInvite } from "@/lib/invites/pending-invite-storage";
 import { ToastWrapper } from "@/components/ui/ToastWrapper";
 import { Menu, X, PanelLeft } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
@@ -143,11 +144,20 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
     }
 
     if (status === "authenticated" && !isPublicPage && !isOnboarding) {
+      // Suppress the onboarding bounce while PendingInviteResolver is auto-
+      // accepting an invite: joining an org completes onboarding, but our own
+      // profile fetch can read a stale onboardingCompleted=false and push the
+      // creator to /onboarding → /posts/create instead of the dashboard where
+      // both roadmaps co-render. The resolver (child effect) sets this flag
+      // before this (parent) effect runs, and navigates to /dashboard itself.
+      if (isResolvingPendingInvite()) return;
       // Check onboarding from DB — redirect to /onboarding if not completed
       fetch("/api/user/profile")
         .then((r) => r.ok ? r.json() : null)
         .then((profile) => {
           if (!profile || profile.onboardingCompleted) return;
+          // Re-check: the invite may have started resolving after the fetch began.
+          if (isResolvingPendingInvite()) return;
           // User has NOT completed onboarding — brands get the brand tour, creators get the creator tour
           const onboardingPath = profile.role === "BRAND" ? "/onboarding/brand" : "/onboarding";
           router.push(onboardingPath);

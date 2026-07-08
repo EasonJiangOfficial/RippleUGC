@@ -10,6 +10,8 @@ import {
   stashPendingInviteCode,
   readPendingInvite,
   clearPendingInvite,
+  setResolvingPendingInvite,
+  isResolvingPendingInvite,
   PENDING_INVITE_TOKEN_KEY,
   PENDING_INVITE_CODE_KEY,
   PENDING_INVITE_AT_KEY,
@@ -69,5 +71,13 @@ describe("pending-invite-storage", () => {
 
   it("returns absent when nothing is stashed", () => {
     expect(readPendingInvite()).toEqual({ token: null, code: null });
+  });
+
+  it("tracks the resolving flag (AppLayout reads it to suppress the onboarding bounce)", () => {
+    expect(isResolvingPendingInvite()).toBe(false);
+    setResolvingPendingInvite(true);
+    expect(isResolvingPendingInvite()).toBe(true);
+    setResolvingPendingInvite(false);
+    expect(isResolvingPendingInvite()).toBe(false);
   });
 });

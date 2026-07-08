@@ -7,6 +7,7 @@ import { useToast } from "@/lib/toast-context";
 import {
   readPendingInvite,
   clearPendingInvite,
+  setResolvingPendingInvite,
 } from "@/lib/invites/pending-invite-storage";
 
 /**
@@ -43,6 +44,12 @@ export function PendingInviteResolver() {
     if (!token && !code) return;
     handled.current = true;
 
+    // Mark "resolving" SYNCHRONOUSLY so AppLayout's onboarding redirect (parent
+    // effect, runs after this child effect) suppresses itself until the join
+    // settles — otherwise its stale profile read can bounce the creator to
+    // /onboarding → /posts/create instead of the dashboard (Codex HIGH).
+    setResolvingPendingInvite(true);
+
     // Clear SYNCHRONOUSLY, before any await — so if AppLayout swaps between its
     // shell-less and shell-full branches (remounting this component with a fresh
     // `handled` ref) the remounted instance reads nothing and can't re-fire.
@@ -51,11 +58,14 @@ export function PendingInviteResolver() {
 
     // Brand accounts can't accept creator invites — the value is already dropped.
     const role = (session?.user as { role?: string } | undefined)?.role;
-    if (role === "BRAND") return;
+    if (role === "BRAND") {
+      setResolvingPendingInvite(false);
+      return;
+    }
 
     void (async () => {
       let joined = false;
-
+      try {
       if (token) {
         try {
           const res = await fetch(
@@ -104,16 +114,19 @@ export function PendingInviteResolver() {
         }
       }
 
-      // Land the creator on the dashboard, where the Ripple "Getting started"
-      // roadmap and the org's own roadmap co-render. The join just completed the
-      // creator's onboarding server-side (accept/connect routes), but AppLayout
-      // may already have bounced a fresh creator toward the /onboarding wizard
-      // off a stale onboardingCompleted=false read — navigating here wins that
-      // race and ejects them from the now-unnecessary wizard. replace() keeps
-      // the wizard/invite page out of history.
-      if (joined) {
-        router.replace("/dashboard");
-        router.refresh();
+      } finally {
+        // Land the creator on the dashboard, where the Ripple "Getting started"
+        // roadmap and the org's own roadmap co-render. The join just completed
+        // the creator's onboarding server-side (accept/connect routes); navigate
+        // BEFORE releasing the resolving flag so AppLayout's next effect (now on
+        // /dashboard) reads the fresh, completed profile instead of racing.
+        if (joined) {
+          router.replace("/dashboard");
+          router.refresh();
+        }
+        // Always release the suppression flag — even on a failed/no-op join, so
+        // a genuine non-member creator is redirected to onboarding on next nav.
+        setResolvingPendingInvite(false);
       }
     })();
   }, [status, session, router, toast]);
