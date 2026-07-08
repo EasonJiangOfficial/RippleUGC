@@ -280,6 +280,15 @@ vi.mock("@/lib/storage", () => ({
 }));
 vi.mock("@/lib/session", () => ({ requireSession: (...a: unknown[]) => requireSessionMock(...a) }));
 
+// Wrap the REAL dispatchUltraPost in a spy so ONE test can force it to throw
+// (verifying handleApprovalDecision never crashes on an unexpected dispatch
+// escape). By default it calls straight through — every other test exercises the
+// real implementation exactly as before.
+vi.mock("@/lib/ultra/dispatch", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/ultra/dispatch")>();
+  return { ...actual, dispatchUltraPost: vi.fn(actual.dispatchUltraPost) };
+});
+
 // ─── System under test (real) ──────────────────────────────────────────────────
 import { handleApprovalDecision } from "@/lib/messaging";
 import { dispatchUltraPost } from "@/lib/ultra/dispatch";
@@ -521,9 +530,9 @@ describe("dispatch — creator with no VA assigned fails safe", () => {
   });
 });
 
-// ─── E. Enqueue failure rolls back the atomic claim ─────────────────────────────
-describe("dispatchUltraPost — enqueue failure rollback", () => {
-  it("rolls status/publishJobId/vaDecidedAt back to PENDING_APPROVAL on postQueue.add failure", async () => {
+// ─── E. Enqueue failure SELF-HEALS (no revert) ──────────────────────────────────
+describe("dispatchUltraPost — enqueue failure self-heals", () => {
+  it("keeps the post SCHEDULED with tasks minted so recover-scheduled re-enqueues", async () => {
     seedRoster();
     seedHeldPost("post-E");
     queueAdd.mockRejectedValueOnce(new Error("redis down"));
@@ -531,15 +540,17 @@ describe("dispatchUltraPost — enqueue failure rollback", () => {
 
     const res = await dispatchUltraPost({ postId: "post-E", now: NOW });
 
-    expect(res.ok).toBe(false);
-    expect(res.reason).toBe("enqueue-failed");
+    // Self-heal: the committed unit STANDS. Only the BullMQ job is missing, which
+    // recoverOverdueScheduledPosts re-enqueues (publishJobId CAS) once overdue —
+    // so the post is genuinely scheduled and dispatch reports success.
+    expect(res.ok).toBe(true);
     const row = store.posts.get("post-E");
-    expect(row.status).toBe("PENDING_APPROVAL");
-    expect(row.publishJobId).toBeNull();
-    expect(row.vaDecidedAt).toBeNull();
-    // Tasks were minted in the tx, then DELETED by the enqueue-failure
-    // compensation — the committed unit is fully unwound.
-    expect(store.warmupTasks).toHaveLength(0);
+    expect(row.status).toBe("SCHEDULED");
+    expect(row.publishJobId).not.toBeNull();
+    expect(row.vaDecidedAt).toBeInstanceOf(Date);
+    expect(store.targets.every((t) => t.status === "SCHEDULED")).toBe(true);
+    // Both warmup tasks stay minted — the enqueue failure never deletes them.
+    expect(store.warmupTasks).toHaveLength(2);
     errSpy.mockRestore();
   });
 });
@@ -572,5 +583,28 @@ describe("DELETE /api/posts/[id] — removes the correct publish job (cancel-bug
     expect(queueGetJob).not.toHaveBeenCalledWith("post-post-F");
     // Post row deleted.
     expect(store.posts.has("post-F")).toBe(false);
+  });
+});
+
+// ─── G. An unexpected dispatch throw never crashes the approval handler ──────────
+describe("handleApprovalDecision — an unexpected dispatch throw is contained", () => {
+  it("returns { success:false } (never propagates) when dispatchUltraPost rejects", async () => {
+    seedRoster();
+    seedHeldPost("post-G");
+    // Force the (contractually non-throwing) dispatch to throw for this one call
+    // — the messaging wrapper must swallow it into a failure result, not crash.
+    vi.mocked(dispatchUltraPost).mockRejectedValueOnce(new Error("boom"));
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await handleApprovalDecision("post-G", null, "APPROVED", "b", "Acme");
+
+    expect(res.success).toBe(false);
+    expect(res.error).toBe("dispatch failed");
+    // The decision was never applied: post untouched, nothing enqueued/minted.
+    const row = store.posts.get("post-G");
+    expect(row.status).toBe("PENDING_APPROVAL");
+    expect(queueAdd).not.toHaveBeenCalled();
+    expect(store.warmupTasks).toHaveLength(0);
+    errSpy.mockRestore();
   });
 });

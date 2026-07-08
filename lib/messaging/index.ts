@@ -470,17 +470,28 @@ export async function handleApprovalDecision(
     isBrandSponsoredCampaign(post.campaign);
 
   if (isUltraBrandApprove) {
-    const dispatched = await dispatchUltraPost({ postId, now: new Date() });
-    if (!dispatched.ok) {
-      // Dispatch owns the claim, so a loser/replay maps to a 409-style failure
-      // here — never a double-dispatch. Post stays PENDING_APPROVAL (retryable).
-      return {
-        success: false,
-        error: dispatched.error ?? "Failed to schedule the post for publishing.",
-      };
+    // Belt-and-suspenders: dispatchUltraPost is contractually non-throwing (it
+    // resolves every failure to a result), but never let an unexpected escape
+    // crash the approval handler — degrade to a retryable failure instead.
+    try {
+      const dispatched = await dispatchUltraPost({ postId, now: new Date() });
+      if (!dispatched.ok) {
+        // Dispatch owns the claim, so a loser/replay maps to a 409-style failure
+        // here — never a double-dispatch. Post stays PENDING_APPROVAL (retryable).
+        return {
+          success: false,
+          error: dispatched.error ?? "Failed to schedule the post for publishing.",
+        };
+      }
+      // Winner: dispatch already claimed the row + scheduled + enqueued + minted
+      // tasks + fired reminders. Fall through to the shared winner-only tail.
+    } catch (err) {
+      console.error(
+        `[messaging] ultra dispatch threw unexpectedly for post ${postId} (decision not applied):`,
+        err,
+      );
+      return { success: false, error: "dispatch failed" };
     }
-    // Winner: dispatch already claimed the row + scheduled + enqueued + minted
-    // tasks + fired reminders. Fall through to the shared winner-only tail.
   } else if (decision === "APPROVED") {
     const timeUntilScheduled = post.scheduledAt.getTime() - Date.now();
     const jobId = `post-${postId}-${Date.now()}`;

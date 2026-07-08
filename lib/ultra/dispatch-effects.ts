@@ -61,35 +61,6 @@ export async function mintWarmupTasks(
 }
 
 /**
- * Compensating unwind for a COMMITTED dispatch whose post-commit publish enqueue
- * failed. The transaction already persisted {SCHEDULED, promoted targets, minted
- * PRE/POST tasks}; without a live publish job that schedule is a lie, so revert
- * it to a clean PENDING_APPROVAL (fully retryable):
- *   1. CAS-revert the post (scoped by the exact publishJobId so a concurrent
- *      re-dispatch that already re-claimed the row is never clobbered),
- *   2. only if WE still owned it, revert the promoted targets, and
- *   3. delete the two warmup tasks (the eventual retry re-mints them).
- */
-export async function compensateDispatch(
-  postId: string,
-  publishJobId: string,
-): Promise<void> {
-  const reverted = await prisma.scheduledPost.updateMany({
-    where: { id: postId, status: "SCHEDULED", publishJobId },
-    data: { status: "PENDING_APPROVAL", publishJobId: null, vaDecidedAt: null },
-  });
-  // A concurrent dispatch re-owns this post (different publishJobId) — leave its
-  // targets/tasks alone; unwinding them would corrupt the winner's schedule.
-  if (reverted.count === 0) return;
-
-  await prisma.postTarget.updateMany({
-    where: { scheduledPostId: postId, status: "SCHEDULED" },
-    data: { status: "PENDING_APPROVAL" },
-  });
-  await prisma.vaWarmupTask.deleteMany({ where: { scheduledPostId: postId } });
-}
-
-/**
  * (Re)create the creator pre-publish reminder + the VA pre-warmup reminder.
  * Cancels the deterministic-jobId reminders first (BullMQ dedups a duplicate
  * jobId, so a reschedule must cancel-then-re-add). Fires an IMMEDIATE "warm up
@@ -136,12 +107,22 @@ export async function refireReminders(
   }
 }
 
-/** Email the ops/admin recipients when a post could not be scheduled. */
+/**
+ * Email the ops/admin recipients when a post could not be scheduled (or its
+ * post-commit publish enqueue failed). NEVER throws — every failure mode is
+ * swallowed + logged so a broken alert can never unwind a dispatch decision.
+ * `cause` (optional) is the underlying error; it is logged server-side for
+ * diagnostics but never surfaced to the recipient email.
+ */
 export async function alertAdminDispatchFailed(
   postId: string,
   detail: string,
+  cause?: unknown,
 ): Promise<void> {
   try {
+    if (cause !== undefined) {
+      console.error(`[ultra/dispatch] ${detail} (post ${postId}):`, cause);
+    }
     const recipients = await adminRecipients();
     if (recipients.length === 0) return;
     const html = emailShell(

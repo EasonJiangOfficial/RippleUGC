@@ -10,16 +10,21 @@
  *      `vaDecidedAt`), promotes the PostTargets, and mints the two VaWarmupTask
  *      rows (PRE/POST). All three commit together or none do,
  *   4. enqueues the publish job via `@/lib/queue` (NEVER worker/index.ts) AFTER
- *      the tx commits — COMPENSATING the whole unit back to PENDING_APPROVAL if
- *      the enqueue fails, and
+ *      the tx commits — and SELF-HEALS (never reverts) if that enqueue fails:
+ *      the committed row is already CONSISTENT, so an enqueue failure just fires
+ *      an ops alert and STILL returns ok — `recoverOverdueScheduledPosts`
+ *      re-enqueues the missing BullMQ job (publishJobId CAS) once overdue, and
  *   5. (re)fires the creator + VA reminders best-effort, with an immediate
  *      "warm up now" fallback when the pre-window has already opened.
  *
- * Idempotent by construction: the atomic claim makes a replay/double-click a
- * no-op (claim.count === 0 → the tx aborts), the versioned publishJobId dedups
- * the BullMQ job, and the @@unique([scheduledPostId, kind]) upsert prevents
- * double-minting. Atomic by construction: a failure anywhere in the claim →
- * promote → mint unit rolls the whole thing back, so a retry is always safe.
+ * dispatchUltraPost NEVER throws: every failure resolves to a DispatchUltraResult
+ * (tx failure → retryable { ok:false }; lost claim race → already-dispatched;
+ * unexpected throw → guarded alert + { ok:false }), so approval never crashes.
+ *
+ * Idempotent by construction: the atomic claim makes a replay a no-op
+ * (claim.count === 0 → tx aborts), the versioned publishJobId dedups the BullMQ
+ * job, and the @@unique([scheduledPostId, kind]) upsert prevents double-minting.
+ * A failure anywhere in claim → promote → mint rolls back, so a retry is safe.
  *
  * SCOPE: the approval→dispatch path only. The worker drive-flow
  * (loadVaDriveScheduleContext / getNextScheduleTimeForVA) is untouched (Inc 5).
@@ -48,7 +53,6 @@ import {
   mintWarmupTasks,
   refireReminders,
   alertAdminDispatchFailed,
-  compensateDispatch,
 } from "@/lib/ultra/dispatch-effects";
 
 /**
@@ -70,8 +74,7 @@ export type DispatchUltraReason =
   | "not-ultra"
   | "no-video"
   | "already-dispatched"
-  | "no-slot"
-  | "enqueue-failed";
+  | "no-slot";
 
 /** Result of a dispatch attempt. `ok` is true ONLY for the atomic-claim winner. */
 export interface DispatchUltraResult {
@@ -103,9 +106,34 @@ export async function dispatchUltraPost(args: {
   /** Injectable "now" (defaults to new Date()) — the moment approval landed. */
   now?: Date;
 }): Promise<DispatchUltraResult> {
-  const { postId } = args;
   const now = args.now ?? new Date();
+  try {
+    return await runUltraDispatch(args.postId, now);
+  } catch (err) {
+    // Belt-and-suspenders: runUltraDispatch resolves every failure to a result;
+    // if an unexpected throw still escapes, degrade to a guarded alert + { ok:false }.
+    const message = err instanceof Error ? err.message : "unexpected dispatch failure";
+    await alertAdminDispatchFailed(
+      args.postId,
+      `unexpected dispatch failure: ${message}`,
+      err,
+    ).catch(() => {});
+    return {
+      ok: false,
+      error: "Failed to schedule the post for publishing. Please retry.",
+    };
+  }
+}
 
+/**
+ * The dispatch pipeline proper (guards → schedule → atomic claim/promote/mint →
+ * enqueue self-heal → reminders). Split from the exported entry point so
+ * `dispatchUltraPost` can wrap it in a final belt-and-suspenders catch.
+ */
+async function runUltraDispatch(
+  postId: string,
+  now: Date,
+): Promise<DispatchUltraResult> {
   // ── Guards (fail → handleApprovalDecision falls back to the legacy block) ──
   const post = await prisma.scheduledPost.findUnique({
     where: { id: postId },
@@ -163,7 +191,7 @@ export async function dispatchUltraPost(args: {
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : "scheduling failed";
-    await alertAdminDispatchFailed(postId, message);
+    await alertAdminDispatchFailed(postId, message).catch(() => {});
     if (err instanceof NoQualifyingSlotError) {
       return {
         ok: false,
@@ -176,10 +204,9 @@ export async function dispatchUltraPost(args: {
 
   // ── Atomic unit: claim + promote targets + mint tasks in ONE transaction. ──
   // Either ALL of {status SCHEDULED, targets promoted, PRE/POST tasks minted}
-  // commit, or NONE do (the post stays PENDING_APPROVAL → fully retryable). A
-  // mid-write failure can therefore never leave a SCHEDULED row with un-promoted
-  // targets (which the worker refuses to publish) or missing warmup tasks. The
-  // publish job is enqueued AFTER the tx commits (see below).
+  // commit, or NONE do (the post stays PENDING_APPROVAL → fully retryable), so a
+  // mid-write failure never leaves a SCHEDULED row with un-promoted targets (the
+  // worker refuses those) or missing tasks. The publish job is enqueued AFTER.
   const jobId = `post-${postId}-${Date.now()}`;
   try {
     await prisma.$transaction(async (tx) => {
@@ -222,11 +249,15 @@ export async function dispatchUltraPost(args: {
     // A genuine DB failure inside the tx → nothing committed, post still
     // PENDING_APPROVAL (retryable). Surface + alert; never a half-scheduled row.
     const message = err instanceof Error ? err.message : "dispatch transaction failed";
-    await alertAdminDispatchFailed(postId, message);
+    await alertAdminDispatchFailed(postId, message, err).catch(() => {});
     return { ok: false, error: message };
   }
 
-  // ── Committed. Enqueue the publish job; COMPENSATE the whole unit on failure. ──
+  // ── Committed. Enqueue the publish job; SELF-HEAL (never revert) on failure. ──
+  // The tx already persisted a CONSISTENT post (SCHEDULED + targets promoted +
+  // PRE/POST tasks minted); the ONLY missing piece on an enqueue failure is the
+  // BullMQ job, which `recoverOverdueScheduledPosts` re-enqueues (publishJobId
+  // CAS) once the slot passes. So we do NOT unwind: alert ops and STILL return ok.
   const delay = Math.max(0, slot.getTime() - now.getTime());
   try {
     await postQueue.add(
@@ -234,26 +265,19 @@ export async function dispatchUltraPost(args: {
       { scheduledPostId: postId } satisfies PublishJobData,
       { delay, jobId },
     );
-  } catch (err) {
-    await compensateDispatch(postId, jobId);
-    const message = err instanceof Error ? err.message : "publish enqueue failed";
-    await alertAdminDispatchFailed(postId, `publish enqueue failed: ${message}`);
-    console.error(
-      `[ultra/dispatch] enqueue failed for ${postId}; compensated back to PENDING_APPROVAL (retryable):`,
-      err,
-    );
-    return {
-      ok: false,
-      reason: "enqueue-failed",
-      error: "Failed to schedule the post for publishing. Please retry.",
-    };
+  } catch (enqueueErr) {
+    await alertAdminDispatchFailed(
+      postId,
+      "publish enqueue failed after commit — post is SCHEDULED with tasks minted; recover-scheduled will re-enqueue",
+      enqueueErr,
+    ).catch(() => {});
+    // Fall through: the post IS scheduled. Reminders + SSE below still run.
   }
 
   publishPostEvent(postId, { status: "SCHEDULED" });
 
-  // ── Best-effort reminders AFTER the commit + enqueue. The minted tasks are the
-  // source of truth, so a reminder failure must NEVER unwind the committed
-  // dispatch (creator enqueuePostReminder + VA reminders are re-derivable). ──
+  // ── Best-effort reminders AFTER commit + enqueue. The minted tasks are the
+  // source of truth, so a reminder failure must NEVER unwind the dispatch. ──
   try {
     await refireReminders(
       postId,

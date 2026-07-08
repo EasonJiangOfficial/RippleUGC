@@ -2,22 +2,23 @@
  * lib/ultra/__tests__/dispatch-atomicity.test.ts — FIX 1 regression suite.
  *
  * Proves dispatchUltraPost's claim → promote-targets → mint-tasks writes are ONE
- * atomic unit and that a post-commit enqueue failure is fully COMPENSATED:
+ * atomic unit and that a post-commit enqueue failure SELF-HEALS (never reverts):
  *
  *   (i)   postTarget promotion throws INSIDE the tx  → nothing commits: post
  *         stays PENDING_APPROVAL, targets stay PENDING_APPROVAL, no tasks, no job.
  *   (ii)  task upsert throws INSIDE the tx           → same all-or-nothing (the
  *         already-applied target promotion is ALSO rolled back).
- *   (iii) postQueue.add throws AFTER the tx commits  → the committed unit is
- *         compensated: post → PENDING_APPROVAL, targets → PENDING_APPROVAL, both
- *         warmup tasks deleted, admin ops alert fired.
+ *   (iii) postQueue.add throws AFTER the tx commits  → SELF-HEAL: the committed
+ *         unit STANDS (post + targets stay SCHEDULED, both tasks stay minted, NO
+ *         deleteMany), an ops alert fires, and dispatch returns ok — the post is
+ *         genuinely scheduled and recover-scheduled re-enqueues the missing job.
  *   (iv)  happy path                                 → exactly 2 tasks + 1 job +
  *         targets promoted, all committed together.
  *
- * The scheduler + dispatch-effects (mint / compensate / refire / alert) are REAL;
+ * The scheduler + dispatch-effects (mint / refire / alert) are REAL;
  * loadUltraScheduleContext is stubbed to a fixed context so the test targets the
- * transaction/compensation, and a small in-memory Prisma models a FAITHFUL
- * interactive transaction (snapshot on entry, restore on throw).
+ * transaction, and a small in-memory Prisma models a FAITHFUL interactive
+ * transaction (snapshot on entry, restore on throw).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -347,26 +348,30 @@ describe("dispatchUltraPost — task minting fails inside the tx", () => {
   });
 });
 
-// ─── (iii) Enqueue throws AFTER commit → the committed unit is compensated. ────
-describe("dispatchUltraPost — enqueue fails after the tx commits", () => {
-  it("compensates: post + targets back to PENDING_APPROVAL, both tasks deleted, alert fired", async () => {
+// ─── (iii) Enqueue throws AFTER commit → SELF-HEAL: the committed unit STANDS. ─
+describe("dispatchUltraPost — enqueue fails after the tx commits (self-heal)", () => {
+  it("keeps post + targets SCHEDULED, both tasks minted (no deleteMany), alerts, returns ok", async () => {
     h.postQueueAdd.mockRejectedValueOnce(new Error("redis down"));
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
     const res = await dispatchUltraPost({ postId: POST_ID, now: NOW });
 
-    expect(res.ok).toBe(false);
-    expect(res.reason).toBe("enqueue-failed");
-    // The tx committed (2 tasks minted), then compensation fully unwound it.
-    expect(postRow().status).toBe("PENDING_APPROVAL");
-    expect(postRow().publishJobId).toBeNull();
-    expect(postRow().vaDecidedAt).toBeNull();
-    expect(targetRows().every((t) => t.status === "PENDING_APPROVAL")).toBe(true);
-    expect(warmupRows()).toHaveLength(0); // deleted by compensateDispatch
-    // Tasks WERE minted before compensation (upsert ran twice), proving the
-    // compensation deleted them rather than them never existing.
+    // The committed unit is already CONSISTENT; only the BullMQ job is missing,
+    // which recover-scheduled re-enqueues once overdue. So dispatch does NOT
+    // revert — it reports success (the post IS scheduled).
+    expect(res.ok).toBe(true);
+    expect(res.scheduledAt).toBeInstanceOf(Date);
+    // Nothing unwound: the whole atomic unit stands.
+    expect(postRow().status).toBe("SCHEDULED");
+    expect(postRow().publishJobId).not.toBeNull();
+    expect(postRow().vaDecidedAt).toBeInstanceOf(Date);
+    expect(targetRows().every((t) => t.status === "SCHEDULED")).toBe(true);
+    // Both warmup tasks stay minted — the enqueue failure never deletes them.
+    expect(warmupRows()).toHaveLength(2);
+    expect(warmupRows().map((t) => t.kind).sort()).toEqual(["POST", "PRE"]);
     expect(upsertSpy.mock.calls).toHaveLength(2);
-    // Admin ops alert fired for the enqueue failure.
+    expect(prisma.vaWarmupTask.deleteMany).not.toHaveBeenCalled();
+    // Admin ops alert fired for the enqueue failure (recover-scheduled will heal).
     expect(h.enqueueEmail).toHaveBeenCalledTimes(1);
     const emailArg = h.enqueueEmail.mock.calls[0][0] as { messageKey: string };
     expect(emailArg.messageKey).toContain(POST_ID);
