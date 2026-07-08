@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   trackPublishedPost: vi.fn(),
   scheduleCapRetryIfEligible: vi.fn(),
   scheduleTransientRetryIfEligible: vi.fn(),
+  notifyTransientRetryExhausted: vi.fn(),
   store: {
     targets: [] as any[],
     accounts: [] as any[],
@@ -57,6 +58,8 @@ vi.mock("@/lib/posts/transient-retry", async () => {
     ...actual,
     scheduleTransientRetryIfEligible: (...args: unknown[]) =>
       mocks.scheduleTransientRetryIfEligible(...args),
+    notifyTransientRetryExhausted: (...args: unknown[]) =>
+      mocks.notifyTransientRetryExhausted(...args),
   };
 });
 
@@ -565,9 +568,11 @@ describe("publishBatchForPost", () => {
     );
   });
 
-  it("still logs the failure but schedules nothing when every schedule attempt reports ineligible", async () => {
-    const { targets } = setupTargets(["INSTAGRAM"]);
+  it("fires the shared give-up handler per target (and no retry promise) when the auto-retry budget is exhausted", async () => {
+    const { targets } = setupTargets(["INSTAGRAM", "TIKTOK"]);
     mocks.publishBatchPostForMe.mockRejectedValueOnce(axiosError(503));
+    // Both targets have spent their budget: still eligible-in-kind but the
+    // scheduler reports exhausted.
     mocks.scheduleTransientRetryIfEligible.mockResolvedValue({
       scheduled: false,
       nextAt: null,
@@ -586,12 +591,53 @@ describe("publishBatchForPost", () => {
       log,
     });
 
-    expect(targets[0].status).toBe("FAILED");
+    expect(targets.map((t) => t.status)).toEqual(["FAILED", "FAILED"]);
+    // The creator is told once per exhausted target — with the post id, the
+    // per-target id, and the platform label the shared handler logs.
+    expect(mocks.notifyTransientRetryExhausted).toHaveBeenCalledTimes(2);
+    expect(mocks.notifyTransientRetryExhausted).toHaveBeenCalledWith({
+      userId: basePost.userId,
+      postId: basePost.id,
+      targetId: targets[0].id,
+      label: "INSTAGRAM @instagram",
+    });
+    expect(mocks.notifyTransientRetryExhausted).toHaveBeenCalledWith({
+      userId: basePost.userId,
+      postId: basePost.id,
+      targetId: targets[1].id,
+      label: "TIKTOK @tiktok",
+    });
     // No "we'll retry automatically" promise when nothing was scheduled.
     expect(log).not.toHaveBeenCalledWith(
       "INFO",
       expect.stringContaining("automatically"),
     );
+  });
+
+  it("does NOT fire the give-up handler when a target is ineligible-in-kind (not exhausted)", async () => {
+    const { targets } = setupTargets(["INSTAGRAM"]);
+    mocks.publishBatchPostForMe.mockRejectedValueOnce(axiosError(503));
+    // e.g. the target already carries a providerPostId — the scheduler refuses
+    // it WITHOUT reporting exhaustion, so no "we gave up" signal must fire.
+    mocks.scheduleTransientRetryIfEligible.mockResolvedValue({
+      scheduled: false,
+      nextAt: null,
+      exhausted: false,
+    });
+
+    await publishBatchForPost({
+      post: basePost,
+      targets,
+      videoUrl: "https://cdn.example.com/video.mp4",
+      finalCaption: "caption",
+      postDescription: "caption",
+      postHashtags: null,
+      campaignDefaultHashtags: null,
+      log: logFn(),
+    });
+
+    expect(targets[0].status).toBe("FAILED");
+    expect(mocks.notifyTransientRetryExhausted).not.toHaveBeenCalled();
   });
 
   it("schedules a TikTok cap retry when the demuxed TikTok result has reached_active_user_cap", async () => {

@@ -52,22 +52,35 @@
  * number of automatic replays for a target stays bounded no matter how the
  * failure modes interleave.
  *
- * Imports ONLY prisma + the pure pfm-backoff classifier (no `retry-publish`)
- * so `retry-publish` can import it without a cycle — mirrors cap-retry.ts.
+ * Imports ONLY prisma, the pure pfm-backoff classifier, and the notification
+ * helper (no `retry-publish`) so `retry-publish` can import it without a
+ * cycle — mirrors cap-retry.ts.
  */
 import { prisma } from "@/lib/prisma";
 import { isRetryablePfmError } from "@/lib/providers/pfm-backoff";
+import { notifyPublishAutoRetryGaveUp } from "@/lib/notification-service";
+
+/**
+ * Hard ceiling on the automatic-retry budget. An env override can LOWER the
+ * budget (down to 0 = disabled) but never raise it above this — an
+ * over-generous `PUBLISH_TRANSIENT_MAX_AUTO_RETRIES=10` must not turn a
+ * bounded outage recovery into an unbounded replay loop.
+ */
+const TRANSIENT_AUTO_RETRY_HARD_MAX = 3;
 
 /**
  * Max number of AUTOMATIC retries for a transiently-failed target. Three
  * attempts with the escalating delays below span roughly 10m + 20m + 40m —
  * enough to ride out a multi-minute-to-an-hour provider outage without
  * hammering a provider that is clearly down. Overridable via
- * `PUBLISH_TRANSIENT_MAX_AUTO_RETRIES`.
+ * `PUBLISH_TRANSIENT_MAX_AUTO_RETRIES`, clamped to
+ * [0, {@link TRANSIENT_AUTO_RETRY_HARD_MAX}].
  */
 export const MAX_TRANSIENT_AUTO_RETRIES = ((): number => {
   const n = Number(process.env.PUBLISH_TRANSIENT_MAX_AUTO_RETRIES);
-  return Number.isInteger(n) && n >= 0 ? n : 3;
+  return Number.isInteger(n) && n >= 0
+    ? Math.min(n, TRANSIENT_AUTO_RETRY_HARD_MAX)
+    : TRANSIENT_AUTO_RETRY_HARD_MAX;
 })();
 
 /**
@@ -165,4 +178,59 @@ export async function scheduleTransientRetryIfEligible(
     data: { autoRetryAt: nextAt, autoRetryCount: { increment: 1 } },
   });
   return { scheduled: true, nextAt, exhausted: false };
+}
+
+/** Params for {@link notifyTransientRetryExhausted}. */
+export interface TransientRetryExhaustedParams {
+  userId: string;
+  /** ScheduledPost id — the Activity-Log + notification link target. */
+  postId: string;
+  /** The exhausted PostTarget — dedupe key for the give-up notification. */
+  targetId: string;
+  /** "<PLATFORM> @<username>" for the human-readable Activity-Log line. */
+  label: string;
+}
+
+/**
+ * Fire the ONE-TIME "automatic retries exhausted — act manually" signals for a
+ * target whose transient-retry budget is spent: a WARN Activity-Log line plus
+ * the in-app give-up notification.
+ *
+ * Shared by EVERY path that can observe {@link TransientRetrySchedule}'s
+ * `exhausted` flag — the batch-publish create-failure catch, the worker
+ * per-target catch, and the manual retry-publish path — so a creator is told
+ * exactly once no matter which path spent the last attempt. The notification
+ * is dedupe-keyed per target (see {@link notifyPublishAutoRetryGaveUp}), so a
+ * manual Retry that hits the same already-spent budget can't spam the inbox.
+ *
+ * Best-effort end-to-end: both the log write and the notification swallow their
+ * own errors, so a notification hiccup can never change a publish/retry
+ * outcome. Callers therefore need not wrap this in their own try/catch.
+ */
+export async function notifyTransientRetryExhausted(
+  params: TransientRetryExhaustedParams,
+): Promise<void> {
+  const { userId, postId, targetId, label } = params;
+
+  await prisma.postLog
+    .create({
+      data: {
+        scheduledPostId: postId,
+        level: "WARN",
+        message: `We retried ${label} automatically but the provider kept failing — automatic retries are exhausted. Use Retry to try again manually.`,
+      },
+    })
+    .catch((e) =>
+      console.error(
+        `[transient-retry] failed to write exhaustion log for target ${targetId}:`,
+        e instanceof Error ? e.message : e,
+      ),
+    );
+
+  await notifyPublishAutoRetryGaveUp({ userId, postId, targetId }).catch((e) =>
+    console.error(
+      `[transient-retry] failed to send auto-retry give-up notification for target ${targetId}:`,
+      e instanceof Error ? e.message : e,
+    ),
+  );
 }

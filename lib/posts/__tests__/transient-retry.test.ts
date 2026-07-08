@@ -14,7 +14,7 @@
  *   - ESCALATION: 10m → 20m → 40m spacing so the attempts survive a
  *     multi-minute provider outage instead of burning out in seconds.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   prisma: {
@@ -22,14 +22,23 @@ const mocks = vi.hoisted(() => ({
       findUnique: vi.fn(),
       update: vi.fn(),
     },
+    postLog: {
+      create: vi.fn(),
+    },
   },
+  notifyPublishAutoRetryGaveUp: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
+vi.mock("@/lib/notification-service", () => ({
+  notifyPublishAutoRetryGaveUp: (...a: unknown[]) =>
+    mocks.notifyPublishAutoRetryGaveUp(...a),
+}));
 
 import {
   isTransientPublishError,
   scheduleTransientRetryIfEligible,
+  notifyTransientRetryExhausted,
   transientRetryDelayMs,
   MAX_TRANSIENT_AUTO_RETRIES,
   TRANSIENT_RETRY_BASE_DELAY_MS,
@@ -54,6 +63,8 @@ function axiosError(status?: number, code?: string) {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.prisma.postTarget.update.mockResolvedValue({});
+  mocks.prisma.postLog.create.mockResolvedValue({});
+  mocks.notifyPublishAutoRetryGaveUp.mockResolvedValue({ ok: true });
 });
 
 describe("isTransientPublishError — classification", () => {
@@ -218,5 +229,106 @@ describe("scheduleTransientRetryIfEligible", () => {
     }
 
     expect(scheduled).toBe(MAX_TRANSIENT_AUTO_RETRIES);
+  });
+});
+
+describe("MAX_TRANSIENT_AUTO_RETRIES — env clamp [0, 3]", () => {
+  const ENV_KEY = "PUBLISH_TRANSIENT_MAX_AUTO_RETRIES";
+  let saved: string | undefined;
+
+  beforeEach(() => {
+    saved = process.env[ENV_KEY];
+  });
+
+  afterEach(() => {
+    if (saved === undefined) delete process.env[ENV_KEY];
+    else process.env[ENV_KEY] = saved;
+    vi.resetModules();
+  });
+
+  // The budget is read ONCE via an IIFE at module load, so each case re-imports
+  // the module under a fresh env to observe the clamp.
+  async function loadMax(envValue: string | undefined): Promise<number> {
+    if (envValue === undefined) delete process.env[ENV_KEY];
+    else process.env[ENV_KEY] = envValue;
+    vi.resetModules();
+    const mod = await import("@/lib/posts/transient-retry");
+    return mod.MAX_TRANSIENT_AUTO_RETRIES;
+  }
+
+  it("clamps an over-generous override DOWN to the hard ceiling of 3 (env=99 → 3)", async () => {
+    expect(await loadMax("99")).toBe(3);
+  });
+
+  it("caps at 3 exactly (env=3 → 3, env=4 → 3)", async () => {
+    expect(await loadMax("3")).toBe(3);
+    expect(await loadMax("4")).toBe(3);
+  });
+
+  it("honors a lower-but-valid override (env=2 → 2, env=1 → 1)", async () => {
+    expect(await loadMax("2")).toBe(2);
+    expect(await loadMax("1")).toBe(1);
+  });
+
+  it("allows 0 to fully DISABLE the automatic retry (env=0 → 0)", async () => {
+    expect(await loadMax("0")).toBe(0);
+  });
+
+  it("falls back to the default ceiling of 3 for a negative / non-integer / junk value", async () => {
+    expect(await loadMax("-1")).toBe(3); // floor is 0 → negative is invalid
+    expect(await loadMax("2.5")).toBe(3); // non-integer → invalid
+    expect(await loadMax("abc")).toBe(3); // NaN → invalid
+    expect(await loadMax(undefined)).toBe(3); // unset → default
+  });
+});
+
+describe("notifyTransientRetryExhausted — shared give-up handler", () => {
+  const params = {
+    userId: "user-1",
+    postId: "sp_1",
+    targetId: "pt_1",
+    label: "INSTAGRAM @alice",
+  };
+
+  it("writes the WARN Activity-Log line AND fires the give-up notification exactly once", async () => {
+    await notifyTransientRetryExhausted(params);
+
+    expect(mocks.prisma.postLog.create).toHaveBeenCalledTimes(1);
+    expect(mocks.prisma.postLog.create).toHaveBeenCalledWith({
+      data: {
+        scheduledPostId: "sp_1",
+        level: "WARN",
+        message: expect.stringMatching(
+          /INSTAGRAM @alice.*automatic retries are exhausted/i,
+        ),
+      },
+    });
+
+    expect(mocks.notifyPublishAutoRetryGaveUp).toHaveBeenCalledTimes(1);
+    // The notification carries ONLY the dedupe-relevant fields — the per-target
+    // dedupeKey lives inside notifyPublishAutoRetryGaveUp, so a re-hit can't
+    // spam the inbox.
+    expect(mocks.notifyPublishAutoRetryGaveUp).toHaveBeenCalledWith({
+      userId: "user-1",
+      postId: "sp_1",
+      targetId: "pt_1",
+    });
+  });
+
+  it("is BEST-EFFORT: a postLog failure never blocks the notification, and neither throws", async () => {
+    mocks.prisma.postLog.create.mockRejectedValueOnce(new Error("db down"));
+
+    await expect(notifyTransientRetryExhausted(params)).resolves.toBeUndefined();
+    // The log failed, but the creator still got told once.
+    expect(mocks.notifyPublishAutoRetryGaveUp).toHaveBeenCalledTimes(1);
+  });
+
+  it("is BEST-EFFORT: a notification failure is swallowed (never throws into the caller)", async () => {
+    mocks.notifyPublishAutoRetryGaveUp.mockRejectedValueOnce(
+      new Error("notify down"),
+    );
+
+    await expect(notifyTransientRetryExhausted(params)).resolves.toBeUndefined();
+    expect(mocks.prisma.postLog.create).toHaveBeenCalledTimes(1);
   });
 });

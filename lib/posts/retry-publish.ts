@@ -42,8 +42,8 @@ import { scheduleCapRetryIfEligible } from "@/lib/posts/cap-retry";
 import {
   isTransientPublishError,
   scheduleTransientRetryIfEligible,
+  notifyTransientRetryExhausted,
 } from "@/lib/posts/transient-retry";
-import { notifyPublishAutoRetryGaveUp } from "@/lib/notification-service";
 import {
   buildFinalCaption,
   buildYouTubePublishDescription,
@@ -608,27 +608,16 @@ export async function retryPublishTarget(params: {
           .catch(() => {});
       } else if (sched?.exhausted) {
         // Automatic budget spent and the provider is still failing — stop
-        // looping, tell the creator once (dedupe-keyed), leave it FAILED for
-        // a manual retry.
-        await prisma.postLog
-          .create({
-            data: {
-              scheduledPostId: postId,
-              level: "WARN",
-              message: `We retried ${account.platform} @${account.username} automatically but the provider kept failing — automatic retries are exhausted. Use Retry to try again manually.`,
-            },
-          })
-          .catch(() => {});
-        await notifyPublishAutoRetryGaveUp({
+        // looping and tell the creator once via the shared give-up handler
+        // (dedupe-keyed per target so this manual path re-hitting the same
+        // spent budget can't spam the inbox). Leave it FAILED for a manual
+        // retry.
+        await notifyTransientRetryExhausted({
           userId: post.userId,
           postId,
           targetId,
-        }).catch((e) =>
-          console.error(
-            "[retry-publish] failed to send auto-retry give-up notification:",
-            e,
-          ),
-        );
+          label: `${account.platform} @${account.username}`,
+        });
       }
     }
 

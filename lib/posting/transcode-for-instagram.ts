@@ -23,8 +23,6 @@ import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promises as fsPromises } from "node:fs";
-import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
-import ffprobeInstaller from "@ffprobe-installer/ffprobe";
 import {
   downloadToLocalFile,
   objectExists,
@@ -35,23 +33,84 @@ const execFileAsync = promisify(execFile);
 
 /**
  * ffmpeg/ffprobe binary resolution: env override → npm-installed binary →
- * bare PATH name.
+ * bare PATH name. Resolved LAZILY (per binary, memoized) — never at module
+ * load.
  *
- * WHY: the publish worker's Railway service is built with Railpack, which
- * ignores nixpacks.toml's `aptPkgs = ["ffmpeg", …]` (only the warmup service
- * uses Dockerfile.worker, which apt-installs ffmpeg). Spawning a bare
- * "ffprobe" there ENOENTs — the production "Transcoding failed: spawn ffprobe
- * ENOENT — proceeding with original" incident — which silently skips BOTH the
- * IG-compat transcode and the corrupt-source decode gate. The
- * @ffmpeg-installer/@ffprobe-installer packages ship the binaries inside
- * node_modules (per-platform optionalDependencies), so the spawn works no
- * matter how the image was built. Env overrides (FFMPEG_PATH / FFPROBE_PATH)
- * let an image that DOES have system binaries prefer those.
+ * WHY the installer packages: the publish worker's Railway service is built
+ * with Railpack, which ignores nixpacks.toml's `aptPkgs = ["ffmpeg", …]`
+ * (only the warmup service uses Dockerfile.worker, which apt-installs
+ * ffmpeg). Spawning a bare "ffprobe" there ENOENTs — the production
+ * "Transcoding failed: spawn ffprobe ENOENT — proceeding with original"
+ * incident — which silently skips BOTH the IG-compat transcode and the
+ * corrupt-source decode gate. The @ffmpeg-installer/@ffprobe-installer
+ * packages ship the binaries inside node_modules (per-platform
+ * optionalDependencies), so the spawn works no matter how the image was
+ * built. Env overrides (FFMPEG_PATH / FFPROBE_PATH) let an image that DOES
+ * have system binaries prefer those.
+ *
+ * WHY lazy: the installer packages THROW inside their entrypoint when the
+ * platform-specific optional dependency is missing/corrupt (e.g. npm skipped
+ * `@ffprobe-installer/linux-x64`). worker/index.ts imports this module at
+ * boot, so a top-level installer import would crash the whole worker at
+ * startup before any fallback could apply. Resolving lazily inside a
+ * try/catch means a broken installer package degrades to the bare PATH name
+ * (exactly the pre-installer behavior: ENOENT at spawn time → the callers'
+ * existing infra-failure fallback), never a boot crash.
  */
-const FFMPEG_BIN: string =
-  process.env.FFMPEG_PATH?.trim() || ffmpegInstaller.path || "ffmpeg";
-const FFPROBE_BIN: string =
-  process.env.FFPROBE_PATH?.trim() || ffprobeInstaller.path || "ffprobe";
+function extractInstallerPath(mod: unknown): string | null {
+  if (typeof mod !== "object" || mod === null) return null;
+  const namespace = mod as { path?: unknown; default?: unknown };
+  const candidate =
+    typeof namespace.path === "string"
+      ? namespace.path
+      : typeof namespace.default === "object" && namespace.default !== null
+        ? (namespace.default as { path?: unknown }).path
+        : null;
+  return typeof candidate === "string" && candidate.length > 0
+    ? candidate
+    : null;
+}
+
+async function resolveBinary(
+  envValue: string | undefined,
+  loadInstaller: () => Promise<unknown>,
+  bareName: string,
+): Promise<string> {
+  const fromEnv = envValue?.trim();
+  if (fromEnv) return fromEnv;
+  try {
+    const installerPath = extractInstallerPath(await loadInstaller());
+    if (installerPath) return installerPath;
+  } catch {
+    // Installer package missing/corrupt (its entrypoint throws when the
+    // platform optionalDependency was skipped). NEVER propagate — fall
+    // through to the bare PATH name.
+  }
+  return bareName;
+}
+
+let ffmpegBinPromise: Promise<string> | null = null;
+let ffprobeBinPromise: Promise<string> | null = null;
+
+/** Lazily-resolved ffmpeg binary path (memoized). Exported for tests. */
+export function getFfmpegBin(): Promise<string> {
+  ffmpegBinPromise ??= resolveBinary(
+    process.env.FFMPEG_PATH,
+    () => import("@ffmpeg-installer/ffmpeg"),
+    "ffmpeg",
+  );
+  return ffmpegBinPromise;
+}
+
+/** Lazily-resolved ffprobe binary path (memoized). Exported for tests. */
+export function getFfprobeBin(): Promise<string> {
+  ffprobeBinPromise ??= resolveBinary(
+    process.env.FFPROBE_PATH,
+    () => import("@ffprobe-installer/ffprobe"),
+    "ffprobe",
+  );
+  return ffprobeBinPromise;
+}
 
 // Instagram Reels-supported codecs.
 const SUPPORTED_VIDEO_CODECS = new Set(["h264", "hevc"]);
@@ -138,7 +197,7 @@ export function isMediaDecodeFailure(err: unknown): boolean {
 
 async function probeWithFfprobe(localPath: string): Promise<ProbeResult> {
   const { stdout } = await execFileAsync(
-    FFPROBE_BIN,
+    await getFfprobeBin(),
     [
       "-v",
       "error",
@@ -205,7 +264,7 @@ async function remuxStreamCopy(
   inputPath: string,
   outputPath: string,
 ): Promise<void> {
-  await execFileAsync(FFMPEG_BIN, [
+  await execFileAsync(await getFfmpegBin(), [
     "-y",
     "-i",
     inputPath,
@@ -229,7 +288,7 @@ async function reencodeToCompliant(
   outputPath: string,
 ): Promise<void> {
   await execFileAsync(
-    FFMPEG_BIN,
+    await getFfmpegBin(),
     [
       "-y",
       "-i",

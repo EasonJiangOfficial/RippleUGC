@@ -17,6 +17,7 @@ import { scheduleCapRetryIfEligible } from "@/lib/posts/cap-retry";
 import {
   isTransientPublishError,
   scheduleTransientRetryIfEligible,
+  notifyTransientRetryExhausted,
 } from "@/lib/posts/transient-retry";
 import { shouldLeavePublishing } from "@/lib/posts/publish-error";
 import {
@@ -264,6 +265,17 @@ export async function publishBatchForPost(
         if (sched?.scheduled) {
           scheduledCount++;
           nextAt = sched.nextAt;
+        } else if (sched?.exhausted) {
+          // Budget spent for this target and the provider is still failing —
+          // tell the creator once via the shared give-up handler (a WARN
+          // Activity-Log line + the dedupe-keyed inbox notification) and leave
+          // it FAILED for a manual retry.
+          await notifyTransientRetryExhausted({
+            userId: post.userId,
+            postId: post.id,
+            targetId: claimed.target.id,
+            label: claimed.label,
+          });
         }
       }
       if (scheduledCount > 0 && nextAt) {
