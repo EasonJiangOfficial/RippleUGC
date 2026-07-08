@@ -122,6 +122,10 @@ import {
   EARLY_REENQUEUE_BUFFER_MS,
 } from "@/lib/posts/recover-scheduled";
 import { scheduleCapRetryIfEligible } from "@/lib/posts/cap-retry";
+import {
+  isTransientPublishError,
+  scheduleTransientRetryIfEligible,
+} from "@/lib/posts/transient-retry";
 import { summarizePublishOutcome } from "@/lib/posts/publish-summary";
 import { creativePhaseForPublishOutcome } from "@/lib/planner/publish-creative-phase";
 import { recoverCapDeferredTargets } from "@/lib/posts/cap-retry-sweep";
@@ -1246,6 +1250,33 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
               `TikTok hit its daily posting limit for ${label} — this is a TikTok limit on the publishing app, not your post. We'll retry automatically after it resets (~24h). No action needed.`,
             );
           }
+        } else if (isTransientPublishError(err)) {
+          // TRANSIENT provider failure (5xx / network) with no providerPostId
+          // (the shouldLeavePublishing branch above already handled the
+          // accepted-upstream case): schedule a bounded automatic retry via
+          // the cap-retry sweep instead of stranding the target FAILED until
+          // a human clicks Retry. Permanent errors (non-429 4xx, non-axios)
+          // never reach this branch. Best-effort — a scheduling hiccup must
+          // not abort the publish loop.
+          const sched = await scheduleTransientRetryIfEligible(target.id).catch(
+            (e) => {
+              console.error(
+                `[publish] failed to schedule transient auto-retry for target ${target.id}:`,
+                e instanceof Error ? e.message : e,
+              );
+              return null;
+            },
+          );
+          if (sched?.scheduled && sched.nextAt) {
+            const mins = Math.max(
+              1,
+              Math.round((sched.nextAt.getTime() - Date.now()) / 60_000),
+            );
+            await log(
+              "INFO",
+              `That looked like a temporary provider outage for ${label} — we'll retry automatically in ~${mins} min. No action needed.`,
+            );
+          }
         }
       }
     }
@@ -1875,13 +1906,16 @@ if (!PUBLISH_WORKER_DISABLED) {
   console.log("[scheduled-recovery] overdue-SCHEDULED recovery cron registered (every 60s)");
 }
 
-// ─── TikTok cap auto-retry cron ──────────────────────────────────────────────
+// ─── Auto-retry sweep cron (TikTok cap + transient provider errors) ─────────
 //
-// Replays TikTok targets whose 24h active-creator cap retry is now due (their
-// `autoRetryAt` has passed). Each replay runs through the same retryPublishTarget
-// engine as the manual "Post again" button, whose atomic FAILED→PUBLISHING claim
-// makes a duplicate post impossible. The cap window is ~24h, so a 5-minute cadence
-// is plenty; runs on the publish replica only (same gate as the recovery crons).
+// Replays FAILED targets whose scheduled auto-retry is now due (their
+// `autoRetryAt` has passed) — both TikTok 24h active-creator cap deferrals
+// (lib/posts/cap-retry.ts, ~24h out) and transient 5xx/network publish
+// failures (lib/posts/transient-retry.ts, ~10m/20m/40m out). Each replay runs
+// through the same retryPublishTarget engine as the manual "Post again"
+// button, whose atomic FAILED→PUBLISHING claim makes a duplicate post
+// impossible. A 5-minute cadence is plenty for both schedules; runs on the
+// publish replica only (same gate as the recovery crons).
 if (!PUBLISH_WORKER_DISABLED) {
   // Boot sweep — replay any targets that came due while this worker was down.
   void recoverCapDeferredTargets().catch((e) =>

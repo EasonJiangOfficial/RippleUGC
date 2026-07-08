@@ -1,0 +1,168 @@
+/**
+ * Scheduling policy for auto-retrying a target that FAILED with a TRANSIENT
+ * provider error (a PFM 5xx / 429 / network blip on the publish call).
+ *
+ * WHY
+ * ───
+ * A 5xx on the NON-IDEMPOTENT PFM create is deliberately NOT retried inline
+ * (lib/providers/pfm-request.ts `shouldRetry: isPfm429` — an inline re-POST
+ * could double-post an ambiguously-created batch). When the orphan-adoption
+ * check then finds nothing on PFM, the publish path marks the targets FAILED
+ * and the BullMQ job completes — so BullMQ's own `attempts` never fire and
+ * NOTHING retried the post automatically. A creator whose post hit a
+ * few-minute provider outage (e.g. PFM's frontline gateway returning
+ * `err:frontline:upstream:bad_gateway`) had to come back and click Retry by
+ * hand. This module closes that gap by scheduling a bounded automatic retry.
+ *
+ * HOW
+ * ───
+ * Reuses the SAME `PostTarget.autoRetryAt` / `autoRetryCount` columns and the
+ * SAME worker sweep (lib/posts/cap-retry-sweep.ts, every 5 min) that the
+ * TikTok cap auto-retry uses. The sweep replays due targets through
+ * {@link import("./retry-publish").retryPublishTarget}, whose atomic
+ * FAILED→PUBLISHING claim + PFM external_id adoption make a replay unable to
+ * double-post. `retryPublishTarget`'s transient branch calls back into
+ * {@link scheduleTransientRetryIfEligible} when a replay fails transiently
+ * again, so retries continue (with escalating spacing) until the budget is
+ * spent.
+ *
+ * DOUBLE-POST SAFETY
+ * ──────────────────
+ * Eligibility requires `providerPostId === null`: after the publish path's
+ * orphan-adoption check that means PFM provably created NOTHING for this
+ * target, so a re-publish cannot duplicate a live post. (A transient error
+ * AFTER PFM accepted the post never reaches FAILED at all — the publish paths
+ * leave those PUBLISHING for the reconciliation cron via
+ * `shouldLeavePublishing`.) On top of that, the sweep's autoRetryAt→null claim
+ * and retryPublishTarget's FAILED→PUBLISHING claim each serialize concurrent
+ * replays.
+ *
+ * WHAT IS NEVER AUTO-RETRIED
+ * ──────────────────────────
+ * Permanent failures: any non-429 4xx (validation, auth), token-refresh
+ * failures, PFM-reported publish failures (content rejection), and any
+ * non-axios error — {@link isTransientPublishError} returns false for all of
+ * them, so they stay FAILED for a human.
+ *
+ * BUDGET NOTE
+ * ───────────
+ * `autoRetryCount` is shared with the TikTok cap auto-retry (MAX 5 there,
+ * {@link MAX_TRANSIENT_AUTO_RETRIES} here). A target that burns attempts in
+ * one mode has fewer left in the other — deliberately conservative: the total
+ * number of automatic replays for a target stays bounded no matter how the
+ * failure modes interleave.
+ *
+ * Imports ONLY prisma + the pure pfm-backoff classifier (no `retry-publish`)
+ * so `retry-publish` can import it without a cycle — mirrors cap-retry.ts.
+ */
+import { prisma } from "@/lib/prisma";
+import { isRetryablePfmError } from "@/lib/providers/pfm-backoff";
+
+/**
+ * Max number of AUTOMATIC retries for a transiently-failed target. Three
+ * attempts with the escalating delays below span roughly 10m + 20m + 40m —
+ * enough to ride out a multi-minute-to-an-hour provider outage without
+ * hammering a provider that is clearly down. Overridable via
+ * `PUBLISH_TRANSIENT_MAX_AUTO_RETRIES`.
+ */
+export const MAX_TRANSIENT_AUTO_RETRIES = ((): number => {
+  const n = Number(process.env.PUBLISH_TRANSIENT_MAX_AUTO_RETRIES);
+  return Number.isInteger(n) && n >= 0 ? n : 3;
+})();
+
+/**
+ * Base delay before the FIRST automatic attempt. Long enough that a blip has
+ * cleared and short enough that a scheduled post still lands near its slot.
+ * Doubles per attempt (see {@link transientRetryDelayMs}). Overridable via
+ * `PUBLISH_TRANSIENT_RETRY_DELAY_MS` (tests shorten it).
+ */
+export const TRANSIENT_RETRY_BASE_DELAY_MS = ((): number => {
+  const n = Number(process.env.PUBLISH_TRANSIENT_RETRY_DELAY_MS);
+  return Number.isFinite(n) && n > 0 ? n : 10 * 60 * 1000;
+})();
+
+/** Ceiling on any single wait so a misconfigured base can't defer for days. */
+export const TRANSIENT_RETRY_MAX_DELAY_MS = 60 * 60 * 1000;
+
+/**
+ * Wait before the next attempt given how many automatic retries have already
+ * been scheduled: base × 2^n, capped. Defaults: 10m → 20m → 40m.
+ */
+export function transientRetryDelayMs(retriesAlreadyScheduled: number): number {
+  const n = Math.max(0, Math.floor(retriesAlreadyScheduled));
+  const raw = TRANSIENT_RETRY_BASE_DELAY_MS * 2 ** n;
+  return Math.min(TRANSIENT_RETRY_MAX_DELAY_MS, raw);
+}
+
+/**
+ * True when a publish error is worth an AUTOMATIC retry: an axios 429 / 5xx /
+ * network-layer error against the provider. False for every other 4xx
+ * (validation, expired token, permissions) and for any non-axios error (our
+ * own invariants, PFM-reported content failures) — those can't succeed on a
+ * blind retry and must stay FAILED for a human.
+ */
+export function isTransientPublishError(err: unknown): boolean {
+  return isRetryablePfmError(err);
+}
+
+export interface TransientRetrySchedule {
+  /** True iff a new automatic attempt was scheduled by this call. */
+  scheduled: boolean;
+  /** When the next attempt is due (null when not scheduled). */
+  nextAt: Date | null;
+  /**
+   * True when the target WAS eligible in kind (still FAILED, no
+   * providerPostId) but its automatic-retry budget is spent — the caller
+   * should surface a final "we gave up, retry manually" signal exactly once.
+   */
+  exhausted: boolean;
+}
+
+/**
+ * Schedule the next automatic transient-retry for a target IF it is eligible.
+ *
+ * Eligible means: still FAILED (never resurrect one that has since published /
+ * been cancelled / is mid-flight), NO providerPostId (PFM provably created
+ * nothing → a retry cannot double-post), and automatic budget remaining. When
+ * the budget is spent we clear any stale `autoRetryAt` and report
+ * `exhausted: true` so the caller can alert once.
+ */
+export async function scheduleTransientRetryIfEligible(
+  targetId: string,
+  now: number = Date.now(),
+): Promise<TransientRetrySchedule> {
+  const none: TransientRetrySchedule = {
+    scheduled: false,
+    nextAt: null,
+    exhausted: false,
+  };
+
+  const target = await prisma.postTarget.findUnique({
+    where: { id: targetId },
+    select: { status: true, autoRetryCount: true, providerPostId: true },
+  });
+
+  if (!target || target.status !== "FAILED") return none;
+
+  // A recorded providerPostId means a PFM post may exist for this target —
+  // the manual-retry path knows how to adopt it safely, but an automatic
+  // replay must never risk it. Leave it for a human.
+  if (target.providerPostId) return none;
+
+  if (target.autoRetryCount >= MAX_TRANSIENT_AUTO_RETRIES) {
+    // Budget spent — clear any stale schedule so the sweep won't pick it up
+    // again, and leave it FAILED for a manual retry.
+    await prisma.postTarget.update({
+      where: { id: targetId },
+      data: { autoRetryAt: null },
+    });
+    return { scheduled: false, nextAt: null, exhausted: true };
+  }
+
+  const nextAt = new Date(now + transientRetryDelayMs(target.autoRetryCount));
+  await prisma.postTarget.update({
+    where: { id: targetId },
+    data: { autoRetryAt: nextAt, autoRetryCount: { increment: 1 } },
+  });
+  return { scheduled: true, nextAt, exhausted: false };
+}

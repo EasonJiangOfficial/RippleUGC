@@ -334,6 +334,29 @@ export async function notifyCapRetryGaveUp(
   });
 }
 
+/**
+ * The transient-error (5xx / network) publish auto-retry exhausted its budget
+ * and the target is left FAILED. The creator already got the initial failure
+ * email; this is the "we kept retrying and the provider kept failing" follow-
+ * up so they know it won't self-heal. Dedupe-keyed per target so the manual
+ * Retry button hitting the same exhausted budget can't spam the inbox.
+ * In-app inbox only — the message is informational, not urgent.
+ */
+export async function notifyPublishAutoRetryGaveUp(
+  params: PostNotifyParams & { targetId: string },
+): Promise<NotificationResult> {
+  return createInAppNotification({
+    userId: params.userId,
+    type: "POST_FAILED",
+    title: "Post couldn't be published after automatic retries",
+    body:
+      "We retried this post automatically after a temporary publishing outage, " +
+      "but it kept failing. Open the post to retry manually.",
+    linkUrl: `/posts/${params.postId}`,
+    dedupeKey: `publish-transient-gaveup:${params.targetId}`,
+  });
+}
+
 export async function notifyWarmupReminder(
   params: PostNotifyParams & { accountCount: number },
 ): Promise<NotificationResult> {

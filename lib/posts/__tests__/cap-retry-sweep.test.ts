@@ -138,19 +138,104 @@ describe("recoverCapDeferredTargets", () => {
     expect(mocks.notifyCapRetryGaveUp).not.toHaveBeenCalled();
   });
 
-  it("a non-cap failure (e.g. disconnected account) → otherFailure, not re-deferred", async () => {
+  it("a non-cap failure with no reschedule (e.g. disconnected account) → otherFailure, not re-deferred", async () => {
     due("t1");
     mocks.retryPublishTarget.mockResolvedValue({
       ok: false,
       status: 400,
       error: "Account is disconnected.",
     });
+    // The re-read finds no reschedule: retryPublishTarget's transient branch
+    // didn't fire (a 400 is permanent) → terminal failure.
+    mocks.prisma.postTarget.findUnique.mockResolvedValue({ autoRetryAt: null });
 
     const res = await recoverCapDeferredTargets(NOW);
 
     expect(res.otherFailure).toBe(1);
-    // No autoRetryAt re-read needed for a non-cap outcome.
-    expect(mocks.prisma.postTarget.findUnique).not.toHaveBeenCalled();
+    expect(res.redeferredTransient).toBe(0);
+  });
+
+  it("TRANSIENT: a replay that failed 5xx again and was re-deferred by retryPublishTarget → redeferredTransient, not otherFailure, no cap notify", async () => {
+    due("t1");
+    // Provider still down: retryPublishTarget marked FAILED and its transient
+    // branch scheduled the next attempt (autoRetryAt set on re-read).
+    mocks.retryPublishTarget.mockResolvedValue({
+      ok: false,
+      status: 500,
+      error: "Request failed with status code 502",
+    });
+    mocks.prisma.postTarget.findUnique.mockResolvedValue({
+      autoRetryAt: new Date(NOW + 20 * 60 * 1000),
+    });
+
+    const res = await recoverCapDeferredTargets(NOW);
+
+    expect(res.redeferredTransient).toBe(1);
+    expect(res.otherFailure).toBe(0);
+    expect(res.gaveUp).toBe(0);
+    expect(mocks.notifyCapRetryGaveUp).not.toHaveBeenCalled();
+  });
+
+  it("TRANSIENT: a 502-deferred target whose provider recovered is republished by the sweep", async () => {
+    // The full auto-recovery: the target failed with a 502, transient-retry
+    // stamped autoRetryAt, the sweep claims it and the replay now succeeds.
+    due("t502");
+    mocks.retryPublishTarget.mockResolvedValue({
+      ok: true,
+      platformPostId: "live_1",
+    });
+
+    const res = await recoverCapDeferredTargets(NOW);
+
+    // Claimed by atomically clearing the due autoRetryAt…
+    expect(mocks.prisma.postTarget.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: "t502",
+        status: "FAILED",
+        autoRetryAt: { not: null, lte: new Date(NOW) },
+      },
+      data: { autoRetryAt: null },
+    });
+    // …and replayed through the same engine as the manual button.
+    expect(mocks.retryPublishTarget).toHaveBeenCalledWith({
+      postId: "p-t502",
+      targetId: "t502",
+    });
+    expect(res.republished).toBe(1);
+    expect(res.republishedTargetIds).toEqual(["t502"]);
+  });
+
+  it("DOUBLE-RUN SAFETY: two sweeps over the same due target replay it exactly once", async () => {
+    // Both runs see the same due row (e.g. two replicas ticking together);
+    // only the run that wins the autoRetryAt→null claim replays.
+    due("t1");
+    mocks.retryPublishTarget.mockResolvedValue({ ok: true, platformPostId: "pp1" });
+    mocks.prisma.postTarget.updateMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 0 });
+
+    const first = await recoverCapDeferredTargets(NOW);
+    due("t1"); // second run: the row is still returned by a stale read
+    const second = await recoverCapDeferredTargets(NOW);
+
+    expect(first.attempted).toBe(1);
+    expect(second.attempted).toBe(0);
+    expect(mocks.retryPublishTarget).toHaveBeenCalledTimes(1);
+  });
+
+  it("CAPPED: one tick claims at most the sweep batch (take: 50), oldest due first", async () => {
+    due("t1");
+    mocks.retryPublishTarget.mockResolvedValue({ ok: true, platformPostId: "pp1" });
+
+    await recoverCapDeferredTargets(NOW);
+
+    expect(mocks.prisma.postTarget.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        take: 50,
+        orderBy: { autoRetryAt: "asc" },
+        where: { status: "FAILED", autoRetryAt: { not: null, lte: new Date(NOW) } },
+      }),
+    );
   });
 
   it("contains a thrown replay (counts as otherFailure, keeps sweeping)", async () => {

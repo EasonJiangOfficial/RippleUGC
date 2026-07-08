@@ -23,6 +23,8 @@ import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promises as fsPromises } from "node:fs";
+import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
+import ffprobeInstaller from "@ffprobe-installer/ffprobe";
 import {
   downloadToLocalFile,
   objectExists,
@@ -30,6 +32,26 @@ import {
 } from "@/lib/storage";
 
 const execFileAsync = promisify(execFile);
+
+/**
+ * ffmpeg/ffprobe binary resolution: env override → npm-installed binary →
+ * bare PATH name.
+ *
+ * WHY: the publish worker's Railway service is built with Railpack, which
+ * ignores nixpacks.toml's `aptPkgs = ["ffmpeg", …]` (only the warmup service
+ * uses Dockerfile.worker, which apt-installs ffmpeg). Spawning a bare
+ * "ffprobe" there ENOENTs — the production "Transcoding failed: spawn ffprobe
+ * ENOENT — proceeding with original" incident — which silently skips BOTH the
+ * IG-compat transcode and the corrupt-source decode gate. The
+ * @ffmpeg-installer/@ffprobe-installer packages ship the binaries inside
+ * node_modules (per-platform optionalDependencies), so the spawn works no
+ * matter how the image was built. Env overrides (FFMPEG_PATH / FFPROBE_PATH)
+ * let an image that DOES have system binaries prefer those.
+ */
+const FFMPEG_BIN: string =
+  process.env.FFMPEG_PATH?.trim() || ffmpegInstaller.path || "ffmpeg";
+const FFPROBE_BIN: string =
+  process.env.FFPROBE_PATH?.trim() || ffprobeInstaller.path || "ffprobe";
 
 // Instagram Reels-supported codecs.
 const SUPPORTED_VIDEO_CODECS = new Set(["h264", "hevc"]);
@@ -116,7 +138,7 @@ export function isMediaDecodeFailure(err: unknown): boolean {
 
 async function probeWithFfprobe(localPath: string): Promise<ProbeResult> {
   const { stdout } = await execFileAsync(
-    "ffprobe",
+    FFPROBE_BIN,
     [
       "-v",
       "error",
@@ -183,7 +205,7 @@ async function remuxStreamCopy(
   inputPath: string,
   outputPath: string,
 ): Promise<void> {
-  await execFileAsync("ffmpeg", [
+  await execFileAsync(FFMPEG_BIN, [
     "-y",
     "-i",
     inputPath,
@@ -207,7 +229,7 @@ async function reencodeToCompliant(
   outputPath: string,
 ): Promise<void> {
   await execFileAsync(
-    "ffmpeg",
+    FFMPEG_BIN,
     [
       "-y",
       "-i",

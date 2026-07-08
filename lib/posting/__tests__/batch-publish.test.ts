@@ -4,11 +4,14 @@ import type { DemuxedBatchResult } from "@/lib/providers/pfm-batch";
 
 const mocks = vi.hoisted(() => ({
   publishBatchPostForMe: vi.fn(),
-  findExistingPfmPostByExternalId: vi.fn(async () => null),
+  findExistingPfmPostByExternalId: vi.fn(
+    async (_externalId: string): Promise<string | null> => null,
+  ),
   refreshAccountToken: vi.fn(),
   verifyTargetCampaignIntact: vi.fn(),
   trackPublishedPost: vi.fn(),
   scheduleCapRetryIfEligible: vi.fn(),
+  scheduleTransientRetryIfEligible: vi.fn(),
   store: {
     targets: [] as any[],
     accounts: [] as any[],
@@ -18,8 +21,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/providers/post-for-me", () => ({
   publishBatchPostForMe: (...args: unknown[]) =>
     mocks.publishBatchPostForMe(...args),
-  findExistingPfmPostByExternalId: (...args: unknown[]) =>
-    mocks.findExistingPfmPostByExternalId(...args),
+  findExistingPfmPostByExternalId: (externalId: string) =>
+    mocks.findExistingPfmPostByExternalId(externalId),
   isTikTokRateCapError: (message: string) =>
     /reached_active_user_cap|active[_ ]user[_ ]cap/i.test(message),
 }));
@@ -43,6 +46,19 @@ vi.mock("@/lib/posts/cap-retry", () => ({
   scheduleCapRetryIfEligible: (...args: unknown[]) =>
     mocks.scheduleCapRetryIfEligible(...args),
 }));
+
+// Keep the REAL isTransientPublishError so the 5xx-vs-4xx classification these
+// tests assert is the production one; stub only the scheduler (DB write).
+vi.mock("@/lib/posts/transient-retry", async () => {
+  const actual = await vi.importActual<
+    typeof import("@/lib/posts/transient-retry")
+  >("@/lib/posts/transient-retry");
+  return {
+    ...actual,
+    scheduleTransientRetryIfEligible: (...args: unknown[]) =>
+      mocks.scheduleTransientRetryIfEligible(...args),
+  };
+});
 
 vi.mock("@/lib/prisma", () => {
   const matchesWhere = (target: any, where: any): boolean => {
@@ -143,7 +159,10 @@ function makeAccount(overrides: Partial<ConnectedAccount> = {}): ConnectedAccoun
 function makeTarget(
   account: ConnectedAccount,
   overrides: Record<string, unknown> = {},
-) {
+  // `any` on purpose: the literal below infers narrow types (igTrialReelType:
+  // null, etc.) that every test's mutation/param usage then trips over — this
+  // was the file's largest source of pre-existing tsc noise.
+): any {
   return {
     id: `pt_${account.id}`,
     scheduledPostId: "post_1",
@@ -212,6 +231,11 @@ beforeEach(() => {
   mocks.scheduleCapRetryIfEligible.mockResolvedValue({
     scheduled: true,
     nextAt: new Date("2026-06-26T12:00:00Z"),
+  });
+  mocks.scheduleTransientRetryIfEligible.mockResolvedValue({
+    scheduled: true,
+    nextAt: new Date(Date.now() + 10 * 60 * 1000),
+    exhausted: false,
   });
 });
 
@@ -456,6 +480,9 @@ describe("publishBatchForPost", () => {
       "pfm_batch_transient",
     ]);
     expect(mocks.trackPublishedPost).not.toHaveBeenCalled();
+    // PFM accepted the batch — the reconciliation cron owns these targets;
+    // the transient auto-retry must not schedule anything for them.
+    expect(mocks.scheduleTransientRetryIfEligible).not.toHaveBeenCalled();
   });
 
   it("marks all batched targets FAILED when the batch throws before providerPostId capture", async () => {
@@ -476,6 +503,95 @@ describe("publishBatchForPost", () => {
     expect(output).toEqual({ publishedCount: 0 });
     expect(targets.map((t) => t.status)).toEqual(["FAILED", "FAILED"]);
     expect(targets.map((t) => t.providerPostId)).toEqual([null, null]);
+    // A non-axios error is not classifiable as transient — no auto-retry.
+    expect(mocks.scheduleTransientRetryIfEligible).not.toHaveBeenCalled();
+  });
+
+  it("schedules an automatic retry for every claimed target when the create 502s with no orphan (the frontline bad_gateway incident)", async () => {
+    const { targets } = setupTargets(["YOUTUBE", "TIKTOK", "INSTAGRAM"]);
+    // PFM's gateway rejected the create outright: no providerPostId was ever
+    // captured and the orphan-adoption lookup finds nothing on PFM.
+    mocks.publishBatchPostForMe.mockRejectedValueOnce(axiosError(502));
+    mocks.findExistingPfmPostByExternalId.mockResolvedValueOnce(null);
+
+    const log = logFn();
+    const output = await publishBatchForPost({
+      post: basePost,
+      targets,
+      videoUrl: "https://cdn.example.com/video.mp4",
+      finalCaption: "caption",
+      postDescription: "caption",
+      postHashtags: null,
+      campaignDefaultHashtags: null,
+      log,
+    });
+
+    expect(output).toEqual({ publishedCount: 0 });
+    expect(targets.map((t) => t.status)).toEqual(["FAILED", "FAILED", "FAILED"]);
+    // Every claimed target gets a bounded automatic retry scheduled…
+    expect(mocks.scheduleTransientRetryIfEligible).toHaveBeenCalledTimes(3);
+    for (const t of targets) {
+      expect(mocks.scheduleTransientRetryIfEligible).toHaveBeenCalledWith(t.id);
+    }
+    // …and the Activity Log tells the creator it will self-heal.
+    expect(log).toHaveBeenCalledWith(
+      "INFO",
+      expect.stringMatching(/retry 3 failed target\(s\) automatically in ~\d+ min/),
+    );
+  });
+
+  it("does NOT schedule an automatic retry when the create fails with a 400 (permanent validation error)", async () => {
+    const { targets } = setupTargets(["INSTAGRAM", "TIKTOK"]);
+    mocks.publishBatchPostForMe.mockRejectedValueOnce(axiosError(400));
+
+    const log = logFn();
+    const output = await publishBatchForPost({
+      post: basePost,
+      targets,
+      videoUrl: "https://cdn.example.com/video.mp4",
+      finalCaption: "caption",
+      postDescription: "caption",
+      postHashtags: null,
+      campaignDefaultHashtags: null,
+      log,
+    });
+
+    expect(output).toEqual({ publishedCount: 0 });
+    expect(targets.map((t) => t.status)).toEqual(["FAILED", "FAILED"]);
+    expect(mocks.scheduleTransientRetryIfEligible).not.toHaveBeenCalled();
+    expect(log).not.toHaveBeenCalledWith(
+      "INFO",
+      expect.stringContaining("automatically"),
+    );
+  });
+
+  it("still logs the failure but schedules nothing when every schedule attempt reports ineligible", async () => {
+    const { targets } = setupTargets(["INSTAGRAM"]);
+    mocks.publishBatchPostForMe.mockRejectedValueOnce(axiosError(503));
+    mocks.scheduleTransientRetryIfEligible.mockResolvedValue({
+      scheduled: false,
+      nextAt: null,
+      exhausted: true,
+    });
+
+    const log = logFn();
+    await publishBatchForPost({
+      post: basePost,
+      targets,
+      videoUrl: "https://cdn.example.com/video.mp4",
+      finalCaption: "caption",
+      postDescription: "caption",
+      postHashtags: null,
+      campaignDefaultHashtags: null,
+      log,
+    });
+
+    expect(targets[0].status).toBe("FAILED");
+    // No "we'll retry automatically" promise when nothing was scheduled.
+    expect(log).not.toHaveBeenCalledWith(
+      "INFO",
+      expect.stringContaining("automatically"),
+    );
   });
 
   it("schedules a TikTok cap retry when the demuxed TikTok result has reached_active_user_cap", async () => {
@@ -540,6 +656,9 @@ describe("publishBatchForPost", () => {
       "pfm_batch_orphan",
       "pfm_batch_orphan",
     ]);
+    // An adopted orphan means a PFM post may be live — the reconciliation
+    // cron owns it; the transient auto-retry must NOT touch these targets.
+    expect(mocks.scheduleTransientRetryIfEligible).not.toHaveBeenCalled();
   });
 });
 
