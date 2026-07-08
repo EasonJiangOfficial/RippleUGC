@@ -110,7 +110,7 @@ beforeEach(() => {
   brandInviteFindUniqueMock.mockResolvedValue(pendingInvite());
   brandInviteUpdateManyMock.mockResolvedValue({ count: 1 });
   brandMembershipUpsertMock.mockResolvedValue({});
-  userFindUniqueMock.mockResolvedValue({ name: "Jane", email: "jane@example.com" });
+  userFindUniqueMock.mockResolvedValue({ role: "CREATOR", name: "Jane", email: "jane@example.com" });
   canCreateCampaignMock.mockResolvedValue({ allowed: true });
 });
 

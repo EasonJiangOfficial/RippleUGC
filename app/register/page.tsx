@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { AlertCircle, ShieldCheck } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
+import { stashPendingInviteToken } from "@/lib/invites/pending-invite-storage";
 
 /**
  * Auth-card redesign: heading above a white AuthCard on the near-white
@@ -28,16 +29,15 @@ export default function RegisterPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
 
-  // Capture ?inviteToken=... so we can auto-accept after onboarding completes
+  // Capture ?inviteToken=... so PendingInviteResolver auto-accepts it once the
+  // new account is authenticated (works for email + Google signup alike).
   useEffect(() => {
     if (typeof window === "undefined") return;
     try {
       const inviteToken = new URLSearchParams(window.location.search).get(
         "inviteToken",
       );
-      if (inviteToken) {
-        window.localStorage.setItem("pendingBrandInviteToken", inviteToken);
-      }
+      if (inviteToken) stashPendingInviteToken(inviteToken);
     } catch {
       // noop
     }

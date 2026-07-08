@@ -15,7 +15,7 @@ export async function POST(
   _req: NextRequest,
   ctx: { params: Promise<{ token: string }> },
 ) {
-  const { userId, session, error } = await requireSession();
+  const { userId, error } = await requireSession();
   if (error) return error;
 
   const { token } = await ctx.params;
@@ -50,19 +50,23 @@ export async function POST(
     return NextResponse.json({ error: "Invite has expired" }, { status: 410 });
   }
 
-  // Verify the logged-in user isn't a brand
-  const user = session?.user as { id?: string; role?: string; email?: string };
-  if (user?.role === "BRAND") {
+  // Re-read role + email from the DB, NOT the cached JWT session: a stale token
+  // can still claim CREATOR after a role change, and the JWT email can lag an
+  // email change. Mirrors /api/campaigns/connect's DB role check so both join
+  // paths gate identically (Codex HIGH).
+  const me = await prisma.user.findUnique({
+    where: { id: userId! },
+    select: { role: true, email: true },
+  });
+  if (!me || me.role !== "CREATOR") {
     return NextResponse.json(
-      { error: "Brand accounts can't accept creator invites" },
+      { error: "Only creator accounts can accept creator invites" },
       { status: 403 },
     );
   }
 
-  // Email must match (case-insensitive) so one creator can't claim another's invite
-  const userEmail = (user?.email ?? "").toLowerCase();
-  const inviteEmail = invite.email.toLowerCase();
-  if (userEmail && userEmail !== inviteEmail) {
+  // Email must match (case-insensitive) so one creator can't claim another's invite.
+  if (me.email.toLowerCase() !== invite.email.toLowerCase()) {
     return NextResponse.json(
       {
         error:

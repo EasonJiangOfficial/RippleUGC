@@ -8,6 +8,7 @@ import { useSession } from "next-auth/react";
 import { useRouter, usePathname } from "next/navigation";
 import { Spinner } from "@/components/ui/Spinner";
 import { ToastProvider } from "@/lib/toast-context";
+import { PendingInviteResolver } from "@/components/invites/PendingInviteResolver";
 import { ToastWrapper } from "@/components/ui/ToastWrapper";
 import { Menu, X, PanelLeft } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
@@ -189,11 +190,27 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
     status,
   );
 
+  // Only auto-consume a pending invite for the user's OWN session — never while
+  // an admin is "logged in as" (writes resolve to the target) or a leader is
+  // "viewing as" someone. A stale invite in the admin/leader's localStorage
+  // must not join the impersonated creator to an org. Wait for both statuses to
+  // resolve before deciding (Codex HIGH).
+  const canResolvePendingInvite =
+    status === "authenticated" &&
+    !impersonationLoading &&
+    !impersonating &&
+    !adminActAsLoading &&
+    !adminActingAs;
+
   // If on public/auth/onboarding page or unauthenticated, don't show sidebar
   if (isShellLessPage) {
     return (
       <ToastProvider>
         <ToastWrapper />
+        {/* Auto-join a pending brand/community invite once signed in (covers
+            shell-less surfaces the register redirect lands on: onboarding, and
+            the invite pages themselves). */}
+        {canResolvePendingInvite && <PendingInviteResolver />}
         {/* Admin "Log in as" must stay visible on authenticated shell-less
             surfaces too (onboarding, /pricing, /admin) so the admin always
             sees who they are acting as and can exit. Anonymous visitors never
@@ -208,6 +225,9 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
   return (
     <ToastProvider>
       <ToastWrapper />
+      {/* Auto-join a pending brand/community invite once signed in (the
+          shell-full path, e.g. /dashboard where the register redirect lands). */}
+      {canResolvePendingInvite && <PendingInviteResolver />}
       <AdminImpersonationBanner />
       <ImpersonationBanner>
       <div className="flex h-screen overflow-hidden flex-col">
