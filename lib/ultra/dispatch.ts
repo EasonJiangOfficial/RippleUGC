@@ -1,0 +1,225 @@
+/**
+ * lib/ultra/dispatch.ts — the single ULTRA approval→dispatch choke point.
+ *
+ * When a VA marks a brand-sponsored video approved (on the brand's behalf),
+ * `dispatchUltraPost` is the ONE place that:
+ *   1. re-validates it's an Ultra brand post with a video,
+ *   2. computes the grid posting time (Inc-1 pure scheduler),
+ *   3. atomically claims PENDING_APPROVAL → SCHEDULED (idempotency gate +
+ *      publishJobId CAS) and stamps the grid `scheduledAt` + `vaDecidedAt`,
+ *   4. enqueues the publish job via `@/lib/queue` (NEVER worker/index.ts),
+ *   5. mints the two VaWarmupTask rows (PRE/POST) idempotently, and
+ *   6. (re)fires the creator + VA reminders, with an immediate "warm up now"
+ *      fallback when the pre-window has already opened.
+ *
+ * Idempotent by construction: the atomic updateMany makes a replay/double-click
+ * a no-op (claim.count === 0), the versioned publishJobId dedups the BullMQ job,
+ * and the @@unique([scheduledPostId, kind]) upsert prevents double-minting.
+ *
+ * SCOPE: the approval→dispatch path only. The worker drive-flow
+ * (loadVaDriveScheduleContext / getNextScheduleTimeForVA) is untouched (Inc 5).
+ */
+
+import { prisma } from "@/lib/prisma";
+import { postQueue, type PublishJobData } from "@/lib/queue";
+import { publishPostEvent } from "@/lib/redis-pubsub";
+import {
+  effectivePlan,
+  EFFECTIVE_PLAN_SELECT,
+  type EffectivePlanUser,
+} from "@/lib/plan";
+import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
+import {
+  buildDayGrids,
+  onBrandApproval,
+  NoQualifyingSlotError,
+  instantToLocal,
+} from "@/lib/va/schedule";
+import {
+  loadUltraScheduleContext,
+  type UltraScheduleContext,
+} from "@/lib/ultra/schedule-context";
+import {
+  mintWarmupTasks,
+  refireReminders,
+  alertAdminDispatchFailed,
+} from "@/lib/ultra/dispatch-effects";
+
+/** Why a dispatch attempt resolved the way it did (diagnostic; callers gate on `ok`). */
+export type DispatchUltraReason =
+  | "scheduled"
+  | "not-ultra"
+  | "no-video"
+  | "already-dispatched"
+  | "no-slot"
+  | "enqueue-failed";
+
+/** Result of a dispatch attempt. `ok` is true ONLY for the atomic-claim winner. */
+export interface DispatchUltraResult {
+  readonly ok: boolean;
+  /** The assigned grid slot (UTC) — present only when `ok`. */
+  readonly scheduledAt?: Date;
+  /** 409/loser/validation message for handleApprovalDecision to surface. */
+  readonly error?: string;
+  readonly reason?: DispatchUltraReason;
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+/** "YYYY-MM-DD" for `now` in the VA's timezone (grid anchor day). */
+function toDateISO(now: Date, timezone: string): string {
+  const { cal } = instantToLocal(now, timezone);
+  return `${cal.year}-${pad2(cal.month)}-${pad2(cal.day)}`;
+}
+
+/**
+ * Dispatch a brand-approved ULTRA post: assign its posting time and mint the
+ * warmup tasks + reminders. Returns `ok: true` only for the winner of the
+ * atomic PENDING_APPROVAL → SCHEDULED claim.
+ */
+export async function dispatchUltraPost(args: {
+  postId: string;
+  /** Injectable "now" (defaults to new Date()) — the moment approval landed. */
+  now?: Date;
+}): Promise<DispatchUltraResult> {
+  const { postId } = args;
+  const now = args.now ?? new Date();
+
+  // ── Guards (fail → handleApprovalDecision falls back to the legacy block) ──
+  const post = await prisma.scheduledPost.findUnique({
+    where: { id: postId },
+    select: {
+      id: true,
+      userId: true,
+      campaignId: true,
+      videoId: true,
+      status: true,
+      user: { select: EFFECTIVE_PLAN_SELECT },
+      campaign: {
+        select: { brandId: true, brand: { select: { orgType: true } } },
+      },
+    },
+  });
+  if (!post) return { ok: false, error: "Post not found" };
+  if (!post.campaignId) {
+    return { ok: false, reason: "not-ultra", error: "Post has no campaign" };
+  }
+  if (effectivePlan(post.user as EffectivePlanUser) !== "ULTRA") {
+    return { ok: false, reason: "not-ultra", error: "Creator is not on the Ultra plan" };
+  }
+  if (!isBrandSponsoredCampaign(post.campaign)) {
+    return { ok: false, reason: "not-ultra", error: "Not a brand-sponsored campaign" };
+  }
+  if (!post.videoId) {
+    return { ok: false, reason: "no-video", error: "Post has no video attached" };
+  }
+  if (post.status !== "PENDING_APPROVAL") {
+    return {
+      ok: false,
+      reason: "already-dispatched",
+      error: `Post is already ${post.status}`,
+    };
+  }
+
+  // ── Compute the grid slot (pure scheduler). ────────────────────────────────
+  let ctx: UltraScheduleContext;
+  let slot: Date;
+  try {
+    ctx = await loadUltraScheduleContext(postId, now);
+    const grids = buildDayGrids(
+      ctx.profile,
+      ctx.campaigns,
+      toDateISO(now, ctx.profile.timezone),
+    );
+    slot = onBrandApproval({
+      campaignId: post.campaignId,
+      videoId: postId,
+      grids,
+      placedTimesUtc: ctx.placedTimesUtc,
+      lastPostOnAccountUtc: ctx.lastPostOnAccountUtc,
+      nowUtc: now,
+      profile: ctx.profile,
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "scheduling failed";
+    await alertAdminDispatchFailed(postId, message);
+    if (err instanceof NoQualifyingSlotError) {
+      return {
+        ok: false,
+        reason: "no-slot",
+        error: "No available posting slot — capacity/backlog issue.",
+      };
+    }
+    return { ok: false, error: message };
+  }
+
+  // ── Atomic claim (idempotency gate + publishJobId CAS + single-time-authority). ──
+  const jobId = `post-${postId}-${Date.now()}`;
+  const claim = await prisma.scheduledPost.updateMany({
+    where: { id: postId, status: "PENDING_APPROVAL" },
+    data: {
+      status: "SCHEDULED",
+      scheduledAt: slot,
+      publishJobId: jobId,
+      rejectionReason: null,
+      vaDecidedAt: now,
+    },
+  });
+  if (claim.count === 0) {
+    const fresh = await prisma.scheduledPost.findUnique({
+      where: { id: postId },
+      select: { status: true },
+    });
+    return {
+      ok: false,
+      reason: "already-dispatched",
+      error: `Post is already ${fresh?.status ?? "not pending approval"}`,
+    };
+  }
+
+  // ── Winner only: enqueue the publish job (roll back on enqueue failure). ──
+  const delay = Math.max(0, slot.getTime() - now.getTime());
+  try {
+    await postQueue.add(
+      "publish-post",
+      { scheduledPostId: postId } satisfies PublishJobData,
+      { delay, jobId },
+    );
+  } catch (err) {
+    await prisma.scheduledPost.updateMany({
+      where: { id: postId, status: "SCHEDULED", publishJobId: jobId },
+      data: { status: "PENDING_APPROVAL", publishJobId: null, vaDecidedAt: null },
+    });
+    console.error(
+      `[ultra/dispatch] enqueue failed for ${postId}; reset to PENDING_APPROVAL (retryable):`,
+      err,
+    );
+    return {
+      ok: false,
+      reason: "enqueue-failed",
+      error: "Failed to schedule the post for publishing. Please retry.",
+    };
+  }
+
+  await prisma.postTarget.updateMany({
+    where: { scheduledPostId: postId, status: "PENDING_APPROVAL" },
+    data: { status: "SCHEDULED" },
+  });
+  publishPostEvent(postId, { status: "SCHEDULED" });
+
+  // ── Best-effort side effects: warmup tasks + reminders. The publish is
+  // already committed above, so a failure here must NEVER unwind the schedule. ──
+  try {
+    await mintWarmupTasks(postId, ctx.vaUserId, slot, ctx.profile);
+    await refireReminders(postId, ctx.creatorUserId, ctx.vaUserId, slot, now, ctx.profile.warmupPreMin);
+  } catch (err) {
+    console.error(
+      `[ultra/dispatch] post-schedule side effects failed for ${postId} (post still scheduled):`,
+      err,
+    );
+  }
+
+  return { ok: true, scheduledAt: slot, reason: "scheduled" };
+}

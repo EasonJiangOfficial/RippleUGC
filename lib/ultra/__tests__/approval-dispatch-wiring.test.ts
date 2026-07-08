@@ -1,0 +1,546 @@
+/**
+ * Increment 3 — APPROVAL → DISPATCH choke point (wiring integration tests).
+ *
+ * These are ADVERSARIAL, side-effect-asserting tests that exercise the REAL
+ * chain end-to-end against an in-memory Prisma + a mocked lib/queue:
+ *
+ *   handleApprovalDecision (lib/messaging)
+ *     → dispatchUltraPost (lib/ultra/dispatch)         [real]
+ *       → loadUltraScheduleContext (lib/ultra/schedule-context)  [real]
+ *       → buildDayGrids + onBrandApproval (lib/va/schedule)      [real pure math]
+ *       → mintWarmupTasks + refireReminders (dispatch-effects)   [real; boundaries mocked]
+ *
+ * Only the true I/O boundaries are mocked: Prisma (in-memory store), the BullMQ
+ * client (lib/queue), redis-pubsub, the reminder/notification services, the
+ * outbox, storage, encrypt, and the decision-email enqueue.  The scheduling
+ * MATH is real, so the assertions pin the EXACT grid slot + the EXACT warmup
+ * window boundaries — a test that would silently pass if dispatch stored the
+ * wrong time or minted the wrong windows.
+ *
+ * Coverage:
+ *  A. Ultra brand-sponsored APPROVED routes through dispatch: exact scheduledAt
+ *     (= pure-scheduler slot), exactly two VaWarmupTask rows with exact
+ *     [T-pre, T] / [T, T+post] windows, exactly one publish job enqueued with
+ *     the versioned jobId, vaDecidedAt stamped, targets → SCHEDULED.
+ *  B. NON-Ultra approval does NOT dispatch (legacy path): no warmup tasks, no
+ *     vaDecidedAt, scheduledAt UNCHANGED — the discriminators that would flip if
+ *     dispatch were wrongly invoked.  Same for an Ultra creator on a NON-brand
+ *     (community) campaign.
+ *  C. Idempotent replay: a second approve is a no-op (no double-enqueue, no
+ *     double-mint) and reports failure.
+ *  D. Missing-VA misconfig: dispatch fails safe, post stays PENDING_APPROVAL,
+ *     nothing enqueued/minted.
+ *  E. Enqueue failure rolls the atomic claim back (status + publishJobId +
+ *     vaDecidedAt) so the brand can retry.
+ *  F. Cancel-bug fix (DELETE /api/posts/[id]): the CORRECT (stored, versioned)
+ *     publish job is removed — never the un-versioned `post-<id>` reconstruction.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { NextRequest } from "next/server";
+
+// ─── In-memory store (hoisted so vi.mock factories can close over it) ──────────
+const store = vi.hoisted(() => ({
+  posts: new Map<string, any>(),
+  targets: [] as any[],
+  warmupTasks: [] as any[],
+  approvalRecords: [] as any[],
+  vaAssignments: [] as any[],
+  vaProfiles: [] as any[],
+  campaigns: [] as any[],
+}));
+
+// ─── Queue + boundary spies ────────────────────────────────────────────────────
+const queueAdd = vi.hoisted(() => vi.fn(async (..._a: any[]) => {}));
+const queueGetJob = vi.hoisted(() => vi.fn(async (..._a: any[]) => null as any));
+const engagementGetJob = vi.hoisted(() => vi.fn(async (..._a: any[]) => null as any));
+const publishEvent = vi.hoisted(() => vi.fn((..._a: any[]) => {}));
+const enqueuePostReminder = vi.hoisted(() => vi.fn(async (..._a: any[]) => {}));
+const cancelPostReminderJob = vi.hoisted(() => vi.fn(async (..._a: any[]) => {}));
+const cancelVaWarmupReminderJobs = vi.hoisted(() => vi.fn(async (..._a: any[]) => {}));
+const scheduleVaWarmupReminders = vi.hoisted(() => vi.fn(async (..._a: any[]) => {}));
+const createNotification = vi.hoisted(() => vi.fn(async (..._a: any[]) => {}));
+const sendDecisionEmail = vi.hoisted(() => vi.fn(async (..._a: any[]) => {}));
+const requireSessionMock = vi.hoisted(() => vi.fn());
+const deleteStorageObject = vi.hoisted(() => vi.fn(async (..._a: any[]) => {}));
+
+// ─── Operator-aware in-memory matcher ──────────────────────────────────────────
+const toMs = (x: any) => (x instanceof Date ? x.getTime() : x);
+const OPS = new Set(["in", "notIn", "not", "gt", "gte", "lt", "lte"]);
+
+function matchWhere(row: any, where: any): boolean {
+  if (!where) return true;
+  return Object.entries(where).every(([k, v]) => {
+    const cur = row?.[k];
+    if (v instanceof Date) return cur instanceof Date && cur.getTime() === v.getTime();
+    if (v === null) return cur === null || cur === undefined;
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      const keys = Object.keys(v);
+      const isOp = keys.some((kk) => OPS.has(kk));
+      if (isOp) {
+        return keys.every((op) => {
+          const val = (v as any)[op];
+          switch (op) {
+            case "in":
+              return (val as any[]).some((x) => toMs(x) === toMs(cur));
+            case "notIn":
+              return !(val as any[]).some((x) => toMs(x) === toMs(cur));
+            case "not":
+              return val === null ? cur !== null && cur !== undefined : toMs(cur) !== toMs(val);
+            case "gt":
+              return cur != null && toMs(cur) > toMs(val);
+            case "gte":
+              return cur != null && toMs(cur) >= toMs(val);
+            case "lt":
+              return cur != null && toMs(cur) < toMs(val);
+            case "lte":
+              return cur != null && toMs(cur) <= toMs(val);
+            default:
+              return false;
+          }
+        });
+      }
+      // Nested relation filter (e.g. brand: { orgType: { not: ... } }).
+      return matchWhere(cur ?? {}, v);
+    }
+    return cur === v;
+  });
+}
+
+vi.mock("@/lib/prisma", () => {
+  const prisma = {
+    scheduledPost: {
+      findUnique: vi.fn(async ({ where }: any) => {
+        const p = store.posts.get(where.id);
+        return p ? { ...p } : null;
+      }),
+      findFirst: vi.fn(async ({ where, orderBy }: any) => {
+        let rows = [...store.posts.values()].filter((p) => matchWhere(p, where));
+        if (orderBy?.scheduledAt) {
+          const dir = orderBy.scheduledAt === "desc" ? -1 : 1;
+          rows = rows.sort((a, b) => (toMs(a.scheduledAt) - toMs(b.scheduledAt)) * dir);
+        }
+        return rows[0] ? { ...rows[0] } : null;
+      }),
+      findMany: vi.fn(async ({ where }: any) =>
+        [...store.posts.values()].filter((p) => matchWhere(p, where)).map((p) => ({ ...p })),
+      ),
+      updateMany: vi.fn(async ({ where, data }: any) => {
+        let count = 0;
+        for (const p of store.posts.values()) {
+          if (matchWhere(p, where)) {
+            Object.assign(p, data);
+            count++;
+          }
+        }
+        return { count };
+      }),
+      update: vi.fn(async ({ where, data }: any) => {
+        const p = store.posts.get(where.id);
+        if (p) Object.assign(p, data);
+        return { ...p };
+      }),
+      delete: vi.fn(async ({ where }: any) => {
+        const p = store.posts.get(where.id);
+        store.posts.delete(where.id);
+        return { ...p };
+      }),
+    },
+    postTarget: {
+      updateMany: vi.fn(async ({ where, data }: any) => {
+        let count = 0;
+        for (const t of store.targets) {
+          if (matchWhere(t, where)) {
+            Object.assign(t, data);
+            count++;
+          }
+        }
+        return { count };
+      }),
+    },
+    vaWarmupTask: {
+      upsert: vi.fn(async ({ where, create, update }: any) => {
+        const key = where.scheduledPostId_kind;
+        const found = store.warmupTasks.find(
+          (t) => t.scheduledPostId === key.scheduledPostId && t.kind === key.kind,
+        );
+        if (found) {
+          Object.assign(found, update);
+          return { ...found };
+        }
+        const row = { ...create };
+        store.warmupTasks.push(row);
+        return { ...row };
+      }),
+    },
+    vaAssignment: {
+      findUnique: vi.fn(async ({ where }: any) =>
+        store.vaAssignments.find((a) => matchWhere(a, where)) ?? null,
+      ),
+      findMany: vi.fn(async ({ where }: any) =>
+        store.vaAssignments.filter((a) => matchWhere(a, where)),
+      ),
+    },
+    vaProfile: {
+      findUnique: vi.fn(async ({ where }: any) =>
+        store.vaProfiles.find((r) => matchWhere(r, where)) ?? null,
+      ),
+    },
+    campaign: {
+      findMany: vi.fn(async ({ where }: any) =>
+        store.campaigns.filter((c) => matchWhere(c, where)),
+      ),
+      findUnique: vi.fn(async () => null),
+      findFirst: vi.fn(async () => null),
+    },
+    approvalRecord: {
+      findMany: vi.fn(async ({ where }: any) =>
+        store.approvalRecords.filter((r) => matchWhere(r, where)),
+      ),
+      findFirst: vi.fn(async ({ where }: any) =>
+        store.approvalRecords.find((r) => matchWhere(r, where)) ?? null,
+      ),
+      updateMany: vi.fn(async ({ where, data }: any) => {
+        let count = 0;
+        for (const r of store.approvalRecords) {
+          if (matchWhere(r, where)) {
+            Object.assign(r, data);
+            count++;
+          }
+        }
+        return { count };
+      }),
+    },
+    video: { findUnique: vi.fn(async () => null), delete: vi.fn(async () => ({})) },
+    creatorApprovalChannel: { findUnique: vi.fn(async () => null) },
+    campaignMessaging: { findMany: vi.fn(async () => []), findUnique: vi.fn(async () => null) },
+  };
+  return { prisma };
+});
+
+vi.mock("@/lib/queue", () => ({
+  postQueue: { add: (...a: unknown[]) => queueAdd(...a), getJob: (...a: unknown[]) => queueGetJob(...a) },
+  engagementQueue: { add: vi.fn(), getJob: (...a: unknown[]) => engagementGetJob(...a) },
+  cancelWarmupJobs: vi.fn(async () => {}),
+  enqueuePostReminder: (...a: unknown[]) => enqueuePostReminder(...a),
+  cancelPostReminderJob: (...a: unknown[]) => cancelPostReminderJob(...a),
+}));
+vi.mock("@/lib/va/warmup-reminder", () => ({
+  cancelVaWarmupReminderJobs: (...a: unknown[]) => cancelVaWarmupReminderJobs(...a),
+  scheduleVaWarmupRemindersForUltraPost: (...a: unknown[]) => scheduleVaWarmupReminders(...a),
+}));
+vi.mock("@/lib/redis-pubsub", () => ({ publishPostEvent: (...a: unknown[]) => publishEvent(...a) }));
+vi.mock("@/lib/notification-service", () => ({
+  createNotification: (...a: unknown[]) => createNotification(...a),
+  notifyEditorsRevisionRequested: vi.fn(async () => {}),
+  notifyEditorsVideoHandedOff: vi.fn(async () => {}),
+  notifyVaVideoScheduled: vi.fn(async () => {}),
+}));
+vi.mock("@/lib/email/approval-decision", () => ({
+  sendApprovalDecisionEmail: (...a: unknown[]) => sendDecisionEmail(...a),
+}));
+vi.mock("@/lib/email/outbox", () => ({
+  enqueueEmail: vi.fn(async () => ({ outboxId: "ob", deduped: false })),
+  normaliseEmail: (e: string) => e.trim().toLowerCase(),
+}));
+vi.mock("@/lib/admin-recipients", () => ({ adminRecipients: vi.fn(async () => []) }));
+vi.mock("@/lib/encrypt", () => ({ decrypt: (s: string) => s, encrypt: (s: string) => s }));
+vi.mock("@/lib/storage", () => ({
+  createSignedDownloadUrl: vi.fn(async () => "https://signed/v.mp4"),
+  deleteStorageObject: (...a: unknown[]) => deleteStorageObject(...a),
+  getPublicUrl: vi.fn(() => ""),
+}));
+vi.mock("@/lib/session", () => ({ requireSession: (...a: unknown[]) => requireSessionMock(...a) }));
+
+// ─── System under test (real) ──────────────────────────────────────────────────
+import { handleApprovalDecision } from "@/lib/messaging";
+import { dispatchUltraPost } from "@/lib/ultra/dispatch";
+import { buildDayGrids, onBrandApproval, WARMUP_PRE, WARMUP_POST, VA_MIN_GAP } from "@/lib/va/schedule";
+import { DELETE } from "@/app/api/posts/[id]/route";
+
+// ─── Fixtures ──────────────────────────────────────────────────────────────────
+const NOW = new Date("2026-07-08T08:00:00.000Z"); // before the 09:00–17:00 UTC shift
+const CREATOR = "creator-1";
+const VA = "va-1";
+const CAMPAIGN = "camp-1";
+const MS_MIN = 60_000;
+
+const ULTRA_USER = { plan: "ULTRA", trialEndsAt: null, stripeSubscriptionId: null, trialDecisionMade: true };
+const MAX_USER = { plan: "MAX", trialEndsAt: null, stripeSubscriptionId: "sub_live", trialDecisionMade: true };
+const BRAND_CAMPAIGN = { brandId: "brand-1", brand: { orgType: "AGENCY" } };
+const COMMUNITY_CAMPAIGN = { brandId: "brand-1", brand: { orgType: "COMMUNITY" } };
+
+function seedRoster() {
+  store.vaAssignments.push({ creatorUserId: CREATOR, vaUserId: VA, vpnRegion: "us-west" });
+  store.vaProfiles.push({ vaUserId: VA, timezone: "UTC", workingHours: { start: "09:00", end: "17:00" } });
+  store.campaigns.push({
+    id: CAMPAIGN,
+    userId: CREATOR,
+    dailyVideos: 3,
+    postIntervalMin: 120,
+    archivedAt: null,
+    brandId: "brand-1",
+    brand: { orgType: "AGENCY" },
+  });
+}
+
+function seedHeldPost(
+  id: string,
+  opts: { user?: any; campaign?: any; videoId?: string | null; scheduledAt?: Date } = {},
+) {
+  const scheduledAt = opts.scheduledAt ?? new Date(NOW.getTime() + 60 * MS_MIN);
+  store.posts.set(id, {
+    id,
+    userId: CREATOR,
+    campaignId: CAMPAIGN,
+    videoId: opts.videoId === undefined ? "vid-1" : opts.videoId,
+    status: "PENDING_APPROVAL",
+    scheduledAt,
+    publishJobId: null,
+    rejectionReason: null,
+    vaDecidedAt: null,
+    description: "A brand video",
+    user: opts.user ?? ULTRA_USER,
+    campaign: opts.campaign ?? BRAND_CAMPAIGN,
+  });
+  store.targets.push({ id: `${id}-t`, scheduledPostId: id, status: "PENDING_APPROVAL" });
+}
+
+/** Independently recompute the exact slot the real scheduler must produce. */
+function expectedSlot(postId: string): Date {
+  const profile = {
+    timezone: "UTC",
+    shiftStartMin: 9 * 60,
+    shiftEndMin: 17 * 60,
+    breaks: [],
+    vaMinGapMin: VA_MIN_GAP,
+    warmupPreMin: WARMUP_PRE,
+    warmupPostMin: WARMUP_POST,
+  } as const;
+  const grids = buildDayGrids(
+    profile,
+    [{ campaignId: CAMPAIGN, creatorId: CREATOR, dailyVideos: 3, intervalMin: 120, accountKey: CAMPAIGN }],
+    "2026-07-08",
+  );
+  return onBrandApproval({
+    campaignId: CAMPAIGN,
+    videoId: postId,
+    grids,
+    placedTimesUtc: [],
+    lastPostOnAccountUtc: null,
+    nowUtc: NOW,
+    profile,
+  });
+}
+
+beforeEach(() => {
+  store.posts.clear();
+  store.targets.length = 0;
+  store.warmupTasks.length = 0;
+  store.approvalRecords.length = 0;
+  store.vaAssignments.length = 0;
+  store.vaProfiles.length = 0;
+  store.campaigns.length = 0;
+  queueAdd.mockReset();
+  queueAdd.mockResolvedValue(undefined as any);
+  queueGetJob.mockReset();
+  queueGetJob.mockResolvedValue(null as any);
+  engagementGetJob.mockClear();
+  publishEvent.mockClear();
+  enqueuePostReminder.mockClear();
+  cancelPostReminderJob.mockClear();
+  cancelVaWarmupReminderJobs.mockClear();
+  scheduleVaWarmupReminders.mockClear();
+  createNotification.mockClear();
+  sendDecisionEmail.mockClear();
+  requireSessionMock.mockReset();
+  deleteStorageObject.mockClear();
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+// ─── A. Ultra brand approval → dispatch ─────────────────────────────────────────
+describe("handleApprovalDecision — Ultra brand-sponsored APPROVED routes through dispatch", () => {
+  it("assigns the exact grid slot, mints two warmup windows, enqueues one publish job", async () => {
+    seedRoster();
+    // Seed a placeholder scheduledAt FAR from any grid base (09:00/11:00/13:00Z)
+    // so "scheduledAt changed to the slot" can't pass by coincidence with jitter.
+    const seededAt = new Date(NOW.getTime() + 400 * MS_MIN); // 14:40Z — not a grid slot
+    seedHeldPost("post-A", { scheduledAt: seededAt });
+
+    const res = await handleApprovalDecision("post-A", null, "APPROVED", "brand-user", "Acme");
+    expect(res.success).toBe(true);
+
+    const slot = expectedSlot("post-A");
+    const row = store.posts.get("post-A");
+
+    // Exact scheduled time = the pure scheduler's slot (dispatch OVERWROTE the seed).
+    expect(row.status).toBe("SCHEDULED");
+    expect(row.scheduledAt.getTime()).toBe(slot.getTime());
+    expect(row.scheduledAt.getTime()).not.toBe(seededAt.getTime());
+    // VA decision stamped at the approval instant.
+    expect(row.vaDecidedAt).toBeInstanceOf(Date);
+    expect(row.vaDecidedAt.getTime()).toBe(NOW.getTime());
+    // Versioned publish job id persisted (CAS token).
+    expect(row.publishJobId).toMatch(/^post-post-A-\d+$/);
+
+    // Exactly two warmup tasks with EXACT windows.
+    expect(store.warmupTasks).toHaveLength(2);
+    const pre = store.warmupTasks.find((t) => t.kind === "PRE");
+    const post = store.warmupTasks.find((t) => t.kind === "POST");
+    expect(pre).toMatchObject({ scheduledPostId: "post-A", vaUserId: VA, status: "PENDING" });
+    expect(post).toMatchObject({ scheduledPostId: "post-A", vaUserId: VA, status: "PENDING" });
+    expect(pre.windowStart.getTime()).toBe(slot.getTime() - WARMUP_PRE * MS_MIN);
+    expect(pre.windowEnd.getTime()).toBe(slot.getTime());
+    expect(post.windowStart.getTime()).toBe(slot.getTime());
+    expect(post.windowEnd.getTime()).toBe(slot.getTime() + WARMUP_POST * MS_MIN);
+
+    // Exactly one publish job, enqueued via lib/queue with the versioned id + delay.
+    expect(queueAdd).toHaveBeenCalledTimes(1);
+    const [name, payload, optsArg] = queueAdd.mock.calls[0];
+    expect(name).toBe("publish-post");
+    expect(payload).toEqual({ scheduledPostId: "post-A" });
+    expect(optsArg.jobId).toBe(row.publishJobId);
+    expect(optsArg.delay).toBe(slot.getTime() - NOW.getTime());
+
+    // Targets flipped to SCHEDULED; SSE + reminders fired.
+    expect(store.targets.every((t) => t.status === "SCHEDULED")).toBe(true);
+    expect(publishEvent).toHaveBeenCalledWith("post-A", { status: "SCHEDULED" });
+    expect(enqueuePostReminder).toHaveBeenCalledTimes(1);
+    expect(scheduleVaWarmupReminders).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ─── B. Non-Ultra / non-brand does NOT dispatch ─────────────────────────────────
+describe("handleApprovalDecision — non-Ultra / non-brand approvals bypass dispatch (legacy)", () => {
+  it("a MAX (non-Ultra) brand approval mints NO warmup tasks and keeps scheduledAt", async () => {
+    seedRoster();
+    const original = new Date(NOW.getTime() + 60 * MS_MIN);
+    seedHeldPost("post-B", { user: MAX_USER, scheduledAt: original });
+
+    const res = await handleApprovalDecision("post-B", null, "APPROVED", "brand-user", "Acme");
+    expect(res.success).toBe(true);
+
+    const row = store.posts.get("post-B");
+    expect(row.status).toBe("SCHEDULED");
+    // Discriminators: dispatch was NOT taken.
+    expect(store.warmupTasks).toHaveLength(0);
+    expect(row.vaDecidedAt).toBeNull();
+    // Legacy keeps the future scheduledAt exactly (dispatch would replace it with a grid slot).
+    expect(row.scheduledAt.getTime()).toBe(original.getTime());
+    expect(scheduleVaWarmupReminders).not.toHaveBeenCalled();
+    // Legacy path still enqueues exactly one publish job.
+    expect(queueAdd).toHaveBeenCalledTimes(1);
+    expect(queueAdd.mock.calls[0][1]).toEqual({ scheduledPostId: "post-B" });
+  });
+
+  it("an ULTRA creator on a COMMUNITY (non-brand) campaign bypasses dispatch too", async () => {
+    seedRoster();
+    const original = new Date(NOW.getTime() + 60 * MS_MIN);
+    seedHeldPost("post-B2", { user: ULTRA_USER, campaign: COMMUNITY_CAMPAIGN, scheduledAt: original });
+
+    const res = await handleApprovalDecision("post-B2", null, "APPROVED", "brand-user", "Acme");
+    expect(res.success).toBe(true);
+    const row = store.posts.get("post-B2");
+    expect(store.warmupTasks).toHaveLength(0);
+    expect(row.vaDecidedAt).toBeNull();
+    expect(row.scheduledAt.getTime()).toBe(original.getTime());
+  });
+});
+
+// ─── C. Idempotent replay ───────────────────────────────────────────────────────
+describe("handleApprovalDecision — idempotent Ultra dispatch", () => {
+  it("a replayed approve does not double-enqueue or double-mint", async () => {
+    seedRoster();
+    seedHeldPost("post-C");
+
+    const first = await handleApprovalDecision("post-C", null, "APPROVED", "b", "Acme");
+    const second = await handleApprovalDecision("post-C", null, "APPROVED", "b", "Acme");
+
+    expect(first.success).toBe(true);
+    expect(second.success).toBe(false); // loser: already SCHEDULED
+    expect(queueAdd).toHaveBeenCalledTimes(1);
+    expect(store.warmupTasks).toHaveLength(2);
+  });
+});
+
+// ─── D. Missing-VA misconfig fails safe ─────────────────────────────────────────
+describe("dispatch — creator with no VA assigned fails safe", () => {
+  it("returns failure, leaves the post PENDING_APPROVAL, enqueues + mints nothing", async () => {
+    // Seed profile/campaign but NO vaAssignment for the creator.
+    store.vaProfiles.push({ vaUserId: VA, timezone: "UTC", workingHours: { start: "09:00", end: "17:00" } });
+    store.campaigns.push({
+      id: CAMPAIGN, userId: CREATOR, dailyVideos: 3, postIntervalMin: 120,
+      archivedAt: null, brandId: "brand-1", brand: { orgType: "AGENCY" },
+    });
+    seedHeldPost("post-D");
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await handleApprovalDecision("post-D", null, "APPROVED", "b", "Acme");
+
+    expect(res.success).toBe(false);
+    const row = store.posts.get("post-D");
+    expect(row.status).toBe("PENDING_APPROVAL"); // retryable — never half-scheduled
+    expect(row.publishJobId).toBeNull();
+    expect(row.vaDecidedAt).toBeNull();
+    expect(queueAdd).not.toHaveBeenCalled();
+    expect(store.warmupTasks).toHaveLength(0);
+    errSpy.mockRestore();
+  });
+});
+
+// ─── E. Enqueue failure rolls back the atomic claim ─────────────────────────────
+describe("dispatchUltraPost — enqueue failure rollback", () => {
+  it("rolls status/publishJobId/vaDecidedAt back to PENDING_APPROVAL on postQueue.add failure", async () => {
+    seedRoster();
+    seedHeldPost("post-E");
+    queueAdd.mockRejectedValueOnce(new Error("redis down"));
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await dispatchUltraPost({ postId: "post-E", now: NOW });
+
+    expect(res.ok).toBe(false);
+    expect(res.reason).toBe("enqueue-failed");
+    const row = store.posts.get("post-E");
+    expect(row.status).toBe("PENDING_APPROVAL");
+    expect(row.publishJobId).toBeNull();
+    expect(row.vaDecidedAt).toBeNull();
+    // Rolled back BEFORE side effects: no warmup tasks minted.
+    expect(store.warmupTasks).toHaveLength(0);
+    errSpy.mockRestore();
+  });
+});
+
+// ─── F. Cancel-bug: DELETE removes the CORRECT (stored, versioned) job ───────────
+describe("DELETE /api/posts/[id] — removes the correct publish job (cancel-bug fix)", () => {
+  it("looks up the stored versioned publishJobId, never the un-versioned post-<id>", async () => {
+    const storedJobId = "post-post-F-1720425600000";
+    store.posts.set("post-F", {
+      id: "post-F",
+      userId: CREATOR,
+      status: "SCHEDULED",
+      videoId: "vid-F",
+      creativePhase: "FILMING",
+      description: "live post",
+      publishJobId: storedJobId,
+      video: null,
+      engagementSessions: [],
+      _count: { targets: 1 },
+    });
+    requireSessionMock.mockResolvedValue({ userId: CREATOR, error: null });
+
+    const req = new NextRequest("http://localhost/api/posts/post-F", { method: "DELETE" });
+    const res = await DELETE(req, { params: Promise.resolve({ id: "post-F" }) });
+
+    expect(res.status).toBe(200);
+    // The fix: getJob is called with the STORED id.
+    expect(queueGetJob).toHaveBeenCalledWith(storedJobId);
+    // And NEVER with the buggy un-versioned reconstruction.
+    expect(queueGetJob).not.toHaveBeenCalledWith("post-post-F");
+    // Post row deleted.
+    expect(store.posts.has("post-F")).toBe(false);
+  });
+});

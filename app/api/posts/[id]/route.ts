@@ -1768,6 +1768,11 @@ export async function PATCH(req: NextRequest, { params }: Params) {
         data: { publishJobId: null },
       });
     }
+    // Re-holding an approved Ultra post invalidates its dispatched VA warmup
+    // reminders — cancel them here too (the other reHold/cancel sites already do
+    // this; this one only cancelled the stale publish job). New warmup reminders
+    // are re-minted by dispatchUltraPost when the post is re-approved.
+    await cancelVaWarmupReminderJobs(id);
     if (!isTutorialPost) {
       const heldCampaign = updated.campaignId
         ? await prisma.campaign.findUnique({
