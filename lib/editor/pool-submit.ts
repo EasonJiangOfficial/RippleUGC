@@ -19,6 +19,10 @@ type Tx = Prisma.TransactionClient;
 /** User-facing 409 for a post that can no longer be driven to Feedback. */
 const POST_NOT_SUBMITTABLE = "This video is no longer in a submittable state.";
 
+/** Post states used by the FEEDBACK normalization below (String columns). */
+const FEEDBACK = "FEEDBACK";
+const DONE = "DONE";
+
 /**
  * A control-flow sentinel used to unwind the submit `$transaction`. Throwing it
  * rolls the whole transaction back (no partial write) and carries the HTTP
@@ -154,7 +158,22 @@ async function driveSubmitPostToFeedback(
     "FINISH",
     { now, editorUserId },
   );
-  if (!plan.ok) throw new SubmitAbort(409, POST_NOT_SUBMITTABLE);
+  if (!plan.ok) {
+    // Post already at FEEDBACK but editorState never reached DONE (a drive
+    // import / creator-side flow advanced the phase mid-edit): the work product
+    // already progressed past editing, so submit COMMITS idempotently and
+    // normalizes editorState → DONE — a 409 here would wedge the task forever
+    // (un-submittable, un-releasable). Codex re-gate finding #3.
+    if (post.creativePhase === FEEDBACK) {
+      const normalized = await tx.scheduledPost.updateMany({
+        where: { id: scheduledPostId, creativePhase: FEEDBACK, editorState },
+        data: { editorState: DONE, editDoneAt: now, editedByUserId: editorUserId },
+      });
+      if (normalized.count !== 1) throw new SubmitAbort(409, POST_NOT_SUBMITTABLE);
+      return;
+    }
+    throw new SubmitAbort(409, POST_NOT_SUBMITTABLE);
+  }
   // Post already FEEDBACK/DONE — the task flip stands, nothing to re-stamp.
   if (plan.idempotent) return;
 

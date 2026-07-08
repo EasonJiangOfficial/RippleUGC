@@ -443,10 +443,11 @@ describe("submitEditTask — pool submit reaches the VA queue", () => {
   });
 
   // ── FIX 3 (submit must be atomic) ─────────────────────────────────────────
-  it("FIX 3 — submit against a post FINISH rejects → 409 and the SUBMITTED flip ROLLS BACK (task stays CLAIMED)", async () => {
+  it("FIX 3b — a post already at FEEDBACK (mid-edit phase drift) COMMITS idempotently and normalizes editorState → DONE", async () => {
+    // Codex re-gate finding #3: FEEDBACK+IN_PROGRESS used to 409 forever,
+    // permanently wedging the task (un-submittable, un-releasable). The work
+    // product already advanced past editing — submit must commit + normalize.
     seedClaimedTask({ editorUserId: "editor-1" });
-    // A post already in FEEDBACK is NOT in EDITING → planEditorTransition(FINISH)
-    // rejects. The task-claim flip inside the same $transaction must roll back.
     seedPost({
       editorState: "IN_PROGRESS",
       creativePhase: "FEEDBACK",
@@ -454,6 +455,33 @@ describe("submitEditTask — pool submit reaches the VA queue", () => {
       editedByUserId: "editor-1",
       editDoneAt: null,
       footageApprovedAt: new Date("2026-01-02T00:00:00Z"),
+    });
+
+    const res = await submitEditTask("et-1", "editor-1", BRAND_A);
+
+    expect(res).toEqual({ ok: true });
+    // Both sides committed together: task SUBMITTED, post normalized to DONE.
+    const task = store.editTasks[0];
+    expect(task.status).toBe("SUBMITTED");
+    expect(task.submittedAt).toBeInstanceOf(Date);
+    const post = store.posts[0];
+    expect(post.creativePhase).toBe("FEEDBACK");
+    expect(post.editorState).toBe("DONE");
+    expect(post.editDoneAt).toBeInstanceOf(Date);
+    // Prior approval stamp untouched by the normalization.
+    expect(post.footageApprovedAt).toEqual(new Date("2026-01-02T00:00:00Z"));
+  });
+
+  it("FIX 3 — a genuinely non-submittable post (pre-editing phase) → 409 and the SUBMITTED flip ROLLS BACK", async () => {
+    seedClaimedTask({ editorUserId: "editor-1" });
+    // FILMING is before the edit stage: FINISH is rejected, no FEEDBACK
+    // normalization applies, and the task flip must roll back atomically.
+    seedPost({
+      editorState: "NOT_STARTED",
+      creativePhase: "FILMING",
+      editStartedAt: null,
+      editedByUserId: null,
+      editDoneAt: null,
     });
 
     const res = await submitEditTask("et-1", "editor-1", BRAND_A);
@@ -467,12 +495,11 @@ describe("submitEditTask — pool submit reaches the VA queue", () => {
     const task = store.editTasks[0];
     expect(task.status).toBe("CLAIMED");
     expect(task.submittedAt).toBeNull();
-    // The post is untouched (no half-write): still FEEDBACK, prior approval kept.
+    // The post is untouched (no half-write).
     const post = store.posts[0];
-    expect(post.editorState).toBe("IN_PROGRESS");
-    expect(post.creativePhase).toBe("FEEDBACK");
+    expect(post.editorState).toBe("NOT_STARTED");
+    expect(post.creativePhase).toBe("FILMING");
     expect(post.editDoneAt).toBeNull();
-    expect(post.footageApprovedAt).toEqual(new Date("2026-01-02T00:00:00Z"));
   });
 
   it("FIX 3 — the happy path commits BOTH writes in one transaction (task SUBMITTED AND post FEEDBACK/DONE)", async () => {
