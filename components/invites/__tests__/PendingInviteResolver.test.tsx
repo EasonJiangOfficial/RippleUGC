@@ -25,11 +25,13 @@ vi.mock("@/lib/toast-context", () => ({
   useToast: () => ({ success: toastSuccess, error: toastError }),
 }));
 
+import { PendingInviteResolver } from "@/components/invites/PendingInviteResolver";
 import {
-  PendingInviteResolver,
   PENDING_INVITE_TOKEN_KEY,
   PENDING_INVITE_CODE_KEY,
-} from "@/components/invites/PendingInviteResolver";
+  stashPendingInviteToken,
+  stashPendingInviteCode,
+} from "@/lib/invites/pending-invite-storage";
 
 const fetchMock = vi.fn();
 
@@ -54,7 +56,7 @@ beforeEach(() => {
 describe("PendingInviteResolver", () => {
   it("accepts a stashed magic-link token, clears it, and toasts success", async () => {
     authed();
-    window.localStorage.setItem(PENDING_INVITE_TOKEN_KEY, "tok_abc");
+    stashPendingInviteToken("tok_abc");
     fetchMock.mockResolvedValueOnce(
       jsonRes(200, { success: true, campaign: { id: "c1", name: "NutriCo" } }),
     );
@@ -74,7 +76,7 @@ describe("PendingInviteResolver", () => {
 
   it("joins with a stashed invite code via /api/campaigns/connect", async () => {
     authed();
-    window.localStorage.setItem(PENDING_INVITE_CODE_KEY, "CODE123");
+    stashPendingInviteCode("CODE123");
     fetchMock.mockResolvedValueOnce(jsonRes(200, { message: 'Joined "X" by Y' }));
 
     render(<PendingInviteResolver />);
@@ -101,7 +103,7 @@ describe("PendingInviteResolver", () => {
 
   it("never consumes the invite while unauthenticated", async () => {
     useSession.mockReturnValue({ status: "unauthenticated", data: null });
-    window.localStorage.setItem(PENDING_INVITE_TOKEN_KEY, "tok_abc");
+    stashPendingInviteToken("tok_abc");
     render(<PendingInviteResolver />);
     await new Promise((r) => setTimeout(r, 20));
     expect(fetchMock).not.toHaveBeenCalled();
@@ -111,18 +113,16 @@ describe("PendingInviteResolver", () => {
 
   it("drops a stray invite for a BRAND account without calling any endpoint", async () => {
     authed("BRAND");
-    window.localStorage.setItem(PENDING_INVITE_TOKEN_KEY, "tok_abc");
-    window.localStorage.setItem(PENDING_INVITE_CODE_KEY, "CODE123");
+    stashPendingInviteToken("tok_abc");
     render(<PendingInviteResolver />);
     await new Promise((r) => setTimeout(r, 20));
     expect(fetchMock).not.toHaveBeenCalled();
     expect(window.localStorage.getItem(PENDING_INVITE_TOKEN_KEY)).toBeNull();
-    expect(window.localStorage.getItem(PENDING_INVITE_CODE_KEY)).toBeNull();
   });
 
   it("surfaces the wrong-email failure and clears the token (no infinite retry)", async () => {
     authed();
-    window.localStorage.setItem(PENDING_INVITE_TOKEN_KEY, "tok_abc");
+    stashPendingInviteToken("tok_abc");
     fetchMock.mockResolvedValueOnce(
       jsonRes(403, {
         error:

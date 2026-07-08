@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
 import { AlertCircle } from "lucide-react";
 import { InviteLandingCard } from "@/components/invites/InviteLandingCard";
-import { PENDING_INVITE_CODE_KEY } from "@/components/invites/PendingInviteResolver";
+import { stashPendingInviteCode } from "@/lib/invites/pending-invite-storage";
 
 interface InviteDetails {
   code: string;
@@ -69,11 +69,7 @@ export default function InviteCodeLandingPage({
   useEffect(() => {
     if (typeof window === "undefined") return;
     if (authStatus !== "unauthenticated") return;
-    try {
-      window.localStorage.setItem(PENDING_INVITE_CODE_KEY, code);
-    } catch {
-      // noop
-    }
+    stashPendingInviteCode(code);
   }, [authStatus, code]);
 
   const sessionUser = session?.user as

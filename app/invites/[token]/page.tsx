@@ -13,6 +13,10 @@ import {
   Clock,
 } from "lucide-react";
 import { InviteLandingCard } from "@/components/invites/InviteLandingCard";
+import {
+  stashPendingInviteToken,
+  clearPendingInvite,
+} from "@/lib/invites/pending-invite-storage";
 
 interface InviteDetails {
   id: string;
@@ -75,15 +79,13 @@ export default function InviteLandingPage({
     };
   }, [token]);
 
-  // Persist token for post-signup auto-accept
+  // Persist token for post-signup auto-accept (PendingInviteResolver consumes it
+  // once authenticated). Only while logged out — a logged-in visitor accepts
+  // via the button below.
   useEffect(() => {
     if (typeof window === "undefined") return;
     if (authStatus !== "unauthenticated") return;
-    try {
-      window.localStorage.setItem("pendingBrandInviteToken", token);
-    } catch {
-      // noop
-    }
+    stashPendingInviteToken(token);
   }, [authStatus, token]);
 
   const sessionUser = session?.user as
@@ -102,11 +104,7 @@ export default function InviteLandingPage({
         toast.error(data.error ?? "Could not accept invite");
         return;
       }
-      try {
-        window.localStorage.removeItem("pendingBrandInviteToken");
-      } catch {
-        // noop
-      }
+      clearPendingInvite();
       toast.success(`Joined ${invite?.brand.brandName ?? "the brand"}!`);
       router.push(data.redirectTo ?? "/campaigns");
     } catch {

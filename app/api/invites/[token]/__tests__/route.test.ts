@@ -206,7 +206,11 @@ describe("POST /api/invites/[token]/accept", () => {
     mockPrisma.brandMembership.upsert.mockResolvedValue({ id: "mem-1" });
     mockPrisma.brandInvite.update.mockResolvedValue({ id: "inv-1" });
     mockPrisma.brandInvite.updateMany.mockResolvedValue({ count: 1 });
+    // The accept route re-reads role + email from the DB (not the JWT session)
+    // for its creator/email gate, then again for the brand notification — one
+    // flat mock serves both.
     mockPrisma.user.findUnique.mockResolvedValue({
+      role: "CREATOR",
       name: "Casey Creator",
       email: "creator@test.com",
     });
@@ -329,6 +333,11 @@ describe("POST /api/invites/[token]/accept", () => {
       },
       error: null,
     });
+    // The gate reads the DB user, so the mismatch must be on the DB row.
+    mockPrisma.user.findUnique.mockResolvedValue({
+      role: "CREATOR",
+      email: "someone-else@test.com",
+    });
 
     const res = await POST(postReq(), ctx("tok_valid_abcd"));
     expect(res.status).toBe(403);
@@ -342,6 +351,11 @@ describe("POST /api/invites/[token]/accept", () => {
         user: { id: "brand-9", role: "BRAND", email: "creator@test.com" },
       },
       error: null,
+    });
+    // The gate reads role from the DB, so the BRAND role must be on the DB row.
+    mockPrisma.user.findUnique.mockResolvedValue({
+      role: "BRAND",
+      email: "creator@test.com",
     });
 
     const res = await POST(postReq(), ctx("tok_valid_abcd"));

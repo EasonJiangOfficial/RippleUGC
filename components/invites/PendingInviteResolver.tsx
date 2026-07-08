@@ -4,10 +4,10 @@ import { useEffect, useRef } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/lib/toast-context";
-
-/** localStorage keys the invite landing pages stash a pending invite under. */
-export const PENDING_INVITE_TOKEN_KEY = "pendingBrandInviteToken";
-export const PENDING_INVITE_CODE_KEY = "pendingBrandInviteCode";
+import {
+  readPendingInvite,
+  clearPendingInvite,
+} from "@/lib/invites/pending-invite-storage";
 
 /**
  * Consumes a pending brand/community invite the moment the user authenticates.
@@ -37,38 +37,26 @@ export function PendingInviteResolver() {
   useEffect(() => {
     if (status !== "authenticated" || handled.current) return;
 
-    let token: string | null = null;
-    let code: string | null = null;
-    try {
-      token = window.localStorage.getItem(PENDING_INVITE_TOKEN_KEY);
-      code = window.localStorage.getItem(PENDING_INVITE_CODE_KEY);
-    } catch {
-      return; // localStorage unavailable — nothing to resolve
-    }
+    // Reads through the TTL guard: an expired invite comes back as absent (and
+    // is cleared), so a stale value on a shared machine never auto-joins.
+    const { token, code } = readPendingInvite();
     if (!token && !code) return;
     handled.current = true;
 
-    const clear = (key: string) => {
-      try {
-        window.localStorage.removeItem(key);
-      } catch {
-        /* noop */
-      }
-    };
+    // Clear SYNCHRONOUSLY, before any await — so if AppLayout swaps between its
+    // shell-less and shell-full branches (remounting this component with a fresh
+    // `handled` ref) the remounted instance reads nothing and can't re-fire.
+    // (Both accept endpoints are idempotent too, so a double-fire is harmless.)
+    clearPendingInvite();
 
-    // Brand accounts can't accept creator invites — drop any stray value quietly.
+    // Brand accounts can't accept creator invites — the value is already dropped.
     const role = (session?.user as { role?: string } | undefined)?.role;
-    if (role === "BRAND") {
-      clear(PENDING_INVITE_TOKEN_KEY);
-      clear(PENDING_INVITE_CODE_KEY);
-      return;
-    }
+    if (role === "BRAND") return;
 
     void (async () => {
       let joined = false;
 
       if (token) {
-        clear(PENDING_INVITE_TOKEN_KEY);
         try {
           const res = await fetch(
             `/api/invites/${encodeURIComponent(token)}/accept`,
@@ -99,7 +87,6 @@ export function PendingInviteResolver() {
       }
 
       if (code) {
-        clear(PENDING_INVITE_CODE_KEY);
         try {
           const res = await fetch("/api/campaigns/connect", {
             method: "POST",
