@@ -41,7 +41,15 @@ export async function linkTargetToCampaign(
   const link = await prisma.campaignRefreshLink.upsert({
     where: { campaignId_targetId: { campaignId, targetId } },
     create: { campaignId, targetId, origin },
-    update: { origin },
+    // Origin is CREATE-ONLY for the sync path. A CAMPAIGN (sync-managed) link
+    // must NEVER flip an existing row's origin: a manually-added (MANUAL) row
+    // that races the sync would otherwise become sync-managed and deletable by
+    // a later reconcile. A MANUAL (manual-add) link still writes origin on
+    // conflict — upgrading an existing CAMPAIGN row to MANUAL is protective
+    // (the user explicitly chose to track that account, so reconcile must
+    // leave it alone). `origin` is the only mutable field on the row, so the
+    // CAMPAIGN branch's empty update preserves every other field.
+    update: origin === "CAMPAIGN" ? {} : { origin },
     select: { id: true },
   });
   return link.id;

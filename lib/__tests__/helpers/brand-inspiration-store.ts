@@ -76,6 +76,11 @@ export interface InspoStore {
   seq: number;
   /** Make campaign.findMany throw for this brandId (error-isolation tests). */
   campaignFindManyThrowsForBrand: string | null;
+  /**
+   * Make publicCreator.upsert throw for these `PLATFORM:username` keys —
+   * simulates a provider/DB resolution outage (delete-blocking guard tests).
+   */
+  publicCreatorUpsertThrowsFor: Set<string>;
 }
 
 const singleton: InspoStore = {
@@ -87,6 +92,7 @@ const singleton: InspoStore = {
   refreshLinks: new Map(),
   seq: 0,
   campaignFindManyThrowsForBrand: null,
+  publicCreatorUpsertThrowsFor: new Set(),
 };
 
 export function getStore(): InspoStore {
@@ -102,6 +108,7 @@ export function resetStore(store: InspoStore = singleton): void {
   store.refreshLinks.clear();
   store.seq = 0;
   store.campaignFindManyThrowsForBrand = null;
+  store.publicCreatorUpsertThrowsFor.clear();
 }
 
 // ─── Seed helpers ──────────────────────────────────────────────────────────
@@ -173,6 +180,18 @@ export function addPublicCreator(
   const row: StorePublicCreator = { id: id ?? `pc-${++store.seq}`, platform, username };
   store.publicCreators.set(`${platform}:${username}`, row);
   return row;
+}
+
+/**
+ * Force publicCreator.upsert to throw for this account — simulates a
+ * per-account resolution failure (delete-blocking guard tests).
+ */
+export function failPublicCreatorUpsert(
+  store: InspoStore,
+  platform: TestPlatform,
+  username: string,
+): void {
+  store.publicCreatorUpsertThrowsFor.add(`${platform}:${username}`);
 }
 
 /** Seed an existing inspiration link (e.g. pre-fix over-synced rows). */
@@ -352,6 +371,9 @@ export function createPrismaMock(store: InspoStore) {
     publicCreator: {
       upsert: async ({ where, create }: any) => {
         const key = `${where.platform_username.platform}:${where.platform_username.username}`;
+        if (store.publicCreatorUpsertThrowsFor.has(key)) {
+          throw new Error(`Simulated publicCreator upsert failure for ${key}`);
+        }
         const existing = store.publicCreators.get(key);
         if (existing) return existing;
         const rec: StorePublicCreator = {
@@ -432,8 +454,10 @@ export function createTargetsMock(store: InspoStore) {
       const key = `${input.campaignId}:${input.publicCreatorId}`;
       const existing = store.refreshLinks.get(key);
       if (existing) {
-        // Mirrors linkTargetToCampaign's upsert `update: { origin }`.
-        existing.origin = input.origin;
+        // Mirrors linkTargetToCampaign's origin-keyed upsert update arm:
+        // origin is CREATE-ONLY for the sync path, so a CAMPAIGN link never
+        // flips an existing row's origin; a MANUAL link still upgrades it.
+        if (input.origin !== "CAMPAIGN") existing.origin = input.origin;
         return existing.id;
       }
       const rec: StoreRefreshLink = {

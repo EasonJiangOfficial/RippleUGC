@@ -66,9 +66,15 @@ function accountKey(platform: Platform, username: string): string {
  * (PostTarget → ScheduledPost.campaignId). Disconnected accounts,
  * non-scrapeable platforms, and placeholder/invalid usernames are excluded;
  * usernames are normalized to lowercase.
+ *
+ * `allowedOwnerIds` is the owner set of the candidate campaigns — accounts
+ * owned by anyone else are rejected. A stale/corrupt PostTarget (or
+ * attachment) pointing at another brand's account must never sync a foreign
+ * account into this campaign set.
  */
 async function loadAccountsUsedByCampaigns(
   campaignIds: string[],
+  allowedOwnerIds: ReadonlySet<string>,
 ): Promise<Map<string, ScopedAccount[]>> {
   const byCampaign = new Map<string, ScopedAccount[]>();
   if (campaignIds.length === 0) return byCampaign;
@@ -105,6 +111,9 @@ async function loadAccountsUsedByCampaigns(
     acc: { userId: string; platform: Platform; username: string },
   ) => {
     if (!campaignId) return;
+    // Cross-brand safety: only accounts owned by one of this campaign set's
+    // owners qualify — corrupt/stale references to foreign accounts are junk.
+    if (!allowedOwnerIds.has(acc.userId)) return;
     if (!isSyncableInspirationUsername(acc.username)) return;
     const username = normalizeInspirationUsername(acc.username);
     const key = `${acc.userId}|${accountKey(acc.platform, username)}`;
@@ -145,7 +154,10 @@ async function syncCampaignSetInspiration(
   if (campaigns.length === 0) return { added: 0, removed: 0 };
 
   const campaignIds = campaigns.map((c) => c.id);
-  const accountsByCampaign = await loadAccountsUsedByCampaigns(campaignIds);
+  // Owner set for cross-brand safety: only accounts owned by one of THIS
+  // set's campaign owners can qualify (see loadAccountsUsedByCampaigns).
+  const campaignOwnerIds: ReadonlySet<string> = new Set(campaigns.map((c) => c.userId));
+  const accountsByCampaign = await loadAccountsUsedByCampaigns(campaignIds, campaignOwnerIds);
   const excludeOwners = new Set(opts.excludeOwnerIds ?? []);
 
   // Expected accounts per campaign (deduped by platform+username).
@@ -169,7 +181,24 @@ async function syncCampaignSetInspiration(
     expectedByCampaign.set(c.id, expected);
   }
 
-  const publicCreatorMap = await upsertPublicCreators(dedupeAccounts(allExpected));
+  const { resolved: publicCreatorMap, failed: resolutionFailures } =
+    await upsertPublicCreators(dedupeAccounts(allExpected));
+
+  // DELETE-BLOCKING guard (fix for the mass-delete bug): if ANY expected
+  // account failed to resolve to a PublicCreator, the keep-set built below
+  // (expectedPcIds) is incomplete — running the diff-based reconcile now could
+  // delete legitimate CAMPAIGN rows whose accounts merely failed to resolve
+  // (e.g. a provider/DB outage). Defer removal to the next healthy reconcile;
+  // upserts of the accounts that DID resolve still proceed. A genuinely-empty
+  // candidate set (allExpected.length === 0 with zero failures) is NOT blocked
+  // — real cleanup (a member left the group, an account was detached) must
+  // still run, so the guard keys off failures, not emptiness.
+  const canRemoveStale = opts.removeStale && resolutionFailures === 0;
+  if (opts.removeStale && resolutionFailures > 0) {
+    console.warn(
+      `[brand-inspiration] skipping stale-link removal: ${resolutionFailures} account resolution failure(s) — keep-set incomplete, deletes deferred to next reconcile`,
+    );
+  }
 
   // Existing PUBLIC_CREATOR links for these campaigns — ALL origins, so an
   // expected account the brand already tracks manually isn't re-linked (which
@@ -216,7 +245,7 @@ async function syncCampaignSetInspiration(
       }
     }
 
-    if (opts.removeStale) {
+    if (canRemoveStale) {
       for (const [pcId, row] of existingMap.entries()) {
         // Only sync-managed rows are ours to remove — never MANUAL rows.
         if (row.origin !== "CAMPAIGN") continue;
@@ -458,10 +487,25 @@ function dedupeAccounts(list: AccountKey[]): AccountKey[] {
   return out;
 }
 
+type PublicCreatorMap = Map<
+  string,
+  { id: string; platform: Platform; username: string }
+>;
+
+/**
+ * Result of resolving expected accounts to PublicCreator rows. `failed`
+ * counts accounts whose upsert threw: a non-zero value means the resolved map
+ * is INCOMPLETE, so the caller must NOT run the diff-based delete (an
+ * incomplete keep-set would mass-delete legitimate CAMPAIGN rows). Successful
+ * resolutions in `resolved` may still be upserted.
+ */
+type PublicCreatorResolution = { resolved: PublicCreatorMap; failed: number };
+
 async function upsertPublicCreators(
   accounts: AccountKey[],
-): Promise<Map<string, { id: string; platform: Platform; username: string }>> {
-  const map = new Map<string, { id: string; platform: Platform; username: string }>();
+): Promise<PublicCreatorResolution> {
+  const resolved: PublicCreatorMap = new Map();
+  let failed = 0;
   for (const a of accounts) {
     try {
       const pc = await prisma.publicCreator.upsert({
@@ -471,16 +515,24 @@ async function upsertPublicCreators(
         create: { platform: a.platform, username: a.username },
         update: {},
       });
-      map.set(accountKey(a.platform, a.username), {
+      resolved.set(accountKey(a.platform, a.username), {
         id: pc.id,
         platform: a.platform,
         username: a.username,
       });
-    } catch {
-      // Ignore individual upsert failures — continue with the rest.
+    } catch (err) {
+      // Track — never swallow. A broad resolution outage (provider/DB) would
+      // otherwise yield an empty keep-set and let the reconcile mass-delete
+      // every legitimate CAMPAIGN row. syncCampaignSetInspiration blocks the
+      // delete step whenever `failed > 0`.
+      failed += 1;
+      console.error(
+        `[brand-inspiration] publicCreator upsert failed for ${a.platform}:${a.username}:`,
+        err,
+      );
     }
   }
-  return map;
+  return { resolved, failed };
 }
 
 async function upsertCampaignRefreshLink(

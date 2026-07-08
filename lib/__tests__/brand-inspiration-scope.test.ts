@@ -31,6 +31,7 @@ import {
   addPostTarget,
   addPublicCreator,
   addRefreshLink,
+  failPublicCreatorUpsert,
   linksForCampaign,
   linkUsernames,
 } from "./helpers/brand-inspiration-store";
@@ -385,5 +386,114 @@ describe("removeCreatorFromBrandInspiration (disconnect flow)", () => {
     const remaining = linksForCampaign(store, "camp-j");
     expect(remaining).toHaveLength(1);
     expect(remaining[0].origin).toBe("MANUAL");
+  });
+});
+
+describe("scope (vi): stale / cross-brand PostTarget accounts are excluded", () => {
+  it("never syncs an account whose owner is not a campaign-set owner (stale/foreign PostTarget)", async () => {
+    seedBrandP();
+    // A stale (or corrupt) PostTarget on jordan's brand-P campaign points at an
+    // account owned by an OUTSIDER who owns no campaign in this brand set —
+    // e.g. they left the brand, or the row references another brand's account.
+    // It must never sync a foreign account into a brand-P campaign.
+    const foreign = addAccount(store, {
+      userId: "stranger",
+      platform: "TIKTOK",
+      username: "stranger_tt",
+      campaignId: null,
+    });
+    addPostTarget(store, foreign.id, "camp-j");
+
+    await syncBrandInspirationForCreator("brand-P", "jordan");
+
+    // camp-b sees only jordan's real campaign account — the foreign stranger_tt
+    // (reachable only via the stale PostTarget) is filtered by the owner guard.
+    expect(linkUsernames(store, "camp-b")).toEqual(["jordan_ig"]);
+    // Legitimate peer sync still works (camp-j picks up beschy's real account).
+    expect(linkUsernames(store, "camp-j")).toEqual(["beschy_phrasly"]);
+    // The foreign account never appears anywhere in this brand set.
+    const allLinked = [...store.refreshLinks.values()].map((r) => r.username);
+    expect(allLinked).not.toContain("stranger_tt");
+  });
+});
+
+describe("delete-blocking guard: resolution failures never mass-delete CAMPAIGN rows", () => {
+  /** Seed a stale CAMPAIGN row on camp-j that a HEALTHY reconcile would delete. */
+  function seedStaleRow(): void {
+    const stalePc = addPublicCreator(store, "INSTAGRAM", "old_stale");
+    addRefreshLink(store, {
+      campaignId: "camp-j",
+      publicCreatorId: stalePc.id,
+      platform: "INSTAGRAM",
+      username: "old_stale",
+      origin: "CAMPAIGN",
+    });
+  }
+
+  it("(a) one resolution failure among many → NO deletes, resolved upserts still land", async () => {
+    seedBrandP();
+    seedStaleRow();
+    // beschy_phrasly (expected on camp-j) fails to resolve → keep-set incomplete.
+    failPublicCreatorUpsert(store, "INSTAGRAM", "beschy_phrasly");
+
+    const result = await reconcileAllBrandInspirations();
+
+    // Delete step is blocked — the stale row survives this run.
+    expect(result.sourcesRemoved).toBe(0);
+    // The account that DID resolve is still linked (jordan_ig → camp-b).
+    expect(result.sourcesAdded).toBe(1);
+    expect(linkUsernames(store, "camp-b")).toEqual(["jordan_ig"]);
+    // beschy_phrasly could not resolve, so camp-j keeps only its stale row.
+    expect(linkUsernames(store, "camp-j")).toEqual(["old_stale"]);
+  });
+
+  it("(b) all resolutions fail → no deletes, failure surfaced/logged", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      seedBrandP();
+      seedStaleRow();
+      // Every expected account fails to resolve (provider/DB outage).
+      failPublicCreatorUpsert(store, "INSTAGRAM", "beschy_phrasly");
+      failPublicCreatorUpsert(store, "INSTAGRAM", "jordan_ig");
+
+      const result = await reconcileAllBrandInspirations();
+
+      expect(result.sourcesAdded).toBe(0);
+      expect(result.sourcesRemoved).toBe(0);
+      // Stale row untouched — nothing deleted despite it no longer qualifying.
+      expect(linkUsernames(store, "camp-j")).toEqual(["old_stale"]);
+      // Failure is surfaced: per-account error + the removal-skipped warning.
+      expect(errorSpy).toHaveBeenCalled();
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining("skipping stale-link removal"),
+      );
+    } finally {
+      warnSpy.mockRestore();
+      errorSpy.mockRestore();
+    }
+  });
+
+  it("(c) genuinely zero candidates + zero failures → stale rows ARE removed", async () => {
+    // Two brand-Z members, neither with any campaign-attached / posting account
+    // → the candidate set is genuinely empty, with NO resolution failures.
+    addCampaign(store, { id: "camp-b", userId: "beschy", brandId: "brand-Z" });
+    addCampaign(store, { id: "camp-j", userId: "jordan", brandId: "brand-Z" });
+    addMembership(store, "brand-Z", "beschy");
+    addMembership(store, "brand-Z", "jordan");
+    const ghostPc = addPublicCreator(store, "INSTAGRAM", "ghost_acct");
+    addRefreshLink(store, {
+      campaignId: "camp-j",
+      publicCreatorId: ghostPc.id,
+      platform: "INSTAGRAM",
+      username: "ghost_acct",
+      origin: "CAMPAIGN",
+    });
+
+    const result = await reconcileAllBrandInspirations();
+
+    // Empty-because-genuinely-empty is safe to clean — unlike empty-because-failed.
+    expect(result.sourcesRemoved).toBe(1);
+    expect(linkUsernames(store, "camp-j")).toEqual([]);
   });
 });

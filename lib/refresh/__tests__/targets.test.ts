@@ -22,6 +22,7 @@ import {
   publicCreatorDedupKey,
   connectedAccountDedupKey,
   tagNameForOrigin,
+  linkTargetToCampaign,
   linkPublicCreatorToCampaign,
   unlinkPublicCreatorFromCampaign,
 } from "@/lib/refresh/targets";
@@ -62,6 +63,33 @@ describe("linkPublicCreatorToCampaign", () => {
       expect.objectContaining({
         where: { campaignId_targetId: { campaignId: "camp-1", targetId: "target-1" } },
         create: expect.objectContaining({ origin: "MANUAL" }),
+      }),
+    );
+  });
+});
+
+describe("linkTargetToCampaign origin is create-only for the sync path", () => {
+  it("CAMPAIGN (sync) links leave origin untouched on conflict — no MANUAL→CAMPAIGN flip", async () => {
+    await linkTargetToCampaign("camp-1", "target-1", "CAMPAIGN");
+
+    // The conflict/update arm must NOT contain `origin` — otherwise a MANUAL
+    // row that raced the sync would silently become sync-managed (deletable).
+    expect(upsertLink).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { campaignId_targetId: { campaignId: "camp-1", targetId: "target-1" } },
+        create: { campaignId: "camp-1", targetId: "target-1", origin: "CAMPAIGN" },
+        update: {},
+      }),
+    );
+  });
+
+  it("MANUAL (manual-add) links DO write origin on conflict — protective upgrade", async () => {
+    await linkTargetToCampaign("camp-1", "target-1", "MANUAL");
+
+    expect(upsertLink).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: { campaignId: "camp-1", targetId: "target-1", origin: "MANUAL" },
+        update: { origin: "MANUAL" },
       }),
     );
   });
