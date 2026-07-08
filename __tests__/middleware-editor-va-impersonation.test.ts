@@ -77,3 +77,54 @@ describe("middleware — editor/VA admin act-as exemptions", () => {
     expect(res.status).toBe(200);
   });
 });
+
+describe("middleware — token-guarded ICS calendar feed exemption (Ultra #7)", () => {
+  const TOKEN = "abc123.def456";
+  function reqMethod(path: string, method: string): NextRequest {
+    return new NextRequest(new Request(`https://app.test${path}`, { method }));
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("lets a SESSION-LESS GET reach the feed (calendar apps send no auth)", async () => {
+    mockGetToken.mockResolvedValue(null);
+    const res = await middleware(reqFor(`/api/va/calendar/${TOKEN}`));
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.status).toBe(200);
+  });
+
+  it("lets a LOGGED-IN VA reach the feed (public path, not confined)", async () => {
+    mockGetToken.mockResolvedValue({
+      role: "CREATOR",
+      teamMemberships: [{ role: "VA", orgType: "BRAND" }],
+    });
+    const res = await middleware(reqFor(`/api/va/calendar/${TOKEN}`));
+    expect(res.status).toBe(200);
+  });
+
+  it("still 401s a session-less GET to /api/va/calendar-url (NOT the feed)", async () => {
+    mockGetToken.mockResolvedValue(null);
+    const res = await middleware(reqFor("/api/va/calendar-url"));
+    expect(res.status).toBe(401);
+  });
+
+  it("does NOT exempt POST to the feed path (GET-only)", async () => {
+    mockGetToken.mockResolvedValue(null);
+    const res = await middleware(reqMethod(`/api/va/calendar/${TOKEN}`, "POST"));
+    expect(res.status).toBe(401);
+  });
+
+  it("does NOT exempt a sub-path under the feed (exact single segment only)", async () => {
+    mockGetToken.mockResolvedValue(null);
+    const res = await middleware(reqFor(`/api/va/calendar/${TOKEN}/extra`));
+    expect(res.status).toBe(401);
+  });
+
+  it("still 401s a session-less GET to another /api/va route", async () => {
+    mockGetToken.mockResolvedValue(null);
+    const res = await middleware(reqFor("/api/va/today"));
+    expect(res.status).toBe(401);
+  });
+});
