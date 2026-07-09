@@ -11,9 +11,15 @@ import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 
+// NOTE: this test lives in prisma/__tests__, NOT prisma/migrations/__tests__ —
+// `prisma migrate deploy` treats EVERY directory under prisma/migrations as a
+// migration and fails the whole deploy with P3015 ("could not find the
+// migration file") on any non-migration folder. That exact failure blocked the
+// production deploys of #714/#713 on 2026-07-08.
 const MIG_DIR = path.resolve(
   __dirname,
   "..",
+  "migrations",
   "20260708160000_ultra_inc8_edit_break",
 );
 const sql = readFileSync(path.join(MIG_DIR, "migration.sql"), "utf8");
@@ -83,7 +89,20 @@ describe("EditBreak migration — ordering", () => {
   });
 
   it("the folder actually exists in the migrations tree", () => {
-    const dirs = readdirSync(path.resolve(__dirname, ".."));
+    const dirs = readdirSync(path.resolve(__dirname, "..", "migrations"));
     expect(dirs).toContain("20260708160000_ultra_inc8_edit_break");
+  });
+
+  it("every dir in prisma/migrations holds a migration.sql (a stray dir P3015-fails migrate deploy)", () => {
+    const migRoot = path.resolve(__dirname, "..", "migrations");
+    const entries = readdirSync(migRoot, { withFileTypes: true });
+    for (const e of entries) {
+      if (!e.isDirectory()) continue;
+      const contents = readdirSync(path.join(migRoot, e.name));
+      expect(
+        contents,
+        `prisma/migrations/${e.name} has no migration.sql — prisma migrate deploy will P3015-fail the whole production deploy (this is what blocked #713/#714)`,
+      ).toContain("migration.sql");
+    }
   });
 });
