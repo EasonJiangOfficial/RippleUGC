@@ -232,6 +232,8 @@ describe("removeCreatorFromOrg", () => {
       where: {
         campaignId: { in: ["camp-other"] },
         target: { publicCreatorId: { in: ["pc-1"] } },
+        // (#715/6) origin-scoped: MANUAL links are never swept by roster removal.
+        origin: "CAMPAIGN",
       },
     });
     // (b) other creators removed from THIS creator's brand campaigns
@@ -239,8 +241,24 @@ describe("removeCreatorFromOrg", () => {
       where: {
         campaignId: { in: ["camp-this"] },
         target: { publicCreatorId: { in: ["pc-1"] } },
+        origin: "CAMPAIGN",
       },
     });
+  });
+
+  it("(#715/6) NEVER sweeps a MANUAL inspiration link — both deleteMany calls are origin-scoped to CAMPAIGN", async () => {
+    // A MANUAL link is another creator's hand-added, intentionally-tracked source.
+    // Roster removal only reverses the auto-synced CAMPAIGN-origin links, so EVERY
+    // campaignRefreshLink.deleteMany the removal issues MUST carry origin:CAMPAIGN
+    // — otherwise a MANUAL link on another creator's campaign would be collateral.
+    await removeCreatorFromOrg(ORG, CREATOR);
+    const wheres = mockPrisma.campaignRefreshLink.deleteMany.mock.calls.map(
+      (c) => c[0].where,
+    );
+    expect(wheres.length).toBeGreaterThan(0);
+    for (const where of wheres) {
+      expect(where.origin).toBe("CAMPAIGN");
+    }
   });
 
   it("resolves inspiration PublicCreators CASE-INSENSITIVELY (mixed-case account handles)", async () => {

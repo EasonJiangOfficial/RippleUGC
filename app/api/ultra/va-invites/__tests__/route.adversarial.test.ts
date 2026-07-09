@@ -31,6 +31,9 @@ const mockPrisma = vi.hoisted(() => ({
     deleteMany: vi.fn(),
   },
   vaAssignment: { findUnique: vi.fn() },
+  // Serializable pending-cap runs count+create in a $transaction; passthrough so
+  // the callback sees the same method mocks (the raw-token assertions still hold).
+  $transaction: vi.fn(),
 }));
 const mockEnqueueEmail = vi.hoisted(() =>
   vi.fn(async (_input: unknown) => ({ deduped: false })),
@@ -93,6 +96,9 @@ beforeEach(() => {
     }),
   );
   mockPrisma.vaInvite.deleteMany.mockResolvedValue({ count: 1 });
+  mockPrisma.$transaction.mockImplementation(
+    async (cb: (tx: typeof mockPrisma) => unknown) => cb(mockPrisma),
+  );
 });
 
 describe("POST /api/ultra/va-invites — no raw token at rest", () => {

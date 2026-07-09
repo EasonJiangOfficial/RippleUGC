@@ -21,7 +21,7 @@
 import { prisma } from "@/lib/prisma";
 import { deriveChromeProfileName } from "@/lib/va/profile-name";
 import { VA_MIN_GAP } from "@/lib/va/schedule/types";
-import { DEAD_POST_STATUSES } from "@/lib/va/warmup-shared";
+import { NON_PUBLISHABLE_WARMUP_POST_STATUSES } from "@/lib/va/warmup-shared";
 import {
   instantToLocal,
   localMinToUtc,
@@ -233,12 +233,12 @@ async function loadWarmupRows(
       vaUserId,
       // DOUBLE-scope (IDOR) AND dead-post exclusion: a CANCELLED/REJECTED/FAILED
       // post never goes live, so its warmup is not actionable work — drop it from
-      // the runsheet + calendar feed. Shares DEAD_POST_STATUSES with the
-      // missed-sweep so the two read paths can never diverge (the sweep already
-      // excludes these; the runsheet previously did not).
+      // the runsheet + calendar feed. Shares NON_PUBLISHABLE_WARMUP_POST_STATUSES
+      // with the missed-sweep so the two read paths can never diverge (the sweep
+      // already excludes these; the runsheet previously did not).
       scheduledPost: {
         userId: { in: [...creatorIds] },
-        status: { notIn: [...DEAD_POST_STATUSES] },
+        status: { notIn: [...NON_PUBLISHABLE_WARMUP_POST_STATUSES] },
       },
       windowStart: { gte: windowStart, lt: windowEnd },
     },

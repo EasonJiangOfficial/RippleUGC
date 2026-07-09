@@ -14,6 +14,7 @@
  * solely in the invite email.
  */
 import { NextRequest, NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
@@ -38,6 +39,20 @@ const MAX_PENDING_INVITES = 5;
 /** Sliding-window rate cap on the send action (mint OR re-send). */
 const INVITE_RATE_MAX = 10;
 const INVITE_RATE_WINDOW_SEC = 60 * 60;
+
+/** Thrown inside the cap tx when the creator is already at MAX_PENDING_INVITES. */
+class PendingCapError extends Error {}
+
+/**
+ * Retryable write-contention: P2002 (unique race) or P2034 (Serializable write
+ * conflict). Duck-typed on `code` so it holds across Prisma client instances and
+ * unit-test mocks alike (mirrors the accept route's isRetryablePrismaError).
+ */
+function isRetryableContention(err: unknown): boolean {
+  if (typeof err !== "object" || err === null || !("code" in err)) return false;
+  const code = (err as { code?: unknown }).code;
+  return code === "P2002" || code === "P2034";
+}
 
 const inviteSchema = z.object({
   email: z.string().trim().toLowerCase().email(),
@@ -146,11 +161,15 @@ export async function POST(req: NextRequest) {
   }
 
   // (VA-2 c) Rate-limit the SEND action (a mint OR a re-send both dispatch email)
-  // on a per-creator sliding window, reusing the shared Redis limiter (fails open
-  // when Redis is unavailable — the pending cap below is the hard backstop).
+  // on a per-creator sliding window. FAIL-CLOSED: when Redis is unavailable the
+  // limiter DENIES rather than admits. The re-send path (below) rotates an
+  // existing row and never inserts, so it bypasses the pending cap entirely — a
+  // fail-open limiter would leave unlimited token-rotating re-sends as an
+  // email-spam vector with NO backstop. Denying on limiter outage closes that.
   const rl = await checkRateLimit(`va-invite:${userId}`, {
     maxRequests: INVITE_RATE_MAX,
     windowSec: INVITE_RATE_WINDOW_SEC,
+    failClosed: true,
   });
   if (!rl.allowed) {
     return NextResponse.json(
@@ -204,37 +223,67 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  // (VA-2 a) Cap outstanding (unexpired, unaccepted) invites per creator. Only a
-  // genuinely NEW email reaches here (a re-send returned above), so the cap can't
-  // be tripped by re-sending an address that already counts toward it.
-  const pendingCount = await prisma.vaInvite.count({
-    where: { creatorUserId: userId!, acceptedAt: null, expiresAt: { gt: now } },
-  });
-  if (pendingCount >= MAX_PENDING_INVITES) {
-    return NextResponse.json(
-      {
-        error: `You have ${MAX_PENDING_INVITES} pending VA invites — revoke one or wait for it to expire before sending another.`,
-      },
-      { status: 409 },
-    );
-  }
-
   // The raw token is emailed and immediately forgotten — only its SHA-256
   // digest is persisted (in both the legacy `token` column and `tokenHash`).
   const rawToken = generateInviteToken();
   const tokenHash = hashInviteToken(rawToken);
   const expiresAt = new Date(now.getTime() + INVITE_TTL_MS);
 
-  const invite = await prisma.vaInvite.create({
-    data: {
-      token: tokenHash,
-      tokenHash,
-      vaEmail,
-      creatorUserId: userId!,
-      expiresAt,
-    },
-    select: { id: true, vaEmail: true, expiresAt: true },
-  });
+  // (VA-2 a) SERIALIZABLE pending cap. The count and the insert MUST NOT race: a
+  // plain count-then-create lets N concurrent sends each observe 4 pending and all
+  // insert, blowing past the cap. Running both inside ONE Serializable tx makes
+  // the read+write atomic under Postgres SSI — a losing concurrent send aborts
+  // with a 40001 serialization failure (Prisma P2034), surfaced below as a
+  // retryable 409 rather than an admitted over-cap row (and no email goes out for
+  // the aborted attempt, since the enqueue happens only after the tx commits).
+  // Only a genuinely NEW email reaches here (a re-send returned above), so the cap
+  // can't be tripped by re-sending an address that already counts toward it.
+  let invite: { id: string; vaEmail: string; expiresAt: Date };
+  try {
+    invite = await prisma.$transaction(
+      async (tx) => {
+        const pendingCount = await tx.vaInvite.count({
+          where: {
+            creatorUserId: userId!,
+            acceptedAt: null,
+            expiresAt: { gt: now },
+          },
+        });
+        if (pendingCount >= MAX_PENDING_INVITES) {
+          throw new PendingCapError();
+        }
+        return tx.vaInvite.create({
+          data: {
+            token: tokenHash,
+            tokenHash,
+            vaEmail,
+            creatorUserId: userId!,
+            expiresAt,
+          },
+          select: { id: true, vaEmail: true, expiresAt: true },
+        });
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  } catch (err) {
+    if (err instanceof PendingCapError) {
+      return NextResponse.json(
+        {
+          error: `You have ${MAX_PENDING_INVITES} pending VA invites — revoke one or wait for it to expire before sending another.`,
+        },
+        { status: 409 },
+      );
+    }
+    // A concurrent send won the cap race (serialization / unique conflict).
+    // Nothing was committed and no email was sent — tell the caller to retry.
+    if (isRetryableContention(err)) {
+      return NextResponse.json(
+        { error: "Another invite is being sent right now — please retry in a moment." },
+        { status: 409 },
+      );
+    }
+    throw err;
+  }
 
   const { subject, html } = buildVaInviteEmail({
     creatorName: creator.name,

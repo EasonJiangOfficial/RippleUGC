@@ -14,4 +14,8 @@
  * A cancel/reject/fail leaves the VaWarmupTask rows PENDING (no cascade fires on
  * a status change), so BOTH read paths filter these statuses at the query.
  */
-export const DEAD_POST_STATUSES = ["CANCELLED", "REJECTED", "FAILED"] as const;
+export const NON_PUBLISHABLE_WARMUP_POST_STATUSES = [
+  "CANCELLED",
+  "REJECTED",
+  "FAILED",
+] as const;

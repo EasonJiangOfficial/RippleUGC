@@ -20,6 +20,10 @@ const mockPrisma = vi.hoisted(() => ({
     deleteMany: vi.fn(),
   },
   vaAssignment: { findUnique: vi.fn() },
+  // The serializable pending-cap runs count+create inside a $transaction; the
+  // passthrough hands the callback the same method mocks so the existing
+  // per-method assertions (count where, create data) still hold.
+  $transaction: vi.fn(),
 }));
 const mockAcceptUrl = vi.hoisted(() => vi.fn((t: string) => `https://app.test/va-invite/${t}`));
 const mockCheckRateLimit = vi.hoisted(() =>
@@ -69,6 +73,9 @@ beforeEach(() => {
   mockPrisma.vaInvite.findFirst.mockResolvedValue(null); // no same-email dupe
   mockPrisma.vaInvite.count.mockResolvedValue(0); // under the pending cap
   mockCheckRateLimit.mockResolvedValue({ allowed: true, remaining: 9, retryAfterSec: 0 });
+  mockPrisma.$transaction.mockImplementation(
+    async (cb: (tx: typeof mockPrisma) => unknown) => cb(mockPrisma),
+  );
 });
 
 describe("POST /api/ultra/va-invites", () => {
@@ -155,6 +162,22 @@ describe("POST /api/ultra/va-invites", () => {
     );
   });
 
+  it("(VA-2 c) requests the limiter FAIL-CLOSED (denies on Redis outage)", async () => {
+    // The re-send path bypasses the pending cap (it rotates, never inserts), so
+    // the limiter is the ONLY backstop against token-rotating email spam — it must
+    // fail closed. Assert the route asks the limiter to deny when Redis is down.
+    mockPrisma.vaInvite.create.mockResolvedValue({
+      id: "inv1",
+      vaEmail: "va@test.com",
+      expiresAt: new Date("2026-07-15"),
+    });
+    await POST(postReq({ email: "va@test.com" }));
+    expect(mockCheckRateLimit).toHaveBeenCalledWith(
+      "va-invite:creator-1",
+      expect.objectContaining({ failClosed: true }),
+    );
+  });
+
   it("(VA-2 a) 409s the 6th pending invite (cap 5) — no new row, no email", async () => {
     mockPrisma.vaInvite.count.mockResolvedValue(5); // already at the cap
     const res = await POST(postReq({ email: "brand-new@test.com" }));
@@ -179,6 +202,22 @@ describe("POST /api/ultra/va-invites", () => {
     const res = await POST(postReq({ email: "va@test.com" }));
     expect(res.status).toBe(200);
     expect(mockPrisma.vaInvite.create).toHaveBeenCalledTimes(1);
+    // The cap read + insert run inside ONE serializable tx (no count-then-create
+    // race window) — a plain sequential count+create would leave the gap open.
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+    const opts = mockPrisma.$transaction.mock.calls[0][1];
+    expect(opts?.isolationLevel).toBe("Serializable");
+  });
+
+  it("(VA-2 a) cap holds under a concurrent insert — serialization conflict → 409, no email", async () => {
+    mockPrisma.vaInvite.count.mockResolvedValue(4); // under the cap at read time
+    // A racing send committed the 5th row first; our serializable insert loses
+    // the race and aborts with a 40001 (Prisma P2034). The route must NOT admit
+    // an over-cap row nor send an email — it maps the conflict to a retryable 409.
+    mockPrisma.vaInvite.create.mockRejectedValue({ code: "P2034" });
+    const res = await POST(postReq({ email: "brand-new@test.com" }));
+    expect(res.status).toBe(409);
+    expect(mockEnqueue).not.toHaveBeenCalled();
   });
 
   it("(VA-2 b) a same-email pending invite is RE-SENT (rotated token, refreshed expiry) — NO new row", async () => {

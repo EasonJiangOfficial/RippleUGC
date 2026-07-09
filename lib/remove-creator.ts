@@ -243,6 +243,11 @@ async function cleanupBrandInspiration(
         where: {
           campaignId: { in: otherCampaignIds },
           target: { publicCreatorId: { in: thisPcIds } },
+          // (#715/6) ONLY sync-managed CAMPAIGN-origin links are ours to remove.
+          // A MANUAL link is an inspiration source that ANOTHER creator hand-added
+          // and intentionally tracks; roster removal must never delete it. Mirrors
+          // lib/brand-inspiration.ts, which only ever touches origin==="CAMPAIGN".
+          origin: "CAMPAIGN",
         },
       });
       removed += res.count;
@@ -258,6 +263,10 @@ async function cleanupBrandInspiration(
         where: {
           campaignId: { in: thisCreatorCampaignIds },
           target: { publicCreatorId: { in: otherPcIds } },
+          // (#715/6) Same guard on the reverse direction: never delete a MANUAL
+          // inspiration link on this creator's campaigns — only the sync-managed
+          // CAMPAIGN-origin links this removal is the inverse of.
+          origin: "CAMPAIGN",
         },
       });
       removed += res.count;

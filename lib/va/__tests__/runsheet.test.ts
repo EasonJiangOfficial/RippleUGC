@@ -112,7 +112,8 @@ describe("getVaRunsheet — IDOR / scoping", () => {
     const arg = mockPrisma.vaWarmupTask.findMany.mock.calls[0][0];
     expect(arg.where.vaUserId).toBe(VA);
     // Double-scope (IDOR) AND dead-post exclusion in ONE relation filter:
-    // creatorIds membership PLUS status notIn the shared DEAD_POST_STATUSES.
+    // creatorIds membership PLUS status notIn the shared
+    // NON_PUBLISHABLE_WARMUP_POST_STATUSES.
     expect(arg.where.scheduledPost).toEqual({
       userId: { in: ["cA", "cB"] },
       status: { notIn: ["CANCELLED", "REJECTED", "FAILED"] },
@@ -126,7 +127,8 @@ describe("getVaRunsheet — IDOR / scoping", () => {
   it("EXCLUDES dead-post warmup tasks (CANCELLED/REJECTED/FAILED) — a post that will never publish has no runsheet work (CS1)", async () => {
     // The query filter is what enforces this (the DB applies notIn); assert the
     // exact excluded-status set lands on the relation filter, matching the
-    // missed-sweep's shared DEAD_POST_STATUSES so the two read paths never drift.
+    // missed-sweep's shared NON_PUBLISHABLE_WARMUP_POST_STATUSES so the two read
+    // paths never drift.
     await getVaRunsheet(VA, ["cA"], NOON);
     const arg = mockPrisma.vaWarmupTask.findMany.mock.calls[0][0];
     expect(arg.where.scheduledPost.status).toEqual({
