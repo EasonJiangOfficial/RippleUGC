@@ -19,7 +19,7 @@
  */
 
 import { prisma } from "@/lib/prisma";
-import { recordAlert } from "@/lib/alerts/record";
+import { recordAlert, resolveAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import {
   addCalendarDays,
@@ -140,41 +140,56 @@ export async function runUltraLateRollover(
     select: { id: true, userId: true, scheduledAt: true },
   });
 
-  const summary: UltraLateRolloverSummary = {
-    inspected: candidates.length,
-    markedLate: 0,
-    alertsFired: 0,
-  };
-  if (candidates.length === 0) return summary;
-
-  const creatorIds = [...new Set(candidates.map((r) => r.userId))];
-  const tzByCreator = await resolveCreatorTimezones(creatorIds);
-
-  const lateIds: string[] = [];
-  for (const row of candidates) {
-    const tz = tzByCreator.get(row.userId) ?? DEFAULT_VA_TIMEZONE;
-    if (isRowLate(row.scheduledAt, now, tz)) lateIds.push(row.id);
-  }
-
+  // D2: the marking work is GUARDED on having fresh candidates, but the alert
+  // lifecycle (fire + auto-resolve) MUST run on EVERY tick. The old
+  // `if (candidates.length === 0) return summary` bailed before
+  // `fireBacklogAlerts`, so once every backlog row was already marked LATE (no
+  // fresh candidates), a `recordAlert` failure on the marking tick was NEVER
+  // retried and the backlog went permanently unalerted — and a recovered
+  // creator's alert never auto-resolved (D3). Only the mark is conditional now.
   let markedLate = 0;
-  if (lateIds.length > 0) {
-    const res = await prisma.scheduledPost.updateMany({
-      where: { id: { in: lateIds } },
-      data: { isLate: true },
-    });
-    markedLate = res.count;
+  if (candidates.length > 0) {
+    const creatorIds = [...new Set(candidates.map((r) => r.userId))];
+    const tzByCreator = await resolveCreatorTimezones(creatorIds);
+
+    const lateIds: string[] = [];
+    for (const row of candidates) {
+      const tz = tzByCreator.get(row.userId) ?? DEFAULT_VA_TIMEZONE;
+      if (isRowLate(row.scheduledAt, now, tz)) lateIds.push(row.id);
+    }
+
+    if (lateIds.length > 0) {
+      const res = await prisma.scheduledPost.updateMany({
+        where: { id: { in: lateIds } },
+        data: { isLate: true },
+      });
+      markedLate = res.count;
+    }
   }
 
   const alertsFired = await fireBacklogAlerts(now);
 
-  return { ...summary, markedLate, alertsFired };
+  return {
+    inspected: candidates.length,
+    markedLate,
+    alertsFired,
+  };
 }
 
 /**
  * Count LATE-unfilmed rows per creator across ALL ticks (isLate=true set by this
  * or a prior sweep) and fire the admin alert for each creator at/above the
  * threshold. A LATE row that later got footage has videoId set → excluded, so
- * the backlog shrinks naturally and recordAlert's reopen logic re-fires cleanly.
+ * the backlog shrinks naturally.
+ *
+ * D3 — LIFECYCLE, not just fire: a creator whose backlog has since dropped BELOW
+ * the threshold (including to zero, in which case they no longer appear in the
+ * LATE-row scan at all) has their OPEN `ULTRA_LATE_BACKLOG` alert AUTO-RESOLVED,
+ * so a later genuine backlog reopens as a fresh incident (recordAlert's ON
+ * CONFLICT clears resolvedAt + bumps reopenCount) instead of being mistaken for
+ * the same still-open one. Still-firing creators (≥ threshold) keep their row
+ * open; recordAlert's fingerprint dedupe collapses the repeat into
+ * occurrenceCount so a still-open incident never spams.
  */
 async function fireBacklogAlerts(now: Date): Promise<number> {
   const lateRows = await prisma.scheduledPost.findMany({
@@ -186,7 +201,6 @@ async function fireBacklogAlerts(now: Date): Promise<number> {
     },
     select: { userId: true, campaignId: true, scheduledAt: true },
   });
-  if (lateRows.length === 0) return 0;
 
   interface Backlog {
     count: number;
@@ -211,7 +225,21 @@ async function fireBacklogAlerts(now: Date): Promise<number> {
     }
   }
 
+  // Creators with a currently-OPEN backlog alert — so any that have since
+  // recovered (dropped below threshold, or vanished from the scan entirely) can
+  // be resolved. Queried unconditionally: a creator recovered to ZERO has no
+  // LATE rows and thus never appears in `byCreator`.
+  const openAlerts = await prisma.systemAlert.findMany({
+    where: {
+      source: ALERT_SOURCES.CRON_ULTRA_LATE_BACKLOG,
+      code: ALERT_CODES.ULTRA_LATE_BACKLOG,
+      resolvedAt: null,
+    },
+    select: { entityId: true },
+  });
+
   let alertsFired = 0;
+  const firedCreators = new Set<string>();
   for (const [creatorUserId, backlog] of byCreator) {
     if (backlog.count < LATE_BACKLOG_ALERT_THRESHOLD) continue;
     const ageMs = now.getTime() - backlog.oldest.getTime();
@@ -231,7 +259,25 @@ async function fireBacklogAlerts(now: Date): Promise<number> {
         oldestScheduledAt: backlog.oldest.toISOString(),
       },
     });
+    firedCreators.add(creatorUserId);
     alertsFired += 1;
   }
+
+  // D3 auto-resolve: close each open incident whose creator is NOT still firing
+  // (their current backlog is below threshold or gone). Idempotent — resolveAlert
+  // only flips rows that are still open.
+  for (const alert of openAlerts) {
+    const creatorUserId = alert.entityId;
+    if (!creatorUserId) continue;
+    if (firedCreators.has(creatorUserId)) continue;
+    await resolveAlert({
+      source: ALERT_SOURCES.CRON_ULTRA_LATE_BACKLOG,
+      code: ALERT_CODES.ULTRA_LATE_BACKLOG,
+      entityType: "user",
+      entityId: creatorUserId,
+      resolvedBy: "cron/ultra-late-backlog",
+    });
+  }
+
   return alertsFired;
 }

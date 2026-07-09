@@ -17,7 +17,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const recordAlertMock = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/alerts/record", () => ({ recordAlert: recordAlertMock }));
+const resolveAlertMock = vi.hoisted(() => vi.fn(async () => 0));
+vi.mock("@/lib/alerts/record", () => ({
+  recordAlert: recordAlertMock,
+  resolveAlert: resolveAlertMock,
+}));
 
 interface FakeRow {
   id: string;
@@ -34,6 +38,8 @@ const store = vi.hoisted(() => ({
   rows: [] as FakeRow[],
   assignments: [] as { creatorUserId: string; vaUserId: string }[],
   profiles: [] as { vaUserId: string; timezone: string }[],
+  /** entityIds of creators with an OPEN ULTRA_LATE_BACKLOG alert (D3). */
+  openAlertCreators: [] as string[],
 }));
 
 function inList(v: unknown, clause: unknown): boolean {
@@ -94,6 +100,13 @@ vi.mock("@/lib/prisma", () => ({
         store.profiles.filter((p) => args.where.vaUserId.in.includes(p.vaUserId)),
       ),
     },
+    // D3: open-alert scan for auto-resolve. `openAlertCreators` is empty here
+    // (these fixtures never open an alert), so nothing is ever resolved.
+    systemAlert: {
+      findMany: vi.fn(async () =>
+        store.openAlertCreators.map((entityId) => ({ entityId })),
+      ),
+    },
   },
 }));
 
@@ -111,7 +124,9 @@ function reset(): void {
   store.rows = [];
   store.assignments = [];
   store.profiles = [];
+  store.openAlertCreators = [];
   recordAlertMock.mockClear();
+  resolveAlertMock.mockClear();
 }
 beforeEach(reset);
 
@@ -307,7 +322,7 @@ describe("runUltraLateRollover — backlog alert fingerprint across sweep ticks"
     expect(c2.context.count).toBe(4);
   });
 
-  it("a quiet tick (no new candidates, backlog already all-late) does NOT re-invoke recordAlert", async () => {
+  it("a quiet tick (no new candidates, backlog still ≥ threshold) RE-EVALUATES the alert (D2)", async () => {
     store.profiles = [{ vaUserId: "va-1", timezone: PACIFIC }];
     store.assignments = [{ creatorUserId: "creator-1", vaUserId: "va-1" }];
     store.rows = [
@@ -318,13 +333,23 @@ describe("runUltraLateRollover — backlog alert fingerprint across sweep ticks"
     await runUltraLateRollover(new Date("2026-06-18T15:00:00.000Z"));
     expect(recordAlertMock).toHaveBeenCalledTimes(1);
 
-    // Second tick with the SAME rows (now all isLate:true) → candidates == 0 →
-    // early return before fireBacklogAlerts → no duplicate recordAlert call.
+    // D2 FIX: a second tick with the SAME rows (now all isLate:true) has NO fresh
+    // candidates, but fireBacklogAlerts must STILL run so a transient recordAlert
+    // failure gets retried. The old early-return bailed here and left a failed
+    // alert permanently unretried. The de-dup that prevents SPAM lives INSIDE the
+    // real recordAlert (fingerprint → occurrenceCount bump, one row), so at this
+    // unit boundary (recordAlert mocked) the call correctly recurs.
     recordAlertMock.mockClear();
     const t2 = await runUltraLateRollover(new Date("2026-06-18T15:05:00.000Z"));
     expect(t2.inspected).toBe(0);
-    expect(t2.alertsFired).toBe(0);
-    expect(recordAlertMock).not.toHaveBeenCalled();
+    expect(t2.alertsFired).toBe(1);
+    expect(recordAlertMock).toHaveBeenCalledTimes(1);
+    // Stable fingerprint fields → the real recordAlert folds this repeat into the
+    // SAME still-open row (occurrenceCount++), never a new incident.
+    const call = recordAlertMock.mock.calls[0][0];
+    expect(call.source).toBe(ALERT_SOURCES.CRON_ULTRA_LATE_BACKLOG);
+    expect(call.code).toBe(ALERT_CODES.ULTRA_LATE_BACKLOG);
+    expect(call.entityId).toBe("creator-1");
   });
 
   it("does NOT fire at 2 late rows (threshold is 3)", async () => {
