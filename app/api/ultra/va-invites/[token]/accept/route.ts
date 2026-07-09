@@ -9,16 +9,26 @@
  *  - Atomic org-attach precondition: if the creator has no brandId yet, the
  *    accept fails 409 BEFORE the VaAssignment is created or the invite is
  *    consumed — so the invite stays retryable once an admin assigns the org.
- *    (Previously the org attach was best-effort AFTER consumption, which
- *    could permanently lock the VA out of /va: requireVa needs the
- *    BrandTeamMember seat that only inviteTeamMember creates.)
+ *  - Atomic seat provisioning: the BrandTeamMember /va seat is created INSIDE
+ *    the same serializable transaction as the VaAssignment + invite claim (via
+ *    attachTeamMemberTx). If the org vanished between assignment and accept, or
+ *    the seat insert fails, the WHOLE tx rolls back — the invite stays
+ *    UNCONSUMED and no VaAssignment is left behind, so the VA is never stranded
+ *    outside /va (requireVa needs that BrandTeamMember seat). Only the
+ *    "you've been added" email stays a post-commit best-effort side effect.
+ *    (Previously the seat attach was best-effort AFTER consumption, which could
+ *    permanently lock the VA out of /va on any failure or goneness.)
  */
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { VA_MAX_CREATORS } from "@/lib/va/auth";
-import { inviteTeamMember } from "@/lib/team/provision";
+import {
+  attachTeamMemberTx,
+  notifyTeamMemberAdded,
+  type TeamOrgKind,
+} from "@/lib/team/provision";
 import { hashInviteToken } from "@/lib/va/invite-token";
 
 class AcceptError extends Error {
@@ -51,12 +61,20 @@ export async function POST(
     return NextResponse.json({ error: "Email required" }, { status: 400 });
   }
 
-  let creatorBrandId: string | null = null;
-  let creatorUserId: string | null = null;
-  let creatorName: string | null = null;
+  interface AcceptOutcome {
+    creatorName: string | null;
+    /** True only when a NEW BrandTeamMember seat was created this accept. */
+    seatCreated: boolean;
+    orgId: string;
+    orgName: string;
+    orgKind: TeamOrgKind;
+    to: string;
+  }
+
+  let outcome: AcceptOutcome;
 
   try {
-    await prisma.$transaction(
+    outcome = await prisma.$transaction(
       async (tx) => {
         const invite = await tx.vaInvite.findUnique({
           where: { tokenHash: hashInviteToken(token) },
@@ -87,16 +105,46 @@ export async function POST(
           );
         }
 
-        creatorBrandId = invite.creator.brandId;
-        creatorUserId = invite.creatorUserId;
-        creatorName = invite.creator.name;
+        // Re-verify the org IN-TX — it backs the BrandTeamMember FK. If it
+        // vanished between assignment and accept, fail atomically so the invite
+        // stays UNCONSUMED and retryable once an admin reassigns one.
+        const org = await tx.user.findUnique({
+          where: { id: invite.creator.brandId },
+          select: { brandName: true, name: true, orgType: true },
+        });
+        if (!org) {
+          throw new AcceptError(
+            409,
+            "This creator's brand organization is no longer available. Ask the admin to reassign one, then retry this invite link.",
+          );
+        }
+        const orgId = invite.creator.brandId;
+        const orgName = org.brandName ?? org.name ?? "Ripple Ultra";
+        const orgKind: TeamOrgKind =
+          org.orgType === "COMMUNITY" ? "COMMUNITY" : "BRAND";
 
         const existingForCreator = await tx.vaAssignment.findUnique({
           where: { creatorUserId: invite.creatorUserId },
           select: { vaUserId: true },
         });
         if (existingForCreator) {
-          if (existingForCreator.vaUserId === userId) return;
+          if (existingForCreator.vaUserId === userId) {
+            // Idempotent re-accept by the SAME VA: create no new assignment and
+            // do not re-consume, but SELF-HEAL the /va seat if it went missing.
+            const seat = await attachTeamMemberTx(tx, {
+              orgId,
+              userId: userId!,
+              role: "VA",
+            });
+            return {
+              creatorName: invite.creator.name,
+              seatCreated: seat.status === "added",
+              orgId,
+              orgName,
+              orgKind,
+              to: userEmail,
+            };
+          }
           throw new AcceptError(409, "This creator already has a VA assigned");
         }
 
@@ -112,6 +160,15 @@ export async function POST(
           data: { vaUserId: userId!, creatorUserId: invite.creatorUserId },
         });
 
+        // Provision the /va seat IN THE SAME TX: a failure (org FK gone, insert
+        // race) rolls back the VaAssignment AND the invite claim below, so the
+        // VA is never left assigned-but-seatless with a burned invite.
+        const seat = await attachTeamMemberTx(tx, {
+          orgId,
+          userId: userId!,
+          role: "VA",
+        });
+
         const claim = await tx.vaInvite.updateMany({
           where: { id: invite.id, acceptedAt: null },
           data: { acceptedAt: new Date() },
@@ -119,6 +176,15 @@ export async function POST(
         if (claim.count === 0) {
           throw new AcceptError(409, "Invite was already accepted");
         }
+
+        return {
+          creatorName: invite.creator.name,
+          seatCreated: seat.status === "added",
+          orgId,
+          orgName,
+          orgKind,
+          to: userEmail,
+        };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
@@ -132,29 +198,21 @@ export async function POST(
     );
   }
 
-  // Attach the VA to the creator's assigned brand org so /va auth works.
-  // Kept OUTSIDE the tx (inviteTeamMember does its own writes) — but it is
-  // only reachable with a non-null brandId thanks to the in-tx 409 above.
-  if (creatorBrandId) {
-    const org = await prisma.user.findUnique({
-      where: { id: creatorBrandId },
-      select: { brandName: true, name: true, orgType: true },
+  // Post-commit best-effort: tell the VA they were added. ONLY when a NEW seat
+  // was created (never on an idempotent re-accept where the seat already
+  // existed). Never throws — a delivery hiccup must not fail a committed accept.
+  if (outcome.seatCreated) {
+    await notifyTeamMemberAdded({
+      to: outcome.to,
+      orgId: outcome.orgId,
+      orgName: outcome.orgName,
+      orgKind: outcome.orgKind,
     });
-    if (org) {
-      await inviteTeamMember({
-        orgId: creatorBrandId,
-        orgName: org.brandName ?? org.name ?? "Ripple Ultra",
-        orgKind: org.orgType === "COMMUNITY" ? "COMMUNITY" : "BRAND",
-        inviterUserId: creatorUserId!,
-        email: userEmail,
-        role: "VA",
-      });
-    }
   }
 
   return NextResponse.json({
     success: true,
     redirectTo: "/va",
-    creatorName,
+    creatorName: outcome.creatorName,
   });
 }

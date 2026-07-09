@@ -7,16 +7,17 @@
  *  - creator with NO brandId → 409 AND the invite is NOT consumed, then the
  *    SAME link succeeds once the admin assigns a brand (retryability proven
  *    with a stateful mock, not just "409 returned");
- *  - hashed lookup: the raw URL token resolves via SHA-256 against a mock DB
- *    that answers ONLY to the stored digest; the stored digest itself 404s;
- *  - OUTSTANDING pre-migration invite (row backfilled by the 20260708150000
- *    migration: tokenHash = sha256(legacy raw token)) still accepts, pinned
- *    with an independently computed digest + a known SHA-256 vector;
+ *  - assigned org VANISHED in-tx → 409, invite unconsumed, no VaAssignment;
+ *  - /va-seat insert FAILURE inside the tx → 409, invite unconsumed, no
+ *    post-commit email (atomic rollback — the fix for the stranded-VA bug);
+ *  - happy path creates the VaAssignment, the /va seat (in-tx), AND consumes
+ *    the invite — all three atomically;
+ *  - hashed lookup: the raw URL token resolves via SHA-256; the stored digest
+ *    itself 404s; OUTSTANDING pre-migration invite still accepts;
  *  - wrong-email 403 / expired 410 / consumed 410 / non-ULTRA 410 / cap 409 /
  *    taken 409 — every one asserting NO VaAssignment.create, NO acceptedAt
- *    claim, NO team provisioning;
- *  - lost updateMany race → 409, Serializable isolation, exact
- *    inviteTeamMember payload.
+ *    claim, NO seat provisioning;
+ *  - lost updateMany race → 409, Serializable isolation, exact seat payload.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
@@ -26,20 +27,30 @@ const mockRequireSession = vi.hoisted(() => vi.fn());
 const mockTx = vi.hoisted(() => ({
   vaInvite: { findUnique: vi.fn(), updateMany: vi.fn() },
   vaAssignment: { findUnique: vi.fn(), count: vi.fn(), create: vi.fn() },
+  user: { findUnique: vi.fn() },
 }));
 const mockTransaction = vi.hoisted(() => vi.fn());
 const mockPrisma = vi.hoisted(() => ({
   $transaction: mockTransaction,
-  user: { findUnique: vi.fn() },
 }));
-const mockInviteTeamMember = vi.hoisted(() =>
-  vi.fn(async (_input: unknown) => ({ status: "added" })),
+// Split provisioning: the /va seat is attached INSIDE the tx; the added-email
+// is the only post-commit best-effort side effect.
+type AttachResult = { status: "added" | "already-member"; memberId: string };
+const mockAttach = vi.hoisted(() =>
+  vi.fn(
+    async (_tx: unknown, _params: unknown): Promise<AttachResult> => ({
+      status: "added",
+      memberId: "m1",
+    }),
+  ),
 );
+const mockNotifyAdded = vi.hoisted(() => vi.fn(async (_input: unknown) => true));
 
 vi.mock("@/lib/session", () => ({ requireSession: () => mockRequireSession() }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 vi.mock("@/lib/team/provision", () => ({
-  inviteTeamMember: (input: unknown) => mockInviteTeamMember(input),
+  attachTeamMemberTx: (...a: unknown[]) => mockAttach(...(a as [unknown, unknown])),
+  notifyTeamMemberAdded: (input: unknown) => mockNotifyAdded(input),
 }));
 vi.mock("@prisma/client", () => ({
   Prisma: { TransactionIsolationLevel: { Serializable: "Serializable" } },
@@ -99,17 +110,19 @@ beforeEach(() => {
     error: null,
   });
   mockTransaction.mockImplementation(
-    async (fn: (tx: typeof mockTx) => Promise<void>) => fn(mockTx),
+    async (fn: (tx: typeof mockTx) => Promise<unknown>) => fn(mockTx),
   );
   armDb(makeInvite());
   mockTx.vaAssignment.findUnique.mockResolvedValue(null);
   mockTx.vaAssignment.count.mockResolvedValue(0);
   mockTx.vaInvite.updateMany.mockResolvedValue({ count: 1 });
-  mockPrisma.user.findUnique.mockResolvedValue({
+  mockTx.user.findUnique.mockResolvedValue({
     brandName: "Acme Brand",
     name: "Acme",
     orgType: "BRAND",
   });
+  mockAttach.mockResolvedValue({ status: "added", memberId: "m1" });
+  mockNotifyAdded.mockResolvedValue(true);
 });
 
 describe("accept — SHA-256 known-vector parity (migration backfill contract)", () => {
@@ -125,7 +138,7 @@ describe("accept — SHA-256 known-vector parity (migration backfill contract)",
 });
 
 describe("accept — hashed lookup", () => {
-  it("an OUTSTANDING pre-migration emailed link still accepts end-to-end", async () => {
+  it("an OUTSTANDING pre-migration emailed link still accepts end-to-end (all three rows)", async () => {
     const res = await accept(LEGACY_RAW_TOKEN);
     expect(res.status).toBe(200);
     const body = await res.json();
@@ -140,6 +153,11 @@ describe("accept — hashed lookup", () => {
     expect(mockTx.vaAssignment.create).toHaveBeenCalledWith({
       data: { vaUserId: "va-1", creatorUserId: "creator-1" },
     });
+    expect(mockAttach).toHaveBeenCalledWith(mockTx, {
+      orgId: "brand-1",
+      userId: "va-1",
+      role: "VA",
+    });
     expect(mockTx.vaInvite.updateMany).toHaveBeenCalledWith({
       where: { id: "inv-1", acceptedAt: null },
       data: { acceptedAt: expect.any(Date) },
@@ -151,7 +169,7 @@ describe("accept — hashed lookup", () => {
     expect(res.status).toBe(404);
     expect(mockTx.vaAssignment.create).not.toHaveBeenCalled();
     expect(mockTx.vaInvite.updateMany).not.toHaveBeenCalled();
-    expect(mockInviteTeamMember).not.toHaveBeenCalled();
+    expect(mockAttach).not.toHaveBeenCalled();
   });
 
   it("404s garbage tokens cleanly and only ever queries by digest", async () => {
@@ -165,7 +183,7 @@ describe("accept — hashed lookup", () => {
   });
 });
 
-describe("accept — atomic org-attach (the lockout fix)", () => {
+describe("accept — atomic org-attach + seat provisioning (the lockout fix)", () => {
   it("409s when the creator has no brandId, consumes NOTHING, and the SAME link succeeds after the admin assigns a brand", async () => {
     // Stateful mock: brand starts unassigned.
     const state = { brandId: null as string | null, acceptedAt: null as Date | null };
@@ -188,13 +206,13 @@ describe("accept — atomic org-attach (the lockout fix)", () => {
       return { count: 1 };
     });
 
-    // Attempt 1: no brand yet → 409, invite untouched.
+    // Attempt 1: no brand yet → 409, invite untouched, no seat.
     const first = await accept(LEGACY_RAW_TOKEN);
     expect(first.status).toBe(409);
     expect((await first.json()).error).toMatch(/brand organization/i);
     expect(mockTx.vaAssignment.create).not.toHaveBeenCalled();
     expect(mockTx.vaInvite.updateMany).not.toHaveBeenCalled();
-    expect(mockInviteTeamMember).not.toHaveBeenCalled();
+    expect(mockAttach).not.toHaveBeenCalled();
     expect(state.acceptedAt).toBeNull();
 
     // Admin assigns the org...
@@ -204,8 +222,9 @@ describe("accept — atomic org-attach (the lockout fix)", () => {
     const second = await accept(LEGACY_RAW_TOKEN);
     expect(second.status).toBe(200);
     expect(mockTx.vaAssignment.create).toHaveBeenCalledTimes(1);
+    expect(mockAttach).toHaveBeenCalledTimes(1);
     expect(mockTx.vaInvite.updateMany).toHaveBeenCalledTimes(1);
-    expect(mockInviteTeamMember).toHaveBeenCalledTimes(1);
+    expect(mockNotifyAdded).toHaveBeenCalledTimes(1);
     expect(state.acceptedAt).not.toBeNull();
   });
 
@@ -217,8 +236,47 @@ describe("accept — atomic org-attach (the lockout fix)", () => {
     );
     const res = await accept();
     expect(res.status).toBe(409);
+    expect(mockTx.user.findUnique).not.toHaveBeenCalled();
     expect(mockTx.vaAssignment.findUnique).not.toHaveBeenCalled();
     expect(mockTx.vaAssignment.count).not.toHaveBeenCalled();
+  });
+
+  it("409s + consumes NOTHING when the assigned org VANISHED in-tx", async () => {
+    mockTx.user.findUnique.mockResolvedValueOnce(null);
+    const res = await accept();
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/no longer available/i);
+    expect(mockTx.vaAssignment.create).not.toHaveBeenCalled();
+    expect(mockTx.vaInvite.updateMany).not.toHaveBeenCalled();
+    expect(mockAttach).not.toHaveBeenCalled();
+    expect(mockNotifyAdded).not.toHaveBeenCalled();
+  });
+
+  it("seat insert FAILURE in-tx → 409, invite UNCONSUMED, no post-commit email (rollback)", async () => {
+    mockAttach.mockRejectedValueOnce(new Error("BrandTeamMember insert failed"));
+    const res = await accept();
+    // Non-AcceptError bubbles to the retryable 409.
+    expect(res.status).toBe(409);
+    // The invite claim is AFTER the attach, so it never ran — invite unconsumed.
+    // In a real DB the VaAssignment.create is rolled back with the tx.
+    expect(mockTx.vaInvite.updateMany).not.toHaveBeenCalled();
+    expect(mockNotifyAdded).not.toHaveBeenCalled();
+  });
+
+  it("self-heals a missing seat on idempotent re-accept WITHOUT re-emailing", async () => {
+    mockTx.vaAssignment.findUnique.mockResolvedValue({ vaUserId: "va-1" });
+    // Seat already existed → attach reports already-member.
+    mockAttach.mockResolvedValueOnce({ status: "already-member", memberId: "m1" });
+    const res = await accept();
+    expect(res.status).toBe(200);
+    expect(mockTx.vaAssignment.create).not.toHaveBeenCalled();
+    expect(mockTx.vaInvite.updateMany).not.toHaveBeenCalled();
+    expect(mockAttach).toHaveBeenCalledWith(mockTx, {
+      orgId: "brand-1",
+      userId: "va-1",
+      role: "VA",
+    });
+    expect(mockNotifyAdded).not.toHaveBeenCalled();
   });
 });
 
@@ -226,7 +284,7 @@ describe("accept — realistic negatives, each proving nothing was consumed", ()
   function expectNothingConsumed() {
     expect(mockTx.vaAssignment.create).not.toHaveBeenCalled();
     expect(mockTx.vaInvite.updateMany).not.toHaveBeenCalled();
-    expect(mockInviteTeamMember).not.toHaveBeenCalled();
+    expect(mockAttach).not.toHaveBeenCalled();
   }
 
   it("403s a session logged in with a DIFFERENT email", async () => {
@@ -282,7 +340,7 @@ describe("accept — realistic negatives, each proving nothing was consumed", ()
     expectNothingConsumed();
   });
 
-  it("is idempotent for the SAME VA re-accepting (200, but no second write)", async () => {
+  it("is idempotent for the SAME VA re-accepting (200, but no new assignment/consume)", async () => {
     mockTx.vaAssignment.findUnique.mockResolvedValue({ vaUserId: "va-1" });
     const res = await accept();
     expect(res.status).toBe(200);
@@ -301,7 +359,9 @@ describe("accept — realistic negatives, each proving nothing was consumed", ()
     mockTx.vaInvite.updateMany.mockResolvedValue({ count: 0 });
     const res = await accept();
     expect(res.status).toBe(409);
-    expect(mockInviteTeamMember).not.toHaveBeenCalled();
+    // The seat attach ran (before the claim) but rolls back with the tx; the
+    // post-commit email must NOT fire on a lost claim.
+    expect(mockNotifyAdded).not.toHaveBeenCalled();
   });
 
   it("403s BRAND sessions before opening a transaction", async () => {
@@ -335,20 +395,24 @@ describe("accept — transaction + provisioning contract", () => {
     });
   });
 
-  it("provisions the brand VA seat with the exact org payload", async () => {
+  it("re-verifies the org in-tx and provisions the seat with the exact payload", async () => {
     const res = await accept();
     expect(res.status).toBe(200);
-    expect(mockPrisma.user.findUnique).toHaveBeenCalledWith({
+    expect(mockTx.user.findUnique).toHaveBeenCalledWith({
       where: { id: "brand-1" },
       select: { brandName: true, name: true, orgType: true },
     });
-    expect(mockInviteTeamMember).toHaveBeenCalledWith({
+    expect(mockAttach).toHaveBeenCalledWith(mockTx, {
+      orgId: "brand-1",
+      userId: "va-1",
+      role: "VA",
+    });
+    // Post-commit email carries the resolved org identity.
+    expect(mockNotifyAdded).toHaveBeenCalledWith({
+      to: "va@test.com",
       orgId: "brand-1",
       orgName: "Acme Brand",
       orgKind: "BRAND",
-      inviterUserId: "creator-1",
-      email: "va@test.com",
-      role: "VA",
     });
   });
 
@@ -358,6 +422,6 @@ describe("accept — transaction + provisioning contract", () => {
     );
     const res = await accept();
     expect(res.status).toBe(409);
-    expect(mockInviteTeamMember).not.toHaveBeenCalled();
+    expect(mockNotifyAdded).not.toHaveBeenCalled();
   });
 });

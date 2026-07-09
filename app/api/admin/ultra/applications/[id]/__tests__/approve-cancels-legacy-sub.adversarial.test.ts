@@ -5,15 +5,16 @@
  * Unlike route.test.ts (which mocks the cancel helper), these tests run the
  * REAL lib/ultra/cancel-legacy-subscription against a mocked Stripe client,
  * so they pin the actual route→helper→Stripe wiring:
- *   - approve with an active legacy sub cancels EXACTLY that sub id
- *     (prorate:false), never a different one, and only AFTER the DB tx;
+ *   - approve with an active legacy sub RETRIEVES + verifies (customer + legacy
+ *     price) then cancels EXACTLY that sub id (prorate:false), only AFTER the
+ *     DB claim + plan flip, using POST-CLAIM billing pointers;
  *   - approve with no sub and no customer makes ZERO Stripe calls;
  *   - a Stripe outage still approves (200 APPROVED, plan flipped first),
- *     fires the alert EXACTLY once, and sends the decision email;
- *   - a second approve (already-APPROVED app, billing pointers cleared) does
- *     NOT re-cancel anything — and never touches the VA-warmup add-on sub;
- *   - the sentinel fallback cancels only PLAN subs and the guarded cleanup
- *     WHERE pins the canceled id (no blanket clear).
+ *     fires the entity-scoped alert EXACTLY once, and sends the decision email;
+ *   - a SECOND approve of an already-decided app is refused by the PENDING
+ *     compare-and-set claim (409) and makes ZERO Stripe calls / no re-cancel;
+ *   - the sentinel fallback cancels only the legacy PLAN sub (Ultra sub +
+ *     warmup add-on survive) and the guarded cleanup WHERE pins the canceled id.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -26,17 +27,17 @@ vi.mock("@/lib/admin-auth", () => ({
 const findUniqueMock = vi.hoisted(() => vi.fn());
 const userUpdateManyMock = vi.hoisted(() => vi.fn());
 const txMock = vi.hoisted(() => ({
-  ultraApplication: { update: vi.fn() },
+  ultraApplication: { updateMany: vi.fn() },
   user: { update: vi.fn() },
 }));
 const transactionMock = vi.hoisted(() =>
-  vi.fn(async (fn: (tx: typeof txMock) => Promise<void>) => fn(txMock)),
+  vi.fn(async (fn: (tx: typeof txMock) => Promise<unknown>) => fn(txMock)),
 );
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     ultraApplication: { findUnique: (...a: unknown[]) => findUniqueMock(...a) },
     user: { updateMany: (...a: unknown[]) => userUpdateManyMock(...a) },
-    $transaction: (fn: (tx: typeof txMock) => Promise<void>) =>
+    $transaction: (fn: (tx: typeof txMock) => Promise<unknown>) =>
       transactionMock(fn),
   },
 }));
@@ -59,16 +60,20 @@ vi.mock("@/lib/notify-admins", () => ({
 // REAL cancel helper + mocked Stripe client underneath it.
 const stripeCancelMock = vi.hoisted(() => vi.fn());
 const stripeListMock = vi.hoisted(() => vi.fn());
+const stripeRetrieveMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/stripe", () => ({
   getStripe: () => ({
     subscriptions: {
       cancel: (...a: unknown[]) => stripeCancelMock(...a),
       list: (...a: unknown[]) => stripeListMock(...a),
+      retrieve: (...a: unknown[]) => stripeRetrieveMock(...a),
     },
   }),
-  // Env-driven warmup price ids are unset in tests — deterministic mirror.
-  isWarmupPriceId: (priceId: string | null | undefined) =>
-    priceId === "price_warmup",
+  // Deterministic mirror — env-driven real ids are unset in tests. Legacy
+  // PRO/MAX plan prices start "price_pro"/"price_max"; Ultra + warmup are not.
+  isLegacyPlanPriceId: (priceId: string | null | undefined) =>
+    typeof priceId === "string" &&
+    (priceId.startsWith("price_pro") || priceId.startsWith("price_max")),
 }));
 
 // lib/plan transitively imports next-auth/prisma — mirror the two trivial
@@ -117,18 +122,32 @@ beforeEach(() => {
   requireAdminMock.mockResolvedValue({ userId: "admin-9", error: null });
   findUniqueMock.mockResolvedValue(baseApp);
   transactionMock.mockImplementation(async (fn) => fn(txMock));
+  // Claim wins; the plan flip returns POST-CLAIM billing pointers.
+  txMock.ultraApplication.updateMany.mockResolvedValue({ count: 1 });
+  txMock.user.update.mockResolvedValue({
+    stripeCustomerId: "cus_legacy",
+    stripeSubscriptionId: "sub_legacy_123",
+  });
+  // Direct-path retrieve returns a sub owned by the creator on a legacy price.
+  stripeRetrieveMock.mockResolvedValue({
+    id: "sub_legacy_123",
+    customer: "cus_legacy",
+    items: { data: [{ price: { id: "price_pro" } }] },
+  });
   stripeCancelMock.mockResolvedValue({});
   stripeListMock.mockResolvedValue({ data: [] });
   userUpdateManyMock.mockResolvedValue({ count: 1 });
 });
 
 describe("approve WITH an active legacy sub (real helper, mocked Stripe)", () => {
-  it("cancels EXACTLY the legacy sub id with prorate:false, after the ULTRA flip committed", async () => {
+  it("retrieves + verifies then cancels EXACTLY the legacy sub id, after the ULTRA flip committed", async () => {
     const res = await PATCH(makeReq({ action: "approve" }), ctx);
 
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true, status: "APPROVED" });
 
+    // The stored id is verified via retrieve BEFORE any cancel.
+    expect(stripeRetrieveMock).toHaveBeenCalledWith("sub_legacy_123");
     // Exactly ONE Stripe cancel, targeting the legacy sub — never anything else.
     expect(stripeCancelMock).toHaveBeenCalledTimes(1);
     expect(stripeCancelMock).toHaveBeenCalledWith("sub_legacy_123", {
@@ -142,6 +161,7 @@ describe("approve WITH an active legacy sub (real helper, mocked Stripe)", () =>
     expect(txMock.user.update).toHaveBeenCalledWith({
       where: { id: "u-creator" },
       data: { plan: "ULTRA", trialDecisionMade: true },
+      select: { stripeCustomerId: true, stripeSubscriptionId: true },
     });
     expect(txMock.user.update.mock.invocationCallOrder[0]).toBeLessThan(
       stripeCancelMock.mock.invocationCallOrder[0],
@@ -167,6 +187,31 @@ describe("approve WITH an active legacy sub (real helper, mocked Stripe)", () =>
     expect(notifyAdminsMock).not.toHaveBeenCalled();
     expect(sendEmailMock).toHaveBeenCalledTimes(1);
   });
+
+  it("REFUSES + alerts (no cancel) when the retrieved sub belongs to a different customer", async () => {
+    stripeRetrieveMock.mockResolvedValueOnce({
+      id: "sub_legacy_123",
+      customer: "cus_someone_else",
+      items: { data: [{ price: { id: "price_pro" } }] },
+    });
+
+    const res = await PATCH(makeReq({ action: "approve" }), ctx);
+
+    // Approval still stands, but the mismatched sub is NOT canceled.
+    expect(res.status).toBe(200);
+    expect(stripeCancelMock).not.toHaveBeenCalled();
+    expect(userUpdateManyMock).not.toHaveBeenCalled();
+    // ok:false → alert fires once with the distinct refusal reason.
+    expect(recordAlertMock).toHaveBeenCalledTimes(1);
+    expect(recordAlertMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: ALERT_CODES.ULTRA_LEGACY_SUB_CANCEL_FAILED,
+        context: expect.objectContaining({
+          error: expect.stringMatching(/does not belong/i),
+        }),
+      }),
+    );
+  });
 });
 
 describe("approve WITHOUT any subscription", () => {
@@ -180,15 +225,17 @@ describe("approve WITHOUT any subscription", () => {
         stripeSubscriptionId: null,
       },
     });
+    txMock.user.update.mockResolvedValueOnce({
+      stripeCustomerId: null,
+      stripeSubscriptionId: null,
+    });
 
     const res = await PATCH(makeReq({ action: "approve" }), ctx);
 
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true, status: "APPROVED" });
-    expect(txMock.user.update).toHaveBeenCalledWith({
-      where: { id: "u-creator" },
-      data: { plan: "ULTRA", trialDecisionMade: true },
-    });
+    expect(txMock.user.update).toHaveBeenCalled();
+    expect(stripeRetrieveMock).not.toHaveBeenCalled();
     expect(stripeCancelMock).not.toHaveBeenCalled();
     expect(stripeListMock).not.toHaveBeenCalled();
     expect(userUpdateManyMock).not.toHaveBeenCalled();
@@ -198,7 +245,7 @@ describe("approve WITHOUT any subscription", () => {
 });
 
 describe("Stripe API failure during approve", () => {
-  it("plan still flips (tx committed first), 200 APPROVED, alert fired EXACTLY once, email still sent", async () => {
+  it("plan still flips (tx committed first), 200 APPROVED, entity-scoped alert fired EXACTLY once, email still sent", async () => {
     stripeCancelMock.mockRejectedValueOnce(
       new Error("Stripe API is unreachable"),
     );
@@ -210,10 +257,6 @@ describe("Stripe API failure during approve", () => {
     expect(await res.json()).toEqual({ ok: true, status: "APPROVED" });
 
     // The ULTRA flip committed BEFORE the failing Stripe call.
-    expect(txMock.user.update).toHaveBeenCalledWith({
-      where: { id: "u-creator" },
-      data: { plan: "ULTRA", trialDecisionMade: true },
-    });
     expect(txMock.user.update.mock.invocationCallOrder[0]).toBeLessThan(
       stripeCancelMock.mock.invocationCallOrder[0],
     );
@@ -221,13 +264,15 @@ describe("Stripe API failure during approve", () => {
     // No billing cleanup — the sub is still live in Stripe.
     expect(userUpdateManyMock).not.toHaveBeenCalled();
 
-    // Alert EXACTLY once, with the real error message and full context.
+    // Alert EXACTLY once, entity-scoped to the creator, with the real error.
     expect(recordAlertMock).toHaveBeenCalledTimes(1);
     expect(recordAlertMock).toHaveBeenCalledWith(
       expect.objectContaining({
         severity: "ERROR",
         source: ALERT_SOURCES.API_ADMIN_ULTRA_APPROVE,
         code: ALERT_CODES.ULTRA_LEGACY_SUB_CANCEL_FAILED,
+        entityType: "user",
+        entityId: "u-creator",
         context: expect.objectContaining({
           userId: "u-creator",
           subscriptionId: "sub_legacy_123",
@@ -247,6 +292,10 @@ describe("Stripe API failure during approve", () => {
       ...baseApp,
       user: { ...baseApp.user, stripeSubscriptionId: null },
     });
+    txMock.user.update.mockResolvedValueOnce({
+      stripeCustomerId: "cus_legacy",
+      stripeSubscriptionId: null,
+    });
     stripeListMock.mockRejectedValueOnce(new Error("list blew up"));
 
     const res = await PATCH(makeReq({ action: "approve" }), ctx);
@@ -265,59 +314,46 @@ describe("Stripe API failure during approve", () => {
   });
 });
 
-describe("approve idempotency — second approve does NOT re-cancel", () => {
-  it("re-approving an already-APPROVED app (billing pointers cleared) cancels nothing and spares the warmup add-on", async () => {
-    // State after the first approve: plan ULTRA, sub pointer nulled by the
-    // guarded cleanup; the customer's only remaining active Stripe sub is the
-    // VA-warmup ADD-ON.
-    findUniqueMock.mockResolvedValueOnce({
-      ...baseApp,
-      status: "APPROVED",
-      user: {
-        ...baseApp.user,
-        plan: "ULTRA",
-        stripeSubscriptionId: null,
-      },
-    });
-    stripeListMock.mockResolvedValueOnce({
-      data: [
-        {
-          id: "sub_warmup_addon",
-          items: { data: [{ price: { id: "price_warmup" } }] },
-        },
-      ],
-    });
+describe("approve idempotency — a second approve is refused by the claim", () => {
+  it("re-approving an already-decided app (claim count 0) → 409 and ZERO Stripe calls", async () => {
+    // findUnique still returns the (now non-PENDING) application, but the
+    // PENDING-guarded claim matches 0 rows.
+    findUniqueMock.mockResolvedValueOnce({ ...baseApp, status: "APPROVED" });
+    txMock.ultraApplication.updateMany.mockResolvedValueOnce({ count: 0 });
 
     const res = await PATCH(makeReq({ action: "approve" }), ctx);
 
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, status: "APPROVED" });
-
-    // Null sub pointer → fallback list runs, scoped to this customer only.
-    expect(stripeListMock).toHaveBeenCalledTimes(1);
-    expect(stripeListMock).toHaveBeenCalledWith({
-      customer: "cus_legacy",
-      status: "active",
-      limit: 10,
-    });
-    // NOTHING gets re-canceled — and the warmup add-on survives.
+    expect(res.status).toBe(409);
+    // NOTHING re-runs: no plan flip, no retrieve/list/cancel, no cleanup/alert.
+    expect(txMock.user.update).not.toHaveBeenCalled();
+    expect(stripeRetrieveMock).not.toHaveBeenCalled();
+    expect(stripeListMock).not.toHaveBeenCalled();
     expect(stripeCancelMock).not.toHaveBeenCalled();
     expect(userUpdateManyMock).not.toHaveBeenCalled();
     expect(recordAlertMock).not.toHaveBeenCalled();
+    expect(sendEmailMock).not.toHaveBeenCalled();
   });
 });
 
 describe("sentinel fallback path (operator-granted user with a stray paid sub)", () => {
-  it("cancels only the PLAN sub from the customer list; cleanup WHERE pins the canceled id, not a blanket clear", async () => {
+  it("cancels only the legacy PLAN sub from the customer list; Ultra sub + warmup survive; cleanup WHERE pins the canceled id", async () => {
     findUniqueMock.mockResolvedValueOnce({
       ...baseApp,
       user: { ...baseApp.user, stripeSubscriptionId: "admin-override" },
+    });
+    txMock.user.update.mockResolvedValueOnce({
+      stripeCustomerId: "cus_legacy",
+      stripeSubscriptionId: "admin-override",
     });
     stripeListMock.mockResolvedValueOnce({
       data: [
         {
           id: "sub_stray_plan",
           items: { data: [{ price: { id: "price_pro_monthly" } }] },
+        },
+        {
+          id: "sub_ultra_new",
+          items: { data: [{ price: { id: "price_ultra" } }] },
         },
         {
           id: "sub_warmup_addon",
@@ -332,8 +368,13 @@ describe("sentinel fallback path (operator-granted user with a stray paid sub)",
     const res = await PATCH(makeReq({ action: "approve" }), ctx);
 
     expect(res.status).toBe(200);
+    // Sentinel is not a real sub_ id → no direct retrieve, fallback list only.
+    expect(stripeRetrieveMock).not.toHaveBeenCalled();
     expect(stripeCancelMock).toHaveBeenCalledTimes(1);
     expect(stripeCancelMock).toHaveBeenCalledWith("sub_stray_plan", {
+      prorate: false,
+    });
+    expect(stripeCancelMock).not.toHaveBeenCalledWith("sub_ultra_new", {
       prorate: false,
     });
     expect(userUpdateManyMock).toHaveBeenCalledTimes(1);

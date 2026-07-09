@@ -6,18 +6,30 @@ const mockRequireSession = vi.hoisted(() => vi.fn());
 const mockTx = vi.hoisted(() => ({
   vaInvite: { findUnique: vi.fn(), updateMany: vi.fn() },
   vaAssignment: { findUnique: vi.fn(), count: vi.fn(), create: vi.fn() },
-}));
-const mockPrisma = vi.hoisted(() => ({
-  $transaction: vi.fn(async (fn: (tx: typeof mockTx) => Promise<void>) => fn(mockTx)),
   user: { findUnique: vi.fn() },
 }));
-const mockInviteTeamMember = vi.hoisted(() =>
-  vi.fn(async (_input: unknown) => ({ status: "added" })),
+const mockPrisma = vi.hoisted(() => ({
+  $transaction: vi.fn(async (fn: (tx: typeof mockTx) => Promise<unknown>) => fn(mockTx)),
+}));
+// Split helper: the /va seat is now attached INSIDE the tx; the added-email is
+// the only post-commit best-effort side effect.
+type AttachResult = { status: "added" | "already-member"; memberId: string };
+const mockAttach = vi.hoisted(() =>
+  vi.fn(
+    async (_tx: unknown, _params: unknown): Promise<AttachResult> => ({
+      status: "added",
+      memberId: "m1",
+    }),
+  ),
 );
+const mockNotifyAdded = vi.hoisted(() => vi.fn(async (_input: unknown) => true));
 
 vi.mock("@/lib/session", () => ({ requireSession: () => mockRequireSession() }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
-vi.mock("@/lib/team/provision", () => ({ inviteTeamMember: mockInviteTeamMember }));
+vi.mock("@/lib/team/provision", () => ({
+  attachTeamMemberTx: (...a: unknown[]) => mockAttach(...(a as [unknown, unknown])),
+  notifyTeamMemberAdded: (input: unknown) => mockNotifyAdded(input),
+}));
 vi.mock("@prisma/client", () => ({ Prisma: { TransactionIsolationLevel: { Serializable: "Serializable" } } }));
 
 import { POST } from "../route";
@@ -60,7 +72,9 @@ beforeEach(() => {
   mockTx.vaAssignment.findUnique.mockResolvedValue(null);
   mockTx.vaAssignment.count.mockResolvedValue(0);
   mockTx.vaInvite.updateMany.mockResolvedValue({ count: 1 });
-  mockPrisma.user.findUnique.mockResolvedValue({ brandName: "Acme", name: "Acme", orgType: "BRAND" });
+  mockTx.user.findUnique.mockResolvedValue({ brandName: "Acme", name: "Acme", orgType: "BRAND" });
+  mockAttach.mockResolvedValue({ status: "added", memberId: "m1" });
+  mockNotifyAdded.mockResolvedValue(true);
 });
 
 describe("POST /api/ultra/va-invites/[token]/accept", () => {
@@ -73,8 +87,6 @@ describe("POST /api/ultra/va-invites/[token]/accept", () => {
   });
 
   it("accepts an OUTSTANDING pre-migration emailed link (backfilled hash)", async () => {
-    // Row simulates the migration backfill of a legacy raw-token invite; the
-    // raw token from the old email must still resolve and complete.
     const res = await accept(RAW_TOKEN);
     expect(res.status).toBe(200);
     expect(mockTx.vaAssignment.create).toHaveBeenCalledWith({
@@ -100,14 +112,45 @@ describe("POST /api/ultra/va-invites/[token]/accept", () => {
     expect(mockTx.vaInvite.updateMany).not.toHaveBeenCalled();
   });
 
-  it("creates assignment and provisions brand VA seat", async () => {
+  it("creates assignment AND provisions the /va seat IN THE SAME TX, then emails", async () => {
     const res = await accept();
     expect(res.status).toBe(200);
     expect(mockTx.vaAssignment.create).toHaveBeenCalledWith({
       data: { vaUserId: "va-1", creatorUserId: "creator-1" },
     });
+    // Seat attach runs inside the tx — asserted by being handed the tx client.
+    expect(mockAttach).toHaveBeenCalledTimes(1);
+    expect(mockAttach).toHaveBeenCalledWith(mockTx, {
+      orgId: "brand-1",
+      userId: "va-1",
+      role: "VA",
+    });
     expect(mockTx.vaInvite.updateMany).toHaveBeenCalledTimes(1);
-    expect(mockInviteTeamMember).toHaveBeenCalledTimes(1);
+    // Post-commit best-effort notification (a new seat was created).
+    expect(mockNotifyAdded).toHaveBeenCalledTimes(1);
+    expect(mockNotifyAdded).toHaveBeenCalledWith({
+      to: "va@test.com",
+      orgId: "brand-1",
+      orgName: "Acme",
+      orgKind: "BRAND",
+    });
+  });
+
+  it("does NOT re-email on an idempotent re-accept where the seat already exists", async () => {
+    // Same VA already holds the creator; the seat is already present.
+    mockTx.vaAssignment.findUnique.mockResolvedValueOnce({ vaUserId: "va-1" });
+    mockAttach.mockResolvedValueOnce({ status: "already-member", memberId: "m1" });
+    const res = await accept();
+    expect(res.status).toBe(200);
+    expect(mockTx.vaAssignment.create).not.toHaveBeenCalled();
+    expect(mockTx.vaInvite.updateMany).not.toHaveBeenCalled();
+    // Self-heal still ensures the seat, but no duplicate email.
+    expect(mockAttach).toHaveBeenCalledWith(mockTx, {
+      orgId: "brand-1",
+      userId: "va-1",
+      role: "VA",
+    });
+    expect(mockNotifyAdded).not.toHaveBeenCalled();
   });
 
   it("409s BEFORE consuming when the creator has no brand org (invite stays retryable)", async () => {
@@ -119,11 +162,32 @@ describe("POST /api/ultra/va-invites/[token]/accept", () => {
     expect(res.status).toBe(409);
     const body = await res.json();
     expect(body.error).toContain("no brand organization");
-    // NOTHING was consumed or created — the same link works after an admin
-    // assigns the org (this is the permanent-lockout fix).
+    // NOTHING was consumed, created, or provisioned.
     expect(mockTx.vaAssignment.create).not.toHaveBeenCalled();
     expect(mockTx.vaInvite.updateMany).not.toHaveBeenCalled();
-    expect(mockInviteTeamMember).not.toHaveBeenCalled();
+    expect(mockAttach).not.toHaveBeenCalled();
+  });
+
+  it("409s + consumes nothing when the assigned org VANISHED in-tx", async () => {
+    mockTx.user.findUnique.mockResolvedValueOnce(null);
+    const res = await accept();
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toMatch(/no longer available/i);
+    expect(mockTx.vaAssignment.create).not.toHaveBeenCalled();
+    expect(mockTx.vaInvite.updateMany).not.toHaveBeenCalled();
+    expect(mockAttach).not.toHaveBeenCalled();
+  });
+
+  it("team-seat insert failure → 409 and the invite is NOT consumed (rolls back)", async () => {
+    mockAttach.mockRejectedValueOnce(new Error("insert blew up"));
+    const res = await accept();
+    // Non-AcceptError inside the tx maps to a retryable 409.
+    expect(res.status).toBe(409);
+    // The invite claim runs AFTER the attach, so it never fired — the invite
+    // stays unconsumed and the whole tx rolls back (VaAssignment discarded).
+    expect(mockTx.vaInvite.updateMany).not.toHaveBeenCalled();
+    expect(mockNotifyAdded).not.toHaveBeenCalled();
   });
 
   it("410s an expired invite without consuming it", async () => {
@@ -173,5 +237,6 @@ describe("POST /api/ultra/va-invites/[token]/accept", () => {
     expect(res.status).toBe(409);
     expect(mockTx.vaAssignment.create).not.toHaveBeenCalled();
     expect(mockTx.vaInvite.updateMany).not.toHaveBeenCalled();
+    expect(mockAttach).not.toHaveBeenCalled();
   });
 });

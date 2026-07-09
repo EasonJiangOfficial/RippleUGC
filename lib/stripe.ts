@@ -107,6 +107,28 @@ export function isWarmupPriceId(priceId: string | null | undefined): boolean {
   );
 }
 
+/**
+ * Explicit allowlist: is this Stripe price id a self-serve PRO or MAX PLAN
+ * price — current OR retired (see LEGACY_PRO_IDS / LEGACY_MAX_IDS)? This is the
+ * "legacy tier" an Ultra approvee is leaving behind. It resolves through
+ * `planForPriceId`, so it returns:
+ *   - true  for any live/legacy PRO or MAX price id;
+ *   - false for the ULTRA price ids, the VA-warmup ADD-ON price ids, any
+ *            unmapped id, and an empty/unset env id.
+ *
+ * Used by the Ultra-approve legacy-sub cancel to build an EXPLICIT price
+ * allowlist instead of defining "legacy" as "anything that isn't warmup" — so
+ * it can never cancel the new Ultra subscription, the warmup add-on, or an
+ * unrelated subscription that happens to sit on the customer.
+ */
+export function isLegacyPlanPriceId(
+  priceId: string | null | undefined,
+): boolean {
+  if (!priceId) return false;
+  const plan = planForPriceId(priceId);
+  return plan === "PRO" || plan === "MAX";
+}
+
 export function planForPriceId(priceId: string): "PRO" | "MAX" | "ULTRA" | null {
   // Empty env → empty id; never match a real Stripe price against "".
   if (!priceId) return null;

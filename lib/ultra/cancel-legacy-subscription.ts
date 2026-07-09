@@ -15,14 +15,22 @@
  *
  * Why not reuse `cancelStripeSubscription` (lib/plan.ts, the delete-user
  * path): it swallows errors (no failure signal for the caller's alert) and
- * its customer-level fallback blanket-cancels EVERY active subscription —
- * including the org's VA-warmup ADD-ON (a separate Stripe subscription, see
- * lib/stripe.ts WARMUP_ADDON). Killing the warmup add-on is fine on user
- * delete but wrong on Ultra approve, so the fallback here excludes warmup
- * prices via `isWarmupPriceId`.
+ * its customer-level fallback blanket-cancels EVERY active subscription.
+ *
+ * Ownership + allowlist guard (do NOT define "legacy" as "not warmup"):
+ *   - Direct path: the stored `sub_` id is RETRIEVED from Stripe first and
+ *     canceled ONLY when it belongs to THIS creator's customer AND its price
+ *     is a known legacy PRO/MAX plan price (`isLegacyPlanPriceId`). Any
+ *     mismatch (wrong customer, the new Ultra sub, the warmup add-on, an
+ *     unmapped price) → NO cancel, `ok:false` with a distinct reason so the
+ *     caller alerts. A stored id must never be trusted blindly.
+ *   - Fallback path: the same allowlist filters the customer's active subs —
+ *     only known legacy PRO/MAX plan subscriptions are canceled. The new
+ *     Ultra subscription and the org's VA-warmup ADD-ON (a separate Stripe
+ *     subscription, see lib/stripe.ts WARMUP_ADDON) both survive.
  */
 import { isRealStripeSubscriptionId } from "@/lib/plan";
-import { getStripe, isWarmupPriceId } from "@/lib/stripe";
+import { getStripe, isLegacyPlanPriceId } from "@/lib/stripe";
 
 export interface CancelLegacySubscriptionInput {
   userId: string;
@@ -34,6 +42,21 @@ export type CancelLegacySubscriptionResult =
   | { ok: true; canceled: string[] }
   | { ok: false; error: string };
 
+/**
+ * Extract the customer id from a retrieved subscription. `customer` is a bare
+ * id string when unexpanded, or an expanded (possibly deleted) customer object
+ * with an `id`. Returns null for anything else so an ownership check can never
+ * pass on a missing/foreign customer.
+ */
+function stripeCustomerFromSub(sub: {
+  customer?: string | { id?: string } | null;
+}): string | null {
+  const { customer } = sub;
+  if (typeof customer === "string") return customer;
+  if (customer && typeof customer === "object") return customer.id ?? null;
+  return null;
+}
+
 export async function cancelLegacyStripeSubscription(
   input: CancelLegacySubscriptionInput,
 ): Promise<CancelLegacySubscriptionResult> {
@@ -43,6 +66,32 @@ export async function cancelLegacyStripeSubscription(
     const stripe = getStripe();
 
     if (isRealStripeSubscriptionId(stripeSubscriptionId)) {
+      // NEVER trust the stored id blindly. Retrieve it and cancel ONLY when it
+      // still belongs to THIS creator's customer AND sits on a known legacy
+      // PRO/MAX price. This refuses to touch the new Ultra sub, the warmup
+      // add-on, a re-pointed/foreign subscription, or an unmapped price.
+      const subscription =
+        await stripe.subscriptions.retrieve(stripeSubscriptionId);
+      const subCustomerId = stripeCustomerFromSub(subscription);
+      const subPriceId = subscription.items?.data?.[0]?.price?.id ?? null;
+
+      if (!stripeCustomerId || subCustomerId !== stripeCustomerId) {
+        return {
+          ok: false,
+          error: `stored subscription ${stripeSubscriptionId} does not belong to the creator's Stripe customer (sub customer=${
+            subCustomerId ?? "<none>"
+          }, expected=${stripeCustomerId ?? "<none>"}) — refusing to cancel`,
+        };
+      }
+      if (!isLegacyPlanPriceId(subPriceId)) {
+        return {
+          ok: false,
+          error: `stored subscription ${stripeSubscriptionId} is not on a known legacy PRO/MAX price (price=${
+            subPriceId ?? "<none>"
+          }) — refusing to cancel`,
+        };
+      }
+
       // `subscriptions.del` does not exist in stripe v20 — `cancel` with
       // prorate:false is the proven in-repo call (lib/plan.ts:545).
       await stripe.subscriptions.cancel(stripeSubscriptionId, {
@@ -54,8 +103,9 @@ export async function cancelLegacyStripeSubscription(
     // Stored id is null or the ADMIN_OVERRIDE sentinel ("admin-override",
     // lib/plan.ts) — not a real `sub_` id. The customer record may still hold
     // an active legacy plan subscription (e.g. an operator-granted user who
-    // previously paid), so fall back to listing active subs and cancel every
-    // PLAN subscription — never the VA-warmup add-on.
+    // previously paid), so fall back to listing active subs and cancel ONLY
+    // the ones on a known legacy PRO/MAX price — never the new Ultra sub and
+    // never the VA-warmup add-on.
     if (!stripeCustomerId) return { ok: true, canceled: [] };
 
     const subs = await stripe.subscriptions.list({
@@ -63,15 +113,15 @@ export async function cancelLegacyStripeSubscription(
       status: "active",
       limit: 10,
     });
-    const planSubs = subs.data.filter(
-      (sub) => !isWarmupPriceId(sub.items.data[0]?.price.id ?? null),
+    const legacyPlanSubs = subs.data.filter((sub) =>
+      isLegacyPlanPriceId(sub.items?.data?.[0]?.price?.id ?? null),
     );
     await Promise.all(
-      planSubs.map((sub) =>
+      legacyPlanSubs.map((sub) =>
         stripe.subscriptions.cancel(sub.id, { prorate: false }),
       ),
     );
-    return { ok: true, canceled: planSubs.map((sub) => sub.id) };
+    return { ok: true, canceled: legacyPlanSubs.map((sub) => sub.id) };
   } catch (err) {
     console.error(
       `[cancelLegacyStripeSubscription] Failed for user ${userId}:`,

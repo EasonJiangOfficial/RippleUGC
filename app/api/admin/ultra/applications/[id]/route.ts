@@ -82,9 +82,17 @@ export async function PATCH(
   const status = ACTION_TO_STATUS[parsed.data.action];
   const reviewedAt = new Date();
 
-  await prisma.$transaction(async (tx) => {
-    await tx.ultraApplication.update({
-      where: { id },
+  // Atomic FIRST-DECISION claim (idempotency guard). The transition is a
+  // compare-and-set on the PENDING pre-decision status via updateMany: exactly
+  // one caller flips PENDING → decided (count 1); a double-click / concurrent
+  // approve finds count 0 and is a no-op. This is what stops the Stripe cancel
+  // from running twice and the decision email from being re-sent. The winning
+  // claim also returns the user's POST-CLAIM billing pointers (read inside the
+  // same tx off the plan flip) so the cancel below acts on fresh state, not the
+  // pre-transaction snapshot.
+  const claim = await prisma.$transaction(async (tx) => {
+    const { count } = await tx.ultraApplication.updateMany({
+      where: { id, status: "PENDING" },
       data: {
         status,
         notes: parsed.data.notes ?? application.notes,
@@ -92,23 +100,42 @@ export async function PATCH(
         reviewedByAdminId: adminId!,
       },
     });
+    if (count === 0) return { claimed: false as const };
 
     if (parsed.data.action === "approve") {
-      await tx.user.update({
+      const updated = await tx.user.update({
         where: { id: application.userId },
         data: { plan: "ULTRA", trialDecisionMade: true },
+        select: { stripeCustomerId: true, stripeSubscriptionId: true },
       });
+      return { claimed: true as const, billing: updated };
     }
+    return { claimed: true as const, billing: null };
   });
+
+  if (!claim.claimed) {
+    // A prior (or concurrent winning) call already decided this application.
+    // Idempotent no-op — never re-run the Stripe cancel, re-send the decision
+    // email, or re-fire the alerts.
+    return NextResponse.json(
+      { error: "Application already decided" },
+      { status: 409 },
+    );
+  }
 
   // Legacy-sub cancel runs AFTER the transaction commits and OUTSIDE any
   // transaction (hard rail): the plan is already ULTRA at this point and a
   // Stripe failure must never block the approval.
   if (parsed.data.action === "approve") {
+    // Post-claim billing pointers (read inside the winning tx). Only the claim
+    // winner reaches here, so the cancel runs exactly once on fresh data.
+    const stripeCustomerId = claim.billing?.stripeCustomerId ?? null;
+    const stripeSubscriptionId = claim.billing?.stripeSubscriptionId ?? null;
+
     const cancelResult = await cancelLegacyStripeSubscription({
       userId: application.userId,
-      stripeCustomerId: application.user.stripeCustomerId,
-      stripeSubscriptionId: application.user.stripeSubscriptionId,
+      stripeCustomerId,
+      stripeSubscriptionId,
     });
 
     if (cancelResult.ok) {
@@ -130,15 +157,23 @@ export async function PATCH(
     } else {
       // Approval stands (plan already ULTRA) — billing cleanup is manual.
       // recordAlert + notifyAdminsInApp both never throw by contract.
+      //
+      // entityType/entityId scope the alert's dedup fingerprint to THIS creator
+      // (see lib/alerts/record.ts computeFingerprint): without them, every
+      // user's cancel failure shares the source:code fingerprint and later
+      // failures overwrite earlier ones — masking that N different creators are
+      // stuck double-billing.
       await recordAlert({
         severity: "ERROR",
         source: ALERT_SOURCES.API_ADMIN_ULTRA_APPROVE,
         code: ALERT_CODES.ULTRA_LEGACY_SUB_CANCEL_FAILED,
         message: `Ultra approve for user ${application.userId}: legacy Stripe subscription cancel failed — cancel it manually in the Stripe dashboard to stop double-billing`,
+        entityType: "user",
+        entityId: application.userId,
         context: {
           userId: application.userId,
-          subscriptionId: application.user.stripeSubscriptionId,
-          customerId: application.user.stripeCustomerId,
+          subscriptionId: stripeSubscriptionId,
+          customerId: stripeCustomerId,
           error: cancelResult.error,
         },
       });
