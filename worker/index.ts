@@ -77,7 +77,8 @@ import {
   type SlotFillStore,
 } from "@/lib/drive/slot-fill";
 import { isDriveFileDedupeViolation } from "@/lib/drive/ready-import";
-import { importUltraReadyFile } from "@/lib/drive/ready-attach";
+import { importUltraReadyFile, type UltraReadyImportResult } from "@/lib/drive/ready-attach";
+import { recoverFromReadyImportThrow } from "@/lib/ultra/ready-import-recovery";
 import { shouldSkipPollForNoPublishableTargets } from "@/lib/drive/publishability-gate";
 import { isVideoFile } from "@/lib/drive/video-file";
 import {
@@ -4011,16 +4012,46 @@ async function processDriveWatchFolder(
           youtubeTitle,
           label,
         );
-        const readyResult = await importUltraReadyFile({
-          videoId: video.id,
-          fileName: file.name,
-          folderId: folder.id,
-          creatorUserId: folder.userId,
-          campaignId: folder.campaignId,
-          campaignDefaultHashtags: folder.campaign.defaultHashtags,
-          targetSeeds: ultraSeeds,
-          now,
-        });
+        let readyResult: UltraReadyImportResult;
+        try {
+          readyResult = await importUltraReadyFile({
+            videoId: video.id,
+            fileName: file.name,
+            folderId: folder.id,
+            creatorUserId: folder.userId,
+            campaignId: folder.campaignId,
+            campaignDefaultHashtags: folder.campaign.defaultHashtags,
+            targetSeeds: ultraSeeds,
+            now,
+          });
+        } catch (err) {
+          // importUltraReadyFile records + returns every fail-closed hold, so a
+          // THROW is a genuine runtime error. The one we can auto-recover is a
+          // Postgres DEADLOCK: the attach locks ScheduledPost→EditTask while the
+          // editor pool-submit locks EditTask→ScheduledPost, so a concurrent run
+          // on the SAME (post, task) can deadlock and Postgres aborts this side
+          // (P2034 / 40P01). If we merely logged, the Video + (userId,driveFileId)
+          // dedupe marker created above would survive → every future poll skips
+          // the file → the delivery strands silently with no hold/alert.
+          // recoverFromReadyImportThrow handles ONLY the transient conflict: it
+          // records a WARN alert and deletes the Video (freeing the marker) so the
+          // next poll re-imports and re-attaches cleanly. Any other error rethrows
+          // to the per-file catch (Video + marker kept; file stays held).
+          const recovery = await recoverFromReadyImportThrow({
+            error: err,
+            videoId: video.id,
+            storagePath,
+            fileName: file.name,
+            folderId: folder.id,
+            campaignId: folder.campaignId,
+            creatorUserId: folder.userId,
+          });
+          if (recovery.kind === "rethrow") throw err;
+          console.warn(
+            `${label} DEADLOCK while attaching "${file.name}" — recorded a hold and cleaned up video ${video.id}; the next poll will re-import and re-attach`,
+          );
+          continue;
+        }
         if (readyResult.outcome === "attached") {
           console.log(
             `${label} Attached "${file.name}" to script row ${readyResult.postId} → VA approval queue (PENDING_APPROVAL)`,

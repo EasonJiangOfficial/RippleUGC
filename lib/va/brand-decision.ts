@@ -178,6 +178,18 @@ export async function requestBrandRevision(
       ...plan.patch,
       footageApprovedAt: null,
       vaDecidedAt: new Date(),
+      // Inc 8 (codex-711 finding #2): a revision RESETS the "sent to brand"
+      // accountability stamp. Without this, `vaSentToBrandAt` from the PREVIOUS
+      // cut survives the revision, and when the editor's re-exported READY cut
+      // re-attaches (creativePhase FEEDBACK / editorState DONE) the row re-enters
+      // the VA approval queue still rendering a stale "Sent ✓ waiting Nh" chip
+      // (VaBrandApprovalCard) — the VA would think the NEW cut was already sent.
+      // Clearing it here (the brand-decision write is the owner; the READY
+      // re-attach in lib/drive is intentionally untouched) makes the revised cut
+      // re-enter clean; a fresh SENT stamps a new time. vaDecidedAt is NOT reset
+      // — it is set above to record THIS decision and is never rendered in the
+      // queue card, so it can't mislead.
+      vaSentToBrandAt: null,
       ...clearVideoOnRevision,
     },
   });
