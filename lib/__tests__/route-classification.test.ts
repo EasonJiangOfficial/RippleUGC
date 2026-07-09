@@ -45,6 +45,8 @@ describe("classifyRoute — public + shell-less rules", () => {
       ["/marketplace", "public creator directory"],
       ["/creators/jane-doe", "public creator profile"],
       ["/retry-result", "one-click email retry outcome page"],
+      ["/fable", "Fable design showcase landing"],
+      ["/fable/guide", "Fable showcase making-of page"],
     ];
     for (const [pathname, label] of cases) {
       it(`treats ${label} (${pathname}) as public`, () => {
