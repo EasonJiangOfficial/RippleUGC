@@ -118,6 +118,9 @@ vi.mock("@/lib/prisma", () => {
         store.postLogs.push({ level: data.level, message: data.message });
         return {};
       },
+      // The exhaustion give-up handler probes for an existing WARN line to
+      // dedupe per episode; no prior line in these single-shot tests → write.
+      findFirst: async () => null,
     },
     user: { findUnique: async () => ({ adminRole: null }) },
     $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(prisma),

@@ -154,6 +154,31 @@ describe("removeCreatorFromOrg", () => {
     });
   });
 
+  it("resolves inspiration PublicCreators CASE-INSENSITIVELY (mixed-case account handles)", async () => {
+    // The creator's ConnectedAccount carries a mixed-case handle; the backing
+    // PublicCreator / sync links may be stored under different casing. An
+    // exact-case lookup would miss them and leave stale links until the daily
+    // reconcile — the cleanup lookup must be case-insensitive.
+    mockPrisma.connectedAccount.findMany.mockResolvedValue([
+      { platform: "TIKTOK", username: "BeschyLifts" },
+    ]);
+
+    await removeCreatorFromOrg(ORG, CREATOR);
+
+    // Every publicCreator.findMany OR clause resolves username with
+    // { equals, mode: "insensitive" } — never a bare exact-case string.
+    const pcCalls = mockPrisma.publicCreator.findMany.mock.calls.map((c) => c[0]);
+    expect(pcCalls.length).toBeGreaterThan(0);
+    for (const call of pcCalls) {
+      for (const cond of call.where.OR) {
+        expect(cond.username).toEqual({
+          equals: "BeschyLifts",
+          mode: "insensitive",
+        });
+      }
+    }
+  });
+
   it("NEVER deletes the creator User / Video / PlatformPost data", async () => {
     await removeCreatorFromOrg(ORG, CREATOR);
 

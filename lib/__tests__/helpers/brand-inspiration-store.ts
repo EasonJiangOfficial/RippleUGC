@@ -510,6 +510,17 @@ export function createPrismaMock(store: InspoStore) {
         }
         return list.map((pc) => project(pc as any, select));
       },
+      // Case-insensitive identity adopt (fix a): a target-less mixed-case row
+      // must be ADOPTED rather than forked into a parallel lowercase row.
+      // Mirrors the lower(username) index lookup.
+      findFirst: async ({ where, select }: any = {}) => {
+        const match = [...store.publicCreators.values()].find(
+          (pc) =>
+            matchScalarOrOps(pc.platform, where?.platform) &&
+            matchScalarOrOps(pc.username, where?.username),
+        );
+        return match ? project(match as any, select) : null;
+      },
     },
     campaignRefreshLink: {
       findMany: async ({ where }: any = {}) => {

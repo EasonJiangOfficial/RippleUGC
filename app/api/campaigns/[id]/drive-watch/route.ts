@@ -9,9 +9,108 @@ import { requireSession } from "@/lib/session";
 import { requireProUser } from "@/lib/plan";
 import { resolveActingUserId } from "@/lib/community";
 import { prisma } from "@/lib/prisma";
+import {
+  getValidDriveAccessToken,
+  DriveNotConnectedError,
+} from "@/lib/drive/access-token";
+import {
+  getDriveFileMetadata,
+  DRIVE_FOLDER_MIME,
+} from "@/lib/drive/folder-metadata";
 import { z } from "zod";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
+
+/** One ULTRA folder id to verify against Drive before it is persisted. */
+interface DriveFolderCheck {
+  readonly field: "rawFolderId" | "readyFolderId";
+  readonly id: string;
+}
+
+type FolderFieldError = { readonly code: string; readonly message: string };
+
+type DriveFolderVerification =
+  | { readonly ok: true; readonly warning: string | null }
+  | {
+      readonly ok: false;
+      readonly fieldErrors: Readonly<Record<string, FolderFieldError>>;
+    };
+
+/**
+ * Save-time verification for the ULTRA rawFolderId/readyFolderId ids (#712 LOW).
+ *
+ * A typo'd id used to persist silently and only fail much later at poll time in
+ * the worker. Here we resolve each provided id against Drive metadata and reject
+ * anything that is not an accessible FOLDER.
+ *
+ * FAIL-OPEN ON THE SAVE (deliberate — documented so it is not mistaken for a
+ * bug): an admin must NEVER be hard-blocked from saving config by a transient
+ * Drive outage or a not-yet-connected Drive. So when the credential is missing
+ * (`credentialFolderRowId` null, or Drive not connected) OR Drive itself is
+ * unreachable (network / 5xx / 401), we return `ok:true` with a `warning` the
+ * caller surfaces, and the save proceeds. Only a DEFINITIVE Drive answer —
+ * 404 / trashed / non-folder mimeType — produces a hard per-field error (422).
+ *
+ * `credentialFolderRowId` is the existing DriveWatchFolder row id that holds the
+ * Google credentials (null when no row exists yet — Drive never connected).
+ */
+async function verifyDriveFolders(
+  credentialFolderRowId: string | null,
+  checks: readonly DriveFolderCheck[],
+): Promise<DriveFolderVerification> {
+  if (checks.length === 0) return { ok: true, warning: null };
+
+  if (!credentialFolderRowId) {
+    return {
+      ok: true,
+      warning:
+        "Drive folder ids were saved WITHOUT verification: Google Drive is not connected for this campaign yet.",
+    };
+  }
+
+  let accessToken: string;
+  try {
+    accessToken = await getValidDriveAccessToken(credentialFolderRowId);
+  } catch (err) {
+    // Missing credential or a failed refresh → fail open on the save.
+    const reason =
+      err instanceof DriveNotConnectedError
+        ? "Google Drive is not connected"
+        : "Google Drive is unavailable";
+    return {
+      ok: true,
+      warning: `Drive folder ids were saved WITHOUT verification: ${reason}.`,
+    };
+  }
+
+  const fieldErrors: Record<string, FolderFieldError> = {};
+  try {
+    for (const { field, id } of checks) {
+      const meta = await getDriveFileMetadata(accessToken, id);
+      if (!meta || meta.trashed) {
+        fieldErrors[field] = {
+          code: "NOT_FOUND",
+          message: "No accessible Google Drive folder has this id.",
+        };
+      } else if (meta.mimeType !== DRIVE_FOLDER_MIME) {
+        fieldErrors[field] = {
+          code: "NOT_A_FOLDER",
+          message: `This Drive id is a "${meta.mimeType}", not a folder.`,
+        };
+      }
+    }
+  } catch {
+    // Transient Drive failure mid-check → fail open rather than half-block.
+    return {
+      ok: true,
+      warning:
+        "Drive folder ids were saved WITHOUT full verification: Google Drive is unavailable.",
+    };
+  }
+
+  if (Object.keys(fieldErrors).length > 0) return { ok: false, fieldErrors };
+  return { ok: true, warning: null };
+}
 
 async function verifyCampaignOwnership(campaignId: string, userId: string) {
   const campaign = await prisma.campaign.findFirst({
@@ -272,6 +371,21 @@ export async function POST(
     where: { campaignId: id },
   });
 
+  // #712: verify the provided ULTRA folder ids against Drive BEFORE writing, so
+  // a typo'd id is caught here (422) instead of silently failing later at poll
+  // time. The credential lives on the existing DriveWatchFolder row (created at
+  // OAuth); when absent the verification fails open with a warning (see helper).
+  const postChecks: DriveFolderCheck[] = [];
+  if (rawFolderId !== undefined) postChecks.push({ field: "rawFolderId", id: rawFolderId });
+  if (readyFolderId !== undefined) postChecks.push({ field: "readyFolderId", id: readyFolderId });
+  const verification = await verifyDriveFolders(existing?.id ?? null, postChecks);
+  if (!verification.ok) {
+    return NextResponse.json(
+      { error: "Drive folder validation failed", fieldErrors: verification.fieldErrors },
+      { status: 422 },
+    );
+  }
+
   const watchFolder = existing
     ? await prisma.driveWatchFolder.update({
         where: { campaignId: id },
@@ -306,7 +420,13 @@ export async function POST(
         },
       });
 
-  return NextResponse.json(sanitizeWatchFolder(watchFolder), { status: existing ? 200 : 201 });
+  const postPayload = sanitizeWatchFolder(watchFolder);
+  return NextResponse.json(
+    verification.warning
+      ? { ...postPayload, driveValidationWarning: verification.warning }
+      : postPayload,
+    { status: existing ? 200 : 201 },
+  );
 }
 
 // ─── PATCH ────────────────────────────────────────────────────────────────────
@@ -400,12 +520,35 @@ export async function PATCH(
     data.customTimes = customTimes ? JSON.stringify(customTimes) : null;
   }
 
+  // #712: verify any newly-SET ULTRA folder id (string) against Drive before
+  // writing. `null` means "clear the field" — nothing to verify. Fails open
+  // with a warning when Drive is unavailable (see verifyDriveFolders).
+  const patchChecks: DriveFolderCheck[] = [];
+  if (typeof parsed.data.rawFolderId === "string") {
+    patchChecks.push({ field: "rawFolderId", id: parsed.data.rawFolderId });
+  }
+  if (typeof parsed.data.readyFolderId === "string") {
+    patchChecks.push({ field: "readyFolderId", id: parsed.data.readyFolderId });
+  }
+  const verification = await verifyDriveFolders(existing.id, patchChecks);
+  if (!verification.ok) {
+    return NextResponse.json(
+      { error: "Drive folder validation failed", fieldErrors: verification.fieldErrors },
+      { status: 422 },
+    );
+  }
+
   const updated = await prisma.driveWatchFolder.update({
     where: { campaignId: id },
     data,
   });
 
-  return NextResponse.json(sanitizeWatchFolder(updated));
+  const patchPayload = sanitizeWatchFolder(updated);
+  return NextResponse.json(
+    verification.warning
+      ? { ...patchPayload, driveValidationWarning: verification.warning }
+      : patchPayload,
+  );
 }
 
 // ─── DELETE ───────────────────────────────────────────────────────────────────

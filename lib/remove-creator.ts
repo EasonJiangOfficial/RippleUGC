@@ -276,11 +276,18 @@ async function publicCreatorIdsForUsers(
   });
   if (accounts.length === 0) return [];
 
+  // Case-insensitive on username: a ConnectedAccount.username and its backing
+  // PublicCreator (or a legacy sync row) can differ in casing, and the
+  // inspiration links render through the lowercased RefreshTarget dedupKey
+  // identity. An exact-case match would miss a mixed-case PublicCreator and
+  // leave its links stale until the daily reconcile. Matches the
+  // case-insensitive resolution used by lib/brand-inspiration.ts. The
+  // lower(username) index backs this lookup.
   const pcs = await tx.publicCreator.findMany({
     where: {
       OR: accounts.map((a) => ({
         platform: a.platform,
-        username: a.username,
+        username: { equals: a.username, mode: "insensitive" as const },
       })),
     },
     select: { id: true },
